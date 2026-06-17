@@ -79,6 +79,10 @@ Production deployments must satisfy `.env.production.example`:
   production mode, the live database role check requires the connected runtime
   role to match `DB_RUNTIME_ROLE` and to be non-superuser, non-`BYPASSRLS`,
   non-`CREATEROLE`, and not an owner of tenant-scoped tables without forced RLS.
+  When all `DB_*_ROLE` variables are configured, the same live gate also checks
+  production grant drift across role attributes, migration owner membership,
+  application object ownership, runtime DML grants, backup read-only grants, and
+  database/schema privileges.
 - `DATABASE_BACKUP_URL=postgres://... DATABASE_BACKUP_ENCRYPTION_KEY=... npm run db:backup:encrypted`
   creates the encrypted logical backup artifact and manifest expected before a
   production release promotion.

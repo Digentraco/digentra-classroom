@@ -133,6 +133,12 @@ in normal PostgreSQL first.
 - If `DB_RUNTIME_ROLE` is configured, `npm run db:verify:live` verifies the
   active PostgreSQL role matches it and cannot bypass or own around RLS. In
   production mode this role setting is required.
+- If all production DB role variables are configured, `npm run db:verify:live`
+  runs `live-production-grant-drift` to verify owner/runtime/migration/backup
+  and restore role attributes, migration owner membership, application object
+  ownership, runtime DML grants, backup read-only grants, and database/schema
+  privileges against the live PostgreSQL catalog. In production mode missing
+  role variables fail the gate.
 - `npm run db:verify:live` also runs a rollback-only generated-resource mirror
   drill that proves runtime generation can write both the resource row and the
   paired AI safety job without polluting the live database.

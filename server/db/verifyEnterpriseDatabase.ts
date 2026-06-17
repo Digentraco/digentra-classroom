@@ -15,6 +15,16 @@ import {
   migrateToLatest,
   migrationStatus
 } from "./migrate";
+import {
+  evaluateProductionGrantDrift,
+  type ProductionGrantDriftInput,
+  type ProductionObjectOwnerRow,
+  type ProductionRoleCatalogRow,
+  type ProductionRoleMembershipRow,
+  type ProductionRoleNames,
+  type ProductionRoleScopePrivilegeRow,
+  type ProductionTableGrantRow
+} from "./productionGrantDrift";
 import { syncAiSafetyEvaluations } from "../enterprise/enterprisePostgresGovernanceWrites";
 import {
   buildGeneratedResourceMirrorRow,
@@ -69,6 +79,7 @@ const rootDir = process.cwd();
 const reportPath = path.join(rootDir, "work", "enterprise-database-readiness-report.json");
 const packageJsonPath = path.join(rootDir, "package.json");
 const databaseConfigPath = path.join(rootDir, "server", "db", "config.ts");
+const databaseVerifierPath = path.join(rootDir, "server", "db", "verifyEnterpriseDatabase.ts");
 const productionRoleBootstrapPath = path.join(rootDir, "server", "db", "production-role-bootstrap.sql");
 const logicalBackupScriptPath = path.join(rootDir, "scripts", "db", "create-logical-backup.mjs");
 const logicalRestoreDrillScriptPath = path.join(rootDir, "scripts", "db", "run-logical-restore-drill.mjs");
@@ -124,7 +135,8 @@ const databaseOperationsRunbook = {
       "import-idempotency",
       "runtime-generated-resource-mirror",
       "tenant-isolation-runtime",
-      "live-database-role-contract"
+      "live-database-role-contract",
+      "live-production-grant-drift"
     ],
     requiredProductionPostgresChecks: [
       "enterprise-db-live",
@@ -661,7 +673,10 @@ async function checkDatabaseOperationsRunbook(
   migrations: MigrationFile[]
 ): Promise<ReadinessCheck> {
   const scripts = await readPackageScripts();
-  const productionReadinessSource = await fs.readFile(productionReadinessPath, "utf8");
+  const [databaseVerifierSource, productionReadinessSource] = await Promise.all([
+    fs.readFile(databaseVerifierPath, "utf8"),
+    fs.readFile(productionReadinessPath, "utf8")
+  ]);
   const liveScript = scripts["db:verify:live"] ?? "";
   const productionGateScript = scripts["verify:enterprise:postgres"] ?? "";
   const missingScripts = [
@@ -677,6 +692,9 @@ async function checkDatabaseOperationsRunbook(
   });
   const missingLiveFlags = databaseOperationsRunbook.evidence.requiredLiveFlags.filter(
     (flag) => !liveScript.includes(flag)
+  );
+  const missingLiveChecks = databaseOperationsRunbook.evidence.requiredLiveChecks.filter(
+    (checkName) => !databaseVerifierSource.includes(checkName)
   );
   const missingProductionGateTerms = ["test:unit", "--include-postgres"].filter(
     (term) => !productionGateScript.includes(term)
@@ -699,6 +717,7 @@ async function checkDatabaseOperationsRunbook(
   if (
     missingScripts.length ||
     missingLiveFlags.length ||
+    missingLiveChecks.length ||
     missingProductionGateTerms.length ||
     missingProductionPostgresChecks.length ||
     missingDownMigrations.length ||
@@ -707,6 +726,7 @@ async function checkDatabaseOperationsRunbook(
     return failed("database-operations-runbook", {
       invalidObjectives,
       missingDownMigrations,
+      missingLiveChecks,
       missingLiveFlags,
       missingProductionGateTerms,
       missingProductionPostgresChecks,
@@ -1142,6 +1162,227 @@ async function checkLiveDatabaseRoleContract(
       expectedRuntimeRole,
       ownedTenantTablesWithoutForceRls,
       tenantScopedTables: tenantScopedTables.length
+    });
+  });
+}
+
+const productionRoleEnvKeys = {
+  backup: "DB_BACKUP_ROLE",
+  migration: "DB_MIGRATION_ROLE",
+  owner: "DB_OWNER_ROLE",
+  restore: "DB_RESTORE_ROLE",
+  runtime: "DB_RUNTIME_ROLE"
+} as const satisfies Record<keyof ProductionRoleNames, string>;
+
+function isProductionMode(): boolean {
+  return process.env.APP_ENV === "production" || process.env.NODE_ENV === "production";
+}
+
+function productionRoleNamesFromEnv(): {
+  configured: string[];
+  missing: string[];
+  roleNames?: ProductionRoleNames;
+} {
+  const values = Object.fromEntries(
+    Object.entries(productionRoleEnvKeys).map(([key, envKey]) => [
+      key,
+      process.env[envKey]?.trim() ?? ""
+    ])
+  ) as Record<keyof ProductionRoleNames, string>;
+  const missing = (Object.keys(productionRoleEnvKeys) as (keyof ProductionRoleNames)[])
+    .filter((key) => !values[key])
+    .map((key) => productionRoleEnvKeys[key]);
+  const configured = (Object.keys(productionRoleEnvKeys) as (keyof ProductionRoleNames)[])
+    .filter((key) => values[key])
+    .map((key) => productionRoleEnvKeys[key]);
+
+  return missing.length
+    ? { configured, missing }
+    : {
+        configured,
+        missing,
+        roleNames: values
+      };
+}
+
+function duplicateRoleNames(roleNames: ProductionRoleNames): string[] {
+  const names = Object.values(roleNames);
+
+  return unique(names.filter((name, index) => names.indexOf(name) !== index));
+}
+
+async function readProductionGrantDriftInput(
+  client: PoolClient,
+  roleNames: ProductionRoleNames
+): Promise<ProductionGrantDriftInput> {
+  const roleNameValues = Object.values(roleNames);
+  const roles = await client.query<ProductionRoleCatalogRow>(
+    `
+      SELECT
+        rolname,
+        rolcanlogin,
+        rolsuper,
+        rolcreatedb,
+        rolcreaterole,
+        rolinherit,
+        rolbypassrls
+      FROM pg_roles
+      WHERE rolname = ANY($1::TEXT[])
+      ORDER BY rolname
+    `,
+    [roleNameValues]
+  );
+  const existingRoles = new Set(roles.rows.map((role) => role.rolname));
+
+  if (roleNameValues.some((roleName) => !existingRoles.has(roleName))) {
+    return {
+      memberships: [],
+      objectOwners: [],
+      roleNames,
+      roles: roles.rows,
+      scopePrivileges: [],
+      tableGrants: []
+    };
+  }
+
+  const memberships = await client.query<ProductionRoleMembershipRow>(
+    `
+      SELECT
+        $1::TEXT AS "memberRole",
+        $2::TEXT AS "roleName",
+        pg_has_role($1::NAME, $2::NAME, 'member') AS "hasMembership"
+    `,
+    [roleNames.migration, roleNames.owner]
+  );
+  const objectOwners = await client.query<ProductionObjectOwnerRow>(
+    `
+      SELECT
+        c.relname AS "objectName",
+        CASE c.relkind
+          WHEN 'r' THEN 'table'
+          WHEN 'p' THEN 'partitioned_table'
+          WHEN 'v' THEN 'view'
+          WHEN 'm' THEN 'materialized_view'
+          WHEN 'S' THEN 'sequence'
+          WHEN 'f' THEN 'foreign_table'
+          ELSE c.relkind::TEXT
+        END AS "objectType",
+        pg_get_userbyid(c.relowner) AS "ownerName"
+      FROM pg_class c
+      JOIN pg_namespace n ON n.oid = c.relnamespace
+      WHERE n.nspname = 'public'
+        AND c.relkind IN ('r', 'p', 'v', 'm', 'S', 'f')
+        AND (c.relname LIKE 'enterprise_%' OR c.relname LIKE 'digentra_%')
+      UNION ALL
+      SELECT
+        p.oid::REGPROCEDURE::TEXT AS "objectName",
+        'function' AS "objectType",
+        pg_get_userbyid(p.proowner) AS "ownerName"
+      FROM pg_proc p
+      JOIN pg_namespace n ON n.oid = p.pronamespace
+      WHERE n.nspname = 'public'
+        AND p.proname LIKE 'digentra_%'
+      ORDER BY "objectName"
+    `
+  );
+  const scopePrivileges = await client.query<ProductionRoleScopePrivilegeRow>(
+    `
+      WITH expected_roles(role_name) AS (
+        SELECT unnest($1::TEXT[])
+      )
+      SELECT
+        role_name AS "roleName",
+        has_database_privilege(role_name::NAME, current_database(), 'CONNECT') AS "canConnectDatabase",
+        has_schema_privilege(role_name::NAME, 'public', 'USAGE') AS "canUseSchema",
+        has_schema_privilege(role_name::NAME, 'public', 'CREATE') AS "canCreateSchema"
+      FROM expected_roles
+      ORDER BY role_name
+    `,
+    [roleNameValues]
+  );
+  const tableGrants = await client.query<ProductionTableGrantRow>(
+    `
+      WITH expected_roles(role_name) AS (
+        SELECT unnest($1::TEXT[])
+      ),
+      application_tables AS (
+        SELECT c.oid, c.relname
+        FROM pg_class c
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = 'public'
+          AND c.relkind IN ('r', 'p')
+          AND (c.relname LIKE 'enterprise_%' OR c.relname LIKE 'digentra_%')
+      )
+      SELECT
+        role_name AS "roleName",
+        relname AS "tableName",
+        has_table_privilege(role_name::NAME, oid, 'SELECT') AS "canSelect",
+        has_table_privilege(role_name::NAME, oid, 'INSERT') AS "canInsert",
+        has_table_privilege(role_name::NAME, oid, 'UPDATE') AS "canUpdate",
+        has_table_privilege(role_name::NAME, oid, 'DELETE') AS "canDelete"
+      FROM expected_roles
+      CROSS JOIN application_tables
+      ORDER BY role_name, relname
+    `,
+    [roleNameValues]
+  );
+
+  return {
+    memberships: memberships.rows,
+    objectOwners: objectOwners.rows,
+    roleNames,
+    roles: roles.rows,
+    scopePrivileges: scopePrivileges.rows,
+    tableGrants: tableGrants.rows
+  };
+}
+
+async function checkLiveProductionGrantDrift(): Promise<ReadinessCheck> {
+  const { configured, missing, roleNames } = productionRoleNamesFromEnv();
+
+  if (!roleNames) {
+    return isProductionMode()
+      ? failed("live-production-grant-drift", {
+          configuredRoleEnvKeys: configured,
+          missingRoleEnvKeys: missing,
+          reason: "Production database grant drift checks require all DB_* role variables."
+        })
+      : skipped("live-production-grant-drift", {
+          configuredRoleEnvKeys: configured,
+          missingRoleEnvKeys: missing,
+          reason: "Production DB role variables are not fully configured for this non-production live check."
+        });
+  }
+
+  const duplicateRoles = duplicateRoleNames(roleNames);
+
+  if (duplicateRoles.length) {
+    return failed("live-production-grant-drift", {
+      duplicateRoles,
+      reason: "Production DB roles must be distinct before grant drift can be verified."
+    });
+  }
+
+  return withPostgresClient(async (client) => {
+    const input = await readProductionGrantDriftInput(client, roleNames);
+    const report = evaluateProductionGrantDrift(input);
+
+    if (report.failures.length) {
+      return failed("live-production-grant-drift", {
+        ...report,
+        checkedRoles: Object.values(roleNames)
+      });
+    }
+
+    return passed("live-production-grant-drift", {
+      checkedRoles: Object.values(roleNames),
+      objectCount: input.objectOwners.length,
+      runtimeTableGrantCount: input.tableGrants.filter(
+        (grant) => grant.roleName === roleNames.runtime
+      ).length,
+      backupTableGrantCount: input.tableGrants.filter(
+        (grant) => grant.roleName === roleNames.backup
+      ).length
     });
   });
 }
@@ -1724,6 +1965,7 @@ async function buildLiveDatabaseReadiness(
     checks.push(await checkLiveMigrationStatus(options.applyMigrations));
     checks.push(await checkLiveRlsCoverage(tenantScopedTables));
     checks.push(await checkLiveDatabaseRoleContract(tenantScopedTables));
+    checks.push(await checkLiveProductionGrantDrift());
     checks.push(await checkRuntimeTenantIsolation());
 
     if (options.includeRestoreDrill) {
