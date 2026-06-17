@@ -70,7 +70,7 @@ ledger because they are ignored build artifacts.
 | `6814061` | Backend webhooks | Added fal.ai and IdP webhook replay defense plus the production readiness contract gate. |
 | `a3f8884` | Backend credentials | Added AI provider credential rotation lineage, atomic source credential disablement, and the production readiness contract gate. |
 | `b6974bf` | Backend idempotency | Added tenant-scoped API `Idempotency-Key` replay, conflict, lock, and production readiness controls for AI job submission. |
-| `pending` | Backend integration allowlist | Added shared outbound integration allowlist enforcement for AI job webhooks and AI outbox webhook delivery, safe route errors, production env checks, and a release gate. |
+| `8f88fef` | Backend integration allowlist | Added shared outbound integration allowlist enforcement for AI job webhooks and AI outbox webhook delivery, safe route errors, production env checks, and a release gate. |
 
 ## Release Gates
 
