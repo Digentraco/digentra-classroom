@@ -1,0 +1,70 @@
+# Enterprise PostgreSQL Foundation
+
+Digentra Classroom uses PostgreSQL as the primary enterprise system of record.
+Cloudflare can still host edge/API surfaces, but tenant data, audit trails,
+resources, assignments, model jobs, integrations, and media metadata are modeled
+in normal PostgreSQL first.
+
+## Runtime
+
+- `DATABASE_URL` points at the primary PostgreSQL database.
+- Local development can start PostgreSQL with `docker compose up -d postgres`.
+- `DATABASE_SSL=true` should be used for hosted production databases.
+- `DB_POOL_MAX`, timeouts, and `DB_APPLICATION_NAME` tune the Node API pool.
+- Migrations are applied with `npm run db:migrate`.
+- Migration status is checked with `npm run db:migrate:status`.
+
+## Migration Rules
+
+- Migration files live in `server/db/migrations`.
+- Every migration must include `-- migrate:up`; `-- migrate:down` is expected
+  for local recovery and test environments.
+- Applied migration checksums are stored in `enterprise_schema_migrations`.
+- If an applied migration file changes, the runner fails. Create a new forward
+  migration instead.
+- Production rollback is forward-only: ship a new migration that restores the
+  intended state.
+
+## Tenant Isolation
+
+Tenant-scoped tables have `tenant_id` and row-level security policies. Server
+code should execute tenant work inside `withTenantTransaction`, which sets:
+
+```sql
+set_config('app.tenant_id', '<tenant_uuid>', true)
+```
+
+The app database user should not own the tables in production, so RLS policies
+are enforced for normal API traffic.
+
+## AI Provider Strategy
+
+OpenAI remains the default text provider for structured educational generation.
+fal.ai is registered as the default media provider for image, video, audio, and
+multimodal jobs.
+
+FAL credentials stay server-side in `FAL_KEY`. Model calls should go through the
+provider adapter in `server/ai/providers`, and job metadata should be persisted
+in `enterprise_ai_generation_jobs` before results are attached to resources or
+media assets.
+
+FAL production calls should prefer queue submission, status polling, results,
+and webhooks rather than exposing direct model calls to the frontend.
+
+## First Schema
+
+The first migration creates:
+
+- tenants and organization units
+- users, roles, and sessions
+- resource templates, generated resources, assignments, and submissions
+- provider/model config tables
+- AI generation jobs
+- media assets
+- integrations
+- webhook and outbox events
+- policy decisions
+- hash-chain audit log
+
+The current file-backed enterprise state remains available while the product is
+migrated screen by screen to PostgreSQL-backed repositories.

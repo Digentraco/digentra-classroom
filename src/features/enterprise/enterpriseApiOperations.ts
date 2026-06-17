@@ -1,0 +1,361 @@
+import {
+  API_BASE_URL,
+  ENTERPRISE_ACTOR_ID
+} from "@/config/appConfig";
+import { recomputeApprovalQueue } from "./enterpriseLocalLaunchReadiness";
+import { runLocalApprovalRequestCreation } from "./enterpriseLocalApprovalRequestCreation";
+import { runLocalAdminNotificationUpdate } from "./enterpriseLocalAdminNotificationUpdate";
+import { runLocalTenantHealthReview } from "./enterpriseLocalTenantHealthReview";
+import { runLocalApprovalStatusUpdate } from "./enterpriseLocalApprovalStatus";
+import { runLocalEnterpriseIncidentCreation } from "./enterpriseLocalIncidentCreation";
+import { runLocalDataExportCreation } from "./enterpriseLocalDataExportCreation";
+import {
+  enterpriseFetch,
+  enterpriseHeaders
+} from "./enterpriseApiRuntime";
+import {
+  commitLocalEnterpriseState,
+  localEnterpriseState
+} from "./enterpriseApiLocalState";
+import { runLocalReportExport } from "./enterpriseLocalReportExports";
+import { runLocalCustomerSuccessMilestoneUpdate } from "./enterpriseLocalCustomerSuccessMilestoneUpdate";
+import { buildLocalEnterpriseRiskRegister } from "./enterpriseLocalRiskRegister";
+import { buildLocalRiskRemediationPlanFromAudit } from "./enterpriseLocalRiskRemediationPlan";
+import { runLocalEnterpriseIncidentUpdate } from "./enterpriseLocalIncidentUpdates";
+import {
+  runLocalLaunchSlaMonitor,
+  runLocalLaunchWorkOrderSlaReview
+} from "./enterpriseLocalLaunchWorkOrders";
+import { buildLocalUsageReport } from "./enterpriseLocalReports";
+import {
+  parseEnterpriseResponse,
+  parseEnterpriseSnapshotResponse
+} from "./enterpriseApiResponse";
+import { createLocalAuditLogEntry } from "./enterpriseLocalAuditLogEntry";
+import {
+  buildUpdateAdminNotificationRequestBody,
+  buildUpdateApprovalStatusRequestBody,
+  buildUpdateCustomerSuccessMilestoneRequestBody
+} from "./enterpriseOperationalStatusRequest";
+import {
+  buildLocalEnterpriseProcurementReadinessPacket,
+  buildLocalLaunchEvidencePacket,
+  buildLocalRenewalEvidencePacket,
+  buildLocalTrustEvidencePacket
+} from "./enterpriseApiEvidencePackets";
+import type {
+  ApprovalStatus,
+  CreateApprovalRequestInput,
+  CreateDataExportRequestInput,
+  CreateEnterpriseIncidentInput,
+  CreateEnterpriseReportExportInput,
+  EnterpriseIncidentMutationResult,
+  EnterpriseSnapshot,
+  LaunchSlaMonitorRunResult,
+  LaunchWorkOrderSlaReviewResult,
+  ReviewLaunchWorkOrderSlaInput,
+  RunLaunchSlaMonitorInput,
+  UpdateAdminNotificationInput,
+  UpdateCustomerSuccessMilestoneInput,
+  UpdateEnterpriseIncidentInput
+} from "./types";
+
+export async function reviewEnterpriseLaunchWorkOrderSla(
+  input: ReviewLaunchWorkOrderSlaInput = {}
+): Promise<LaunchWorkOrderSlaReviewResult> {
+  if (!API_BASE_URL) {
+    const result = runLocalLaunchWorkOrderSlaReview({
+      input,
+      snapshot: localEnterpriseState.snapshot,
+      auditLog: localEnterpriseState.auditLog,
+      createAuditLogEntry: createLocalAuditLogEntry
+    });
+    commitLocalEnterpriseState(result);
+
+    return {
+      snapshot: localEnterpriseState.snapshot,
+      queue: result.queue,
+      reviewedAt: result.reviewedAt,
+      eventsCreated: result.eventsCreated,
+      notificationsCreated: result.notificationsCreated,
+      escalated: result.escalated
+    };
+  }
+
+  const response = await enterpriseFetch(`${API_BASE_URL}/api/enterprise/launch-work-orders/sla-review`, {
+    method: "POST",
+    headers: enterpriseHeaders(true),
+    body: JSON.stringify(input)
+  });
+
+  return parseEnterpriseResponse<LaunchWorkOrderSlaReviewResult>(response, "result");
+}
+
+export async function runEnterpriseLaunchSlaMonitor(
+  input: RunLaunchSlaMonitorInput = {}
+): Promise<LaunchSlaMonitorRunResult> {
+  if (!API_BASE_URL) {
+    const result = await runLocalLaunchSlaMonitor({
+      input,
+      snapshot: localEnterpriseState.snapshot,
+      auditLog: localEnterpriseState.auditLog,
+      createAuditLogEntry: createLocalAuditLogEntry
+    });
+    commitLocalEnterpriseState(result);
+
+    return {
+      snapshot: result.snapshot,
+      queue: result.queue,
+      digest: result.digest
+    };
+  }
+
+  const response = await enterpriseFetch(`${API_BASE_URL}/api/enterprise/launch-work-orders/sla-monitor`, {
+    method: "POST",
+    headers: enterpriseHeaders(true),
+    body: JSON.stringify(input)
+  });
+
+  return parseEnterpriseResponse<LaunchSlaMonitorRunResult>(response, "result");
+}
+
+export async function createEnterpriseIncident(
+  input: CreateEnterpriseIncidentInput
+): Promise<EnterpriseIncidentMutationResult> {
+  if (!API_BASE_URL) {
+    const result = runLocalEnterpriseIncidentCreation({
+      input,
+      snapshot: localEnterpriseState.snapshot,
+      auditLog: localEnterpriseState.auditLog,
+      createAuditLogEntry: createLocalAuditLogEntry
+    });
+    commitLocalEnterpriseState(result);
+
+    return {
+      snapshot: result.snapshot,
+      incident: result.incident,
+      queue: result.queue,
+      workOrder: result.workOrder
+    };
+  }
+
+  const response = await enterpriseFetch(`${API_BASE_URL}/api/enterprise/incidents`, {
+    method: "POST",
+    headers: enterpriseHeaders(true),
+    body: JSON.stringify(input)
+  });
+
+  return parseEnterpriseResponse<EnterpriseIncidentMutationResult>(response, "result");
+}
+
+export async function updateEnterpriseIncident(
+  input: UpdateEnterpriseIncidentInput
+): Promise<EnterpriseIncidentMutationResult> {
+  if (!API_BASE_URL) {
+    const result = runLocalEnterpriseIncidentUpdate({
+      input,
+      snapshot: localEnterpriseState.snapshot,
+      auditLog: localEnterpriseState.auditLog,
+      createAuditLogEntry: createLocalAuditLogEntry
+    });
+    commitLocalEnterpriseState(result);
+
+    return {
+      snapshot: result.snapshot,
+      incident: result.incident,
+      queue: result.queue,
+      workOrder: result.workOrder
+    };
+  }
+
+  const response = await enterpriseFetch(`${API_BASE_URL}/api/enterprise/incidents/${encodeURIComponent(input.id)}`, {
+    method: "PATCH",
+    headers: enterpriseHeaders(true),
+    body: JSON.stringify(input)
+  });
+
+  return parseEnterpriseResponse<EnterpriseIncidentMutationResult>(response, "result");
+}
+
+export async function createEnterpriseReportExport(
+  input: CreateEnterpriseReportExportInput
+): Promise<EnterpriseSnapshot> {
+  if (!API_BASE_URL) {
+    const result = runLocalReportExport({
+      input,
+      snapshot: localEnterpriseState.snapshot,
+      auditLog: localEnterpriseState.auditLog,
+      builders: {
+        buildUsageReport: (reportInput) =>
+          buildLocalUsageReport(localEnterpriseState.snapshot, localEnterpriseState.auditLog, reportInput),
+        buildRenewalEvidencePacket: buildLocalRenewalEvidencePacket,
+        buildLaunchEvidencePacket: buildLocalLaunchEvidencePacket,
+        buildTrustEvidencePacket: buildLocalTrustEvidencePacket,
+        buildProcurementReadinessPacket: buildLocalEnterpriseProcurementReadinessPacket,
+        buildRiskRegister: () => buildLocalEnterpriseRiskRegister(localEnterpriseState.snapshot),
+        buildRiskRemediationPlanFromAudit: (riskRegister) =>
+          buildLocalRiskRemediationPlanFromAudit({
+            snapshot: localEnterpriseState.snapshot,
+            register: riskRegister,
+            auditLog: localEnterpriseState.auditLog,
+            actorId: ENTERPRISE_ACTOR_ID
+          })
+      },
+      createAuditLogEntry: createLocalAuditLogEntry
+    });
+    commitLocalEnterpriseState(result);
+
+    return localEnterpriseState.snapshot;
+  }
+
+  const response = await enterpriseFetch(`${API_BASE_URL}/api/enterprise/reports/exports`, {
+    method: "POST",
+    headers: enterpriseHeaders(true),
+    body: JSON.stringify(input)
+  });
+
+  return parseEnterpriseSnapshotResponse(response);
+}
+
+export async function createEnterpriseDataExport(
+  input: CreateDataExportRequestInput
+): Promise<EnterpriseSnapshot> {
+  if (!API_BASE_URL) {
+    const result = runLocalDataExportCreation({
+      input,
+      snapshot: localEnterpriseState.snapshot,
+      auditLog: localEnterpriseState.auditLog,
+      createAuditLogEntry: createLocalAuditLogEntry
+    });
+    commitLocalEnterpriseState(result);
+
+    return localEnterpriseState.snapshot;
+  }
+
+  const response = await enterpriseFetch(`${API_BASE_URL}/api/enterprise/data-governance/exports`, {
+    method: "POST",
+    headers: enterpriseHeaders(true),
+    body: JSON.stringify(input)
+  });
+
+  return parseEnterpriseSnapshotResponse(response);
+}
+
+export async function createEnterpriseApprovalRequest(
+  input: CreateApprovalRequestInput
+): Promise<EnterpriseSnapshot> {
+  if (!API_BASE_URL) {
+    const result = runLocalApprovalRequestCreation({
+      input,
+      snapshot: localEnterpriseState.snapshot,
+      auditLog: localEnterpriseState.auditLog,
+      createAuditLogEntry: createLocalAuditLogEntry
+    });
+    commitLocalEnterpriseState(result);
+
+    return localEnterpriseState.snapshot;
+  }
+
+  const response = await enterpriseFetch(`${API_BASE_URL}/api/enterprise/approvals`, {
+    method: "POST",
+    headers: enterpriseHeaders(true),
+    body: JSON.stringify(input)
+  });
+
+  return parseEnterpriseSnapshotResponse(response);
+}
+
+export async function updateEnterpriseAdminNotification(
+  input: UpdateAdminNotificationInput
+): Promise<EnterpriseSnapshot> {
+  if (!API_BASE_URL) {
+    const result = runLocalAdminNotificationUpdate({
+      input,
+      snapshot: localEnterpriseState.snapshot,
+      auditLog: localEnterpriseState.auditLog,
+      createAuditLogEntry: createLocalAuditLogEntry,
+      recomputeSnapshot: recomputeApprovalQueue
+    });
+    commitLocalEnterpriseState(result);
+
+    return localEnterpriseState.snapshot;
+  }
+
+  const response = await enterpriseFetch(`${API_BASE_URL}/api/enterprise/admin-notifications/${input.id}`, {
+    method: "PATCH",
+    headers: enterpriseHeaders(true),
+    body: JSON.stringify(buildUpdateAdminNotificationRequestBody(input))
+  });
+
+  return parseEnterpriseSnapshotResponse(response);
+}
+
+export async function reviewEnterpriseTenantHealth(): Promise<EnterpriseSnapshot> {
+  if (!API_BASE_URL) {
+    const result = runLocalTenantHealthReview({
+      snapshot: localEnterpriseState.snapshot,
+      auditLog: localEnterpriseState.auditLog,
+      createAuditLogEntry: createLocalAuditLogEntry
+    });
+    commitLocalEnterpriseState(result);
+
+    return localEnterpriseState.snapshot;
+  }
+
+  const response = await enterpriseFetch(`${API_BASE_URL}/api/enterprise/customer-success/health-review`, {
+    method: "POST",
+    headers: enterpriseHeaders(true)
+  });
+
+  return parseEnterpriseSnapshotResponse(response);
+}
+
+export async function updateEnterpriseCustomerSuccessMilestone(
+  input: UpdateCustomerSuccessMilestoneInput
+): Promise<EnterpriseSnapshot> {
+  if (!API_BASE_URL) {
+    const result = runLocalCustomerSuccessMilestoneUpdate({
+      input,
+      snapshot: localEnterpriseState.snapshot,
+      auditLog: localEnterpriseState.auditLog,
+      createAuditLogEntry: createLocalAuditLogEntry
+    });
+    commitLocalEnterpriseState(result);
+
+    return localEnterpriseState.snapshot;
+  }
+
+  const response = await enterpriseFetch(`${API_BASE_URL}/api/enterprise/customer-success/milestones/${input.id}`, {
+    method: "PATCH",
+    headers: enterpriseHeaders(true),
+    body: JSON.stringify(buildUpdateCustomerSuccessMilestoneRequestBody(input))
+  });
+
+  return parseEnterpriseSnapshotResponse(response);
+}
+
+export async function updateEnterpriseApprovalStatus(
+  id: string,
+  status: ApprovalStatus
+): Promise<EnterpriseSnapshot> {
+  if (!API_BASE_URL) {
+    const result = runLocalApprovalStatusUpdate({
+      id,
+      status,
+      snapshot: localEnterpriseState.snapshot,
+      auditLog: localEnterpriseState.auditLog,
+      createAuditLogEntry: createLocalAuditLogEntry
+    });
+    commitLocalEnterpriseState(result);
+
+    return localEnterpriseState.snapshot;
+  }
+
+  const response = await enterpriseFetch(`${API_BASE_URL}/api/enterprise/approvals/${id}/status`, {
+    method: "POST",
+    headers: enterpriseHeaders(true),
+    body: JSON.stringify(buildUpdateApprovalStatusRequestBody(status))
+  });
+
+  return parseEnterpriseSnapshotResponse(response);
+}

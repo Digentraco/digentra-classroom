@@ -1,0 +1,171 @@
+import { spawn } from "node:child_process";
+import fs from "node:fs/promises";
+import net from "node:net";
+import path from "node:path";
+
+export const rootDir = process.cwd();
+
+const npmCommand = process.platform === "win32" ? "npm.cmd" : "npm";
+
+export function assert(condition, message) {
+  if (!condition) {
+    throw new Error(message);
+  }
+}
+
+export async function readJson(filePath) {
+  const parsed = JSON.parse(await fs.readFile(filePath, "utf8"));
+
+  if (
+    parsed?.schemaVersion === 1 &&
+    parsed.storage === "partitioned" &&
+    parsed.parts?.snapshot &&
+    parsed.parts?.auditLog
+  ) {
+    const snapshot =
+      typeof parsed.parts.snapshot === "string"
+        ? await readJson(path.resolve(path.dirname(filePath), parsed.parts.snapshot))
+        : Object.assign(
+            {},
+            ...(await Promise.all(
+              Object.values(parsed.parts.snapshot).map((partPath) =>
+                readJson(path.resolve(path.dirname(filePath), partPath))
+              )
+            ))
+          );
+
+    return {
+      schemaVersion: 1,
+      updatedAt: parsed.updatedAt,
+      snapshot,
+      auditLog: await readJson(path.resolve(path.dirname(filePath), parsed.parts.auditLog))
+    };
+  }
+
+  return parsed;
+}
+
+export async function readSeedSnapshot() {
+  return (await readJson(path.join(rootDir, "server/data/enterprise-state.json"))).snapshot;
+}
+
+async function getFreePort() {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.on("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      const port = typeof address === "object" && address ? address.port : undefined;
+      server.close(() => {
+        if (!port) {
+          reject(new Error("Could not allocate a local smoke-test port."));
+          return;
+        }
+
+        resolve(port);
+      });
+    });
+  });
+}
+
+async function waitForHealth(port, serverProcess) {
+  const startedAt = Date.now();
+  let lastError;
+
+  while (Date.now() - startedAt < 15_000) {
+    if (serverProcess.exitCode !== null) {
+      throw new Error(`Enterprise API exited early with code ${serverProcess.exitCode}.`);
+    }
+
+    try {
+      const response = await fetch(`http://127.0.0.1:${port}/health`);
+      if (response.ok) {
+        return;
+      }
+    } catch (error) {
+      lastError = error;
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+
+  throw new Error(`Enterprise API did not become healthy: ${lastError?.message ?? "timeout"}`);
+}
+
+export async function startEnterpriseApi({
+  env,
+  label = "enterprise-smoke",
+  stateFile
+} = {}) {
+  await fs.mkdir(path.join(rootDir, "work"), { recursive: true });
+
+  const port = await getFreePort();
+  const resolvedStateFile =
+    stateFile ?? path.join(rootDir, "work", `${label}-${Date.now()}-${port}.json`);
+  const serverProcess = spawn(npmCommand, ["run", "server:once"], {
+    cwd: rootDir,
+    env: {
+      ...process.env,
+      PORT: String(port),
+      ENTERPRISE_STATE_FILE: resolvedStateFile,
+      ...(env ?? {})
+    },
+    stdio: ["ignore", "pipe", "pipe"]
+  });
+
+  let output = "";
+  serverProcess.stdout.on("data", (chunk) => {
+    output += chunk.toString();
+  });
+  serverProcess.stderr.on("data", (chunk) => {
+    output += chunk.toString();
+  });
+
+  try {
+    await waitForHealth(port, serverProcess);
+  } catch (error) {
+    stopEnterpriseApi(serverProcess);
+    throw new Error(`${error.message}\n${output.slice(-1200)}`);
+  }
+
+  return {
+    baseUrl: `http://127.0.0.1:${port}`,
+    output: () => output,
+    port,
+    serverProcess,
+    stateFile: resolvedStateFile
+  };
+}
+
+export function stopEnterpriseApi(serverProcess) {
+  if (serverProcess.exitCode !== null || serverProcess.killed) {
+    return;
+  }
+
+  serverProcess.kill("SIGINT");
+  setTimeout(() => {
+    if (serverProcess.exitCode === null && !serverProcess.killed) {
+      serverProcess.kill("SIGKILL");
+    }
+  }, 1500).unref();
+}
+
+export async function request(baseUrl, pathName, options = {}) {
+  const response = await fetch(`${baseUrl}${pathName}`, {
+    method: options.method ?? "GET",
+    headers: {
+      "content-type": "application/json",
+      "x-digentra-user-id": "user_001",
+      "x-digentra-tenant-id": "tenant_northview",
+      "x-digentra-request-id": `${options.requestPrefix ?? "enterprise_smoke"}_${Date.now()}`,
+      ...(options.headers ?? {})
+    },
+    body: options.body ? JSON.stringify(options.body) : undefined
+  });
+  const payload = await response.json().catch(() => ({}));
+  return { status: response.status, payload };
+}
+
+export function printSmokeResult(checks) {
+  console.log(JSON.stringify({ ok: true, checks }, null, 2));
+}

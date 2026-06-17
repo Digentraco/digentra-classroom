@@ -1,0 +1,398 @@
+import { API_BASE_URL } from "@/config/appConfig";
+import {
+  commitLocalEnterpriseAuditLog,
+  commitLocalEnterpriseState,
+  localEnterpriseState
+} from "./enterpriseApiLocalState";
+import {
+  enterpriseFetch,
+  enterpriseHeaders
+} from "./enterpriseApiRuntime";
+import {
+  parseEnterpriseResponse,
+  parseEnterpriseSnapshotResponse
+} from "./enterpriseApiResponse";
+import { runLocalAssignmentCreation } from "./enterpriseLocalAssignmentCreation";
+import { runLocalAssignmentDeliveryUpdate } from "./enterpriseLocalAssignmentDelivery";
+import { runLocalAssignmentLmsSync } from "./enterpriseLocalAssignmentLmsSync";
+import { runLocalAssignmentRubricUpsert } from "./enterpriseLocalAssignmentRubric";
+import { runLocalClassroomCreation } from "./enterpriseLocalClassroomCreation";
+import { runLocalCurriculumStandardCreation } from "./enterpriseLocalCurriculumStandardCreation";
+import { runLocalCurriculumStandardUpdate } from "./enterpriseLocalCurriculumStandardUpdate";
+import { createLocalAuditLogEntry } from "./enterpriseLocalAuditLogEntry";
+import { runLocalLmsSyncRetry } from "./enterpriseLocalLmsSyncRetry";
+import { recomputeApprovalQueue } from "./enterpriseLocalLaunchReadiness";
+import { withEnterpriseSnapshotDefaults } from "./enterpriseLocalSnapshotDefaults";
+import { runLocalStudentAssignmentRead } from "./enterpriseLocalStudentAssignments";
+import { runLocalStudentCreation } from "./enterpriseLocalStudentCreation";
+import { runLocalStudentSubmissionCreation } from "./enterpriseLocalStudentSubmissionCreation";
+import { runLocalStudentSubmissionReview } from "./enterpriseLocalSubmissionReview";
+import { runLocalTeacherSeatCreation } from "./enterpriseLocalTeacherSeatCreation";
+import {
+  buildCreateStudentSubmissionRequestBody,
+  buildReviewStudentSubmissionRequestBody,
+  buildUpdateAssignmentDeliveryRequestBody,
+  buildUpdateCurriculumStandardRequestBody,
+  buildUpsertAssignmentRubricRequestBody
+} from "./enterpriseLearningRequest";
+import {
+  buildRetryLmsSyncRunRequestBody,
+  buildSyncAssignmentToLmsRequestBody
+} from "./enterpriseLmsSyncRequest";
+import type {
+  Assignment,
+  CreateAssignmentInput,
+  CreateClassroomInput,
+  CreateCurriculumStandardInput,
+  CreateStudentInput,
+  CreateStudentSubmissionInput,
+  CreateTeacherSeatInput,
+  EnterpriseSnapshot,
+  RetryLmsSyncRunInput,
+  ReviewStudentSubmissionInput,
+  SyncAssignmentToLmsInput,
+  UpdateAssignmentDeliveryInput,
+  UpdateCurriculumStandardInput,
+  UpsertAssignmentRubricInput
+} from "./types";
+
+export async function fetchEnterpriseStudentAssignments(
+  studentId: string
+): Promise<Assignment[]> {
+  if (!API_BASE_URL) {
+    const result = runLocalStudentAssignmentRead({
+      studentId,
+      snapshot: localEnterpriseState.snapshot,
+      auditLog: localEnterpriseState.auditLog,
+      createAuditLogEntry: createLocalAuditLogEntry
+    });
+    commitLocalEnterpriseAuditLog(result.auditLog);
+
+    return result.assignments;
+  }
+
+  const response = await enterpriseFetch(
+    `${API_BASE_URL}/api/enterprise/students/${encodeURIComponent(studentId)}/assignments`,
+    {
+      headers: {
+        ...enterpriseHeaders(true),
+        "x-digentra-user-id": studentId
+      }
+    }
+  );
+
+  return parseEnterpriseResponse<Assignment[]>(response, "assignments");
+}
+
+export async function createEnterpriseAssignment(
+  input: CreateAssignmentInput
+): Promise<EnterpriseSnapshot> {
+  if (!API_BASE_URL) {
+    const result = runLocalAssignmentCreation({
+      input,
+      snapshot: localEnterpriseState.snapshot,
+      auditLog: localEnterpriseState.auditLog,
+      createAuditLogEntry: createLocalAuditLogEntry
+    });
+    commitLocalEnterpriseState(result);
+
+    return localEnterpriseState.snapshot;
+  }
+
+  const response = await enterpriseFetch(`${API_BASE_URL}/api/enterprise/assignments`, {
+    method: "POST",
+    headers: enterpriseHeaders(true),
+    body: JSON.stringify(input)
+  });
+
+  return parseEnterpriseSnapshotResponse(response);
+}
+
+export async function syncEnterpriseAssignmentToLms(
+  input: SyncAssignmentToLmsInput
+): Promise<EnterpriseSnapshot> {
+  if (!API_BASE_URL) {
+    const result = runLocalAssignmentLmsSync({
+      input,
+      snapshot: localEnterpriseState.snapshot,
+      auditLog: localEnterpriseState.auditLog,
+      createAuditLogEntry: createLocalAuditLogEntry
+    });
+    commitLocalEnterpriseState(result);
+
+    return localEnterpriseState.snapshot;
+  }
+
+  const response = await enterpriseFetch(
+    `${API_BASE_URL}/api/enterprise/assignments/${input.assignmentId}/lms-sync`,
+    {
+      method: "POST",
+      headers: enterpriseHeaders(true),
+      body: JSON.stringify(buildSyncAssignmentToLmsRequestBody(input))
+    }
+  );
+
+  return parseEnterpriseSnapshotResponse(response);
+}
+
+export async function retryEnterpriseLmsSyncRun(
+  input: RetryLmsSyncRunInput
+): Promise<EnterpriseSnapshot> {
+  if (!API_BASE_URL) {
+    const result = runLocalLmsSyncRetry({
+      input,
+      snapshot: localEnterpriseState.snapshot,
+      auditLog: localEnterpriseState.auditLog,
+      createAuditLogEntry: createLocalAuditLogEntry
+    });
+    commitLocalEnterpriseState(result);
+
+    return localEnterpriseState.snapshot;
+  }
+
+  const response = await enterpriseFetch(
+    `${API_BASE_URL}/api/enterprise/lms-sync-runs/${encodeURIComponent(input.runId)}/retry`,
+    {
+      method: "POST",
+      headers: enterpriseHeaders(true),
+      body: JSON.stringify(buildRetryLmsSyncRunRequestBody(input))
+    }
+  );
+
+  return parseEnterpriseSnapshotResponse(response);
+}
+
+export async function updateEnterpriseAssignmentDelivery(
+  input: UpdateAssignmentDeliveryInput
+): Promise<EnterpriseSnapshot> {
+  if (!API_BASE_URL) {
+    const result = runLocalAssignmentDeliveryUpdate({
+      input,
+      snapshot: localEnterpriseState.snapshot,
+      auditLog: localEnterpriseState.auditLog,
+      createAuditLogEntry: createLocalAuditLogEntry
+    });
+    commitLocalEnterpriseState(result);
+
+    return localEnterpriseState.snapshot;
+  }
+
+  const response = await enterpriseFetch(
+    `${API_BASE_URL}/api/enterprise/assignments/${input.assignmentId}/delivery`,
+    {
+      method: "POST",
+      headers: enterpriseHeaders(true),
+      body: JSON.stringify(buildUpdateAssignmentDeliveryRequestBody(input))
+    }
+  );
+
+  return parseEnterpriseSnapshotResponse(response);
+}
+
+export async function upsertEnterpriseAssignmentRubric(
+  input: UpsertAssignmentRubricInput
+): Promise<EnterpriseSnapshot> {
+  if (!API_BASE_URL) {
+    const result = runLocalAssignmentRubricUpsert({
+      input,
+      snapshot: localEnterpriseState.snapshot,
+      auditLog: localEnterpriseState.auditLog,
+      createAuditLogEntry: createLocalAuditLogEntry
+    });
+    commitLocalEnterpriseState(result);
+
+    return localEnterpriseState.snapshot;
+  }
+
+  const response = await enterpriseFetch(
+    `${API_BASE_URL}/api/enterprise/assignments/${input.assignmentId}/rubric`,
+    {
+      method: "PUT",
+      headers: enterpriseHeaders(true),
+      body: JSON.stringify(buildUpsertAssignmentRubricRequestBody(input))
+    }
+  );
+
+  return parseEnterpriseSnapshotResponse(response);
+}
+
+export async function createEnterpriseCurriculumStandard(
+  input: CreateCurriculumStandardInput
+): Promise<EnterpriseSnapshot> {
+  if (!API_BASE_URL) {
+    const result = runLocalCurriculumStandardCreation({
+      input,
+      snapshot: localEnterpriseState.snapshot,
+      auditLog: localEnterpriseState.auditLog,
+      createAuditLogEntry: createLocalAuditLogEntry,
+      normalizeSnapshot: withEnterpriseSnapshotDefaults
+    });
+    commitLocalEnterpriseState(result);
+
+    return localEnterpriseState.snapshot;
+  }
+
+  const response = await enterpriseFetch(`${API_BASE_URL}/api/enterprise/curriculum/standards`, {
+    method: "POST",
+    headers: enterpriseHeaders(true),
+    body: JSON.stringify(input)
+  });
+
+  return parseEnterpriseSnapshotResponse(response);
+}
+
+export async function updateEnterpriseCurriculumStandard(
+  input: UpdateCurriculumStandardInput
+): Promise<EnterpriseSnapshot> {
+  if (!API_BASE_URL) {
+    const result = runLocalCurriculumStandardUpdate({
+      input,
+      snapshot: localEnterpriseState.snapshot,
+      auditLog: localEnterpriseState.auditLog,
+      createAuditLogEntry: createLocalAuditLogEntry,
+      normalizeSnapshot: withEnterpriseSnapshotDefaults
+    });
+    commitLocalEnterpriseState(result);
+
+    return localEnterpriseState.snapshot;
+  }
+
+  const response = await enterpriseFetch(
+    `${API_BASE_URL}/api/enterprise/curriculum/standards/${input.id}`,
+    {
+      method: "PATCH",
+      headers: enterpriseHeaders(true),
+      body: JSON.stringify(buildUpdateCurriculumStandardRequestBody(input))
+    }
+  );
+
+  return parseEnterpriseSnapshotResponse(response);
+}
+
+export async function createEnterpriseStudentSubmission(
+  input: CreateStudentSubmissionInput
+): Promise<EnterpriseSnapshot> {
+  if (!API_BASE_URL) {
+    const result = runLocalStudentSubmissionCreation({
+      input,
+      snapshot: localEnterpriseState.snapshot,
+      auditLog: localEnterpriseState.auditLog,
+      createAuditLogEntry: createLocalAuditLogEntry
+    });
+    commitLocalEnterpriseState(result);
+
+    return localEnterpriseState.snapshot;
+  }
+
+  const response = await enterpriseFetch(
+    `${API_BASE_URL}/api/enterprise/assignments/${input.assignmentId}/submissions`,
+    {
+      method: "POST",
+      headers: enterpriseHeaders(true),
+      body: JSON.stringify(buildCreateStudentSubmissionRequestBody(input))
+    }
+  );
+
+  return parseEnterpriseSnapshotResponse(response);
+}
+
+export async function reviewEnterpriseStudentSubmission(
+  input: ReviewStudentSubmissionInput
+): Promise<EnterpriseSnapshot> {
+  if (!API_BASE_URL) {
+    const result = runLocalStudentSubmissionReview({
+      input,
+      snapshot: localEnterpriseState.snapshot,
+      auditLog: localEnterpriseState.auditLog,
+      createAuditLogEntry: createLocalAuditLogEntry
+    });
+    commitLocalEnterpriseState(result);
+
+    return localEnterpriseState.snapshot;
+  }
+
+  const response = await enterpriseFetch(
+    `${API_BASE_URL}/api/enterprise/submissions/${input.submissionId}/review`,
+    {
+      method: "POST",
+      headers: enterpriseHeaders(true),
+      body: JSON.stringify(buildReviewStudentSubmissionRequestBody(input))
+    }
+  );
+
+  return parseEnterpriseSnapshotResponse(response);
+}
+
+export async function createEnterpriseTeacherSeat(
+  input: CreateTeacherSeatInput
+): Promise<EnterpriseSnapshot> {
+  if (!API_BASE_URL) {
+    const result = runLocalTeacherSeatCreation({
+      input,
+      snapshot: localEnterpriseState.snapshot,
+      auditLog: localEnterpriseState.auditLog,
+      createAuditLogEntry: createLocalAuditLogEntry,
+      recomputeSnapshot: recomputeApprovalQueue
+    });
+    commitLocalEnterpriseState(result);
+
+    return localEnterpriseState.snapshot;
+  }
+
+  const response = await enterpriseFetch(`${API_BASE_URL}/api/enterprise/teacher-seats`, {
+    method: "POST",
+    headers: enterpriseHeaders(true),
+    body: JSON.stringify(input)
+  });
+
+  return parseEnterpriseSnapshotResponse(response);
+}
+
+export async function createEnterpriseClassroom(
+  input: CreateClassroomInput
+): Promise<EnterpriseSnapshot> {
+  if (!API_BASE_URL) {
+    const result = runLocalClassroomCreation({
+      input,
+      snapshot: localEnterpriseState.snapshot,
+      auditLog: localEnterpriseState.auditLog,
+      createAuditLogEntry: createLocalAuditLogEntry
+    });
+    commitLocalEnterpriseState(result);
+
+    return localEnterpriseState.snapshot;
+  }
+
+  const response = await enterpriseFetch(`${API_BASE_URL}/api/enterprise/classrooms`, {
+    method: "POST",
+    headers: enterpriseHeaders(true),
+    body: JSON.stringify(input)
+  });
+
+  return parseEnterpriseSnapshotResponse(response);
+}
+
+export async function createEnterpriseStudent(
+  input: CreateStudentInput
+): Promise<EnterpriseSnapshot> {
+  if (!API_BASE_URL) {
+    const result = runLocalStudentCreation({
+      input,
+      snapshot: localEnterpriseState.snapshot,
+      auditLog: localEnterpriseState.auditLog,
+      createAuditLogEntry: createLocalAuditLogEntry,
+      recomputeSnapshot: recomputeApprovalQueue
+    });
+    commitLocalEnterpriseState(result);
+
+    return localEnterpriseState.snapshot;
+  }
+
+  const response = await enterpriseFetch(`${API_BASE_URL}/api/enterprise/students`, {
+    method: "POST",
+    headers: enterpriseHeaders(true),
+    body: JSON.stringify(input)
+  });
+
+  return parseEnterpriseSnapshotResponse(response);
+}

@@ -1,0 +1,252 @@
+import type {
+  AuditAction,
+  AuditLogEntry,
+  CreateEnterpriseDemoSessionInput,
+  EnterpriseAuthResult,
+  EnterpriseRole,
+  EnterpriseSession,
+  EnterpriseSnapshot,
+  StudentAccount
+} from "../../src/features/enterprise/types";
+import { EnterpriseRepositoryError } from "./enterpriseErrors";
+import type { EnterpriseStateFile } from "./enterpriseStateTypes";
+
+export interface EnterpriseDemoSessionSubject {
+  email?: string;
+  id: string;
+  name: string;
+  organizationUnitId?: string;
+  roles: EnterpriseRole[];
+}
+
+export interface EnterpriseDemoSessionRequestContext {
+  tenantId: string;
+  requestId?: string;
+  ipAddress?: string;
+  userAgent?: string;
+}
+
+export interface EnterpriseDemoSessionActor extends EnterpriseDemoSessionSubject {
+  tenantId: string;
+  sessionId?: string;
+  requestId?: string;
+  ipAddress?: string;
+  userAgent?: string;
+}
+
+export interface EnterpriseDemoSessionWorkflowDependencies<
+  Actor extends EnterpriseDemoSessionActor
+> {
+  actorFromSessionSubject: (
+    context: EnterpriseDemoSessionRequestContext,
+    subject: EnterpriseDemoSessionSubject,
+    sessionId?: string
+  ) => Actor;
+  createAuditLogEntry: (
+    actor: Actor,
+    action: AuditAction,
+    entityType: AuditLogEntry["entityType"],
+    entityId?: string,
+    metadata?: AuditLogEntry["metadata"]
+  ) => AuditLogEntry;
+  createSessionRecord: (
+    context: EnterpriseDemoSessionRequestContext,
+    subject: EnterpriseDemoSessionSubject,
+    deviceName: string
+  ) => EnterpriseSession;
+  isActiveStudentAccount: (student: StudentAccount) => boolean;
+  loadState: () => Promise<EnterpriseStateFile>;
+  recordBlockedSessionAttempt: (input: {
+    snapshot: EnterpriseSnapshot;
+    context: EnterpriseDemoSessionRequestContext;
+    subject: EnterpriseDemoSessionSubject;
+    reason: string;
+    source: "demo";
+  }) => Promise<void>;
+  sessionPolicyBlockReason: (
+    snapshot: EnterpriseSnapshot,
+    subject: Pick<EnterpriseDemoSessionSubject, "email" | "roles">
+  ) => string | undefined;
+  updateState: (
+    mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
+  ) => Promise<EnterpriseStateFile>;
+}
+
+export function resolveEnterpriseDemoSessionSubject(input: {
+  contextTenantId: string;
+  request: CreateEnterpriseDemoSessionInput;
+  snapshot: EnterpriseSnapshot;
+  isActiveStudentAccount: (student: StudentAccount) => boolean;
+}): EnterpriseDemoSessionSubject {
+  const owner =
+    input.request.userId === input.snapshot.user.id
+      ? input.snapshot.user
+      : undefined;
+  const teacher = input.snapshot.teachers.find((item) => item.id === input.request.userId);
+  const student = input.snapshot.students.find((item) => item.id === input.request.userId);
+
+  if (owner?.tenantId && owner.tenantId !== input.contextTenantId) {
+    throw new EnterpriseRepositoryError(403, "Requested user does not belong to this tenant.");
+  }
+
+  if (teacher) {
+    if (teacher.tenantId && teacher.tenantId !== input.contextTenantId) {
+      throw new EnterpriseRepositoryError(403, "Requested user does not belong to this tenant.");
+    }
+
+    if (teacher.status !== "active") {
+      throw new EnterpriseRepositoryError(409, "Only active staff can create a session.");
+    }
+  }
+
+  if (student) {
+    if (student.tenantId && student.tenantId !== input.contextTenantId) {
+      throw new EnterpriseRepositoryError(403, "Requested user does not belong to this tenant.");
+    }
+
+    if (!input.isActiveStudentAccount(student)) {
+      throw new EnterpriseRepositoryError(409, "Only active students can create a session.");
+    }
+  }
+
+  const subject = owner
+    ? {
+        id: owner.id,
+        name: owner.name,
+        email: owner.email,
+        roles: owner.roles,
+        organizationUnitId: undefined
+      }
+    : teacher
+      ? {
+          id: teacher.id,
+          name: teacher.name,
+          email: teacher.email,
+          roles: teacher.roles,
+          organizationUnitId: teacher.organizationUnitId
+        }
+      : student
+        ? {
+            id: student.id,
+            name: student.name,
+            roles: ["student"] as EnterpriseRole[],
+            organizationUnitId: student.organizationUnitId
+          }
+        : undefined;
+
+  if (!subject) {
+    throw new EnterpriseRepositoryError(404, "User was not found.");
+  }
+
+  return subject;
+}
+
+export function applyEnterpriseDemoSessionSnapshotPatch(
+  snapshot: EnterpriseSnapshot,
+  session: EnterpriseSession
+): EnterpriseSnapshot {
+  return {
+    ...snapshot,
+    sessions: [session, ...snapshot.sessions]
+  };
+}
+
+export function enterpriseDemoSessionCreatedAuditMetadata(input: {
+  session: EnterpriseSession;
+  subject: EnterpriseDemoSessionSubject;
+}): Record<string, boolean | string> {
+  return {
+    demo: true,
+    deviceName: input.session.deviceName,
+    userId: input.subject.id
+  };
+}
+
+export async function runEnterpriseDemoSessionCreationWorkflow<
+  Actor extends EnterpriseDemoSessionActor
+>(input: {
+  context: EnterpriseDemoSessionRequestContext;
+  dependencies: EnterpriseDemoSessionWorkflowDependencies<Actor>;
+  request: CreateEnterpriseDemoSessionInput;
+}): Promise<EnterpriseAuthResult> {
+  if (process.env.NODE_ENV === "production" || process.env.ALLOW_DEMO_GENERATION === "false") {
+    throw new EnterpriseRepositoryError(403, "Demo session creation is disabled.");
+  }
+
+  const currentState = await input.dependencies.loadState();
+  const subject = resolveEnterpriseDemoSessionSubject({
+    contextTenantId: input.context.tenantId,
+    isActiveStudentAccount: input.dependencies.isActiveStudentAccount,
+    request: input.request,
+    snapshot: currentState.snapshot
+  });
+  const blockReason = input.dependencies.sessionPolicyBlockReason(currentState.snapshot, subject);
+
+  if (blockReason) {
+    await input.dependencies.recordBlockedSessionAttempt({
+      snapshot: currentState.snapshot,
+      context: input.context,
+      subject,
+      reason: blockReason,
+      source: "demo"
+    });
+    throw new EnterpriseRepositoryError(409, blockReason);
+  }
+
+  let createdSession: EnterpriseSession | undefined;
+  const state = await input.dependencies.updateState((stateToUpdate) => {
+    const liveSubject = resolveEnterpriseDemoSessionSubject({
+      contextTenantId: input.context.tenantId,
+      isActiveStudentAccount: input.dependencies.isActiveStudentAccount,
+      request: input.request,
+      snapshot: stateToUpdate.snapshot
+    });
+    const liveBlockReason = input.dependencies.sessionPolicyBlockReason(
+      stateToUpdate.snapshot,
+      liveSubject
+    );
+
+    if (liveBlockReason) {
+      throw new EnterpriseRepositoryError(409, liveBlockReason);
+    }
+
+    const session = input.dependencies.createSessionRecord(
+      input.context,
+      liveSubject,
+      input.request.deviceName
+    );
+    const actor = input.dependencies.actorFromSessionSubject(
+      input.context,
+      liveSubject,
+      session.id
+    );
+    createdSession = session;
+
+    return {
+      ...stateToUpdate,
+      snapshot: applyEnterpriseDemoSessionSnapshotPatch(stateToUpdate.snapshot, session),
+      auditLog: [
+        input.dependencies.createAuditLogEntry(
+          actor,
+          "session.created",
+          "session",
+          session.id,
+          enterpriseDemoSessionCreatedAuditMetadata({
+            session,
+            subject: liveSubject
+          })
+        ),
+        ...stateToUpdate.auditLog
+      ]
+    };
+  });
+
+  if (!createdSession) {
+    throw new EnterpriseRepositoryError(500, "Demo session was not created.");
+  }
+
+  return {
+    snapshot: state.snapshot,
+    session: createdSession
+  };
+}

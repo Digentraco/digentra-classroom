@@ -1,0 +1,296 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { enterpriseSnapshot } from "../../src/features/enterprise/mockEnterpriseData";
+import type {
+  AuditLogEntry,
+  CompliancePolicyRule,
+  EnterpriseSnapshot,
+  PolicyDecision
+} from "../../src/features/enterprise/types";
+import {
+  applyEnterprisePolicyDecision,
+  createPolicyViolation,
+  evaluatePolicyDecision,
+  type PolicyDecisionActor
+} from "./enterprisePolicyDecision";
+import type { EnterpriseStateFile } from "./enterpriseStateTypes";
+
+const now = new Date("2026-06-15T12:00:00.000Z");
+
+function clone<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T;
+}
+
+function snapshot(overrides: Partial<EnterpriseSnapshot> = {}): EnterpriseSnapshot {
+  return {
+    ...clone(enterpriseSnapshot),
+    ...overrides
+  };
+}
+
+function actor(overrides: Partial<PolicyDecisionActor> = {}): PolicyDecisionActor {
+  return {
+    id: "actor_unit",
+    name: "Unit Teacher",
+    requestId: "request_unit",
+    roles: ["teacher"],
+    tenantId: "tenant_unit",
+    ...overrides
+  };
+}
+
+function rule(overrides: Partial<CompliancePolicyRule> = {}): CompliancePolicyRule {
+  return {
+    action: "assignment.deliver",
+    description: "Unit policy rule",
+    effect: "block",
+    id: "policy_unit",
+    name: "Unit policy",
+    severity: "critical",
+    status: "enabled",
+    tenantId: "tenant_unit",
+    ...overrides
+  };
+}
+
+function auditEntry(input: {
+  actor: PolicyDecisionActor;
+  action: AuditLogEntry["action"];
+  entityType: AuditLogEntry["entityType"];
+  entityId?: string;
+  metadata?: AuditLogEntry["metadata"];
+}): AuditLogEntry {
+  return {
+    id: "audit_unit",
+    tenantId: input.actor.tenantId,
+    actorId: input.actor.id,
+    actorName: input.actor.name,
+    actorRoles: input.actor.roles,
+    action: input.action,
+    entityType: input.entityType,
+    entityId: input.entityId,
+    createdAt: now.toISOString(),
+    requestId: input.actor.requestId,
+    metadata: input.metadata
+  };
+}
+
+describe("enterprise policy decision", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(now);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("requires approval for school-wide sharing when tenant policy enforces review", () => {
+    const decision = evaluatePolicyDecision(
+      snapshot({
+        compliancePolicies: [
+          rule({
+            action: "resource.share",
+            effect: "require_approval",
+            id: "policy_share_review",
+            organizationUnitIds: ["school_unit"],
+            severity: "warning"
+          })
+        ],
+        securityPolicy: {
+          ...enterpriseSnapshot.securityPolicy,
+          requireApprovalBeforeSharing: true
+        }
+      }),
+      actor(),
+      "resource.share",
+      {
+        entityType: "resource",
+        organizationUnitId: "school_unit"
+      }
+    );
+
+    expect(decision).toMatchObject({
+      action: "resource.share",
+      allowed: false,
+      createdAt: now.toISOString(),
+      effect: "require_approval",
+      requiresApproval: true,
+      ruleIds: ["policy_share_review"]
+    });
+    expect(decision.reasons).toContain(
+      "Tenant policy requires curriculum approval before school-wide sharing."
+    );
+  });
+
+  it("blocks student self-access when tenant policy disables it", () => {
+    const decision = evaluatePolicyDecision(
+      snapshot({
+        securityPolicy: {
+          ...enterpriseSnapshot.securityPolicy,
+          allowStudentSelfAccess: false
+        }
+      }),
+      actor({ roles: ["student"] }),
+      "student.access",
+      {
+        entityType: "student",
+        entityId: "student_unit"
+      }
+    );
+
+    expect(decision).toMatchObject({
+      action: "student.access",
+      allowed: false,
+      effect: "block",
+      requiresApproval: false
+    });
+    expect(decision.reasons).toEqual(["Student self-access is disabled for this tenant."]);
+  });
+
+  it("creates a critical violation from the matching blocking policy rule", () => {
+    const currentSnapshot = snapshot({
+      compliancePolicies: [
+        rule({
+          id: "policy_delivery_resource_required",
+          organizationUnitIds: ["school_unit"],
+          severity: "critical"
+        })
+      ],
+      securityPolicy: {
+        ...enterpriseSnapshot.securityPolicy,
+        allowStudentSelfAccess: true,
+        requireApprovalBeforeSharing: false
+      }
+    });
+    const decision = evaluatePolicyDecision(
+      currentSnapshot,
+      actor(),
+      "assignment.deliver",
+      {
+        entityType: "assignment",
+        entityId: "assignment_unit",
+        hasResource: false,
+        organizationUnitId: "school_unit"
+      }
+    );
+    const violation = createPolicyViolation(decision, currentSnapshot);
+
+    expect(decision).toMatchObject({
+      effect: "block",
+      ruleIds: ["policy_delivery_resource_required"]
+    });
+    expect(violation).toMatchObject({
+      action: "assignment.deliver",
+      decisionId: decision.id,
+      entityId: "assignment_unit",
+      severity: "critical",
+      status: "open"
+    });
+    expect(violation.reasons).toEqual([
+      "Assignment must include an attached resource before student delivery."
+    ]);
+  });
+
+  it("does not attach out-of-scope policy rule ids to generated decisions", () => {
+    const decision = evaluatePolicyDecision(
+      snapshot({
+        compliancePolicies: [
+          rule({
+            action: "resource.share",
+            effect: "require_approval",
+            id: "policy_other_school",
+            organizationUnitIds: ["other_school"],
+            severity: "warning"
+          })
+        ],
+        securityPolicy: {
+          ...enterpriseSnapshot.securityPolicy,
+          requireApprovalBeforeSharing: true
+        }
+      }),
+      actor(),
+      "resource.share",
+      {
+        entityType: "resource",
+        organizationUnitId: "school_unit"
+      }
+    );
+
+    expect(decision.effect).toBe("require_approval");
+    expect(decision.ruleIds).toEqual([]);
+  });
+
+  it("records applied blocking decisions with violation and audit metadata", async () => {
+    let state: EnterpriseStateFile = {
+      schemaVersion: 1,
+      updatedAt: now.toISOString(),
+      snapshot: snapshot({
+        compliancePolicies: [
+          rule({
+            id: "policy_delivery_resource_required",
+            organizationUnitIds: ["school_unit"],
+            severity: "critical"
+          })
+        ],
+        policyDecisions: [],
+        policyViolations: [],
+        securityPolicy: {
+          ...enterpriseSnapshot.securityPolicy,
+          allowStudentSelfAccess: true,
+          requireApprovalBeforeSharing: false
+        }
+      }),
+      auditLog: []
+    };
+    const policyActor = actor();
+
+    const decision = await applyEnterprisePolicyDecision({
+      action: "assignment.deliver",
+      actor: policyActor,
+      context: {
+        entityType: "assignment",
+        entityId: "assignment_unit",
+        hasResource: false,
+        organizationUnitId: "school_unit"
+      },
+      dependencies: {
+        createAuditLogEntry: (
+          entryActor,
+          action,
+          entityType,
+          entityId,
+          metadata
+        ) => auditEntry({ actor: entryActor, action, entityType, entityId, metadata }),
+        loadState: async () => state,
+        updateState: async (mutator) => {
+          state = mutator(state);
+          return state;
+        }
+      }
+    });
+
+    expect(decision.effect).toBe("block");
+    expect(state.snapshot.policyDecisions[0]).toMatchObject<Partial<PolicyDecision>>({
+      id: decision.id,
+      action: "assignment.deliver",
+      entityId: "assignment_unit"
+    });
+    expect(state.snapshot.policyViolations[0]).toMatchObject({
+      decisionId: decision.id,
+      severity: "critical",
+      status: "open"
+    });
+    expect(state.auditLog[0]).toMatchObject({
+      action: "policy.decision.recorded",
+      entityId: decision.id,
+      metadata: {
+        action: "assignment.deliver",
+        allowed: false,
+        effect: "block",
+        entityId: "assignment_unit",
+        entityType: "assignment",
+        ruleIds: "policy_delivery_resource_required"
+      }
+    });
+  });
+});

@@ -1,0 +1,20 @@
+services:
+  postgres:
+    image: postgres:16
+    container_name: digentra-classroom-postgres
+    environment:
+      POSTGRES_DB: digentra_classroom
+      POSTGRES_USER: digentra
+      POSTGRES_PASSWORD: digentra
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U digentra -d digentra_classroom"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    ports:
+      - "5432:5432"
+    volumes:
+      - digentra_classroom_postgres:/var/lib/postgresql/data
+
+volumes:
+  digentra_classroom_postgres:

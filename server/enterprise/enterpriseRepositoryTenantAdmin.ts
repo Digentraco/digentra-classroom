@@ -1,0 +1,289 @@
+import type {
+  CreateClassroomInput,
+  CreateOrganizationUnitInput,
+  CreateStudentInput,
+  CreateTeacherSeatInput,
+  EnterpriseSnapshot,
+  EvaluateSsoClaimsInput,
+  SsoClaimsEvaluation,
+  UpdateOrganizationUnitInput,
+  UpdateRolePermissionsInput,
+  UpdateSchoolBrandingInput,
+  UpdateSsoInput,
+  UpdateTenantExportPolicyInput,
+  UpdateTenantPlanInput,
+  UpdateTenantSecurityInput,
+  UpdateUserRolesInput,
+  UpsertSsoClaimMappingInput,
+  WorkspaceMode
+} from "../../src/features/enterprise/types";
+import type { EnterpriseActor } from "./enterpriseActor";
+import { runClassroomGroupCreationWorkflow } from "./enterpriseClassroomGroupMutation";
+import {
+  runOrganizationUnitCreationWorkflow,
+  runOrganizationUnitUpdateWorkflow
+} from "./enterpriseOrganizationUnitMutation";
+import {
+  runRolePermissionsUpdateWorkflow,
+  runUserRolesUpdateWorkflow
+} from "./enterpriseRbacMutation";
+import {
+  assertOrganizationPlanCapacity,
+  assertStaffSeatCapacity,
+  assertStudentCapacity,
+  assertTenantScoped,
+  createAuditLogEntry,
+  loadState,
+  updateState
+} from "./enterpriseRepositoryKernel";
+import { resolveOrganizationUnitId } from "./enterpriseSnapshotScope";
+import {
+  runSsoClaimsEvaluationWorkflow,
+  runSsoClaimMappingUpsertWorkflow
+} from "./enterpriseSsoClaimMappingMutation";
+import { runSsoConfigurationUpdateWorkflow } from "./enterpriseSsoConfigurationMutation";
+import { runStudentAccountCreationWorkflow } from "./enterpriseStudentAccountMutation";
+import { runTeacherSeatInvitationWorkflow } from "./enterpriseTeacherSeatMutation";
+import { runTenantExportPolicyUpdateWorkflow } from "./enterpriseTenantExportPolicyMutation";
+import { runTenantPlanUpdateWorkflow } from "./enterpriseTenantPlanMutation";
+import { runTenantSecurityPolicyUpdateWorkflow } from "./enterpriseTenantSecurityPolicyMutation";
+import {
+  runSchoolBrandingUpdateWorkflow,
+  runWorkspaceModeUpdateWorkflow
+} from "./enterpriseWorkspaceSettingsMutation";
+
+export async function updateWorkspaceMode(
+  mode: WorkspaceMode,
+  actor: EnterpriseActor
+): Promise<EnterpriseSnapshot> {
+  return runWorkspaceModeUpdateWorkflow({
+    actor,
+    dependencies: {
+      assertTenantScoped,
+      createAuditLogEntry,
+      updateState
+    },
+    mode
+  });
+}
+
+export async function updateSsoConfiguration(
+  input: UpdateSsoInput,
+  actor: EnterpriseActor
+): Promise<EnterpriseSnapshot> {
+  return runSsoConfigurationUpdateWorkflow({
+    actor,
+    dependencies: {
+      assertTenantScoped,
+      createAuditLogEntry,
+      updateState
+    },
+    request: input
+  });
+}
+
+export async function upsertSsoClaimMapping(
+  input: UpsertSsoClaimMappingInput,
+  actor: EnterpriseActor
+): Promise<EnterpriseSnapshot> {
+  return runSsoClaimMappingUpsertWorkflow({
+    actor,
+    dependencies: {
+      assertTenantScoped,
+      createAuditLogEntry,
+      updateState
+    },
+    request: input
+  });
+}
+
+export async function evaluateSsoClaims(
+  input: EvaluateSsoClaimsInput,
+  actor: EnterpriseActor
+): Promise<SsoClaimsEvaluation> {
+  return runSsoClaimsEvaluationWorkflow({
+    actor,
+    dependencies: {
+      assertTenantScoped,
+      createAuditLogEntry,
+      loadState,
+      updateState
+    },
+    request: input
+  });
+}
+
+export async function updateTenantSecurityPolicy(
+  input: UpdateTenantSecurityInput,
+  actor: EnterpriseActor
+): Promise<EnterpriseSnapshot> {
+  return runTenantSecurityPolicyUpdateWorkflow({
+    actor,
+    dependencies: {
+      createAuditLogEntry,
+      updateState
+    },
+    request: input
+  });
+}
+
+export async function updateTenantPlan(
+  input: UpdateTenantPlanInput,
+  actor: EnterpriseActor
+): Promise<EnterpriseSnapshot> {
+  return runTenantPlanUpdateWorkflow({
+    actor,
+    dependencies: {
+      createAuditLogEntry,
+      loadState,
+      updateState
+    },
+    request: input
+  });
+}
+
+export async function updateSchoolBranding(
+  input: UpdateSchoolBrandingInput,
+  actor: EnterpriseActor
+): Promise<EnterpriseSnapshot> {
+  return runSchoolBrandingUpdateWorkflow({
+    actor,
+    dependencies: {
+      assertTenantScoped,
+      createAuditLogEntry,
+      updateState
+    },
+    request: input
+  });
+}
+
+export async function updateTenantExportPolicy(
+  input: UpdateTenantExportPolicyInput,
+  actor: EnterpriseActor
+): Promise<EnterpriseSnapshot> {
+  return runTenantExportPolicyUpdateWorkflow({
+    actor,
+    dependencies: {
+      assertTenantScoped,
+      createAuditLogEntry,
+      updateState
+    },
+    request: input
+  });
+}
+
+export async function createOrganizationUnit(
+  input: CreateOrganizationUnitInput,
+  actor: EnterpriseActor
+): Promise<EnterpriseSnapshot> {
+  return runOrganizationUnitCreationWorkflow({
+    actor,
+    dependencies: {
+      assertOrganizationPlanCapacity,
+      assertTenantScoped,
+      createAuditLogEntry,
+      loadState,
+      updateState
+    },
+    request: input
+  });
+}
+
+export async function updateOrganizationUnit(
+  input: UpdateOrganizationUnitInput,
+  actor: EnterpriseActor
+): Promise<EnterpriseSnapshot> {
+  return runOrganizationUnitUpdateWorkflow({
+    actor,
+    dependencies: {
+      assertOrganizationPlanCapacity,
+      assertTenantScoped,
+      createAuditLogEntry,
+      loadState,
+      updateState
+    },
+    request: input
+  });
+}
+
+export async function updateRolePermissions(
+  input: UpdateRolePermissionsInput,
+  actor: EnterpriseActor
+): Promise<EnterpriseSnapshot> {
+  return runRolePermissionsUpdateWorkflow({
+    actor,
+    dependencies: {
+      createAuditLogEntry,
+      updateState
+    },
+    request: input
+  });
+}
+
+export async function updateUserRoles(
+  input: UpdateUserRolesInput,
+  actor: EnterpriseActor
+): Promise<EnterpriseSnapshot> {
+  return runUserRolesUpdateWorkflow({
+    actor,
+    dependencies: {
+      assertTenantScoped,
+      createAuditLogEntry,
+      loadState,
+      updateState
+    },
+    request: input
+  });
+}
+
+export async function inviteTeacherSeat(
+  input: CreateTeacherSeatInput,
+  actor: EnterpriseActor
+): Promise<EnterpriseSnapshot> {
+  return runTeacherSeatInvitationWorkflow({
+    actor,
+    dependencies: {
+      assertStaffSeatCapacity,
+      createAuditLogEntry,
+      loadState,
+      resolveOrganizationUnitId,
+      updateState
+    },
+    request: input
+  });
+}
+
+export async function createClassroomGroup(
+  input: CreateClassroomInput,
+  actor: EnterpriseActor
+): Promise<EnterpriseSnapshot> {
+  return runClassroomGroupCreationWorkflow({
+    actor,
+    dependencies: {
+      assertTenantScoped,
+      createAuditLogEntry,
+      loadState,
+      resolveOrganizationUnitId,
+      updateState
+    },
+    request: input
+  });
+}
+
+export async function createStudentAccount(
+  input: CreateStudentInput,
+  actor: EnterpriseActor
+): Promise<EnterpriseSnapshot> {
+  return runStudentAccountCreationWorkflow({
+    actor,
+    dependencies: {
+      assertStudentCapacity,
+      assertTenantScoped,
+      createAuditLogEntry,
+      loadState,
+      resolveOrganizationUnitId,
+      updateState
+    },
+    request: input
+  });
+}

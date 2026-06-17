@@ -1,0 +1,345 @@
+import { Request } from "express";
+import {
+  EnterprisePermission,
+  EnterpriseRole,
+  EnterpriseSession,
+  EnterpriseSnapshot
+} from "../../src/features/enterprise/types";
+import type { EnterpriseActor } from "./enterpriseActor";
+
+const enterpriseRoles: EnterpriseRole[] = [
+  "owner",
+  "school_admin",
+  "curriculum_lead",
+  "teacher",
+  "student",
+  "reviewer"
+];
+
+const requireTenantHeader =
+  process.env.REQUIRE_TENANT_HEADER === "true" || process.env.NODE_ENV === "production";
+const requireEnterpriseSession =
+  process.env.REQUIRE_ENTERPRISE_SESSION === "true" || process.env.NODE_ENV === "production";
+const allowRoleOverride =
+  process.env.ALLOW_ROLE_OVERRIDE === "true" && process.env.NODE_ENV !== "production";
+
+export class AuthorizationError extends Error {
+  constructor(
+    public readonly status: number,
+    message: string
+  ) {
+    super(message);
+    this.name = "AuthorizationError";
+  }
+}
+
+function isEnterpriseRole(value: string | undefined): value is EnterpriseRole {
+  return !!value && enterpriseRoles.includes(value as EnterpriseRole);
+}
+
+function requestId(request: Request): string {
+  return request.header("x-digentra-request-id")?.trim() || `req_${Date.now()}`;
+}
+
+function requestIpAddress(request: Request): string | undefined {
+  const forwardedFor = request.header("x-forwarded-for")?.split(",")[0]?.trim();
+  return forwardedFor || request.ip || undefined;
+}
+
+function resolveRequestTenantId(snapshot: EnterpriseSnapshot, request: Request): string {
+  const tenantId = request.header("x-digentra-tenant-id")?.trim();
+
+  if (!tenantId) {
+    if (requireTenantHeader) {
+      throw new AuthorizationError(400, "Tenant header is required for enterprise requests.");
+    }
+
+    return snapshot.tenant.id;
+  }
+
+  if (tenantId !== snapshot.tenant.id) {
+    throw new AuthorizationError(403, "Request tenant does not match this enterprise workspace.");
+  }
+
+  return tenantId;
+}
+
+export function getEnterpriseRequestContext(snapshot: EnterpriseSnapshot, request: Request) {
+  return {
+    tenantId: resolveRequestTenantId(snapshot, request),
+    requestId: requestId(request),
+    ipAddress: requestIpAddress(request),
+    userAgent: request.header("user-agent") || undefined
+  };
+}
+
+function resolveRoleOverride(request: Request): EnterpriseRole | undefined {
+  const roleOverride = request.header("x-digentra-role")?.trim();
+
+  if (!roleOverride) {
+    return undefined;
+  }
+
+  if (!allowRoleOverride) {
+    throw new AuthorizationError(403, "Role override headers are disabled for this environment.");
+  }
+
+  if (!isEnterpriseRole(roleOverride)) {
+    throw new AuthorizationError(400, "Role override header is not a recognized enterprise role.");
+  }
+
+  return roleOverride;
+}
+
+function applyRoleOverride(
+  actor: EnterpriseActor,
+  roleOverride?: EnterpriseRole
+): EnterpriseActor {
+  if (!roleOverride) {
+    return actor;
+  }
+
+  if (!actor.roles.includes(roleOverride)) {
+    throw new AuthorizationError(403, "Role override cannot grant a role the actor does not already hold.");
+  }
+
+  return {
+    ...actor,
+    roles: [roleOverride],
+    roleOverride
+  };
+}
+
+function enrichActorFromRequest(
+  actor: EnterpriseActor,
+  request: Request
+): EnterpriseActor {
+  return {
+    ...actor,
+    requestId: requestId(request),
+    ipAddress: requestIpAddress(request),
+    userAgent: request.header("user-agent") || undefined
+  };
+}
+
+function assertActorEmailDomain(snapshot: EnterpriseSnapshot, actor: EnterpriseActor): void {
+  if (!actor.email || actor.roles.includes("student")) {
+    return;
+  }
+
+  const emailDomain = actor.email.split("@")[1]?.toLowerCase();
+
+  if (
+    emailDomain &&
+    snapshot.securityPolicy.allowedEmailDomains.length &&
+    !snapshot.securityPolicy.allowedEmailDomains.includes(emailDomain)
+  ) {
+    throw new AuthorizationError(403, "Actor email domain is not allowed for this tenant.");
+  }
+}
+
+function assertTenantStatus(snapshot: EnterpriseSnapshot, actor: EnterpriseActor): void {
+  if (snapshot.tenant.status !== "suspended") {
+    return;
+  }
+
+  if (!actor.roles.includes("owner")) {
+    throw new AuthorizationError(423, "This tenant is suspended.");
+  }
+}
+
+function readValidatedSession(
+  snapshot: EnterpriseSnapshot,
+  request: Request,
+  expectedUserId?: string
+): EnterpriseSession | undefined {
+  const sessionId = request.header("x-digentra-session-id")?.trim();
+
+  if (!sessionId) {
+    return undefined;
+  }
+
+  const session = snapshot.sessions.find((item) => item.id === sessionId);
+  const isExpired = session ? new Date(session.expiresAt).getTime() <= Date.now() : false;
+
+  if (
+    !session ||
+    (expectedUserId && session.userId !== expectedUserId) ||
+    session.status !== "active" ||
+    isExpired ||
+    (session.tenantId && session.tenantId !== resolveRequestTenantId(snapshot, request))
+  ) {
+    throw new AuthorizationError(401, "Enterprise session is not active.");
+  }
+
+  return session;
+}
+
+function actorFromUserId(
+  snapshot: EnterpriseSnapshot,
+  userId: string | undefined,
+  tenantId: string,
+  session?: EnterpriseSession
+): EnterpriseActor {
+  const resolvedUserId = userId || snapshot.user.id;
+
+  if (resolvedUserId === snapshot.user.id) {
+    return {
+      id: snapshot.user.id,
+      tenantId,
+      name: snapshot.user.name,
+      email: snapshot.user.email,
+      roles: session?.roles ?? snapshot.user.roles,
+      sessionId: session?.id
+    };
+  }
+
+  const teacher = snapshot.teachers.find((item) => item.id === resolvedUserId);
+
+  if (teacher) {
+    if (teacher.tenantId && teacher.tenantId !== tenantId) {
+      throw new AuthorizationError(401, "Enterprise actor was not recognized.");
+    }
+
+    if (teacher.status !== "active") {
+      throw new AuthorizationError(401, "Enterprise actor is not active.");
+    }
+
+    return {
+      id: teacher.id,
+      tenantId,
+      name: teacher.name,
+      email: teacher.email,
+      roles: session?.roles ?? teacher.roles,
+      organizationUnitId: teacher.organizationUnitId,
+      sessionId: session?.id
+    };
+  }
+
+  const student = snapshot.students.find((item) => item.id === resolvedUserId);
+
+  if (!student) {
+    throw new AuthorizationError(401, "Enterprise actor was not recognized.");
+  }
+
+  if (student.tenantId && student.tenantId !== tenantId) {
+    throw new AuthorizationError(401, "Enterprise actor was not recognized.");
+  }
+
+  if (student.status !== "active") {
+    throw new AuthorizationError(401, "Enterprise actor is not active.");
+  }
+
+  return {
+    id: student.id,
+    tenantId,
+    name: student.name,
+    roles: session?.roles ?? ["student"],
+    organizationUnitId: student.organizationUnitId,
+    sessionId: session?.id
+  };
+}
+
+function isStaffActor(actor: EnterpriseActor): boolean {
+  return actor.roles.some((role) => role !== "student");
+}
+
+function assertSsoSessionEnforcement(snapshot: EnterpriseSnapshot, actor: EnterpriseActor): void {
+  if (!requireEnterpriseSession) {
+    return;
+  }
+
+  const staffActor = isStaffActor(actor);
+
+  if (staffActor && snapshot.sso.enforcedForStaff && !actor.sessionId) {
+    throw new AuthorizationError(401, "Staff SSO enforcement requires an active enterprise session.");
+  }
+
+  if (!staffActor && snapshot.sso.enforcedForStudents && !actor.sessionId) {
+    throw new AuthorizationError(401, "Student SSO enforcement requires an active enterprise session.");
+  }
+}
+
+export function resolveEnterpriseActor(
+  snapshot: EnterpriseSnapshot,
+  request: Request
+): EnterpriseActor {
+  const userId = request.header("x-digentra-user-id")?.trim();
+  const tenantId = resolveRequestTenantId(snapshot, request);
+  const roleOverride = resolveRoleOverride(request);
+  let actor: EnterpriseActor;
+
+  if (requireEnterpriseSession) {
+    const session = readValidatedSession(snapshot, request);
+
+    if (!session) {
+      throw new AuthorizationError(401, "Enterprise session is required.");
+    }
+
+    if (userId && userId !== session.userId) {
+      throw new AuthorizationError(401, "Enterprise session does not match requested actor.");
+    }
+
+    actor = actorFromUserId(snapshot, session.userId, tenantId, session);
+  } else {
+    actor = actorFromUserId(snapshot, userId, tenantId);
+
+    const session = readValidatedSession(snapshot, request, actor.id);
+    if (session) {
+      actor = actorFromUserId(snapshot, actor.id, tenantId, session);
+    }
+  }
+
+  const scopedActor = applyRoleOverride(actor, roleOverride);
+  const enrichedActor = enrichActorFromRequest(scopedActor, request);
+  assertActorEmailDomain(snapshot, enrichedActor);
+  assertTenantStatus(snapshot, enrichedActor);
+  assertSsoSessionEnforcement(snapshot, enrichedActor);
+  return enrichedActor;
+}
+
+export function assertEnterpriseRole(
+  actor: EnterpriseActor,
+  allowedRoles: EnterpriseRole[]
+): void {
+  const isAllowed = actor.roles.some((role) => allowedRoles.includes(role));
+
+  if (!isAllowed) {
+    throw new AuthorizationError(403, "Actor does not have access to this enterprise action.");
+  }
+}
+
+export function assertEnterprisePermission(
+  snapshot: EnterpriseSnapshot,
+  actor: EnterpriseActor,
+  permission: EnterprisePermission
+): void {
+  const isAllowed = actor.roles.some((role) => {
+    const matrixItem = snapshot.rolePermissions.find((item) => item.role === role);
+    return matrixItem?.permissions.includes(permission);
+  });
+
+  if (!isAllowed) {
+    throw new AuthorizationError(403, `Actor is missing ${permission} permission.`);
+  }
+}
+
+export function getAuthorizedEnterpriseActor(
+  snapshot: EnterpriseSnapshot,
+  request: Request,
+  allowedRoles: EnterpriseRole[]
+): EnterpriseActor {
+  const actor = resolveEnterpriseActor(snapshot, request);
+  assertEnterpriseRole(actor, allowedRoles);
+  return actor;
+}
+
+export function getEnterpriseActorWithPermission(
+  snapshot: EnterpriseSnapshot,
+  request: Request,
+  permission: EnterprisePermission
+): EnterpriseActor {
+  const actor = resolveEnterpriseActor(snapshot, request);
+  assertEnterprisePermission(snapshot, actor, permission);
+  return actor;
+}

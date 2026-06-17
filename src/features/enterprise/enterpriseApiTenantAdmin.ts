@@ -1,0 +1,226 @@
+import { API_BASE_URL } from "@/config/appConfig";
+import { runLocalEnterpriseUserDeprovisioning } from "./enterpriseLocalUserDeprovisioning";
+import { runLocalTenantPlanUpdate } from "./enterpriseLocalTenantPlanUpdate";
+import {
+  runLocalOrganizationUnitCreation,
+  runLocalOrganizationUnitUpdate
+} from "./enterpriseLocalOrganizationUnits";
+import { runLocalUserRolesUpdate } from "./enterpriseLocalUserRolesUpdate";
+import {
+  enterpriseFetch,
+  enterpriseHeaders
+} from "./enterpriseApiRuntime";
+import {
+  commitLocalEnterpriseState,
+  localEnterpriseState
+} from "./enterpriseApiLocalState";
+import {
+  runLocalSchoolBrandingUpdate,
+  runLocalWorkspaceModeUpdate
+} from "./enterpriseLocalSettingsUpdates";
+import { withEnterpriseSnapshotDefaults } from "./enterpriseLocalSnapshotDefaults";
+import {
+  parseEnterpriseResultWithSnapshot,
+  parseEnterpriseSnapshotResponse
+} from "./enterpriseApiResponse";
+import { createLocalAuditLogEntry } from "./enterpriseLocalAuditLogEntry";
+import { buildUpdateUserRolesRequestBody } from "./enterpriseRbacRequest";
+import { buildDeprovisionEnterpriseUserRequestBody } from "./enterpriseUserDeprovisioningRequest";
+import { buildUpdateWorkspaceModeRequestBody } from "./enterpriseWorkspaceRequest";
+import type {
+  CreateOrganizationUnitInput,
+  DeprovisionEnterpriseUserInput,
+  DeprovisionEnterpriseUserResult,
+  EnterpriseSnapshot,
+  UpdateOrganizationUnitInput,
+  UpdateSchoolBrandingInput,
+  UpdateTenantPlanInput,
+  UpdateUserRolesInput,
+  WorkspaceMode
+} from "./types";
+
+export async function updateEnterpriseSchoolBranding(
+  input: UpdateSchoolBrandingInput
+): Promise<EnterpriseSnapshot> {
+  if (!API_BASE_URL) {
+    const result = runLocalSchoolBrandingUpdate({
+      input,
+      snapshot: localEnterpriseState.snapshot,
+      auditLog: localEnterpriseState.auditLog,
+      createAuditLogEntry: createLocalAuditLogEntry
+    });
+    commitLocalEnterpriseState(result);
+
+    return localEnterpriseState.snapshot;
+  }
+
+  const response = await enterpriseFetch(`${API_BASE_URL}/api/enterprise/branding`, {
+    method: "PATCH",
+    headers: enterpriseHeaders(true),
+    body: JSON.stringify(input)
+  });
+
+  return parseEnterpriseSnapshotResponse(response);
+}
+
+export async function updateEnterpriseWorkspaceMode(
+  mode: WorkspaceMode
+): Promise<EnterpriseSnapshot> {
+  if (!API_BASE_URL) {
+    const result = runLocalWorkspaceModeUpdate({
+      input: mode,
+      snapshot: localEnterpriseState.snapshot,
+      auditLog: localEnterpriseState.auditLog,
+      createAuditLogEntry: createLocalAuditLogEntry
+    });
+    commitLocalEnterpriseState(result);
+
+    return localEnterpriseState.snapshot;
+  }
+
+  const response = await enterpriseFetch(`${API_BASE_URL}/api/enterprise/workspace-mode`, {
+    method: "POST",
+    headers: enterpriseHeaders(true),
+    body: JSON.stringify(buildUpdateWorkspaceModeRequestBody(mode))
+  });
+
+  return parseEnterpriseSnapshotResponse(response);
+}
+
+export async function updateEnterpriseTenantPlan(
+  input: UpdateTenantPlanInput
+): Promise<EnterpriseSnapshot> {
+  if (!API_BASE_URL) {
+    const result = runLocalTenantPlanUpdate({
+      input,
+      snapshot: localEnterpriseState.snapshot,
+      auditLog: localEnterpriseState.auditLog,
+      createAuditLogEntry: createLocalAuditLogEntry
+    });
+    commitLocalEnterpriseState(result);
+
+    return localEnterpriseState.snapshot;
+  }
+
+  const response = await enterpriseFetch(`${API_BASE_URL}/api/enterprise/billing/plan`, {
+    method: "PATCH",
+    headers: enterpriseHeaders(true),
+    body: JSON.stringify(input)
+  });
+
+  return parseEnterpriseSnapshotResponse(response);
+}
+
+export async function createEnterpriseOrganizationUnit(
+  input: CreateOrganizationUnitInput
+): Promise<EnterpriseSnapshot> {
+  if (!API_BASE_URL) {
+    const result = runLocalOrganizationUnitCreation({
+      input,
+      snapshot: localEnterpriseState.snapshot,
+      auditLog: localEnterpriseState.auditLog,
+      createAuditLogEntry: createLocalAuditLogEntry
+    });
+    commitLocalEnterpriseState(result);
+
+    return localEnterpriseState.snapshot;
+  }
+
+  const response = await enterpriseFetch(`${API_BASE_URL}/api/enterprise/organization-units`, {
+    method: "POST",
+    headers: enterpriseHeaders(true),
+    body: JSON.stringify(input)
+  });
+
+  return parseEnterpriseSnapshotResponse(response);
+}
+
+export async function updateEnterpriseOrganizationUnit(
+  input: UpdateOrganizationUnitInput
+): Promise<EnterpriseSnapshot> {
+  if (!API_BASE_URL) {
+    const result = runLocalOrganizationUnitUpdate({
+      input,
+      snapshot: localEnterpriseState.snapshot,
+      auditLog: localEnterpriseState.auditLog,
+      createAuditLogEntry: createLocalAuditLogEntry
+    });
+    commitLocalEnterpriseState(result);
+
+    return localEnterpriseState.snapshot;
+  }
+
+  const response = await enterpriseFetch(
+    `${API_BASE_URL}/api/enterprise/organization-units/${input.id}`,
+    {
+      method: "PATCH",
+      headers: enterpriseHeaders(true),
+      body: JSON.stringify(input)
+    }
+  );
+
+  return parseEnterpriseSnapshotResponse(response);
+}
+
+export async function updateEnterpriseUserRoles(
+  input: UpdateUserRolesInput
+): Promise<EnterpriseSnapshot> {
+  if (!API_BASE_URL) {
+    const result = runLocalUserRolesUpdate({
+      input,
+      snapshot: localEnterpriseState.snapshot,
+      auditLog: localEnterpriseState.auditLog,
+      createAuditLogEntry: createLocalAuditLogEntry
+    });
+    commitLocalEnterpriseState(result);
+
+    return localEnterpriseState.snapshot;
+  }
+
+  const response = await enterpriseFetch(
+    `${API_BASE_URL}/api/enterprise/access-control/users/${input.userId}/roles`,
+    {
+      method: "PATCH",
+      headers: enterpriseHeaders(true),
+      body: JSON.stringify(buildUpdateUserRolesRequestBody(input))
+    }
+  );
+
+  return parseEnterpriseSnapshotResponse(response);
+}
+
+export async function deprovisionEnterpriseUser(
+  input: DeprovisionEnterpriseUserInput
+): Promise<DeprovisionEnterpriseUserResult> {
+  if (!API_BASE_URL) {
+    const result = runLocalEnterpriseUserDeprovisioning({
+      input,
+      snapshot: localEnterpriseState.snapshot,
+      auditLog: localEnterpriseState.auditLog,
+      createAuditLogEntry: createLocalAuditLogEntry
+    });
+    commitLocalEnterpriseState(result);
+
+    return {
+      snapshot: result.snapshot,
+      userId: result.userId,
+      userType: result.userType,
+      revokedSessionIds: result.revokedSessionIds,
+      affectedAssignmentIds: result.affectedAssignmentIds,
+      notificationId: result.notificationId
+    };
+  }
+
+  const response = await enterpriseFetch(
+    `${API_BASE_URL}/api/enterprise/users/${encodeURIComponent(input.userId)}/deprovision`,
+    {
+      method: "POST",
+      headers: enterpriseHeaders(true),
+      body: JSON.stringify(buildDeprovisionEnterpriseUserRequestBody(input))
+    }
+  );
+
+  return parseEnterpriseResultWithSnapshot<DeprovisionEnterpriseUserResult>(response, {
+    normalizeSnapshot: withEnterpriseSnapshotDefaults
+  });
+}

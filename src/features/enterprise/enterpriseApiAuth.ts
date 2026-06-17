@@ -1,0 +1,348 @@
+import { API_BASE_URL, ENTERPRISE_ACTOR_ID } from "@/config/appConfig";
+import {
+  commitLocalEnterpriseAuditLog,
+  commitLocalEnterpriseSnapshot,
+  commitLocalEnterpriseState,
+  localEnterpriseState
+} from "./enterpriseApiLocalState";
+import {
+  configureEnterpriseSessionBootstrap,
+  enterpriseFetch,
+  enterpriseHeaders,
+  persistRuntimeEnterpriseSessionId
+} from "./enterpriseApiRuntime";
+import {
+  parseEnterpriseResponse,
+  parseEnterpriseSnapshotResponse
+} from "./enterpriseApiResponse";
+import { buildEnterpriseDemoSessionRequestBody } from "./enterpriseAuthRequest";
+import {
+  LocalDemoSessionBlockedError,
+  runLocalDemoSession
+} from "./enterpriseLocalDemoSession";
+import {
+  buildLocalEnterpriseSsoReadinessSummary
+} from "./enterpriseLocalIdentityReadiness";
+import {
+  LocalInvitationSessionBlockedError,
+  runLocalInvitationAcceptance
+} from "./enterpriseLocalInvitationAcceptance";
+import { runLocalInvitationCreation } from "./enterpriseLocalInvitationCreation";
+import { runLocalInvitationRevocation } from "./enterpriseLocalInvitationRevocation";
+import { createLocalAuditLogEntry } from "./enterpriseLocalAuditLogEntry";
+import { runLocalSessionRevocation } from "./enterpriseLocalSessions";
+import { runLocalSsoClaimMappingUpsert } from "./enterpriseLocalSsoClaimMapping";
+import {
+  runLocalSsoClaimsEvaluation,
+  runLocalSsoUpdate
+} from "./enterpriseLocalSsoSecurityUpdates";
+import {
+  LocalEnterpriseSessionBlockedError,
+  runLocalEnterpriseSsoSession
+} from "./enterpriseLocalSsoSessions";
+import { withEnterpriseSnapshotDefaults } from "./enterpriseLocalSnapshotDefaults";
+import type {
+  AcceptEnterpriseInvitationInput,
+  CreateEnterpriseDemoSessionInput,
+  CreateEnterpriseInvitationInput,
+  CreateEnterpriseSsoSessionInput,
+  EnterpriseAuthResult,
+  EnterpriseSnapshot,
+  EnterpriseSsoReadinessSummary,
+  EvaluateSsoClaimsInput,
+  SsoClaimsEvaluation,
+  UpdateSsoInput,
+  UpsertSsoClaimMappingInput
+} from "./types";
+
+configureEnterpriseSessionBootstrap(async () => {
+  const response = await globalThis.fetch(`${API_BASE_URL}/api/enterprise/auth/demo-session`, {
+    method: "POST",
+    headers: enterpriseHeaders(true, { includeSession: false }),
+    body: JSON.stringify(buildEnterpriseDemoSessionRequestBody({
+      userId: ENTERPRISE_ACTOR_ID,
+      deviceName: "Digentra Classroom Web Preview"
+    }))
+  });
+  const auth = await parseEnterpriseResponse<EnterpriseAuthResult>(response, "auth");
+  persistRuntimeEnterpriseSessionId(auth.session.id);
+  commitLocalEnterpriseSnapshot(withEnterpriseSnapshotDefaults(auth.snapshot));
+  return auth.session.id;
+});
+
+export async function fetchEnterpriseSsoReadiness(): Promise<EnterpriseSsoReadinessSummary> {
+  if (!API_BASE_URL) {
+    return buildLocalEnterpriseSsoReadinessSummary({
+      snapshot: localEnterpriseState.snapshot,
+      auditLog: localEnterpriseState.auditLog
+    });
+  }
+
+  const response = await enterpriseFetch(`${API_BASE_URL}/api/enterprise/security/sso-readiness`, {
+    headers: enterpriseHeaders(true)
+  });
+
+  return parseEnterpriseResponse<EnterpriseSsoReadinessSummary>(response, "summary");
+}
+
+export async function updateEnterpriseSso(input: UpdateSsoInput): Promise<EnterpriseSnapshot> {
+  if (!API_BASE_URL) {
+    const result = runLocalSsoUpdate({
+      input,
+      snapshot: localEnterpriseState.snapshot,
+      auditLog: localEnterpriseState.auditLog,
+      createAuditLogEntry: createLocalAuditLogEntry
+    });
+    commitLocalEnterpriseState(result);
+
+    return localEnterpriseState.snapshot;
+  }
+
+  const response = await enterpriseFetch(`${API_BASE_URL}/api/enterprise/sso`, {
+    method: "PATCH",
+    headers: enterpriseHeaders(true),
+    body: JSON.stringify(input)
+  });
+
+  return parseEnterpriseSnapshotResponse(response);
+}
+
+export async function upsertEnterpriseSsoClaimMapping(
+  input: UpsertSsoClaimMappingInput
+): Promise<EnterpriseSnapshot> {
+  if (!API_BASE_URL) {
+    const result = runLocalSsoClaimMappingUpsert({
+      input,
+      snapshot: localEnterpriseState.snapshot,
+      auditLog: localEnterpriseState.auditLog,
+      createAuditLogEntry: createLocalAuditLogEntry
+    });
+    commitLocalEnterpriseState(result);
+
+    return localEnterpriseState.snapshot;
+  }
+
+  const response = await enterpriseFetch(`${API_BASE_URL}/api/enterprise/security/sso-claim-mappings`, {
+    method: "POST",
+    headers: enterpriseHeaders(true),
+    body: JSON.stringify(input)
+  });
+
+  return parseEnterpriseSnapshotResponse(response);
+}
+
+export async function evaluateEnterpriseSsoClaims(
+  input: EvaluateSsoClaimsInput
+): Promise<SsoClaimsEvaluation> {
+  if (!API_BASE_URL) {
+    const result = runLocalSsoClaimsEvaluation({
+      input,
+      snapshot: localEnterpriseState.snapshot,
+      auditLog: localEnterpriseState.auditLog,
+      createAuditLogEntry: createLocalAuditLogEntry
+    });
+    commitLocalEnterpriseAuditLog(result.auditLog);
+
+    return result.evaluation;
+  }
+
+  const response = await enterpriseFetch(`${API_BASE_URL}/api/enterprise/security/sso-claims/evaluate`, {
+    method: "POST",
+    headers: enterpriseHeaders(true),
+    body: JSON.stringify(input)
+  });
+
+  return parseEnterpriseResponse<SsoClaimsEvaluation>(response, "evaluation");
+}
+
+export async function createEnterpriseInvitation(
+  input: CreateEnterpriseInvitationInput
+): Promise<EnterpriseSnapshot> {
+  if (!API_BASE_URL) {
+    const result = runLocalInvitationCreation({
+      input,
+      snapshot: localEnterpriseState.snapshot,
+      auditLog: localEnterpriseState.auditLog,
+      createAuditLogEntry: createLocalAuditLogEntry
+    });
+    commitLocalEnterpriseState(result);
+
+    return localEnterpriseState.snapshot;
+  }
+
+  const response = await enterpriseFetch(`${API_BASE_URL}/api/enterprise/invitations`, {
+    method: "POST",
+    headers: enterpriseHeaders(true),
+    body: JSON.stringify(input)
+  });
+
+  return parseEnterpriseSnapshotResponse(response);
+}
+
+export async function revokeEnterpriseInvitation(
+  invitationId: string
+): Promise<EnterpriseSnapshot> {
+  if (!API_BASE_URL) {
+    const result = runLocalInvitationRevocation({
+      invitationId,
+      snapshot: localEnterpriseState.snapshot,
+      auditLog: localEnterpriseState.auditLog,
+      createAuditLogEntry: createLocalAuditLogEntry
+    });
+    commitLocalEnterpriseState(result);
+
+    return localEnterpriseState.snapshot;
+  }
+
+  const response = await enterpriseFetch(
+    `${API_BASE_URL}/api/enterprise/invitations/${invitationId}/revoke`,
+    {
+      method: "POST",
+      headers: enterpriseHeaders(true)
+    }
+  );
+
+  return parseEnterpriseSnapshotResponse(response);
+}
+
+export async function acceptEnterpriseInvitation(
+  input: AcceptEnterpriseInvitationInput
+): Promise<EnterpriseAuthResult> {
+  if (!API_BASE_URL) {
+    try {
+      const result = runLocalInvitationAcceptance({
+        input,
+        snapshot: localEnterpriseState.snapshot,
+        auditLog: localEnterpriseState.auditLog,
+        createAuditLogEntry: createLocalAuditLogEntry
+      });
+      commitLocalEnterpriseState(result);
+
+      return {
+        snapshot: result.snapshot,
+        session: result.session
+      };
+    } catch (error) {
+      if (error instanceof LocalInvitationSessionBlockedError) {
+        commitLocalEnterpriseState({
+          snapshot: error.snapshot,
+          auditLog: error.auditLog
+        });
+      }
+
+      throw error;
+    }
+  }
+
+  const response = await enterpriseFetch(`${API_BASE_URL}/api/enterprise/auth/accept-invitation`, {
+    method: "POST",
+    headers: enterpriseHeaders(true),
+    body: JSON.stringify(input)
+  });
+
+  return parseEnterpriseResponse<EnterpriseAuthResult>(response, "auth");
+}
+
+export async function createEnterpriseDemoSession(
+  input: CreateEnterpriseDemoSessionInput
+): Promise<EnterpriseAuthResult> {
+  if (!API_BASE_URL) {
+    try {
+      const result = runLocalDemoSession({
+        input,
+        snapshot: localEnterpriseState.snapshot,
+        auditLog: localEnterpriseState.auditLog,
+        createAuditLogEntry: createLocalAuditLogEntry
+      });
+      commitLocalEnterpriseState(result);
+
+      return {
+        snapshot: result.snapshot,
+        session: result.session
+      };
+    } catch (error) {
+      if (error instanceof LocalDemoSessionBlockedError) {
+        commitLocalEnterpriseState({
+          snapshot: error.snapshot,
+          auditLog: error.auditLog
+        });
+      }
+
+      throw error;
+    }
+  }
+
+  const response = await enterpriseFetch(`${API_BASE_URL}/api/enterprise/auth/demo-session`, {
+    method: "POST",
+    headers: enterpriseHeaders(true),
+    body: JSON.stringify(input)
+  });
+
+  return parseEnterpriseResponse<EnterpriseAuthResult>(response, "auth");
+}
+
+export async function createEnterpriseSsoSession(
+  input: CreateEnterpriseSsoSessionInput
+): Promise<EnterpriseAuthResult> {
+  if (!API_BASE_URL) {
+    try {
+      const result = runLocalEnterpriseSsoSession({
+        input,
+        snapshot: localEnterpriseState.snapshot,
+        auditLog: localEnterpriseState.auditLog,
+        createAuditLogEntry: createLocalAuditLogEntry
+      });
+      commitLocalEnterpriseState(result);
+
+      return {
+        snapshot: result.snapshot,
+        session: result.session,
+        ssoEvaluation: result.ssoEvaluation
+      };
+    } catch (error) {
+      if (error instanceof LocalEnterpriseSessionBlockedError) {
+        commitLocalEnterpriseState({
+          snapshot: error.snapshot,
+          auditLog: error.auditLog
+        });
+      }
+
+      throw error;
+    }
+  }
+
+  const response = await enterpriseFetch(`${API_BASE_URL}/api/enterprise/auth/sso-session`, {
+    method: "POST",
+    headers: enterpriseHeaders(true, { includeSession: false }),
+    body: JSON.stringify(input)
+  });
+
+  const auth = await parseEnterpriseResponse<EnterpriseAuthResult>(response, "auth");
+  persistRuntimeEnterpriseSessionId(auth.session.id);
+  commitLocalEnterpriseSnapshot(withEnterpriseSnapshotDefaults(auth.snapshot));
+  return auth;
+}
+
+export async function revokeEnterpriseSession(sessionId: string): Promise<EnterpriseSnapshot> {
+  if (!API_BASE_URL) {
+    const result = runLocalSessionRevocation({
+      sessionId,
+      snapshot: localEnterpriseState.snapshot,
+      auditLog: localEnterpriseState.auditLog,
+      createAuditLogEntry: createLocalAuditLogEntry
+    });
+    commitLocalEnterpriseState(result);
+
+    return localEnterpriseState.snapshot;
+  }
+
+  const response = await enterpriseFetch(
+    `${API_BASE_URL}/api/enterprise/sessions/${sessionId}/revoke`,
+    {
+      method: "POST",
+      headers: enterpriseHeaders(true)
+    }
+  );
+
+  return parseEnterpriseSnapshotResponse(response);
+}

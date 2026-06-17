@@ -1,0 +1,263 @@
+import { API_BASE_URL } from "@/config/appConfig";
+import {
+  commitLocalEnterpriseState,
+  localEnterpriseState
+} from "./enterpriseApiLocalState";
+import {
+  enterpriseFetch,
+  enterpriseHeaders
+} from "./enterpriseApiRuntime";
+import {
+  parseEnterpriseResponse,
+  parseEnterpriseSnapshotResponse,
+  parseEnterpriseResultWithSnapshot
+} from "./enterpriseApiResponse";
+import { EnterpriseApiError } from "./enterpriseApiErrors";
+import { createLocalAuditLogEntry } from "./enterpriseLocalAuditLogEntry";
+import { withEnterpriseSnapshotDefaults } from "./enterpriseLocalSnapshotDefaults";
+import {
+  buildLocalTemplateLineageReport as buildLocalTemplateLineageReportFromInputs
+} from "./enterpriseLocalTemplateLineage";
+import { runLocalTemplateAssignmentPipeline } from "./enterpriseLocalTemplateAssignmentPipeline";
+import { runLocalTemplateGovernanceUpdate } from "./enterpriseLocalTemplateGovernanceUpdate";
+import { runLocalTemplatePublish } from "./enterpriseLocalTemplatePublish";
+import { runLocalTemplateUse } from "./enterpriseLocalTemplateUse";
+import { runLocalTemplateVersionCreation } from "./enterpriseLocalTemplateVersionCreation";
+import { runLocalTemplateVersionRollback } from "./enterpriseLocalTemplateVersionRollback";
+import { buildTemplateAssignmentRequestBody } from "./enterpriseTemplateAssignmentRequest";
+import {
+  buildUpdateTemplateGovernanceRequestBody,
+  buildUseTemplateRequestBody
+} from "./enterpriseTemplateGovernanceRequest";
+import {
+  buildCreateTemplateVersionRequestBody,
+  buildRollbackTemplateVersionRequestBody
+} from "./enterpriseTemplateVersionRequest";
+import type {
+  CreateTemplateVersionInput,
+  EnterpriseSnapshot,
+  PublishTemplateInput,
+  RollbackTemplateVersionInput,
+  TemplateAssignmentPipelineInput,
+  TemplateAssignmentPipelineResult,
+  TemplateLineageReport,
+  TemplateVersionMutationResult,
+  UpdateTemplateGovernanceInput,
+  UseTemplateInput
+} from "./types";
+
+export async function fetchEnterpriseTemplateLineage(
+  templateId: string
+): Promise<TemplateLineageReport> {
+  if (!API_BASE_URL) {
+    const template = localEnterpriseState.snapshot.templates.find((item) => item.id === templateId);
+
+    if (!template) {
+      throw new EnterpriseApiError("Template was not found.");
+    }
+
+    return buildLocalTemplateLineageReportFromInputs({
+      snapshot: localEnterpriseState.snapshot,
+      auditLog: localEnterpriseState.auditLog,
+      template,
+      actor: {
+        createdById: localEnterpriseState.snapshot.user.id,
+        createdByName: localEnterpriseState.snapshot.user.name
+      }
+    });
+  }
+
+  const response = await enterpriseFetch(
+    `${API_BASE_URL}/api/enterprise/templates/${encodeURIComponent(templateId)}/lineage`,
+    {
+      headers: enterpriseHeaders(true)
+    }
+  );
+  const lineage = await parseEnterpriseResponse<TemplateLineageReport>(response, "lineage");
+
+  return {
+    ...lineage,
+    template: withEnterpriseSnapshotDefaults({
+      ...localEnterpriseState.snapshot,
+      templates: [lineage.template]
+    }).templates[0]
+  };
+}
+
+export async function createEnterpriseTemplateVersion(
+  input: CreateTemplateVersionInput
+): Promise<TemplateVersionMutationResult> {
+  if (!API_BASE_URL) {
+    const result = runLocalTemplateVersionCreation({
+      input,
+      snapshot: localEnterpriseState.snapshot,
+      auditLog: localEnterpriseState.auditLog,
+      createAuditLogEntry: createLocalAuditLogEntry
+    });
+    commitLocalEnterpriseState(result);
+
+    return {
+      snapshot: result.snapshot,
+      template: result.template,
+      lineage: result.lineage
+    };
+  }
+
+  const response = await enterpriseFetch(
+    `${API_BASE_URL}/api/enterprise/templates/${encodeURIComponent(input.id)}/versions`,
+    {
+      method: "POST",
+      headers: enterpriseHeaders(true),
+      body: JSON.stringify(buildCreateTemplateVersionRequestBody(input))
+    }
+  );
+
+  return parseEnterpriseResultWithSnapshot<TemplateVersionMutationResult>(response, {
+    normalizeSnapshot: withEnterpriseSnapshotDefaults
+  });
+}
+
+export async function rollbackEnterpriseTemplateVersion(
+  input: RollbackTemplateVersionInput
+): Promise<TemplateVersionMutationResult> {
+  if (!API_BASE_URL) {
+    const result = runLocalTemplateVersionRollback({
+      input,
+      snapshot: localEnterpriseState.snapshot,
+      auditLog: localEnterpriseState.auditLog,
+      createAuditLogEntry: createLocalAuditLogEntry
+    });
+    commitLocalEnterpriseState(result);
+
+    return {
+      snapshot: result.snapshot,
+      template: result.template,
+      lineage: result.lineage,
+      approval: result.approval
+    };
+  }
+
+  const response = await enterpriseFetch(
+    `${API_BASE_URL}/api/enterprise/templates/${encodeURIComponent(input.id)}/rollback`,
+    {
+      method: "POST",
+      headers: enterpriseHeaders(true),
+      body: JSON.stringify(buildRollbackTemplateVersionRequestBody(input))
+    }
+  );
+
+  return parseEnterpriseResultWithSnapshot<TemplateVersionMutationResult>(response, {
+    normalizeSnapshot: withEnterpriseSnapshotDefaults
+  });
+}
+
+export async function createEnterpriseAssignmentFromTemplate(
+  input: TemplateAssignmentPipelineInput
+): Promise<TemplateAssignmentPipelineResult> {
+  if (!API_BASE_URL) {
+    const result = runLocalTemplateAssignmentPipeline({
+      input,
+      snapshot: localEnterpriseState.snapshot,
+      auditLog: localEnterpriseState.auditLog,
+      createAuditLogEntry: createLocalAuditLogEntry
+    });
+    commitLocalEnterpriseState(result);
+
+    return {
+      snapshot: result.snapshot,
+      assignment: result.assignment,
+      template: result.template,
+      status: result.status,
+      blockers: result.blockers,
+      warnings: result.warnings
+    };
+  }
+
+  const response = await enterpriseFetch(
+    `${API_BASE_URL}/api/enterprise/templates/${encodeURIComponent(input.templateId)}/assign`,
+    {
+      method: "POST",
+      headers: enterpriseHeaders(true),
+      body: JSON.stringify(buildTemplateAssignmentRequestBody(input))
+    }
+  );
+
+  return parseEnterpriseResultWithSnapshot<TemplateAssignmentPipelineResult>(response, {
+    normalizeSnapshot: withEnterpriseSnapshotDefaults
+  });
+}
+
+export async function publishEnterpriseTemplate(
+  input: PublishTemplateInput
+): Promise<EnterpriseSnapshot> {
+  if (!API_BASE_URL) {
+    const result = runLocalTemplatePublish({
+      input,
+      snapshot: localEnterpriseState.snapshot,
+      auditLog: localEnterpriseState.auditLog,
+      createAuditLogEntry: createLocalAuditLogEntry
+    });
+    commitLocalEnterpriseState(result);
+
+    return localEnterpriseState.snapshot;
+  }
+
+  const response = await enterpriseFetch(`${API_BASE_URL}/api/enterprise/templates`, {
+    method: "POST",
+    headers: enterpriseHeaders(true),
+    body: JSON.stringify(input)
+  });
+
+  return parseEnterpriseSnapshotResponse(response);
+}
+
+export async function recordEnterpriseTemplateUse(
+  input: UseTemplateInput
+): Promise<EnterpriseSnapshot> {
+  if (!API_BASE_URL) {
+    const result = runLocalTemplateUse({
+      input,
+      snapshot: localEnterpriseState.snapshot,
+      auditLog: localEnterpriseState.auditLog,
+      createAuditLogEntry: createLocalAuditLogEntry
+    });
+    commitLocalEnterpriseState(result);
+
+    return localEnterpriseState.snapshot;
+  }
+
+  const response = await enterpriseFetch(`${API_BASE_URL}/api/enterprise/templates/${encodeURIComponent(input.id)}/use`, {
+    method: "POST",
+    headers: enterpriseHeaders(true),
+    body: JSON.stringify(buildUseTemplateRequestBody(input))
+  });
+
+  return parseEnterpriseSnapshotResponse(response);
+}
+
+export async function updateEnterpriseTemplateGovernance(
+  input: UpdateTemplateGovernanceInput
+): Promise<EnterpriseSnapshot> {
+  if (!API_BASE_URL) {
+    const result = runLocalTemplateGovernanceUpdate({
+      input,
+      snapshot: localEnterpriseState.snapshot,
+      auditLog: localEnterpriseState.auditLog,
+      createAuditLogEntry: createLocalAuditLogEntry
+    });
+    commitLocalEnterpriseState(result);
+
+    return localEnterpriseState.snapshot;
+  }
+
+  const response = await enterpriseFetch(
+    `${API_BASE_URL}/api/enterprise/templates/${encodeURIComponent(input.id)}/governance`,
+    {
+      method: "PATCH",
+      headers: enterpriseHeaders(true),
+      body: JSON.stringify(buildUpdateTemplateGovernanceRequestBody(input))
+    }
+  );
+
+  return parseEnterpriseSnapshotResponse(response);
+}

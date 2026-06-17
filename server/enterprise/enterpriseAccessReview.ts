@@ -1,0 +1,581 @@
+import { randomUUID } from "crypto";
+import type {
+  AccessReview,
+  AccessReviewFinding,
+  AccessReviewResult,
+  AdminNotification,
+  AuditAction,
+  AuditLogEntry,
+  CompleteAccessReviewInput,
+  CreateAccessReviewInput,
+  EnterpriseProcurementReadinessPacket,
+  EnterpriseRole,
+  EnterpriseSession,
+  EnterpriseSnapshot,
+  EnterpriseTrustEvidencePacket,
+  HardenEnterpriseAccessReviewInput,
+  HardenEnterpriseAccessReviewResult
+} from "../../src/features/enterprise/types";
+import {
+  accessReviewWasCreatedForReadiness,
+  buildAccessReviewReadinessCompletionInput,
+  buildAccessReviewReadinessCreationInput,
+  defaultEnterpriseAccessReviewCompletionNote,
+  selectCompletedAccessReview,
+  selectOpenAccessReview
+} from "../../src/features/enterprise/enterpriseAccessReviewReadiness";
+import type { EnterpriseStateFile } from "./enterpriseStateTypes";
+import { EnterpriseRepositoryError } from "./enterpriseErrors";
+
+export const privilegedReviewPermissions = new Set([
+  "security.manage",
+  "data.manage",
+  "billing.manage",
+  "implementation.manage",
+  "reports.export"
+]);
+
+export interface AccessReviewWorkflowActor {
+  id: string;
+  name: string;
+  tenantId: string;
+}
+
+export interface AccessReviewCreationWorkflowActor extends AccessReviewWorkflowActor {
+  roles: EnterpriseRole[];
+}
+
+export interface AccessReviewCompletionWorkflowDependencies<
+  Actor extends AccessReviewWorkflowActor
+> {
+  assertTenantScoped: (actor: Actor, tenantId?: string) => void;
+  createAuditLogEntry: (
+    actor: Actor,
+    action: AuditAction,
+    entityType: AuditLogEntry["entityType"],
+    entityId?: string,
+    metadata?: AuditLogEntry["metadata"]
+  ) => AuditLogEntry;
+  loadState: () => Promise<EnterpriseStateFile>;
+  updateState: (
+    mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
+  ) => Promise<EnterpriseStateFile>;
+}
+
+export interface AccessReviewCreationWorkflowDependencies<
+  Actor extends AccessReviewCreationWorkflowActor
+> extends AccessReviewCompletionWorkflowDependencies<Actor> {
+  notificationIdFactory?: () => string;
+  reviewIdFactory?: () => string;
+}
+
+export interface AccessReviewReadinessHardeningWorkflowDependencies<
+  Actor extends AccessReviewCreationWorkflowActor
+> {
+  assertTenantScoped: (actor: Actor, tenantId?: string) => void;
+  buildEnterpriseProcurementReadinessPacket: (
+    snapshot: EnterpriseSnapshot,
+    auditLog: AuditLogEntry[]
+  ) => EnterpriseProcurementReadinessPacket;
+  buildEnterpriseTrustEvidencePacket: (
+    snapshot: EnterpriseSnapshot,
+    auditLog: AuditLogEntry[]
+  ) => EnterpriseTrustEvidencePacket;
+  completeAccessReview: (
+    request: CompleteAccessReviewInput,
+    actor: Actor
+  ) => Promise<AccessReviewResult>;
+  createAccessReview: (
+    request: CreateAccessReviewInput,
+    actor: Actor
+  ) => Promise<AccessReviewResult>;
+  loadState: () => Promise<EnterpriseStateFile>;
+}
+
+export interface AccessReviewCreationArtifacts {
+  criticalFindings: number;
+  notification?: AdminNotification;
+  review: AccessReview;
+}
+
+export function privilegedRolesForSnapshot(snapshot: EnterpriseSnapshot): Set<EnterpriseRole> {
+  return new Set(
+    snapshot.rolePermissions
+      .filter((item) => item.permissions.some((permission) => privilegedReviewPermissions.has(permission)))
+      .map((item) => item.role)
+  );
+}
+
+function accessReviewFinding(input: Omit<AccessReviewFinding, "id" | "status">): AccessReviewFinding {
+  return {
+    id: `access_finding_${Date.now()}_${randomUUID().slice(0, 8)}`,
+    status: "open",
+    ...input
+  };
+}
+
+export function buildAccessReviewFindings(snapshot: EnterpriseSnapshot): AccessReviewFinding[] {
+  const findings: AccessReviewFinding[] = [];
+  const privilegedRoles = privilegedRolesForSnapshot(snapshot);
+  const activeSessions = snapshot.sessions.filter((session) => session.status === "active");
+  const sessionsByUserId = new Map<string, EnterpriseSession[]>();
+
+  activeSessions.forEach((session) => {
+    sessionsByUserId.set(session.userId, [...(sessionsByUserId.get(session.userId) ?? []), session]);
+
+    if (new Date(session.expiresAt).getTime() <= Date.now()) {
+      findings.push(
+        accessReviewFinding({
+          severity: "warning",
+          userId: session.userId,
+          userName: session.userName,
+          userType: "session",
+          issue: "Active session has passed its expiration time.",
+          recommendedAction: "Revoke or expire the stale session before completing access review."
+        })
+      );
+    }
+  });
+
+  snapshot.teachers.forEach((teacher) => {
+    const teacherSessions = sessionsByUserId.get(teacher.id) ?? [];
+
+    if (teacher.status !== "active" && teacherSessions.length) {
+      findings.push(
+        accessReviewFinding({
+          severity: "critical",
+          userId: teacher.id,
+          userName: teacher.name,
+          userType: "teacher",
+          issue: "Inactive staff account still has active sessions.",
+          recommendedAction: "Revoke active sessions or deprovision the account before attestation."
+        })
+      );
+    }
+
+    if (teacher.status === "active" && teacher.roles.some((role) => privilegedRoles.has(role))) {
+      findings.push(
+        accessReviewFinding({
+          severity:
+            teacher.roles.includes("school_admin") || teacher.roles.includes("curriculum_lead")
+              ? "info"
+              : "warning",
+          userId: teacher.id,
+          userName: teacher.name,
+          userType: "teacher",
+          issue: `Staff account holds privileged role(s): ${teacher.roles
+            .filter((role) => privilegedRoles.has(role))
+            .join(", ")}.`,
+          recommendedAction: "Confirm privileged access is still needed for this review period."
+        })
+      );
+    }
+  });
+
+  snapshot.students.forEach((student) => {
+    const studentSessions = sessionsByUserId.get(student.id) ?? [];
+
+    if (student.status !== "active" && studentSessions.length) {
+      findings.push(
+        accessReviewFinding({
+          severity: "critical",
+          userId: student.id,
+          userName: student.name,
+          userType: "student",
+          issue: "Inactive student account still has active sessions.",
+          recommendedAction: "Revoke active sessions before completing access review."
+        })
+      );
+    }
+  });
+
+  snapshot.rolePermissions.forEach((roleItem) => {
+    if (
+      ["teacher", "student", "reviewer"].includes(roleItem.role) &&
+      roleItem.permissions.some((permission) => privilegedReviewPermissions.has(permission))
+    ) {
+      findings.push(
+        accessReviewFinding({
+          severity: "critical",
+          userType: "role",
+          issue: `${roleItem.role} role includes privileged enterprise permission(s).`,
+          recommendedAction: "Remove privileged permissions from broad or student-facing roles."
+        })
+      );
+    }
+  });
+
+  snapshot.invitations.forEach((invitation) => {
+    if (invitation.status === "pending" && new Date(invitation.expiresAt).getTime() <= Date.now()) {
+      findings.push(
+        accessReviewFinding({
+          severity: "warning",
+          userName: invitation.name || invitation.email,
+          userType: "teacher",
+          issue: "Pending staff invitation is expired but still open.",
+          recommendedAction: "Revoke the expired invitation or issue a new invitation."
+        })
+      );
+    }
+  });
+
+  return findings;
+}
+
+export function privilegedAccountCount(snapshot: EnterpriseSnapshot): number {
+  const privilegedRoles = privilegedRolesForSnapshot(snapshot);
+  const ownerCount = snapshot.user.roles.some((role) => privilegedRoles.has(role)) ? 1 : 0;
+
+  return (
+    ownerCount +
+    snapshot.teachers.filter((teacher) =>
+      teacher.status === "active" && teacher.roles.some((role) => privilegedRoles.has(role))
+    ).length
+  );
+}
+
+export function buildAccessReviewCreationArtifacts(input: {
+  actor: AccessReviewCreationWorkflowActor;
+  notificationIdFactory?: () => string;
+  now: string;
+  request: CreateAccessReviewInput;
+  reviewIdFactory?: () => string;
+  snapshot: EnterpriseSnapshot;
+}): AccessReviewCreationArtifacts {
+  const periodEnd = input.request.periodEnd ?? input.now;
+  const periodStart =
+    input.request.periodStart ??
+    new Date(new Date(input.now).getTime() - 90 * 24 * 60 * 60 * 1000).toISOString();
+  const findings = buildAccessReviewFindings(input.snapshot);
+  const activeSessions = input.snapshot.sessions.filter((session) => session.status === "active");
+  const deprovisionedAccounts =
+    input.snapshot.teachers.filter((teacher) => teacher.status === "deprovisioned").length +
+    input.snapshot.students.filter((student) => student.status === "deprovisioned").length;
+  const review: AccessReview = {
+    id: input.reviewIdFactory?.() ?? `access_review_${Date.now()}_${randomUUID().slice(0, 8)}`,
+    tenantId: input.actor.tenantId,
+    status: "open",
+    periodStart,
+    periodEnd,
+    reviewerId: input.actor.id,
+    reviewerName: input.actor.name,
+    reviewerRoles: input.actor.roles,
+    createdAt: input.now,
+    totalStaffAccounts: 1 + input.snapshot.teachers.length,
+    totalStudentAccounts: input.snapshot.students.length,
+    activeSessions: activeSessions.length,
+    privilegedAccounts: privilegedAccountCount(input.snapshot),
+    deprovisionedAccounts,
+    findings
+  };
+  const criticalFindings = findings.filter((finding) => finding.severity === "critical").length;
+  const notification: AdminNotification | undefined = findings.length
+    ? {
+        id:
+          input.notificationIdFactory?.() ??
+          `notification_access_review_${Date.now()}_${randomUUID().slice(0, 8)}`,
+        tenantId: input.actor.tenantId,
+        category: "security",
+        severity: criticalFindings ? "critical" : "warning",
+        status: "unread",
+        title: "Access review needs attention",
+        message: `${findings.length} access review finding(s) require review; ${criticalFindings} critical.`,
+        entityType: "enterprise",
+        entityId: review.id,
+        createdAt: input.now
+      }
+    : undefined;
+
+  return {
+    criticalFindings,
+    notification,
+    review
+  };
+}
+
+export function accessReviewCreatedAuditMetadata(input: {
+  criticalFindings: number;
+  notification?: AdminNotification;
+  review: AccessReview;
+}): Record<string, number | string | null> {
+  return {
+    findingCount: input.review.findings.length,
+    criticalFindings: input.criticalFindings,
+    activeSessions: input.review.activeSessions,
+    privilegedAccounts: input.review.privilegedAccounts,
+    notificationId: input.notification?.id ?? null
+  };
+}
+
+export function applyAccessReviewCreationStatePatch(input: {
+  auditEntry: AuditLogEntry;
+  notification?: AdminNotification;
+  review: AccessReview;
+  state: EnterpriseStateFile;
+}): EnterpriseStateFile {
+  return {
+    ...input.state,
+    snapshot: {
+      ...input.state.snapshot,
+      accessReviews: [input.review, ...input.state.snapshot.accessReviews],
+      adminNotifications: input.notification
+        ? [input.notification, ...input.state.snapshot.adminNotifications]
+        : input.state.snapshot.adminNotifications
+    },
+    auditLog: [input.auditEntry, ...input.state.auditLog]
+  };
+}
+
+export function accessReviewFindingsWithResolvedIds(input: {
+  review: AccessReview;
+  resolvedFindingIds: Set<string>;
+}): AccessReviewFinding[] {
+  return input.review.findings.map((finding) =>
+    input.resolvedFindingIds.has(finding.id)
+      ? {
+          ...finding,
+          status: "resolved" as const
+        }
+      : finding
+  );
+}
+
+export function assertAccessReviewCompletionAllowed(input: {
+  completionNote: string;
+  review: AccessReview;
+  nextFindings: AccessReviewFinding[];
+}): void {
+  if (input.review.status === "completed") {
+    throw new EnterpriseRepositoryError(409, "Access review is already completed.");
+  }
+
+  if (!input.completionNote) {
+    throw new EnterpriseRepositoryError(400, "Completion note is required.");
+  }
+
+  const openCriticalFindings = input.nextFindings.filter(
+    (finding) => finding.status === "open" && finding.severity === "critical"
+  );
+
+  if (openCriticalFindings.length) {
+    throw new EnterpriseRepositoryError(
+      409,
+      "Critical access review findings must be resolved before completion."
+    );
+  }
+}
+
+export function accessReviewCompletedAuditMetadata(input: {
+  completionNote: string;
+  nextFindings: AccessReviewFinding[];
+}): Record<string, number | string> {
+  return {
+    completionNote: input.completionNote,
+    findingCount: input.nextFindings.length,
+    resolvedFindingCount: input.nextFindings.filter((finding) => finding.status === "resolved").length,
+    openFindingCount: input.nextFindings.filter((finding) => finding.status === "open").length
+  };
+}
+
+export function applyAccessReviewCompletionStatePatch(input: {
+  auditEntry: AuditLogEntry;
+  completedAt: string;
+  completionNote: string;
+  nextFindings: AccessReviewFinding[];
+  reviewId: string;
+  state: EnterpriseStateFile;
+}): EnterpriseStateFile {
+  return {
+    ...input.state,
+    snapshot: {
+      ...input.state.snapshot,
+      accessReviews: input.state.snapshot.accessReviews.map((item) =>
+        item.id === input.reviewId
+          ? {
+              ...item,
+              status: "completed",
+              completedAt: input.completedAt,
+              completionNote: input.completionNote,
+              findings: input.nextFindings,
+              resolvedFindingCount: input.nextFindings.filter(
+                (finding) => finding.status === "resolved"
+              ).length
+            }
+          : item
+      )
+    },
+    auditLog: [input.auditEntry, ...input.state.auditLog]
+  };
+}
+
+export function defaultAccessReviewCompletionNote(actor: { name: string }): string {
+  return defaultEnterpriseAccessReviewCompletionNote(actor.name);
+}
+
+export async function runAccessReviewCreationWorkflow<
+  Actor extends AccessReviewCreationWorkflowActor
+>(input: {
+  actor: Actor;
+  dependencies: AccessReviewCreationWorkflowDependencies<Actor>;
+  request: CreateAccessReviewInput;
+}): Promise<AccessReviewResult> {
+  const currentState = await input.dependencies.loadState();
+  input.dependencies.assertTenantScoped(input.actor, currentState.snapshot.tenant.id);
+
+  const now = new Date().toISOString();
+  const state = await input.dependencies.updateState((stateToUpdate) => {
+    input.dependencies.assertTenantScoped(input.actor, stateToUpdate.snapshot.tenant.id);
+
+    const artifacts = buildAccessReviewCreationArtifacts({
+      actor: input.actor,
+      notificationIdFactory: input.dependencies.notificationIdFactory,
+      now,
+      request: input.request,
+      reviewIdFactory: input.dependencies.reviewIdFactory,
+      snapshot: stateToUpdate.snapshot
+    });
+
+    return applyAccessReviewCreationStatePatch({
+      auditEntry: input.dependencies.createAuditLogEntry(
+        input.actor,
+        "access.review.created",
+        "enterprise",
+        artifacts.review.id,
+        accessReviewCreatedAuditMetadata(artifacts)
+      ),
+      notification: artifacts.notification,
+      review: artifacts.review,
+      state: stateToUpdate
+    });
+  });
+  const review = state.snapshot.accessReviews.find((item) =>
+    item.reviewerId === input.actor.id && item.createdAt === now
+  );
+
+  return {
+    snapshot: state.snapshot,
+    review: review ?? state.snapshot.accessReviews[0]
+  };
+}
+
+export async function runAccessReviewCompletionWorkflow<
+  Actor extends AccessReviewWorkflowActor
+>(input: {
+  actor: Actor;
+  dependencies: AccessReviewCompletionWorkflowDependencies<Actor>;
+  request: CompleteAccessReviewInput;
+}): Promise<AccessReviewResult> {
+  const currentState = await input.dependencies.loadState();
+  const review = currentState.snapshot.accessReviews.find(
+    (item) => item.id === input.request.id
+  );
+  const completionNote = input.request.completionNote.trim();
+
+  if (!review) {
+    throw new EnterpriseRepositoryError(404, "Access review was not found.");
+  }
+
+  input.dependencies.assertTenantScoped(input.actor, review.tenantId);
+
+  const nextFindings = accessReviewFindingsWithResolvedIds({
+    review,
+    resolvedFindingIds: new Set(input.request.resolvedFindingIds ?? [])
+  });
+  assertAccessReviewCompletionAllowed({
+    completionNote,
+    review,
+    nextFindings
+  });
+
+  const completedAt = new Date().toISOString();
+  const state = await input.dependencies.updateState((stateToUpdate) =>
+    applyAccessReviewCompletionStatePatch({
+      auditEntry: input.dependencies.createAuditLogEntry(
+        input.actor,
+        "access.review.completed",
+        "enterprise",
+        review.id,
+        accessReviewCompletedAuditMetadata({
+          completionNote,
+          nextFindings
+        })
+      ),
+      completedAt,
+      completionNote,
+      nextFindings,
+      reviewId: review.id,
+      state: stateToUpdate
+    })
+  );
+  const completedReview = state.snapshot.accessReviews.find((item) => item.id === review.id);
+
+  return {
+    snapshot: state.snapshot,
+    review: completedReview ?? review
+  };
+}
+
+export async function runAccessReviewReadinessHardeningWorkflow<
+  Actor extends AccessReviewCreationWorkflowActor
+>(input: {
+  actor: Actor;
+  dependencies: AccessReviewReadinessHardeningWorkflowDependencies<Actor>;
+  request: HardenEnterpriseAccessReviewInput;
+}): Promise<HardenEnterpriseAccessReviewResult> {
+  const currentState = await input.dependencies.loadState();
+  input.dependencies.assertTenantScoped(input.actor, currentState.snapshot.tenant.id);
+
+  const completedReview = selectCompletedAccessReview(currentState.snapshot.accessReviews);
+
+  if (completedReview) {
+    return {
+      snapshot: currentState.snapshot,
+      review: completedReview,
+      createdReview: false,
+      completedReview: false,
+      procurementReadiness: input.dependencies.buildEnterpriseProcurementReadinessPacket(
+        currentState.snapshot,
+        currentState.auditLog
+      ),
+      trustEvidence: input.dependencies.buildEnterpriseTrustEvidencePacket(
+        currentState.snapshot,
+        currentState.auditLog
+      )
+    };
+  }
+
+  const openReview =
+    selectOpenAccessReview(currentState.snapshot.accessReviews) ??
+    (await input.dependencies.createAccessReview(
+      buildAccessReviewReadinessCreationInput(input.request),
+      input.actor
+    )).review;
+  const createdReview = accessReviewWasCreatedForReadiness({
+    existingReviews: currentState.snapshot.accessReviews,
+    review: openReview
+  });
+  const completion = await input.dependencies.completeAccessReview(
+    buildAccessReviewReadinessCompletionInput({
+      actorName: input.actor.name,
+      completionNote: input.request.completionNote,
+      review: openReview
+    }),
+    input.actor
+  );
+  const nextState = await input.dependencies.loadState();
+
+  return {
+    snapshot: completion.snapshot,
+    review: completion.review,
+    createdReview,
+    completedReview: true,
+    procurementReadiness: input.dependencies.buildEnterpriseProcurementReadinessPacket(
+      nextState.snapshot,
+      nextState.auditLog
+    ),
+    trustEvidence: input.dependencies.buildEnterpriseTrustEvidencePacket(
+      nextState.snapshot,
+      nextState.auditLog
+    )
+  };
+}

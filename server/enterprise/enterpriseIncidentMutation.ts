@@ -1,0 +1,534 @@
+import { randomUUID } from "crypto";
+import type {
+  AdminNotification,
+  AuditAction,
+  AuditLogEntry,
+  CreateEnterpriseIncidentInput,
+  EnterpriseIncident,
+  EnterpriseIncidentMutationResult,
+  EnterpriseSnapshot,
+  LaunchWorkOrder,
+  TeacherSeat,
+  UpdateEnterpriseIncidentInput
+} from "../../src/features/enterprise/types";
+import { EnterpriseRepositoryError } from "./enterpriseErrors";
+import {
+  buildEnterpriseIncidentQueueSummary,
+  enterpriseIncidentSlaStatus,
+  incidentDueAt
+} from "./enterpriseIncidentReadModel";
+import { buildIncidentRunbookSteps } from "./enterpriseIncidentRunbook";
+import {
+  buildIncidentWorkOrder,
+  incidentNotificationSeverity,
+  incidentOwnerRole
+} from "./enterpriseLaunchWorkOrderFactory";
+import type { EnterpriseStateFile } from "./enterpriseStateTypes";
+
+export interface EnterpriseIncidentMutationActor {
+  id: string;
+  name: string;
+  tenantId?: string;
+}
+
+export interface EnterpriseIncidentOwner {
+  id: string;
+  name: string;
+}
+
+export interface BuildUpdatedEnterpriseIncidentInput {
+  actor: EnterpriseIncidentMutationActor;
+  incident: EnterpriseIncident;
+  input: UpdateEnterpriseIncidentInput;
+  now: string;
+  owner?: EnterpriseIncidentOwner;
+  timelineIdFactory?: () => string;
+}
+
+export interface UpdatedEnterpriseIncident {
+  incident: EnterpriseIncident;
+  runbookStepUpdated: boolean;
+}
+
+export interface ApplyEnterpriseIncidentSnapshotPatchInput {
+  incidentId: string;
+  nextIncident: EnterpriseIncident;
+  now: string;
+  previousIncident: EnterpriseIncident;
+  snapshot: EnterpriseSnapshot;
+}
+
+export interface EnterpriseIncidentCreationArtifacts {
+  incident: EnterpriseIncident;
+  notification: AdminNotification;
+  workOrder?: LaunchWorkOrder;
+}
+
+export interface EnterpriseIncidentWorkflowActor extends EnterpriseIncidentMutationActor {
+  tenantId: string;
+}
+
+export interface EnterpriseIncidentWorkflowDependencies<
+  Actor extends EnterpriseIncidentWorkflowActor
+> {
+  assertTenantScoped: (actor: Actor, tenantId?: string) => void;
+  createAuditLogEntry: (
+    actor: Actor,
+    action: AuditAction,
+    entityType: AuditLogEntry["entityType"],
+    entityId?: string,
+    metadata?: AuditLogEntry["metadata"]
+  ) => AuditLogEntry;
+  loadState: () => Promise<EnterpriseStateFile>;
+  updateState: (
+    mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
+  ) => Promise<EnterpriseStateFile>;
+}
+
+export interface BuildEnterpriseIncidentCreationArtifactsInput {
+  actor: EnterpriseIncidentMutationActor & { tenantId: string };
+  idFactory?: {
+    incidentId?: () => string;
+    notificationId?: () => string;
+    timelineId?: () => string;
+  };
+  input: CreateEnterpriseIncidentInput;
+  now: string;
+  owner?: EnterpriseIncidentOwner;
+  snapshot: EnterpriseSnapshot;
+}
+
+export function resolveEnterpriseIncidentOwner(input: {
+  actor: EnterpriseIncidentMutationActor;
+  ownerUserId?: string;
+  teachers: Pick<TeacherSeat, "id" | "name">[];
+}): EnterpriseIncidentOwner | undefined {
+  if (!input.ownerUserId) {
+    return undefined;
+  }
+
+  if (input.ownerUserId === input.actor.id) {
+    return {
+      id: input.actor.id,
+      name: input.actor.name
+    };
+  }
+
+  const owner = input.teachers.find((teacher) => teacher.id === input.ownerUserId);
+
+  if (!owner) {
+    throw new EnterpriseRepositoryError(404, "Incident owner was not found.");
+  }
+
+  return {
+    id: owner.id,
+    name: owner.name
+  };
+}
+
+export function buildEnterpriseIncidentCreationArtifacts(
+  input: BuildEnterpriseIncidentCreationArtifactsInput
+): EnterpriseIncidentCreationArtifacts {
+  const title = input.input.title.trim();
+  const description = input.input.description.trim();
+
+  if (!title || !description) {
+    throw new EnterpriseRepositoryError(400, "Incident title and description are required.");
+  }
+
+  const ownerRole = input.input.ownerRole ?? incidentOwnerRole(input.input.category);
+  const notification: AdminNotification = {
+    id: input.idFactory?.notificationId?.() ?? defaultIncidentNotificationId(),
+    tenantId: input.actor.tenantId,
+    category: "incident_response",
+    severity: incidentNotificationSeverity(input.input.severity),
+    status: "unread",
+    title: `${input.input.severity.toUpperCase()} incident: ${title}`,
+    message: input.input.note?.trim() || description,
+    entityType: "enterprise_incident",
+    createdAt: input.now
+  };
+  const incident: EnterpriseIncident = {
+    id: input.idFactory?.incidentId?.() ?? defaultIncidentId(),
+    tenantId: input.actor.tenantId,
+    title,
+    description,
+    category: input.input.category,
+    severity: input.input.severity,
+    status: "open",
+    impact: input.input.impact?.trim() || "Impact assessment pending.",
+    ownerRole,
+    ownerUserId: input.owner?.id,
+    ownerName: input.owner?.name,
+    sourceEntityType: input.input.sourceEntityType,
+    sourceEntityId: input.input.sourceEntityId,
+    notificationId: notification.id,
+    dueAt: incidentDueAt(input.now, input.input.severity),
+    runbookSteps: buildIncidentRunbookSteps({
+      severity: input.input.severity,
+      createdAt: input.now,
+      ownerRole
+    }),
+    timeline: [
+      {
+        id: input.idFactory?.timelineId?.() ?? defaultIncidentTimelineId(),
+        type: "created",
+        actorId: input.actor.id,
+        actorName: input.actor.name,
+        message: input.input.note?.trim() || "Incident opened from enterprise command center.",
+        createdAt: input.now
+      }
+    ],
+    createdAt: input.now,
+    updatedAt: input.now
+  };
+  incident.slaStatus = enterpriseIncidentSlaStatus(incident);
+  const notificationWithEntity: AdminNotification = {
+    ...notification,
+    entityId: incident.id
+  };
+  const workOrder =
+    input.input.createWorkOrder === false
+      ? undefined
+      : buildIncidentWorkOrder({ snapshot: input.snapshot, incident, actor: input.actor });
+  const incidentWithWorkOrder = workOrder ? { ...incident, workOrderId: workOrder.id } : incident;
+
+  return {
+    incident: incidentWithWorkOrder,
+    notification: notificationWithEntity,
+    workOrder
+  };
+}
+
+export function buildUpdatedEnterpriseIncident(
+  input: BuildUpdatedEnterpriseIncidentInput
+): UpdatedEnterpriseIncident {
+  const nextStatus = input.input.status ?? input.incident.status;
+  const nextSeverity = input.input.severity ?? input.incident.severity;
+  const runbookStepUpdated = Boolean(input.input.runbookStepId && input.input.runbookStepStatus);
+  const timelineId = input.timelineIdFactory ?? defaultIncidentTimelineId;
+  const nextRunbookSteps = input.incident.runbookSteps.map((step) =>
+    step.id === input.input.runbookStepId && input.input.runbookStepStatus
+      ? {
+          ...step,
+          status: input.input.runbookStepStatus,
+          evidence: input.input.evidence?.trim() || step.evidence,
+          completedAt: input.input.runbookStepStatus === "completed" ? input.now : step.completedAt
+        }
+      : step
+  );
+  const timeline: EnterpriseIncident["timeline"] = [
+    ...(input.input.status && input.input.status !== input.incident.status
+      ? [
+          {
+            id: timelineId(),
+            type: "status_changed" as const,
+            actorId: input.actor.id,
+            actorName: input.actor.name,
+            message:
+              input.input.note?.trim() ||
+              `Status changed to ${input.input.status.replace(/_/g, " ")}.`,
+            createdAt: input.now
+          }
+        ]
+      : []),
+    ...(input.owner && input.owner.id !== input.incident.ownerUserId
+      ? [
+          {
+            id: timelineId(),
+            type: "owner_changed" as const,
+            actorId: input.actor.id,
+            actorName: input.actor.name,
+            message: input.input.note?.trim() || `Owner changed to ${input.owner.name}.`,
+            createdAt: input.now
+          }
+        ]
+      : []),
+    ...(runbookStepUpdated
+      ? [
+          {
+            id: timelineId(),
+            type: "runbook_updated" as const,
+            actorId: input.actor.id,
+            actorName: input.actor.name,
+            message: input.input.note?.trim() || "Incident runbook step was updated.",
+            createdAt: input.now
+          }
+        ]
+      : []),
+    ...input.incident.timeline
+  ];
+  const nextIncident: EnterpriseIncident = {
+    ...input.incident,
+    status: nextStatus,
+    severity: nextSeverity,
+    ownerUserId: input.owner?.id ?? input.incident.ownerUserId,
+    ownerName: input.input.ownerName?.trim() || input.owner?.name || input.incident.ownerName,
+    dueAt: input.input.severity ? incidentDueAt(input.incident.createdAt, nextSeverity) : input.incident.dueAt,
+    runbookSteps: nextRunbookSteps,
+    timeline,
+    acknowledgedAt:
+      nextStatus === "triaging" && !input.incident.acknowledgedAt
+        ? input.now
+        : input.incident.acknowledgedAt,
+    mitigatedAt:
+      nextStatus === "mitigating" && !input.incident.mitigatedAt
+        ? input.now
+        : input.incident.mitigatedAt,
+    resolvedAt:
+      nextStatus === "resolved" && !input.incident.resolvedAt
+        ? input.now
+        : input.incident.resolvedAt,
+    updatedAt: input.now
+  };
+  nextIncident.slaStatus = enterpriseIncidentSlaStatus(nextIncident);
+  nextIncident.slaBreachedAt =
+    nextIncident.slaStatus === "breached"
+      ? nextIncident.slaBreachedAt ?? input.now
+      : nextIncident.slaBreachedAt;
+
+  return {
+    incident: nextIncident,
+    runbookStepUpdated
+  };
+}
+
+export function applyEnterpriseIncidentCreationSnapshotPatch(input: {
+  incident: EnterpriseIncident;
+  notification: AdminNotification;
+  snapshot: EnterpriseSnapshot;
+  workOrder?: LaunchWorkOrder;
+}): EnterpriseSnapshot {
+  return {
+    ...input.snapshot,
+    adminNotifications: [input.notification, ...input.snapshot.adminNotifications],
+    enterpriseIncidents: [input.incident, ...input.snapshot.enterpriseIncidents],
+    launchWorkOrders: input.workOrder
+      ? [input.workOrder, ...input.snapshot.launchWorkOrders]
+      : input.snapshot.launchWorkOrders
+  };
+}
+
+export function applyEnterpriseIncidentSnapshotPatch(
+  input: ApplyEnterpriseIncidentSnapshotPatchInput
+): EnterpriseSnapshot {
+  return {
+    ...input.snapshot,
+    enterpriseIncidents: input.snapshot.enterpriseIncidents.map((item) =>
+      item.id === input.incidentId ? input.nextIncident : item
+    ),
+    launchWorkOrders:
+      input.nextIncident.status === "resolved" && input.previousIncident.workOrderId
+        ? input.snapshot.launchWorkOrders.map((workOrder) =>
+            workOrder.id === input.previousIncident.workOrderId
+              ? {
+                  ...workOrder,
+                  status: "completed",
+                  completedAt: input.now,
+                  updatedAt: input.now
+                }
+              : workOrder
+          )
+        : input.snapshot.launchWorkOrders
+  };
+}
+
+export function enterpriseIncidentCreatedAuditMetadata(input: {
+  incident: EnterpriseIncident;
+  workOrder?: LaunchWorkOrder;
+}): Record<string, null | string> {
+  return {
+    category: input.incident.category,
+    notificationId: input.incident.notificationId ?? null,
+    severity: input.incident.severity,
+    status: input.incident.status,
+    workOrderId: input.workOrder?.id ?? null
+  };
+}
+
+export function enterpriseIncidentWorkOrderCreatedAuditMetadata(
+  incident: EnterpriseIncident
+): Record<string, string> {
+  return {
+    category: incident.category,
+    incidentId: incident.id,
+    severity: incident.severity
+  };
+}
+
+export function enterpriseIncidentRunbookAuditMetadata(
+  input: UpdateEnterpriseIncidentInput
+): Record<string, boolean | null | string> {
+  return {
+    runbookStepId: input.runbookStepId ?? null,
+    runbookStepStatus: input.runbookStepStatus ?? null,
+    evidenceAttached: Boolean(input.evidence?.trim())
+  };
+}
+
+export function enterpriseIncidentUpdateAuditMetadata(
+  incident: EnterpriseIncident
+): Record<string, null | string> {
+  return {
+    status: incident.status,
+    severity: incident.severity,
+    slaStatus: incident.slaStatus ?? null,
+    ownerUserId: incident.ownerUserId ?? null
+  };
+}
+
+export async function runEnterpriseIncidentCreationWorkflow<
+  Actor extends EnterpriseIncidentWorkflowActor
+>(input: {
+  actor: Actor;
+  dependencies: EnterpriseIncidentWorkflowDependencies<Actor>;
+  request: CreateEnterpriseIncidentInput;
+}): Promise<EnterpriseIncidentMutationResult> {
+  const currentState = await input.dependencies.loadState();
+  input.dependencies.assertTenantScoped(input.actor, currentState.snapshot.tenant.id);
+
+  const now = new Date().toISOString();
+  const owner = resolveEnterpriseIncidentOwner({
+    actor: input.actor,
+    ownerUserId: input.request.ownerUserId,
+    teachers: currentState.snapshot.teachers
+  });
+  const { incident, notification, workOrder } = buildEnterpriseIncidentCreationArtifacts({
+    actor: input.actor,
+    input: input.request,
+    now,
+    owner,
+    snapshot: currentState.snapshot
+  });
+
+  const state = await input.dependencies.updateState((stateToUpdate) => ({
+    ...stateToUpdate,
+    snapshot: applyEnterpriseIncidentCreationSnapshotPatch({
+      incident,
+      notification,
+      snapshot: stateToUpdate.snapshot,
+      workOrder
+    }),
+    auditLog: [
+      ...(workOrder
+        ? [
+            input.dependencies.createAuditLogEntry(
+              input.actor,
+              "incident.work_order.created",
+              "launch_work_order",
+              workOrder.id,
+              enterpriseIncidentWorkOrderCreatedAuditMetadata(incident)
+            )
+          ]
+        : []),
+      input.dependencies.createAuditLogEntry(
+        input.actor,
+        "incident.created",
+        "enterprise_incident",
+        incident.id,
+        enterpriseIncidentCreatedAuditMetadata({ incident, workOrder })
+      ),
+      ...stateToUpdate.auditLog
+    ]
+  }));
+  const nextIncident =
+    state.snapshot.enterpriseIncidents.find((item) => item.id === incident.id) ?? incident;
+
+  return {
+    snapshot: state.snapshot,
+    incident: nextIncident,
+    queue: buildEnterpriseIncidentQueueSummary(state.snapshot),
+    workOrder
+  };
+}
+
+export async function runEnterpriseIncidentUpdateWorkflow<
+  Actor extends EnterpriseIncidentWorkflowActor
+>(input: {
+  actor: Actor;
+  dependencies: EnterpriseIncidentWorkflowDependencies<Actor>;
+  request: UpdateEnterpriseIncidentInput;
+}): Promise<EnterpriseIncidentMutationResult> {
+  const currentState = await input.dependencies.loadState();
+  const incident = currentState.snapshot.enterpriseIncidents.find(
+    (item) => item.id === input.request.id
+  );
+
+  if (!incident) {
+    throw new EnterpriseRepositoryError(404, "Enterprise incident was not found.");
+  }
+
+  input.dependencies.assertTenantScoped(input.actor, incident.tenantId);
+
+  const now = new Date().toISOString();
+  const owner = resolveEnterpriseIncidentOwner({
+    actor: input.actor,
+    ownerUserId: input.request.ownerUserId,
+    teachers: currentState.snapshot.teachers
+  });
+  const {
+    incident: nextIncident,
+    runbookStepUpdated
+  } = buildUpdatedEnterpriseIncident({
+    actor: input.actor,
+    incident,
+    input: input.request,
+    now,
+    owner
+  });
+
+  const state = await input.dependencies.updateState((stateToUpdate) => ({
+    ...stateToUpdate,
+    snapshot: applyEnterpriseIncidentSnapshotPatch({
+      incidentId: input.request.id,
+      nextIncident,
+      now,
+      previousIncident: incident,
+      snapshot: stateToUpdate.snapshot
+    }),
+    auditLog: [
+      ...(runbookStepUpdated
+        ? [
+            input.dependencies.createAuditLogEntry(
+              input.actor,
+              "incident.runbook_step.updated",
+              "enterprise_incident",
+              input.request.id,
+              enterpriseIncidentRunbookAuditMetadata(input.request)
+            )
+          ]
+        : []),
+      input.dependencies.createAuditLogEntry(
+        input.actor,
+        "incident.updated",
+        "enterprise_incident",
+        input.request.id,
+        enterpriseIncidentUpdateAuditMetadata(nextIncident)
+      ),
+      ...stateToUpdate.auditLog
+    ]
+  }));
+  const savedIncident =
+    state.snapshot.enterpriseIncidents.find((item) => item.id === input.request.id) ?? nextIncident;
+
+  return {
+    snapshot: state.snapshot,
+    incident: savedIncident,
+    queue: buildEnterpriseIncidentQueueSummary(state.snapshot),
+    workOrder: savedIncident.workOrderId
+      ? state.snapshot.launchWorkOrders.find((item) => item.id === savedIncident.workOrderId)
+      : undefined
+  };
+}
+
+function defaultIncidentTimelineId(): string {
+  return `incident_timeline_${randomUUID().slice(0, 8)}`;
+}
+
+function defaultIncidentId(): string {
+  return `incident_${Date.now()}_${randomUUID().slice(0, 8)}`;
+}
+
+function defaultIncidentNotificationId(): string {
+  return `notification_incident_${Date.now()}_${randomUUID().slice(0, 8)}`;
+}

@@ -1,0 +1,109 @@
+import type { EnterpriseActor } from "./enterpriseActor";
+import type {
+  CreateDataExportRequestInput,
+  CreateDataSubjectRequestInput,
+  EnterpriseSnapshot,
+  HardenEnterpriseDataGovernanceInput,
+  HardenEnterpriseDataGovernanceResult,
+  RunDataRetentionInput,
+  UpdateDataSubjectRequestInput
+} from "../../src/features/enterprise/types";
+import { runDataExportRequestWorkflow } from "./enterpriseDataExportWorkflow";
+import { runDataGovernanceReadinessHardeningWorkflow } from "./enterpriseDataGovernanceReadiness";
+import { runDataRetentionWorkflow } from "./enterpriseDataRetentionWorkflow";
+import {
+  runDataSubjectRequestCreationWorkflow,
+  runDataSubjectRequestStatusUpdateWorkflow
+} from "./enterpriseDataSubjectRequestMutation";
+import { recordCountForDataExport } from "./enterpriseEvidenceRecordCounts";
+import {
+  buildEnterpriseProcurementReadinessPacket,
+  buildEnterpriseTrustEvidencePacket
+} from "./enterpriseEvidenceBuilders";
+import {
+  assertTenantScoped,
+  createAuditLogEntry,
+  loadState,
+  updateState
+} from "./enterpriseRepositoryKernel";
+
+export async function createDataExportRequest(
+  input: CreateDataExportRequestInput,
+  actor: EnterpriseActor
+): Promise<EnterpriseSnapshot> {
+  return runDataExportRequestWorkflow({
+    actor,
+    dependencies: {
+      assertTenantScoped,
+      createAuditLogEntry,
+      loadState,
+      recordCountForDataExport,
+      updateState
+    },
+    request: input
+  });
+}
+
+export async function runDataRetention(
+  input: RunDataRetentionInput,
+  actor: EnterpriseActor
+): Promise<EnterpriseSnapshot> {
+  return runDataRetentionWorkflow({
+    actor,
+    dependencies: {
+      createAuditLogEntry,
+      updateState
+    },
+    request: input
+  });
+}
+
+export async function createDataSubjectRequest(
+  input: CreateDataSubjectRequestInput,
+  actor: EnterpriseActor
+): Promise<EnterpriseSnapshot> {
+  return runDataSubjectRequestCreationWorkflow({
+    actor,
+    dependencies: {
+      assertTenantScoped,
+      createAuditLogEntry,
+      loadState,
+      updateState
+    },
+    request: input
+  });
+}
+
+export async function updateDataSubjectRequestStatus(
+  input: UpdateDataSubjectRequestInput,
+  actor: EnterpriseActor
+): Promise<EnterpriseSnapshot> {
+  return runDataSubjectRequestStatusUpdateWorkflow({
+    actor,
+    dependencies: {
+      assertTenantScoped,
+      createAuditLogEntry,
+      loadState,
+      updateState
+    },
+    request: input
+  });
+}
+
+export async function hardenEnterpriseDataGovernanceReadiness(
+  input: HardenEnterpriseDataGovernanceInput,
+  actor: EnterpriseActor
+): Promise<HardenEnterpriseDataGovernanceResult> {
+  return runDataGovernanceReadinessHardeningWorkflow({
+    actor,
+    dependencies: {
+      assertTenantScoped,
+      buildEnterpriseProcurementReadinessPacket,
+      buildEnterpriseTrustEvidencePacket,
+      createAuditLogEntry,
+      loadState,
+      updateState
+    },
+    request: input
+  });
+}

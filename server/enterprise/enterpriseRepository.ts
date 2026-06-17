@@ -1,0 +1,810 @@
+import { GeneratedResource } from "../../src/features/resource-generation/types";
+import type { EnterpriseActor } from "./enterpriseActor";
+import { EnterpriseRepositoryError } from "./enterpriseErrors";
+import {
+  assertTenantScoped,
+  createAuditLogEntry,
+  loadState,
+  updateState
+} from "./enterpriseRepositoryKernel";
+import {
+  buildEnterpriseUsageReport
+} from "./enterpriseUsageReports";
+import { hardenEnterpriseDataGovernanceReadiness } from "./enterpriseRepositoryDataGovernance";
+import {
+  runLaunchOperationsPolicyUpdateWorkflow,
+  runLaunchSlaMonitorWorkflow,
+  runLaunchWorkOrderSlaReviewWorkflow
+} from "./enterpriseLaunchOperations";
+import {
+  runLaunchApprovalWorkOrderCreationWorkflow,
+  runDistrictLaunchUnitActionWorkflow,
+  runPolicyViolationWorkOrderCreationWorkflow
+} from "./enterpriseLaunchWorkOrderFactory";
+import {
+  runEnterpriseIncidentCreationWorkflow,
+  runEnterpriseIncidentUpdateWorkflow
+} from "./enterpriseIncidentMutation";
+import {
+  runCurriculumStandardCreationWorkflow,
+  runCurriculumStandardUpdateWorkflow
+} from "./enterpriseCurriculumStandardMutation";
+import {
+  runCustomerSuccessMilestoneUpdateWorkflow,
+  runTenantHealthReviewWorkflow
+} from "./enterpriseCustomerSuccessMutation";
+import {
+  retryLmsSyncRun,
+  syncAssignmentToLms
+} from "./enterpriseRepositoryLmsSync";
+import {
+  runEnterpriseLmsReadinessHardeningWorkflow
+} from "./enterpriseLmsReadinessWorkflow";
+import {
+  runAiSafetyEvaluationRecordWorkflow,
+  runEnterpriseAiSafetyReadinessHardeningWorkflow
+} from "./enterpriseAiSafety";
+import { computePlanUsage } from "./enterprisePlanUsage";
+import {
+  runTenantLaunchActivationWorkflow,
+  runTenantLaunchSignOffWorkflow
+} from "./enterpriseLaunchReadiness";
+import {
+  runEnterpriseLaunchApprovalHardeningWorkflow,
+  runEnterpriseLaunchReadinessHardening
+} from "./enterpriseLaunchReadinessWorkflow";
+import {
+  buildEnterpriseLaunchEvidencePacket,
+  buildEnterpriseProcurementReadinessPacket,
+  buildEnterpriseRiskRegister,
+  buildEnterpriseTrustEvidencePacket
+} from "./enterpriseEvidenceBuilders";
+import {
+  runLaunchWorkOrderUpdateWorkflow
+} from "./enterpriseLaunchWorkOrderMutation";
+import {
+  canManageAllLaunchWorkOrders,
+  isLaunchWorkOrderVisibleToActor
+} from "./enterpriseLaunchWorkOrderScope";
+import {
+  buildRiskRemediationPlanFromAudit,
+  runRiskRemediationPlanCreationWorkflow
+} from "./enterpriseRiskRemediation";
+import { hardenEnterpriseAccessReviewReadiness } from "./enterpriseRepositoryAccessReview";
+import { runIdentityProviderDirectorySync } from "./enterpriseRepositoryIdpDirectory";
+import { runImplementationChecklistItemUpdateWorkflow } from "./enterpriseImplementationChecklistMutation";
+import {
+  runEnterpriseSsoReadinessHardeningWorkflow
+} from "./enterpriseSsoReadiness";
+import { defaultIdpDirectoryHardeningUsers } from "./enterpriseIdpDirectoryHardening";
+import { buildEnterpriseIdpDirectoryReadinessSummary } from "./enterpriseIdpDirectoryReadiness";
+import { runIdpDirectoryReadinessHardeningWorkflow } from "./enterpriseIdpDirectoryReadinessWorkflow";
+import {
+  runEnterpriseReportExportWorkflow
+} from "./enterpriseReportExport";
+import { runEnterpriseAdoptionReadinessHardeningWorkflow } from "./enterpriseAdoptionReadinessWorkflow";
+import {
+  runEnterpriseRenewalReadinessHardeningWorkflow
+} from "./enterpriseRenewalReadinessWorkflow";
+import {
+  setApprovalStatus,
+  updateAssignmentDelivery
+} from "./enterpriseRepositoryAssignments";
+import { buildEnterpriseRenewalEvidencePacket } from "./enterpriseRenewalEvidence";
+import { runCompliancePolicyRuleUpdateWorkflow } from "./enterpriseCompliancePolicyMutation";
+import {
+  updateTenantPlan,
+  updateTenantSecurityPolicy
+} from "./enterpriseRepositoryTenantAdmin";
+import {
+  identityProviderDirectoryAdapterFromName
+} from "./enterpriseIdpDirectoryAdapter";
+import {
+  runPolicyReadinessHardeningWorkflow,
+  runPolicyViolationStatusUpdateWorkflow
+} from "./enterprisePolicyViolationWorkflow";
+import {
+  runAdminNotificationStatusUpdateWorkflow
+} from "./enterpriseOperationalStatusMutation";
+import {
+  CreateCurriculumStandardInput,
+  CreateEnterpriseIncidentInput,
+  CreateLaunchApprovalWorkOrdersInput,
+  CreatePolicyViolationWorkOrdersInput,
+  CreateRiskRemediationPlanInput,
+  CreateRiskRemediationPlanResult,
+  CreateEnterpriseReportExportInput,
+  ActivateTenantLaunchInput,
+  DistrictLaunchUnitActionInput,
+  DistrictLaunchUnitActionResult,
+  EnterpriseIncidentMutationResult,
+  EnterpriseSnapshot,
+  LaunchApprovalWorkOrderResult,
+  LaunchEvidencePacket,
+  LaunchSlaMonitorRunResult,
+  PolicyViolationWorkOrderResult,
+  RunLaunchSlaMonitorInput,
+  ReviewLaunchWorkOrderSlaInput,
+  LaunchWorkOrderSlaReviewResult,
+  SignOffTenantLaunchInput,
+  UpdatePolicyViolationStatusInput,
+  HardenEnterpriseAdoptionReadinessInput,
+  HardenEnterpriseAdoptionReadinessResult,
+  HardenEnterpriseAiSafetyInput,
+  HardenEnterpriseAiSafetyResult,
+  UpdateAdminNotificationInput,
+  UpdateCurriculumStandardInput,
+  UpdateEnterpriseIncidentInput,
+  UpdateImplementationChecklistItemInput,
+  UpdateLaunchWorkOrderInput,
+  UpdateLaunchOperationsPolicyInput,
+  UpdateCompliancePolicyRuleInput,
+  HardenEnterpriseIdpDirectoryInput,
+  HardenEnterpriseIdpDirectoryResult,
+  HardenEnterpriseLaunchApprovalInput,
+  HardenEnterpriseLaunchApprovalResult,
+  HardenEnterpriseLaunchReadinessInput,
+  HardenEnterpriseLaunchReadinessResult,
+  HardenEnterpriseLmsReadinessInput,
+  HardenEnterpriseLmsReadinessResult,
+  HardenEnterprisePolicyReadinessInput,
+  HardenEnterprisePolicyReadinessResult,
+  HardenEnterpriseRenewalReadinessInput,
+  HardenEnterpriseRenewalReadinessResult,
+  HardenEnterpriseSsoInput,
+  HardenEnterpriseSsoResult,
+  UpdateCustomerSuccessMilestoneInput,
+} from "../../src/features/enterprise/types";
+
+export { EnterpriseRepositoryError } from "./enterpriseErrors";
+export { scopeEnterpriseSnapshotForActor } from "./enterpriseSnapshotScope";
+export type { EnterpriseActor } from "./enterpriseActor";
+export {
+  getAiSafetyEvaluationSummary,
+  getCurriculumCoverageReport,
+  getDistrictLaunchConsole,
+  getEnterpriseAccessibilitySummary,
+  getEnterpriseAuditIntegrityReport,
+  getEnterpriseAuditLog,
+  getEnterpriseContinuitySummary,
+  getEnterpriseIdpDirectoryReadinessSummary,
+  getEnterpriseIncidentQueueSummary,
+  getEnterpriseLaunchEvidencePacket,
+  getEnterpriseLegalPrivacySummary,
+  getEnterpriseProcurementReadinessPacket,
+  getEnterpriseProgressAnalytics,
+  getEnterpriseRenewalEvidencePacket,
+  getEnterpriseRiskRegister,
+  getEnterpriseServiceHealthSummary,
+  getEnterpriseSnapshot,
+  getEnterpriseSsoReadinessSummary,
+  getEnterpriseSupportSlaSummary,
+  getEnterpriseTrustEvidencePacket,
+  getEnterpriseUsageReport,
+  getLaunchWorkOrderQueueSummary,
+  getLmsSyncQueueSummary,
+  getReviewTaskQueueSummary,
+  getStudentAssignments
+} from "./enterpriseRepositoryReadModels";
+export {
+  completeAccessReview,
+  createAccessReview,
+  hardenEnterpriseAccessReviewReadiness
+} from "./enterpriseRepositoryAccessReview";
+export {
+  retryIdentityProviderDirectoryEvent,
+  runIdentityProviderDirectorySync,
+  runIdentityProviderDirectorySyncJob,
+  runIdentityProviderDirectoryWebhook,
+  upsertIdentityProviderDirectorySyncJob
+} from "./enterpriseRepositoryIdpDirectory";
+export {
+  retryLmsSyncRun,
+  syncAssignmentToLms
+} from "./enterpriseRepositoryLmsSync";
+export {
+  runRosterImport,
+  runRosterSyncJob,
+  updateRosterImportIssueStatus,
+  upsertRosterSyncJob
+} from "./enterpriseRepositoryRoster";
+export {
+  createAssignmentFromTemplate,
+  createTemplateVersion,
+  getTemplateLineageReport,
+  publishTemplateFromApproval,
+  rollbackTemplateVersion,
+  updateTemplateGovernance,
+  useTemplateFromLibrary
+} from "./enterpriseRepositoryTemplates";
+export {
+  createDataExportRequest,
+  createDataSubjectRequest,
+  hardenEnterpriseDataGovernanceReadiness,
+  runDataRetention,
+  updateDataSubjectRequestStatus
+} from "./enterpriseRepositoryDataGovernance";
+export {
+  acceptEnterpriseInvitation,
+  createEnterpriseDemoSession,
+  createEnterpriseInvitation,
+  createEnterpriseSsoSession,
+  deprovisionEnterpriseUser,
+  revokeEnterpriseInvitation,
+  revokeEnterpriseSession
+} from "./enterpriseRepositoryIdentityAccess";
+export {
+  createAssignment,
+  createStudentSubmission,
+  reviewStudentSubmission,
+  setApprovalStatus,
+  submitApprovalRequest,
+  updateAssignmentDelivery,
+  upsertAssignmentRubric
+} from "./enterpriseRepositoryAssignments";
+export {
+  createClassroomGroup,
+  createOrganizationUnit,
+  createStudentAccount,
+  evaluateSsoClaims,
+  inviteTeacherSeat,
+  updateOrganizationUnit,
+  updateRolePermissions,
+  updateSchoolBranding,
+  updateSsoConfiguration,
+  updateTenantExportPolicy,
+  updateTenantPlan,
+  updateTenantSecurityPolicy,
+  updateUserRoles,
+  updateWorkspaceMode,
+  upsertSsoClaimMapping
+} from "./enterpriseRepositoryTenantAdmin";
+
+export async function hardenEnterpriseSsoReadiness(
+  input: HardenEnterpriseSsoInput,
+  actor: EnterpriseActor
+): Promise<HardenEnterpriseSsoResult> {
+  return runEnterpriseSsoReadinessHardeningWorkflow({
+    actor,
+    dependencies: {
+      buildEnterpriseProcurementReadinessPacket,
+      createAuditLogEntry,
+      updateState
+    },
+    request: input
+  });
+}
+
+export async function hardenEnterpriseIdpDirectoryReadiness(
+  input: HardenEnterpriseIdpDirectoryInput,
+  actor: EnterpriseActor
+): Promise<HardenEnterpriseIdpDirectoryResult> {
+  return runIdpDirectoryReadinessHardeningWorkflow({
+    actor,
+    dependencies: {
+      buildEnterpriseIdpDirectoryReadinessSummary,
+      buildEnterpriseProcurementReadinessPacket,
+      defaultIdpDirectoryHardeningUsers,
+      identityProviderDirectoryAdapterFromName,
+      loadState,
+      runIdentityProviderDirectorySync
+    },
+    request: input
+  });
+}
+
+export async function createRiskRemediationPlan(
+  input: CreateRiskRemediationPlanInput,
+  actor: EnterpriseActor
+): Promise<CreateRiskRemediationPlanResult> {
+  return runRiskRemediationPlanCreationWorkflow({
+    actor,
+    dependencies: {
+      buildEnterpriseRiskRegister,
+      createAuditLogEntry,
+      updateState
+    },
+    request: input
+  });
+}
+
+export async function hardenEnterpriseLmsReadiness(
+  input: HardenEnterpriseLmsReadinessInput,
+  actor: EnterpriseActor
+): Promise<HardenEnterpriseLmsReadinessResult> {
+  return runEnterpriseLmsReadinessHardeningWorkflow({
+    actor,
+    dependencies: {
+      assertTenantScoped,
+      buildEnterpriseProcurementReadinessPacket,
+      buildEnterpriseTrustEvidencePacket,
+      createAuditLogEntry,
+      loadState,
+      retryLmsSyncRun,
+      syncAssignmentToLms,
+      updateImplementationChecklistItem,
+      updateState
+    },
+    request: input
+  });
+}
+
+export async function recordAiSafetyEvaluation(
+  resource: GeneratedResource,
+  actor: EnterpriseActor
+): Promise<EnterpriseSnapshot> {
+  return runAiSafetyEvaluationRecordWorkflow({
+    actor,
+    dependencies: {
+      createAuditLogEntry,
+      updateState
+    },
+    resource
+  });
+}
+
+export async function hardenEnterpriseAiSafetyReadiness(
+  input: HardenEnterpriseAiSafetyInput,
+  actor: EnterpriseActor
+): Promise<HardenEnterpriseAiSafetyResult> {
+  return runEnterpriseAiSafetyReadinessHardeningWorkflow({
+    actor,
+    dependencies: {
+      assertTenantScoped,
+      buildEnterpriseProcurementReadinessPacket,
+      buildEnterpriseTrustEvidencePacket,
+      createAuditLogEntry,
+      loadState,
+      updateState
+    },
+    request: input
+  });
+}
+
+export async function reviewLaunchWorkOrderSla(
+  input: ReviewLaunchWorkOrderSlaInput,
+  actor: EnterpriseActor
+): Promise<LaunchWorkOrderSlaReviewResult> {
+  return runLaunchWorkOrderSlaReviewWorkflow({
+    actor,
+    dependencies: {
+      assertTenantScoped,
+      createAuditLogEntry,
+      loadState,
+      updateState
+    },
+    request: input
+  });
+}
+
+export async function runLaunchSlaMonitor(
+  input: RunLaunchSlaMonitorInput,
+  actor: EnterpriseActor
+): Promise<LaunchSlaMonitorRunResult> {
+  return runLaunchSlaMonitorWorkflow({
+    actor,
+    dependencies: {
+      assertTenantScoped,
+      createAuditLogEntry,
+      loadState,
+      reviewLaunchWorkOrderSla,
+      updateState
+    },
+    request: input
+  });
+}
+
+export async function createEnterpriseIncident(
+  input: CreateEnterpriseIncidentInput,
+  actor: EnterpriseActor
+): Promise<EnterpriseIncidentMutationResult> {
+  return runEnterpriseIncidentCreationWorkflow({
+    actor,
+    dependencies: {
+      assertTenantScoped,
+      createAuditLogEntry,
+      loadState,
+      updateState
+    },
+    request: input
+  });
+}
+
+export async function updateEnterpriseIncident(
+  input: UpdateEnterpriseIncidentInput,
+  actor: EnterpriseActor
+): Promise<EnterpriseIncidentMutationResult> {
+  return runEnterpriseIncidentUpdateWorkflow({
+    actor,
+    dependencies: {
+      assertTenantScoped,
+      createAuditLogEntry,
+      loadState,
+      updateState
+    },
+    request: input
+  });
+}
+
+export async function createLaunchApprovalWorkOrders(
+  input: CreateLaunchApprovalWorkOrdersInput,
+  actor: EnterpriseActor
+): Promise<LaunchApprovalWorkOrderResult> {
+  return runLaunchApprovalWorkOrderCreationWorkflow({
+    actor,
+    dependencies: {
+      assertTenantScoped,
+      buildEnterpriseLaunchEvidencePacket,
+      canManageAllLaunchWorkOrders,
+      createAuditLogEntry,
+      loadState,
+      updateState
+    },
+    request: input
+  });
+}
+
+export async function createPolicyViolationWorkOrders(
+  input: CreatePolicyViolationWorkOrdersInput,
+  actor: EnterpriseActor
+): Promise<PolicyViolationWorkOrderResult> {
+  return runPolicyViolationWorkOrderCreationWorkflow({
+    actor,
+    dependencies: {
+      assertTenantScoped,
+      canManageAllLaunchWorkOrders,
+      createAuditLogEntry,
+      loadState,
+      updateState
+    },
+    request: input
+  });
+}
+
+export async function hardenEnterprisePolicyReadiness(
+  input: HardenEnterprisePolicyReadinessInput,
+  actor: EnterpriseActor
+): Promise<HardenEnterprisePolicyReadinessResult> {
+  return runPolicyReadinessHardeningWorkflow({
+    actor,
+    dependencies: {
+      assertTenantScoped,
+      buildEnterpriseProcurementReadinessPacket,
+      buildEnterpriseTrustEvidencePacket,
+      createPolicyViolationWorkOrders,
+      loadState,
+      updateLaunchWorkOrder,
+      updatePolicyViolationStatus
+    },
+    request: input
+  });
+}
+
+export async function applyDistrictLaunchUnitAction(
+  input: DistrictLaunchUnitActionInput,
+  actor: EnterpriseActor
+): Promise<DistrictLaunchUnitActionResult> {
+  return runDistrictLaunchUnitActionWorkflow({
+    actor,
+    dependencies: {
+      assertTenantScoped,
+      createAuditLogEntry,
+      loadState,
+      updateState
+    },
+    request: input
+  });
+}
+
+export async function signOffTenantLaunch(
+  input: SignOffTenantLaunchInput,
+  actor: EnterpriseActor
+): Promise<LaunchEvidencePacket> {
+  return runTenantLaunchSignOffWorkflow({
+    actor,
+    dependencies: {
+      assertTenantScoped,
+      buildEnterpriseLaunchEvidencePacket,
+      createAuditLogEntry,
+      loadState,
+      updateState
+    },
+    request: input
+  });
+}
+
+export async function createEnterpriseReportExport(
+  input: CreateEnterpriseReportExportInput,
+  actor: EnterpriseActor
+): Promise<EnterpriseSnapshot> {
+  return runEnterpriseReportExportWorkflow({
+    actor,
+    dependencies: {
+      buildLaunchEvidencePacket: buildEnterpriseLaunchEvidencePacket,
+      buildProcurementReadinessPacket: buildEnterpriseProcurementReadinessPacket,
+      buildRenewalEvidencePacket: buildEnterpriseRenewalEvidencePacket,
+      buildRiskRegister: buildEnterpriseRiskRegister,
+      buildRiskRemediationPlanFromAudit,
+      buildTrustEvidencePacket: buildEnterpriseTrustEvidencePacket,
+      buildUsageReport: buildEnterpriseUsageReport,
+      computePlanUsage,
+      createAuditLogEntry,
+      updateState
+    },
+    request: input
+  });
+}
+
+export async function createCurriculumStandard(
+  input: CreateCurriculumStandardInput,
+  actor: EnterpriseActor
+): Promise<EnterpriseSnapshot> {
+  return runCurriculumStandardCreationWorkflow({
+    actor,
+    dependencies: {
+      assertTenantScoped,
+      createAuditLogEntry,
+      loadState,
+      updateState
+    },
+    request: input
+  });
+}
+
+export async function updateCurriculumStandard(
+  input: UpdateCurriculumStandardInput,
+  actor: EnterpriseActor
+): Promise<EnterpriseSnapshot> {
+  return runCurriculumStandardUpdateWorkflow({
+    actor,
+    dependencies: {
+      assertTenantScoped,
+      createAuditLogEntry,
+      loadState,
+      updateState
+    },
+    request: input
+  });
+}
+
+export async function updateLaunchOperationsPolicy(
+  input: UpdateLaunchOperationsPolicyInput,
+  actor: EnterpriseActor
+): Promise<EnterpriseSnapshot> {
+  return runLaunchOperationsPolicyUpdateWorkflow({
+    actor,
+    dependencies: {
+      assertTenantScoped,
+      createAuditLogEntry,
+      updateState
+    },
+    request: input
+  });
+}
+
+export async function reviewTenantHealth(actor: EnterpriseActor): Promise<EnterpriseSnapshot> {
+  return runTenantHealthReviewWorkflow({
+    actor,
+    dependencies: {
+      assertTenantScoped,
+      createAuditLogEntry,
+      loadState,
+      updateState
+    }
+  });
+}
+
+export async function updateCustomerSuccessMilestone(
+  input: UpdateCustomerSuccessMilestoneInput,
+  actor: EnterpriseActor
+): Promise<EnterpriseSnapshot> {
+  return runCustomerSuccessMilestoneUpdateWorkflow({
+    actor,
+    dependencies: {
+      assertTenantScoped,
+      createAuditLogEntry,
+      loadState,
+      updateState
+    },
+    request: input
+  });
+}
+
+export async function updateImplementationChecklistItem(
+  input: UpdateImplementationChecklistItemInput,
+  actor: EnterpriseActor
+): Promise<EnterpriseSnapshot> {
+  return runImplementationChecklistItemUpdateWorkflow({
+    actor,
+    dependencies: {
+      assertTenantScoped,
+      createAuditLogEntry,
+      loadState,
+      updateState
+    },
+    request: input
+  });
+}
+
+export async function hardenEnterpriseLaunchReadiness(
+  input: HardenEnterpriseLaunchReadinessInput,
+  actor: EnterpriseActor
+): Promise<HardenEnterpriseLaunchReadinessResult> {
+  return runEnterpriseLaunchReadinessHardening({
+    actor,
+    dependencies: {
+      assertTenantScoped,
+      buildEnterpriseProcurementReadinessPacket,
+      buildEnterpriseTrustEvidencePacket,
+      hardenEnterpriseAccessReviewReadiness,
+      hardenEnterpriseAiSafetyReadiness,
+      hardenEnterpriseDataGovernanceReadiness,
+      hardenEnterpriseIdpDirectoryReadiness,
+      hardenEnterprisePolicyReadiness,
+      hardenEnterpriseSsoReadiness,
+      loadState,
+      setApprovalStatus,
+      updateImplementationChecklistItem,
+      updateTenantPlan
+    },
+    request: input
+  });
+}
+
+export async function hardenEnterpriseLaunchApproval(
+  input: HardenEnterpriseLaunchApprovalInput,
+  actor: EnterpriseActor
+): Promise<HardenEnterpriseLaunchApprovalResult> {
+  return runEnterpriseLaunchApprovalHardeningWorkflow({
+    actor,
+    dependencies: {
+      activateTenantLaunch,
+      buildEnterpriseLaunchEvidencePacket,
+      buildEnterpriseProcurementReadinessPacket,
+      buildEnterpriseTrustEvidencePacket,
+      hardenEnterpriseLaunchReadiness,
+      loadState,
+      signOffTenantLaunch
+    },
+    request: input
+  });
+}
+
+export async function hardenEnterpriseAdoptionReadiness(
+  input: HardenEnterpriseAdoptionReadinessInput,
+  actor: EnterpriseActor
+): Promise<HardenEnterpriseAdoptionReadinessResult> {
+  return runEnterpriseAdoptionReadinessHardeningWorkflow({
+    actor,
+    dependencies: {
+      buildEnterpriseLaunchEvidencePacket,
+      buildEnterpriseProcurementReadinessPacket,
+      buildEnterpriseTrustEvidencePacket,
+      createAuditLogEntry,
+      hardenEnterpriseLaunchApproval,
+      hardenEnterpriseLmsReadiness,
+      isConflictError: (error) =>
+        error instanceof EnterpriseRepositoryError && error.status === 409,
+      loadState,
+      updateAssignmentDelivery,
+      updateCustomerSuccessMilestone,
+      updateState,
+      updateTenantSecurityPolicy
+    },
+    request: input
+  });
+}
+
+export async function hardenEnterpriseRenewalReadiness(
+  input: HardenEnterpriseRenewalReadinessInput,
+  actor: EnterpriseActor
+): Promise<HardenEnterpriseRenewalReadinessResult> {
+  return runEnterpriseRenewalReadinessHardeningWorkflow({
+    actor,
+    dependencies: {
+      buildEnterpriseProcurementReadinessPacket,
+      buildEnterpriseRenewalEvidencePacket,
+      buildEnterpriseRiskRegister,
+      buildEnterpriseTrustEvidencePacket,
+      createEnterpriseReportExport,
+      hardenEnterpriseAdoptionReadiness,
+      loadState,
+      reviewTenantHealth,
+      updateCustomerSuccessMilestone,
+      updateLaunchWorkOrder
+    },
+    request: input
+  });
+}
+
+export async function activateTenantLaunch(
+  actor: EnterpriseActor,
+  input: ActivateTenantLaunchInput = {}
+): Promise<EnterpriseSnapshot> {
+  return runTenantLaunchActivationWorkflow({
+    actor,
+    dependencies: {
+      assertTenantScoped,
+      buildEnterpriseRiskRegister,
+      buildRiskRemediationPlanFromAudit,
+      createAuditLogEntry,
+      loadState,
+      updateState
+    },
+    request: input
+  });
+}
+
+export async function updateCompliancePolicyRule(
+  input: UpdateCompliancePolicyRuleInput,
+  actor: EnterpriseActor
+): Promise<EnterpriseSnapshot> {
+  return runCompliancePolicyRuleUpdateWorkflow({
+    actor,
+    dependencies: {
+      assertTenantScoped,
+      createAuditLogEntry,
+      loadState,
+      updateState
+    },
+    request: input
+  });
+}
+
+export async function updatePolicyViolationStatus(
+  violationId: string,
+  input: UpdatePolicyViolationStatusInput,
+  actor: EnterpriseActor
+): Promise<EnterpriseSnapshot> {
+  return runPolicyViolationStatusUpdateWorkflow({
+    actor,
+    dependencies: {
+      assertTenantScoped,
+      createAuditLogEntry,
+      loadState,
+      updateState
+    },
+    request: input,
+    violationId
+  });
+}
+
+export async function acknowledgePolicyViolation(
+  violationId: string,
+  actor: EnterpriseActor
+): Promise<EnterpriseSnapshot> {
+  return updatePolicyViolationStatus(violationId, { status: "acknowledged" }, actor);
+}
+
+export async function updateAdminNotificationStatus(
+  input: UpdateAdminNotificationInput,
+  actor: EnterpriseActor
+): Promise<EnterpriseSnapshot> {
+  return runAdminNotificationStatusUpdateWorkflow({
+    actor,
+    dependencies: {
+      assertTenantScoped,
+      createAuditLogEntry,
+      loadState,
+      updateState
+    },
+    request: input
+  });
+}
+
+export async function updateLaunchWorkOrder(
+  input: UpdateLaunchWorkOrderInput,
+  actor: EnterpriseActor
+): Promise<EnterpriseSnapshot> {
+  return runLaunchWorkOrderUpdateWorkflow({
+    actor,
+    dependencies: {
+      assertTenantScoped,
+      createAuditLogEntry,
+      isLaunchWorkOrderVisibleToActor,
+      loadState,
+      updateState
+    },
+    request: input
+  });
+}
