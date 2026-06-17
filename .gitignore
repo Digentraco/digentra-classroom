@@ -11,6 +11,8 @@ outputs/
 work/
 test-results/
 server/data/*.json
+server/data/*.json.bak
+server/data/*.json.parts/
 !server/data/.gitkeep
 
 # @generated expo-cli sync-2b81b286409207a5da26e14c78851eb30d8ccbdb

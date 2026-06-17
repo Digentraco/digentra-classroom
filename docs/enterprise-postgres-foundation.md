@@ -13,6 +13,11 @@ in normal PostgreSQL first.
 - `DB_POOL_MAX`, timeouts, and `DB_APPLICATION_NAME` tune the Node API pool.
 - Migrations are applied with `npm run db:migrate`.
 - Migration status is checked with `npm run db:migrate:status`.
+- The existing file-backed state is imported with `npm run db:import-state`.
+- `ENTERPRISE_STATE_BACKEND=file` keeps the local JSON repository active.
+- `ENTERPRISE_STATE_BACKEND=postgres` reads tenant, organization, user, role,
+  session, and audit data from PostgreSQL while the remaining modules continue
+  to fall back to the existing snapshot shape.
 
 ## Migration Rules
 
@@ -50,6 +55,11 @@ media assets.
 
 FAL production calls should prefer queue submission, status polling, results,
 and webhooks rather than exposing direct model calls to the frontend.
+
+The first API surface for this is `POST /api/enterprise/ai/jobs`. Web and
+mobile share the request/response contract in
+`src/features/enterprise/enterpriseAiJobs.ts`, and credentials never leave the
+Node API.
 
 ## First Schema
 

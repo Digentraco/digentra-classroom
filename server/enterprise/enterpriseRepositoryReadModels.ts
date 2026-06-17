@@ -63,6 +63,11 @@ import { buildEnterpriseSupportSlaSummary } from "./enterpriseSupportSla";
 import { buildEnterpriseUsageReport } from "./enterpriseUsageReports";
 import { buildReviewTaskQueueSummary } from "./enterpriseReviewTasks";
 import { buildEnterpriseServiceHealthSummary } from "./enterpriseServiceHealth";
+import {
+  getPostgresEnterpriseAuditLog,
+  getPostgresEnterpriseSnapshot
+} from "./enterprisePostgresReadModels";
+import { shouldUsePostgresEnterpriseState } from "./enterpriseRuntimeBackend";
 
 export async function getEnterpriseSsoReadinessSummary(): Promise<EnterpriseSsoReadinessSummary> {
   const state = await loadState();
@@ -76,7 +81,11 @@ export async function getEnterpriseIdpDirectoryReadinessSummary(): Promise<Enter
 
 export async function getEnterpriseSnapshot(): Promise<EnterpriseSnapshot> {
   const state = await loadState();
-  return sanitizeEnterpriseSnapshotSecrets(state.snapshot);
+  const snapshot = shouldUsePostgresEnterpriseState()
+    ? await getPostgresEnterpriseSnapshot(state.snapshot)
+    : state.snapshot;
+
+  return sanitizeEnterpriseSnapshotSecrets(snapshot);
 }
 
 export async function getEnterpriseRiskRegister(
@@ -93,12 +102,13 @@ export async function getEnterpriseRiskRegister(
 
 export async function getEnterpriseAuditLog(): Promise<AuditLogEntry[]> {
   const state = await loadState();
-  return state.auditLog;
+  return shouldUsePostgresEnterpriseState()
+    ? getPostgresEnterpriseAuditLog(state.snapshot)
+    : state.auditLog;
 }
 
 export async function getEnterpriseAuditIntegrityReport(): Promise<AuditIntegrityReport> {
-  const state = await loadState();
-  return buildAuditIntegrityReport(state.auditLog);
+  return buildAuditIntegrityReport(await getEnterpriseAuditLog());
 }
 
 export async function getReviewTaskQueueSummary(): Promise<ReviewTaskQueueSummary> {

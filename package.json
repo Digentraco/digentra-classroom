@@ -16,6 +16,7 @@
     "local:api:restart": "node scripts/dev/local-api-control.mjs restart",
     "db:migrate": "tsx server/db/migrate.ts up",
     "db:migrate:status": "tsx server/db/migrate.ts status",
+    "db:import-state": "tsx server/db/importEnterpriseState.ts",
     "test": "npm run test:unit",
     "test:unit": "vitest run",
     "test:watch": "vitest",

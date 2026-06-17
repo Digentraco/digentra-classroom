@@ -1,0 +1,960 @@
+import { createHash } from "crypto";
+import path from "path";
+import type { PoolClient } from "pg";
+import { migrateToLatest } from "./migrate";
+import { closePostgresPool, getPostgresPool, withPostgresTransaction } from "./pool";
+import { legacyIdToUuid } from "./legacyIds";
+import {
+  loadState,
+  stateFilePath as repositoryStateFilePath
+} from "../enterprise/enterpriseRepositoryKernel";
+import { readEnterpriseStateFromDisk } from "../enterprise/enterpriseStatePersistence";
+import type {
+  Assignment,
+  AuditLogEntry,
+  EnterpriseSnapshot
+} from "../../src/features/enterprise/types";
+import type { GeneratedResource } from "../../src/features/resource-generation/types";
+
+interface ImportCounts {
+  aiGenerationJobs: number;
+  assignments: number;
+  auditLogEntries: number;
+  integrations: number;
+  mediaAssets: number;
+  organizationUnits: number;
+  policyDecisions: number;
+  resources: number;
+  sessions: number;
+  studentSubmissions: number;
+  templates: number;
+  tenants: number;
+  userRoles: number;
+  users: number;
+  webhookEvents: number;
+}
+
+interface ImportResult {
+  counts: ImportCounts;
+  stateFilePath: string;
+  tenantExternalKey: string;
+  tenantId: string;
+}
+
+type JsonObject = Record<string, unknown>;
+
+const defaultStateFilePath = repositoryStateFilePath;
+
+function emptyCounts(): ImportCounts {
+  return {
+    aiGenerationJobs: 0,
+    assignments: 0,
+    auditLogEntries: 0,
+    integrations: 0,
+    mediaAssets: 0,
+    organizationUnits: 0,
+    policyDecisions: 0,
+    resources: 0,
+    sessions: 0,
+    studentSubmissions: 0,
+    templates: 0,
+    tenants: 0,
+    userRoles: 0,
+    users: 0,
+    webhookEvents: 0
+  };
+}
+
+function json(value: unknown): JsonObject | unknown[] {
+  return JSON.parse(JSON.stringify(value ?? {}));
+}
+
+function timestamp(value: unknown, fallback = new Date().toISOString()): string {
+  return typeof value === "string" && value ? value : fallback;
+}
+
+async function readStateForImport(stateFilePath: string) {
+  if (path.resolve(stateFilePath) === path.resolve(repositoryStateFilePath)) {
+    return loadState({ bypassCache: true });
+  }
+
+  return (await readEnterpriseStateFromDisk(stateFilePath)).state;
+}
+
+function policyDecisionSeverity(decision: unknown): "info" | "warning" | "critical" {
+  if (decision && typeof decision === "object" && "severity" in decision) {
+    const severity = (decision as { severity?: unknown }).severity;
+
+    if (severity === "info" || severity === "warning" || severity === "critical") {
+      return severity;
+    }
+  }
+
+  if (
+    decision &&
+    typeof decision === "object" &&
+    "effect" in decision &&
+    (decision as { effect?: unknown }).effect === "block"
+  ) {
+    return "critical";
+  }
+
+  return "info";
+}
+
+function hashAuditEntry(entry: AuditLogEntry): string {
+  return (
+    entry.hash ||
+    createHash("sha256")
+      .update(
+        JSON.stringify({
+          action: entry.action,
+          actorId: entry.actorId,
+          createdAt: entry.createdAt,
+          entityId: entry.entityId,
+          entityType: entry.entityType,
+          metadata: entry.metadata,
+          previousHash: entry.previousHash,
+          requestId: entry.requestId
+        })
+      )
+      .digest("hex")
+  );
+}
+
+function userUuid(legacyId: string | undefined): string {
+  return legacyIdToUuid("enterprise_user", legacyId);
+}
+
+function tenantUuid(legacyId: string | undefined): string {
+  return legacyIdToUuid("enterprise_tenant", legacyId);
+}
+
+function orgUuid(legacyId: string | undefined): string {
+  return legacyIdToUuid("enterprise_organization_unit", legacyId);
+}
+
+function resourceUuid(legacyId: string | undefined): string {
+  return legacyIdToUuid("enterprise_resource", legacyId);
+}
+
+function templateUuid(legacyId: string | undefined): string {
+  return legacyIdToUuid("enterprise_resource_template", legacyId);
+}
+
+function assignmentResourceLegacyId(assignment: Assignment): string {
+  return assignment.resource?.id ?? `assignment_resource_${assignment.id}`;
+}
+
+function placeholderResourceForAssignment(
+  assignment: Assignment,
+  snapshot: EnterpriseSnapshot
+): GeneratedResource {
+  if (assignment.resource) {
+    return assignment.resource;
+  }
+
+  const classroom = snapshot.classrooms.find((item) => item.id === assignment.classroomId);
+  const gradeLevel = classroom?.gradeLevel ?? "unassigned";
+
+  return {
+    id: assignmentResourceLegacyId(assignment),
+    title: assignment.title,
+    gradeLevel,
+    subject: "general",
+    resourceType: assignment.resourceType,
+    sections: [],
+    createdAt: assignment.dueAt,
+    input: {
+      colorMode: "color",
+      detailLevel: "standard",
+      difficulty: "medium",
+      gradeLevel,
+      includeAnswerKey: false,
+      questionCount: 0,
+      resourceType: assignment.resourceType,
+      subject: "general",
+      topic: assignment.title,
+      visualStyle: "clean"
+    }
+  };
+}
+
+function assignmentUuid(legacyId: string | undefined): string {
+  return legacyIdToUuid("enterprise_assignment", legacyId);
+}
+
+function auditUuid(legacyId: string | undefined): string {
+  return legacyIdToUuid("enterprise_audit_log", legacyId);
+}
+
+async function importTenant(
+  client: PoolClient,
+  snapshot: EnterpriseSnapshot,
+  counts: ImportCounts
+): Promise<string> {
+  const tenant = snapshot.tenant;
+  const tenantId = tenantUuid(tenant.id);
+
+  await client.query(
+    `
+      INSERT INTO enterprise_tenants (
+        id, external_key, name, status, plan, billing_status, region, settings,
+        created_at, updated_at
+      )
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+      ON CONFLICT (external_key) DO UPDATE SET
+        name = EXCLUDED.name,
+        status = EXCLUDED.status,
+        plan = EXCLUDED.plan,
+        billing_status = EXCLUDED.billing_status,
+        region = EXCLUDED.region,
+        settings = EXCLUDED.settings,
+        updated_at = EXCLUDED.updated_at
+    `,
+    [
+      tenantId,
+      tenant.id,
+      tenant.name,
+      tenant.status,
+      tenant.plan,
+      tenant.billingStatus,
+      tenant.dataRegion || "global",
+      json({
+        billingEmail: tenant.billingEmail,
+        branding: snapshot.branding,
+        contractStartAt: tenant.contractStartAt,
+        exportPolicy: snapshot.exportPolicy,
+        externalCustomerId: tenant.externalCustomerId,
+        launchOperationsPolicy: snapshot.launchOperationsPolicy,
+        legalName: tenant.legalName,
+        primaryDomain: tenant.primaryDomain,
+        renewalAt: tenant.renewalAt,
+        securityPolicy: snapshot.securityPolicy,
+        seatLimit: tenant.seatLimit,
+        sso: snapshot.sso,
+        studentLimit: tenant.studentLimit
+      }),
+      tenant.contractStartAt,
+      new Date().toISOString()
+    ]
+  );
+  counts.tenants += 1;
+  return tenantId;
+}
+
+async function importOrganizationUnits(
+  client: PoolClient,
+  snapshot: EnterpriseSnapshot,
+  tenantId: string,
+  counts: ImportCounts
+): Promise<void> {
+  const unitIds = new Set(snapshot.organizationUnits.map((unit) => unit.id));
+
+  for (const unit of snapshot.organizationUnits) {
+    await client.query(
+      `
+        INSERT INTO enterprise_organization_units (
+          id, tenant_id, parent_id, external_key, name, type, status, domain,
+          grade_bands, settings, created_at, updated_at
+        )
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+        ON CONFLICT (id) DO UPDATE SET
+          name = EXCLUDED.name,
+          type = EXCLUDED.type,
+          status = EXCLUDED.status,
+          domain = EXCLUDED.domain,
+          grade_bands = EXCLUDED.grade_bands,
+          settings = EXCLUDED.settings,
+          updated_at = EXCLUDED.updated_at
+      `,
+      [
+        orgUuid(unit.id),
+        tenantId,
+        null,
+        unit.id,
+        unit.name,
+        unit.type,
+        unit.status,
+        unit.domain ?? null,
+        JSON.stringify(unit.gradeBands ?? []),
+        json({
+          adminUserIds: unit.adminUserIds,
+          studentLimit: unit.studentLimit,
+          teacherSeatLimit: unit.teacherSeatLimit
+        }),
+        timestamp(unit.createdAt),
+        timestamp(unit.updatedAt, unit.createdAt)
+      ]
+    );
+    counts.organizationUnits += 1;
+  }
+
+  for (const unit of snapshot.organizationUnits) {
+    if (!unit.parentId || !unitIds.has(unit.parentId)) {
+      continue;
+    }
+
+    await client.query(
+      `
+        UPDATE enterprise_organization_units
+        SET parent_id = $3, updated_at = now()
+        WHERE id = $1 AND tenant_id = $2
+      `,
+      [orgUuid(unit.id), tenantId, orgUuid(unit.parentId)]
+    );
+  }
+}
+
+async function upsertUser(
+  client: PoolClient,
+  input: {
+    email?: string;
+    id: string;
+    metadata?: JsonObject;
+    name: string;
+    organizationUnitId?: string;
+    roles: string[];
+    status: string;
+    tenantId: string;
+    userType: "staff" | "student" | "service";
+  },
+  counts: ImportCounts
+): Promise<void> {
+  await client.query(
+    `
+      INSERT INTO enterprise_users (
+        id, tenant_id, organization_unit_id, external_key, email, name,
+        user_type, status, metadata, created_at, updated_at
+      )
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now(), now())
+      ON CONFLICT (id) DO UPDATE SET
+        organization_unit_id = EXCLUDED.organization_unit_id,
+        email = EXCLUDED.email,
+        name = EXCLUDED.name,
+        user_type = EXCLUDED.user_type,
+        status = EXCLUDED.status,
+        metadata = EXCLUDED.metadata,
+        updated_at = now()
+    `,
+    [
+      userUuid(input.id),
+      input.tenantId,
+      input.organizationUnitId ? orgUuid(input.organizationUnitId) : null,
+      input.id,
+      input.email ?? null,
+      input.name,
+      input.userType,
+      input.status,
+      json(input.metadata ?? {})
+    ]
+  );
+  counts.users += 1;
+
+  for (const role of input.roles) {
+    await client.query(
+      `
+        INSERT INTO enterprise_user_roles (tenant_id, user_id, role)
+        VALUES ($1, $2, $3)
+        ON CONFLICT (tenant_id, user_id, role) DO NOTHING
+      `,
+      [input.tenantId, userUuid(input.id), role]
+    );
+    counts.userRoles += 1;
+  }
+}
+
+async function importUsers(
+  client: PoolClient,
+  snapshot: EnterpriseSnapshot,
+  tenantId: string,
+  counts: ImportCounts
+): Promise<void> {
+  const claimedEmails = new Map<string, string>();
+  const claimEmail = (email: string | undefined, userId: string) => {
+    if (!email) {
+      return undefined;
+    }
+
+    const normalized = email.toLowerCase();
+    const ownerId = claimedEmails.get(normalized);
+
+    if (ownerId && ownerId !== userId) {
+      return ownerId;
+    }
+
+    claimedEmails.set(normalized, userId);
+    return undefined;
+  };
+
+  claimEmail(snapshot.user.email, snapshot.user.id);
+
+  await upsertUser(
+    client,
+    {
+      email: snapshot.user.email,
+      id: snapshot.user.id,
+      metadata: {
+        mode: snapshot.user.mode,
+        source: "snapshot.user"
+      },
+      name: snapshot.user.name,
+      roles: snapshot.user.roles,
+      status: "active",
+      tenantId,
+      userType: "staff"
+    },
+    counts
+  );
+
+  for (const teacher of snapshot.teachers) {
+    const duplicateEmailOwnerId = claimEmail(teacher.email, teacher.id);
+
+    await upsertUser(
+      client,
+      {
+        email: duplicateEmailOwnerId ? undefined : teacher.email,
+        id: teacher.id,
+        metadata: {
+          duplicateEmailOwnerId,
+          lastActiveAt: teacher.lastActiveAt,
+          originalEmail: duplicateEmailOwnerId ? teacher.email : undefined,
+          resourcesCreated: teacher.resourcesCreated,
+          source: "snapshot.teachers"
+        },
+        name: teacher.name,
+        organizationUnitId: teacher.organizationUnitId,
+        roles: teacher.roles,
+        status: teacher.status,
+        tenantId,
+        userType: "staff"
+      },
+      counts
+    );
+  }
+
+  for (const student of snapshot.students) {
+    await upsertUser(
+      client,
+      {
+        id: student.id,
+        metadata: {
+          activeAssignments: student.activeAssignments,
+          classroomId: student.classroomId,
+          gradeLevel: student.gradeLevel,
+          source: "snapshot.students"
+        },
+        name: student.name,
+        organizationUnitId: student.organizationUnitId,
+        roles: ["student"],
+        status: student.status,
+        tenantId,
+        userType: "student"
+      },
+      counts
+    );
+  }
+}
+
+async function importSessions(
+  client: PoolClient,
+  snapshot: EnterpriseSnapshot,
+  tenantId: string,
+  counts: ImportCounts
+): Promise<void> {
+  for (const session of snapshot.sessions) {
+    await client.query(
+      `
+        INSERT INTO enterprise_sessions (
+          id, tenant_id, user_id, status, device_name, ip_address, user_agent,
+          created_at, last_seen_at, expires_at, revoked_at, metadata
+        )
+        VALUES ($1, $2, $3, $4, $5, $6::inet, $7, $8, $9, $10, $11, $12)
+        ON CONFLICT (id) DO UPDATE SET
+          status = EXCLUDED.status,
+          device_name = EXCLUDED.device_name,
+          ip_address = EXCLUDED.ip_address,
+          user_agent = EXCLUDED.user_agent,
+          last_seen_at = EXCLUDED.last_seen_at,
+          expires_at = EXCLUDED.expires_at,
+          revoked_at = EXCLUDED.revoked_at,
+          metadata = EXCLUDED.metadata
+      `,
+      [
+        legacyIdToUuid("enterprise_session", session.id),
+        tenantId,
+        userUuid(session.userId),
+        session.status,
+        session.deviceName,
+        session.ipAddress || null,
+        null,
+        timestamp(session.createdAt),
+        timestamp(session.lastSeenAt, session.createdAt),
+        timestamp(session.expiresAt),
+        session.revokedAt ?? null,
+        json({
+          legacyId: session.id,
+          roles: session.roles,
+          userEmail: session.userEmail,
+          userName: session.userName
+        })
+      ]
+    );
+    counts.sessions += 1;
+  }
+}
+
+function collectResources(snapshot: EnterpriseSnapshot) {
+  const resources = new Map<
+    string,
+    { resource: GeneratedResource; source: string; ownerId?: string }
+  >();
+
+  for (const assignment of snapshot.assignments) {
+    const resource = placeholderResourceForAssignment(assignment, snapshot);
+    resources.set(resource.id, {
+      ownerId: snapshot.user.id,
+      resource,
+      source: `assignment:${assignment.id}`
+    });
+  }
+
+  for (const approval of snapshot.approvals) {
+    if (approval.resource?.id && !resources.has(approval.resource.id)) {
+      resources.set(approval.resource.id, {
+        ownerId: approval.requesterId,
+        resource: approval.resource,
+        source: `approval:${approval.id}`
+      });
+    }
+  }
+
+  for (const template of snapshot.templates) {
+    if (template.resource?.id && !resources.has(template.resource.id)) {
+      resources.set(template.resource.id, {
+        ownerId: snapshot.user.id,
+        resource: template.resource,
+        source: `template:${template.id}`
+      });
+    }
+  }
+
+  return Array.from(resources.values());
+}
+
+async function importResources(
+  client: PoolClient,
+  snapshot: EnterpriseSnapshot,
+  tenantId: string,
+  counts: ImportCounts
+): Promise<void> {
+  for (const { ownerId, resource, source } of collectResources(snapshot)) {
+    await client.query(
+      `
+        INSERT INTO enterprise_resources (
+          id, tenant_id, created_by_user_id, title, resource_type, subject,
+          grade_level, status, input, content, governance, created_at, updated_at
+        )
+        VALUES ($1, $2, $3, $4, $5, $6, $7, 'ready', $8, $9, $10, $11, $11)
+        ON CONFLICT (id) DO UPDATE SET
+          title = EXCLUDED.title,
+          resource_type = EXCLUDED.resource_type,
+          subject = EXCLUDED.subject,
+          grade_level = EXCLUDED.grade_level,
+          input = EXCLUDED.input,
+          content = EXCLUDED.content,
+          governance = EXCLUDED.governance,
+          updated_at = EXCLUDED.updated_at
+      `,
+      [
+        resourceUuid(resource.id),
+        tenantId,
+        ownerId ? userUuid(ownerId) : null,
+        resource.title,
+        String(resource.input?.resourceType ?? resource.resourceType ?? "resource").toLowerCase(),
+        String(resource.input?.subject ?? resource.subject ?? "general").toLowerCase(),
+        resource.gradeLevel,
+        json(resource.input ?? {}),
+        json({
+          ...resource,
+          source
+        }),
+        json(resource.governance ?? {}),
+        timestamp(resource.createdAt)
+      ]
+    );
+    counts.resources += 1;
+  }
+}
+
+async function importTemplates(
+  client: PoolClient,
+  snapshot: EnterpriseSnapshot,
+  tenantId: string,
+  counts: ImportCounts
+): Promise<void> {
+  for (const template of snapshot.templates) {
+    await client.query(
+      `
+        INSERT INTO enterprise_resource_templates (
+          id, tenant_id, owner_user_id, name, visibility, lifecycle_status,
+          current_version, template, governance, created_at, updated_at
+        )
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10)
+        ON CONFLICT (id) DO UPDATE SET
+          name = EXCLUDED.name,
+          visibility = EXCLUDED.visibility,
+          lifecycle_status = EXCLUDED.lifecycle_status,
+          current_version = EXCLUDED.current_version,
+          template = EXCLUDED.template,
+          governance = EXCLUDED.governance,
+          updated_at = EXCLUDED.updated_at
+      `,
+      [
+        templateUuid(template.id),
+        tenantId,
+        userUuid(snapshot.user.id),
+        template.title,
+        template.visibility,
+        template.lifecycleStatus ?? (template.approved ? "published" : "needs_review"),
+        template.version ?? 1,
+        json(template.resource ?? {}),
+        json({
+          governanceStatus: template.governanceStatus,
+          sourceApprovalId: template.sourceApprovalId,
+          tags: template.tags
+        }),
+        timestamp(template.createdAt)
+      ]
+    );
+    counts.templates += 1;
+  }
+}
+
+async function importAssignments(
+  client: PoolClient,
+  snapshot: EnterpriseSnapshot,
+  tenantId: string,
+  counts: ImportCounts
+): Promise<void> {
+  for (const assignment of snapshot.assignments) {
+    await client.query(
+      `
+        INSERT INTO enterprise_assignments (
+          id, tenant_id, resource_id, created_by_user_id, organization_unit_id,
+          title, status, delivery_status, due_at, settings, created_at, updated_at
+        )
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, now(), now())
+        ON CONFLICT (id) DO UPDATE SET
+          resource_id = EXCLUDED.resource_id,
+          organization_unit_id = EXCLUDED.organization_unit_id,
+          title = EXCLUDED.title,
+          status = EXCLUDED.status,
+          delivery_status = EXCLUDED.delivery_status,
+          due_at = EXCLUDED.due_at,
+          settings = EXCLUDED.settings,
+          updated_at = now()
+      `,
+      [
+        assignmentUuid(assignment.id),
+        tenantId,
+        resourceUuid(assignmentResourceLegacyId(assignment)),
+        userUuid(snapshot.user.id),
+        assignment.organizationUnitId ? orgUuid(assignment.organizationUnitId) : null,
+        assignment.title,
+        assignment.status,
+        assignment.deliveryStatus,
+        assignment.dueAt,
+        json({
+          approvalId: assignment.approvalId,
+          approvalStatus: assignment.approvalStatus,
+          classroomId: assignment.classroomId,
+          deliveryReadiness: assignment.deliveryReadiness,
+          lms: {
+            integrationId: assignment.lmsIntegrationId,
+            name: assignment.lmsName,
+            status: assignment.lmsSyncStatus,
+            syncedAt: assignment.lmsSyncedAt
+          },
+          policyDecisionId: assignment.policyDecisionId,
+          rubric: assignment.rubric,
+          standardIds: assignment.standardIds,
+          studentCompletionRate: assignment.studentCompletionRate,
+          studentVisible: assignment.studentVisible
+        })
+      ]
+    );
+    counts.assignments += 1;
+  }
+}
+
+async function importStudentSubmissions(
+  client: PoolClient,
+  snapshot: EnterpriseSnapshot,
+  tenantId: string,
+  counts: ImportCounts
+): Promise<void> {
+  for (const submission of snapshot.studentSubmissions) {
+    await client.query(
+      `
+        INSERT INTO enterprise_student_submissions (
+          id, tenant_id, assignment_id, student_user_id, reviewed_by_user_id,
+          status, response, feedback, submitted_at, reviewed_at, created_at, updated_at
+        )
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, now(), now())
+        ON CONFLICT (id) DO UPDATE SET
+          reviewed_by_user_id = EXCLUDED.reviewed_by_user_id,
+          status = EXCLUDED.status,
+          response = EXCLUDED.response,
+          feedback = EXCLUDED.feedback,
+          submitted_at = EXCLUDED.submitted_at,
+          reviewed_at = EXCLUDED.reviewed_at,
+          updated_at = now()
+      `,
+      [
+        legacyIdToUuid("enterprise_student_submission", submission.id),
+        tenantId,
+        assignmentUuid(submission.assignmentId),
+        userUuid(submission.studentId),
+        submission.reviewedById ? userUuid(submission.reviewedById) : null,
+        submission.status,
+        json({
+          responseText: submission.responseText
+        }),
+        json({
+          feedback: submission.feedback,
+          masteryBand: submission.masteryBand,
+          maxScore: submission.maxScore,
+          reviewedByName: submission.reviewedByName,
+          rubricScores: submission.rubricScores,
+          score: submission.score
+        }),
+        submission.submittedAt ?? null,
+        submission.reviewedAt ?? null
+      ]
+    );
+    counts.studentSubmissions += 1;
+  }
+}
+
+async function importIntegrations(
+  client: PoolClient,
+  snapshot: EnterpriseSnapshot,
+  tenantId: string,
+  counts: ImportCounts
+): Promise<void> {
+  for (const integration of snapshot.integrations) {
+    await client.query(
+      `
+        INSERT INTO enterprise_integrations (
+          id, tenant_id, integration_type, provider_key, status, config, created_at, updated_at
+        )
+        VALUES ($1, $2, 'lms', $3, $4, $5, now(), now())
+        ON CONFLICT (tenant_id, integration_type, provider_key) DO UPDATE SET
+          status = EXCLUDED.status,
+          config = EXCLUDED.config,
+          updated_at = now()
+      `,
+      [
+        legacyIdToUuid("enterprise_integration", integration.id),
+        tenantId,
+        integration.id,
+        integration.status,
+        json(integration)
+      ]
+    );
+    counts.integrations += 1;
+  }
+}
+
+async function importAiSafetyAsJobs(
+  client: PoolClient,
+  snapshot: EnterpriseSnapshot,
+  tenantId: string,
+  counts: ImportCounts
+): Promise<void> {
+  for (const evaluation of snapshot.aiSafetyEvaluations) {
+    const providerKey = evaluation.modelProvider || "demo";
+
+    await client.query(
+      `
+        INSERT INTO enterprise_ai_providers (provider_key, display_name, status, config)
+        VALUES ($1, $2, 'sandbox', '{}'::jsonb)
+        ON CONFLICT (provider_key) DO NOTHING
+      `,
+      [providerKey, providerKey === "demo" ? "Demo Generator" : providerKey]
+    );
+
+    await client.query(
+      `
+        INSERT INTO enterprise_ai_generation_jobs (
+          id, tenant_id, requested_by_user_id, provider_key, model_id, status,
+          external_request_id, prompt_hash, input, output, metadata, created_at,
+          updated_at, completed_at
+        )
+        VALUES ($1, $2, $3, $4, $5, 'succeeded', $6, $7, $8, $9, $10, $11, $11, $11)
+        ON CONFLICT (id) DO UPDATE SET
+          output = EXCLUDED.output,
+          metadata = EXCLUDED.metadata,
+          updated_at = EXCLUDED.updated_at,
+          completed_at = EXCLUDED.completed_at
+      `,
+      [
+        legacyIdToUuid("enterprise_ai_generation_job", evaluation.id),
+        tenantId,
+        evaluation.generatedById ? userUuid(evaluation.generatedById) : null,
+        providerKey,
+        evaluation.modelProvider || "demo",
+        evaluation.id,
+        evaluation.inputFingerprint ?? null,
+        json({
+          sourceTopic: evaluation.sourceTopic
+        }),
+        json(evaluation),
+        json({
+          aiSafetyEvaluationId: evaluation.id,
+          resourceId: evaluation.resourceId,
+          resourceTitle: evaluation.resourceTitle
+        }),
+        timestamp(evaluation.checkedAt)
+      ]
+    );
+    counts.aiGenerationJobs += 1;
+  }
+}
+
+async function importPolicyDecisions(
+  client: PoolClient,
+  snapshot: EnterpriseSnapshot,
+  tenantId: string,
+  counts: ImportCounts
+): Promise<void> {
+  for (const decision of snapshot.policyDecisions) {
+    await client.query(
+      `
+        INSERT INTO enterprise_policy_decisions (
+          id, tenant_id, actor_user_id, action, effect, severity, reasons, context, created_at
+        )
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+        ON CONFLICT (id) DO UPDATE SET
+          action = EXCLUDED.action,
+          effect = EXCLUDED.effect,
+          severity = EXCLUDED.severity,
+          reasons = EXCLUDED.reasons,
+          context = EXCLUDED.context
+      `,
+      [
+        legacyIdToUuid("enterprise_policy_decision", decision.id),
+        tenantId,
+        decision.actorId ? userUuid(decision.actorId) : null,
+        decision.action,
+        decision.effect,
+        policyDecisionSeverity(decision),
+        JSON.stringify(decision.reasons ?? []),
+        json({
+          allowed: decision.allowed,
+          entityId: decision.entityId,
+          entityType: decision.entityType,
+          legacyId: decision.id,
+          requestId: decision.requestId,
+          requiresApproval: decision.requiresApproval,
+          ruleIds: decision.ruleIds
+        }),
+        timestamp(decision.createdAt)
+      ]
+    );
+    counts.policyDecisions += 1;
+  }
+}
+
+async function importAuditLog(
+  client: PoolClient,
+  auditLog: AuditLogEntry[],
+  counts: ImportCounts
+): Promise<void> {
+  for (const [legacyOrder, entry] of auditLog.entries()) {
+    await client.query(
+      `
+        INSERT INTO enterprise_audit_log (
+          id, tenant_id, actor_user_id, request_id, action, entity_type, entity_id,
+          ip_address, user_agent, metadata, previous_hash, hash, created_at
+        )
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8::inet, $9, $10, $11, $12, $13)
+        ON CONFLICT (id) DO UPDATE SET
+          metadata = EXCLUDED.metadata,
+          previous_hash = EXCLUDED.previous_hash,
+          hash = EXCLUDED.hash
+      `,
+      [
+        auditUuid(entry.id),
+        entry.tenantId ? tenantUuid(entry.tenantId) : null,
+        entry.actorId ? userUuid(entry.actorId) : null,
+        entry.requestId ?? null,
+        entry.action,
+        entry.entityType,
+        entry.entityId ?? null,
+        entry.ipAddress || null,
+        entry.userAgent ?? null,
+        json({
+          legacyActorId: entry.actorId,
+          legacyAuditEntry: entry,
+          legacyId: entry.id,
+          legacyOrder,
+          legacyTenantId: entry.tenantId
+        }),
+        entry.previousHash ?? null,
+        hashAuditEntry(entry),
+        timestamp(entry.createdAt)
+      ]
+    );
+    counts.auditLogEntries += 1;
+  }
+}
+
+export async function importEnterpriseStateFile(
+  stateFilePath = process.env.ENTERPRISE_STATE_IMPORT_FILE || defaultStateFilePath
+): Promise<ImportResult> {
+  await migrateToLatest();
+
+  const state = await readStateForImport(stateFilePath);
+  const counts = emptyCounts();
+
+  return withPostgresTransaction(async (client) => {
+    const tenantId = await importTenant(client, state.snapshot, counts);
+
+    await importOrganizationUnits(client, state.snapshot, tenantId, counts);
+    await importUsers(client, state.snapshot, tenantId, counts);
+    await importSessions(client, state.snapshot, tenantId, counts);
+    await importResources(client, state.snapshot, tenantId, counts);
+    await importTemplates(client, state.snapshot, tenantId, counts);
+    await importAssignments(client, state.snapshot, tenantId, counts);
+    await importStudentSubmissions(client, state.snapshot, tenantId, counts);
+    await importIntegrations(client, state.snapshot, tenantId, counts);
+    await importAiSafetyAsJobs(client, state.snapshot, tenantId, counts);
+    await importPolicyDecisions(client, state.snapshot, tenantId, counts);
+    await importAuditLog(client, state.auditLog, counts);
+
+    return {
+      counts,
+      stateFilePath,
+      tenantExternalKey: state.snapshot.tenant.id,
+      tenantId
+    };
+  }, getPostgresPool());
+}
+
+async function main(): Promise<void> {
+  const result = await importEnterpriseStateFile(process.argv[2]?.trim() || undefined);
+  console.log(JSON.stringify({ ok: true, ...result }, null, 2));
+}
+
+if (require.main === module) {
+  main()
+    .catch((error) => {
+      console.error(error);
+      process.exitCode = 1;
+    })
+    .finally(() => {
+      void closePostgresPool();
+    });
+}

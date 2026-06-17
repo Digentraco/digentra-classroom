@@ -12,6 +12,7 @@ import { registerEnterpriseLearningOperationsRoutes } from "./enterpriseLearning
 import { registerEnterpriseOverviewRoutes } from "./enterpriseOverviewRoutes";
 import { registerEnterpriseRosterRoutes } from "./enterpriseRosterRoutes";
 import { registerEnterpriseTemplateRoutes } from "./enterpriseTemplateRoutes";
+import { registerEnterpriseAiRoutes } from "./enterpriseAiRoutes";
 import { registerResourceGenerationRoutes } from "./resourceGenerationRoutes";
 import { getEnterpriseSnapshot } from "../enterprise/enterpriseRepository";
 
@@ -101,6 +102,8 @@ registerEnterpriseLaunchOperationsRoutes(app);
 registerEnterpriseRosterRoutes(app);
 
 registerEnterpriseTemplateRoutes(app);
+
+registerEnterpriseAiRoutes(app);
 
 registerResourceGenerationRoutes(app, {
   useDemoGeneration: shouldUseDemo()
