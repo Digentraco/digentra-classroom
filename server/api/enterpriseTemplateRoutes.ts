@@ -119,7 +119,8 @@ export function registerEnterpriseTemplateRoutes(app: Express) {
             id: routeParam(request.params.id),
             ...parsed.data
           } as CreateTemplateVersionInput,
-          actor
+          actor,
+          snapshot
         )
       });
     } catch (error) {
@@ -146,7 +147,8 @@ export function registerEnterpriseTemplateRoutes(app: Express) {
             id: routeParam(request.params.id),
             ...parsed.data
           } as RollbackTemplateVersionInput,
-          actor
+          actor,
+          snapshot
         )
       });
     } catch (error) {

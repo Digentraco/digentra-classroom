@@ -2146,7 +2146,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseTemplateRoutes.ts",
-          "line": 229
+          "line": 231
         }
       }
     },
@@ -9511,7 +9511,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseTemplateRoutes.ts",
-          "line": 157
+          "line": 159
         }
       }
     },
@@ -9597,7 +9597,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseTemplateRoutes.ts",
-          "line": 202
+          "line": 204
         }
       }
     },
@@ -9759,7 +9759,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseTemplateRoutes.ts",
-          "line": 130
+          "line": 131
         }
       }
     },

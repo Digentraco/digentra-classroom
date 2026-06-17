@@ -298,11 +298,13 @@ export async function runTemplateVersionCreationWorkflow<
   Actor extends TemplateVersioningActor
 >(input: {
   actor: Actor;
+  baseSnapshot?: EnterpriseSnapshot;
   dependencies: TemplateVersionCreationWorkflowDependencies<Actor>;
   request: CreateTemplateVersionInput;
 }): Promise<TemplateVersionMutationResult> {
   const currentState = await input.dependencies.loadState();
-  const template = currentState.snapshot.templates.find((item) => item.id === input.request.id);
+  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  const template = baselineSnapshot.templates.find((item) => item.id === input.request.id);
 
   if (!template) {
     throw new EnterpriseRepositoryError(404, "Template was not found.");
@@ -312,7 +314,7 @@ export async function runTemplateVersionCreationWorkflow<
 
   if (
     !input.dependencies.isTemplateVisibleToActor(
-      currentState.snapshot,
+      baselineSnapshot,
       input.actor,
       template
     )
@@ -342,8 +344,18 @@ export async function runTemplateVersionCreationWorkflow<
     reviewTaskArtifacts: versionCreation.reviewTaskArtifacts
   });
 
-  const state = await input.dependencies.updateState((stateToUpdate) =>
-    applyTemplateVersionCreationStatePatch({
+  const state = await input.dependencies.updateState((stateToUpdate) => {
+    const liveSnapshot = input.baseSnapshot
+      ? {
+          ...stateToUpdate.snapshot,
+          adminNotifications: input.baseSnapshot.adminNotifications,
+          approvals: input.baseSnapshot.approvals,
+          reviewTasks: input.baseSnapshot.reviewTasks,
+          templates: input.baseSnapshot.templates
+        }
+      : stateToUpdate.snapshot;
+
+    return applyTemplateVersionCreationStatePatch({
       auditEntries: [
         input.dependencies.createAuditLogEntry(
           input.actor,
@@ -368,10 +380,13 @@ export async function runTemplateVersionCreationWorkflow<
         )
       ],
       creation: versionCreation,
-      state: stateToUpdate,
+      state: {
+        ...stateToUpdate,
+        snapshot: liveSnapshot
+      },
       templateId: template.id
-    })
-  );
+    });
+  });
   const savedTemplate =
     state.snapshot.templates.find((item) => item.id === template.id) ??
     versionCreation.nextTemplate;
@@ -534,11 +549,13 @@ export async function runTemplateVersionRollbackWorkflow<
   Actor extends TemplateVersioningActor
 >(input: {
   actor: Actor;
+  baseSnapshot?: EnterpriseSnapshot;
   dependencies: TemplateVersionRollbackWorkflowDependencies<Actor>;
   request: RollbackTemplateVersionInput;
 }): Promise<TemplateVersionMutationResult> {
   const currentState = await input.dependencies.loadState();
-  const template = currentState.snapshot.templates.find((item) => item.id === input.request.id);
+  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  const template = baselineSnapshot.templates.find((item) => item.id === input.request.id);
 
   if (!template) {
     throw new EnterpriseRepositoryError(404, "Template was not found.");
@@ -548,7 +565,7 @@ export async function runTemplateVersionRollbackWorkflow<
 
   if (
     !input.dependencies.isTemplateVisibleToActor(
-      currentState.snapshot,
+      baselineSnapshot,
       input.actor,
       template
     )
@@ -565,7 +582,13 @@ export async function runTemplateVersionRollbackWorkflow<
   let templateId = template.id;
 
   const state = await input.dependencies.updateState((stateToUpdate) => {
-    const liveTemplate = stateToUpdate.snapshot.templates.find(
+    const liveSnapshot = input.baseSnapshot
+      ? {
+          ...stateToUpdate.snapshot,
+          templates: input.baseSnapshot.templates
+        }
+      : stateToUpdate.snapshot;
+    const liveTemplate = liveSnapshot.templates.find(
       (item) => item.id === input.request.id
     );
 
@@ -577,7 +600,7 @@ export async function runTemplateVersionRollbackWorkflow<
 
     if (
       !input.dependencies.isTemplateVisibleToActor(
-        stateToUpdate.snapshot,
+        liveSnapshot,
         input.actor,
         liveTemplate
       )
@@ -606,7 +629,7 @@ export async function runTemplateVersionRollbackWorkflow<
       ...stateToUpdate,
       snapshot: applyTemplateVersionRollbackSnapshotPatch({
         nextTemplate: rollbackArtifacts.nextTemplate,
-        snapshot: stateToUpdate.snapshot,
+        snapshot: liveSnapshot,
         templateId: liveTemplate.id
       }),
       auditLog: [

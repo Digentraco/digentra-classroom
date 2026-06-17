@@ -427,6 +427,108 @@ describe("enterprise template versioning", () => {
     expect(state.snapshot.reviewTasks[0].approvalId).toBe(approval.id);
   });
 
+  it("creates template versions from the authoritative snapshot when file state is stale", async () => {
+    const staleTemplate = template();
+    const authoritativeTemplate = template({
+      currentVersionId: "template_unit_v5",
+      version: 5,
+      versionHistory: [
+        {
+          ...clone(enterpriseSnapshot.templates[0]),
+          approved: true,
+          changeSummary: "Fourth publication.",
+          createdAt: "2026-06-15T00:00:00.000Z",
+          id: "template_unit_v4",
+          templateId: "template_unit",
+          title: "Water Cycle Pack v4",
+          version: 4
+        },
+        ...(staleTemplate.versionHistory ?? [])
+      ]
+    });
+    let state: EnterpriseStateFile = {
+      schemaVersion: 1,
+      updatedAt: "2026-06-15T12:00:00.000Z",
+      snapshot: {
+        ...clone(enterpriseSnapshot),
+        adminNotifications: [],
+        approvals: [],
+        reviewTasks: [],
+        templates: [staleTemplate]
+      } as EnterpriseSnapshot,
+      auditLog: []
+    };
+    const baseSnapshot = {
+      ...state.snapshot,
+      templates: [authoritativeTemplate]
+    } as EnterpriseSnapshot;
+    const actor = {
+      id: "admin_unit",
+      name: "Aylin Demir",
+      tenantId: enterpriseSnapshot.tenant.id
+    };
+
+    const result = await runTemplateVersionCreationWorkflow({
+      actor,
+      baseSnapshot,
+      request: {
+        changeSummary: "Create authoritative v6.",
+        id: authoritativeTemplate.id,
+        title: "Water Cycle Pack v6"
+      },
+      dependencies: {
+        assertTenantScoped: () => undefined,
+        buildTemplateLineageReport: (_state, savedTemplate) => ({
+          tenantId: enterpriseSnapshot.tenant.id,
+          generatedAt: "2026-06-15T12:00:00.000Z",
+          template: savedTemplate,
+          versions: [],
+          assignments: [],
+          totalAssignments: 0,
+          rollbackAvailable: Boolean(savedTemplate.versionHistory?.length)
+        }) as TemplateLineageReport,
+        createAuditLogEntry: (_actor, action, entityType, entityId, metadata) => ({
+          id: `audit_${action}`,
+          actorId: actor.id,
+          actorName: actor.name,
+          actorRoles: ["curriculum_lead"],
+          action,
+          entityType,
+          entityId,
+          createdAt: "2026-06-15T12:00:00.000Z",
+          metadata
+        }),
+        createReviewTaskArtifacts: reviewTaskArtifacts,
+        isTemplateVisibleToActor: () => true,
+        loadState: async () => state,
+        updateState: async (mutator) => {
+          state = mutator(state);
+          return state;
+        }
+      }
+    });
+
+    expect(result.template).toMatchObject({
+      currentVersionId: "template_unit_v6",
+      title: "Water Cycle Pack v6",
+      version: 6
+    });
+    expect(result.approval).toMatchObject({
+      templateVersion: 6,
+      templateVersionId: "template_unit_v6"
+    });
+    expect(state.snapshot.templates[0]).toMatchObject({
+      currentVersionId: "template_unit_v6",
+      version: 6
+    });
+    expect(state.auditLog.find((entry) => entry.action === "template.version.created")).toMatchObject({
+      metadata: {
+        fromVersion: 5,
+        toVersion: 6
+      }
+    });
+  });
+
   it("runs template version rollback workflow with live state audit and lineage", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-06-16T12:00:00.000Z"));
@@ -506,6 +608,103 @@ describe("enterprise template versioning", () => {
         rollbackTargetVersion: 1,
         rollbackTargetVersionId: "template_unit_v1",
         toVersion: 3
+      }
+    });
+    vi.useRealTimers();
+  });
+
+  it("rolls back template versions from the authoritative snapshot when file state lacks history", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-06-16T12:00:00.000Z"));
+    const staleTemplate = template({ versionHistory: [] });
+    const rollbackTarget = {
+      ...clone(enterpriseSnapshot.templates[0]),
+      approved: true,
+      changeSummary: "Fourth publication.",
+      createdAt: "2026-06-15T00:00:00.000Z",
+      id: "template_unit_v4",
+      templateId: "template_unit",
+      title: "Water Cycle Pack v4",
+      version: 4
+    };
+    const authoritativeTemplate = template({
+      currentVersionId: "template_unit_v5",
+      version: 5,
+      versionHistory: [
+        rollbackTarget,
+        ...(template().versionHistory ?? [])
+      ]
+    });
+    let state: EnterpriseStateFile = {
+      schemaVersion: 1,
+      updatedAt: "2026-06-16T12:00:00.000Z",
+      snapshot: {
+        ...clone(enterpriseSnapshot),
+        templates: [staleTemplate]
+      } as EnterpriseSnapshot,
+      auditLog: []
+    };
+    const baseSnapshot = {
+      ...state.snapshot,
+      templates: [authoritativeTemplate]
+    } as EnterpriseSnapshot;
+    const actor = {
+      id: "admin_unit",
+      name: "Aylin Demir",
+      tenantId: enterpriseSnapshot.tenant.id
+    };
+
+    const result = await runTemplateVersionRollbackWorkflow({
+      actor,
+      baseSnapshot,
+      dependencies: {
+        assertTenantScoped: () => undefined,
+        buildTemplateLineageReport: (_state, savedTemplate) => ({
+          tenantId: enterpriseSnapshot.tenant.id,
+          generatedAt: "2026-06-16T12:00:00.000Z",
+          template: savedTemplate,
+          versions: [],
+          assignments: [],
+          totalAssignments: 0,
+          rollbackAvailable: Boolean(savedTemplate.versionHistory?.length)
+        }) as TemplateLineageReport,
+        createAuditLogEntry: (_actor, action, entityType, entityId, metadata) => ({
+          id: `audit_${action}`,
+          actorId: actor.id,
+          actorName: actor.name,
+          actorRoles: ["curriculum_lead"],
+          action,
+          entityType,
+          entityId,
+          createdAt: "2026-06-16T12:00:00.000Z",
+          metadata
+        }),
+        isTemplateVisibleToActor: () => true,
+        loadState: async () => state,
+        updateState: async (mutator) => {
+          state = mutator(state);
+          return state;
+        }
+      },
+      request: {
+        id: authoritativeTemplate.id,
+        rollbackNote: "Restore authoritative version.",
+        versionId: "template_unit_v4"
+      }
+    });
+
+    expect(result.template).toMatchObject({
+      currentVersionId: "template_unit_v6",
+      rollbackOfVersionId: "template_unit_v4",
+      title: "Water Cycle Pack v4",
+      version: 6
+    });
+    expect(state.auditLog[0]).toMatchObject({
+      action: "template.version.rollback",
+      metadata: {
+        fromVersion: 5,
+        rollbackTargetVersion: 4,
+        toVersion: 6
       }
     });
     vi.useRealTimers();

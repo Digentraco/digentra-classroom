@@ -137,10 +137,12 @@ export async function getTemplateLineageReport(
 
 export async function createTemplateVersion(
   input: CreateTemplateVersionInput,
-  actor: EnterpriseActor
+  actor: EnterpriseActor,
+  baseSnapshot?: EnterpriseSnapshot
 ): Promise<TemplateVersionMutationResult> {
   const result = await runTemplateVersionCreationWorkflow({
     actor,
+    baseSnapshot,
     dependencies: {
       assertTenantScoped,
       buildTemplateLineageReport,
@@ -158,10 +160,12 @@ export async function createTemplateVersion(
 
 export async function rollbackTemplateVersion(
   input: RollbackTemplateVersionInput,
-  actor: EnterpriseActor
+  actor: EnterpriseActor,
+  baseSnapshot?: EnterpriseSnapshot
 ): Promise<TemplateVersionMutationResult> {
   const result = await runTemplateVersionRollbackWorkflow({
     actor,
+    baseSnapshot,
     dependencies: {
       assertTenantScoped,
       buildTemplateLineageReport,

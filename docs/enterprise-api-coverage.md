@@ -35,7 +35,7 @@ Generated from `server/api` route registrations and enterprise/resource client c
 | POST | `/api/enterprise/ai/webhooks/fal` | `postApiEnterpriseAiWebhooksFal` | AI Operations | 0 | `server/api/enterpriseAiRoutes.ts:468` |
 | GET | `/api/enterprise/analytics` | `getApiEnterpriseAnalytics` | Enterprise | 0 | `server/api/enterpriseOverviewRoutes.ts:78` |
 | POST | `/api/enterprise/approvals` | `postApiEnterpriseApprovals` | Learning Operations | 1 | `server/api/enterpriseLearningOperationsRoutes.ts:567` |
-| POST | `/api/enterprise/approvals/:id/status` | `postApiEnterpriseApprovalsByIdStatus` | Learning Operations | 1 | `server/api/enterpriseTemplateRoutes.ts:229` |
+| POST | `/api/enterprise/approvals/:id/status` | `postApiEnterpriseApprovalsByIdStatus` | Learning Operations | 1 | `server/api/enterpriseTemplateRoutes.ts:231` |
 | POST | `/api/enterprise/assignments` | `postApiEnterpriseAssignments` | Learning Operations | 1 | `server/api/enterpriseLearningOperationsRoutes.ts:122` |
 | POST | `/api/enterprise/assignments/:id/delivery` | `postApiEnterpriseAssignmentsByIdDelivery` | Learning Operations | 1 | `server/api/enterpriseLearningOperationsRoutes.ts:392` |
 | POST | `/api/enterprise/assignments/:id/lms-sync` | `postApiEnterpriseAssignmentsByIdLmsSync` | Learning Operations | 1 | `server/api/enterpriseLearningOperationsRoutes.ts:321` |
@@ -131,10 +131,10 @@ Generated from `server/api` route registrations and enterprise/resource client c
 | GET | `/api/enterprise/support-sla` | `getApiEnterpriseSupportSla` | Enterprise | 1 | `server/api/enterpriseLearningOperationsRoutes.ts:279` |
 | POST | `/api/enterprise/teacher-seats` | `postApiEnterpriseTeacherSeats` | Roster | 1 | `server/api/enterpriseRosterRoutes.ts:37` |
 | POST | `/api/enterprise/templates` | `postApiEnterpriseTemplates` | Learning Operations | 1 | `server/api/enterpriseTemplateRoutes.ts:38` |
-| POST | `/api/enterprise/templates/:id/assign` | `postApiEnterpriseTemplatesByIdAssign` | Learning Operations | 1 | `server/api/enterpriseTemplateRoutes.ts:157` |
-| PATCH | `/api/enterprise/templates/:id/governance` | `patchApiEnterpriseTemplatesByIdGovernance` | Learning Operations | 1 | `server/api/enterpriseTemplateRoutes.ts:202` |
+| POST | `/api/enterprise/templates/:id/assign` | `postApiEnterpriseTemplatesByIdAssign` | Learning Operations | 1 | `server/api/enterpriseTemplateRoutes.ts:159` |
+| PATCH | `/api/enterprise/templates/:id/governance` | `patchApiEnterpriseTemplatesByIdGovernance` | Learning Operations | 1 | `server/api/enterpriseTemplateRoutes.ts:204` |
 | GET | `/api/enterprise/templates/:id/lineage` | `getApiEnterpriseTemplatesByIdLineage` | Learning Operations | 1 | `server/api/enterpriseTemplateRoutes.ts:89` |
-| POST | `/api/enterprise/templates/:id/rollback` | `postApiEnterpriseTemplatesByIdRollback` | Learning Operations | 1 | `server/api/enterpriseTemplateRoutes.ts:130` |
+| POST | `/api/enterprise/templates/:id/rollback` | `postApiEnterpriseTemplatesByIdRollback` | Learning Operations | 1 | `server/api/enterpriseTemplateRoutes.ts:131` |
 | POST | `/api/enterprise/templates/:id/use` | `postApiEnterpriseTemplatesByIdUse` | Learning Operations | 1 | `server/api/enterpriseTemplateRoutes.ts:62` |
 | POST | `/api/enterprise/templates/:id/versions` | `postApiEnterpriseTemplatesByIdVersions` | Learning Operations | 1 | `server/api/enterpriseTemplateRoutes.ts:103` |
 | POST | `/api/enterprise/users/:userId/deprovision` | `postApiEnterpriseUsersByUserIdDeprovision` | Identity and Access | 1 | `server/api/enterpriseIdentityAccessRoutes.ts:205` |
