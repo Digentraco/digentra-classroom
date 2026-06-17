@@ -135,7 +135,8 @@ export function registerEnterpriseGovernanceRoutes(app: Express) {
             adminGroup: parsed.data.adminGroup || undefined,
             organizationUnitId: parsed.data.organizationUnitId || undefined
           } as HardenEnterpriseSsoInput,
-          actor
+          actor,
+          snapshot
         )
       });
     } catch (error) {

@@ -275,4 +275,80 @@ describe("enterprise SSO readiness", () => {
       "sso.claim_mapping.upserted"
     ]);
   });
+
+  it("runs SSO readiness hardening from the authoritative base snapshot when file state is stale", async () => {
+    let state: EnterpriseStateFile = {
+      schemaVersion: 1,
+      updatedAt: "2026-06-15T12:00:00.000Z",
+      snapshot: snapshotFixture({
+        sso: {
+          ...enterpriseSnapshot.sso,
+          enforcedForStudents: false,
+          status: "not_connected"
+        },
+        ssoClaimMappings: [],
+        tenant: {
+          ...enterpriseSnapshot.tenant,
+          id: "tenant_stale_file"
+        }
+      }),
+      auditLog: []
+    };
+    const baseSnapshot = snapshotFixture({
+      sso: {
+        ...enterpriseSnapshot.sso,
+        enforcedForStudents: true,
+        status: "not_connected"
+      },
+      ssoClaimMappings: [],
+      tenant: {
+        ...enterpriseSnapshot.tenant,
+        id: "tenant_authoritative_postgres"
+      }
+    });
+
+    const result = await runEnterpriseSsoReadinessHardeningWorkflow({
+      actor: {
+        id: "user_001",
+        name: "Unit Test Admin",
+        requestId: "request_sso_workflow",
+        roles: ["owner"],
+        tenantId: baseSnapshot.tenant.id
+      },
+      baseSnapshot,
+      dependencies: {
+        buildEnterpriseProcurementReadinessPacket,
+        createAuditLogEntry: (actor, action, entityType, entityId, metadata) =>
+          auditEntry(`audit_${action}_${entityId}`, {
+            action,
+            actorId: actor.id,
+            actorName: actor.name,
+            actorRoles: actor.roles,
+            entityId,
+            entityType,
+            metadata,
+            requestId: actor.requestId,
+            tenantId: actor.tenantId
+          }),
+        updateState: async (mutator) => {
+          state = mutator(state);
+          return state;
+        }
+      },
+      now: () => "2026-06-15T12:00:00.000Z",
+      request: {
+        adminGroup: "district-admins",
+        provider: "SAML",
+        staffEmailDomain: "school.example"
+      }
+    });
+
+    expect(result.snapshot.tenant.id).toBe("tenant_authoritative_postgres");
+    expect(result.snapshot.sso.enforcedForStudents).toBe(true);
+    expect(result.snapshot.ssoClaimMappings.every((item) =>
+      item.tenantId === "tenant_authoritative_postgres"
+    )).toBe(true);
+    expect(state.snapshot.tenant.id).toBe("tenant_authoritative_postgres");
+    expect(result.procurementReadiness.tenantId).toBe("tenant_authoritative_postgres");
+  });
 });

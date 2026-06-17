@@ -278,10 +278,12 @@ export {
 
 export async function hardenEnterpriseSsoReadiness(
   input: HardenEnterpriseSsoInput,
-  actor: EnterpriseActor
+  actor: EnterpriseActor,
+  baseSnapshot?: EnterpriseSnapshot
 ): Promise<HardenEnterpriseSsoResult> {
   const result = await runEnterpriseSsoReadinessHardeningWorkflow({
     actor,
+    baseSnapshot,
     dependencies: {
       buildEnterpriseProcurementReadinessPacket,
       createAuditLogEntry,

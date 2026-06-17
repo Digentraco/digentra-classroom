@@ -274,17 +274,19 @@ export async function runEnterpriseSsoReadinessHardeningWorkflow<
   Actor extends SsoReadinessHardeningActor
 >(input: {
   actor: Actor;
+  baseSnapshot?: EnterpriseSnapshot;
   dependencies: SsoReadinessHardeningWorkflowDependencies<Actor>;
   now?: () => string;
   request: HardenEnterpriseSsoInput;
 }): Promise<HardenEnterpriseSsoResult> {
   const now = input.now ?? (() => new Date().toISOString());
   const state = await input.dependencies.updateState((stateToUpdate) => {
+    const baselineSnapshot = input.baseSnapshot ?? stateToUpdate.snapshot;
     const application = applyEnterpriseSsoReadinessHardening({
       actorName: input.actor.name,
       now: now(),
       request: input.request,
-      snapshot: stateToUpdate.snapshot
+      snapshot: baselineSnapshot
     });
 
     return {
