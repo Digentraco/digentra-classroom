@@ -141,6 +141,7 @@ describe("enterprise launch readiness workflow", () => {
               )
             }
           };
+          return state.snapshot;
         },
         updateImplementationChecklistItem: async (input) => {
           calls.push(`checklist:${input.id}:${input.status}`);
@@ -153,6 +154,7 @@ describe("enterprise launch readiness workflow", () => {
               )
             }
           };
+          return state.snapshot;
         },
         updateTenantPlan: async (input) => {
           calls.push(`billing:${input.billingStatus}:${input.billingEmail}`);
@@ -166,6 +168,7 @@ describe("enterprise launch readiness workflow", () => {
               }
             }
           };
+          return state.snapshot;
         }
       }
     });
@@ -187,6 +190,120 @@ describe("enterprise launch readiness workflow", () => {
     expect(result.completedReviewTaskIds).toEqual(["task_pending"]);
     expect(result.billingActivated).toBe(true);
     expect(result.snapshot.tenant.billingStatus).toBe("active");
+  });
+
+  it("hardens launch readiness from the authoritative base snapshot when file state is stale", async () => {
+    const staleState = workflowState();
+    staleState.snapshot = {
+      ...staleState.snapshot,
+      approvals: [],
+      implementationChecklist: [],
+      reviewTasks: [],
+      tenant: {
+        ...staleState.snapshot.tenant,
+        billingStatus: "active"
+      }
+    } as EnterpriseSnapshot;
+    let workflowSnapshot = workflowState().snapshot;
+    const seenBaseSnapshots: EnterpriseSnapshot[] = [];
+    const actor = {
+      id: "admin_unit",
+      tenantId: "tenant_unit",
+      name: "Admin Unit",
+      email: "admin@example.edu"
+    };
+
+    const result = await runEnterpriseLaunchReadinessHardening({
+      actor,
+      baseSnapshot: workflowSnapshot,
+      request: {},
+      dependencies: {
+        assertTenantScoped: (_actor, tenantId) => {
+          expect(tenantId).toBe("tenant_unit");
+        },
+        buildEnterpriseProcurementReadinessPacket: () =>
+          ({ status: "ready" }) as unknown as EnterpriseProcurementReadinessPacket,
+        buildEnterpriseTrustEvidencePacket: () =>
+          ({ status: "ready" }) as unknown as EnterpriseTrustEvidencePacket,
+        hardenEnterpriseAccessReviewReadiness: async (_input, _actor, baseSnapshot) => {
+          seenBaseSnapshots.push(baseSnapshot as EnterpriseSnapshot);
+          return workflowSnapshot;
+        },
+        hardenEnterpriseAiSafetyReadiness: async (_input, _actor, baseSnapshot) => {
+          seenBaseSnapshots.push(baseSnapshot as EnterpriseSnapshot);
+          return workflowSnapshot;
+        },
+        hardenEnterpriseDataGovernanceReadiness: async (_input, _actor, baseSnapshot) => {
+          seenBaseSnapshots.push(baseSnapshot as EnterpriseSnapshot);
+          return workflowSnapshot;
+        },
+        hardenEnterpriseIdpDirectoryReadiness: async (_input, _actor, baseSnapshot) => {
+          seenBaseSnapshots.push(baseSnapshot as EnterpriseSnapshot);
+          return workflowSnapshot;
+        },
+        hardenEnterprisePolicyReadiness: async (_input, _actor, baseSnapshot) => {
+          seenBaseSnapshots.push(baseSnapshot as EnterpriseSnapshot);
+          return workflowSnapshot;
+        },
+        hardenEnterpriseSsoReadiness: async (_input, _actor, baseSnapshot) => {
+          seenBaseSnapshots.push(baseSnapshot as EnterpriseSnapshot);
+          return workflowSnapshot;
+        },
+        loadState: async () => staleState,
+        setApprovalStatus: async (approvalId, status, _actor, baseSnapshot) => {
+          seenBaseSnapshots.push(baseSnapshot as EnterpriseSnapshot);
+          workflowSnapshot = {
+            ...workflowSnapshot,
+            approvals: workflowSnapshot.approvals.map((approval) =>
+              approval.id === approvalId ? { ...approval, status } : approval
+            ),
+            reviewTasks: workflowSnapshot.reviewTasks.map((task) =>
+              task.approvalId === approvalId ? { ...task, status: "completed" } : task
+            )
+          };
+          return workflowSnapshot;
+        },
+        updateImplementationChecklistItem: async (input, _actor, baseSnapshot) => {
+          seenBaseSnapshots.push(baseSnapshot as EnterpriseSnapshot);
+          workflowSnapshot = {
+            ...workflowSnapshot,
+            implementationChecklist: workflowSnapshot.implementationChecklist.map((item) =>
+              item.id === input.id ? { ...item, status: input.status } : item
+            )
+          };
+          return workflowSnapshot;
+        },
+        updateTenantPlan: async (input, _actor, baseSnapshot) => {
+          seenBaseSnapshots.push(baseSnapshot as EnterpriseSnapshot);
+          workflowSnapshot = {
+            ...workflowSnapshot,
+            tenant: {
+              ...workflowSnapshot.tenant,
+              ...input
+            }
+          };
+          return workflowSnapshot;
+        }
+      }
+    });
+
+    expect(result.completedChecklistItemIds).toEqual(["step_required"]);
+    expect(result.approvedApprovalIds).toEqual(["approval_pending"]);
+    expect(result.completedReviewTaskIds).toEqual(["task_pending"]);
+    expect(result.billingActivated).toBe(true);
+    expect(result.snapshot.implementationChecklist).toEqual([
+      expect.objectContaining({
+        id: "step_required",
+        status: "completed"
+      }),
+      expect.objectContaining({
+        id: "step_optional",
+        status: "blocked"
+      })
+    ]);
+    expect(result.snapshot.tenant.billingStatus).toBe("active");
+    expect(seenBaseSnapshots.length).toBeGreaterThan(6);
+    expect(seenBaseSnapshots.every((snapshot) => snapshot.tenant.id === "tenant_unit")).toBe(true);
   });
 
   it("uses a stable default hardening note", () => {

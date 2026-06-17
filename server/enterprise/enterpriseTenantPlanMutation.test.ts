@@ -151,6 +151,53 @@ describe("enterprise tenant plan mutation", () => {
     });
   });
 
+  it("updates tenant plan from the authoritative base snapshot when file state is stale", async () => {
+    const tenant = stateFile().snapshot.tenant;
+    const stateRef = {
+      state: stateFile({
+        teachers: [],
+        tenant: {
+          ...tenant,
+          id: "tenant_stale_file",
+          name: "Stale District",
+          seatLimit: 1,
+          studentLimit: 10
+        }
+      })
+    };
+    const baseSnapshot = stateFile({
+      teachers: [teacher(), teacher({ id: "teacher_two", email: "teacher2@school.example" })],
+      tenant: {
+        ...tenant,
+        id: "tenant_unit",
+        seatLimit: 5,
+        studentLimit: 50
+      }
+    }).snapshot;
+
+    const result = await runTenantPlanUpdateWorkflow({
+      actor,
+      baseSnapshot,
+      dependencies: dependencies(stateRef),
+      request: planInput({
+        seatLimit: 3
+      })
+    });
+
+    expect(result.tenant).toMatchObject({
+      id: "tenant_unit",
+      billingEmail: "billing@school.example",
+      billingStatus: "active",
+      seatLimit: 3
+    });
+    expect(stateRef.state.snapshot.tenant.id).toBe("tenant_unit");
+    expect(stateRef.state.snapshot.teachers).toHaveLength(2);
+    expect(stateRef.state.auditLog[0]).toMatchObject({
+      action: "billing.plan.updated",
+      entityId: "tenant-plan"
+    });
+  });
+
   it("records a plan limit event when requested limits are below current usage", async () => {
     const stateRef = { state: stateFile() };
 

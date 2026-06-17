@@ -144,10 +144,12 @@ export async function updateTenantSecurityPolicy(
 
 export async function updateTenantPlan(
   input: UpdateTenantPlanInput,
-  actor: EnterpriseActor
+  actor: EnterpriseActor,
+  baseSnapshot?: EnterpriseSnapshot
 ): Promise<EnterpriseSnapshot> {
   const snapshot = await runTenantPlanUpdateWorkflow({
     actor,
+    baseSnapshot,
     dependencies: {
       createAuditLogEntry,
       loadState,

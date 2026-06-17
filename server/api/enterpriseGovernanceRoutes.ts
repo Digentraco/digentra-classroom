@@ -306,7 +306,7 @@ export function registerEnterpriseGovernanceRoutes(app: Express) {
   
       response.json({
         success: true,
-        snapshot: await updateTenantPlan(parsed.data as UpdateTenantPlanInput, actor)
+        snapshot: await updateTenantPlan(parsed.data as UpdateTenantPlanInput, actor, snapshot)
       });
     } catch (error) {
       sendRouteError(response, error);

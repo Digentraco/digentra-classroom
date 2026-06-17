@@ -99,7 +99,11 @@ export function registerEnterpriseLearningOperationsRoutes(app: Express) {
   
       response.json({
         success: true,
-        snapshot: await activateTenantLaunch(actor, parsed.data as ActivateTenantLaunchInput)
+        snapshot: await activateTenantLaunch(
+          actor,
+          parsed.data as ActivateTenantLaunchInput,
+          snapshot
+        )
       });
     } catch (error) {
       sendRouteError(response, error);

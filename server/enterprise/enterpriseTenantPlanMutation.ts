@@ -51,27 +51,37 @@ function assertLiveTenantPlanCapacity(
 
 export async function runTenantPlanUpdateWorkflow<Actor extends PlanLimitActor>(input: {
   actor: Actor;
+  baseSnapshot?: EnterpriseSnapshot;
   dependencies: TenantPlanUpdateWorkflowDependencies<Actor>;
   request: UpdateTenantPlanInput;
 }): Promise<EnterpriseSnapshot> {
   const currentState = await input.dependencies.loadState();
+  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
   await assertEnterpriseTenantPlanCapacity({
     actor: input.actor,
     dependencies: input.dependencies,
     request: input.request,
-    snapshot: currentState.snapshot
+    snapshot: baselineSnapshot
   });
 
   const billingEmail = normalizedTenantPlanBillingEmail(input.request);
   const state = await input.dependencies.updateState((stateToUpdate) => {
-    assertLiveTenantPlanCapacity(stateToUpdate.snapshot, input.request);
+    const liveSnapshot = input.baseSnapshot
+      ? {
+          ...stateToUpdate.snapshot,
+          tenant: input.baseSnapshot.tenant,
+          teachers: input.baseSnapshot.teachers,
+          students: input.baseSnapshot.students
+        }
+      : stateToUpdate.snapshot;
+    assertLiveTenantPlanCapacity(liveSnapshot, input.request);
 
     return {
       ...stateToUpdate,
       snapshot: {
-        ...stateToUpdate.snapshot,
+        ...liveSnapshot,
         tenant: {
-          ...stateToUpdate.snapshot.tenant,
+          ...liveSnapshot.tenant,
           plan: input.request.plan,
           billingStatus: input.request.billingStatus,
           billingEmail,

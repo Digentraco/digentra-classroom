@@ -575,14 +575,16 @@ export async function runTenantLaunchSignOffWorkflow<
   Actor extends TenantLaunchActivationActor
 >(input: {
   actor: Actor;
+  baseSnapshot?: EnterpriseSnapshot;
   dependencies: TenantLaunchSignOffWorkflowDependencies<Actor>;
   request: SignOffTenantLaunchInput;
 }): Promise<LaunchEvidencePacket> {
   const currentState = await input.dependencies.loadState();
-  input.dependencies.assertTenantScoped(input.actor, currentState.snapshot.tenant.id);
+  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  input.dependencies.assertTenantScoped(input.actor, baselineSnapshot.tenant.id);
 
   const existingPacket = input.dependencies.buildEnterpriseLaunchEvidencePacket(
-    currentState.snapshot,
+    baselineSnapshot,
     currentState.auditLog
   );
 
@@ -594,15 +596,28 @@ export async function runTenantLaunchSignOffWorkflow<
 
   const updatedAt = input.dependencies.now?.() ?? new Date().toISOString();
   const state = await input.dependencies.updateState((stateToUpdate) => {
-    input.dependencies.assertTenantScoped(input.actor, stateToUpdate.snapshot.tenant.id);
+    const liveSnapshot = input.baseSnapshot
+      ? {
+          ...stateToUpdate.snapshot,
+          customerSuccessPlan: input.baseSnapshot.customerSuccessPlan,
+          launchReadiness: input.baseSnapshot.launchReadiness,
+          tenant: input.baseSnapshot.tenant
+        }
+      : stateToUpdate.snapshot;
+    input.dependencies.assertTenantScoped(input.actor, liveSnapshot.tenant.id);
 
     const livePacket = input.dependencies.buildEnterpriseLaunchEvidencePacket(
-      stateToUpdate.snapshot,
+      liveSnapshot,
       stateToUpdate.auditLog
     );
 
     if (livePacket.ownerSignOff.status === "signed_off") {
-      return stateToUpdate;
+      return input.baseSnapshot
+        ? {
+            ...stateToUpdate,
+            snapshot: liveSnapshot
+          }
+        : stateToUpdate;
     }
 
     assertTenantLaunchSignOffAllowed(livePacket, input.request);
@@ -610,9 +625,9 @@ export async function runTenantLaunchSignOffWorkflow<
     return {
       ...stateToUpdate,
       snapshot: {
-        ...stateToUpdate.snapshot,
+        ...liveSnapshot,
         customerSuccessPlan: {
-          ...stateToUpdate.snapshot.customerSuccessPlan,
+          ...liveSnapshot.customerSuccessPlan,
           lifecycleStage: "adoption",
           updatedAt
         }
@@ -622,7 +637,7 @@ export async function runTenantLaunchSignOffWorkflow<
           input.actor,
           "tenant.launch.signed_off",
           "enterprise",
-          stateToUpdate.snapshot.tenant.id,
+          liveSnapshot.tenant.id,
           tenantLaunchSignOffAuditMetadata({
             input: input.request,
             lifecycleStage: "adoption",
@@ -644,18 +659,20 @@ export async function runTenantLaunchActivationWorkflow<
   Actor extends TenantLaunchActivationActor
 >(input: {
   actor: Actor;
+  baseSnapshot?: EnterpriseSnapshot;
   dependencies: TenantLaunchActivationWorkflowDependencies<Actor>;
   request?: ActivateTenantLaunchInput;
 }): Promise<EnterpriseSnapshot> {
   const request = input.request ?? {};
   const currentState = await input.dependencies.loadState();
-  input.dependencies.assertTenantScoped(input.actor, currentState.snapshot.tenant.id);
+  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  input.dependencies.assertTenantScoped(input.actor, baselineSnapshot.tenant.id);
 
-  if (currentState.snapshot.tenant.status === "active") {
-    return currentState.snapshot;
+  if (baselineSnapshot.tenant.status === "active") {
+    return baselineSnapshot;
   }
 
-  const readiness = currentState.snapshot.launchReadiness;
+  const readiness = baselineSnapshot.launchReadiness;
   const readinessGate = evaluateTenantLaunchReadinessGate({
     acknowledgeWarnings: request.acknowledgeWarnings,
     readiness
@@ -680,10 +697,10 @@ export async function runTenantLaunchActivationWorkflow<
   }
 
   const riskRegister = input.dependencies.buildEnterpriseRiskRegister(
-    currentState.snapshot
+    baselineSnapshot
   );
   const riskRemediationPlan = input.dependencies.buildRiskRemediationPlanFromAudit(
-    currentState.snapshot,
+    baselineSnapshot,
     riskRegister,
     currentState.auditLog
   );
@@ -711,26 +728,36 @@ export async function runTenantLaunchActivationWorkflow<
     throw new EnterpriseRepositoryError(409, riskGate.message);
   }
 
-  const state = await input.dependencies.updateState((stateToUpdate) => ({
-    ...stateToUpdate,
-    snapshot: applyTenantLaunchActivation(stateToUpdate.snapshot),
-    auditLog: [
-      input.dependencies.createAuditLogEntry(
-        input.actor,
-        "tenant.launch.activated",
-        "enterprise",
-        stateToUpdate.snapshot.tenant.id,
-        tenantLaunchActivatedAuditMetadata({
-          readiness,
-          acknowledgeWarnings: request.acknowledgeWarnings,
-          criticalRisks: riskRegister.critical,
-          remediationActions: riskGate.remediationActions,
-          warningChecks: readinessGate.warningChecks
-        })
-      ),
-      ...stateToUpdate.auditLog
-    ]
-  }));
+  const state = await input.dependencies.updateState((stateToUpdate) => {
+    const liveSnapshot = input.baseSnapshot
+      ? {
+          ...stateToUpdate.snapshot,
+          launchReadiness: input.baseSnapshot.launchReadiness,
+          tenant: input.baseSnapshot.tenant
+        }
+      : stateToUpdate.snapshot;
+
+    return {
+      ...stateToUpdate,
+      snapshot: applyTenantLaunchActivation(liveSnapshot),
+      auditLog: [
+        input.dependencies.createAuditLogEntry(
+          input.actor,
+          "tenant.launch.activated",
+          "enterprise",
+          liveSnapshot.tenant.id,
+          tenantLaunchActivatedAuditMetadata({
+            readiness,
+            acknowledgeWarnings: request.acknowledgeWarnings,
+            criticalRisks: riskRegister.critical,
+            remediationActions: riskGate.remediationActions,
+            warningChecks: readinessGate.warningChecks
+          })
+        ),
+        ...stateToUpdate.auditLog
+      ]
+    };
+  });
 
   return state.snapshot;
 }

@@ -579,10 +579,12 @@ export async function applyDistrictLaunchUnitAction(
 
 export async function signOffTenantLaunch(
   input: SignOffTenantLaunchInput,
-  actor: EnterpriseActor
+  actor: EnterpriseActor,
+  baseSnapshot?: EnterpriseSnapshot
 ): Promise<LaunchEvidencePacket> {
   const packet = await runTenantLaunchSignOffWorkflow({
     actor,
+    baseSnapshot,
     dependencies: {
       assertTenantScoped,
       buildEnterpriseLaunchEvidencePacket,
@@ -727,10 +729,12 @@ export async function updateImplementationChecklistItem(
 
 export async function hardenEnterpriseLaunchReadiness(
   input: HardenEnterpriseLaunchReadinessInput,
-  actor: EnterpriseActor
+  actor: EnterpriseActor,
+  baseSnapshot?: EnterpriseSnapshot
 ): Promise<HardenEnterpriseLaunchReadinessResult> {
   const result = await runEnterpriseLaunchReadinessHardening({
     actor,
+    baseSnapshot,
     dependencies: {
       assertTenantScoped,
       buildEnterpriseProcurementReadinessPacket,
@@ -754,10 +758,12 @@ export async function hardenEnterpriseLaunchReadiness(
 
 export async function hardenEnterpriseLaunchApproval(
   input: HardenEnterpriseLaunchApprovalInput,
-  actor: EnterpriseActor
+  actor: EnterpriseActor,
+  baseSnapshot?: EnterpriseSnapshot
 ): Promise<HardenEnterpriseLaunchApprovalResult> {
   const result = await runEnterpriseLaunchApprovalHardeningWorkflow({
     actor,
+    baseSnapshot,
     dependencies: {
       activateTenantLaunch,
       buildEnterpriseLaunchEvidencePacket,
@@ -826,10 +832,12 @@ export async function hardenEnterpriseRenewalReadiness(
 
 export async function activateTenantLaunch(
   actor: EnterpriseActor,
-  input: ActivateTenantLaunchInput = {}
+  input: ActivateTenantLaunchInput = {},
+  baseSnapshot?: EnterpriseSnapshot
 ): Promise<EnterpriseSnapshot> {
   const snapshot = await runTenantLaunchActivationWorkflow({
     actor,
+    baseSnapshot,
     dependencies: {
       assertTenantScoped,
       buildEnterpriseRiskRegister,

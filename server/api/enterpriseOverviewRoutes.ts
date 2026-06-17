@@ -282,7 +282,8 @@ export function registerEnterpriseOverviewRoutes(app: Express) {
         success: true,
         result: await hardenEnterpriseLaunchReadiness(
           parsed.data as HardenEnterpriseLaunchReadinessInput,
-          actor
+          actor,
+          snapshot
         )
       });
     } catch (error) {
@@ -306,7 +307,8 @@ export function registerEnterpriseOverviewRoutes(app: Express) {
         success: true,
         result: await hardenEnterpriseLaunchApproval(
           parsed.data as HardenEnterpriseLaunchApprovalInput,
-          actor
+          actor,
+          snapshot
         )
       });
     } catch (error) {
@@ -400,7 +402,11 @@ export function registerEnterpriseOverviewRoutes(app: Express) {
   
       response.json({
         success: true,
-        packet: await signOffTenantLaunch(parsed.data as SignOffTenantLaunchInput, actor)
+        packet: await signOffTenantLaunch(
+          parsed.data as SignOffTenantLaunchInput,
+          actor,
+          snapshot
+        )
       });
     } catch (error) {
       sendRouteError(response, error);

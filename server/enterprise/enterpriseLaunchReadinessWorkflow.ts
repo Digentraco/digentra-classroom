@@ -37,33 +37,51 @@ export interface LaunchReadinessWorkflowDependencies<
   ) => EnterpriseTrustEvidencePacket;
   hardenEnterpriseAccessReviewReadiness: (
     input: { completionNote: string },
-    actor: Actor
+    actor: Actor,
+    baseSnapshot?: EnterpriseSnapshot
   ) => Promise<unknown>;
   hardenEnterpriseAiSafetyReadiness: (
     input: { reviewNote: string },
-    actor: Actor
+    actor: Actor,
+    baseSnapshot?: EnterpriseSnapshot
   ) => Promise<unknown>;
   hardenEnterpriseDataGovernanceReadiness: (
     input: { subjectRequestStatus: "fulfilled" },
-    actor: Actor
+    actor: Actor,
+    baseSnapshot?: EnterpriseSnapshot
   ) => Promise<unknown>;
-  hardenEnterpriseIdpDirectoryReadiness: (input: Record<string, never>, actor: Actor) => Promise<unknown>;
+  hardenEnterpriseIdpDirectoryReadiness: (
+    input: Record<string, never>,
+    actor: Actor,
+    baseSnapshot?: EnterpriseSnapshot
+  ) => Promise<unknown>;
   hardenEnterprisePolicyReadiness: (
     input: { note: string },
-    actor: Actor
+    actor: Actor,
+    baseSnapshot?: EnterpriseSnapshot
   ) => Promise<unknown>;
-  hardenEnterpriseSsoReadiness: (input: Record<string, never>, actor: Actor) => Promise<unknown>;
+  hardenEnterpriseSsoReadiness: (
+    input: Record<string, never>,
+    actor: Actor,
+    baseSnapshot?: EnterpriseSnapshot
+  ) => Promise<unknown>;
   loadState: () => Promise<EnterpriseStateFile>;
   setApprovalStatus: (
     approvalId: string,
     status: ApprovalStatus,
-    actor: Actor
+    actor: Actor,
+    baseSnapshot?: EnterpriseSnapshot
   ) => Promise<unknown>;
   updateImplementationChecklistItem: (
     input: UpdateImplementationChecklistItemInput,
-    actor: Actor
+    actor: Actor,
+    baseSnapshot?: EnterpriseSnapshot
   ) => Promise<unknown>;
-  updateTenantPlan: (input: UpdateTenantPlanInput, actor: Actor) => Promise<unknown>;
+  updateTenantPlan: (
+    input: UpdateTenantPlanInput,
+    actor: Actor,
+    baseSnapshot?: EnterpriseSnapshot
+  ) => Promise<unknown>;
 }
 
 export interface LaunchApprovalHardeningWorkflowDependencies<
@@ -71,7 +89,8 @@ export interface LaunchApprovalHardeningWorkflowDependencies<
 > {
   activateTenantLaunch: (
     actor: Actor,
-    input?: ActivateTenantLaunchInput
+    input?: ActivateTenantLaunchInput,
+    baseSnapshot?: EnterpriseSnapshot
   ) => Promise<EnterpriseSnapshot>;
   buildEnterpriseLaunchEvidencePacket: (
     snapshot: EnterpriseSnapshot,
@@ -87,13 +106,30 @@ export interface LaunchApprovalHardeningWorkflowDependencies<
   ) => EnterpriseTrustEvidencePacket;
   hardenEnterpriseLaunchReadiness: (
     input: HardenEnterpriseLaunchReadinessInput,
-    actor: Actor
+    actor: Actor,
+    baseSnapshot?: EnterpriseSnapshot
   ) => Promise<HardenEnterpriseLaunchReadinessResult>;
   loadState: () => Promise<EnterpriseStateFile>;
   signOffTenantLaunch: (
     input: SignOffTenantLaunchInput,
-    actor: Actor
+    actor: Actor,
+    baseSnapshot?: EnterpriseSnapshot
   ) => Promise<LaunchEvidencePacket>;
+}
+
+function snapshotFromWorkflowResult(
+  result: unknown,
+  fallbackSnapshot: EnterpriseSnapshot
+): EnterpriseSnapshot {
+  if (!result || typeof result !== "object") {
+    return fallbackSnapshot;
+  }
+
+  if ("snapshot" in result && typeof (result as { snapshot?: unknown }).snapshot === "object") {
+    return (result as { snapshot: EnterpriseSnapshot }).snapshot;
+  }
+
+  return "tenant" in result ? result as EnterpriseSnapshot : fallbackSnapshot;
 }
 
 export function defaultLaunchReadinessNote(actor: LaunchReadinessWorkflowActor): string {
@@ -113,23 +149,52 @@ export async function hardenLaunchReadinessPrerequisites<
     | "hardenEnterprisePolicyReadiness"
     | "hardenEnterpriseSsoReadiness"
   >;
+  baseSnapshot: EnterpriseSnapshot;
   note: string;
-}): Promise<void> {
-  await input.dependencies.hardenEnterpriseSsoReadiness({}, input.actor);
-  await input.dependencies.hardenEnterpriseIdpDirectoryReadiness({}, input.actor);
-  await input.dependencies.hardenEnterpriseAccessReviewReadiness(
-    { completionNote: input.note },
-    input.actor
+}): Promise<EnterpriseSnapshot> {
+  let workflowSnapshot = input.baseSnapshot;
+  workflowSnapshot = snapshotFromWorkflowResult(
+    await input.dependencies.hardenEnterpriseSsoReadiness({}, input.actor, workflowSnapshot),
+    workflowSnapshot
   );
-  await input.dependencies.hardenEnterpriseDataGovernanceReadiness(
-    { subjectRequestStatus: "fulfilled" },
-    input.actor
+  workflowSnapshot = snapshotFromWorkflowResult(
+    await input.dependencies.hardenEnterpriseIdpDirectoryReadiness({}, input.actor, workflowSnapshot),
+    workflowSnapshot
   );
-  await input.dependencies.hardenEnterprisePolicyReadiness({ note: input.note }, input.actor);
-  await input.dependencies.hardenEnterpriseAiSafetyReadiness(
-    { reviewNote: input.note },
-    input.actor
+  workflowSnapshot = snapshotFromWorkflowResult(
+    await input.dependencies.hardenEnterpriseAccessReviewReadiness(
+      { completionNote: input.note },
+      input.actor,
+      workflowSnapshot
+    ),
+    workflowSnapshot
   );
+  workflowSnapshot = snapshotFromWorkflowResult(
+    await input.dependencies.hardenEnterpriseDataGovernanceReadiness(
+      { subjectRequestStatus: "fulfilled" },
+      input.actor,
+      workflowSnapshot
+    ),
+    workflowSnapshot
+  );
+  workflowSnapshot = snapshotFromWorkflowResult(
+    await input.dependencies.hardenEnterprisePolicyReadiness(
+      { note: input.note },
+      input.actor,
+      workflowSnapshot
+    ),
+    workflowSnapshot
+  );
+  workflowSnapshot = snapshotFromWorkflowResult(
+    await input.dependencies.hardenEnterpriseAiSafetyReadiness(
+      { reviewNote: input.note },
+      input.actor,
+      workflowSnapshot
+    ),
+    workflowSnapshot
+  );
+
+  return workflowSnapshot;
 }
 
 export async function completeRequiredLaunchChecklist<
@@ -138,28 +203,36 @@ export async function completeRequiredLaunchChecklist<
   actor: Actor;
   dependencies: Pick<
     LaunchReadinessWorkflowDependencies<Actor>,
-    "assertTenantScoped" | "loadState" | "updateImplementationChecklistItem"
+    "assertTenantScoped" | "updateImplementationChecklistItem"
   >;
-}): Promise<string[]> {
-  const currentState = await input.dependencies.loadState();
-  input.dependencies.assertTenantScoped(input.actor, currentState.snapshot.tenant.id);
-  const requiredChecklistItems = currentState.snapshot.implementationChecklist.filter(
+  baseSnapshot: EnterpriseSnapshot;
+}): Promise<{ completedChecklistItemIds: string[]; snapshot: EnterpriseSnapshot }> {
+  input.dependencies.assertTenantScoped(input.actor, input.baseSnapshot.tenant.id);
+  const requiredChecklistItems = input.baseSnapshot.implementationChecklist.filter(
     (item) => item.required && item.status !== "completed"
   );
   const completedChecklistItemIds: string[] = [];
+  let workflowSnapshot = input.baseSnapshot;
 
   for (const item of requiredChecklistItems) {
-    await input.dependencies.updateImplementationChecklistItem(
-      {
-        id: item.id,
-        status: "completed"
-      },
-      input.actor
+    workflowSnapshot = snapshotFromWorkflowResult(
+      await input.dependencies.updateImplementationChecklistItem(
+        {
+          id: item.id,
+          status: "completed"
+        },
+        input.actor,
+        workflowSnapshot
+      ),
+      workflowSnapshot
     );
     completedChecklistItemIds.push(item.id);
   }
 
-  return completedChecklistItemIds;
+  return {
+    completedChecklistItemIds,
+    snapshot: workflowSnapshot
+  };
 }
 
 export function selectActiveReviewTaskIdsForPendingApprovals(
@@ -181,28 +254,39 @@ export async function approvePendingLaunchApprovals<
   Actor extends LaunchReadinessWorkflowActor
 >(input: {
   actor: Actor;
-  dependencies: Pick<LaunchReadinessWorkflowDependencies<Actor>, "loadState" | "setApprovalStatus">;
+  baseSnapshot: EnterpriseSnapshot;
+  dependencies: Pick<LaunchReadinessWorkflowDependencies<Actor>, "setApprovalStatus">;
 }): Promise<{
   activeReviewTaskIds: string[];
   approvedApprovalIds: string[];
+  snapshot: EnterpriseSnapshot;
 }> {
-  const currentState = await input.dependencies.loadState();
-  const pendingApprovals = currentState.snapshot.approvals.filter(
+  const pendingApprovals = input.baseSnapshot.approvals.filter(
     (approval) => approval.status === "pending"
   );
   const activeReviewTaskIds = selectActiveReviewTaskIdsForPendingApprovals(
-    currentState.snapshot
+    input.baseSnapshot
   );
   const approvedApprovalIds: string[] = [];
+  let workflowSnapshot = input.baseSnapshot;
 
   for (const approval of pendingApprovals) {
-    await input.dependencies.setApprovalStatus(approval.id, "approved", input.actor);
+    workflowSnapshot = snapshotFromWorkflowResult(
+      await input.dependencies.setApprovalStatus(
+        approval.id,
+        "approved",
+        input.actor,
+        workflowSnapshot
+      ),
+      workflowSnapshot
+    );
     approvedApprovalIds.push(approval.id);
   }
 
   return {
     activeReviewTaskIds,
-    approvedApprovalIds
+    approvedApprovalIds,
+    snapshot: workflowSnapshot
   };
 }
 
@@ -210,32 +294,41 @@ export async function activateLaunchBillingIfNeeded<
   Actor extends LaunchReadinessWorkflowActor
 >(input: {
   actor: Actor;
-  dependencies: Pick<LaunchReadinessWorkflowDependencies<Actor>, "loadState" | "updateTenantPlan">;
+  baseSnapshot: EnterpriseSnapshot;
+  dependencies: Pick<LaunchReadinessWorkflowDependencies<Actor>, "updateTenantPlan">;
   request: HardenEnterpriseLaunchReadinessInput;
-}): Promise<boolean> {
-  const currentState = await input.dependencies.loadState();
-
+}): Promise<{ billingActivated: boolean; snapshot: EnterpriseSnapshot }> {
   if (
     input.request.activateBilling === false ||
-    currentState.snapshot.tenant.billingStatus === "active"
+    input.baseSnapshot.tenant.billingStatus === "active"
   ) {
-    return false;
+    return {
+      billingActivated: false,
+      snapshot: input.baseSnapshot
+    };
   }
 
-  await input.dependencies.updateTenantPlan(
-    {
-      plan: currentState.snapshot.tenant.plan,
-      billingStatus: "active",
-      billingEmail:
-        currentState.snapshot.tenant.billingEmail ?? input.actor.email ?? "billing@northview.edu",
-      seatLimit: currentState.snapshot.tenant.seatLimit,
-      studentLimit: currentState.snapshot.tenant.studentLimit,
-      renewalAt: currentState.snapshot.tenant.renewalAt
-    },
-    input.actor
+  const snapshot = snapshotFromWorkflowResult(
+    await input.dependencies.updateTenantPlan(
+      {
+        plan: input.baseSnapshot.tenant.plan,
+        billingStatus: "active",
+        billingEmail:
+          input.baseSnapshot.tenant.billingEmail ?? input.actor.email ?? "billing@northview.edu",
+        seatLimit: input.baseSnapshot.tenant.seatLimit,
+        studentLimit: input.baseSnapshot.tenant.studentLimit,
+        renewalAt: input.baseSnapshot.tenant.renewalAt
+      },
+      input.actor,
+      input.baseSnapshot
+    ),
+    input.baseSnapshot
   );
 
-  return true;
+  return {
+    billingActivated: true,
+    snapshot
+  };
 }
 
 export function buildLaunchReadinessHardeningResult(input: {
@@ -274,37 +367,50 @@ export async function runEnterpriseLaunchReadinessHardening<
   Actor extends LaunchReadinessWorkflowActor
 >(input: {
   actor: Actor;
+  baseSnapshot?: EnterpriseSnapshot;
   dependencies: LaunchReadinessWorkflowDependencies<Actor>;
   request: HardenEnterpriseLaunchReadinessInput;
 }): Promise<HardenEnterpriseLaunchReadinessResult> {
   const note = input.request.note?.trim() || defaultLaunchReadinessNote(input.actor);
+  const currentState = await input.dependencies.loadState();
+  let workflowSnapshot = input.baseSnapshot ?? currentState.snapshot;
 
-  await hardenLaunchReadinessPrerequisites({
+  workflowSnapshot = await hardenLaunchReadinessPrerequisites({
     actor: input.actor,
+    baseSnapshot: workflowSnapshot,
     dependencies: input.dependencies,
     note
   });
 
-  const completedChecklistItemIds = await completeRequiredLaunchChecklist({
+  const checklistResult = await completeRequiredLaunchChecklist({
     actor: input.actor,
+    baseSnapshot: workflowSnapshot,
     dependencies: input.dependencies
   });
-  const { activeReviewTaskIds, approvedApprovalIds } = await approvePendingLaunchApprovals({
+  workflowSnapshot = checklistResult.snapshot;
+  const approvalResult = await approvePendingLaunchApprovals({
     actor: input.actor,
+    baseSnapshot: workflowSnapshot,
     dependencies: input.dependencies
   });
-  const billingActivated = await activateLaunchBillingIfNeeded({
+  workflowSnapshot = approvalResult.snapshot;
+  const billingResult = await activateLaunchBillingIfNeeded({
     actor: input.actor,
+    baseSnapshot: workflowSnapshot,
     dependencies: input.dependencies,
     request: input.request
   });
-  const finalState = await input.dependencies.loadState();
+  workflowSnapshot = billingResult.snapshot;
+  const finalState = {
+    ...await input.dependencies.loadState(),
+    snapshot: workflowSnapshot
+  };
 
   return buildLaunchReadinessHardeningResult({
-    activeReviewTaskIds,
-    approvedApprovalIds,
-    billingActivated,
-    completedChecklistItemIds,
+    activeReviewTaskIds: approvalResult.activeReviewTaskIds,
+    approvedApprovalIds: approvalResult.approvedApprovalIds,
+    billingActivated: billingResult.billingActivated,
+    completedChecklistItemIds: checklistResult.completedChecklistItemIds,
     dependencies: input.dependencies,
     finalState
   });
@@ -314,47 +420,60 @@ export async function runEnterpriseLaunchApprovalHardeningWorkflow<
   Actor extends LaunchReadinessWorkflowActor
 >(input: {
   actor: Actor;
+  baseSnapshot?: EnterpriseSnapshot;
   dependencies: LaunchApprovalHardeningWorkflowDependencies<Actor>;
   request: HardenEnterpriseLaunchApprovalInput;
 }): Promise<HardenEnterpriseLaunchApprovalResult> {
   const note = input.request.note?.trim() || defaultLaunchReadinessNote(input.actor);
+  const currentState = await input.dependencies.loadState();
+  let workflowSnapshot = input.baseSnapshot ?? currentState.snapshot;
   const readinessResult = await input.dependencies.hardenEnterpriseLaunchReadiness(
     {
       note,
       activateBilling: input.request.activateBilling
     },
-    input.actor
+    input.actor,
+    workflowSnapshot
   );
-  let currentState = await input.dependencies.loadState();
+  workflowSnapshot = readinessResult.snapshot;
   let tenantActivated = false;
 
-  if (currentState.snapshot.tenant.status !== "active") {
-    await input.dependencies.activateTenantLaunch(input.actor, {
-      acknowledgeWarnings: input.request.acknowledgeWarnings ?? true
-    });
+  if (workflowSnapshot.tenant.status !== "active") {
+    workflowSnapshot = await input.dependencies.activateTenantLaunch(
+      input.actor,
+      {
+        acknowledgeWarnings: input.request.acknowledgeWarnings ?? true
+      },
+      workflowSnapshot
+    );
     tenantActivated = true;
-    currentState = await input.dependencies.loadState();
   }
 
+  const auditLog = (await input.dependencies.loadState()).auditLog;
   let launchEvidence = input.dependencies.buildEnterpriseLaunchEvidencePacket(
-    currentState.snapshot,
-    currentState.auditLog
+    workflowSnapshot,
+    auditLog
   );
   let ownerSignedOff = false;
 
   if (launchEvidence.ownerSignOff.status !== "signed_off") {
-    await input.dependencies.signOffTenantLaunch(
+    launchEvidence = await input.dependencies.signOffTenantLaunch(
       {
         acknowledgeWarnings: input.request.acknowledgeWarnings ?? true,
         acknowledgeCriticalRisks: input.request.acknowledgeCriticalRisks ?? true,
         note
       },
-      input.actor
+      input.actor,
+      workflowSnapshot
     );
     ownerSignedOff = true;
+    workflowSnapshot = (await input.dependencies.loadState()).snapshot;
   }
 
-  const finalState = await input.dependencies.loadState();
+  const finalState = {
+    ...await input.dependencies.loadState(),
+    snapshot: workflowSnapshot
+  };
 
   return {
     snapshot: finalState.snapshot,
