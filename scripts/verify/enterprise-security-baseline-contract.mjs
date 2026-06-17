@@ -25,6 +25,7 @@ const docRequiredTokens = [
   "Release Gates",
   "npm run verify:enterprise-security-baseline",
   "npm run verify:enterprise-object-auth",
+  "npm run verify:enterprise-webhook-replay",
   "npm run verify:enterprise",
   "npm run verify:enterprise:postgres",
   "OWASP Baseline",
@@ -62,6 +63,10 @@ const packageRequiredScripts = new Map([
   [
     "verify:enterprise-object-auth",
     "node scripts/verify/enterprise-object-authorization-contract.mjs"
+  ],
+  [
+    "verify:enterprise-webhook-replay",
+    "node scripts/verify/enterprise-webhook-replay-contract.mjs"
   ]
 ]);
 
@@ -159,6 +164,19 @@ async function main() {
     Boolean(
       readiness?.includes("verify:enterprise-object-auth") &&
         readiness.includes("enterprise-object-auth")
+    ),
+    {
+      path: readinessPath
+    }
+  );
+
+  pushResult(
+    results,
+    "production-readiness-requires-webhook-replay",
+    "Production readiness gate runs the webhook replay contract",
+    Boolean(
+      readiness?.includes("verify:enterprise-webhook-replay") &&
+        readiness.includes("enterprise-webhook-replay")
     ),
     {
       path: readinessPath

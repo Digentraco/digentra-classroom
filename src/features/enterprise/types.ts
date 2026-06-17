@@ -357,6 +357,7 @@ export type AuditAction =
   | "idp.directory_sync.run"
   | "idp.directory_sync.webhook_received"
   | "idp.directory_event.queued"
+  | "idp.directory_event.replay_ignored"
   | "idp.directory_event.retried"
   | "idp.directory_event.dead_lettered"
   | "tenant.security.updated"
@@ -969,6 +970,8 @@ export interface IdentityProviderDirectoryEventQueueItem {
   users: IdpDirectoryUserRow[];
   deprovisionMissingUsers: boolean;
   payloadHash: string;
+  webhookReplayKey?: string;
+  webhookTimestamp?: string;
   userCount: number;
   attempts: number;
   maxAttempts: number;

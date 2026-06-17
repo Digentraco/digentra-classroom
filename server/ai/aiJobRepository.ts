@@ -35,6 +35,11 @@ interface UserIdentity {
   id: string;
 }
 
+interface WebhookEventRegistration {
+  event: EnterpriseWebhookEvent;
+  replayed: boolean;
+}
+
 interface AiJobRow {
   id: string;
   tenant_external_key: string;
@@ -868,7 +873,7 @@ async function insertWebhookEvent(input: {
   providerKey: AiProviderKey;
   tenantExternalKey: string;
   tenantId: string;
-}): Promise<EnterpriseWebhookEvent> {
+}): Promise<WebhookEventRegistration> {
   const result = await input.client.query<WebhookEventRow>(
     `
       INSERT INTO enterprise_webhook_events (
@@ -876,17 +881,7 @@ async function insertWebhookEvent(input: {
         headers, payload, error_message, received_at, processed_at
       )
       VALUES ($1, $2, $3, $4, 'received', $5, $6, NULL, now(), NULL)
-      ON CONFLICT (provider_key, external_event_id)
-      WHERE external_event_id IS NOT NULL
-      DO UPDATE SET
-        tenant_id = EXCLUDED.tenant_id,
-        event_type = EXCLUDED.event_type,
-        status = 'received',
-        headers = EXCLUDED.headers,
-        payload = EXCLUDED.payload,
-        error_message = NULL,
-        received_at = now(),
-        processed_at = NULL
+      ON CONFLICT DO NOTHING
       RETURNING id, $7::text AS tenant_external_key, provider_key, event_type,
         external_event_id, status, headers, payload, error_message,
         received_at, processed_at
@@ -902,7 +897,88 @@ async function insertWebhookEvent(input: {
     ]
   );
 
-  return mapWebhookEventRow(result.rows[0]);
+  if (result.rows[0]) {
+    return {
+      event: mapWebhookEventRow(result.rows[0]),
+      replayed: false
+    };
+  }
+
+  if (!input.externalEventId) {
+    throw new EnterpriseRepositoryError(409, "Enterprise webhook event could not be recorded.");
+  }
+
+  const existingResult = await input.client.query<WebhookEventRow>(
+    `
+      SELECT events.id, tenants.external_key AS tenant_external_key,
+        events.provider_key, events.event_type, events.external_event_id,
+        events.status, events.headers, events.payload, events.error_message,
+        events.received_at, events.processed_at
+      FROM enterprise_webhook_events events
+      JOIN enterprise_tenants tenants ON tenants.id = events.tenant_id
+      WHERE events.provider_key = $1 AND events.external_event_id = $2
+      FOR UPDATE
+    `,
+    [input.providerKey, input.externalEventId]
+  );
+  const existingEvent = existingResult.rows[0]
+    ? mapWebhookEventRow(existingResult.rows[0])
+    : undefined;
+
+  if (!existingEvent) {
+    throw new EnterpriseRepositoryError(409, "Enterprise webhook replay could not be resolved.");
+  }
+
+  if (existingEvent.tenantId && existingEvent.tenantId !== input.tenantExternalKey) {
+    throw new EnterpriseRepositoryError(403, "Enterprise webhook replay does not belong to this tenant.");
+  }
+
+  if (existingEvent.status === "processed" || existingEvent.status === "ignored") {
+    return {
+      event: existingEvent,
+      replayed: true
+    };
+  }
+
+  const resetResult = await input.client.query<WebhookEventRow>(
+    `
+      UPDATE enterprise_webhook_events events
+      SET tenant_id = $3,
+        event_type = $4,
+        status = 'received',
+        headers = $5,
+        payload = $6,
+        error_message = NULL,
+        received_at = now(),
+        processed_at = NULL
+      FROM enterprise_tenants tenants
+      WHERE events.provider_key = $1
+        AND events.external_event_id = $2
+        AND tenants.id = events.tenant_id
+      RETURNING events.id, tenants.external_key AS tenant_external_key,
+        events.provider_key, events.event_type, events.external_event_id,
+        events.status, events.headers, events.payload, events.error_message,
+        events.received_at, events.processed_at
+    `,
+    [
+      input.providerKey,
+      input.externalEventId,
+      input.tenantId,
+      input.eventType,
+      input.headers,
+      input.payload
+    ]
+  );
+  const resetEvent = resetResult.rows[0];
+
+  if (!resetEvent) {
+    throw new EnterpriseRepositoryError(409, "Enterprise webhook replay could not be reset.");
+  }
+
+  return {
+    event: mapWebhookEventRow(resetEvent),
+    replayed: false
+  };
 }
 
 async function updateWebhookEventStatus(input: {
@@ -2067,7 +2143,7 @@ export async function processFalAiWebhook(
       optionalString(input.payload.event_type) ??
       optionalString(input.payload.type) ??
       "fal.queue.result";
-    const webhookEvent = await insertWebhookEvent({
+    const webhookRegistration = await insertWebhookEvent({
       client,
       eventType,
       externalEventId,
@@ -2083,6 +2159,17 @@ export async function processFalAiWebhook(
       "fal",
       externalRequestId
     );
+
+    if (webhookRegistration.replayed) {
+      return {
+        job,
+        mediaAssets: [],
+        outboxEvents: [],
+        webhookEvent: webhookRegistration.event
+      };
+    }
+
+    const webhookEvent = webhookRegistration.event;
     const status = falWebhookStatus(input.payload);
     const data = falWebhookData(input.payload);
     const errorMessage = optionalString(input.payload.error) ??

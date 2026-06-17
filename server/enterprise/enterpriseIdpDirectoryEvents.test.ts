@@ -8,6 +8,7 @@ import { EnterpriseRepositoryError } from "./enterpriseErrors";
 import {
   buildIdentityProviderDirectoryEvent,
   identityProviderDirectoryPayloadHash,
+  identityProviderDirectoryWebhookReplayKey,
   identityProviderDirectoryWebhookPayload,
   normalizeIdentityProviderDirectoryUsers,
   verifyIdentityProviderDirectoryWebhookSignature
@@ -123,6 +124,39 @@ describe("enterprise IdP directory events", () => {
     });
 
     expect(firstHash).toBe(secondHash);
+  });
+
+  it("builds replay keys from the signed webhook envelope", () => {
+    const payload = identityProviderDirectoryWebhookPayload({
+      users: users(),
+      deprovisionMissingUsers: true
+    });
+    const signature = createHmac("sha256", "unit-secret")
+      .update(`2026-06-17T12:00:00.000Z.${payload}`)
+      .digest("hex");
+    const replayKey = identityProviderDirectoryWebhookReplayKey({
+      jobId: "idp_job_unit",
+      payload,
+      signature: `sha256=${signature.toUpperCase()}`,
+      timestamp: "2026-06-17T12:00:00.000Z"
+    });
+
+    expect(replayKey).toBe(
+      identityProviderDirectoryWebhookReplayKey({
+        jobId: "idp_job_unit",
+        payload,
+        signature,
+        timestamp: "2026-06-17T12:00:00.000Z"
+      })
+    );
+    expect(replayKey).not.toBe(
+      identityProviderDirectoryWebhookReplayKey({
+        jobId: "idp_job_unit",
+        payload,
+        signature,
+        timestamp: "2026-06-17T12:01:00.000Z"
+      })
+    );
   });
 
   it("verifies webhook signatures and rejects invalid webhook requests", () => {

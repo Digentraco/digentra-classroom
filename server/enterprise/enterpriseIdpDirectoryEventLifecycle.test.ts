@@ -12,6 +12,7 @@ import { EnterpriseRepositoryError } from "./enterpriseErrors";
 import {
   finalizeIdentityProviderDirectoryEventState,
   identityProviderDirectoryWebhookPayload,
+  identityProviderDirectoryWebhookReplayKey,
   markIdentityProviderDirectoryEventProcessingState,
   normalizeIdentityProviderDirectoryEventQueue,
   normalizeIdentityProviderDirectorySyncJobs,
@@ -1080,5 +1081,119 @@ describe("enterprise IdP directory event lifecycle", () => {
         "idp.directory_sync.webhook_received"
       ])
     );
+  });
+
+  it("returns completed webhook replays without queueing or reprocessing the sync", async () => {
+    const users = [
+      {
+        email: "teacher@school.example",
+        status: "active" as const
+      }
+    ];
+    const payload = identityProviderDirectoryWebhookPayload({
+      users,
+      deprovisionMissingUsers: true
+    });
+    const signature = createHmac("sha256", "webhook_secret_unit")
+      .update(`${now}.${payload}`)
+      .digest("hex");
+    const replayKey = identityProviderDirectoryWebhookReplayKey({
+      jobId: "idp_job_unit",
+      payload,
+      signature,
+      timestamp: now
+    });
+    const completedRun = syncRun({
+      appliedAt: "2026-06-15T12:30:00.000Z"
+    });
+    const runIdentityProviderDirectorySync = vi.fn();
+    let state: EnterpriseStateFile = {
+      auditLog: [],
+      schemaVersion: 1,
+      snapshot: {
+        idpDirectoryEventQueue: [
+          event({
+            completedAt: "2026-06-15T12:30:00.000Z",
+            id: "idp_event_completed_webhook",
+            payloadHash: "payload_hash_completed_webhook",
+            status: "completed",
+            syncRunId: completedRun.id,
+            webhookReplayKey: replayKey,
+            webhookTimestamp: now
+          })
+        ],
+        idpDirectorySyncJobs: [
+          job({
+            deprovisionMissingUsers: true,
+            frequency: "daily",
+            mode: "apply",
+            sampleUsers: users,
+            webhookEnabled: true,
+            webhookSecret: "webhook_secret_unit",
+            webhookSecretConfigured: true
+          })
+        ],
+        idpDirectorySyncRuns: [completedRun],
+        tenant: {
+          id: "tenant_unit"
+        }
+      } as unknown as EnterpriseSnapshot,
+      updatedAt: now
+    };
+
+    const result = await runIdentityProviderDirectoryWebhookWorkflow({
+      dependencies: {
+        createAuditLogEntry: (
+          auditActor,
+          action,
+          entityType,
+          entityId,
+          metadata
+        ): AuditLogEntry => ({
+          action,
+          actorId: auditActor.id,
+          actorName: auditActor.name,
+          actorRoles: auditActor.roles,
+          createdAt: now,
+          entityId,
+          entityType,
+          id: `audit_${action}`,
+          metadata,
+          tenantId: auditActor.tenantId
+        }),
+        loadState: async () => state,
+        nextRosterSyncRunAt: () => "2026-06-16T12:30:00.000Z",
+        runIdentityProviderDirectorySync,
+        sanitizeIdentityProviderDirectorySyncJob: (syncJob) => ({
+          ...syncJob,
+          webhookSecret: undefined
+        }),
+        updateState: async (mutator) => {
+          state = mutator(state);
+          return state;
+        }
+      },
+      request: {
+        jobId: "idp_job_unit",
+        signature: `sha256=${signature}`,
+        timestamp: now,
+        users
+      }
+    });
+
+    expect(runIdentityProviderDirectorySync).not.toHaveBeenCalled();
+    expect(result.event?.id).toBe("idp_event_completed_webhook");
+    expect(result.syncRun.id).toBe(completedRun.id);
+    expect(result.job.webhookSecret).toBeUndefined();
+    expect(state.snapshot.idpDirectoryEventQueue).toHaveLength(1);
+    expect(state.auditLog).toHaveLength(1);
+    expect(state.auditLog[0]).toMatchObject({
+      action: "idp.directory_event.replay_ignored",
+      entityId: "idp_event_completed_webhook",
+      metadata: {
+        replayKey,
+        syncRunId: completedRun.id
+      }
+    });
   });
 });

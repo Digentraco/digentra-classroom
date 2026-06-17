@@ -72,6 +72,7 @@ These commands are the current enterprise release gates:
 
 - `npm run verify:enterprise-security-baseline`
 - `npm run verify:enterprise-object-auth`
+- `npm run verify:enterprise-webhook-replay`
 - `npm run verify:enterprise`
 - `npm run verify:enterprise:audit` when registry access is available
 - `DATABASE_URL=postgres://... DATABASE_BACKUP_URL=postgres://... DATABASE_RESTORE_URL=postgres://... npm run verify:enterprise:postgres`
@@ -115,7 +116,7 @@ Digentra Classroom currently has no Web3 or smart contract surface.
 | API7:2023 - Server Side Request Forgery | Keep outbound integrations allowlisted and never proxy arbitrary URLs through privileged server paths. |
 | API8:2023 - Security Misconfiguration | Keep production config, Cloudflare, CORS, header, and runtime env contracts enforced. |
 | API9:2023 - Improper Inventory Management | Keep generated API coverage and server-only endpoint notes current. |
-| API10:2023 - Unsafe Consumption of APIs | Keep OpenAI, fal.ai, IdP, LMS, and webhook integrations schema-validated, signed where applicable, and isolated from client secrets. |
+| API10:2023 - Unsafe Consumption of APIs | Keep OpenAI, fal.ai, IdP, LMS, and webhook integrations schema-validated, signed where applicable, replay-protected, and isolated from client secrets. |
 
 ### OWASP Mobile Top 10 2024
 
@@ -173,8 +174,8 @@ gate before implementation proceeds.
 
 ## Next Enterprise Backlog
 
-- Backend: deepen webhook replay defense, provider credential rotation,
-  idempotency keys, integration allowlists, and security error handling.
+- Backend: deepen provider credential rotation, idempotency keys, integration
+  allowlists, and security error handling.
 - Web frontend: harden enterprise operations screens for loading/error/empty
   states, accessibility, sensitive-data redaction, and admin workflow review.
 - Mobile: add mobile-specific secure storage policy, production auth flow tests,

@@ -27,6 +27,15 @@ RBAC user roles, access review, compliance policy, and organization unit
 mutations must validate the baseline object tenant and re-authorize the live
 object inside the state update path before writing audit-backed changes.
 
+Webhook replay defense is enforced after signature verification and before
+business-side effects. fal.ai callbacks persist provider event ids in the
+PostgreSQL webhook ledger and return the existing processed event on duplicate
+delivery without updating the job, media asset ledger, budget, or outbox again.
+IdP directory webhooks derive a replay key from the signed job, timestamp,
+signature, and canonical payload envelope; completed replays return the existing
+sync run and write `idp.directory_event.replay_ignored` audit evidence instead
+of queueing another directory event.
+
 Run `npm run verify:enterprise-route-auth` to statically verify route coverage.
 `npm run verify:enterprise` also runs this as a required production readiness
 gate. The verifier fails if a protected route is missing a gate, uses role-only
@@ -37,3 +46,7 @@ Run `npm run verify:enterprise-object-auth` to verify the critical
 object-level authorization manifest. `npm run verify:enterprise` also runs this
 as a required production readiness gate. The verifier fails if a protected
 mutation loses baseline or live-state tenant ownership checks.
+
+Run `npm run verify:enterprise-webhook-replay` to verify replay defense for the
+server-only fal.ai and IdP webhook surfaces. `npm run verify:enterprise` also
+runs this as a required production readiness gate.

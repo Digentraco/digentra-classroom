@@ -115,6 +115,8 @@ export function buildIdentityProviderDirectoryEvent(input: {
   users: IdpDirectoryUserRow[];
   deprovisionMissingUsers: boolean;
   actor: IdentityProviderDirectoryEventActor;
+  webhookReplayKey?: string;
+  webhookTimestamp?: string;
 }): IdentityProviderDirectoryEventQueueItem {
   const now = new Date().toISOString();
   const users = normalizeIdentityProviderDirectoryUsers(input.job.adapter, input.users);
@@ -134,6 +136,8 @@ export function buildIdentityProviderDirectoryEvent(input: {
       users,
       deprovisionMissingUsers: input.deprovisionMissingUsers
     }),
+    webhookReplayKey: input.webhookReplayKey,
+    webhookTimestamp: input.webhookTimestamp,
     userCount: users.length,
     attempts: 0,
     maxAttempts: 3,
@@ -438,6 +442,28 @@ export function identityProviderDirectoryWebhookPayload(input: {
   });
 }
 
+function normalizedWebhookSignature(signature: string): string {
+  return signature.trim().replace(/^sha256=/i, "").toLowerCase();
+}
+
+export function identityProviderDirectoryWebhookReplayKey(input: {
+  jobId: string;
+  payload: string;
+  signature: string;
+  timestamp: string;
+}): string {
+  return createHash("sha256")
+    .update(
+      canonicalJson({
+        jobId: input.jobId,
+        payload: input.payload,
+        signature: normalizedWebhookSignature(input.signature),
+        timestamp: input.timestamp
+      })
+    )
+    .digest("hex");
+}
+
 export function verifyIdentityProviderDirectoryWebhookSignature(input: {
   job: IdentityProviderDirectorySyncJob;
   timestamp: string;
@@ -458,7 +484,7 @@ export function verifyIdentityProviderDirectoryWebhookSignature(input: {
     throw new EnterpriseRepositoryError(401, "IdP directory webhook timestamp is outside the replay window.");
   }
 
-  const providedSignature = input.signature.trim().replace(/^sha256=/i, "");
+  const providedSignature = normalizedWebhookSignature(input.signature);
   const expectedSignature = createHmac("sha256", input.job.webhookSecret)
     .update(`${input.timestamp}.${input.payload}`)
     .digest("hex");

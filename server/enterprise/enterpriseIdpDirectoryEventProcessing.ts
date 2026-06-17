@@ -21,6 +21,7 @@ import { EnterpriseRepositoryError } from "./enterpriseErrors";
 import {
   buildIdentityProviderDirectoryEvent,
   finalizeIdentityProviderDirectoryEventState,
+  identityProviderDirectoryWebhookReplayKey,
   identityProviderDirectoryWebhookPayload,
   markIdentityProviderDirectoryEventProcessingState,
   verifyIdentityProviderDirectoryWebhookSignature
@@ -78,6 +79,8 @@ export interface QueueIdentityProviderDirectoryEventInput<
   job: IdentityProviderDirectorySyncJob;
   trigger: IdentityProviderDirectorySyncTrigger;
   users: IdpDirectoryUserRow[];
+  webhookReplayKey?: string;
+  webhookTimestamp?: string;
 }
 
 export function identityProviderDirectorySyncJobStatus(
@@ -113,7 +116,8 @@ export function identityProviderDirectoryEventQueuedAuditMetadata(
     trigger: event.trigger,
     mode: event.mode,
     userCount: event.userCount,
-    payloadHash: event.payloadHash
+    payloadHash: event.payloadHash,
+    webhookReplayKey: event.webhookReplayKey ?? null
   };
 }
 
@@ -222,6 +226,78 @@ export async function queueIdentityProviderDirectorySyncJobRunEvent<
   return {
     event: eventToProcess,
     job: jobToProcess
+  };
+}
+
+async function returnExistingIdentityProviderDirectoryWebhookReplay(input: {
+  actor: IdentityProviderDirectoryWebhookActor;
+  dependencies: IdentityProviderDirectoryWebhookWorkflowDependencies;
+  job: IdentityProviderDirectorySyncJob;
+  replayKey: string;
+}): Promise<IdentityProviderDirectorySyncJobRunResult> {
+  let replayEvent: IdentityProviderDirectoryEventQueueItem | undefined;
+  let replaySyncRun: IdentityProviderDirectorySyncRun | undefined;
+  let replayJob: IdentityProviderDirectorySyncJob | undefined;
+
+  const state = await input.dependencies.updateState((stateToUpdate) => {
+    replayEvent = stateToUpdate.snapshot.idpDirectoryEventQueue.find(
+      (event) =>
+        event.jobId === input.job.id &&
+        event.trigger === "webhook" &&
+        event.webhookReplayKey === input.replayKey
+    );
+
+    if (!replayEvent) {
+      throw new EnterpriseRepositoryError(404, "IdP directory webhook replay event was not found.");
+    }
+
+    replaySyncRun = replayEvent.syncRunId
+      ? stateToUpdate.snapshot.idpDirectorySyncRuns.find(
+          (syncRun) => syncRun.id === replayEvent?.syncRunId
+        )
+      : undefined;
+
+    if (!replaySyncRun) {
+      throw new EnterpriseRepositoryError(
+        409,
+        "IdP directory webhook replay is already queued or processing."
+      );
+    }
+
+    replayJob =
+      stateToUpdate.snapshot.idpDirectorySyncJobs.find((job) => job.id === input.job.id) ??
+      input.job;
+
+    return {
+      ...stateToUpdate,
+      auditLog: [
+        input.dependencies.createAuditLogEntry(
+          input.actor,
+          "idp.directory_event.replay_ignored",
+          "idp_directory_event",
+          replayEvent.id,
+          {
+            jobId: replayEvent.jobId,
+            payloadHash: replayEvent.payloadHash,
+            replayKey: replayEvent.webhookReplayKey ?? null,
+            status: replayEvent.status,
+            syncRunId: replayEvent.syncRunId ?? null
+          }
+        ),
+        ...stateToUpdate.auditLog
+      ]
+    };
+  });
+
+  if (!replayEvent || !replaySyncRun || !replayJob) {
+    throw new EnterpriseRepositoryError(404, "IdP directory webhook replay event was not found.");
+  }
+
+  return {
+    snapshot: state.snapshot,
+    syncRun: replaySyncRun,
+    job: input.dependencies.sanitizeIdentityProviderDirectorySyncJob(replayJob),
+    event: replayEvent
   };
 }
 
@@ -653,6 +729,29 @@ export async function runIdentityProviderDirectoryWebhookWorkflow(input: {
     name: `${job.providerName} webhook`,
     roles: ["school_admin"]
   };
+  const replayKey = identityProviderDirectoryWebhookReplayKey({
+    jobId: job.id,
+    payload,
+    signature: input.request.signature,
+    timestamp: input.request.timestamp
+  });
+
+  if (
+    currentState.snapshot.idpDirectoryEventQueue.some(
+      (event) =>
+        event.jobId === job.id &&
+        event.trigger === "webhook" &&
+        event.webhookReplayKey === replayKey
+    )
+  ) {
+    return returnExistingIdentityProviderDirectoryWebhookReplay({
+      actor,
+      dependencies: input.dependencies,
+      job,
+      replayKey
+    });
+  }
+
   const event = await queueIdentityProviderDirectoryEvent({
     dependencies: {
       createAuditLogEntry: input.dependencies.createAuditLogEntry,
@@ -663,7 +762,9 @@ export async function runIdentityProviderDirectoryWebhookWorkflow(input: {
       trigger: "webhook",
       users: input.request.users,
       deprovisionMissingUsers: input.request.deprovisionMissingUsers ?? job.deprovisionMissingUsers,
-      actor
+      actor,
+      webhookReplayKey: replayKey,
+      webhookTimestamp: input.request.timestamp
     }
   });
   const processed = await processIdentityProviderDirectoryEvent({

@@ -41,6 +41,12 @@ const baseChecks = [
     title: "Enterprise object-level authorization coverage"
   },
   {
+    command: ["run", "verify:enterprise-webhook-replay"],
+    name: "enterprise-webhook-replay",
+    required: true,
+    title: "Enterprise webhook replay defense"
+  },
+  {
     command: ["run", "verify:enterprise-db"],
     name: "enterprise-db",
     required: true,
