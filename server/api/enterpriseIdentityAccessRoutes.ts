@@ -1,5 +1,5 @@
 import { Express, Request, Response } from "express";
-import { routeParam, sendRouteError } from "./enterpriseRouteUtils";
+import { routeParam, sendRouteError, sendValidationError } from "./enterpriseRouteUtils";
 import {
   acceptInvitationSchema,
   completeAccessReviewSchema,
@@ -69,18 +69,12 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
     const parsed = updateRolePermissionsSchema.safeParse(request.body);
   
     if (!role.success) {
-      response.status(400).json({
-        success: false,
-        error: "Invalid enterprise role."
-      });
+      sendValidationError(response, role.error, "Invalid enterprise role.");
       return;
     }
   
     if (!parsed.success) {
-      response.status(400).json({
-        success: false,
-        error: parsed.error.issues.map((issue) => issue.message).join(" ")
-      });
+      sendValidationError(response, parsed.error);
       return;
     }
   
@@ -108,10 +102,7 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
     const parsed = updateUserRolesSchema.safeParse(request.body);
   
     if (!parsed.success) {
-      response.status(400).json({
-        success: false,
-        error: parsed.error.issues.map((issue) => issue.message).join(" ")
-      });
+      sendValidationError(response, parsed.error);
       return;
     }
   
@@ -138,10 +129,7 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
     const parsed = createAccessReviewSchema.safeParse(request.body ?? {});
   
     if (!parsed.success) {
-      response.status(400).json({
-        success: false,
-        error: parsed.error.issues.map((issue) => issue.message).join(" ")
-      });
+      sendValidationError(response, parsed.error);
       return;
     }
   
@@ -164,10 +152,7 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
     const parsed = completeAccessReviewSchema.safeParse(request.body);
   
     if (!parsed.success) {
-      response.status(400).json({
-        success: false,
-        error: parsed.error.issues.map((issue) => issue.message).join(" ")
-      });
+      sendValidationError(response, parsed.error);
       return;
     }
   
@@ -196,10 +181,7 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
     const parsed = hardenAccessReviewReadinessSchema.safeParse(request.body ?? {});
   
     if (!parsed.success) {
-      response.status(400).json({
-        success: false,
-        error: parsed.error.issues.map((issue) => issue.message).join(" ")
-      });
+      sendValidationError(response, parsed.error);
       return;
     }
   
@@ -225,10 +207,7 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
     const parsed = deprovisionEnterpriseUserSchema.safeParse(request.body);
   
     if (!parsed.success) {
-      response.status(400).json({
-        success: false,
-        error: parsed.error.issues.map((issue) => issue.message).join(" ")
-      });
+      sendValidationError(response, parsed.error);
       return;
     }
   
@@ -257,10 +236,7 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
     const parsed = createInvitationSchema.safeParse(request.body);
   
     if (!parsed.success) {
-      response.status(400).json({
-        success: false,
-        error: parsed.error.issues.map((issue) => issue.message).join(" ")
-      });
+      sendValidationError(response, parsed.error);
       return;
     }
   
@@ -298,10 +274,7 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
     const parsed = acceptInvitationSchema.safeParse(request.body);
   
     if (!parsed.success) {
-      response.status(400).json({
-        success: false,
-        error: parsed.error.issues.map((issue) => issue.message).join(" ")
-      });
+      sendValidationError(response, parsed.error);
       return;
     }
   
@@ -325,10 +298,7 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
     const parsed = createDemoSessionSchema.safeParse(request.body);
   
     if (!parsed.success) {
-      response.status(400).json({
-        success: false,
-        error: parsed.error.issues.map((issue) => issue.message).join(" ")
-      });
+      sendValidationError(response, parsed.error);
       return;
     }
   
@@ -352,10 +322,7 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
     const parsed = createSsoSessionSchema.safeParse(request.body);
   
     if (!parsed.success) {
-      response.status(400).json({
-        success: false,
-        error: parsed.error.issues.map((issue) => issue.message).join(" ")
-      });
+      sendValidationError(response, parsed.error);
       return;
     }
   
@@ -393,10 +360,7 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
     const parsed = hardenIdpDirectoryReadinessSchema.safeParse(request.body);
   
     if (!parsed.success) {
-      response.status(400).json({
-        success: false,
-        error: parsed.error.issues.map((issue) => issue.message).join(" ")
-      });
+      sendValidationError(response, parsed.error);
       return;
     }
   
@@ -426,10 +390,7 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
     const parsed = runIdentityProviderDirectorySyncSchema.safeParse(request.body);
   
     if (!parsed.success) {
-      response.status(400).json({
-        success: false,
-        error: parsed.error.issues.map((issue) => issue.message).join(" ")
-      });
+      sendValidationError(response, parsed.error);
       return;
     }
   
@@ -455,10 +416,7 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
     const parsed = identityProviderDirectorySyncJobSchema.safeParse(request.body);
   
     if (!parsed.success) {
-      response.status(400).json({
-        success: false,
-        error: parsed.error.issues.map((issue) => issue.message).join(" ")
-      });
+      sendValidationError(response, parsed.error);
       return;
     }
   
@@ -485,10 +443,7 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
     });
   
     if (!parsed.success) {
-      response.status(400).json({
-        success: false,
-        error: parsed.error.issues.map((issue) => issue.message).join(" ")
-      });
+      sendValidationError(response, parsed.error);
       return;
     }
   
@@ -518,10 +473,7 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
     });
   
     if (!parsed.success) {
-      response.status(400).json({
-        success: false,
-        error: parsed.error.issues.map((issue) => issue.message).join(" ")
-      });
+      sendValidationError(response, parsed.error);
       return;
     }
   
@@ -549,10 +501,7 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
     const parsed = identityProviderDirectoryWebhookSchema.safeParse(request.body);
   
     if (!parsed.success) {
-      response.status(400).json({
-        success: false,
-        error: parsed.error.issues.map((issue) => issue.message).join(" ")
-      });
+      sendValidationError(response, parsed.error);
       return;
     }
   

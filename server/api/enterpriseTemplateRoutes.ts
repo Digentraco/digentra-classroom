@@ -1,5 +1,5 @@
 import { Express, Request, Response } from "express";
-import { routeParam, sendRouteError } from "./enterpriseRouteUtils";
+import { routeParam, sendRouteError, sendValidationError } from "./enterpriseRouteUtils";
 import {
   approvalStatusSchema,
   createTemplateVersionSchema,
@@ -39,10 +39,7 @@ export function registerEnterpriseTemplateRoutes(app: Express) {
     const parsed = publishTemplateSchema.safeParse(request.body);
   
     if (!parsed.success) {
-      response.status(400).json({
-        success: false,
-        error: parsed.error.issues.map((issue) => issue.message).join(" ")
-      });
+      sendValidationError(response, parsed.error);
       return;
     }
   
@@ -66,10 +63,7 @@ export function registerEnterpriseTemplateRoutes(app: Express) {
     const parsed = useTemplateSchema.safeParse(request.body ?? {});
   
     if (!parsed.success) {
-      response.status(400).json({
-        success: false,
-        error: parsed.error.issues.map((issue) => issue.message).join(" ")
-      });
+      sendValidationError(response, parsed.error);
       return;
     }
   
@@ -110,10 +104,7 @@ export function registerEnterpriseTemplateRoutes(app: Express) {
     const parsed = createTemplateVersionSchema.safeParse(request.body);
   
     if (!parsed.success) {
-      response.status(400).json({
-        success: false,
-        error: parsed.error.issues.map((issue) => issue.message).join(" ")
-      });
+      sendValidationError(response, parsed.error);
       return;
     }
   
@@ -140,10 +131,7 @@ export function registerEnterpriseTemplateRoutes(app: Express) {
     const parsed = rollbackTemplateVersionSchema.safeParse(request.body);
   
     if (!parsed.success) {
-      response.status(400).json({
-        success: false,
-        error: parsed.error.issues.map((issue) => issue.message).join(" ")
-      });
+      sendValidationError(response, parsed.error);
       return;
     }
   
@@ -170,10 +158,7 @@ export function registerEnterpriseTemplateRoutes(app: Express) {
     const parsed = templateAssignmentSchema.safeParse(request.body);
   
     if (!parsed.success) {
-      response.status(400).json({
-        success: false,
-        error: parsed.error.issues.map((issue) => issue.message).join(" ")
-      });
+      sendValidationError(response, parsed.error);
       return;
     }
   
@@ -218,10 +203,7 @@ export function registerEnterpriseTemplateRoutes(app: Express) {
     const parsed = updateTemplateGovernanceSchema.safeParse(request.body);
   
     if (!parsed.success) {
-      response.status(400).json({
-        success: false,
-        error: parsed.error.issues.map((issue) => issue.message).join(" ")
-      });
+      sendValidationError(response, parsed.error);
       return;
     }
   
@@ -248,10 +230,7 @@ export function registerEnterpriseTemplateRoutes(app: Express) {
     const parsed = approvalStatusSchema.safeParse(request.body);
   
     if (!parsed.success) {
-      response.status(400).json({
-        success: false,
-        error: parsed.error.issues.map((issue) => issue.message).join(" ")
-      });
+      sendValidationError(response, parsed.error);
       return;
     }
   

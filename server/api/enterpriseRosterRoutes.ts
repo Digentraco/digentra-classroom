@@ -1,5 +1,5 @@
 import { Express, Request, Response } from "express";
-import { routeParam, sendRouteError } from "./enterpriseRouteUtils";
+import { routeParam, sendRouteError, sendValidationError } from "./enterpriseRouteUtils";
 import {
   createClassroomSchema,
   createStudentSchema,
@@ -38,10 +38,7 @@ export function registerEnterpriseRosterRoutes(app: Express) {
     const parsed = createTeacherSeatSchema.safeParse(request.body);
   
     if (!parsed.success) {
-      response.status(400).json({
-        success: false,
-        error: parsed.error.issues.map((issue) => issue.message).join(" ")
-      });
+      sendValidationError(response, parsed.error);
       return;
     }
   
@@ -62,10 +59,7 @@ export function registerEnterpriseRosterRoutes(app: Express) {
     const parsed = createClassroomSchema.safeParse(request.body);
   
     if (!parsed.success) {
-      response.status(400).json({
-        success: false,
-        error: parsed.error.issues.map((issue) => issue.message).join(" ")
-      });
+      sendValidationError(response, parsed.error);
       return;
     }
   
@@ -86,10 +80,7 @@ export function registerEnterpriseRosterRoutes(app: Express) {
     const parsed = createStudentSchema.safeParse(request.body);
   
     if (!parsed.success) {
-      response.status(400).json({
-        success: false,
-        error: parsed.error.issues.map((issue) => issue.message).join(" ")
-      });
+      sendValidationError(response, parsed.error);
       return;
     }
   
@@ -110,10 +101,7 @@ export function registerEnterpriseRosterRoutes(app: Express) {
     const parsed = runRosterImportSchema.safeParse(request.body);
   
     if (!parsed.success) {
-      response.status(400).json({
-        success: false,
-        error: parsed.error.issues.map((issue) => issue.message).join(" ")
-      });
+      sendValidationError(response, parsed.error);
       return;
     }
   
@@ -142,10 +130,7 @@ export function registerEnterpriseRosterRoutes(app: Express) {
     const parsed = upsertRosterSyncJobSchema.safeParse(request.body);
   
     if (!parsed.success) {
-      response.status(400).json({
-        success: false,
-        error: parsed.error.issues.map((issue) => issue.message).join(" ")
-      });
+      sendValidationError(response, parsed.error);
       return;
     }
   
@@ -168,10 +153,7 @@ export function registerEnterpriseRosterRoutes(app: Express) {
     });
   
     if (!parsed.success) {
-      response.status(400).json({
-        success: false,
-        error: parsed.error.issues.map((issue) => issue.message).join(" ")
-      });
+      sendValidationError(response, parsed.error);
       return;
     }
   
@@ -195,10 +177,7 @@ export function registerEnterpriseRosterRoutes(app: Express) {
     const parsed = updateRosterImportIssueSchema.safeParse(request.body);
   
     if (!parsed.success) {
-      response.status(400).json({
-        success: false,
-        error: parsed.error.issues.map((issue) => issue.message).join(" ")
-      });
+      sendValidationError(response, parsed.error);
       return;
     }
   
@@ -225,10 +204,7 @@ export function registerEnterpriseRosterRoutes(app: Express) {
     const parsed = updateAdminNotificationSchema.safeParse(request.body);
   
     if (!parsed.success) {
-      response.status(400).json({
-        success: false,
-        error: parsed.error.issues.map((issue) => issue.message).join(" ")
-      });
+      sendValidationError(response, parsed.error);
       return;
     }
   

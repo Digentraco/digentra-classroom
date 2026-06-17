@@ -7,6 +7,7 @@ import type {
 } from "../../src/features/resource-generation/types";
 import { callModel, repairJsonWithModel } from "../ai/callModel";
 import { tryParseJson } from "../ai/repairJson";
+import { sendValidationError } from "./enterpriseRouteUtils";
 import { getEnterpriseActorWithPermission } from "../enterprise/authorization";
 import {
   getEnterpriseSnapshot,
@@ -40,10 +41,7 @@ export function registerResourceGenerationRoutes(
     const parsedInput = resourceInputSchema.safeParse(request.body);
 
     if (!parsedInput.success) {
-      response.status(400).json({
-        success: false,
-        error: parsedInput.error.issues.map((issue) => issue.message).join(" ")
-      });
+      sendValidationError(response, parsedInput.error);
       return;
     }
 

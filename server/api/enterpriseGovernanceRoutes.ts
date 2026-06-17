@@ -1,5 +1,5 @@
 import { Express, Request, Response } from "express";
-import { routeParam, sendRouteError } from "./enterpriseRouteUtils";
+import { routeParam, sendRouteError, sendValidationError } from "./enterpriseRouteUtils";
 import {
   createPolicyViolationWorkOrdersSchema,
   evaluateSsoClaimsSchema,
@@ -62,10 +62,7 @@ export function registerEnterpriseGovernanceRoutes(app: Express) {
     const parsed = workspaceModeSchema.safeParse(request.body);
   
     if (!parsed.success) {
-      response.status(400).json({
-        success: false,
-        error: parsed.error.issues.map((issue) => issue.message).join(" ")
-      });
+      sendValidationError(response, parsed.error);
       return;
     }
   
@@ -86,10 +83,7 @@ export function registerEnterpriseGovernanceRoutes(app: Express) {
     const parsed = updateSsoSchema.safeParse(request.body);
   
     if (!parsed.success) {
-      response.status(400).json({
-        success: false,
-        error: parsed.error.issues.map((issue) => issue.message).join(" ")
-      });
+      sendValidationError(response, parsed.error);
       return;
     }
   
@@ -124,10 +118,7 @@ export function registerEnterpriseGovernanceRoutes(app: Express) {
     const parsed = hardenSsoReadinessSchema.safeParse(request.body);
   
     if (!parsed.success) {
-      response.status(400).json({
-        success: false,
-        error: parsed.error.issues.map((issue) => issue.message).join(" ")
-      });
+      sendValidationError(response, parsed.error);
       return;
     }
   
@@ -156,10 +147,7 @@ export function registerEnterpriseGovernanceRoutes(app: Express) {
     const parsed = upsertSsoClaimMappingSchema.safeParse(request.body);
   
     if (!parsed.success) {
-      response.status(400).json({
-        success: false,
-        error: parsed.error.issues.map((issue) => issue.message).join(" ")
-      });
+      sendValidationError(response, parsed.error);
       return;
     }
   
@@ -188,10 +176,7 @@ export function registerEnterpriseGovernanceRoutes(app: Express) {
     const parsed = evaluateSsoClaimsSchema.safeParse(request.body);
   
     if (!parsed.success) {
-      response.status(400).json({
-        success: false,
-        error: parsed.error.issues.map((issue) => issue.message).join(" ")
-      });
+      sendValidationError(response, parsed.error);
       return;
     }
   
@@ -212,10 +197,7 @@ export function registerEnterpriseGovernanceRoutes(app: Express) {
     const parsed = updateTenantSecuritySchema.safeParse(request.body);
   
     if (!parsed.success) {
-      response.status(400).json({
-        success: false,
-        error: parsed.error.issues.map((issue) => issue.message).join(" ")
-      });
+      sendValidationError(response, parsed.error);
       return;
     }
   
@@ -239,10 +221,7 @@ export function registerEnterpriseGovernanceRoutes(app: Express) {
     const parsed = updateSchoolBrandingSchema.safeParse(request.body);
   
     if (!parsed.success) {
-      response.status(400).json({
-        success: false,
-        error: parsed.error.issues.map((issue) => issue.message).join(" ")
-      });
+      sendValidationError(response, parsed.error);
       return;
     }
   
@@ -263,10 +242,7 @@ export function registerEnterpriseGovernanceRoutes(app: Express) {
     const parsed = updateTenantExportPolicySchema.safeParse(request.body);
   
     if (!parsed.success) {
-      response.status(400).json({
-        success: false,
-        error: parsed.error.issues.map((issue) => issue.message).join(" ")
-      });
+      sendValidationError(response, parsed.error);
       return;
     }
   
@@ -290,10 +266,7 @@ export function registerEnterpriseGovernanceRoutes(app: Express) {
     const parsed = updateLaunchOperationsPolicySchema.safeParse(request.body);
   
     if (!parsed.success) {
-      response.status(400).json({
-        success: false,
-        error: parsed.error.issues.map((issue) => issue.message).join(" ")
-      });
+      sendValidationError(response, parsed.error);
       return;
     }
   
@@ -317,10 +290,7 @@ export function registerEnterpriseGovernanceRoutes(app: Express) {
     const parsed = updateTenantPlanSchema.safeParse(request.body);
   
     if (!parsed.success) {
-      response.status(400).json({
-        success: false,
-        error: parsed.error.issues.map((issue) => issue.message).join(" ")
-      });
+      sendValidationError(response, parsed.error);
       return;
     }
   
@@ -341,10 +311,7 @@ export function registerEnterpriseGovernanceRoutes(app: Express) {
     const parsed = updateCompliancePolicyRuleSchema.safeParse(request.body);
   
     if (!parsed.success) {
-      response.status(400).json({
-        success: false,
-        error: parsed.error.issues.map((issue) => issue.message).join(" ")
-      });
+      sendValidationError(response, parsed.error);
       return;
     }
   
@@ -390,10 +357,7 @@ export function registerEnterpriseGovernanceRoutes(app: Express) {
       const parsed = createPolicyViolationWorkOrdersSchema.safeParse(request.body ?? {});
   
       if (!parsed.success) {
-        response.status(400).json({
-          success: false,
-          error: parsed.error.issues.map((issue) => issue.message).join(" ")
-        });
+        sendValidationError(response, parsed.error);
         return;
       }
   
@@ -418,10 +382,7 @@ export function registerEnterpriseGovernanceRoutes(app: Express) {
     const parsed = hardenPolicyReadinessSchema.safeParse(request.body ?? {});
   
     if (!parsed.success) {
-      response.status(400).json({
-        success: false,
-        error: parsed.error.issues.map((issue) => issue.message).join(" ")
-      });
+      sendValidationError(response, parsed.error);
       return;
     }
   
@@ -447,10 +408,7 @@ export function registerEnterpriseGovernanceRoutes(app: Express) {
       const parsed = updatePolicyViolationStatusSchema.safeParse(request.body);
   
       if (!parsed.success) {
-        response.status(400).json({
-          success: false,
-          error: parsed.error.issues.map((issue) => issue.message).join(" ")
-        });
+        sendValidationError(response, parsed.error);
         return;
       }
   
@@ -476,10 +434,7 @@ export function registerEnterpriseGovernanceRoutes(app: Express) {
     const parsed = organizationUnitSchema.safeParse(request.body);
   
     if (!parsed.success) {
-      response.status(400).json({
-        success: false,
-        error: parsed.error.issues.map((issue) => issue.message).join(" ")
-      });
+      sendValidationError(response, parsed.error);
       return;
     }
   
@@ -503,10 +458,7 @@ export function registerEnterpriseGovernanceRoutes(app: Express) {
     const parsed = organizationUnitSchema.safeParse(request.body);
   
     if (!parsed.success) {
-      response.status(400).json({
-        success: false,
-        error: parsed.error.issues.map((issue) => issue.message).join(" ")
-      });
+      sendValidationError(response, parsed.error);
       return;
     }
   

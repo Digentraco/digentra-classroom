@@ -1,0 +1,42 @@
+# Enterprise API Contract
+
+Digentra enterprise routes keep the legacy `success` envelope for web and mobile compatibility while adding structured diagnostics for production operations.
+
+## Error Envelope
+
+All enterprise route and validation failures should return:
+
+```json
+{
+  "success": false,
+  "error": "Human readable message.",
+  "requestId": "req_or_api_id",
+  "errorInfo": {
+    "code": "validation_error",
+    "message": "Human readable message.",
+    "requestId": "req_or_api_id",
+    "status": 400,
+    "details": [
+      {
+        "field": "name",
+        "message": "Name is required.",
+        "code": "too_small"
+      }
+    ]
+  }
+}
+```
+
+`error` remains a string so existing clients keep working. New clients should prefer `errorInfo.code`, `errorInfo.requestId`, and `errorInfo.details` when present.
+
+## Request Ids
+
+Clients should send `x-digentra-request-id`. The server echoes it on failures and generates an `api_` id when the header is absent. Operators can use the same value to connect client errors, API logs, and audit evidence.
+
+## Validation
+
+Zod validation failures must use `sendValidationError(response, parsed.error)` from `server/api/enterpriseRouteUtils.ts`. Use the optional custom message only when preserving an established public error string is important.
+
+## Unexpected Errors
+
+Unexpected server errors return `internal_error`. Production responses use `Unexpected server error.` and do not expose stack traces, SQL messages, provider keys, or other internal details.

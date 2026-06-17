@@ -1,5 +1,5 @@
 import { Express, Request, Response } from "express";
-import { queryParam, routeParam, sendRouteError } from "./enterpriseRouteUtils";
+import { queryParam, routeParam, sendRouteError, sendValidationError } from "./enterpriseRouteUtils";
 import {
   createLaunchApprovalWorkOrdersSchema,
   createReportExportSchema,
@@ -115,10 +115,7 @@ export function registerEnterpriseOverviewRoutes(app: Express) {
     const parsed = createRiskRemediationPlanSchema.safeParse(request.body ?? {});
   
     if (!parsed.success) {
-      response.status(400).json({
-        success: false,
-        error: parsed.error.issues.map((issue) => issue.message).join(" ")
-      });
+      sendValidationError(response, parsed.error);
       return;
     }
   
@@ -170,10 +167,7 @@ export function registerEnterpriseOverviewRoutes(app: Express) {
     const parsed = curriculumStandardSchema.safeParse(request.body);
   
     if (!parsed.success) {
-      response.status(400).json({
-        success: false,
-        error: parsed.error.issues.map((issue) => issue.message).join(" ")
-      });
+      sendValidationError(response, parsed.error);
       return;
     }
   
@@ -197,10 +191,7 @@ export function registerEnterpriseOverviewRoutes(app: Express) {
     const parsed = curriculumStandardSchema.safeParse(request.body);
   
     if (!parsed.success) {
-      response.status(400).json({
-        success: false,
-        error: parsed.error.issues.map((issue) => issue.message).join(" ")
-      });
+      sendValidationError(response, parsed.error);
       return;
     }
   
@@ -269,10 +260,7 @@ export function registerEnterpriseOverviewRoutes(app: Express) {
     const parsed = hardenLaunchReadinessSchema.safeParse(request.body ?? {});
   
     if (!parsed.success) {
-      response.status(400).json({
-        success: false,
-        error: parsed.error.issues.map((issue) => issue.message).join(" ")
-      });
+      sendValidationError(response, parsed.error);
       return;
     }
   
@@ -296,10 +284,7 @@ export function registerEnterpriseOverviewRoutes(app: Express) {
     const parsed = hardenLaunchApprovalSchema.safeParse(request.body ?? {});
   
     if (!parsed.success) {
-      response.status(400).json({
-        success: false,
-        error: parsed.error.issues.map((issue) => issue.message).join(" ")
-      });
+      sendValidationError(response, parsed.error);
       return;
     }
   
@@ -323,10 +308,7 @@ export function registerEnterpriseOverviewRoutes(app: Express) {
     const parsed = hardenAdoptionReadinessSchema.safeParse(request.body ?? {});
   
     if (!parsed.success) {
-      response.status(400).json({
-        success: false,
-        error: parsed.error.issues.map((issue) => issue.message).join(" ")
-      });
+      sendValidationError(response, parsed.error);
       return;
     }
   
@@ -350,10 +332,7 @@ export function registerEnterpriseOverviewRoutes(app: Express) {
     const parsed = hardenRenewalReadinessSchema.safeParse(request.body ?? {});
   
     if (!parsed.success) {
-      response.status(400).json({
-        success: false,
-        error: parsed.error.issues.map((issue) => issue.message).join(" ")
-      });
+      sendValidationError(response, parsed.error);
       return;
     }
   
@@ -377,10 +356,7 @@ export function registerEnterpriseOverviewRoutes(app: Express) {
     const parsed = districtLaunchUnitActionSchema.safeParse(request.body);
   
     if (!parsed.success) {
-      response.status(400).json({
-        success: false,
-        error: parsed.error.issues.map((issue) => issue.message).join(" ")
-      });
+      sendValidationError(response, parsed.error);
       return;
     }
   
@@ -404,10 +380,7 @@ export function registerEnterpriseOverviewRoutes(app: Express) {
     const parsed = signOffTenantLaunchSchema.safeParse(request.body);
   
     if (!parsed.success) {
-      response.status(400).json({
-        success: false,
-        error: parsed.error.issues.map((issue) => issue.message).join(" ")
-      });
+      sendValidationError(response, parsed.error);
       return;
     }
   
@@ -428,10 +401,7 @@ export function registerEnterpriseOverviewRoutes(app: Express) {
     const parsed = createLaunchApprovalWorkOrdersSchema.safeParse(request.body ?? {});
   
     if (!parsed.success) {
-      response.status(400).json({
-        success: false,
-        error: parsed.error.issues.map((issue) => issue.message).join(" ")
-      });
+      sendValidationError(response, parsed.error);
       return;
     }
   
@@ -486,10 +456,7 @@ export function registerEnterpriseOverviewRoutes(app: Express) {
     });
   
     if (!parsed.success) {
-      response.status(400).json({
-        success: false,
-        error: parsed.error.issues.map((issue) => issue.message).join(" ")
-      });
+      sendValidationError(response, parsed.error);
       return;
     }
   
@@ -513,10 +480,7 @@ export function registerEnterpriseOverviewRoutes(app: Express) {
     });
   
     if (!parsed.success) {
-      response.status(400).json({
-        success: false,
-        error: parsed.error.issues.map((issue) => issue.message).join(" ")
-      });
+      sendValidationError(response, parsed.error);
       return;
     }
   
@@ -551,10 +515,7 @@ export function registerEnterpriseOverviewRoutes(app: Express) {
     const parsed = createReportExportSchema.safeParse(request.body);
   
     if (!parsed.success) {
-      response.status(400).json({
-        success: false,
-        error: parsed.error.issues.map((issue) => issue.message).join(" ")
-      });
+      sendValidationError(response, parsed.error);
       return;
     }
   

@@ -84,6 +84,42 @@ describe("enterprise API runtime", () => {
     expect(window.localStorage.getItem("digentra.enterprise.sessionId")).toBe("session_bootstrap");
   });
 
+  it("bootstraps from structured session-required API errors", async () => {
+    installWindowStorage();
+    vi.resetModules();
+    const runtime = await import("./enterpriseApiRuntime");
+
+    globalThis.fetch = vi
+      .fn()
+      .mockResolvedValueOnce(
+        Response.json(
+          {
+            success: false,
+            errorInfo: {
+              code: "unauthorized",
+              message: "Enterprise session is required.",
+              requestId: "req_session",
+              status: 401
+            }
+          },
+          { status: 401 }
+        )
+      )
+      .mockResolvedValueOnce(Response.json({ success: true }, { status: 200 })) as typeof globalThis.fetch;
+
+    runtime.configureEnterpriseSessionBootstrap(async () => {
+      runtime.persistRuntimeEnterpriseSessionId("session_structured");
+      return "session_structured";
+    });
+
+    const response = await runtime.enterpriseFetch("http://127.0.0.1:8787/api/enterprise/snapshot", {
+      headers: runtime.enterpriseHeaders(true)
+    });
+
+    expect(response.status).toBe(200);
+    expect(globalThis.fetch).toHaveBeenCalledTimes(2);
+  });
+
   it("does not bootstrap for unrelated unauthorized responses", async () => {
     installWindowStorage();
     vi.resetModules();

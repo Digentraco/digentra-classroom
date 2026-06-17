@@ -15,6 +15,69 @@ export interface EnterpriseResultWithSnapshot {
   snapshot: EnterpriseSnapshot;
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === "object" && !Array.isArray(value);
+}
+
+function stringValue(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim() ? value : undefined;
+}
+
+function numberValue(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+function enterpriseErrorRecord(payload: Record<string, unknown>): Record<string, unknown> | undefined {
+  if (isRecord(payload.errorInfo)) {
+    return payload.errorInfo;
+  }
+
+  if (isRecord(payload.error)) {
+    return payload.error;
+  }
+
+  return undefined;
+}
+
+function enterpriseRequestId(
+  response: Response,
+  payload: Record<string, unknown>,
+  errorInfo?: Record<string, unknown>
+): string | undefined {
+  return (
+    stringValue(errorInfo?.requestId) ??
+    stringValue(payload.requestId) ??
+    stringValue(response.headers.get("x-digentra-request-id"))
+  );
+}
+
+function enterpriseApiErrorFromPayload(
+  response: Response,
+  payload: Record<string, unknown>,
+  fallbackMessage: string
+): EnterpriseApiError {
+  const errorInfo = enterpriseErrorRecord(payload);
+  const message =
+    stringValue(errorInfo?.message) ??
+    stringValue(payload.error) ??
+    fallbackMessage;
+
+  return new EnterpriseApiError(message, {
+    code: stringValue(errorInfo?.code),
+    requestId: enterpriseRequestId(response, payload, errorInfo),
+    status: numberValue(errorInfo?.status) ?? response.status,
+    details: errorInfo?.details
+  });
+}
+
+function throwEnterpriseApiError(
+  response: Response,
+  payload: Record<string, unknown>,
+  fallbackMessage: string
+): never {
+  throw enterpriseApiErrorFromPayload(response, payload, fallbackMessage);
+}
+
 export async function parseEnterpriseJsonPayload(
   response: Response
 ): Promise<Record<string, unknown>> {
@@ -47,10 +110,10 @@ export async function parseEnterpriseResponsePayload<T>(
   const payload = await parseEnterpriseJsonPayload(response);
 
   if (!response.ok || payload.success !== true || !(key in payload)) {
-    throw new EnterpriseApiError(
-      typeof payload.error === "string"
-        ? payload.error
-        : `Enterprise request failed with status ${response.status}.`
+    throwEnterpriseApiError(
+      response,
+      payload,
+      `Enterprise request failed with status ${response.status}.`
     );
   }
 
@@ -100,16 +163,15 @@ export async function parseEnterpriseResultWithSnapshot<T extends EnterpriseResu
 ): Promise<T> {
   const payload = await parseEnterpriseJsonPayload(response) as {
     success?: boolean;
-    error?: unknown;
     result?: Partial<T> & Partial<EnterpriseResultWithSnapshot>;
-  };
+  } & Record<string, unknown>;
   const result = payload.result;
 
   if (!response.ok || payload.success !== true || !result?.snapshot) {
-    throw new EnterpriseApiError(
-      typeof payload.error === "string"
-        ? payload.error
-        : `${options.failureMessagePrefix ?? "Enterprise request"} failed with status ${response.status}.`
+    throwEnterpriseApiError(
+      response,
+      payload,
+      `${options.failureMessagePrefix ?? "Enterprise request"} failed with status ${response.status}.`
     );
   }
 

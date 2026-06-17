@@ -1,6 +1,6 @@
 import type { Express, Request, Response } from "express";
 import { z } from "zod";
-import { sendRouteError } from "./enterpriseRouteUtils";
+import { sendRouteError, sendValidationError } from "./enterpriseRouteUtils";
 import { getEnterpriseActorWithPermission } from "../enterprise/authorization";
 import { getEnterpriseSnapshot } from "../enterprise/enterpriseRepository";
 import { submitEnterpriseAiGenerationJob } from "../ai/aiJobPipeline";
@@ -22,10 +22,7 @@ export function registerEnterpriseAiRoutes(app: Express) {
     const parsed = aiJobInputSchema.safeParse(request.body ?? {});
 
     if (!parsed.success) {
-      response.status(400).json({
-        success: false,
-        error: parsed.error.issues.map((issue) => issue.message).join(" ")
-      });
+      sendValidationError(response, parsed.error);
       return;
     }
 

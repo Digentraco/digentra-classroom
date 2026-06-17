@@ -1,5 +1,5 @@
 import { Express, Request, Response } from "express";
-import { routeParam, sendRouteError } from "./enterpriseRouteUtils";
+import { routeParam, sendRouteError, sendValidationError } from "./enterpriseRouteUtils";
 import {
   createDataExportSchema,
   createDataSubjectRequestSchema,
@@ -29,10 +29,7 @@ export function registerEnterpriseDataGovernanceRoutes(app: Express) {
     const parsed = createDataExportSchema.safeParse(request.body);
   
     if (!parsed.success) {
-      response.status(400).json({
-        success: false,
-        error: parsed.error.issues.map((issue) => issue.message).join(" ")
-      });
+      sendValidationError(response, parsed.error);
       return;
     }
   
@@ -56,10 +53,7 @@ export function registerEnterpriseDataGovernanceRoutes(app: Express) {
     const parsed = runDataRetentionSchema.safeParse(request.body);
   
     if (!parsed.success) {
-      response.status(400).json({
-        success: false,
-        error: parsed.error.issues.map((issue) => issue.message).join(" ")
-      });
+      sendValidationError(response, parsed.error);
       return;
     }
   
@@ -80,10 +74,7 @@ export function registerEnterpriseDataGovernanceRoutes(app: Express) {
     const parsed = createDataSubjectRequestSchema.safeParse(request.body);
   
     if (!parsed.success) {
-      response.status(400).json({
-        success: false,
-        error: parsed.error.issues.map((issue) => issue.message).join(" ")
-      });
+      sendValidationError(response, parsed.error);
       return;
     }
   
@@ -107,10 +98,7 @@ export function registerEnterpriseDataGovernanceRoutes(app: Express) {
     const parsed = updateDataSubjectRequestSchema.safeParse(request.body);
   
     if (!parsed.success) {
-      response.status(400).json({
-        success: false,
-        error: parsed.error.issues.map((issue) => issue.message).join(" ")
-      });
+      sendValidationError(response, parsed.error);
       return;
     }
   
@@ -137,10 +125,7 @@ export function registerEnterpriseDataGovernanceRoutes(app: Express) {
     const parsed = hardenDataGovernanceReadinessSchema.safeParse(request.body ?? {});
   
     if (!parsed.success) {
-      response.status(400).json({
-        success: false,
-        error: parsed.error.issues.map((issue) => issue.message).join(" ")
-      });
+      sendValidationError(response, parsed.error);
       return;
     }
   

@@ -82,10 +82,36 @@ function canBootstrapEnterpriseDemoSession() {
   return Boolean(API_BASE_URL) && !ENTERPRISE_SESSION_ID && process.env.NODE_ENV !== "production";
 }
 
+function enterprisePayloadErrorMessage(payload: { error?: unknown; errorInfo?: unknown }): string {
+  if (typeof payload.error === "string") {
+    return payload.error;
+  }
+
+  if (
+    payload.errorInfo &&
+    typeof payload.errorInfo === "object" &&
+    "message" in payload.errorInfo &&
+    typeof payload.errorInfo.message === "string"
+  ) {
+    return payload.errorInfo.message;
+  }
+
+  if (
+    payload.error &&
+    typeof payload.error === "object" &&
+    "message" in payload.error &&
+    typeof payload.error.message === "string"
+  ) {
+    return payload.error.message;
+  }
+
+  return "";
+}
+
 function shouldBootstrapEnterpriseSession(
   url: string,
   status: number,
-  payload: { error?: string }
+  payload: { error?: unknown; errorInfo?: unknown }
 ) {
   if (!canBootstrapEnterpriseDemoSession() || status !== 401) {
     return false;
@@ -96,7 +122,7 @@ function shouldBootstrapEnterpriseSession(
   }
 
   return /active enterprise session|enterprise session is not active|enterprise session is required/i.test(
-    payload.error ?? ""
+    enterprisePayloadErrorMessage(payload)
   );
 }
 
@@ -127,7 +153,7 @@ export async function enterpriseFetch(url: string, init?: RequestInit): Promise<
   const payload = await response
     .clone()
     .json()
-    .catch(() => ({} as { error?: string }));
+    .catch(() => ({} as { error?: unknown; errorInfo?: unknown }));
 
   if (!shouldBootstrapEnterpriseSession(url, response.status, payload)) {
     return response;

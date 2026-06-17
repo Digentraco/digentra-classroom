@@ -1,5 +1,5 @@
 import { Express, Request, Response } from "express";
-import { routeParam, sendRouteError } from "./enterpriseRouteUtils";
+import { routeParam, sendRouteError, sendValidationError } from "./enterpriseRouteUtils";
 import {
   activateTenantLaunchSchema,
   createApprovalSchema,
@@ -61,10 +61,7 @@ export function registerEnterpriseLearningOperationsRoutes(app: Express) {
     const parsed = updateImplementationChecklistItemSchema.safeParse(request.body);
   
     if (!parsed.success) {
-      response.status(400).json({
-        success: false,
-        error: parsed.error.issues.map((issue) => issue.message).join(" ")
-      });
+      sendValidationError(response, parsed.error);
       return;
     }
   
@@ -91,10 +88,7 @@ export function registerEnterpriseLearningOperationsRoutes(app: Express) {
     const parsed = activateTenantLaunchSchema.safeParse(request.body ?? {});
   
     if (!parsed.success) {
-      response.status(400).json({
-        success: false,
-        error: parsed.error.issues.map((issue) => issue.message).join(" ")
-      });
+      sendValidationError(response, parsed.error);
       return;
     }
   
@@ -129,10 +123,7 @@ export function registerEnterpriseLearningOperationsRoutes(app: Express) {
     const parsed = createAssignmentSchema.safeParse(request.body);
   
     if (!parsed.success) {
-      response.status(400).json({
-        success: false,
-        error: parsed.error.issues.map((issue) => issue.message).join(" ")
-      });
+      sendValidationError(response, parsed.error);
       return;
     }
   
@@ -185,10 +176,7 @@ export function registerEnterpriseLearningOperationsRoutes(app: Express) {
     const parsed = hardenLmsReadinessSchema.safeParse(request.body ?? {});
   
     if (!parsed.success) {
-      response.status(400).json({
-        success: false,
-        error: parsed.error.issues.map((issue) => issue.message).join(" ")
-      });
+      sendValidationError(response, parsed.error);
       return;
     }
   
@@ -226,10 +214,7 @@ export function registerEnterpriseLearningOperationsRoutes(app: Express) {
     const parsed = hardenAiSafetyReadinessSchema.safeParse(request.body ?? {});
   
     if (!parsed.success) {
-      response.status(400).json({
-        success: false,
-        error: parsed.error.issues.map((issue) => issue.message).join(" ")
-      });
+      sendValidationError(response, parsed.error);
       return;
     }
   
@@ -337,10 +322,7 @@ export function registerEnterpriseLearningOperationsRoutes(app: Express) {
     const parsed = syncAssignmentLmsSchema.safeParse(request.body);
   
     if (!parsed.success) {
-      response.status(400).json({
-        success: false,
-        error: parsed.error.issues.map((issue) => issue.message).join(" ")
-      });
+      sendValidationError(response, parsed.error);
       return;
     }
   
@@ -384,10 +366,7 @@ export function registerEnterpriseLearningOperationsRoutes(app: Express) {
     const parsed = syncAssignmentLmsSchema.partial().safeParse(request.body);
   
     if (!parsed.success) {
-      response.status(400).json({
-        success: false,
-        error: parsed.error.issues.map((issue) => issue.message).join(" ")
-      });
+      sendValidationError(response, parsed.error);
       return;
     }
   
@@ -414,10 +393,7 @@ export function registerEnterpriseLearningOperationsRoutes(app: Express) {
     const parsed = updateAssignmentDeliverySchema.safeParse(request.body);
   
     if (!parsed.success) {
-      response.status(400).json({
-        success: false,
-        error: parsed.error.issues.map((issue) => issue.message).join(" ")
-      });
+      sendValidationError(response, parsed.error);
       return;
     }
   
@@ -464,10 +440,7 @@ export function registerEnterpriseLearningOperationsRoutes(app: Express) {
     const parsed = upsertAssignmentRubricSchema.safeParse(request.body);
   
     if (!parsed.success) {
-      response.status(400).json({
-        success: false,
-        error: parsed.error.issues.map((issue) => issue.message).join(" ")
-      });
+      sendValidationError(response, parsed.error);
       return;
     }
   
@@ -514,10 +487,7 @@ export function registerEnterpriseLearningOperationsRoutes(app: Express) {
     const parsed = createStudentSubmissionSchema.safeParse(request.body);
   
     if (!parsed.success) {
-      response.status(400).json({
-        success: false,
-        error: parsed.error.issues.map((issue) => issue.message).join(" ")
-      });
+      sendValidationError(response, parsed.error);
       return;
     }
   
@@ -549,10 +519,7 @@ export function registerEnterpriseLearningOperationsRoutes(app: Express) {
     const parsed = reviewStudentSubmissionSchema.safeParse(request.body);
   
     if (!parsed.success) {
-      response.status(400).json({
-        success: false,
-        error: parsed.error.issues.map((issue) => issue.message).join(" ")
-      });
+      sendValidationError(response, parsed.error);
       return;
     }
   
@@ -600,10 +567,7 @@ export function registerEnterpriseLearningOperationsRoutes(app: Express) {
     const parsed = createApprovalSchema.safeParse(request.body);
   
     if (!parsed.success) {
-      response.status(400).json({
-        success: false,
-        error: parsed.error.issues.map((issue) => issue.message).join(" ")
-      });
+      sendValidationError(response, parsed.error);
       return;
     }
   

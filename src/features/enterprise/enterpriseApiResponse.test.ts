@@ -53,6 +53,69 @@ describe("enterprise API response parsing", () => {
     ).rejects.toThrow(new EnterpriseApiError("Launch readiness is blocked."));
   });
 
+  it("preserves structured API error metadata for clients", async () => {
+    const details = [
+      {
+        field: "name",
+        message: "Name is required.",
+        code: "too_small"
+      }
+    ];
+    const response = Response.json(
+      {
+        success: false,
+        error: "Fallback validation message.",
+        requestId: "req_payload",
+        errorInfo: {
+          code: "validation_error",
+          message: "Request validation failed.",
+          requestId: "req_error",
+          status: 400,
+          details
+        }
+      },
+      {
+        status: 400,
+        headers: {
+          "x-digentra-request-id": "req_header"
+        }
+      }
+    );
+
+    await expect(parseEnterpriseResponsePayload(response, "snapshot")).rejects.toMatchObject({
+      name: "EnterpriseApiError",
+      message: "Request validation failed.",
+      code: "validation_error",
+      requestId: "req_error",
+      status: 400,
+      details
+    });
+  });
+
+  it("supports API error objects without the legacy string error field", async () => {
+    const response = Response.json(
+      {
+        success: false,
+        error: {
+          code: "not_found",
+          message: "Enterprise tenant was not found.",
+          requestId: "req_object",
+          status: 404
+        }
+      },
+      {
+        status: 404
+      }
+    );
+
+    await expect(parseEnterpriseResponsePayload(response, "snapshot")).rejects.toMatchObject({
+      message: "Enterprise tenant was not found.",
+      code: "not_found",
+      requestId: "req_object",
+      status: 404
+    });
+  });
+
   it("uses domain-specific fallback messages when the API omits an error", async () => {
     const response = Response.json(
       {

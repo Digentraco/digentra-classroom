@@ -1,5 +1,5 @@
 import { Express, Request, Response } from "express";
-import { routeParam, sendRouteError } from "./enterpriseRouteUtils";
+import { routeParam, sendRouteError, sendValidationError } from "./enterpriseRouteUtils";
 import {
   createEnterpriseIncidentSchema,
   reviewLaunchWorkOrderSlaSchema,
@@ -49,10 +49,7 @@ export function registerEnterpriseLaunchOperationsRoutes(app: Express) {
     const parsed = reviewLaunchWorkOrderSlaSchema.safeParse(request.body ?? {});
   
     if (!parsed.success) {
-      response.status(400).json({
-        success: false,
-        error: parsed.error.issues.map((issue) => issue.message).join(" ")
-      });
+      sendValidationError(response, parsed.error);
       return;
     }
   
@@ -73,10 +70,7 @@ export function registerEnterpriseLaunchOperationsRoutes(app: Express) {
     const parsed = runLaunchSlaMonitorSchema.safeParse(request.body ?? {});
   
     if (!parsed.success) {
-      response.status(400).json({
-        success: false,
-        error: parsed.error.issues.map((issue) => issue.message).join(" ")
-      });
+      sendValidationError(response, parsed.error);
       return;
     }
   
@@ -111,10 +105,7 @@ export function registerEnterpriseLaunchOperationsRoutes(app: Express) {
     const parsed = createEnterpriseIncidentSchema.safeParse(request.body ?? {});
   
     if (!parsed.success) {
-      response.status(400).json({
-        success: false,
-        error: parsed.error.issues.map((issue) => issue.message).join(" ")
-      });
+      sendValidationError(response, parsed.error);
       return;
     }
   
@@ -138,10 +129,7 @@ export function registerEnterpriseLaunchOperationsRoutes(app: Express) {
     });
   
     if (!parsed.success) {
-      response.status(400).json({
-        success: false,
-        error: parsed.error.issues.map((issue) => issue.message).join(" ")
-      });
+      sendValidationError(response, parsed.error);
       return;
     }
   
@@ -162,10 +150,7 @@ export function registerEnterpriseLaunchOperationsRoutes(app: Express) {
     const parsed = updateLaunchWorkOrderSchema.safeParse(request.body);
   
     if (!parsed.success) {
-      response.status(400).json({
-        success: false,
-        error: parsed.error.issues.map((issue) => issue.message).join(" ")
-      });
+      sendValidationError(response, parsed.error);
       return;
     }
   
@@ -206,10 +191,7 @@ export function registerEnterpriseLaunchOperationsRoutes(app: Express) {
     const parsed = updateCustomerSuccessMilestoneSchema.safeParse(request.body);
   
     if (!parsed.success) {
-      response.status(400).json({
-        success: false,
-        error: parsed.error.issues.map((issue) => issue.message).join(" ")
-      });
+      sendValidationError(response, parsed.error);
       return;
     }
   
