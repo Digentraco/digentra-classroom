@@ -67,6 +67,7 @@ ledger because they are ignored build artifacts.
 | `0aa19d7` | Backend authorization | Added the object-level authorization contract gate for critical mutation workflows and wired it into production readiness. |
 | `6814061` | Backend webhooks | Added fal.ai and IdP webhook replay defense plus the production readiness contract gate. |
 | `a3f8884` | Backend credentials | Added AI provider credential rotation lineage, atomic source credential disablement, and the production readiness contract gate. |
+| `b6974bf` | Backend idempotency | Added tenant-scoped API `Idempotency-Key` replay, conflict, lock, and production readiness controls for AI job submission. |
 
 ## Release Gates
 
