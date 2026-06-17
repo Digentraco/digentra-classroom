@@ -544,10 +544,12 @@ export async function createPolicyViolationWorkOrders(
 
 export async function hardenEnterprisePolicyReadiness(
   input: HardenEnterprisePolicyReadinessInput,
-  actor: EnterpriseActor
+  actor: EnterpriseActor,
+  baseSnapshot?: EnterpriseSnapshot
 ): Promise<HardenEnterprisePolicyReadinessResult> {
   const result = await runPolicyReadinessHardeningWorkflow({
     actor,
+    baseSnapshot,
     dependencies: {
       assertTenantScoped,
       buildEnterpriseProcurementReadinessPacket,
@@ -674,10 +676,12 @@ export async function updateCurriculumStandard(
 
 export async function updateLaunchOperationsPolicy(
   input: UpdateLaunchOperationsPolicyInput,
-  actor: EnterpriseActor
+  actor: EnterpriseActor,
+  baseSnapshot?: EnterpriseSnapshot
 ): Promise<EnterpriseSnapshot> {
-  return runLaunchOperationsPolicyUpdateWorkflow({
+  const snapshot = await runLaunchOperationsPolicyUpdateWorkflow({
     actor,
+    baseSnapshot,
     dependencies: {
       assertTenantScoped,
       createAuditLogEntry,
@@ -685,6 +689,8 @@ export async function updateLaunchOperationsPolicy(
     },
     request: input
   });
+
+  return maybeMirrorEnterpriseOperationalSnapshotToPostgres(snapshot);
 }
 
 export async function reviewTenantHealth(

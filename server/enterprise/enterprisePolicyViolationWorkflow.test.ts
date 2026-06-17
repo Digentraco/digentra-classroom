@@ -352,7 +352,8 @@ describe("enterprise policy violation workflow", () => {
 
     expect(workflowDependencies.createPolicyViolationWorkOrders).toHaveBeenCalledWith(
       { note: "Launch policy remediation complete." },
-      workflowActor
+      workflowActor,
+      undefined
     );
     expect(workflowDependencies.updateLaunchWorkOrder).toHaveBeenCalledWith(
       {
@@ -360,7 +361,10 @@ describe("enterprise policy violation workflow", () => {
         note: "Launch policy remediation complete.",
         status: "completed"
       },
-      workflowActor
+      workflowActor,
+      expect.objectContaining({
+        tenant: expect.objectContaining({ id: enterpriseSnapshot.tenant.id })
+      })
     );
     expect(workflowDependencies.updatePolicyViolationStatus).toHaveBeenCalledWith(
       "direct_violation",
@@ -368,7 +372,10 @@ describe("enterprise policy violation workflow", () => {
         resolutionNote: "Launch policy remediation complete.",
         status: "resolved"
       },
-      workflowActor
+      workflowActor,
+      expect.objectContaining({
+        tenant: expect.objectContaining({ id: enterpriseSnapshot.tenant.id })
+      })
     );
     expect(result).toMatchObject({
       completedWorkOrderIds: ["work_order_unit"],
@@ -376,6 +383,59 @@ describe("enterprise policy violation workflow", () => {
       openPolicyViolations: 0,
       resolvedViolationIds: ["policy_violation_unit", "direct_violation"]
     });
+  });
+
+  it("passes the authoritative base snapshot through policy readiness hardening children", async () => {
+    const stateRef = {
+      state: stateWithPolicyReadiness({
+        launchWorkOrders: [],
+        policyViolations: []
+      })
+    };
+    const baseState = stateWithPolicyReadiness({
+      policyViolations: [violation({ id: "policy_violation_unit", status: "open" })]
+    });
+    const baseSnapshot = baseState.snapshot;
+    const workflowDependencies = readinessDependencies(stateRef);
+    const createdWorkOrder = workOrder();
+
+    workflowDependencies.createPolicyViolationWorkOrders = vi.fn(
+      async (_request, _actor, childBaseSnapshot) => {
+        expect(childBaseSnapshot).toBe(baseSnapshot);
+        stateRef.state = {
+          ...stateRef.state,
+          snapshot: {
+            ...baseSnapshot,
+            launchWorkOrders: [createdWorkOrder]
+          }
+        };
+
+        return {
+          queue: {} as never,
+          skippedViolationIds: [],
+          snapshot: stateRef.state.snapshot,
+          workOrders: [createdWorkOrder]
+        };
+      }
+    );
+
+    const result = await runPolicyReadinessHardeningWorkflow({
+      actor: actor(),
+      baseSnapshot,
+      dependencies: workflowDependencies,
+      request: { note: "Base snapshot remediation complete." }
+    });
+
+    expect(workflowDependencies.updateLaunchWorkOrder).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: "work_order_unit"
+      }),
+      actor(),
+      expect.objectContaining({
+        launchWorkOrders: expect.arrayContaining([createdWorkOrder])
+      })
+    );
+    expect(result.createdWorkOrderIds).toEqual(["work_order_unit"]);
   });
 
   it("uses the default policy readiness note when the request note is blank", async () => {
@@ -396,7 +456,8 @@ describe("enterprise policy violation workflow", () => {
       {
         note: "Policy remediation completed by Admin Unit; violations were reviewed and resolved for procurement evidence."
       },
-      actor()
+      actor(),
+      undefined
     );
   });
 });

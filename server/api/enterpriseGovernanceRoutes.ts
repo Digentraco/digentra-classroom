@@ -290,7 +290,8 @@ export function registerEnterpriseGovernanceRoutes(app: Express) {
         success: true,
         snapshot: await updateLaunchOperationsPolicy(
           parsed.data as UpdateLaunchOperationsPolicyInput,
-          actor
+          actor,
+          snapshot
         )
       });
     } catch (error) {
@@ -408,7 +409,8 @@ export function registerEnterpriseGovernanceRoutes(app: Express) {
         success: true,
         result: await hardenEnterprisePolicyReadiness(
           parsed.data as HardenEnterprisePolicyReadinessInput,
-          actor
+          actor,
+          snapshot
         )
       });
     } catch (error) {

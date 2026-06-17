@@ -90,6 +90,7 @@ export async function runLaunchOperationsPolicyUpdateWorkflow<
   Actor extends LaunchOperationsActor
 >(input: {
   actor: Actor;
+  baseSnapshot?: EnterpriseSnapshot;
   dependencies: LaunchOperationsPolicyUpdateWorkflowDependencies<Actor>;
   request: UpdateLaunchOperationsPolicyInput;
 }): Promise<EnterpriseSnapshot> {
@@ -98,12 +99,13 @@ export async function runLaunchOperationsPolicyUpdateWorkflow<
     updatedAt: new Date().toISOString()
   });
   const state = await input.dependencies.updateState((stateToUpdate) => {
-    input.dependencies.assertTenantScoped(input.actor, stateToUpdate.snapshot.tenant.id);
+    const liveSnapshot = input.baseSnapshot ?? stateToUpdate.snapshot;
+    input.dependencies.assertTenantScoped(input.actor, liveSnapshot.tenant.id);
 
     return {
       ...stateToUpdate,
       snapshot: {
-        ...stateToUpdate.snapshot,
+        ...liveSnapshot,
         launchOperationsPolicy
       },
       auditLog: [

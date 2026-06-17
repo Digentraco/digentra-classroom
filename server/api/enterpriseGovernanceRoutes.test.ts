@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createOrganizationUnit,
   getEnterpriseSnapshot,
+  hardenEnterprisePolicyReadiness,
+  updateLaunchOperationsPolicy,
   updateOrganizationUnit,
   updateSchoolBranding,
   updateSsoConfiguration,
@@ -292,6 +294,50 @@ describe("enterprise governance routes", () => {
         studentLimit: 420,
         teacherSeatLimit: 42,
         type: "school"
+      },
+      actor,
+      snapshot
+    );
+  });
+
+  it("passes the authoritative route snapshot into launch policy and readiness hardening", async () => {
+    vi.mocked(updateLaunchOperationsPolicy).mockResolvedValue(snapshot as never);
+    vi.mocked(hardenEnterprisePolicyReadiness).mockResolvedValue({
+      snapshot
+    } as never);
+
+    const policyHandler = createRegisteredPatchHandler("/api/enterprise/launch-operations-policy");
+    const policyRequest = createMockRequest({
+      autoReviewEnabled: true,
+      dueSoonHours: 24,
+      escalateOverdueHours: 96,
+      notifyOnDueSoon: true,
+      notifyOnOverdue: true
+    });
+    await policyHandler(policyRequest, createMockResponse(policyRequest).response);
+
+    const hardeningHandler = createRegisteredPostHandler(
+      "/api/enterprise/security/policy-readiness-hardening"
+    );
+    const hardeningRequest = createMockRequest({
+      note: "Policy readiness verified."
+    });
+    await hardeningHandler(hardeningRequest, createMockResponse(hardeningRequest).response);
+
+    expect(updateLaunchOperationsPolicy).toHaveBeenCalledWith(
+      {
+        autoReviewEnabled: true,
+        dueSoonHours: 24,
+        escalateOverdueHours: 96,
+        notifyOnDueSoon: true,
+        notifyOnOverdue: true
+      },
+      actor,
+      snapshot
+    );
+    expect(hardenEnterprisePolicyReadiness).toHaveBeenCalledWith(
+      {
+        note: "Policy readiness verified."
       },
       actor,
       snapshot

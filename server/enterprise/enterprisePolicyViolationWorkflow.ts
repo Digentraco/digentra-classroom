@@ -62,17 +62,20 @@ export interface PolicyReadinessHardeningWorkflowDependencies<
   ) => EnterpriseTrustEvidencePacket;
   createPolicyViolationWorkOrders: (
     input: CreatePolicyViolationWorkOrdersInput,
-    actor: Actor
+    actor: Actor,
+    baseSnapshot?: EnterpriseSnapshot
   ) => Promise<PolicyViolationWorkOrderResult>;
   loadState: () => Promise<EnterpriseStateFile>;
   updateLaunchWorkOrder: (
     input: UpdateLaunchWorkOrderInput,
-    actor: Actor
+    actor: Actor,
+    baseSnapshot?: EnterpriseSnapshot
   ) => Promise<EnterpriseSnapshot>;
   updatePolicyViolationStatus: (
     violationId: string,
     input: UpdatePolicyViolationStatusInput,
-    actor: Actor
+    actor: Actor,
+    baseSnapshot?: EnterpriseSnapshot
   ) => Promise<EnterpriseSnapshot>;
 }
 
@@ -198,15 +201,21 @@ export async function runPolicyReadinessHardeningWorkflow<
   Actor extends PolicyViolationWorkflowActor
 >(input: {
   actor: Actor;
+  baseSnapshot?: EnterpriseSnapshot;
   dependencies: PolicyReadinessHardeningWorkflowDependencies<Actor>;
   request: HardenEnterprisePolicyReadinessInput;
 }): Promise<HardenEnterprisePolicyReadinessResult> {
   const note = input.request.note?.trim() || defaultPolicyReadinessNote(input.actor);
   const createdResult = await input.dependencies.createPolicyViolationWorkOrders(
     { note },
-    input.actor
+    input.actor,
+    input.baseSnapshot
   );
   let currentState = await input.dependencies.loadState();
+  currentState = {
+    ...currentState,
+    snapshot: createdResult.snapshot ?? input.baseSnapshot ?? currentState.snapshot
+  };
   input.dependencies.assertTenantScoped(input.actor, currentState.snapshot.tenant.id);
 
   const activePolicyWorkOrders = selectActivePolicyWorkOrders(
@@ -215,14 +224,22 @@ export async function runPolicyReadinessHardeningWorkflow<
   const completedWorkOrderIds: string[] = [];
 
   for (const workOrder of activePolicyWorkOrders) {
-    await input.dependencies.updateLaunchWorkOrder(
+    const updatedSnapshot = await input.dependencies.updateLaunchWorkOrder(
       buildPolicyReadinessWorkOrderCompletionInput(workOrder, note),
-      input.actor
+      input.actor,
+      currentState.snapshot
     );
     completedWorkOrderIds.push(workOrder.id);
+    currentState = {
+      ...(await input.dependencies.loadState()),
+      snapshot: updatedSnapshot
+    };
   }
 
-  currentState = await input.dependencies.loadState();
+  currentState = {
+    ...(await input.dependencies.loadState()),
+    snapshot: currentState.snapshot
+  };
   input.dependencies.assertTenantScoped(input.actor, currentState.snapshot.tenant.id);
 
   const remainingViolations = selectUnresolvedPolicyViolations(
@@ -231,15 +248,23 @@ export async function runPolicyReadinessHardeningWorkflow<
   const directlyResolvedViolationIds: string[] = [];
 
   for (const violation of remainingViolations) {
-    await input.dependencies.updatePolicyViolationStatus(
+    const updatedSnapshot = await input.dependencies.updatePolicyViolationStatus(
       violation.id,
       buildPolicyViolationResolutionInput(note),
-      input.actor
+      input.actor,
+      currentState.snapshot
     );
     directlyResolvedViolationIds.push(violation.id);
+    currentState = {
+      ...(await input.dependencies.loadState()),
+      snapshot: updatedSnapshot
+    };
   }
 
-  const finalState = await input.dependencies.loadState();
+  const finalState = {
+    ...(await input.dependencies.loadState()),
+    snapshot: currentState.snapshot
+  };
   input.dependencies.assertTenantScoped(input.actor, finalState.snapshot.tenant.id);
   const resolvedViolationIds = resolvedPolicyReadinessViolationIds({
     directlyResolvedViolationIds,

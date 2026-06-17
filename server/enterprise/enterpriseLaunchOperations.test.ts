@@ -206,6 +206,77 @@ describe("enterprise launch operations", () => {
     });
   });
 
+  it("updates launch operations policy from the authoritative base snapshot when file state is stale", async () => {
+    const workflowActor: LaunchOperationsActor = {
+      id: "admin_unit",
+      name: "Admin Unit",
+      organizationUnitId: "district",
+      roles: ["school_admin"],
+      tenantId: "tenant_unit"
+    };
+    const baseSnapshot = snapshotFixture();
+    let state: EnterpriseStateFile = {
+      auditLog: [],
+      schemaVersion: 1,
+      snapshot: {
+        ...snapshotFixture(),
+        launchWorkOrders: [],
+        organizationUnits: [],
+        tenant: {
+          id: "stale_tenant"
+        }
+      } as unknown as EnterpriseSnapshot,
+      updatedAt: now.toISOString()
+    };
+
+    const result = await runLaunchOperationsPolicyUpdateWorkflow({
+      actor: workflowActor,
+      baseSnapshot,
+      dependencies: {
+        assertTenantScoped: (actor, tenantId) => {
+          expect(actor).toBe(workflowActor);
+          expect(tenantId).toBe(actor.tenantId);
+        },
+        createAuditLogEntry: (
+          auditActor,
+          action,
+          entityType,
+          entityId,
+          metadata
+        ): AuditLogEntry => ({
+          action,
+          actorId: auditActor.id,
+          actorName: auditActor.name,
+          actorRoles: auditActor.roles,
+          createdAt: now.toISOString(),
+          entityId,
+          entityType,
+          id: "audit_launch_policy_base_snapshot",
+          metadata,
+          tenantId: auditActor.tenantId
+        }),
+        updateState: async (mutator) => {
+          state = mutator(state);
+          return state;
+        }
+      },
+      request: {
+        autoReviewEnabled: false,
+        dueSoonHours: 24,
+        escalateOverdueHours: 96,
+        notifyOnDueSoon: false,
+        notifyOnOverdue: true
+      }
+    });
+
+    expect(result.tenant.id).toBe("tenant_unit");
+    expect(result.organizationUnits).toHaveLength(baseSnapshot.organizationUnits.length);
+    expect(result.launchOperationsPolicy).toMatchObject({
+      dueSoonHours: 24,
+      escalateOverdueHours: 96
+    });
+  });
+
   it("rejects launch operations policy updates outside tenant scope", async () => {
     const workflowActor: LaunchOperationsActor = {
       id: "admin_unit",
