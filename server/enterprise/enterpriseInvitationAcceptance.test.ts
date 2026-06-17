@@ -386,6 +386,101 @@ describe("enterprise invitation acceptance", () => {
     );
   });
 
+  it("creates invitations from the authoritative base snapshot when file state is stale", async () => {
+    const actor = {
+      id: "admin_unit",
+      name: "Aylin Demir",
+      organizationUnitId: "school_unit",
+      tenantId: enterpriseSnapshot.tenant.id
+    };
+    const baseSnapshot = {
+      ...clone(enterpriseSnapshot),
+      invitations: [],
+      teachers: []
+    } as EnterpriseSnapshot;
+    let state: EnterpriseStateFile = {
+      auditLog: [],
+      schemaVersion: 1,
+      snapshot: {
+        ...clone(enterpriseSnapshot),
+        invitations: [invitation({ email: "new.teacher@northview.edu" })],
+        teachers: [
+          teacher({
+            email: "new.teacher@northview.edu",
+            status: "active"
+          })
+        ]
+      } as EnterpriseSnapshot,
+      updatedAt: "2026-06-15T12:00:00.000Z"
+    };
+
+    const result = await runEnterpriseInvitationCreationWorkflow({
+      actor,
+      baseSnapshot,
+      dependencies: {
+        assertStaffSeatCapacity: async (snapshotForCapacity, _actor, projectedSeats, unitId) => {
+          expect(snapshotForCapacity).toBe(baseSnapshot);
+          expect(projectedSeats).toBe(1);
+          expect(unitId).toBe("school_unit");
+        },
+        assertTenantScoped: vi.fn(),
+        codeFactory: () => "CODEBASE",
+        createAuditLogEntry: (
+          auditActor,
+          action,
+          entityType,
+          entityId,
+          metadata
+        ): AuditLogEntry => ({
+          action,
+          actorId: auditActor.id,
+          actorName: auditActor.name,
+          actorRoles: ["school_admin"],
+          createdAt: "2026-06-15T12:00:00.000Z",
+          entityId,
+          entityType,
+          id: "audit_base_invitation_created",
+          metadata,
+          tenantId: auditActor.tenantId
+        }),
+        invitationIdFactory: () => "invite_base",
+        isBillableSeatStatus: (status) => status === "active" || status === "invited",
+        loadState: async () => state,
+        resolveOrganizationUnitId: (snapshotForResolve, organizationUnitId) => {
+          expect(snapshotForResolve).toBe(baseSnapshot);
+          return organizationUnitId;
+        },
+        teacherIdFactory: () => "teacher_base",
+        updateState: async (mutator) => {
+          state = mutator(state);
+          return state;
+        }
+      },
+      request: {
+        email: " New.Teacher@northview.edu ",
+        expiresInDays: 7,
+        name: "Base Snapshot Teacher",
+        organizationUnitId: "school_unit",
+        roles: ["teacher"]
+      }
+    });
+
+    expect(result.invitations[0]).toMatchObject({
+      email: "new.teacher@northview.edu",
+      id: "invite_base",
+      status: "pending"
+    });
+    expect(result.teachers[0]).toMatchObject({
+      email: "new.teacher@northview.edu",
+      id: "teacher_base",
+      status: "invited"
+    });
+    expect(state.auditLog[0]).toMatchObject({
+      action: "invitation.created",
+      entityId: "invite_base"
+    });
+  });
+
   it("preflights invitation acceptance and marks expired invitations", () => {
     const expiredInvitation = invitation({
       expiresAt: "2026-06-01T00:00:00.000Z"
@@ -679,5 +774,169 @@ describe("enterprise invitation acceptance", () => {
       "session.created",
       "invitation.accepted"
     ]);
+  });
+
+  it("accepts invitations from the authoritative base snapshot when file state is stale", async () => {
+    const acceptedInvitation = invitation();
+    const baseSnapshot = {
+      ...clone(enterpriseSnapshot),
+      invitations: [acceptedInvitation],
+      sessions: [],
+      teachers: [teacher()]
+    } as EnterpriseSnapshot;
+    let state: EnterpriseStateFile = {
+      auditLog: [],
+      schemaVersion: 1,
+      snapshot: {
+        ...clone(enterpriseSnapshot),
+        invitations: [],
+        sessions: [],
+        teachers: []
+      } as EnterpriseSnapshot,
+      updatedAt: "2026-06-15T12:00:00.000Z"
+    };
+
+    const result = await runInvitationAcceptanceWorkflow({
+      acceptance: {
+        acceptanceCode: "abc123",
+        deviceName: "Managed Mac",
+        invitationId: acceptedInvitation.id
+      },
+      baseSnapshot,
+      context: {
+        tenantId: enterpriseSnapshot.tenant.id,
+        requestId: "req_base_acceptance",
+        ipAddress: "127.0.0.1",
+        userAgent: "vitest"
+      },
+      dependencies: {
+        actorFromSessionSubject: (context, subject, sessionId) => ({
+          id: subject.id,
+          tenantId: context.tenantId,
+          name: subject.name,
+          email: subject.email,
+          roles: subject.roles,
+          organizationUnitId: subject.organizationUnitId,
+          sessionId,
+          requestId: context.requestId,
+          ipAddress: context.ipAddress,
+          userAgent: context.userAgent
+        }),
+        createAuditLogEntry: (actor, action, entityType, entityId, metadata) => ({
+          id: `audit_base_${action}`,
+          tenantId: actor.tenantId,
+          requestId: actor.requestId,
+          actorId: actor.id,
+          actorName: actor.name,
+          actorRoles: actor.roles,
+          action,
+          entityType,
+          entityId,
+          createdAt: "2026-06-15T12:00:00.000Z",
+          metadata
+        }),
+        createSessionRecord: (_context, subject, deviceName) =>
+          session({
+            deviceName,
+            id: "session_base_acceptance",
+            roles: subject.roles,
+            userEmail: subject.email,
+            userId: subject.id,
+            userName: subject.name
+          }),
+        loadState: async () => state,
+        recordBlockedSessionAttempt: async () => {
+          throw new Error("Base snapshot invitation acceptance should not block.");
+        },
+        sessionPolicyBlockReason: (snapshotForPolicy) => {
+          expect(snapshotForPolicy).toBe(baseSnapshot);
+          return undefined;
+        },
+        updateState: async (mutator) => {
+          state = mutator(state);
+          return state;
+        }
+      }
+    });
+
+    expect(result.session).toMatchObject({
+      id: "session_base_acceptance",
+      userId: "teacher_unit"
+    });
+    expect(result.snapshot.invitations[0]).toMatchObject({
+      acceptedByUserId: "teacher_unit",
+      status: "accepted"
+    });
+    expect(result.snapshot.sessions[0].id).toBe("session_base_acceptance");
+    expect(result.snapshot.teachers[0]).toMatchObject({
+      id: "teacher_unit",
+      status: "active"
+    });
+  });
+
+  it("revokes invitations from the authoritative base snapshot when file state is stale", async () => {
+    const actor = {
+      id: "admin_unit",
+      name: "Aylin Demir",
+      organizationUnitId: "school_unit",
+      tenantId: enterpriseSnapshot.tenant.id
+    };
+    const baseSnapshot = {
+      ...clone(enterpriseSnapshot),
+      invitations: [invitation()]
+    } as EnterpriseSnapshot;
+    let state: EnterpriseStateFile = {
+      auditLog: [],
+      schemaVersion: 1,
+      snapshot: {
+        ...clone(enterpriseSnapshot),
+        invitations: []
+      } as EnterpriseSnapshot,
+      updatedAt: "2026-06-15T12:00:00.000Z"
+    };
+
+    const result = await runEnterpriseInvitationRevocationWorkflow({
+      actor,
+      baseSnapshot,
+      dependencies: {
+        assertTenantScoped: (scopedActor, tenantId) => {
+          expect(tenantId).toBe(scopedActor.tenantId);
+        },
+        createAuditLogEntry: (
+          auditActor,
+          action,
+          entityType,
+          entityId,
+          metadata
+        ): AuditLogEntry => ({
+          action,
+          actorId: auditActor.id,
+          actorName: auditActor.name,
+          actorRoles: ["school_admin"],
+          createdAt: "2026-06-15T12:00:00.000Z",
+          entityId,
+          entityType,
+          id: "audit_base_invitation_revoked",
+          metadata,
+          tenantId: auditActor.tenantId
+        }),
+        loadState: async () => state,
+        updateState: async (mutator) => {
+          state = mutator(state);
+          return state;
+        }
+      },
+      invitationId: "invite_unit"
+    });
+
+    expect(result.invitations[0]).toMatchObject({
+      id: "invite_unit",
+      revokedByName: "Aylin Demir",
+      status: "revoked"
+    });
+    expect(state.auditLog[0]).toMatchObject({
+      action: "invitation.revoked",
+      entityId: "invite_unit"
+    });
   });
 });

@@ -185,11 +185,19 @@ export async function runSsoClaimMappingUpsertWorkflow<
   Actor extends SsoClaimMappingWorkflowActor
 >(input: {
   actor: Actor;
+  baseSnapshot?: EnterpriseSnapshot;
   dependencies: SsoClaimMappingWorkflowDependencies<Actor>;
   request: UpsertSsoClaimMappingInput;
 }): Promise<EnterpriseSnapshot> {
   const state = await input.dependencies.updateState((stateToUpdate) => {
-    const snapshot = stateToUpdate.snapshot;
+    const snapshot = input.baseSnapshot
+      ? {
+          ...stateToUpdate.snapshot,
+          organizationUnits: input.baseSnapshot.organizationUnits,
+          ssoClaimMappings: input.baseSnapshot.ssoClaimMappings,
+          tenant: input.baseSnapshot.tenant
+        }
+      : stateToUpdate.snapshot;
     const now = new Date().toISOString();
     const organizationUnit = resolveSsoClaimMappingOrganizationUnit(
       snapshot,
@@ -209,7 +217,13 @@ export async function runSsoClaimMappingUpsertWorkflow<
       organizationUnit,
       snapshot
     });
-    const stateWithMapping = applySsoClaimMappingStatePatch(stateToUpdate, mapping);
+    const stateWithMapping = applySsoClaimMappingStatePatch(
+      {
+        ...stateToUpdate,
+        snapshot
+      },
+      mapping
+    );
 
     return {
       ...stateWithMapping,
@@ -233,17 +247,29 @@ export async function runSsoClaimsEvaluationWorkflow<
   Actor extends SsoClaimMappingWorkflowActor
 >(input: {
   actor: Actor;
+  baseSnapshot?: EnterpriseSnapshot;
   dependencies: SsoClaimsEvaluationWorkflowDependencies<Actor>;
   request: EvaluateSsoClaimsInput;
 }): Promise<SsoClaimsEvaluation> {
   const currentState = await input.dependencies.loadState();
-  input.dependencies.assertTenantScoped(input.actor, currentState.snapshot.tenant.id);
+  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  input.dependencies.assertTenantScoped(input.actor, baselineSnapshot.tenant.id);
 
   let evaluation: SsoClaimsEvaluation | undefined;
   await input.dependencies.updateState((stateToUpdate) => {
-    input.dependencies.assertTenantScoped(input.actor, stateToUpdate.snapshot.tenant.id);
+    const snapshot = input.baseSnapshot
+      ? {
+          ...stateToUpdate.snapshot,
+          organizationUnits: input.baseSnapshot.organizationUnits,
+          securityPolicy: input.baseSnapshot.securityPolicy,
+          ssoClaimMappings: input.baseSnapshot.ssoClaimMappings,
+          tenant: input.baseSnapshot.tenant
+        }
+      : stateToUpdate.snapshot;
+
+    input.dependencies.assertTenantScoped(input.actor, snapshot.tenant.id);
     const liveEvaluation = buildSsoClaimsEvaluation(
-      stateToUpdate.snapshot,
+      snapshot,
       input.request.email,
       input.request.claims
     );

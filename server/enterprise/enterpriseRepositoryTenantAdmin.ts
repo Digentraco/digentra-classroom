@@ -53,6 +53,9 @@ import {
 } from "./enterpriseWorkspaceSettingsMutation";
 import { maybeMirrorEnterpriseIdentitySnapshotToPostgres } from "./enterprisePostgresIdentityWrites";
 import { maybeMirrorTenantAdminSnapshotToPostgres } from "./enterprisePostgresTenantAdminWrites";
+import {
+  maybeMirrorEnterpriseOperationalSnapshotToPostgres
+} from "./enterprisePostgresOperationalRecords";
 
 export async function updateWorkspaceMode(
   mode: WorkspaceMode,
@@ -87,10 +90,12 @@ export async function updateSsoConfiguration(
 
 export async function upsertSsoClaimMapping(
   input: UpsertSsoClaimMappingInput,
-  actor: EnterpriseActor
+  actor: EnterpriseActor,
+  baseSnapshot?: EnterpriseSnapshot
 ): Promise<EnterpriseSnapshot> {
-  return runSsoClaimMappingUpsertWorkflow({
+  const snapshot = await runSsoClaimMappingUpsertWorkflow({
     actor,
+    baseSnapshot,
     dependencies: {
       assertTenantScoped,
       createAuditLogEntry,
@@ -98,14 +103,17 @@ export async function upsertSsoClaimMapping(
     },
     request: input
   });
+  return maybeMirrorEnterpriseOperationalSnapshotToPostgres(snapshot);
 }
 
 export async function evaluateSsoClaims(
   input: EvaluateSsoClaimsInput,
-  actor: EnterpriseActor
+  actor: EnterpriseActor,
+  baseSnapshot?: EnterpriseSnapshot
 ): Promise<SsoClaimsEvaluation> {
-  return runSsoClaimsEvaluationWorkflow({
+  const evaluation = await runSsoClaimsEvaluationWorkflow({
     actor,
+    baseSnapshot,
     dependencies: {
       assertTenantScoped,
       createAuditLogEntry,
@@ -114,6 +122,9 @@ export async function evaluateSsoClaims(
     },
     request: input
   });
+  const state = await loadState({ bypassCache: true });
+  await maybeMirrorEnterpriseOperationalSnapshotToPostgres(state.snapshot);
+  return evaluation;
 }
 
 export async function updateTenantSecurityPolicy(

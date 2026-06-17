@@ -396,6 +396,158 @@ describe("enterprise SSO session pipeline", () => {
     ]);
   });
 
+  it("creates SSO sessions from the authoritative base snapshot when file state is stale", async () => {
+    const organizationUnitId = enterpriseSnapshot.organizationUnits.find(
+      (unit) => unit.name === "Northview Elementary"
+    )?.id;
+    const baseSnapshot: EnterpriseSnapshot = {
+      ...clone(enterpriseSnapshot),
+      sessions: [],
+      sso: {
+        ...enterpriseSnapshot.sso,
+        status: "connected"
+      },
+      ssoClaimMappings: [
+        {
+          assignedRoles: ["teacher"],
+          claimKey: "role",
+          createdAt: "2026-06-14T00:00:00.000Z",
+          id: "sso_map_base",
+          matchType: "claim",
+          matchValue: "teacher",
+          organizationUnitId,
+          organizationUnitName: "Northview Elementary",
+          status: "enabled",
+          tenantId: enterpriseSnapshot.tenant.id,
+          updatedAt: "2026-06-14T00:00:00.000Z",
+          updatedByName: "Unit Test"
+        }
+      ],
+      teachers: []
+    };
+    let state: EnterpriseStateFile = {
+      auditLog: [],
+      schemaVersion: 1,
+      snapshot: {
+        ...clone(enterpriseSnapshot),
+        sessions: [],
+        sso: {
+          ...enterpriseSnapshot.sso,
+          status: "not_connected"
+        },
+        ssoClaimMappings: [],
+        teachers: []
+      },
+      updatedAt: "2026-06-14T00:00:00.000Z"
+    };
+    const context = {
+      ipAddress: "127.0.0.1",
+      requestId: "req_base_sso",
+      tenantId: enterpriseSnapshot.tenant.id,
+      userAgent: "vitest"
+    };
+
+    const result = await runSsoSessionCreationWorkflow({
+      baseSnapshot,
+      context,
+      dependencies: {
+        actorFromSessionSubject: (sessionContext, subject, sessionId) => ({
+          email: subject.email,
+          id: subject.id,
+          ipAddress: sessionContext.ipAddress,
+          name: subject.name,
+          organizationUnitId: subject.organizationUnitId,
+          requestId: sessionContext.requestId,
+          roles: subject.roles,
+          sessionId,
+          tenantId: sessionContext.tenantId,
+          userAgent: sessionContext.userAgent
+        }),
+        assertStaffSeatCapacity: async (snapshotForCapacity, _actor, projectedSeats, unitId) => {
+          expect(snapshotForCapacity).toBe(baseSnapshot);
+          expect(projectedSeats).toBe(1);
+          expect(unitId).toBe(organizationUnitId);
+        },
+        createAuditLogEntry: (
+          actor,
+          action,
+          entityType,
+          entityId,
+          metadata
+        ): AuditLogEntry => ({
+          action,
+          actorId: actor.id,
+          actorName: actor.name,
+          actorRoles: actor.roles,
+          createdAt: "2026-06-14T00:00:00.000Z",
+          entityId,
+          entityType,
+          id: `audit_base_${action}`,
+          metadata,
+          requestId: actor.requestId,
+          tenantId: actor.tenantId
+        }),
+        createSessionRecord: (sessionContext, subject, deviceName) =>
+          session({
+            deviceName,
+            id: "session_base_sso",
+            ipAddress: sessionContext.ipAddress,
+            roles: subject.roles,
+            tenantId: sessionContext.tenantId,
+            userEmail: subject.email,
+            userId: subject.id,
+            userName: subject.name
+          }),
+        loadState: async () => state,
+        recordBlockedSessionAttempt: async () => {
+          throw new Error("Base snapshot SSO session should not block.");
+        },
+        resolveOrganizationUnitId: (snapshotForResolve, unitId) => {
+          expect(snapshotForResolve).toBe(baseSnapshot);
+          return unitId;
+        },
+        sessionPolicyBlockReason: (snapshotForPolicy) => {
+          expect(snapshotForPolicy).toBe(baseSnapshot);
+          return undefined;
+        },
+        updateState: async (mutator) => {
+          state = mutator(state);
+          return state;
+        }
+      },
+      request: {
+        claims: {
+          role: "teacher"
+        },
+        deviceName: "Managed Mac",
+        email: "Base.Teacher@Northview.edu",
+        name: "Base Teacher"
+      }
+    });
+
+    expect(result).toMatchObject({
+      session: {
+        id: "session_base_sso",
+        userEmail: "base.teacher@northview.edu",
+        userName: "Base Teacher"
+      },
+      ssoEvaluation: {
+        allowed: true,
+        matchedMappingIds: ["sso_map_base"]
+      }
+    });
+    expect(result.snapshot.teachers[0]).toMatchObject({
+      email: "base.teacher@northview.edu",
+      organizationUnitId,
+      status: "active"
+    });
+    expect(result.snapshot.sessions[0].id).toBe("session_base_sso");
+    expect(state.auditLog.map((entry) => entry.action)).toEqual([
+      "session.created",
+      "sso.claims.evaluated"
+    ]);
+  });
+
   it("identifies SSO preflight blocks and capacity subjects", () => {
     const allowedCandidate: EnterpriseSsoSessionCandidate = {
       blockedSubject: {

@@ -112,7 +112,7 @@ export function registerEnterpriseLearningOperationsRoutes(app: Express) {
   
       response.json({
         success: true,
-        snapshot: await revokeEnterpriseSession(routeParam(request.params.id), actor)
+        snapshot: await revokeEnterpriseSession(routeParam(request.params.id), actor, snapshot)
       });
     } catch (error) {
       sendRouteError(response, error);

@@ -250,4 +250,75 @@ describe("enterprise user deprovisioning", () => {
       })
     ]);
   });
+
+  it("deprovisions users from the authoritative base snapshot when file state is stale", async () => {
+    const teacher = enterpriseSnapshot.teachers.find((item) => item.status === "active")!;
+    const liveSession = {
+      ...clone(enterpriseSnapshot.sessions[0]),
+      id: "session_base_deprovision",
+      status: "active" as const,
+      userId: teacher.id
+    };
+    const baseSnapshot = snapshot({
+      sessions: [liveSession],
+      teachers: [teacher]
+    });
+    let state: EnterpriseStateFile = {
+      auditLog: [],
+      schemaVersion: 1,
+      snapshot: snapshot({
+        sessions: [],
+        teachers: []
+      }),
+      updatedAt: "2026-06-15T00:00:00.000Z"
+    };
+
+    const result = await runEnterpriseUserDeprovisioningWorkflow({
+      actor,
+      baseSnapshot,
+      dependencies: {
+        assertTenantScoped: (_actor, tenantId) => {
+          if (tenantId) {
+            expect(tenantId).toBe(_actor.tenantId);
+          }
+        },
+        createAuditLogEntry: (_actor, action, entityType, entityId, metadata) => ({
+          action,
+          actorId: _actor.id,
+          actorName: _actor.name,
+          actorRoles: _actor.roles,
+          createdAt: "2026-06-15T12:00:00.000Z",
+          entityId,
+          entityType,
+          id: `audit_base_${action}_${entityId}`,
+          metadata,
+          tenantId: _actor.tenantId
+        }),
+        loadState: async () => state,
+        now: () => "2026-06-15T12:00:00.000Z",
+        updateState: async (mutator) => {
+          state = mutator(state);
+          return state;
+        }
+      },
+      request: {
+        reason: "Teacher left the district.",
+        userId: teacher.id,
+        userType: "teacher"
+      }
+    });
+
+    expect(result.revokedSessionIds).toEqual(["session_base_deprovision"]);
+    expect(result.snapshot.teachers.find((item) => item.id === teacher.id)).toMatchObject({
+      deprovisionedAt: "2026-06-15T12:00:00.000Z",
+      status: "deprovisioned"
+    });
+    expect(result.snapshot.sessions.find((item) => item.id === liveSession.id)).toMatchObject({
+      status: "revoked"
+    });
+    expect(state.auditLog.map((entry) => entry.action)).toEqual([
+      "teacher.deprovisioned",
+      "session.revoked"
+    ]);
+  });
 });

@@ -195,6 +195,102 @@ describe("enterprise demo session", () => {
     });
   });
 
+  it("creates demo sessions from the authoritative base snapshot when file state is stale", async () => {
+    const snapshot = clone(enterpriseSnapshot);
+    const teacher = {
+      ...snapshot.teachers[0],
+      status: "active" as const
+    };
+    const baseSnapshot = {
+      ...snapshot,
+      sessions: [],
+      teachers: [teacher]
+    } as EnterpriseSnapshot;
+    let state: EnterpriseStateFile = {
+      auditLog: [],
+      schemaVersion: 1,
+      snapshot: {
+        ...snapshot,
+        sessions: [],
+        teachers: []
+      } as EnterpriseSnapshot,
+      updatedAt: "2026-06-15T00:00:00.000Z"
+    };
+    const context = {
+      ipAddress: "127.0.0.1",
+      requestId: "request_base_demo",
+      tenantId: enterpriseSnapshot.tenant.id,
+      userAgent: "Vitest"
+    };
+
+    const result = await runEnterpriseDemoSessionCreationWorkflow({
+      baseSnapshot,
+      context,
+      dependencies: {
+        actorFromSessionSubject: (_context, subject, sessionId) => ({
+          ...subject,
+          tenantId: _context.tenantId,
+          sessionId
+        }),
+        createAuditLogEntry: (
+          actor,
+          action,
+          entityType,
+          entityId,
+          metadata
+        ): AuditLogEntry => ({
+          action,
+          actorId: actor.id,
+          actorName: actor.name,
+          actorRoles: actor.roles,
+          createdAt: "2026-06-15T00:00:00.000Z",
+          entityId,
+          entityType,
+          id: "audit_base_demo_session_created",
+          metadata,
+          tenantId: actor.tenantId
+        }),
+        createSessionRecord: (_context, subject, deviceName) =>
+          session({
+            deviceName,
+            id: "session_base_demo",
+            roles: subject.roles,
+            tenantId: _context.tenantId,
+            userEmail: subject.email,
+            userId: subject.id,
+            userName: subject.name
+          }),
+        isActiveStudentAccount: (account) => account.status === "active",
+        loadState: async () => state,
+        recordBlockedSessionAttempt: async () => {
+          throw new Error("Base snapshot demo session should not block.");
+        },
+        sessionPolicyBlockReason: (snapshotForPolicy) => {
+          expect(snapshotForPolicy.teachers).toEqual(baseSnapshot.teachers);
+          return undefined;
+        },
+        updateState: async (mutator) => {
+          state = mutator(state);
+          return state;
+        }
+      },
+      request: {
+        deviceName: "Managed Mac",
+        userId: teacher.id
+      }
+    });
+
+    expect(result.session).toMatchObject({
+      id: "session_base_demo",
+      userId: teacher.id
+    });
+    expect(result.snapshot.sessions[0]).toBe(result.session);
+    expect(state.auditLog[0]).toMatchObject({
+      action: "session.created",
+      entityId: "session_base_demo"
+    });
+  });
+
   it("rejects demo session creation when live state no longer allows the subject", async () => {
     const snapshot = clone(enterpriseSnapshot);
     const teacher = {

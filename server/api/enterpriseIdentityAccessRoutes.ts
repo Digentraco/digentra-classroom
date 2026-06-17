@@ -219,7 +219,8 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
           userId,
           ...parsed.data
         } as DeprovisionEnterpriseUserInput,
-        actor
+        actor,
+        snapshot
       );
   
       response.json({
@@ -248,7 +249,8 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
         success: true,
         snapshot: await createEnterpriseInvitation(
           parsed.data as CreateEnterpriseInvitationInput,
-          actor
+          actor,
+          snapshot
         )
       });
     } catch (error) {
@@ -263,7 +265,7 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
   
       response.json({
         success: true,
-        snapshot: await revokeEnterpriseInvitation(routeParam(request.params.id), actor)
+        snapshot: await revokeEnterpriseInvitation(routeParam(request.params.id), actor, snapshot)
       });
     } catch (error) {
       sendRouteError(response, error);
@@ -286,7 +288,8 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
         success: true,
         auth: await acceptEnterpriseInvitation(
           parsed.data as AcceptEnterpriseInvitationInput,
-          context
+          context,
+          snapshot
         )
       });
     } catch (error) {
@@ -310,7 +313,8 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
         success: true,
         auth: await createEnterpriseDemoSession(
           parsed.data as CreateEnterpriseDemoSessionInput,
-          context
+          context,
+          snapshot
         )
       });
     } catch (error) {
@@ -334,7 +338,8 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
         success: true,
         auth: await createEnterpriseSsoSession(
           parsed.data as CreateEnterpriseSsoSessionInput,
-          context
+          context,
+          snapshot
         )
       });
     } catch (error) {

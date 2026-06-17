@@ -164,7 +164,8 @@ export function registerEnterpriseGovernanceRoutes(app: Express) {
             organizationUnitId: parsed.data.organizationUnitId || undefined,
             allowStudentAccess: parsed.data.allowStudentAccess ?? false
           } as UpsertSsoClaimMappingInput,
-          actor
+          actor,
+          snapshot
         )
       });
     } catch (error) {
@@ -186,7 +187,11 @@ export function registerEnterpriseGovernanceRoutes(app: Express) {
   
       response.json({
         success: true,
-        evaluation: await evaluateSsoClaims(parsed.data as EvaluateSsoClaimsInput, actor)
+        evaluation: await evaluateSsoClaims(
+          parsed.data as EvaluateSsoClaimsInput,
+          actor,
+          snapshot
+        )
       });
     } catch (error) {
       sendRouteError(response, error);

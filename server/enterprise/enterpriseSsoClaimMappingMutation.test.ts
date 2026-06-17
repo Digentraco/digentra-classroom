@@ -232,6 +232,79 @@ describe("enterprise SSO claim mapping mutation", () => {
     });
   });
 
+  it("upserts SSO mappings from the authoritative base snapshot when file state is stale", async () => {
+    const baseSnapshot = snapshotWithMappings();
+    let state = stateWithSnapshot({
+      ...snapshotWithMappings([
+        existingMapping({
+          id: "sso_map_stale",
+          matchType: "group",
+          matchValue: "Science Teachers"
+        })
+      ]),
+      organizationUnits: [],
+      tenant: {
+        id: "tenant_stale"
+      }
+    } as unknown as EnterpriseSnapshot);
+
+    const result = await runSsoClaimMappingUpsertWorkflow({
+      actor: {
+        id: "admin_unit",
+        name: "Admin Unit",
+        tenantId: "tenant_unit"
+      },
+      baseSnapshot,
+      dependencies: {
+        assertTenantScoped: (actor, tenantId) => {
+          expect(tenantId).toBe(actor.tenantId);
+        },
+        createAuditLogEntry: (
+          actor,
+          action,
+          entityType,
+          entityId,
+          metadata
+        ): AuditLogEntry => ({
+          action,
+          actorId: actor.id,
+          actorName: actor.name,
+          actorRoles: ["school_admin"],
+          createdAt: NOW,
+          entityId,
+          entityType,
+          id: `audit_base_${action}_${entityId ?? "none"}`,
+          metadata,
+          tenantId: actor.tenantId
+        }),
+        mappingIdFactory: () => "sso_map_base",
+        updateState: async (mutator) => {
+          state = mutator(state);
+          return state;
+        }
+      },
+      request: {
+        status: "enabled",
+        matchType: "group",
+        matchValue: " Science Teachers ",
+        assignedRoles: ["school_admin", "teacher"],
+        organizationUnitId: "unit_science"
+      }
+    });
+
+    expect(result.ssoClaimMappings[0]).toMatchObject({
+      assignedRoles: ["school_admin", "teacher"],
+      id: "sso_map_base",
+      organizationUnitId: "unit_science",
+      organizationUnitName: "Science Campus",
+      tenantId: "tenant_unit"
+    });
+    expect(state.auditLog[0]).toMatchObject({
+      action: "sso.claim_mapping.upserted",
+      entityId: "sso_map_base"
+    });
+  });
+
   it("evaluates SSO claims against live mappings and records audit evidence", async () => {
     let state = stateWithSnapshot(
       snapshotWithMappings([
@@ -312,6 +385,75 @@ describe("enterprise SSO claim mapping mutation", () => {
     expect(state.auditLog[0]).toMatchObject({
       action: "sso.claims.evaluated",
       entityId: "sso_map_live",
+      metadata: ssoClaimsEvaluatedAuditMetadata(result)
+    });
+  });
+
+  it("evaluates SSO claims from the authoritative base snapshot when file state is stale", async () => {
+    const baseSnapshot = snapshotWithMappings([
+      existingMapping({
+        id: "sso_map_base_eval",
+        assignedRoles: ["school_admin", "teacher"],
+        claimKey: "groups",
+        matchType: "group",
+        matchValue: "northview-admins",
+        organizationUnitId: "unit_science"
+      })
+    ]);
+    let state = stateWithSnapshot(snapshotWithMappings());
+
+    const result = await runSsoClaimsEvaluationWorkflow({
+      actor: {
+        id: "admin_unit",
+        name: "Admin Unit",
+        tenantId: "tenant_unit"
+      },
+      baseSnapshot,
+      dependencies: {
+        assertTenantScoped: (actor, tenantId) => {
+          expect(tenantId).toBe(actor.tenantId);
+        },
+        createAuditLogEntry: (
+          actor,
+          action,
+          entityType,
+          entityId,
+          metadata
+        ): AuditLogEntry => ({
+          action,
+          actorId: actor.id,
+          actorName: actor.name,
+          actorRoles: ["school_admin"],
+          createdAt: NOW,
+          entityId,
+          entityType,
+          id: `audit_base_${action}_${entityId ?? "none"}`,
+          metadata,
+          tenantId: actor.tenantId
+        }),
+        loadState: async () => state,
+        updateState: async (mutator) => {
+          state = mutator(state);
+          return state;
+        }
+      },
+      request: {
+        email: "Teacher@Northview.Example",
+        claims: {
+          groups: ["northview-admins"]
+        }
+      }
+    });
+
+    expect(result).toMatchObject({
+      allowed: true,
+      assignedRoles: ["school_admin", "teacher"],
+      matchedMappingIds: ["sso_map_base_eval"],
+      organizationUnitId: "unit_science"
+    });
+    expect(state.auditLog[0]).toMatchObject({
+      action: "sso.claims.evaluated",
+      entityId: "sso_map_base_eval",
       metadata: ssoClaimsEvaluatedAuditMetadata(result)
     });
   });

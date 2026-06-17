@@ -165,6 +165,7 @@ export function enterpriseDemoSessionCreatedAuditMetadata(input: {
 export async function runEnterpriseDemoSessionCreationWorkflow<
   Actor extends EnterpriseDemoSessionActor
 >(input: {
+  baseSnapshot?: EnterpriseSnapshot;
   context: EnterpriseDemoSessionRequestContext;
   dependencies: EnterpriseDemoSessionWorkflowDependencies<Actor>;
   request: CreateEnterpriseDemoSessionInput;
@@ -174,17 +175,18 @@ export async function runEnterpriseDemoSessionCreationWorkflow<
   }
 
   const currentState = await input.dependencies.loadState();
+  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
   const subject = resolveEnterpriseDemoSessionSubject({
     contextTenantId: input.context.tenantId,
     isActiveStudentAccount: input.dependencies.isActiveStudentAccount,
     request: input.request,
-    snapshot: currentState.snapshot
+    snapshot: baselineSnapshot
   });
-  const blockReason = input.dependencies.sessionPolicyBlockReason(currentState.snapshot, subject);
+  const blockReason = input.dependencies.sessionPolicyBlockReason(baselineSnapshot, subject);
 
   if (blockReason) {
     await input.dependencies.recordBlockedSessionAttempt({
-      snapshot: currentState.snapshot,
+      snapshot: baselineSnapshot,
       context: input.context,
       subject,
       reason: blockReason,
@@ -195,14 +197,24 @@ export async function runEnterpriseDemoSessionCreationWorkflow<
 
   let createdSession: EnterpriseSession | undefined;
   const state = await input.dependencies.updateState((stateToUpdate) => {
+    const liveSnapshot = input.baseSnapshot
+      ? {
+          ...stateToUpdate.snapshot,
+          sessions: input.baseSnapshot.sessions,
+          students: input.baseSnapshot.students,
+          teachers: input.baseSnapshot.teachers,
+          tenant: input.baseSnapshot.tenant,
+          user: input.baseSnapshot.user
+        }
+      : stateToUpdate.snapshot;
     const liveSubject = resolveEnterpriseDemoSessionSubject({
       contextTenantId: input.context.tenantId,
       isActiveStudentAccount: input.dependencies.isActiveStudentAccount,
       request: input.request,
-      snapshot: stateToUpdate.snapshot
+      snapshot: liveSnapshot
     });
     const liveBlockReason = input.dependencies.sessionPolicyBlockReason(
-      stateToUpdate.snapshot,
+      liveSnapshot,
       liveSubject
     );
 
@@ -224,7 +236,7 @@ export async function runEnterpriseDemoSessionCreationWorkflow<
 
     return {
       ...stateToUpdate,
-      snapshot: applyEnterpriseDemoSessionSnapshotPatch(stateToUpdate.snapshot, session),
+      snapshot: applyEnterpriseDemoSessionSnapshotPatch(liveSnapshot, session),
       auditLog: [
         input.dependencies.createAuditLogEntry(
           actor,

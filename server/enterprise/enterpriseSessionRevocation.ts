@@ -72,18 +72,26 @@ export async function runEnterpriseSessionRevocationWorkflow<
   Actor extends EnterpriseSessionRevocationActor
 >(input: {
   actor: Actor;
+  baseSnapshot?: EnterpriseSnapshot;
   dependencies: EnterpriseSessionRevocationWorkflowDependencies<Actor>;
   sessionId: string;
 }): Promise<EnterpriseSnapshot> {
   const currentState = await input.dependencies.loadState();
-  const session = findEnterpriseSessionOrThrow(currentState.snapshot, input.sessionId);
+  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  const session = findEnterpriseSessionOrThrow(baselineSnapshot, input.sessionId);
 
   input.dependencies.assertTenantScoped(input.actor, session.tenantId);
   assertEnterpriseSessionRevocable(session);
 
   const state = await input.dependencies.updateState((stateToUpdate) => {
+    const liveSnapshot = input.baseSnapshot
+      ? {
+          ...stateToUpdate.snapshot,
+          sessions: input.baseSnapshot.sessions
+        }
+      : stateToUpdate.snapshot;
     const liveSession = findEnterpriseSessionOrThrow(
-      stateToUpdate.snapshot,
+      liveSnapshot,
       input.sessionId
     );
 
@@ -99,8 +107,8 @@ export async function runEnterpriseSessionRevocationWorkflow<
     return {
       ...stateToUpdate,
       snapshot: {
-        ...stateToUpdate.snapshot,
-        sessions: stateToUpdate.snapshot.sessions.map((sessionToUpdate) =>
+        ...liveSnapshot,
+        sessions: liveSnapshot.sessions.map((sessionToUpdate) =>
           sessionToUpdate.id === input.sessionId ? revokedSession : sessionToUpdate
         )
       },

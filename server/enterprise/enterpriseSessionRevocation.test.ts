@@ -150,6 +150,45 @@ describe("enterprise session revocation", () => {
     });
   });
 
+  it("revokes sessions from the authoritative base snapshot when file state is stale", async () => {
+    const baseSnapshot = snapshot();
+    let state: EnterpriseStateFile = {
+      auditLog: [],
+      schemaVersion: 1,
+      snapshot: {
+        ...snapshot(),
+        sessions: []
+      },
+      updatedAt: now
+    };
+
+    const result = await runEnterpriseSessionRevocationWorkflow({
+      actor: actor(),
+      baseSnapshot,
+      dependencies: {
+        assertTenantScoped: (scopedActor, tenantId) => {
+          expect(tenantId).toBe(scopedActor.tenantId);
+        },
+        createAuditLogEntry: auditEntry,
+        loadState: async () => state,
+        updateState: async (mutator) => {
+          state = mutator(state);
+          return state;
+        }
+      },
+      sessionId: "session_unit"
+    });
+
+    expect(result.sessions[0]).toMatchObject({
+      id: "session_unit",
+      status: "revoked"
+    });
+    expect(state.auditLog[0]).toMatchObject({
+      action: "session.revoked",
+      entityId: "session_unit"
+    });
+  });
+
   it("rejects revocation when the live session is no longer active", async () => {
     let state: EnterpriseStateFile = {
       auditLog: [],

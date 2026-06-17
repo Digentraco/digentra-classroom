@@ -529,22 +529,24 @@ export function buildSsoSessionCreationAuditPayloads(input: {
 export async function runSsoSessionCreationWorkflow<
   Actor extends SsoSessionActorContext
 >(input: {
+  baseSnapshot?: EnterpriseSnapshot;
   context: SsoSessionRequestContext;
   dependencies: SsoSessionCreationWorkflowDependencies<Actor>;
   request: CreateEnterpriseSsoSessionInput;
 }): Promise<EnterpriseAuthResult> {
   const currentState = await input.dependencies.loadState();
+  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
   const preparation = prepareSsoSessionCreation({
     contextTenantId: input.context.tenantId,
     now: new Date().toISOString(),
     request: input.request,
     resolveOrganizationUnitId: input.dependencies.resolveOrganizationUnitId,
-    snapshot: currentState.snapshot
+    snapshot: baselineSnapshot
   });
 
   if (preparation.preflightBlock) {
     await input.dependencies.recordBlockedSessionAttempt({
-      snapshot: currentState.snapshot,
+      snapshot: baselineSnapshot,
       context: input.context,
       subject: preparation.preflightBlock.subject,
       reason: preparation.preflightBlock.reason,
@@ -563,7 +565,7 @@ export async function runSsoSessionCreationWorkflow<
 
   if (preparation.shouldReserveStaffSeat) {
     await input.dependencies.assertStaffSeatCapacity(
-      currentState.snapshot,
+      baselineSnapshot,
       capacityActor,
       1,
       preparation.organizationUnitId
@@ -573,13 +575,13 @@ export async function runSsoSessionCreationWorkflow<
   const { evaluation, existingTeacher, normalizedEmail } = preparation.candidate;
   const { ssoTeacher, subject } = preparation.provisioningPlan;
   const policyBlockReason = input.dependencies.sessionPolicyBlockReason(
-    currentState.snapshot,
+    baselineSnapshot,
     subject
   );
 
   if (policyBlockReason) {
     await input.dependencies.recordBlockedSessionAttempt({
-      snapshot: currentState.snapshot,
+      snapshot: baselineSnapshot,
       context: input.context,
       subject,
       reason: policyBlockReason,
@@ -606,8 +608,21 @@ export async function runSsoSessionCreationWorkflow<
     ssoTeacher,
     subject
   });
-  const state = await input.dependencies.updateState((stateToUpdate) =>
-    applySsoSessionCreationStatePatch({
+  const state = await input.dependencies.updateState((stateToUpdate) => {
+    const liveSnapshot = input.baseSnapshot
+      ? {
+          ...stateToUpdate.snapshot,
+          organizationUnits: input.baseSnapshot.organizationUnits,
+          sessions: input.baseSnapshot.sessions,
+          sso: input.baseSnapshot.sso,
+          ssoClaimMappings: input.baseSnapshot.ssoClaimMappings,
+          teachers: input.baseSnapshot.teachers,
+          tenant: input.baseSnapshot.tenant,
+          user: input.baseSnapshot.user
+        }
+      : stateToUpdate.snapshot;
+
+    return applySsoSessionCreationStatePatch({
       auditEntries: [
         input.dependencies.createAuditLogEntry(
           actor,
@@ -626,10 +641,13 @@ export async function runSsoSessionCreationWorkflow<
       ],
       existingTeacher,
       session,
-      state: stateToUpdate,
+      state: {
+        ...stateToUpdate,
+        snapshot: liveSnapshot
+      },
       ssoTeacher
-    })
-  );
+    });
+  });
 
   return {
     snapshot: state.snapshot,

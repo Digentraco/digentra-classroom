@@ -252,28 +252,43 @@ export async function runEnterpriseUserDeprovisioningWorkflow<
   Actor extends DeprovisionActor
 >(input: {
   actor: Actor;
+  baseSnapshot?: EnterpriseSnapshot;
   dependencies: EnterpriseUserDeprovisioningWorkflowDependencies<Actor>;
   request: DeprovisionEnterpriseUserInput;
 }): Promise<DeprovisionEnterpriseUserResult> {
   const now = input.dependencies.now?.() ?? new Date().toISOString();
   const currentState = await input.dependencies.loadState();
+  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
   const initialPreparation = prepareEnterpriseUserDeprovisioning({
     actor: input.actor,
     mutation: input.request,
     now,
-    snapshot: currentState.snapshot
+    snapshot: baselineSnapshot
   });
 
   input.dependencies.assertTenantScoped(input.actor, initialPreparation.targetTenantId);
   let appliedPreparation = initialPreparation;
   const state = await input.dependencies.updateState((stateToUpdate) => {
+    const liveSnapshot = input.baseSnapshot
+      ? {
+          ...stateToUpdate.snapshot,
+          adminNotifications: input.baseSnapshot.adminNotifications,
+          assignments: input.baseSnapshot.assignments,
+          classrooms: input.baseSnapshot.classrooms,
+          sessions: input.baseSnapshot.sessions,
+          students: input.baseSnapshot.students,
+          teachers: input.baseSnapshot.teachers,
+          tenant: input.baseSnapshot.tenant,
+          user: input.baseSnapshot.user
+        }
+      : stateToUpdate.snapshot;
     const livePreparation = prepareEnterpriseUserDeprovisioning({
       actor: input.actor,
       mutation: input.request,
       now,
-      snapshot: stateToUpdate.snapshot
+      snapshot: liveSnapshot
     });
-    const activeSessions = stateToUpdate.snapshot.sessions.filter(
+    const activeSessions = liveSnapshot.sessions.filter(
       (session) =>
         session.userId === livePreparation.target.userId && session.status === "active"
     );
@@ -288,7 +303,7 @@ export async function runEnterpriseUserDeprovisioningWorkflow<
     return {
       ...stateToUpdate,
       snapshot: applyEnterpriseUserDeprovisioning(
-        stateToUpdate.snapshot,
+        liveSnapshot,
         livePreparation,
         input.actor
       ),

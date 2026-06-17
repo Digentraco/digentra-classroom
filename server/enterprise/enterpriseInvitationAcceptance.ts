@@ -408,24 +408,26 @@ export async function runEnterpriseInvitationCreationWorkflow<
   Actor extends InvitationCreationWorkflowActor
 >(input: {
   actor: Actor;
+  baseSnapshot?: EnterpriseSnapshot;
   dependencies: InvitationCreationWorkflowDependencies<Actor>;
   request: CreateEnterpriseInvitationInput;
 }): Promise<EnterpriseSnapshot> {
   const currentState = await input.dependencies.loadState();
+  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
   const email = input.request.email.trim().toLowerCase();
   const roles = normalizeStaffRoles(input.request.roles, false);
 
   const organizationUnitId = input.dependencies.resolveOrganizationUnitId(
-    currentState.snapshot,
+    baselineSnapshot,
     input.request.organizationUnitId || input.actor.organizationUnitId
   );
 
-  assertEnterpriseInvitationEmailDomain(currentState.snapshot, email);
+  assertEnterpriseInvitationEmailDomain(baselineSnapshot, email);
 
-  const existingPendingInvitation = currentState.snapshot.invitations.find(
+  const existingPendingInvitation = baselineSnapshot.invitations.find(
     (invitation) => invitation.email === email && invitation.status === "pending"
   );
-  const existingTeacher = currentState.snapshot.teachers.find(
+  const existingTeacher = baselineSnapshot.teachers.find(
     (teacher) => teacher.email.toLowerCase() === email
   );
 
@@ -439,7 +441,7 @@ export async function runEnterpriseInvitationCreationWorkflow<
   }
 
   await input.dependencies.assertStaffSeatCapacity(
-    currentState.snapshot,
+    baselineSnapshot,
     input.actor,
     !existingTeacher || !input.dependencies.isBillableSeatStatus(existingTeacher.status) ? 1 : 0,
     organizationUnitId
@@ -447,10 +449,21 @@ export async function runEnterpriseInvitationCreationWorkflow<
 
   const now = new Date().toISOString();
   const state = await input.dependencies.updateState((stateToUpdate) => {
-    const latestPendingInvitation = stateToUpdate.snapshot.invitations.find(
+    const liveSnapshot = input.baseSnapshot
+      ? {
+          ...stateToUpdate.snapshot,
+          invitations: input.baseSnapshot.invitations,
+          organizationUnits: input.baseSnapshot.organizationUnits,
+          securityPolicy: input.baseSnapshot.securityPolicy,
+          teachers: input.baseSnapshot.teachers,
+          tenant: input.baseSnapshot.tenant,
+          user: input.baseSnapshot.user
+        }
+      : stateToUpdate.snapshot;
+    const latestPendingInvitation = liveSnapshot.invitations.find(
       (invitation) => invitation.email === email && invitation.status === "pending"
     );
-    const latestExistingTeacher = stateToUpdate.snapshot.teachers.find(
+    const latestExistingTeacher = liveSnapshot.teachers.find(
       (teacher) => teacher.email.toLowerCase() === email
     );
 
@@ -482,7 +495,7 @@ export async function runEnterpriseInvitationCreationWorkflow<
         existingTeacher: latestExistingTeacher,
         invitation,
         invitedTeacher,
-        snapshot: stateToUpdate.snapshot
+        snapshot: liveSnapshot
       }),
       auditLog: [
         input.dependencies.createAuditLogEntry(
@@ -603,27 +616,38 @@ export async function runInvitationAcceptanceWorkflow<
   Actor extends InvitationAcceptanceAuditActor
 >(input: {
   acceptance: AcceptEnterpriseInvitationInput;
+  baseSnapshot?: EnterpriseSnapshot;
   context: InvitationAcceptanceContext;
   dependencies: InvitationAcceptanceWorkflowDependencies<Actor>;
 }): Promise<EnterpriseAuthResult> {
   const currentState = await input.dependencies.loadState();
+  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
   const preflight = preflightInvitationAcceptance({
     acceptance: input.acceptance,
     contextTenantId: input.context.tenantId,
-    snapshot: currentState.snapshot
+    snapshot: baselineSnapshot
   });
 
   if (isInvitationAcceptancePreflightBlock(preflight)) {
     const expiredInvitationId = preflight.expiredInvitationId;
 
     if (expiredInvitationId) {
-      await input.dependencies.updateState((stateToUpdate) => ({
-        ...stateToUpdate,
-        snapshot: applyExpiredInvitationAcceptance(
-          stateToUpdate.snapshot,
-          expiredInvitationId
-        )
-      }));
+      await input.dependencies.updateState((stateToUpdate) => {
+        const liveSnapshot = input.baseSnapshot
+          ? {
+              ...stateToUpdate.snapshot,
+              invitations: input.baseSnapshot.invitations
+            }
+          : stateToUpdate.snapshot;
+
+        return {
+          ...stateToUpdate,
+          snapshot: applyExpiredInvitationAcceptance(
+            liveSnapshot,
+            expiredInvitationId
+          )
+        };
+      });
     }
 
     throw new EnterpriseRepositoryError(preflight.statusCode, preflight.message);
@@ -638,13 +662,13 @@ export async function runInvitationAcceptanceWorkflow<
     now
   });
   const blockReason = input.dependencies.sessionPolicyBlockReason(
-    currentState.snapshot,
+    baselineSnapshot,
     acceptedSubject
   );
 
   if (blockReason) {
     await input.dependencies.recordBlockedSessionAttempt({
-      snapshot: currentState.snapshot,
+      snapshot: baselineSnapshot,
       context: input.context,
       subject: acceptedSubject,
       reason: blockReason,
@@ -668,8 +692,18 @@ export async function runInvitationAcceptanceWorkflow<
     acceptedSubject,
     session.id
   );
-  const state = await input.dependencies.updateState((stateToUpdate) =>
-    applyInvitationAcceptanceStatePatch({
+  const state = await input.dependencies.updateState((stateToUpdate) => {
+    const liveSnapshot = input.baseSnapshot
+      ? {
+          ...stateToUpdate.snapshot,
+          invitations: input.baseSnapshot.invitations,
+          sessions: input.baseSnapshot.sessions,
+          teachers: input.baseSnapshot.teachers,
+          tenant: input.baseSnapshot.tenant
+        }
+      : stateToUpdate.snapshot;
+
+    return applyInvitationAcceptanceStatePatch({
       acceptedAt: now,
       acceptedTeacher,
       auditEntries: [
@@ -697,9 +731,12 @@ export async function runInvitationAcceptanceWorkflow<
       currentTeacher,
       invitationId: invitation.id,
       session,
-      state: stateToUpdate
-    })
-  );
+      state: {
+        ...stateToUpdate,
+        snapshot: liveSnapshot
+      }
+    });
+  });
 
   return {
     snapshot: state.snapshot,
@@ -711,12 +748,14 @@ export async function runEnterpriseInvitationRevocationWorkflow<
   Actor extends InvitationCreationWorkflowActor
 >(input: {
   actor: Actor;
+  baseSnapshot?: EnterpriseSnapshot;
   dependencies: InvitationRevocationWorkflowDependencies<Actor>;
   invitationId: string;
 }): Promise<EnterpriseSnapshot> {
   const currentState = await input.dependencies.loadState();
+  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
   const invitation = findEnterpriseInvitationOrThrow(
-    currentState.snapshot,
+    baselineSnapshot,
     input.invitationId
   );
 
@@ -724,8 +763,14 @@ export async function runEnterpriseInvitationRevocationWorkflow<
   assertEnterpriseInvitationRevocable(invitation);
 
   const state = await input.dependencies.updateState((stateToUpdate) => {
+    const liveSnapshot = input.baseSnapshot
+      ? {
+          ...stateToUpdate.snapshot,
+          invitations: input.baseSnapshot.invitations
+        }
+      : stateToUpdate.snapshot;
     const liveInvitation = findEnterpriseInvitationOrThrow(
-      stateToUpdate.snapshot,
+      liveSnapshot,
       input.invitationId
     );
 
@@ -742,8 +787,8 @@ export async function runEnterpriseInvitationRevocationWorkflow<
     return {
       ...stateToUpdate,
       snapshot: {
-        ...stateToUpdate.snapshot,
-        invitations: stateToUpdate.snapshot.invitations.map((item) =>
+        ...liveSnapshot,
+        invitations: liveSnapshot.invitations.map((item) =>
           item.id === input.invitationId ? revokedInvitation : item
         )
       },
