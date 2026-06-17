@@ -130,6 +130,10 @@ in normal PostgreSQL first.
   exports, retention runs, and data subject requests must be present in the
   operational-record mirror, allowed by migrations, and backed by workflow audit,
   legal hold, resolver, status, and timestamp semantics.
+- `npm run db:verify` enforces the critical tenant-query performance contract:
+  assignment due lists, generated resource history, and high-volume
+  data-governance operational records must have concurrent partial indexes and a
+  paired rollback-only live performance gate.
 - `npm run db:verify:live` can apply local migrations, replay all migrations in
   an isolated restore-drill schema, run reverse migrations, and import the
   enterprise state twice to prove row counts remain idempotent.
@@ -188,7 +192,8 @@ Every release candidate must produce database evidence before promotion:
   applies migrations, rebuilds the schema inside an isolated restore-drill
   namespace, runs reverse migrations there, proves runtime tenant isolation,
   imports enterprise state twice, runs the rollback-only data governance
-  lifecycle drill, and runs the rollback-only runtime generation mirror drill.
+  lifecycle drill, runs the rollback-only critical query performance drill, and
+  runs the rollback-only runtime generation mirror drill.
 - `DATABASE_BACKUP_URL=postgres://digentra:digentra@127.0.0.1:5432/digentra_classroom npm run db:backup`
   writes a local custom-format logical dump and manifest under
   `work/database-backups`.

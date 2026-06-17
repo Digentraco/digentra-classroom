@@ -16,6 +16,13 @@ import {
   evaluateDatabaseObservabilitySnapshot
 } from "./databaseObservabilitySnapshot";
 import {
+  CRITICAL_TENANT_QUERY_INDEX_CONTRACTS,
+  CRITICAL_TENANT_QUERY_PLAN_BUDGETS,
+  evaluateCriticalTenantQueryIndexContract,
+  evaluateCriticalTenantQueryPlans,
+  type CriticalTenantQueryName
+} from "./criticalTenantQueryPerformance";
+import {
   DATA_GOVERNANCE_OPERATIONAL_RECORD_CONTRACTS,
   evaluateDataGovernanceLifecycleStaticContract,
   evaluateDataGovernanceOperationalRecordPayloads,
@@ -167,7 +174,8 @@ const databaseOperationsRunbook = {
       "live-production-grant-drift",
       "disposable-production-role-drill",
       "database-observability-snapshot",
-      "data-governance-lifecycle-postgres"
+      "data-governance-lifecycle-postgres",
+      "critical-tenant-query-performance-postgres"
     ],
     requiredProductionPostgresChecks: [
       "enterprise-db-live",
@@ -743,6 +751,35 @@ async function checkDataGovernanceLifecycleContract(
   });
 }
 
+function checkCriticalTenantQueryPerformanceContract(
+  migrations: MigrationFile[]
+): ReadinessCheck {
+  const evaluation = evaluateCriticalTenantQueryIndexContract({
+    migrations: migrations.map((migration) => ({
+      name: migration.name,
+      upSql: migration.upSql
+    }))
+  });
+
+  if (evaluation.failures.length) {
+    return failed("critical-tenant-query-performance-contract", {
+      ...evaluation,
+      requiredIndexes: CRITICAL_TENANT_QUERY_INDEX_CONTRACTS.map((contract) => ({
+        indexName: contract.indexName,
+        migrationName: contract.migrationName,
+        tableName: contract.tableName
+      }))
+    });
+  }
+
+  return passed("critical-tenant-query-performance-contract", {
+    criticalQueries: CRITICAL_TENANT_QUERY_PLAN_BUDGETS.map((budget) => budget.name),
+    indexCount: CRITICAL_TENANT_QUERY_INDEX_CONTRACTS.length,
+    indexes: CRITICAL_TENANT_QUERY_INDEX_CONTRACTS.map((contract) => contract.indexName),
+    rollbackOnlyLiveGate: "critical-tenant-query-performance-postgres"
+  });
+}
+
 async function checkDatabaseOperationsRunbook(
   migrations: MigrationFile[]
 ): Promise<ReadinessCheck> {
@@ -1055,6 +1092,7 @@ export async function buildStaticDatabaseReadiness(): Promise<StaticDatabaseRead
       await checkLogicalRestoreDrillContract(),
       await checkDatabaseOperationsEvidenceContract(),
       await checkDataGovernanceLifecycleContract(migrations),
+      checkCriticalTenantQueryPerformanceContract(migrations),
       checkConcurrentIndexSafety(migrations),
       checkRlsCoverage(migrations, tenantScopedTables),
       checkOperationalRecordCoverage(),
@@ -2514,6 +2552,286 @@ async function checkLiveDataGovernanceLifecyclePostgres(): Promise<ReadinessChec
   });
 }
 
+interface CriticalTenantQueryPerformanceTenant {
+  externalKey: string;
+  id: string;
+}
+
+interface ExplainAnalyzeRow {
+  "QUERY PLAN": unknown;
+}
+
+async function readCriticalTenantQueryPerformanceTenant(
+  client: PoolClient
+): Promise<CriticalTenantQueryPerformanceTenant | undefined> {
+  const result = await client.query<{
+    external_key: string;
+    id: string;
+  }>(
+    `
+      SELECT id, external_key
+      FROM enterprise_tenants
+      WHERE deleted_at IS NULL
+      ORDER BY created_at ASC
+      LIMIT 1
+    `
+  );
+
+  return result.rows[0]
+    ? { externalKey: result.rows[0].external_key, id: result.rows[0].id }
+    : undefined;
+}
+
+async function prepareCriticalTenantQueryPerformanceFixtures(
+  client: PoolClient,
+  tenant: CriticalTenantQueryPerformanceTenant,
+  suffix: string
+): Promise<void> {
+  const resourceId = randomUuid();
+
+  await client.query(
+    `
+      INSERT INTO enterprise_resources (
+        id, tenant_id, external_key, title, resource_type, subject, grade_level,
+        status, input, content, governance, created_at, updated_at, deleted_at
+      )
+      VALUES (
+        $1, $2, $3, 'Performance fixture resource', 'Quiz', 'Science',
+        'Grade 6', 'ready', '{}'::JSONB, '{"source":"runtime:generation"}'::JSONB,
+        '{}'::JSONB, now(), now(), NULL
+      )
+    `,
+    [resourceId, tenant.id, `perf_resource_anchor_${suffix}`]
+  );
+  await client.query(
+    `
+      INSERT INTO enterprise_assignments (
+        id, tenant_id, resource_id, external_key, title, status, delivery_status,
+        due_at, settings, created_at, updated_at, deleted_at
+      )
+      SELECT
+        gen_random_uuid(),
+        $1::UUID,
+        $2::UUID,
+        'perf_assignment_' || $3::TEXT || '_' || series::TEXT,
+        'Performance assignment ' || series::TEXT,
+        'assigned',
+        'ready',
+        now() + (series || ' minutes')::INTERVAL,
+        '{}'::JSONB,
+        now() - (series || ' minutes')::INTERVAL,
+        now(),
+        CASE WHEN series % 25 = 0 THEN now() ELSE NULL END
+      FROM generate_series(1, 1600) AS series
+    `,
+    [tenant.id, resourceId, suffix]
+  );
+  await client.query(
+    `
+      INSERT INTO enterprise_resources (
+        id, tenant_id, external_key, title, resource_type, subject, grade_level,
+        status, input, content, governance, created_at, updated_at, deleted_at
+      )
+      SELECT
+        gen_random_uuid(),
+        $1::UUID,
+        'perf_generated_resource_' || $2::TEXT || '_' || series::TEXT,
+        'Performance generated resource ' || series::TEXT,
+        'Quiz',
+        'Science',
+        'Grade 6',
+        'ready',
+        '{}'::JSONB,
+        jsonb_build_object('source', CASE WHEN series % 2 = 0 THEN 'runtime:generation' ELSE 'import' END),
+        '{}'::JSONB,
+        now() - (series || ' minutes')::INTERVAL,
+        now(),
+        CASE WHEN series % 40 = 0 THEN now() ELSE NULL END
+      FROM generate_series(1, 1600) AS series
+    `,
+    [tenant.id, suffix]
+  );
+  await client.query(
+    `
+      INSERT INTO enterprise_operational_records (
+        id, tenant_id, external_key, record_type, status, title, order_index,
+        completed_at, occurred_at, payload, created_at, updated_at, deleted_at
+      )
+      SELECT
+        gen_random_uuid(),
+        $1::UUID,
+        'perf_data_governance_record_' || $2::TEXT || '_' || series::TEXT,
+        CASE (series % 3)
+          WHEN 0 THEN 'data_export'
+          WHEN 1 THEN 'data_retention_run'
+          ELSE 'data_subject_request'
+        END,
+        'completed',
+        'Performance data governance record ' || series::TEXT,
+        series,
+        now() - (series || ' minutes')::INTERVAL,
+        now() - (series || ' minutes')::INTERVAL,
+        jsonb_build_object(
+          'id', 'perf_data_governance_record_' || $2::TEXT || '_' || series::TEXT,
+          'tenantId', $3::TEXT,
+          'status', 'completed',
+          'createdAt', now()::TEXT
+        ),
+        now() - (series || ' minutes')::INTERVAL,
+        now(),
+        CASE WHEN series % 50 = 0 THEN now() ELSE NULL END
+      FROM generate_series(1, 1800) AS series
+    `,
+    [tenant.id, suffix, tenant.externalKey]
+  );
+
+  await client.query("ANALYZE enterprise_assignments");
+  await client.query("ANALYZE enterprise_resources");
+  await client.query("ANALYZE enterprise_operational_records");
+}
+
+async function explainAnalyze(
+  client: PoolClient,
+  sql: string,
+  values: unknown[]
+): Promise<unknown> {
+  const result = await client.query<ExplainAnalyzeRow>(
+    `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) ${sql}`,
+    values
+  );
+
+  return result.rows[0]?.["QUERY PLAN"];
+}
+
+async function readCriticalTenantQueryPlans(
+  client: PoolClient,
+  tenantId: string
+): Promise<
+  {
+    budget: (typeof CRITICAL_TENANT_QUERY_PLAN_BUDGETS)[number];
+    explain: unknown;
+  }[]
+> {
+  const budgetsByName = new Map<CriticalTenantQueryName, (typeof CRITICAL_TENANT_QUERY_PLAN_BUDGETS)[number]>(
+    CRITICAL_TENANT_QUERY_PLAN_BUDGETS.map((budget) => [budget.name, budget])
+  );
+  const assignmentDueList = await explainAnalyze(
+    client,
+    `
+      SELECT id, external_key, title, status, delivery_status, due_at, created_at
+      FROM enterprise_assignments
+      WHERE tenant_id = $1 AND deleted_at IS NULL
+      ORDER BY due_at ASC NULLS LAST, created_at DESC
+      LIMIT 50
+    `,
+    [tenantId]
+  );
+  const generatedResourceHistory = await explainAnalyze(
+    client,
+    `
+      SELECT id, external_key, title, resource_type, subject, grade_level, created_at
+      FROM enterprise_resources
+      WHERE tenant_id = $1
+        AND deleted_at IS NULL
+        AND content->>'source' = $2
+      ORDER BY created_at DESC, title
+      LIMIT 50
+    `,
+    [tenantId, "runtime:generation"]
+  );
+  const dataGovernanceOperationalRecords = await explainAnalyze(
+    client,
+    `
+      SELECT external_key, record_type, status, completed_at, occurred_at
+      FROM enterprise_operational_records
+      WHERE tenant_id = $1
+        AND deleted_at IS NULL
+        AND record_type = $2::TEXT
+      ORDER BY record_type, order_index, occurred_at DESC NULLS LAST, updated_at DESC
+      LIMIT 300
+    `,
+    [tenantId, "data_subject_request"]
+  );
+
+  return [
+    {
+      budget: requiredBudget(budgetsByName, "assignment-due-list"),
+      explain: assignmentDueList
+    },
+    {
+      budget: requiredBudget(budgetsByName, "generated-resource-history"),
+      explain: generatedResourceHistory
+    },
+    {
+      budget: requiredBudget(budgetsByName, "data-governance-operational-records"),
+      explain: dataGovernanceOperationalRecords
+    }
+  ];
+}
+
+function requiredBudget(
+  budgetsByName: Map<CriticalTenantQueryName, (typeof CRITICAL_TENANT_QUERY_PLAN_BUDGETS)[number]>,
+  name: CriticalTenantQueryName
+): (typeof CRITICAL_TENANT_QUERY_PLAN_BUDGETS)[number] {
+  const budget = budgetsByName.get(name);
+
+  if (!budget) {
+    throw new Error(`Critical tenant query budget ${name} was not registered.`);
+  }
+
+  return budget;
+}
+
+async function checkCriticalTenantQueryPerformancePostgres(): Promise<ReadinessCheck> {
+  return withPostgresClient(async (client) => {
+    await client.query("BEGIN");
+
+    try {
+      const tenant = await readCriticalTenantQueryPerformanceTenant(client);
+
+      if (!tenant) {
+        return failed("critical-tenant-query-performance-postgres", {
+          reason: "No enterprise tenant was available after state import."
+        });
+      }
+
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenant.id]);
+      await client.query("SET LOCAL statement_timeout = '5s'");
+
+      const suffix = `${Date.now()}_${randomUUID().slice(0, 8)}`;
+      await prepareCriticalTenantQueryPerformanceFixtures(client, tenant, suffix);
+
+      const plans = await readCriticalTenantQueryPlans(client, tenant.id);
+      const evaluation = evaluateCriticalTenantQueryPlans(plans);
+
+      if (evaluation.failures.length) {
+        return failed("critical-tenant-query-performance-postgres", {
+          ...evaluation,
+          tenantExternalKey: tenant.externalKey
+        });
+      }
+
+      return passed("critical-tenant-query-performance-postgres", {
+        budgets: plans.map(({ budget }) => ({
+          expectedIndexNames: budget.expectedIndexNames,
+          maxActualTotalMs: budget.maxActualTotalMs,
+          name: budget.name
+        })),
+        checkedQueries: evaluation.checkedQueries,
+        fixtureRows: {
+          assignments: 1600,
+          dataGovernanceOperationalRecords: 1800,
+          generatedResources: 1600
+        },
+        rollbackOnly: true,
+        tenantExternalKey: tenant.externalKey
+      });
+    } finally {
+      await client.query("ROLLBACK").catch(() => undefined);
+    }
+  });
+}
+
 async function checkDatabaseObservabilitySnapshot(
   expectedMigrationCount: number,
   tenantScopedTables: string[]
@@ -2591,6 +2909,7 @@ async function buildLiveDatabaseReadiness(
     if (options.includeImportIdempotency) {
       checks.push(await checkImportIdempotency());
       checks.push(await checkLiveDataGovernanceLifecyclePostgres());
+      checks.push(await checkCriticalTenantQueryPerformancePostgres());
       checks.push(await checkRuntimeGeneratedResourceMirror());
     }
 

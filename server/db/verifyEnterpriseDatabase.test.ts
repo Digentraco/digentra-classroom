@@ -55,7 +55,8 @@ describe("enterprise database readiness verifier", () => {
               "live-production-grant-drift",
               "disposable-production-role-drill",
               "database-observability-snapshot",
-              "data-governance-lifecycle-postgres"
+              "data-governance-lifecycle-postgres",
+              "critical-tenant-query-performance-postgres"
             ]),
             rollbackStrategy: "forward-only corrective production migrations",
             rpoMinutes: 15,
@@ -129,9 +130,30 @@ describe("enterprise database readiness verifier", () => {
         }),
         expect.objectContaining({
           details: expect.objectContaining({
+            criticalQueries: expect.arrayContaining([
+              "assignment-due-list",
+              "generated-resource-history",
+              "data-governance-operational-records"
+            ]),
+            indexCount: 3,
+            indexes: expect.arrayContaining([
+              "enterprise_assignments_due_read_idx",
+              "enterprise_resources_history_source_idx",
+              "enterprise_operational_records_snapshot_order_idx"
+            ]),
+            rollbackOnlyLiveGate: "critical-tenant-query-performance-postgres"
+          }),
+          name: "critical-tenant-query-performance-contract",
+          status: "passed"
+        }),
+        expect.objectContaining({
+          details: expect.objectContaining({
             concurrentIndexMigrations: expect.arrayContaining([
               "008_compliance_policy_lifecycle_indexes.sql",
-              "009_compliance_policy_payload_gin.sql"
+              "009_compliance_policy_payload_gin.sql",
+              "010_assignment_due_read_index.sql",
+              "011_resource_history_source_index.sql",
+              "012_operational_record_snapshot_order_index.sql"
             ])
           }),
           name: "migration-concurrent-index-safety",
