@@ -67,6 +67,12 @@ interface TableDefinition {
 const rootDir = process.cwd();
 const reportPath = path.join(rootDir, "work", "enterprise-database-readiness-report.json");
 const packageJsonPath = path.join(rootDir, "package.json");
+const productionReadinessPath = path.join(
+  rootDir,
+  "scripts",
+  "verify",
+  "enterprise-production-readiness.mjs"
+);
 const enterpriseTypesPath = path.join(rootDir, "src", "features", "enterprise", "types.ts");
 const expectedMigrationNamePattern = /^(\d{3})_[a-z0-9_]+\.sql$/;
 const databaseOperationsRunbook = {
@@ -88,6 +94,16 @@ const databaseOperationsRunbook = {
       "schema-restore-drill",
       "import-idempotency",
       "runtime-generated-resource-mirror"
+    ],
+    requiredProductionPostgresChecks: [
+      "enterprise-db-live",
+      "enterprise-ai-provider-governance-postgres-smoke",
+      "enterprise-ai-ledger-postgres-smoke",
+      "enterprise-ai-policy-preflight-postgres-smoke",
+      "enterprise-ai-media-storage-postgres-smoke",
+      "enterprise-ai-outbox-dispatcher-postgres-smoke",
+      "enterprise-ai-operations-postgres-smoke",
+      "enterprise-ui-postgres-e2e"
     ]
   },
   rollbackStrategy: "forward-only corrective production migrations",
@@ -238,6 +254,7 @@ async function checkDatabaseOperationsRunbook(
   migrations: MigrationFile[]
 ): Promise<ReadinessCheck> {
   const scripts = await readPackageScripts();
+  const productionReadinessSource = await fs.readFile(productionReadinessPath, "utf8");
   const liveScript = scripts["db:verify:live"] ?? "";
   const productionGateScript = scripts["verify:enterprise:postgres"] ?? "";
   const missingScripts = [
@@ -254,6 +271,10 @@ async function checkDatabaseOperationsRunbook(
   const missingProductionGateTerms = ["test:unit", "--include-postgres"].filter(
     (term) => !productionGateScript.includes(term)
   );
+  const missingProductionPostgresChecks =
+    databaseOperationsRunbook.evidence.requiredProductionPostgresChecks.filter(
+      (checkName) => !productionReadinessSource.includes(checkName)
+    );
   const missingDownMigrations = migrations
     .filter((migration) => !migration.downSql?.trim())
     .map((migration) => migration.name);
@@ -269,6 +290,7 @@ async function checkDatabaseOperationsRunbook(
     missingScripts.length ||
     missingLiveFlags.length ||
     missingProductionGateTerms.length ||
+    missingProductionPostgresChecks.length ||
     missingDownMigrations.length ||
     invalidObjectives.length
   ) {
@@ -277,6 +299,7 @@ async function checkDatabaseOperationsRunbook(
       missingDownMigrations,
       missingLiveFlags,
       missingProductionGateTerms,
+      missingProductionPostgresChecks,
       missingScripts
     });
   }
@@ -286,6 +309,8 @@ async function checkDatabaseOperationsRunbook(
     evidenceReports: databaseOperationsRunbook.evidence.reports,
     liveCommand: databaseOperationsRunbook.evidence.liveCommand,
     productionGateCommand: databaseOperationsRunbook.evidence.productionGateCommand,
+    requiredProductionPostgresChecks:
+      databaseOperationsRunbook.evidence.requiredProductionPostgresChecks,
     requiredLiveChecks: databaseOperationsRunbook.evidence.requiredLiveChecks,
     restoreDrillCadenceDays: databaseOperationsRunbook.restoreDrillCadenceDays,
     rollbackStrategy: databaseOperationsRunbook.rollbackStrategy,

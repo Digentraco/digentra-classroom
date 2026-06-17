@@ -63,8 +63,9 @@ endpoints.
 
 `DATABASE_URL=postgres://... npm run verify:enterprise:postgres` is the full
 PostgreSQL enterprise release gate. It includes unit tests, static API and route
-coverage, database readiness, live restore/import verification, AI operations
-smoke, and the PostgreSQL browser E2E smoke.
+coverage, database readiness, live restore/import verification, AI provider
+governance, AI job ledger, policy preflight, media lifecycle, outbox dispatcher,
+AI operations smoke, and the PostgreSQL browser E2E smoke.
 
 ## Validation
 

@@ -16,6 +16,15 @@ describe("enterprise database readiness verifier", () => {
             backupPolicy: "managed-postgres-pitr-plus-daily-logical-backup",
             liveCommand: "npm run db:verify:live",
             productionGateCommand: "npm run verify:enterprise:postgres",
+            requiredProductionPostgresChecks: expect.arrayContaining([
+              "enterprise-ai-provider-governance-postgres-smoke",
+              "enterprise-ai-ledger-postgres-smoke",
+              "enterprise-ai-policy-preflight-postgres-smoke",
+              "enterprise-ai-media-storage-postgres-smoke",
+              "enterprise-ai-outbox-dispatcher-postgres-smoke",
+              "enterprise-ai-operations-postgres-smoke",
+              "enterprise-ui-postgres-e2e"
+            ]),
             requiredLiveChecks: expect.arrayContaining([
               "schema-restore-drill",
               "import-idempotency",

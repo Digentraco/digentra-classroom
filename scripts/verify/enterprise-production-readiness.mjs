@@ -74,6 +74,41 @@ const postgresChecks = [
     title: "Live PostgreSQL migration, restore, and import readiness"
   },
   {
+    command: ["run", "smoke:enterprise-ai-provider-governance"],
+    env: postgresCheckEnv,
+    name: "enterprise-ai-provider-governance-postgres-smoke",
+    required: true,
+    title: "PostgreSQL AI provider governance smoke"
+  },
+  {
+    command: ["run", "smoke:enterprise-ai-ledger"],
+    env: postgresCheckEnv,
+    name: "enterprise-ai-ledger-postgres-smoke",
+    required: true,
+    title: "PostgreSQL AI job ledger smoke"
+  },
+  {
+    command: ["run", "smoke:enterprise-ai-policy-preflight"],
+    env: postgresCheckEnv,
+    name: "enterprise-ai-policy-preflight-postgres-smoke",
+    required: true,
+    title: "PostgreSQL AI policy preflight smoke"
+  },
+  {
+    command: ["run", "smoke:enterprise-ai-media-storage"],
+    env: postgresCheckEnv,
+    name: "enterprise-ai-media-storage-postgres-smoke",
+    required: true,
+    title: "PostgreSQL AI media storage lifecycle smoke"
+  },
+  {
+    command: ["run", "smoke:enterprise-ai-outbox-dispatcher"],
+    env: postgresCheckEnv,
+    name: "enterprise-ai-outbox-dispatcher-postgres-smoke",
+    required: true,
+    title: "PostgreSQL AI outbox dispatcher smoke"
+  },
+  {
     command: ["run", "smoke:enterprise-ai-operations-console"],
     env: postgresCheckEnv,
     name: "enterprise-ai-operations-postgres-smoke",

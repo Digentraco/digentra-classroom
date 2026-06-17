@@ -19,8 +19,9 @@ in normal PostgreSQL first.
 - The full enterprise PostgreSQL release gate is
   `DATABASE_URL=postgres://digentra:digentra@127.0.0.1:5432/digentra_classroom npm run verify:enterprise:postgres`;
   it runs unit tests, static enterprise readiness checks, live PostgreSQL
-  migration/restore/import verification, AI operations smoke, and the
-  PostgreSQL-backed web UI E2E smoke.
+  migration/restore/import verification, Postgres-backed AI provider governance,
+  job ledger, policy preflight, media lifecycle, outbox dispatcher, AI operations
+  smoke, and the PostgreSQL-backed web UI E2E smoke.
 - The existing file-backed state is imported with `npm run db:import-state`.
 - `ENTERPRISE_STATE_BACKEND=file` keeps the local JSON repository active.
 - `ENTERPRISE_STATE_BACKEND=postgres` rebuilds the enterprise read snapshot from
@@ -78,7 +79,8 @@ in normal PostgreSQL first.
   paired AI safety job without polluting the live database.
 - `npm run verify:enterprise:postgres` is the CI/release gate for the PostgreSQL
   profile. It fails fast when `DATABASE_URL` is missing and otherwise binds the
-  Postgres backend only to checks that need the live read model.
+  Postgres backend only to checks that need the live read model, AI governance
+  tables, media storage lifecycle, and outbox dispatch state.
 - `npm run verify:enterprise-production-config` enforces the documented
   production deployment contract in `.env.production.example`, including the
   requirement that production uses `ENTERPRISE_STATE_BACKEND=postgres`.
@@ -104,7 +106,8 @@ Every release candidate must produce database evidence before promotion:
 - `DATABASE_URL=postgres://digentra:digentra@127.0.0.1:5432/digentra_classroom npm run verify:enterprise:postgres`
   writes `work/enterprise-production-readiness-report.json` and proves the
   PostgreSQL profile through unit tests, static readiness, live database
-  readiness, AI operations smoke, and web UI E2E smoke.
+  readiness, AI provider governance, job ledger, policy preflight, media
+  lifecycle, outbox dispatch, AI operations smoke, and web UI E2E smoke.
 
 Production rollback never edits or replays an already-applied migration file.
 If a release needs to be unwound, ship a new corrective migration and keep the
