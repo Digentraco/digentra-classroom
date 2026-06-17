@@ -27,6 +27,12 @@ const baseChecks = [
     title: "Enterprise API contract coverage"
   },
   {
+    command: ["run", "verify:enterprise-route-auth"],
+    name: "enterprise-route-auth",
+    required: true,
+    title: "Enterprise API authorization coverage"
+  },
+  {
     command: ["run", "verify:enterprise-db"],
     name: "enterprise-db",
     required: true,

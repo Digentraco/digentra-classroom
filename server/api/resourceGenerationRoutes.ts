@@ -7,7 +7,7 @@ import type {
 } from "../../src/features/resource-generation/types";
 import { callModel, repairJsonWithModel } from "../ai/callModel";
 import { tryParseJson } from "../ai/repairJson";
-import { sendValidationError } from "./enterpriseRouteUtils";
+import { sendRouteError, sendValidationError } from "./enterpriseRouteUtils";
 import { getEnterpriseActorWithPermission } from "../enterprise/authorization";
 import {
   getEnterpriseSnapshot,
@@ -20,17 +20,27 @@ export interface ResourceGenerationRouteOptions {
   useDemoGeneration: boolean;
 }
 
-async function recordResourceGovernanceIfEnterprise(
-  request: Request,
-  resource: GeneratedResource
-): Promise<void> {
-  try {
-    const snapshot = await getEnterpriseSnapshot();
-    const actor = getEnterpriseActorWithPermission(snapshot, request, "resource.generate");
-    await recordAiSafetyEvaluation(resource, actor);
-  } catch {
-    // Governance logging is best-effort so generation never fails after content is ready.
+async function generateResourceForInput(
+  input: ResourceInput,
+  options: ResourceGenerationRouteOptions
+): Promise<GeneratedResource> {
+  if (options.useDemoGeneration) {
+    return createDemoResource(input);
   }
+
+  const prompt = buildResourcePrompt(input);
+  const raw = await callModel(prompt);
+
+  let modelPayload: unknown;
+
+  try {
+    modelPayload = tryParseJson(raw);
+  } catch {
+    const repaired = await repairJsonWithModel(raw);
+    modelPayload = tryParseJson(repaired);
+  }
+
+  return parseGeneratedResource(modelPayload, input);
 }
 
 export function registerResourceGenerationRoutes(
@@ -47,46 +57,18 @@ export function registerResourceGenerationRoutes(
 
     const input = parsedInput.data as ResourceInput;
 
-    if (options.useDemoGeneration) {
-      const resource = createDemoResource(input);
-      await recordResourceGovernanceIfEnterprise(request, resource);
-
-      response.json({
-        success: true,
-        resource
-      });
-      return;
-    }
-
     try {
-      const prompt = buildResourcePrompt(input);
-      const raw = await callModel(prompt);
-      let modelPayload: unknown;
-
-      try {
-        modelPayload = tryParseJson(raw);
-      } catch {
-        const repaired = await repairJsonWithModel(raw);
-        modelPayload = tryParseJson(repaired);
-      }
-
-      const resource = parseGeneratedResource(modelPayload, input);
-      await recordResourceGovernanceIfEnterprise(request, resource);
+      const snapshot = await getEnterpriseSnapshot();
+      const actor = getEnterpriseActorWithPermission(snapshot, request, "resource.generate");
+      const resource = await generateResourceForInput(input, options);
+      await recordAiSafetyEvaluation(resource, actor);
 
       response.json({
         success: true,
         resource
       });
     } catch (error) {
-      const message =
-        error instanceof Error
-          ? error.message
-          : "Unable to generate a classroom resource.";
-
-      response.status(500).json({
-        success: false,
-        error: message
-      });
+      sendRouteError(response, error);
     }
   });
 }

@@ -1,9 +1,8 @@
+import { API_BASE_URL } from "@/config/appConfig";
 import {
-  API_BASE_URL,
-  ENTERPRISE_ACTOR_ID,
-  ENTERPRISE_SESSION_ID,
-  ENTERPRISE_TENANT_ID
-} from "@/config/appConfig";
+  enterpriseFetch,
+  enterpriseHeaders
+} from "@/features/enterprise/enterpriseApiRuntime";
 import { createDemoResource } from "./demoGenerator";
 import { ResourceInput, GeneratedResource } from "./types";
 
@@ -45,21 +44,11 @@ export async function generateResource(
 
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 45000);
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-    "x-digentra-tenant-id": ENTERPRISE_TENANT_ID,
-    "x-digentra-user-id": ENTERPRISE_ACTOR_ID,
-    "x-digentra-request-id": `resource_${Date.now()}`
-  };
-
-  if (ENTERPRISE_SESSION_ID) {
-    headers["x-digentra-session-id"] = ENTERPRISE_SESSION_ID;
-  }
 
   try {
-    const response = await fetch(`${API_BASE_URL}/api/generate-resource`, {
+    const response = await enterpriseFetch(`${API_BASE_URL}/api/generate-resource`, {
       method: "POST",
-      headers,
+      headers: enterpriseHeaders(true),
       body: JSON.stringify(input),
       signal: controller.signal
     });

@@ -324,6 +324,29 @@ export function assertEnterprisePermission(
   }
 }
 
+export function assertEnterpriseAnyPermission(
+  snapshot: EnterpriseSnapshot,
+  actor: EnterpriseActor,
+  permissions: EnterprisePermission[]
+): void {
+  if (!permissions.length) {
+    throw new AuthorizationError(500, "No enterprise permissions were configured for this route.");
+  }
+
+  const allowedPermissions = new Set(permissions);
+  const isAllowed = actor.roles.some((role) => {
+    const matrixItem = snapshot.rolePermissions.find((item) => item.role === role);
+    return matrixItem?.permissions.some((permission) => allowedPermissions.has(permission));
+  });
+
+  if (!isAllowed) {
+    throw new AuthorizationError(
+      403,
+      `Actor is missing one of ${permissions.join(", ")} permissions.`
+    );
+  }
+}
+
 export function getAuthorizedEnterpriseActor(
   snapshot: EnterpriseSnapshot,
   request: Request,
@@ -341,5 +364,15 @@ export function getEnterpriseActorWithPermission(
 ): EnterpriseActor {
   const actor = resolveEnterpriseActor(snapshot, request);
   assertEnterprisePermission(snapshot, actor, permission);
+  return actor;
+}
+
+export function getEnterpriseActorWithAnyPermission(
+  snapshot: EnterpriseSnapshot,
+  request: Request,
+  permissions: EnterprisePermission[]
+): EnterpriseActor {
+  const actor = resolveEnterpriseActor(snapshot, request);
+  assertEnterpriseAnyPermission(snapshot, actor, permissions);
   return actor;
 }

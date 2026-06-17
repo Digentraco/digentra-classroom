@@ -41,7 +41,7 @@ import {
 } from "../enterprise/enterpriseRepository";
 import {
   AuthorizationError,
-  getAuthorizedEnterpriseActor,
+  getEnterpriseActorWithAnyPermission,
   getEnterpriseActorWithPermission
 } from "../enterprise/authorization";
 import {
@@ -51,7 +51,6 @@ import {
   CreateRiskRemediationPlanInput,
   DistrictLaunchUnitActionInput,
   EnterpriseReportPeriodInput,
-  EnterpriseRole,
   HardenEnterpriseAdoptionReadinessInput,
   HardenEnterpriseLaunchApprovalInput,
   HardenEnterpriseLaunchReadinessInput,
@@ -60,19 +59,11 @@ import {
   UpdateCurriculumStandardInput
 } from "../../src/features/enterprise/types";
 
-const staffReadRoles: EnterpriseRole[] = [
-  "owner",
-  "school_admin",
-  "curriculum_lead",
-  "teacher",
-  "reviewer"
-];
-
 export function registerEnterpriseOverviewRoutes(app: Express) {
   app.get("/api/enterprise/snapshot", async (request: Request, response: Response) => {
     try {
       const snapshot = await getEnterpriseSnapshot();
-      const actor = getAuthorizedEnterpriseActor(snapshot, request, staffReadRoles);
+      const actor = getEnterpriseActorWithPermission(snapshot, request, "enterprise.read");
   
       response.json({
         success: true,
@@ -539,12 +530,9 @@ export function registerEnterpriseOverviewRoutes(app: Express) {
     try {
       const studentId = routeParam(request.params.studentId);
       const snapshot = await getEnterpriseSnapshot();
-      const actor = getAuthorizedEnterpriseActor(snapshot, request, [
-        "owner",
-        "school_admin",
-        "curriculum_lead",
-        "teacher",
-        "student"
+      const actor = getEnterpriseActorWithAnyPermission(snapshot, request, [
+        "student.access",
+        "assignment.review"
       ]);
   
       if (actor.roles.includes("student") && actor.id !== studentId) {
