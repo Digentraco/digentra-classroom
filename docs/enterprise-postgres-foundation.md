@@ -16,6 +16,11 @@ in normal PostgreSQL first.
 - Database readiness is checked with `npm run db:verify`.
 - Local/live PostgreSQL readiness, schema restore drill, and import idempotency
   are checked with `DATABASE_URL=postgres://digentra:digentra@127.0.0.1:5432/digentra_classroom npm run db:verify:live`.
+- The full enterprise PostgreSQL release gate is
+  `DATABASE_URL=postgres://digentra:digentra@127.0.0.1:5432/digentra_classroom npm run verify:enterprise:postgres`;
+  it runs unit tests, static enterprise readiness checks, live PostgreSQL
+  migration/restore/import verification, AI operations smoke, and the
+  PostgreSQL-backed web UI E2E smoke.
 - The existing file-backed state is imported with `npm run db:import-state`.
 - `ENTERPRISE_STATE_BACKEND=file` keeps the local JSON repository active.
 - `ENTERPRISE_STATE_BACKEND=postgres` rebuilds the enterprise read snapshot from
@@ -67,6 +72,9 @@ in normal PostgreSQL first.
 - `npm run db:verify:live` also runs a rollback-only generated-resource mirror
   drill that proves runtime generation can write both the resource row and the
   paired AI safety job without polluting the live database.
+- `npm run verify:enterprise:postgres` is the CI/release gate for the PostgreSQL
+  profile. It fails fast when `DATABASE_URL` is missing and otherwise binds the
+  Postgres backend only to checks that need the live read model.
 - Production rollback is forward-only: ship a new migration that restores the
   intended state.
 

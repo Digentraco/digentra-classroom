@@ -61,6 +61,11 @@ PostgreSQL read model enabled. The PostgreSQL variant also verifies
 configs, outbox events, policy decisions, provider credentials, and budget
 endpoints.
 
+`DATABASE_URL=postgres://... npm run verify:enterprise:postgres` is the full
+PostgreSQL enterprise release gate. It includes unit tests, static API and route
+coverage, database readiness, live restore/import verification, AI operations
+smoke, and the PostgreSQL browser E2E smoke.
+
 ## Validation
 
 Zod validation failures must use `sendValidationError(response, parsed.error)` from `server/api/enterpriseRouteUtils.ts`. Use the optional custom message only when preserving an established public error string is important.

@@ -6,6 +6,8 @@ const rootDir = process.cwd();
 const npmCommand = process.platform === "win32" ? "npm.cmd" : "npm";
 const reportPath = path.join(rootDir, "work", "enterprise-production-readiness-report.json");
 const includeAudit = process.argv.includes("--include-audit");
+const includePostgres =
+  process.argv.includes("--include-postgres") || process.argv.includes("--postgres-live");
 
 const baseChecks = [
   {
@@ -53,6 +55,34 @@ const auditCheck = {
   title: "Dependency vulnerability audit"
 };
 
+const postgresCheckEnv = {
+  ENTERPRISE_STATE_BACKEND: "postgres"
+};
+
+const postgresChecks = [
+  {
+    command: ["run", "db:verify:live"],
+    env: postgresCheckEnv,
+    name: "enterprise-db-live",
+    required: true,
+    title: "Live PostgreSQL migration, restore, and import readiness"
+  },
+  {
+    command: ["run", "smoke:enterprise-ai-operations-console"],
+    env: postgresCheckEnv,
+    name: "enterprise-ai-operations-postgres-smoke",
+    required: true,
+    title: "PostgreSQL AI operations console smoke"
+  },
+  {
+    command: ["run", "test:e2e:enterprise-ui:postgres"],
+    env: postgresCheckEnv,
+    name: "enterprise-ui-postgres-e2e",
+    required: true,
+    title: "PostgreSQL enterprise web UI E2E smoke"
+  }
+];
+
 function excerpt(value, limit = 4_000) {
   if (!value) {
     return "";
@@ -86,6 +116,7 @@ function runCheck(check) {
       cwd: rootDir,
       env: {
         ...process.env,
+        ...(check.env ?? {}),
         FORCE_COLOR: "0"
       },
       stdio: ["ignore", "pipe", "pipe"]
@@ -113,6 +144,7 @@ function runCheck(check) {
       resolve({
         command: [npmCommand, ...check.command].join(" "),
         durationMs: Date.now() - startedAt,
+        ...(check.env ? { envKeys: Object.keys(check.env).sort() } : {}),
         exitCode: code,
         name: check.name,
         parsedResult: extractLastJsonObject(stdout),
@@ -128,14 +160,61 @@ function runCheck(check) {
   });
 }
 
+function createEnvironmentCheckResult() {
+  const hasDatabaseUrl = Boolean(process.env.DATABASE_URL?.trim());
+
+  return {
+    command: "DATABASE_URL=<set> npm run verify:enterprise:postgres",
+    durationMs: 0,
+    name: "postgres-live-env",
+    reason: hasDatabaseUrl
+      ? "DATABASE_URL is configured for live PostgreSQL readiness checks."
+      : "DATABASE_URL is required for live PostgreSQL readiness checks.",
+    required: true,
+    status: hasDatabaseUrl ? "passed" : "failed",
+    title: "PostgreSQL live readiness environment"
+  };
+}
+
+function createSkippedPostgresCheckResult(check) {
+  return {
+    command: [npmCommand, ...check.command].join(" "),
+    durationMs: 0,
+    name: check.name,
+    reason: "Skipped because DATABASE_URL is missing.",
+    required: false,
+    status: "skipped",
+    title: check.title
+  };
+}
+
 async function main() {
   await fs.mkdir(path.dirname(reportPath), { recursive: true });
 
-  const checks = includeAudit ? [...baseChecks, auditCheck] : baseChecks;
+  const checks = [...baseChecks];
   const results = [];
+  let shouldRunChecks = true;
 
-  for (const check of checks) {
-    results.push(await runCheck(check));
+  if (includePostgres) {
+    const envResult = createEnvironmentCheckResult();
+    results.push(envResult);
+
+    if (envResult.status === "passed") {
+      checks.push(...postgresChecks);
+    } else {
+      shouldRunChecks = false;
+      results.push(...postgresChecks.map(createSkippedPostgresCheckResult));
+    }
+  }
+
+  if (includeAudit) {
+    checks.push(auditCheck);
+  }
+
+  if (shouldRunChecks) {
+    for (const check of checks) {
+      results.push(await runCheck(check));
+    }
   }
 
   if (!includeAudit) {
@@ -156,6 +235,7 @@ async function main() {
   const report = {
     generatedAt: new Date().toISOString(),
     includeAudit,
+    includePostgres,
     ok: failedRequired.length === 0,
     reportPath,
     results,
