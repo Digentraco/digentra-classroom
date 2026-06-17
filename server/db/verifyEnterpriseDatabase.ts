@@ -71,6 +71,7 @@ const packageJsonPath = path.join(rootDir, "package.json");
 const databaseConfigPath = path.join(rootDir, "server", "db", "config.ts");
 const productionRoleBootstrapPath = path.join(rootDir, "server", "db", "production-role-bootstrap.sql");
 const logicalBackupScriptPath = path.join(rootDir, "scripts", "db", "create-logical-backup.mjs");
+const logicalRestoreDrillScriptPath = path.join(rootDir, "scripts", "db", "run-logical-restore-drill.mjs");
 const migrationRunnerPath = path.join(rootDir, "server", "db", "migrate.ts");
 const productionEnvExamplePath = path.join(rootDir, ".env.production.example");
 const enterprisePostgresFoundationPath = path.join(rootDir, "docs", "enterprise-postgres-foundation.md");
@@ -89,12 +90,15 @@ const databaseOperationsRunbook = {
     liveCommand: "npm run db:verify:live",
     logicalBackupCommand: "npm run db:backup:encrypted",
     logicalBackupScript: "scripts/db/create-logical-backup.mjs",
+    logicalRestoreDrillCommand: "npm run db:restore-drill",
+    logicalRestoreDrillScript: "scripts/db/run-logical-restore-drill.mjs",
     productionGateCommand: "npm run verify:enterprise:postgres",
     reports: [
       "work/enterprise-database-readiness-report.json",
       "work/enterprise-production-readiness-report.json"
     ],
     roleBootstrapSql: "server/db/production-role-bootstrap.sql",
+    restoreRole: "digentra_restore",
     requiredLiveFlags: [
       "--require-live",
       "--apply-migrations",
@@ -110,6 +114,7 @@ const databaseOperationsRunbook = {
     ],
     requiredProductionPostgresChecks: [
       "enterprise-db-live",
+      "enterprise-db-logical-restore-drill",
       "enterprise-ai-provider-governance-postgres-smoke",
       "enterprise-ai-ledger-postgres-smoke",
       "enterprise-ai-policy-preflight-postgres-smoke",
@@ -275,10 +280,12 @@ async function checkProductionRoleBootstrapContract(): Promise<ReadinessCheck> {
     "CREATE ROLE digentra_migrator",
     "CREATE ROLE digentra_app",
     "CREATE ROLE digentra_backup",
+    "CREATE ROLE digentra_restore",
     "ALTER ROLE digentra_migrator LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS",
     "ALTER ROLE digentra_app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS",
     "ALTER ROLE digentra_backup LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS",
-    "GRANT CONNECT ON DATABASE digentra_classroom TO digentra_app, digentra_migrator, digentra_backup",
+    "ALTER ROLE digentra_restore LOGIN NOSUPERUSER CREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS",
+    "GRANT CONNECT ON DATABASE digentra_classroom TO digentra_app, digentra_migrator, digentra_backup, digentra_restore",
     "REVOKE ALL ON DATABASE digentra_classroom FROM PUBLIC",
     "REVOKE CREATE ON SCHEMA public FROM PUBLIC",
     "GRANT digentra_owner TO digentra_migrator",
@@ -317,7 +324,13 @@ async function checkProductionRoleBootstrapContract(): Promise<ReadinessCheck> {
     migrationRunnerUsesOwnerRole: true,
     migrationUrlSupported: true,
     roleBootstrapSql: databaseOperationsRunbook.evidence.roleBootstrapSql,
-    roles: ["digentra_app", "digentra_backup", "digentra_migrator", "digentra_owner"]
+    roles: [
+      "digentra_app",
+      "digentra_backup",
+      "digentra_migrator",
+      "digentra_owner",
+      "digentra_restore"
+    ]
   });
 }
 
@@ -412,6 +425,97 @@ async function checkLogicalBackupContract(): Promise<ReadinessCheck> {
   });
 }
 
+async function checkLogicalRestoreDrillContract(): Promise<ReadinessCheck> {
+  const [restoreScriptSource, bootstrapSql, productionEnvSource, runbookSource, readinessSource] =
+    await Promise.all([
+      fs.readFile(logicalRestoreDrillScriptPath, "utf8"),
+      fs.readFile(productionRoleBootstrapPath, "utf8"),
+      fs.readFile(productionEnvExamplePath, "utf8"),
+      fs.readFile(enterprisePostgresFoundationPath, "utf8"),
+      fs.readFile(productionReadinessPath, "utf8")
+    ]);
+  const scripts = await readPackageScripts();
+  const compactSql = bootstrapSql.replace(/\s+/g, " ").trim();
+  const restoreScript = scripts["db:restore-drill"] ?? "";
+  const requiredScriptFragments = [
+    "pg_restore",
+    "CREATE DATABASE",
+    "DROP DATABASE",
+    "DATABASE_RESTORE_URL",
+    "DATABASE_RESTORE_DRIVER",
+    "DATABASE_BACKUP_ENCRYPTION_KEY",
+    "--single-transaction",
+    "--exit-on-error",
+    "enterprise_schema_migrations",
+    "pg_policies",
+    "digentra_restore_drill_"
+  ];
+  const requiredSqlFragments = [
+    "CREATE ROLE digentra_restore",
+    "ALTER ROLE digentra_restore LOGIN NOSUPERUSER CREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS",
+    "GRANT CONNECT ON DATABASE digentra_classroom TO digentra_app, digentra_migrator, digentra_backup, digentra_restore"
+  ];
+  const requiredEnvFragments = [
+    "DATABASE_RESTORE_URL",
+    "DB_RESTORE_ROLE=\"digentra_restore\""
+  ];
+  const requiredRunbookFragments = [
+    "npm run db:restore-drill",
+    "DATABASE_RESTORE_URL",
+    "digentra_restore",
+    "disposable database"
+  ];
+  const requiredReadinessFragments = [
+    "enterprise-db-logical-restore-drill",
+    "db:restore-drill"
+  ];
+  const missingRestoreScript = restoreScript.trim() ? [] : ["db:restore-drill"];
+  const missingRestoreTerms = ["--create-backup"].filter((term) => !restoreScript.includes(term));
+  const missingScriptFragments = requiredScriptFragments.filter(
+    (fragment) => !restoreScriptSource.includes(fragment)
+  );
+  const missingSqlFragments = requiredSqlFragments.filter(
+    (fragment) => !compactSql.includes(fragment)
+  );
+  const missingEnvFragments = requiredEnvFragments.filter(
+    (fragment) => !productionEnvSource.includes(fragment)
+  );
+  const missingRunbookFragments = requiredRunbookFragments.filter(
+    (fragment) => !runbookSource.includes(fragment)
+  );
+  const missingReadinessFragments = requiredReadinessFragments.filter(
+    (fragment) => !readinessSource.includes(fragment)
+  );
+
+  if (
+    missingRestoreScript.length ||
+    missingRestoreTerms.length ||
+    missingScriptFragments.length ||
+    missingSqlFragments.length ||
+    missingEnvFragments.length ||
+    missingRunbookFragments.length ||
+    missingReadinessFragments.length
+  ) {
+    return failed("logical-restore-drill-contract", {
+      missingEnvFragments,
+      missingReadinessFragments,
+      missingRestoreScript,
+      missingRestoreTerms,
+      missingRunbookFragments,
+      missingScriptFragments,
+      missingSqlFragments
+    });
+  }
+
+  return passed("logical-restore-drill-contract", {
+    disposableDatabaseRequired: true,
+    logicalRestoreDrillCommand: databaseOperationsRunbook.evidence.logicalRestoreDrillCommand,
+    logicalRestoreDrillScript: databaseOperationsRunbook.evidence.logicalRestoreDrillScript,
+    pgRestoreSingleTransaction: true,
+    restoreRole: databaseOperationsRunbook.evidence.restoreRole
+  });
+}
+
 async function checkDatabaseOperationsRunbook(
   migrations: MigrationFile[]
 ): Promise<ReadinessCheck> {
@@ -422,6 +526,7 @@ async function checkDatabaseOperationsRunbook(
   const missingScripts = [
     databaseOperationsRunbook.evidence.liveCommand,
     databaseOperationsRunbook.evidence.logicalBackupCommand,
+    databaseOperationsRunbook.evidence.logicalRestoreDrillCommand,
     databaseOperationsRunbook.evidence.productionGateCommand
   ].filter((command) => {
     const scriptName = command.replace("npm run ", "");
@@ -474,8 +579,11 @@ async function checkDatabaseOperationsRunbook(
     liveCommand: databaseOperationsRunbook.evidence.liveCommand,
     logicalBackupCommand: databaseOperationsRunbook.evidence.logicalBackupCommand,
     logicalBackupScript: databaseOperationsRunbook.evidence.logicalBackupScript,
+    logicalRestoreDrillCommand: databaseOperationsRunbook.evidence.logicalRestoreDrillCommand,
+    logicalRestoreDrillScript: databaseOperationsRunbook.evidence.logicalRestoreDrillScript,
     productionGateCommand: databaseOperationsRunbook.evidence.productionGateCommand,
     roleBootstrapSql: databaseOperationsRunbook.evidence.roleBootstrapSql,
+    restoreRole: databaseOperationsRunbook.evidence.restoreRole,
     requiredProductionPostgresChecks:
       databaseOperationsRunbook.evidence.requiredProductionPostgresChecks,
     requiredLiveChecks: databaseOperationsRunbook.evidence.requiredLiveChecks,
@@ -703,6 +811,7 @@ export async function buildStaticDatabaseReadiness(): Promise<StaticDatabaseRead
       await checkDatabaseOperationsRunbook(migrations),
       await checkProductionRoleBootstrapContract(),
       await checkLogicalBackupContract(),
+      await checkLogicalRestoreDrillContract(),
       checkConcurrentIndexSafety(migrations),
       checkRlsCoverage(migrations, tenantScopedTables),
       checkOperationalRecordCoverage(),

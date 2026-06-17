@@ -86,6 +86,13 @@ const postgresChecks = [
     title: "Live PostgreSQL migration, restore, and import readiness"
   },
   {
+    command: ["run", "db:restore-drill"],
+    env: postgresCheckEnv,
+    name: "enterprise-db-logical-restore-drill",
+    required: true,
+    title: "PostgreSQL logical backup restore drill"
+  },
+  {
     command: ["run", "smoke:enterprise-ai-provider-governance"],
     env: postgresCheckEnv,
     name: "enterprise-ai-provider-governance-postgres-smoke",
@@ -215,16 +222,23 @@ function runCheck(check) {
 
 function createEnvironmentCheckResult() {
   const hasDatabaseUrl = Boolean(process.env.DATABASE_URL?.trim());
+  const hasBackupUrl = Boolean(process.env.DATABASE_BACKUP_URL?.trim());
+  const hasRestoreUrl = Boolean(process.env.DATABASE_RESTORE_URL?.trim());
+  const missing = [
+    hasDatabaseUrl ? undefined : "DATABASE_URL",
+    hasBackupUrl ? undefined : "DATABASE_BACKUP_URL",
+    hasRestoreUrl ? undefined : "DATABASE_RESTORE_URL"
+  ].filter(Boolean);
 
   return {
-    command: "DATABASE_URL=<set> npm run verify:enterprise:postgres",
+    command: "DATABASE_URL=<set> DATABASE_BACKUP_URL=<set> DATABASE_RESTORE_URL=<set> npm run verify:enterprise:postgres",
     durationMs: 0,
     name: "postgres-live-env",
-    reason: hasDatabaseUrl
-      ? "DATABASE_URL is configured for live PostgreSQL readiness checks."
-      : "DATABASE_URL is required for live PostgreSQL readiness checks.",
+    reason: missing.length
+      ? `${missing.join(", ")} required for live PostgreSQL readiness checks.`
+      : "PostgreSQL runtime, backup, and restore URLs are configured for live readiness checks.",
     required: true,
-    status: hasDatabaseUrl ? "passed" : "failed",
+    status: missing.length === 0 ? "passed" : "failed",
     title: "PostgreSQL live readiness environment"
   };
 }
@@ -234,7 +248,7 @@ function createSkippedPostgresCheckResult(check) {
     command: [npmCommand, ...check.command].join(" "),
     durationMs: 0,
     name: check.name,
-    reason: "Skipped because DATABASE_URL is missing.",
+    reason: "Skipped because PostgreSQL live readiness environment variables are missing.",
     required: false,
     status: "skipped",
     title: check.title

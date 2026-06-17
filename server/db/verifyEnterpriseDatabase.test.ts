@@ -18,9 +18,13 @@ describe("enterprise database readiness verifier", () => {
             liveCommand: "npm run db:verify:live",
             logicalBackupCommand: "npm run db:backup:encrypted",
             logicalBackupScript: "scripts/db/create-logical-backup.mjs",
+            logicalRestoreDrillCommand: "npm run db:restore-drill",
+            logicalRestoreDrillScript: "scripts/db/run-logical-restore-drill.mjs",
             productionGateCommand: "npm run verify:enterprise:postgres",
             roleBootstrapSql: "server/db/production-role-bootstrap.sql",
+            restoreRole: "digentra_restore",
             requiredProductionPostgresChecks: expect.arrayContaining([
+              "enterprise-db-logical-restore-drill",
               "enterprise-ai-provider-governance-postgres-smoke",
               "enterprise-ai-ledger-postgres-smoke",
               "enterprise-ai-policy-preflight-postgres-smoke",
@@ -52,7 +56,8 @@ describe("enterprise database readiness verifier", () => {
               "digentra_app",
               "digentra_backup",
               "digentra_migrator",
-              "digentra_owner"
+              "digentra_owner",
+              "digentra_restore"
             ])
           }),
           name: "production-role-bootstrap-contract",
@@ -68,6 +73,17 @@ describe("enterprise database readiness verifier", () => {
             pgDumpFormat: "custom"
           }),
           name: "logical-backup-contract",
+          status: "passed"
+        }),
+        expect.objectContaining({
+          details: expect.objectContaining({
+            disposableDatabaseRequired: true,
+            logicalRestoreDrillCommand: "npm run db:restore-drill",
+            logicalRestoreDrillScript: "scripts/db/run-logical-restore-drill.mjs",
+            pgRestoreSingleTransaction: true,
+            restoreRole: "digentra_restore"
+          }),
+          name: "logical-restore-drill-contract",
           status: "passed"
         }),
         expect.objectContaining({

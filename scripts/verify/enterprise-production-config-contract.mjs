@@ -18,6 +18,7 @@ const requiredDocumentedKeys = [
   "CORS_ALLOWED_ORIGINS",
   "DATABASE_BACKUP_ENCRYPTION_KEY",
   "DATABASE_BACKUP_URL",
+  "DATABASE_RESTORE_URL",
   "DATABASE_SSL",
   "DATABASE_SSL_REJECT_UNAUTHORIZED",
   "DATABASE_MIGRATION_URL",
@@ -30,6 +31,7 @@ const requiredDocumentedKeys = [
   "DB_OWNER_ROLE",
   "DB_POOL_MAX",
   "DB_RUNTIME_ROLE",
+  "DB_RESTORE_ROLE",
   "DB_STATEMENT_TIMEOUT_MS",
   "DEPLOYMENT_TARGET",
   "ENTERPRISE_STATE_BACKEND",
@@ -58,6 +60,7 @@ const productionRequiredKeys = [
   "CORS_ALLOWED_ORIGINS",
   "DATABASE_BACKUP_ENCRYPTION_KEY",
   "DATABASE_BACKUP_URL",
+  "DATABASE_RESTORE_URL",
   "DATABASE_SSL",
   "DATABASE_SSL_REJECT_UNAUTHORIZED",
   "DATABASE_MIGRATION_URL",
@@ -66,6 +69,7 @@ const productionRequiredKeys = [
   "DB_MIGRATION_ROLE",
   "DB_OWNER_ROLE",
   "DB_RUNTIME_ROLE",
+  "DB_RESTORE_ROLE",
   "DEPLOYMENT_TARGET",
   "ENTERPRISE_STATE_BACKEND",
   "EXPO_PUBLIC_API_BASE_URL",
@@ -80,6 +84,7 @@ const productionRequiredKeys = [
 const secretKeys = new Set([
   "DATABASE_BACKUP_ENCRYPTION_KEY",
   "DATABASE_BACKUP_URL",
+  "DATABASE_RESTORE_URL",
   "DATABASE_MIGRATION_URL",
   "DATABASE_URL",
   "FAL_KEY",
@@ -345,6 +350,18 @@ function validateProductionPolicy(results, env, options) {
   );
   pushResult(
     results,
+    `${options.sourceName}-database-restore-url`,
+    `${options.sourceName} uses a production PostgreSQL restore URL`,
+    options.allowPlaceholders
+      ? isPlaceholder(env.DATABASE_RESTORE_URL ?? "")
+      : isPostgresUrl(env.DATABASE_RESTORE_URL ?? ""),
+    {
+      key: "DATABASE_RESTORE_URL",
+      placeholderAllowed: options.allowPlaceholders
+    }
+  );
+  pushResult(
+    results,
     `${options.sourceName}-database-ssl`,
     `${options.sourceName} requires TLS database connections`,
     boolIsEnabled(env.DATABASE_SSL ?? "") && boolIsEnabled(env.DATABASE_SSL_REJECT_UNAUTHORIZED ?? ""),
@@ -353,13 +370,20 @@ function validateProductionPolicy(results, env, options) {
     }
   );
 
-  const roleKeys = ["DB_RUNTIME_ROLE", "DB_MIGRATION_ROLE", "DB_OWNER_ROLE", "DB_BACKUP_ROLE"];
+  const roleKeys = [
+    "DB_RUNTIME_ROLE",
+    "DB_MIGRATION_ROLE",
+    "DB_OWNER_ROLE",
+    "DB_BACKUP_ROLE",
+    "DB_RESTORE_ROLE"
+  ];
   const roleValues = Object.fromEntries(roleKeys.map((key) => [key, env[key]?.trim() ?? ""]));
   const invalidRoleNames = roleKeys.filter((key) => !isDatabaseRoleName(roleValues[key]));
   const uniqueRoles = new Set(roleKeys.map((key) => roleValues[key]));
   const databaseUrlUsername = postgresUrlUsername(env.DATABASE_URL ?? "");
   const migrationUrlUsername = postgresUrlUsername(env.DATABASE_MIGRATION_URL ?? "");
   const backupUrlUsername = postgresUrlUsername(env.DATABASE_BACKUP_URL ?? "");
+  const restoreUrlUsername = postgresUrlUsername(env.DATABASE_RESTORE_URL ?? "");
   const runtimeUrlMatches =
     options.allowPlaceholders && isPlaceholder(env.DATABASE_URL ?? "")
       ? true
@@ -372,6 +396,10 @@ function validateProductionPolicy(results, env, options) {
     options.allowPlaceholders && isPlaceholder(env.DATABASE_BACKUP_URL ?? "")
       ? true
       : backupUrlUsername === roleValues.DB_BACKUP_ROLE;
+  const restoreUrlMatches =
+    options.allowPlaceholders && isPlaceholder(env.DATABASE_RESTORE_URL ?? "")
+      ? true
+      : restoreUrlUsername === roleValues.DB_RESTORE_ROLE;
 
   pushResult(
     results,
@@ -386,7 +414,7 @@ function validateProductionPolicy(results, env, options) {
   pushResult(
     results,
     `${options.sourceName}-database-role-separation`,
-    `${options.sourceName} separates runtime, migration, owner, and backup database roles`,
+    `${options.sourceName} separates runtime, migration, owner, backup, and restore database roles`,
     uniqueRoles.size === roleKeys.length,
     {
       roles: roleKeys
@@ -423,6 +451,17 @@ function validateProductionPolicy(results, env, options) {
       backupUrlUsername,
       keys: ["DATABASE_BACKUP_URL", "DB_BACKUP_ROLE"],
       placeholderAllowed: options.allowPlaceholders
+    }
+  );
+  pushResult(
+    results,
+    `${options.sourceName}-database-restore-role-url`,
+    `${options.sourceName} binds DATABASE_RESTORE_URL to the restore database role`,
+    restoreUrlMatches,
+    {
+      keys: ["DATABASE_RESTORE_URL", "DB_RESTORE_ROLE"],
+      placeholderAllowed: options.allowPlaceholders,
+      restoreUrlUsername
     }
   );
   pushResult(

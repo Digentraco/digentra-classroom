@@ -14,13 +14,17 @@ in normal PostgreSQL first.
   by `npm run db:backup` and `npm run db:backup:encrypted`.
 - `DATABASE_BACKUP_ENCRYPTION_KEY` is required for production encrypted logical
   backup exports.
+- `DATABASE_RESTORE_URL` points at a maintenance PostgreSQL database used by
+  `npm run db:restore-drill` to create and drop disposable restore databases.
 - Local development can start PostgreSQL with `docker compose up -d postgres`.
 - `DATABASE_SSL=true` should be used for hosted production databases.
 - `DB_POOL_MAX`, timeouts, and `DB_APPLICATION_NAME` tune the Node API pool.
 - Production separates database duties:
   `DB_RUNTIME_ROLE` is the only role used by `DATABASE_URL`, while
   `DB_MIGRATION_ROLE` applies migrations, `DB_OWNER_ROLE` owns schema objects,
-  and `DB_BACKUP_ROLE` reads backup exports through `DATABASE_BACKUP_URL`.
+  `DB_BACKUP_ROLE` reads backup exports through `DATABASE_BACKUP_URL`, and
+  `DB_RESTORE_ROLE` performs disposable restore drills through
+  `DATABASE_RESTORE_URL`.
   The runtime role must not be a superuser, must not have `BYPASSRLS` or
   `CREATEROLE`, and must not own tenant-scoped tables unless forced RLS is
   deliberately enabled.
@@ -31,14 +35,16 @@ in normal PostgreSQL first.
 - Database readiness is checked with `npm run db:verify`.
 - Local logical backup export is created with `npm run db:backup`.
 - Encrypted logical backup export is created with `npm run db:backup:encrypted`.
+- Logical backup restore drill is run with `npm run db:restore-drill`.
 - Local/live PostgreSQL readiness, schema restore drill, and import idempotency
   are checked with `DATABASE_URL=postgres://digentra:digentra@127.0.0.1:5432/digentra_classroom npm run db:verify:live`.
 - The full enterprise PostgreSQL release gate is
-  `DATABASE_URL=postgres://digentra:digentra@127.0.0.1:5432/digentra_classroom npm run verify:enterprise:postgres`;
+  `DATABASE_URL=postgres://digentra:digentra@127.0.0.1:5432/digentra_classroom DATABASE_BACKUP_URL=postgres://digentra:digentra@127.0.0.1:5432/digentra_classroom DATABASE_RESTORE_URL=postgres://digentra:digentra@127.0.0.1:5432/postgres npm run verify:enterprise:postgres`;
   it runs unit tests, static enterprise readiness checks, live PostgreSQL
-  migration/restore/import verification, Postgres-backed AI provider governance,
-  job ledger, policy preflight, media lifecycle, outbox dispatcher, AI operations
-  smoke, and the PostgreSQL-backed web UI E2E smoke.
+  migration/restore/import verification, logical backup restore drill,
+  Postgres-backed AI provider governance, job ledger, policy preflight, media
+  lifecycle, outbox dispatcher, AI operations smoke, and the PostgreSQL-backed
+  web UI E2E smoke.
 - The existing file-backed state is imported with `npm run db:import-state`.
 - `ENTERPRISE_STATE_BACKEND=file` keeps the local JSON repository active.
 - `ENTERPRISE_STATE_BACKEND=postgres` rebuilds the enterprise read snapshot from
@@ -97,6 +103,10 @@ in normal PostgreSQL first.
 - `npm run db:verify` enforces the logical backup contract: `pg_dump` custom
   format, backup-role URL separation, encrypted AES-256-GCM output, SHA-256
   manifest evidence, and a documented restore-drill command.
+- `npm run db:verify` enforces the logical restore drill contract:
+  `pg_restore --single-transaction`, a dedicated restore role, a disposable
+  `digentra_restore_drill_*` database, restored migration/RLS evidence, and
+  cleanup after the drill.
 - `npm run db:verify:live` can apply local migrations, replay all migrations in
   an isolated restore-drill schema, run reverse migrations, and import the
   enterprise state twice to prove row counts remain idempotent.
@@ -143,11 +153,16 @@ Every release candidate must produce database evidence before promotion:
 - `DATABASE_BACKUP_URL=postgres://digentra_backup:<secret>@db.example:5432/digentra_classroom DATABASE_BACKUP_ENCRYPTION_KEY=<secret> npm run db:backup:encrypted`
   writes an encrypted logical dump and manifest with SHA-256 digest,
   AES-256-GCM metadata, RPO/RTO targets, and restore drill evidence.
-- `DATABASE_URL=postgres://digentra:digentra@127.0.0.1:5432/digentra_classroom npm run verify:enterprise:postgres`
+- `DATABASE_BACKUP_URL=postgres://digentra:digentra@127.0.0.1:5432/digentra_classroom DATABASE_RESTORE_URL=postgres://digentra:digentra@127.0.0.1:5432/postgres npm run db:restore-drill`
+  creates a fresh logical backup, restores it into a disposable database,
+  verifies restored migrations, RLS policies, extensions, and table counts, then
+  drops the disposable database.
+- `DATABASE_URL=postgres://digentra:digentra@127.0.0.1:5432/digentra_classroom DATABASE_BACKUP_URL=postgres://digentra:digentra@127.0.0.1:5432/digentra_classroom DATABASE_RESTORE_URL=postgres://digentra:digentra@127.0.0.1:5432/postgres npm run verify:enterprise:postgres`
   writes `work/enterprise-production-readiness-report.json` and proves the
   PostgreSQL profile through unit tests, static readiness, live database
-  readiness, AI provider governance, job ledger, policy preflight, media
-  lifecycle, outbox dispatch, AI operations smoke, and web UI E2E smoke.
+  readiness, logical backup restore, AI provider governance, job ledger, policy
+  preflight, media lifecycle, outbox dispatch, AI operations smoke, and web UI
+  E2E smoke.
 
 Production rollback never edits or replays an already-applied migration file.
 If a release needs to be unwound, ship a new corrective migration and keep the
@@ -158,6 +173,7 @@ Restore drills must verify the dump before promotion:
 
 ```bash
 pg_restore --list <backup.dump>
+npm run db:restore-drill
 ```
 
 Encrypted backups must be decrypted only inside an isolated restore environment,

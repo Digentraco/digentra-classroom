@@ -42,11 +42,15 @@ Production deployments must satisfy `.env.production.example`:
 - `DATABASE_BACKUP_URL` supplied by the deployment secret manager for logical
   backup jobs only
 - `DATABASE_BACKUP_ENCRYPTION_KEY` supplied by the deployment secret manager
+- `DATABASE_RESTORE_URL` supplied by the deployment secret manager for restore
+  drill jobs only; it should point at a maintenance database, not the primary
+  application database
 - `DATABASE_SSL=true` and `DATABASE_SSL_REJECT_UNAUTHORIZED=true`
 - `DB_RUNTIME_ROLE`, `DB_MIGRATION_ROLE`, `DB_OWNER_ROLE`, and
-  `DB_BACKUP_ROLE` are distinct PostgreSQL roles; `DATABASE_URL` must
-  authenticate as `DB_RUNTIME_ROLE`, `DATABASE_MIGRATION_URL` as
-  `DB_MIGRATION_ROLE`, and `DATABASE_BACKUP_URL` as `DB_BACKUP_ROLE`
+  `DB_BACKUP_ROLE`, and `DB_RESTORE_ROLE` are distinct PostgreSQL roles;
+  `DATABASE_URL` must authenticate as `DB_RUNTIME_ROLE`,
+  `DATABASE_MIGRATION_URL` as `DB_MIGRATION_ROLE`, `DATABASE_BACKUP_URL` as
+  `DB_BACKUP_ROLE`, and `DATABASE_RESTORE_URL` as `DB_RESTORE_ROLE`
 - `OPENAI_API_KEY` and `FAL_KEY` supplied by the deployment secret manager
 - `AI_PROVIDER_ORDER=openai,fal`
 - `AI_DEFAULT_TEXT_PROVIDER=openai`
@@ -70,17 +74,20 @@ Production deployments must satisfy `.env.production.example`:
   `cloudflare/edge-router.ts`, this deployment runbook, and CI wiring.
 - `npm run verify:mobile-release` checks Expo/EAS mobile release identity,
   public runtime config, and secret boundaries.
-- `DATABASE_URL=postgres://... npm run verify:enterprise:postgres` is the local
-  release gate for PostgreSQL-backed enterprise readiness. In production mode,
-  the live database role check requires the connected runtime role to match
-  `DB_RUNTIME_ROLE` and to be non-superuser, non-`BYPASSRLS`, non-`CREATEROLE`,
-  and not an owner of tenant-scoped tables without forced RLS.
+- `DATABASE_URL=postgres://... DATABASE_BACKUP_URL=postgres://... DATABASE_RESTORE_URL=postgres://... npm run verify:enterprise:postgres`
+  is the local release gate for PostgreSQL-backed enterprise readiness. In
+  production mode, the live database role check requires the connected runtime
+  role to match `DB_RUNTIME_ROLE` and to be non-superuser, non-`BYPASSRLS`,
+  non-`CREATEROLE`, and not an owner of tenant-scoped tables without forced RLS.
 - `DATABASE_BACKUP_URL=postgres://... DATABASE_BACKUP_ENCRYPTION_KEY=... npm run db:backup:encrypted`
   creates the encrypted logical backup artifact and manifest expected before a
   production release promotion.
+- `DATABASE_RESTORE_URL=postgres://... npm run db:restore-drill` creates a
+  disposable restore database, runs `pg_restore` in a single transaction,
+  verifies restored migrations/RLS/extensions, and drops the restore database.
 - `server/db/production-role-bootstrap.sql` is the idempotent PostgreSQL role and
   grant runbook for `DB_OWNER_ROLE`, `DB_MIGRATION_ROLE`, `DB_RUNTIME_ROLE`, and
-  `DB_BACKUP_ROLE`.
+  `DB_BACKUP_ROLE`, and `DB_RESTORE_ROLE`.
 - `npm run smoke:enterprise-config` proves production boot fails for unsafe
   config, validates CORS/security headers, and verifies demo-session bootstrap is
   blocked in production.
