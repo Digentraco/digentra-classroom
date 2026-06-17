@@ -1,13 +1,16 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { Linking, StyleSheet, Text, View } from "react-native";
 import {
   Bot,
   Boxes,
   BrainCircuit,
+  ExternalLink,
   Image,
   RefreshCw,
   RotateCcw,
-  Send
+  Send,
+  ShieldAlert,
+  Trash2
 } from "lucide-react-native";
 import { EnterpriseStatusBanner } from "@/components/EnterpriseStatusBanner";
 import { MetricCard } from "@/components/MetricCard";
@@ -16,11 +19,14 @@ import { Screen } from "@/components/Screen";
 import { SelectChip } from "@/components/SelectChip";
 import { StatusPill } from "@/components/StatusPill";
 import {
+  createEnterpriseAiMediaAssetAccess,
+  deleteEnterpriseAiMediaAsset,
   dispatchEnterpriseAiOutbox,
   listEnterpriseAiJobs,
   listEnterpriseAiMediaAssets,
   listEnterpriseAiModelConfigs,
   listEnterpriseAiOutboxEvents,
+  quarantineEnterpriseAiMediaAsset,
   retryEnterpriseAiOutboxEvent
 } from "@/features/enterprise/enterpriseApiAiJobs";
 import type {
@@ -62,7 +68,7 @@ function statusTone(status: string): "neutral" | "success" | "warning" | "danger
     return "warning";
   }
 
-  if (["failed", "cancelled", "quarantined", "disabled"].includes(status)) {
+  if (["failed", "cancelled", "quarantined", "deleted", "disabled"].includes(status)) {
     return "danger";
   }
 
@@ -174,6 +180,60 @@ export function AiOperationsScreen() {
       await loadOperations();
     } catch (retryError) {
       setError(retryError instanceof Error ? retryError.message : "AI outbox retry failed.");
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const requestMediaAssetAccess = async (asset: EnterpriseMediaAsset) => {
+    setIsSaving(true);
+    setError(undefined);
+    setSuccessMessage(undefined);
+
+    try {
+      const access = await createEnterpriseAiMediaAssetAccess(asset.id, {
+        expiresInSeconds: 300
+      });
+      setSuccessMessage(`Signed access for ${shortId(asset.id)} expires ${formatDate(access.expiresAt)}.`);
+      await Linking.openURL(access.url);
+    } catch (accessError) {
+      setError(accessError instanceof Error ? accessError.message : "Media asset access failed.");
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const quarantineMediaAsset = async (asset: EnterpriseMediaAsset) => {
+    setIsSaving(true);
+    setError(undefined);
+    setSuccessMessage(undefined);
+
+    try {
+      await quarantineEnterpriseAiMediaAsset(asset.id, {
+        reason: "Operator quarantine from AI Operations."
+      });
+      setSuccessMessage(`Media asset ${shortId(asset.id)} moved to quarantine.`);
+      await loadOperations();
+    } catch (quarantineError) {
+      setError(quarantineError instanceof Error ? quarantineError.message : "Media asset quarantine failed.");
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const deleteMediaAsset = async (asset: EnterpriseMediaAsset) => {
+    setIsSaving(true);
+    setError(undefined);
+    setSuccessMessage(undefined);
+
+    try {
+      await deleteEnterpriseAiMediaAsset(asset.id, {
+        reason: "Operator delete from AI Operations."
+      });
+      setSuccessMessage(`Media asset ${shortId(asset.id)} marked deleted.`);
+      await loadOperations();
+    } catch (deleteError) {
+      setError(deleteError instanceof Error ? deleteError.message : "Media asset delete failed.");
     } finally {
       setIsSaving(false);
     }
@@ -356,9 +416,41 @@ export function AiOperationsScreen() {
                   </View>
                   <StatusPill label={asset.status} tone={statusTone(asset.status)} />
                 </View>
-              </View>
-            ))}
-          </View>
+                <View style={styles.mediaActionRow}>
+                  {asset.status === "available" ? (
+                    <PrimaryButton
+                      label="Access"
+                      variant="secondary"
+                      disabled={isSaving}
+                      onPress={() => void requestMediaAssetAccess(asset)}
+                      icon={<ExternalLink size={16} color={colors.text} />}
+                      style={styles.compactButton}
+                    />
+                  ) : null}
+                  {asset.status === "available" ? (
+                    <PrimaryButton
+                      label="Quarantine"
+                      variant="secondary"
+                      disabled={isSaving}
+                      onPress={() => void quarantineMediaAsset(asset)}
+                      icon={<ShieldAlert size={16} color={colors.text} />}
+                      style={styles.compactButton}
+                    />
+                  ) : null}
+                  {asset.status !== "deleted" ? (
+                    <PrimaryButton
+                      label="Delete"
+                      variant="secondary"
+                      disabled={isSaving}
+                      onPress={() => void deleteMediaAsset(asset)}
+                      icon={<Trash2 size={16} color={colors.danger} />}
+                      style={styles.compactButton}
+                    />
+                  ) : null}
+                </View>
+	              </View>
+	            ))}
+	          </View>
         </View>
       </View>
 
@@ -503,6 +595,11 @@ const styles = StyleSheet.create({
     alignSelf: "flex-start",
     minHeight: 38,
     paddingVertical: spacing.sm
+  },
+  mediaActionRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: spacing.sm
   },
   twoColumn: {
     flexDirection: "row",

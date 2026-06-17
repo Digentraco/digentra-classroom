@@ -140,6 +140,25 @@ export interface ListAiMediaAssetsInput {
   tenantExternalKey: string;
 }
 
+export interface GetAiMediaAssetInput {
+  mediaAssetId: string;
+  tenantExternalKey: string;
+}
+
+export interface QuarantineAiMediaAssetInput {
+  actorExternalKey?: string;
+  mediaAssetId: string;
+  reason?: string;
+  tenantExternalKey: string;
+}
+
+export interface DeleteAiMediaAssetInput {
+  actorExternalKey?: string;
+  mediaAssetId: string;
+  reason?: string;
+  tenantExternalKey: string;
+}
+
 export interface ListAiOutboxEventsInput {
   limit?: number;
   status?: EnterpriseOutboxEvent["status"];
@@ -827,6 +846,35 @@ async function enqueueOutboxEvent(input: {
   return mapOutboxEventRow(result.rows[0]);
 }
 
+async function readMediaAsset(input: {
+  client: PoolClient;
+  mediaAssetId: string;
+  tenantExternalKey: string;
+  tenantId: string;
+}): Promise<EnterpriseMediaAsset> {
+  const result = await input.client.query<MediaAssetRow>(
+    `
+      SELECT assets.id, $2::text AS tenant_external_key,
+        creators.external_key AS created_by_external_key,
+        assets.generation_job_id, assets.storage_provider, assets.storage_key,
+        assets.content_type, assets.byte_size, assets.checksum, assets.status,
+        assets.metadata, assets.created_at, assets.deleted_at
+      FROM enterprise_media_assets assets
+      LEFT JOIN enterprise_users creators ON creators.id = assets.created_by_user_id
+      WHERE assets.tenant_id = $1 AND assets.id = $3
+      LIMIT 1
+    `,
+    [input.tenantId, input.tenantExternalKey, input.mediaAssetId]
+  );
+  const row = result.rows[0];
+
+  if (!row) {
+    throw new EnterpriseRepositoryError(404, "Enterprise media asset was not found.");
+  }
+
+  return mapMediaAssetRow(row);
+}
+
 export async function createQueuedAiGenerationJob(
   input: CreateQueuedAiJobInput
 ): Promise<EnterpriseAiJob> {
@@ -1079,6 +1127,148 @@ export async function listAiMediaAssets(
     );
 
     return result.rows.map(mapMediaAssetRow);
+  }, getPostgresPool());
+}
+
+export async function getAiMediaAsset(
+  input: GetAiMediaAssetInput
+): Promise<EnterpriseMediaAsset> {
+  return withPostgresTransaction(async (client) => {
+    const tenant = await resolveTenant(client, input.tenantExternalKey);
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenant.id]);
+
+    return readMediaAsset({
+      client,
+      mediaAssetId: input.mediaAssetId,
+      tenantExternalKey: tenant.externalKey,
+      tenantId: tenant.id
+    });
+  }, getPostgresPool());
+}
+
+export async function quarantineAiMediaAsset(
+  input: QuarantineAiMediaAssetInput
+): Promise<EnterpriseMediaAsset> {
+  return withPostgresTransaction(async (client) => {
+    const tenant = await resolveTenant(client, input.tenantExternalKey);
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenant.id]);
+    const existing = await readMediaAsset({
+      client,
+      mediaAssetId: input.mediaAssetId,
+      tenantExternalKey: tenant.externalKey,
+      tenantId: tenant.id
+    });
+
+    if (existing.status === "deleted") {
+      throw new EnterpriseRepositoryError(409, "Deleted enterprise media assets cannot be quarantined.");
+    }
+
+    const changedAt = new Date().toISOString();
+    const metadataPatch = {
+      lifecycle: {
+        action: "quarantine",
+        actorExternalKey: input.actorExternalKey,
+        reason: input.reason,
+        updatedAt: changedAt
+      }
+    };
+    await client.query(
+      `
+        UPDATE enterprise_media_assets assets
+        SET status = 'quarantined',
+          metadata = assets.metadata || $3::jsonb,
+          deleted_at = NULL
+        WHERE assets.tenant_id = $1
+          AND assets.id = $2
+      `,
+      [tenant.id, input.mediaAssetId, metadataPatch]
+    );
+    const asset = await readMediaAsset({
+      client,
+      mediaAssetId: input.mediaAssetId,
+      tenantExternalKey: tenant.externalKey,
+      tenantId: tenant.id
+    });
+
+    await enqueueOutboxEvent({
+      aggregateId: asset.id,
+      aggregateType: "media_asset",
+      client,
+      eventType: "ai.media_asset.quarantined",
+      payload: {
+        assetId: asset.id,
+        reason: input.reason,
+        storageKey: asset.storageKey,
+        updatedAt: changedAt
+      },
+      tenantExternalKey: tenant.externalKey,
+      tenantId: tenant.id
+    });
+
+    return asset;
+  }, getPostgresPool());
+}
+
+export async function deleteAiMediaAsset(
+  input: DeleteAiMediaAssetInput
+): Promise<EnterpriseMediaAsset> {
+  return withPostgresTransaction(async (client) => {
+    const tenant = await resolveTenant(client, input.tenantExternalKey);
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenant.id]);
+    const existing = await readMediaAsset({
+      client,
+      mediaAssetId: input.mediaAssetId,
+      tenantExternalKey: tenant.externalKey,
+      tenantId: tenant.id
+    });
+
+    if (existing.status === "deleted") {
+      return existing;
+    }
+
+    const changedAt = new Date().toISOString();
+    const metadataPatch = {
+      lifecycle: {
+        action: "delete",
+        actorExternalKey: input.actorExternalKey,
+        reason: input.reason,
+        updatedAt: changedAt
+      }
+    };
+    await client.query(
+      `
+        UPDATE enterprise_media_assets assets
+        SET status = 'deleted',
+          metadata = assets.metadata || $3::jsonb,
+          deleted_at = now()
+        WHERE assets.tenant_id = $1
+          AND assets.id = $2
+      `,
+      [tenant.id, input.mediaAssetId, metadataPatch]
+    );
+    const asset = await readMediaAsset({
+      client,
+      mediaAssetId: input.mediaAssetId,
+      tenantExternalKey: tenant.externalKey,
+      tenantId: tenant.id
+    });
+
+    await enqueueOutboxEvent({
+      aggregateId: asset.id,
+      aggregateType: "media_asset",
+      client,
+      eventType: "ai.media_asset.deleted",
+      payload: {
+        assetId: asset.id,
+        reason: input.reason,
+        storageKey: asset.storageKey,
+        updatedAt: changedAt
+      },
+      tenantExternalKey: tenant.externalKey,
+      tenantId: tenant.id
+    });
+
+    return asset;
   }, getPostgresPool());
 }
 

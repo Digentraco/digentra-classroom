@@ -16,15 +16,19 @@ import {
   hasConfiguredAiOutboxWebhookDestination
 } from "../ai/aiOutboxHttpDelivery";
 import {
+  deleteAiMediaAsset,
+  getAiMediaAsset,
   getAiGenerationJob,
   listAiMediaAssets,
   listAiOutboxEvents,
   listAiGenerationJobs,
   listAiModelConfigs,
   processFalAiWebhook,
+  quarantineAiMediaAsset,
   retryAiOutboxEvent,
   upsertEnterpriseAiModelConfig
 } from "../ai/aiJobRepository";
+import { createSignedMediaAssetAccess } from "../ai/mediaAssetStorage";
 import { verifyAiWebhookSignature } from "../ai/aiWebhookSecurity";
 import type {
   EnterpriseAiJobModality,
@@ -79,6 +83,14 @@ const aiOutboxDispatchSchema = z.object({
   retryBaseDelaySeconds: z.number().int().min(1).max(86_400).optional(),
   retryMaxDelaySeconds: z.number().int().min(1).max(86_400).optional(),
   staleProcessingSeconds: z.number().int().min(1).max(86_400).optional()
+});
+
+const aiMediaAssetAccessQuerySchema = z.object({
+  expiresInSeconds: z.coerce.number().int().min(60).max(3600).optional()
+});
+
+const aiMediaAssetLifecycleSchema = z.object({
+  reason: z.string().trim().min(1).max(500).optional()
 });
 
 export function registerEnterpriseAiRoutes(app: Express) {
@@ -170,6 +182,93 @@ export function registerEnterpriseAiRoutes(app: Express) {
         success: true,
         mediaAssets: await listAiMediaAssets({
           limit: Number.isFinite(requestedLimit) ? requestedLimit : undefined,
+          tenantExternalKey: actor.tenantId
+        })
+      });
+    } catch (error) {
+      sendRouteError(response, error);
+    }
+  });
+
+  app.get("/api/enterprise/ai/media-assets/:id/access", async (request: Request, response: Response) => {
+    const parsed = aiMediaAssetAccessQuerySchema.safeParse(request.query ?? {});
+
+    if (!parsed.success) {
+      sendValidationError(response, parsed.error);
+      return;
+    }
+
+    try {
+      const snapshot = await getEnterpriseSnapshot();
+      const actor = getEnterpriseActorWithPermission(snapshot, request, "resource.generate");
+      const mediaAsset = await getAiMediaAsset({
+        mediaAssetId: routeParam(request.params.id),
+        tenantExternalKey: actor.tenantId
+      });
+
+      if (mediaAsset.status !== "available") {
+        throw new EnterpriseRepositoryError(
+          409,
+          "Enterprise media asset must be available before signed access can be issued."
+        );
+      }
+
+      response.json({
+        success: true,
+        access: createSignedMediaAssetAccess({
+          asset: mediaAsset,
+          expiresInSeconds: parsed.data.expiresInSeconds
+        })
+      });
+    } catch (error) {
+      sendRouteError(response, error);
+    }
+  });
+
+  app.post("/api/enterprise/ai/media-assets/:id/quarantine", async (request: Request, response: Response) => {
+    const parsed = aiMediaAssetLifecycleSchema.safeParse(request.body ?? {});
+
+    if (!parsed.success) {
+      sendValidationError(response, parsed.error);
+      return;
+    }
+
+    try {
+      const snapshot = await getEnterpriseSnapshot();
+      const actor = getEnterpriseActorWithPermission(snapshot, request, "security.manage");
+
+      response.json({
+        success: true,
+        mediaAsset: await quarantineAiMediaAsset({
+          actorExternalKey: actor.id,
+          mediaAssetId: routeParam(request.params.id),
+          reason: parsed.data.reason,
+          tenantExternalKey: actor.tenantId
+        })
+      });
+    } catch (error) {
+      sendRouteError(response, error);
+    }
+  });
+
+  app.delete("/api/enterprise/ai/media-assets/:id", async (request: Request, response: Response) => {
+    const parsed = aiMediaAssetLifecycleSchema.safeParse(request.body ?? {});
+
+    if (!parsed.success) {
+      sendValidationError(response, parsed.error);
+      return;
+    }
+
+    try {
+      const snapshot = await getEnterpriseSnapshot();
+      const actor = getEnterpriseActorWithPermission(snapshot, request, "security.manage");
+
+      response.json({
+        success: true,
+        mediaAsset: await deleteAiMediaAsset({
+          actorExternalKey: actor.id,
+          mediaAssetId: routeParam(request.params.id),
+          reason: parsed.data.reason,
           tenantExternalKey: actor.tenantId
         })
       });

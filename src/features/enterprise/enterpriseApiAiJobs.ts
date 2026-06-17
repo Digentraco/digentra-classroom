@@ -9,6 +9,8 @@ import type {
   EnterpriseAiJobModality,
   EnterpriseAiModelConfig,
   EnterpriseAiProviderKey,
+  EnterpriseMediaAssetAccess,
+  EnterpriseMediaAssetLifecycleInput,
   EnterpriseMediaAsset,
   EnterpriseOutboxEvent,
   EnterpriseOutboxEventStatus,
@@ -108,6 +110,56 @@ export async function listEnterpriseAiMediaAssets(input: {
   );
 
   return parseEnterpriseResponse<EnterpriseMediaAsset[]>(response, "mediaAssets");
+}
+
+export async function createEnterpriseAiMediaAssetAccess(
+  mediaAssetId: string,
+  input: { expiresInSeconds?: number } = {}
+): Promise<EnterpriseMediaAssetAccess> {
+  const baseUrl = assertEnterpriseAiApiBaseUrl();
+  const queryString = buildQueryString({ expiresInSeconds: input.expiresInSeconds });
+  const response = await enterpriseFetch(
+    `${baseUrl}/api/enterprise/ai/media-assets/${encodeURIComponent(mediaAssetId)}/access${queryString ? `?${queryString}` : ""}`,
+    {
+      headers: enterpriseHeaders()
+    }
+  );
+
+  return parseEnterpriseResponse<EnterpriseMediaAssetAccess>(response, "access");
+}
+
+export async function quarantineEnterpriseAiMediaAsset(
+  mediaAssetId: string,
+  input: EnterpriseMediaAssetLifecycleInput = {}
+): Promise<EnterpriseMediaAsset> {
+  const baseUrl = assertEnterpriseAiApiBaseUrl();
+  const response = await enterpriseFetch(
+    `${baseUrl}/api/enterprise/ai/media-assets/${encodeURIComponent(mediaAssetId)}/quarantine`,
+    {
+      method: "POST",
+      headers: enterpriseHeaders(true),
+      body: JSON.stringify(input)
+    }
+  );
+
+  return parseEnterpriseResponse<EnterpriseMediaAsset>(response, "mediaAsset");
+}
+
+export async function deleteEnterpriseAiMediaAsset(
+  mediaAssetId: string,
+  input: EnterpriseMediaAssetLifecycleInput = {}
+): Promise<EnterpriseMediaAsset> {
+  const baseUrl = assertEnterpriseAiApiBaseUrl();
+  const response = await enterpriseFetch(
+    `${baseUrl}/api/enterprise/ai/media-assets/${encodeURIComponent(mediaAssetId)}`,
+    {
+      method: "DELETE",
+      headers: enterpriseHeaders(true),
+      body: JSON.stringify(input)
+    }
+  );
+
+  return parseEnterpriseResponse<EnterpriseMediaAsset>(response, "mediaAsset");
 }
 
 export async function listEnterpriseAiOutboxEvents(input: {

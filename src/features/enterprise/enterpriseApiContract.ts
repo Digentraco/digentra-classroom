@@ -99,6 +99,30 @@ export const ENTERPRISE_API_ENDPOINTS = [
     "tag": "AI Operations"
   },
   {
+    "clientReferenceCount": 1,
+    "method": "DELETE",
+    "operationId": "deleteApiEnterpriseAiMediaAssetsById",
+    "path": "/api/enterprise/ai/media-assets/:id",
+    "source": "server/api/enterpriseAiRoutes.ts",
+    "tag": "AI Operations"
+  },
+  {
+    "clientReferenceCount": 1,
+    "method": "GET",
+    "operationId": "getApiEnterpriseAiMediaAssetsByIdAccess",
+    "path": "/api/enterprise/ai/media-assets/:id/access",
+    "source": "server/api/enterpriseAiRoutes.ts",
+    "tag": "AI Operations"
+  },
+  {
+    "clientReferenceCount": 1,
+    "method": "POST",
+    "operationId": "postApiEnterpriseAiMediaAssetsByIdQuarantine",
+    "path": "/api/enterprise/ai/media-assets/:id/quarantine",
+    "source": "server/api/enterpriseAiRoutes.ts",
+    "tag": "AI Operations"
+  },
+  {
     "clientReferenceCount": 2,
     "method": "GET",
     "operationId": "getApiEnterpriseAiModelConfigs",

@@ -249,6 +249,12 @@ const gates = [
   },
   {
     category: "ai-governance",
+    name: "ai-media-storage",
+    script: "smoke:enterprise-ai-media-storage",
+    title: "AI media signed storage access and lifecycle controls"
+  },
+  {
+    category: "ai-governance",
     name: "ai-outbox-dispatcher",
     script: "smoke:enterprise-ai-outbox-dispatcher",
     title: "AI outbox dispatcher retry and dead-letter controls"

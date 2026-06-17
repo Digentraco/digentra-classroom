@@ -51,6 +51,18 @@ export interface EnterpriseMediaAsset {
   deletedAt?: string;
 }
 
+export interface EnterpriseMediaAssetAccess {
+  expiresAt: string;
+  method: "GET";
+  storageKey: string;
+  storageProvider: EnterpriseMediaAssetStorageProvider;
+  url: string;
+}
+
+export interface EnterpriseMediaAssetLifecycleInput {
+  reason?: string;
+}
+
 export type EnterpriseWebhookEventStatus = "received" | "processed" | "failed" | "ignored";
 
 export interface EnterpriseWebhookEvent {

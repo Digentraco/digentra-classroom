@@ -66,6 +66,7 @@
     "smoke:enterprise-template-assignment-lineage": "node scripts/smoke/enterprise-template-assignment-lineage-smoke.mjs",
     "smoke:enterprise-ai-ledger": "node scripts/smoke/enterprise-ai-ledger-smoke.mjs",
     "smoke:enterprise-ai-media-webhook": "node scripts/smoke/enterprise-ai-media-webhook-smoke.mjs",
+    "smoke:enterprise-ai-media-storage": "node scripts/smoke/enterprise-ai-media-storage-smoke.mjs",
     "smoke:enterprise-ai-outbox-dispatcher": "tsx scripts/smoke/enterprise-ai-outbox-dispatcher-smoke.ts",
     "smoke:enterprise-ai-operations-console": "node scripts/smoke/enterprise-ai-operations-console-smoke.mjs",
     "smoke:enterprise-data": "node scripts/smoke/enterprise-data-governance-smoke.mjs",
