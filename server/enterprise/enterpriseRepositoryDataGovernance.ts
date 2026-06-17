@@ -33,10 +33,12 @@ import {
 
 export async function createDataExportRequest(
   input: CreateDataExportRequestInput,
-  actor: EnterpriseActor
+  actor: EnterpriseActor,
+  baseSnapshot?: EnterpriseSnapshot
 ): Promise<EnterpriseSnapshot> {
   const snapshot = await runDataExportRequestWorkflow({
     actor,
+    baseSnapshot,
     dependencies: {
       assertTenantScoped,
       createAuditLogEntry,
@@ -52,10 +54,12 @@ export async function createDataExportRequest(
 
 export async function runDataRetention(
   input: RunDataRetentionInput,
-  actor: EnterpriseActor
+  actor: EnterpriseActor,
+  baseSnapshot?: EnterpriseSnapshot
 ): Promise<EnterpriseSnapshot> {
   const snapshot = await runDataRetentionWorkflow({
     actor,
+    baseSnapshot,
     dependencies: {
       createAuditLogEntry,
       updateState
@@ -68,10 +72,12 @@ export async function runDataRetention(
 
 export async function createDataSubjectRequest(
   input: CreateDataSubjectRequestInput,
-  actor: EnterpriseActor
+  actor: EnterpriseActor,
+  baseSnapshot?: EnterpriseSnapshot
 ): Promise<EnterpriseSnapshot> {
   const snapshot = await runDataSubjectRequestCreationWorkflow({
     actor,
+    baseSnapshot,
     dependencies: {
       assertTenantScoped,
       createAuditLogEntry,
@@ -86,10 +92,12 @@ export async function createDataSubjectRequest(
 
 export async function updateDataSubjectRequestStatus(
   input: UpdateDataSubjectRequestInput,
-  actor: EnterpriseActor
+  actor: EnterpriseActor,
+  baseSnapshot?: EnterpriseSnapshot
 ): Promise<EnterpriseSnapshot> {
   const snapshot = await runDataSubjectRequestStatusUpdateWorkflow({
     actor,
+    baseSnapshot,
     dependencies: {
       assertTenantScoped,
       createAuditLogEntry,

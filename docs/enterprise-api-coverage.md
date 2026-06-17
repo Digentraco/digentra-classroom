@@ -60,9 +60,9 @@ Generated from `server/api` route registrations and enterprise/resource client c
 | POST | `/api/enterprise/customer-success/health-review` | `postApiEnterpriseCustomerSuccessHealthReview` | Launch Operations | 1 | `server/api/enterpriseLaunchOperationsRoutes.ts:177` |
 | PATCH | `/api/enterprise/customer-success/milestones/:id` | `patchApiEnterpriseCustomerSuccessMilestonesById` | Launch Operations | 1 | `server/api/enterpriseLaunchOperationsRoutes.ts:191` |
 | POST | `/api/enterprise/data-governance/exports` | `postApiEnterpriseDataGovernanceExports` | Security and Governance | 1 | `server/api/enterpriseDataGovernanceRoutes.ts:28` |
-| POST | `/api/enterprise/data-governance/retention-runs` | `postApiEnterpriseDataGovernanceRetentionRuns` | Security and Governance | 1 | `server/api/enterpriseDataGovernanceRoutes.ts:52` |
-| POST | `/api/enterprise/data-governance/subject-requests` | `postApiEnterpriseDataGovernanceSubjectRequests` | Security and Governance | 1 | `server/api/enterpriseDataGovernanceRoutes.ts:73` |
-| PATCH | `/api/enterprise/data-governance/subject-requests/:id` | `patchApiEnterpriseDataGovernanceSubjectRequestsById` | Security and Governance | 1 | `server/api/enterpriseDataGovernanceRoutes.ts:97` |
+| POST | `/api/enterprise/data-governance/retention-runs` | `postApiEnterpriseDataGovernanceRetentionRuns` | Security and Governance | 1 | `server/api/enterpriseDataGovernanceRoutes.ts:53` |
+| POST | `/api/enterprise/data-governance/subject-requests` | `postApiEnterpriseDataGovernanceSubjectRequests` | Security and Governance | 1 | `server/api/enterpriseDataGovernanceRoutes.ts:78` |
+| PATCH | `/api/enterprise/data-governance/subject-requests/:id` | `patchApiEnterpriseDataGovernanceSubjectRequestsById` | Security and Governance | 1 | `server/api/enterpriseDataGovernanceRoutes.ts:103` |
 | GET | `/api/enterprise/district-launch-console` | `getApiEnterpriseDistrictLaunchConsole` | Enterprise | 1 | `server/api/enterpriseOverviewRoutes.ts:258` |
 | POST | `/api/enterprise/district-launch-console/actions` | `postApiEnterpriseDistrictLaunchConsoleActions` | Enterprise | 1 | `server/api/enterpriseOverviewRoutes.ts:372` |
 | PATCH | `/api/enterprise/export-policy` | `patchApiEnterpriseExportPolicy` | Security and Governance | 1 | `server/api/enterpriseGovernanceRoutes.ts:252` |
@@ -108,7 +108,7 @@ Generated from `server/api` route registrations and enterprise/resource client c
 | PATCH | `/api/enterprise/security-policy` | `patchApiEnterpriseSecurityPolicy` | Security and Governance | 1 | `server/api/enterpriseGovernanceRoutes.ts:202` |
 | POST | `/api/enterprise/security/access-review-hardening` | `postApiEnterpriseSecurityAccessReviewHardening` | Security and Governance | 1 | `server/api/enterpriseIdentityAccessRoutes.ts:185` |
 | POST | `/api/enterprise/security/ai-safety-hardening` | `postApiEnterpriseSecurityAiSafetyHardening` | Security and Governance | 1 | `server/api/enterpriseLearningOperationsRoutes.ts:219` |
-| POST | `/api/enterprise/security/data-governance-hardening` | `postApiEnterpriseSecurityDataGovernanceHardening` | Security and Governance | 1 | `server/api/enterpriseDataGovernanceRoutes.ts:124` |
+| POST | `/api/enterprise/security/data-governance-hardening` | `postApiEnterpriseSecurityDataGovernanceHardening` | Security and Governance | 1 | `server/api/enterpriseDataGovernanceRoutes.ts:131` |
 | POST | `/api/enterprise/security/idp-directory-hardening` | `postApiEnterpriseSecurityIdpDirectoryHardening` | Identity and Access | 1 | `server/api/enterpriseIdentityAccessRoutes.ts:370` |
 | GET | `/api/enterprise/security/idp-directory-readiness` | `getApiEnterpriseSecurityIdpDirectoryReadiness` | Identity and Access | 1 | `server/api/enterpriseIdentityAccessRoutes.ts:356` |
 | POST | `/api/enterprise/security/idp-directory-sync` | `postApiEnterpriseSecurityIdpDirectorySync` | Identity and Access | 1 | `server/api/enterpriseIdentityAccessRoutes.ts:401` |

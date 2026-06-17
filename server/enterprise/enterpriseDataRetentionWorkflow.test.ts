@@ -223,4 +223,62 @@ describe("enterprise data retention workflow", () => {
       })
     });
   });
+
+  it("runs retention from the authoritative base snapshot when file state is stale", async () => {
+    let state = stateWithRetentionPolicy();
+    const baseSnapshot = stateWithRetentionPolicy({ legalHoldEnabled: true }).snapshot;
+
+    const result = await runDataRetentionWorkflow({
+      actor: {
+        id: "admin_unit",
+        tenantId: "tenant_unit",
+        name: "Admin Unit"
+      },
+      baseSnapshot,
+      dependencies: {
+        createAuditLogEntry: (
+          actor,
+          action,
+          entityType,
+          entityId,
+          metadata
+        ): AuditLogEntry => ({
+          action,
+          actorId: actor.id,
+          actorName: actor.name,
+          actorRoles: ["school_admin"],
+          createdAt: NOW,
+          entityId,
+          entityType,
+          id: "audit_retention_base_snapshot",
+          metadata,
+          tenantId: actor.tenantId
+        }),
+        createRetentionRunId: () => "retention_base_snapshot",
+        now: () => NOW,
+        updateState: async (mutator) => {
+          state = mutator(state);
+          return state;
+        }
+      },
+      request: {
+        mode: "apply"
+      }
+    });
+
+    expect(result.retentionRuns[0]).toMatchObject({
+      id: "retention_base_snapshot",
+      legalHoldEnabled: true,
+      legalHoldReason: "District litigation hold",
+      removed: {
+        auditLog: 0,
+        expiredInvitations: 0,
+        expiredSessions: 0,
+        policyDecisions: 0,
+        policyViolations: 0
+      }
+    });
+    expect(state.snapshot.policyDecisions).toHaveLength(2);
+    expect(state.auditLog).toHaveLength(3);
+  });
 });

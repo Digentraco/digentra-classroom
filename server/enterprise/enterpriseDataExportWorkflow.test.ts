@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import { enterpriseSnapshot } from "../../src/features/enterprise/mockEnterpriseData";
-import type { AuditLogEntry } from "../../src/features/enterprise/types";
+import type {
+  AuditLogEntry,
+  EnterpriseSnapshot
+} from "../../src/features/enterprise/types";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
 import {
   applyDataExportStatePatch,
@@ -146,6 +149,72 @@ describe("enterprise data export workflow", () => {
       "data.export.completed",
       "data.export.requested"
     ]);
+  });
+
+  it("runs scoped exports from the authoritative base snapshot when file state is stale", async () => {
+    const actor = {
+      id: "owner_unit",
+      name: "Owner Unit",
+      roles: ["owner" as const],
+      tenantId: enterpriseSnapshot.tenant.id
+    };
+    const student = enterpriseSnapshot.students[0];
+    const baseSnapshot = {
+      ...clone(enterpriseSnapshot),
+      dataExports: []
+    };
+    let state = stateFile({
+      snapshot: {
+        ...clone(enterpriseSnapshot),
+        dataExports: [],
+        students: []
+      }
+    });
+    const recordCountForDataExport = vi.fn((snapshot: EnterpriseSnapshot) => snapshot.students.length);
+
+    const result = await runDataExportRequestWorkflow({
+      actor,
+      baseSnapshot,
+      dependencies: {
+        assertTenantScoped: () => undefined,
+        createAuditLogEntry: (auditActor, action, entityType, entityId, metadata): AuditLogEntry => ({
+          action,
+          actorId: auditActor.id,
+          actorName: auditActor.name,
+          actorRoles: auditActor.roles,
+          createdAt: now,
+          entityId,
+          entityType,
+          id: `audit_${action}`,
+          metadata,
+          tenantId: auditActor.tenantId
+        }),
+        dataExportIdSeed: () => "base_snapshot",
+        loadState: async () => state,
+        now: () => now,
+        recordCountForDataExport,
+        updateState: async (mutator) => {
+          state = mutator(state);
+          return state;
+        }
+      },
+      request: {
+        format: "json",
+        scope: "students",
+        studentId: student.id
+      }
+    });
+
+    expect(recordCountForDataExport).toHaveBeenCalledWith(
+      expect.objectContaining({ students: expect.arrayContaining([student]) }),
+      expect.objectContaining({ studentId: student.id })
+    );
+    expect(result.dataExports[0]).toMatchObject({
+      id: "export_base_snapshot",
+      recordCount: baseSnapshot.students.length,
+      studentId: student.id
+    });
+    expect(state.snapshot.students).toContainEqual(student);
   });
 
   it("rechecks live student scope before writing exports", async () => {

@@ -200,6 +200,40 @@ describe("enterprise data subject request mutation", () => {
     });
   });
 
+  it("creates requests from the authoritative base snapshot when file state is stale", async () => {
+    const stateRef = {
+      state: stateFile(snapshotFixture({
+        students: []
+      }))
+    };
+    const baseSnapshot = snapshotFixture({
+      students: [student({ name: "Base Snapshot Student" })]
+    });
+
+    const snapshot = await runDataSubjectRequestCreationWorkflow({
+      actor,
+      baseSnapshot,
+      dependencies: workflowDependencies(stateRef),
+      request: {
+        requesterName: "Parent Reviewer",
+        requestType: "access",
+        studentId: "student_unit"
+      }
+    });
+
+    expect(snapshot.dataSubjectRequests[0]).toMatchObject({
+      id: "dsr_new",
+      studentName: "Base Snapshot Student",
+      tenantId: "tenant_unit"
+    });
+    expect(stateRef.state.snapshot.students).toContainEqual(
+      expect.objectContaining({
+        id: "student_unit",
+        name: "Base Snapshot Student"
+      })
+    );
+  });
+
   it("updates terminal request status with resolver evidence", async () => {
     const updated = applyDataSubjectRequestStatusUpdate({
       actorName: actor.name,
@@ -246,6 +280,37 @@ describe("enterprise data subject request mutation", () => {
         resolvedAt: "2026-06-15T12:00:00.000Z",
         status: "fulfilled"
       }
+    });
+  });
+
+  it("updates request status from the authoritative base snapshot when file state is stale", async () => {
+    const stateRef = {
+      state: stateFile(snapshotFixture({
+        dataSubjectRequests: []
+      }))
+    };
+    const baseSnapshot = snapshotFixture({
+      dataSubjectRequests: [subjectRequest()]
+    });
+
+    const snapshot = await runDataSubjectRequestStatusUpdateWorkflow({
+      actor,
+      baseSnapshot,
+      dependencies: workflowDependencies(stateRef),
+      request: {
+        id: "dsr_unit",
+        status: "fulfilled"
+      }
+    });
+
+    expect(snapshot.dataSubjectRequests[0]).toMatchObject({
+      id: "dsr_unit",
+      resolvedByName: "Privacy Admin",
+      status: "fulfilled"
+    });
+    expect(stateRef.state.snapshot.dataSubjectRequests[0]).toMatchObject({
+      id: "dsr_unit",
+      status: "fulfilled"
     });
   });
 

@@ -132,16 +132,19 @@ export async function runDataSubjectRequestCreationWorkflow<
   Actor extends DataSubjectRequestMutationActor
 >(input: {
   actor: Actor;
+  baseSnapshot?: EnterpriseSnapshot;
   dependencies: DataSubjectRequestMutationWorkflowDependencies<Actor>;
   request: CreateDataSubjectRequestInput;
 }): Promise<EnterpriseSnapshot> {
   const currentState = await input.dependencies.loadState();
-  const student = findStudentOrThrow(currentState.snapshot, input.request.studentId);
+  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  const student = findStudentOrThrow(baselineSnapshot, input.request.studentId);
   input.dependencies.assertTenantScoped(input.actor, student.tenantId);
   const now = input.dependencies.now?.() ?? new Date().toISOString();
 
   const state = await input.dependencies.updateState((stateToUpdate) => {
-    const liveStudent = findStudentOrThrow(stateToUpdate.snapshot, input.request.studentId);
+    const liveSnapshot = input.baseSnapshot ?? stateToUpdate.snapshot;
+    const liveStudent = findStudentOrThrow(liveSnapshot, input.request.studentId);
     input.dependencies.assertTenantScoped(input.actor, liveStudent.tenantId);
     const request = buildDataSubjectRequest({
       id: input.dependencies.requestIdFactory?.() ?? defaultDataSubjectRequestId(),
@@ -154,8 +157,8 @@ export async function runDataSubjectRequestCreationWorkflow<
     return {
       ...stateToUpdate,
       snapshot: {
-        ...stateToUpdate.snapshot,
-        dataSubjectRequests: [request, ...stateToUpdate.snapshot.dataSubjectRequests]
+        ...liveSnapshot,
+        dataSubjectRequests: [request, ...liveSnapshot.dataSubjectRequests]
       },
       auditLog: [
         input.dependencies.createAuditLogEntry(
@@ -177,17 +180,20 @@ export async function runDataSubjectRequestStatusUpdateWorkflow<
   Actor extends DataSubjectRequestMutationActor
 >(input: {
   actor: Actor;
+  baseSnapshot?: EnterpriseSnapshot;
   dependencies: DataSubjectRequestMutationWorkflowDependencies<Actor>;
   request: UpdateDataSubjectRequestInput;
 }): Promise<EnterpriseSnapshot> {
   const currentState = await input.dependencies.loadState();
-  const request = findDataSubjectRequestOrThrow(currentState.snapshot, input.request.id);
+  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  const request = findDataSubjectRequestOrThrow(baselineSnapshot, input.request.id);
   input.dependencies.assertTenantScoped(input.actor, request.tenantId);
   const now = input.dependencies.now?.() ?? new Date().toISOString();
 
   const state = await input.dependencies.updateState((stateToUpdate) => {
+    const liveSnapshot = input.baseSnapshot ?? stateToUpdate.snapshot;
     const liveRequest = findDataSubjectRequestOrThrow(
-      stateToUpdate.snapshot,
+      liveSnapshot,
       input.request.id
     );
     input.dependencies.assertTenantScoped(input.actor, liveRequest.tenantId);
@@ -195,8 +201,8 @@ export async function runDataSubjectRequestStatusUpdateWorkflow<
     return {
       ...stateToUpdate,
       snapshot: {
-        ...stateToUpdate.snapshot,
-        dataSubjectRequests: stateToUpdate.snapshot.dataSubjectRequests.map((item) =>
+        ...liveSnapshot,
+        dataSubjectRequests: liveSnapshot.dataSubjectRequests.map((item) =>
           item.id === input.request.id
             ? applyDataSubjectRequestStatusUpdate({
                 actorName: input.actor.name,

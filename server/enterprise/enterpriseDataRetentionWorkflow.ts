@@ -200,6 +200,7 @@ function defaultRetentionRunId(): string {
 
 export async function runDataRetentionWorkflow<Actor extends DataRetentionActor>(input: {
   actor: Actor;
+  baseSnapshot?: EnterpriseSnapshot;
   dependencies: DataRetentionWorkflowDependencies<Actor>;
   request: RunDataRetentionInput;
 }): Promise<EnterpriseSnapshot> {
@@ -208,12 +209,16 @@ export async function runDataRetentionWorkflow<Actor extends DataRetentionActor>
     input.dependencies.createRetentionRunId?.() ?? defaultRetentionRunId();
 
   const state = await input.dependencies.updateState((stateToUpdate) => {
+    const stateForPlan = {
+      ...stateToUpdate,
+      snapshot: input.baseSnapshot ?? stateToUpdate.snapshot
+    };
     const plan = buildDataRetentionRunPlan({
       actor: input.actor,
       input: input.request,
       now,
       retentionRunId,
-      state: stateToUpdate
+      state: stateForPlan
     });
     const auditEntry = input.dependencies.createAuditLogEntry(
       input.actor,
@@ -226,7 +231,7 @@ export async function runDataRetentionWorkflow<Actor extends DataRetentionActor>
     return applyDataRetentionStatePatch({
       auditEntry,
       plan,
-      state: stateToUpdate
+      state: stateForPlan
     });
   });
 

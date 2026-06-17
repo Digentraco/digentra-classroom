@@ -98,26 +98,29 @@ export function dataExportRequestedAuditMetadata(
 
 export async function runDataExportRequestWorkflow<Actor extends DataExportWorkflowActor>(input: {
   actor: Actor;
+  baseSnapshot?: EnterpriseSnapshot;
   dependencies: DataExportWorkflowDependencies<Actor>;
   request: CreateDataExportRequestInput;
 }): Promise<EnterpriseSnapshot> {
   const currentState = await input.dependencies.loadState();
+  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
   assertDataExportScopeAllowed({
     actor: input.actor,
     assertTenantScoped: input.dependencies.assertTenantScoped,
     request: input.request,
-    snapshot: currentState.snapshot
+    snapshot: baselineSnapshot
   });
 
   const createdAt = input.dependencies.now?.() ?? new Date().toISOString();
   const idSeed =
     input.dependencies.dataExportIdSeed?.() ?? `${Date.now()}_${randomUUID().slice(0, 8)}`;
   const state = await input.dependencies.updateState((stateToUpdate) => {
+    const liveSnapshot = input.baseSnapshot ?? stateToUpdate.snapshot;
     assertDataExportScopeAllowed({
       actor: input.actor,
       assertTenantScoped: input.dependencies.assertTenantScoped,
       request: input.request,
-      snapshot: stateToUpdate.snapshot
+      snapshot: liveSnapshot
     });
 
     const dataExport = buildCompletedDataExport({
@@ -125,7 +128,7 @@ export async function runDataExportRequestWorkflow<Actor extends DataExportWorkf
       createdAt,
       idSeed,
       recordCount: input.dependencies.recordCountForDataExport(
-        stateToUpdate.snapshot,
+        liveSnapshot,
         input.request
       ),
       request: input.request
@@ -149,7 +152,10 @@ export async function runDataExportRequestWorkflow<Actor extends DataExportWorkf
         )
       ],
       dataExport,
-      state: stateToUpdate
+      state: {
+        ...stateToUpdate,
+        snapshot: liveSnapshot
+      }
     });
   });
 

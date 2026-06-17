@@ -41,7 +41,8 @@ export function registerEnterpriseDataGovernanceRoutes(app: Express) {
         success: true,
         snapshot: await createDataExportRequest(
           parsed.data as CreateDataExportRequestInput,
-          actor
+          actor,
+          snapshot
         )
       });
     } catch (error) {
@@ -63,7 +64,11 @@ export function registerEnterpriseDataGovernanceRoutes(app: Express) {
   
       response.status(201).json({
         success: true,
-        snapshot: await runDataRetention(parsed.data as RunDataRetentionInput, actor)
+        snapshot: await runDataRetention(
+          parsed.data as RunDataRetentionInput,
+          actor,
+          snapshot
+        )
       });
     } catch (error) {
       sendRouteError(response, error);
@@ -86,7 +91,8 @@ export function registerEnterpriseDataGovernanceRoutes(app: Express) {
         success: true,
         snapshot: await createDataSubjectRequest(
           parsed.data as CreateDataSubjectRequestInput,
-          actor
+          actor,
+          snapshot
         )
       });
     } catch (error) {
@@ -113,7 +119,8 @@ export function registerEnterpriseDataGovernanceRoutes(app: Express) {
             id: routeParam(request.params.id),
             status: parsed.data.status
           } as UpdateDataSubjectRequestInput,
-          actor
+          actor,
+          snapshot
         )
       });
     } catch (error) {
