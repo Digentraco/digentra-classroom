@@ -41,6 +41,12 @@ const baseChecks = [
     title: "Enterprise database readiness"
   },
   {
+    command: ["run", "verify:enterprise-security-baseline"],
+    name: "enterprise-security-baseline",
+    required: true,
+    title: "Enterprise security baseline and delivery ledger"
+  },
+  {
     command: ["run", "verify:enterprise-production-config"],
     name: "enterprise-production-config",
     required: true,

@@ -27,6 +27,7 @@
     "verify:enterprise-api-contract": "node scripts/contracts/generate-enterprise-api-contract.mjs --check",
     "verify:enterprise-route-auth": "node scripts/verify/enterprise-route-auth-coverage.mjs",
     "verify:enterprise-db": "npm run db:verify",
+    "verify:enterprise-security-baseline": "node scripts/verify/enterprise-security-baseline-contract.mjs",
     "verify:enterprise-production-config": "node scripts/verify/enterprise-production-config-contract.mjs",
     "verify:enterprise-production-config:env": "node scripts/verify/enterprise-production-config-contract.mjs --current-env",
     "verify:cloudflare-deployment": "node scripts/verify/cloudflare-deployment-contract.mjs",

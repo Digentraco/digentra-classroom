@@ -1,0 +1,183 @@
+# Enterprise Delivery Ledger and Security Baseline
+
+Last reviewed: 2026-06-18.
+
+This document is the living enterprise source of truth for Digentra Classroom.
+When a future Codex context starts cold, read this file after `git status` and
+`git log --oneline -8` before choosing the next enterprise slice.
+
+## Update Rule
+
+Every material enterprise change must update this document before commit when it
+changes one of these surfaces:
+
+- Database models, migrations, roles, backup, restore, RLS, data retention, or
+  operational evidence.
+- Backend APIs, AI provider paths, authz/authn, rate limiting, logging,
+  webhooks, or integration boundaries.
+- Web frontend enterprise workflows, tenant controls, accessibility, or data
+  disclosure boundaries.
+- Mobile release identity, native storage, network posture, EAS/App Store/Play
+  readiness, or public runtime config.
+- Cloudflare edge, deployment, CI/CD, secrets, production observability, or
+  incident response.
+- Security baseline references, especially OWASP category changes.
+
+Generated reports under `work/` are evidence outputs. They do not replace this
+ledger because they are ignored build artifacts.
+
+## Current Enterprise Sequence
+
+1. Database and data plane: PostgreSQL is the authoritative enterprise system of
+   record; current work is hardening migrations, RLS, role separation, backup,
+   restore, grant drift, and evidence.
+2. Backend and AI operations: Express APIs, OpenAI/fal.ai provider governance,
+   signed webhooks, budget/rate controls, auditability, and idempotent outbox
+   behavior must become production-grade.
+3. Web frontend: enterprise admin, teacher, launch, trust, AI operations, and
+   governance surfaces must use dense operational UI patterns with reliable
+   states, accessibility, and no hidden demo assumptions.
+4. Mobile: Expo iOS/Android releases must have safe public config, no bundled
+   secrets, hardened native storage/network posture, and store-ready release
+   contracts.
+5. Cloudflare production: Cloudflare remains the front door for DNS, TLS, WAF,
+   CDN, bot/rate protection, Worker routing, security headers, and edge policy.
+   PostgreSQL remains the primary data plane; use Cloudflare Hyperdrive only if
+   API execution later moves into Workers and needs direct Postgres access.
+6. CI/CD, SecOps, and production: readiness gates, audit, deployment evidence,
+   observability, incident response, rollback, backup drills, and procurement
+   trust evidence must be repeatable and reviewable.
+
+## Recent Enterprise Completion Log
+
+| Commit | Area | Enterprise control added |
+| --- | --- | --- |
+| `2802c97` | Mobile | Added the mobile release readiness contract for Expo identity, public config, and secret boundaries. |
+| `9894c83` | AI providers | Added the OpenAI provider adapter so text generation can run through provider governance instead of a demo-only path. |
+| `a792e87` | Database continuity | Added the encrypted logical backup contract with separated backup role, manifest, digest, and AES-256-GCM metadata. |
+| `5d23156` | Database restore | Added the logical restore drill gate for disposable database restore verification. |
+| `a26d205` | Database evidence | Added database operations evidence archival into PostgreSQL operational records. |
+| `88581b9` | Database migrations | Hardened migration dirty-state handling so failed migrations fail closed. |
+| `3b6d93d` | Database migrations | Added unknown migration history drift detection so production cannot hide schema drift. |
+| `d905662` | Database roles | Added production grant drift verification for owner/runtime/migration/backup/restore role separation. |
+
+## Release Gates
+
+These commands are the current enterprise release gates:
+
+- `npm run verify:enterprise-security-baseline`
+- `npm run verify:enterprise`
+- `npm run verify:enterprise:audit` when registry access is available
+- `DATABASE_URL=postgres://... DATABASE_BACKUP_URL=postgres://... DATABASE_RESTORE_URL=postgres://... npm run verify:enterprise:postgres`
+- `DATABASE_BACKUP_URL=postgres://... DATABASE_BACKUP_ENCRYPTION_KEY=... npm run db:backup:encrypted`
+- `DATABASE_RESTORE_URL=postgres://... npm run db:restore-drill`
+- `DATABASE_URL=postgres://... npm run db:archive-ops-evidence`
+- `npm run verify:enterprise-production-config:env` against the actual loaded production environment before promotion
+
+## OWASP Baseline
+
+As of 2026-06-18, the web application baseline uses OWASP Top 10:2025.
+There is no separate OWASP web-app Top 10:2026 baseline used here. The OWASP
+Smart Contract Top 10 : 2026 is tracked only as an out-of-scope trigger because
+Digentra Classroom currently has no Web3 or smart contract surface.
+
+### OWASP Top 10:2025 Web Application Security
+
+| Category | Digentra control intent |
+| --- | --- |
+| A01:2025 - Broken Access Control | Keep route authorization coverage, tenant headers, session requirements, RBAC permission gates, RLS, and production role checks fail closed. |
+| A02:2025 - Security Misconfiguration | Keep `.env.production.example`, Cloudflare Worker config, CORS, security headers, demo-mode blockers, and production env verification under gate. |
+| A03:2025 - Software Supply Chain Failures | Keep `npm audit`, lockfile review, CI integrity, package override review, and CI/CD risk controls in the release path. |
+| A04:2025 - Cryptographic Failures | Keep HTTPS-only origins, encrypted backups, no frontend secrets, signed webhooks, and strict database SSL expectations. |
+| A05:2025 - Injection | Keep schema validation, parameterized PostgreSQL access, route contract generation, and no ad hoc query concatenation at boundaries. |
+| A06:2025 - Insecure Design | Keep threat modeling, this baseline, production topology rules, forward-only migration rollback, and risk register workflows current. |
+| A07:2025 - Authentication Failures | Keep enterprise session enforcement, SSO readiness, invitation acceptance controls, directory sync checks, and demo-session production deny rules. |
+| A08:2025 - Software or Data Integrity Failures | Keep immutable migration checksums, outbox idempotency, backup manifests, artifact evidence, and restore drills. |
+| A09:2025 - Security Logging and Alerting Failures | Keep request ids, structured logs, audit integrity, readiness reports, service health, incident and trust evidence workflows. |
+| A10:2025 - Mishandling of Exceptional Conditions | Keep fail-closed verifier behavior, dirty migration detection, unknown migration drift detection, safe error output, and restore-drill cleanup. |
+
+### OWASP API Security Top 10 2023
+
+| Category | Digentra control intent |
+| --- | --- |
+| API1:2023 - Broken Object Level Authorization | Enforce tenant and object ownership at route, repository, and RLS layers. |
+| API2:2023 - Broken Authentication | Enforce enterprise sessions, SSO bootstrap boundaries, revocation, and production demo denial. |
+| API3:2023 - Broken Object Property Level Authorization | Validate mutation schemas and prevent clients from setting privileged fields. |
+| API4:2023 - Unrestricted Resource Consumption | Keep API rate limits, AI budget controls, outbox pacing, and LLM consumption limits. |
+| API5:2023 - Broken Function Level Authorization | Keep permission gates for every enterprise route and fail verification on role-only shortcuts. |
+| API6:2023 - Unrestricted Access to Sensitive Business Flows | Gate high-impact flows such as generation, exports, roster sync, provider credentials, and policy changes. |
+| API7:2023 - Server Side Request Forgery | Keep outbound integrations allowlisted and never proxy arbitrary URLs through privileged server paths. |
+| API8:2023 - Security Misconfiguration | Keep production config, Cloudflare, CORS, header, and runtime env contracts enforced. |
+| API9:2023 - Improper Inventory Management | Keep generated API coverage and server-only endpoint notes current. |
+| API10:2023 - Unsafe Consumption of APIs | Keep OpenAI, fal.ai, IdP, LMS, and webhook integrations schema-validated, signed where applicable, and isolated from client secrets. |
+
+### OWASP Mobile Top 10 2024
+
+| Category | Digentra control intent |
+| --- | --- |
+| M1:2024 - Improper Credential Usage | No secrets in Expo public config, mobile bundles, or client storage. |
+| M2:2024 - Inadequate Supply Chain Security | Keep lockfile, Expo/EAS dependency review, audit, and native package scrutiny in release. |
+| M3:2024 - Insecure Authentication/Authorization | Mobile calls must use the same enterprise session, tenant, and permission model as web. |
+| M4:2024 - Insufficient Input/Output Validation | Keep shared schemas and safe rendering for mobile input and generated AI output. |
+| M5:2024 - Insecure Communication | Require HTTPS API origins and reject local/demo origins for production releases. |
+| M6:2024 - Inadequate Privacy Controls | Keep export policy, DSR, retention, legal/privacy, and audit controls visible and gated. |
+| M7:2024 - Insufficient Binary Protections | Track production EAS profiles, release channels, signing, and store distribution readiness before launch. |
+| M8:2024 - Security Misconfiguration | Keep mobile release contract tied to `app.json`, `eas.json`, and production env expectations. |
+| M9:2024 - Insecure Data Storage | Do not store provider secrets or sensitive tenant data in AsyncStorage; add secure native storage before sensitive offline support. |
+| M10:2024 - Insufficient Cryptography | Use platform TLS, signed callbacks, encrypted backups server-side, and vetted native crypto if mobile encryption is later needed. |
+
+### OWASP Top 10 for Large Language Model Applications 2025
+
+| Category | Digentra control intent |
+| --- | --- |
+| LLM01:2025 - Prompt Injection | Keep AI policy preflight, prompt boundaries, teacher review, and generated output governance. |
+| LLM02:2025 - Sensitive Information Disclosure | Keep secrets server-side, redact logs, avoid sending private tenant data unless explicitly required, and audit provider payloads. |
+| LLM03:2025 - Supply Chain | Keep provider adapters explicit, SDK dependencies audited, and generated media/text providers governed. |
+| LLM04:2025 - Data and Model Poisoning | Treat imported content, standards, prompts, and future RAG corpora as untrusted inputs with provenance. |
+| LLM05:2025 - Improper Output Handling | Validate generated output before storage/rendering and keep unsafe output from triggering privileged actions. |
+| LLM06:2025 - Excessive Agency | Keep AI jobs behind explicit user actions, policy gates, outbox controls, and no autonomous privileged tool execution. |
+| LLM07:2025 - System Prompt Leakage | Do not expose system prompts, provider secrets, policy internals, or private runbook data to clients. |
+| LLM08:2025 - Vector and Embedding Weaknesses | If RAG/vector search is added, require tenant partitioning, provenance, poisoning checks, and retrieval authorization. |
+| LLM09:2025 - Misinformation | Keep teacher review, standards alignment, safety evaluations, and traceable generation metadata. |
+| LLM10:2025 - Unbounded Consumption | Keep rate limits, AI budgets, provider order controls, timeout behavior, and outbox throttling. |
+
+### OWASP Top 10 CI/CD Security Risks
+
+| Category | Digentra control intent |
+| --- | --- |
+| CICD-SEC-1 - Insufficient Flow Control Mechanisms | Require readiness gates before promotion and avoid bypassable manual deploy paths. |
+| CICD-SEC-2 - Inadequate Identity and Access Management | Use least-privilege CI secrets, scoped deploy credentials, and protected environment approvals. |
+| CICD-SEC-3 - Dependency Chain Abuse | Audit dependencies, review lockfile changes, and pin trusted package manager behavior. |
+| CICD-SEC-4 - Poisoned Pipeline Execution | Treat workflow changes as sensitive and review scripts that execute remote or generated code. |
+| CICD-SEC-5 - Insufficient PBAC | Separate build, migration, backup, restore, and deploy permissions. |
+| CICD-SEC-6 - Insufficient Credential Hygiene | Keep secrets out of source, public Expo config, logs, generated reports, and local commits. |
+| CICD-SEC-7 - Insecure System Configuration | Keep CI, Cloudflare, database, and EAS production configuration checked by contract scripts. |
+| CICD-SEC-8 - Ungoverned Usage of 3rd Party Services | Track OpenAI, fal.ai, Cloudflare, Expo/EAS, LMS, IdP, and email/SMS providers under explicit governance. |
+| CICD-SEC-9 - Improper Artifact Integrity Validation | Preserve migration checksums, backup manifests, restore evidence, and deploy artifact provenance. |
+| CICD-SEC-10 - Insufficient Logging and Visibility | Upload or archive readiness reports, audit evidence, restore drills, and incident records. |
+
+## Out-of-Scope Trigger
+
+OWASP Smart Contract Top 10 : 2026 is not an active control surface because the
+current product has no smart contracts, wallets, tokens, chain indexing, or
+on-chain transaction signing. If any Web3 feature is introduced, add a Web3
+security section, smart contract dependency inventory, testnet/mainnet release
+policy, audit requirement, key-management model, and a dedicated verification
+gate before implementation proceeds.
+
+## Next Enterprise Backlog
+
+- Database: exercise production grant drift against disposable separated roles,
+  add DB observability snapshots, define retention/DSR execution semantics, and
+  add load/performance gates for critical tenant queries.
+- Backend: deepen API object-level authorization tests, webhook replay defense,
+  provider credential rotation, idempotency keys, integration allowlists, and
+  security error handling.
+- Web frontend: harden enterprise operations screens for loading/error/empty
+  states, accessibility, sensitive-data redaction, and admin workflow review.
+- Mobile: add mobile-specific secure storage policy, production auth flow tests,
+  network failure states, and store release evidence.
+- Cloudflare: add WAF/rate-limit policy documentation, Worker preview smoke,
+  Hyperdrive decision record, and deployment provenance.
+- CI/CD and SecOps: add SAST/secret scan hooks where available, artifact signing
+  policy, SBOM/dependency evidence, incident drill, and security review checklist.

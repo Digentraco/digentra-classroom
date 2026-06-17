@@ -70,6 +70,11 @@ Production deployments must satisfy `.env.production.example`:
   env templates without requiring real secrets.
 - `npm run verify:enterprise-production-config:env` checks the currently loaded
   production environment and rejects placeholder secret values.
+- `npm run verify:enterprise-security-baseline` checks
+  `docs/enterprise-security-baseline.md`, the current OWASP coverage baseline,
+  the enterprise delivery ledger, and the continuity rule that must be updated
+  before material database, backend, frontend, mobile, Cloudflare, or CI/CD
+  changes are committed.
 - `npm run verify:cloudflare-deployment` checks `wrangler.jsonc`,
   `cloudflare/edge-router.ts`, this deployment runbook, and CI wiring.
 - `npm run verify:mobile-release` checks Expo/EAS mobile release identity,

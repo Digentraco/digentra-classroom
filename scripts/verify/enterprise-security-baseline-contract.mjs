@@ -1,0 +1,201 @@
+import fs from "node:fs/promises";
+import path from "node:path";
+
+const rootDir = process.cwd();
+const docPath = path.join(rootDir, "docs", "enterprise-security-baseline.md");
+const packagePath = path.join(rootDir, "package.json");
+const readinessPath = path.join(rootDir, "scripts", "verify", "enterprise-production-readiness.mjs");
+const deploymentDocPath = path.join(rootDir, "docs", "enterprise-deployment.md");
+const reportPath = path.join(rootDir, "work", "enterprise-security-baseline-contract-report.json");
+
+const docRequiredTokens = [
+  "Enterprise Delivery Ledger and Security Baseline",
+  "Last reviewed: 2026-06-18.",
+  "Update Rule",
+  "Current Enterprise Sequence",
+  "Recent Enterprise Completion Log",
+  "`2802c97`",
+  "`9894c83`",
+  "`a792e87`",
+  "`5d23156`",
+  "`a26d205`",
+  "`88581b9`",
+  "`3b6d93d`",
+  "`d905662`",
+  "Release Gates",
+  "npm run verify:enterprise-security-baseline",
+  "npm run verify:enterprise",
+  "npm run verify:enterprise:postgres",
+  "OWASP Baseline",
+  "OWASP Top 10:2025",
+  "A01:2025 - Broken Access Control",
+  "A10:2025 - Mishandling of Exceptional Conditions",
+  "OWASP API Security Top 10 2023",
+  "API1:2023 - Broken Object Level Authorization",
+  "API10:2023 - Unsafe Consumption of APIs",
+  "OWASP Mobile Top 10 2024",
+  "M1:2024 - Improper Credential Usage",
+  "M10:2024 - Insufficient Cryptography",
+  "OWASP Top 10 for Large Language Model Applications 2025",
+  "LLM01:2025 - Prompt Injection",
+  "LLM10:2025 - Unbounded Consumption",
+  "OWASP Top 10 CI/CD Security Risks",
+  "CICD-SEC-1 - Insufficient Flow Control Mechanisms",
+  "CICD-SEC-10 - Insufficient Logging and Visibility",
+  "OWASP Smart Contract Top 10 : 2026",
+  "out-of-scope trigger",
+  "Database and data plane",
+  "Backend and AI operations",
+  "Web frontend",
+  "Mobile",
+  "Cloudflare production",
+  "CI/CD, SecOps, and production",
+  "Next Enterprise Backlog"
+];
+
+const packageRequiredScripts = new Map([
+  [
+    "verify:enterprise-security-baseline",
+    "node scripts/verify/enterprise-security-baseline-contract.mjs"
+  ]
+]);
+
+function missingTokens(contents, tokens) {
+  return tokens.filter((token) => !contents.includes(token));
+}
+
+function pushResult(results, name, title, passed, details = {}) {
+  results.push({
+    details,
+    name,
+    status: passed ? "passed" : "failed",
+    title
+  });
+}
+
+async function readText(filePath) {
+  try {
+    return await fs.readFile(filePath, "utf8");
+  } catch (error) {
+    if (error && error.code === "ENOENT") {
+      return undefined;
+    }
+
+    throw error;
+  }
+}
+
+async function main() {
+  await fs.mkdir(path.dirname(reportPath), { recursive: true });
+
+  const [doc, packageJson, readiness, deploymentDoc] = await Promise.all([
+    readText(docPath),
+    readText(packagePath),
+    readText(readinessPath),
+    readText(deploymentDocPath)
+  ]);
+
+  const results = [];
+
+  pushResult(results, "baseline-doc-exists", "Enterprise security baseline document exists", Boolean(doc), {
+    path: docPath
+  });
+
+  if (doc) {
+    const missing = missingTokens(doc, docRequiredTokens);
+
+    pushResult(
+      results,
+      "baseline-doc-required-content",
+      "Enterprise security baseline documents continuity, gates, OWASP, and platform scope",
+      missing.length === 0,
+      { missing }
+    );
+  }
+
+  let parsedPackage;
+
+  if (packageJson) {
+    parsedPackage = JSON.parse(packageJson);
+  }
+
+  for (const [scriptName, expectedCommand] of packageRequiredScripts) {
+    const actualCommand = parsedPackage?.scripts?.[scriptName];
+
+    pushResult(
+      results,
+      `package-script-${scriptName}`,
+      `package.json exposes ${scriptName}`,
+      actualCommand === expectedCommand,
+      {
+        actualCommand,
+        expectedCommand
+      }
+    );
+  }
+
+  pushResult(
+    results,
+    "production-readiness-requires-baseline",
+    "Production readiness gate runs the enterprise security baseline contract",
+    Boolean(
+      readiness?.includes("verify:enterprise-security-baseline") &&
+        readiness.includes("enterprise-security-baseline")
+    ),
+    {
+      path: readinessPath
+    }
+  );
+
+  pushResult(
+    results,
+    "deployment-doc-links-baseline",
+    "Enterprise deployment runbook references the baseline gate",
+    Boolean(
+      deploymentDoc?.includes("docs/enterprise-security-baseline.md") &&
+        deploymentDoc.includes("verify:enterprise-security-baseline")
+    ),
+    {
+      path: deploymentDocPath
+    }
+  );
+
+  const failed = results.filter((result) => result.status !== "passed");
+  const report = {
+    generatedAt: new Date().toISOString(),
+    ok: failed.length === 0,
+    reportPath,
+    results,
+    summary: {
+      failed: failed.length,
+      passed: results.length - failed.length,
+      total: results.length
+    }
+  };
+
+  await fs.writeFile(reportPath, `${JSON.stringify(report, null, 2)}\n`, "utf8");
+
+  console.log(
+    JSON.stringify(
+      {
+        ok: report.ok,
+        reportPath,
+        checks: results.map((result) => ({
+          name: result.name,
+          status: result.status
+        }))
+      },
+      null,
+      2
+    )
+  );
+
+  if (!report.ok) {
+    process.exitCode = 1;
+  }
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});
