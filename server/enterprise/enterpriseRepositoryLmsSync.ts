@@ -14,7 +14,7 @@ import {
   loadState,
   updateState
 } from "./enterpriseRepositoryKernel";
-import { maybeMirrorEnterpriseOperationalSnapshotToPostgres } from "./enterprisePostgresOperationalRecords";
+import { maybeMirrorEnterpriseLearningSnapshotToPostgres } from "./enterprisePostgresLearningWrites";
 
 export async function syncAssignmentToLms(
   input: SyncAssignmentToLmsInput,
@@ -31,7 +31,7 @@ export async function syncAssignmentToLms(
     request: input
   });
 
-  return maybeMirrorEnterpriseOperationalSnapshotToPostgres(snapshot);
+  return maybeMirrorEnterpriseLearningSnapshotToPostgres(snapshot);
 }
 
 export async function retryLmsSyncRun(
@@ -49,5 +49,5 @@ export async function retryLmsSyncRun(
     request: input
   });
 
-  return maybeMirrorEnterpriseOperationalSnapshotToPostgres(snapshot);
+  return maybeMirrorEnterpriseLearningSnapshotToPostgres(snapshot);
 }

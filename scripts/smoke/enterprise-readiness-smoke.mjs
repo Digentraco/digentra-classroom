@@ -228,6 +228,12 @@ const gates = [
     name: "learning-lifecycle",
     script: "smoke:enterprise-learning-lifecycle",
     title: "Assignment, student submission, and review lifecycle"
+  },
+  {
+    category: "delivery",
+    name: "template-assignment-lineage",
+    script: "smoke:enterprise-template-assignment-lineage",
+    title: "Template assignment lineage and LMS sync"
   }
 ];
 

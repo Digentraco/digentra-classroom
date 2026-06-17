@@ -55,6 +55,11 @@ import {
   maybeMirrorEnterpriseLearningResultToPostgres,
   maybeMirrorEnterpriseLearningSnapshotToPostgres
 } from "./enterprisePostgresLearningWrites";
+import {
+  getPostgresEnterpriseAuditLog,
+  getPostgresEnterpriseSnapshot
+} from "./enterprisePostgresReadModels";
+import { shouldUsePostgresEnterpriseState } from "./enterpriseRuntimeBackend";
 
 export async function createAssignmentFromTemplate(
   input: TemplateAssignmentPipelineInput,
@@ -94,6 +99,25 @@ function buildTemplateLineageReport(
   });
 }
 
+async function loadTemplateLineageState(): Promise<EnterpriseStateFile> {
+  const state = await loadState();
+
+  if (!shouldUsePostgresEnterpriseState()) {
+    return state;
+  }
+
+  const [snapshot, auditLog] = await Promise.all([
+    getPostgresEnterpriseSnapshot(state.snapshot),
+    getPostgresEnterpriseAuditLog(state.snapshot)
+  ]);
+
+  return {
+    ...state,
+    auditLog,
+    snapshot
+  };
+}
+
 export async function getTemplateLineageReport(
   templateId: string,
   actor: EnterpriseActor
@@ -104,7 +128,7 @@ export async function getTemplateLineageReport(
       assertTenantScoped,
       captureTemplateVersion,
       isTemplateVisibleToActor,
-      loadState,
+      loadState: loadTemplateLineageState,
       templateVersionId
     },
     templateId
