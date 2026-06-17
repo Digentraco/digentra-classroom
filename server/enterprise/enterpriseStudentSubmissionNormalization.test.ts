@@ -392,6 +392,79 @@ describe("enterprise student submission normalization", () => {
     );
   });
 
+  it("uses authoritative base snapshot when file state is stale during submission creation", async () => {
+    const actor = {
+      id: "student_unit",
+      name: "Student Unit",
+      roles: ["student" as const],
+      tenantId: "tenant_unit"
+    };
+    const decision = allowedPolicyDecision();
+    const staleState = workflowState({
+      assignments: [
+        assignment({
+          deliveryStatus: "closed",
+          status: "closed",
+          studentVisible: false
+        })
+      ],
+      studentSubmissions: [],
+      students: []
+    });
+    const authoritativeSnapshot = workflowState().snapshot;
+
+    const result = await runStudentSubmissionCreationWorkflow({
+      actor,
+      baseSnapshot: authoritativeSnapshot,
+      dependencies: {
+        applyPolicyDecision: vi.fn(async () => decision),
+        assertPolicyAllowed: vi.fn(),
+        assertTenantScoped: vi.fn(),
+        createAuditLogEntry: vi.fn(
+          (
+            auditActor: typeof actor,
+            action: AuditAction,
+            entityType: AuditLogEntry["entityType"],
+            entityId?: string,
+            metadata?: AuditLogEntry["metadata"]
+          ): AuditLogEntry => ({
+            action,
+            actorId: auditActor.id,
+            actorName: auditActor.name,
+            actorRoles: auditActor.roles,
+            createdAt: now.toISOString(),
+            entityId,
+            entityType,
+            id: "audit_submission_authoritative",
+            metadata,
+            tenantId: auditActor.tenantId
+          })
+        ),
+        loadState: vi.fn(async () => staleState),
+        submissionIdFactory: vi.fn(() => "submission_authoritative"),
+        updateState: vi.fn(async (mutator) => mutator(staleState))
+      },
+      request: {
+        assignmentId: "assignment_unit",
+        responseText: " Authoritative response ",
+        studentId: "student_unit"
+      }
+    });
+
+    expect(result.studentSubmissions[0]).toMatchObject({
+      assignmentId: "assignment_unit",
+      id: "submission_authoritative",
+      responseText: "Authoritative response",
+      status: "submitted",
+      studentId: "student_unit"
+    });
+    expect(result.assignments[0]).toMatchObject({
+      id: "assignment_unit",
+      status: "assigned",
+      studentVisible: true
+    });
+  });
+
   it("builds reviewed submissions with rubric totals and audit metadata", () => {
     const assignmentWithRubric = assignment({
       rubric: {
@@ -565,5 +638,79 @@ describe("enterprise student submission normalization", () => {
         submissionId: "submission_unit"
       }
     );
+  });
+
+  it("uses authoritative base snapshot when file state is stale during submission review", async () => {
+    const actor = {
+      id: "teacher_unit",
+      name: "Teacher Unit",
+      roles: ["teacher" as const],
+      tenantId: "tenant_unit"
+    };
+    const existingSubmission = submission({
+      classroomId: "classroom_unit",
+      responseText: "Student response",
+      status: "submitted",
+      studentName: "Student Unit",
+      submittedAt: "2026-06-14T10:00:00.000Z",
+      tenantId: "tenant_unit"
+    });
+    const staleState = workflowState({
+      assignments: [],
+      classrooms: [],
+      studentSubmissions: []
+    });
+    const authoritativeSnapshot = workflowState({
+      studentSubmissions: [existingSubmission]
+    }).snapshot;
+
+    const result = await runStudentSubmissionReviewWorkflow({
+      actor,
+      baseSnapshot: authoritativeSnapshot,
+      dependencies: {
+        assertTenantScoped: vi.fn(),
+        createAuditLogEntry: vi.fn(
+          (
+            auditActor: typeof actor,
+            action: AuditAction,
+            entityType: AuditLogEntry["entityType"],
+            entityId?: string,
+            metadata?: AuditLogEntry["metadata"]
+          ): AuditLogEntry => ({
+            action,
+            actorId: auditActor.id,
+            actorName: auditActor.name,
+            actorRoles: auditActor.roles,
+            createdAt: now.toISOString(),
+            entityId,
+            entityType,
+            id: "audit_submission_review_authoritative",
+            metadata,
+            tenantId: auditActor.tenantId
+          })
+        ),
+        loadState: vi.fn(async () => staleState),
+        updateState: vi.fn(async (mutator) => mutator(staleState))
+      },
+      request: {
+        feedback: " Nice work ",
+        maxScore: 10,
+        returnToStudent: true,
+        score: 9,
+        submissionId: "submission_unit"
+      }
+    });
+
+    expect(result.studentSubmissions[0]).toMatchObject({
+      feedback: "Nice work",
+      id: "submission_unit",
+      returnedAt: now.toISOString(),
+      score: 9,
+      status: "returned"
+    });
+    expect(result.assignments[0]).toMatchObject({
+      id: "assignment_unit",
+      studentCompletionRate: 0.04
+    });
   });
 });

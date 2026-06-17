@@ -178,11 +178,13 @@ export async function runAssignmentRubricUpsertWorkflow<
   Actor extends AssignmentRubricUpsertActor
 >(input: {
   actor: Actor;
+  baseSnapshot?: EnterpriseSnapshot;
   dependencies: AssignmentRubricUpsertWorkflowDependencies<Actor>;
   request: UpsertAssignmentRubricInput;
 }): Promise<EnterpriseSnapshot> {
   const currentState = await input.dependencies.loadState();
-  const assignment = currentState.snapshot.assignments.find(
+  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  const assignment = baselineSnapshot.assignments.find(
     (item) => item.id === input.request.assignmentId
   );
 
@@ -194,12 +196,12 @@ export async function runAssignmentRubricUpsertWorkflow<
   assertAssignmentRubricUpsertAllowed({
     actor: input.actor,
     assignment,
-    snapshot: currentState.snapshot
+    snapshot: baselineSnapshot
   });
 
   const requestedStandardIds = assignmentRubricRequestedStandardIds(input.request);
   assertKnownAssignmentRubricStandards({
-    curriculumStandards: currentState.snapshot.curriculumStandards,
+    curriculumStandards: baselineSnapshot.curriculumStandards,
     requestedStandardIds
   });
 
@@ -207,7 +209,15 @@ export async function runAssignmentRubricUpsertWorkflow<
   let savedRubric: AssignmentRubric | undefined;
 
   const state = await input.dependencies.updateState((stateToUpdate) => {
-    const liveAssignment = stateToUpdate.snapshot.assignments.find(
+    const liveSnapshot = input.baseSnapshot
+      ? {
+          ...stateToUpdate.snapshot,
+          assignments: input.baseSnapshot.assignments,
+          classrooms: input.baseSnapshot.classrooms,
+          curriculumStandards: input.baseSnapshot.curriculumStandards
+        }
+      : stateToUpdate.snapshot;
+    const liveAssignment = liveSnapshot.assignments.find(
       (item) => item.id === input.request.assignmentId
     );
 
@@ -219,10 +229,10 @@ export async function runAssignmentRubricUpsertWorkflow<
     assertAssignmentRubricUpsertAllowed({
       actor: input.actor,
       assignment: liveAssignment,
-      snapshot: stateToUpdate.snapshot
+      snapshot: liveSnapshot
     });
     assertKnownAssignmentRubricStandards({
-      curriculumStandards: stateToUpdate.snapshot.curriculumStandards,
+      curriculumStandards: liveSnapshot.curriculumStandards,
       requestedStandardIds
     });
 
@@ -250,7 +260,10 @@ export async function runAssignmentRubricUpsertWorkflow<
         )
       ],
       rubric,
-      state: stateToUpdate
+      state: {
+        ...stateToUpdate,
+        snapshot: liveSnapshot
+      }
     });
   });
 

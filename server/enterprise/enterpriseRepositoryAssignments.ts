@@ -46,10 +46,12 @@ import { maybeMirrorEnterpriseLearningSnapshotToPostgres } from "./enterprisePos
 
 export async function createStudentSubmission(
   input: CreateStudentSubmissionInput,
-  actor: EnterpriseActor
+  actor: EnterpriseActor,
+  baseSnapshot?: EnterpriseSnapshot
 ): Promise<EnterpriseSnapshot> {
   const snapshot = await runStudentSubmissionCreationWorkflow({
     actor,
+    baseSnapshot,
     dependencies: {
       applyPolicyDecision,
       assertPolicyAllowed,
@@ -67,10 +69,12 @@ export async function createStudentSubmission(
 
 export async function reviewStudentSubmission(
   input: ReviewStudentSubmissionInput,
-  actor: EnterpriseActor
+  actor: EnterpriseActor,
+  baseSnapshot?: EnterpriseSnapshot
 ): Promise<EnterpriseSnapshot> {
   const snapshot = await runStudentSubmissionReviewWorkflow({
     actor,
+    baseSnapshot,
     dependencies: {
       assertTenantScoped,
       createAuditLogEntry,
@@ -85,10 +89,12 @@ export async function reviewStudentSubmission(
 
 export async function upsertAssignmentRubric(
   input: UpsertAssignmentRubricInput,
-  actor: EnterpriseActor
+  actor: EnterpriseActor,
+  baseSnapshot?: EnterpriseSnapshot
 ): Promise<EnterpriseSnapshot> {
   const snapshot = await runAssignmentRubricUpsertWorkflow({
     actor,
+    baseSnapshot,
     dependencies: {
       assertTenantScoped,
       createAuditLogEntry,

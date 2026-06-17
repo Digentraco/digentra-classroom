@@ -284,12 +284,14 @@ export async function runStudentSubmissionCreationWorkflow<
   Actor extends StudentSubmissionActorContext
 >(input: {
   actor: Actor;
+  baseSnapshot?: EnterpriseSnapshot;
   dependencies: StudentSubmissionCreationWorkflowDependencies<Actor>;
   request: CreateStudentSubmissionInput;
 }): Promise<EnterpriseSnapshot> {
   const currentState = await input.dependencies.loadState();
-  const student = currentState.snapshot.students.find((item) => item.id === input.request.studentId);
-  const assignment = currentState.snapshot.assignments.find(
+  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  const student = baselineSnapshot.students.find((item) => item.id === input.request.studentId);
+  const assignment = baselineSnapshot.assignments.find(
     (item) => item.id === input.request.assignmentId
   );
   const source = assertStudentSubmissionSource({ assignment, student });
@@ -297,7 +299,7 @@ export async function runStudentSubmissionCreationWorkflow<
   input.dependencies.assertTenantScoped(input.actor, source.student.tenantId);
   input.dependencies.assertTenantScoped(input.actor, source.assignment.tenantId);
 
-  const classroom = currentState.snapshot.classrooms.find(
+  const classroom = baselineSnapshot.classrooms.find(
     (item) => item.id === source.assignment.classroomId
   );
   assertStudentSubmissionAllowed({
@@ -320,10 +322,19 @@ export async function runStudentSubmissionCreationWorkflow<
 
   const now = new Date().toISOString();
   const state = await input.dependencies.updateState((stateToUpdate) => {
-    const latestStudent = stateToUpdate.snapshot.students.find(
+    const liveSnapshot = input.baseSnapshot
+      ? {
+          ...stateToUpdate.snapshot,
+          assignments: input.baseSnapshot.assignments,
+          classrooms: input.baseSnapshot.classrooms,
+          studentSubmissions: input.baseSnapshot.studentSubmissions,
+          students: input.baseSnapshot.students
+        }
+      : stateToUpdate.snapshot;
+    const latestStudent = liveSnapshot.students.find(
       (item) => item.id === input.request.studentId
     );
-    const latestAssignment = stateToUpdate.snapshot.assignments.find(
+    const latestAssignment = liveSnapshot.assignments.find(
       (item) => item.id === input.request.assignmentId
     );
     const latestSource = assertStudentSubmissionSource({
@@ -334,7 +345,7 @@ export async function runStudentSubmissionCreationWorkflow<
     input.dependencies.assertTenantScoped(input.actor, latestSource.student.tenantId);
     input.dependencies.assertTenantScoped(input.actor, latestSource.assignment.tenantId);
 
-    const latestClassroom = stateToUpdate.snapshot.classrooms.find(
+    const latestClassroom = liveSnapshot.classrooms.find(
       (item) => item.id === latestSource.assignment.classroomId
     );
     assertStudentSubmissionAllowed({
@@ -347,7 +358,7 @@ export async function runStudentSubmissionCreationWorkflow<
     });
     assertAssignmentOpenForStudentSubmission(latestSource);
 
-    const existingSubmission = stateToUpdate.snapshot.studentSubmissions.find(
+    const existingSubmission = liveSnapshot.studentSubmissions.find(
       (submission) =>
         submission.assignmentId === latestSource.assignment.id &&
         submission.studentId === latestSource.student.id
@@ -365,7 +376,7 @@ export async function runStudentSubmissionCreationWorkflow<
       ...stateToUpdate,
       snapshot: applyStudentSubmissionSnapshotPatch({
         existingSubmission,
-        snapshot: stateToUpdate.snapshot,
+        snapshot: liveSnapshot,
         submission
       }),
       auditLog: [
@@ -484,11 +495,13 @@ export async function runStudentSubmissionReviewWorkflow<
   Actor extends StudentSubmissionActorContext
 >(input: {
   actor: Actor;
+  baseSnapshot?: EnterpriseSnapshot;
   dependencies: StudentSubmissionReviewWorkflowDependencies<Actor>;
   request: ReviewStudentSubmissionInput;
 }): Promise<EnterpriseSnapshot> {
   const currentState = await input.dependencies.loadState();
-  const submission = currentState.snapshot.studentSubmissions.find(
+  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  const submission = baselineSnapshot.studentSubmissions.find(
     (item) => item.id === input.request.submissionId
   );
 
@@ -500,7 +513,16 @@ export async function runStudentSubmissionReviewWorkflow<
 
   const now = new Date().toISOString();
   const state = await input.dependencies.updateState((stateToUpdate) => {
-    const latestSubmission = stateToUpdate.snapshot.studentSubmissions.find(
+    const liveSnapshot = input.baseSnapshot
+      ? {
+          ...stateToUpdate.snapshot,
+          assignments: input.baseSnapshot.assignments,
+          classrooms: input.baseSnapshot.classrooms,
+          studentSubmissions: input.baseSnapshot.studentSubmissions,
+          students: input.baseSnapshot.students
+        }
+      : stateToUpdate.snapshot;
+    const latestSubmission = liveSnapshot.studentSubmissions.find(
       (item) => item.id === input.request.submissionId
     );
 
@@ -510,11 +532,11 @@ export async function runStudentSubmissionReviewWorkflow<
 
     input.dependencies.assertTenantScoped(input.actor, latestSubmission.tenantId);
 
-    const assignment = stateToUpdate.snapshot.assignments.find(
+    const assignment = liveSnapshot.assignments.find(
       (item) => item.id === latestSubmission.assignmentId
     );
     const classroom = assignment
-      ? stateToUpdate.snapshot.classrooms.find((item) => item.id === assignment.classroomId)
+      ? liveSnapshot.classrooms.find((item) => item.id === assignment.classroomId)
       : undefined;
     const reviewSource = assertStudentSubmissionReviewSource({
       actor: input.actor,
@@ -534,7 +556,7 @@ export async function runStudentSubmissionReviewWorkflow<
       ...stateToUpdate,
       snapshot: applyStudentSubmissionSnapshotPatch({
         existingSubmission: latestSubmission,
-        snapshot: stateToUpdate.snapshot,
+        snapshot: liveSnapshot,
         submission: nextSubmission
       }),
       auditLog: [

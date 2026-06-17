@@ -354,7 +354,8 @@ export function registerEnterpriseLearningOperationsRoutes(app: Express) {
         success: true,
         snapshot: await syncAssignmentToLms(
           { assignmentId, integrationId: parsed.data.integrationId },
-          actor
+          actor,
+          snapshot
         )
       });
     } catch (error) {
@@ -381,7 +382,8 @@ export function registerEnterpriseLearningOperationsRoutes(app: Express) {
             runId: routeParam(request.params.id),
             integrationId: parsed.data.integrationId
           },
-          actor
+          actor,
+          snapshot
         )
       });
     } catch (error) {
@@ -476,7 +478,8 @@ export function registerEnterpriseLearningOperationsRoutes(app: Express) {
             assignmentId,
             ...parsed.data
           } as UpsertAssignmentRubricInput,
-          actor
+          actor,
+          snapshot
         )
       });
     } catch (error) {
@@ -508,7 +511,8 @@ export function registerEnterpriseLearningOperationsRoutes(app: Express) {
             assignmentId,
             ...parsed.data
           } as CreateStudentSubmissionInput,
-          actor
+          actor,
+          snapshot
         )
       });
     } catch (error) {
@@ -556,7 +560,8 @@ export function registerEnterpriseLearningOperationsRoutes(app: Express) {
             submissionId,
             ...parsed.data
           } as ReviewStudentSubmissionInput,
-          actor
+          actor,
+          snapshot
         )
       });
     } catch (error) {

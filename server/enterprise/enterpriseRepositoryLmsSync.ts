@@ -18,10 +18,12 @@ import { maybeMirrorEnterpriseLearningSnapshotToPostgres } from "./enterprisePos
 
 export async function syncAssignmentToLms(
   input: SyncAssignmentToLmsInput,
-  actor: EnterpriseActor
+  actor: EnterpriseActor,
+  baseSnapshot?: EnterpriseSnapshot
 ): Promise<EnterpriseSnapshot> {
   const snapshot = await runAssignmentLmsSyncWorkflow({
     actor,
+    baseSnapshot,
     dependencies: {
       assertTenantScoped,
       createAuditLogEntry,
@@ -36,10 +38,12 @@ export async function syncAssignmentToLms(
 
 export async function retryLmsSyncRun(
   input: RetryLmsSyncRunInput,
-  actor: EnterpriseActor
+  actor: EnterpriseActor,
+  baseSnapshot?: EnterpriseSnapshot
 ): Promise<EnterpriseSnapshot> {
   const snapshot = await runLmsSyncRetryWorkflow({
     actor,
+    baseSnapshot,
     dependencies: {
       assertTenantScoped,
       createAuditLogEntry,

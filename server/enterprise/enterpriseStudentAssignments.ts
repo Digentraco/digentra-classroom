@@ -85,11 +85,13 @@ export async function runStudentAssignmentsReadWorkflow<
   Actor extends StudentAssignmentsActor
 >(input: {
   actor: Actor;
+  baseSnapshot?: EnterpriseSnapshot;
   dependencies: StudentAssignmentsWorkflowDependencies<Actor>;
   studentId: string;
 }): Promise<Assignment[]> {
   const currentState = await input.dependencies.loadState();
-  const student = currentState.snapshot.students.find((item) => item.id === input.studentId);
+  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  const student = baselineSnapshot.students.find((item) => item.id === input.studentId);
 
   if (!student) {
     throw new EnterpriseRepositoryError(404, "Student account was not found.");
@@ -103,7 +105,7 @@ export async function runStudentAssignmentsReadWorkflow<
 
   assertStudentAssignmentReadScope({
     actor: input.actor,
-    snapshot: currentState.snapshot,
+    snapshot: baselineSnapshot,
     student
   });
 
@@ -117,7 +119,15 @@ export async function runStudentAssignmentsReadWorkflow<
 
   let readableAssignments: Assignment[] | undefined;
   await input.dependencies.updateState((stateToUpdate) => {
-    const liveStudent = stateToUpdate.snapshot.students.find((item) => item.id === input.studentId);
+    const liveSnapshot = input.baseSnapshot
+      ? {
+          ...stateToUpdate.snapshot,
+          assignments: input.baseSnapshot.assignments,
+          classrooms: input.baseSnapshot.classrooms,
+          students: input.baseSnapshot.students
+        }
+      : stateToUpdate.snapshot;
+    const liveStudent = liveSnapshot.students.find((item) => item.id === input.studentId);
 
     if (!liveStudent) {
       throw new EnterpriseRepositoryError(404, "Student account was not found.");
@@ -131,13 +141,14 @@ export async function runStudentAssignmentsReadWorkflow<
 
     assertStudentAssignmentReadScope({
       actor: input.actor,
-      snapshot: stateToUpdate.snapshot,
+      snapshot: liveSnapshot,
       student: liveStudent
     });
-    readableAssignments = visibleAssignmentsForStudent(stateToUpdate.snapshot, liveStudent);
+    readableAssignments = visibleAssignmentsForStudent(liveSnapshot, liveStudent);
 
     return {
       ...stateToUpdate,
+      snapshot: liveSnapshot,
       auditLog: [
         input.dependencies.createAuditLogEntry(
           input.actor,

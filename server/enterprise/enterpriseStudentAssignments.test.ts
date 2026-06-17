@@ -198,6 +198,33 @@ describe("enterprise student assignments read workflow", () => {
     });
   });
 
+  it("uses authoritative base snapshot when file state is stale during reads", async () => {
+    const staleStateRef = {
+      state: stateFile({
+        assignments: [],
+        classrooms: [],
+        students: []
+      })
+    };
+    const workflowDependencies = dependencies(staleStateRef);
+
+    const result = await runStudentAssignmentsReadWorkflow({
+      actor: actor(),
+      baseSnapshot: stateFile().snapshot,
+      dependencies: workflowDependencies,
+      studentId: "student_unit"
+    });
+
+    expect(result.map((item) => item.id)).toEqual(["assignment_unit"]);
+    expect(staleStateRef.state.auditLog[0]).toMatchObject({
+      action: "student.assignments.read",
+      entityId: "student_unit"
+    });
+    expect(staleStateRef.state.snapshot.students[0]).toMatchObject({
+      id: "student_unit"
+    });
+  });
+
   it("rejects students reading another student's assignments", async () => {
     const stateRef = { state: stateFile() };
 

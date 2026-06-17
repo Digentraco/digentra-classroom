@@ -325,6 +325,91 @@ describe("enterprise assignment rubric normalization", () => {
     });
   });
 
+  it("uses authoritative base snapshot when file state is stale during rubric writes", async () => {
+    const workflowActor = {
+      id: "teacher_unit",
+      roles: ["teacher" as const],
+      tenantId: "tenant_unit"
+    };
+    const staleState: EnterpriseStateFile = {
+      auditLog: [],
+      schemaVersion: 1,
+      snapshot: {
+        assignments: [],
+        classrooms: [],
+        curriculumStandards: []
+      } as unknown as EnterpriseSnapshot,
+      updatedAt: now.toISOString()
+    };
+    const authoritativeSnapshot = {
+      assignments: [
+        assignment({
+          classroomId: "classroom_unit",
+          id: "assignment_unit",
+          tenantId: "tenant_unit"
+        })
+      ],
+      classrooms: [
+        {
+          id: "classroom_unit",
+          teacherId: "teacher_unit"
+        }
+      ],
+      curriculumStandards: [{ id: "std_request" }]
+    } as EnterpriseSnapshot;
+    const dependencies: AssignmentRubricUpsertWorkflowDependencies<typeof workflowActor> = {
+      assertTenantScoped: vi.fn(),
+      createAuditLogEntry: vi.fn((actor, action, entityType, entityId, metadata): AuditLogEntry => ({
+        action,
+        actorId: actor.id,
+        actorName: "Teacher Unit",
+        actorRoles: ["teacher"],
+        createdAt: now.toISOString(),
+        entityId,
+        entityType,
+        id: "audit_rubric_authoritative",
+        metadata,
+        tenantId: actor.tenantId
+      })),
+      loadState: async () => staleState,
+      now: () => now.toISOString(),
+      rubricIdFactory: () => "rubric_authoritative",
+      updateState: async (mutator) => mutator(staleState)
+    };
+
+    const result = await runAssignmentRubricUpsertWorkflow({
+      actor: workflowActor,
+      baseSnapshot: authoritativeSnapshot,
+      dependencies,
+      request: {
+        assignmentId: "assignment_unit",
+        criteria: [],
+        standardIds: ["std_request"],
+        title: "Authoritative Rubric"
+      }
+    });
+
+    expect(result.assignments[0]).toMatchObject({
+      id: "assignment_unit",
+      rubric: {
+        id: "rubric_authoritative",
+        title: "Authoritative Rubric"
+      },
+      standardIds: ["std_request"]
+    });
+    expect(dependencies.createAuditLogEntry).toHaveBeenCalledWith(
+      workflowActor,
+      "assignment.rubric.updated",
+      "assignment",
+      "assignment_unit",
+      {
+        criteria: 0,
+        rubricId: "rubric_authoritative",
+        standards: 1
+      }
+    );
+  });
+
   it("rechecks classroom ownership before writing rubric audits", async () => {
     const workflowActor = {
       id: "teacher_unit",

@@ -367,28 +367,40 @@ export function lmsSyncedAuditMetadata(input: {
 
 export async function runAssignmentLmsSyncWorkflow<Actor extends LmsSyncWorkflowActor>(input: {
   actor: Actor;
+  baseSnapshot?: EnterpriseSnapshot;
   dependencies: LmsSyncWorkflowDependencies<Actor>;
   request: SyncAssignmentToLmsInput;
 }): Promise<EnterpriseSnapshot> {
   const currentState = await input.dependencies.loadState();
+  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
   const source = resolveAssignmentLmsSyncSource({
     actor: input.actor,
     assertTenantScoped: input.dependencies.assertTenantScoped,
     request: input.request,
-    snapshot: currentState.snapshot
+    snapshot: baselineSnapshot
   });
   const syncedAt = new Date().toISOString();
   const externalUrl = lmsAssignmentExternalUrl(source.assignment.id);
 
   const state = await input.dependencies.updateState((stateToUpdate) => {
+    const liveSnapshot = input.baseSnapshot
+      ? {
+          ...stateToUpdate.snapshot,
+          assignments: input.baseSnapshot.assignments,
+          classrooms: input.baseSnapshot.classrooms,
+          integrations: input.baseSnapshot.integrations,
+          lmsSyncRuns: input.baseSnapshot.lmsSyncRuns,
+          securityPolicy: input.baseSnapshot.securityPolicy
+        }
+      : stateToUpdate.snapshot;
     const liveSource = resolveAssignmentLmsSyncSource({
       actor: input.actor,
       assertTenantScoped: input.dependencies.assertTenantScoped,
       request: input.request,
-      snapshot: stateToUpdate.snapshot
+      snapshot: liveSnapshot
     });
     const syncRun = createLmsSyncRun(
-      stateToUpdate.snapshot,
+      liveSnapshot,
       liveSource.assignment,
       liveSource.integration.id,
       input.actor,
@@ -415,7 +427,10 @@ export async function runAssignmentLmsSyncWorkflow<Actor extends LmsSyncWorkflow
       ],
       externalUrl,
       integration: liveSource.integration,
-      state: stateToUpdate,
+      state: {
+        ...stateToUpdate,
+        snapshot: liveSnapshot
+      },
       syncRun,
       syncedAt
     });
@@ -426,25 +441,37 @@ export async function runAssignmentLmsSyncWorkflow<Actor extends LmsSyncWorkflow
 
 export async function runLmsSyncRetryWorkflow<Actor extends LmsSyncWorkflowActor>(input: {
   actor: Actor;
+  baseSnapshot?: EnterpriseSnapshot;
   dependencies: LmsSyncWorkflowDependencies<Actor>;
   request: RetryLmsSyncRunInput;
 }): Promise<EnterpriseSnapshot> {
   const currentState = await input.dependencies.loadState();
+  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
   const source = resolveRetryableLmsSyncSource({
     actor: input.actor,
     assertTenantScoped: input.dependencies.assertTenantScoped,
     request: input.request,
-    snapshot: currentState.snapshot
+    snapshot: baselineSnapshot
   });
   const syncedAt = new Date().toISOString();
   const externalUrl = lmsAssignmentExternalUrl(source.assignment.id);
 
   const state = await input.dependencies.updateState((stateToUpdate) => {
+    const liveSnapshot = input.baseSnapshot
+      ? {
+          ...stateToUpdate.snapshot,
+          assignments: input.baseSnapshot.assignments,
+          classrooms: input.baseSnapshot.classrooms,
+          integrations: input.baseSnapshot.integrations,
+          lmsSyncRuns: input.baseSnapshot.lmsSyncRuns,
+          securityPolicy: input.baseSnapshot.securityPolicy
+        }
+      : stateToUpdate.snapshot;
     const liveSource = resolveRetryableLmsSyncSource({
       actor: input.actor,
       assertTenantScoped: input.dependencies.assertTenantScoped,
       request: input.request,
-      snapshot: stateToUpdate.snapshot
+      snapshot: liveSnapshot
     });
     const nextAttempt = liveSource.run.attempt + 1;
 
@@ -456,7 +483,7 @@ export async function runLmsSyncRetryWorkflow<Actor extends LmsSyncWorkflowActor
         externalUrl,
         integration: liveSource.integration,
         run: liveSource.run,
-        snapshot: stateToUpdate.snapshot,
+        snapshot: liveSnapshot,
         syncedAt
       }),
       auditLog: [

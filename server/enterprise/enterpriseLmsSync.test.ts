@@ -558,6 +558,138 @@ describe("enterprise LMS sync", () => {
     });
   });
 
+  it("uses authoritative base snapshot when the file state is stale during LMS sync writes", async () => {
+    const actor = {
+      id: "teacher_unit",
+      name: "Teacher Unit",
+      roles: ["teacher" as const],
+      tenantId: "tenant_unit"
+    };
+    const connectedIntegration = integration({ id: "integration_unit" });
+    const targetAssignment = assignment({ id: "assignment_unit", lmsSyncStatus: "not_synced" });
+    const staleState: EnterpriseStateFile = {
+      auditLog: [],
+      schemaVersion: 1,
+      snapshot: snapshot({
+        assignments: [],
+        classrooms: [],
+        integrations: [],
+        runs: []
+      }),
+      updatedAt: now.toISOString()
+    };
+    const authoritativeSnapshot = snapshot({
+      assignments: [targetAssignment],
+      integrations: [connectedIntegration],
+      runs: []
+    });
+
+    const result = await runAssignmentLmsSyncWorkflow({
+      actor,
+      baseSnapshot: authoritativeSnapshot,
+      dependencies: {
+        assertTenantScoped: () => undefined,
+        createAuditLogEntry: (auditActor, action, entityType, entityId, metadata): AuditLogEntry => ({
+          action,
+          actorId: auditActor.id,
+          actorName: auditActor.name,
+          actorRoles: auditActor.roles,
+          createdAt: now.toISOString(),
+          entityId,
+          entityType,
+          id: `audit_${action}`,
+          metadata,
+          tenantId: auditActor.tenantId
+        }),
+        loadState: async () => staleState,
+        syncRunIdFactory: () => "run_authoritative",
+        updateState: async (mutator) => mutator(staleState)
+      },
+      request: {
+        assignmentId: targetAssignment.id,
+        integrationId: connectedIntegration.id
+      }
+    });
+
+    expect(result.assignments[0]).toMatchObject({
+      id: targetAssignment.id,
+      lmsIntegrationId: connectedIntegration.id,
+      lmsSyncStatus: "synced"
+    });
+    expect(result.lmsSyncRuns[0]).toMatchObject({
+      id: "run_authoritative",
+      status: "synced"
+    });
+  });
+
+  it("uses authoritative base snapshot when the file state is stale during LMS retry writes", async () => {
+    const actor = {
+      id: "teacher_unit",
+      name: "Teacher Unit",
+      roles: ["teacher" as const],
+      tenantId: "tenant_unit"
+    };
+    const connectedIntegration = integration({ id: "integration_unit" });
+    const targetAssignment = assignment({ id: "assignment_unit", lmsSyncStatus: "failed" });
+    const failedRun = run({
+      attempt: 1,
+      id: "run_failed",
+      maxAttempts: 3,
+      status: "failed"
+    });
+    const staleState: EnterpriseStateFile = {
+      auditLog: [],
+      schemaVersion: 1,
+      snapshot: snapshot({
+        assignments: [],
+        classrooms: [],
+        integrations: [],
+        runs: []
+      }),
+      updatedAt: now.toISOString()
+    };
+    const authoritativeSnapshot = snapshot({
+      assignments: [targetAssignment],
+      integrations: [connectedIntegration],
+      runs: [failedRun]
+    });
+
+    const result = await runLmsSyncRetryWorkflow({
+      actor,
+      baseSnapshot: authoritativeSnapshot,
+      dependencies: {
+        assertTenantScoped: () => undefined,
+        createAuditLogEntry: (auditActor, action, entityType, entityId, metadata): AuditLogEntry => ({
+          action,
+          actorId: auditActor.id,
+          actorName: auditActor.name,
+          actorRoles: auditActor.roles,
+          createdAt: now.toISOString(),
+          entityId,
+          entityType,
+          id: `audit_${action}`,
+          metadata,
+          tenantId: auditActor.tenantId
+        }),
+        loadState: async () => staleState,
+        updateState: async (mutator) => mutator(staleState)
+      },
+      request: {
+        runId: failedRun.id
+      }
+    });
+
+    expect(result.assignments[0]).toMatchObject({
+      id: targetAssignment.id,
+      lmsSyncStatus: "synced"
+    });
+    expect(result.lmsSyncRuns[0]).toMatchObject({
+      attempt: 2,
+      id: failedRun.id,
+      status: "synced"
+    });
+  });
+
   it("rechecks live LMS integration state before direct sync writes", async () => {
     const actor = {
       id: "teacher_unit",

@@ -272,9 +272,14 @@ export async function getEnterpriseIncidentQueueSummary(): Promise<EnterpriseInc
   return buildEnterpriseIncidentQueueSummary(state.snapshot);
 }
 
-export async function getStudentAssignments(studentId: string, actor: EnterpriseActor) {
+export async function getStudentAssignments(
+  studentId: string,
+  actor: EnterpriseActor,
+  baseSnapshot?: EnterpriseSnapshot
+) {
   const assignments = await runStudentAssignmentsReadWorkflow({
     actor,
+    baseSnapshot,
     dependencies: {
       applyPolicyDecision,
       assertPolicyAllowed,

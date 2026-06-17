@@ -560,7 +560,7 @@ export function registerEnterpriseOverviewRoutes(app: Express) {
   
       response.json({
         success: true,
-        assignments: await getStudentAssignments(studentId, actor)
+        assignments: await getStudentAssignments(studentId, actor, snapshot)
       });
     } catch (error) {
       sendRouteError(response, error);
