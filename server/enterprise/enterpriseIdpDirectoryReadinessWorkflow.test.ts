@@ -63,6 +63,7 @@ function syncRun(
 }
 
 function dependencies(input: {
+  baseSnapshots?: (EnterpriseSnapshot | undefined)[];
   calls: RunIdentityProviderDirectorySyncInput[];
   state: EnterpriseStateFile;
   dryRunStatus?: IdentityProviderDirectorySyncRun["status"];
@@ -86,17 +87,19 @@ function dependencies(input: {
     identityProviderDirectoryAdapterFromName: (providerName) =>
       providerName.toLowerCase().includes("okta") ? "okta_scim" : "generic_scim",
     loadState: async () => input.state,
-    runIdentityProviderDirectorySync: async (request) => {
+    runIdentityProviderDirectorySync: async (request, _actor, baseSnapshot) => {
       input.calls.push(request);
+      input.baseSnapshots?.push(baseSnapshot);
       const status =
         request.mode === "dry_run" ? input.dryRunStatus ?? "completed" : "completed";
       const run = syncRun(request, status);
+      const sourceSnapshot = baseSnapshot ?? input.state.snapshot;
 
       input.state = {
         ...input.state,
         snapshot: {
-          ...input.state.snapshot,
-          idpDirectorySyncRuns: [run, ...input.state.snapshot.idpDirectorySyncRuns]
+          ...sourceSnapshot,
+          idpDirectorySyncRuns: [run, ...sourceSnapshot.idpDirectorySyncRuns]
         }
       };
 
@@ -155,5 +158,49 @@ describe("enterprise IdP directory readiness workflow", () => {
     expect(calls.map((call) => call.mode)).toEqual(["dry_run"]);
     expect(result.dryRun.status).toBe("blocked");
     expect(result.applyRun).toBeUndefined();
+  });
+
+  it("passes the authoritative base snapshot through dry-run and apply", async () => {
+    const calls: RunIdentityProviderDirectorySyncInput[] = [];
+    const baseSnapshots: (EnterpriseSnapshot | undefined)[] = [];
+    const state: EnterpriseStateFile = {
+      auditLog: [],
+      schemaVersion: 1,
+      snapshot: testSnapshot({
+        idpDirectorySyncRuns: [],
+        sso: {
+          ...enterpriseSnapshot.sso,
+          provider: "SAML"
+        }
+      }),
+      updatedAt: "2026-06-15T12:00:00.000Z"
+    };
+    const baseSnapshot = testSnapshot({
+      idpDirectorySyncRuns: [],
+      sso: {
+        ...enterpriseSnapshot.sso,
+        provider: "Microsoft Entra ID"
+      }
+    });
+
+    const result = await runIdpDirectoryReadinessHardeningWorkflow({
+      actor: actor(),
+      baseSnapshot,
+      dependencies: dependencies({ baseSnapshots, calls, state }),
+      request: {
+        staffEmailDomain: "school.example"
+      }
+    });
+
+    expect(calls.map((call) => call.providerName)).toEqual([
+      "Microsoft Entra ID SCIM",
+      "Microsoft Entra ID SCIM"
+    ]);
+    expect(baseSnapshots[0]?.sso.provider).toBe("Microsoft Entra ID");
+    expect(baseSnapshots[1]?.idpDirectorySyncRuns[0]?.mode).toBe("dry_run");
+    expect(result.snapshot.sso.provider).toBe("Microsoft Entra ID");
+    expect(result.snapshot.idpDirectorySyncRuns[0]).toMatchObject({
+      mode: "apply"
+    });
   });
 });

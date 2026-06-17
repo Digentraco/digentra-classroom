@@ -111,11 +111,11 @@ Generated from `server/api` route registrations and enterprise/resource client c
 | POST | `/api/enterprise/security/data-governance-hardening` | `postApiEnterpriseSecurityDataGovernanceHardening` | Security and Governance | 1 | `server/api/enterpriseDataGovernanceRoutes.ts:124` |
 | POST | `/api/enterprise/security/idp-directory-hardening` | `postApiEnterpriseSecurityIdpDirectoryHardening` | Identity and Access | 1 | `server/api/enterpriseIdentityAccessRoutes.ts:370` |
 | GET | `/api/enterprise/security/idp-directory-readiness` | `getApiEnterpriseSecurityIdpDirectoryReadiness` | Identity and Access | 1 | `server/api/enterpriseIdentityAccessRoutes.ts:356` |
-| POST | `/api/enterprise/security/idp-directory-sync` | `postApiEnterpriseSecurityIdpDirectorySync` | Identity and Access | 1 | `server/api/enterpriseIdentityAccessRoutes.ts:400` |
-| POST | `/api/enterprise/security/idp-directory-sync/events/:eventId/retry` | `postApiEnterpriseSecurityIdpDirectorySyncEventsByEventIdRetry` | Identity and Access | 1 | `server/api/enterpriseIdentityAccessRoutes.ts:481` |
-| POST | `/api/enterprise/security/idp-directory-sync/jobs` | `postApiEnterpriseSecurityIdpDirectorySyncJobs` | Identity and Access | 1 | `server/api/enterpriseIdentityAccessRoutes.ts:426` |
-| POST | `/api/enterprise/security/idp-directory-sync/jobs/:jobId/run` | `postApiEnterpriseSecurityIdpDirectorySyncJobsByJobIdRun` | Identity and Access | 1 | `server/api/enterpriseIdentityAccessRoutes.ts:450` |
-| POST | `/api/enterprise/security/idp-directory-sync/webhook/:jobId` | `postApiEnterpriseSecurityIdpDirectorySyncWebhookByJobId` | Identity and Access | 0 | `server/api/enterpriseIdentityAccessRoutes.ts:511` |
+| POST | `/api/enterprise/security/idp-directory-sync` | `postApiEnterpriseSecurityIdpDirectorySync` | Identity and Access | 1 | `server/api/enterpriseIdentityAccessRoutes.ts:401` |
+| POST | `/api/enterprise/security/idp-directory-sync/events/:eventId/retry` | `postApiEnterpriseSecurityIdpDirectorySyncEventsByEventIdRetry` | Identity and Access | 1 | `server/api/enterpriseIdentityAccessRoutes.ts:483` |
+| POST | `/api/enterprise/security/idp-directory-sync/jobs` | `postApiEnterpriseSecurityIdpDirectorySyncJobs` | Identity and Access | 1 | `server/api/enterpriseIdentityAccessRoutes.ts:428` |
+| POST | `/api/enterprise/security/idp-directory-sync/jobs/:jobId/run` | `postApiEnterpriseSecurityIdpDirectorySyncJobsByJobIdRun` | Identity and Access | 1 | `server/api/enterpriseIdentityAccessRoutes.ts:452` |
+| POST | `/api/enterprise/security/idp-directory-sync/webhook/:jobId` | `postApiEnterpriseSecurityIdpDirectorySyncWebhookByJobId` | Identity and Access | 0 | `server/api/enterpriseIdentityAccessRoutes.ts:513` |
 | POST | `/api/enterprise/security/policy-readiness-hardening` | `postApiEnterpriseSecurityPolicyReadinessHardening` | Security and Governance | 1 | `server/api/enterpriseGovernanceRoutes.ts:389` |
 | POST | `/api/enterprise/security/sso-claim-mappings` | `postApiEnterpriseSecuritySsoClaimMappings` | Security and Governance | 1 | `server/api/enterpriseGovernanceRoutes.ts:147` |
 | POST | `/api/enterprise/security/sso-claims/evaluate` | `postApiEnterpriseSecuritySsoClaimsEvaluate` | Security and Governance | 1 | `server/api/enterpriseGovernanceRoutes.ts:177` |

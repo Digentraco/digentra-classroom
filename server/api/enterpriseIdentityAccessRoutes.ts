@@ -389,7 +389,8 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
             adminGroup: parsed.data.adminGroup || undefined,
             organizationUnitId: parsed.data.organizationUnitId || undefined
           } as HardenEnterpriseIdpDirectoryInput,
-          actor
+          actor,
+          snapshot
         )
       });
     } catch (error) {
@@ -410,7 +411,8 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
       const actor = getEnterpriseActorWithPermission(snapshot, request, "security.manage");
       const result = await runIdentityProviderDirectorySync(
         parsed.data as RunIdentityProviderDirectorySyncInput,
-        actor
+        actor,
+        snapshot
       );
   
       response.status(parsed.data.mode === "apply" && result.syncRun.status === "completed" ? 201 : 200).json({

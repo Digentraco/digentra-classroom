@@ -46,10 +46,12 @@ import {
 
 export async function runIdentityProviderDirectorySync(
   input: RunIdentityProviderDirectorySyncInput,
-  actor: EnterpriseActor
+  actor: EnterpriseActor,
+  baseSnapshot?: EnterpriseSnapshot
 ): Promise<IdentityProviderDirectorySyncResult> {
   const result = await runIdentityProviderDirectorySyncWorkflow({
     actor,
+    baseSnapshot,
     dependencies: {
       assertStaffSeatCapacity,
       assertTenantScoped,

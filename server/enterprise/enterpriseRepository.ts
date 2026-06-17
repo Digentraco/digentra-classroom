@@ -297,10 +297,12 @@ export async function hardenEnterpriseSsoReadiness(
 
 export async function hardenEnterpriseIdpDirectoryReadiness(
   input: HardenEnterpriseIdpDirectoryInput,
-  actor: EnterpriseActor
+  actor: EnterpriseActor,
+  baseSnapshot?: EnterpriseSnapshot
 ): Promise<HardenEnterpriseIdpDirectoryResult> {
   const result = await runIdpDirectoryReadinessHardeningWorkflow({
     actor,
+    baseSnapshot,
     dependencies: {
       buildEnterpriseIdpDirectoryReadinessSummary,
       buildEnterpriseProcurementReadinessPacket,

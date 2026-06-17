@@ -37,7 +37,8 @@ export interface IdpDirectoryReadinessDependencies<
   loadState: () => Promise<EnterpriseStateFile>;
   runIdentityProviderDirectorySync: (
     request: RunIdentityProviderDirectorySyncInput,
-    actor: Actor
+    actor: Actor,
+    baseSnapshot?: EnterpriseSnapshot
   ) => Promise<IdentityProviderDirectorySyncResult>;
 }
 
@@ -45,17 +46,19 @@ export async function runIdpDirectoryReadinessHardeningWorkflow<
   Actor extends IdpDirectoryReadinessActor
 >(input: {
   actor: Actor;
+  baseSnapshot?: EnterpriseSnapshot;
   dependencies: IdpDirectoryReadinessDependencies<Actor>;
   request: HardenEnterpriseIdpDirectoryInput;
 }): Promise<HardenEnterpriseIdpDirectoryResult> {
   const currentState = await input.dependencies.loadState();
+  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
   const providerName =
-    input.request.providerName?.trim() || `${currentState.snapshot.sso.provider} SCIM`;
+    input.request.providerName?.trim() || `${baselineSnapshot.sso.provider} SCIM`;
   const adapter =
     input.request.adapter ??
     input.dependencies.identityProviderDirectoryAdapterFromName(providerName);
   const users = input.dependencies.defaultIdpDirectoryHardeningUsers(
-    currentState.snapshot,
+    baselineSnapshot,
     input.request
   );
   const dryRun = await input.dependencies.runIdentityProviderDirectorySync(
@@ -67,7 +70,8 @@ export async function runIdpDirectoryReadinessHardeningWorkflow<
       deprovisionMissingUsers: false,
       trigger: "manual"
     },
-    input.actor
+    input.actor,
+    baselineSnapshot
   );
   const apply =
     dryRun.syncRun.status === "completed"
@@ -80,7 +84,8 @@ export async function runIdpDirectoryReadinessHardeningWorkflow<
             deprovisionMissingUsers: false,
             trigger: "manual"
           },
-          input.actor
+          input.actor,
+          dryRun.snapshot
         )
       : undefined;
   const snapshot = apply?.snapshot ?? dryRun.snapshot;

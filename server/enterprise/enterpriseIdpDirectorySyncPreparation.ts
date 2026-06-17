@@ -456,11 +456,13 @@ export async function runIdentityProviderDirectorySyncWorkflow<
   Actor extends IdentityDirectorySyncActor
 >(input: {
   actor: Actor;
+  baseSnapshot?: EnterpriseSnapshot;
   dependencies: IdentityDirectorySyncWorkflowDependencies<Actor>;
   request: RunIdentityProviderDirectorySyncInput;
 }): Promise<IdentityProviderDirectorySyncResult> {
   const currentState = await input.dependencies.loadState();
-  input.dependencies.assertTenantScoped(input.actor, currentState.snapshot.tenant.id);
+  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  input.dependencies.assertTenantScoped(input.actor, baselineSnapshot.tenant.id);
 
   if (!input.request.users.length) {
     throw new EnterpriseRepositoryError(
@@ -483,7 +485,7 @@ export async function runIdentityProviderDirectorySyncWorkflow<
   const prepared = prepareIdentityProviderDirectorySync(
     normalizedInput,
     input.actor,
-    currentState.snapshot,
+    baselineSnapshot,
     {
       resolveOrganizationUnitId: input.dependencies.resolveOrganizationUnitId
     }
@@ -492,7 +494,7 @@ export async function runIdentityProviderDirectorySyncWorkflow<
 
   if (shouldApply && prepared.run.summary.staffToCreate) {
     await input.dependencies.assertStaffSeatCapacity(
-      currentState.snapshot,
+      baselineSnapshot,
       input.actor,
       prepared.run.summary.staffToCreate
     );
@@ -500,12 +502,13 @@ export async function runIdentityProviderDirectorySyncWorkflow<
 
   const notification = notificationForIdentityDirectorySync(prepared.run);
   const state = await input.dependencies.updateState((stateToUpdate) => {
+    const liveSnapshot = input.baseSnapshot ?? stateToUpdate.snapshot;
     const appliedSync = applyPreparedIdentityProviderDirectorySync({
       actorName: input.actor.name,
       notification,
       prepared,
       shouldApply,
-      snapshot: stateToUpdate.snapshot
+      snapshot: liveSnapshot
     });
 
     return {

@@ -505,4 +505,89 @@ describe("enterprise IdP directory sync preparation", () => {
       }
     });
   });
+
+  it("runs IdP directory sync from the authoritative base snapshot when file state is stale", async () => {
+    let state: EnterpriseStateFile = {
+      auditLog: [],
+      schemaVersion: 1,
+      snapshot: snapshot({
+        adminNotifications: [],
+        idpDirectorySyncRuns: [],
+        securityPolicy: {
+          ...enterpriseSnapshot.securityPolicy,
+          allowedEmailDomains: ["stale.example"]
+        },
+        teachers: []
+      }),
+      updatedAt: now.toISOString()
+    };
+    const baseSnapshot = snapshot({
+      adminNotifications: [],
+      idpDirectorySyncRuns: [],
+      teachers: []
+    });
+
+    const result = await runIdentityProviderDirectorySyncWorkflow({
+      actor,
+      baseSnapshot,
+      dependencies: {
+        assertStaffSeatCapacity: async (_snapshot, _actor, projectedAdditionalSeats) => {
+          expect(projectedAdditionalSeats).toBe(1);
+        },
+        assertTenantScoped: (scopedActor, tenantId) => {
+          expect(tenantId).toBe(scopedActor.tenantId);
+        },
+        createAuditLogEntry: (
+          auditActor,
+          action,
+          entityType,
+          entityId,
+          metadata
+        ): AuditLogEntry => ({
+          action,
+          actorId: auditActor.id,
+          actorName: auditActor.name,
+          actorRoles: ["owner"],
+          createdAt: now.toISOString(),
+          entityId,
+          entityType,
+          id: `audit_${action}_${entityId ?? "sync"}`,
+          metadata,
+          tenantId: auditActor.tenantId
+        }),
+        identityProviderDirectoryAdapterFromName: (): IdentityProviderDirectoryAdapter =>
+          "google_workspace",
+        loadState: async () => state,
+        normalizeIdentityProviderDirectoryUsers: (_adapter, users) => users,
+        resolveOrganizationUnitId: dependencies.resolveOrganizationUnitId,
+        updateState: async (mutator) => {
+          state = mutator(state);
+          return state;
+        }
+      },
+      request: {
+        mode: "apply",
+        providerName: "Google Workspace",
+        users: [
+          {
+            email: "new.teacher@school.example",
+            groups: ["Teachers"],
+            name: "New Teacher",
+            status: "active"
+          }
+        ]
+      }
+    });
+
+    expect(result.syncRun.status).toBe("completed");
+    expect(result.snapshot.teachers[0]).toMatchObject({
+      email: "new.teacher@school.example",
+      status: "active"
+    });
+    expect(state.snapshot.securityPolicy.allowedEmailDomains).toEqual(["school.example"]);
+    expect(state.auditLog[0]).toMatchObject({
+      action: "idp.directory_sync.run",
+      entityType: "idp_directory_sync"
+    });
+  });
 });
