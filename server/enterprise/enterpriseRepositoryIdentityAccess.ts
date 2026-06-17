@@ -20,6 +20,10 @@ import { runSsoSessionCreationWorkflow } from "./enterpriseSsoSessionPipeline";
 import { runEnterpriseUserDeprovisioningWorkflow } from "./enterpriseUserDeprovisioning";
 import { isActiveStudentAccount, isBillableSeatStatus } from "./enterprisePlanUsage";
 import {
+  maybeMirrorEnterpriseIdentityResultToPostgres,
+  maybeMirrorEnterpriseIdentitySnapshotToPostgres
+} from "./enterprisePostgresIdentityWrites";
+import {
   actorFromSessionSubject,
   assertStaffSeatCapacity,
   assertTenantScoped,
@@ -37,7 +41,7 @@ export async function createEnterpriseInvitation(
   input: CreateEnterpriseInvitationInput,
   actor: EnterpriseActor
 ): Promise<EnterpriseSnapshot> {
-  return runEnterpriseInvitationCreationWorkflow({
+  const snapshot = await runEnterpriseInvitationCreationWorkflow({
     actor,
     dependencies: {
       assertStaffSeatCapacity,
@@ -50,13 +54,14 @@ export async function createEnterpriseInvitation(
     },
     request: input
   });
+  return maybeMirrorEnterpriseIdentitySnapshotToPostgres(snapshot);
 }
 
 export async function revokeEnterpriseInvitation(
   invitationId: string,
   actor: EnterpriseActor
 ): Promise<EnterpriseSnapshot> {
-  return runEnterpriseInvitationRevocationWorkflow({
+  const snapshot = await runEnterpriseInvitationRevocationWorkflow({
     actor,
     dependencies: {
       assertTenantScoped,
@@ -66,13 +71,14 @@ export async function revokeEnterpriseInvitation(
     },
     invitationId
   });
+  return maybeMirrorEnterpriseIdentitySnapshotToPostgres(snapshot);
 }
 
 export async function acceptEnterpriseInvitation(
   input: AcceptEnterpriseInvitationInput,
   context: SessionRequestContext
 ): Promise<EnterpriseAuthResult> {
-  return runInvitationAcceptanceWorkflow({
+  const result = await runInvitationAcceptanceWorkflow({
     acceptance: input,
     context,
     dependencies: {
@@ -85,13 +91,14 @@ export async function acceptEnterpriseInvitation(
       updateState
     }
   });
+  return maybeMirrorEnterpriseIdentityResultToPostgres(result);
 }
 
 export async function createEnterpriseDemoSession(
   input: CreateEnterpriseDemoSessionInput,
   context: SessionRequestContext
 ): Promise<EnterpriseAuthResult> {
-  return runEnterpriseDemoSessionCreationWorkflow({
+  const result = await runEnterpriseDemoSessionCreationWorkflow({
     context,
     dependencies: {
       actorFromSessionSubject,
@@ -105,13 +112,14 @@ export async function createEnterpriseDemoSession(
     },
     request: input
   });
+  return maybeMirrorEnterpriseIdentityResultToPostgres(result);
 }
 
 export async function createEnterpriseSsoSession(
   input: CreateEnterpriseSsoSessionInput,
   context: SessionRequestContext
 ): Promise<EnterpriseAuthResult> {
-  return runSsoSessionCreationWorkflow({
+  const result = await runSsoSessionCreationWorkflow({
     context,
     dependencies: {
       actorFromSessionSubject,
@@ -126,13 +134,14 @@ export async function createEnterpriseSsoSession(
     },
     request: input
   });
+  return maybeMirrorEnterpriseIdentityResultToPostgres(result);
 }
 
 export async function deprovisionEnterpriseUser(
   input: DeprovisionEnterpriseUserInput,
   actor: EnterpriseActor
 ): Promise<DeprovisionEnterpriseUserResult> {
-  return runEnterpriseUserDeprovisioningWorkflow({
+  const result = await runEnterpriseUserDeprovisioningWorkflow({
     actor,
     dependencies: {
       assertTenantScoped,
@@ -142,13 +151,14 @@ export async function deprovisionEnterpriseUser(
     },
     request: input
   });
+  return maybeMirrorEnterpriseIdentityResultToPostgres(result);
 }
 
 export async function revokeEnterpriseSession(
   sessionId: string,
   actor: EnterpriseActor
 ): Promise<EnterpriseSnapshot> {
-  return runEnterpriseSessionRevocationWorkflow({
+  const snapshot = await runEnterpriseSessionRevocationWorkflow({
     actor,
     dependencies: {
       assertTenantScoped,
@@ -158,4 +168,5 @@ export async function revokeEnterpriseSession(
     },
     sessionId
   });
+  return maybeMirrorEnterpriseIdentitySnapshotToPostgres(snapshot);
 }

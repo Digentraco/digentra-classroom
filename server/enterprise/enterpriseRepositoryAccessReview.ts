@@ -21,12 +21,13 @@ import {
   loadState,
   updateState
 } from "./enterpriseRepositoryKernel";
+import { maybeMirrorEnterpriseIdentityResultToPostgres } from "./enterprisePostgresIdentityWrites";
 
 export async function createAccessReview(
   input: CreateAccessReviewInput,
   actor: EnterpriseActor
 ): Promise<AccessReviewResult> {
-  return runAccessReviewCreationWorkflow({
+  const result = await runAccessReviewCreationWorkflow({
     actor,
     dependencies: {
       assertTenantScoped,
@@ -36,13 +37,14 @@ export async function createAccessReview(
     },
     request: input
   });
+  return maybeMirrorEnterpriseIdentityResultToPostgres(result);
 }
 
 export async function completeAccessReview(
   input: CompleteAccessReviewInput,
   actor: EnterpriseActor
 ): Promise<AccessReviewResult> {
-  return runAccessReviewCompletionWorkflow({
+  const result = await runAccessReviewCompletionWorkflow({
     actor,
     dependencies: {
       assertTenantScoped,
@@ -52,6 +54,7 @@ export async function completeAccessReview(
     },
     request: input
   });
+  return maybeMirrorEnterpriseIdentityResultToPostgres(result);
 }
 
 export async function hardenEnterpriseAccessReviewReadiness(

@@ -9,6 +9,7 @@ import {
   stateFilePath as repositoryStateFilePath
 } from "../enterprise/enterpriseRepositoryKernel";
 import { readEnterpriseStateFromDisk } from "../enterprise/enterpriseStatePersistence";
+import { mirrorEnterpriseIdentityStateToPostgres } from "../enterprise/enterprisePostgresIdentityWrites";
 import type {
   Assignment,
   AuditLogEntry,
@@ -17,10 +18,13 @@ import type {
 import type { GeneratedResource } from "../../src/features/resource-generation/types";
 
 interface ImportCounts {
+  accessReviews: number;
   aiGenerationJobs: number;
   assignments: number;
   auditLogEntries: number;
+  classrooms: number;
   integrations: number;
+  invitations: number;
   mediaAssets: number;
   organizationUnits: number;
   policyDecisions: number;
@@ -47,10 +51,13 @@ const defaultStateFilePath = repositoryStateFilePath;
 
 function emptyCounts(): ImportCounts {
   return {
+    accessReviews: 0,
     aiGenerationJobs: 0,
     assignments: 0,
     auditLogEntries: 0,
+    classrooms: 0,
     integrations: 0,
+    invitations: 0,
     mediaAssets: 0,
     organizationUnits: 0,
     policyDecisions: 0,
@@ -919,7 +926,7 @@ export async function importEnterpriseStateFile(
   const state = await readStateForImport(stateFilePath);
   const counts = emptyCounts();
 
-  return withPostgresTransaction(async (client) => {
+  const result = await withPostgresTransaction(async (client) => {
     const tenantId = await importTenant(client, state.snapshot, counts);
 
     await importOrganizationUnits(client, state.snapshot, tenantId, counts);
@@ -933,6 +940,9 @@ export async function importEnterpriseStateFile(
     await importAiSafetyAsJobs(client, state.snapshot, tenantId, counts);
     await importPolicyDecisions(client, state.snapshot, tenantId, counts);
     await importAuditLog(client, state.auditLog, counts);
+    counts.accessReviews = state.snapshot.accessReviews.length;
+    counts.classrooms = state.snapshot.classrooms.length;
+    counts.invitations = state.snapshot.invitations.length;
 
     return {
       counts,
@@ -941,6 +951,10 @@ export async function importEnterpriseStateFile(
       tenantId
     };
   }, getPostgresPool());
+
+  await mirrorEnterpriseIdentityStateToPostgres(state.snapshot, state.auditLog);
+
+  return result;
 }
 
 async function main(): Promise<void> {

@@ -1,9 +1,14 @@
 import type { PoolClient } from "pg";
 import { getPostgresPool, withPostgresTransaction } from "../db/pool";
 import type {
+  AccessReview,
+  AccessReviewStatus,
   AuditAction,
   AuditLogEntry,
   BillingStatus,
+  ClassroomGroup,
+  EnterpriseInvitation,
+  EnterpriseInvitationStatus,
   EnterpriseRole,
   EnterpriseSession,
   EnterpriseSnapshot,
@@ -21,6 +26,7 @@ import type {
   UserSessionStatus,
   WorkspaceMode
 } from "../../src/features/enterprise/types";
+import type { Subject } from "../../src/features/resource-generation/types";
 
 type JsonMap = Record<string, unknown>;
 type AuditMetadata = AuditLogEntry["metadata"];
@@ -93,6 +99,56 @@ interface SessionRow {
   metadata: unknown;
 }
 
+interface ClassroomRow {
+  id: string;
+  external_key: string | null;
+  organization_unit_external_key: string | null;
+  teacher_external_key: string | null;
+  name: string;
+  grade_level: string;
+  student_count: number;
+  subject_focus: unknown;
+}
+
+interface InvitationRow {
+  id: string;
+  external_key: string | null;
+  organization_unit_external_key: string | null;
+  invited_by_external_key: string | null;
+  accepted_by_external_key: string | null;
+  email: string;
+  name: string | null;
+  roles: unknown;
+  status: string;
+  token_preview: string;
+  expires_at: Date | string;
+  accepted_at: Date | string | null;
+  revoked_at: Date | string | null;
+  metadata: unknown;
+  created_at: Date | string;
+}
+
+interface AccessReviewRow {
+  id: string;
+  external_key: string | null;
+  reviewer_external_key: string | null;
+  status: string;
+  period_start: Date | string;
+  period_end: Date | string;
+  reviewer_name: string;
+  reviewer_roles: unknown;
+  total_staff_accounts: number;
+  total_student_accounts: number;
+  active_sessions: number;
+  privileged_accounts: number;
+  deprovisioned_accounts: number;
+  findings: unknown;
+  resolved_finding_count: number | null;
+  completion_note: string | null;
+  completed_at: Date | string | null;
+  created_at: Date | string;
+}
+
 interface AuditRow {
   id: string;
   tenant_external_key: string | null;
@@ -135,6 +191,10 @@ function stringArrayFrom(value: unknown): string[] {
   }
 
   return value.filter((item): item is string => typeof item === "string");
+}
+
+function subjectArrayFrom(value: unknown): Subject[] {
+  return stringArrayFrom(value) as Subject[];
 }
 
 function stringFrom(value: unknown, fallback = ""): string {
@@ -309,6 +369,65 @@ function mapSession(row: SessionRow, tenantExternalKey: string): EnterpriseSessi
   };
 }
 
+function mapClassroom(row: ClassroomRow, tenantExternalKey: string): ClassroomGroup {
+  return {
+    id: row.external_key ?? row.id,
+    tenantId: tenantExternalKey,
+    name: row.name,
+    gradeLevel: row.grade_level,
+    organizationUnitId: row.organization_unit_external_key ?? undefined,
+    teacherId: row.teacher_external_key ?? "",
+    studentCount: row.student_count,
+    subjectFocus: subjectArrayFrom(row.subject_focus)
+  };
+}
+
+function mapInvitation(row: InvitationRow, tenantExternalKey: string): EnterpriseInvitation {
+  const metadata = asRecord(row.metadata);
+
+  return {
+    id: row.external_key ?? row.id,
+    tenantId: tenantExternalKey,
+    email: row.email,
+    name: row.name ?? undefined,
+    roles: rolesFrom(row.roles),
+    organizationUnitId: row.organization_unit_external_key ?? undefined,
+    status: row.status as EnterpriseInvitationStatus,
+    tokenPreview: row.token_preview,
+    invitedById: row.invited_by_external_key ?? "",
+    invitedByName: stringFrom(metadata.invitedByName, "Unknown user"),
+    createdAt: isoFrom(row.created_at),
+    expiresAt: isoFrom(row.expires_at),
+    acceptedAt: row.accepted_at ? isoFrom(row.accepted_at) : undefined,
+    acceptedByUserId: row.accepted_by_external_key ?? undefined,
+    revokedAt: row.revoked_at ? isoFrom(row.revoked_at) : undefined,
+    revokedByName: optionalString(metadata.revokedByName)
+  };
+}
+
+function mapAccessReview(row: AccessReviewRow, tenantExternalKey: string): AccessReview {
+  return {
+    id: row.external_key ?? row.id,
+    tenantId: tenantExternalKey,
+    status: row.status as AccessReviewStatus,
+    periodStart: isoFrom(row.period_start),
+    periodEnd: isoFrom(row.period_end),
+    reviewerId: row.reviewer_external_key ?? "",
+    reviewerName: row.reviewer_name,
+    reviewerRoles: rolesFrom(row.reviewer_roles),
+    createdAt: isoFrom(row.created_at),
+    completedAt: row.completed_at ? isoFrom(row.completed_at) : undefined,
+    completionNote: row.completion_note ?? undefined,
+    totalStaffAccounts: row.total_staff_accounts,
+    totalStudentAccounts: row.total_student_accounts,
+    activeSessions: row.active_sessions,
+    privilegedAccounts: row.privileged_accounts,
+    deprovisionedAccounts: row.deprovisioned_accounts,
+    findings: Array.isArray(row.findings) ? row.findings as AccessReview["findings"] : [],
+    resolvedFindingCount: row.resolved_finding_count ?? undefined
+  };
+}
+
 function maybeLegacyAuditEntry(row: AuditRow): AuditLogEntry | undefined {
   const metadata = asRecord(row.metadata);
   const legacyAuditEntry = asRecord(metadata.legacyAuditEntry);
@@ -441,6 +560,76 @@ async function readSessions(client: PoolClient, tenantId: string): Promise<Sessi
   return result.rows;
 }
 
+async function readClassrooms(client: PoolClient, tenantId: string): Promise<ClassroomRow[]> {
+  const result = await client.query<ClassroomRow>(
+    `
+      SELECT classrooms.id, classrooms.external_key,
+        org.external_key AS organization_unit_external_key,
+        teachers.external_key AS teacher_external_key,
+        classrooms.name, classrooms.grade_level, classrooms.student_count,
+        classrooms.subject_focus
+      FROM enterprise_classrooms classrooms
+      LEFT JOIN enterprise_organization_units org ON org.id = classrooms.organization_unit_id
+      LEFT JOIN enterprise_users teachers ON teachers.id = classrooms.teacher_user_id
+      WHERE classrooms.tenant_id = $1 AND classrooms.deleted_at IS NULL
+      ORDER BY classrooms.name
+    `,
+    [tenantId]
+  );
+
+  return result.rows;
+}
+
+async function readInvitations(client: PoolClient, tenantId: string): Promise<InvitationRow[]> {
+  const result = await client.query<InvitationRow>(
+    `
+      SELECT invitations.id, invitations.external_key,
+        org.external_key AS organization_unit_external_key,
+        invited_by.external_key AS invited_by_external_key,
+        accepted_by.external_key AS accepted_by_external_key,
+        invitations.email::text AS email, invitations.name, invitations.roles,
+        invitations.status, invitations.token_preview, invitations.expires_at,
+        invitations.accepted_at, invitations.revoked_at, invitations.metadata,
+        invitations.created_at
+      FROM enterprise_invitations invitations
+      LEFT JOIN enterprise_organization_units org ON org.id = invitations.organization_unit_id
+      LEFT JOIN enterprise_users invited_by ON invited_by.id = invitations.invited_by_user_id
+      LEFT JOIN enterprise_users accepted_by ON accepted_by.id = invitations.accepted_by_user_id
+      WHERE invitations.tenant_id = $1 AND invitations.deleted_at IS NULL
+      ORDER BY invitations.created_at DESC
+    `,
+    [tenantId]
+  );
+
+  return result.rows;
+}
+
+async function readAccessReviews(
+  client: PoolClient,
+  tenantId: string
+): Promise<AccessReviewRow[]> {
+  const result = await client.query<AccessReviewRow>(
+    `
+      SELECT reviews.id, reviews.external_key,
+        reviewers.external_key AS reviewer_external_key,
+        reviews.status, reviews.period_start, reviews.period_end,
+        reviews.reviewer_name, reviews.reviewer_roles,
+        reviews.total_staff_accounts, reviews.total_student_accounts,
+        reviews.active_sessions, reviews.privileged_accounts,
+        reviews.deprovisioned_accounts, reviews.findings,
+        reviews.resolved_finding_count, reviews.completion_note,
+        reviews.completed_at, reviews.created_at
+      FROM enterprise_access_reviews reviews
+      LEFT JOIN enterprise_users reviewers ON reviewers.id = reviews.reviewer_user_id
+      WHERE reviews.tenant_id = $1 AND reviews.deleted_at IS NULL
+      ORDER BY reviews.period_end DESC, reviews.created_at DESC
+    `,
+    [tenantId]
+  );
+
+  return result.rows;
+}
+
 async function readAuditLog(client: PoolClient, tenantId: string): Promise<AuditRow[]> {
   const result = await client.query<AuditRow>(
     `
@@ -479,6 +668,9 @@ export async function getPostgresEnterpriseSnapshot(
     const organizationUnitRows = await readOrganizationUnits(client, tenantRow.id);
     const userRows = await readUsers(client, tenantRow.id);
     const sessionRows = await readSessions(client, tenantRow.id);
+    const classroomRows = await readClassrooms(client, tenantRow.id);
+    const invitationRows = await readInvitations(client, tenantRow.id);
+    const accessReviewRows = await readAccessReviews(client, tenantRow.id);
     const tenantSettings = asRecord(tenantRow.settings);
     const baseTeachers = new Map(baseSnapshot.teachers.map((teacher) => [teacher.id, teacher]));
     const baseStudents = new Map(baseSnapshot.students.map((student) => [student.id, student]));
@@ -527,7 +719,10 @@ export async function getPostgresEnterpriseSnapshot(
             tenantRow.external_key
           )
         ),
-      sessions: sessionRows.map((row) => mapSession(row, tenantRow.external_key))
+      classrooms: classroomRows.map((row) => mapClassroom(row, tenantRow.external_key)),
+      sessions: sessionRows.map((row) => mapSession(row, tenantRow.external_key)),
+      invitations: invitationRows.map((row) => mapInvitation(row, tenantRow.external_key)),
+      accessReviews: accessReviewRows.map((row) => mapAccessReview(row, tenantRow.external_key))
     };
   }, getPostgresPool());
 }

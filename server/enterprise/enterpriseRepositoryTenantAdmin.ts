@@ -51,6 +51,7 @@ import {
   runSchoolBrandingUpdateWorkflow,
   runWorkspaceModeUpdateWorkflow
 } from "./enterpriseWorkspaceSettingsMutation";
+import { maybeMirrorEnterpriseIdentitySnapshotToPostgres } from "./enterprisePostgresIdentityWrites";
 import { maybeMirrorTenantAdminSnapshotToPostgres } from "./enterprisePostgresTenantAdminWrites";
 
 export async function updateWorkspaceMode(
@@ -182,7 +183,7 @@ export async function createOrganizationUnit(
   input: CreateOrganizationUnitInput,
   actor: EnterpriseActor
 ): Promise<EnterpriseSnapshot> {
-  return runOrganizationUnitCreationWorkflow({
+  const snapshot = await runOrganizationUnitCreationWorkflow({
     actor,
     dependencies: {
       assertOrganizationPlanCapacity,
@@ -193,13 +194,14 @@ export async function createOrganizationUnit(
     },
     request: input
   });
+  return maybeMirrorEnterpriseIdentitySnapshotToPostgres(snapshot);
 }
 
 export async function updateOrganizationUnit(
   input: UpdateOrganizationUnitInput,
   actor: EnterpriseActor
 ): Promise<EnterpriseSnapshot> {
-  return runOrganizationUnitUpdateWorkflow({
+  const snapshot = await runOrganizationUnitUpdateWorkflow({
     actor,
     dependencies: {
       assertOrganizationPlanCapacity,
@@ -210,13 +212,14 @@ export async function updateOrganizationUnit(
     },
     request: input
   });
+  return maybeMirrorEnterpriseIdentitySnapshotToPostgres(snapshot);
 }
 
 export async function updateRolePermissions(
   input: UpdateRolePermissionsInput,
   actor: EnterpriseActor
 ): Promise<EnterpriseSnapshot> {
-  return runRolePermissionsUpdateWorkflow({
+  const snapshot = await runRolePermissionsUpdateWorkflow({
     actor,
     dependencies: {
       createAuditLogEntry,
@@ -224,13 +227,14 @@ export async function updateRolePermissions(
     },
     request: input
   });
+  return maybeMirrorEnterpriseIdentitySnapshotToPostgres(snapshot);
 }
 
 export async function updateUserRoles(
   input: UpdateUserRolesInput,
   actor: EnterpriseActor
 ): Promise<EnterpriseSnapshot> {
-  return runUserRolesUpdateWorkflow({
+  const snapshot = await runUserRolesUpdateWorkflow({
     actor,
     dependencies: {
       assertTenantScoped,
@@ -240,13 +244,14 @@ export async function updateUserRoles(
     },
     request: input
   });
+  return maybeMirrorEnterpriseIdentitySnapshotToPostgres(snapshot);
 }
 
 export async function inviteTeacherSeat(
   input: CreateTeacherSeatInput,
   actor: EnterpriseActor
 ): Promise<EnterpriseSnapshot> {
-  return runTeacherSeatInvitationWorkflow({
+  const snapshot = await runTeacherSeatInvitationWorkflow({
     actor,
     dependencies: {
       assertStaffSeatCapacity,
@@ -257,13 +262,14 @@ export async function inviteTeacherSeat(
     },
     request: input
   });
+  return maybeMirrorEnterpriseIdentitySnapshotToPostgres(snapshot);
 }
 
 export async function createClassroomGroup(
   input: CreateClassroomInput,
   actor: EnterpriseActor
 ): Promise<EnterpriseSnapshot> {
-  return runClassroomGroupCreationWorkflow({
+  const snapshot = await runClassroomGroupCreationWorkflow({
     actor,
     dependencies: {
       assertTenantScoped,
@@ -274,13 +280,14 @@ export async function createClassroomGroup(
     },
     request: input
   });
+  return maybeMirrorEnterpriseIdentitySnapshotToPostgres(snapshot);
 }
 
 export async function createStudentAccount(
   input: CreateStudentInput,
   actor: EnterpriseActor
 ): Promise<EnterpriseSnapshot> {
-  return runStudentAccountCreationWorkflow({
+  const snapshot = await runStudentAccountCreationWorkflow({
     actor,
     dependencies: {
       assertStudentCapacity,
@@ -292,4 +299,5 @@ export async function createStudentAccount(
     },
     request: input
   });
+  return maybeMirrorEnterpriseIdentitySnapshotToPostgres(snapshot);
 }

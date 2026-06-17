@@ -21,6 +21,9 @@ in normal PostgreSQL first.
 - Tenant admin mutations for workspace mode, plan, branding, export policy, and
   security policy mirror their resulting snapshot into PostgreSQL when the
   Postgres backend is enabled.
+- Identity and roster mutations mirror organization units, users, roles,
+  classrooms, sessions, invitations, access reviews, and audit log entries into
+  PostgreSQL when the Postgres backend is enabled.
 
 ## Migration Rules
 
@@ -78,6 +81,12 @@ The first migration creates:
 - webhook and outbox events
 - policy decisions
 - hash-chain audit log
+
+The second migration adds identity and roster extension tables:
+
+- classrooms
+- invitations
+- access reviews
 
 The current file-backed enterprise state remains available while the product is
 migrated screen by screen to PostgreSQL-backed repositories.
