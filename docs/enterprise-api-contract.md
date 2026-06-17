@@ -33,6 +33,16 @@ All enterprise route and validation failures should return:
 
 Clients should send `x-digentra-request-id`. The server echoes it on failures and generates an `api_` id when the header is absent. Operators can use the same value to connect client errors, API logs, and audit evidence.
 
+## Generated Contract
+
+Run `npm run contract:enterprise-api` after changing `server/api` routes. The generator updates:
+
+- `docs/openapi/enterprise-api.openapi.json`
+- `docs/enterprise-api-coverage.md`
+- `src/features/enterprise/enterpriseApiContract.ts`
+
+`npm run verify:enterprise-api-contract` runs in the enterprise readiness gate and fails if the OpenAPI document, typed endpoint registry, or coverage matrix drift from the current route/client surface.
+
 ## Validation
 
 Zod validation failures must use `sendValidationError(response, parsed.error)` from `server/api/enterpriseRouteUtils.ts`. Use the optional custom message only when preserving an established public error string is important.

@@ -21,6 +21,12 @@ const baseChecks = [
     title: "ESLint code quality"
   },
   {
+    command: ["run", "verify:enterprise-api-contract"],
+    name: "enterprise-api-contract",
+    required: true,
+    title: "Enterprise API contract coverage"
+  },
+  {
     command: ["run", "smoke:enterprise"],
     name: "enterprise-smoke",
     required: true,
