@@ -155,6 +155,49 @@ function checkMigrationChecksums(migrations: MigrationFile[]): ReadinessCheck {
   });
 }
 
+function checkConcurrentIndexSafety(migrations: MigrationFile[]): ReadinessCheck {
+  const concurrentIndexPattern = /\b(?:CREATE|DROP)\s+INDEX\s+CONCURRENTLY\b/gi;
+  const concurrentIndexCount = (sql: string | undefined) =>
+    [...(sql ?? "").matchAll(concurrentIndexPattern)].length;
+  const unsafeMigrations = migrations
+    .filter(
+      (migration) =>
+        !migration.noTransaction &&
+        (concurrentIndexCount(migration.upSql) > 0 ||
+          concurrentIndexCount(migration.downSql) > 0)
+    )
+    .map((migration) => migration.name);
+  const multiStatementMigrations = migrations
+    .filter(
+      (migration) =>
+        migration.noTransaction &&
+        (concurrentIndexCount(migration.upSql) > 1 ||
+          concurrentIndexCount(migration.downSql) > 1)
+    )
+    .map((migration) => ({
+      downConcurrentIndexes: concurrentIndexCount(migration.downSql),
+      migration: migration.name,
+      upConcurrentIndexes: concurrentIndexCount(migration.upSql)
+    }));
+
+  if (unsafeMigrations.length || multiStatementMigrations.length) {
+    return failed("migration-concurrent-index-safety", {
+      multiStatementMigrations,
+      unsafeMigrations
+    });
+  }
+
+  return passed("migration-concurrent-index-safety", {
+    concurrentIndexMigrations: migrations
+      .filter(
+        (migration) =>
+          concurrentIndexCount(migration.upSql) > 0 ||
+          concurrentIndexCount(migration.downSql) > 0
+      )
+      .map((migration) => migration.name)
+  });
+}
+
 function extractTableDefinitions(migrations: MigrationFile[]): TableDefinition[] {
   const tablePattern =
     /CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?([a-zA-Z_][a-zA-Z0-9_]*)\s*\(([\s\S]*?)\);/gi;
@@ -219,6 +262,7 @@ export async function buildStaticDatabaseReadiness(): Promise<StaticDatabaseRead
       checkMigrationOrder(migrations),
       checkMigrationDownSql(migrations),
       checkMigrationChecksums(migrations),
+      checkConcurrentIndexSafety(migrations),
       checkRlsCoverage(migrations, tenantScopedTables)
     ],
     migrationCount: migrations.length,

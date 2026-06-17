@@ -50,8 +50,9 @@ in normal PostgreSQL first.
 - If an applied migration file changes, the runner fails. Create a new forward
   migration instead.
 - `npm run db:verify` enforces migration ordering, reversible down SQL,
-  checksum uniqueness, and row-level-security coverage for every tenant-scoped
-  table before the enterprise readiness gate can pass.
+  checksum uniqueness, concurrent-index transaction safety, and
+  row-level-security coverage for every tenant-scoped table before the
+  enterprise readiness gate can pass.
 - `npm run db:verify:live` can apply local migrations, replay all migrations in
   an isolated restore-drill schema, run reverse migrations, and import the
   enterprise state twice to prove row counts remain idempotent.
@@ -144,6 +145,18 @@ The sixth migration hardens AI outbox operations with dispatch audit fields:
 
 - `last_attempted_at` for worker lease recovery and operational timelines
 - `last_error` for retry diagnostics and dead-letter review
+
+The seventh migration adds AI provider governance persistence:
+
+- tenant-scoped provider credentials and external vault references
+- AI budget ledger rows for reservation, commitment, and release accounting
+
+The eighth and ninth migrations add no-downtime indexes for policy lifecycle
+operations stored in `enterprise_operational_records`:
+
+- tenant-scoped compliance policy approval/effective/version lookups
+- partial JSONB payload search for compliance policy history and rollback
+  evidence
 
 The current file-backed enterprise state remains available while the product is
 migrated screen by screen to PostgreSQL-backed repositories.
