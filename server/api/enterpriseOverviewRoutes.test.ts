@@ -95,12 +95,41 @@ function createRegisteredGetHandler(routePath: string): RouteHandler {
   return handler;
 }
 
+function createRegisteredPostHandler(routePath: string): RouteHandler {
+  const handlers = new Map<string, RouteHandler>();
+  const app = {
+    get: vi.fn(),
+    patch: vi.fn(),
+    post: vi.fn((path: string, routeHandler: RouteHandler) => {
+      handlers.set(path, routeHandler);
+    })
+  } as unknown as Express;
+
+  registerEnterpriseOverviewRoutes(app);
+
+  const handler = handlers.get(routePath);
+
+  if (!handler) {
+    throw new Error(`${routePath} route was not registered.`);
+  }
+
+  return handler;
+}
+
 function createMockRequest(query: Request["query"] = {}) {
   return {
+    body: undefined,
     header(name: string) {
       return name.toLowerCase() === "x-digentra-request-id" ? "req_resources" : undefined;
     },
     query
+  } as unknown as Request;
+}
+
+function createMockPostRequest(body: unknown) {
+  return {
+    ...createMockRequest(),
+    body
   } as unknown as Request;
 }
 
@@ -175,6 +204,46 @@ describe("enterprise overview resource routes", () => {
         requestId: "req_resources",
         status: 403
       }
+    });
+  });
+
+  it("passes the authoritative route snapshot into report export creation", async () => {
+    const snapshot = {
+      reportExports: [{ id: "report_existing" }],
+      tenant: { id: "tenant_northview" }
+    };
+    const exportedSnapshot = {
+      ...snapshot,
+      reportExports: [{ id: "report_new" }, ...snapshot.reportExports]
+    };
+    vi.mocked(getEnterpriseSnapshot).mockResolvedValue(snapshot as never);
+    vi.mocked(repositoryMocks.createEnterpriseReportExport).mockResolvedValue(
+      exportedSnapshot as never
+    );
+    const handler = createRegisteredPostHandler("/api/enterprise/reports/exports");
+    const request = createMockPostRequest({
+      format: "json",
+      reportType: "usage_summary"
+    });
+    const { json, response, status } = createMockResponse(request);
+
+    await handler(request, response);
+
+    expect(status).toHaveBeenCalledWith(201);
+    expect(repositoryMocks.createEnterpriseReportExport).toHaveBeenCalledWith(
+      {
+        format: "json",
+        reportType: "usage_summary"
+      },
+      expect.objectContaining({
+        id: "user_001",
+        tenantId: "tenant_northview"
+      }),
+      snapshot
+    );
+    expect(json).toHaveBeenCalledWith({
+      success: true,
+      snapshot: exportedSnapshot
     });
   });
 });

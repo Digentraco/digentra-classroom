@@ -545,7 +545,8 @@ export function registerEnterpriseOverviewRoutes(app: Express) {
         success: true,
         snapshot: await createEnterpriseReportExport(
           parsed.data as CreateEnterpriseReportExportInput,
-          actor
+          actor,
+          snapshot
         )
       });
     } catch (error) {

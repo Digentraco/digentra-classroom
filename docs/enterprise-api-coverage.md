@@ -126,7 +126,7 @@ Generated from `server/api` route registrations and enterprise/resource client c
 | GET | `/api/enterprise/snapshot` | `getApiEnterpriseSnapshot` | Enterprise | 1 | `server/api/enterpriseOverviewRoutes.ts:64` |
 | PATCH | `/api/enterprise/sso` | `patchApiEnterpriseSso` | Enterprise | 1 | `server/api/enterpriseGovernanceRoutes.ts:82` |
 | POST | `/api/enterprise/students` | `postApiEnterpriseStudents` | Roster | 1 | `server/api/enterpriseRosterRoutes.ts:79` |
-| GET | `/api/enterprise/students/:studentId/assignments` | `getApiEnterpriseStudentsByStudentIdAssignments` | Roster | 1 | `server/api/enterpriseOverviewRoutes.ts:556` |
+| GET | `/api/enterprise/students/:studentId/assignments` | `getApiEnterpriseStudentsByStudentIdAssignments` | Roster | 1 | `server/api/enterpriseOverviewRoutes.ts:557` |
 | POST | `/api/enterprise/submissions/:id/review` | `postApiEnterpriseSubmissionsByIdReview` | Learning Operations | 1 | `server/api/enterpriseLearningOperationsRoutes.ts:530` |
 | GET | `/api/enterprise/support-sla` | `getApiEnterpriseSupportSla` | Enterprise | 1 | `server/api/enterpriseLearningOperationsRoutes.ts:286` |
 | POST | `/api/enterprise/teacher-seats` | `postApiEnterpriseTeacherSeats` | Roster | 1 | `server/api/enterpriseRosterRoutes.ts:37` |
