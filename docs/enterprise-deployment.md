@@ -1,0 +1,64 @@
+# Enterprise Deployment
+
+Digentra Classroom targets an enterprise Cloudflare front door while keeping
+PostgreSQL as the authoritative system of record.
+
+## Recommended Topology
+
+- Cloudflare owns DNS, TLS, WAF, CDN, bot/rate protection, and edge routing.
+- The web/mobile web bundle can be served behind Cloudflare with
+  `EXPO_PUBLIC_API_BASE_URL` pointing at the API origin.
+- The current API is an Express/Node service. Deploy it as a Node runtime behind
+  Cloudflare, or add a dedicated Worker-compatible adapter before moving API
+  execution into Workers.
+- PostgreSQL remains the primary data plane for tenants, audit trails, AI jobs,
+  media metadata, assignments, governance, and operational records.
+- Do not move tenant state to D1/KV/R2 as a shortcut. Use Cloudflare storage only
+  for edge/cache/object concerns after the Postgres source-of-truth path is
+  preserved.
+- OpenAI and fal.ai credentials stay server-side. No secret belongs in an
+  `EXPO_PUBLIC_` variable or bundled frontend asset.
+
+## Production Environment Contract
+
+Production deployments must satisfy `.env.production.example`:
+
+- `DEPLOYMENT_TARGET=cloudflare`
+- `APP_ENV=production` and `NODE_ENV=production`
+- `ENTERPRISE_STATE_BACKEND=postgres`
+- `DATABASE_URL` supplied by the deployment secret manager
+- `DATABASE_SSL=true` and `DATABASE_SSL_REJECT_UNAUTHORIZED=true`
+- `OPENAI_API_KEY` and `FAL_KEY` supplied by the deployment secret manager
+- `AI_PROVIDER_ORDER=openai,fal`
+- `AI_DEFAULT_TEXT_PROVIDER=openai`
+- `AI_DEFAULT_MEDIA_PROVIDER=fal`
+- `ALLOW_DEMO_GENERATION=false`
+- `ALLOW_ROLE_OVERRIDE=false`
+- `REQUIRE_TENANT_HEADER=true`
+- `REQUIRE_ENTERPRISE_SESSION=true`
+- `CORS_ALLOWED_ORIGINS` contains only explicit HTTPS frontend/admin origins
+- `EXPO_PUBLIC_ENTERPRISE_SESSION_ID` remains empty
+- `EXPO_PUBLIC_ENTERPRISE_TENANT_ID` and `EXPO_PUBLIC_ENTERPRISE_ACTOR_ID` never
+  use demo seed identifiers in production bundles
+
+## Verification
+
+- `npm run verify:enterprise-production-config` checks the local and production
+  env templates without requiring real secrets.
+- `npm run verify:enterprise-production-config:env` checks the currently loaded
+  production environment and rejects placeholder secret values.
+- `DATABASE_URL=postgres://... npm run verify:enterprise:postgres` is the local
+  release gate for PostgreSQL-backed enterprise readiness.
+- `.github/workflows/enterprise-readiness.yml` runs the PostgreSQL release gate
+  against a PostgreSQL service and uploads readiness JSON reports.
+
+## Rollback Rules
+
+- Application rollback is deployment-artifact rollback: promote the previous
+  known-good API/web artifact.
+- Database rollback is forward-only in production. Ship a corrective migration
+  instead of editing applied migrations.
+- Keep migrations backward-compatible across rolling deploys. Existing and new
+  API versions may run at the same time during rollout.
+- Disable risky behavior through server-side policy/config first, then roll back
+  code if the policy change does not restore service health.

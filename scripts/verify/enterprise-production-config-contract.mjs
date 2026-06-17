@@ -1,0 +1,459 @@
+import fs from "node:fs/promises";
+import path from "node:path";
+
+const rootDir = process.cwd();
+const localExamplePath = path.join(rootDir, ".env.example");
+const productionExamplePath = path.join(rootDir, ".env.production.example");
+const reportPath = path.join(rootDir, "work", "enterprise-production-config-contract-report.json");
+const checkCurrentEnv = process.argv.includes("--current-env");
+
+const requiredDocumentedKeys = [
+  "AI_DEFAULT_MEDIA_PROVIDER",
+  "AI_DEFAULT_TEXT_PROVIDER",
+  "AI_PROVIDER_ORDER",
+  "ALLOW_DEMO_GENERATION",
+  "ALLOW_ROLE_OVERRIDE",
+  "APP_ENV",
+  "CLOUDFLARE_ENV",
+  "CORS_ALLOWED_ORIGINS",
+  "DATABASE_SSL",
+  "DATABASE_SSL_REJECT_UNAUTHORIZED",
+  "DATABASE_URL",
+  "DB_APPLICATION_NAME",
+  "DB_CONNECTION_TIMEOUT_MS",
+  "DB_IDLE_TIMEOUT_MS",
+  "DB_POOL_MAX",
+  "DB_STATEMENT_TIMEOUT_MS",
+  "DEPLOYMENT_TARGET",
+  "ENTERPRISE_STATE_BACKEND",
+  "EXPO_PUBLIC_API_BASE_URL",
+  "EXPO_PUBLIC_APP_NAME",
+  "EXPO_PUBLIC_ENTERPRISE_ACTOR_ID",
+  "EXPO_PUBLIC_ENTERPRISE_SESSION_ID",
+  "EXPO_PUBLIC_ENTERPRISE_TENANT_ID",
+  "FAL_KEY",
+  "NODE_ENV",
+  "OPENAI_API_KEY",
+  "OPENAI_MODEL",
+  "PORT",
+  "RATE_LIMIT_MAX",
+  "RATE_LIMIT_WINDOW_MS",
+  "REQUIRE_ENTERPRISE_SESSION",
+  "REQUIRE_TENANT_HEADER"
+];
+
+const productionRequiredKeys = [
+  "AI_DEFAULT_MEDIA_PROVIDER",
+  "AI_DEFAULT_TEXT_PROVIDER",
+  "AI_PROVIDER_ORDER",
+  "APP_ENV",
+  "CLOUDFLARE_ENV",
+  "CORS_ALLOWED_ORIGINS",
+  "DATABASE_SSL",
+  "DATABASE_SSL_REJECT_UNAUTHORIZED",
+  "DATABASE_URL",
+  "DEPLOYMENT_TARGET",
+  "ENTERPRISE_STATE_BACKEND",
+  "EXPO_PUBLIC_API_BASE_URL",
+  "FAL_KEY",
+  "NODE_ENV",
+  "OPENAI_API_KEY",
+  "OPENAI_MODEL",
+  "REQUIRE_ENTERPRISE_SESSION",
+  "REQUIRE_TENANT_HEADER"
+];
+
+const secretKeys = new Set(["DATABASE_URL", "FAL_KEY", "OPENAI_API_KEY"]);
+const demoPublicIdentifiers = new Map([
+  ["EXPO_PUBLIC_ENTERPRISE_ACTOR_ID", "user_001"],
+  ["EXPO_PUBLIC_ENTERPRISE_TENANT_ID", "tenant_northview"]
+]);
+
+function stripQuotes(value) {
+  const trimmed = value.trim();
+
+  if (
+    (trimmed.startsWith("\"") && trimmed.endsWith("\"")) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'"))
+  ) {
+    return trimmed.slice(1, -1);
+  }
+
+  return trimmed;
+}
+
+function parseDotEnv(contents) {
+  const env = {};
+
+  for (const rawLine of contents.split(/\r?\n/)) {
+    const line = rawLine.trim();
+
+    if (!line || line.startsWith("#")) {
+      continue;
+    }
+
+    const separator = line.indexOf("=");
+
+    if (separator === -1) {
+      continue;
+    }
+
+    const key = line.slice(0, separator).trim();
+    const value = stripQuotes(line.slice(separator + 1));
+
+    if (key) {
+      env[key] = value;
+    }
+  }
+
+  return env;
+}
+
+function boolIsEnabled(value) {
+  return ["1", "true", "yes", "require", "required"].includes(value.trim().toLowerCase());
+}
+
+function boolIsDisabled(value) {
+  return ["0", "false", "no", "disable", "disabled"].includes(value.trim().toLowerCase());
+}
+
+function isPlaceholder(value) {
+  return /^<[^>]+>$/.test(value.trim());
+}
+
+function isLocalHostname(hostname) {
+  return ["127.0.0.1", "::1", "localhost", "[::1]"].includes(hostname);
+}
+
+function isHttpsUrl(value) {
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === "https:" && !isLocalHostname(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
+
+function isPostgresUrl(value) {
+  try {
+    const parsed = new URL(value);
+    return ["postgres:", "postgresql:"].includes(parsed.protocol) && !isLocalHostname(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
+
+function splitList(value) {
+  return value
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
+function pushResult(results, name, title, passed, details = {}) {
+  results.push({
+    details,
+    name,
+    status: passed ? "passed" : "failed",
+    title
+  });
+}
+
+function nonEmpty(env, key) {
+  return Boolean(env[key]?.trim());
+}
+
+function validateDocumentedKeys(results, env, sourceName) {
+  const missing = requiredDocumentedKeys.filter((key) => !(key in env));
+
+  pushResult(
+    results,
+    `${sourceName}-documented-env-keys`,
+    `${sourceName} documents enterprise environment keys`,
+    missing.length === 0,
+    {
+      missing
+    }
+  );
+}
+
+function validateLocalExample(results, env) {
+  pushResult(
+    results,
+    "local-example-safe-backend",
+    "Local example defaults to file-backed state",
+    env.ENTERPRISE_STATE_BACKEND === "file",
+    {
+      key: "ENTERPRISE_STATE_BACKEND"
+    }
+  );
+  pushResult(
+    results,
+    "local-example-no-role-override",
+    "Local example does not enable role override by default",
+    env.ALLOW_ROLE_OVERRIDE === "false",
+    {
+      key: "ALLOW_ROLE_OVERRIDE"
+    }
+  );
+  pushResult(
+    results,
+    "local-example-ssl-rejects-unauthorized",
+    "Local example keeps database certificate verification documented",
+    env.DATABASE_SSL_REJECT_UNAUTHORIZED === "true",
+    {
+      key: "DATABASE_SSL_REJECT_UNAUTHORIZED"
+    }
+  );
+}
+
+function validateNoPublicSecrets(results, env, sourceName) {
+  const publicSecrets = Object.entries(env)
+    .filter(([key, value]) => key.startsWith("EXPO_PUBLIC_") && value.trim())
+    .filter(([key]) => /(KEY|SECRET|TOKEN|PASSWORD)/i.test(key))
+    .map(([key]) => key);
+
+  pushResult(
+    results,
+    `${sourceName}-no-public-secrets`,
+    `${sourceName} keeps secrets out of EXPO_PUBLIC variables`,
+    publicSecrets.length === 0,
+    {
+      publicSecrets
+    }
+  );
+}
+
+function validateProductionPolicy(results, env, options) {
+  const missing = productionRequiredKeys.filter((key) => !nonEmpty(env, key));
+
+  pushResult(
+    results,
+    `${options.sourceName}-required-production-env`,
+    `${options.sourceName} provides required production keys`,
+    missing.length === 0,
+    {
+      missing
+    }
+  );
+
+  pushResult(
+    results,
+    `${options.sourceName}-node-env`,
+    `${options.sourceName} uses production Node mode`,
+    env.NODE_ENV === "production",
+    {
+      key: "NODE_ENV"
+    }
+  );
+  pushResult(
+    results,
+    `${options.sourceName}-app-env`,
+    `${options.sourceName} uses production app environment`,
+    env.APP_ENV === "production",
+    {
+      key: "APP_ENV"
+    }
+  );
+  pushResult(
+    results,
+    `${options.sourceName}-cloudflare-target`,
+    `${options.sourceName} targets Cloudflare deployment`,
+    env.DEPLOYMENT_TARGET === "cloudflare" && env.CLOUDFLARE_ENV === "production",
+    {
+      keys: ["DEPLOYMENT_TARGET", "CLOUDFLARE_ENV"]
+    }
+  );
+  pushResult(
+    results,
+    `${options.sourceName}-postgres-authority`,
+    `${options.sourceName} uses PostgreSQL as enterprise authority`,
+    env.ENTERPRISE_STATE_BACKEND === "postgres",
+    {
+      key: "ENTERPRISE_STATE_BACKEND"
+    }
+  );
+  pushResult(
+    results,
+    `${options.sourceName}-database-url`,
+    `${options.sourceName} uses a production PostgreSQL URL`,
+    options.allowPlaceholders
+      ? isPlaceholder(env.DATABASE_URL ?? "")
+      : isPostgresUrl(env.DATABASE_URL ?? ""),
+    {
+      key: "DATABASE_URL",
+      placeholderAllowed: options.allowPlaceholders
+    }
+  );
+  pushResult(
+    results,
+    `${options.sourceName}-database-ssl`,
+    `${options.sourceName} requires TLS database connections`,
+    boolIsEnabled(env.DATABASE_SSL ?? "") && boolIsEnabled(env.DATABASE_SSL_REJECT_UNAUTHORIZED ?? ""),
+    {
+      keys: ["DATABASE_SSL", "DATABASE_SSL_REJECT_UNAUTHORIZED"]
+    }
+  );
+  pushResult(
+    results,
+    `${options.sourceName}-cors-allowlist`,
+    `${options.sourceName} uses explicit HTTPS CORS origins`,
+    splitList(env.CORS_ALLOWED_ORIGINS ?? "").length > 0 &&
+      splitList(env.CORS_ALLOWED_ORIGINS ?? "").every((origin) => origin !== "*" && isHttpsUrl(origin)),
+    {
+      key: "CORS_ALLOWED_ORIGINS"
+    }
+  );
+  pushResult(
+    results,
+    `${options.sourceName}-frontend-api-origin`,
+    `${options.sourceName} points web and mobile clients at HTTPS API origin`,
+    isHttpsUrl(env.EXPO_PUBLIC_API_BASE_URL ?? ""),
+    {
+      key: "EXPO_PUBLIC_API_BASE_URL"
+    }
+  );
+  pushResult(
+    results,
+    `${options.sourceName}-demo-disabled`,
+    `${options.sourceName} disables demo and role override paths`,
+    boolIsDisabled(env.ALLOW_DEMO_GENERATION ?? "") && boolIsDisabled(env.ALLOW_ROLE_OVERRIDE ?? ""),
+    {
+      keys: ["ALLOW_DEMO_GENERATION", "ALLOW_ROLE_OVERRIDE"]
+    }
+  );
+  pushResult(
+    results,
+    `${options.sourceName}-tenant-session-guards`,
+    `${options.sourceName} requires tenant and enterprise session headers`,
+    boolIsEnabled(env.REQUIRE_TENANT_HEADER ?? "") && boolIsEnabled(env.REQUIRE_ENTERPRISE_SESSION ?? ""),
+    {
+      keys: ["REQUIRE_TENANT_HEADER", "REQUIRE_ENTERPRISE_SESSION"]
+    }
+  );
+
+  const providerOrder = splitList(env.AI_PROVIDER_ORDER ?? "");
+  const unknownProviders = providerOrder.filter((provider) => !["openai", "fal"].includes(provider));
+
+  pushResult(
+    results,
+    `${options.sourceName}-ai-provider-order`,
+    `${options.sourceName} registers approved AI providers`,
+    providerOrder.includes("openai") && providerOrder.includes("fal") && unknownProviders.length === 0,
+    {
+      key: "AI_PROVIDER_ORDER",
+      unknownProviders
+    }
+  );
+  pushResult(
+    results,
+    `${options.sourceName}-ai-defaults`,
+    `${options.sourceName} routes text to OpenAI and media to fal.ai`,
+    env.AI_DEFAULT_TEXT_PROVIDER === "openai" && env.AI_DEFAULT_MEDIA_PROVIDER === "fal",
+    {
+      keys: ["AI_DEFAULT_TEXT_PROVIDER", "AI_DEFAULT_MEDIA_PROVIDER"]
+    }
+  );
+
+  for (const key of secretKeys) {
+    pushResult(
+      results,
+      `${options.sourceName}-${key.toLowerCase()}-secret`,
+      `${options.sourceName} keeps ${key} server-side and configured`,
+      nonEmpty(env, key) && (options.allowPlaceholders || !isPlaceholder(env[key])),
+      {
+        key,
+        placeholderAllowed: options.allowPlaceholders
+      }
+    );
+  }
+
+  for (const [key, demoValue] of demoPublicIdentifiers) {
+    pushResult(
+      results,
+      `${options.sourceName}-${key.toLowerCase()}-not-demo`,
+      `${options.sourceName} does not bake demo ${key} into production`,
+      env[key] !== demoValue,
+      {
+        key
+      }
+    );
+  }
+
+  pushResult(
+    results,
+    `${options.sourceName}-no-public-session`,
+    `${options.sourceName} does not bake an enterprise session id into frontend assets`,
+    !env.EXPO_PUBLIC_ENTERPRISE_SESSION_ID?.trim(),
+    {
+      key: "EXPO_PUBLIC_ENTERPRISE_SESSION_ID"
+    }
+  );
+}
+
+async function readEnvFile(filePath) {
+  return parseDotEnv(await fs.readFile(filePath, "utf8"));
+}
+
+async function main() {
+  const results = [];
+  const localExample = await readEnvFile(localExamplePath);
+
+  validateDocumentedKeys(results, localExample, "local-example");
+  validateLocalExample(results, localExample);
+  validateNoPublicSecrets(results, localExample, "local-example");
+
+  if (checkCurrentEnv) {
+    validateProductionPolicy(results, process.env, {
+      allowPlaceholders: false,
+      sourceName: "current-env"
+    });
+    validateNoPublicSecrets(results, process.env, "current-env");
+  } else {
+    const productionExample = await readEnvFile(productionExamplePath);
+    validateDocumentedKeys(results, productionExample, "production-example");
+    validateProductionPolicy(results, productionExample, {
+      allowPlaceholders: true,
+      sourceName: "production-example"
+    });
+    validateNoPublicSecrets(results, productionExample, "production-example");
+  }
+
+  const failed = results.filter((result) => result.status !== "passed");
+  const report = {
+    generatedAt: new Date().toISOString(),
+    mode: checkCurrentEnv ? "current-env" : "template-contract",
+    ok: failed.length === 0,
+    reportPath,
+    results,
+    summary: {
+      failed: failed.length,
+      passed: results.length - failed.length,
+      total: results.length
+    }
+  };
+
+  await fs.mkdir(path.dirname(reportPath), { recursive: true });
+  await fs.writeFile(reportPath, `${JSON.stringify(report, null, 2)}\n`, "utf8");
+
+  console.log(
+    JSON.stringify(
+      {
+        ok: report.ok,
+        reportPath,
+        summary: report.summary
+      },
+      null,
+      2
+    )
+  );
+
+  if (!report.ok) {
+    process.exitCode = 1;
+  }
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

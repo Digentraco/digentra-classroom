@@ -75,6 +75,9 @@ in normal PostgreSQL first.
 - `npm run verify:enterprise:postgres` is the CI/release gate for the PostgreSQL
   profile. It fails fast when `DATABASE_URL` is missing and otherwise binds the
   Postgres backend only to checks that need the live read model.
+- `npm run verify:enterprise-production-config` enforces the documented
+  production deployment contract in `.env.production.example`, including the
+  requirement that production uses `ENTERPRISE_STATE_BACKEND=postgres`.
 - Production rollback is forward-only: ship a new migration that restores the
   intended state.
 

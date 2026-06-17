@@ -1,0 +1,57 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+async function loadAppConfig(env: Record<string, string>) {
+  vi.resetModules();
+
+  for (const [key, value] of Object.entries(env)) {
+    vi.stubEnv(key, value);
+  }
+
+  return import("./appConfig");
+}
+
+describe("app config", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.resetModules();
+  });
+
+  it("keeps local enterprise demo identifiers for development builds", async () => {
+    const config = await loadAppConfig({
+      EXPO_PUBLIC_API_BASE_URL: "",
+      EXPO_PUBLIC_ENTERPRISE_ACTOR_ID: "",
+      EXPO_PUBLIC_ENTERPRISE_TENANT_ID: "",
+      NODE_ENV: "development"
+    });
+
+    expect(config.API_BASE_URL).toBe("http://127.0.0.1:8787");
+    expect(config.ENTERPRISE_TENANT_ID).toBe("tenant_northview");
+    expect(config.ENTERPRISE_ACTOR_ID).toBe("user_001");
+  });
+
+  it("does not bake demo tenant or actor identifiers into production builds", async () => {
+    const config = await loadAppConfig({
+      EXPO_PUBLIC_API_BASE_URL: "",
+      EXPO_PUBLIC_ENTERPRISE_ACTOR_ID: "",
+      EXPO_PUBLIC_ENTERPRISE_TENANT_ID: "",
+      NODE_ENV: "production"
+    });
+
+    expect(config.API_BASE_URL).toBe("");
+    expect(config.ENTERPRISE_TENANT_ID).toBe("");
+    expect(config.ENTERPRISE_ACTOR_ID).toBe("");
+  });
+
+  it("uses explicit production API and enterprise identifiers when provided", async () => {
+    const config = await loadAppConfig({
+      EXPO_PUBLIC_API_BASE_URL: "https://api.school.example/",
+      EXPO_PUBLIC_ENTERPRISE_ACTOR_ID: "user_prod_admin",
+      EXPO_PUBLIC_ENTERPRISE_TENANT_ID: "tenant_prod",
+      NODE_ENV: "production"
+    });
+
+    expect(config.API_BASE_URL).toBe("https://api.school.example");
+    expect(config.ENTERPRISE_TENANT_ID).toBe("tenant_prod");
+    expect(config.ENTERPRISE_ACTOR_ID).toBe("user_prod_admin");
+  });
+});

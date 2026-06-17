@@ -41,6 +41,12 @@ const baseChecks = [
     title: "Enterprise database readiness"
   },
   {
+    command: ["run", "verify:enterprise-production-config"],
+    name: "enterprise-production-config",
+    required: true,
+    title: "Enterprise production configuration contract"
+  },
+  {
     command: ["run", "smoke:enterprise"],
     name: "enterprise-smoke",
     required: true,
