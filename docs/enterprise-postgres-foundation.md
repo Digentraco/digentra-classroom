@@ -139,6 +139,13 @@ in normal PostgreSQL first.
   ownership, runtime DML grants, backup read-only grants, and database/schema
   privileges against the live PostgreSQL catalog. In production mode missing
   role variables fail the gate.
+- When the connected verification role can create roles, `npm run db:verify:live`
+  also runs `disposable-production-role-drill`: it creates rollback-only owner,
+  migration, runtime, backup, and restore roles plus a disposable table, proves
+  the expected grant drift evaluator passes against real PostgreSQL catalog
+  data, intentionally revokes runtime `UPDATE`, proves drift is detected, and
+  then rolls the whole drill back. Set `REQUIRE_DB_ROLE_DRILL=true` when a CI or
+  release environment is expected to have this disposable role capability.
 - `npm run db:verify:live` also runs a rollback-only generated-resource mirror
   drill that proves runtime generation can write both the resource row and the
   paired AI safety job without polluting the live database.

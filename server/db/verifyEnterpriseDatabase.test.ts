@@ -52,7 +52,8 @@ describe("enterprise database readiness verifier", () => {
               "runtime-generated-resource-mirror",
               "tenant-isolation-runtime",
               "live-database-role-contract",
-              "live-production-grant-drift"
+              "live-production-grant-drift",
+              "disposable-production-role-drill"
             ]),
             rollbackStrategy: "forward-only corrective production migrations",
             rpoMinutes: 15,

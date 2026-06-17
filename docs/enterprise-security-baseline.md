@@ -50,7 +50,7 @@ ledger because they are ignored build artifacts.
 
 ## Recent Enterprise Completion Log
 
-| Commit | Area | Enterprise control added |
+| Commit / slice | Area | Enterprise control added |
 | --- | --- | --- |
 | `2802c97` | Mobile | Added the mobile release readiness contract for Expo identity, public config, and secret boundaries. |
 | `9894c83` | AI providers | Added the OpenAI provider adapter so text generation can run through provider governance instead of a demo-only path. |
@@ -60,6 +60,7 @@ ledger because they are ignored build artifacts.
 | `88581b9` | Database migrations | Hardened migration dirty-state handling so failed migrations fail closed. |
 | `3b6d93d` | Database migrations | Added unknown migration history drift detection so production cannot hide schema drift. |
 | `d905662` | Database roles | Added production grant drift verification for owner/runtime/migration/backup/restore role separation. |
+| Current DB slice | Database roles | Adds a rollback-only disposable production role drill that proves grant drift detection against real PostgreSQL catalog data. |
 
 ## Release Gates
 
@@ -167,9 +168,8 @@ gate before implementation proceeds.
 
 ## Next Enterprise Backlog
 
-- Database: exercise production grant drift against disposable separated roles,
-  add DB observability snapshots, define retention/DSR execution semantics, and
-  add load/performance gates for critical tenant queries.
+- Database: add DB observability snapshots, define retention/DSR execution
+  semantics, and add load/performance gates for critical tenant queries.
 - Backend: deepen API object-level authorization tests, webhook replay defense,
   provider credential rotation, idempotency keys, integration allowlists, and
   security error handling.

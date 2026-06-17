@@ -136,7 +136,8 @@ const databaseOperationsRunbook = {
       "runtime-generated-resource-mirror",
       "tenant-isolation-runtime",
       "live-database-role-contract",
-      "live-production-grant-drift"
+      "live-production-grant-drift",
+      "disposable-production-role-drill"
     ],
     requiredProductionPostgresChecks: [
       "enterprise-db-live",
@@ -1387,6 +1388,312 @@ async function checkLiveProductionGrantDrift(): Promise<ReadinessCheck> {
   });
 }
 
+function envFlagEnabled(name: string): boolean {
+  return ["1", "true", "yes", "require", "required"].includes(
+    process.env[name]?.trim().toLowerCase() ?? ""
+  );
+}
+
+async function readDisposableProductionGrantDriftInput(
+  client: PoolClient,
+  roleNames: ProductionRoleNames,
+  schemaName: string,
+  tableName: string
+): Promise<ProductionGrantDriftInput> {
+  const roleNameValues = Object.values(roleNames);
+  const roles = await client.query<ProductionRoleCatalogRow>(
+    `
+      SELECT
+        rolname,
+        rolcanlogin,
+        rolsuper,
+        rolcreatedb,
+        rolcreaterole,
+        rolinherit,
+        rolbypassrls
+      FROM pg_roles
+      WHERE rolname = ANY($1::TEXT[])
+      ORDER BY rolname
+    `,
+    [roleNameValues]
+  );
+  const memberships = await client.query<ProductionRoleMembershipRow>(
+    `
+      SELECT
+        $1::TEXT AS "memberRole",
+        $2::TEXT AS "roleName",
+        pg_has_role($1::NAME, $2::NAME, 'member') AS "hasMembership"
+    `,
+    [roleNames.migration, roleNames.owner]
+  );
+  const objectOwners = await client.query<ProductionObjectOwnerRow>(
+    `
+      SELECT
+        format('%I.%I', n.nspname, c.relname) AS "objectName",
+        CASE c.relkind
+          WHEN 'r' THEN 'table'
+          WHEN 'p' THEN 'partitioned_table'
+          ELSE c.relkind::TEXT
+        END AS "objectType",
+        pg_get_userbyid(c.relowner) AS "ownerName"
+      FROM pg_class c
+      JOIN pg_namespace n ON n.oid = c.relnamespace
+      WHERE n.nspname = $1
+        AND c.relkind IN ('r', 'p')
+        AND c.relname = $2
+      ORDER BY c.relname
+    `,
+    [schemaName, tableName]
+  );
+  const scopePrivileges = await client.query<ProductionRoleScopePrivilegeRow>(
+    `
+      WITH expected_roles(role_name) AS (
+        SELECT unnest($1::TEXT[])
+      )
+      SELECT
+        role_name AS "roleName",
+        has_database_privilege(role_name::NAME, current_database(), 'CONNECT') AS "canConnectDatabase",
+        has_schema_privilege(role_name::NAME, $2, 'USAGE') AS "canUseSchema",
+        has_schema_privilege(role_name::NAME, $2, 'CREATE') AS "canCreateSchema"
+      FROM expected_roles
+      ORDER BY role_name
+    `,
+    [roleNameValues, schemaName]
+  );
+  const tableGrants = await client.query<ProductionTableGrantRow>(
+    `
+      WITH expected_roles(role_name) AS (
+        SELECT unnest($1::TEXT[])
+      ),
+      checked_table AS (
+        SELECT c.oid, c.relname
+        FROM pg_class c
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = $2
+          AND c.relkind IN ('r', 'p')
+          AND c.relname = $3
+      )
+      SELECT
+        role_name AS "roleName",
+        relname AS "tableName",
+        has_table_privilege(role_name::NAME, oid, 'SELECT') AS "canSelect",
+        has_table_privilege(role_name::NAME, oid, 'INSERT') AS "canInsert",
+        has_table_privilege(role_name::NAME, oid, 'UPDATE') AS "canUpdate",
+        has_table_privilege(role_name::NAME, oid, 'DELETE') AS "canDelete"
+      FROM expected_roles
+      CROSS JOIN checked_table
+      WHERE role_name = ANY($4::TEXT[])
+      ORDER BY role_name, relname
+    `,
+    [roleNameValues, schemaName, tableName, [roleNames.runtime, roleNames.backup]]
+  );
+
+  return {
+    memberships: memberships.rows,
+    objectOwners: objectOwners.rows,
+    roleNames,
+    roles: roles.rows,
+    scopePrivileges: scopePrivileges.rows,
+    tableGrants: tableGrants.rows
+  };
+}
+
+async function checkDisposableProductionRoleDrill(): Promise<ReadinessCheck> {
+  const requireDrill = envFlagEnabled("REQUIRE_DB_ROLE_DRILL");
+
+  return withPostgresClient(async (client) => {
+    const sessionRoleResult = await client.query<{
+      current_user: string;
+      rolcreaterole: boolean;
+      rolsuper: boolean;
+    }>(
+      `
+        SELECT current_user, rolsuper, rolcreaterole
+        FROM pg_roles
+        WHERE rolname = current_user
+      `
+    );
+    const sessionRole = sessionRoleResult.rows[0];
+
+    if (!sessionRole?.rolsuper && !sessionRole?.rolcreaterole) {
+      const details = {
+        reason:
+          "Current PostgreSQL role cannot create disposable roles for the production grant drill.",
+        requireDrill,
+        sessionRole: sessionRole?.current_user ?? null
+      };
+
+      return requireDrill
+        ? failed("disposable-production-role-drill", details)
+        : skipped("disposable-production-role-drill", details);
+    }
+
+    const suffix = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+    const prefix = `dg_role_drill_${suffix}`;
+    const roleNames: ProductionRoleNames = {
+      backup: `${prefix}_backup`,
+      migration: `${prefix}_migrator`,
+      owner: `${prefix}_owner`,
+      restore: `${prefix}_restore`,
+      runtime: `${prefix}_app`
+    };
+    const schemaName = `${prefix}_schema`;
+    const tableName = "digentra_role_drill_objects";
+    const qualifiedTableName = `${sqlIdentifier(schemaName)}.${sqlIdentifier(tableName)}`;
+    const loginRoleIdentifiers = (Object.keys(roleNames) as (keyof ProductionRoleNames)[])
+      .filter((key) => key !== "owner")
+      .map((key) => sqlIdentifier(roleNames[key]));
+    const databaseNameResult = await client.query<{ database_name: string }>(
+      "SELECT current_database() AS database_name"
+    );
+    const databaseName = databaseNameResult.rows[0]?.database_name;
+
+    if (!databaseName) {
+      return failed("disposable-production-role-drill", {
+        reason: "Current database name could not be inspected."
+      });
+    }
+
+    await client.query("BEGIN");
+
+    try {
+      await client.query(`
+        CREATE ROLE ${sqlIdentifier(roleNames.owner)}
+          NOLOGIN
+          NOSUPERUSER
+          NOCREATEDB
+          NOCREATEROLE
+          NOINHERIT
+          NOBYPASSRLS
+      `);
+      await client.query(`
+        CREATE ROLE ${sqlIdentifier(roleNames.migration)}
+          LOGIN
+          NOSUPERUSER
+          NOCREATEDB
+          NOCREATEROLE
+          NOINHERIT
+          NOBYPASSRLS
+      `);
+      await client.query(`
+        CREATE ROLE ${sqlIdentifier(roleNames.runtime)}
+          LOGIN
+          NOSUPERUSER
+          NOCREATEDB
+          NOCREATEROLE
+          NOINHERIT
+          NOBYPASSRLS
+      `);
+      await client.query(`
+        CREATE ROLE ${sqlIdentifier(roleNames.backup)}
+          LOGIN
+          NOSUPERUSER
+          NOCREATEDB
+          NOCREATEROLE
+          NOINHERIT
+          NOBYPASSRLS
+      `);
+      await client.query(`
+        CREATE ROLE ${sqlIdentifier(roleNames.restore)}
+          LOGIN
+          NOSUPERUSER
+          CREATEDB
+          NOCREATEROLE
+          NOINHERIT
+          NOBYPASSRLS
+      `);
+      await client.query(
+        `GRANT CONNECT ON DATABASE ${sqlIdentifier(databaseName)} TO ${loginRoleIdentifiers.join(
+          ", "
+        )}`
+      );
+      await client.query(
+        `GRANT ${sqlIdentifier(roleNames.owner)} TO ${sqlIdentifier(roleNames.migration)}`
+      );
+      await client.query(`CREATE SCHEMA ${sqlIdentifier(schemaName)}`);
+      await client.query(`REVOKE ALL ON SCHEMA ${sqlIdentifier(schemaName)} FROM PUBLIC`);
+      await client.query(
+        `GRANT USAGE ON SCHEMA ${sqlIdentifier(schemaName)} TO ${[
+          roleNames.runtime,
+          roleNames.migration,
+          roleNames.backup
+        ]
+          .map(sqlIdentifier)
+          .join(", ")}`
+      );
+      await client.query(
+        `GRANT USAGE, CREATE ON SCHEMA ${sqlIdentifier(schemaName)} TO ${sqlIdentifier(
+          roleNames.owner
+        )}`
+      );
+      await client.query(`SET LOCAL ROLE ${sqlIdentifier(roleNames.owner)}`);
+      await client.query(`
+        CREATE TABLE ${qualifiedTableName} (
+          id UUID PRIMARY KEY,
+          tenant_id UUID NOT NULL,
+          payload JSONB NOT NULL DEFAULT '{}'::JSONB
+        )
+      `);
+      await client.query("RESET ROLE");
+      await client.query(
+        `GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE ${qualifiedTableName} TO ${sqlIdentifier(
+          roleNames.runtime
+        )}`
+      );
+      await client.query(
+        `GRANT SELECT ON TABLE ${qualifiedTableName} TO ${sqlIdentifier(roleNames.backup)}`
+      );
+
+      const positiveInput = await readDisposableProductionGrantDriftInput(
+        client,
+        roleNames,
+        schemaName,
+        tableName
+      );
+      const positiveReport = evaluateProductionGrantDrift(positiveInput);
+
+      if (positiveReport.failures.length) {
+        return failed("disposable-production-role-drill", {
+          phase: "expected-grants",
+          ...positiveReport
+        });
+      }
+
+      await client.query(
+        `REVOKE UPDATE ON TABLE ${qualifiedTableName} FROM ${sqlIdentifier(roleNames.runtime)}`
+      );
+
+      const driftInput = await readDisposableProductionGrantDriftInput(
+        client,
+        roleNames,
+        schemaName,
+        tableName
+      );
+      const driftReport = evaluateProductionGrantDrift(driftInput);
+
+      if (!driftReport.failures.includes("table-grant-drift")) {
+        return failed("disposable-production-role-drill", {
+          driftReport,
+          phase: "intentional-runtime-update-revoke",
+          reason: "The production grant drift evaluator did not detect intentional table grant drift."
+        });
+      }
+
+      return passed("disposable-production-role-drill", {
+        checkedRoles: Object.values(roleNames),
+        driftFailuresDetected: driftReport.failures,
+        intentionalDrift: "runtime-update-revoked",
+        rollbackOnly: true,
+        schemaName,
+        sessionRole: sessionRole.current_user,
+        tableName
+      });
+    } finally {
+      await client.query("ROLLBACK").catch(() => undefined);
+    }
+  });
+}
+
 async function checkRuntimeTenantIsolation(): Promise<ReadinessCheck> {
   return withPostgresClient(async (client) => {
     const checkedTables = ["enterprise_tenants", "enterprise_users"];
@@ -1966,6 +2273,7 @@ async function buildLiveDatabaseReadiness(
     checks.push(await checkLiveRlsCoverage(tenantScopedTables));
     checks.push(await checkLiveDatabaseRoleContract(tenantScopedTables));
     checks.push(await checkLiveProductionGrantDrift());
+    checks.push(await checkDisposableProductionRoleDrill());
     checks.push(await checkRuntimeTenantIsolation());
 
     if (options.includeRestoreDrill) {
