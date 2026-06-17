@@ -3,6 +3,7 @@ import type {
   AccessReviewResult,
   CompleteAccessReviewInput,
   CreateAccessReviewInput,
+  EnterpriseSnapshot,
   HardenEnterpriseAccessReviewInput,
   HardenEnterpriseAccessReviewResult
 } from "../../src/features/enterprise/types";
@@ -21,14 +22,16 @@ import {
   loadState,
   updateState
 } from "./enterpriseRepositoryKernel";
-import { maybeMirrorEnterpriseIdentityResultToPostgres } from "./enterprisePostgresIdentityWrites";
+import { maybeMirrorEnterpriseOperationalResultToPostgres } from "./enterprisePostgresOperationalRecords";
 
 export async function createAccessReview(
   input: CreateAccessReviewInput,
-  actor: EnterpriseActor
+  actor: EnterpriseActor,
+  baseSnapshot?: EnterpriseSnapshot
 ): Promise<AccessReviewResult> {
   const result = await runAccessReviewCreationWorkflow({
     actor,
+    baseSnapshot,
     dependencies: {
       assertTenantScoped,
       createAuditLogEntry,
@@ -37,15 +40,17 @@ export async function createAccessReview(
     },
     request: input
   });
-  return maybeMirrorEnterpriseIdentityResultToPostgres(result);
+  return maybeMirrorEnterpriseOperationalResultToPostgres(result);
 }
 
 export async function completeAccessReview(
   input: CompleteAccessReviewInput,
-  actor: EnterpriseActor
+  actor: EnterpriseActor,
+  baseSnapshot?: EnterpriseSnapshot
 ): Promise<AccessReviewResult> {
   const result = await runAccessReviewCompletionWorkflow({
     actor,
+    baseSnapshot,
     dependencies: {
       assertTenantScoped,
       createAuditLogEntry,
@@ -54,15 +59,17 @@ export async function completeAccessReview(
     },
     request: input
   });
-  return maybeMirrorEnterpriseIdentityResultToPostgres(result);
+  return maybeMirrorEnterpriseOperationalResultToPostgres(result);
 }
 
 export async function hardenEnterpriseAccessReviewReadiness(
   input: HardenEnterpriseAccessReviewInput,
-  actor: EnterpriseActor
+  actor: EnterpriseActor,
+  baseSnapshot?: EnterpriseSnapshot
 ): Promise<HardenEnterpriseAccessReviewResult> {
   return runAccessReviewReadinessHardeningWorkflow({
     actor,
+    baseSnapshot,
     dependencies: {
       assertTenantScoped,
       buildEnterpriseProcurementReadinessPacket,

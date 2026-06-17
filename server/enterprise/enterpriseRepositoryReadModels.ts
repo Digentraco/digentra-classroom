@@ -77,6 +77,25 @@ export interface GeneratedResourceHistoryOptions {
   limit?: number;
 }
 
+async function loadEnterpriseReadModelState(options: {
+  includeRuntimeStorageHealth?: boolean;
+} = {}): Promise<{ auditLog: AuditLogEntry[]; snapshot: EnterpriseSnapshot }> {
+  const state = await loadState();
+  const snapshot = shouldUsePostgresEnterpriseState()
+    ? await getPostgresEnterpriseSnapshot(state.snapshot)
+    : state.snapshot;
+  const auditLog = shouldUsePostgresEnterpriseState()
+    ? await getPostgresEnterpriseAuditLog(state.snapshot)
+    : state.auditLog;
+
+  return {
+    auditLog,
+    snapshot: options.includeRuntimeStorageHealth
+      ? await snapshotWithRuntimeStorageServiceHealth(snapshot, stateFilePath)
+      : snapshot
+  };
+}
+
 export async function getEnterpriseSsoReadinessSummary(): Promise<EnterpriseSsoReadinessSummary> {
   const state = await loadState();
   return buildEnterpriseSsoReadinessSummary(state.snapshot, state.auditLog);
@@ -202,9 +221,10 @@ export async function getEnterpriseAccessibilitySummary(): Promise<EnterpriseAcc
 }
 
 export async function getEnterpriseProcurementReadinessPacket(): Promise<EnterpriseProcurementReadinessPacket> {
-  const state = await loadState();
-  const snapshot = await snapshotWithRuntimeStorageServiceHealth(state.snapshot, stateFilePath);
-  return buildEnterpriseProcurementReadinessPacket(snapshot, state.auditLog);
+  const { auditLog, snapshot } = await loadEnterpriseReadModelState({
+    includeRuntimeStorageHealth: true
+  });
+  return buildEnterpriseProcurementReadinessPacket(snapshot, auditLog);
 }
 
 export async function getEnterpriseUsageReport(
@@ -232,26 +252,29 @@ export async function getCurriculumCoverageReport(): Promise<CurriculumCoverageR
 export async function getEnterpriseRenewalEvidencePacket(
   input?: EnterpriseReportPeriodInput
 ): Promise<EnterpriseRenewalEvidencePacket> {
-  const state = await loadState();
-  const snapshot = await snapshotWithRuntimeStorageServiceHealth(state.snapshot, stateFilePath);
+  const { auditLog, snapshot } = await loadEnterpriseReadModelState({
+    includeRuntimeStorageHealth: true
+  });
   return buildEnterpriseRenewalEvidencePacket(
     snapshot,
-    state.auditLog,
+    auditLog,
     input,
     buildEnterpriseRiskRegister
   );
 }
 
 export async function getEnterpriseLaunchEvidencePacket(): Promise<LaunchEvidencePacket> {
-  const state = await loadState();
-  const snapshot = await snapshotWithRuntimeStorageServiceHealth(state.snapshot, stateFilePath);
-  return buildEnterpriseLaunchEvidencePacket(snapshot, state.auditLog);
+  const { auditLog, snapshot } = await loadEnterpriseReadModelState({
+    includeRuntimeStorageHealth: true
+  });
+  return buildEnterpriseLaunchEvidencePacket(snapshot, auditLog);
 }
 
 export async function getEnterpriseTrustEvidencePacket(): Promise<EnterpriseTrustEvidencePacket> {
-  const state = await loadState();
-  const snapshot = await snapshotWithRuntimeStorageServiceHealth(state.snapshot, stateFilePath);
-  return buildEnterpriseTrustEvidencePacket(snapshot, state.auditLog);
+  const { auditLog, snapshot } = await loadEnterpriseReadModelState({
+    includeRuntimeStorageHealth: true
+  });
+  return buildEnterpriseTrustEvidencePacket(snapshot, auditLog);
 }
 
 export async function getDistrictLaunchConsole(): Promise<DistrictLaunchConsole> {

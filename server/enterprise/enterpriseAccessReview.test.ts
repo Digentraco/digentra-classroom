@@ -352,6 +352,94 @@ describe("enterprise access review", () => {
     });
   });
 
+  it("creates access reviews from the authoritative base snapshot when file state is stale", async () => {
+    const actor = {
+      id: "reviewer_unit",
+      name: "Reviewer Unit",
+      roles: ["owner" as const],
+      tenantId: "tenant_unit"
+    };
+    const baseSnapshot = {
+      ...testSnapshot(),
+      accessReviews: [],
+      adminNotifications: []
+    };
+    let state: EnterpriseStateFile = {
+      auditLog: [],
+      schemaVersion: 1,
+      snapshot: {
+        ...testSnapshot(),
+        accessReviews: [],
+        adminNotifications: [],
+        invitations: [],
+        rolePermissions: [],
+        sessions: [],
+        students: [],
+        teachers: [],
+        tenant: {
+          ...testSnapshot().tenant,
+          id: "tenant_stale"
+        }
+      },
+      updatedAt: "2026-06-15T00:00:00.000Z"
+    };
+
+    const result = await runAccessReviewCreationWorkflow({
+      actor,
+      baseSnapshot,
+      dependencies: {
+        assertTenantScoped: (scopedActor, tenantId) => {
+          expect(tenantId).toBe(scopedActor.tenantId);
+        },
+        createAuditLogEntry: (
+          auditActor,
+          action,
+          entityType,
+          entityId,
+          metadata
+        ): AuditLogEntry => ({
+          action,
+          actorId: auditActor.id,
+          actorName: auditActor.name,
+          actorRoles: auditActor.roles,
+          createdAt: "2026-06-15T00:00:00.000Z",
+          entityId,
+          entityType,
+          id: "audit_base_access_review_created",
+          metadata,
+          tenantId: auditActor.tenantId
+        }),
+        loadState: async () => state,
+        notificationIdFactory: () => "notification_base_access_review",
+        reviewIdFactory: () => "access_review_base",
+        updateState: async (mutator) => {
+          state = mutator(state);
+          return state;
+        }
+      },
+      request: {
+        periodEnd: "2026-06-15T00:00:00.000Z",
+        periodStart: "2026-03-15T00:00:00.000Z"
+      }
+    });
+
+    expect(result.review).toMatchObject({
+      activeSessions: 3,
+      id: "access_review_base",
+      privilegedAccounts: 2,
+      status: "open"
+    });
+    expect(result.review.findings.length).toBeGreaterThan(0);
+    expect(result.snapshot.adminNotifications[0]).toMatchObject({
+      entityId: "access_review_base",
+      id: "notification_base_access_review"
+    });
+    expect(state.auditLog[0]).toMatchObject({
+      action: "access.review.created",
+      entityId: "access_review_base"
+    });
+  });
+
   it("prepares access review completion findings and metadata", () => {
     const review = accessReview({
       findings: [
@@ -496,6 +584,82 @@ describe("enterprise access review", () => {
     });
   });
 
+  it("completes access reviews from the authoritative base snapshot when file state is stale", async () => {
+    const review = accessReview({
+      findings: [
+        finding({ id: "finding_warning" }),
+        finding({ id: "finding_critical", severity: "critical" })
+      ]
+    });
+    const actor = {
+      id: "reviewer_unit",
+      name: "Reviewer Unit",
+      tenantId: enterpriseSnapshot.tenant.id
+    };
+    const baseSnapshot = {
+      ...clone(enterpriseSnapshot),
+      accessReviews: [review]
+    } as EnterpriseSnapshot;
+    let state: EnterpriseStateFile = {
+      auditLog: [],
+      schemaVersion: 1,
+      snapshot: {
+        ...clone(enterpriseSnapshot),
+        accessReviews: []
+      },
+      updatedAt: "2026-06-15T00:00:00.000Z"
+    };
+
+    const result = await runAccessReviewCompletionWorkflow({
+      actor,
+      baseSnapshot,
+      dependencies: {
+        assertTenantScoped: (scopedActor, tenantId) => {
+          expect(tenantId).toBe(scopedActor.tenantId);
+        },
+        createAuditLogEntry: (
+          auditActor,
+          action,
+          entityType,
+          entityId,
+          metadata
+        ): AuditLogEntry => ({
+          action,
+          actorId: auditActor.id,
+          actorName: auditActor.name,
+          actorRoles: ["owner"],
+          createdAt: "2026-06-15T00:00:00.000Z",
+          entityId,
+          entityType,
+          id: "audit_base_access_review_completed",
+          metadata,
+          tenantId: auditActor.tenantId
+        }),
+        loadState: async () => state,
+        updateState: async (mutator) => {
+          state = mutator(state);
+          return state;
+        }
+      },
+      request: {
+        completionNote: "Reviewed privileged access.",
+        id: review.id,
+        resolvedFindingIds: ["finding_critical"]
+      }
+    });
+
+    expect(result.review).toMatchObject({
+      completionNote: "Reviewed privileged access.",
+      id: review.id,
+      resolvedFindingCount: 1,
+      status: "completed"
+    });
+    expect(state.auditLog[0]).toMatchObject({
+      action: "access.review.completed",
+      entityId: review.id
+    });
+  });
+
   it("returns existing completed access reviews without creating duplicate evidence", async () => {
     const completedReview = accessReview({
       id: "access_review_completed",
@@ -549,6 +713,72 @@ describe("enterprise access review", () => {
     });
     expect(result.procurementReadiness).toEqual(procurementPacket("existing"));
     expect(result.trustEvidence).toEqual(trustPacket("existing"));
+    expect(createCalled).toBe(false);
+    expect(completeCalled).toBe(false);
+  });
+
+  it("reads completed access review readiness from the authoritative base snapshot", async () => {
+    const completedReview = accessReview({
+      id: "access_review_base_completed",
+      status: "completed"
+    });
+    const actor = {
+      id: "reviewer_unit",
+      name: "Reviewer Unit",
+      roles: ["owner" as const],
+      tenantId: "tenant_unit"
+    };
+    let createCalled = false;
+    let completeCalled = false;
+    const baseSnapshot = {
+      ...testSnapshot(),
+      accessReviews: [completedReview]
+    };
+    const state: EnterpriseStateFile = {
+      auditLog: [],
+      schemaVersion: 1,
+      snapshot: {
+        ...testSnapshot(),
+        accessReviews: [],
+        tenant: {
+          ...testSnapshot().tenant,
+          id: "tenant_stale"
+        }
+      },
+      updatedAt: "2026-06-15T00:00:00.000Z"
+    };
+
+    const result = await runAccessReviewReadinessHardeningWorkflow({
+      actor,
+      baseSnapshot,
+      dependencies: {
+        assertTenantScoped: (scopedActor, tenantId) => {
+          expect(tenantId).toBe(scopedActor.tenantId);
+        },
+        buildEnterpriseProcurementReadinessPacket: () => procurementPacket("base"),
+        buildEnterpriseTrustEvidencePacket: () => trustPacket("base"),
+        completeAccessReview: async () => {
+          completeCalled = true;
+          throw new Error("completion should not run");
+        },
+        createAccessReview: async () => {
+          createCalled = true;
+          throw new Error("creation should not run");
+        },
+        loadState: async () => state
+      },
+      request: {}
+    });
+
+    expect(result).toMatchObject({
+      createdReview: false,
+      completedReview: false,
+      review: {
+        id: "access_review_base_completed"
+      }
+    });
+    expect(result.procurementReadiness).toEqual(procurementPacket("base"));
+    expect(result.trustEvidence).toEqual(trustPacket("base"));
     expect(createCalled).toBe(false);
     expect(completeCalled).toBe(false);
   });

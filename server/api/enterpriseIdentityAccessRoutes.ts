@@ -136,7 +136,11 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
     try {
       const snapshot = await getEnterpriseSnapshot();
       const actor = getEnterpriseActorWithPermission(snapshot, request, "security.manage");
-      const result = await createAccessReview(parsed.data as CreateAccessReviewInput, actor);
+      const result = await createAccessReview(
+        parsed.data as CreateAccessReviewInput,
+        actor,
+        snapshot
+      );
   
       response.status(201).json({
         success: true,
@@ -164,7 +168,8 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
           id: routeParam(request.params.id),
           ...parsed.data
         } as CompleteAccessReviewInput,
-        actor
+        actor,
+        snapshot
       );
   
       response.json({
@@ -190,7 +195,8 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
       const actor = getEnterpriseActorWithPermission(snapshot, request, "security.manage");
       const result = await hardenEnterpriseAccessReviewReadiness(
         parsed.data as HardenEnterpriseAccessReviewInput,
-        actor
+        actor,
+        snapshot
       );
   
       response.json({

@@ -9,7 +9,7 @@ Generated from `server/api` route registrations and enterprise/resource client c
 | Method | Path | Operation | Tag | Client refs | Source |
 | --- | --- | --- | --- | ---: | --- |
 | POST | `/api/enterprise/access-control/reviews` | `postApiEnterpriseAccessControlReviews` | Identity and Access | 1 | `server/api/enterpriseIdentityAccessRoutes.ts:128` |
-| POST | `/api/enterprise/access-control/reviews/:id/complete` | `postApiEnterpriseAccessControlReviewsByIdComplete` | Identity and Access | 1 | `server/api/enterpriseIdentityAccessRoutes.ts:151` |
+| POST | `/api/enterprise/access-control/reviews/:id/complete` | `postApiEnterpriseAccessControlReviewsByIdComplete` | Identity and Access | 1 | `server/api/enterpriseIdentityAccessRoutes.ts:155` |
 | PATCH | `/api/enterprise/access-control/roles/:role` | `patchApiEnterpriseAccessControlRolesByRole` | Identity and Access | 1 | `server/api/enterpriseIdentityAccessRoutes.ts:67` |
 | PATCH | `/api/enterprise/access-control/users/:userId/roles` | `patchApiEnterpriseAccessControlUsersByUserIdRoles` | Identity and Access | 1 | `server/api/enterpriseIdentityAccessRoutes.ts:100` |
 | GET | `/api/enterprise/accessibility` | `getApiEnterpriseAccessibility` | Enterprise | 1 | `server/api/enterpriseLearningOperationsRoutes.ts:293` |
@@ -43,9 +43,9 @@ Generated from `server/api` route registrations and enterprise/resource client c
 | POST | `/api/enterprise/assignments/:id/submissions` | `postApiEnterpriseAssignmentsByIdSubmissions` | Learning Operations | 1 | `server/api/enterpriseLearningOperationsRoutes.ts:490` |
 | GET | `/api/enterprise/audit-log` | `getApiEnterpriseAuditLog` | Security and Governance | 1 | `server/api/enterpriseOverviewRoutes.ts:434` |
 | GET | `/api/enterprise/audit-log/integrity` | `getApiEnterpriseAuditLogIntegrity` | Security and Governance | 1 | `server/api/enterpriseOverviewRoutes.ts:448` |
-| POST | `/api/enterprise/auth/accept-invitation` | `postApiEnterpriseAuthAcceptInvitation` | Identity and Access | 1 | `server/api/enterpriseIdentityAccessRoutes.ts:275` |
-| POST | `/api/enterprise/auth/demo-session` | `postApiEnterpriseAuthDemoSession` | Identity and Access | 3 | `server/api/enterpriseIdentityAccessRoutes.ts:300` |
-| POST | `/api/enterprise/auth/sso-session` | `postApiEnterpriseAuthSsoSession` | Identity and Access | 1 | `server/api/enterpriseIdentityAccessRoutes.ts:325` |
+| POST | `/api/enterprise/auth/accept-invitation` | `postApiEnterpriseAuthAcceptInvitation` | Identity and Access | 1 | `server/api/enterpriseIdentityAccessRoutes.ts:281` |
+| POST | `/api/enterprise/auth/demo-session` | `postApiEnterpriseAuthDemoSession` | Identity and Access | 3 | `server/api/enterpriseIdentityAccessRoutes.ts:306` |
+| POST | `/api/enterprise/auth/sso-session` | `postApiEnterpriseAuthSsoSession` | Identity and Access | 1 | `server/api/enterpriseIdentityAccessRoutes.ts:331` |
 | PATCH | `/api/enterprise/billing/plan` | `patchApiEnterpriseBillingPlan` | Enterprise | 1 | `server/api/enterpriseGovernanceRoutes.ts:294` |
 | PATCH | `/api/enterprise/branding` | `patchApiEnterpriseBranding` | Enterprise | 1 | `server/api/enterpriseGovernanceRoutes.ts:225` |
 | POST | `/api/enterprise/classrooms` | `postApiEnterpriseClassrooms` | Roster | 1 | `server/api/enterpriseRosterRoutes.ts:58` |
@@ -77,8 +77,8 @@ Generated from `server/api` route registrations and enterprise/resource client c
 | GET | `/api/enterprise/incidents` | `getApiEnterpriseIncidents` | Launch Operations | 2 | `server/api/enterpriseLaunchOperationsRoutes.ts:90` |
 | POST | `/api/enterprise/incidents` | `postApiEnterpriseIncidents` | Launch Operations | 0 | `server/api/enterpriseLaunchOperationsRoutes.ts:104` |
 | PATCH | `/api/enterprise/incidents/:incidentId` | `patchApiEnterpriseIncidentsByIncidentId` | Launch Operations | 1 | `server/api/enterpriseLaunchOperationsRoutes.ts:125` |
-| POST | `/api/enterprise/invitations` | `postApiEnterpriseInvitations` | Identity and Access | 1 | `server/api/enterpriseIdentityAccessRoutes.ts:236` |
-| POST | `/api/enterprise/invitations/:id/revoke` | `postApiEnterpriseInvitationsByIdRevoke` | Identity and Access | 1 | `server/api/enterpriseIdentityAccessRoutes.ts:261` |
+| POST | `/api/enterprise/invitations` | `postApiEnterpriseInvitations` | Identity and Access | 1 | `server/api/enterpriseIdentityAccessRoutes.ts:242` |
+| POST | `/api/enterprise/invitations/:id/revoke` | `postApiEnterpriseInvitationsByIdRevoke` | Identity and Access | 1 | `server/api/enterpriseIdentityAccessRoutes.ts:267` |
 | PATCH | `/api/enterprise/launch-operations-policy` | `patchApiEnterpriseLaunchOperationsPolicy` | Launch Operations | 1 | `server/api/enterpriseGovernanceRoutes.ts:270` |
 | GET | `/api/enterprise/launch-work-orders` | `getApiEnterpriseLaunchWorkOrders` | Launch Operations | 1 | `server/api/enterpriseLaunchOperationsRoutes.ts:34` |
 | PATCH | `/api/enterprise/launch-work-orders/:id` | `patchApiEnterpriseLaunchWorkOrdersById` | Launch Operations | 3 | `server/api/enterpriseLaunchOperationsRoutes.ts:149` |
@@ -106,16 +106,16 @@ Generated from `server/api` route registrations and enterprise/resource client c
 | POST | `/api/enterprise/roster/sync-jobs` | `postApiEnterpriseRosterSyncJobs` | Roster | 1 | `server/api/enterpriseRosterRoutes.ts:129` |
 | POST | `/api/enterprise/roster/sync-jobs/:id/run` | `postApiEnterpriseRosterSyncJobsByIdRun` | Roster | 1 | `server/api/enterpriseRosterRoutes.ts:150` |
 | PATCH | `/api/enterprise/security-policy` | `patchApiEnterpriseSecurityPolicy` | Security and Governance | 1 | `server/api/enterpriseGovernanceRoutes.ts:201` |
-| POST | `/api/enterprise/security/access-review-hardening` | `postApiEnterpriseSecurityAccessReviewHardening` | Security and Governance | 1 | `server/api/enterpriseIdentityAccessRoutes.ts:180` |
+| POST | `/api/enterprise/security/access-review-hardening` | `postApiEnterpriseSecurityAccessReviewHardening` | Security and Governance | 1 | `server/api/enterpriseIdentityAccessRoutes.ts:185` |
 | POST | `/api/enterprise/security/ai-safety-hardening` | `postApiEnterpriseSecurityAiSafetyHardening` | Security and Governance | 1 | `server/api/enterpriseLearningOperationsRoutes.ts:213` |
 | POST | `/api/enterprise/security/data-governance-hardening` | `postApiEnterpriseSecurityDataGovernanceHardening` | Security and Governance | 1 | `server/api/enterpriseDataGovernanceRoutes.ts:124` |
-| POST | `/api/enterprise/security/idp-directory-hardening` | `postApiEnterpriseSecurityIdpDirectoryHardening` | Identity and Access | 1 | `server/api/enterpriseIdentityAccessRoutes.ts:364` |
-| GET | `/api/enterprise/security/idp-directory-readiness` | `getApiEnterpriseSecurityIdpDirectoryReadiness` | Identity and Access | 1 | `server/api/enterpriseIdentityAccessRoutes.ts:350` |
-| POST | `/api/enterprise/security/idp-directory-sync` | `postApiEnterpriseSecurityIdpDirectorySync` | Identity and Access | 1 | `server/api/enterpriseIdentityAccessRoutes.ts:394` |
-| POST | `/api/enterprise/security/idp-directory-sync/events/:eventId/retry` | `postApiEnterpriseSecurityIdpDirectorySyncEventsByEventIdRetry` | Identity and Access | 1 | `server/api/enterpriseIdentityAccessRoutes.ts:475` |
-| POST | `/api/enterprise/security/idp-directory-sync/jobs` | `postApiEnterpriseSecurityIdpDirectorySyncJobs` | Identity and Access | 1 | `server/api/enterpriseIdentityAccessRoutes.ts:420` |
-| POST | `/api/enterprise/security/idp-directory-sync/jobs/:jobId/run` | `postApiEnterpriseSecurityIdpDirectorySyncJobsByJobIdRun` | Identity and Access | 1 | `server/api/enterpriseIdentityAccessRoutes.ts:444` |
-| POST | `/api/enterprise/security/idp-directory-sync/webhook/:jobId` | `postApiEnterpriseSecurityIdpDirectorySyncWebhookByJobId` | Identity and Access | 0 | `server/api/enterpriseIdentityAccessRoutes.ts:505` |
+| POST | `/api/enterprise/security/idp-directory-hardening` | `postApiEnterpriseSecurityIdpDirectoryHardening` | Identity and Access | 1 | `server/api/enterpriseIdentityAccessRoutes.ts:370` |
+| GET | `/api/enterprise/security/idp-directory-readiness` | `getApiEnterpriseSecurityIdpDirectoryReadiness` | Identity and Access | 1 | `server/api/enterpriseIdentityAccessRoutes.ts:356` |
+| POST | `/api/enterprise/security/idp-directory-sync` | `postApiEnterpriseSecurityIdpDirectorySync` | Identity and Access | 1 | `server/api/enterpriseIdentityAccessRoutes.ts:400` |
+| POST | `/api/enterprise/security/idp-directory-sync/events/:eventId/retry` | `postApiEnterpriseSecurityIdpDirectorySyncEventsByEventIdRetry` | Identity and Access | 1 | `server/api/enterpriseIdentityAccessRoutes.ts:481` |
+| POST | `/api/enterprise/security/idp-directory-sync/jobs` | `postApiEnterpriseSecurityIdpDirectorySyncJobs` | Identity and Access | 1 | `server/api/enterpriseIdentityAccessRoutes.ts:426` |
+| POST | `/api/enterprise/security/idp-directory-sync/jobs/:jobId/run` | `postApiEnterpriseSecurityIdpDirectorySyncJobsByJobIdRun` | Identity and Access | 1 | `server/api/enterpriseIdentityAccessRoutes.ts:450` |
+| POST | `/api/enterprise/security/idp-directory-sync/webhook/:jobId` | `postApiEnterpriseSecurityIdpDirectorySyncWebhookByJobId` | Identity and Access | 0 | `server/api/enterpriseIdentityAccessRoutes.ts:511` |
 | POST | `/api/enterprise/security/policy-readiness-hardening` | `postApiEnterpriseSecurityPolicyReadinessHardening` | Security and Governance | 1 | `server/api/enterpriseGovernanceRoutes.ts:388` |
 | POST | `/api/enterprise/security/sso-claim-mappings` | `postApiEnterpriseSecuritySsoClaimMappings` | Security and Governance | 1 | `server/api/enterpriseGovernanceRoutes.ts:146` |
 | POST | `/api/enterprise/security/sso-claims/evaluate` | `postApiEnterpriseSecuritySsoClaimsEvaluate` | Security and Governance | 1 | `server/api/enterpriseGovernanceRoutes.ts:176` |
@@ -137,7 +137,7 @@ Generated from `server/api` route registrations and enterprise/resource client c
 | POST | `/api/enterprise/templates/:id/rollback` | `postApiEnterpriseTemplatesByIdRollback` | Learning Operations | 1 | `server/api/enterpriseTemplateRoutes.ts:133` |
 | POST | `/api/enterprise/templates/:id/use` | `postApiEnterpriseTemplatesByIdUse` | Learning Operations | 1 | `server/api/enterpriseTemplateRoutes.ts:63` |
 | POST | `/api/enterprise/templates/:id/versions` | `postApiEnterpriseTemplatesByIdVersions` | Learning Operations | 1 | `server/api/enterpriseTemplateRoutes.ts:105` |
-| POST | `/api/enterprise/users/:userId/deprovision` | `postApiEnterpriseUsersByUserIdDeprovision` | Identity and Access | 1 | `server/api/enterpriseIdentityAccessRoutes.ts:205` |
+| POST | `/api/enterprise/users/:userId/deprovision` | `postApiEnterpriseUsersByUserIdDeprovision` | Identity and Access | 1 | `server/api/enterpriseIdentityAccessRoutes.ts:211` |
 | POST | `/api/enterprise/workspace-mode` | `postApiEnterpriseWorkspaceMode` | Enterprise | 1 | `server/api/enterpriseGovernanceRoutes.ts:61` |
 | POST | `/api/generate-resource` | `postApiGenerateResource` | Resource Generation | 1 | `server/api/resourceGenerationRoutes.ts:97` |
 | GET | `/health` | `getHealth` | Operations | 0 | `server/api/generate-resource.ts:48` |

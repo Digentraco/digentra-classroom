@@ -83,11 +83,13 @@ export interface AccessReviewReadinessHardeningWorkflowDependencies<
   ) => EnterpriseTrustEvidencePacket;
   completeAccessReview: (
     request: CompleteAccessReviewInput,
-    actor: Actor
+    actor: Actor,
+    baseSnapshot?: EnterpriseSnapshot
   ) => Promise<AccessReviewResult>;
   createAccessReview: (
     request: CreateAccessReviewInput,
-    actor: Actor
+    actor: Actor,
+    baseSnapshot?: EnterpriseSnapshot
   ) => Promise<AccessReviewResult>;
   loadState: () => Promise<EnterpriseStateFile>;
 }
@@ -416,15 +418,32 @@ export async function runAccessReviewCreationWorkflow<
   Actor extends AccessReviewCreationWorkflowActor
 >(input: {
   actor: Actor;
+  baseSnapshot?: EnterpriseSnapshot;
   dependencies: AccessReviewCreationWorkflowDependencies<Actor>;
   request: CreateAccessReviewInput;
 }): Promise<AccessReviewResult> {
   const currentState = await input.dependencies.loadState();
-  input.dependencies.assertTenantScoped(input.actor, currentState.snapshot.tenant.id);
+  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  input.dependencies.assertTenantScoped(input.actor, baselineSnapshot.tenant.id);
 
   const now = new Date().toISOString();
   const state = await input.dependencies.updateState((stateToUpdate) => {
-    input.dependencies.assertTenantScoped(input.actor, stateToUpdate.snapshot.tenant.id);
+    const liveSnapshot = input.baseSnapshot
+      ? {
+          ...stateToUpdate.snapshot,
+          accessReviews: input.baseSnapshot.accessReviews,
+          adminNotifications: input.baseSnapshot.adminNotifications,
+          invitations: input.baseSnapshot.invitations,
+          rolePermissions: input.baseSnapshot.rolePermissions,
+          sessions: input.baseSnapshot.sessions,
+          students: input.baseSnapshot.students,
+          teachers: input.baseSnapshot.teachers,
+          tenant: input.baseSnapshot.tenant,
+          user: input.baseSnapshot.user
+        }
+      : stateToUpdate.snapshot;
+
+    input.dependencies.assertTenantScoped(input.actor, liveSnapshot.tenant.id);
 
     const artifacts = buildAccessReviewCreationArtifacts({
       actor: input.actor,
@@ -432,7 +451,7 @@ export async function runAccessReviewCreationWorkflow<
       now,
       request: input.request,
       reviewIdFactory: input.dependencies.reviewIdFactory,
-      snapshot: stateToUpdate.snapshot
+      snapshot: liveSnapshot
     });
 
     return applyAccessReviewCreationStatePatch({
@@ -445,7 +464,10 @@ export async function runAccessReviewCreationWorkflow<
       ),
       notification: artifacts.notification,
       review: artifacts.review,
-      state: stateToUpdate
+      state: {
+        ...stateToUpdate,
+        snapshot: liveSnapshot
+      }
     });
   });
   const review = state.snapshot.accessReviews.find((item) =>
@@ -462,11 +484,13 @@ export async function runAccessReviewCompletionWorkflow<
   Actor extends AccessReviewWorkflowActor
 >(input: {
   actor: Actor;
+  baseSnapshot?: EnterpriseSnapshot;
   dependencies: AccessReviewCompletionWorkflowDependencies<Actor>;
   request: CompleteAccessReviewInput;
 }): Promise<AccessReviewResult> {
   const currentState = await input.dependencies.loadState();
-  const review = currentState.snapshot.accessReviews.find(
+  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  const review = baselineSnapshot.accessReviews.find(
     (item) => item.id === input.request.id
   );
   const completionNote = input.request.completionNote.trim();
@@ -488,26 +512,58 @@ export async function runAccessReviewCompletionWorkflow<
   });
 
   const completedAt = new Date().toISOString();
-  const state = await input.dependencies.updateState((stateToUpdate) =>
-    applyAccessReviewCompletionStatePatch({
+  let completedReviewId = review.id;
+  const state = await input.dependencies.updateState((stateToUpdate) => {
+    const liveSnapshot = input.baseSnapshot
+      ? {
+          ...stateToUpdate.snapshot,
+          accessReviews: input.baseSnapshot.accessReviews,
+          tenant: input.baseSnapshot.tenant
+        }
+      : stateToUpdate.snapshot;
+    const liveReview = liveSnapshot.accessReviews.find(
+      (item) => item.id === input.request.id
+    );
+
+    if (!liveReview) {
+      throw new EnterpriseRepositoryError(404, "Access review was not found.");
+    }
+
+    input.dependencies.assertTenantScoped(input.actor, liveReview.tenantId);
+
+    const liveNextFindings = accessReviewFindingsWithResolvedIds({
+      review: liveReview,
+      resolvedFindingIds: new Set(input.request.resolvedFindingIds ?? [])
+    });
+    assertAccessReviewCompletionAllowed({
+      completionNote,
+      review: liveReview,
+      nextFindings: liveNextFindings
+    });
+    completedReviewId = liveReview.id;
+
+    return applyAccessReviewCompletionStatePatch({
       auditEntry: input.dependencies.createAuditLogEntry(
         input.actor,
         "access.review.completed",
         "enterprise",
-        review.id,
+        liveReview.id,
         accessReviewCompletedAuditMetadata({
           completionNote,
-          nextFindings
+          nextFindings: liveNextFindings
         })
       ),
       completedAt,
       completionNote,
-      nextFindings,
-      reviewId: review.id,
-      state: stateToUpdate
-    })
-  );
-  const completedReview = state.snapshot.accessReviews.find((item) => item.id === review.id);
+      nextFindings: liveNextFindings,
+      reviewId: liveReview.id,
+      state: {
+        ...stateToUpdate,
+        snapshot: liveSnapshot
+      }
+    });
+  });
+  const completedReview = state.snapshot.accessReviews.find((item) => item.id === completedReviewId);
 
   return {
     snapshot: state.snapshot,
@@ -519,39 +575,42 @@ export async function runAccessReviewReadinessHardeningWorkflow<
   Actor extends AccessReviewCreationWorkflowActor
 >(input: {
   actor: Actor;
+  baseSnapshot?: EnterpriseSnapshot;
   dependencies: AccessReviewReadinessHardeningWorkflowDependencies<Actor>;
   request: HardenEnterpriseAccessReviewInput;
 }): Promise<HardenEnterpriseAccessReviewResult> {
   const currentState = await input.dependencies.loadState();
-  input.dependencies.assertTenantScoped(input.actor, currentState.snapshot.tenant.id);
+  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  input.dependencies.assertTenantScoped(input.actor, baselineSnapshot.tenant.id);
 
-  const completedReview = selectCompletedAccessReview(currentState.snapshot.accessReviews);
+  const completedReview = selectCompletedAccessReview(baselineSnapshot.accessReviews);
 
   if (completedReview) {
     return {
-      snapshot: currentState.snapshot,
+      snapshot: baselineSnapshot,
       review: completedReview,
       createdReview: false,
       completedReview: false,
       procurementReadiness: input.dependencies.buildEnterpriseProcurementReadinessPacket(
-        currentState.snapshot,
+        baselineSnapshot,
         currentState.auditLog
       ),
       trustEvidence: input.dependencies.buildEnterpriseTrustEvidencePacket(
-        currentState.snapshot,
+        baselineSnapshot,
         currentState.auditLog
       )
     };
   }
 
   const openReview =
-    selectOpenAccessReview(currentState.snapshot.accessReviews) ??
+    selectOpenAccessReview(baselineSnapshot.accessReviews) ??
     (await input.dependencies.createAccessReview(
       buildAccessReviewReadinessCreationInput(input.request),
-      input.actor
+      input.actor,
+      baselineSnapshot
     )).review;
   const createdReview = accessReviewWasCreatedForReadiness({
-    existingReviews: currentState.snapshot.accessReviews,
+    existingReviews: baselineSnapshot.accessReviews,
     review: openReview
   });
   const completion = await input.dependencies.completeAccessReview(
@@ -560,7 +619,11 @@ export async function runAccessReviewReadinessHardeningWorkflow<
       completionNote: input.request.completionNote,
       review: openReview
     }),
-    input.actor
+    input.actor,
+    createdReview ? {
+      ...baselineSnapshot,
+      accessReviews: [openReview, ...baselineSnapshot.accessReviews]
+    } : baselineSnapshot
   );
   const nextState = await input.dependencies.loadState();
 
