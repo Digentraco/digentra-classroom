@@ -589,6 +589,14 @@ export const ENTERPRISE_API_ENDPOINTS = [
   {
     "clientReferenceCount": 1,
     "method": "GET",
+    "operationId": "getApiEnterpriseResourcesGenerated",
+    "path": "/api/enterprise/resources/generated",
+    "source": "server/api/enterpriseOverviewRoutes.ts",
+    "tag": "Enterprise"
+  },
+  {
+    "clientReferenceCount": 1,
+    "method": "GET",
     "operationId": "getApiEnterpriseReviewTasks",
     "path": "/api/enterprise/review-tasks",
     "source": "server/api/enterpriseLearningOperationsRoutes.ts",

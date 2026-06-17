@@ -30,6 +30,7 @@ import {
   getEnterpriseSnapshot,
   getEnterpriseTrustEvidencePacket,
   getEnterpriseUsageReport,
+  getGeneratedResourceHistory,
   getStudentAssignments,
   hardenEnterpriseAdoptionReadiness,
   hardenEnterpriseLaunchApproval,
@@ -82,6 +83,24 @@ export function registerEnterpriseOverviewRoutes(app: Express) {
       response.json({
         success: true,
         analytics: snapshot.analytics
+      });
+    } catch (error) {
+      sendRouteError(response, error);
+    }
+  });
+
+  app.get("/api/enterprise/resources/generated", async (request: Request, response: Response) => {
+    try {
+      const snapshot = await getEnterpriseSnapshot();
+      getEnterpriseActorWithPermission(snapshot, request, "resource.generate");
+      const limitParam = queryParam(request.query.limit);
+      const requestedLimit = limitParam ? Number(limitParam) : undefined;
+
+      response.json({
+        success: true,
+        resources: await getGeneratedResourceHistory({
+          limit: Number.isFinite(requestedLimit) ? requestedLimit : undefined
+        })
       });
     } catch (error) {
       sendRouteError(response, error);

@@ -52,7 +52,9 @@ export function HistoryScreen() {
     <Screen>
       <View>
         <Text style={styles.title}>Saved Resources</Text>
-        <Text style={styles.subtitle}>Local history for this MVP device.</Text>
+        <Text style={styles.subtitle}>
+          Enterprise resource library synced from your workspace and cached on this device.
+        </Text>
       </View>
 
       <View style={styles.searchBox}>
@@ -190,4 +192,3 @@ const styles = StyleSheet.create({
     marginTop: spacing.xs
   }
 });
-

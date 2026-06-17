@@ -186,6 +186,7 @@ export {
   getEnterpriseSupportSlaSummary,
   getEnterpriseTrustEvidencePacket,
   getEnterpriseUsageReport,
+  getGeneratedResourceHistory,
   getLaunchWorkOrderQueueSummary,
   getLmsSyncQueueSummary,
   getReviewTaskQueueSummary,

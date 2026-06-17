@@ -35,6 +35,26 @@ async function parseGenerationPayload(response: Response): Promise<Record<string
   }
 }
 
+function payloadErrorMessage(
+  payload: Record<string, unknown>,
+  fallback: string
+): string {
+  if (typeof payload.error === "string") {
+    return payload.error;
+  }
+
+  if (
+    payload.errorInfo &&
+    typeof payload.errorInfo === "object" &&
+    "message" in payload.errorInfo &&
+    typeof payload.errorInfo.message === "string"
+  ) {
+    return payload.errorInfo.message;
+  }
+
+  return fallback;
+}
+
 export async function generateResource(
   input: ResourceInput
 ): Promise<GeneratedResource> {
@@ -57,17 +77,13 @@ export async function generateResource(
 
     if (!response.ok) {
       throw new ResourceGenerationError(
-        typeof payload.error === "string"
-          ? payload.error
-          : `Generation failed with status ${response.status}.`
+        payloadErrorMessage(payload, `Generation failed with status ${response.status}.`)
       );
     }
 
     if (!payload?.success || !payload?.resource) {
       throw new ResourceGenerationError(
-        typeof payload.error === "string"
-          ? payload.error
-          : "The generator returned an empty result."
+        payloadErrorMessage(payload, "The generator returned an empty result.")
       );
     }
 
@@ -89,4 +105,34 @@ export async function generateResource(
   } finally {
     clearTimeout(timeout);
   }
+}
+
+export async function fetchGeneratedResourceHistory(
+  limit = 50
+): Promise<GeneratedResource[]> {
+  if (!API_BASE_URL) {
+    return [];
+  }
+
+  const response = await enterpriseFetch(
+    `${API_BASE_URL}/api/enterprise/resources/generated?limit=${encodeURIComponent(String(limit))}`,
+    {
+      headers: enterpriseHeaders()
+    }
+  );
+  const payload = await parseGenerationPayload(response);
+
+  if (!response.ok) {
+    throw new ResourceGenerationError(
+      payloadErrorMessage(payload, `Resource history failed with status ${response.status}.`)
+    );
+  }
+
+  if (!payload.success || !Array.isArray(payload.resources)) {
+    throw new ResourceGenerationError(
+      payloadErrorMessage(payload, "The resource library returned an empty result.")
+    );
+  }
+
+  return payload.resources as GeneratedResource[];
 }

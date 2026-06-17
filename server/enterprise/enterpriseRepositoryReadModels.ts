@@ -25,6 +25,7 @@ import type {
   LmsSyncQueueSummary,
   ReviewTaskQueueSummary
 } from "../../src/features/enterprise/types";
+import type { GeneratedResource } from "../../src/features/resource-generation/types";
 import type { EnterpriseActor } from "./enterpriseActor";
 import { buildAuditIntegrityReport } from "./auditIntegrity";
 import { buildAiSafetyEvaluationSummary } from "./enterpriseAiSafety";
@@ -65,9 +66,15 @@ import { buildReviewTaskQueueSummary } from "./enterpriseReviewTasks";
 import { buildEnterpriseServiceHealthSummary } from "./enterpriseServiceHealth";
 import {
   getPostgresEnterpriseAuditLog,
-  getPostgresEnterpriseSnapshot
+  getPostgresEnterpriseSnapshot,
+  getPostgresGeneratedResourceHistory
 } from "./enterprisePostgresReadModels";
+import { collectLearningResourceMirrorRows } from "./enterprisePostgresLearningWrites";
 import { shouldUsePostgresEnterpriseState } from "./enterpriseRuntimeBackend";
+
+export interface GeneratedResourceHistoryOptions {
+  limit?: number;
+}
 
 export async function getEnterpriseSsoReadinessSummary(): Promise<EnterpriseSsoReadinessSummary> {
   const state = await loadState();
@@ -105,6 +112,38 @@ export async function getEnterpriseAuditLog(): Promise<AuditLogEntry[]> {
   return shouldUsePostgresEnterpriseState()
     ? getPostgresEnterpriseAuditLog(state.snapshot)
     : state.auditLog;
+}
+
+function generatedResourceHistoryLimit(limit: number | undefined): number {
+  if (!Number.isFinite(limit)) {
+    return 50;
+  }
+
+  return Math.min(Math.max(Math.trunc(limit as number), 1), 100);
+}
+
+function sortGeneratedResources(resources: GeneratedResource[]): GeneratedResource[] {
+  return [...resources].sort((left, right) => {
+    const leftTime = new Date(left.createdAt).getTime();
+    const rightTime = new Date(right.createdAt).getTime();
+    return rightTime - leftTime || left.title.localeCompare(right.title);
+  });
+}
+
+export async function getGeneratedResourceHistory(
+  options: GeneratedResourceHistoryOptions = {}
+): Promise<GeneratedResource[]> {
+  const state = await loadState();
+  const limit = generatedResourceHistoryLimit(options.limit);
+
+  if (shouldUsePostgresEnterpriseState()) {
+    return getPostgresGeneratedResourceHistory(state.snapshot, { limit });
+  }
+
+  const resources = collectLearningResourceMirrorRows(state.snapshot)
+    .map((row) => row.resource);
+
+  return sortGeneratedResources(resources).slice(0, limit);
 }
 
 export async function getEnterpriseAuditIntegrityReport(): Promise<AuditIntegrityReport> {

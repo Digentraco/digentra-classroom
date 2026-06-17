@@ -5,7 +5,10 @@ import {
   ResourceInput
 } from "./types";
 import { defaultResourceInput } from "./options";
-import { generateResource } from "./resourceApi";
+import {
+  fetchGeneratedResourceHistory,
+  generateResource
+} from "./resourceApi";
 import {
   loadResourceHistory,
   saveResourceHistory,
@@ -26,6 +29,32 @@ interface ResourceState {
   loadHistory: () => Promise<void>;
   selectFromHistory: (id: string) => void;
   clearError: () => void;
+}
+
+function resourceCreatedAtTime(resource: GeneratedResource): number {
+  const value = new Date(resource.createdAt).getTime();
+  return Number.isFinite(value) ? value : 0;
+}
+
+export function mergeResourceHistory(
+  remoteHistory: GeneratedResource[],
+  localHistory: GeneratedResource[]
+): GeneratedResource[] {
+  const resources = new Map<string, GeneratedResource>();
+
+  for (const resource of remoteHistory) {
+    resources.set(resource.id, resource);
+  }
+
+  for (const resource of localHistory) {
+    if (!resources.has(resource.id)) {
+      resources.set(resource.id, resource);
+    }
+  }
+
+  return Array.from(resources.values())
+    .sort((left, right) => resourceCreatedAtTime(right) - resourceCreatedAtTime(left))
+    .slice(0, 50);
 }
 
 export const useResourceStore = create<ResourceState>((set, get) => ({
@@ -88,8 +117,16 @@ export const useResourceStore = create<ResourceState>((set, get) => ({
     set({ history });
   },
   loadHistory: async () => {
-    const history = await loadResourceHistory();
-    set({ history });
+    const localHistory = await loadResourceHistory();
+
+    try {
+      const remoteHistory = await fetchGeneratedResourceHistory();
+      const history = mergeResourceHistory(remoteHistory, localHistory);
+      await saveResourceHistory(history);
+      set({ history });
+    } catch {
+      set({ history: localHistory });
+    }
   },
   selectFromHistory: (id) => {
     const resource = get().history.find((item) => item.id === id);
@@ -102,4 +139,3 @@ export const useResourceStore = create<ResourceState>((set, get) => ({
 export async function persistHistory(resources: GeneratedResource[]) {
   await saveResourceHistory(resources);
 }
-

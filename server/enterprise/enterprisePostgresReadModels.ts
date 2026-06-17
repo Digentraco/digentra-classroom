@@ -185,6 +185,11 @@ interface ResourceRow {
   updated_at: Date | string;
 }
 
+export interface PostgresGeneratedResourceHistoryOptions {
+  limit?: number;
+  source?: string;
+}
+
 interface TemplateRow {
   id: string;
   external_key: string | null;
@@ -1174,16 +1179,46 @@ async function readAccessReviews(
   return result.rows;
 }
 
-async function readResources(client: PoolClient, tenantId: string): Promise<ResourceRow[]> {
+function boundedResourceLimit(limit: number | undefined): number | undefined {
+  if (!Number.isFinite(limit)) {
+    return undefined;
+  }
+
+  return Math.min(Math.max(Math.trunc(limit as number), 1), 100);
+}
+
+async function readResources(
+  client: PoolClient,
+  tenantId: string,
+  options: PostgresGeneratedResourceHistoryOptions = {}
+): Promise<ResourceRow[]> {
+  const values: unknown[] = [tenantId];
+  const filters = ["tenant_id = $1", "deleted_at IS NULL"];
+  const source = options.source?.trim();
+  const limit = boundedResourceLimit(options.limit);
+
+  if (source) {
+    values.push(source);
+    filters.push(`content->>'source' = $${values.length}`);
+  }
+
+  let limitClause = "";
+
+  if (limit) {
+    values.push(limit);
+    limitClause = `LIMIT $${values.length}`;
+  }
+
   const result = await client.query<ResourceRow>(
     `
       SELECT id, external_key, title, resource_type, subject, grade_level,
         input, content, governance, created_at, updated_at
       FROM enterprise_resources
-      WHERE tenant_id = $1 AND deleted_at IS NULL
+      WHERE ${filters.join(" AND ")}
       ORDER BY created_at DESC, title
+      ${limitClause}
     `,
-    [tenantId]
+    values
   );
 
   return result.rows;
@@ -1504,5 +1539,24 @@ export async function getPostgresEnterpriseAuditLog(
     const rows = await readAuditLog(client, tenantRow.id);
 
     return rows.map((row) => mapAuditEntry(row, tenantRow.external_key));
+  }, getPostgresPool());
+}
+
+export async function getPostgresGeneratedResourceHistory(
+  baseSnapshot: EnterpriseSnapshot,
+  options: PostgresGeneratedResourceHistoryOptions = {}
+): Promise<GeneratedResource[]> {
+  const tenantExternalKey =
+    process.env.EXPO_PUBLIC_ENTERPRISE_TENANT_ID?.trim() || baseSnapshot.tenant.id;
+
+  return withPostgresTransaction(async (client) => {
+    const tenantRow = await readTenant(client, tenantExternalKey);
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantRow.id]);
+    const rows = await readResources(client, tenantRow.id, {
+      limit: options.limit,
+      source: options.source ?? "runtime:generation"
+    });
+
+    return rows.map(mapResource);
   }, getPostgresPool());
 }

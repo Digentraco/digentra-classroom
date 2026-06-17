@@ -1,0 +1,73 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { defaultResourceInput } from "./options";
+import type { GeneratedResource } from "./types";
+
+const originalFetch = globalThis.fetch;
+
+const generatedResource: GeneratedResource = {
+  id: "resource_remote_001",
+  title: "Remote Water Cycle",
+  gradeLevel: "Grade 5",
+  subject: "Science",
+  resourceType: "Worksheet",
+  sections: [],
+  createdAt: "2026-06-17T08:00:00.000Z",
+  input: defaultResourceInput
+};
+
+describe("resource API", () => {
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+    vi.restoreAllMocks();
+    vi.resetModules();
+  });
+
+  it("fetches generated resource history from the enterprise API with tenant headers", async () => {
+    vi.resetModules();
+    const requests: { headers: Headers; url: string }[] = [];
+
+    globalThis.fetch = vi.fn(async (url, init) => {
+      requests.push({
+        headers: new Headers(init?.headers),
+        url: String(url)
+      });
+
+      return Response.json({
+        success: true,
+        resources: [generatedResource]
+      });
+    }) as typeof globalThis.fetch;
+
+    const { fetchGeneratedResourceHistory } = await import("./resourceApi");
+    const resources = await fetchGeneratedResourceHistory(2);
+
+    expect(resources).toEqual([generatedResource]);
+    expect(requests).toHaveLength(1);
+    expect(requests[0].url).toBe(
+      "http://127.0.0.1:8787/api/enterprise/resources/generated?limit=2"
+    );
+    expect(requests[0].headers.get("x-digentra-tenant-id")).toBe("tenant_northview");
+    expect(requests[0].headers.get("x-digentra-user-id")).toBe("user_001");
+  });
+
+  it("surfaces structured enterprise API errors while loading generated resource history", async () => {
+    vi.resetModules();
+    globalThis.fetch = vi.fn(async () =>
+      Response.json(
+        {
+          success: false,
+          errorInfo: {
+            message: "Actor is missing resource.generate permission."
+          }
+        },
+        { status: 403 }
+      )
+    ) as typeof globalThis.fetch;
+
+    const { fetchGeneratedResourceHistory } = await import("./resourceApi");
+
+    await expect(fetchGeneratedResourceHistory()).rejects.toThrow(
+      "Actor is missing resource.generate permission."
+    );
+  });
+});

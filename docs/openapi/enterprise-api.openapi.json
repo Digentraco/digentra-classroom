@@ -601,7 +601,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseOverviewRoutes.ts",
-          "line": 298
+          "line": 317
         }
       }
     },
@@ -812,7 +812,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 0,
           "file": "server/api/enterpriseOverviewRoutes.ts",
-          "line": 77
+          "line": 78
         }
       }
     },
@@ -1463,7 +1463,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseOverviewRoutes.ts",
-          "line": 415
+          "line": 434
         }
       }
     },
@@ -1530,7 +1530,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseOverviewRoutes.ts",
-          "line": 429
+          "line": 448
         }
       }
     },
@@ -2461,7 +2461,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseOverviewRoutes.ts",
-          "line": 143
+          "line": 162
         }
       }
     },
@@ -2538,7 +2538,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseOverviewRoutes.ts",
-          "line": 157
+          "line": 176
         }
       }
     },
@@ -2624,7 +2624,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseOverviewRoutes.ts",
-          "line": 181
+          "line": 200
         }
       }
     },
@@ -3171,7 +3171,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseOverviewRoutes.ts",
-          "line": 236
+          "line": 255
         }
       }
     },
@@ -3248,7 +3248,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseOverviewRoutes.ts",
-          "line": 346
+          "line": 365
         }
       }
     },
@@ -3478,7 +3478,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 0,
           "file": "server/api/enterpriseOverviewRoutes.ts",
-          "line": 208
+          "line": 227
         }
       }
     },
@@ -3632,7 +3632,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseOverviewRoutes.ts",
-          "line": 274
+          "line": 293
         }
       }
     },
@@ -3709,7 +3709,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseOverviewRoutes.ts",
-          "line": 391
+          "line": 410
         }
       }
     },
@@ -3776,7 +3776,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseOverviewRoutes.ts",
-          "line": 222
+          "line": 241
         }
       }
     },
@@ -3853,7 +3853,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseOverviewRoutes.ts",
-          "line": 250
+          "line": 269
         }
       }
     },
@@ -3930,7 +3930,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseOverviewRoutes.ts",
-          "line": 370
+          "line": 389
         }
       }
     },
@@ -5299,7 +5299,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseOverviewRoutes.ts",
-          "line": 129
+          "line": 148
         }
       }
     },
@@ -5376,7 +5376,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseOverviewRoutes.ts",
-          "line": 322
+          "line": 341
         }
       }
     },
@@ -5453,7 +5453,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseOverviewRoutes.ts",
-          "line": 505
+          "line": 524
         }
       }
     },
@@ -5520,7 +5520,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseOverviewRoutes.ts",
-          "line": 467
+          "line": 486
         }
       }
     },
@@ -5587,7 +5587,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseOverviewRoutes.ts",
-          "line": 491
+          "line": 510
         }
       }
     },
@@ -5654,7 +5654,74 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseOverviewRoutes.ts",
-          "line": 443
+          "line": 462
+        }
+      }
+    },
+    "/api/enterprise/resources/generated": {
+      "get": {
+        "operationId": "getApiEnterpriseResourcesGenerated",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnterpriseSuccessEnvelope"
+                }
+              }
+            },
+            "description": "Successful response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnterpriseErrorEnvelope"
+                }
+              }
+            },
+            "description": "Validation or malformed request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnterpriseErrorEnvelope"
+                }
+              }
+            },
+            "description": "Missing or inactive enterprise session"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnterpriseErrorEnvelope"
+                }
+              }
+            },
+            "description": "Actor is not authorized for the requested enterprise action"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnterpriseErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unexpected server error"
+          }
+        },
+        "summary": "getApiEnterpriseResourcesGenerated",
+        "tags": [
+          "Enterprise"
+        ],
+        "x-digentra-source": {
+          "clientReferenceCount": 1,
+          "file": "server/api/enterpriseOverviewRoutes.ts",
+          "line": 92
         }
       }
     },
@@ -5788,7 +5855,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseOverviewRoutes.ts",
-          "line": 91
+          "line": 110
         }
       }
     },
@@ -5865,7 +5932,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseOverviewRoutes.ts",
-          "line": 105
+          "line": 124
         }
       }
     },
@@ -7650,7 +7717,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseOverviewRoutes.ts",
-          "line": 63
+          "line": 64
         }
       }
     },
@@ -7880,7 +7947,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseOverviewRoutes.ts",
-          "line": 529
+          "line": 548
         }
       }
     },

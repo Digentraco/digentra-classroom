@@ -1,0 +1,180 @@
+import type { Express, Request, Response } from "express";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { defaultResourceInput } from "../../src/features/resource-generation/options";
+import type { GeneratedResource } from "../../src/features/resource-generation/types";
+import {
+  getEnterpriseSnapshot,
+  getGeneratedResourceHistory
+} from "../enterprise/enterpriseRepository";
+import {
+  AuthorizationError,
+  getEnterpriseActorWithPermission
+} from "../enterprise/authorization";
+import { registerEnterpriseOverviewRoutes } from "./enterpriseOverviewRoutes";
+
+const repositoryMocks = vi.hoisted(() => ({
+  applyDistrictLaunchUnitAction: vi.fn(),
+  createCurriculumStandard: vi.fn(),
+  createEnterpriseReportExport: vi.fn(),
+  createLaunchApprovalWorkOrders: vi.fn(),
+  createRiskRemediationPlan: vi.fn(),
+  getCurriculumCoverageReport: vi.fn(),
+  getDistrictLaunchConsole: vi.fn(),
+  getEnterpriseAuditIntegrityReport: vi.fn(),
+  getEnterpriseAuditLog: vi.fn(),
+  getEnterpriseLaunchEvidencePacket: vi.fn(),
+  getEnterpriseProgressAnalytics: vi.fn(),
+  getEnterpriseRenewalEvidencePacket: vi.fn(),
+  getEnterpriseRiskRegister: vi.fn(),
+  getEnterpriseSnapshot: vi.fn(),
+  getEnterpriseTrustEvidencePacket: vi.fn(),
+  getEnterpriseUsageReport: vi.fn(),
+  getGeneratedResourceHistory: vi.fn(),
+  getStudentAssignments: vi.fn(),
+  hardenEnterpriseAdoptionReadiness: vi.fn(),
+  hardenEnterpriseLaunchApproval: vi.fn(),
+  hardenEnterpriseLaunchReadiness: vi.fn(),
+  hardenEnterpriseRenewalReadiness: vi.fn(),
+  scopeEnterpriseSnapshotForActor: vi.fn((snapshot) => snapshot),
+  signOffTenantLaunch: vi.fn(),
+  updateCurriculumStandard: vi.fn()
+}));
+
+const authMocks = vi.hoisted(() => {
+  class MockAuthorizationError extends Error {
+    constructor(
+      public readonly status: number,
+      message: string
+    ) {
+      super(message);
+      this.name = "AuthorizationError";
+    }
+  }
+
+  return {
+    AuthorizationError: MockAuthorizationError,
+    getEnterpriseActorWithAnyPermission: vi.fn(),
+    getEnterpriseActorWithPermission: vi.fn()
+  };
+});
+
+vi.mock("../enterprise/enterpriseRepository", () => repositoryMocks);
+vi.mock("../enterprise/authorization", () => authMocks);
+
+type RouteHandler = (request: Request, response: Response) => Promise<void>;
+
+const generatedResource: GeneratedResource = {
+  id: "resource_history_001",
+  title: "Water Cycle Review",
+  gradeLevel: "Grade 5",
+  subject: "Science",
+  resourceType: "Worksheet",
+  sections: [],
+  createdAt: "2026-06-17T08:00:00.000Z",
+  input: defaultResourceInput
+};
+
+function createRegisteredGetHandler(routePath: string): RouteHandler {
+  const handlers = new Map<string, RouteHandler>();
+  const app = {
+    get: vi.fn((path: string, routeHandler: RouteHandler) => {
+      handlers.set(path, routeHandler);
+    }),
+    patch: vi.fn(),
+    post: vi.fn()
+  } as unknown as Express;
+
+  registerEnterpriseOverviewRoutes(app);
+
+  const handler = handlers.get(routePath);
+
+  if (!handler) {
+    throw new Error(`${routePath} route was not registered.`);
+  }
+
+  return handler;
+}
+
+function createMockRequest(query: Request["query"] = {}) {
+  return {
+    header(name: string) {
+      return name.toLowerCase() === "x-digentra-request-id" ? "req_resources" : undefined;
+    },
+    query
+  } as unknown as Request;
+}
+
+function createMockResponse(request: Request) {
+  let response: Response;
+  const json = vi.fn((_payload: unknown) => response);
+  const setHeader = vi.fn();
+  const status = vi.fn((_statusCode: number) => response);
+
+  response = {
+    json,
+    req: request,
+    setHeader,
+    status
+  } as unknown as Response;
+
+  return { json, response, status };
+}
+
+describe("enterprise overview resource routes", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(getEnterpriseSnapshot).mockResolvedValue({
+      tenant: { id: "tenant_northview" }
+    } as never);
+    vi.mocked(getEnterpriseActorWithPermission).mockReturnValue({
+      id: "user_001",
+      name: "Owner",
+      roles: ["owner"],
+      tenantId: "tenant_northview"
+    });
+    vi.mocked(getGeneratedResourceHistory).mockResolvedValue([generatedResource] as never);
+  });
+
+  it("requires resource.generate before returning generated resource history", async () => {
+    const handler = createRegisteredGetHandler("/api/enterprise/resources/generated");
+    const request = createMockRequest({ limit: "25" });
+    const { json, response, status } = createMockResponse(request);
+
+    await handler(request, response);
+
+    expect(status).not.toHaveBeenCalled();
+    expect(getEnterpriseActorWithPermission).toHaveBeenCalledWith(
+      expect.objectContaining({ tenant: { id: "tenant_northview" } }),
+      request,
+      "resource.generate"
+    );
+    expect(getGeneratedResourceHistory).toHaveBeenCalledWith({ limit: 25 });
+    expect(json).toHaveBeenCalledWith({
+      success: true,
+      resources: [generatedResource]
+    });
+  });
+
+  it("does not read generated resource history when authorization fails", async () => {
+    vi.mocked(getEnterpriseActorWithPermission).mockImplementation(() => {
+      throw new AuthorizationError(403, "Actor is missing resource.generate permission.");
+    });
+    const handler = createRegisteredGetHandler("/api/enterprise/resources/generated");
+    const request = createMockRequest();
+    const { json, response, status } = createMockResponse(request);
+
+    await handler(request, response);
+
+    expect(status).toHaveBeenCalledWith(403);
+    expect(getGeneratedResourceHistory).not.toHaveBeenCalled();
+    expect(json.mock.calls[0]?.[0]).toMatchObject({
+      success: false,
+      errorInfo: {
+        code: "forbidden",
+        message: "Actor is missing resource.generate permission.",
+        requestId: "req_resources",
+        status: 403
+      }
+    });
+  });
+});
