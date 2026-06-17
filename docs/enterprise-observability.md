@@ -27,7 +27,9 @@ set.
 
 Use `npm run db:verify:live` for deeper live checks: migration status, RLS
 catalog coverage, production runtime role contract, rollback-only tenant
-isolation, restore drill, import idempotency, and rollback-only runtime
-generation mirror evidence. The command writes
+isolation, restore drill, import idempotency, rollback-only runtime generation
+mirror evidence, and `database-observability-snapshot` evidence for migration
+history, tenant table statistics, invalid indexes, RLS policy visibility,
+activity/lock waits, and database timeout settings. The command writes
 `work/enterprise-database-readiness-report.json`; the PostgreSQL release gate
 adds `work/enterprise-production-readiness-report.json`.

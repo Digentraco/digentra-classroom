@@ -149,6 +149,12 @@ in normal PostgreSQL first.
 - `npm run db:verify:live` also runs a rollback-only generated-resource mirror
   drill that proves runtime generation can write both the resource row and the
   paired AI safety job without polluting the live database.
+- `npm run db:verify:live` records `database-observability-snapshot` evidence:
+  migration history, dirty migration count, tenant table statistics visibility,
+  invalid enterprise/digentra indexes, RLS policy visibility, activity/lock
+  waits, and runtime database timeout settings. The release gate fails if this
+  snapshot cannot observe all tenant-scoped tables, sees invalid indexes, sees
+  dirty migration history, sees lock waits, or sees statement timeout disabled.
 - `npm run verify:enterprise:postgres` is the CI/release gate for the PostgreSQL
   profile. It fails fast when `DATABASE_URL` is missing and otherwise binds the
   Postgres backend only to checks that need the live read model, AI governance

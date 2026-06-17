@@ -12,6 +12,10 @@ import {
   withPostgresClient
 } from "./pool";
 import {
+  buildDatabaseObservabilitySnapshot,
+  evaluateDatabaseObservabilitySnapshot
+} from "./databaseObservabilitySnapshot";
+import {
   migrateToLatest,
   migrationStatus
 } from "./migrate";
@@ -137,7 +141,8 @@ const databaseOperationsRunbook = {
       "tenant-isolation-runtime",
       "live-database-role-contract",
       "live-production-grant-drift",
-      "disposable-production-role-drill"
+      "disposable-production-role-drill",
+      "database-observability-snapshot"
     ],
     requiredProductionPostgresChecks: [
       "enterprise-db-live",
@@ -2239,9 +2244,41 @@ async function checkRuntimeGeneratedResourceMirror(): Promise<ReadinessCheck> {
   });
 }
 
+async function checkDatabaseObservabilitySnapshot(
+  expectedMigrationCount: number,
+  tenantScopedTables: string[]
+): Promise<ReadinessCheck> {
+  return withPostgresClient(async (client) => {
+    const snapshot = await buildDatabaseObservabilitySnapshot(client, tenantScopedTables);
+    const evaluation = evaluateDatabaseObservabilitySnapshot(snapshot, {
+      expectedMigrationCount,
+      tenantScopedTables
+    });
+
+    if (evaluation.failures.length) {
+      return failed("database-observability-snapshot", {
+        ...evaluation,
+        snapshot
+      });
+    }
+
+    return passed("database-observability-snapshot", {
+      activity: snapshot.activity,
+      appliedMigrations: snapshot.migrationHistory.appliedCount,
+      indexHealth: snapshot.indexHealth,
+      latestMigrationAppliedAt: snapshot.migrationHistory.latestAppliedAt,
+      rlsPolicyHealth: snapshot.rlsPolicyHealth,
+      runtimeSettings: snapshot.runtimeSettings,
+      tableStatsCount: snapshot.tableStats.length,
+      tenantScopedTables: tenantScopedTables.length
+    });
+  });
+}
+
 async function buildLiveDatabaseReadiness(
   options: VerifyOptions,
-  tenantScopedTables: string[]
+  tenantScopedTables: string[],
+  expectedMigrationCount: number
 ): Promise<LiveDatabaseReadiness> {
   const checks: ReadinessCheck[] = [];
 
@@ -2275,6 +2312,7 @@ async function buildLiveDatabaseReadiness(
     checks.push(await checkLiveProductionGrantDrift());
     checks.push(await checkDisposableProductionRoleDrill());
     checks.push(await checkRuntimeTenantIsolation());
+    checks.push(await checkDatabaseObservabilitySnapshot(expectedMigrationCount, tenantScopedTables));
 
     if (options.includeRestoreDrill) {
       checks.push(await runSchemaRestoreDrill());
@@ -2318,7 +2356,8 @@ async function main(): Promise<void> {
   const staticReadiness = await buildStaticDatabaseReadiness();
   const liveReadiness = await buildLiveDatabaseReadiness(
     options,
-    staticReadiness.tenantScopedTables
+    staticReadiness.tenantScopedTables,
+    staticReadiness.migrationCount
   );
   const checks = [...staticReadiness.checks, ...liveReadiness.checks];
   const report = {
