@@ -30,6 +30,9 @@ in normal PostgreSQL first.
 - Learning mutations mirror generated resources, templates, assignments, student
   submissions, and audit evidence into PostgreSQL when the Postgres backend is
   enabled.
+- Runtime resource generation writes the returned generated resource into
+  `enterprise_resources` with `source=runtime:generation` and writes the paired
+  AI safety evaluation into `enterprise_ai_generation_jobs`.
 - Governance and operations mutations mirror LMS integrations, AI safety
   evaluation jobs, and policy decisions into PostgreSQL when the Postgres
   backend is enabled.
@@ -52,6 +55,9 @@ in normal PostgreSQL first.
 - `npm run db:verify:live` can apply local migrations, replay all migrations in
   an isolated restore-drill schema, run reverse migrations, and import the
   enterprise state twice to prove row counts remain idempotent.
+- `npm run db:verify:live` also runs a rollback-only generated-resource mirror
+  drill that proves runtime generation can write both the resource row and the
+  paired AI safety job without polluting the live database.
 - Production rollback is forward-only: ship a new migration that restores the
   intended state.
 

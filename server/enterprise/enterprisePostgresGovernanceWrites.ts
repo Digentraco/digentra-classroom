@@ -119,7 +119,7 @@ async function syncIntegrations(
   );
 }
 
-async function syncAiSafetyEvaluations(
+export async function syncAiSafetyEvaluations(
   client: PoolClient,
   tenantId: string,
   evaluations: AiSafetyEvaluation[]

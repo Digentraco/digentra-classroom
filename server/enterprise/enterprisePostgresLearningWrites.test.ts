@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { EnterpriseSnapshot } from "../../src/features/enterprise/types";
+import type { GeneratedResource } from "../../src/features/resource-generation/types";
 import {
+  buildGeneratedResourceMirrorRow,
   buildLearningMirrorSummary,
   collectLearningResourceMirrorRows
 } from "./enterprisePostgresLearningWrites";
@@ -73,6 +75,52 @@ describe("collectLearningResourceMirrorRows", () => {
       resources: 2,
       studentSubmissions: 1,
       templates: 1
+    });
+  });
+
+  it("marks runtime generated resources as actor-owned Postgres rows", () => {
+    const resource: GeneratedResource = {
+      id: "resource_runtime_001",
+      title: "Runtime Resource",
+      gradeLevel: "Grade 6",
+      subject: "Science",
+      resourceType: "Quiz",
+      sections: [],
+      createdAt: "2026-06-17T00:00:00.000Z",
+      governance: {
+        evaluationId: "eval_runtime_001",
+        status: "cleared",
+        riskLevel: "low",
+        checkedAt: "2026-06-17T00:00:00.000Z",
+        modelProvider: "demo",
+        teacherReviewRequired: true,
+        flags: [],
+        provenance: {
+          promptPolicyVersion: "digentra-resource-policy-2026-06",
+          source: "structured_prompt",
+          inputFingerprint: "fingerprint_runtime"
+        },
+        safetyNotice: "Teacher review required.",
+        copyrightNotice: "Use within classroom policy."
+      },
+      input: {
+        colorMode: "black_white",
+        detailLevel: "standard",
+        difficulty: "medium",
+        gradeLevel: "Grade 6",
+        includeAnswerKey: true,
+        questionCount: 10,
+        resourceType: "quiz",
+        subject: "science",
+        topic: "Runtime resource",
+        visualStyle: "clean"
+      }
+    };
+
+    expect(buildGeneratedResourceMirrorRow(resource, { id: "teacher_001" })).toMatchObject({
+      ownerId: "teacher_001",
+      resource,
+      source: "runtime:generation"
     });
   });
 });

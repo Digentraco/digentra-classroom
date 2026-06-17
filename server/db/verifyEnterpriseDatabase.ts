@@ -14,6 +14,13 @@ import {
   migrateToLatest,
   migrationStatus
 } from "./migrate";
+import { syncAiSafetyEvaluations } from "../enterprise/enterprisePostgresGovernanceWrites";
+import {
+  buildGeneratedResourceMirrorRow,
+  upsertResourceMirrorRow
+} from "../enterprise/enterprisePostgresLearningWrites";
+import type { AiSafetyEvaluation } from "../../src/features/enterprise/types";
+import type { GeneratedResource } from "../../src/features/resource-generation/types";
 
 type CheckStatus = "failed" | "passed" | "skipped";
 
@@ -422,6 +429,197 @@ async function checkImportIdempotency(): Promise<ReadinessCheck> {
   });
 }
 
+function verificationGeneratedResource(now = new Date().toISOString()): GeneratedResource {
+  return {
+    id: `verify_runtime_resource_${Date.now()}`,
+    title: "Runtime Generated Resource Mirror Check",
+    gradeLevel: "Grade 6",
+    subject: "Science",
+    resourceType: "Quiz",
+    sections: [
+      {
+        heading: "Verification",
+        body: "This resource is inserted inside a rollback-only readiness transaction."
+      }
+    ],
+    createdAt: now,
+    governance: {
+      evaluationId: `verify_runtime_eval_${Date.now()}`,
+      status: "cleared",
+      riskLevel: "low",
+      checkedAt: now,
+      modelProvider: "demo",
+      teacherReviewRequired: true,
+      flags: [],
+      provenance: {
+        promptPolicyVersion: "digentra-resource-policy-2026-06",
+        source: "structured_prompt",
+        inputFingerprint: `verify_runtime_${Date.now()}`
+      },
+      safetyNotice: "Teacher review required.",
+      copyrightNotice: "Use within classroom policy."
+    },
+    input: {
+      colorMode: "black_white",
+      detailLevel: "standard",
+      difficulty: "medium",
+      gradeLevel: "Grade 6",
+      includeAnswerKey: true,
+      questionCount: 3,
+      resourceType: "quiz",
+      subject: "science",
+      topic: "Runtime generated resource mirror check",
+      visualStyle: "clean"
+    }
+  };
+}
+
+function verificationAiSafetyEvaluation(
+  resource: GeneratedResource,
+  actorExternalKey: string,
+  tenantExternalKey: string
+): AiSafetyEvaluation {
+  if (!resource.governance) {
+    throw new Error("Verification resource is missing governance metadata.");
+  }
+
+  return {
+    id: resource.governance.evaluationId,
+    tenantId: tenantExternalKey,
+    resourceId: resource.id,
+    resourceTitle: resource.title,
+    resourceType: resource.resourceType,
+    subject: resource.subject,
+    gradeLevel: resource.gradeLevel,
+    status: resource.governance.status,
+    riskLevel: resource.governance.riskLevel,
+    flags: resource.governance.flags,
+    teacherReviewRequired: resource.governance.teacherReviewRequired,
+    checkedAt: resource.governance.checkedAt,
+    generatedById: actorExternalKey,
+    generatedByName: "Runtime Verification",
+    modelProvider: resource.governance.modelProvider,
+    promptPolicyVersion: resource.governance.provenance.promptPolicyVersion,
+    inputFingerprint: resource.governance.provenance.inputFingerprint,
+    sourceTopic: resource.input.topic
+  };
+}
+
+async function checkRuntimeGeneratedResourceMirror(): Promise<ReadinessCheck> {
+  return withPostgresClient(async (client) => {
+    await client.query("BEGIN");
+
+    try {
+      const tenantResult = await client.query<{
+        external_key: string;
+        id: string;
+      }>(
+        `
+          SELECT id, external_key
+          FROM enterprise_tenants
+          WHERE deleted_at IS NULL
+          ORDER BY created_at ASC
+          LIMIT 1
+        `
+      );
+      const tenant = tenantResult.rows[0];
+
+      if (!tenant) {
+        return failed("runtime-generated-resource-mirror", {
+          reason: "No enterprise tenant was available after state import."
+        });
+      }
+
+      const actorResult = await client.query<{ external_key: string }>(
+        `
+          SELECT external_key
+          FROM enterprise_users
+          WHERE tenant_id = $1
+            AND user_type = 'staff'
+            AND status = 'active'
+            AND external_key IS NOT NULL
+          ORDER BY created_at ASC
+          LIMIT 1
+        `,
+        [tenant.id]
+      );
+      const actorExternalKey = actorResult.rows[0]?.external_key;
+
+      if (!actorExternalKey) {
+        return failed("runtime-generated-resource-mirror", {
+          reason: "No active staff actor was available after state import.",
+          tenantExternalKey: tenant.external_key
+        });
+      }
+
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenant.id]);
+
+      const resource = verificationGeneratedResource();
+      const evaluation = verificationAiSafetyEvaluation(
+        resource,
+        actorExternalKey,
+        tenant.external_key
+      );
+
+      await upsertResourceMirrorRow(
+        client,
+        tenant.id,
+        buildGeneratedResourceMirrorRow(resource, { id: actorExternalKey })
+      );
+      await syncAiSafetyEvaluations(client, tenant.id, [evaluation]);
+
+      const resourceResult = await client.query<{
+        resource_count: string;
+        status: string | null;
+      }>(
+        `
+          SELECT COUNT(*)::TEXT AS resource_count, MAX(status) AS status
+          FROM enterprise_resources
+          WHERE tenant_id = $1
+            AND external_key = $2
+            AND content->>'source' = 'runtime:generation'
+            AND deleted_at IS NULL
+        `,
+        [tenant.id, resource.id]
+      );
+      const jobResult = await client.query<{ job_count: string; status: string | null }>(
+        `
+          SELECT COUNT(*)::TEXT AS job_count, MAX(status) AS status
+          FROM enterprise_ai_generation_jobs
+          WHERE tenant_id = $1
+            AND external_key = $2
+            AND metadata ? 'aiSafetyEvaluationId'
+        `,
+        [tenant.id, evaluation.id]
+      );
+      const resourceCount = Number(resourceResult.rows[0]?.resource_count ?? 0);
+      const jobCount = Number(jobResult.rows[0]?.job_count ?? 0);
+
+      if (
+        resourceCount !== 1 ||
+        resourceResult.rows[0]?.status !== "ready" ||
+        jobCount !== 1 ||
+        jobResult.rows[0]?.status !== "succeeded"
+      ) {
+        return failed("runtime-generated-resource-mirror", {
+          jobCount,
+          jobStatus: jobResult.rows[0]?.status,
+          resourceCount,
+          resourceStatus: resourceResult.rows[0]?.status
+        });
+      }
+
+      return passed("runtime-generated-resource-mirror", {
+        jobStatus: jobResult.rows[0]?.status,
+        resourceStatus: resourceResult.rows[0]?.status,
+        source: "runtime:generation"
+      });
+    } finally {
+      await client.query("ROLLBACK").catch(() => undefined);
+    }
+  });
+}
+
 async function buildLiveDatabaseReadiness(
   options: VerifyOptions,
   tenantScopedTables: string[]
@@ -461,6 +659,7 @@ async function buildLiveDatabaseReadiness(
 
     if (options.includeImportIdempotency) {
       checks.push(await checkImportIdempotency());
+      checks.push(await checkRuntimeGeneratedResourceMirror());
     }
 
     return {

@@ -1,6 +1,7 @@
 import type { PoolClient } from "pg";
 import { legacyIdToUuid } from "../db/legacyIds";
 import { getPostgresPool, withPostgresTransaction } from "../db/pool";
+import type { EnterpriseActor } from "./enterpriseActor";
 import type {
   Assignment,
   AuditLogEntry,
@@ -8,7 +9,10 @@ import type {
 } from "../../src/features/enterprise/types";
 import type { GeneratedResource } from "../../src/features/resource-generation/types";
 import { loadState } from "./enterpriseRepositoryKernel";
-import { syncEnterpriseGovernanceSnapshotToPostgres } from "./enterprisePostgresGovernanceWrites";
+import {
+  syncAiSafetyEvaluations,
+  syncEnterpriseGovernanceSnapshotToPostgres
+} from "./enterprisePostgresGovernanceWrites";
 import { mirrorEnterpriseIdentityStateToPostgres } from "./enterprisePostgresIdentityWrites";
 import { syncEnterpriseOperationalRecordsSnapshotToPostgres } from "./enterprisePostgresOperationalRecords";
 import { shouldUsePostgresEnterpriseState } from "./enterpriseRuntimeBackend";
@@ -20,6 +24,12 @@ export interface LearningResourceMirrorRow {
   resource: GeneratedResource;
   source: string;
 }
+
+const snapshotLearningResourceSourcePatterns = [
+  "assignment:%",
+  "approval:%",
+  "template:%"
+];
 
 function json(value: unknown): string {
   return JSON.stringify(value ?? {});
@@ -51,6 +61,18 @@ function assignmentUuid(legacyId: string | undefined): string {
 
 function studentSubmissionUuid(legacyId: string | undefined): string {
   return legacyIdToUuid("enterprise_student_submission", legacyId);
+}
+
+function resourceStatus(resource: GeneratedResource): "blocked" | "needs_review" | "ready" {
+  if (resource.governance?.status === "blocked") {
+    return "blocked";
+  }
+
+  if (resource.governance?.status === "needs_review") {
+    return "needs_review";
+  }
+
+  return "ready";
 }
 
 function assignmentResourceLegacyId(assignment: Assignment): string {
@@ -128,6 +150,17 @@ export function collectLearningResourceMirrorRows(
   return Array.from(resources.values());
 }
 
+export function buildGeneratedResourceMirrorRow(
+  resource: GeneratedResource,
+  actor: Pick<EnterpriseActor, "id">
+): LearningResourceMirrorRow {
+  return {
+    ownerId: actor.id,
+    resource,
+    source: "runtime:generation"
+  };
+}
+
 async function resolveTenantId(
   client: PoolClient,
   tenantExternalKey: string
@@ -150,6 +183,56 @@ async function resolveTenantId(
   return tenantId;
 }
 
+export async function upsertResourceMirrorRow(
+  client: PoolClient,
+  tenantId: string,
+  row: LearningResourceMirrorRow
+): Promise<void> {
+  const { ownerId, resource, source } = row;
+
+  await client.query(
+    `
+      INSERT INTO enterprise_resources (
+        id, tenant_id, external_key, created_by_user_id, title, resource_type,
+        subject, grade_level, status, input, content, governance, created_at,
+        updated_at, deleted_at
+      )
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $13, NULL)
+      ON CONFLICT (id) DO UPDATE SET
+        external_key = EXCLUDED.external_key,
+        created_by_user_id = EXCLUDED.created_by_user_id,
+        title = EXCLUDED.title,
+        resource_type = EXCLUDED.resource_type,
+        subject = EXCLUDED.subject,
+        grade_level = EXCLUDED.grade_level,
+        status = EXCLUDED.status,
+        input = EXCLUDED.input,
+        content = EXCLUDED.content,
+        governance = EXCLUDED.governance,
+        updated_at = EXCLUDED.updated_at,
+        deleted_at = NULL
+    `,
+    [
+      resourceUuid(resource.id),
+      tenantId,
+      resource.id,
+      ownerId ? userUuid(ownerId) : null,
+      resource.title,
+      String(resource.input?.resourceType ?? resource.resourceType ?? "resource").toLowerCase(),
+      String(resource.input?.subject ?? resource.subject ?? "general").toLowerCase(),
+      resource.gradeLevel,
+      resourceStatus(resource),
+      json(resource.input ?? {}),
+      json({
+        ...resource,
+        source
+      }),
+      json(resource.governance ?? {}),
+      timestamp(resource.createdAt)
+    ]
+  );
+}
+
 async function syncResources(
   client: PoolClient,
   tenantId: string,
@@ -158,56 +241,23 @@ async function syncResources(
   const rows = collectLearningResourceMirrorRows(snapshot);
   const databaseIds = rows.map(({ resource }) => resourceUuid(resource.id));
 
-  for (const { ownerId, resource, source } of rows) {
-    await client.query(
-      `
-        INSERT INTO enterprise_resources (
-          id, tenant_id, external_key, created_by_user_id, title, resource_type,
-          subject, grade_level, status, input, content, governance, created_at,
-          updated_at, deleted_at
-        )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'ready', $9, $10, $11, $12, $12, NULL)
-        ON CONFLICT (id) DO UPDATE SET
-          external_key = EXCLUDED.external_key,
-          created_by_user_id = EXCLUDED.created_by_user_id,
-          title = EXCLUDED.title,
-          resource_type = EXCLUDED.resource_type,
-          subject = EXCLUDED.subject,
-          grade_level = EXCLUDED.grade_level,
-          status = EXCLUDED.status,
-          input = EXCLUDED.input,
-          content = EXCLUDED.content,
-          governance = EXCLUDED.governance,
-          updated_at = EXCLUDED.updated_at,
-          deleted_at = NULL
-      `,
-      [
-        resourceUuid(resource.id),
-        tenantId,
-        resource.id,
-        ownerId ? userUuid(ownerId) : null,
-        resource.title,
-        String(resource.input?.resourceType ?? resource.resourceType ?? "resource").toLowerCase(),
-        String(resource.input?.subject ?? resource.subject ?? "general").toLowerCase(),
-        resource.gradeLevel,
-        json(resource.input ?? {}),
-        json({
-          ...resource,
-          source
-        }),
-        json(resource.governance ?? {}),
-        timestamp(resource.createdAt)
-      ]
-    );
+  for (const row of rows) {
+    await upsertResourceMirrorRow(client, tenantId, row);
   }
 
   await client.query(
     `
       UPDATE enterprise_resources
       SET deleted_at = now(), updated_at = now()
-      WHERE tenant_id = $1 AND deleted_at IS NULL AND NOT (id = ANY($2::uuid[]))
+      WHERE tenant_id = $1
+        AND deleted_at IS NULL
+        AND NOT (id = ANY($2::uuid[]))
+        AND (
+          content->>'source' IS NULL
+          OR ${snapshotLearningResourceSourcePatterns.map((_, index) => `content->>'source' LIKE $${index + 3}`).join("\n          OR ")}
+        )
     `,
-    [tenantId, databaseIds]
+    [tenantId, databaseIds, ...snapshotLearningResourceSourcePatterns]
   );
 }
 
@@ -446,6 +496,41 @@ export async function maybeMirrorEnterpriseLearningSnapshotToPostgres(
 
   const state = await loadState({ bypassCache: true });
   await mirrorEnterpriseLearningStateToPostgres(snapshot, state.auditLog);
+  return snapshot;
+}
+
+export async function maybeMirrorGeneratedResourceToPostgres(
+  snapshot: EnterpriseSnapshot,
+  resource: GeneratedResource,
+  actor: Pick<EnterpriseActor, "id">
+): Promise<EnterpriseSnapshot> {
+  if (!shouldUsePostgresEnterpriseState()) {
+    return snapshot;
+  }
+
+  const evaluationId = resource.governance?.evaluationId;
+  const evaluation = snapshot.aiSafetyEvaluations.find((item) => item.id === evaluationId);
+
+  if (!evaluation) {
+    throw new Error("Generated resource AI safety evaluation was not found for PostgreSQL mirror.");
+  }
+
+  const state = await loadState({ bypassCache: true });
+  await mirrorEnterpriseIdentityStateToPostgres(snapshot, state.auditLog);
+
+  await withPostgresTransaction(async (client) => {
+    const tenantId = await resolveTenantId(client, snapshot.tenant.id);
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
+    await upsertResourceMirrorRow(
+      client,
+      tenantId,
+      buildGeneratedResourceMirrorRow(resource, actor)
+    );
+    await syncAiSafetyEvaluations(client, tenantId, [evaluation]);
+  }, getPostgresPool());
+
+  await syncEnterpriseOperationalRecordsSnapshotToPostgres(snapshot);
+
   return snapshot;
 }
 

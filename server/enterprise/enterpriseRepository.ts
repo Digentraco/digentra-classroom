@@ -48,6 +48,7 @@ import {
   maybeMirrorEnterpriseOperationalResultToPostgres,
   maybeMirrorEnterpriseOperationalSnapshotToPostgres
 } from "./enterprisePostgresOperationalRecords";
+import { maybeMirrorGeneratedResourceToPostgres } from "./enterprisePostgresLearningWrites";
 import { computePlanUsage } from "./enterprisePlanUsage";
 import {
   runTenantLaunchActivationWorkflow,
@@ -354,7 +355,7 @@ export async function recordAiSafetyEvaluation(
     resource
   });
 
-  return maybeMirrorEnterpriseOperationalSnapshotToPostgres(snapshot);
+  return maybeMirrorGeneratedResourceToPostgres(snapshot, resource, actor);
 }
 
 export async function hardenEnterpriseAiSafetyReadiness(
