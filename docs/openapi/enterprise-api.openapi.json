@@ -9000,7 +9000,74 @@
         "x-digentra-source": {
           "clientReferenceCount": 0,
           "file": "server/api/generate-resource.ts",
-          "line": 35
+          "line": 48
+        }
+      }
+    },
+    "/metrics": {
+      "get": {
+        "operationId": "getMetrics",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnterpriseSuccessEnvelope"
+                }
+              }
+            },
+            "description": "Successful response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnterpriseErrorEnvelope"
+                }
+              }
+            },
+            "description": "Validation or malformed request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnterpriseErrorEnvelope"
+                }
+              }
+            },
+            "description": "Missing or inactive enterprise session"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnterpriseErrorEnvelope"
+                }
+              }
+            },
+            "description": "Actor is not authorized for the requested enterprise action"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnterpriseErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unexpected server error"
+          }
+        },
+        "summary": "getMetrics",
+        "tags": [
+          "Enterprise"
+        ],
+        "x-digentra-source": {
+          "clientReferenceCount": 0,
+          "file": "server/api/generate-resource.ts",
+          "line": 52
         }
       }
     },
@@ -9067,7 +9134,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 0,
           "file": "server/api/generate-resource.ts",
-          "line": 39
+          "line": 65
         }
       }
     }

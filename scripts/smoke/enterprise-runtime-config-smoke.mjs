@@ -102,16 +102,36 @@ async function main() {
       }
     });
     const readyPayload = await ready.json();
+    const metrics = await fetch(`${api.baseUrl}/metrics`, {
+      headers: {
+        origin: allowedOrigin
+      }
+    });
+    const metricsPayload = await metrics.json();
 
     assert(allowed.ok, "Allowed-origin health request should succeed.");
     assert(blocked.ok, "Blocked-origin health request should still reach health.");
     assert(ready.status === 200, `Readiness endpoint expected 200, got ${ready.status}.`);
     assert(readyPayload.ok === true, "Readiness endpoint should report ok.");
     assert(
-      ["runtime-config", "rate-limit", "enterprise-state"].every((name) =>
+      ["runtime-config", "rate-limit", "observability", "enterprise-state"].every((name) =>
         readyPayload.checks?.some((check) => check.name === name && check.status === "pass")
       ),
-      "Readiness endpoint should report runtime, rate-limit, and state checks."
+      "Readiness endpoint should report runtime, rate-limit, observability, and state checks."
+    );
+    assert(
+      readyPayload.checks?.some((check) => check.name === "database" && ["pass", "skip"].includes(check.status)),
+      "Readiness endpoint should report database posture."
+    );
+    assert(metrics.status === 200, `Metrics endpoint expected 200, got ${metrics.status}.`);
+    assert(metricsPayload.http?.totalRequests >= 2, "Metrics endpoint should expose HTTP request totals.");
+    assert(
+      metricsPayload.http?.byStatusClass?.["2xx"] >= 2,
+      "Metrics endpoint should expose 2xx request counts."
+    );
+    assert(
+      metricsPayload.database?.name === "database",
+      "Metrics endpoint should expose database readiness posture."
     );
     assert(
       allowed.headers.get("access-control-allow-origin") === allowedOrigin,
@@ -152,6 +172,7 @@ async function main() {
       blockedOrigin,
       hsts: "enabled",
       name: "productionCorsAllowlist",
+      observability: "metrics-ready",
       readiness: "ok",
       status: "passed"
     }

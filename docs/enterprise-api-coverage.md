@@ -2,7 +2,7 @@
 
 Generated from `server/api` route registrations and enterprise/resource client calls.
 
-- Server endpoints: 117
+- Server endpoints: 118
 - Client references matched: 113
 - Unknown client references: 0
 
@@ -123,5 +123,6 @@ Generated from `server/api` route registrations and enterprise/resource client c
 | POST | `/api/enterprise/users/:userId/deprovision` | `postApiEnterpriseUsersByUserIdDeprovision` | Identity and Access | 1 | `server/api/enterpriseIdentityAccessRoutes.ts:205` |
 | POST | `/api/enterprise/workspace-mode` | `postApiEnterpriseWorkspaceMode` | Enterprise | 1 | `server/api/enterpriseGovernanceRoutes.ts:61` |
 | POST | `/api/generate-resource` | `postApiGenerateResource` | Resource Generation | 1 | `server/api/resourceGenerationRoutes.ts:40` |
-| GET | `/health` | `getHealth` | Operations | 0 | `server/api/generate-resource.ts:35` |
-| GET | `/ready` | `getReady` | Operations | 0 | `server/api/generate-resource.ts:39` |
+| GET | `/health` | `getHealth` | Operations | 0 | `server/api/generate-resource.ts:48` |
+| GET | `/metrics` | `getMetrics` | Enterprise | 0 | `server/api/generate-resource.ts:52` |
+| GET | `/ready` | `getReady` | Operations | 0 | `server/api/generate-resource.ts:65` |

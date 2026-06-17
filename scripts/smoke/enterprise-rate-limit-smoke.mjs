@@ -66,10 +66,20 @@ async function main() {
       /rate limit exceeded/i.test(third.payload.error ?? ""),
       "Rate limit response should include a clear error message."
     );
+    assert(
+      third.payload.requestId?.startsWith("rate_limit_smoke_"),
+      "Rate limit response should echo the request id."
+    );
+    assert(
+      third.payload.errorInfo?.code === "rate_limit_exceeded",
+      "Rate limit response should use the enterprise error envelope."
+    );
 
     printSmokeResult({
+      errorCode: third.payload.errorInfo?.code,
       first: first.response.status,
       limit: third.response.headers.get("x-ratelimit-limit"),
+      requestId: third.payload.requestId,
       remaining: third.response.headers.get("x-ratelimit-remaining"),
       retryAfter: third.response.headers.get("retry-after"),
       second: second.response.status,

@@ -69,10 +69,31 @@ export function createRateLimitMiddleware(config: RuntimeConfig) {
     response.setHeader("X-RateLimit-Reset", String(Math.ceil(bucket.resetAt / 1000)));
 
     if (bucket.count > config.rateLimitMax) {
+      const requestId =
+        typeof response.locals.requestId === "string"
+          ? response.locals.requestId
+          : request.header("x-digentra-request-id")?.trim() || `api_${Date.now()}`;
+      const message = "Rate limit exceeded. Please wait before retrying.";
+
+      response.setHeader("x-digentra-request-id", requestId);
       response.setHeader("Retry-After", String(resetSeconds));
       response.status(429).json({
         success: false,
-        error: "Rate limit exceeded. Please wait before retrying.",
+        error: message,
+        requestId,
+        errorInfo: {
+          code: "rate_limit_exceeded",
+          message,
+          requestId,
+          status: 429,
+          details: [
+            {
+              code: "retry_after",
+              field: "request",
+              message: `Retry after ${resetSeconds} second(s).`
+            }
+          ]
+        },
         retryAfterSeconds: resetSeconds
       });
       return;

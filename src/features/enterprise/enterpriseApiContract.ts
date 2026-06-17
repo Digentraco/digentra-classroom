@@ -933,6 +933,14 @@ export const ENTERPRISE_API_ENDPOINTS = [
   {
     "clientReferenceCount": 0,
     "method": "GET",
+    "operationId": "getMetrics",
+    "path": "/metrics",
+    "source": "server/api/generate-resource.ts",
+    "tag": "Enterprise"
+  },
+  {
+    "clientReferenceCount": 0,
+    "method": "GET",
     "operationId": "getReady",
     "path": "/ready",
     "source": "server/api/generate-resource.ts",

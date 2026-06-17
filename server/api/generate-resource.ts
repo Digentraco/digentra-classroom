@@ -3,6 +3,11 @@ import express, { Request, Response } from "express";
 import { createCorsOptions, loadRuntimeConfig } from "../config/runtimeConfig";
 import { createRateLimitMiddleware } from "../middleware/rateLimit";
 import { createSecurityHeadersMiddleware } from "../middleware/securityHeaders";
+import {
+  createRequestObservabilityMiddleware,
+  getHttpMetricsSnapshot
+} from "../observability/httpMetrics";
+import { buildDatabaseReadinessCheck } from "../db/databaseReadiness";
 
 import { registerEnterpriseDataGovernanceRoutes } from "./enterpriseDataGovernanceRoutes";
 import { registerEnterpriseGovernanceRoutes } from "./enterpriseGovernanceRoutes";
@@ -20,7 +25,15 @@ const runtimeConfig = loadRuntimeConfig();
 const app = express();
 const port = runtimeConfig.port;
 
+interface ReadinessCheck {
+  details?: unknown;
+  name: string;
+  required: boolean;
+  status: "fail" | "pass" | "skip";
+}
+
 app.use(createSecurityHeadersMiddleware(runtimeConfig));
+app.use(createRequestObservabilityMiddleware());
 app.use(cors(createCorsOptions(runtimeConfig)));
 app.use(express.json({ limit: "1mb" }));
 app.use(
@@ -36,27 +49,52 @@ app.get("/health", (_request: Request, response: Response) => {
   response.json({ ok: true });
 });
 
+app.get("/metrics", async (_request: Request, response: Response) => {
+  const database = await buildDatabaseReadinessCheck();
+
+  response.json({
+    ok: true,
+    service: "digentra-classroom-api",
+    version: process.env.npm_package_version || "0.1.0",
+    generatedAt: new Date().toISOString(),
+    http: getHttpMetricsSnapshot(),
+    database
+  });
+});
+
 app.get("/ready", async (_request: Request, response: Response) => {
-  const checks = [
+  const checks: ReadinessCheck[] = [
     {
       name: "runtime-config",
+      required: true,
       status: "pass"
     },
     {
       name: "rate-limit",
+      required: true,
       status: runtimeConfig.rateLimitMax > 0 && runtimeConfig.rateLimitWindowMs > 0 ? "pass" : "fail"
+    },
+    {
+      name: "observability",
+      required: true,
+      status: "pass",
+      details: getHttpMetricsSnapshot()
     }
   ];
+  const databaseCheck = await buildDatabaseReadinessCheck();
+  checks.push(databaseCheck);
 
   try {
     await getEnterpriseSnapshot();
     checks.push({
       name: "enterprise-state",
+      required: true,
       status: "pass"
     });
   } catch (error) {
     checks.push({
       name: "enterprise-state",
+      required: true,
       status: "fail"
     });
 
@@ -75,7 +113,7 @@ app.get("/ready", async (_request: Request, response: Response) => {
     return;
   }
 
-  const ok = checks.every((check) => check.status === "pass");
+  const ok = checks.every((check) => check.status === "pass" || !check.required);
 
   response.status(ok ? 200 : 503).json({
     ok,

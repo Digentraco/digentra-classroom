@@ -6,6 +6,15 @@ import {
 
 let postgresPool: Pool | undefined;
 
+export interface PostgresPoolTelemetry {
+  configured: boolean;
+  idleCount: number;
+  initialized: boolean;
+  status: "healthy" | "not_configured" | "not_initialized" | "saturated";
+  totalCount: number;
+  waitingCount: number;
+}
+
 export function createPostgresPool(config: DatabaseRuntimeConfig = loadDatabaseRuntimeConfig()) {
   return new Pool({
     application_name: config.applicationName,
@@ -30,6 +39,41 @@ export async function closePostgresPool(): Promise<void> {
 
   await postgresPool.end();
   postgresPool = undefined;
+}
+
+export function getPostgresPoolTelemetry(pool = postgresPool): PostgresPoolTelemetry {
+  const configured = Boolean(process.env.DATABASE_URL?.trim());
+
+  if (!configured) {
+    return {
+      configured: false,
+      idleCount: 0,
+      initialized: false,
+      status: "not_configured",
+      totalCount: 0,
+      waitingCount: 0
+    };
+  }
+
+  if (!pool) {
+    return {
+      configured: true,
+      idleCount: 0,
+      initialized: false,
+      status: "not_initialized",
+      totalCount: 0,
+      waitingCount: 0
+    };
+  }
+
+  return {
+    configured: true,
+    idleCount: pool.idleCount,
+    initialized: true,
+    status: pool.waitingCount > 0 ? "saturated" : "healthy",
+    totalCount: pool.totalCount,
+    waitingCount: pool.waitingCount
+  };
 }
 
 export async function withPostgresClient<T>(
