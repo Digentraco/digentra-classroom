@@ -2,7 +2,7 @@
 
 Generated from `server/api` route registrations and enterprise/resource client calls.
 
-- Server endpoints: 123
+- Server endpoints: 126
 - Client references matched: 114
 - Unknown client references: 0
 
@@ -16,11 +16,14 @@ Generated from `server/api` route registrations and enterprise/resource client c
 | PATCH | `/api/enterprise/admin-notifications/:id` | `patchApiEnterpriseAdminNotificationsById` | Enterprise | 1 | `server/api/enterpriseRosterRoutes.ts:203` |
 | POST | `/api/enterprise/adoption/readiness-hardening` | `postApiEnterpriseAdoptionReadinessHardening` | Launch Operations | 1 | `server/api/enterpriseOverviewRoutes.ts:317` |
 | GET | `/api/enterprise/ai-safety/evaluations` | `getApiEnterpriseAiSafetyEvaluations` | AI Operations | 1 | `server/api/enterpriseLearningOperationsRoutes.ts:199` |
-| GET | `/api/enterprise/ai/jobs` | `getApiEnterpriseAiJobs` | AI Operations | 1 | `server/api/enterpriseAiRoutes.ts:103` |
-| POST | `/api/enterprise/ai/jobs` | `postApiEnterpriseAiJobs` | AI Operations | 0 | `server/api/enterpriseAiRoutes.ts:136` |
-| GET | `/api/enterprise/ai/jobs/:id` | `getApiEnterpriseAiJobsById` | AI Operations | 0 | `server/api/enterpriseAiRoutes.ts:122` |
-| GET | `/api/enterprise/ai/model-configs` | `getApiEnterpriseAiModelConfigs` | AI Operations | 0 | `server/api/enterpriseAiRoutes.ts:59` |
-| PUT | `/api/enterprise/ai/model-configs` | `putApiEnterpriseAiModelConfigs` | AI Operations | 0 | `server/api/enterpriseAiRoutes.ts:79` |
+| GET | `/api/enterprise/ai/jobs` | `getApiEnterpriseAiJobs` | AI Operations | 1 | `server/api/enterpriseAiRoutes.ts:114` |
+| POST | `/api/enterprise/ai/jobs` | `postApiEnterpriseAiJobs` | AI Operations | 0 | `server/api/enterpriseAiRoutes.ts:187` |
+| GET | `/api/enterprise/ai/jobs/:id` | `getApiEnterpriseAiJobsById` | AI Operations | 0 | `server/api/enterpriseAiRoutes.ts:133` |
+| GET | `/api/enterprise/ai/media-assets` | `getApiEnterpriseAiMediaAssets` | AI Operations | 0 | `server/api/enterpriseAiRoutes.ts:147` |
+| GET | `/api/enterprise/ai/model-configs` | `getApiEnterpriseAiModelConfigs` | AI Operations | 0 | `server/api/enterpriseAiRoutes.ts:70` |
+| PUT | `/api/enterprise/ai/model-configs` | `putApiEnterpriseAiModelConfigs` | AI Operations | 0 | `server/api/enterpriseAiRoutes.ts:90` |
+| GET | `/api/enterprise/ai/outbox-events` | `getApiEnterpriseAiOutboxEvents` | AI Operations | 0 | `server/api/enterpriseAiRoutes.ts:166` |
+| POST | `/api/enterprise/ai/webhooks/fal` | `postApiEnterpriseAiWebhooksFal` | AI Operations | 0 | `server/api/enterpriseAiRoutes.ts:212` |
 | GET | `/api/enterprise/analytics` | `getApiEnterpriseAnalytics` | Enterprise | 0 | `server/api/enterpriseOverviewRoutes.ts:78` |
 | POST | `/api/enterprise/approvals` | `postApiEnterpriseApprovals` | Learning Operations | 1 | `server/api/enterpriseLearningOperationsRoutes.ts:566` |
 | POST | `/api/enterprise/approvals/:id/status` | `postApiEnterpriseApprovalsByIdStatus` | Learning Operations | 1 | `server/api/enterpriseTemplateRoutes.ts:229` |

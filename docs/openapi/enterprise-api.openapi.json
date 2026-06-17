@@ -735,7 +735,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseAiRoutes.ts",
-          "line": 103
+          "line": 114
         }
       },
       "post": {
@@ -810,7 +810,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 0,
           "file": "server/api/enterpriseAiRoutes.ts",
-          "line": 136
+          "line": 187
         }
       }
     },
@@ -886,7 +886,74 @@
         "x-digentra-source": {
           "clientReferenceCount": 0,
           "file": "server/api/enterpriseAiRoutes.ts",
-          "line": 122
+          "line": 133
+        }
+      }
+    },
+    "/api/enterprise/ai/media-assets": {
+      "get": {
+        "operationId": "getApiEnterpriseAiMediaAssets",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnterpriseSuccessEnvelope"
+                }
+              }
+            },
+            "description": "Successful response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnterpriseErrorEnvelope"
+                }
+              }
+            },
+            "description": "Validation or malformed request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnterpriseErrorEnvelope"
+                }
+              }
+            },
+            "description": "Missing or inactive enterprise session"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnterpriseErrorEnvelope"
+                }
+              }
+            },
+            "description": "Actor is not authorized for the requested enterprise action"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnterpriseErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unexpected server error"
+          }
+        },
+        "summary": "getApiEnterpriseAiMediaAssets",
+        "tags": [
+          "AI Operations"
+        ],
+        "x-digentra-source": {
+          "clientReferenceCount": 0,
+          "file": "server/api/enterpriseAiRoutes.ts",
+          "line": 147
         }
       }
     },
@@ -953,7 +1020,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 0,
           "file": "server/api/enterpriseAiRoutes.ts",
-          "line": 59
+          "line": 70
         }
       },
       "put": {
@@ -1028,7 +1095,151 @@
         "x-digentra-source": {
           "clientReferenceCount": 0,
           "file": "server/api/enterpriseAiRoutes.ts",
-          "line": 79
+          "line": 90
+        }
+      }
+    },
+    "/api/enterprise/ai/outbox-events": {
+      "get": {
+        "operationId": "getApiEnterpriseAiOutboxEvents",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnterpriseSuccessEnvelope"
+                }
+              }
+            },
+            "description": "Successful response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnterpriseErrorEnvelope"
+                }
+              }
+            },
+            "description": "Validation or malformed request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnterpriseErrorEnvelope"
+                }
+              }
+            },
+            "description": "Missing or inactive enterprise session"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnterpriseErrorEnvelope"
+                }
+              }
+            },
+            "description": "Actor is not authorized for the requested enterprise action"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnterpriseErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unexpected server error"
+          }
+        },
+        "summary": "getApiEnterpriseAiOutboxEvents",
+        "tags": [
+          "AI Operations"
+        ],
+        "x-digentra-source": {
+          "clientReferenceCount": 0,
+          "file": "server/api/enterpriseAiRoutes.ts",
+          "line": 166
+        }
+      }
+    },
+    "/api/enterprise/ai/webhooks/fal": {
+      "post": {
+        "operationId": "postApiEnterpriseAiWebhooksFal",
+        "parameters": [],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnterpriseSuccessEnvelope"
+                }
+              }
+            },
+            "description": "Successful response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnterpriseErrorEnvelope"
+                }
+              }
+            },
+            "description": "Validation or malformed request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnterpriseErrorEnvelope"
+                }
+              }
+            },
+            "description": "Missing or inactive enterprise session"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnterpriseErrorEnvelope"
+                }
+              }
+            },
+            "description": "Actor is not authorized for the requested enterprise action"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnterpriseErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unexpected server error"
+          }
+        },
+        "summary": "postApiEnterpriseAiWebhooksFal",
+        "tags": [
+          "AI Operations"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "required": false
+        },
+        "x-digentra-source": {
+          "clientReferenceCount": 0,
+          "file": "server/api/enterpriseAiRoutes.ts",
+          "line": 212
         }
       }
     },

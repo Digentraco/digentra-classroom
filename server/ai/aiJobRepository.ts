@@ -1,4 +1,5 @@
 import type { PoolClient } from "pg";
+import { createHash } from "crypto";
 import { getPostgresPool, withPostgresTransaction } from "../db/pool";
 import { EnterpriseRepositoryError } from "../enterprise/enterpriseErrors";
 import type {
@@ -11,6 +12,10 @@ import type {
 import type {
   EnterpriseAiJob,
   EnterpriseAiModelConfig,
+  EnterpriseMediaAsset,
+  EnterpriseOutboxEvent,
+  EnterpriseWebhookEvent,
+  ProcessEnterpriseAiWebhookResult,
   UpsertEnterpriseAiModelConfigInput,
   SubmitEnterpriseAiJobInput
 } from "../../src/features/enterprise/enterpriseAiJobs";
@@ -63,6 +68,50 @@ interface AiModelConfigRow {
   updated_at: Date | string;
 }
 
+interface MediaAssetRow {
+  id: string;
+  tenant_external_key: string;
+  created_by_external_key: string | null;
+  generation_job_id: string | null;
+  storage_provider: EnterpriseMediaAsset["storageProvider"];
+  storage_key: string;
+  content_type: string;
+  byte_size: string | number | null;
+  checksum: string | null;
+  status: EnterpriseMediaAsset["status"];
+  metadata: unknown;
+  created_at: Date | string;
+  deleted_at: Date | string | null;
+}
+
+interface WebhookEventRow {
+  id: string;
+  tenant_external_key: string | null;
+  provider_key: AiProviderKey;
+  event_type: string;
+  external_event_id: string | null;
+  status: EnterpriseWebhookEvent["status"];
+  headers: unknown;
+  payload: unknown;
+  error_message: string | null;
+  received_at: Date | string;
+  processed_at: Date | string | null;
+}
+
+interface OutboxEventRow {
+  id: string;
+  tenant_external_key: string | null;
+  aggregate_type: string;
+  aggregate_id: string | null;
+  event_type: string;
+  payload: unknown;
+  status: EnterpriseOutboxEvent["status"];
+  attempts: number;
+  available_at: Date | string;
+  created_at: Date | string;
+  processed_at: Date | string | null;
+}
+
 export interface CreateQueuedAiJobInput extends SubmitEnterpriseAiJobInput {
   promptHash?: string;
   requestedByExternalKey?: string;
@@ -81,6 +130,23 @@ export interface ListAiModelConfigsInput {
 }
 
 export interface UpsertAiModelConfigRepositoryInput extends UpsertEnterpriseAiModelConfigInput {
+  tenantExternalKey: string;
+}
+
+export interface ListAiMediaAssetsInput {
+  limit?: number;
+  tenantExternalKey: string;
+}
+
+export interface ListAiOutboxEventsInput {
+  limit?: number;
+  status?: EnterpriseOutboxEvent["status"];
+  tenantExternalKey: string;
+}
+
+export interface ProcessFalAiWebhookInput {
+  headers: Record<string, unknown>;
+  payload: Record<string, unknown>;
   tenantExternalKey: string;
 }
 
@@ -143,12 +209,74 @@ function mapAiModelConfigRow(row: AiModelConfigRow): EnterpriseAiModelConfig {
   };
 }
 
+function mapMediaAssetRow(row: MediaAssetRow): EnterpriseMediaAsset {
+  return {
+    id: row.id,
+    tenantId: row.tenant_external_key,
+    createdByUserId: row.created_by_external_key ?? undefined,
+    generationJobId: row.generation_job_id ?? undefined,
+    storageProvider: row.storage_provider,
+    storageKey: row.storage_key,
+    contentType: row.content_type,
+    byteSize: row.byte_size === null ? undefined : Number(row.byte_size),
+    checksum: row.checksum ?? undefined,
+    status: row.status,
+    metadata: asRecord(row.metadata),
+    createdAt: isoFrom(row.created_at) ?? new Date().toISOString(),
+    deletedAt: isoFrom(row.deleted_at)
+  };
+}
+
+function mapWebhookEventRow(row: WebhookEventRow): EnterpriseWebhookEvent {
+  return {
+    id: row.id,
+    tenantId: row.tenant_external_key ?? undefined,
+    providerKey: row.provider_key,
+    eventType: row.event_type,
+    externalEventId: row.external_event_id ?? undefined,
+    status: row.status,
+    headers: asRecord(row.headers),
+    payload: asRecord(row.payload),
+    errorMessage: row.error_message ?? undefined,
+    receivedAt: isoFrom(row.received_at) ?? new Date().toISOString(),
+    processedAt: isoFrom(row.processed_at)
+  };
+}
+
+function mapOutboxEventRow(row: OutboxEventRow): EnterpriseOutboxEvent {
+  return {
+    id: row.id,
+    tenantId: row.tenant_external_key ?? undefined,
+    aggregateType: row.aggregate_type,
+    aggregateId: row.aggregate_id ?? undefined,
+    eventType: row.event_type,
+    payload: asRecord(row.payload),
+    status: row.status,
+    attempts: row.attempts,
+    availableAt: isoFrom(row.available_at) ?? new Date().toISOString(),
+    createdAt: isoFrom(row.created_at) ?? new Date().toISOString(),
+    processedAt: isoFrom(row.processed_at)
+  };
+}
+
 function normalizeLimit(value: number | undefined): number {
   if (!Number.isFinite(value)) {
     return 25;
   }
 
   return Math.min(Math.max(Math.trunc(value as number), 1), 100);
+}
+
+function optionalString(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim() ? value.trim() : undefined;
+}
+
+function optionalNumber(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+function sha256(value: unknown): string {
+  return createHash("sha256").update(JSON.stringify(value ?? null)).digest("hex");
 }
 
 async function resolveTenant(
@@ -354,6 +482,313 @@ async function readAiModelConfig(
   }
 
   return mapAiModelConfigRow(row);
+}
+
+async function readAiJobByExternalRequestId(
+  client: PoolClient,
+  tenantId: string,
+  providerKey: AiProviderKey,
+  externalRequestId: string
+): Promise<EnterpriseAiJob> {
+  const result = await client.query<AiJobRow>(
+    `
+      SELECT jobs.id, tenants.external_key AS tenant_external_key,
+        requesters.external_key AS requested_by_external_key,
+        jobs.provider_key, jobs.model_id, jobs.status,
+        jobs.external_request_id, jobs.external_gateway_request_id,
+        jobs.prompt_hash, jobs.input, jobs.output, jobs.error_message,
+        jobs.cost_cents, jobs.latency_ms, jobs.metadata,
+        jobs.created_at, jobs.updated_at, jobs.completed_at
+      FROM enterprise_ai_generation_jobs jobs
+      JOIN enterprise_tenants tenants ON tenants.id = jobs.tenant_id
+      LEFT JOIN enterprise_users requesters ON requesters.id = jobs.requested_by_user_id
+      WHERE jobs.tenant_id = $1
+        AND jobs.provider_key = $2
+        AND jobs.external_request_id = $3
+      LIMIT 1
+    `,
+    [tenantId, providerKey, externalRequestId]
+  );
+  const row = result.rows[0];
+
+  if (!row) {
+    throw new EnterpriseRepositoryError(404, "Enterprise AI job was not found for this provider request.");
+  }
+
+  return mapAiJobRow(row);
+}
+
+async function insertWebhookEvent(input: {
+  client: PoolClient;
+  eventType: string;
+  externalEventId?: string;
+  headers: Record<string, unknown>;
+  payload: Record<string, unknown>;
+  providerKey: AiProviderKey;
+  tenantExternalKey: string;
+  tenantId: string;
+}): Promise<EnterpriseWebhookEvent> {
+  const result = await input.client.query<WebhookEventRow>(
+    `
+      INSERT INTO enterprise_webhook_events (
+        tenant_id, provider_key, event_type, external_event_id, status,
+        headers, payload, error_message, received_at, processed_at
+      )
+      VALUES ($1, $2, $3, $4, 'received', $5, $6, NULL, now(), NULL)
+      ON CONFLICT (provider_key, external_event_id)
+      WHERE external_event_id IS NOT NULL
+      DO UPDATE SET
+        tenant_id = EXCLUDED.tenant_id,
+        event_type = EXCLUDED.event_type,
+        status = 'received',
+        headers = EXCLUDED.headers,
+        payload = EXCLUDED.payload,
+        error_message = NULL,
+        received_at = now(),
+        processed_at = NULL
+      RETURNING id, $7::text AS tenant_external_key, provider_key, event_type,
+        external_event_id, status, headers, payload, error_message,
+        received_at, processed_at
+    `,
+    [
+      input.tenantId,
+      input.providerKey,
+      input.eventType,
+      input.externalEventId ?? null,
+      input.headers,
+      input.payload,
+      input.tenantExternalKey
+    ]
+  );
+
+  return mapWebhookEventRow(result.rows[0]);
+}
+
+async function updateWebhookEventStatus(input: {
+  client: PoolClient;
+  errorMessage?: string;
+  status: EnterpriseWebhookEvent["status"];
+  webhookEventId: string;
+}): Promise<EnterpriseWebhookEvent> {
+  const result = await input.client.query<WebhookEventRow>(
+    `
+      UPDATE enterprise_webhook_events events
+      SET status = $2,
+        error_message = $3,
+        processed_at = CASE WHEN $2 IN ('processed', 'failed', 'ignored') THEN now() ELSE processed_at END
+      FROM enterprise_tenants tenants
+      WHERE events.id = $1 AND tenants.id = events.tenant_id
+      RETURNING events.id, tenants.external_key AS tenant_external_key,
+        events.provider_key, events.event_type, events.external_event_id,
+        events.status, events.headers, events.payload, events.error_message,
+        events.received_at, events.processed_at
+    `,
+    [input.webhookEventId, input.status, input.errorMessage ?? null]
+  );
+  const row = result.rows[0];
+
+  if (!row) {
+    throw new EnterpriseRepositoryError(404, "Enterprise webhook event was not found.");
+  }
+
+  return mapWebhookEventRow(row);
+}
+
+function mediaAssetInputRows(input: {
+  data: Record<string, unknown>;
+  externalRequestId: string;
+  payload: Record<string, unknown>;
+}): Record<string, unknown>[] {
+  const explicitAssets = input.payload.mediaAssets ?? input.data.mediaAssets;
+
+  if (Array.isArray(explicitAssets)) {
+    return explicitAssets.filter((item): item is Record<string, unknown> =>
+      Boolean(item && typeof item === "object" && !Array.isArray(item))
+    );
+  }
+
+  const assets: Record<string, unknown>[] = [];
+  const images = input.data.images;
+
+  if (Array.isArray(images)) {
+    for (const image of images) {
+      if (image && typeof image === "object" && !Array.isArray(image)) {
+        assets.push({
+          contentType: "image/png",
+          ...(image as Record<string, unknown>)
+        });
+      }
+    }
+  }
+
+  for (const key of ["image", "video", "audio"]) {
+    const value = input.data[key];
+
+    if (value && typeof value === "object" && !Array.isArray(value)) {
+      assets.push(value as Record<string, unknown>);
+    } else if (typeof value === "string") {
+      assets.push({ url: value });
+    }
+  }
+
+  return assets;
+}
+
+function contentTypeForAsset(asset: Record<string, unknown>): string {
+  const explicit = optionalString(asset.contentType) ?? optionalString(asset.content_type);
+
+  if (explicit) {
+    return explicit;
+  }
+
+  const url = optionalString(asset.url) ?? optionalString(asset.sourceUrl);
+
+  if (url?.match(/\.(mp4|mov|webm)(?:$|\?)/i)) {
+    return "video/mp4";
+  }
+
+  if (url?.match(/\.(mp3|wav|m4a)(?:$|\?)/i)) {
+    return "audio/mpeg";
+  }
+
+  return "image/png";
+}
+
+function extensionForContentType(contentType: string): string {
+  if (contentType.includes("video")) {
+    return "mp4";
+  }
+
+  if (contentType.includes("audio")) {
+    return "mp3";
+  }
+
+  return "png";
+}
+
+function storageKeyForAsset(input: {
+  asset: Record<string, unknown>;
+  contentType: string;
+  externalRequestId: string;
+  index: number;
+}): string {
+  const explicitKey = optionalString(input.asset.storageKey) ?? optionalString(input.asset.storage_key);
+
+  if (explicitKey) {
+    return explicitKey;
+  }
+
+  return [
+    "ai",
+    "fal",
+    input.externalRequestId,
+    `${input.index + 1}-${sha256(input.asset).slice(0, 16)}.${extensionForContentType(input.contentType)}`
+  ].join("/");
+}
+
+async function upsertMediaAssets(input: {
+  client: PoolClient;
+  data: Record<string, unknown>;
+  externalRequestId: string;
+  jobId: string;
+  payload: Record<string, unknown>;
+  tenantExternalKey: string;
+  tenantId: string;
+}): Promise<EnterpriseMediaAsset[]> {
+  const assetInputs = mediaAssetInputRows({
+    data: input.data,
+    externalRequestId: input.externalRequestId,
+    payload: input.payload
+  });
+  const assets: EnterpriseMediaAsset[] = [];
+
+  for (const [index, asset] of assetInputs.entries()) {
+    const contentType = contentTypeForAsset(asset);
+    const sourceUrl = optionalString(asset.url) ??
+      optionalString(asset.sourceUrl) ??
+      optionalString(asset.file_url);
+    const storageKey = storageKeyForAsset({
+      asset,
+      contentType,
+      externalRequestId: input.externalRequestId,
+      index
+    });
+    const result = await input.client.query<MediaAssetRow>(
+      `
+        INSERT INTO enterprise_media_assets (
+          tenant_id, created_by_user_id, generation_job_id, storage_provider,
+          storage_key, content_type, byte_size, checksum, status, metadata
+        )
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'available', $9)
+        ON CONFLICT (tenant_id, storage_provider, storage_key)
+        DO UPDATE SET
+          generation_job_id = EXCLUDED.generation_job_id,
+          content_type = EXCLUDED.content_type,
+          byte_size = EXCLUDED.byte_size,
+          checksum = EXCLUDED.checksum,
+          status = 'available',
+          metadata = EXCLUDED.metadata,
+          deleted_at = NULL
+        RETURNING id, $10::text AS tenant_external_key,
+          $11::text AS created_by_external_key, generation_job_id,
+          storage_provider, storage_key, content_type, byte_size, checksum,
+          status, metadata, created_at, deleted_at
+      `,
+      [
+        input.tenantId,
+        null,
+        input.jobId,
+        optionalString(asset.storageProvider) ?? optionalString(asset.storage_provider) ?? "r2",
+        storageKey,
+        contentType,
+        optionalNumber(asset.byteSize) ?? optionalNumber(asset.byte_size) ?? null,
+        optionalString(asset.checksum) ?? sha256(sourceUrl ?? asset),
+        {
+          ...asset,
+          externalRequestId: input.externalRequestId,
+          sourceUrl
+        },
+        input.tenantExternalKey,
+        null
+      ]
+    );
+
+    assets.push(mapMediaAssetRow(result.rows[0]));
+  }
+
+  return assets;
+}
+
+async function enqueueOutboxEvent(input: {
+  aggregateId?: string;
+  aggregateType: string;
+  client: PoolClient;
+  eventType: string;
+  payload: Record<string, unknown>;
+  tenantExternalKey: string;
+  tenantId: string;
+}): Promise<EnterpriseOutboxEvent> {
+  const result = await input.client.query<OutboxEventRow>(
+    `
+      INSERT INTO enterprise_outbox_events (
+        tenant_id, aggregate_type, aggregate_id, event_type, payload, status
+      )
+      VALUES ($1, $2, $3, $4, $5, 'pending')
+      RETURNING id, $6::text AS tenant_external_key, aggregate_type,
+        aggregate_id, event_type, payload, status, attempts,
+        available_at, created_at, processed_at
+    `,
+    [
+      input.tenantId,
+      input.aggregateType,
+      input.aggregateId ?? null,
+      input.eventType,
+      input.payload,
+      input.tenantExternalKey
+    ]
+  );
+
+  return mapOutboxEventRow(result.rows[0]);
 }
 
 export async function createQueuedAiGenerationJob(
@@ -581,5 +1016,224 @@ export async function completeAiGenerationJob(
     );
 
     return readAiJob(client, jobId);
+  }, getPostgresPool());
+}
+
+export async function listAiMediaAssets(
+  input: ListAiMediaAssetsInput
+): Promise<EnterpriseMediaAsset[]> {
+  return withPostgresTransaction(async (client) => {
+    const tenant = await resolveTenant(client, input.tenantExternalKey);
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenant.id]);
+    const result = await client.query<MediaAssetRow>(
+      `
+        SELECT assets.id, tenants.external_key AS tenant_external_key,
+          creators.external_key AS created_by_external_key,
+          assets.generation_job_id, assets.storage_provider, assets.storage_key,
+          assets.content_type, assets.byte_size, assets.checksum, assets.status,
+          assets.metadata, assets.created_at, assets.deleted_at
+        FROM enterprise_media_assets assets
+        JOIN enterprise_tenants tenants ON tenants.id = assets.tenant_id
+        LEFT JOIN enterprise_users creators ON creators.id = assets.created_by_user_id
+        WHERE assets.tenant_id = $1
+        ORDER BY assets.created_at DESC, assets.id DESC
+        LIMIT $2
+      `,
+      [tenant.id, normalizeLimit(input.limit)]
+    );
+
+    return result.rows.map(mapMediaAssetRow);
+  }, getPostgresPool());
+}
+
+export async function listAiOutboxEvents(
+  input: ListAiOutboxEventsInput
+): Promise<EnterpriseOutboxEvent[]> {
+  return withPostgresTransaction(async (client) => {
+    const tenant = await resolveTenant(client, input.tenantExternalKey);
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenant.id]);
+    const result = await client.query<OutboxEventRow>(
+      `
+        SELECT events.id, tenants.external_key AS tenant_external_key,
+          events.aggregate_type, events.aggregate_id, events.event_type,
+          events.payload, events.status, events.attempts,
+          events.available_at, events.created_at, events.processed_at
+        FROM enterprise_outbox_events events
+        LEFT JOIN enterprise_tenants tenants ON tenants.id = events.tenant_id
+        WHERE events.tenant_id = $1
+          AND ($2::text IS NULL OR events.status = $2)
+        ORDER BY events.created_at DESC, events.id DESC
+        LIMIT $3
+      `,
+      [tenant.id, input.status ?? null, normalizeLimit(input.limit)]
+    );
+
+    return result.rows.map(mapOutboxEventRow);
+  }, getPostgresPool());
+}
+
+function falWebhookExternalRequestId(payload: Record<string, unknown>): string {
+  const requestId = optionalString(payload.request_id) ??
+    optionalString(payload.requestId) ??
+    optionalString(payload.external_request_id) ??
+    optionalString(payload.externalRequestId);
+
+  if (!requestId) {
+    throw new EnterpriseRepositoryError(400, "fal.ai webhook payload is missing request id.");
+  }
+
+  return requestId;
+}
+
+function falWebhookStatus(payload: Record<string, unknown>): AiJobStatus {
+  const status = (optionalString(payload.status) ?? "succeeded").toLowerCase();
+
+  if (["completed", "success", "succeeded"].includes(status)) {
+    return "succeeded";
+  }
+
+  if (["failed", "error"].includes(status)) {
+    return "failed";
+  }
+
+  if (["cancelled", "canceled"].includes(status)) {
+    return "cancelled";
+  }
+
+  if (["running", "in_progress"].includes(status)) {
+    return "running";
+  }
+
+  return "queued";
+}
+
+function falWebhookData(payload: Record<string, unknown>): Record<string, unknown> {
+  const data = payload.data ?? payload.output ?? payload.result;
+
+  return asRecord(data);
+}
+
+export async function processFalAiWebhook(
+  input: ProcessFalAiWebhookInput
+): Promise<ProcessEnterpriseAiWebhookResult> {
+  return withPostgresTransaction(async (client) => {
+    const tenant = await resolveTenant(client, input.tenantExternalKey);
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenant.id]);
+    const externalRequestId = falWebhookExternalRequestId(input.payload);
+    const externalEventId = optionalString(input.payload.eventId) ??
+      optionalString(input.payload.event_id) ??
+      optionalString(input.payload.id) ??
+      `fal_${externalRequestId}_${sha256(input.payload).slice(0, 16)}`;
+    const eventType = optionalString(input.payload.eventType) ??
+      optionalString(input.payload.event_type) ??
+      optionalString(input.payload.type) ??
+      "fal.queue.result";
+    const webhookEvent = await insertWebhookEvent({
+      client,
+      eventType,
+      externalEventId,
+      headers: input.headers,
+      payload: input.payload,
+      providerKey: "fal",
+      tenantExternalKey: tenant.externalKey,
+      tenantId: tenant.id
+    });
+    const job = await readAiJobByExternalRequestId(
+      client,
+      tenant.id,
+      "fal",
+      externalRequestId
+    );
+    const status = falWebhookStatus(input.payload);
+    const data = falWebhookData(input.payload);
+    const errorMessage = optionalString(input.payload.error) ??
+      optionalString(input.payload.errorMessage) ??
+      optionalString(asRecord(input.payload.error).message);
+
+    await client.query(
+      `
+        UPDATE enterprise_ai_generation_jobs
+        SET status = $2,
+          output = CASE WHEN $2 = 'succeeded' THEN $3 ELSE output END,
+          error_message = CASE WHEN $2 = 'failed' THEN $4 ELSE NULL END,
+          cost_cents = COALESCE($5, cost_cents),
+          latency_ms = COALESCE($6, latency_ms),
+          metadata = metadata || $7::jsonb,
+          updated_at = now(),
+          completed_at = CASE WHEN $2 IN ('succeeded', 'failed', 'cancelled') THEN now() ELSE completed_at END
+        WHERE id = $1
+      `,
+      [
+        job.id,
+        status,
+        data,
+        errorMessage ?? null,
+        optionalNumber(input.payload.costCents) ?? optionalNumber(input.payload.cost_cents) ?? null,
+        optionalNumber(input.payload.latencyMs) ?? optionalNumber(input.payload.latency_ms) ?? null,
+        {
+          providerRawWebhook: input.payload,
+          webhookEventId: webhookEvent.id,
+          webhookProcessedAt: new Date().toISOString()
+        }
+      ]
+    );
+
+    const completedJob = await readAiJob(client, job.id);
+    const mediaAssets = status === "succeeded"
+      ? await upsertMediaAssets({
+          client,
+          data,
+          externalRequestId,
+          jobId: job.id,
+          payload: input.payload,
+          tenantExternalKey: tenant.externalKey,
+          tenantId: tenant.id
+        })
+      : [];
+    const outboxEvents: EnterpriseOutboxEvent[] = [
+      await enqueueOutboxEvent({
+        aggregateId: job.id,
+        aggregateType: "ai_generation_job",
+        client,
+        eventType: status === "succeeded" ? "ai.generation.succeeded" : "ai.generation.updated",
+        payload: {
+          externalRequestId,
+          jobId: job.id,
+          providerKey: "fal",
+          status,
+          webhookEventId: webhookEvent.id
+        },
+        tenantExternalKey: tenant.externalKey,
+        tenantId: tenant.id
+      })
+    ];
+
+    for (const asset of mediaAssets) {
+      outboxEvents.push(await enqueueOutboxEvent({
+        aggregateId: asset.id,
+        aggregateType: "media_asset",
+        client,
+        eventType: "ai.media_asset.available",
+        payload: {
+          assetId: asset.id,
+          contentType: asset.contentType,
+          generationJobId: job.id,
+          storageKey: asset.storageKey
+        },
+        tenantExternalKey: tenant.externalKey,
+        tenantId: tenant.id
+      }));
+    }
+
+    return {
+      job: completedJob,
+      mediaAssets,
+      outboxEvents,
+      webhookEvent: await updateWebhookEventStatus({
+        client,
+        status: "processed",
+        webhookEventId: webhookEvent.id
+      })
+    };
   }, getPostgresPool());
 }

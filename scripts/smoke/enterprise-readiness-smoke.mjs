@@ -240,6 +240,12 @@ const gates = [
     name: "ai-ledger",
     script: "smoke:enterprise-ai-ledger",
     title: "AI provider model registry and generation ledger"
+  },
+  {
+    category: "ai-governance",
+    name: "ai-media-webhook",
+    script: "smoke:enterprise-ai-media-webhook",
+    title: "AI media webhook, asset ledger, and outbox"
   }
 ];
 

@@ -93,6 +93,14 @@ export const ENTERPRISE_API_ENDPOINTS = [
   {
     "clientReferenceCount": 0,
     "method": "GET",
+    "operationId": "getApiEnterpriseAiMediaAssets",
+    "path": "/api/enterprise/ai/media-assets",
+    "source": "server/api/enterpriseAiRoutes.ts",
+    "tag": "AI Operations"
+  },
+  {
+    "clientReferenceCount": 0,
+    "method": "GET",
     "operationId": "getApiEnterpriseAiModelConfigs",
     "path": "/api/enterprise/ai/model-configs",
     "source": "server/api/enterpriseAiRoutes.ts",
@@ -103,6 +111,22 @@ export const ENTERPRISE_API_ENDPOINTS = [
     "method": "PUT",
     "operationId": "putApiEnterpriseAiModelConfigs",
     "path": "/api/enterprise/ai/model-configs",
+    "source": "server/api/enterpriseAiRoutes.ts",
+    "tag": "AI Operations"
+  },
+  {
+    "clientReferenceCount": 0,
+    "method": "GET",
+    "operationId": "getApiEnterpriseAiOutboxEvents",
+    "path": "/api/enterprise/ai/outbox-events",
+    "source": "server/api/enterpriseAiRoutes.ts",
+    "tag": "AI Operations"
+  },
+  {
+    "clientReferenceCount": 0,
+    "method": "POST",
+    "operationId": "postApiEnterpriseAiWebhooksFal",
+    "path": "/api/enterprise/ai/webhooks/fal",
     "source": "server/api/enterpriseAiRoutes.ts",
     "tag": "AI Operations"
   },

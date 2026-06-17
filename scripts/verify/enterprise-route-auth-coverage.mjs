@@ -69,10 +69,19 @@ function routeCoverage(route) {
   const hasRoleGate = /getAuthorizedEnterpriseActor\(/.test(route.block);
   const hasRequestContext = /getEnterpriseRequestContext\(/.test(route.block);
   const hasSignedWebhookGate =
-    route.path.includes("/api/enterprise/security/idp-directory-sync/webhook/") &&
-    /runIdentityProviderDirectoryWebhook\(/.test(route.block) &&
-    /x-digentra-idp-signature/.test(route.block) &&
-    /x-digentra-idp-timestamp/.test(route.block);
+    (
+      route.path.includes("/api/enterprise/security/idp-directory-sync/webhook/") &&
+      /runIdentityProviderDirectoryWebhook\(/.test(route.block) &&
+      /x-digentra-idp-signature/.test(route.block) &&
+      /x-digentra-idp-timestamp/.test(route.block)
+    ) ||
+    (
+      route.path === "/api/enterprise/ai/webhooks/fal" &&
+      /verifyAiWebhookSignature\(/.test(route.block) &&
+      /processFalAiWebhook\(/.test(route.block) &&
+      /x-digentra-ai-signature/.test(route.block) &&
+      /x-digentra-ai-timestamp/.test(route.block)
+    );
   const hasContextualAuthGate =
     contextualAuthRoutes.has(route.route) && hasRequestContext;
   const coverage = hasPermissionGate

@@ -32,6 +32,57 @@ export interface EnterpriseAiModelConfig {
   updatedAt: string;
 }
 
+export type EnterpriseMediaAssetStorageProvider = "r2" | "s3" | "local";
+export type EnterpriseMediaAssetStatus = "available" | "quarantined" | "deleted";
+
+export interface EnterpriseMediaAsset {
+  id: string;
+  tenantId: string;
+  createdByUserId?: string;
+  generationJobId?: string;
+  storageProvider: EnterpriseMediaAssetStorageProvider;
+  storageKey: string;
+  contentType: string;
+  byteSize?: number;
+  checksum?: string;
+  status: EnterpriseMediaAssetStatus;
+  metadata: Record<string, unknown>;
+  createdAt: string;
+  deletedAt?: string;
+}
+
+export type EnterpriseWebhookEventStatus = "received" | "processed" | "failed" | "ignored";
+
+export interface EnterpriseWebhookEvent {
+  id: string;
+  tenantId?: string;
+  providerKey: EnterpriseAiProviderKey;
+  eventType: string;
+  externalEventId?: string;
+  status: EnterpriseWebhookEventStatus;
+  headers: Record<string, unknown>;
+  payload: Record<string, unknown>;
+  errorMessage?: string;
+  receivedAt: string;
+  processedAt?: string;
+}
+
+export type EnterpriseOutboxEventStatus = "pending" | "processing" | "sent" | "failed";
+
+export interface EnterpriseOutboxEvent {
+  id: string;
+  tenantId?: string;
+  aggregateType: string;
+  aggregateId?: string;
+  eventType: string;
+  payload: Record<string, unknown>;
+  status: EnterpriseOutboxEventStatus;
+  attempts: number;
+  availableAt: string;
+  createdAt: string;
+  processedAt?: string;
+}
+
 export interface UpsertEnterpriseAiModelConfigInput {
   providerKey: EnterpriseAiProviderKey;
   modelId: string;
@@ -79,4 +130,11 @@ export interface EnterpriseAiJob {
 export interface SubmitEnterpriseAiJobResult {
   job: EnterpriseAiJob;
   submitted: boolean;
+}
+
+export interface ProcessEnterpriseAiWebhookResult {
+  job?: EnterpriseAiJob;
+  mediaAssets: EnterpriseMediaAsset[];
+  outboxEvents: EnterpriseOutboxEvent[];
+  webhookEvent: EnterpriseWebhookEvent;
 }

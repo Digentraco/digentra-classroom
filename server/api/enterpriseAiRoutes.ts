@@ -11,10 +11,14 @@ import { getEnterpriseSnapshot } from "../enterprise/enterpriseRepository";
 import { submitEnterpriseAiGenerationJob } from "../ai/aiJobPipeline";
 import {
   getAiGenerationJob,
+  listAiMediaAssets,
+  listAiOutboxEvents,
   listAiGenerationJobs,
   listAiModelConfigs,
+  processFalAiWebhook,
   upsertEnterpriseAiModelConfig
 } from "../ai/aiJobRepository";
+import { verifyAiWebhookSignature } from "../ai/aiWebhookSecurity";
 import type {
   EnterpriseAiJobModality,
   EnterpriseAiProviderKey,
@@ -24,6 +28,7 @@ import type {
 
 const aiModalities = ["text", "image", "video", "audio", "multimodal", "embedding"] as const;
 const aiProviderKeys = ["openai", "fal"] as const;
+const outboxStatuses = ["pending", "processing", "sent", "failed"] as const;
 
 function isAiModality(value: string | undefined): value is EnterpriseAiJobModality {
   return Boolean(value && aiModalities.includes(value as EnterpriseAiJobModality));
@@ -31,6 +36,10 @@ function isAiModality(value: string | undefined): value is EnterpriseAiJobModali
 
 function isAiProviderKey(value: string | undefined): value is EnterpriseAiProviderKey {
   return Boolean(value && aiProviderKeys.includes(value as EnterpriseAiProviderKey));
+}
+
+function isOutboxStatus(value: string | undefined): value is "pending" | "processing" | "sent" | "failed" {
+  return Boolean(value && outboxStatuses.includes(value as never));
 }
 
 const aiJobInputSchema = z.object({
@@ -54,6 +63,8 @@ const aiModelConfigSchema = z.object({
   safetyPolicy: z.record(z.string().trim().min(1).max(120), z.unknown()).optional(),
   costPolicy: z.record(z.string().trim().min(1).max(120), z.unknown()).optional()
 });
+
+const aiWebhookPayloadSchema = z.record(z.string().trim().min(1).max(120), z.unknown());
 
 export function registerEnterpriseAiRoutes(app: Express) {
   app.get("/api/enterprise/ai/model-configs", async (request: Request, response: Response) => {
@@ -133,6 +144,46 @@ export function registerEnterpriseAiRoutes(app: Express) {
     }
   });
 
+  app.get("/api/enterprise/ai/media-assets", async (request: Request, response: Response) => {
+    try {
+      const snapshot = await getEnterpriseSnapshot();
+      const actor = getEnterpriseActorWithPermission(snapshot, request, "resource.generate");
+      const limitParam = queryParam(request.query.limit);
+      const requestedLimit = limitParam ? Number(limitParam) : undefined;
+
+      response.json({
+        success: true,
+        mediaAssets: await listAiMediaAssets({
+          limit: Number.isFinite(requestedLimit) ? requestedLimit : undefined,
+          tenantExternalKey: actor.tenantId
+        })
+      });
+    } catch (error) {
+      sendRouteError(response, error);
+    }
+  });
+
+  app.get("/api/enterprise/ai/outbox-events", async (request: Request, response: Response) => {
+    try {
+      const snapshot = await getEnterpriseSnapshot();
+      const actor = getEnterpriseActorWithPermission(snapshot, request, "security.manage");
+      const limitParam = queryParam(request.query.limit);
+      const requestedLimit = limitParam ? Number(limitParam) : undefined;
+      const status = queryParam(request.query.status);
+
+      response.json({
+        success: true,
+        outboxEvents: await listAiOutboxEvents({
+          limit: Number.isFinite(requestedLimit) ? requestedLimit : undefined,
+          status: isOutboxStatus(status) ? status : undefined,
+          tenantExternalKey: actor.tenantId
+        })
+      });
+    } catch (error) {
+      sendRouteError(response, error);
+    }
+  });
+
   app.post("/api/enterprise/ai/jobs", async (request: Request, response: Response) => {
     const parsed = aiJobInputSchema.safeParse(request.body ?? {});
 
@@ -152,6 +203,40 @@ export function registerEnterpriseAiRoutes(app: Express) {
       response.status(202).json({
         success: true,
         result
+      });
+    } catch (error) {
+      sendRouteError(response, error);
+    }
+  });
+
+  app.post("/api/enterprise/ai/webhooks/fal", async (request: Request, response: Response) => {
+    const parsed = aiWebhookPayloadSchema.safeParse(request.body ?? {});
+
+    if (!parsed.success) {
+      sendValidationError(response, parsed.error);
+      return;
+    }
+
+    try {
+      const timestamp = request.header("x-digentra-ai-timestamp") ?? "";
+      const signature = request.header("x-digentra-ai-signature") ?? "";
+      verifyAiWebhookSignature({
+        payload: parsed.data,
+        secret: process.env.FAL_WEBHOOK_SECRET,
+        signature,
+        timestamp
+      });
+
+      response.status(202).json({
+        success: true,
+        result: await processFalAiWebhook({
+          headers: {
+            "x-digentra-ai-signature": signature ? "present" : "missing",
+            "x-digentra-ai-timestamp": timestamp
+          },
+          payload: parsed.data,
+          tenantExternalKey: request.header("x-digentra-tenant-id") ?? "tenant_northview"
+        })
       });
     } catch (error) {
       sendRouteError(response, error);
