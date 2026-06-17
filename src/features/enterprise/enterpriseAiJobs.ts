@@ -46,6 +46,10 @@ export interface EnterpriseAiProviderCredential {
   secretHash?: string;
   allowedModalities: EnterpriseAiJobModality[];
   metadata: Record<string, unknown>;
+  rotatedFromCredentialId?: string;
+  rotationReason?: string;
+  rotationDueAt?: string;
+  rotatedAt?: string;
   lastUsedAt?: string;
   disabledAt?: string;
   createdAt: string;
@@ -147,6 +151,9 @@ export interface UpsertEnterpriseAiProviderCredentialInput {
   secretHash?: string;
   allowedModalities?: EnterpriseAiJobModality[];
   metadata?: Record<string, unknown>;
+  rotateFromCredentialId?: string;
+  rotationReason?: string;
+  rotationDueAt?: string;
 }
 
 export interface SubmitEnterpriseAiJobInput {

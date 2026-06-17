@@ -74,6 +74,7 @@ These commands are the current enterprise release gates:
 - `npm run verify:enterprise-security-baseline`
 - `npm run verify:enterprise-object-auth`
 - `npm run verify:enterprise-webhook-replay`
+- `npm run verify:enterprise-provider-credential-rotation`
 - `npm run verify:enterprise`
 - `npm run verify:enterprise:audit` when registry access is available
 - `DATABASE_URL=postgres://... DATABASE_BACKUP_URL=postgres://... DATABASE_RESTORE_URL=postgres://... npm run verify:enterprise:postgres`
@@ -113,7 +114,7 @@ Digentra Classroom currently has no Web3 or smart contract surface.
 | API3:2023 - Broken Object Property Level Authorization | Validate mutation schemas and prevent clients from setting privileged fields. |
 | API4:2023 - Unrestricted Resource Consumption | Keep API rate limits, AI budget controls, outbox pacing, and LLM consumption limits. |
 | API5:2023 - Broken Function Level Authorization | Keep permission gates for every enterprise route and fail verification on role-only shortcuts. |
-| API6:2023 - Unrestricted Access to Sensitive Business Flows | Gate high-impact flows such as generation, exports, roster sync, provider credentials, and policy changes. |
+| API6:2023 - Unrestricted Access to Sensitive Business Flows | Gate high-impact flows such as generation, exports, roster sync, provider credential rotation, and policy changes. |
 | API7:2023 - Server Side Request Forgery | Keep outbound integrations allowlisted and never proxy arbitrary URLs through privileged server paths. |
 | API8:2023 - Security Misconfiguration | Keep production config, Cloudflare, CORS, header, and runtime env contracts enforced. |
 | API9:2023 - Improper Inventory Management | Keep generated API coverage and server-only endpoint notes current. |
@@ -175,8 +176,8 @@ gate before implementation proceeds.
 
 ## Next Enterprise Backlog
 
-- Backend: deepen provider credential rotation, idempotency keys, integration
-  allowlists, and security error handling.
+- Backend: deepen idempotency keys, integration allowlists, and security error
+  handling.
 - Web frontend: harden enterprise operations screens for loading/error/empty
   states, accessibility, sensitive-data redaction, and admin workflow review.
 - Mobile: add mobile-specific secure storage policy, production auth flow tests,

@@ -26,6 +26,7 @@ const docRequiredTokens = [
   "npm run verify:enterprise-security-baseline",
   "npm run verify:enterprise-object-auth",
   "npm run verify:enterprise-webhook-replay",
+  "npm run verify:enterprise-provider-credential-rotation",
   "npm run verify:enterprise",
   "npm run verify:enterprise:postgres",
   "OWASP Baseline",
@@ -67,6 +68,10 @@ const packageRequiredScripts = new Map([
   [
     "verify:enterprise-webhook-replay",
     "node scripts/verify/enterprise-webhook-replay-contract.mjs"
+  ],
+  [
+    "verify:enterprise-provider-credential-rotation",
+    "node scripts/verify/enterprise-provider-credential-rotation-contract.mjs"
   ]
 ]);
 
@@ -177,6 +182,19 @@ async function main() {
     Boolean(
       readiness?.includes("verify:enterprise-webhook-replay") &&
         readiness.includes("enterprise-webhook-replay")
+    ),
+    {
+      path: readinessPath
+    }
+  );
+
+  pushResult(
+    results,
+    "production-readiness-requires-provider-credential-rotation",
+    "Production readiness gate runs the provider credential rotation contract",
+    Boolean(
+      readiness?.includes("verify:enterprise-provider-credential-rotation") &&
+        readiness.includes("enterprise-provider-credential-rotation")
     ),
     {
       path: readinessPath

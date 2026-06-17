@@ -89,7 +89,10 @@ const aiProviderCredentialSchema = z.object({
   secretRef: z.string().trim().min(1).max(240),
   secretHash: z.string().trim().min(1).max(240).optional(),
   allowedModalities: z.array(z.enum(["text", "image", "video", "audio", "multimodal", "embedding"])).optional(),
-  metadata: z.record(z.string().trim().min(1).max(120), z.unknown()).optional()
+  metadata: z.record(z.string().trim().min(1).max(120), z.unknown()).optional(),
+  rotateFromCredentialId: z.string().trim().uuid().optional(),
+  rotationReason: z.string().trim().min(1).max(500).optional(),
+  rotationDueAt: z.string().trim().min(1).max(80).optional()
 });
 
 const aiWebhookPayloadSchema = z.record(z.string().trim().min(1).max(120), z.unknown());

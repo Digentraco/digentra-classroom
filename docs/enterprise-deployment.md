@@ -28,6 +28,10 @@ PostgreSQL as the authoritative system of record.
   preserved.
 - OpenAI and fal.ai credentials stay server-side. No secret belongs in an
   `EXPO_PUBLIC_` variable or bundled frontend asset.
+- AI provider credential rotation must go through the secured
+  `/api/enterprise/ai/provider-credentials` path with `rotateFromCredentialId`.
+  The old credential is disabled in the same transaction and the new credential
+  records rotation lineage for audit and rollback review.
 
 ## Production Environment Contract
 

@@ -28,6 +28,7 @@
     "verify:enterprise-route-auth": "node scripts/verify/enterprise-route-auth-coverage.mjs",
     "verify:enterprise-object-auth": "node scripts/verify/enterprise-object-authorization-contract.mjs",
     "verify:enterprise-webhook-replay": "node scripts/verify/enterprise-webhook-replay-contract.mjs",
+    "verify:enterprise-provider-credential-rotation": "node scripts/verify/enterprise-provider-credential-rotation-contract.mjs",
     "verify:enterprise-db": "npm run db:verify",
     "verify:enterprise-security-baseline": "node scripts/verify/enterprise-security-baseline-contract.mjs",
     "verify:enterprise-production-config": "node scripts/verify/enterprise-production-config-contract.mjs",

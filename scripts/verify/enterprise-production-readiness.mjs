@@ -47,6 +47,12 @@ const baseChecks = [
     title: "Enterprise webhook replay defense"
   },
   {
+    command: ["run", "verify:enterprise-provider-credential-rotation"],
+    name: "enterprise-provider-credential-rotation",
+    required: true,
+    title: "Enterprise AI provider credential rotation"
+  },
+  {
     command: ["run", "verify:enterprise-db"],
     name: "enterprise-db",
     required: true,

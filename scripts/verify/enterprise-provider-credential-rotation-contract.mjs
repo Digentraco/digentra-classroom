@@ -1,0 +1,239 @@
+import fs from "node:fs/promises";
+import path from "node:path";
+
+const rootDir = process.cwd();
+const reportPath = path.join(rootDir, "work", "enterprise-provider-credential-rotation-report.json");
+
+const sourceContracts = [
+  {
+    file: "server/db/migrations/013_ai_provider_credential_rotation.sql",
+    title: "Provider credential rotation lineage is represented in PostgreSQL",
+    checks: [
+      {
+        name: "credential-rotation-columns",
+        tokens: [
+          "rotated_from_credential_id UUID REFERENCES enterprise_ai_provider_credentials(id)",
+          "rotation_reason TEXT",
+          "rotation_due_at TIMESTAMPTZ",
+          "rotated_at TIMESTAMPTZ"
+        ]
+      },
+      {
+        name: "credential-rotation-index-and-down-sql",
+        tokens: [
+          "enterprise_ai_provider_credentials_rotation_idx",
+          "WHERE rotated_from_credential_id IS NOT NULL",
+          "DROP COLUMN IF EXISTS rotated_from_credential_id"
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/ai/aiJobRepository.ts",
+    title: "Provider credential rotation is atomic in the repository",
+    checks: [
+      {
+        name: "credential-rotation-locks-source-credential",
+        tokens: [
+          "input.rotateFromCredentialId",
+          "FOR UPDATE",
+          "Provider credential to rotate was not found.",
+          "Disabled provider credentials cannot be rotated."
+        ]
+      },
+      {
+        name: "credential-rotation-requires-new-active-external-key",
+        tokens: [
+          "Rotated provider credential must be activated.",
+          "Rotated provider credential requires a new external key.",
+          "Rotated provider credential must use a new external key.",
+          "Provider credential rotation due timestamp is invalid."
+        ]
+      },
+      {
+        name: "credential-rotation-writes-lineage-and-disables-old-credential",
+        tokens: [
+          "rotated_from_credential_id",
+          "credentialRotation",
+          "rotatedFromCredentialId",
+          "rotatedToCredentialId",
+          "SET status = 'disabled'",
+          "disabled_at = COALESCE(disabled_at, now())"
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/api/enterpriseAiRoutes.ts",
+    title: "Provider credential rotation is exposed through the secured API schema",
+    checks: [
+      {
+        name: "credential-rotation-api-schema",
+        tokens: [
+          "rotateFromCredentialId",
+          "rotationReason",
+          "rotationDueAt",
+          "getEnterpriseActorWithPermission(snapshot, request, \"security.manage\")"
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/api/enterpriseAiRoutes.test.ts",
+    title: "Provider credential rotation route behavior is unit tested",
+    checks: [
+      {
+        name: "credential-rotation-route-test",
+        tokens: [
+          "passes provider credential rotation metadata into the repository",
+          "rotateFromCredentialId",
+          "tenantExternalKey: \"tenant_prod\""
+        ]
+      }
+    ]
+  },
+  {
+    file: "src/features/enterprise/enterpriseAiJobs.ts",
+    title: "Provider credential rotation is part of the shared API model",
+    checks: [
+      {
+        name: "credential-rotation-shared-types",
+        tokens: [
+          "rotatedFromCredentialId?: string",
+          "rotationReason?: string",
+          "rotationDueAt?: string",
+          "rotatedAt?: string",
+          "rotateFromCredentialId?: string"
+        ]
+      }
+    ]
+  }
+];
+
+const packageScripts = new Map([
+  [
+    "verify:enterprise-provider-credential-rotation",
+    "node scripts/verify/enterprise-provider-credential-rotation-contract.mjs"
+  ]
+]);
+
+function missingTokens(contents, tokens) {
+  return tokens.filter((token) => !contents.includes(token));
+}
+
+function pushResult(results, name, title, passed, details = {}) {
+  results.push({
+    details,
+    name,
+    status: passed ? "passed" : "failed",
+    title
+  });
+}
+
+async function readText(filePath) {
+  try {
+    return await fs.readFile(filePath, "utf8");
+  } catch (error) {
+    if (error && error.code === "ENOENT") {
+      return undefined;
+    }
+
+    throw error;
+  }
+}
+
+async function main() {
+  await fs.mkdir(path.dirname(reportPath), { recursive: true });
+
+  const results = [];
+
+  for (const contract of sourceContracts) {
+    const absolutePath = path.join(rootDir, contract.file);
+    const contents = await readText(absolutePath);
+
+    pushResult(results, `${contract.file}:exists`, `${contract.title} file exists`, Boolean(contents), {
+      path: absolutePath
+    });
+
+    if (!contents) {
+      continue;
+    }
+
+    for (const check of contract.checks) {
+      const missing = missingTokens(contents, check.tokens);
+
+      pushResult(results, check.name, `${contract.title}: ${check.name}`, missing.length === 0, {
+        file: contract.file,
+        missing,
+        requiredTokens: check.tokens
+      });
+    }
+  }
+
+  const packageJson = await readText(path.join(rootDir, "package.json"));
+  const parsedPackage = packageJson ? JSON.parse(packageJson) : undefined;
+
+  for (const [scriptName, expectedCommand] of packageScripts) {
+    const actualCommand = parsedPackage?.scripts?.[scriptName];
+
+    pushResult(results, `package-script-${scriptName}`, `package.json exposes ${scriptName}`, actualCommand === expectedCommand, {
+      actualCommand,
+      expectedCommand
+    });
+  }
+
+  const readinessPath = path.join(rootDir, "scripts", "verify", "enterprise-production-readiness.mjs");
+  const readiness = await readText(readinessPath);
+
+  pushResult(
+    results,
+    "production-readiness-requires-provider-credential-rotation",
+    "Production readiness gate runs the provider credential rotation contract",
+    Boolean(
+      readiness?.includes("verify:enterprise-provider-credential-rotation") &&
+        readiness.includes("enterprise-provider-credential-rotation")
+    ),
+    {
+      path: readinessPath
+    }
+  );
+
+  const failed = results.filter((result) => result.status !== "passed");
+  const report = {
+    generatedAt: new Date().toISOString(),
+    ok: failed.length === 0,
+    reportPath,
+    results,
+    summary: {
+      failed: failed.length,
+      passed: results.length - failed.length,
+      total: results.length
+    }
+  };
+
+  await fs.writeFile(reportPath, `${JSON.stringify(report, null, 2)}\n`, "utf8");
+
+  console.log(
+    JSON.stringify(
+      {
+        ok: report.ok,
+        reportPath,
+        checks: results.map((result) => ({
+          name: result.name,
+          status: result.status
+        }))
+      },
+      null,
+      2
+    )
+  );
+
+  if (!report.ok) {
+    process.exitCode = 1;
+  }
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

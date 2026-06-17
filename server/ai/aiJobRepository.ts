@@ -88,6 +88,10 @@ interface AiProviderCredentialRow {
   secret_hash: string | null;
   allowed_modalities: unknown;
   metadata: unknown;
+  rotated_from_credential_id: string | null;
+  rotation_reason: string | null;
+  rotation_due_at: Date | string | null;
+  rotated_at: Date | string | null;
   last_used_at: Date | string | null;
   disabled_at: Date | string | null;
   created_at: Date | string;
@@ -325,6 +329,10 @@ function mapAiProviderCredentialRow(row: AiProviderCredentialRow): EnterpriseAiP
     secretHash: row.secret_hash ?? undefined,
     allowedModalities,
     metadata: asRecord(row.metadata),
+    rotatedFromCredentialId: row.rotated_from_credential_id ?? undefined,
+    rotationReason: row.rotation_reason ?? undefined,
+    rotationDueAt: isoFrom(row.rotation_due_at),
+    rotatedAt: isoFrom(row.rotated_at),
     lastUsedAt: isoFrom(row.last_used_at),
     disabledAt: isoFrom(row.disabled_at),
     createdAt: isoFrom(row.created_at) ?? new Date().toISOString(),
@@ -715,7 +723,9 @@ async function readActiveAiProviderCredential(input: {
         credentials.provider_key, credentials.external_key,
         credentials.display_name, credentials.status, credentials.credential_type,
         credentials.secret_ref, credentials.secret_hash, credentials.allowed_modalities,
-        credentials.metadata, credentials.last_used_at, credentials.disabled_at,
+        credentials.metadata, credentials.rotated_from_credential_id,
+        credentials.rotation_reason, credentials.rotation_due_at, credentials.rotated_at,
+        credentials.last_used_at, credentials.disabled_at,
         credentials.created_at, credentials.updated_at
       FROM enterprise_ai_provider_credentials credentials
       WHERE credentials.tenant_id = $1
@@ -1515,7 +1525,9 @@ export async function listAiProviderCredentials(
           credentials.provider_key, credentials.external_key,
           credentials.display_name, credentials.status, credentials.credential_type,
           credentials.secret_ref, credentials.secret_hash, credentials.allowed_modalities,
-          credentials.metadata, credentials.last_used_at, credentials.disabled_at,
+          credentials.metadata, credentials.rotated_from_credential_id,
+          credentials.rotation_reason, credentials.rotation_due_at, credentials.rotated_at,
+          credentials.last_used_at, credentials.disabled_at,
           credentials.created_at, credentials.updated_at
         FROM enterprise_ai_provider_credentials credentials
         WHERE credentials.tenant_id = $1
@@ -1535,14 +1547,83 @@ export async function upsertEnterpriseAiProviderCredential(
     const tenant = await resolveTenant(client, input.tenantExternalKey);
     await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenant.id]);
     await ensureProvider(client, input.providerKey);
+    const effectiveStatus = input.status ?? "active";
+    let previousCredential: EnterpriseAiProviderCredential | undefined;
+    const rotatedAt = input.rotateFromCredentialId ? new Date().toISOString() : undefined;
+    const rotationReason = input.rotationReason?.trim() || (input.rotateFromCredentialId ? "credential_rotation" : undefined);
+
+    if (input.rotationDueAt && !Number.isFinite(Date.parse(input.rotationDueAt))) {
+      throw new EnterpriseRepositoryError(400, "Provider credential rotation due timestamp is invalid.");
+    }
+
+    if (input.rotateFromCredentialId) {
+      if (effectiveStatus !== "active") {
+        throw new EnterpriseRepositoryError(400, "Rotated provider credential must be activated.");
+      }
+
+      if (!input.externalKey?.trim()) {
+        throw new EnterpriseRepositoryError(400, "Rotated provider credential requires a new external key.");
+      }
+
+      const previousResult = await client.query<AiProviderCredentialRow>(
+        `
+          SELECT credentials.id, $3::text AS tenant_external_key,
+            credentials.provider_key, credentials.external_key,
+            credentials.display_name, credentials.status, credentials.credential_type,
+            credentials.secret_ref, credentials.secret_hash, credentials.allowed_modalities,
+            credentials.metadata, credentials.rotated_from_credential_id,
+            credentials.rotation_reason, credentials.rotation_due_at, credentials.rotated_at,
+            credentials.last_used_at, credentials.disabled_at,
+            credentials.created_at, credentials.updated_at
+          FROM enterprise_ai_provider_credentials credentials
+          WHERE credentials.tenant_id = $1
+            AND credentials.id = $2
+            AND credentials.provider_key = $4
+          FOR UPDATE
+        `,
+        [tenant.id, input.rotateFromCredentialId, tenant.externalKey, input.providerKey]
+      );
+      previousCredential = previousResult.rows[0]
+        ? mapAiProviderCredentialRow(previousResult.rows[0])
+        : undefined;
+
+      if (!previousCredential) {
+        throw new EnterpriseRepositoryError(404, "Provider credential to rotate was not found.");
+      }
+
+      if (previousCredential.status === "disabled") {
+        throw new EnterpriseRepositoryError(409, "Disabled provider credentials cannot be rotated.");
+      }
+
+      if (previousCredential.externalKey === input.externalKey) {
+        throw new EnterpriseRepositoryError(409, "Rotated provider credential must use a new external key.");
+      }
+    }
+
+    const metadata = {
+      ...(input.metadata ?? {}),
+      ...(previousCredential
+        ? {
+            credentialRotation: {
+              rotatedAt,
+              rotatedFromCredentialId: previousCredential.id,
+              rotatedFromExternalKey: previousCredential.externalKey ?? null,
+              rotationDueAt: input.rotationDueAt ?? null,
+              rotationReason: rotationReason ?? null
+            }
+          }
+        : {})
+    };
     const result = await client.query<AiProviderCredentialRow>(
       `
         INSERT INTO enterprise_ai_provider_credentials (
           tenant_id, provider_key, external_key, display_name, status,
           credential_type, secret_ref, secret_hash, allowed_modalities, metadata,
+          rotated_from_credential_id, rotation_reason, rotation_due_at, rotated_at,
           disabled_at
         )
         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10::jsonb,
+          $11::uuid, $12, $13::timestamptz, $14::timestamptz,
           CASE WHEN $5 = 'disabled' THEN now() ELSE NULL END)
         ON CONFLICT (tenant_id, provider_key, external_key)
         WHERE external_key IS NOT NULL
@@ -1554,14 +1635,31 @@ export async function upsertEnterpriseAiProviderCredential(
           secret_hash = EXCLUDED.secret_hash,
           allowed_modalities = EXCLUDED.allowed_modalities,
           metadata = EXCLUDED.metadata,
+          rotated_from_credential_id = COALESCE(
+            EXCLUDED.rotated_from_credential_id,
+            enterprise_ai_provider_credentials.rotated_from_credential_id
+          ),
+          rotation_reason = COALESCE(
+            EXCLUDED.rotation_reason,
+            enterprise_ai_provider_credentials.rotation_reason
+          ),
+          rotation_due_at = COALESCE(
+            EXCLUDED.rotation_due_at,
+            enterprise_ai_provider_credentials.rotation_due_at
+          ),
+          rotated_at = COALESCE(
+            EXCLUDED.rotated_at,
+            enterprise_ai_provider_credentials.rotated_at
+          ),
           disabled_at = CASE
             WHEN EXCLUDED.status = 'disabled' THEN COALESCE(enterprise_ai_provider_credentials.disabled_at, now())
             ELSE NULL
           END,
           updated_at = now()
-        RETURNING id, $11::text AS tenant_external_key, provider_key,
+        RETURNING id, $15::text AS tenant_external_key, provider_key,
           external_key, display_name, status, credential_type, secret_ref,
-          secret_hash, allowed_modalities, metadata, last_used_at,
+          secret_hash, allowed_modalities, metadata, rotated_from_credential_id,
+          rotation_reason, rotation_due_at, rotated_at, last_used_at,
           disabled_at, created_at, updated_at
       `,
       [
@@ -1569,17 +1667,52 @@ export async function upsertEnterpriseAiProviderCredential(
         input.providerKey,
         input.externalKey ?? `default_${input.providerKey}`,
         input.displayName,
-        input.status ?? "active",
+        effectiveStatus,
         input.credentialType ?? "env",
         input.secretRef,
         input.secretHash ?? null,
         JSON.stringify(input.allowedModalities ?? []),
-        JSON.stringify(input.metadata ?? {}),
+        JSON.stringify(metadata),
+        previousCredential?.id ?? null,
+        rotationReason ?? null,
+        input.rotationDueAt ?? null,
+        rotatedAt ?? null,
         tenant.externalKey
       ]
     );
 
-    return mapAiProviderCredentialRow(result.rows[0]);
+    const credential = mapAiProviderCredentialRow(result.rows[0]);
+
+    if (previousCredential) {
+      await client.query(
+        `
+          UPDATE enterprise_ai_provider_credentials
+          SET status = 'disabled',
+            disabled_at = COALESCE(disabled_at, now()),
+            metadata = metadata || $3::jsonb,
+            updated_at = now()
+          WHERE tenant_id = $1
+            AND id = $2
+            AND id <> $4
+        `,
+        [
+          tenant.id,
+          previousCredential.id,
+          {
+            credentialRotation: {
+              rotatedAt,
+              rotatedToCredentialId: credential.id,
+              rotatedToExternalKey: credential.externalKey ?? null,
+              rotationDueAt: input.rotationDueAt ?? null,
+              rotationReason: rotationReason ?? null
+            }
+          },
+          credential.id
+        ]
+      );
+    }
+
+    return credential;
   }, getPostgresPool());
 }
 

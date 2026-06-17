@@ -1,6 +1,9 @@
 import type { Express, Request, Response } from "express";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { processFalAiWebhook } from "../ai/aiJobRepository";
+import {
+  processFalAiWebhook,
+  upsertEnterpriseAiProviderCredential
+} from "../ai/aiJobRepository";
 import { verifyAiWebhookSignature } from "../ai/aiWebhookSecurity";
 import { registerEnterpriseAiRoutes } from "./enterpriseAiRoutes";
 import type { EnterpriseRouteErrorPayload } from "./enterpriseRouteUtils";
@@ -87,6 +90,28 @@ function createRegisteredPostHandler(routePath: string): RouteHandler {
   return handler;
 }
 
+function createRegisteredPutHandler(routePath: string): RouteHandler {
+  const handlers = new Map<string, RouteHandler>();
+  const app = {
+    delete: vi.fn(),
+    get: vi.fn(),
+    post: vi.fn(),
+    put: vi.fn((path: string, routeHandler: RouteHandler) => {
+      handlers.set(path, routeHandler);
+    })
+  } as unknown as Express;
+
+  registerEnterpriseAiRoutes(app);
+
+  const handler = handlers.get(routePath);
+
+  if (!handler) {
+    throw new Error(`${routePath} route was not registered.`);
+  }
+
+  return handler;
+}
+
 function createMockRequest(input: {
   body?: unknown;
   headers?: Record<string, string | undefined>;
@@ -135,6 +160,74 @@ describe("enterprise AI routes", () => {
     vi.mocked(processFalAiWebhook).mockResolvedValue({
       event: { status: "completed" }
     } as never);
+  });
+
+  it("passes provider credential rotation metadata into the repository", async () => {
+    const rotateFromCredentialId = "00000000-0000-4000-8000-000000000001";
+    const rotationDueAt = "2026-09-01T00:00:00.000Z";
+    const handler = createRegisteredPutHandler("/api/enterprise/ai/provider-credentials");
+    vi.mocked(authMocks.getEnterpriseActorWithPermission).mockReturnValue({
+      tenantId: "tenant_prod"
+    } as never);
+    vi.mocked(upsertEnterpriseAiProviderCredential).mockResolvedValue({
+      allowedModalities: ["text"],
+      createdAt: "2026-06-18T00:00:00.000Z",
+      credentialType: "external_vault",
+      displayName: "OpenAI Rotated Vault Credential",
+      externalKey: "openai-2026-q3",
+      id: "credential_new",
+      metadata: {},
+      providerKey: "openai",
+      rotatedFromCredentialId: rotateFromCredentialId,
+      rotationDueAt,
+      rotationReason: "scheduled_rotation",
+      secretRef: "vault://openai/2026-q3",
+      status: "active",
+      tenantId: "tenant_prod",
+      updatedAt: "2026-06-18T00:00:00.000Z"
+    } as never);
+    const request = createMockRequest({
+      body: {
+        providerKey: "openai",
+        externalKey: "openai-2026-q3",
+        displayName: "OpenAI Rotated Vault Credential",
+        status: "active",
+        credentialType: "external_vault",
+        secretRef: "vault://openai/2026-q3",
+        secretHash: "sha256:rotated",
+        allowedModalities: ["text"],
+        metadata: {
+          ticket: "SEC-1234"
+        },
+        rotateFromCredentialId,
+        rotationReason: "scheduled_rotation",
+        rotationDueAt
+      }
+    });
+    const { json, response, status } = createMockResponse(request);
+
+    await handler(request, response);
+
+    expect(status).not.toHaveBeenCalled();
+    expect(upsertEnterpriseAiProviderCredential).toHaveBeenCalledWith(
+      expect.objectContaining({
+        allowedModalities: ["text"],
+        externalKey: "openai-2026-q3",
+        providerKey: "openai",
+        rotateFromCredentialId,
+        rotationDueAt,
+        rotationReason: "scheduled_rotation",
+        tenantExternalKey: "tenant_prod"
+      })
+    );
+    expect(json).toHaveBeenCalledWith(
+      expect.objectContaining({
+        success: true,
+        providerCredential: expect.objectContaining({
+          rotatedFromCredentialId: rotateFromCredentialId
+        })
+      })
+    );
   });
 
   it("rejects fal webhooks without an explicit tenant header", async () => {
