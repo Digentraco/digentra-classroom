@@ -34,11 +34,11 @@ async function main() {
   const api = await startEnterpriseApi({
     env: shouldAssertPostgresLedger
       ? {
-          ALLOW_DEMO_GENERATION: "true",
-          DATABASE_SSL: process.env.DATABASE_SSL ?? "false",
-          DATABASE_URL: process.env.DATABASE_URL,
-          ENTERPRISE_STATE_BACKEND: "postgres"
-        }
+	          ALLOW_DEMO_GENERATION: "true",
+	          DATABASE_SSL: process.env.DATABASE_SSL ?? "false",
+	          DATABASE_URL: process.env.DATABASE_URL,
+	          ENTERPRISE_STATE_BACKEND: "postgres"
+	        }
       : undefined,
     label: "enterprise-ai-ledger-smoke"
   });
@@ -61,7 +61,7 @@ async function main() {
       return;
     }
 
-    const upsertModel = await request(api.baseUrl, "/api/enterprise/ai/model-configs", {
+	    const upsertModel = await request(api.baseUrl, "/api/enterprise/ai/model-configs", {
       method: "PUT",
       body: {
         providerKey: "openai",
@@ -86,6 +86,31 @@ async function main() {
     });
     assert(upsertModel.status === 200, `AI model config upsert expected 200, got ${upsertModel.status}.`);
     assert(upsertModel.payload.modelConfig?.status === "approved", "AI model config was not approved.");
+
+    const upsertCredential = await request(api.baseUrl, "/api/enterprise/ai/provider-credentials", {
+      method: "PUT",
+      body: {
+        providerKey: "openai",
+        externalKey: "ledger-smoke-openai",
+        displayName: "Ledger Smoke OpenAI Vault Credential",
+        status: "active",
+        credentialType: "external_vault",
+        secretRef: "demo://openai/ledger-smoke",
+        allowedModalities: ["text"],
+        metadata: {
+          smoke: "enterprise-ai-ledger"
+        }
+      },
+      requestPrefix: "ai_ledger_smoke"
+    });
+    assert(
+      upsertCredential.status === 200,
+      `AI provider credential upsert expected 200, got ${upsertCredential.status}.`
+    );
+    assert(
+      upsertCredential.payload.providerCredential?.status === "active",
+      "AI provider credential was not activated."
+    );
 
     const generated = await request(api.baseUrl, "/api/generate-resource", {
       method: "POST",

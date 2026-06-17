@@ -672,6 +672,73 @@
         }
       }
     },
+    "/api/enterprise/ai/budget": {
+      "get": {
+        "operationId": "getApiEnterpriseAiBudget",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnterpriseSuccessEnvelope"
+                }
+              }
+            },
+            "description": "Successful response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnterpriseErrorEnvelope"
+                }
+              }
+            },
+            "description": "Validation or malformed request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnterpriseErrorEnvelope"
+                }
+              }
+            },
+            "description": "Missing or inactive enterprise session"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnterpriseErrorEnvelope"
+                }
+              }
+            },
+            "description": "Actor is not authorized for the requested enterprise action"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnterpriseErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unexpected server error"
+          }
+        },
+        "summary": "getApiEnterpriseAiBudget",
+        "tags": [
+          "AI Operations"
+        ],
+        "x-digentra-source": {
+          "clientReferenceCount": 1,
+          "file": "server/api/enterpriseAiRoutes.ts",
+          "line": 153
+        }
+      }
+    },
     "/api/enterprise/ai/jobs": {
       "get": {
         "operationId": "getApiEnterpriseAiJobs",
@@ -735,7 +802,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 2,
           "file": "server/api/enterpriseAiRoutes.ts",
-          "line": 141
+          "line": 213
         }
       },
       "post": {
@@ -810,7 +877,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 0,
           "file": "server/api/enterpriseAiRoutes.ts",
-          "line": 350
+          "line": 422
         }
       }
     },
@@ -886,7 +953,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseAiRoutes.ts",
-          "line": 160
+          "line": 232
         }
       }
     },
@@ -953,7 +1020,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseAiRoutes.ts",
-          "line": 174
+          "line": 246
         }
       }
     },
@@ -1029,7 +1096,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseAiRoutes.ts",
-          "line": 254
+          "line": 326
         }
       }
     },
@@ -1105,7 +1172,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseAiRoutes.ts",
-          "line": 193
+          "line": 265
         }
       }
     },
@@ -1191,7 +1258,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseAiRoutes.ts",
-          "line": 228
+          "line": 300
         }
       }
     },
@@ -1258,7 +1325,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 2,
           "file": "server/api/enterpriseAiRoutes.ts",
-          "line": 97
+          "line": 169
         }
       },
       "put": {
@@ -1333,7 +1400,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 0,
           "file": "server/api/enterpriseAiRoutes.ts",
-          "line": 117
+          "line": 189
         }
       }
     },
@@ -1400,7 +1467,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseAiRoutes.ts",
-          "line": 280
+          "line": 352
         }
       }
     },
@@ -1486,7 +1553,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseAiRoutes.ts",
-          "line": 333
+          "line": 405
         }
       }
     },
@@ -1563,7 +1630,149 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseAiRoutes.ts",
-          "line": 301
+          "line": 373
+        }
+      }
+    },
+    "/api/enterprise/ai/provider-credentials": {
+      "get": {
+        "operationId": "getApiEnterpriseAiProviderCredentials",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnterpriseSuccessEnvelope"
+                }
+              }
+            },
+            "description": "Successful response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnterpriseErrorEnvelope"
+                }
+              }
+            },
+            "description": "Validation or malformed request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnterpriseErrorEnvelope"
+                }
+              }
+            },
+            "description": "Missing or inactive enterprise session"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnterpriseErrorEnvelope"
+                }
+              }
+            },
+            "description": "Actor is not authorized for the requested enterprise action"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnterpriseErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unexpected server error"
+          }
+        },
+        "summary": "getApiEnterpriseAiProviderCredentials",
+        "tags": [
+          "AI Operations"
+        ],
+        "x-digentra-source": {
+          "clientReferenceCount": 2,
+          "file": "server/api/enterpriseAiRoutes.ts",
+          "line": 113
+        }
+      },
+      "put": {
+        "operationId": "putApiEnterpriseAiProviderCredentials",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnterpriseSuccessEnvelope"
+                }
+              }
+            },
+            "description": "Successful response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnterpriseErrorEnvelope"
+                }
+              }
+            },
+            "description": "Validation or malformed request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnterpriseErrorEnvelope"
+                }
+              }
+            },
+            "description": "Missing or inactive enterprise session"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnterpriseErrorEnvelope"
+                }
+              }
+            },
+            "description": "Actor is not authorized for the requested enterprise action"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnterpriseErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unexpected server error"
+          }
+        },
+        "summary": "putApiEnterpriseAiProviderCredentials",
+        "tags": [
+          "AI Operations"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "required": false
+        },
+        "x-digentra-source": {
+          "clientReferenceCount": 0,
+          "file": "server/api/enterpriseAiRoutes.ts",
+          "line": 129
         }
       }
     },
@@ -1640,7 +1849,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 0,
           "file": "server/api/enterpriseAiRoutes.ts",
-          "line": 375
+          "line": 447
         }
       }
     },

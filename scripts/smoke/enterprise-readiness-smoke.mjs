@@ -243,6 +243,12 @@ const gates = [
   },
   {
     category: "ai-governance",
+    name: "ai-provider-governance",
+    script: "smoke:enterprise-ai-provider-governance",
+    title: "AI provider credentials, model approval, and budget guardrails"
+  },
+  {
+    category: "ai-governance",
     name: "ai-media-webhook",
     script: "smoke:enterprise-ai-media-webhook",
     title: "AI media webhook, asset ledger, and outbox"

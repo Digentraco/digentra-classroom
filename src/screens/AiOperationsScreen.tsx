@@ -22,17 +22,21 @@ import {
   createEnterpriseAiMediaAssetAccess,
   deleteEnterpriseAiMediaAsset,
   dispatchEnterpriseAiOutbox,
+  getEnterpriseAiBudgetSummary,
   listEnterpriseAiJobs,
   listEnterpriseAiMediaAssets,
   listEnterpriseAiModelConfigs,
   listEnterpriseAiOutboxEvents,
+  listEnterpriseAiProviderCredentials,
   quarantineEnterpriseAiMediaAsset,
   retryEnterpriseAiOutboxEvent
 } from "@/features/enterprise/enterpriseApiAiJobs";
 import type {
+  EnterpriseAiBudgetSummary,
   EnterpriseAiJob,
   EnterpriseAiJobStatus,
   EnterpriseAiModelConfig,
+  EnterpriseAiProviderCredential,
   EnterpriseMediaAsset,
   EnterpriseOutboxEvent,
   EnterpriseOutboxEventStatus
@@ -48,23 +52,26 @@ interface AiOperationsState {
   mediaAssets: EnterpriseMediaAsset[];
   modelConfigs: EnterpriseAiModelConfig[];
   outboxEvents: EnterpriseOutboxEvent[];
+  providerCredentials: EnterpriseAiProviderCredential[];
+  budget?: EnterpriseAiBudgetSummary;
 }
 
 const emptyState: AiOperationsState = {
   jobs: [],
   mediaAssets: [],
   modelConfigs: [],
-  outboxEvents: []
+  outboxEvents: [],
+  providerCredentials: []
 };
 
 const outboxFilters: OutboxFilter[] = ["all", "pending", "processing", "failed", "sent"];
 
 function statusTone(status: string): "neutral" | "success" | "warning" | "danger" {
-  if (["succeeded", "sent", "available", "approved"].includes(status)) {
+  if (["succeeded", "sent", "available", "approved", "active"].includes(status)) {
     return "success";
   }
 
-  if (["queued", "running", "pending", "processing", "sandbox"].includes(status)) {
+  if (["queued", "running", "pending", "processing", "sandbox", "rotating"].includes(status)) {
     return "warning";
   }
 
@@ -92,6 +99,14 @@ function shortId(value?: string) {
   return value ? value.slice(0, 8) : "none";
 }
 
+function formatCents(value?: number) {
+  if (value === undefined) {
+    return "unlimited";
+  }
+
+  return `$${(value / 100).toFixed(2)}`;
+}
+
 function jobCount(jobs: EnterpriseAiJob[], status: EnterpriseAiJobStatus) {
   return jobs.filter((job) => job.status === status).length;
 }
@@ -109,18 +124,22 @@ export function AiOperationsScreen() {
     setError(undefined);
 
     try {
-      const [jobs, mediaAssets, modelConfigs, outboxEvents] = await Promise.all([
+      const [jobs, mediaAssets, modelConfigs, outboxEvents, providerCredentials, budget] = await Promise.all([
         listEnterpriseAiJobs({ limit: 50 }),
         listEnterpriseAiMediaAssets({ limit: 50 }),
         listEnterpriseAiModelConfigs(),
-        listEnterpriseAiOutboxEvents({ limit: 100 })
+        listEnterpriseAiOutboxEvents({ limit: 100 }),
+        listEnterpriseAiProviderCredentials(),
+        getEnterpriseAiBudgetSummary()
       ]);
 
       setState({
+        budget,
         jobs,
         mediaAssets,
         modelConfigs,
-        outboxEvents
+        outboxEvents,
+        providerCredentials
       });
     } catch (loadError) {
       setError(loadError instanceof Error ? loadError.message : "AI operations failed to load.");
@@ -147,6 +166,7 @@ export function AiOperationsScreen() {
   const pendingOutbox = state.outboxEvents.filter((event) => event.status === "pending").length;
   const failedOutbox = state.outboxEvents.filter((event) => event.status === "failed").length;
   const approvedModels = state.modelConfigs.filter((config) => config.status === "approved").length;
+  const activeCredentials = state.providerCredentials.filter((credential) => credential.status === "active").length;
 
   const runDispatch = async () => {
     setIsSaving(true);
@@ -286,10 +306,16 @@ export function AiOperationsScreen() {
           icon={<Boxes size={18} color={colors.primaryDark} />}
         />
         <MetricCard
-          label="Approved models"
-          value={approvedModels}
-          helper={`${state.modelConfigs.length} tenant-visible config(s)`}
+          label="Credential health"
+          value={activeCredentials}
+          helper={`${state.providerCredentials.length} provider credential(s)`}
           icon={<BrainCircuit size={18} color={colors.primaryDark} />}
+        />
+        <MetricCard
+          label="AI budget"
+          value={formatCents(state.budget?.budgetAvailableCents)}
+          helper={`${formatCents(state.budget?.budgetUsedCents)} used, ${formatCents(state.budget?.budgetReservedCents)} reserved`}
+          icon={<Boxes size={18} color={colors.primaryDark} />}
         />
       </View>
 
@@ -448,16 +474,16 @@ export function AiOperationsScreen() {
                     />
                   ) : null}
                 </View>
-	              </View>
-	            ))}
-	          </View>
+              </View>
+            ))}
+          </View>
         </View>
       </View>
 
       <View style={styles.section}>
         <View style={styles.sectionHeader}>
           <Text style={styles.sectionTitle}>Model Governance</Text>
-          <StatusPill label={`${state.modelConfigs.length} config(s)`} />
+          <StatusPill label={`${approvedModels} approved`} />
         </View>
         <View style={styles.modelGrid}>
           {state.modelConfigs.map((config) => (
@@ -470,6 +496,33 @@ export function AiOperationsScreen() {
                   </Text>
                 </View>
                 <StatusPill label={config.status} tone={statusTone(config.status)} />
+              </View>
+            </View>
+          ))}
+        </View>
+      </View>
+
+      <View style={styles.section}>
+        <View style={styles.sectionHeader}>
+          <Text style={styles.sectionTitle}>Provider Credentials</Text>
+          <StatusPill label={`${activeCredentials} active`} />
+        </View>
+        <View style={styles.modelGrid}>
+          {state.providerCredentials.map((credential) => (
+            <View key={credential.id} style={styles.modelCard}>
+              <View style={styles.rowTop}>
+                <View style={styles.rowCopy}>
+                  <Text style={styles.rowTitle}>{credential.displayName}</Text>
+                  <Text style={styles.rowMeta}>
+                    {credential.providerKey} · {credential.credentialType} · {credential.secretRef}
+                  </Text>
+                  <Text style={styles.rowMeta}>
+                    {credential.allowedModalities.length
+                      ? credential.allowedModalities.join(", ")
+                      : "all modalities"} · used {formatDate(credential.lastUsedAt)}
+                  </Text>
+                </View>
+                <StatusPill label={credential.status} tone={statusTone(credential.status)} />
               </View>
             </View>
           ))}

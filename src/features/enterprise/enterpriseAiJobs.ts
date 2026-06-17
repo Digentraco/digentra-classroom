@@ -16,6 +16,8 @@ export type EnterpriseAiJobModality =
   | "embedding";
 
 export type EnterpriseAiModelConfigStatus = "sandbox" | "approved" | "disabled";
+export type EnterpriseAiProviderCredentialStatus = "active" | "disabled" | "rotating";
+export type EnterpriseAiProviderCredentialType = "env" | "encrypted_secret" | "external_vault";
 
 export interface EnterpriseAiModelConfig {
   id: string;
@@ -30,6 +32,33 @@ export interface EnterpriseAiModelConfig {
   costPolicy: Record<string, unknown>;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface EnterpriseAiProviderCredential {
+  id: string;
+  tenantId: string;
+  providerKey: EnterpriseAiProviderKey;
+  externalKey?: string;
+  displayName: string;
+  status: EnterpriseAiProviderCredentialStatus;
+  credentialType: EnterpriseAiProviderCredentialType;
+  secretRef: string;
+  secretHash?: string;
+  allowedModalities: EnterpriseAiJobModality[];
+  metadata: Record<string, unknown>;
+  lastUsedAt?: string;
+  disabledAt?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface EnterpriseAiBudgetSummary {
+  budgetAvailableCents?: number;
+  budgetLimitCents?: number;
+  budgetReservedCents: number;
+  budgetUsedCents: number;
+  periodEnd: string;
+  periodStart: string;
 }
 
 export type EnterpriseMediaAssetStorageProvider = "r2" | "s3" | "local";
@@ -106,6 +135,18 @@ export interface UpsertEnterpriseAiModelConfigInput {
   capabilities?: Record<string, unknown>;
   safetyPolicy?: Record<string, unknown>;
   costPolicy?: Record<string, unknown>;
+}
+
+export interface UpsertEnterpriseAiProviderCredentialInput {
+  providerKey: EnterpriseAiProviderKey;
+  externalKey?: string;
+  displayName: string;
+  status?: EnterpriseAiProviderCredentialStatus;
+  credentialType?: EnterpriseAiProviderCredentialType;
+  secretRef: string;
+  secretHash?: string;
+  allowedModalities?: EnterpriseAiJobModality[];
+  metadata?: Record<string, unknown>;
 }
 
 export interface SubmitEnterpriseAiJobInput {

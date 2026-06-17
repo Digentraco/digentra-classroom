@@ -5,9 +5,11 @@ import { enterpriseFetch, enterpriseHeaders } from "./enterpriseApiRuntime";
 import type {
   DispatchEnterpriseAiOutboxInput,
   DispatchEnterpriseAiOutboxResult,
+  EnterpriseAiBudgetSummary,
   EnterpriseAiJob,
   EnterpriseAiJobModality,
   EnterpriseAiModelConfig,
+  EnterpriseAiProviderCredential,
   EnterpriseAiProviderKey,
   EnterpriseMediaAssetAccess,
   EnterpriseMediaAssetLifecycleInput,
@@ -16,7 +18,8 @@ import type {
   EnterpriseOutboxEventStatus,
   SubmitEnterpriseAiJobInput,
   SubmitEnterpriseAiJobResult,
-  UpsertEnterpriseAiModelConfigInput
+  UpsertEnterpriseAiModelConfigInput,
+  UpsertEnterpriseAiProviderCredentialInput
 } from "./enterpriseAiJobs";
 
 function assertEnterpriseAiApiBaseUrl(): string {
@@ -95,6 +98,37 @@ export async function upsertEnterpriseAiModelConfig(
   });
 
   return parseEnterpriseResponse<EnterpriseAiModelConfig>(response, "modelConfig");
+}
+
+export async function listEnterpriseAiProviderCredentials(): Promise<EnterpriseAiProviderCredential[]> {
+  const baseUrl = assertEnterpriseAiApiBaseUrl();
+  const response = await enterpriseFetch(`${baseUrl}/api/enterprise/ai/provider-credentials`, {
+    headers: enterpriseHeaders()
+  });
+
+  return parseEnterpriseResponse<EnterpriseAiProviderCredential[]>(response, "providerCredentials");
+}
+
+export async function upsertEnterpriseAiProviderCredential(
+  input: UpsertEnterpriseAiProviderCredentialInput
+): Promise<EnterpriseAiProviderCredential> {
+  const baseUrl = assertEnterpriseAiApiBaseUrl();
+  const response = await enterpriseFetch(`${baseUrl}/api/enterprise/ai/provider-credentials`, {
+    method: "PUT",
+    headers: enterpriseHeaders(true),
+    body: JSON.stringify(input)
+  });
+
+  return parseEnterpriseResponse<EnterpriseAiProviderCredential>(response, "providerCredential");
+}
+
+export async function getEnterpriseAiBudgetSummary(): Promise<EnterpriseAiBudgetSummary> {
+  const baseUrl = assertEnterpriseAiApiBaseUrl();
+  const response = await enterpriseFetch(`${baseUrl}/api/enterprise/ai/budget`, {
+    headers: enterpriseHeaders()
+  });
+
+  return parseEnterpriseResponse<EnterpriseAiBudgetSummary>(response, "budget");
 }
 
 export async function listEnterpriseAiMediaAssets(input: {

@@ -10,13 +10,16 @@ import type {
   AiProviderSubmission
 } from "./providers/types";
 import type {
+  EnterpriseAiBudgetSummary,
   EnterpriseAiJob,
   EnterpriseAiModelConfig,
+  EnterpriseAiProviderCredential,
   EnterpriseMediaAsset,
   EnterpriseOutboxEvent,
   EnterpriseWebhookEvent,
   ProcessEnterpriseAiWebhookResult,
   UpsertEnterpriseAiModelConfigInput,
+  UpsertEnterpriseAiProviderCredentialInput,
   SubmitEnterpriseAiJobInput
 } from "../../src/features/enterprise/enterpriseAiJobs";
 
@@ -64,6 +67,24 @@ interface AiModelConfigRow {
   capabilities: unknown;
   safety_policy: unknown;
   cost_policy: unknown;
+  created_at: Date | string;
+  updated_at: Date | string;
+}
+
+interface AiProviderCredentialRow {
+  id: string;
+  tenant_external_key: string;
+  provider_key: AiProviderKey;
+  external_key: string | null;
+  display_name: string;
+  status: EnterpriseAiProviderCredential["status"];
+  credential_type: EnterpriseAiProviderCredential["credentialType"];
+  secret_ref: string;
+  secret_hash: string | null;
+  allowed_modalities: unknown;
+  metadata: unknown;
+  last_used_at: Date | string | null;
+  disabled_at: Date | string | null;
   created_at: Date | string;
   updated_at: Date | string;
 }
@@ -135,6 +156,18 @@ export interface UpsertAiModelConfigRepositoryInput extends UpsertEnterpriseAiMo
   tenantExternalKey: string;
 }
 
+export interface ListAiProviderCredentialsInput {
+  tenantExternalKey: string;
+}
+
+export interface UpsertAiProviderCredentialRepositoryInput extends UpsertEnterpriseAiProviderCredentialInput {
+  tenantExternalKey: string;
+}
+
+export interface GetAiBudgetSummaryInput {
+  tenantExternalKey: string;
+}
+
 export interface ListAiMediaAssetsInput {
   limit?: number;
   tenantExternalKey: string;
@@ -195,6 +228,19 @@ export interface ProcessFalAiWebhookInput {
   tenantExternalKey: string;
 }
 
+interface AiBudgetPeriod {
+  end: string;
+  start: string;
+}
+
+interface AiGenerationGovernanceDecision {
+  budgetLimitCents?: number;
+  budgetPeriod: AiBudgetPeriod;
+  credentialId: string;
+  estimatedCostCents: number;
+  modelConfigId: string;
+}
+
 function asRecord(value: unknown): JsonMap {
   if (value && typeof value === "object" && !Array.isArray(value)) {
     return value as JsonMap;
@@ -249,6 +295,33 @@ function mapAiModelConfigRow(row: AiModelConfigRow): EnterpriseAiModelConfig {
     capabilities: asRecord(row.capabilities),
     safetyPolicy: asRecord(row.safety_policy),
     costPolicy: asRecord(row.cost_policy),
+    createdAt: isoFrom(row.created_at) ?? new Date().toISOString(),
+    updatedAt: isoFrom(row.updated_at) ?? new Date().toISOString()
+  };
+}
+
+function mapAiProviderCredentialRow(row: AiProviderCredentialRow): EnterpriseAiProviderCredential {
+  const allowedModalities = Array.isArray(row.allowed_modalities)
+    ? row.allowed_modalities.filter((item): item is AiModality =>
+        typeof item === "string" &&
+        ["text", "image", "video", "audio", "multimodal", "embedding"].includes(item)
+      )
+    : [];
+
+  return {
+    id: row.id,
+    tenantId: row.tenant_external_key,
+    providerKey: row.provider_key,
+    externalKey: row.external_key ?? undefined,
+    displayName: row.display_name,
+    status: row.status,
+    credentialType: row.credential_type,
+    secretRef: row.secret_ref,
+    secretHash: row.secret_hash ?? undefined,
+    allowedModalities,
+    metadata: asRecord(row.metadata),
+    lastUsedAt: isoFrom(row.last_used_at),
+    disabledAt: isoFrom(row.disabled_at),
     createdAt: isoFrom(row.created_at) ?? new Date().toISOString(),
     updatedAt: isoFrom(row.updated_at) ?? new Date().toISOString()
   };
@@ -328,6 +401,20 @@ function optionalString(value: unknown): string | undefined {
 
 function optionalNumber(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+function optionalNumeric(value: unknown): number | undefined {
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return value;
+  }
+
+  if (typeof value === "string" && value.trim()) {
+    const parsed = Number(value);
+
+    return Number.isFinite(parsed) ? parsed : undefined;
+  }
+
+  return undefined;
 }
 
 function sha256(value: unknown): string {
@@ -443,44 +530,6 @@ async function upsertAiModelConfig(
   );
 }
 
-async function ensureTenantAiModelConfig(
-  client: PoolClient,
-  tenantId: string,
-  input: SubmitEnterpriseAiJobInput & { providerKey: AiProviderKey }
-): Promise<void> {
-  await ensureProvider(client, input.providerKey);
-  await client.query(
-    `
-      INSERT INTO enterprise_ai_model_configs (
-        tenant_id, provider_key, model_id, display_name, modality, status,
-        capabilities, safety_policy, cost_policy
-      )
-      VALUES ($1, $2, $3, $4, $5, 'sandbox', $6, $7, $8)
-      ON CONFLICT (tenant_id, provider_key, model_id, modality)
-      WHERE tenant_id IS NOT NULL
-      DO NOTHING
-    `,
-    [
-      tenantId,
-      input.providerKey,
-      input.modelId,
-      input.modelId,
-      input.modality,
-      {
-        asyncJob: true,
-        inputSchema: "provider-defined"
-      },
-      {
-        tenantApprovalRequired: true
-      },
-      {
-        billingSource: "provider_usage",
-        requiresReview: true
-      }
-    ]
-  );
-}
-
 async function readAiJob(client: PoolClient, jobId: string): Promise<EnterpriseAiJob> {
   const result = await client.query<AiJobRow>(
     `
@@ -537,6 +586,243 @@ async function readAiModelConfig(
   }
 
   return mapAiModelConfigRow(row);
+}
+
+async function readApprovedAiModelConfig(input: {
+  client: PoolClient;
+  tenantId: string;
+  providerKey: AiProviderKey;
+  modelId: string;
+  modality: AiModality;
+}): Promise<EnterpriseAiModelConfig> {
+  const result = await input.client.query<AiModelConfigRow>(
+    `
+      SELECT configs.id, tenants.external_key AS tenant_external_key,
+        configs.provider_key, configs.model_id, configs.display_name,
+        configs.modality, configs.status, configs.capabilities,
+        configs.safety_policy, configs.cost_policy,
+        configs.created_at, configs.updated_at
+      FROM enterprise_ai_model_configs configs
+      LEFT JOIN enterprise_tenants tenants ON tenants.id = configs.tenant_id
+      WHERE (configs.tenant_id = $1 OR configs.tenant_id IS NULL)
+        AND configs.provider_key = $2
+        AND configs.model_id = $3
+        AND configs.modality = $4
+      ORDER BY configs.tenant_id NULLS LAST
+      LIMIT 1
+    `,
+    [input.tenantId, input.providerKey, input.modelId, input.modality]
+  );
+  const row = result.rows[0];
+
+  if (!row) {
+    throw new EnterpriseRepositoryError(
+      409,
+      "Enterprise AI model must be configured and approved before generation."
+    );
+  }
+
+  const modelConfig = mapAiModelConfigRow(row);
+
+  if (modelConfig.status !== "approved") {
+    throw new EnterpriseRepositoryError(
+      409,
+      "Enterprise AI model must be approved before generation."
+    );
+  }
+
+  return modelConfig;
+}
+
+function currentAiBudgetPeriod(now = new Date()): AiBudgetPeriod {
+  const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+  const end = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
+
+  return {
+    end: end.toISOString().slice(0, 10),
+    start: start.toISOString().slice(0, 10)
+  };
+}
+
+function costPolicyNumber(
+  policy: Record<string, unknown>,
+  key: string
+): number | undefined {
+  const value = optionalNumeric(policy[key]);
+
+  if (value === undefined) {
+    return undefined;
+  }
+
+  if (value < 0) {
+    throw new EnterpriseRepositoryError(409, `Enterprise AI cost policy ${key} cannot be negative.`);
+  }
+
+  return value;
+}
+
+function envSecretAvailable(secretRef: string): boolean {
+  return Boolean(process.env[secretRef]?.trim());
+}
+
+function credentialResolutionError(credential: EnterpriseAiProviderCredential): string | undefined {
+  const expectedEnvByProvider: Record<AiProviderKey, string> = {
+    fal: "FAL_KEY",
+    openai: "OPENAI_API_KEY"
+  };
+
+  if (
+    credential.credentialType === "env" &&
+    credential.secretRef !== expectedEnvByProvider[credential.providerKey]
+  ) {
+    return "Enterprise AI provider credential environment reference does not match the provider adapter.";
+  }
+
+  if (credential.credentialType === "env" && !envSecretAvailable(credential.secretRef)) {
+    return "Enterprise AI provider credential environment reference is not configured.";
+  }
+
+  if (credential.credentialType === "encrypted_secret" && !credential.secretHash) {
+    return "Enterprise AI provider encrypted credential metadata is incomplete.";
+  }
+
+  return undefined;
+}
+
+function assertCredentialCanBeResolved(credential: EnterpriseAiProviderCredential): void {
+  const resolutionError = credentialResolutionError(credential);
+
+  if (resolutionError) {
+    throw new EnterpriseRepositoryError(409, resolutionError);
+  }
+}
+
+async function readActiveAiProviderCredential(input: {
+  client: PoolClient;
+  modality: AiModality;
+  providerKey: AiProviderKey;
+  tenantExternalKey: string;
+  tenantId: string;
+}): Promise<EnterpriseAiProviderCredential> {
+  const result = await input.client.query<AiProviderCredentialRow>(
+    `
+      SELECT credentials.id, $2::text AS tenant_external_key,
+        credentials.provider_key, credentials.external_key,
+        credentials.display_name, credentials.status, credentials.credential_type,
+        credentials.secret_ref, credentials.secret_hash, credentials.allowed_modalities,
+        credentials.metadata, credentials.last_used_at, credentials.disabled_at,
+        credentials.created_at, credentials.updated_at
+      FROM enterprise_ai_provider_credentials credentials
+      WHERE credentials.tenant_id = $1
+        AND credentials.provider_key = $3
+        AND credentials.status = 'active'
+        AND (
+          jsonb_array_length(credentials.allowed_modalities) = 0
+          OR credentials.allowed_modalities ? $4
+        )
+      ORDER BY credentials.updated_at DESC, credentials.id DESC
+      LIMIT 20
+    `,
+    [input.tenantId, input.tenantExternalKey, input.providerKey, input.modality]
+  );
+  const credentials = result.rows.map(mapAiProviderCredentialRow);
+  const credential = credentials.find((candidate) => !credentialResolutionError(candidate));
+
+  if (!credentials.length) {
+    throw new EnterpriseRepositoryError(
+      409,
+      "Enterprise AI provider credential is not configured for this tenant and modality."
+    );
+  }
+
+  if (!credential) {
+    assertCredentialCanBeResolved(credentials[0]);
+    throw new EnterpriseRepositoryError(409, "Enterprise AI provider credential is not resolvable.");
+  }
+
+  return credential;
+}
+
+async function readAiBudgetUsage(input: {
+  client: PoolClient;
+  period: AiBudgetPeriod;
+  tenantId: string;
+}): Promise<{ reserved: number; used: number }> {
+  const result = await input.client.query<{
+    reserved_cents: string | number | null;
+    used_cents: string | number | null;
+  }>(
+    `
+      SELECT
+        COALESCE(SUM(amount_cents) FILTER (WHERE status = 'committed'), 0) AS used_cents,
+        COALESCE(SUM(amount_cents) FILTER (WHERE status = 'reserved'), 0) AS reserved_cents
+      FROM enterprise_ai_budget_ledger
+      WHERE tenant_id = $1
+        AND period_start = $2::date
+        AND period_end = $3::date
+    `,
+    [input.tenantId, input.period.start, input.period.end]
+  );
+  const row = result.rows[0];
+
+  return {
+    reserved: row?.reserved_cents === null ? 0 : Number(row?.reserved_cents ?? 0),
+    used: row?.used_cents === null ? 0 : Number(row?.used_cents ?? 0)
+  };
+}
+
+async function evaluateAiGenerationGovernance(input: {
+  client: PoolClient;
+  providerKey: AiProviderKey;
+  request: SubmitEnterpriseAiJobInput;
+  tenant: TenantIdentity;
+}): Promise<AiGenerationGovernanceDecision> {
+  const modelConfig = await readApprovedAiModelConfig({
+    client: input.client,
+    modality: input.request.modality,
+    modelId: input.request.modelId,
+    providerKey: input.providerKey,
+    tenantId: input.tenant.id
+  });
+  const credential = await readActiveAiProviderCredential({
+    client: input.client,
+    modality: input.request.modality,
+    providerKey: input.providerKey,
+    tenantExternalKey: input.tenant.externalKey,
+    tenantId: input.tenant.id
+  });
+  const policy = modelConfig.costPolicy;
+  const estimatedCostCents =
+    costPolicyNumber(policy, "estimatedCostCents") ??
+    costPolicyNumber(policy, "costCentsPerRun") ??
+    0;
+  const budgetLimitCents =
+    costPolicyNumber(policy, "monthlyBudgetCents") ??
+    costPolicyNumber(policy, "tenantMonthlyBudgetCents");
+  const budgetPeriod = currentAiBudgetPeriod();
+  const usage = await readAiBudgetUsage({
+    client: input.client,
+    period: budgetPeriod,
+    tenantId: input.tenant.id
+  });
+
+  if (
+    budgetLimitCents !== undefined &&
+    usage.used + usage.reserved + estimatedCostCents > budgetLimitCents
+  ) {
+    throw new EnterpriseRepositoryError(
+      409,
+      "Enterprise AI tenant budget would be exceeded by this generation request."
+    );
+  }
+
+  return {
+    budgetLimitCents,
+    budgetPeriod,
+    credentialId: credential.id,
+    estimatedCostCents,
+    modelConfigId: modelConfig.id
+  };
 }
 
 async function readAiJobByExternalRequestId(
@@ -875,6 +1161,114 @@ async function readMediaAsset(input: {
   return mapMediaAssetRow(row);
 }
 
+async function reserveAiBudget(input: {
+  client: PoolClient;
+  decision: AiGenerationGovernanceDecision;
+  jobId: string;
+  modality: AiModality;
+  modelId: string;
+  providerKey: AiProviderKey;
+  tenantId: string;
+}): Promise<void> {
+  await input.client.query(
+    `
+      INSERT INTO enterprise_ai_budget_ledger (
+        tenant_id, generation_job_id, provider_key, model_id, modality,
+        amount_cents, status, period_start, period_end, metadata
+      )
+      VALUES ($1, $2, $3, $4, $5, $6, 'reserved', $7::date, $8::date, $9)
+      ON CONFLICT (generation_job_id)
+      WHERE generation_job_id IS NOT NULL
+      DO UPDATE SET
+        amount_cents = EXCLUDED.amount_cents,
+        status = 'reserved',
+        period_start = EXCLUDED.period_start,
+        period_end = EXCLUDED.period_end,
+        metadata = EXCLUDED.metadata,
+        updated_at = now()
+    `,
+    [
+      input.tenantId,
+      input.jobId,
+      input.providerKey,
+      input.modelId,
+      input.modality,
+      input.decision.estimatedCostCents,
+      input.decision.budgetPeriod.start,
+      input.decision.budgetPeriod.end,
+      {
+        budgetLimitCents: input.decision.budgetLimitCents,
+        credentialId: input.decision.credentialId,
+        modelConfigId: input.decision.modelConfigId
+      }
+    ]
+  );
+}
+
+async function commitAiBudget(input: {
+  client: PoolClient;
+  jobId: string;
+  actualCostCents?: number;
+}): Promise<void> {
+  await input.client.query(
+    `
+      UPDATE enterprise_ai_budget_ledger
+      SET status = 'committed',
+        amount_cents = COALESCE($2, amount_cents),
+        metadata = metadata || $3::jsonb,
+        updated_at = now()
+      WHERE generation_job_id = $1
+    `,
+    [
+      input.jobId,
+      input.actualCostCents ?? null,
+      {
+        committedAt: new Date().toISOString()
+      }
+    ]
+  );
+}
+
+async function releaseAiBudget(input: {
+  client: PoolClient;
+  jobId: string;
+  reason: string;
+}): Promise<void> {
+  await input.client.query(
+    `
+      UPDATE enterprise_ai_budget_ledger
+      SET status = 'released',
+        amount_cents = 0,
+        metadata = metadata || $2::jsonb,
+        updated_at = now()
+      WHERE generation_job_id = $1
+        AND status <> 'committed'
+    `,
+    [
+      input.jobId,
+      {
+        releaseReason: input.reason,
+        releasedAt: new Date().toISOString()
+      }
+    ]
+  );
+}
+
+async function markProviderCredentialUsed(input: {
+  client: PoolClient;
+  credentialId: string;
+  tenantId: string;
+}): Promise<void> {
+  await input.client.query(
+    `
+      UPDATE enterprise_ai_provider_credentials
+      SET last_used_at = now()
+      WHERE tenant_id = $1 AND id = $2
+    `,
+    [input.tenantId, input.credentialId]
+  );
+}
+
 export async function createQueuedAiGenerationJob(
   input: CreateQueuedAiJobInput
 ): Promise<EnterpriseAiJob> {
@@ -884,9 +1278,11 @@ export async function createQueuedAiGenerationJob(
     const requester = await resolveUser(client, tenant.id, input.requestedByExternalKey);
     const providerKey = input.providerKey ?? "fal";
     await ensureProvider(client, providerKey);
-    await ensureTenantAiModelConfig(client, tenant.id, {
-      ...input,
-      providerKey
+    const governance = await evaluateAiGenerationGovernance({
+      client,
+      providerKey,
+      request: input,
+      tenant
     });
 
     const result = await client.query<{ id: string }>(
@@ -907,13 +1303,36 @@ export async function createQueuedAiGenerationJob(
         input.input,
         {
           ...(input.metadata ?? {}),
+          aiBudget: {
+            estimatedCostCents: governance.estimatedCostCents,
+            limitCents: governance.budgetLimitCents,
+            periodEnd: governance.budgetPeriod.end,
+            periodStart: governance.budgetPeriod.start
+          },
+          aiCredentialId: governance.credentialId,
+          aiModelConfigId: governance.modelConfigId,
           modality: input.modality,
           providerMode: "queue"
         }
       ]
     );
+    const jobId = result.rows[0].id;
+    await reserveAiBudget({
+      client,
+      decision: governance,
+      jobId,
+      modality: input.modality,
+      modelId: input.modelId,
+      providerKey,
+      tenantId: tenant.id
+    });
+    await markProviderCredentialUsed({
+      client,
+      credentialId: governance.credentialId,
+      tenantId: tenant.id
+    });
 
-    return readAiJob(client, result.rows[0].id);
+    return readAiJob(client, jobId);
   }, getPostgresPool());
 }
 
@@ -1008,14 +1427,135 @@ export async function upsertEnterpriseAiModelConfig(
   }, getPostgresPool());
 }
 
+export async function listAiProviderCredentials(
+  input: ListAiProviderCredentialsInput
+): Promise<EnterpriseAiProviderCredential[]> {
+  return withPostgresTransaction(async (client) => {
+    const tenant = await resolveTenant(client, input.tenantExternalKey);
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenant.id]);
+    const result = await client.query<AiProviderCredentialRow>(
+      `
+        SELECT credentials.id, $2::text AS tenant_external_key,
+          credentials.provider_key, credentials.external_key,
+          credentials.display_name, credentials.status, credentials.credential_type,
+          credentials.secret_ref, credentials.secret_hash, credentials.allowed_modalities,
+          credentials.metadata, credentials.last_used_at, credentials.disabled_at,
+          credentials.created_at, credentials.updated_at
+        FROM enterprise_ai_provider_credentials credentials
+        WHERE credentials.tenant_id = $1
+        ORDER BY credentials.provider_key ASC, credentials.display_name ASC
+      `,
+      [tenant.id, tenant.externalKey]
+    );
+
+    return result.rows.map(mapAiProviderCredentialRow);
+  }, getPostgresPool());
+}
+
+export async function upsertEnterpriseAiProviderCredential(
+  input: UpsertAiProviderCredentialRepositoryInput
+): Promise<EnterpriseAiProviderCredential> {
+  return withPostgresTransaction(async (client) => {
+    const tenant = await resolveTenant(client, input.tenantExternalKey);
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenant.id]);
+    await ensureProvider(client, input.providerKey);
+    const result = await client.query<AiProviderCredentialRow>(
+      `
+        INSERT INTO enterprise_ai_provider_credentials (
+          tenant_id, provider_key, external_key, display_name, status,
+          credential_type, secret_ref, secret_hash, allowed_modalities, metadata,
+          disabled_at
+        )
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10::jsonb,
+          CASE WHEN $5 = 'disabled' THEN now() ELSE NULL END)
+        ON CONFLICT (tenant_id, provider_key, external_key)
+        WHERE external_key IS NOT NULL
+        DO UPDATE SET
+          display_name = EXCLUDED.display_name,
+          status = EXCLUDED.status,
+          credential_type = EXCLUDED.credential_type,
+          secret_ref = EXCLUDED.secret_ref,
+          secret_hash = EXCLUDED.secret_hash,
+          allowed_modalities = EXCLUDED.allowed_modalities,
+          metadata = EXCLUDED.metadata,
+          disabled_at = CASE
+            WHEN EXCLUDED.status = 'disabled' THEN COALESCE(enterprise_ai_provider_credentials.disabled_at, now())
+            ELSE NULL
+          END,
+          updated_at = now()
+        RETURNING id, $11::text AS tenant_external_key, provider_key,
+          external_key, display_name, status, credential_type, secret_ref,
+          secret_hash, allowed_modalities, metadata, last_used_at,
+          disabled_at, created_at, updated_at
+      `,
+      [
+        tenant.id,
+        input.providerKey,
+        input.externalKey ?? `default_${input.providerKey}`,
+        input.displayName,
+        input.status ?? "active",
+        input.credentialType ?? "env",
+        input.secretRef,
+        input.secretHash ?? null,
+        JSON.stringify(input.allowedModalities ?? []),
+        JSON.stringify(input.metadata ?? {}),
+        tenant.externalKey
+      ]
+    );
+
+    return mapAiProviderCredentialRow(result.rows[0]);
+  }, getPostgresPool());
+}
+
+export async function getAiBudgetSummary(
+  input: GetAiBudgetSummaryInput
+): Promise<EnterpriseAiBudgetSummary> {
+  return withPostgresTransaction(async (client) => {
+    const tenant = await resolveTenant(client, input.tenantExternalKey);
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenant.id]);
+    const period = currentAiBudgetPeriod();
+    const usage = await readAiBudgetUsage({
+      client,
+      period,
+      tenantId: tenant.id
+    });
+    const modelConfigResult = await client.query<{ cost_policy: unknown }>(
+      `
+        SELECT cost_policy
+        FROM enterprise_ai_model_configs
+        WHERE (tenant_id = $1 OR tenant_id IS NULL)
+          AND status = 'approved'
+          AND cost_policy ? 'monthlyBudgetCents'
+      `,
+      [tenant.id]
+    );
+    const budgetLimits = modelConfigResult.rows
+      .map((row) => costPolicyNumber(asRecord(row.cost_policy), "monthlyBudgetCents"))
+      .filter((value): value is number => value !== undefined);
+    const budgetLimitCents = budgetLimits.length ? Math.max(...budgetLimits) : undefined;
+    const budgetAvailableCents = budgetLimitCents === undefined
+      ? undefined
+      : Math.max(budgetLimitCents - usage.used - usage.reserved, 0);
+
+    return {
+      budgetAvailableCents,
+      budgetLimitCents,
+      budgetReservedCents: usage.reserved,
+      budgetUsedCents: usage.used,
+      periodEnd: period.end,
+      periodStart: period.start
+    };
+  }, getPostgresPool());
+}
+
 export async function markAiGenerationJobSubmitted(
   jobId: string,
   submission: AiProviderSubmission
 ): Promise<EnterpriseAiJob> {
   return withPostgresTransaction(async (client) => {
-    await client.query(
-      `
-        UPDATE enterprise_ai_generation_jobs
+	    await client.query(
+	      `
+	        UPDATE enterprise_ai_generation_jobs
         SET status = $2,
           external_request_id = $3,
           external_gateway_request_id = $4,
@@ -1031,13 +1571,18 @@ export async function markAiGenerationJobSubmitted(
         {
           providerRawSubmission: submission.raw,
           submittedAt: new Date().toISOString()
-        }
-      ]
-    );
+	        }
+	      ]
+	    );
+	    await releaseAiBudget({
+	      client,
+	      jobId,
+	      reason: "provider_submission_failed"
+	    });
 
-    return readAiJob(client, jobId);
-  }, getPostgresPool());
-}
+	    return readAiJob(client, jobId);
+	  }, getPostgresPool());
+	}
 
 export async function markAiGenerationJobFailed(
   jobId: string,
@@ -1046,9 +1591,9 @@ export async function markAiGenerationJobFailed(
   const message = error instanceof Error ? error.message : "AI provider request failed.";
 
   return withPostgresTransaction(async (client) => {
-    await client.query(
-      `
-        UPDATE enterprise_ai_generation_jobs
+	    await client.query(
+	      `
+	        UPDATE enterprise_ai_generation_jobs
         SET status = 'failed',
           error_message = $2,
           metadata = metadata || $3::jsonb,
@@ -1095,13 +1640,18 @@ export async function completeAiGenerationJob(
           resultReceivedAt: new Date().toISOString()
         },
         result.costCents ?? null,
-        result.latencyMs ?? null
-      ]
-    );
+	        result.latencyMs ?? null
+	      ]
+	    );
+	    await commitAiBudget({
+	      actualCostCents: result.costCents,
+	      client,
+	      jobId
+	    });
 
-    return readAiJob(client, jobId);
-  }, getPostgresPool());
-}
+	    return readAiJob(client, jobId);
+	  }, getPostgresPool());
+	}
 
 export async function listAiMediaAssets(
   input: ListAiMediaAssetsInput
@@ -1563,11 +2113,25 @@ export async function processFalAiWebhook(
           providerRawWebhook: input.payload,
           webhookEventId: webhookEvent.id,
           webhookProcessedAt: new Date().toISOString()
-        }
-      ]
-    );
+	        }
+	      ]
+	    );
+	    if (status === "succeeded") {
+	      await commitAiBudget({
+	        actualCostCents:
+	          optionalNumber(input.payload.costCents) ?? optionalNumber(input.payload.cost_cents),
+	        client,
+	        jobId: job.id
+	      });
+	    } else if (status === "failed" || status === "cancelled") {
+	      await releaseAiBudget({
+	        client,
+	        jobId: job.id,
+	        reason: `provider_${status}`
+	      });
+	    }
 
-    const completedJob = await readAiJob(client, job.id);
+	    const completedJob = await readAiJob(client, job.id);
     const mediaAssets = status === "succeeded"
       ? await upsertMediaAssets({
           client,

@@ -17,8 +17,10 @@ import {
 } from "../ai/aiOutboxHttpDelivery";
 import {
   deleteAiMediaAsset,
+  getAiBudgetSummary,
   getAiMediaAsset,
   getAiGenerationJob,
+  listAiProviderCredentials,
   listAiMediaAssets,
   listAiOutboxEvents,
   listAiGenerationJobs,
@@ -26,6 +28,7 @@ import {
   processFalAiWebhook,
   quarantineAiMediaAsset,
   retryAiOutboxEvent,
+  upsertEnterpriseAiProviderCredential,
   upsertEnterpriseAiModelConfig
 } from "../ai/aiJobRepository";
 import { createSignedMediaAssetAccess } from "../ai/mediaAssetStorage";
@@ -34,7 +37,8 @@ import type {
   EnterpriseAiJobModality,
   EnterpriseAiProviderKey,
   SubmitEnterpriseAiJobInput,
-  UpsertEnterpriseAiModelConfigInput
+  UpsertEnterpriseAiModelConfigInput,
+  UpsertEnterpriseAiProviderCredentialInput
 } from "../../src/features/enterprise/enterpriseAiJobs";
 
 const aiModalities = ["text", "image", "video", "audio", "multimodal", "embedding"] as const;
@@ -75,6 +79,18 @@ const aiModelConfigSchema = z.object({
   costPolicy: z.record(z.string().trim().min(1).max(120), z.unknown()).optional()
 });
 
+const aiProviderCredentialSchema = z.object({
+  providerKey: z.enum(["openai", "fal"]),
+  externalKey: z.string().trim().min(1).max(160).optional(),
+  displayName: z.string().trim().min(1).max(240),
+  status: z.enum(["active", "disabled", "rotating"]).optional(),
+  credentialType: z.enum(["env", "encrypted_secret", "external_vault"]).optional(),
+  secretRef: z.string().trim().min(1).max(240),
+  secretHash: z.string().trim().min(1).max(240).optional(),
+  allowedModalities: z.array(z.enum(["text", "image", "video", "audio", "multimodal", "embedding"])).optional(),
+  metadata: z.record(z.string().trim().min(1).max(120), z.unknown()).optional()
+});
+
 const aiWebhookPayloadSchema = z.record(z.string().trim().min(1).max(120), z.unknown());
 
 const aiOutboxDispatchSchema = z.object({
@@ -94,6 +110,62 @@ const aiMediaAssetLifecycleSchema = z.object({
 });
 
 export function registerEnterpriseAiRoutes(app: Express) {
+  app.get("/api/enterprise/ai/provider-credentials", async (request: Request, response: Response) => {
+    try {
+      const snapshot = await getEnterpriseSnapshot();
+      const actor = getEnterpriseActorWithPermission(snapshot, request, "security.manage");
+
+      response.json({
+        success: true,
+        providerCredentials: await listAiProviderCredentials({
+          tenantExternalKey: actor.tenantId
+        })
+      });
+    } catch (error) {
+      sendRouteError(response, error);
+    }
+  });
+
+  app.put("/api/enterprise/ai/provider-credentials", async (request: Request, response: Response) => {
+    const parsed = aiProviderCredentialSchema.safeParse(request.body ?? {});
+
+    if (!parsed.success) {
+      sendValidationError(response, parsed.error);
+      return;
+    }
+
+    try {
+      const snapshot = await getEnterpriseSnapshot();
+      const actor = getEnterpriseActorWithPermission(snapshot, request, "security.manage");
+
+      response.json({
+        success: true,
+        providerCredential: await upsertEnterpriseAiProviderCredential({
+          ...(parsed.data as UpsertEnterpriseAiProviderCredentialInput),
+          tenantExternalKey: actor.tenantId
+        })
+      });
+    } catch (error) {
+      sendRouteError(response, error);
+    }
+  });
+
+  app.get("/api/enterprise/ai/budget", async (request: Request, response: Response) => {
+    try {
+      const snapshot = await getEnterpriseSnapshot();
+      const actor = getEnterpriseActorWithPermission(snapshot, request, "security.manage");
+
+      response.json({
+        success: true,
+        budget: await getAiBudgetSummary({
+          tenantExternalKey: actor.tenantId
+        })
+      });
+    } catch (error) {
+      sendRouteError(response, error);
+    }
+  });
+
   app.get("/api/enterprise/ai/model-configs", async (request: Request, response: Response) => {
     try {
       const snapshot = await getEnterpriseSnapshot();

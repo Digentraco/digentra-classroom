@@ -67,6 +67,14 @@ export const ENTERPRISE_API_ENDPOINTS = [
     "tag": "AI Operations"
   },
   {
+    "clientReferenceCount": 1,
+    "method": "GET",
+    "operationId": "getApiEnterpriseAiBudget",
+    "path": "/api/enterprise/ai/budget",
+    "source": "server/api/enterpriseAiRoutes.ts",
+    "tag": "AI Operations"
+  },
+  {
     "clientReferenceCount": 2,
     "method": "GET",
     "operationId": "getApiEnterpriseAiJobs",
@@ -159,6 +167,22 @@ export const ENTERPRISE_API_ENDPOINTS = [
     "method": "POST",
     "operationId": "postApiEnterpriseAiOutboxEventsDispatch",
     "path": "/api/enterprise/ai/outbox-events/dispatch",
+    "source": "server/api/enterpriseAiRoutes.ts",
+    "tag": "AI Operations"
+  },
+  {
+    "clientReferenceCount": 2,
+    "method": "GET",
+    "operationId": "getApiEnterpriseAiProviderCredentials",
+    "path": "/api/enterprise/ai/provider-credentials",
+    "source": "server/api/enterpriseAiRoutes.ts",
+    "tag": "AI Operations"
+  },
+  {
+    "clientReferenceCount": 0,
+    "method": "PUT",
+    "operationId": "putApiEnterpriseAiProviderCredentials",
+    "path": "/api/enterprise/ai/provider-credentials",
     "source": "server/api/enterpriseAiRoutes.ts",
     "tag": "AI Operations"
   },
