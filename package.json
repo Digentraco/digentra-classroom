@@ -29,6 +29,7 @@
     "verify:enterprise-route-auth": "node scripts/verify/enterprise-route-auth-coverage.mjs",
     "verify:enterprise-object-auth": "node scripts/verify/enterprise-object-authorization-contract.mjs",
     "verify:enterprise-webhook-replay": "node scripts/verify/enterprise-webhook-replay-contract.mjs",
+    "verify:enterprise-integration-allowlist": "node scripts/verify/enterprise-integration-allowlist-contract.mjs",
     "verify:enterprise-provider-credential-rotation": "node scripts/verify/enterprise-provider-credential-rotation-contract.mjs",
     "verify:enterprise-idempotency-keys": "node scripts/verify/enterprise-idempotency-keys-contract.mjs",
     "verify:enterprise-database-completion": "node scripts/verify/enterprise-database-completion-contract.mjs",

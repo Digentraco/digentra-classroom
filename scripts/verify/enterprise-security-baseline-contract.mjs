@@ -26,6 +26,7 @@ const docRequiredTokens = [
   "npm run verify:enterprise-security-baseline",
   "npm run verify:enterprise-object-auth",
   "npm run verify:enterprise-webhook-replay",
+  "npm run verify:enterprise-integration-allowlist",
   "npm run verify:enterprise-provider-credential-rotation",
   "npm run verify:enterprise-idempotency-keys",
   "npm run verify:enterprise-database-completion",
@@ -40,6 +41,7 @@ const docRequiredTokens = [
   "OWASP API Security Top 10 2023",
   "API1:2023 - Broken Object Level Authorization",
   "API10:2023 - Unsafe Consumption of APIs",
+  "ENTERPRISE_INTEGRATION_ALLOWED_HOSTS",
   "OWASP Mobile Top 10 2024",
   "M1:2024 - Improper Credential Usage",
   "M10:2024 - Insufficient Cryptography",
@@ -53,6 +55,7 @@ const docRequiredTokens = [
   "out-of-scope trigger",
   "Database and data plane",
   "Backend and AI operations",
+  "Backend integration allowlist",
   "Web frontend",
   "Mobile",
   "Cloudflare production",
@@ -72,6 +75,10 @@ const packageRequiredScripts = new Map([
   [
     "verify:enterprise-webhook-replay",
     "node scripts/verify/enterprise-webhook-replay-contract.mjs"
+  ],
+  [
+    "verify:enterprise-integration-allowlist",
+    "node scripts/verify/enterprise-integration-allowlist-contract.mjs"
   ],
   [
     "verify:enterprise-provider-credential-rotation",
@@ -194,6 +201,19 @@ async function main() {
     Boolean(
       readiness?.includes("verify:enterprise-webhook-replay") &&
         readiness.includes("enterprise-webhook-replay")
+    ),
+    {
+      path: readinessPath
+    }
+  );
+
+  pushResult(
+    results,
+    "production-readiness-requires-integration-allowlist",
+    "Production readiness gate runs the integration allowlist contract",
+    Boolean(
+      readiness?.includes("verify:enterprise-integration-allowlist") &&
+        readiness.includes("enterprise-integration-allowlist")
     ),
     {
       path: readinessPath

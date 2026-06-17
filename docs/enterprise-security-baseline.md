@@ -70,6 +70,7 @@ ledger because they are ignored build artifacts.
 | `6814061` | Backend webhooks | Added fal.ai and IdP webhook replay defense plus the production readiness contract gate. |
 | `a3f8884` | Backend credentials | Added AI provider credential rotation lineage, atomic source credential disablement, and the production readiness contract gate. |
 | `b6974bf` | Backend idempotency | Added tenant-scoped API `Idempotency-Key` replay, conflict, lock, and production readiness controls for AI job submission. |
+| `pending` | Backend integration allowlist | Added shared outbound integration allowlist enforcement for AI job webhooks and AI outbox webhook delivery, safe route errors, production env checks, and a release gate. |
 
 ## Release Gates
 
@@ -78,6 +79,7 @@ These commands are the current enterprise release gates:
 - `npm run verify:enterprise-security-baseline`
 - `npm run verify:enterprise-object-auth`
 - `npm run verify:enterprise-webhook-replay`
+- `npm run verify:enterprise-integration-allowlist`
 - `npm run verify:enterprise-provider-credential-rotation`
 - `npm run verify:enterprise-idempotency-keys`
 - `npm run verify:enterprise-database-completion`
@@ -123,10 +125,10 @@ Digentra Classroom currently has no Web3 or smart contract surface.
 | API4:2023 - Unrestricted Resource Consumption | Keep API rate limits, AI budget controls, outbox pacing, and LLM consumption limits. |
 | API5:2023 - Broken Function Level Authorization | Keep permission gates for every enterprise route and fail verification on role-only shortcuts. |
 | API6:2023 - Unrestricted Access to Sensitive Business Flows | Gate high-impact flows such as generation, exports, roster sync, provider credential rotation, idempotent mutation replay, and policy changes. |
-| API7:2023 - Server Side Request Forgery | Keep outbound integrations allowlisted and never proxy arbitrary URLs through privileged server paths. |
+| API7:2023 - Server Side Request Forgery | Keep outbound integrations allowlisted through `ENTERPRISE_INTEGRATION_ALLOWED_HOSTS`, reject local/IP literal/non-HTTPS/userinfo destinations, and never proxy arbitrary URLs through privileged server paths. |
 | API8:2023 - Security Misconfiguration | Keep production config, Cloudflare, CORS, header, and runtime env contracts enforced. |
 | API9:2023 - Improper Inventory Management | Keep generated API coverage and server-only endpoint notes current. |
-| API10:2023 - Unsafe Consumption of APIs | Keep OpenAI, fal.ai, IdP, LMS, and webhook integrations schema-validated, signed where applicable, replay-protected, and isolated from client secrets. |
+| API10:2023 - Unsafe Consumption of APIs | Keep OpenAI, fal.ai, IdP, LMS, and webhook integrations schema-validated, signed where applicable, replay-protected, allowlisted, and isolated from client secrets. |
 
 ### OWASP Mobile Top 10 2024
 
@@ -184,7 +186,7 @@ gate before implementation proceeds.
 
 ## Next Enterprise Backlog
 
-- Backend: deepen integration allowlists and security error handling.
+- Backend: add provider API timeout/circuit-breaker policy and response redaction for OpenAI/fal.ai adapters.
 - Web frontend: harden enterprise operations screens for loading/error/empty
   states, accessibility, sensitive-data redaction, and admin workflow review.
 - Mobile: add mobile-specific secure storage policy, production auth flow tests,

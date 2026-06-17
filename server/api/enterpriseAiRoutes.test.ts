@@ -11,6 +11,7 @@ import {
   completeEnterpriseIdempotencyKey,
   failEnterpriseIdempotencyKey
 } from "../enterprise/enterpriseApiIdempotency";
+import { EnterpriseRepositoryError } from "../enterprise/enterpriseErrors";
 import { registerEnterpriseAiRoutes } from "./enterpriseAiRoutes";
 import type { EnterpriseRouteErrorPayload } from "./enterpriseRouteUtils";
 
@@ -453,5 +454,52 @@ describe("enterprise AI routes", () => {
     );
     expect(failEnterpriseIdempotencyKey).not.toHaveBeenCalled();
     expect(status).toHaveBeenCalledWith(202);
+  });
+
+  it("returns a safe enterprise error when an AI webhook destination is denied", async () => {
+    const handler = createRegisteredPostHandler("/api/enterprise/ai/jobs");
+    vi.mocked(authMocks.getEnterpriseActorWithPermission).mockReturnValue({
+      id: "teacher_1",
+      tenantId: "tenant_prod"
+    } as never);
+    vi.mocked(submitEnterpriseAiGenerationJob).mockRejectedValue(
+      new EnterpriseRepositoryError(403, "Outbound integration destination is not allowlisted.")
+    );
+    const request = createMockRequest({
+      body: {
+        input: {
+          prompt: "Create a formative assessment."
+        },
+        modality: "image",
+        modelId: "fal-ai/fast-sdxl",
+        providerKey: "fal",
+        webhookUrl: "https://169.254.169.254/latest/meta-data"
+      },
+      headers: {
+        "Idempotency-Key": "ai-job:unit:ssrf-denied",
+        "x-digentra-request-id": "req_ssrf_denied"
+      }
+    });
+    const { json, response, status } = createMockResponse(request);
+
+    await handler(request, response);
+
+    expect(status).toHaveBeenCalledWith(403);
+    expect(errorPayloadFrom(json)).toMatchObject({
+      success: false,
+      error: "Outbound integration destination is not allowlisted.",
+      errorInfo: {
+        code: "forbidden",
+        message: "Outbound integration destination is not allowlisted.",
+        requestId: "req_ssrf_denied",
+        status: 403
+      }
+    });
+    expect(failEnterpriseIdempotencyKey).toHaveBeenCalledWith(
+      expect.objectContaining({
+        recordId: "idem_1",
+        tenantExternalKey: "tenant_prod"
+      })
+    );
   });
 });

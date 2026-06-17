@@ -1,5 +1,6 @@
 import type { EnterpriseOutboxEvent } from "../../src/features/enterprise/enterpriseAiJobs";
 import { EnterpriseRepositoryError } from "../enterprise/enterpriseErrors";
+import { assertEnterpriseIntegrationUrlAllowed } from "../enterprise/enterpriseIntegrationAllowlist";
 import { signAiWebhookPayload } from "./aiWebhookSecurity";
 
 interface AiOutboxDeliveryEnvelope {
@@ -43,6 +44,11 @@ export async function dispatchAiOutboxEventToWebhook(
     throw new EnterpriseRepositoryError(409, "Enterprise AI outbox webhook destination is not configured.");
   }
 
+  const allowedEndpointUrl = assertEnterpriseIntegrationUrlAllowed({
+    allowLocalDevelopment: true,
+    purpose: "ai_outbox_webhook",
+    url: endpointUrl
+  });
   const body = deliveryEnvelope(event);
   const timestamp = new Date().toISOString();
   const secret = process.env.ENTERPRISE_AI_OUTBOX_WEBHOOK_SECRET?.trim();
@@ -61,7 +67,7 @@ export async function dispatchAiOutboxEventToWebhook(
     });
   }
 
-  const response = await fetch(endpointUrl, {
+  const response = await fetch(allowedEndpointUrl, {
     body: JSON.stringify(body),
     headers,
     method: "POST"

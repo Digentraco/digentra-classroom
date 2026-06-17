@@ -210,4 +210,68 @@ describe("AI job pipeline", () => {
       })
     );
   });
+
+  it("blocks submitted webhook URLs that are not in the enterprise integration allowlist", async () => {
+    const originalNodeEnv = process.env.NODE_ENV;
+    const originalAllowedHosts = process.env.ENTERPRISE_INTEGRATION_ALLOWED_HOSTS;
+    const submit = vi.fn();
+    const falAdapter: AiProviderAdapter = {
+      providerKey: "fal",
+      result: async () => ({
+        data: {},
+        externalRequestId: "fal_001",
+        providerKey: "fal",
+        raw: {},
+        status: "succeeded"
+      }),
+      status: async () => ({
+        externalRequestId: "fal_001",
+        providerKey: "fal",
+        raw: {},
+        status: "queued"
+      }),
+      submit
+    };
+
+    process.env.NODE_ENV = "production";
+    delete process.env.ENTERPRISE_INTEGRATION_ALLOWED_HOSTS;
+
+    try {
+      await expect(
+        submitEnterpriseAiGenerationJob(
+          {
+            modelId: "fal-ai/fast-sdxl",
+            modality: "image",
+            input: { prompt: "A classroom mascot." },
+            providerKey: "fal",
+            webhookUrl: "https://169.254.169.254/latest/meta-data"
+          },
+          actor,
+          {
+            registry: {
+              get: () => falAdapter,
+              getDefaultProvider: () => falAdapter,
+              list: () => ["fal"]
+            }
+          }
+        )
+      ).rejects.toThrow("Outbound integration destination is not allowlisted.");
+    } finally {
+      process.env.NODE_ENV = originalNodeEnv;
+
+      if (originalAllowedHosts === undefined) {
+        delete process.env.ENTERPRISE_INTEGRATION_ALLOWED_HOSTS;
+      } else {
+        process.env.ENTERPRISE_INTEGRATION_ALLOWED_HOSTS = originalAllowedHosts;
+      }
+    }
+
+    expect(submit).not.toHaveBeenCalled();
+    expect(markAiGenerationJobFailed).toHaveBeenCalledWith(
+      "job_001",
+      expect.objectContaining({
+        message: "Outbound integration destination is not allowlisted."
+      })
+    );
+  });
 });

@@ -15,6 +15,7 @@ import type {
   SubmitEnterpriseAiJobInput,
   SubmitEnterpriseAiJobResult
 } from "../../src/features/enterprise/enterpriseAiJobs";
+import { assertEnterpriseIntegrationUrlAllowed } from "../enterprise/enterpriseIntegrationAllowlist";
 
 export interface SubmitEnterpriseAiGenerationJobOptions {
   registry?: AiProviderRegistry;
@@ -101,13 +102,20 @@ export async function submitEnterpriseAiGenerationJob(
   });
 
   try {
+    const webhookUrl = input.webhookUrl
+      ? assertEnterpriseIntegrationUrlAllowed({
+          allowLocalDevelopment: true,
+          purpose: "ai_job_webhook",
+          url: input.webhookUrl
+        })
+      : undefined;
     const submission = await provider.submit({
       input: input.input,
       metadata: input.metadata,
       modelId: input.modelId,
       priority: input.priority,
       startTimeoutSeconds: input.startTimeoutSeconds,
-      webhookUrl: input.webhookUrl
+      webhookUrl
     });
 
     const submittedJob = await markAiGenerationJobSubmitted(job.id, submission);

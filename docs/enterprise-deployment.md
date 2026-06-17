@@ -32,6 +32,10 @@ PostgreSQL as the authoritative system of record.
   `/api/enterprise/ai/provider-credentials` path with `rotateFromCredentialId`.
   The old credential is disabled in the same transaction and the new credential
   records rotation lineage for audit and rollback review.
+- AI job webhook URLs and AI outbox webhook delivery must pass the backend
+  outbound integration allowlist. Production uses DNS-only
+  `ENTERPRISE_INTEGRATION_ALLOWED_HOSTS`, rejects local/IP literal/non-HTTPS
+  destinations, and keeps route errors generic for denied outbound targets.
 
 ## Production Environment Contract
 
@@ -59,6 +63,12 @@ Production deployments must satisfy `.env.production.example`:
 - `AI_PROVIDER_ORDER=openai,fal`
 - `AI_DEFAULT_TEXT_PROVIDER=openai`
 - `AI_DEFAULT_MEDIA_PROVIDER=fal`
+- `ENTERPRISE_INTEGRATION_ALLOWED_HOSTS` contains only approved DNS hostnames or
+  wildcard DNS suffixes for outbound webhook integrations
+- `ENTERPRISE_AI_OUTBOX_WEBHOOK_URL` is an HTTPS URL whose host is included in
+  `ENTERPRISE_INTEGRATION_ALLOWED_HOSTS`
+- `ENTERPRISE_AI_OUTBOX_WEBHOOK_SECRET` supplied by the deployment secret
+  manager
 - `ALLOW_DEMO_GENERATION=false`
 - `ALLOW_ROLE_OVERRIDE=false`
 - `REQUIRE_TENANT_HEADER=true`
@@ -79,6 +89,10 @@ Production deployments must satisfy `.env.production.example`:
   the enterprise delivery ledger, and the continuity rule that must be updated
   before material database, backend, frontend, mobile, Cloudflare, or CI/CD
   changes are committed.
+- `npm run verify:enterprise-integration-allowlist` checks the shared outbound
+  integration URL validator, AI job webhook submission, AI outbox webhook
+  delivery, safe route error behavior, production env contract, and this
+  deployment runbook.
 - `npm run verify:cloudflare-deployment` checks `wrangler.jsonc`,
   `cloudflare/edge-router.ts`, this deployment runbook, and CI wiring.
 - `npm run verify:mobile-release` checks Expo/EAS mobile release identity,

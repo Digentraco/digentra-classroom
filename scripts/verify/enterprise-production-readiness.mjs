@@ -47,6 +47,12 @@ const baseChecks = [
     title: "Enterprise webhook replay defense"
   },
   {
+    command: ["run", "verify:enterprise-integration-allowlist"],
+    name: "enterprise-integration-allowlist",
+    required: true,
+    title: "Enterprise outbound integration allowlist"
+  },
+  {
     command: ["run", "verify:enterprise-provider-credential-rotation"],
     name: "enterprise-provider-credential-rotation",
     required: true,

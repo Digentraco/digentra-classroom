@@ -35,6 +35,9 @@ const requiredDocumentedKeys = [
   "DB_STATEMENT_TIMEOUT_MS",
   "DEPLOYMENT_TARGET",
   "ENTERPRISE_STATE_BACKEND",
+  "ENTERPRISE_AI_OUTBOX_WEBHOOK_SECRET",
+  "ENTERPRISE_AI_OUTBOX_WEBHOOK_URL",
+  "ENTERPRISE_INTEGRATION_ALLOWED_HOSTS",
   "EXPO_PUBLIC_API_BASE_URL",
   "EXPO_PUBLIC_APP_NAME",
   "EXPO_PUBLIC_ENTERPRISE_ACTOR_ID",
@@ -72,6 +75,9 @@ const productionRequiredKeys = [
   "DB_RESTORE_ROLE",
   "DEPLOYMENT_TARGET",
   "ENTERPRISE_STATE_BACKEND",
+  "ENTERPRISE_AI_OUTBOX_WEBHOOK_SECRET",
+  "ENTERPRISE_AI_OUTBOX_WEBHOOK_URL",
+  "ENTERPRISE_INTEGRATION_ALLOWED_HOSTS",
   "EXPO_PUBLIC_API_BASE_URL",
   "FAL_KEY",
   "NODE_ENV",
@@ -87,6 +93,7 @@ const secretKeys = new Set([
   "DATABASE_RESTORE_URL",
   "DATABASE_MIGRATION_URL",
   "DATABASE_URL",
+  "ENTERPRISE_AI_OUTBOX_WEBHOOK_SECRET",
   "FAL_KEY",
   "OPENAI_API_KEY"
 ]);
@@ -167,6 +174,81 @@ function isPostgresUrl(value) {
   } catch {
     return false;
   }
+}
+
+function normalizeHostname(value) {
+  return value.trim().toLowerCase().replace(/^\[/, "").replace(/\]$/, "").replace(/\.$/, "");
+}
+
+function isIpLiteral(value) {
+  const normalized = normalizeHostname(value);
+
+  return /^\d{1,3}(?:\.\d{1,3}){3}$/.test(normalized) || normalized.includes(":");
+}
+
+function isValidDnsHostname(value) {
+  const hostname = normalizeHostname(value);
+
+  if (!hostname || isLocalHostname(hostname) || isIpLiteral(hostname)) {
+    return false;
+  }
+
+  return hostname
+    .split(".")
+    .every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label));
+}
+
+function parseOutboundHostPattern(value) {
+  const raw = value.trim().toLowerCase();
+
+  if (!raw || raw.includes("://") || raw.includes("/") || raw.includes("@")) {
+    return undefined;
+  }
+
+  const portSeparator = raw.lastIndexOf(":");
+  const hasPort =
+    portSeparator > -1 &&
+    raw.indexOf(":") === portSeparator &&
+    /^\d{1,5}$/.test(raw.slice(portSeparator + 1));
+  const port = hasPort ? raw.slice(portSeparator + 1) : undefined;
+  const hostPattern = hasPort ? raw.slice(0, portSeparator) : raw;
+  const wildcard = hostPattern.startsWith("*.");
+  const hostname = normalizeHostname(wildcard ? hostPattern.slice(2) : hostPattern);
+
+  if (!hostname || hostname.includes("*") || !isValidDnsHostname(hostname)) {
+    return undefined;
+  }
+
+  if (port) {
+    const numericPort = Number(port);
+
+    if (!Number.isInteger(numericPort) || numericPort < 1 || numericPort > 65535) {
+      return undefined;
+    }
+  }
+
+  return { hostname, port, wildcard };
+}
+
+function urlHostname(value) {
+  try {
+    return normalizeHostname(new URL(value).hostname);
+  } catch {
+    return "";
+  }
+}
+
+function outboundPatternMatchesHostname(patternValue, hostnameValue) {
+  const pattern = parseOutboundHostPattern(patternValue);
+  const hostname = normalizeHostname(hostnameValue);
+
+  if (!pattern) {
+    return false;
+  }
+
+  return pattern.wildcard
+    ? hostname.endsWith(`.${pattern.hostname}`) && hostname !== pattern.hostname
+    : hostname === pattern.hostname;
 }
 
 function postgresUrlUsername(value) {
@@ -522,6 +604,43 @@ function validateProductionPolicy(results, env, options) {
     env.AI_DEFAULT_TEXT_PROVIDER === "openai" && env.AI_DEFAULT_MEDIA_PROVIDER === "fal",
     {
       keys: ["AI_DEFAULT_TEXT_PROVIDER", "AI_DEFAULT_MEDIA_PROVIDER"]
+    }
+  );
+
+  const outboundAllowedHosts = splitList(env.ENTERPRISE_INTEGRATION_ALLOWED_HOSTS ?? "");
+  const invalidOutboundHosts = outboundAllowedHosts.filter((host) => !parseOutboundHostPattern(host));
+  const outboxWebhookHost = urlHostname(env.ENTERPRISE_AI_OUTBOX_WEBHOOK_URL ?? "");
+
+  pushResult(
+    results,
+    `${options.sourceName}-integration-host-allowlist`,
+    `${options.sourceName} documents DNS-only outbound integration host allowlists`,
+    outboundAllowedHosts.length > 0 && invalidOutboundHosts.length === 0,
+    {
+      invalidOutboundHosts,
+      key: "ENTERPRISE_INTEGRATION_ALLOWED_HOSTS"
+    }
+  );
+  pushResult(
+    results,
+    `${options.sourceName}-ai-outbox-webhook-url`,
+    `${options.sourceName} sends AI outbox webhooks only to HTTPS non-local destinations`,
+    isHttpsUrl(env.ENTERPRISE_AI_OUTBOX_WEBHOOK_URL ?? ""),
+    {
+      key: "ENTERPRISE_AI_OUTBOX_WEBHOOK_URL"
+    }
+  );
+  pushResult(
+    results,
+    `${options.sourceName}-ai-outbox-webhook-allowlisted`,
+    `${options.sourceName} binds AI outbox webhook host to the outbound integration allowlist`,
+    Boolean(
+      outboxWebhookHost &&
+        outboundAllowedHosts.some((host) => outboundPatternMatchesHostname(host, outboxWebhookHost))
+    ),
+    {
+      host: outboxWebhookHost,
+      keys: ["ENTERPRISE_AI_OUTBOX_WEBHOOK_URL", "ENTERPRISE_INTEGRATION_ALLOWED_HOSTS"]
     }
   );
 
