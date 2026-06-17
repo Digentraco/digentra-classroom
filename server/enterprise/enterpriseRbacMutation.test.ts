@@ -161,6 +161,30 @@ describe("enterprise RBAC mutation", () => {
     });
   });
 
+  it("updates role permissions from the authoritative base snapshot when file state is stale", async () => {
+    const stateRef = {
+      state: stateFile({
+        rolePermissions: []
+      })
+    };
+    const baseSnapshot = stateFile().snapshot;
+
+    const result = await runRolePermissionsUpdateWorkflow({
+      actor: actor(),
+      baseSnapshot,
+      dependencies: dependencies(stateRef),
+      request: {
+        role: "school_admin",
+        permissions: ["security.manage"]
+      }
+    });
+
+    expect(result.rolePermissions.find((item) => item.role === "school_admin")).toMatchObject({
+      permissions: ["security.manage"]
+    });
+    expect(stateRef.state.snapshot.rolePermissions.find((item) => item.role === "owner")).toBeDefined();
+  });
+
   it("keeps owner permissions locked", async () => {
     const stateRef = { state: stateFile() };
 
@@ -256,6 +280,33 @@ describe("enterprise RBAC mutation", () => {
       metadata: {
         roles: "school_admin,teacher"
       }
+    });
+  });
+
+  it("updates staff account roles from the authoritative base snapshot when file state is stale", async () => {
+    const stateRef = {
+      state: stateFile({
+        sessions: [],
+        teachers: []
+      })
+    };
+    const baseSnapshot = stateFile().snapshot;
+
+    const result = await runUserRolesUpdateWorkflow({
+      actor: actor(),
+      baseSnapshot,
+      dependencies: dependencies(stateRef),
+      request: {
+        userId: "teacher_unit",
+        roles: ["school_admin"]
+      }
+    });
+
+    expect(result.teachers[0].roles).toEqual(["school_admin"]);
+    expect(result.sessions[0].roles).toEqual(["school_admin"]);
+    expect(stateRef.state.snapshot.teachers[0]).toMatchObject({
+      id: "teacher_unit",
+      roles: ["school_admin"]
     });
   });
 

@@ -385,6 +385,104 @@ describe("enterprise IdP directory event lifecycle", () => {
     });
   });
 
+  it("upserts sync jobs from the authoritative base snapshot when file state is stale", async () => {
+    const actor = {
+      id: "admin_unit",
+      name: "Admin Unit",
+      tenantId: "tenant_unit"
+    };
+    let state: EnterpriseStateFile = {
+      auditLog: [],
+      schemaVersion: 1,
+      snapshot: {
+        idpDirectorySyncJobs: [],
+        tenant: {
+          id: "tenant_unit"
+        }
+      } as unknown as EnterpriseSnapshot,
+      updatedAt: now
+    };
+    const baseSnapshot = {
+      idpDirectorySyncJobs: [
+        job({
+          webhookEnabled: true,
+          webhookSecret: "existing-secret",
+          webhookSecretConfigured: true
+        })
+      ],
+      tenant: {
+        id: "tenant_unit"
+      }
+    } as unknown as EnterpriseSnapshot;
+
+    const result = await runIdentityProviderDirectorySyncJobUpsertWorkflow({
+      actor,
+      baseSnapshot,
+      dependencies: {
+        assertTenantScoped: (scopedActor, tenantId) => {
+          expect(scopedActor).toBe(actor);
+          if (tenantId) {
+            expect(tenantId).toBe(actor.tenantId);
+          }
+        },
+        createAuditLogEntry: (
+          auditActor,
+          action,
+          entityType,
+          entityId,
+          metadata
+        ): AuditLogEntry => ({
+          action,
+          actorId: auditActor.id,
+          actorName: auditActor.name,
+          actorRoles: ["school_admin"],
+          createdAt: now,
+          entityId,
+          entityType,
+          id: "audit_idp_job_base_snapshot",
+          metadata,
+          tenantId: auditActor.tenantId
+        }),
+        hashWebhookSecret: (secret) => `hash:${secret}`,
+        identityProviderDirectoryAdapterFromName: () => "google_workspace",
+        loadState: async () => state,
+        nextRosterSyncRunAt: () => "2026-06-16T12:00:00.000Z",
+        updateState: async (mutator) => {
+          state = mutator(state);
+          return state;
+        },
+        webhookSecretPreview: (secret) => `${secret.slice(0, 4)}...`
+      },
+      request: {
+        deprovisionMissingUsers: false,
+        enabled: true,
+        frequency: "daily",
+        id: "idp_job_unit",
+        mode: "apply",
+        providerName: "Google Workspace",
+        sampleUsers: [
+          {
+            email: "teacher@school.example",
+            status: "active"
+          }
+        ],
+        webhookEnabled: true
+      }
+    });
+
+    expect(result.idpDirectorySyncJobs[0]).toMatchObject({
+      id: "idp_job_unit",
+      providerName: "Google Workspace",
+      webhookEnabled: true,
+      webhookSecretConfigured: true,
+      webhookSecretHash: "hash:existing-secret"
+    });
+    expect(state.snapshot.idpDirectorySyncJobs[0]).toMatchObject({
+      id: "idp_job_unit",
+      webhookSecretHash: "hash:existing-secret"
+    });
+  });
+
   it("processes directory events and updates the source sync job", async () => {
     const actor = {
       id: "admin_unit",

@@ -244,10 +244,12 @@ export async function updateOrganizationUnit(
 
 export async function updateRolePermissions(
   input: UpdateRolePermissionsInput,
-  actor: EnterpriseActor
+  actor: EnterpriseActor,
+  baseSnapshot?: EnterpriseSnapshot
 ): Promise<EnterpriseSnapshot> {
   const snapshot = await runRolePermissionsUpdateWorkflow({
     actor,
+    baseSnapshot,
     dependencies: {
       createAuditLogEntry,
       updateState
@@ -259,10 +261,12 @@ export async function updateRolePermissions(
 
 export async function updateUserRoles(
   input: UpdateUserRolesInput,
-  actor: EnterpriseActor
+  actor: EnterpriseActor,
+  baseSnapshot?: EnterpriseSnapshot
 ): Promise<EnterpriseSnapshot> {
   const snapshot = await runUserRolesUpdateWorkflow({
     actor,
+    baseSnapshot,
     dependencies: {
       assertTenantScoped,
       createAuditLogEntry,

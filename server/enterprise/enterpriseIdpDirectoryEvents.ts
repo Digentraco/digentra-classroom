@@ -360,14 +360,16 @@ export async function runIdentityProviderDirectorySyncJobUpsertWorkflow<
   Actor extends IdentityProviderDirectorySyncJobWorkflowActor
 >(input: {
   actor: Actor;
+  baseSnapshot?: EnterpriseSnapshot;
   dependencies: IdentityProviderDirectorySyncJobWorkflowDependencies<Actor>;
   request: UpsertIdentityProviderDirectorySyncJobInput;
 }): Promise<EnterpriseSnapshot> {
   const currentState = await input.dependencies.loadState();
-  input.dependencies.assertTenantScoped(input.actor, currentState.snapshot.tenant.id);
+  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  input.dependencies.assertTenantScoped(input.actor, baselineSnapshot.tenant.id);
 
   const existingJob = input.request.id
-    ? currentState.snapshot.idpDirectorySyncJobs.find((job) => job.id === input.request.id)
+    ? baselineSnapshot.idpDirectorySyncJobs.find((job) => job.id === input.request.id)
     : undefined;
 
   if (input.request.id && !existingJob) {
@@ -381,8 +383,9 @@ export async function runIdentityProviderDirectorySyncJobUpsertWorkflow<
   ensureIdentityProviderDirectorySyncJobInput(input.request, existingJob);
 
   const state = await input.dependencies.updateState((stateToUpdate) => {
+    const liveSnapshot = input.baseSnapshot ?? stateToUpdate.snapshot;
     const latestExistingJob = input.request.id
-      ? stateToUpdate.snapshot.idpDirectorySyncJobs.find((job) => job.id === input.request.id)
+      ? liveSnapshot.idpDirectorySyncJobs.find((job) => job.id === input.request.id)
       : undefined;
 
     if (input.request.id && !latestExistingJob) {
@@ -415,7 +418,10 @@ export async function runIdentityProviderDirectorySyncJobUpsertWorkflow<
       ),
       existingJob: latestExistingJob,
       job,
-      state: stateToUpdate
+      state: {
+        ...stateToUpdate,
+        snapshot: liveSnapshot
+      }
     });
   });
 

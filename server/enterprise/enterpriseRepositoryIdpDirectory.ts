@@ -70,10 +70,12 @@ export async function runIdentityProviderDirectorySync(
 
 export async function upsertIdentityProviderDirectorySyncJob(
   input: UpsertIdentityProviderDirectorySyncJobInput,
-  actor: EnterpriseActor
+  actor: EnterpriseActor,
+  baseSnapshot?: EnterpriseSnapshot
 ): Promise<EnterpriseSnapshot> {
   const snapshot = await runIdentityProviderDirectorySyncJobUpsertWorkflow({
     actor,
+    baseSnapshot,
     dependencies: {
       assertTenantScoped,
       createAuditLogEntry,

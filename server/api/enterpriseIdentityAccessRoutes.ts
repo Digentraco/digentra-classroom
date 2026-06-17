@@ -89,7 +89,8 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
             role: role.data,
             permissions: parsed.data.permissions
           } as UpdateRolePermissionsInput,
-          actor
+          actor,
+          snapshot
         )
       });
     } catch (error) {
@@ -117,7 +118,8 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
             userId,
             roles: parsed.data.roles
           } as UpdateUserRolesInput,
-          actor
+          actor,
+          snapshot
         )
       });
     } catch (error) {
@@ -441,7 +443,8 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
         success: true,
         snapshot: await upsertIdentityProviderDirectorySyncJob(
           parsed.data as UpsertIdentityProviderDirectorySyncJobInput,
-          actor
+          actor,
+          snapshot
         )
       });
     } catch (error) {

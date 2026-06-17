@@ -99,16 +99,18 @@ function assertTargetStaffAccount(input: {
 
 export async function runUserRolesUpdateWorkflow<Actor extends RbacMutationActor>(input: {
   actor: Actor;
+  baseSnapshot?: EnterpriseSnapshot;
   dependencies: UserRolesUpdateWorkflowDependencies<Actor>;
   request: UpdateUserRolesInput;
 }): Promise<EnterpriseSnapshot> {
   const currentState = await input.dependencies.loadState();
-  const currentTeacher = currentState.snapshot.teachers.find(
+  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  const currentTeacher = baselineSnapshot.teachers.find(
     (item) => item.id === input.request.userId
   );
   assertTargetStaffAccount({
     request: input.request,
-    snapshot: currentState.snapshot
+    snapshot: baselineSnapshot
   });
 
   if (currentTeacher) {
@@ -116,12 +118,13 @@ export async function runUserRolesUpdateWorkflow<Actor extends RbacMutationActor
   }
 
   const state = await input.dependencies.updateState((stateToUpdate) => {
-    const liveTeacher = stateToUpdate.snapshot.teachers.find(
+    const liveSnapshot = input.baseSnapshot ?? stateToUpdate.snapshot;
+    const liveTeacher = liveSnapshot.teachers.find(
       (item) => item.id === input.request.userId
     );
     const target = assertTargetStaffAccount({
       request: input.request,
-      snapshot: stateToUpdate.snapshot
+      snapshot: liveSnapshot
     });
 
     if (liveTeacher) {
@@ -131,14 +134,14 @@ export async function runUserRolesUpdateWorkflow<Actor extends RbacMutationActor
     return {
       ...stateToUpdate,
       snapshot: {
-        ...stateToUpdate.snapshot,
+        ...liveSnapshot,
         user: target.isTenantOwner
           ? {
-              ...stateToUpdate.snapshot.user,
+              ...liveSnapshot.user,
               roles: target.roles
             }
-          : stateToUpdate.snapshot.user,
-        teachers: stateToUpdate.snapshot.teachers.map((item) =>
+          : liveSnapshot.user,
+        teachers: liveSnapshot.teachers.map((item) =>
           item.id === input.request.userId
             ? {
                 ...item,
@@ -146,7 +149,7 @@ export async function runUserRolesUpdateWorkflow<Actor extends RbacMutationActor
               }
             : item
         ),
-        sessions: stateToUpdate.snapshot.sessions.map((session) =>
+        sessions: liveSnapshot.sessions.map((session) =>
           session.userId === input.request.userId
             ? {
                 ...session,
@@ -175,12 +178,14 @@ export async function runRolePermissionsUpdateWorkflow<
   Actor extends RbacMutationActor
 >(input: {
   actor: Actor;
+  baseSnapshot?: EnterpriseSnapshot;
   dependencies: RolePermissionsUpdateWorkflowDependencies<Actor>;
   request: UpdateRolePermissionsInput;
 }): Promise<EnterpriseSnapshot> {
   const permissions = normalizedRolePermissions(input.request);
   const state = await input.dependencies.updateState((stateToUpdate) => {
-    const existingRolePermissions = stateToUpdate.snapshot.rolePermissions.find(
+    const liveSnapshot = input.baseSnapshot ?? stateToUpdate.snapshot;
+    const existingRolePermissions = liveSnapshot.rolePermissions.find(
       (item) => item.role === input.request.role
     );
 
@@ -195,8 +200,8 @@ export async function runRolePermissionsUpdateWorkflow<
     return {
       ...stateToUpdate,
       snapshot: {
-        ...stateToUpdate.snapshot,
-        rolePermissions: stateToUpdate.snapshot.rolePermissions.map((item) =>
+        ...liveSnapshot,
+        rolePermissions: liveSnapshot.rolePermissions.map((item) =>
           item.role === input.request.role
             ? {
                 ...item,
