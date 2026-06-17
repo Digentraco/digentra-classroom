@@ -7,6 +7,7 @@ import type {
   AuditLogEntry,
   EnterpriseSnapshot
 } from "../../src/features/enterprise/types";
+import type { GeneratedResource } from "../../src/features/resource-generation/types";
 
 const postgresReadModelMocks = vi.hoisted(() => ({
   getPostgresEnterpriseAuditLog: vi.fn(),
@@ -51,6 +52,35 @@ function postgresSnapshot(): EnterpriseSnapshot {
       activeStudents: 321,
       activeTeachers: 54,
       resourcesGeneratedThisMonth: 987
+    }
+  };
+}
+
+function postgresGeneratedResource(): GeneratedResource {
+  return {
+    id: "resource_postgres_authority",
+    title: "Postgres Runtime Resource",
+    gradeLevel: "Grade 8",
+    subject: "Science",
+    resourceType: "Quiz",
+    sections: [
+      {
+        heading: "Evidence",
+        body: "Loaded from PostgreSQL resource history."
+      }
+    ],
+    createdAt: "2026-06-17T12:00:00.000Z",
+    input: {
+      colorMode: "black_white",
+      detailLevel: "standard",
+      difficulty: "medium",
+      gradeLevel: "Grade 8",
+      includeAnswerKey: true,
+      questionCount: 5,
+      resourceType: "quiz",
+      subject: "science",
+      topic: "Postgres read-model authority",
+      visualStyle: "clean"
     }
   };
 }
@@ -128,5 +158,36 @@ describe("enterprise repository read models", () => {
     expect(report.summary.resourcesGenerated).toBe(987);
     expect(report.summary.activeStudents).toBe(321);
     expect(report.summary.auditEvents).toBe(1);
+  });
+
+  it("builds progress analytics from the authoritative Postgres snapshot", async () => {
+    postgresReadModelMocks.getPostgresEnterpriseSnapshot.mockResolvedValue({
+      ...postgresSnapshot(),
+      assignments: [],
+      classrooms: [],
+      studentSubmissions: []
+    });
+    const { getEnterpriseProgressAnalytics } = await import("./enterpriseRepositoryReadModels");
+
+    const analytics = await getEnterpriseProgressAnalytics();
+
+    expect(analytics.visibleAssignments).toBe(0);
+    expect(analytics.averageCompletionRate).toBe(0);
+    expect(analytics.classroomSummaries).toEqual([]);
+    expect(postgresReadModelMocks.getPostgresEnterpriseSnapshot).toHaveBeenCalledOnce();
+  });
+
+  it("reads generated resource history from the authoritative Postgres history", async () => {
+    const resource = postgresGeneratedResource();
+    postgresReadModelMocks.getPostgresGeneratedResourceHistory.mockResolvedValue([resource]);
+    const { getGeneratedResourceHistory } = await import("./enterpriseRepositoryReadModels");
+
+    const history = await getGeneratedResourceHistory({ limit: 250 });
+
+    expect(history).toEqual([resource]);
+    expect(postgresReadModelMocks.getPostgresGeneratedResourceHistory).toHaveBeenCalledWith(
+      expect.any(Object),
+      { limit: 100 }
+    );
   });
 });

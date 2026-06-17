@@ -21,7 +21,15 @@ describe("enterprise database readiness verifier", () => {
           name: "migration-concurrent-index-safety",
           status: "passed"
         }),
-        expect.objectContaining({ name: "migration-rls-coverage", status: "passed" })
+        expect.objectContaining({ name: "migration-rls-coverage", status: "passed" }),
+        expect.objectContaining({
+          details: expect.objectContaining({
+            requiredCollections: expect.any(Number),
+            requiredSingletons: 6
+          }),
+          name: "operational-record-coverage",
+          status: "passed"
+        })
       ])
     );
     expect(readiness.tenantScopedTables).toEqual(

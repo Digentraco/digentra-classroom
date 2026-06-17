@@ -65,6 +65,32 @@ describe("enterprise operational PostgreSQL records", () => {
         external_key: "tenantHealth",
         payload: { status: "healthy", score: 96 },
         record_type: "tenant_health"
+      },
+      {
+        external_key: "analytics",
+        payload: {
+          activeStudents: 444,
+          activeTeachers: 77,
+          approvalQueueCount: 9,
+          averageGenerationSeconds: 12,
+          byResourceType: [],
+          pdfExportsThisMonth: 33,
+          resourcesGeneratedThisMonth: 222
+        },
+        record_type: "analytics_snapshot"
+      },
+      {
+        external_key: "launchReadiness",
+        payload: {
+          blockers: 0,
+          checks: [],
+          completedRequiredSteps: 12,
+          generatedAt: "2026-06-17T12:00:00.000Z",
+          ready: true,
+          requiredSteps: 12,
+          warnings: 1
+        },
+        record_type: "launch_readiness"
       }
     ];
 
@@ -72,6 +98,17 @@ describe("enterprise operational PostgreSQL records", () => {
       adminNotifications: [
         { id: "notification_001", status: "unread", title: "Review roster" }
       ],
+      analytics: {
+        activeStudents: 444,
+        activeTeachers: 77,
+        resourcesGeneratedThisMonth: 222
+      },
+      launchReadiness: {
+        ready: true,
+        completedRequiredSteps: 12,
+        requiredSteps: 12,
+        warnings: 1
+      },
       tenantHealth: { status: "healthy", score: 96 }
     });
   });

@@ -53,6 +53,9 @@ in normal PostgreSQL first.
   checksum uniqueness, concurrent-index transaction safety, and
   row-level-security coverage for every tenant-scoped table before the
   enterprise readiness gate can pass.
+- `npm run db:verify` also enforces operational-record coverage for critical
+  PostgreSQL-backed read models, including analytics, launch readiness,
+  implementation summary, tenant health, and customer success singleton records.
 - `npm run db:verify:live` can apply local migrations, replay all migrations in
   an isolated restore-drill schema, run reverse migrations, and import the
   enterprise state twice to prove row counts remain idempotent.

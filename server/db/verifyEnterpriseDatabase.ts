@@ -19,6 +19,10 @@ import {
   buildGeneratedResourceMirrorRow,
   upsertResourceMirrorRow
 } from "../enterprise/enterprisePostgresLearningWrites";
+import {
+  OPERATIONAL_COLLECTION_DEFINITIONS,
+  OPERATIONAL_SINGLETON_DEFINITIONS
+} from "../enterprise/enterprisePostgresOperationalRecords";
 import type { AiSafetyEvaluation } from "../../src/features/enterprise/types";
 import type { GeneratedResource } from "../../src/features/resource-generation/types";
 
@@ -59,6 +63,34 @@ interface TableDefinition {
 const rootDir = process.cwd();
 const reportPath = path.join(rootDir, "work", "enterprise-database-readiness-report.json");
 const expectedMigrationNamePattern = /^(\d{3})_[a-z0-9_]+\.sql$/;
+const requiredOperationalCollectionFields = [
+  "adminNotifications",
+  "approvals",
+  "compliancePolicies",
+  "dataExports",
+  "dataSubjectRequests",
+  "enterpriseIncidents",
+  "idpDirectoryEventQueue",
+  "idpDirectorySyncJobs",
+  "implementationChecklist",
+  "launchWorkOrders",
+  "lmsSyncRuns",
+  "policyViolations",
+  "reportExports",
+  "reviewTasks",
+  "rosterImportIssueQueue",
+  "rosterImportRuns",
+  "rosterSyncJobs",
+  "ssoClaimMappings"
+];
+const requiredOperationalSingletonFields = [
+  "analytics",
+  "customerSuccessPlan",
+  "implementationSummary",
+  "launchReadiness",
+  "planUsage",
+  "tenantHealth"
+];
 
 function passed(
   name: string,
@@ -252,6 +284,35 @@ function checkRlsCoverage(
   });
 }
 
+function checkOperationalRecordCoverage(): ReadinessCheck {
+  const collectionFields = OPERATIONAL_COLLECTION_DEFINITIONS.map((definition) =>
+    String(definition.field)
+  );
+  const singletonFields = OPERATIONAL_SINGLETON_DEFINITIONS.map((definition) =>
+    String(definition.field)
+  );
+  const missingCollections = requiredOperationalCollectionFields.filter(
+    (field) => !collectionFields.includes(field)
+  );
+  const missingSingletons = requiredOperationalSingletonFields.filter(
+    (field) => !singletonFields.includes(field)
+  );
+
+  if (missingCollections.length || missingSingletons.length) {
+    return failed("operational-record-coverage", {
+      missingCollections,
+      missingSingletons
+    });
+  }
+
+  return passed("operational-record-coverage", {
+    collections: collectionFields.length,
+    requiredCollections: requiredOperationalCollectionFields.length,
+    requiredSingletons: requiredOperationalSingletonFields.length,
+    singletons: singletonFields.length
+  });
+}
+
 export async function buildStaticDatabaseReadiness(): Promise<StaticDatabaseReadiness> {
   const migrations = await loadMigrationFiles();
   const tableDefinitions = extractTableDefinitions(migrations);
@@ -263,7 +324,8 @@ export async function buildStaticDatabaseReadiness(): Promise<StaticDatabaseRead
       checkMigrationDownSql(migrations),
       checkMigrationChecksums(migrations),
       checkConcurrentIndexSafety(migrations),
-      checkRlsCoverage(migrations, tenantScopedTables)
+      checkRlsCoverage(migrations, tenantScopedTables),
+      checkOperationalRecordCoverage()
     ],
     migrationCount: migrations.length,
     tenantScopedTables
