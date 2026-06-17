@@ -1,4 +1,5 @@
 export interface DatabaseRuntimeConfigEnv {
+  DATABASE_MIGRATION_URL?: string;
   DATABASE_URL?: string;
   DATABASE_SSL?: string;
   DATABASE_SSL_REJECT_UNAUTHORIZED?: string;
@@ -91,4 +92,19 @@ export function loadDatabaseRuntimeConfig(
   }
 
   return config;
+}
+
+export function loadDatabaseMigrationConfig(
+  env: NodeJS.ProcessEnv & DatabaseRuntimeConfigEnv = process.env
+): DatabaseRuntimeConfig {
+  const migrationUrl = env.DATABASE_MIGRATION_URL?.trim() || env.DATABASE_URL?.trim();
+  const applicationName = env.DB_APPLICATION_NAME?.trim()
+    ? `${env.DB_APPLICATION_NAME.trim()}-migrate`
+    : "digentra-classroom-api-migrate";
+
+  return loadDatabaseRuntimeConfig({
+    ...env,
+    DATABASE_URL: migrationUrl,
+    DB_APPLICATION_NAME: applicationName
+  });
 }

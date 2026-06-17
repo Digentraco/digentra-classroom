@@ -18,6 +18,7 @@ const requiredDocumentedKeys = [
   "CORS_ALLOWED_ORIGINS",
   "DATABASE_SSL",
   "DATABASE_SSL_REJECT_UNAUTHORIZED",
+  "DATABASE_MIGRATION_URL",
   "DATABASE_URL",
   "DB_APPLICATION_NAME",
   "DB_CONNECTION_TIMEOUT_MS",
@@ -54,6 +55,7 @@ const productionRequiredKeys = [
   "CORS_ALLOWED_ORIGINS",
   "DATABASE_SSL",
   "DATABASE_SSL_REJECT_UNAUTHORIZED",
+  "DATABASE_MIGRATION_URL",
   "DATABASE_URL",
   "DB_MIGRATION_ROLE",
   "DB_OWNER_ROLE",
@@ -69,7 +71,7 @@ const productionRequiredKeys = [
   "REQUIRE_TENANT_HEADER"
 ];
 
-const secretKeys = new Set(["DATABASE_URL", "FAL_KEY", "OPENAI_API_KEY"]);
+const secretKeys = new Set(["DATABASE_MIGRATION_URL", "DATABASE_URL", "FAL_KEY", "OPENAI_API_KEY"]);
 const demoPublicIdentifiers = new Map([
   ["EXPO_PUBLIC_ENTERPRISE_ACTOR_ID", "user_001"],
   ["EXPO_PUBLIC_ENTERPRISE_TENANT_ID", "tenant_northview"]
@@ -306,6 +308,18 @@ function validateProductionPolicy(results, env, options) {
   );
   pushResult(
     results,
+    `${options.sourceName}-database-migration-url`,
+    `${options.sourceName} uses a production PostgreSQL migration URL`,
+    options.allowPlaceholders
+      ? isPlaceholder(env.DATABASE_MIGRATION_URL ?? "")
+      : isPostgresUrl(env.DATABASE_MIGRATION_URL ?? ""),
+    {
+      key: "DATABASE_MIGRATION_URL",
+      placeholderAllowed: options.allowPlaceholders
+    }
+  );
+  pushResult(
+    results,
     `${options.sourceName}-database-ssl`,
     `${options.sourceName} requires TLS database connections`,
     boolIsEnabled(env.DATABASE_SSL ?? "") && boolIsEnabled(env.DATABASE_SSL_REJECT_UNAUTHORIZED ?? ""),
@@ -319,10 +333,15 @@ function validateProductionPolicy(results, env, options) {
   const invalidRoleNames = roleKeys.filter((key) => !isDatabaseRoleName(roleValues[key]));
   const uniqueRoles = new Set(roleKeys.map((key) => roleValues[key]));
   const databaseUrlUsername = postgresUrlUsername(env.DATABASE_URL ?? "");
+  const migrationUrlUsername = postgresUrlUsername(env.DATABASE_MIGRATION_URL ?? "");
   const runtimeUrlMatches =
     options.allowPlaceholders && isPlaceholder(env.DATABASE_URL ?? "")
       ? true
       : databaseUrlUsername === roleValues.DB_RUNTIME_ROLE;
+  const migrationUrlMatches =
+    options.allowPlaceholders && isPlaceholder(env.DATABASE_MIGRATION_URL ?? "")
+      ? true
+      : migrationUrlUsername === roleValues.DB_MIGRATION_ROLE;
 
   pushResult(
     results,
@@ -351,6 +370,17 @@ function validateProductionPolicy(results, env, options) {
     {
       databaseUrlUsername,
       keys: ["DATABASE_URL", "DB_RUNTIME_ROLE"],
+      placeholderAllowed: options.allowPlaceholders
+    }
+  );
+  pushResult(
+    results,
+    `${options.sourceName}-database-migration-role-url`,
+    `${options.sourceName} binds DATABASE_MIGRATION_URL to the migration database role`,
+    migrationUrlMatches,
+    {
+      keys: ["DATABASE_MIGRATION_URL", "DB_MIGRATION_ROLE"],
+      migrationUrlUsername,
       placeholderAllowed: options.allowPlaceholders
     }
   );

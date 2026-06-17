@@ -8,6 +8,8 @@ in normal PostgreSQL first.
 ## Runtime
 
 - `DATABASE_URL` points at the primary PostgreSQL database.
+- `DATABASE_MIGRATION_URL` points at the migration credential and is used by
+  `npm run db:migrate` and live readiness migration checks when configured.
 - Local development can start PostgreSQL with `docker compose up -d postgres`.
 - `DATABASE_SSL=true` should be used for hosted production databases.
 - `DB_POOL_MAX`, timeouts, and `DB_APPLICATION_NAME` tune the Node API pool.
@@ -17,6 +19,8 @@ in normal PostgreSQL first.
   The runtime role must not be a superuser, must not have `BYPASSRLS` or
   `CREATEROLE`, and must not own tenant-scoped tables unless forced RLS is
   deliberately enabled.
+- Production role bootstrap and grant reconciliation live in
+  `server/db/production-role-bootstrap.sql`.
 - Migrations are applied with `npm run db:migrate`.
 - Migration status is checked with `npm run db:migrate:status`.
 - Database readiness is checked with `npm run db:verify`.
@@ -77,6 +81,11 @@ in normal PostgreSQL first.
   PostgreSQL backups must support a 15-minute RPO target, a 30-minute RTO
   target, monthly restore drills, immutable migration checksums, and a
   forward-only production rollback strategy.
+- `npm run db:verify` also enforces the production role bootstrap contract:
+  the SQL runbook must create distinct owner, migration, and runtime roles,
+  revoke public defaults, grant only runtime DML privileges to `digentra_app`,
+  and the migration runner must support `DATABASE_MIGRATION_URL` plus
+  `DB_OWNER_ROLE` ownership routing.
 - `npm run db:verify:live` can apply local migrations, replay all migrations in
   an isolated restore-drill schema, run reverse migrations, and import the
   enterprise state twice to prove row counts remain idempotent.

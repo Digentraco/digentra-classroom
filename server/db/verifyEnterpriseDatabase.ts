@@ -68,6 +68,9 @@ interface TableDefinition {
 const rootDir = process.cwd();
 const reportPath = path.join(rootDir, "work", "enterprise-database-readiness-report.json");
 const packageJsonPath = path.join(rootDir, "package.json");
+const databaseConfigPath = path.join(rootDir, "server", "db", "config.ts");
+const productionRoleBootstrapPath = path.join(rootDir, "server", "db", "production-role-bootstrap.sql");
+const migrationRunnerPath = path.join(rootDir, "server", "db", "migrate.ts");
 const productionReadinessPath = path.join(
   rootDir,
   "scripts",
@@ -85,6 +88,7 @@ const databaseOperationsRunbook = {
       "work/enterprise-database-readiness-report.json",
       "work/enterprise-production-readiness-report.json"
     ],
+    roleBootstrapSql: "server/db/production-role-bootstrap.sql",
     requiredLiveFlags: [
       "--require-live",
       "--apply-migrations",
@@ -253,6 +257,60 @@ async function readPackageScripts(): Promise<Record<string, string>> {
   );
 }
 
+async function checkProductionRoleBootstrapContract(): Promise<ReadinessCheck> {
+  const [bootstrapSql, databaseConfigSource, migrationRunnerSource] = await Promise.all([
+    fs.readFile(productionRoleBootstrapPath, "utf8"),
+    fs.readFile(databaseConfigPath, "utf8"),
+    fs.readFile(migrationRunnerPath, "utf8")
+  ]);
+  const compactSql = bootstrapSql.replace(/\s+/g, " ").trim();
+  const requiredSqlFragments = [
+    "CREATE ROLE digentra_owner",
+    "CREATE ROLE digentra_migrator",
+    "CREATE ROLE digentra_app",
+    "ALTER ROLE digentra_migrator LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS",
+    "ALTER ROLE digentra_app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS",
+    "GRANT CONNECT ON DATABASE digentra_classroom TO digentra_app, digentra_migrator",
+    "REVOKE ALL ON DATABASE digentra_classroom FROM PUBLIC",
+    "REVOKE CREATE ON SCHEMA public FROM PUBLIC",
+    "GRANT digentra_owner TO digentra_migrator",
+    "GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO digentra_app",
+    "ALTER DEFAULT PRIVILEGES FOR ROLE digentra_owner IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO digentra_app"
+  ];
+  const missingSqlFragments = requiredSqlFragments.filter(
+    (fragment) => !compactSql.includes(fragment)
+  );
+  const requiredRunnerFragments = [
+    "loadDatabaseMigrationConfig",
+    "DB_OWNER_ROLE",
+    "SET ROLE",
+    "RESET ROLE"
+  ];
+  const requiredConfigFragments = ["DATABASE_MIGRATION_URL", "loadDatabaseMigrationConfig"];
+  const missingRunnerFragments = requiredRunnerFragments.filter(
+    (fragment) => !migrationRunnerSource.includes(fragment)
+  );
+  const missingConfigFragments = requiredConfigFragments.filter(
+    (fragment) => !databaseConfigSource.includes(fragment)
+  );
+
+  if (missingSqlFragments.length || missingRunnerFragments.length || missingConfigFragments.length) {
+    return failed("production-role-bootstrap-contract", {
+      missingConfigFragments,
+      missingRunnerFragments,
+      missingSqlFragments,
+      roleBootstrapSql: databaseOperationsRunbook.evidence.roleBootstrapSql
+    });
+  }
+
+  return passed("production-role-bootstrap-contract", {
+    migrationRunnerUsesOwnerRole: true,
+    migrationUrlSupported: true,
+    roleBootstrapSql: databaseOperationsRunbook.evidence.roleBootstrapSql,
+    roles: ["digentra_app", "digentra_migrator", "digentra_owner"]
+  });
+}
+
 async function checkDatabaseOperationsRunbook(
   migrations: MigrationFile[]
 ): Promise<ReadinessCheck> {
@@ -312,6 +370,7 @@ async function checkDatabaseOperationsRunbook(
     evidenceReports: databaseOperationsRunbook.evidence.reports,
     liveCommand: databaseOperationsRunbook.evidence.liveCommand,
     productionGateCommand: databaseOperationsRunbook.evidence.productionGateCommand,
+    roleBootstrapSql: databaseOperationsRunbook.evidence.roleBootstrapSql,
     requiredProductionPostgresChecks:
       databaseOperationsRunbook.evidence.requiredProductionPostgresChecks,
     requiredLiveChecks: databaseOperationsRunbook.evidence.requiredLiveChecks,
@@ -537,6 +596,7 @@ export async function buildStaticDatabaseReadiness(): Promise<StaticDatabaseRead
       checkMigrationDownSql(migrations),
       checkMigrationChecksums(migrations),
       await checkDatabaseOperationsRunbook(migrations),
+      await checkProductionRoleBootstrapContract(),
       checkConcurrentIndexSafety(migrations),
       checkRlsCoverage(migrations, tenantScopedTables),
       checkOperationalRecordCoverage(),

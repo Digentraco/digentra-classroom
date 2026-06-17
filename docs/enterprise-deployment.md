@@ -27,6 +27,8 @@ Production deployments must satisfy `.env.production.example`:
 - `APP_ENV=production` and `NODE_ENV=production`
 - `ENTERPRISE_STATE_BACKEND=postgres`
 - `DATABASE_URL` supplied by the deployment secret manager
+- `DATABASE_MIGRATION_URL` supplied by the deployment secret manager for
+  migration jobs only
 - `DATABASE_SSL=true` and `DATABASE_SSL_REJECT_UNAUTHORIZED=true`
 - `DB_RUNTIME_ROLE`, `DB_MIGRATION_ROLE`, and `DB_OWNER_ROLE` are distinct
   PostgreSQL roles; `DATABASE_URL` must authenticate as `DB_RUNTIME_ROLE`
@@ -54,6 +56,8 @@ Production deployments must satisfy `.env.production.example`:
   the live database role check requires the connected runtime role to match
   `DB_RUNTIME_ROLE` and to be non-superuser, non-`BYPASSRLS`, non-`CREATEROLE`,
   and not an owner of tenant-scoped tables without forced RLS.
+- `server/db/production-role-bootstrap.sql` is the idempotent PostgreSQL role and
+  grant runbook for `DB_OWNER_ROLE`, `DB_MIGRATION_ROLE`, and `DB_RUNTIME_ROLE`.
 - `npm run smoke:enterprise-config` proves production boot fails for unsafe
   config, validates CORS/security headers, and verifies demo-session bootstrap is
   blocked in production.

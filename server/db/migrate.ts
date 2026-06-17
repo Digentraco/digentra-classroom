@@ -1,12 +1,13 @@
 import { performance } from "perf_hooks";
 import { Pool, PoolClient } from "pg";
+import { loadDatabaseMigrationConfig } from "./config";
 import {
   loadMigrationFiles,
   MigrationFile
 } from "./migrationFiles";
 import {
   closePostgresPool,
-  getPostgresPool
+  createPostgresPool
 } from "./pool";
 
 interface AppliedMigration {
@@ -20,6 +21,32 @@ interface MigrationRunResult {
 }
 
 const migrationLockKey = "digentra_classroom_enterprise_migrations";
+const roleNamePattern = /^[a-z_][a-z0-9_]{2,62}$/;
+
+function sqlIdentifier(value: string): string {
+  if (!roleNamePattern.test(value)) {
+    throw new Error("DB_OWNER_ROLE must be a valid PostgreSQL role identifier.");
+  }
+
+  return `"${value.replace(/"/g, '""')}"`;
+}
+
+async function maybeSetMigrationOwnerRole(client: PoolClient): Promise<boolean> {
+  const ownerRole = process.env.DB_OWNER_ROLE?.trim();
+
+  if (!ownerRole) {
+    return false;
+  }
+
+  const currentRole = await client.query<{ current_user: string }>("SELECT current_user");
+
+  if (currentRole.rows[0]?.current_user === ownerRole) {
+    return false;
+  }
+
+  await client.query(`SET ROLE ${sqlIdentifier(ownerRole)}`);
+  return true;
+}
 
 async function ensureMigrationTable(client: PoolClient): Promise<void> {
   await client.query(`
@@ -75,16 +102,33 @@ async function withMigrationLock<T>(
   callback: (client: PoolClient) => Promise<T>
 ): Promise<T> {
   const client = await pool.connect();
+  let ownerRoleSet = false;
 
   try {
     await client.query("SELECT pg_advisory_lock(hashtext($1))", [migrationLockKey]);
+    ownerRoleSet = await maybeSetMigrationOwnerRole(client);
     await ensureMigrationTable(client);
     return await callback(client);
   } finally {
+    if (ownerRoleSet) {
+      await client.query("RESET ROLE").catch(() => {
+        // Keep the original migration error if one exists.
+      });
+    }
     await client.query("SELECT pg_advisory_unlock(hashtext($1))", [migrationLockKey]).catch(() => {
       // The connection is being released anyway; keep the original error if one exists.
     });
     client.release();
+  }
+}
+
+async function withDefaultMigrationPool<T>(callback: (pool: Pool) => Promise<T>): Promise<T> {
+  const pool = createPostgresPool(loadDatabaseMigrationConfig());
+
+  try {
+    return await callback(pool);
+  } finally {
+    await pool.end();
   }
 }
 
@@ -103,52 +147,56 @@ function assertNoChecksumDrift(
   }
 }
 
-export async function migrateToLatest(pool = getPostgresPool()): Promise<MigrationRunResult> {
+export async function migrateToLatest(pool?: Pool): Promise<MigrationRunResult> {
   const migrations = await loadMigrationFiles();
+  const run = async (activePool: Pool) =>
+    withMigrationLock(activePool, async (client) => {
+      const applied = await loadAppliedMigrations(client);
+      assertNoChecksumDrift(migrations, applied);
 
-  return withMigrationLock(pool, async (client) => {
-    const applied = await loadAppliedMigrations(client);
-    assertNoChecksumDrift(migrations, applied);
+      const result: MigrationRunResult = {
+        applied: [],
+        skipped: []
+      };
 
-    const result: MigrationRunResult = {
-      applied: [],
-      skipped: []
-    };
+      for (const migration of migrations) {
+        if (applied.has(migration.name)) {
+          result.skipped.push(migration.name);
+          continue;
+        }
 
-    for (const migration of migrations) {
-      if (applied.has(migration.name)) {
-        result.skipped.push(migration.name);
-        continue;
+        const executionMs = await runMigrationSql(client, migration, "up");
+        await client.query(
+          `
+            INSERT INTO enterprise_schema_migrations (name, checksum, execution_ms)
+            VALUES ($1, $2, $3)
+          `,
+          [migration.name, migration.checksum, executionMs]
+        );
+        result.applied.push(migration.name);
       }
 
-      const executionMs = await runMigrationSql(client, migration, "up");
-      await client.query(
-        `
-          INSERT INTO enterprise_schema_migrations (name, checksum, execution_ms)
-          VALUES ($1, $2, $3)
-        `,
-        [migration.name, migration.checksum, executionMs]
-      );
-      result.applied.push(migration.name);
-    }
+      return result;
+    });
 
-    return result;
-  });
+  return pool ? run(pool) : withDefaultMigrationPool(run);
 }
 
-export async function migrationStatus(pool = getPostgresPool()) {
+export async function migrationStatus(pool?: Pool) {
   const migrations = await loadMigrationFiles();
+  const run = async (activePool: Pool) =>
+    withMigrationLock(activePool, async (client) => {
+      const applied = await loadAppliedMigrations(client);
+      assertNoChecksumDrift(migrations, applied);
 
-  return withMigrationLock(pool, async (client) => {
-    const applied = await loadAppliedMigrations(client);
-    assertNoChecksumDrift(migrations, applied);
+      return migrations.map((migration) => ({
+        checksum: migration.checksum,
+        name: migration.name,
+        status: applied.has(migration.name) ? "applied" : "pending"
+      }));
+    });
 
-    return migrations.map((migration) => ({
-      checksum: migration.checksum,
-      name: migration.name,
-      status: applied.has(migration.name) ? "applied" : "pending"
-    }));
-  });
+  return pool ? run(pool) : withDefaultMigrationPool(run);
 }
 
 async function main(): Promise<void> {

@@ -16,6 +16,7 @@ describe("enterprise database readiness verifier", () => {
             backupPolicy: "managed-postgres-pitr-plus-daily-logical-backup",
             liveCommand: "npm run db:verify:live",
             productionGateCommand: "npm run verify:enterprise:postgres",
+            roleBootstrapSql: "server/db/production-role-bootstrap.sql",
             requiredProductionPostgresChecks: expect.arrayContaining([
               "enterprise-ai-provider-governance-postgres-smoke",
               "enterprise-ai-ledger-postgres-smoke",
@@ -37,6 +38,16 @@ describe("enterprise database readiness verifier", () => {
             rtoMinutes: 30
           }),
           name: "database-operations-runbook",
+          status: "passed"
+        }),
+        expect.objectContaining({
+          details: expect.objectContaining({
+            migrationRunnerUsesOwnerRole: true,
+            migrationUrlSupported: true,
+            roleBootstrapSql: "server/db/production-role-bootstrap.sql",
+            roles: expect.arrayContaining(["digentra_app", "digentra_migrator", "digentra_owner"])
+          }),
+          name: "production-role-bootstrap-contract",
           status: "passed"
         }),
         expect.objectContaining({
