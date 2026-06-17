@@ -137,7 +137,8 @@ export function registerEnterpriseOverviewRoutes(app: Express) {
         success: true,
         result: await createRiskRemediationPlan(
           parsed.data as CreateRiskRemediationPlanInput,
-          actor
+          actor,
+          snapshot
         )
       });
     } catch (error) {

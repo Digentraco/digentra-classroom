@@ -319,10 +319,12 @@ export async function hardenEnterpriseIdpDirectoryReadiness(
 
 export async function createRiskRemediationPlan(
   input: CreateRiskRemediationPlanInput,
-  actor: EnterpriseActor
+  actor: EnterpriseActor,
+  baseSnapshot?: EnterpriseSnapshot
 ): Promise<CreateRiskRemediationPlanResult> {
   const result = await runRiskRemediationPlanCreationWorkflow({
     actor,
+    baseSnapshot,
     dependencies: {
       buildEnterpriseRiskRegister,
       createAuditLogEntry,

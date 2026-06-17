@@ -5,7 +5,8 @@ import type {
   AuditAction,
   AuditLogEntry,
   EnterpriseRiskItem,
-  EnterpriseRiskRegister
+  EnterpriseRiskRegister,
+  EnterpriseSnapshot
 } from "../../src/features/enterprise/types";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
 import {
@@ -356,6 +357,56 @@ describe("enterprise risk remediation", () => {
       notificationsCreated: 0,
       selectedRiskCount: 1
     });
+  });
+
+  it("creates plans from the authoritative base snapshot when file state is stale", async () => {
+    const actor = { id: "user_owner", name: "Owner", tenantId: "tenant_unit" };
+    const staleState = createStateFile();
+    const baseSnapshot = {
+      ...staleState.snapshot,
+      adminNotifications: [notification({ id: "notification_base" })]
+    } as EnterpriseSnapshot;
+    const observedSnapshots: EnterpriseSnapshot[] = [];
+    let state = staleState;
+
+    const result = await runRiskRemediationPlanCreationWorkflow({
+      actor,
+      baseSnapshot,
+      dependencies: {
+        buildEnterpriseRiskRegister: (snapshot) => {
+          observedSnapshots.push(snapshot);
+          return register([risk()]);
+        },
+        createAuditLogEntry: (auditActor, action, entityType, entityId, metadata) =>
+          auditEntry({
+            action,
+            actor: auditActor,
+            entityId,
+            entityType,
+            metadata
+          }),
+        updateState: async (mutator) => {
+          state = mutator(state);
+          return state;
+        }
+      },
+      request: { notifyOwners: true }
+    });
+
+    expect(observedSnapshots[0].adminNotifications.map((item) => item.id)).toEqual([
+      "notification_base"
+    ]);
+    expect(result.plan).toMatchObject({
+      notificationsCreated: 0,
+      selectedRiskCount: 1
+    });
+    expect(result.plan.actions[0]).toMatchObject({
+      notificationId: "notification_base",
+      riskId: "risk_unit"
+    });
+    expect(state.snapshot.adminNotifications.map((item) => item.id)).toEqual([
+      "notification_base"
+    ]);
   });
 
   it("reconstructs the latest remediation plan from audit evidence", () => {

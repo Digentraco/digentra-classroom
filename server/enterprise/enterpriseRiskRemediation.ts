@@ -295,15 +295,17 @@ export async function runRiskRemediationPlanCreationWorkflow<
   Actor extends EnterpriseRiskRemediationActor
 >(input: {
   actor: Actor;
+  baseSnapshot?: EnterpriseSnapshot;
   dependencies: RiskRemediationPlanCreationWorkflowDependencies<Actor>;
   request: CreateRiskRemediationPlanInput;
 }): Promise<CreateRiskRemediationPlanResult> {
   let plan: CreateRiskRemediationPlanResult["plan"] | undefined;
 
   const state = await input.dependencies.updateState((stateToUpdate) => {
-    const register = input.dependencies.buildEnterpriseRiskRegister(stateToUpdate.snapshot);
+    const liveSnapshot = input.baseSnapshot ?? stateToUpdate.snapshot;
+    const register = input.dependencies.buildEnterpriseRiskRegister(liveSnapshot);
     const artifacts = buildRiskRemediationPlanCreationArtifacts({
-      snapshot: stateToUpdate.snapshot,
+      snapshot: liveSnapshot,
       actor: input.actor,
       planInput: input.request,
       register
@@ -314,14 +316,14 @@ export async function runRiskRemediationPlanCreationWorkflow<
       ...stateToUpdate,
       snapshot: applyRiskRemediationPlanCreationSnapshotPatch({
         notifications: artifacts.notifications,
-        snapshot: stateToUpdate.snapshot
+        snapshot: liveSnapshot
       }),
       auditLog: [
         input.dependencies.createAuditLogEntry(
           input.actor,
           "risk.remediation_plan.created",
           "enterprise",
-          stateToUpdate.snapshot.tenant.id,
+          liveSnapshot.tenant.id,
           riskRemediationPlanCreatedAuditMetadata({
             notificationsCreated: artifacts.notifications.length,
             plan: artifacts.plan,

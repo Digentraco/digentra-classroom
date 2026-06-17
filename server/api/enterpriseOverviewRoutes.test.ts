@@ -286,6 +286,46 @@ describe("enterprise overview resource routes", () => {
     });
   });
 
+  it("passes the authoritative route snapshot into risk remediation plan creation", async () => {
+    const snapshot = {
+      adminNotifications: [{ id: "notification_existing" }],
+      tenant: { id: "tenant_northview" }
+    };
+    const result = {
+      plan: { id: "risk_plan" },
+      snapshot
+    };
+    vi.mocked(getEnterpriseSnapshot).mockResolvedValue(snapshot as never);
+    vi.mocked(repositoryMocks.createRiskRemediationPlan).mockResolvedValue(result as never);
+    const handler = createRegisteredPostHandler("/api/enterprise/risk-register/remediation-plan");
+    const request = createMockPostRequest({
+      includeWatchItems: true,
+      note: "Prepare remediation packet.",
+      notifyOwners: true
+    });
+    const { json, response, status } = createMockResponse(request);
+
+    await handler(request, response);
+
+    expect(status).toHaveBeenCalledWith(201);
+    expect(repositoryMocks.createRiskRemediationPlan).toHaveBeenCalledWith(
+      {
+        includeWatchItems: true,
+        note: "Prepare remediation packet.",
+        notifyOwners: true
+      },
+      expect.objectContaining({
+        id: "user_001",
+        tenantId: "tenant_northview"
+      }),
+      snapshot
+    );
+    expect(json).toHaveBeenCalledWith({
+      success: true,
+      result
+    });
+  });
+
   it("passes the authoritative route snapshot into launch approval work-order creation", async () => {
     const snapshot = {
       launchWorkOrders: [{ id: "work_order_existing" }],
