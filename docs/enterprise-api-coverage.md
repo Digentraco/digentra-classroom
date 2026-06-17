@@ -2,7 +2,7 @@
 
 Generated from `server/api` route registrations and enterprise/resource client calls.
 
-- Server endpoints: 119
+- Server endpoints: 123
 - Client references matched: 114
 - Unknown client references: 0
 
@@ -16,7 +16,11 @@ Generated from `server/api` route registrations and enterprise/resource client c
 | PATCH | `/api/enterprise/admin-notifications/:id` | `patchApiEnterpriseAdminNotificationsById` | Enterprise | 1 | `server/api/enterpriseRosterRoutes.ts:203` |
 | POST | `/api/enterprise/adoption/readiness-hardening` | `postApiEnterpriseAdoptionReadinessHardening` | Launch Operations | 1 | `server/api/enterpriseOverviewRoutes.ts:317` |
 | GET | `/api/enterprise/ai-safety/evaluations` | `getApiEnterpriseAiSafetyEvaluations` | AI Operations | 1 | `server/api/enterpriseLearningOperationsRoutes.ts:199` |
-| POST | `/api/enterprise/ai/jobs` | `postApiEnterpriseAiJobs` | AI Operations | 1 | `server/api/enterpriseAiRoutes.ts:21` |
+| GET | `/api/enterprise/ai/jobs` | `getApiEnterpriseAiJobs` | AI Operations | 1 | `server/api/enterpriseAiRoutes.ts:103` |
+| POST | `/api/enterprise/ai/jobs` | `postApiEnterpriseAiJobs` | AI Operations | 0 | `server/api/enterpriseAiRoutes.ts:136` |
+| GET | `/api/enterprise/ai/jobs/:id` | `getApiEnterpriseAiJobsById` | AI Operations | 0 | `server/api/enterpriseAiRoutes.ts:122` |
+| GET | `/api/enterprise/ai/model-configs` | `getApiEnterpriseAiModelConfigs` | AI Operations | 0 | `server/api/enterpriseAiRoutes.ts:59` |
+| PUT | `/api/enterprise/ai/model-configs` | `putApiEnterpriseAiModelConfigs` | AI Operations | 0 | `server/api/enterpriseAiRoutes.ts:79` |
 | GET | `/api/enterprise/analytics` | `getApiEnterpriseAnalytics` | Enterprise | 0 | `server/api/enterpriseOverviewRoutes.ts:78` |
 | POST | `/api/enterprise/approvals` | `postApiEnterpriseApprovals` | Learning Operations | 1 | `server/api/enterpriseLearningOperationsRoutes.ts:566` |
 | POST | `/api/enterprise/approvals/:id/status` | `postApiEnterpriseApprovalsByIdStatus` | Learning Operations | 1 | `server/api/enterpriseTemplateRoutes.ts:229` |
@@ -123,7 +127,7 @@ Generated from `server/api` route registrations and enterprise/resource client c
 | POST | `/api/enterprise/templates/:id/versions` | `postApiEnterpriseTemplatesByIdVersions` | Learning Operations | 1 | `server/api/enterpriseTemplateRoutes.ts:103` |
 | POST | `/api/enterprise/users/:userId/deprovision` | `postApiEnterpriseUsersByUserIdDeprovision` | Identity and Access | 1 | `server/api/enterpriseIdentityAccessRoutes.ts:205` |
 | POST | `/api/enterprise/workspace-mode` | `postApiEnterpriseWorkspaceMode` | Enterprise | 1 | `server/api/enterpriseGovernanceRoutes.ts:61` |
-| POST | `/api/generate-resource` | `postApiGenerateResource` | Resource Generation | 1 | `server/api/resourceGenerationRoutes.ts:50` |
+| POST | `/api/generate-resource` | `postApiGenerateResource` | Resource Generation | 1 | `server/api/resourceGenerationRoutes.ts:96` |
 | GET | `/health` | `getHealth` | Operations | 0 | `server/api/generate-resource.ts:48` |
 | GET | `/metrics` | `getMetrics` | Enterprise | 0 | `server/api/generate-resource.ts:52` |
 | GET | `/ready` | `getReady` | Operations | 0 | `server/api/generate-resource.ts:65` |

@@ -1,10 +1,37 @@
 import type { Express, Request, Response } from "express";
 import { z } from "zod";
-import { sendRouteError, sendValidationError } from "./enterpriseRouteUtils";
+import {
+  queryParam,
+  routeParam,
+  sendRouteError,
+  sendValidationError
+} from "./enterpriseRouteUtils";
 import { getEnterpriseActorWithPermission } from "../enterprise/authorization";
 import { getEnterpriseSnapshot } from "../enterprise/enterpriseRepository";
 import { submitEnterpriseAiGenerationJob } from "../ai/aiJobPipeline";
-import type { SubmitEnterpriseAiJobInput } from "../../src/features/enterprise/enterpriseAiJobs";
+import {
+  getAiGenerationJob,
+  listAiGenerationJobs,
+  listAiModelConfigs,
+  upsertEnterpriseAiModelConfig
+} from "../ai/aiJobRepository";
+import type {
+  EnterpriseAiJobModality,
+  EnterpriseAiProviderKey,
+  SubmitEnterpriseAiJobInput,
+  UpsertEnterpriseAiModelConfigInput
+} from "../../src/features/enterprise/enterpriseAiJobs";
+
+const aiModalities = ["text", "image", "video", "audio", "multimodal", "embedding"] as const;
+const aiProviderKeys = ["openai", "fal"] as const;
+
+function isAiModality(value: string | undefined): value is EnterpriseAiJobModality {
+  return Boolean(value && aiModalities.includes(value as EnterpriseAiJobModality));
+}
+
+function isAiProviderKey(value: string | undefined): value is EnterpriseAiProviderKey {
+  return Boolean(value && aiProviderKeys.includes(value as EnterpriseAiProviderKey));
+}
 
 const aiJobInputSchema = z.object({
   providerKey: z.enum(["openai", "fal"]).optional(),
@@ -17,7 +44,95 @@ const aiJobInputSchema = z.object({
   webhookUrl: z.string().trim().url().optional()
 });
 
+const aiModelConfigSchema = z.object({
+  providerKey: z.enum(["openai", "fal"]),
+  modelId: z.string().trim().min(1).max(240),
+  displayName: z.string().trim().min(1).max(240),
+  modality: z.enum(["text", "image", "video", "audio", "multimodal", "embedding"]),
+  status: z.enum(["sandbox", "approved", "disabled"]).optional(),
+  capabilities: z.record(z.string().trim().min(1).max(120), z.unknown()).optional(),
+  safetyPolicy: z.record(z.string().trim().min(1).max(120), z.unknown()).optional(),
+  costPolicy: z.record(z.string().trim().min(1).max(120), z.unknown()).optional()
+});
+
 export function registerEnterpriseAiRoutes(app: Express) {
+  app.get("/api/enterprise/ai/model-configs", async (request: Request, response: Response) => {
+    try {
+      const snapshot = await getEnterpriseSnapshot();
+      const actor = getEnterpriseActorWithPermission(snapshot, request, "enterprise.read");
+      const providerKey = queryParam(request.query.providerKey);
+      const modality = queryParam(request.query.modality);
+
+      response.json({
+        success: true,
+        modelConfigs: await listAiModelConfigs({
+          modality: isAiModality(modality) ? modality : undefined,
+          providerKey: isAiProviderKey(providerKey) ? providerKey : undefined,
+          tenantExternalKey: actor.tenantId
+        })
+      });
+    } catch (error) {
+      sendRouteError(response, error);
+    }
+  });
+
+  app.put("/api/enterprise/ai/model-configs", async (request: Request, response: Response) => {
+    const parsed = aiModelConfigSchema.safeParse(request.body ?? {});
+
+    if (!parsed.success) {
+      sendValidationError(response, parsed.error);
+      return;
+    }
+
+    try {
+      const snapshot = await getEnterpriseSnapshot();
+      const actor = getEnterpriseActorWithPermission(snapshot, request, "security.manage");
+
+      response.json({
+        success: true,
+        modelConfig: await upsertEnterpriseAiModelConfig({
+          ...(parsed.data as UpsertEnterpriseAiModelConfigInput),
+          tenantExternalKey: actor.tenantId
+        })
+      });
+    } catch (error) {
+      sendRouteError(response, error);
+    }
+  });
+
+  app.get("/api/enterprise/ai/jobs", async (request: Request, response: Response) => {
+    try {
+      const snapshot = await getEnterpriseSnapshot();
+      const actor = getEnterpriseActorWithPermission(snapshot, request, "resource.generate");
+      const limitParam = queryParam(request.query.limit);
+      const requestedLimit = limitParam ? Number(limitParam) : undefined;
+
+      response.json({
+        success: true,
+        jobs: await listAiGenerationJobs({
+          limit: Number.isFinite(requestedLimit) ? requestedLimit : undefined,
+          tenantExternalKey: actor.tenantId
+        })
+      });
+    } catch (error) {
+      sendRouteError(response, error);
+    }
+  });
+
+  app.get("/api/enterprise/ai/jobs/:id", async (request: Request, response: Response) => {
+    try {
+      const snapshot = await getEnterpriseSnapshot();
+      const actor = getEnterpriseActorWithPermission(snapshot, request, "resource.generate");
+
+      response.json({
+        success: true,
+        job: await getAiGenerationJob(actor.tenantId, routeParam(request.params.id))
+      });
+    } catch (error) {
+      sendRouteError(response, error);
+    }
+  });
+
   app.post("/api/enterprise/ai/jobs", async (request: Request, response: Response) => {
     const parsed = aiJobInputSchema.safeParse(request.body ?? {});
 

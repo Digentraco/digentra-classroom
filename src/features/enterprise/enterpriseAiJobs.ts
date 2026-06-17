@@ -15,6 +15,34 @@ export type EnterpriseAiJobModality =
   | "multimodal"
   | "embedding";
 
+export type EnterpriseAiModelConfigStatus = "sandbox" | "approved" | "disabled";
+
+export interface EnterpriseAiModelConfig {
+  id: string;
+  tenantId?: string;
+  providerKey: EnterpriseAiProviderKey;
+  modelId: string;
+  displayName: string;
+  modality: EnterpriseAiJobModality;
+  status: EnterpriseAiModelConfigStatus;
+  capabilities: Record<string, unknown>;
+  safetyPolicy: Record<string, unknown>;
+  costPolicy: Record<string, unknown>;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface UpsertEnterpriseAiModelConfigInput {
+  providerKey: EnterpriseAiProviderKey;
+  modelId: string;
+  displayName: string;
+  modality: EnterpriseAiJobModality;
+  status?: EnterpriseAiModelConfigStatus;
+  capabilities?: Record<string, unknown>;
+  safetyPolicy?: Record<string, unknown>;
+  costPolicy?: Record<string, unknown>;
+}
+
 export interface SubmitEnterpriseAiJobInput {
   providerKey?: EnterpriseAiProviderKey;
   modelId: string;

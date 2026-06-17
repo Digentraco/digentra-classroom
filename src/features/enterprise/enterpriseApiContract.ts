@@ -68,9 +68,41 @@ export const ENTERPRISE_API_ENDPOINTS = [
   },
   {
     "clientReferenceCount": 1,
+    "method": "GET",
+    "operationId": "getApiEnterpriseAiJobs",
+    "path": "/api/enterprise/ai/jobs",
+    "source": "server/api/enterpriseAiRoutes.ts",
+    "tag": "AI Operations"
+  },
+  {
+    "clientReferenceCount": 0,
     "method": "POST",
     "operationId": "postApiEnterpriseAiJobs",
     "path": "/api/enterprise/ai/jobs",
+    "source": "server/api/enterpriseAiRoutes.ts",
+    "tag": "AI Operations"
+  },
+  {
+    "clientReferenceCount": 0,
+    "method": "GET",
+    "operationId": "getApiEnterpriseAiJobsById",
+    "path": "/api/enterprise/ai/jobs/:id",
+    "source": "server/api/enterpriseAiRoutes.ts",
+    "tag": "AI Operations"
+  },
+  {
+    "clientReferenceCount": 0,
+    "method": "GET",
+    "operationId": "getApiEnterpriseAiModelConfigs",
+    "path": "/api/enterprise/ai/model-configs",
+    "source": "server/api/enterpriseAiRoutes.ts",
+    "tag": "AI Operations"
+  },
+  {
+    "clientReferenceCount": 0,
+    "method": "PUT",
+    "operationId": "putApiEnterpriseAiModelConfigs",
+    "path": "/api/enterprise/ai/model-configs",
     "source": "server/api/enterpriseAiRoutes.ts",
     "tag": "AI Operations"
   },

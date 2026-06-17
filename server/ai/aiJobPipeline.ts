@@ -1,6 +1,7 @@
 import { createHash } from "crypto";
 import type { EnterpriseActor } from "../enterprise/enterpriseActor";
 import {
+  completeAiGenerationJob,
   createQueuedAiGenerationJob,
   markAiGenerationJobFailed,
   markAiGenerationJobSubmitted
@@ -19,6 +20,17 @@ export interface SubmitEnterpriseAiGenerationJobOptions {
   registry?: AiProviderRegistry;
 }
 
+export interface RunSynchronousEnterpriseAiJobOutput<Value> {
+  costCents?: number;
+  raw?: unknown;
+  value: Value;
+}
+
+export interface RunSynchronousEnterpriseAiJobResult<Value> {
+  job: SubmitEnterpriseAiJobResult["job"];
+  value: Value;
+}
+
 function promptHash(input: SubmitEnterpriseAiJobInput): string {
   return createHash("sha256")
     .update(
@@ -31,6 +43,43 @@ function promptHash(input: SubmitEnterpriseAiJobInput): string {
       })
     )
     .digest("hex");
+}
+
+export async function runSynchronousEnterpriseAiGenerationJob<Value>(
+  input: SubmitEnterpriseAiJobInput,
+  actor: EnterpriseActor,
+  executor: () => Promise<RunSynchronousEnterpriseAiJobOutput<Value>>
+): Promise<RunSynchronousEnterpriseAiJobResult<Value>> {
+  const startedAt = Date.now();
+  const providerKey = (input.providerKey ?? "openai") as AiProviderKey;
+  const job = await createQueuedAiGenerationJob({
+    ...input,
+    providerKey,
+    promptHash: promptHash(input),
+    requestedByExternalKey: actor.id,
+    tenantExternalKey: actor.tenantId
+  });
+
+  try {
+    const output = await executor();
+    const completedJob = await completeAiGenerationJob(job.id, {
+      costCents: output.costCents,
+      data: output.value,
+      externalRequestId: job.externalRequestId ?? job.id,
+      latencyMs: Date.now() - startedAt,
+      providerKey,
+      raw: output.raw ?? output.value,
+      status: "succeeded"
+    });
+
+    return {
+      job: completedJob,
+      value: output.value
+    };
+  } catch (error) {
+    await markAiGenerationJobFailed(job.id, error);
+    throw error;
+  }
 }
 
 export async function submitEnterpriseAiGenerationJob(

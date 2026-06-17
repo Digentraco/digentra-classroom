@@ -234,6 +234,12 @@ const gates = [
     name: "template-assignment-lineage",
     script: "smoke:enterprise-template-assignment-lineage",
     title: "Template assignment lineage and LMS sync"
+  },
+  {
+    category: "ai-governance",
+    name: "ai-ledger",
+    script: "smoke:enterprise-ai-ledger",
+    title: "AI provider model registry and generation ledger"
   }
 ];
 

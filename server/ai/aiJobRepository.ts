@@ -10,6 +10,8 @@ import type {
 } from "./providers/types";
 import type {
   EnterpriseAiJob,
+  EnterpriseAiModelConfig,
+  UpsertEnterpriseAiModelConfigInput,
   SubmitEnterpriseAiJobInput
 } from "../../src/features/enterprise/enterpriseAiJobs";
 
@@ -46,9 +48,39 @@ interface AiJobRow {
   completed_at: Date | string | null;
 }
 
+interface AiModelConfigRow {
+  id: string;
+  tenant_external_key: string | null;
+  provider_key: AiProviderKey;
+  model_id: string;
+  display_name: string;
+  modality: AiModality;
+  status: EnterpriseAiModelConfig["status"];
+  capabilities: unknown;
+  safety_policy: unknown;
+  cost_policy: unknown;
+  created_at: Date | string;
+  updated_at: Date | string;
+}
+
 export interface CreateQueuedAiJobInput extends SubmitEnterpriseAiJobInput {
   promptHash?: string;
   requestedByExternalKey?: string;
+  tenantExternalKey: string;
+}
+
+export interface ListAiGenerationJobsInput {
+  limit?: number;
+  tenantExternalKey: string;
+}
+
+export interface ListAiModelConfigsInput {
+  modality?: AiModality;
+  providerKey?: AiProviderKey;
+  tenantExternalKey: string;
+}
+
+export interface UpsertAiModelConfigRepositoryInput extends UpsertEnterpriseAiModelConfigInput {
   tenantExternalKey: string;
 }
 
@@ -92,6 +124,31 @@ function mapAiJobRow(row: AiJobRow): EnterpriseAiJob {
     updatedAt: isoFrom(row.updated_at) ?? new Date().toISOString(),
     completedAt: isoFrom(row.completed_at)
   };
+}
+
+function mapAiModelConfigRow(row: AiModelConfigRow): EnterpriseAiModelConfig {
+  return {
+    id: row.id,
+    tenantId: row.tenant_external_key ?? undefined,
+    providerKey: row.provider_key,
+    modelId: row.model_id,
+    displayName: row.display_name,
+    modality: row.modality,
+    status: row.status,
+    capabilities: asRecord(row.capabilities),
+    safetyPolicy: asRecord(row.safety_policy),
+    costPolicy: asRecord(row.cost_policy),
+    createdAt: isoFrom(row.created_at) ?? new Date().toISOString(),
+    updatedAt: isoFrom(row.updated_at) ?? new Date().toISOString()
+  };
+}
+
+function normalizeLimit(value: number | undefined): number {
+  if (!Number.isFinite(value)) {
+    return 25;
+  }
+
+  return Math.min(Math.max(Math.trunc(value as number), 1), 100);
 }
 
 async function resolveTenant(
@@ -167,6 +224,80 @@ async function ensureProvider(client: PoolClient, providerKey: AiProviderKey): P
   );
 }
 
+async function upsertAiModelConfig(
+  client: PoolClient,
+  input: UpsertEnterpriseAiModelConfigInput & { tenantId?: string | null }
+): Promise<void> {
+  await ensureProvider(client, input.providerKey);
+  await client.query(
+    `
+      INSERT INTO enterprise_ai_model_configs (
+        tenant_id, provider_key, model_id, display_name, modality, status,
+        capabilities, safety_policy, cost_policy
+      )
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+      ON CONFLICT (tenant_id, provider_key, model_id, modality)
+      WHERE tenant_id IS NOT NULL
+      DO UPDATE SET
+        display_name = EXCLUDED.display_name,
+        status = EXCLUDED.status,
+        capabilities = EXCLUDED.capabilities,
+        safety_policy = EXCLUDED.safety_policy,
+        cost_policy = EXCLUDED.cost_policy,
+        updated_at = now()
+    `,
+    [
+      input.tenantId ?? null,
+      input.providerKey,
+      input.modelId,
+      input.displayName,
+      input.modality,
+      input.status ?? "sandbox",
+      input.capabilities ?? {},
+      input.safetyPolicy ?? {},
+      input.costPolicy ?? {}
+    ]
+  );
+}
+
+async function ensureTenantAiModelConfig(
+  client: PoolClient,
+  tenantId: string,
+  input: SubmitEnterpriseAiJobInput & { providerKey: AiProviderKey }
+): Promise<void> {
+  await ensureProvider(client, input.providerKey);
+  await client.query(
+    `
+      INSERT INTO enterprise_ai_model_configs (
+        tenant_id, provider_key, model_id, display_name, modality, status,
+        capabilities, safety_policy, cost_policy
+      )
+      VALUES ($1, $2, $3, $4, $5, 'sandbox', $6, $7, $8)
+      ON CONFLICT (tenant_id, provider_key, model_id, modality)
+      WHERE tenant_id IS NOT NULL
+      DO NOTHING
+    `,
+    [
+      tenantId,
+      input.providerKey,
+      input.modelId,
+      input.modelId,
+      input.modality,
+      {
+        asyncJob: true,
+        inputSchema: "provider-defined"
+      },
+      {
+        tenantApprovalRequired: true
+      },
+      {
+        billingSource: "provider_usage",
+        requiresReview: true
+      }
+    ]
+  );
+}
+
 async function readAiJob(client: PoolClient, jobId: string): Promise<EnterpriseAiJob> {
   const result = await client.query<AiJobRow>(
     `
@@ -194,6 +325,37 @@ async function readAiJob(client: PoolClient, jobId: string): Promise<EnterpriseA
   return mapAiJobRow(row);
 }
 
+async function readAiModelConfig(
+  client: PoolClient,
+  tenantId: string,
+  input: UpsertEnterpriseAiModelConfigInput
+): Promise<EnterpriseAiModelConfig> {
+  const result = await client.query<AiModelConfigRow>(
+    `
+      SELECT configs.id, tenants.external_key AS tenant_external_key,
+        configs.provider_key, configs.model_id, configs.display_name,
+        configs.modality, configs.status, configs.capabilities,
+        configs.safety_policy, configs.cost_policy,
+        configs.created_at, configs.updated_at
+      FROM enterprise_ai_model_configs configs
+      LEFT JOIN enterprise_tenants tenants ON tenants.id = configs.tenant_id
+      WHERE configs.tenant_id = $1
+        AND configs.provider_key = $2
+        AND configs.model_id = $3
+        AND configs.modality = $4
+      LIMIT 1
+    `,
+    [tenantId, input.providerKey, input.modelId, input.modality]
+  );
+  const row = result.rows[0];
+
+  if (!row) {
+    throw new EnterpriseRepositoryError(404, "Enterprise AI model config was not found.");
+  }
+
+  return mapAiModelConfigRow(row);
+}
+
 export async function createQueuedAiGenerationJob(
   input: CreateQueuedAiJobInput
 ): Promise<EnterpriseAiJob> {
@@ -203,6 +365,10 @@ export async function createQueuedAiGenerationJob(
     const requester = await resolveUser(client, tenant.id, input.requestedByExternalKey);
     const providerKey = input.providerKey ?? "fal";
     await ensureProvider(client, providerKey);
+    await ensureTenantAiModelConfig(client, tenant.id, {
+      ...input,
+      providerKey
+    });
 
     const result = await client.query<{ id: string }>(
       `
@@ -229,6 +395,97 @@ export async function createQueuedAiGenerationJob(
     );
 
     return readAiJob(client, result.rows[0].id);
+  }, getPostgresPool());
+}
+
+export async function listAiGenerationJobs(
+  input: ListAiGenerationJobsInput
+): Promise<EnterpriseAiJob[]> {
+  return withPostgresTransaction(async (client) => {
+    const tenant = await resolveTenant(client, input.tenantExternalKey);
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenant.id]);
+    const result = await client.query<AiJobRow>(
+      `
+        SELECT jobs.id, tenants.external_key AS tenant_external_key,
+          requesters.external_key AS requested_by_external_key,
+          jobs.provider_key, jobs.model_id, jobs.status,
+          jobs.external_request_id, jobs.external_gateway_request_id,
+          jobs.prompt_hash, jobs.input, jobs.output, jobs.error_message,
+          jobs.cost_cents, jobs.latency_ms, jobs.metadata,
+          jobs.created_at, jobs.updated_at, jobs.completed_at
+        FROM enterprise_ai_generation_jobs jobs
+        JOIN enterprise_tenants tenants ON tenants.id = jobs.tenant_id
+        LEFT JOIN enterprise_users requesters ON requesters.id = jobs.requested_by_user_id
+        WHERE jobs.tenant_id = $1
+        ORDER BY jobs.created_at DESC, jobs.id DESC
+        LIMIT $2
+      `,
+      [tenant.id, normalizeLimit(input.limit)]
+    );
+
+    return result.rows.map(mapAiJobRow);
+  }, getPostgresPool());
+}
+
+export async function getAiGenerationJob(
+  tenantExternalKey: string,
+  jobId: string
+): Promise<EnterpriseAiJob> {
+  return withPostgresTransaction(async (client) => {
+    const tenant = await resolveTenant(client, tenantExternalKey);
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenant.id]);
+    const job = await readAiJob(client, jobId);
+
+    if (job.tenantId !== tenant.externalKey) {
+      throw new EnterpriseRepositoryError(404, "Enterprise AI job was not found.");
+    }
+
+    return job;
+  }, getPostgresPool());
+}
+
+export async function listAiModelConfigs(
+  input: ListAiModelConfigsInput
+): Promise<EnterpriseAiModelConfig[]> {
+  return withPostgresTransaction(async (client) => {
+    const tenant = await resolveTenant(client, input.tenantExternalKey);
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenant.id]);
+    const result = await client.query<AiModelConfigRow>(
+      `
+        SELECT configs.id, tenants.external_key AS tenant_external_key,
+          configs.provider_key, configs.model_id, configs.display_name,
+          configs.modality, configs.status, configs.capabilities,
+          configs.safety_policy, configs.cost_policy,
+          configs.created_at, configs.updated_at
+        FROM enterprise_ai_model_configs configs
+        LEFT JOIN enterprise_tenants tenants ON tenants.id = configs.tenant_id
+        WHERE (configs.tenant_id = $1 OR configs.tenant_id IS NULL)
+          AND ($2::text IS NULL OR configs.provider_key = $2)
+          AND ($3::text IS NULL OR configs.modality = $3)
+        ORDER BY configs.tenant_id NULLS LAST,
+          configs.provider_key ASC,
+          configs.modality ASC,
+          configs.model_id ASC
+      `,
+      [tenant.id, input.providerKey ?? null, input.modality ?? null]
+    );
+
+    return result.rows.map(mapAiModelConfigRow);
+  }, getPostgresPool());
+}
+
+export async function upsertEnterpriseAiModelConfig(
+  input: UpsertAiModelConfigRepositoryInput
+): Promise<EnterpriseAiModelConfig> {
+  return withPostgresTransaction(async (client) => {
+    const tenant = await resolveTenant(client, input.tenantExternalKey);
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenant.id]);
+    await upsertAiModelConfig(client, {
+      ...input,
+      tenantId: tenant.id
+    });
+
+    return readAiModelConfig(client, tenant.id, input);
   }, getPostgresPool());
 }
 
@@ -303,6 +560,8 @@ export async function completeAiGenerationJob(
         UPDATE enterprise_ai_generation_jobs
         SET status = $2,
           output = $3,
+          cost_cents = COALESCE($5, cost_cents),
+          latency_ms = COALESCE($6, latency_ms),
           metadata = metadata || $4::jsonb,
           updated_at = now(),
           completed_at = now()
@@ -315,7 +574,9 @@ export async function completeAiGenerationJob(
         {
           providerRawResult: result.raw,
           resultReceivedAt: new Date().toISOString()
-        }
+        },
+        result.costCents ?? null,
+        result.latencyMs ?? null
       ]
     );
 

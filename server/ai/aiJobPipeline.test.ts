@@ -1,0 +1,129 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  completeAiGenerationJob,
+  createQueuedAiGenerationJob,
+  markAiGenerationJobFailed
+} from "./aiJobRepository";
+import { runSynchronousEnterpriseAiGenerationJob } from "./aiJobPipeline";
+import type { EnterpriseActor } from "../enterprise/enterpriseActor";
+
+vi.mock("./aiJobRepository", () => ({
+  completeAiGenerationJob: vi.fn(),
+  createQueuedAiGenerationJob: vi.fn(),
+  markAiGenerationJobFailed: vi.fn(),
+  markAiGenerationJobSubmitted: vi.fn()
+}));
+
+const actor: EnterpriseActor = {
+  id: "user_001",
+  name: "Aylin Demir",
+  roles: ["owner"],
+  tenantId: "tenant_northview"
+};
+
+describe("AI job pipeline", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(createQueuedAiGenerationJob).mockResolvedValue({
+      id: "job_001",
+      tenantId: "tenant_northview",
+      requestedByUserId: "user_001",
+      providerKey: "openai",
+      modelId: "demo-resource-generator",
+      modality: "text",
+      status: "queued",
+      input: {},
+      metadata: {},
+      createdAt: "2026-06-17T00:00:00.000Z",
+      updatedAt: "2026-06-17T00:00:00.000Z"
+    });
+    vi.mocked(completeAiGenerationJob).mockResolvedValue({
+      id: "job_001",
+      tenantId: "tenant_northview",
+      requestedByUserId: "user_001",
+      providerKey: "openai",
+      modelId: "demo-resource-generator",
+      modality: "text",
+      status: "succeeded",
+      input: {},
+      output: { id: "res_001" },
+      metadata: {},
+      createdAt: "2026-06-17T00:00:00.000Z",
+      updatedAt: "2026-06-17T00:00:01.000Z",
+      completedAt: "2026-06-17T00:00:01.000Z"
+    });
+    vi.mocked(markAiGenerationJobFailed).mockResolvedValue({
+      id: "job_001",
+      tenantId: "tenant_northview",
+      requestedByUserId: "user_001",
+      providerKey: "openai",
+      modelId: "demo-resource-generator",
+      modality: "text",
+      status: "failed",
+      input: {},
+      metadata: {},
+      createdAt: "2026-06-17T00:00:00.000Z",
+      updatedAt: "2026-06-17T00:00:01.000Z",
+      completedAt: "2026-06-17T00:00:01.000Z"
+    });
+  });
+
+  it("records synchronous generation jobs with tenant, requester, and completion metadata", async () => {
+    const result = await runSynchronousEnterpriseAiGenerationJob(
+      {
+        providerKey: "openai",
+        modelId: "demo-resource-generator",
+        modality: "text",
+        input: { resourceInput: { topic: "Water cycle" } },
+        metadata: { workflow: "resource.generate" }
+      },
+      actor,
+      async () => ({
+        raw: { id: "res_001" },
+        value: { id: "res_001" }
+      })
+    );
+
+    expect(result.value).toEqual({ id: "res_001" });
+    expect(createQueuedAiGenerationJob).toHaveBeenCalledWith(
+      expect.objectContaining({
+        modelId: "demo-resource-generator",
+        providerKey: "openai",
+        requestedByExternalKey: "user_001",
+        tenantExternalKey: "tenant_northview"
+      })
+    );
+    expect(completeAiGenerationJob).toHaveBeenCalledWith(
+      "job_001",
+      expect.objectContaining({
+        data: { id: "res_001" },
+        externalRequestId: "job_001",
+        providerKey: "openai",
+        raw: { id: "res_001" },
+        status: "succeeded"
+      })
+    );
+  });
+
+  it("marks synchronous jobs failed when generation fails", async () => {
+    await expect(
+      runSynchronousEnterpriseAiGenerationJob(
+        {
+          providerKey: "openai",
+          modelId: "demo-resource-generator",
+          modality: "text",
+          input: { resourceInput: { topic: "Water cycle" } }
+        },
+        actor,
+        async () => {
+          throw new Error("model unavailable");
+        }
+      )
+    ).rejects.toThrow("model unavailable");
+
+    expect(markAiGenerationJobFailed).toHaveBeenCalledWith(
+      "job_001",
+      expect.objectContaining({ message: "model unavailable" })
+    );
+  });
+});

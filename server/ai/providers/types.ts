@@ -30,8 +30,10 @@ export interface AiProviderStatus {
 }
 
 export interface AiProviderResult {
+  costCents?: number;
   data: unknown;
   externalRequestId: string;
+  latencyMs?: number;
   providerKey: AiProviderKey;
   raw: unknown;
   status: AiJobStatus;
