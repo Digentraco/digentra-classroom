@@ -30,6 +30,15 @@ const expectedImplementationEndpoints = [
   "/api/enterprise/implementation/launch-evidence",
   "/api/enterprise/snapshot"
 ];
+const expectedAiOperationsEndpoints = [
+  "/api/enterprise/ai/budget",
+  "/api/enterprise/ai/jobs",
+  "/api/enterprise/ai/media-assets",
+  "/api/enterprise/ai/model-configs",
+  "/api/enterprise/ai/outbox-events",
+  "/api/enterprise/ai/policy-decisions",
+  "/api/enterprise/ai/provider-credentials"
+];
 
 function loadPlaywright() {
   try {
@@ -316,6 +325,24 @@ async function main() {
         viewport: { width: 390, height: 844 }
       }
     ];
+
+    if (requirePostgres) {
+      cases.push({
+        expectedEndpoints: expectedAiOperationsEndpoints,
+        name: "desktop-ai-operations",
+        screenshotPath: path.join(artifactDir, "enterprise-ui-read-model-ai-operations-desktop.png"),
+        textAssertions: [
+          "AI Operations",
+          "AI budget",
+          "Outbox Events",
+          "Policy Guard",
+          "Model Governance",
+          "Provider Credentials"
+        ],
+        url: `${web.origin}/ai-operations?qa=enterprise-ui-read-model-smoke`,
+        viewport: { width: 1440, height: 1100 }
+      });
+    }
     const results = [];
 
     try {

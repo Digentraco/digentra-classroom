@@ -56,7 +56,10 @@ ephemeral local ports, then verifies:
 
 `DATABASE_URL=postgres://... npm run test:e2e:enterprise-ui:postgres` applies
 migrations, imports the enterprise state, and runs the same browser flow with the
-PostgreSQL read model enabled.
+PostgreSQL read model enabled. The PostgreSQL variant also verifies
+`/ai-operations` in a desktop viewport against AI jobs, media assets, model
+configs, outbox events, policy decisions, provider credentials, and budget
+endpoints.
 
 ## Validation
 
