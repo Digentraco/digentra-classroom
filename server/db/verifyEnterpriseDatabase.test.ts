@@ -28,7 +28,8 @@ describe("enterprise database readiness verifier", () => {
             requiredLiveChecks: expect.arrayContaining([
               "schema-restore-drill",
               "import-idempotency",
-              "runtime-generated-resource-mirror"
+              "runtime-generated-resource-mirror",
+              "tenant-isolation-runtime"
             ]),
             rollbackStrategy: "forward-only corrective production migrations",
             rpoMinutes: 15,

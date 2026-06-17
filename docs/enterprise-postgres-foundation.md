@@ -74,6 +74,10 @@ in normal PostgreSQL first.
 - `npm run db:verify:live` can apply local migrations, replay all migrations in
   an isolated restore-drill schema, run reverse migrations, and import the
   enterprise state twice to prove row counts remain idempotent.
+- `npm run db:verify:live` also runs a rollback-only tenant-isolation proof with
+  a non-bypass runtime role. The proof inserts two tenants and users, verifies
+  tenant A cannot see or update tenant B rows, and confirms a cross-tenant insert
+  is rejected by RLS.
 - `npm run db:verify:live` also runs a rollback-only generated-resource mirror
   drill that proves runtime generation can write both the resource row and the
   paired AI safety job without polluting the live database.
@@ -101,8 +105,9 @@ Every release candidate must produce database evidence before promotion:
   RLS, read-model, checksum, and operations-runbook coverage.
 - `DATABASE_URL=postgres://digentra:digentra@127.0.0.1:5432/digentra_classroom npm run db:verify:live`
   applies migrations, rebuilds the schema inside an isolated restore-drill
-  namespace, runs reverse migrations there, imports enterprise state twice, and
-  runs the rollback-only runtime generation mirror drill.
+  namespace, runs reverse migrations there, proves runtime tenant isolation,
+  imports enterprise state twice, and runs the rollback-only runtime generation
+  mirror drill.
 - `DATABASE_URL=postgres://digentra:digentra@127.0.0.1:5432/digentra_classroom npm run verify:enterprise:postgres`
   writes `work/enterprise-production-readiness-report.json` and proves the
   PostgreSQL profile through unit tests, static readiness, live database

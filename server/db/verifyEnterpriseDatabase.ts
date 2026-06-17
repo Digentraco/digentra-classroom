@@ -1,3 +1,4 @@
+import { randomUUID } from "crypto";
 import fs from "fs/promises";
 import path from "path";
 import type { PoolClient } from "pg";
@@ -93,7 +94,8 @@ const databaseOperationsRunbook = {
     requiredLiveChecks: [
       "schema-restore-drill",
       "import-idempotency",
-      "runtime-generated-resource-mirror"
+      "runtime-generated-resource-mirror",
+      "tenant-isolation-runtime"
     ],
     requiredProductionPostgresChecks: [
       "enterprise-db-live",
@@ -625,10 +627,237 @@ async function checkLiveRlsCoverage(tenantScopedTables: string[]): Promise<Readi
   });
 }
 
+async function checkRuntimeTenantIsolation(): Promise<ReadinessCheck> {
+  return withPostgresClient(async (client) => {
+    const checkedTables = ["enterprise_tenants", "enterprise_users"];
+    const roleName = `digentra_rls_probe_${Date.now().toString(36)}_${Math.random()
+      .toString(36)
+      .slice(2, 8)}`;
+    const tenantAId = randomUuid();
+    const tenantBId = randomUuid();
+    const userAId = randomUuid();
+    const userBId = randomUuid();
+    const crossTenantUserId = randomUuid();
+
+    await client.query("BEGIN");
+
+    try {
+      const sessionRoleResult = await client.query<{
+        current_user: string;
+        rolbypassrls: boolean;
+        rolcreaterole: boolean;
+        rolsuper: boolean;
+      }>(
+        `
+          SELECT current_user, rolsuper, rolbypassrls, rolcreaterole
+          FROM pg_roles
+          WHERE rolname = current_user
+        `
+      );
+      const sessionRole = sessionRoleResult.rows[0];
+      const tableOwnershipResult = await client.query<{
+        owner_name: string;
+        relforcerowsecurity: boolean;
+        relname: string;
+      }>(
+        `
+          SELECT
+            c.relname,
+            pg_get_userbyid(c.relowner) AS owner_name,
+            c.relforcerowsecurity
+          FROM pg_class c
+          JOIN pg_namespace n ON n.oid = c.relnamespace
+          WHERE n.nspname = 'public'
+            AND c.relkind = 'r'
+            AND c.relname = ANY($1)
+          ORDER BY c.relname
+        `,
+        [checkedTables]
+      );
+
+      if (!sessionRole) {
+        return failed("tenant-isolation-runtime", {
+          reason: "Current PostgreSQL role could not be inspected."
+        });
+      }
+
+      const ownerBypassTables = tableOwnershipResult.rows
+        .filter(
+          (table) =>
+            table.owner_name === sessionRole.current_user && !table.relforcerowsecurity
+        )
+        .map((table) => table.relname);
+      const sessionRoleBypassesRls =
+        sessionRole.rolsuper || sessionRole.rolbypassrls || ownerBypassTables.length > 0;
+      let runtimeRole = sessionRole;
+      let probeRoleUsed = false;
+
+      if (sessionRoleBypassesRls) {
+        if (!sessionRole.rolsuper && !sessionRole.rolcreaterole) {
+          return failed("tenant-isolation-runtime", {
+            ownerBypassTables,
+            reason:
+              "The current PostgreSQL role bypasses RLS and cannot create a rollback-only probe role.",
+            sessionRole: sessionRole.current_user
+          });
+        }
+
+        await client.query(`CREATE ROLE ${sqlIdentifier(roleName)}`);
+        await client.query(`GRANT USAGE ON SCHEMA public TO ${sqlIdentifier(roleName)}`);
+        await client.query(
+          `GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO ${sqlIdentifier(
+            roleName
+          )}`
+        );
+        await client.query(`SET LOCAL ROLE ${sqlIdentifier(roleName)}`);
+
+        const probeRoleResult = await client.query<{
+          current_user: string;
+          rolbypassrls: boolean;
+          rolcreaterole: boolean;
+          rolsuper: boolean;
+        }>(
+          `
+            SELECT current_user, rolsuper, rolbypassrls, rolcreaterole
+            FROM pg_roles
+            WHERE rolname = current_user
+          `
+        );
+        runtimeRole = probeRoleResult.rows[0];
+        probeRoleUsed = true;
+      }
+
+      if (!runtimeRole || runtimeRole.rolsuper || runtimeRole.rolbypassrls) {
+        return failed("tenant-isolation-runtime", {
+          reason: "Runtime tenant isolation role can bypass row-level security.",
+          runtimeRole,
+          sessionRole: sessionRole.current_user
+        });
+      }
+
+      const insertTenant = async (tenantId: string, externalKey: string) => {
+        await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
+        await client.query(
+          `
+            INSERT INTO enterprise_tenants (
+              id, external_key, name, status, plan, billing_status, region, settings
+            )
+            VALUES ($1, $2, $3, 'implementation', 'enterprise', 'trialing', 'us', $4)
+          `,
+          [
+            tenantId,
+            externalKey,
+            `RLS runtime verification ${externalKey}`,
+            { smoke: "tenant-isolation-runtime" }
+          ]
+        );
+      };
+      const insertUser = async (tenantId: string, userId: string, externalKey: string) => {
+        await client.query(
+          `
+            INSERT INTO enterprise_users (
+              id, tenant_id, external_key, email, name, user_type, status, metadata
+            )
+            VALUES ($1, $2, $3, $4, $5, 'staff', 'active', $6)
+          `,
+          [
+            userId,
+            tenantId,
+            externalKey,
+            `${externalKey}@rls-smoke.invalid`,
+            `RLS runtime user ${externalKey}`,
+            { smoke: "tenant-isolation-runtime" }
+          ]
+        );
+      };
+
+      await insertTenant(tenantAId, "tenant_rls_runtime_a");
+      await insertUser(tenantAId, userAId, "user_rls_runtime_a");
+      await insertTenant(tenantBId, "tenant_rls_runtime_b");
+      await insertUser(tenantBId, userBId, "user_rls_runtime_b");
+
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantAId]);
+      const visibleTenants = await client.query<{ count: string }>(
+        "SELECT COUNT(*)::TEXT AS count FROM enterprise_tenants WHERE id = ANY($1::uuid[])",
+        [[tenantAId, tenantBId]]
+      );
+      const visibleUsers = await client.query<{ count: string }>(
+        "SELECT COUNT(*)::TEXT AS count FROM enterprise_users WHERE id = ANY($1::uuid[])",
+        [[userAId, userBId]]
+      );
+      const crossTenantUpdate = await client.query(
+        "UPDATE enterprise_users SET name = 'RLS leak' WHERE id = $1",
+        [userBId]
+      );
+
+      await client.query("SAVEPOINT tenant_isolation_cross_insert");
+      let crossTenantInsertBlocked = false;
+
+      try {
+        await insertUser(tenantBId, crossTenantUserId, "user_rls_runtime_cross_tenant");
+      } catch (error) {
+        crossTenantInsertBlocked = true;
+        await client.query("ROLLBACK TO SAVEPOINT tenant_isolation_cross_insert");
+      }
+
+      const tenantVisibleCount = Number(visibleTenants.rows[0]?.count ?? 0);
+      const userVisibleCount = Number(visibleUsers.rows[0]?.count ?? 0);
+      const crossTenantUpdatedRows = crossTenantUpdate.rowCount ?? 0;
+
+      await client.query("SELECT set_config('app.tenant_id', '', true)");
+      const visibleWithoutTenant = await client.query<{ count: string }>(
+        "SELECT COUNT(*)::TEXT AS count FROM enterprise_users WHERE id = ANY($1::uuid[])",
+        [[userAId, userBId]]
+      );
+      const visibleWithoutTenantCount = Number(visibleWithoutTenant.rows[0]?.count ?? 0);
+
+      if (
+        tenantVisibleCount !== 1 ||
+        userVisibleCount !== 1 ||
+        crossTenantUpdatedRows !== 0 ||
+        !crossTenantInsertBlocked ||
+        visibleWithoutTenantCount !== 0
+      ) {
+        return failed("tenant-isolation-runtime", {
+          crossTenantInsertBlocked,
+          crossTenantUpdatedRows,
+          tenantVisibleCount,
+          userVisibleCount,
+          visibleWithoutTenantCount
+        });
+      }
+
+      return passed("tenant-isolation-runtime", {
+        checkedTables,
+        crossTenantInsertBlocked,
+        crossTenantUpdatedRows,
+        ownerBypassTables,
+        probeRoleUsed,
+        rollbackOnly: true,
+        runtimeRole: runtimeRole.current_user,
+        sessionRole: sessionRole.current_user,
+        tenantVisibleCount,
+        userVisibleCount,
+        visibleWithoutTenantCount
+      });
+    } finally {
+      await client.query("ROLLBACK").catch(() => undefined);
+    }
+  });
+}
+
 function restoreDrillSchemaName(): string {
   return `enterprise_restore_drill_${Date.now()}_${Math.random()
     .toString(16)
     .slice(2, 10)}`;
+}
+
+function sqlIdentifier(value: string): string {
+  return `"${value.replace(/"/g, '""')}"`;
+}
+
+function randomUuid(): string {
+  return randomUUID();
 }
 
 async function runSchemaRestoreDrill(): Promise<ReadinessCheck> {
@@ -975,6 +1204,7 @@ async function buildLiveDatabaseReadiness(
     );
     checks.push(await checkLiveMigrationStatus(options.applyMigrations));
     checks.push(await checkLiveRlsCoverage(tenantScopedTables));
+    checks.push(await checkRuntimeTenantIsolation());
 
     if (options.includeRestoreDrill) {
       checks.push(await runSchemaRestoreDrill());
