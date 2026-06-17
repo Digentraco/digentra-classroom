@@ -6,11 +6,19 @@ PostgreSQL as the authoritative system of record.
 ## Recommended Topology
 
 - Cloudflare owns DNS, TLS, WAF, CDN, bot/rate protection, and edge routing.
+- `cloudflare/edge-router.ts` is the Cloudflare Worker front door. It enforces
+  the host allowlist, HTTPS origins, enterprise tenant headers, CORS, request
+  tracing, and security headers before proxying to the web or API origin.
+- `wrangler.jsonc` is the deploy contract for that edge router. It contains only
+  non-secret routing/configuration values.
 - The web/mobile web bundle can be served behind Cloudflare with
   `EXPO_PUBLIC_API_BASE_URL` pointing at the API origin.
 - The current API is an Express/Node service. Deploy it as a Node runtime behind
   Cloudflare, or add a dedicated Worker-compatible adapter before moving API
   execution into Workers.
+- If API execution later moves into Workers and connects directly to managed
+  PostgreSQL, use Cloudflare Hyperdrive for the Postgres connection path instead
+  of opening raw database connections from arbitrary edge locations.
 - PostgreSQL remains the primary data plane for tenants, audit trails, AI jobs,
   media metadata, assignments, governance, and operational records.
 - Do not move tenant state to D1/KV/R2 as a shortcut. Use Cloudflare storage only
@@ -51,6 +59,8 @@ Production deployments must satisfy `.env.production.example`:
   env templates without requiring real secrets.
 - `npm run verify:enterprise-production-config:env` checks the currently loaded
   production environment and rejects placeholder secret values.
+- `npm run verify:cloudflare-deployment` checks `wrangler.jsonc`,
+  `cloudflare/edge-router.ts`, this deployment runbook, and CI wiring.
 - `DATABASE_URL=postgres://... npm run verify:enterprise:postgres` is the local
   release gate for PostgreSQL-backed enterprise readiness. In production mode,
   the live database role check requires the connected runtime role to match

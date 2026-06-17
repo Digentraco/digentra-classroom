@@ -11,6 +11,7 @@
     }
   },
   "include": [
+    "cloudflare",
     "src",
     "server",
     "expo-env.d.ts",

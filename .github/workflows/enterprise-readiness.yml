@@ -53,6 +53,7 @@ jobs:
       - name: Run enterprise release gate
         env:
           DATABASE_SSL: "false"
+          DATABASE_MIGRATION_URL: postgres://digentra:digentra@127.0.0.1:5432/digentra_classroom
           DATABASE_URL: postgres://digentra:digentra@127.0.0.1:5432/digentra_classroom
         run: npm run verify:enterprise:postgres
 

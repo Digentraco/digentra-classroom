@@ -1,0 +1,35 @@
+{
+  "name": "digentra-classroom-edge",
+  "main": "cloudflare/edge-router.ts",
+  "compatibility_date": "2026-06-17",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1
+  },
+  "vars": {
+    "APP_ENV": "staging",
+    "ALLOWED_ORIGINS": "https://staging.digentra.example",
+    "API_ORIGIN": "https://staging-api.digentra.example",
+    "EDGE_ALLOWED_HOSTS": "staging.digentra.example",
+    "EDGE_FRAME_ANCESTORS": "'none'",
+    "EDGE_HSTS_MAX_AGE": "63072000",
+    "REQUIRE_TENANT_HEADER": "true",
+    "WEB_ORIGIN": "https://staging-web.digentra.example"
+  },
+  "env": {
+    "production": {
+      "name": "digentra-classroom-edge-production",
+      "vars": {
+        "APP_ENV": "production",
+        "ALLOWED_ORIGINS": "https://app.digentra.example,https://admin.digentra.example",
+        "API_ORIGIN": "https://api.digentra.example",
+        "EDGE_ALLOWED_HOSTS": "app.digentra.example,admin.digentra.example",
+        "EDGE_FRAME_ANCESTORS": "'none'",
+        "EDGE_HSTS_MAX_AGE": "63072000",
+        "REQUIRE_TENANT_HEADER": "true",
+        "WEB_ORIGIN": "https://app-origin.digentra.example"
+      }
+    }
+  }
+}

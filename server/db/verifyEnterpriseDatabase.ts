@@ -951,7 +951,7 @@ async function checkRuntimeTenantIsolation(): Promise<ReadinessCheck> {
 
       try {
         await insertUser(tenantBId, crossTenantUserId, "user_rls_runtime_cross_tenant");
-      } catch (error) {
+      } catch {
         crossTenantInsertBlocked = true;
         await client.query("ROLLBACK TO SAVEPOINT tenant_isolation_cross_insert");
       }

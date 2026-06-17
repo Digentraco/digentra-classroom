@@ -10,6 +10,6 @@ export default defineConfig({
   test: {
     environment: "node",
     globals: false,
-    include: ["src/**/*.test.ts", "server/**/*.test.ts"]
+    include: ["cloudflare/**/*.test.ts", "src/**/*.test.ts", "server/**/*.test.ts"]
   }
 });

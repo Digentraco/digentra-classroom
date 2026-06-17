@@ -25,6 +25,7 @@
     "verify:enterprise-db": "npm run db:verify",
     "verify:enterprise-production-config": "node scripts/verify/enterprise-production-config-contract.mjs",
     "verify:enterprise-production-config:env": "node scripts/verify/enterprise-production-config-contract.mjs --current-env",
+    "verify:cloudflare-deployment": "node scripts/verify/cloudflare-deployment-contract.mjs",
     "test": "npm run test:unit",
     "test:unit": "vitest run",
     "test:e2e:enterprise-ui": "node scripts/e2e/enterprise-ui-read-model-smoke.mjs",
