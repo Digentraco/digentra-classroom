@@ -39,12 +39,16 @@ import {
   resolveOrganizationUnitId,
   sanitizeIdentityProviderDirectorySyncJob
 } from "./enterpriseSnapshotScope";
+import {
+  maybeMirrorEnterpriseOperationalResultToPostgres,
+  maybeMirrorEnterpriseOperationalSnapshotToPostgres
+} from "./enterprisePostgresOperationalRecords";
 
 export async function runIdentityProviderDirectorySync(
   input: RunIdentityProviderDirectorySyncInput,
   actor: EnterpriseActor
 ): Promise<IdentityProviderDirectorySyncResult> {
-  return runIdentityProviderDirectorySyncWorkflow({
+  const result = await runIdentityProviderDirectorySyncWorkflow({
     actor,
     dependencies: {
       assertStaffSeatCapacity,
@@ -58,13 +62,15 @@ export async function runIdentityProviderDirectorySync(
     },
     request: input
   });
+
+  return maybeMirrorEnterpriseOperationalResultToPostgres(result);
 }
 
 export async function upsertIdentityProviderDirectorySyncJob(
   input: UpsertIdentityProviderDirectorySyncJobInput,
   actor: EnterpriseActor
 ): Promise<EnterpriseSnapshot> {
-  return runIdentityProviderDirectorySyncJobUpsertWorkflow({
+  const snapshot = await runIdentityProviderDirectorySyncJobUpsertWorkflow({
     actor,
     dependencies: {
       assertTenantScoped,
@@ -78,13 +84,15 @@ export async function upsertIdentityProviderDirectorySyncJob(
     },
     request: input
   });
+
+  return maybeMirrorEnterpriseOperationalSnapshotToPostgres(snapshot);
 }
 
 export async function runIdentityProviderDirectorySyncJob(
   input: RunIdentityProviderDirectorySyncJobInput,
   actor: EnterpriseActor
 ): Promise<IdentityProviderDirectorySyncJobRunResult> {
-  return runIdentityProviderDirectorySyncJobWorkflow({
+  const result = await runIdentityProviderDirectorySyncJobWorkflow({
     actor,
     dependencies: {
       assertTenantScoped,
@@ -97,12 +105,14 @@ export async function runIdentityProviderDirectorySyncJob(
     },
     request: input
   });
+
+  return maybeMirrorEnterpriseOperationalResultToPostgres(result);
 }
 
 export async function runIdentityProviderDirectoryWebhook(
   input: RunIdentityProviderDirectoryWebhookInput
 ): Promise<IdentityProviderDirectorySyncJobRunResult> {
-  return runIdentityProviderDirectoryWebhookWorkflow({
+  const result = await runIdentityProviderDirectoryWebhookWorkflow({
     dependencies: {
       createAuditLogEntry,
       loadState,
@@ -113,13 +123,15 @@ export async function runIdentityProviderDirectoryWebhook(
     },
     request: input
   });
+
+  return maybeMirrorEnterpriseOperationalResultToPostgres(result);
 }
 
 export async function retryIdentityProviderDirectoryEvent(
   input: RetryIdentityProviderDirectoryEventInput,
   actor: EnterpriseActor
 ): Promise<IdentityProviderDirectoryEventRetryResult> {
-  return runIdentityProviderDirectoryEventRetryWorkflow({
+  const result = await runIdentityProviderDirectoryEventRetryWorkflow({
     actor,
     dependencies: {
       assertTenantScoped,
@@ -132,4 +144,6 @@ export async function retryIdentityProviderDirectoryEvent(
     },
     request: input
   });
+
+  return maybeMirrorEnterpriseOperationalResultToPostgres(result);
 }

@@ -10,6 +10,10 @@ import {
 } from "../enterprise/enterpriseRepositoryKernel";
 import { readEnterpriseStateFromDisk } from "../enterprise/enterpriseStatePersistence";
 import { mirrorEnterpriseIdentityStateToPostgres } from "../enterprise/enterprisePostgresIdentityWrites";
+import {
+  countOperationalRecords,
+  syncEnterpriseOperationalRecordsSnapshotToPostgres
+} from "../enterprise/enterprisePostgresOperationalRecords";
 import type {
   Assignment,
   AuditLogEntry,
@@ -27,6 +31,7 @@ interface ImportCounts {
   invitations: number;
   mediaAssets: number;
   organizationUnits: number;
+  operationalRecords: number;
   policyDecisions: number;
   resources: number;
   sessions: number;
@@ -60,6 +65,7 @@ function emptyCounts(): ImportCounts {
     invitations: 0,
     mediaAssets: 0,
     organizationUnits: 0,
+    operationalRecords: 0,
     policyDecisions: 0,
     resources: 0,
     sessions: 0,
@@ -970,6 +976,7 @@ export async function importEnterpriseStateFile(
     counts.accessReviews = state.snapshot.accessReviews.length;
     counts.classrooms = state.snapshot.classrooms.length;
     counts.invitations = state.snapshot.invitations.length;
+    counts.operationalRecords = countOperationalRecords(state.snapshot).records;
 
     return {
       counts,
@@ -980,6 +987,7 @@ export async function importEnterpriseStateFile(
   }, getPostgresPool());
 
   await mirrorEnterpriseIdentityStateToPostgres(state.snapshot, state.auditLog);
+  await syncEnterpriseOperationalRecordsSnapshotToPostgres(state.snapshot);
 
   return result;
 }

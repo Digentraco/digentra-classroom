@@ -30,6 +30,10 @@ in normal PostgreSQL first.
 - Governance and operations mutations mirror LMS integrations, AI safety
   evaluation jobs, and policy decisions into PostgreSQL when the Postgres
   backend is enabled.
+- Operational workflows mirror launch work orders, review tasks, LMS sync runs,
+  report exports, admin notifications, roster/IdP runs, implementation evidence,
+  service health, continuity, support, legal, accessibility, and customer-success
+  records into PostgreSQL when the Postgres backend is enabled.
 
 ## Migration Rules
 
@@ -109,6 +113,17 @@ operations records:
 - LMS integrations
 - AI generation jobs used for safety evaluation evidence
 - policy decisions
+
+The fifth migration creates a typed operational-record table for heterogeneous
+enterprise evidence and workflow state:
+
+- launch work orders, SLA digests, review tasks, and admin notifications
+- LMS sync runs, roster sync/import records, and IdP directory records
+- data subject/export/report records and policy violation evidence
+- implementation checklist, launch readiness, customer success, and tenant
+  health snapshots
+- service health, continuity, legal/privacy, support, accessibility, curriculum,
+  approval, and SSO-claim evidence
 
 The current file-backed enterprise state remains available while the product is
 migrated screen by screen to PostgreSQL-backed repositories.

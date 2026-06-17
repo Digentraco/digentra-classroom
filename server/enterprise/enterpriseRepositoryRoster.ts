@@ -23,12 +23,16 @@ import {
 } from "./enterpriseRepositoryKernel";
 import { resolveOrganizationUnitId } from "./enterpriseSnapshotScope";
 import { normalizeStaffRoles } from "./enterpriseStaffRoleNormalization";
+import {
+  maybeMirrorEnterpriseOperationalResultToPostgres,
+  maybeMirrorEnterpriseOperationalSnapshotToPostgres
+} from "./enterprisePostgresOperationalRecords";
 
 export async function runRosterImport(
   input: RunRosterImportInput,
   actor: EnterpriseActor
 ): Promise<RosterImportResult> {
-  return runRosterImportWorkflow({
+  const result = await runRosterImportWorkflow({
     actor,
     dependencies: {
       assertTenantScoped,
@@ -41,13 +45,15 @@ export async function runRosterImport(
     },
     request: input
   });
+
+  return maybeMirrorEnterpriseOperationalResultToPostgres(result);
 }
 
 export async function upsertRosterSyncJob(
   input: UpsertRosterSyncJobInput,
   actor: EnterpriseActor
 ): Promise<EnterpriseSnapshot> {
-  return runRosterSyncJobUpsertWorkflow({
+  const snapshot = await runRosterSyncJobUpsertWorkflow({
     actor,
     dependencies: {
       assertTenantScoped,
@@ -57,13 +63,15 @@ export async function upsertRosterSyncJob(
     },
     request: input
   });
+
+  return maybeMirrorEnterpriseOperationalSnapshotToPostgres(snapshot);
 }
 
 export async function runRosterSyncJob(
   input: RunRosterSyncJobInput,
   actor: EnterpriseActor
 ): Promise<RosterSyncJobRunResult> {
-  return runRosterSyncJobWorkflow({
+  const result = await runRosterSyncJobWorkflow({
     actor,
     dependencies: {
       assertTenantScoped,
@@ -76,13 +84,15 @@ export async function runRosterSyncJob(
     },
     request: input
   });
+
+  return maybeMirrorEnterpriseOperationalResultToPostgres(result);
 }
 
 export async function updateRosterImportIssueStatus(
   input: UpdateRosterImportIssueInput,
   actor: EnterpriseActor
 ): Promise<EnterpriseSnapshot> {
-  return runRosterImportIssueStatusUpdateWorkflow({
+  const snapshot = await runRosterImportIssueStatusUpdateWorkflow({
     actor,
     dependencies: {
       assertTenantScoped,
@@ -92,4 +102,6 @@ export async function updateRosterImportIssueStatus(
     },
     request: input
   });
+
+  return maybeMirrorEnterpriseOperationalSnapshotToPostgres(snapshot);
 }

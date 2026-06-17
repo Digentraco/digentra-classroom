@@ -14,12 +14,13 @@ import {
   loadState,
   updateState
 } from "./enterpriseRepositoryKernel";
+import { maybeMirrorEnterpriseOperationalSnapshotToPostgres } from "./enterprisePostgresOperationalRecords";
 
 export async function syncAssignmentToLms(
   input: SyncAssignmentToLmsInput,
   actor: EnterpriseActor
 ): Promise<EnterpriseSnapshot> {
-  return runAssignmentLmsSyncWorkflow({
+  const snapshot = await runAssignmentLmsSyncWorkflow({
     actor,
     dependencies: {
       assertTenantScoped,
@@ -29,13 +30,15 @@ export async function syncAssignmentToLms(
     },
     request: input
   });
+
+  return maybeMirrorEnterpriseOperationalSnapshotToPostgres(snapshot);
 }
 
 export async function retryLmsSyncRun(
   input: RetryLmsSyncRunInput,
   actor: EnterpriseActor
 ): Promise<EnterpriseSnapshot> {
-  return runLmsSyncRetryWorkflow({
+  const snapshot = await runLmsSyncRetryWorkflow({
     actor,
     dependencies: {
       assertTenantScoped,
@@ -45,4 +48,6 @@ export async function retryLmsSyncRun(
     },
     request: input
   });
+
+  return maybeMirrorEnterpriseOperationalSnapshotToPostgres(snapshot);
 }

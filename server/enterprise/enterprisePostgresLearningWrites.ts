@@ -10,6 +10,7 @@ import type { GeneratedResource } from "../../src/features/resource-generation/t
 import { loadState } from "./enterpriseRepositoryKernel";
 import { syncEnterpriseGovernanceSnapshotToPostgres } from "./enterprisePostgresGovernanceWrites";
 import { mirrorEnterpriseIdentityStateToPostgres } from "./enterprisePostgresIdentityWrites";
+import { syncEnterpriseOperationalRecordsSnapshotToPostgres } from "./enterprisePostgresOperationalRecords";
 import { shouldUsePostgresEnterpriseState } from "./enterpriseRuntimeBackend";
 
 type JsonMap = Record<string, unknown>;
@@ -433,6 +434,7 @@ export async function mirrorEnterpriseLearningStateToPostgres(
 
   await syncLearningSnapshot(snapshot, tenantId);
   await syncEnterpriseGovernanceSnapshotToPostgres(snapshot);
+  await syncEnterpriseOperationalRecordsSnapshotToPostgres(snapshot);
 }
 
 export async function maybeMirrorEnterpriseLearningSnapshotToPostgres(

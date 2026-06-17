@@ -26,13 +26,13 @@ import {
   loadState,
   updateState
 } from "./enterpriseRepositoryKernel";
-import { maybeMirrorEnterpriseGovernanceSnapshotToPostgres } from "./enterprisePostgresGovernanceWrites";
+import { maybeMirrorEnterpriseOperationalSnapshotToPostgres } from "./enterprisePostgresOperationalRecords";
 
 export async function createDataExportRequest(
   input: CreateDataExportRequestInput,
   actor: EnterpriseActor
 ): Promise<EnterpriseSnapshot> {
-  return runDataExportRequestWorkflow({
+  const snapshot = await runDataExportRequestWorkflow({
     actor,
     dependencies: {
       assertTenantScoped,
@@ -43,6 +43,8 @@ export async function createDataExportRequest(
     },
     request: input
   });
+
+  return maybeMirrorEnterpriseOperationalSnapshotToPostgres(snapshot);
 }
 
 export async function runDataRetention(
@@ -58,14 +60,14 @@ export async function runDataRetention(
     request: input
   });
 
-  return maybeMirrorEnterpriseGovernanceSnapshotToPostgres(snapshot);
+  return maybeMirrorEnterpriseOperationalSnapshotToPostgres(snapshot);
 }
 
 export async function createDataSubjectRequest(
   input: CreateDataSubjectRequestInput,
   actor: EnterpriseActor
 ): Promise<EnterpriseSnapshot> {
-  return runDataSubjectRequestCreationWorkflow({
+  const snapshot = await runDataSubjectRequestCreationWorkflow({
     actor,
     dependencies: {
       assertTenantScoped,
@@ -75,13 +77,15 @@ export async function createDataSubjectRequest(
     },
     request: input
   });
+
+  return maybeMirrorEnterpriseOperationalSnapshotToPostgres(snapshot);
 }
 
 export async function updateDataSubjectRequestStatus(
   input: UpdateDataSubjectRequestInput,
   actor: EnterpriseActor
 ): Promise<EnterpriseSnapshot> {
-  return runDataSubjectRequestStatusUpdateWorkflow({
+  const snapshot = await runDataSubjectRequestStatusUpdateWorkflow({
     actor,
     dependencies: {
       assertTenantScoped,
@@ -91,6 +95,8 @@ export async function updateDataSubjectRequestStatus(
     },
     request: input
   });
+
+  return maybeMirrorEnterpriseOperationalSnapshotToPostgres(snapshot);
 }
 
 export async function hardenEnterpriseDataGovernanceReadiness(

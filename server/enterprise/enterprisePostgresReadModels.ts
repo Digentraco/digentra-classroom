@@ -1,5 +1,9 @@
 import type { PoolClient } from "pg";
 import { getPostgresPool, withPostgresTransaction } from "../db/pool";
+import {
+  buildEnterpriseOperationalSnapshotPatch,
+  readEnterpriseOperationalRecordRows
+} from "./enterprisePostgresOperationalRecords";
 import type {
   AccessReview,
   AccessReviewStatus,
@@ -1366,6 +1370,10 @@ export async function getPostgresEnterpriseSnapshot(
     const integrationRows = await readIntegrations(client, tenantRow.id);
     const aiSafetyEvaluationRows = await readAiSafetyEvaluations(client, tenantRow.id);
     const policyDecisionRows = await readPolicyDecisions(client, tenantRow.id);
+    const operationalRecordRows = await readEnterpriseOperationalRecordRows(client, tenantRow.id);
+    const operationalSnapshotPatch = buildEnterpriseOperationalSnapshotPatch(
+      operationalRecordRows
+    );
     const tenantSettings = asRecord(tenantRow.settings);
     const baseTeachers = new Map(baseSnapshot.teachers.map((teacher) => [teacher.id, teacher]));
     const baseStudents = new Map(baseSnapshot.students.map((student) => [student.id, student]));
@@ -1397,6 +1405,7 @@ export async function getPostgresEnterpriseSnapshot(
 
     return {
       ...baseSnapshot,
+      ...operationalSnapshotPatch,
       tenant: mapTenant(tenantRow, baseSnapshot),
       branding: objectSetting(tenantSettings, "branding", baseSnapshot.branding),
       exportPolicy: objectSetting(tenantSettings, "exportPolicy", baseSnapshot.exportPolicy),

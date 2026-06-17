@@ -45,9 +45,9 @@ import {
   runEnterpriseAiSafetyReadinessHardeningWorkflow
 } from "./enterpriseAiSafety";
 import {
-  maybeMirrorEnterpriseGovernanceResultToPostgres,
-  maybeMirrorEnterpriseGovernanceSnapshotToPostgres
-} from "./enterprisePostgresGovernanceWrites";
+  maybeMirrorEnterpriseOperationalResultToPostgres,
+  maybeMirrorEnterpriseOperationalSnapshotToPostgres
+} from "./enterprisePostgresOperationalRecords";
 import { computePlanUsage } from "./enterprisePlanUsage";
 import {
   runTenantLaunchActivationWorkflow,
@@ -268,7 +268,7 @@ export async function hardenEnterpriseSsoReadiness(
   input: HardenEnterpriseSsoInput,
   actor: EnterpriseActor
 ): Promise<HardenEnterpriseSsoResult> {
-  return runEnterpriseSsoReadinessHardeningWorkflow({
+  const result = await runEnterpriseSsoReadinessHardeningWorkflow({
     actor,
     dependencies: {
       buildEnterpriseProcurementReadinessPacket,
@@ -277,13 +277,15 @@ export async function hardenEnterpriseSsoReadiness(
     },
     request: input
   });
+
+  return maybeMirrorEnterpriseOperationalResultToPostgres(result);
 }
 
 export async function hardenEnterpriseIdpDirectoryReadiness(
   input: HardenEnterpriseIdpDirectoryInput,
   actor: EnterpriseActor
 ): Promise<HardenEnterpriseIdpDirectoryResult> {
-  return runIdpDirectoryReadinessHardeningWorkflow({
+  const result = await runIdpDirectoryReadinessHardeningWorkflow({
     actor,
     dependencies: {
       buildEnterpriseIdpDirectoryReadinessSummary,
@@ -295,13 +297,15 @@ export async function hardenEnterpriseIdpDirectoryReadiness(
     },
     request: input
   });
+
+  return maybeMirrorEnterpriseOperationalResultToPostgres(result);
 }
 
 export async function createRiskRemediationPlan(
   input: CreateRiskRemediationPlanInput,
   actor: EnterpriseActor
 ): Promise<CreateRiskRemediationPlanResult> {
-  return runRiskRemediationPlanCreationWorkflow({
+  const result = await runRiskRemediationPlanCreationWorkflow({
     actor,
     dependencies: {
       buildEnterpriseRiskRegister,
@@ -310,13 +314,15 @@ export async function createRiskRemediationPlan(
     },
     request: input
   });
+
+  return maybeMirrorEnterpriseOperationalResultToPostgres(result);
 }
 
 export async function hardenEnterpriseLmsReadiness(
   input: HardenEnterpriseLmsReadinessInput,
   actor: EnterpriseActor
 ): Promise<HardenEnterpriseLmsReadinessResult> {
-  return runEnterpriseLmsReadinessHardeningWorkflow({
+  const result = await runEnterpriseLmsReadinessHardeningWorkflow({
     actor,
     dependencies: {
       assertTenantScoped,
@@ -331,6 +337,8 @@ export async function hardenEnterpriseLmsReadiness(
     },
     request: input
   });
+
+  return maybeMirrorEnterpriseOperationalResultToPostgres(result);
 }
 
 export async function recordAiSafetyEvaluation(
@@ -346,7 +354,7 @@ export async function recordAiSafetyEvaluation(
     resource
   });
 
-  return maybeMirrorEnterpriseGovernanceSnapshotToPostgres(snapshot);
+  return maybeMirrorEnterpriseOperationalSnapshotToPostgres(snapshot);
 }
 
 export async function hardenEnterpriseAiSafetyReadiness(
@@ -366,14 +374,14 @@ export async function hardenEnterpriseAiSafetyReadiness(
     request: input
   });
 
-  return maybeMirrorEnterpriseGovernanceResultToPostgres(result);
+  return maybeMirrorEnterpriseOperationalResultToPostgres(result);
 }
 
 export async function reviewLaunchWorkOrderSla(
   input: ReviewLaunchWorkOrderSlaInput,
   actor: EnterpriseActor
 ): Promise<LaunchWorkOrderSlaReviewResult> {
-  return runLaunchWorkOrderSlaReviewWorkflow({
+  const result = await runLaunchWorkOrderSlaReviewWorkflow({
     actor,
     dependencies: {
       assertTenantScoped,
@@ -383,13 +391,15 @@ export async function reviewLaunchWorkOrderSla(
     },
     request: input
   });
+
+  return maybeMirrorEnterpriseOperationalResultToPostgres(result);
 }
 
 export async function runLaunchSlaMonitor(
   input: RunLaunchSlaMonitorInput,
   actor: EnterpriseActor
 ): Promise<LaunchSlaMonitorRunResult> {
-  return runLaunchSlaMonitorWorkflow({
+  const result = await runLaunchSlaMonitorWorkflow({
     actor,
     dependencies: {
       assertTenantScoped,
@@ -400,13 +410,15 @@ export async function runLaunchSlaMonitor(
     },
     request: input
   });
+
+  return maybeMirrorEnterpriseOperationalResultToPostgres(result);
 }
 
 export async function createEnterpriseIncident(
   input: CreateEnterpriseIncidentInput,
   actor: EnterpriseActor
 ): Promise<EnterpriseIncidentMutationResult> {
-  return runEnterpriseIncidentCreationWorkflow({
+  const result = await runEnterpriseIncidentCreationWorkflow({
     actor,
     dependencies: {
       assertTenantScoped,
@@ -416,13 +428,15 @@ export async function createEnterpriseIncident(
     },
     request: input
   });
+
+  return maybeMirrorEnterpriseOperationalResultToPostgres(result);
 }
 
 export async function updateEnterpriseIncident(
   input: UpdateEnterpriseIncidentInput,
   actor: EnterpriseActor
 ): Promise<EnterpriseIncidentMutationResult> {
-  return runEnterpriseIncidentUpdateWorkflow({
+  const result = await runEnterpriseIncidentUpdateWorkflow({
     actor,
     dependencies: {
       assertTenantScoped,
@@ -432,13 +446,15 @@ export async function updateEnterpriseIncident(
     },
     request: input
   });
+
+  return maybeMirrorEnterpriseOperationalResultToPostgres(result);
 }
 
 export async function createLaunchApprovalWorkOrders(
   input: CreateLaunchApprovalWorkOrdersInput,
   actor: EnterpriseActor
 ): Promise<LaunchApprovalWorkOrderResult> {
-  return runLaunchApprovalWorkOrderCreationWorkflow({
+  const result = await runLaunchApprovalWorkOrderCreationWorkflow({
     actor,
     dependencies: {
       assertTenantScoped,
@@ -450,13 +466,15 @@ export async function createLaunchApprovalWorkOrders(
     },
     request: input
   });
+
+  return maybeMirrorEnterpriseOperationalResultToPostgres(result);
 }
 
 export async function createPolicyViolationWorkOrders(
   input: CreatePolicyViolationWorkOrdersInput,
   actor: EnterpriseActor
 ): Promise<PolicyViolationWorkOrderResult> {
-  return runPolicyViolationWorkOrderCreationWorkflow({
+  const result = await runPolicyViolationWorkOrderCreationWorkflow({
     actor,
     dependencies: {
       assertTenantScoped,
@@ -467,13 +485,15 @@ export async function createPolicyViolationWorkOrders(
     },
     request: input
   });
+
+  return maybeMirrorEnterpriseOperationalResultToPostgres(result);
 }
 
 export async function hardenEnterprisePolicyReadiness(
   input: HardenEnterprisePolicyReadinessInput,
   actor: EnterpriseActor
 ): Promise<HardenEnterprisePolicyReadinessResult> {
-  return runPolicyReadinessHardeningWorkflow({
+  const result = await runPolicyReadinessHardeningWorkflow({
     actor,
     dependencies: {
       assertTenantScoped,
@@ -486,13 +506,15 @@ export async function hardenEnterprisePolicyReadiness(
     },
     request: input
   });
+
+  return maybeMirrorEnterpriseOperationalResultToPostgres(result);
 }
 
 export async function applyDistrictLaunchUnitAction(
   input: DistrictLaunchUnitActionInput,
   actor: EnterpriseActor
 ): Promise<DistrictLaunchUnitActionResult> {
-  return runDistrictLaunchUnitActionWorkflow({
+  const result = await runDistrictLaunchUnitActionWorkflow({
     actor,
     dependencies: {
       assertTenantScoped,
@@ -502,13 +524,15 @@ export async function applyDistrictLaunchUnitAction(
     },
     request: input
   });
+
+  return maybeMirrorEnterpriseOperationalResultToPostgres(result);
 }
 
 export async function signOffTenantLaunch(
   input: SignOffTenantLaunchInput,
   actor: EnterpriseActor
 ): Promise<LaunchEvidencePacket> {
-  return runTenantLaunchSignOffWorkflow({
+  const packet = await runTenantLaunchSignOffWorkflow({
     actor,
     dependencies: {
       assertTenantScoped,
@@ -519,13 +543,17 @@ export async function signOffTenantLaunch(
     },
     request: input
   });
+
+  const state = await loadState({ bypassCache: true });
+  await maybeMirrorEnterpriseOperationalSnapshotToPostgres(state.snapshot);
+  return packet;
 }
 
 export async function createEnterpriseReportExport(
   input: CreateEnterpriseReportExportInput,
   actor: EnterpriseActor
 ): Promise<EnterpriseSnapshot> {
-  return runEnterpriseReportExportWorkflow({
+  const snapshot = await runEnterpriseReportExportWorkflow({
     actor,
     dependencies: {
       buildLaunchEvidencePacket: buildEnterpriseLaunchEvidencePacket,
@@ -541,13 +569,15 @@ export async function createEnterpriseReportExport(
     },
     request: input
   });
+
+  return maybeMirrorEnterpriseOperationalSnapshotToPostgres(snapshot);
 }
 
 export async function createCurriculumStandard(
   input: CreateCurriculumStandardInput,
   actor: EnterpriseActor
 ): Promise<EnterpriseSnapshot> {
-  return runCurriculumStandardCreationWorkflow({
+  const snapshot = await runCurriculumStandardCreationWorkflow({
     actor,
     dependencies: {
       assertTenantScoped,
@@ -557,13 +587,15 @@ export async function createCurriculumStandard(
     },
     request: input
   });
+
+  return maybeMirrorEnterpriseOperationalSnapshotToPostgres(snapshot);
 }
 
 export async function updateCurriculumStandard(
   input: UpdateCurriculumStandardInput,
   actor: EnterpriseActor
 ): Promise<EnterpriseSnapshot> {
-  return runCurriculumStandardUpdateWorkflow({
+  const snapshot = await runCurriculumStandardUpdateWorkflow({
     actor,
     dependencies: {
       assertTenantScoped,
@@ -573,6 +605,8 @@ export async function updateCurriculumStandard(
     },
     request: input
   });
+
+  return maybeMirrorEnterpriseOperationalSnapshotToPostgres(snapshot);
 }
 
 export async function updateLaunchOperationsPolicy(
@@ -591,7 +625,7 @@ export async function updateLaunchOperationsPolicy(
 }
 
 export async function reviewTenantHealth(actor: EnterpriseActor): Promise<EnterpriseSnapshot> {
-  return runTenantHealthReviewWorkflow({
+  const snapshot = await runTenantHealthReviewWorkflow({
     actor,
     dependencies: {
       assertTenantScoped,
@@ -600,13 +634,15 @@ export async function reviewTenantHealth(actor: EnterpriseActor): Promise<Enterp
       updateState
     }
   });
+
+  return maybeMirrorEnterpriseOperationalSnapshotToPostgres(snapshot);
 }
 
 export async function updateCustomerSuccessMilestone(
   input: UpdateCustomerSuccessMilestoneInput,
   actor: EnterpriseActor
 ): Promise<EnterpriseSnapshot> {
-  return runCustomerSuccessMilestoneUpdateWorkflow({
+  const snapshot = await runCustomerSuccessMilestoneUpdateWorkflow({
     actor,
     dependencies: {
       assertTenantScoped,
@@ -616,13 +652,15 @@ export async function updateCustomerSuccessMilestone(
     },
     request: input
   });
+
+  return maybeMirrorEnterpriseOperationalSnapshotToPostgres(snapshot);
 }
 
 export async function updateImplementationChecklistItem(
   input: UpdateImplementationChecklistItemInput,
   actor: EnterpriseActor
 ): Promise<EnterpriseSnapshot> {
-  return runImplementationChecklistItemUpdateWorkflow({
+  const snapshot = await runImplementationChecklistItemUpdateWorkflow({
     actor,
     dependencies: {
       assertTenantScoped,
@@ -632,13 +670,15 @@ export async function updateImplementationChecklistItem(
     },
     request: input
   });
+
+  return maybeMirrorEnterpriseOperationalSnapshotToPostgres(snapshot);
 }
 
 export async function hardenEnterpriseLaunchReadiness(
   input: HardenEnterpriseLaunchReadinessInput,
   actor: EnterpriseActor
 ): Promise<HardenEnterpriseLaunchReadinessResult> {
-  return runEnterpriseLaunchReadinessHardening({
+  const result = await runEnterpriseLaunchReadinessHardening({
     actor,
     dependencies: {
       assertTenantScoped,
@@ -657,13 +697,15 @@ export async function hardenEnterpriseLaunchReadiness(
     },
     request: input
   });
+
+  return maybeMirrorEnterpriseOperationalResultToPostgres(result);
 }
 
 export async function hardenEnterpriseLaunchApproval(
   input: HardenEnterpriseLaunchApprovalInput,
   actor: EnterpriseActor
 ): Promise<HardenEnterpriseLaunchApprovalResult> {
-  return runEnterpriseLaunchApprovalHardeningWorkflow({
+  const result = await runEnterpriseLaunchApprovalHardeningWorkflow({
     actor,
     dependencies: {
       activateTenantLaunch,
@@ -676,13 +718,15 @@ export async function hardenEnterpriseLaunchApproval(
     },
     request: input
   });
+
+  return maybeMirrorEnterpriseOperationalResultToPostgres(result);
 }
 
 export async function hardenEnterpriseAdoptionReadiness(
   input: HardenEnterpriseAdoptionReadinessInput,
   actor: EnterpriseActor
 ): Promise<HardenEnterpriseAdoptionReadinessResult> {
-  return runEnterpriseAdoptionReadinessHardeningWorkflow({
+  const result = await runEnterpriseAdoptionReadinessHardeningWorkflow({
     actor,
     dependencies: {
       buildEnterpriseLaunchEvidencePacket,
@@ -701,13 +745,15 @@ export async function hardenEnterpriseAdoptionReadiness(
     },
     request: input
   });
+
+  return maybeMirrorEnterpriseOperationalResultToPostgres(result);
 }
 
 export async function hardenEnterpriseRenewalReadiness(
   input: HardenEnterpriseRenewalReadinessInput,
   actor: EnterpriseActor
 ): Promise<HardenEnterpriseRenewalReadinessResult> {
-  return runEnterpriseRenewalReadinessHardeningWorkflow({
+  const result = await runEnterpriseRenewalReadinessHardeningWorkflow({
     actor,
     dependencies: {
       buildEnterpriseProcurementReadinessPacket,
@@ -723,13 +769,15 @@ export async function hardenEnterpriseRenewalReadiness(
     },
     request: input
   });
+
+  return maybeMirrorEnterpriseOperationalResultToPostgres(result);
 }
 
 export async function activateTenantLaunch(
   actor: EnterpriseActor,
   input: ActivateTenantLaunchInput = {}
 ): Promise<EnterpriseSnapshot> {
-  return runTenantLaunchActivationWorkflow({
+  const snapshot = await runTenantLaunchActivationWorkflow({
     actor,
     dependencies: {
       assertTenantScoped,
@@ -741,13 +789,15 @@ export async function activateTenantLaunch(
     },
     request: input
   });
+
+  return maybeMirrorEnterpriseOperationalSnapshotToPostgres(snapshot);
 }
 
 export async function updateCompliancePolicyRule(
   input: UpdateCompliancePolicyRuleInput,
   actor: EnterpriseActor
 ): Promise<EnterpriseSnapshot> {
-  return runCompliancePolicyRuleUpdateWorkflow({
+  const snapshot = await runCompliancePolicyRuleUpdateWorkflow({
     actor,
     dependencies: {
       assertTenantScoped,
@@ -757,6 +807,8 @@ export async function updateCompliancePolicyRule(
     },
     request: input
   });
+
+  return maybeMirrorEnterpriseOperationalSnapshotToPostgres(snapshot);
 }
 
 export async function updatePolicyViolationStatus(
@@ -764,7 +816,7 @@ export async function updatePolicyViolationStatus(
   input: UpdatePolicyViolationStatusInput,
   actor: EnterpriseActor
 ): Promise<EnterpriseSnapshot> {
-  return runPolicyViolationStatusUpdateWorkflow({
+  const snapshot = await runPolicyViolationStatusUpdateWorkflow({
     actor,
     dependencies: {
       assertTenantScoped,
@@ -775,6 +827,8 @@ export async function updatePolicyViolationStatus(
     request: input,
     violationId
   });
+
+  return maybeMirrorEnterpriseOperationalSnapshotToPostgres(snapshot);
 }
 
 export async function acknowledgePolicyViolation(
@@ -788,7 +842,7 @@ export async function updateAdminNotificationStatus(
   input: UpdateAdminNotificationInput,
   actor: EnterpriseActor
 ): Promise<EnterpriseSnapshot> {
-  return runAdminNotificationStatusUpdateWorkflow({
+  const snapshot = await runAdminNotificationStatusUpdateWorkflow({
     actor,
     dependencies: {
       assertTenantScoped,
@@ -798,13 +852,15 @@ export async function updateAdminNotificationStatus(
     },
     request: input
   });
+
+  return maybeMirrorEnterpriseOperationalSnapshotToPostgres(snapshot);
 }
 
 export async function updateLaunchWorkOrder(
   input: UpdateLaunchWorkOrderInput,
   actor: EnterpriseActor
 ): Promise<EnterpriseSnapshot> {
-  return runLaunchWorkOrderUpdateWorkflow({
+  const snapshot = await runLaunchWorkOrderUpdateWorkflow({
     actor,
     dependencies: {
       assertTenantScoped,
@@ -815,4 +871,6 @@ export async function updateLaunchWorkOrder(
     },
     request: input
   });
+
+  return maybeMirrorEnterpriseOperationalSnapshotToPostgres(snapshot);
 }
