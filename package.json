@@ -62,6 +62,7 @@
     "smoke:enterprise-renewal-readiness": "node scripts/smoke/enterprise-renewal-readiness-smoke.mjs",
     "smoke:enterprise-evidence-bundle": "node scripts/smoke/enterprise-evidence-bundle-smoke.mjs",
     "smoke:enterprise-lms-readiness": "node scripts/smoke/enterprise-lms-readiness-smoke.mjs",
+    "smoke:enterprise-learning-lifecycle": "node scripts/smoke/enterprise-learning-lifecycle-smoke.mjs",
     "smoke:enterprise-data": "node scripts/smoke/enterprise-data-governance-smoke.mjs",
     "smoke:enterprise-assignment": "node scripts/smoke/enterprise-assignment-delivery-smoke.mjs",
     "smoke:enterprise": "node scripts/smoke/enterprise-readiness-smoke.mjs",

@@ -75,7 +75,7 @@ describe("enterprise submission summaries", () => {
         submission({
           id: "submission_reviewed_2",
           score: 6,
-          status: "reviewed"
+          status: "returned"
         }),
         submission({
           id: "submission_submitted"

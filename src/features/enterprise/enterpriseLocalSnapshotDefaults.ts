@@ -162,7 +162,7 @@ export function applyLocalSubmissionSummaries(
     );
     const reviewedSubmissions = assignmentSubmissions.filter(
       (submission) =>
-        submission.status === "reviewed" &&
+        ["reviewed", "returned"].includes(submission.status) &&
         Number.isFinite(submission.score) &&
         submission.maxScore > 0
     );

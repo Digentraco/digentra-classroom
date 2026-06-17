@@ -222,6 +222,12 @@ const gates = [
     name: "assignment",
     script: "smoke:enterprise-assignment",
     title: "Assignment delivery controls"
+  },
+  {
+    category: "delivery",
+    name: "learning-lifecycle",
+    script: "smoke:enterprise-learning-lifecycle",
+    title: "Assignment, student submission, and review lifecycle"
   }
 ];
 

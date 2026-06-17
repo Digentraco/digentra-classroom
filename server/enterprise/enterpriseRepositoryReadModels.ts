@@ -69,6 +69,7 @@ import {
   getPostgresEnterpriseSnapshot,
   getPostgresGeneratedResourceHistory
 } from "./enterprisePostgresReadModels";
+import { mirrorEnterpriseGovernanceStateToPostgres } from "./enterprisePostgresGovernanceWrites";
 import { collectLearningResourceMirrorRows } from "./enterprisePostgresLearningWrites";
 import { shouldUsePostgresEnterpriseState } from "./enterpriseRuntimeBackend";
 
@@ -112,6 +113,15 @@ export async function getEnterpriseAuditLog(): Promise<AuditLogEntry[]> {
   return shouldUsePostgresEnterpriseState()
     ? getPostgresEnterpriseAuditLog(state.snapshot)
     : state.auditLog;
+}
+
+async function maybeMirrorReadAuditToPostgres(): Promise<void> {
+  if (!shouldUsePostgresEnterpriseState()) {
+    return;
+  }
+
+  const state = await loadState({ bypassCache: true });
+  await mirrorEnterpriseGovernanceStateToPostgres(state.snapshot, state.auditLog);
 }
 
 function generatedResourceHistoryLimit(limit: number | undefined): number {
@@ -263,7 +273,7 @@ export async function getEnterpriseIncidentQueueSummary(): Promise<EnterpriseInc
 }
 
 export async function getStudentAssignments(studentId: string, actor: EnterpriseActor) {
-  return runStudentAssignmentsReadWorkflow({
+  const assignments = await runStudentAssignmentsReadWorkflow({
     actor,
     dependencies: {
       applyPolicyDecision,
@@ -276,4 +286,7 @@ export async function getStudentAssignments(studentId: string, actor: Enterprise
     },
     studentId
   });
+
+  await maybeMirrorReadAuditToPostgres();
+  return assignments;
 }

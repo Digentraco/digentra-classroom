@@ -17,6 +17,7 @@ import type {
 import { EnterpriseRepositoryError } from "./enterpriseErrors";
 import type { PolicyContext } from "./enterprisePolicyDecision";
 import { masteryBandForRate } from "./enterpriseProgressAnalytics";
+import { applySubmissionSummaries } from "./enterpriseSubmissionSummaries";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
 
 export interface StudentSubmissionActorContext {
@@ -248,13 +249,20 @@ export function applyStudentSubmissionSnapshotPatch(input: {
   snapshot: EnterpriseSnapshot;
   submission: StudentSubmission;
 }): EnterpriseSnapshot {
+  const studentSubmissions = input.existingSubmission
+    ? input.snapshot.studentSubmissions.map((item) =>
+        item.id === input.existingSubmission?.id ? input.submission : item
+      )
+    : [input.submission, ...input.snapshot.studentSubmissions];
+
   return {
     ...input.snapshot,
-    studentSubmissions: input.existingSubmission
-      ? input.snapshot.studentSubmissions.map((item) =>
-          item.id === input.existingSubmission?.id ? input.submission : item
-        )
-      : [input.submission, ...input.snapshot.studentSubmissions]
+    assignments: applySubmissionSummaries(
+      input.snapshot.assignments,
+      studentSubmissions,
+      input.snapshot.classrooms ?? []
+    ),
+    studentSubmissions
   };
 }
 
