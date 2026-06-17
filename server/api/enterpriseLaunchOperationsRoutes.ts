@@ -165,7 +165,8 @@ export function registerEnterpriseLaunchOperationsRoutes(app: Express) {
             id: routeParam(request.params.id),
             ...parsed.data
           } as UpdateLaunchWorkOrderInput,
-          actor
+          actor,
+          snapshot
         )
       });
     } catch (error) {

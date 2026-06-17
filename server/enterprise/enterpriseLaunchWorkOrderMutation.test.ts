@@ -362,6 +362,58 @@ describe("enterprise launch work order mutation", () => {
     vi.useRealTimers();
   });
 
+  it("uses the authoritative snapshot for linked policy remediation when file state is stale", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-06-14T00:00:00.000Z"));
+    const violation = policyViolation();
+    const staleOrder = workOrder({
+      sourcePolicyViolationId: undefined,
+      status: "open"
+    });
+    const authoritativeOrder = workOrder({
+      sourcePolicyViolationId: violation.id,
+      status: "open"
+    });
+    const stateRef = {
+      state: stateFile({
+        launchWorkOrders: [staleOrder],
+        policyViolations: []
+      })
+    };
+    const baseSnapshot = snapshot({
+      launchWorkOrders: [authoritativeOrder],
+      policyViolations: [violation]
+    });
+
+    const result = await runLaunchWorkOrderUpdateWorkflow({
+      actor: ownerActor,
+      baseSnapshot,
+      dependencies: workflowDependencies(stateRef),
+      request: {
+        id: authoritativeOrder.id,
+        note: "Resolved with authoritative DB evidence.",
+        status: "completed"
+      }
+    });
+
+    expect(result.launchWorkOrders[0]).toMatchObject({
+      completedAt: "2026-06-14T00:00:00.000Z",
+      sourcePolicyViolationId: violation.id,
+      status: "completed"
+    });
+    expect(result.policyViolations[0]).toMatchObject({
+      id: violation.id,
+      resolutionNote:
+        "Resolved with authoritative DB evidence. Remediated through work order launch_work_order_unit.",
+      status: "resolved"
+    });
+    expect(stateRef.state.snapshot.policyViolations[0]).toMatchObject({
+      id: violation.id,
+      status: "resolved"
+    });
+    vi.useRealTimers();
+  });
+
   it("rechecks live work order existence before writing update audits", async () => {
     const order = workOrder();
     const stateRef = {

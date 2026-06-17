@@ -121,12 +121,14 @@ export async function runPolicyViolationStatusUpdateWorkflow<
   Actor extends PolicyViolationWorkflowActor
 >(input: {
   actor: Actor;
+  baseSnapshot?: EnterpriseSnapshot;
   dependencies: PolicyViolationStatusWorkflowDependencies<Actor>;
   request: UpdatePolicyViolationStatusInput;
   violationId: string;
 }): Promise<EnterpriseSnapshot> {
   const currentState = await input.dependencies.loadState();
-  const violation = currentState.snapshot.policyViolations.find(
+  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  const violation = baselineSnapshot.policyViolations.find(
     (item) => item.id === input.violationId
   );
 
@@ -140,7 +142,13 @@ export async function runPolicyViolationStatusUpdateWorkflow<
   const updatedAt = new Date().toISOString();
   const action = policyViolationStatusAuditAction(input.request);
   const state = await input.dependencies.updateState((stateToUpdate) => {
-    const liveViolation = stateToUpdate.snapshot.policyViolations.find(
+    const liveSnapshot = input.baseSnapshot
+      ? {
+          ...stateToUpdate.snapshot,
+          policyViolations: input.baseSnapshot.policyViolations
+        }
+      : stateToUpdate.snapshot;
+    const liveViolation = liveSnapshot.policyViolations.find(
       (item) => item.id === input.violationId
     );
 
@@ -148,13 +156,14 @@ export async function runPolicyViolationStatusUpdateWorkflow<
       throw new EnterpriseRepositoryError(404, "Policy violation was not found.");
     }
 
+    input.dependencies.assertTenantScoped(input.actor, liveViolation.tenantId);
     assertPolicyViolationStatusUpdateAllowed(liveViolation, input.request);
 
     return {
       ...stateToUpdate,
       snapshot: {
         ...stateToUpdate.snapshot,
-        policyViolations: stateToUpdate.snapshot.policyViolations.map((item) =>
+        policyViolations: liveSnapshot.policyViolations.map((item) =>
           item.id === input.violationId
             ? updatedPolicyViolation(item, input.request, input.actor, updatedAt)
             : item

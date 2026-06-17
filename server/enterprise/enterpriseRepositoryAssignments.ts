@@ -126,23 +126,31 @@ export async function createAssignment(
 
 export async function updateAssignmentDelivery(
   input: UpdateAssignmentDeliveryInput,
-  actor: EnterpriseActor
+  actor: EnterpriseActor,
+  baseSnapshot?: EnterpriseSnapshot
 ): Promise<EnterpriseSnapshot> {
-  const snapshot = await runAssignmentDeliveryUpdateWorkflow({
-    actor,
-    dependencies: {
-      applyPolicyDecision,
-      assertOperationalPolicyGateClear,
-      assertPolicyAllowed,
-      assertTenantScoped,
-      createAuditLogEntry,
-      loadState,
-      updateState
-    },
-    request: input
-  });
+  try {
+    const snapshot = await runAssignmentDeliveryUpdateWorkflow({
+      actor,
+      baseSnapshot,
+      dependencies: {
+        applyPolicyDecision,
+        assertOperationalPolicyGateClear,
+        assertPolicyAllowed,
+        assertTenantScoped,
+        createAuditLogEntry,
+        loadState,
+        updateState
+      },
+      request: input
+    });
 
-  return maybeMirrorEnterpriseLearningSnapshotToPostgres(snapshot);
+    return maybeMirrorEnterpriseLearningSnapshotToPostgres(snapshot);
+  } catch (error) {
+    const state = await loadState({ bypassCache: true });
+    await maybeMirrorEnterpriseLearningSnapshotToPostgres(state.snapshot);
+    throw error;
+  }
 }
 
 export async function submitApprovalRequest(

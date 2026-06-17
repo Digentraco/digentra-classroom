@@ -281,11 +281,13 @@ export async function runLaunchWorkOrderUpdateWorkflow<
   Actor extends LaunchWorkOrderMutationActor
 >(input: {
   actor: Actor;
+  baseSnapshot?: EnterpriseSnapshot;
   dependencies: LaunchWorkOrderUpdateWorkflowDependencies<Actor>;
   request: UpdateLaunchWorkOrderInput;
 }): Promise<EnterpriseSnapshot> {
   const currentState = await input.dependencies.loadState();
-  const workOrder = currentState.snapshot.launchWorkOrders.find(
+  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  const workOrder = baselineSnapshot.launchWorkOrders.find(
     (item) => item.id === input.request.id
   );
 
@@ -297,7 +299,7 @@ export async function runLaunchWorkOrderUpdateWorkflow<
 
   if (
     !input.dependencies.isLaunchWorkOrderVisibleToActor(
-      currentState.snapshot,
+      baselineSnapshot,
       input.actor,
       workOrder
     )
@@ -306,7 +308,16 @@ export async function runLaunchWorkOrderUpdateWorkflow<
   }
 
   const state = await input.dependencies.updateState((stateToUpdate) => {
-    const liveWorkOrder = stateToUpdate.snapshot.launchWorkOrders.find(
+    const liveSnapshot = input.baseSnapshot
+      ? {
+          ...stateToUpdate.snapshot,
+          adminNotifications: input.baseSnapshot.adminNotifications,
+          launchWorkOrders: input.baseSnapshot.launchWorkOrders,
+          policyViolations: input.baseSnapshot.policyViolations,
+          teachers: input.baseSnapshot.teachers
+        }
+      : stateToUpdate.snapshot;
+    const liveWorkOrder = liveSnapshot.launchWorkOrders.find(
       (item) => item.id === input.request.id
     );
 
@@ -318,7 +329,7 @@ export async function runLaunchWorkOrderUpdateWorkflow<
 
     if (
       !input.dependencies.isLaunchWorkOrderVisibleToActor(
-        stateToUpdate.snapshot,
+        liveSnapshot,
         input.actor,
         liveWorkOrder
       )
@@ -329,7 +340,7 @@ export async function runLaunchWorkOrderUpdateWorkflow<
     const mutationPreparation = prepareLaunchWorkOrderMutation({
       actor: input.actor,
       mutation: input.request,
-      snapshot: stateToUpdate.snapshot,
+      snapshot: liveSnapshot,
       workOrder: liveWorkOrder
     });
     const auditEntries = [
@@ -366,7 +377,10 @@ export async function runLaunchWorkOrderUpdateWorkflow<
       auditEntries,
       mutation: input.request,
       preparation: mutationPreparation,
-      state: stateToUpdate,
+      state: {
+        ...stateToUpdate,
+        snapshot: liveSnapshot
+      },
       workOrder: liveWorkOrder
     });
   });

@@ -406,15 +406,17 @@ export async function runAssignmentDeliveryUpdateWorkflow<
   Actor extends AssignmentDeliveryWorkflowActor
 >(input: {
   actor: Actor;
+  baseSnapshot?: EnterpriseSnapshot;
   dependencies: AssignmentDeliveryWorkflowDependencies<Actor>;
   request: UpdateAssignmentDeliveryInput;
 }): Promise<EnterpriseSnapshot> {
   const currentState = await input.dependencies.loadState();
+  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
   const source = resolveAssignmentDeliverySource({
     actor: input.actor,
     assertTenantScoped: input.dependencies.assertTenantScoped,
     request: input.request,
-    snapshot: currentState.snapshot
+    snapshot: baselineSnapshot
   });
   const { policyDecision, policyGateViolations } =
     await runAssignmentDeliveryPolicyPreflight({
@@ -422,7 +424,7 @@ export async function runAssignmentDeliveryUpdateWorkflow<
       actor: input.actor,
       assignment: source.assignment,
       dependencies: input.dependencies,
-      snapshot: currentState.snapshot
+      snapshot: baselineSnapshot
     });
 
   assertAssignmentDeliveryActionAllowed({
@@ -433,15 +435,24 @@ export async function runAssignmentDeliveryUpdateWorkflow<
 
   const now = new Date().toISOString();
   const state = await input.dependencies.updateState((stateToUpdate) => {
+    const liveSnapshot = input.baseSnapshot
+      ? {
+          ...stateToUpdate.snapshot,
+          assignments: input.baseSnapshot.assignments,
+          classrooms: input.baseSnapshot.classrooms,
+          integrations: input.baseSnapshot.integrations,
+          securityPolicy: input.baseSnapshot.securityPolicy
+        }
+      : stateToUpdate.snapshot;
     const liveSource = resolveAssignmentDeliverySource({
       actor: input.actor,
       assertTenantScoped: input.dependencies.assertTenantScoped,
       request: input.request,
-      snapshot: stateToUpdate.snapshot
+      snapshot: liveSnapshot
     });
     const livePolicyGateViolations =
       input.request.action === "publish"
-        ? input.dependencies.assertOperationalPolicyGateClear(stateToUpdate.snapshot, {
+        ? input.dependencies.assertOperationalPolicyGateClear(liveSnapshot, {
             label: "assignment delivery",
             actions: ["assignment.deliver"],
             entityType: "assignment",
@@ -459,7 +470,7 @@ export async function runAssignmentDeliveryUpdateWorkflow<
       assignment: liveSource.assignment,
       input: input.request,
       now,
-      snapshot: stateToUpdate.snapshot
+      snapshot: liveSnapshot
     });
 
     return {

@@ -428,7 +428,8 @@ export function registerEnterpriseLearningOperationsRoutes(app: Express) {
             assignmentId,
             ...parsed.data
           } as UpdateAssignmentDeliveryInput,
-          actor
+          actor,
+          snapshot
         )
       });
     } catch (error) {

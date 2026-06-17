@@ -853,11 +853,13 @@ export async function runPolicyViolationWorkOrderCreationWorkflow<
   Actor extends LaunchApprovalWorkOrderWorkflowActor
 >(input: {
   actor: Actor;
+  baseSnapshot?: EnterpriseSnapshot;
   dependencies: PolicyViolationWorkOrderWorkflowDependencies<Actor>;
   request: CreatePolicyViolationWorkOrdersInput;
 }): Promise<PolicyViolationWorkOrderResult> {
   const currentState = await input.dependencies.loadState();
-  input.dependencies.assertTenantScoped(input.actor, currentState.snapshot.tenant.id);
+  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  input.dependencies.assertTenantScoped(input.actor, baselineSnapshot.tenant.id);
 
   if (!input.dependencies.canManageAllLaunchWorkOrders(input.actor)) {
     throw new EnterpriseRepositoryError(
@@ -868,15 +870,15 @@ export async function runPolicyViolationWorkOrderCreationWorkflow<
 
   const requestedViolationIds = new Set(input.request.violationIds?.filter(Boolean) ?? []);
   const { skippedViolationIds, violationsToCreate } = selectPolicyViolationsForWorkOrders({
-    existingWorkOrders: currentState.snapshot.launchWorkOrders,
+    existingWorkOrders: baselineSnapshot.launchWorkOrders,
     requestedViolationIds,
-    violations: currentState.snapshot.policyViolations
+    violations: baselineSnapshot.policyViolations
   });
 
   if (!violationsToCreate.length) {
     return {
-      snapshot: currentState.snapshot,
-      queue: buildLaunchWorkOrderQueueSummary(currentState.snapshot, input.actor),
+      snapshot: baselineSnapshot,
+      queue: buildLaunchWorkOrderQueueSummary(baselineSnapshot, input.actor),
       workOrders: [],
       skippedViolationIds
     };
@@ -887,41 +889,52 @@ export async function runPolicyViolationWorkOrderCreationWorkflow<
     actor: input.actor,
     note: input.request.note,
     now,
-    snapshot: currentState.snapshot,
+    snapshot: baselineSnapshot,
     violations: violationsToCreate
   });
 
-  const state = await input.dependencies.updateState((stateToUpdate) => ({
-    ...stateToUpdate,
-    snapshot: applyLaunchWorkOrderCreationSnapshotPatch({
-      notifications,
-      snapshot: stateToUpdate.snapshot,
-      workOrders
-    }),
-    auditLog: [
-      input.dependencies.createAuditLogEntry(
-        input.actor,
-        "policy.violation.work_orders.created",
-        "enterprise",
-        stateToUpdate.snapshot.tenant.id,
-        policyViolationWorkOrdersCreatedAuditMetadata({
-          skippedViolationIds,
-          violationsToCreate,
-          workOrders
-        })
-      ),
-      ...workOrders.map((workOrder) =>
+  const state = await input.dependencies.updateState((stateToUpdate) => {
+    const liveSnapshot = input.baseSnapshot
+      ? {
+          ...stateToUpdate.snapshot,
+          adminNotifications: input.baseSnapshot.adminNotifications,
+          launchWorkOrders: input.baseSnapshot.launchWorkOrders,
+          policyViolations: input.baseSnapshot.policyViolations
+        }
+      : stateToUpdate.snapshot;
+
+    return {
+      ...stateToUpdate,
+      snapshot: applyLaunchWorkOrderCreationSnapshotPatch({
+        notifications,
+        snapshot: liveSnapshot,
+        workOrders
+      }),
+      auditLog: [
         input.dependencies.createAuditLogEntry(
           input.actor,
-          "launch.work_order.created",
-          "launch_work_order",
-          workOrder.id,
-          policyViolationWorkOrderCreatedAuditMetadata(workOrder)
-        )
-      ),
-      ...stateToUpdate.auditLog
-    ]
-  }));
+          "policy.violation.work_orders.created",
+          "enterprise",
+          liveSnapshot.tenant.id,
+          policyViolationWorkOrdersCreatedAuditMetadata({
+            skippedViolationIds,
+            violationsToCreate,
+            workOrders
+          })
+        ),
+        ...workOrders.map((workOrder) =>
+          input.dependencies.createAuditLogEntry(
+            input.actor,
+            "launch.work_order.created",
+            "launch_work_order",
+            workOrder.id,
+            policyViolationWorkOrderCreatedAuditMetadata(workOrder)
+          )
+        ),
+        ...stateToUpdate.auditLog
+      ]
+    };
+  });
 
   return {
     snapshot: state.snapshot,

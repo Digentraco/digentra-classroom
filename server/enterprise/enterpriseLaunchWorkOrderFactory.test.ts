@@ -691,4 +691,74 @@ describe("enterprise launch work-order factory", () => {
       }
     });
   });
+
+  it("creates policy violation work orders from the authoritative snapshot when file state is stale", async () => {
+    const targetViolation = violation({ id: "violation_authoritative" });
+    const staleSnapshot = {
+      ...snapshotFixture(),
+      adminNotifications: [],
+      launchWorkOrders: [],
+      policyViolations: []
+    } as EnterpriseSnapshot;
+    const baseSnapshot = {
+      ...staleSnapshot,
+      policyViolations: [targetViolation]
+    } as EnterpriseSnapshot;
+    let state: EnterpriseStateFile = {
+      auditLog: [],
+      schemaVersion: 1,
+      snapshot: staleSnapshot,
+      updatedAt: now.toISOString()
+    };
+
+    const result = await runPolicyViolationWorkOrderCreationWorkflow({
+      actor,
+      baseSnapshot,
+      dependencies: {
+        assertTenantScoped: (scopedActor, tenantId) => {
+          expect(tenantId).toBe(scopedActor.tenantId);
+        },
+        canManageAllLaunchWorkOrders: () => true,
+        createAuditLogEntry: (
+          auditActor,
+          action,
+          entityType,
+          entityId,
+          metadata
+        ): AuditLogEntry => ({
+          action,
+          actorId: auditActor.id,
+          actorName: auditActor.name,
+          actorRoles: ["owner"],
+          createdAt: now.toISOString(),
+          entityId,
+          entityType,
+          id: `audit_${action}_${entityId ?? "tenant"}`,
+          metadata,
+          tenantId: auditActor.tenantId
+        }),
+        loadState: async () => state,
+        updateState: async (mutator) => {
+          state = mutator(state);
+          return state;
+        }
+      },
+      request: {
+        note: "Resolve authoritative policy evidence.",
+        violationIds: [targetViolation.id]
+      }
+    });
+
+    expect(result.workOrders).toHaveLength(1);
+    expect(result.workOrders[0]).toMatchObject({
+      sourcePolicyViolationId: targetViolation.id,
+      status: "open"
+    });
+    expect(state.snapshot.launchWorkOrders[0]).toMatchObject({
+      sourcePolicyViolationId: targetViolation.id
+    });
+    expect(state.snapshot.policyViolations[0]).toMatchObject({
+      id: targetViolation.id
+    });
+  });
 });

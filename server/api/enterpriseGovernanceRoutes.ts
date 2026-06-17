@@ -344,7 +344,7 @@ export function registerEnterpriseGovernanceRoutes(app: Express) {
   
         response.json({
           success: true,
-          snapshot: await acknowledgePolicyViolation(routeParam(request.params.id), actor)
+          snapshot: await acknowledgePolicyViolation(routeParam(request.params.id), actor, snapshot)
         });
       } catch (error) {
         sendRouteError(response, error);
@@ -370,7 +370,8 @@ export function registerEnterpriseGovernanceRoutes(app: Express) {
           success: true,
           result: await createPolicyViolationWorkOrders(
             parsed.data as CreatePolicyViolationWorkOrdersInput,
-            actor
+            actor,
+            snapshot
           )
         });
       } catch (error) {
@@ -422,7 +423,8 @@ export function registerEnterpriseGovernanceRoutes(app: Express) {
           snapshot: await updatePolicyViolationStatus(
             routeParam(request.params.id),
             parsed.data as UpdatePolicyViolationStatusInput,
-            actor
+            actor,
+            snapshot
           )
         });
       } catch (error) {

@@ -302,6 +302,36 @@ describe("enterprise policy violation workflow", () => {
     ).rejects.toThrow("Resolved policy violations cannot be updated.");
   });
 
+  it("updates policy violation status from the authoritative snapshot when file state is stale", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(now);
+    const stateRef = {
+      state: stateWithViolation(violation({ status: "resolved" }))
+    };
+    const baseSnapshot = {
+      ...stateRef.state.snapshot,
+      policyViolations: [violation({ status: "open" })]
+    } as EnterpriseSnapshot;
+
+    const snapshot = await runPolicyViolationStatusUpdateWorkflow({
+      actor: actor(),
+      baseSnapshot,
+      dependencies: dependencies(stateRef),
+      request: { status: "acknowledged" },
+      violationId: "policy_violation_unit"
+    });
+
+    expect(snapshot.policyViolations[0]).toMatchObject({
+      acknowledgedAt: now.toISOString(),
+      acknowledgedBy: "Admin Unit",
+      status: "acknowledged"
+    });
+    expect(stateRef.state.snapshot.policyViolations[0]).toMatchObject({
+      status: "acknowledged"
+    });
+    vi.useRealTimers();
+  });
+
   it("hardens policy readiness through work orders and direct violation resolution", async () => {
     const stateRef = {
       state: stateWithPolicyReadiness({

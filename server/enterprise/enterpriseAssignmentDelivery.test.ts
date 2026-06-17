@@ -522,6 +522,90 @@ describe("enterprise assignment delivery", () => {
     });
   });
 
+  it("uses the authoritative snapshot for delivery preflight when file assignment state is stale", async () => {
+    const actor = {
+      id: "teacher_unit",
+      name: "Teacher Unit",
+      roles: ["teacher" as const],
+      tenantId: "tenant_unit"
+    };
+    const staleAssignment = assignment({
+      approvalStatus: "approved",
+      deliveryStatus: "not_ready",
+      resource: undefined
+    });
+    const authoritativeAssignment = assignment({
+      approvalStatus: "approved",
+      deliveryStatus: "ready",
+      status: "draft"
+    });
+    const policyDecision = {
+      id: "decision_delivery",
+      allowed: true
+    } as PolicyDecision;
+    const applyPolicyDecision = vi.fn(async () => policyDecision);
+    let state: EnterpriseStateFile = {
+      auditLog: [],
+      schemaVersion: 1,
+      snapshot: snapshot({
+        assignments: [staleAssignment],
+        policyViolations: []
+      } as Partial<EnterpriseSnapshot>),
+      updatedAt: now.toISOString()
+    };
+    const baseSnapshot = snapshot({
+      assignments: [authoritativeAssignment],
+      policyViolations: []
+    } as Partial<EnterpriseSnapshot>);
+
+    const result = await runAssignmentDeliveryUpdateWorkflow({
+      actor,
+      baseSnapshot,
+      dependencies: {
+        applyPolicyDecision,
+        assertOperationalPolicyGateClear: vi.fn(() => []),
+        assertPolicyAllowed: vi.fn(),
+        assertTenantScoped: () => undefined,
+        createAuditLogEntry: (auditActor, action, entityType, entityId, metadata): AuditLogEntry => ({
+          action,
+          actorId: auditActor.id,
+          actorName: auditActor.name,
+          actorRoles: auditActor.roles,
+          createdAt: now.toISOString(),
+          entityId,
+          entityType,
+          id: `audit_${action}`,
+          metadata,
+          tenantId: auditActor.tenantId
+        }),
+        loadState: async () => state,
+        updateState: async (mutator) => {
+          state = mutator(state);
+          return state;
+        }
+      },
+      request: {
+        action: "publish",
+        assignmentId: authoritativeAssignment.id
+      }
+    });
+
+    expect(applyPolicyDecision).toHaveBeenCalledWith(
+      "assignment.deliver",
+      actor,
+      expect.objectContaining({
+        hasResource: true,
+        resourceId: "resource_unit"
+      })
+    );
+    expect(result.assignments[0]).toMatchObject({
+      deliveryStatus: "delivered",
+      status: "assigned",
+      studentVisible: true
+    });
+    expect(state.snapshot.assignments[0].resource?.id).toBe("resource_unit");
+  });
+
   it("rechecks live assignment readiness before delivery workflow writes", async () => {
     const actor = {
       id: "teacher_unit",

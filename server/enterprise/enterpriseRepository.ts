@@ -511,10 +511,12 @@ export async function createLaunchApprovalWorkOrders(
 
 export async function createPolicyViolationWorkOrders(
   input: CreatePolicyViolationWorkOrdersInput,
-  actor: EnterpriseActor
+  actor: EnterpriseActor,
+  baseSnapshot?: EnterpriseSnapshot
 ): Promise<PolicyViolationWorkOrderResult> {
   const result = await runPolicyViolationWorkOrderCreationWorkflow({
     actor,
+    baseSnapshot,
     dependencies: {
       assertTenantScoped,
       canManageAllLaunchWorkOrders,
@@ -855,10 +857,12 @@ export async function updateCompliancePolicyRule(
 export async function updatePolicyViolationStatus(
   violationId: string,
   input: UpdatePolicyViolationStatusInput,
-  actor: EnterpriseActor
+  actor: EnterpriseActor,
+  baseSnapshot?: EnterpriseSnapshot
 ): Promise<EnterpriseSnapshot> {
   const snapshot = await runPolicyViolationStatusUpdateWorkflow({
     actor,
+    baseSnapshot,
     dependencies: {
       assertTenantScoped,
       createAuditLogEntry,
@@ -874,9 +878,10 @@ export async function updatePolicyViolationStatus(
 
 export async function acknowledgePolicyViolation(
   violationId: string,
-  actor: EnterpriseActor
+  actor: EnterpriseActor,
+  baseSnapshot?: EnterpriseSnapshot
 ): Promise<EnterpriseSnapshot> {
-  return updatePolicyViolationStatus(violationId, { status: "acknowledged" }, actor);
+  return updatePolicyViolationStatus(violationId, { status: "acknowledged" }, actor, baseSnapshot);
 }
 
 export async function updateAdminNotificationStatus(
@@ -899,10 +904,12 @@ export async function updateAdminNotificationStatus(
 
 export async function updateLaunchWorkOrder(
   input: UpdateLaunchWorkOrderInput,
-  actor: EnterpriseActor
+  actor: EnterpriseActor,
+  baseSnapshot?: EnterpriseSnapshot
 ): Promise<EnterpriseSnapshot> {
   const snapshot = await runLaunchWorkOrderUpdateWorkflow({
     actor,
+    baseSnapshot,
     dependencies: {
       assertTenantScoped,
       createAuditLogEntry,
