@@ -62,6 +62,7 @@ ledger because they are ignored build artifacts.
 | `d905662` | Database roles | Added production grant drift verification for owner/runtime/migration/backup/restore role separation. |
 | `11cd3ec` | Database roles | Added a rollback-only disposable production role drill that proves grant drift detection against real PostgreSQL catalog data. |
 | `0d2cbe8` | Database observability | Added live database observability snapshot evidence for migrations, tenant table stats, RLS policies, invalid indexes, lock waits, and timeout posture. |
+| `bcfe9ee` | Database data governance | Added static and rollback-only PostgreSQL lifecycle gates for data exports, retention runs, and data subject requests. |
 
 ## Release Gates
 
