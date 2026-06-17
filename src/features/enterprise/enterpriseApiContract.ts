@@ -67,7 +67,7 @@ export const ENTERPRISE_API_ENDPOINTS = [
     "tag": "AI Operations"
   },
   {
-    "clientReferenceCount": 1,
+    "clientReferenceCount": 2,
     "method": "GET",
     "operationId": "getApiEnterpriseAiJobs",
     "path": "/api/enterprise/ai/jobs",
@@ -83,7 +83,7 @@ export const ENTERPRISE_API_ENDPOINTS = [
     "tag": "AI Operations"
   },
   {
-    "clientReferenceCount": 0,
+    "clientReferenceCount": 1,
     "method": "GET",
     "operationId": "getApiEnterpriseAiJobsById",
     "path": "/api/enterprise/ai/jobs/:id",
@@ -91,7 +91,7 @@ export const ENTERPRISE_API_ENDPOINTS = [
     "tag": "AI Operations"
   },
   {
-    "clientReferenceCount": 0,
+    "clientReferenceCount": 1,
     "method": "GET",
     "operationId": "getApiEnterpriseAiMediaAssets",
     "path": "/api/enterprise/ai/media-assets",
@@ -99,7 +99,7 @@ export const ENTERPRISE_API_ENDPOINTS = [
     "tag": "AI Operations"
   },
   {
-    "clientReferenceCount": 0,
+    "clientReferenceCount": 2,
     "method": "GET",
     "operationId": "getApiEnterpriseAiModelConfigs",
     "path": "/api/enterprise/ai/model-configs",
@@ -115,10 +115,26 @@ export const ENTERPRISE_API_ENDPOINTS = [
     "tag": "AI Operations"
   },
   {
-    "clientReferenceCount": 0,
+    "clientReferenceCount": 1,
     "method": "GET",
     "operationId": "getApiEnterpriseAiOutboxEvents",
     "path": "/api/enterprise/ai/outbox-events",
+    "source": "server/api/enterpriseAiRoutes.ts",
+    "tag": "AI Operations"
+  },
+  {
+    "clientReferenceCount": 1,
+    "method": "POST",
+    "operationId": "postApiEnterpriseAiOutboxEventsByIdRetry",
+    "path": "/api/enterprise/ai/outbox-events/:id/retry",
+    "source": "server/api/enterpriseAiRoutes.ts",
+    "tag": "AI Operations"
+  },
+  {
+    "clientReferenceCount": 1,
+    "method": "POST",
+    "operationId": "postApiEnterpriseAiOutboxEventsDispatch",
+    "path": "/api/enterprise/ai/outbox-events/dispatch",
     "source": "server/api/enterpriseAiRoutes.ts",
     "tag": "AI Operations"
   },

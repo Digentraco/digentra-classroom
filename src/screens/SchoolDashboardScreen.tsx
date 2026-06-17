@@ -4,6 +4,7 @@ import { router } from "expo-router";
 import {
   AlertTriangle,
   BarChart3,
+  Bot,
   Building2,
   ClipboardCheck,
   ClipboardList,
@@ -132,6 +133,7 @@ export function SchoolDashboardScreen() {
 
       <View style={styles.actionRow}>
         <PrimaryButton label="Admin Center" onPress={() => router.push("/admin-center")} style={styles.actionButton} icon={<ClipboardList size={18} color="#ffffff" />} />
+        <PrimaryButton label="AI Operations" variant="secondary" onPress={() => router.push("/ai-operations" as never)} style={styles.actionButton} icon={<Bot size={18} color={colors.text} />} />
         <PrimaryButton label="Approvals" onPress={() => router.push("/approvals")} style={styles.actionButton} />
         <PrimaryButton label="Rollout" variant="secondary" onPress={() => router.push("/implementation")} style={styles.actionButton} />
         <PrimaryButton label="District Launch" variant="secondary" onPress={() => router.push("/district-launch")} style={styles.actionButton} />

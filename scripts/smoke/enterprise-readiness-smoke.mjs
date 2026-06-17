@@ -252,6 +252,12 @@ const gates = [
     name: "ai-outbox-dispatcher",
     script: "smoke:enterprise-ai-outbox-dispatcher",
     title: "AI outbox dispatcher retry and dead-letter controls"
+  },
+  {
+    category: "ai-governance",
+    name: "ai-operations-console",
+    script: "smoke:enterprise-ai-operations-console",
+    title: "AI operations console routes and outbox actions"
   }
 ];
 

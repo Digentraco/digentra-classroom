@@ -134,6 +134,30 @@ export interface SubmitEnterpriseAiJobResult {
   submitted: boolean;
 }
 
+export type EnterpriseAiOutboxDispatchOutcome = "sent" | "retrying" | "failed";
+
+export interface EnterpriseAiOutboxDispatchAttempt {
+  errorMessage?: string;
+  event: EnterpriseOutboxEvent;
+  outcome: EnterpriseAiOutboxDispatchOutcome;
+}
+
+export interface DispatchEnterpriseAiOutboxInput {
+  limit?: number;
+  maxAttempts?: number;
+  retryBaseDelaySeconds?: number;
+  retryMaxDelaySeconds?: number;
+  staleProcessingSeconds?: number;
+}
+
+export interface DispatchEnterpriseAiOutboxResult {
+  attempts: EnterpriseAiOutboxDispatchAttempt[];
+  claimed: number;
+  failed: number;
+  retrying: number;
+  sent: number;
+}
+
 export interface ProcessEnterpriseAiWebhookResult {
   job?: EnterpriseAiJob;
   mediaAssets: EnterpriseMediaAsset[];

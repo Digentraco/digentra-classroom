@@ -1,0 +1,567 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { StyleSheet, Text, View } from "react-native";
+import {
+  Bot,
+  Boxes,
+  BrainCircuit,
+  Image,
+  RefreshCw,
+  RotateCcw,
+  Send
+} from "lucide-react-native";
+import { EnterpriseStatusBanner } from "@/components/EnterpriseStatusBanner";
+import { MetricCard } from "@/components/MetricCard";
+import { PrimaryButton } from "@/components/PrimaryButton";
+import { Screen } from "@/components/Screen";
+import { SelectChip } from "@/components/SelectChip";
+import { StatusPill } from "@/components/StatusPill";
+import {
+  dispatchEnterpriseAiOutbox,
+  listEnterpriseAiJobs,
+  listEnterpriseAiMediaAssets,
+  listEnterpriseAiModelConfigs,
+  listEnterpriseAiOutboxEvents,
+  retryEnterpriseAiOutboxEvent
+} from "@/features/enterprise/enterpriseApiAiJobs";
+import type {
+  EnterpriseAiJob,
+  EnterpriseAiJobStatus,
+  EnterpriseAiModelConfig,
+  EnterpriseMediaAsset,
+  EnterpriseOutboxEvent,
+  EnterpriseOutboxEventStatus
+} from "@/features/enterprise/enterpriseAiJobs";
+import { colors } from "@/theme/colors";
+import { spacing } from "@/theme/spacing";
+import { typography } from "@/theme/typography";
+
+type OutboxFilter = EnterpriseOutboxEventStatus | "all";
+
+interface AiOperationsState {
+  jobs: EnterpriseAiJob[];
+  mediaAssets: EnterpriseMediaAsset[];
+  modelConfigs: EnterpriseAiModelConfig[];
+  outboxEvents: EnterpriseOutboxEvent[];
+}
+
+const emptyState: AiOperationsState = {
+  jobs: [],
+  mediaAssets: [],
+  modelConfigs: [],
+  outboxEvents: []
+};
+
+const outboxFilters: OutboxFilter[] = ["all", "pending", "processing", "failed", "sent"];
+
+function statusTone(status: string): "neutral" | "success" | "warning" | "danger" {
+  if (["succeeded", "sent", "available", "approved"].includes(status)) {
+    return "success";
+  }
+
+  if (["queued", "running", "pending", "processing", "sandbox"].includes(status)) {
+    return "warning";
+  }
+
+  if (["failed", "cancelled", "quarantined", "disabled"].includes(status)) {
+    return "danger";
+  }
+
+  return "neutral";
+}
+
+function formatDate(value?: string) {
+  if (!value) {
+    return "not recorded";
+  }
+
+  return new Intl.DateTimeFormat("en", {
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    month: "short"
+  }).format(new Date(value));
+}
+
+function shortId(value?: string) {
+  return value ? value.slice(0, 8) : "none";
+}
+
+function jobCount(jobs: EnterpriseAiJob[], status: EnterpriseAiJobStatus) {
+  return jobs.filter((job) => job.status === status).length;
+}
+
+export function AiOperationsScreen() {
+  const [state, setState] = useState<AiOperationsState>(emptyState);
+  const [outboxFilter, setOutboxFilter] = useState<OutboxFilter>("all");
+  const [isLoading, setIsLoading] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [error, setError] = useState<string>();
+  const [successMessage, setSuccessMessage] = useState<string>();
+
+  const loadOperations = useCallback(async () => {
+    setIsLoading(true);
+    setError(undefined);
+
+    try {
+      const [jobs, mediaAssets, modelConfigs, outboxEvents] = await Promise.all([
+        listEnterpriseAiJobs({ limit: 50 }),
+        listEnterpriseAiMediaAssets({ limit: 50 }),
+        listEnterpriseAiModelConfigs(),
+        listEnterpriseAiOutboxEvents({ limit: 100 })
+      ]);
+
+      setState({
+        jobs,
+        mediaAssets,
+        modelConfigs,
+        outboxEvents
+      });
+    } catch (loadError) {
+      setError(loadError instanceof Error ? loadError.message : "AI operations failed to load.");
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    const timeout = setTimeout(() => {
+      void loadOperations();
+    }, 0);
+
+    return () => clearTimeout(timeout);
+  }, [loadOperations]);
+
+  const visibleOutboxEvents = useMemo(
+    () =>
+      outboxFilter === "all"
+        ? state.outboxEvents
+        : state.outboxEvents.filter((event) => event.status === outboxFilter),
+    [outboxFilter, state.outboxEvents]
+  );
+  const pendingOutbox = state.outboxEvents.filter((event) => event.status === "pending").length;
+  const failedOutbox = state.outboxEvents.filter((event) => event.status === "failed").length;
+  const approvedModels = state.modelConfigs.filter((config) => config.status === "approved").length;
+
+  const runDispatch = async () => {
+    setIsSaving(true);
+    setError(undefined);
+    setSuccessMessage(undefined);
+
+    try {
+      const result = await dispatchEnterpriseAiOutbox({
+        limit: 10,
+        maxAttempts: 5
+      });
+      setSuccessMessage(
+        `Dispatch claimed ${result.claimed} event(s): ${result.sent} sent, ${result.retrying} retrying, ${result.failed} failed.`
+      );
+      await loadOperations();
+    } catch (dispatchError) {
+      setError(dispatchError instanceof Error ? dispatchError.message : "AI outbox dispatch failed.");
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const retryOutboxEvent = async (event: EnterpriseOutboxEvent) => {
+    setIsSaving(true);
+    setError(undefined);
+    setSuccessMessage(undefined);
+
+    try {
+      await retryEnterpriseAiOutboxEvent(event.id);
+      setSuccessMessage(`Outbox event ${shortId(event.id)} moved back to pending.`);
+      await loadOperations();
+    } catch (retryError) {
+      setError(retryError instanceof Error ? retryError.message : "AI outbox retry failed.");
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  return (
+    <Screen>
+      <View style={styles.header}>
+        <View style={styles.headerIcon}>
+          <BrainCircuit size={24} color={colors.primaryDark} />
+        </View>
+        <View style={styles.headerCopy}>
+          <Text style={styles.title}>AI Operations</Text>
+          <Text style={styles.subtitle}>
+            Provider jobs, generated media, and outbox delivery controls.
+          </Text>
+        </View>
+      </View>
+
+      <EnterpriseStatusBanner />
+
+      {error ? (
+        <View style={styles.messagePanel}>
+          <Text style={styles.errorText}>{error}</Text>
+        </View>
+      ) : null}
+      {successMessage ? (
+        <View style={styles.successPanel}>
+          <Text style={styles.successText}>{successMessage}</Text>
+        </View>
+      ) : null}
+
+      <View style={styles.metricGrid}>
+        <MetricCard
+          label="AI jobs"
+          value={state.jobs.length}
+          helper={`${jobCount(state.jobs, "running")} running, ${jobCount(state.jobs, "failed")} failed`}
+          icon={<Bot size={18} color={colors.primaryDark} />}
+        />
+        <MetricCard
+          label="Media assets"
+          value={state.mediaAssets.length}
+          helper={`${state.mediaAssets.filter((asset) => asset.status === "available").length} available`}
+          icon={<Image size={18} color={colors.primaryDark} />}
+        />
+        <MetricCard
+          label="Outbox queue"
+          value={pendingOutbox}
+          helper={`${failedOutbox} failed, ${state.outboxEvents.length} tracked`}
+          icon={<Boxes size={18} color={colors.primaryDark} />}
+        />
+        <MetricCard
+          label="Approved models"
+          value={approvedModels}
+          helper={`${state.modelConfigs.length} tenant-visible config(s)`}
+          icon={<BrainCircuit size={18} color={colors.primaryDark} />}
+        />
+      </View>
+
+      <View style={styles.toolbar}>
+        <View style={styles.filterRow}>
+          {outboxFilters.map((filter) => (
+            <SelectChip
+              key={filter}
+              label={filter}
+              selected={outboxFilter === filter}
+              onPress={() => setOutboxFilter(filter)}
+            />
+          ))}
+        </View>
+        <View style={styles.actionRow}>
+          <PrimaryButton
+            label={isLoading ? "Refreshing" : "Refresh"}
+            variant="secondary"
+            disabled={isLoading || isSaving}
+            onPress={() => void loadOperations()}
+            icon={<RefreshCw size={17} color={colors.text} />}
+            style={styles.actionButton}
+          />
+          <PrimaryButton
+            label={isSaving ? "Dispatching" : "Dispatch"}
+            disabled={isLoading || isSaving || pendingOutbox === 0}
+            onPress={() => void runDispatch()}
+            icon={<Send size={17} color="#ffffff" />}
+            style={styles.actionButton}
+          />
+        </View>
+      </View>
+
+      <View style={styles.section}>
+        <View style={styles.sectionHeader}>
+          <Text style={styles.sectionTitle}>Outbox Events</Text>
+          <StatusPill label={`${visibleOutboxEvents.length} visible`} />
+        </View>
+        {visibleOutboxEvents.length ? (
+          <View style={styles.list}>
+            {visibleOutboxEvents.slice(0, 12).map((event) => (
+              <View key={event.id} style={styles.rowCard}>
+                <View style={styles.rowTop}>
+                  <View style={styles.rowCopy}>
+                    <Text style={styles.rowTitle}>{event.eventType}</Text>
+                    <Text style={styles.rowMeta}>
+                      {event.aggregateType} · {shortId(event.aggregateId)} · {event.attempts} attempt(s)
+                    </Text>
+                  </View>
+                  <StatusPill label={event.status} tone={statusTone(event.status)} />
+                </View>
+                <View style={styles.rowFooter}>
+                  <Text style={styles.rowMeta}>Available {formatDate(event.availableAt)}</Text>
+                  {event.lastError ? (
+                    <Text numberOfLines={2} style={styles.errorInline}>
+                      {event.lastError}
+                    </Text>
+                  ) : null}
+                </View>
+                {event.status === "failed" ? (
+                  <PrimaryButton
+                    label="Retry"
+                    variant="secondary"
+                    disabled={isSaving}
+                    onPress={() => void retryOutboxEvent(event)}
+                    icon={<RotateCcw size={16} color={colors.text} />}
+                    style={styles.compactButton}
+                  />
+                ) : null}
+              </View>
+            ))}
+          </View>
+        ) : (
+          <View style={styles.emptyPanel}>
+            <Text style={styles.emptyTitle}>No outbox events in this view</Text>
+          </View>
+        )}
+      </View>
+
+      <View style={styles.twoColumn}>
+        <View style={styles.sectionColumn}>
+          <View style={styles.sectionHeader}>
+            <Text style={styles.sectionTitle}>Generation Jobs</Text>
+            <StatusPill label={`${state.jobs.length}`} />
+          </View>
+          <View style={styles.list}>
+            {state.jobs.slice(0, 6).map((job) => (
+              <View key={job.id} style={styles.rowCard}>
+                <View style={styles.rowTop}>
+                  <View style={styles.rowCopy}>
+                    <Text style={styles.rowTitle}>{job.modelId}</Text>
+                    <Text style={styles.rowMeta}>
+                      {job.providerKey} · {job.modality} · {formatDate(job.createdAt)}
+                    </Text>
+                  </View>
+                  <StatusPill label={job.status} tone={statusTone(job.status)} />
+                </View>
+                {job.errorMessage ? (
+                  <Text numberOfLines={2} style={styles.errorInline}>
+                    {job.errorMessage}
+                  </Text>
+                ) : null}
+              </View>
+            ))}
+          </View>
+        </View>
+
+        <View style={styles.sectionColumn}>
+          <View style={styles.sectionHeader}>
+            <Text style={styles.sectionTitle}>Media Assets</Text>
+            <StatusPill label={`${state.mediaAssets.length}`} />
+          </View>
+          <View style={styles.list}>
+            {state.mediaAssets.slice(0, 6).map((asset) => (
+              <View key={asset.id} style={styles.rowCard}>
+                <View style={styles.rowTop}>
+                  <View style={styles.rowCopy}>
+                    <Text numberOfLines={1} style={styles.rowTitle}>
+                      {asset.storageKey}
+                    </Text>
+                    <Text style={styles.rowMeta}>
+                      {asset.storageProvider} · {asset.contentType} · {formatDate(asset.createdAt)}
+                    </Text>
+                  </View>
+                  <StatusPill label={asset.status} tone={statusTone(asset.status)} />
+                </View>
+              </View>
+            ))}
+          </View>
+        </View>
+      </View>
+
+      <View style={styles.section}>
+        <View style={styles.sectionHeader}>
+          <Text style={styles.sectionTitle}>Model Governance</Text>
+          <StatusPill label={`${state.modelConfigs.length} config(s)`} />
+        </View>
+        <View style={styles.modelGrid}>
+          {state.modelConfigs.map((config) => (
+            <View key={config.id} style={styles.modelCard}>
+              <View style={styles.rowTop}>
+                <View style={styles.rowCopy}>
+                  <Text style={styles.rowTitle}>{config.displayName}</Text>
+                  <Text style={styles.rowMeta}>
+                    {config.providerKey} · {config.modality} · {config.modelId}
+                  </Text>
+                </View>
+                <StatusPill label={config.status} tone={statusTone(config.status)} />
+              </View>
+            </View>
+          ))}
+        </View>
+      </View>
+    </Screen>
+  );
+}
+
+const styles = StyleSheet.create({
+  header: {
+    minHeight: 92,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 8,
+    backgroundColor: colors.surface,
+    padding: spacing.lg
+  },
+  headerIcon: {
+    width: 48,
+    height: 48,
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: 8,
+    backgroundColor: colors.primarySoft
+  },
+  headerCopy: {
+    flex: 1,
+    minWidth: 0
+  },
+  title: {
+    ...typography.h1,
+    color: colors.text
+  },
+  subtitle: {
+    ...typography.body,
+    color: colors.textMuted,
+    marginTop: spacing.xs
+  },
+  metricGrid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: spacing.md
+  },
+  toolbar: {
+    gap: spacing.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 8,
+    backgroundColor: colors.surface,
+    padding: spacing.md
+  },
+  filterRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: spacing.sm
+  },
+  actionRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: spacing.sm
+  },
+  actionButton: {
+    minWidth: 150,
+    flexGrow: 1
+  },
+  section: {
+    gap: spacing.md
+  },
+  sectionHeader: {
+    minHeight: 28,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: spacing.md
+  },
+  sectionTitle: {
+    ...typography.h3,
+    flex: 1,
+    color: colors.text
+  },
+  list: {
+    gap: spacing.sm
+  },
+  rowCard: {
+    gap: spacing.sm,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 8,
+    backgroundColor: colors.surface,
+    padding: spacing.md
+  },
+  rowTop: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    justifyContent: "space-between",
+    gap: spacing.md
+  },
+  rowCopy: {
+    flex: 1,
+    minWidth: 0
+  },
+  rowTitle: {
+    ...typography.label,
+    color: colors.text
+  },
+  rowMeta: {
+    ...typography.caption,
+    color: colors.textMuted,
+    marginTop: spacing.xs
+  },
+  rowFooter: {
+    gap: spacing.xs
+  },
+  errorInline: {
+    ...typography.caption,
+    color: colors.danger
+  },
+  compactButton: {
+    alignSelf: "flex-start",
+    minHeight: 38,
+    paddingVertical: spacing.sm
+  },
+  twoColumn: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: spacing.md
+  },
+  sectionColumn: {
+    minWidth: 280,
+    flex: 1,
+    gap: spacing.md
+  },
+  modelGrid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: spacing.sm
+  },
+  modelCard: {
+    minWidth: 260,
+    flexGrow: 1,
+    flexShrink: 1,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 8,
+    backgroundColor: colors.surface,
+    padding: spacing.md
+  },
+  messagePanel: {
+    borderWidth: 1,
+    borderColor: "#ffcbc5",
+    borderRadius: 8,
+    backgroundColor: colors.dangerSoft,
+    padding: spacing.md
+  },
+  successPanel: {
+    borderWidth: 1,
+    borderColor: "#bce3c5",
+    borderRadius: 8,
+    backgroundColor: "#eaf7ed",
+    padding: spacing.md
+  },
+  errorText: {
+    ...typography.body,
+    color: colors.danger
+  },
+  successText: {
+    ...typography.body,
+    color: colors.success
+  },
+  emptyPanel: {
+    minHeight: 72,
+    justifyContent: "center",
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 8,
+    backgroundColor: colors.surface,
+    padding: spacing.md
+  },
+  emptyTitle: {
+    ...typography.label,
+    color: colors.textMuted
+  }
+});

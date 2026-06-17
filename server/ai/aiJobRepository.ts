@@ -165,6 +165,11 @@ export interface RecordAiOutboxDispatchFailureInput {
   tenantExternalKey: string;
 }
 
+export interface RetryAiOutboxEventInput {
+  outboxEventId: string;
+  tenantExternalKey: string;
+}
+
 export interface ProcessFalAiWebhookInput {
   headers: Record<string, unknown>;
   payload: Record<string, unknown>;
@@ -1226,6 +1231,40 @@ export async function recordAiOutboxDispatchFailure(
 
     if (!row) {
       throw new EnterpriseRepositoryError(404, "Enterprise outbox event was not claimable for failure.");
+    }
+
+    return mapOutboxEventRow(row);
+  }, getPostgresPool());
+}
+
+export async function retryAiOutboxEvent(
+  input: RetryAiOutboxEventInput
+): Promise<EnterpriseOutboxEvent> {
+  return withPostgresTransaction(async (client) => {
+    const tenant = await resolveTenant(client, input.tenantExternalKey);
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenant.id]);
+    const result = await client.query<OutboxEventRow>(
+      `
+        UPDATE enterprise_outbox_events events
+        SET status = 'pending',
+          attempts = 0,
+          available_at = now(),
+          processed_at = NULL
+        WHERE events.id = $1
+          AND events.tenant_id = $2
+          AND events.status IN ('failed', 'processing')
+        RETURNING events.id, $3::text AS tenant_external_key,
+          events.aggregate_type, events.aggregate_id, events.event_type,
+          events.payload, events.status, events.attempts,
+          events.available_at, events.created_at, events.last_attempted_at,
+          events.last_error, events.processed_at
+      `,
+      [input.outboxEventId, tenant.id, tenant.externalKey]
+    );
+    const row = result.rows[0];
+
+    if (!row) {
+      throw new EnterpriseRepositoryError(404, "Enterprise outbox event was not retryable.");
     }
 
     return mapOutboxEventRow(row);

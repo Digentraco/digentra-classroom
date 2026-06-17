@@ -36,6 +36,7 @@ export default function RootLayout() {
         <Stack.Screen name="school" options={{ title: "School Console" }} />
         <Stack.Screen name="district-launch" options={{ title: "District Launch" }} />
         <Stack.Screen name="admin-center" options={{ title: "Admin Center" }} />
+        <Stack.Screen name="ai-operations" options={{ title: "AI Operations" }} />
         <Stack.Screen name="implementation" options={{ title: "Implementation" }} />
         <Stack.Screen name="organizations" options={{ title: "Organizations" }} />
         <Stack.Screen name="roster" options={{ title: "Roster" }} />

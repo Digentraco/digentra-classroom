@@ -3,20 +3,166 @@ import { EnterpriseApiError } from "./enterpriseApiErrors";
 import { parseEnterpriseResponse } from "./enterpriseApiResponse";
 import { enterpriseFetch, enterpriseHeaders } from "./enterpriseApiRuntime";
 import type {
+  DispatchEnterpriseAiOutboxInput,
+  DispatchEnterpriseAiOutboxResult,
+  EnterpriseAiJob,
+  EnterpriseAiJobModality,
+  EnterpriseAiModelConfig,
+  EnterpriseAiProviderKey,
+  EnterpriseMediaAsset,
+  EnterpriseOutboxEvent,
+  EnterpriseOutboxEventStatus,
   SubmitEnterpriseAiJobInput,
-  SubmitEnterpriseAiJobResult
+  SubmitEnterpriseAiJobResult,
+  UpsertEnterpriseAiModelConfigInput
 } from "./enterpriseAiJobs";
 
-export async function submitEnterpriseAiJob(
-  input: SubmitEnterpriseAiJobInput
-): Promise<SubmitEnterpriseAiJobResult> {
+function assertEnterpriseAiApiBaseUrl(): string {
   if (!API_BASE_URL) {
     throw new EnterpriseApiError(
       "Enterprise AI jobs require the backend API because provider credentials and PostgreSQL audit state stay server-side."
     );
   }
 
-  const response = await enterpriseFetch(`${API_BASE_URL}/api/enterprise/ai/jobs`, {
+  return API_BASE_URL;
+}
+
+function buildQueryString(params: Record<string, string | number | undefined>): string {
+  const query = new URLSearchParams();
+
+  Object.entries(params).forEach(([key, value]) => {
+    if (value !== undefined && value !== "") {
+      query.set(key, String(value));
+    }
+  });
+
+  return query.toString();
+}
+
+export async function listEnterpriseAiJobs(input: {
+  limit?: number;
+} = {}): Promise<EnterpriseAiJob[]> {
+  const baseUrl = assertEnterpriseAiApiBaseUrl();
+  const queryString = buildQueryString({ limit: input.limit });
+  const response = await enterpriseFetch(
+    `${baseUrl}/api/enterprise/ai/jobs${queryString ? `?${queryString}` : ""}`,
+    {
+      headers: enterpriseHeaders()
+    }
+  );
+
+  return parseEnterpriseResponse<EnterpriseAiJob[]>(response, "jobs");
+}
+
+export async function getEnterpriseAiJob(jobId: string): Promise<EnterpriseAiJob> {
+  const baseUrl = assertEnterpriseAiApiBaseUrl();
+  const response = await enterpriseFetch(`${baseUrl}/api/enterprise/ai/jobs/${encodeURIComponent(jobId)}`, {
+    headers: enterpriseHeaders()
+  });
+
+  return parseEnterpriseResponse<EnterpriseAiJob>(response, "job");
+}
+
+export async function listEnterpriseAiModelConfigs(input: {
+  modality?: EnterpriseAiJobModality;
+  providerKey?: EnterpriseAiProviderKey;
+} = {}): Promise<EnterpriseAiModelConfig[]> {
+  const baseUrl = assertEnterpriseAiApiBaseUrl();
+  const queryString = buildQueryString({
+    modality: input.modality,
+    providerKey: input.providerKey
+  });
+  const response = await enterpriseFetch(
+    `${baseUrl}/api/enterprise/ai/model-configs${queryString ? `?${queryString}` : ""}`,
+    {
+      headers: enterpriseHeaders()
+    }
+  );
+
+  return parseEnterpriseResponse<EnterpriseAiModelConfig[]>(response, "modelConfigs");
+}
+
+export async function upsertEnterpriseAiModelConfig(
+  input: UpsertEnterpriseAiModelConfigInput
+): Promise<EnterpriseAiModelConfig> {
+  const baseUrl = assertEnterpriseAiApiBaseUrl();
+  const response = await enterpriseFetch(`${baseUrl}/api/enterprise/ai/model-configs`, {
+    method: "PUT",
+    headers: enterpriseHeaders(true),
+    body: JSON.stringify(input)
+  });
+
+  return parseEnterpriseResponse<EnterpriseAiModelConfig>(response, "modelConfig");
+}
+
+export async function listEnterpriseAiMediaAssets(input: {
+  limit?: number;
+} = {}): Promise<EnterpriseMediaAsset[]> {
+  const baseUrl = assertEnterpriseAiApiBaseUrl();
+  const queryString = buildQueryString({ limit: input.limit });
+  const response = await enterpriseFetch(
+    `${baseUrl}/api/enterprise/ai/media-assets${queryString ? `?${queryString}` : ""}`,
+    {
+      headers: enterpriseHeaders()
+    }
+  );
+
+  return parseEnterpriseResponse<EnterpriseMediaAsset[]>(response, "mediaAssets");
+}
+
+export async function listEnterpriseAiOutboxEvents(input: {
+  limit?: number;
+  status?: EnterpriseOutboxEventStatus;
+} = {}): Promise<EnterpriseOutboxEvent[]> {
+  const baseUrl = assertEnterpriseAiApiBaseUrl();
+  const queryString = buildQueryString({
+    limit: input.limit,
+    status: input.status
+  });
+  const response = await enterpriseFetch(
+    `${baseUrl}/api/enterprise/ai/outbox-events${queryString ? `?${queryString}` : ""}`,
+    {
+      headers: enterpriseHeaders()
+    }
+  );
+
+  return parseEnterpriseResponse<EnterpriseOutboxEvent[]>(response, "outboxEvents");
+}
+
+export async function dispatchEnterpriseAiOutbox(
+  input: DispatchEnterpriseAiOutboxInput = {}
+): Promise<DispatchEnterpriseAiOutboxResult> {
+  const baseUrl = assertEnterpriseAiApiBaseUrl();
+  const response = await enterpriseFetch(`${baseUrl}/api/enterprise/ai/outbox-events/dispatch`, {
+    method: "POST",
+    headers: enterpriseHeaders(true),
+    body: JSON.stringify(input)
+  });
+
+  return parseEnterpriseResponse<DispatchEnterpriseAiOutboxResult>(response, "result");
+}
+
+export async function retryEnterpriseAiOutboxEvent(
+  outboxEventId: string
+): Promise<EnterpriseOutboxEvent> {
+  const baseUrl = assertEnterpriseAiApiBaseUrl();
+  const response = await enterpriseFetch(
+    `${baseUrl}/api/enterprise/ai/outbox-events/${encodeURIComponent(outboxEventId)}/retry`,
+    {
+      method: "POST",
+      headers: enterpriseHeaders(true),
+      body: JSON.stringify({})
+    }
+  );
+
+  return parseEnterpriseResponse<EnterpriseOutboxEvent>(response, "outboxEvent");
+}
+
+export async function submitEnterpriseAiJob(
+  input: SubmitEnterpriseAiJobInput
+): Promise<SubmitEnterpriseAiJobResult> {
+  const baseUrl = assertEnterpriseAiApiBaseUrl();
+  const response = await enterpriseFetch(`${baseUrl}/api/enterprise/ai/jobs`, {
     method: "POST",
     headers: enterpriseHeaders(true),
     body: JSON.stringify(input)

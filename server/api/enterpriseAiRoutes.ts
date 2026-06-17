@@ -7,8 +7,14 @@ import {
   sendValidationError
 } from "./enterpriseRouteUtils";
 import { getEnterpriseActorWithPermission } from "../enterprise/authorization";
+import { EnterpriseRepositoryError } from "../enterprise/enterpriseErrors";
 import { getEnterpriseSnapshot } from "../enterprise/enterpriseRepository";
 import { submitEnterpriseAiGenerationJob } from "../ai/aiJobPipeline";
+import { dispatchEnterpriseAiOutboxBatch } from "../ai/aiOutboxDispatcher";
+import {
+  dispatchAiOutboxEventToWebhook,
+  hasConfiguredAiOutboxWebhookDestination
+} from "../ai/aiOutboxHttpDelivery";
 import {
   getAiGenerationJob,
   listAiMediaAssets,
@@ -16,6 +22,7 @@ import {
   listAiGenerationJobs,
   listAiModelConfigs,
   processFalAiWebhook,
+  retryAiOutboxEvent,
   upsertEnterpriseAiModelConfig
 } from "../ai/aiJobRepository";
 import { verifyAiWebhookSignature } from "../ai/aiWebhookSecurity";
@@ -65,6 +72,14 @@ const aiModelConfigSchema = z.object({
 });
 
 const aiWebhookPayloadSchema = z.record(z.string().trim().min(1).max(120), z.unknown());
+
+const aiOutboxDispatchSchema = z.object({
+  limit: z.number().int().min(1).max(100).optional(),
+  maxAttempts: z.number().int().min(1).max(20).optional(),
+  retryBaseDelaySeconds: z.number().int().min(1).max(86_400).optional(),
+  retryMaxDelaySeconds: z.number().int().min(1).max(86_400).optional(),
+  staleProcessingSeconds: z.number().int().min(1).max(86_400).optional()
+});
 
 export function registerEnterpriseAiRoutes(app: Express) {
   app.get("/api/enterprise/ai/model-configs", async (request: Request, response: Response) => {
@@ -176,6 +191,55 @@ export function registerEnterpriseAiRoutes(app: Express) {
         outboxEvents: await listAiOutboxEvents({
           limit: Number.isFinite(requestedLimit) ? requestedLimit : undefined,
           status: isOutboxStatus(status) ? status : undefined,
+          tenantExternalKey: actor.tenantId
+        })
+      });
+    } catch (error) {
+      sendRouteError(response, error);
+    }
+  });
+
+  app.post("/api/enterprise/ai/outbox-events/dispatch", async (request: Request, response: Response) => {
+    const parsed = aiOutboxDispatchSchema.safeParse(request.body ?? {});
+
+    if (!parsed.success) {
+      sendValidationError(response, parsed.error);
+      return;
+    }
+
+    try {
+      const snapshot = await getEnterpriseSnapshot();
+      const actor = getEnterpriseActorWithPermission(snapshot, request, "security.manage");
+
+      if (!hasConfiguredAiOutboxWebhookDestination()) {
+        throw new EnterpriseRepositoryError(
+          409,
+          "Enterprise AI outbox webhook destination is not configured."
+        );
+      }
+
+      response.status(202).json({
+        success: true,
+        result: await dispatchEnterpriseAiOutboxBatch({
+          ...parsed.data,
+          dispatchEvent: dispatchAiOutboxEventToWebhook,
+          tenantExternalKey: actor.tenantId
+        })
+      });
+    } catch (error) {
+      sendRouteError(response, error);
+    }
+  });
+
+  app.post("/api/enterprise/ai/outbox-events/:id/retry", async (request: Request, response: Response) => {
+    try {
+      const snapshot = await getEnterpriseSnapshot();
+      const actor = getEnterpriseActorWithPermission(snapshot, request, "security.manage");
+
+      response.json({
+        success: true,
+        outboxEvent: await retryAiOutboxEvent({
+          outboxEventId: routeParam(request.params.id),
           tenantExternalKey: actor.tenantId
         })
       });
