@@ -249,10 +249,12 @@ export async function updateUserRoles(
 
 export async function inviteTeacherSeat(
   input: CreateTeacherSeatInput,
-  actor: EnterpriseActor
+  actor: EnterpriseActor,
+  baseSnapshot?: EnterpriseSnapshot
 ): Promise<EnterpriseSnapshot> {
   const snapshot = await runTeacherSeatInvitationWorkflow({
     actor,
+    baseSnapshot,
     dependencies: {
       assertStaffSeatCapacity,
       createAuditLogEntry,
@@ -267,10 +269,12 @@ export async function inviteTeacherSeat(
 
 export async function createClassroomGroup(
   input: CreateClassroomInput,
-  actor: EnterpriseActor
+  actor: EnterpriseActor,
+  baseSnapshot?: EnterpriseSnapshot
 ): Promise<EnterpriseSnapshot> {
   const snapshot = await runClassroomGroupCreationWorkflow({
     actor,
+    baseSnapshot,
     dependencies: {
       assertTenantScoped,
       createAuditLogEntry,
@@ -285,10 +289,12 @@ export async function createClassroomGroup(
 
 export async function createStudentAccount(
   input: CreateStudentInput,
-  actor: EnterpriseActor
+  actor: EnterpriseActor,
+  baseSnapshot?: EnterpriseSnapshot
 ): Promise<EnterpriseSnapshot> {
   const snapshot = await runStudentAccountCreationWorkflow({
     actor,
+    baseSnapshot,
     dependencies: {
       assertStudentCapacity,
       assertTenantScoped,

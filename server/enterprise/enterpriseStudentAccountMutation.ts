@@ -115,55 +115,67 @@ export async function runStudentAccountCreationWorkflow<
   Actor extends StudentAccountMutationActor
 >(input: {
   actor: Actor;
+  baseSnapshot?: EnterpriseSnapshot;
   dependencies: StudentAccountCreationWorkflowDependencies<Actor>;
   request: CreateStudentInput;
 }): Promise<EnterpriseSnapshot> {
   const currentState = await input.dependencies.loadState();
-  const classroom = findClassroomOrThrow(currentState.snapshot, input.request.classroomId);
+  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  const classroom = findClassroomOrThrow(baselineSnapshot, input.request.classroomId);
 
   input.dependencies.assertTenantScoped(input.actor, classroom.tenantId);
   const organizationUnitId = input.dependencies.resolveOrganizationUnitId(
-    currentState.snapshot,
+    baselineSnapshot,
     input.request.organizationUnitId || classroom.organizationUnitId
   );
 
   await input.dependencies.assertStudentCapacity(
-    currentState.snapshot,
+    baselineSnapshot,
     input.actor,
     1,
     organizationUnitId
   );
 
   const state = await input.dependencies.updateState((stateToUpdate) => {
+    const liveSnapshot = input.baseSnapshot
+      ? {
+          ...stateToUpdate.snapshot,
+          assignments: input.baseSnapshot.assignments,
+          classrooms: input.baseSnapshot.classrooms,
+          organizationUnits: input.baseSnapshot.organizationUnits,
+          students: input.baseSnapshot.students,
+          tenant: input.baseSnapshot.tenant
+        }
+      : stateToUpdate.snapshot;
     const liveClassroom = findClassroomOrThrow(
-      stateToUpdate.snapshot,
+      liveSnapshot,
       input.request.classroomId
     );
 
     input.dependencies.assertTenantScoped(input.actor, liveClassroom.tenantId);
     const liveOrganizationUnitId = input.dependencies.resolveOrganizationUnitId(
-      stateToUpdate.snapshot,
+      liveSnapshot,
       input.request.organizationUnitId || liveClassroom.organizationUnitId
     );
     assertLiveStudentCapacity({
       organizationUnitId: liveOrganizationUnitId,
-      snapshot: stateToUpdate.snapshot
+      snapshot: liveSnapshot
     });
 
     const student = buildStudentAccount({
       id: input.dependencies.studentIdFactory?.() ?? defaultStudentAccountId(),
       request: input.request,
       organizationUnitId: liveOrganizationUnitId,
-      snapshot: stateToUpdate.snapshot,
+      snapshot: liveSnapshot,
       tenantId: input.actor.tenantId
     });
 
     return {
       ...stateToUpdate,
       snapshot: {
-        ...stateToUpdate.snapshot,
-        students: [student, ...stateToUpdate.snapshot.students],
-        classrooms: stateToUpdate.snapshot.classrooms.map((item) =>
+        ...liveSnapshot,
+        students: [student, ...liveSnapshot.students],
+        classrooms: liveSnapshot.classrooms.map((item) =>
           item.id === input.request.classroomId
             ? { ...item, studentCount: item.studentCount + 1 }
             : item

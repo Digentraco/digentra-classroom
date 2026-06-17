@@ -205,6 +205,46 @@ describe("enterprise student account mutation", () => {
     });
   });
 
+  it("uses authoritative base snapshot when file state is stale during student creation", async () => {
+    const actor = { id: "user_owner", name: "Owner", tenantId: "tenant_unit" };
+    const stateRef = {
+      state: stateFile(
+        snapshotFixture({
+          assignments: [],
+          classrooms: [],
+          organizationUnits: [],
+          students: []
+        })
+      )
+    };
+
+    const snapshot = await runStudentAccountCreationWorkflow({
+      actor,
+      baseSnapshot: snapshotFixture(),
+      dependencies: workflowDependencies(stateRef),
+      request: {
+        classroomId: "class_unit",
+        gradeLevel: "Grade 4",
+        name: "  Ada Lovelace  "
+      }
+    });
+
+    expect(snapshot.students[0]).toMatchObject({
+      id: "student_new",
+      activeAssignments: 1,
+      classroomId: "class_unit",
+      organizationUnitId: "unit_district"
+    });
+    expect(snapshot.classrooms[0]).toMatchObject({
+      id: "class_unit",
+      studentCount: 1
+    });
+    expect(stateRef.state.auditLog[0]).toMatchObject({
+      action: "student.created",
+      entityId: "student_new"
+    });
+  });
+
   it("rejects creation when the classroom disappears before the locked write", async () => {
     const actor = { id: "user_owner", name: "Owner", tenantId: "tenant_unit" };
     const stateRef = { state: stateFile(snapshotFixture()) };

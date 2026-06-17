@@ -185,6 +185,46 @@ describe("enterprise classroom group mutation", () => {
     });
   });
 
+  it("uses authoritative base snapshot when file state is stale during classroom creation", async () => {
+    let state: EnterpriseStateFile = {
+      auditLog: [],
+      schemaVersion: 1,
+      snapshot: snapshot({
+        classrooms: [],
+        organizationUnits: [],
+        teachers: []
+      }),
+      updatedAt: now
+    };
+
+    const result = await runClassroomGroupCreationWorkflow({
+      actor: actor(),
+      baseSnapshot: snapshot(),
+      dependencies: {
+        assertTenantScoped: () => undefined,
+        classroomGroupIdFactory: () => "class_authoritative",
+        createAuditLogEntry: auditEntry,
+        loadState: async () => state,
+        resolveOrganizationUnitId,
+        updateState: async (mutator) => {
+          state = mutator(state);
+          return state;
+        }
+      },
+      request: request()
+    });
+
+    expect(result.classrooms[0]).toMatchObject({
+      id: "class_authoritative",
+      organizationUnitId: "unit_school",
+      teacherId: "teacher_unit"
+    });
+    expect(state.auditLog[0]).toMatchObject({
+      action: "classroom.created",
+      entityId: "class_authoritative"
+    });
+  });
+
   it("rejects classroom writes when the live teacher disappears", async () => {
     let state: EnterpriseStateFile = {
       auditLog: [],

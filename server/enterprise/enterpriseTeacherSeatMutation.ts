@@ -125,35 +125,49 @@ export async function runTeacherSeatInvitationWorkflow<
   Actor extends TeacherSeatMutationActor
 >(input: {
   actor: Actor;
+  baseSnapshot?: EnterpriseSnapshot;
   dependencies: TeacherSeatInvitationWorkflowDependencies<Actor>;
   request: CreateTeacherSeatInput;
 }): Promise<EnterpriseSnapshot> {
   const currentState = await input.dependencies.loadState();
-  assertTeacherEmailAvailable(currentState.snapshot, input.request.email);
+  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  assertTeacherEmailAvailable(baselineSnapshot, input.request.email);
 
   const organizationUnitId = input.dependencies.resolveOrganizationUnitId(
-    currentState.snapshot,
+    baselineSnapshot,
     input.request.organizationUnitId
   );
 
   await input.dependencies.assertStaffSeatCapacity(
-    currentState.snapshot,
+    baselineSnapshot,
     input.actor,
     1,
     organizationUnitId
   );
 
   const state = await input.dependencies.updateState((stateToUpdate) => {
-    assertTeacherEmailAvailable(stateToUpdate.snapshot, input.request.email);
+    const liveSnapshot = input.baseSnapshot
+      ? {
+          ...stateToUpdate.snapshot,
+          invitations: input.baseSnapshot.invitations,
+          organizationUnits: input.baseSnapshot.organizationUnits,
+          students: input.baseSnapshot.students,
+          teachers: input.baseSnapshot.teachers,
+          tenant: input.baseSnapshot.tenant,
+          user: input.baseSnapshot.user
+        }
+      : stateToUpdate.snapshot;
+
+    assertTeacherEmailAvailable(liveSnapshot, input.request.email);
 
     const liveOrganizationUnitId = input.dependencies.resolveOrganizationUnitId(
-      stateToUpdate.snapshot,
+      liveSnapshot,
       input.request.organizationUnitId
     );
 
     assertLiveTeacherSeatCapacity({
       organizationUnitId: liveOrganizationUnitId,
-      snapshot: stateToUpdate.snapshot
+      snapshot: liveSnapshot
     });
 
     const teacher = buildTeacherSeatInvitation({
@@ -166,8 +180,8 @@ export async function runTeacherSeatInvitationWorkflow<
     return {
       ...stateToUpdate,
       snapshot: {
-        ...stateToUpdate.snapshot,
-        teachers: [teacher, ...stateToUpdate.snapshot.teachers]
+        ...liveSnapshot,
+        teachers: [teacher, ...liveSnapshot.teachers]
       },
       auditLog: [
         input.dependencies.createAuditLogEntry(

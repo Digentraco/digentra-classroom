@@ -416,6 +416,88 @@ describe("enterprise roster import", () => {
     });
   });
 
+  it("uses authoritative base snapshot when file state is stale during roster imports", async () => {
+    const workflowActor = actor();
+    let state: EnterpriseStateFile = {
+      auditLog: [],
+      schemaVersion: 1,
+      snapshot: testSnapshot({
+        adminNotifications: [],
+        organizationUnits: [],
+        rosterImportIssueQueue: [],
+        rosterImportRuns: [],
+        tenant: {
+          ...enterpriseSnapshot.tenant,
+          id: "stale_tenant",
+          seatLimit: 1,
+          studentLimit: 1
+        },
+        teachers: []
+      }),
+      updatedAt: "2026-06-15T12:00:00.000Z"
+    };
+
+    const result = await runRosterImportWorkflow({
+      actor: workflowActor,
+      baseSnapshot: testSnapshot({
+        adminNotifications: [],
+        rosterImportIssueQueue: [],
+        rosterImportRuns: []
+      }),
+      dependencies: {
+        ...dependencies(),
+        assertTenantScoped: (scopedActor, tenantId) => {
+          expect(scopedActor).toBe(workflowActor);
+          expect(tenantId).toBe(workflowActor.tenantId);
+        },
+        createAuditLogEntry: (auditActor, action, entityType, entityId, metadata): AuditLogEntry => ({
+          action,
+          actorId: auditActor.id,
+          actorName: auditActor.name,
+          actorRoles: ["school_admin"],
+          createdAt: "2026-06-15T12:00:00.000Z",
+          entityId,
+          entityType,
+          id: "audit_roster_import_authoritative",
+          metadata,
+          tenantId: auditActor.tenantId
+        }),
+        loadState: async () => state,
+        updateState: async (mutator) => {
+          state = mutator(state);
+          return state;
+        }
+      },
+      request: {
+        source: "manual",
+        mode: "apply",
+        idempotencyKey: "workflow-authoritative-import",
+        teachers: [
+          {
+            name: "Ada Lovelace",
+            email: "ada@school.example",
+            organizationUnitId: "school_unit",
+            roles: ["teacher"]
+          }
+        ],
+        classrooms: [],
+        students: []
+      }
+    });
+
+    expect(result.importRun).toMatchObject({
+      idempotencyKey: "workflow-authoritative-import",
+      status: "applied"
+    });
+    expect(result.snapshot.teachers[0]).toMatchObject({
+      email: "ada@school.example",
+      organizationUnitId: "school_unit"
+    });
+    expect(state.auditLog[0]).toMatchObject({
+      action: "roster.import.applied"
+    });
+  });
+
   it("returns idempotent replay from workflow without creating duplicate records", async () => {
     const runInput: RunRosterImportInput = {
       source: "manual",
@@ -630,6 +712,82 @@ describe("enterprise roster import", () => {
     });
   });
 
+  it("uses authoritative base snapshot when file state is stale during roster sync job upserts", async () => {
+    const workflowActor = actor();
+    let state: EnterpriseStateFile = {
+      auditLog: [],
+      schemaVersion: 1,
+      snapshot: testSnapshot({
+        rosterSyncJobs: [],
+        tenant: {
+          ...enterpriseSnapshot.tenant,
+          id: "stale_tenant"
+        }
+      }),
+      updatedAt: "2026-06-15T12:00:00.000Z"
+    };
+    const workflowDependencies: RosterSyncJobUpsertWorkflowDependencies<typeof workflowActor> = {
+      assertTenantScoped: vi.fn((scopedActor, tenantId) => {
+        expect(scopedActor).toBe(workflowActor);
+        expect(tenantId).toBe(workflowActor.tenantId);
+      }),
+      createAuditLogEntry: vi.fn((auditActor, action, entityType, entityId, metadata): AuditLogEntry => ({
+        action,
+        actorId: auditActor.id,
+        actorName: auditActor.name,
+        actorRoles: ["school_admin"],
+        createdAt: "2026-06-15T12:00:00.000Z",
+        entityId,
+        entityType,
+        id: "audit_roster_sync_scheduled_authoritative",
+        metadata,
+        tenantId: auditActor.tenantId
+      })),
+      loadState: async () => state,
+      now: () => "2026-06-15T12:00:00.000Z",
+      rosterSyncJobIdFactory: () => "sync_authoritative",
+      updateState: async (mutator) => {
+        state = mutator(state);
+        return state;
+      }
+    };
+
+    const result = await runRosterSyncJobUpsertWorkflow({
+      actor: workflowActor,
+      baseSnapshot: testSnapshot({
+        rosterSyncJobs: []
+      }),
+      dependencies: workflowDependencies,
+      request: {
+        source: "sis",
+        providerName: " SIS Provider ",
+        enabled: true,
+        frequency: "daily",
+        mode: "dry_run",
+        samplePayload: {
+          teachers: [
+            {
+              name: "Ada",
+              email: "ada@school.example"
+            }
+          ],
+          classrooms: [],
+          students: []
+        }
+      }
+    });
+
+    expect(result.rosterSyncJobs[0]).toMatchObject({
+      id: "sync_authoritative",
+      status: "scheduled",
+      tenantId: workflowActor.tenantId
+    });
+    expect(state.auditLog[0]).toMatchObject({
+      action: "roster.sync.scheduled",
+      entityId: "sync_authoritative"
+    });
+  });
+
   it("builds paused roster sync job upserts while preserving last run evidence", () => {
     expect(() =>
       ensureRosterSyncPayload({
@@ -833,6 +991,89 @@ describe("enterprise roster import", () => {
         jobId: job.id,
         status: "completed"
       }
+    });
+  });
+
+  it("uses authoritative base snapshot when file state is stale during roster sync runs", async () => {
+    const workflowActor = actor();
+    const job = rosterSyncJob({
+      samplePayload: {
+        teachers: [
+          {
+            name: "Ada",
+            email: "ada@school.example",
+            organizationUnitId: "school_unit",
+            roles: ["teacher"]
+          }
+        ],
+        classrooms: [],
+        students: []
+      }
+    });
+    let state: EnterpriseStateFile = {
+      auditLog: [],
+      schemaVersion: 1,
+      snapshot: testSnapshot({
+        adminNotifications: [],
+        rosterImportIssueQueue: [],
+        rosterImportRuns: [],
+        rosterSyncJobs: [],
+        rosterSyncRuns: []
+      }),
+      updatedAt: "2026-06-15T12:00:00.000Z"
+    };
+
+    const result = await runRosterSyncJobWorkflow({
+      actor: workflowActor,
+      baseSnapshot: testSnapshot({
+        adminNotifications: [],
+        rosterImportIssueQueue: [],
+        rosterImportRuns: [],
+        rosterSyncJobs: [job],
+        rosterSyncRuns: []
+      }),
+      dependencies: {
+        ...dependencies(),
+        assertTenantScoped: (scopedActor, tenantId) => {
+          expect(scopedActor).toBe(workflowActor);
+          expect(tenantId).toBe(workflowActor.tenantId);
+        },
+        createAuditLogEntry: (auditActor, action, entityType, entityId, metadata): AuditLogEntry => ({
+          action,
+          actorId: auditActor.id,
+          actorName: auditActor.name,
+          actorRoles: ["school_admin"],
+          createdAt: "2026-06-15T12:00:00.000Z",
+          entityId,
+          entityType,
+          id: "audit_roster_sync_authoritative",
+          metadata,
+          tenantId: auditActor.tenantId
+        }),
+        loadState: async () => state,
+        now: () => "2026-06-15T12:00:00.000Z",
+        rosterSyncRunIdFactory: () => "roster_sync_run_authoritative",
+        updateState: async (mutator) => {
+          state = mutator(state);
+          return state;
+        }
+      },
+      request: {
+        jobId: job.id
+      }
+    });
+
+    expect(result.syncRun).toMatchObject({
+      id: "roster_sync_run_authoritative",
+      jobId: job.id,
+      status: "completed"
+    });
+    expect(result.snapshot.rosterSyncJobs[0]).toMatchObject({
+      id: job.id,
+      lastRunStatus: "completed"
+    });
+    expect(result.snapshot.teachers[0]).toMatchObject({
+      email: "ada@school.example"
     });
   });
 

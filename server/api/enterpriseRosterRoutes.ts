@@ -48,7 +48,7 @@ export function registerEnterpriseRosterRoutes(app: Express) {
   
       response.status(201).json({
         success: true,
-        snapshot: await inviteTeacherSeat(parsed.data as CreateTeacherSeatInput, actor)
+        snapshot: await inviteTeacherSeat(parsed.data as CreateTeacherSeatInput, actor, snapshot)
       });
     } catch (error) {
       sendRouteError(response, error);
@@ -69,7 +69,7 @@ export function registerEnterpriseRosterRoutes(app: Express) {
   
       response.status(201).json({
         success: true,
-        snapshot: await createClassroomGroup(parsed.data as CreateClassroomInput, actor)
+        snapshot: await createClassroomGroup(parsed.data as CreateClassroomInput, actor, snapshot)
       });
     } catch (error) {
       sendRouteError(response, error);
@@ -90,7 +90,7 @@ export function registerEnterpriseRosterRoutes(app: Express) {
   
       response.status(201).json({
         success: true,
-        snapshot: await createStudentAccount(parsed.data as CreateStudentInput, actor)
+        snapshot: await createStudentAccount(parsed.data as CreateStudentInput, actor, snapshot)
       });
     } catch (error) {
       sendRouteError(response, error);
@@ -108,7 +108,7 @@ export function registerEnterpriseRosterRoutes(app: Express) {
     try {
       const snapshot = await getEnterpriseSnapshot();
       const actor = getEnterpriseActorWithPermission(snapshot, request, "roster.manage");
-      const result = await runRosterImport(parsed.data as RunRosterImportInput, actor);
+      const result = await runRosterImport(parsed.data as RunRosterImportInput, actor, snapshot);
   
       response.status(
         parsed.data.mode === "apply" &&
@@ -140,7 +140,7 @@ export function registerEnterpriseRosterRoutes(app: Express) {
   
       response.status(parsed.data.id ? 200 : 201).json({
         success: true,
-        snapshot: await upsertRosterSyncJob(parsed.data as UpsertRosterSyncJobInput, actor)
+        snapshot: await upsertRosterSyncJob(parsed.data as UpsertRosterSyncJobInput, actor, snapshot)
       });
     } catch (error) {
       sendRouteError(response, error);
@@ -160,7 +160,7 @@ export function registerEnterpriseRosterRoutes(app: Express) {
     try {
       const snapshot = await getEnterpriseSnapshot();
       const actor = getEnterpriseActorWithPermission(snapshot, request, "roster.manage");
-      const result = await runRosterSyncJob(parsed.data as RunRosterSyncJobInput, actor);
+      const result = await runRosterSyncJob(parsed.data as RunRosterSyncJobInput, actor, snapshot);
   
       response.json({
         success: true,

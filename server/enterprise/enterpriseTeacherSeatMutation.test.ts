@@ -205,6 +205,47 @@ describe("enterprise teacher seat mutation", () => {
     });
   });
 
+  it("uses authoritative base snapshot when file state is stale during teacher invites", async () => {
+    let state: EnterpriseStateFile = {
+      auditLog: [],
+      schemaVersion: 1,
+      snapshot: snapshot({
+        invitations: [],
+        organizationUnits: [],
+        students: [],
+        teachers: []
+      }),
+      updatedAt: now
+    };
+
+    const result = await runTeacherSeatInvitationWorkflow({
+      actor: actor(),
+      baseSnapshot: snapshot(),
+      dependencies: {
+        assertStaffSeatCapacity: async () => undefined,
+        createAuditLogEntry: auditEntry,
+        loadState: async () => state,
+        resolveOrganizationUnitId,
+        teacherSeatIdFactory: () => "teacher_authoritative",
+        updateState: async (mutator) => {
+          state = mutator(state);
+          return state;
+        }
+      },
+      request: request()
+    });
+
+    expect(result.teachers[0]).toMatchObject({
+      id: "teacher_authoritative",
+      email: "new.teacher@school.example",
+      organizationUnitId: "unit_school"
+    });
+    expect(state.auditLog[0]).toMatchObject({
+      action: "teacher.invited",
+      entityId: "teacher_authoritative"
+    });
+  });
+
   it("rejects invite writes when a duplicate teacher appears in live state", async () => {
     let state: EnterpriseStateFile = {
       auditLog: [],

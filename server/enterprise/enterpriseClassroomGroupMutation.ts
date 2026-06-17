@@ -87,28 +87,39 @@ export async function runClassroomGroupCreationWorkflow<
   Actor extends ClassroomGroupMutationActor
 >(input: {
   actor: Actor;
+  baseSnapshot?: EnterpriseSnapshot;
   dependencies: ClassroomGroupCreationWorkflowDependencies<Actor>;
   request: CreateClassroomInput;
 }): Promise<EnterpriseSnapshot> {
   const currentState = await input.dependencies.loadState();
-  const teacher = findTeacherSeatOrThrow(currentState.snapshot, input.request.teacherId);
+  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  const teacher = findTeacherSeatOrThrow(baselineSnapshot, input.request.teacherId);
 
   input.dependencies.assertTenantScoped(input.actor, teacher.tenantId);
   input.dependencies.resolveOrganizationUnitId(
-    currentState.snapshot,
+    baselineSnapshot,
     input.request.organizationUnitId || teacher.organizationUnitId
   );
 
   const state = await input.dependencies.updateState((stateToUpdate) => {
+    const liveSnapshot = input.baseSnapshot
+      ? {
+          ...stateToUpdate.snapshot,
+          classrooms: input.baseSnapshot.classrooms,
+          organizationUnits: input.baseSnapshot.organizationUnits,
+          teachers: input.baseSnapshot.teachers,
+          tenant: input.baseSnapshot.tenant
+        }
+      : stateToUpdate.snapshot;
     const liveTeacher = findTeacherSeatOrThrow(
-      stateToUpdate.snapshot,
+      liveSnapshot,
       input.request.teacherId
     );
 
     input.dependencies.assertTenantScoped(input.actor, liveTeacher.tenantId);
 
     const liveOrganizationUnitId = input.dependencies.resolveOrganizationUnitId(
-      stateToUpdate.snapshot,
+      liveSnapshot,
       input.request.organizationUnitId || liveTeacher.organizationUnitId
     );
     const classroom = buildClassroomGroup({
@@ -121,8 +132,8 @@ export async function runClassroomGroupCreationWorkflow<
     return {
       ...stateToUpdate,
       snapshot: {
-        ...stateToUpdate.snapshot,
-        classrooms: [classroom, ...stateToUpdate.snapshot.classrooms]
+        ...liveSnapshot,
+        classrooms: [classroom, ...liveSnapshot.classrooms]
       },
       auditLog: [
         input.dependencies.createAuditLogEntry(

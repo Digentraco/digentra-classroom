@@ -690,11 +690,13 @@ export function applyRosterImportApplicationStatePatch(input: {
 
 export async function runRosterImportWorkflow<Actor extends RosterImportActor>(input: {
   actor: Actor;
+  baseSnapshot?: EnterpriseSnapshot;
   dependencies: RosterImportWorkflowDependencies<Actor>;
   request: RunRosterImportInput;
 }): Promise<RosterImportResult> {
   const currentState = await input.dependencies.loadState();
-  input.dependencies.assertTenantScoped(input.actor, currentState.snapshot.tenant.id);
+  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  input.dependencies.assertTenantScoped(input.actor, baselineSnapshot.tenant.id);
   assertRosterImportHasRows(input.request);
 
   const idempotencyKey = rosterImportIdempotencyKey(input.request);
@@ -702,13 +704,30 @@ export async function runRosterImportWorkflow<Actor extends RosterImportActor>(i
   let importRun: RosterImportRun | undefined;
 
   const state = await input.dependencies.updateState((stateToUpdate) => {
-    input.dependencies.assertTenantScoped(input.actor, stateToUpdate.snapshot.tenant.id);
+    const liveSnapshot = input.baseSnapshot
+      ? {
+          ...stateToUpdate.snapshot,
+          adminNotifications: input.baseSnapshot.adminNotifications,
+          assignments: input.baseSnapshot.assignments,
+          classrooms: input.baseSnapshot.classrooms,
+          invitations: input.baseSnapshot.invitations,
+          organizationUnits: input.baseSnapshot.organizationUnits,
+          rosterImportIssueQueue: input.baseSnapshot.rosterImportIssueQueue,
+          rosterImportRuns: input.baseSnapshot.rosterImportRuns,
+          students: input.baseSnapshot.students,
+          teachers: input.baseSnapshot.teachers,
+          tenant: input.baseSnapshot.tenant,
+          user: input.baseSnapshot.user
+        }
+      : stateToUpdate.snapshot;
+
+    input.dependencies.assertTenantScoped(input.actor, liveSnapshot.tenant.id);
 
     if (idempotencyKey && payloadHash) {
       const existingRun = resolveRosterImportReplay({
         idempotencyKey,
         payloadHash,
-        runs: stateToUpdate.snapshot.rosterImportRuns
+        runs: liveSnapshot.rosterImportRuns
       });
 
       if (existingRun) {
@@ -721,6 +740,7 @@ export async function runRosterImportWorkflow<Actor extends RosterImportActor>(i
 
         return {
           ...stateToUpdate,
+          snapshot: liveSnapshot,
           auditLog: [
             input.dependencies.createAuditLogEntry(
               input.actor,
@@ -738,7 +758,7 @@ export async function runRosterImportWorkflow<Actor extends RosterImportActor>(i
     const prepared = buildRosterImportRun(
       input.request,
       input.actor,
-      stateToUpdate.snapshot,
+      liveSnapshot,
       input.dependencies
     );
     const artifacts = buildRosterImportApplicationArtifacts(prepared, "roster_import");
@@ -753,7 +773,10 @@ export async function runRosterImportWorkflow<Actor extends RosterImportActor>(i
         prepared.run.id,
         artifacts.auditMetadata
       ),
-      state: stateToUpdate
+      state: {
+        ...stateToUpdate,
+        snapshot: liveSnapshot
+      }
     });
   });
 
@@ -860,15 +883,17 @@ export async function runRosterSyncJobUpsertWorkflow<
   Actor extends RosterImportActor
 >(input: {
   actor: Actor;
+  baseSnapshot?: EnterpriseSnapshot;
   dependencies: RosterSyncJobUpsertWorkflowDependencies<Actor>;
   request: UpsertRosterSyncJobInput;
 }): Promise<EnterpriseSnapshot> {
   const currentState = await input.dependencies.loadState();
-  input.dependencies.assertTenantScoped(input.actor, currentState.snapshot.tenant.id);
+  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  input.dependencies.assertTenantScoped(input.actor, baselineSnapshot.tenant.id);
   ensureRosterSyncPayload(input.request);
 
   const currentJob = input.request.id
-    ? currentState.snapshot.rosterSyncJobs.find((job) => job.id === input.request.id)
+    ? baselineSnapshot.rosterSyncJobs.find((job) => job.id === input.request.id)
     : undefined;
 
   if (input.request.id && !currentJob) {
@@ -883,9 +908,17 @@ export async function runRosterSyncJobUpsertWorkflow<
   let savedJob: RosterSyncJob | undefined;
 
   const state = await input.dependencies.updateState((stateToUpdate) => {
-    input.dependencies.assertTenantScoped(input.actor, stateToUpdate.snapshot.tenant.id);
+    const liveSnapshot = input.baseSnapshot
+      ? {
+          ...stateToUpdate.snapshot,
+          rosterSyncJobs: input.baseSnapshot.rosterSyncJobs,
+          tenant: input.baseSnapshot.tenant
+        }
+      : stateToUpdate.snapshot;
+
+    input.dependencies.assertTenantScoped(input.actor, liveSnapshot.tenant.id);
     const liveExistingJob = input.request.id
-      ? stateToUpdate.snapshot.rosterSyncJobs.find((job) => job.id === input.request.id)
+      ? liveSnapshot.rosterSyncJobs.find((job) => job.id === input.request.id)
       : undefined;
 
     if (input.request.id && !liveExistingJob) {
@@ -911,10 +944,10 @@ export async function runRosterSyncJobUpsertWorkflow<
     return {
       ...stateToUpdate,
       snapshot: {
-        ...stateToUpdate.snapshot,
+        ...liveSnapshot,
         rosterSyncJobs: liveExistingJob
-          ? stateToUpdate.snapshot.rosterSyncJobs.map((item) => (item.id === job.id ? job : item))
-          : [job, ...stateToUpdate.snapshot.rosterSyncJobs]
+          ? liveSnapshot.rosterSyncJobs.map((item) => (item.id === job.id ? job : item))
+          : [job, ...liveSnapshot.rosterSyncJobs]
       },
       auditLog: [
         input.dependencies.createAuditLogEntry(
@@ -1017,12 +1050,14 @@ export function rosterSyncRunAuditMetadata(input: {
 
 export async function runRosterSyncJobWorkflow<Actor extends RosterImportActor>(input: {
   actor: Actor;
+  baseSnapshot?: EnterpriseSnapshot;
   dependencies: RosterImportWorkflowDependencies<Actor>;
   request: RunRosterSyncJobInput;
 }): Promise<RosterSyncJobRunResult> {
   const currentState = await input.dependencies.loadState();
+  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
   const currentJob = assertRosterSyncJobRunnable(
-    currentState.snapshot.rosterSyncJobs.find((item) => item.id === input.request.jobId)
+    baselineSnapshot.rosterSyncJobs.find((item) => item.id === input.request.jobId)
   );
 
   input.dependencies.assertTenantScoped(input.actor, currentJob.tenantId);
@@ -1033,8 +1068,26 @@ export async function runRosterSyncJobWorkflow<Actor extends RosterImportActor>(
   let syncRun: RosterSyncRun | undefined;
 
   const state = await input.dependencies.updateState((stateToUpdate) => {
+    const liveSnapshot = input.baseSnapshot
+      ? {
+          ...stateToUpdate.snapshot,
+          adminNotifications: input.baseSnapshot.adminNotifications,
+          assignments: input.baseSnapshot.assignments,
+          classrooms: input.baseSnapshot.classrooms,
+          invitations: input.baseSnapshot.invitations,
+          organizationUnits: input.baseSnapshot.organizationUnits,
+          rosterImportIssueQueue: input.baseSnapshot.rosterImportIssueQueue,
+          rosterImportRuns: input.baseSnapshot.rosterImportRuns,
+          rosterSyncJobs: input.baseSnapshot.rosterSyncJobs,
+          rosterSyncRuns: input.baseSnapshot.rosterSyncRuns,
+          students: input.baseSnapshot.students,
+          teachers: input.baseSnapshot.teachers,
+          tenant: input.baseSnapshot.tenant,
+          user: input.baseSnapshot.user
+        }
+      : stateToUpdate.snapshot;
     const job = assertRosterSyncJobRunnable(
-      stateToUpdate.snapshot.rosterSyncJobs.find((item) => item.id === input.request.jobId)
+      liveSnapshot.rosterSyncJobs.find((item) => item.id === input.request.jobId)
     );
 
     input.dependencies.assertTenantScoped(input.actor, job.tenantId);
@@ -1048,7 +1101,7 @@ export async function runRosterSyncJobWorkflow<Actor extends RosterImportActor>(
         students: job.samplePayload.students ?? []
       },
       input.actor,
-      stateToUpdate.snapshot,
+      liveSnapshot,
       input.dependencies
     );
     const nextSyncRun = buildRosterSyncRun({
@@ -1074,7 +1127,7 @@ export async function runRosterSyncJobWorkflow<Actor extends RosterImportActor>(
         job,
         notification,
         prepared,
-        snapshot: stateToUpdate.snapshot,
+        snapshot: liveSnapshot,
         syncRun: nextSyncRun
       }),
       auditLog: [

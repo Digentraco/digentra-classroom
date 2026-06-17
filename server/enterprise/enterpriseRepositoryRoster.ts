@@ -30,10 +30,12 @@ import {
 
 export async function runRosterImport(
   input: RunRosterImportInput,
-  actor: EnterpriseActor
+  actor: EnterpriseActor,
+  baseSnapshot?: EnterpriseSnapshot
 ): Promise<RosterImportResult> {
   const result = await runRosterImportWorkflow({
     actor,
+    baseSnapshot,
     dependencies: {
       assertTenantScoped,
       computePlanUsage,
@@ -51,10 +53,12 @@ export async function runRosterImport(
 
 export async function upsertRosterSyncJob(
   input: UpsertRosterSyncJobInput,
-  actor: EnterpriseActor
+  actor: EnterpriseActor,
+  baseSnapshot?: EnterpriseSnapshot
 ): Promise<EnterpriseSnapshot> {
   const snapshot = await runRosterSyncJobUpsertWorkflow({
     actor,
+    baseSnapshot,
     dependencies: {
       assertTenantScoped,
       createAuditLogEntry,
@@ -69,10 +73,12 @@ export async function upsertRosterSyncJob(
 
 export async function runRosterSyncJob(
   input: RunRosterSyncJobInput,
-  actor: EnterpriseActor
+  actor: EnterpriseActor,
+  baseSnapshot?: EnterpriseSnapshot
 ): Promise<RosterSyncJobRunResult> {
   const result = await runRosterSyncJobWorkflow({
     actor,
+    baseSnapshot,
     dependencies: {
       assertTenantScoped,
       computePlanUsage,
