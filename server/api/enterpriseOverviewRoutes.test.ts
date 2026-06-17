@@ -246,4 +246,81 @@ describe("enterprise overview resource routes", () => {
       snapshot: exportedSnapshot
     });
   });
+
+  it("passes the authoritative route snapshot into district launch unit actions", async () => {
+    const snapshot = {
+      organizationUnits: [{ id: "school_a" }],
+      tenant: { id: "tenant_northview" }
+    };
+    const result = {
+      snapshot,
+      workOrder: { id: "work_order_unit" }
+    };
+    vi.mocked(getEnterpriseSnapshot).mockResolvedValue(snapshot as never);
+    vi.mocked(repositoryMocks.applyDistrictLaunchUnitAction).mockResolvedValue(result as never);
+    const handler = createRegisteredPostHandler("/api/enterprise/district-launch-console/actions");
+    const request = createMockPostRequest({
+      action: "pause_unit",
+      note: "Pause rollout.",
+      organizationUnitId: "school_a"
+    });
+    const { json, response } = createMockResponse(request);
+
+    await handler(request, response);
+
+    expect(repositoryMocks.applyDistrictLaunchUnitAction).toHaveBeenCalledWith(
+      {
+        action: "pause_unit",
+        note: "Pause rollout.",
+        organizationUnitId: "school_a"
+      },
+      expect.objectContaining({
+        id: "user_001",
+        tenantId: "tenant_northview"
+      }),
+      snapshot
+    );
+    expect(json).toHaveBeenCalledWith({
+      success: true,
+      result
+    });
+  });
+
+  it("passes the authoritative route snapshot into launch approval work-order creation", async () => {
+    const snapshot = {
+      launchWorkOrders: [{ id: "work_order_existing" }],
+      tenant: { id: "tenant_northview" }
+    };
+    const result = {
+      snapshot,
+      workOrders: [{ id: "work_order_new" }]
+    };
+    vi.mocked(getEnterpriseSnapshot).mockResolvedValue(snapshot as never);
+    vi.mocked(repositoryMocks.createLaunchApprovalWorkOrders).mockResolvedValue(result as never);
+    const handler = createRegisteredPostHandler(
+      "/api/enterprise/implementation/launch-approval/work-orders"
+    );
+    const request = createMockPostRequest({
+      note: "Create approval work orders."
+    });
+    const { json, response, status } = createMockResponse(request);
+
+    await handler(request, response);
+
+    expect(status).toHaveBeenCalledWith(201);
+    expect(repositoryMocks.createLaunchApprovalWorkOrders).toHaveBeenCalledWith(
+      {
+        note: "Create approval work orders."
+      },
+      expect.objectContaining({
+        id: "user_001",
+        tenantId: "tenant_northview"
+      }),
+      snapshot
+    );
+    expect(json).toHaveBeenCalledWith({
+      success: true,
+      result
+    });
+  });
 });

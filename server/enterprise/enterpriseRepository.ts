@@ -499,10 +499,12 @@ export async function updateEnterpriseIncident(
 
 export async function createLaunchApprovalWorkOrders(
   input: CreateLaunchApprovalWorkOrdersInput,
-  actor: EnterpriseActor
+  actor: EnterpriseActor,
+  baseSnapshot?: EnterpriseSnapshot
 ): Promise<LaunchApprovalWorkOrderResult> {
   const result = await runLaunchApprovalWorkOrderCreationWorkflow({
     actor,
+    baseSnapshot,
     dependencies: {
       assertTenantScoped,
       buildEnterpriseLaunchEvidencePacket,
@@ -561,10 +563,12 @@ export async function hardenEnterprisePolicyReadiness(
 
 export async function applyDistrictLaunchUnitAction(
   input: DistrictLaunchUnitActionInput,
-  actor: EnterpriseActor
+  actor: EnterpriseActor,
+  baseSnapshot?: EnterpriseSnapshot
 ): Promise<DistrictLaunchUnitActionResult> {
   const result = await runDistrictLaunchUnitActionWorkflow({
     actor,
+    baseSnapshot,
     dependencies: {
       assertTenantScoped,
       createAuditLogEntry,

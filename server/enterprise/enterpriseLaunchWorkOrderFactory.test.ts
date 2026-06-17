@@ -377,6 +377,76 @@ describe("enterprise launch work-order factory", () => {
     });
   });
 
+  it("runs district launch unit actions from the authoritative base snapshot when file state is stale", async () => {
+    const staleSnapshot = {
+      ...enterpriseSnapshot,
+      ...snapshotFixture(),
+      adminNotifications: [],
+      launchWorkOrders: [],
+      organizationUnits: [snapshotFixture().organizationUnits[0]]
+    } as EnterpriseSnapshot;
+    const baseSnapshot = {
+      ...enterpriseSnapshot,
+      ...snapshotFixture(),
+      adminNotifications: [],
+      launchWorkOrders: []
+    } as EnterpriseSnapshot;
+    let state: EnterpriseStateFile = {
+      auditLog: [],
+      schemaVersion: 1,
+      snapshot: staleSnapshot,
+      updatedAt: now.toISOString()
+    };
+
+    const result = await runDistrictLaunchUnitActionWorkflow({
+      actor,
+      baseSnapshot,
+      dependencies: {
+        assertTenantScoped: (scopedActor, tenantId) => {
+          expect(tenantId).toBe(scopedActor.tenantId);
+        },
+        createAuditLogEntry: (auditActor, action, entityType, entityId, metadata): AuditLogEntry => ({
+          action,
+          actorId: auditActor.id,
+          actorName: auditActor.name,
+          actorRoles: auditActor.roles,
+          createdAt: now.toISOString(),
+          entityId,
+          entityType,
+          id: `audit_${action}_${entityId ?? "tenant"}`,
+          metadata,
+          tenantId: auditActor.tenantId
+        }),
+        loadState: async () => state,
+        updateState: async (mutator) => {
+          state = mutator(state);
+          return state;
+        }
+      },
+      request: {
+        action: "pause_unit",
+        note: "Pause from authoritative launch console.",
+        organizationUnitId: "school_b"
+      }
+    });
+
+    expect(result.snapshot.organizationUnits.find((unit) => unit.id === "school_b")).toMatchObject({
+      status: "paused"
+    });
+    expect(result.workOrder).toMatchObject({
+      organizationUnitId: "school_b",
+      sourceAction: "pause_unit"
+    });
+    expect(state.snapshot.organizationUnits.map((unit) => unit.id)).toEqual([
+      "district",
+      "school_a",
+      "school_b"
+    ]);
+    expect(state.snapshot.launchWorkOrders[0]).toMatchObject({
+      organizationUnitId: "school_b"
+    });
+  });
+
   it("builds approval gate work orders using requirement status and evidence", () => {
     const workOrder = buildLaunchApprovalRequirementWorkOrder({
       actor,
@@ -538,6 +608,95 @@ describe("enterprise launch work-order factory", () => {
         skipped: 0
       }
     });
+  });
+
+  it("creates launch approval work orders from the authoritative base snapshot when file state is stale", async () => {
+    const existingWorkOrder = buildLaunchApprovalRequirementWorkOrder({
+      actor,
+      now: now.toISOString(),
+      notificationId: "notification_existing",
+      requirement: requirement({ id: "requirement_existing" }),
+      snapshot: snapshotFixture()
+    });
+    const staleSnapshot = {
+      ...enterpriseSnapshot,
+      ...snapshotFixture(),
+      adminNotifications: [],
+      launchWorkOrders: []
+    } as EnterpriseSnapshot;
+    const baseSnapshot = {
+      ...staleSnapshot,
+      launchWorkOrders: [existingWorkOrder]
+    } as EnterpriseSnapshot;
+    const requirements = [
+      requirement({ id: "requirement_existing", status: "blocked" }),
+      requirement({ id: "requirement_new", status: "required" })
+    ];
+    let state: EnterpriseStateFile = {
+      auditLog: [],
+      schemaVersion: 1,
+      snapshot: staleSnapshot,
+      updatedAt: now.toISOString()
+    };
+    const launchEvidenceSnapshots: EnterpriseSnapshot[] = [];
+
+    const result = await runLaunchApprovalWorkOrderCreationWorkflow({
+      actor,
+      baseSnapshot,
+      dependencies: {
+        assertTenantScoped: (scopedActor, tenantId) => {
+          expect(tenantId).toBe(scopedActor.tenantId);
+        },
+        buildEnterpriseLaunchEvidencePacket: (packetSnapshot, auditLog) => {
+          launchEvidenceSnapshots.push(packetSnapshot);
+
+          return {
+            ...launchPacket(requirements),
+            auditTrail: auditLog,
+            tenantId: packetSnapshot.tenant.id,
+            tenantName: packetSnapshot.tenant.name
+          };
+        },
+        canManageAllLaunchWorkOrders: () => true,
+        createAuditLogEntry: (
+          auditActor,
+          action,
+          entityType,
+          entityId,
+          metadata
+        ): AuditLogEntry => ({
+          action,
+          actorId: auditActor.id,
+          actorName: auditActor.name,
+          actorRoles: ["owner"],
+          createdAt: now.toISOString(),
+          entityId,
+          entityType,
+          id: `audit_${action}_${entityId ?? "tenant"}`,
+          metadata,
+          tenantId: auditActor.tenantId
+        }),
+        loadState: async () => state,
+        updateState: async (mutator) => {
+          state = mutator(state);
+          return state;
+        }
+      },
+      request: {
+        note: "Prepare authoritative approval packet."
+      }
+    });
+
+    expect(launchEvidenceSnapshots[0].launchWorkOrders).toEqual([existingWorkOrder]);
+    expect(result.skippedRequirementIds).toEqual(["requirement_existing"]);
+    expect(result.workOrders).toHaveLength(1);
+    expect(result.workOrders[0]).toMatchObject({
+      sourceApprovalRequirementId: "requirement_new"
+    });
+    expect(state.snapshot.launchWorkOrders.map((workOrder) => workOrder.sourceApprovalRequirementId)).toEqual([
+      "requirement_new",
+      "requirement_existing"
+    ]);
   });
 
   it("builds policy remediation work orders from entity scope and severity", () => {

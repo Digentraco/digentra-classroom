@@ -382,7 +382,8 @@ export function registerEnterpriseOverviewRoutes(app: Express) {
         success: true,
         result: await applyDistrictLaunchUnitAction(
           parsed.data as DistrictLaunchUnitActionInput,
-          actor
+          actor,
+          snapshot
         )
       });
     } catch (error) {
@@ -431,7 +432,8 @@ export function registerEnterpriseOverviewRoutes(app: Express) {
         success: true,
         result: await createLaunchApprovalWorkOrders(
           parsed.data as CreateLaunchApprovalWorkOrdersInput,
-          actor
+          actor,
+          snapshot
         )
       });
     } catch (error) {

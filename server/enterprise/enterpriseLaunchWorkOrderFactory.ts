@@ -358,11 +358,13 @@ export async function runDistrictLaunchUnitActionWorkflow<
   Actor extends LaunchWorkOrderFactoryActor
 >(input: {
   actor: Actor;
+  baseSnapshot?: EnterpriseSnapshot;
   dependencies: DistrictLaunchUnitActionWorkflowDependencies<Actor>;
   request: DistrictLaunchUnitActionInput;
 }): Promise<DistrictLaunchUnitActionResult> {
   const currentState = await input.dependencies.loadState();
-  const unit = currentState.snapshot.organizationUnits.find(
+  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  const unit = baselineSnapshot.organizationUnits.find(
     (organizationUnit) => organizationUnit.id === input.request.organizationUnitId
   );
 
@@ -388,45 +390,57 @@ export async function runDistrictLaunchUnitActionWorkflow<
     notification?.id
   );
 
-  const state = await input.dependencies.updateState((stateToUpdate) => ({
-    ...stateToUpdate,
-    snapshot: applyDistrictLaunchUnitActionSnapshotPatch({
-      nextStatus,
-      notification,
-      now,
-      snapshot: stateToUpdate.snapshot,
-      unitId: unit.id,
-      workOrder
-    }),
-    auditLog: [
-      input.dependencies.createAuditLogEntry(
-        input.actor,
-        "district_launch.unit_action",
-        "organization_unit",
-        unit.id,
-        districtLaunchUnitActionAuditMetadata({
-          actionInput: input.request,
-          nextStatus,
-          notification,
-          previousStatus: unit.status,
-          unit,
-          workOrder
-        })
-      ),
-      input.dependencies.createAuditLogEntry(
-        input.actor,
-        "launch.work_order.created",
-        "launch_work_order",
-        workOrder.id,
-        districtLaunchWorkOrderCreatedAuditMetadata({
-          actionInput: input.request,
-          unit,
-          workOrder
-        })
-      ),
-      ...stateToUpdate.auditLog
-    ]
-  }));
+  const state = await input.dependencies.updateState((stateToUpdate) => {
+    const liveSnapshot = input.baseSnapshot
+      ? {
+          ...stateToUpdate.snapshot,
+          adminNotifications: input.baseSnapshot.adminNotifications,
+          launchWorkOrders: input.baseSnapshot.launchWorkOrders,
+          organizationUnits: input.baseSnapshot.organizationUnits,
+          tenant: input.baseSnapshot.tenant
+        }
+      : stateToUpdate.snapshot;
+
+    return {
+      ...stateToUpdate,
+      snapshot: applyDistrictLaunchUnitActionSnapshotPatch({
+        nextStatus,
+        notification,
+        now,
+        snapshot: liveSnapshot,
+        unitId: unit.id,
+        workOrder
+      }),
+      auditLog: [
+        input.dependencies.createAuditLogEntry(
+          input.actor,
+          "district_launch.unit_action",
+          "organization_unit",
+          unit.id,
+          districtLaunchUnitActionAuditMetadata({
+            actionInput: input.request,
+            nextStatus,
+            notification,
+            previousStatus: unit.status,
+            unit,
+            workOrder
+          })
+        ),
+        input.dependencies.createAuditLogEntry(
+          input.actor,
+          "launch.work_order.created",
+          "launch_work_order",
+          workOrder.id,
+          districtLaunchWorkOrderCreatedAuditMetadata({
+            actionInput: input.request,
+            unit,
+            workOrder
+          })
+        ),
+        ...stateToUpdate.auditLog
+      ]
+    };
+  });
 
   return {
     snapshot: state.snapshot,
@@ -750,11 +764,13 @@ export async function runLaunchApprovalWorkOrderCreationWorkflow<
   Actor extends LaunchApprovalWorkOrderWorkflowActor
 >(input: {
   actor: Actor;
+  baseSnapshot?: EnterpriseSnapshot;
   dependencies: LaunchApprovalWorkOrderWorkflowDependencies<Actor>;
   request: CreateLaunchApprovalWorkOrdersInput;
 }): Promise<LaunchApprovalWorkOrderResult> {
   const currentState = await input.dependencies.loadState();
-  input.dependencies.assertTenantScoped(input.actor, currentState.snapshot.tenant.id);
+  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  input.dependencies.assertTenantScoped(input.actor, baselineSnapshot.tenant.id);
 
   if (!input.dependencies.canManageAllLaunchWorkOrders(input.actor)) {
     throw new EnterpriseRepositoryError(
@@ -764,20 +780,20 @@ export async function runLaunchApprovalWorkOrderCreationWorkflow<
   }
 
   const packet = input.dependencies.buildEnterpriseLaunchEvidencePacket(
-    currentState.snapshot,
+    baselineSnapshot,
     currentState.auditLog
   );
   const { requirementsToCreate, skippedRequirementIds } =
     selectLaunchApprovalRequirementsForWorkOrders({
-      existingWorkOrders: currentState.snapshot.launchWorkOrders,
+      existingWorkOrders: baselineSnapshot.launchWorkOrders,
       requirements: packet.approvalGate.requirements
     });
 
   if (!requirementsToCreate.length) {
     return {
-      snapshot: currentState.snapshot,
+      snapshot: baselineSnapshot,
       packet,
-      queue: buildLaunchWorkOrderQueueSummary(currentState.snapshot, input.actor),
+      queue: buildLaunchWorkOrderQueueSummary(baselineSnapshot, input.actor),
       workOrders: [],
       skippedRequirementIds
     };
@@ -789,41 +805,53 @@ export async function runLaunchApprovalWorkOrderCreationWorkflow<
     note: input.request.note,
     now,
     requirements: requirementsToCreate,
-    snapshot: currentState.snapshot
+    snapshot: baselineSnapshot
   });
 
-  const state = await input.dependencies.updateState((stateToUpdate) => ({
-    ...stateToUpdate,
-    snapshot: applyLaunchWorkOrderCreationSnapshotPatch({
-      notifications,
-      snapshot: stateToUpdate.snapshot,
-      workOrders
-    }),
-    auditLog: [
-      input.dependencies.createAuditLogEntry(
-        input.actor,
-        "launch.approval_work_orders.created",
-        "enterprise",
-        stateToUpdate.snapshot.tenant.id,
-        launchApprovalWorkOrdersCreatedAuditMetadata({
-          approvalGateStatus: packet.approvalGate.status,
-          requirementsToCreate,
-          skippedRequirementIds,
-          workOrders
-        })
-      ),
-      ...workOrders.map((workOrder) =>
+  const state = await input.dependencies.updateState((stateToUpdate) => {
+    const liveSnapshot = input.baseSnapshot
+      ? {
+          ...stateToUpdate.snapshot,
+          adminNotifications: input.baseSnapshot.adminNotifications,
+          launchWorkOrders: input.baseSnapshot.launchWorkOrders,
+          organizationUnits: input.baseSnapshot.organizationUnits,
+          tenant: input.baseSnapshot.tenant
+        }
+      : stateToUpdate.snapshot;
+
+    return {
+      ...stateToUpdate,
+      snapshot: applyLaunchWorkOrderCreationSnapshotPatch({
+        notifications,
+        snapshot: liveSnapshot,
+        workOrders
+      }),
+      auditLog: [
         input.dependencies.createAuditLogEntry(
           input.actor,
-          "launch.work_order.created",
-          "launch_work_order",
-          workOrder.id,
-          launchApprovalWorkOrderCreatedAuditMetadata(workOrder)
-        )
-      ),
-      ...stateToUpdate.auditLog
-    ]
-  }));
+          "launch.approval_work_orders.created",
+          "enterprise",
+          liveSnapshot.tenant.id,
+          launchApprovalWorkOrdersCreatedAuditMetadata({
+            approvalGateStatus: packet.approvalGate.status,
+            requirementsToCreate,
+            skippedRequirementIds,
+            workOrders
+          })
+        ),
+        ...workOrders.map((workOrder) =>
+          input.dependencies.createAuditLogEntry(
+            input.actor,
+            "launch.work_order.created",
+            "launch_work_order",
+            workOrder.id,
+            launchApprovalWorkOrderCreatedAuditMetadata(workOrder)
+          )
+        ),
+        ...stateToUpdate.auditLog
+      ]
+    };
+  });
 
   return {
     snapshot: state.snapshot,
