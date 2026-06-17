@@ -30,6 +30,7 @@ const docRequiredTokens = [
   "npm run verify:enterprise-idempotency-keys",
   "npm run verify:enterprise",
   "npm run verify:enterprise:postgres",
+  "npm run db:prune-idempotency",
   "OWASP Baseline",
   "OWASP Top 10:2025",
   "A01:2025 - Broken Access Control",

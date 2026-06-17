@@ -23,6 +23,8 @@ describe("enterprise database readiness verifier", () => {
         }),
         expect.objectContaining({
           details: expect.objectContaining({
+            apiIdempotencyPruneCommand: "npm run db:prune-idempotency",
+            apiIdempotencyPruneScript: "scripts/db/pruneApiIdempotencyKeys.ts",
             backupPolicy: "managed-postgres-pitr-plus-daily-logical-backup",
             backupRole: "digentra_backup",
             databaseOperationsEvidenceCommand: "npm run db:archive-ops-evidence",
@@ -126,6 +128,16 @@ describe("enterprise database readiness verifier", () => {
             workflowAuditSemantics: true
           }),
           name: "data-governance-lifecycle-contract",
+          status: "passed"
+        }),
+        expect.objectContaining({
+          details: expect.objectContaining({
+            defaultRetentionDays: 30,
+            pruneCommand: "npm run db:prune-idempotency",
+            pruneScript: "scripts/db/pruneApiIdempotencyKeys.ts",
+            transientTables: expect.arrayContaining(["enterprise_api_idempotency_keys"])
+          }),
+          name: "transient-data-retention-contract",
           status: "passed"
         }),
         expect.objectContaining({

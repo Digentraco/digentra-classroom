@@ -109,6 +109,11 @@ Production deployments must satisfy `.env.production.example`:
   in `enterprise_api_idempotency_keys`; duplicate completed requests replay the
   cached response with `x-digentra-idempotency-replayed: true`, conflicting
   payloads fail with 409, and active in-flight keys fail closed with 423.
+- `npm run db:prune-idempotency -- --tenant-id=tenant_prod --dry-run` previews
+  expired completed/failed idempotency records before deletion. Use `--apply`
+  only from an approved maintenance run; the script deletes in tenant-scoped
+  batches with `FOR UPDATE SKIP LOCKED` and writes
+  `work/api-idempotency-prune-report.json`.
 - `npm run smoke:enterprise-config` proves production boot fails for unsafe
   config, validates CORS/security headers, and verifies demo-session bootstrap is
   blocked in production.

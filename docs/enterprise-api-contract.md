@@ -40,7 +40,9 @@ High-impact mutations that can create external side effects require an
 tenant, operation, method, path, and canonical request hash. Completed duplicate
 requests replay the cached response with `x-digentra-idempotency-replayed:
 true`; different payloads with the same key fail with 409, and in-flight keys
-fail with 423 until their processing lock expires.
+fail with 423 until their processing lock expires. Completed/failed idempotency
+records expire after the database retention window and are pruned with
+`npm run db:prune-idempotency`.
 
 ## Generated Contract
 

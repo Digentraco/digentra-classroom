@@ -100,6 +100,7 @@ const databaseVerifierPath = path.join(rootDir, "server", "db", "verifyEnterpris
 const productionRoleBootstrapPath = path.join(rootDir, "server", "db", "production-role-bootstrap.sql");
 const logicalBackupScriptPath = path.join(rootDir, "scripts", "db", "create-logical-backup.mjs");
 const logicalRestoreDrillScriptPath = path.join(rootDir, "scripts", "db", "run-logical-restore-drill.mjs");
+const apiIdempotencyPruneScriptPath = path.join(rootDir, "scripts", "db", "pruneApiIdempotencyKeys.ts");
 const databaseOperationsEvidenceScriptPath = path.join(
   rootDir,
   "scripts",
@@ -133,6 +134,8 @@ const dataSubjectRequestWorkflowPath = path.join(
 );
 const productionEnvExamplePath = path.join(rootDir, ".env.production.example");
 const enterprisePostgresFoundationPath = path.join(rootDir, "docs", "enterprise-postgres-foundation.md");
+const deploymentDocPath = path.join(rootDir, "docs", "enterprise-deployment.md");
+const enterpriseApiContractDocPath = path.join(rootDir, "docs", "enterprise-api-contract.md");
 const productionReadinessPath = path.join(
   rootDir,
   "scripts",
@@ -147,6 +150,8 @@ const databaseOperationsRunbook = {
     backupRole: "digentra_backup",
     databaseOperationsEvidenceCommand: "npm run db:archive-ops-evidence",
     databaseOperationsEvidenceScript: "scripts/db/archiveDatabaseOperationsEvidence.ts",
+    apiIdempotencyPruneCommand: "npm run db:prune-idempotency",
+    apiIdempotencyPruneScript: "scripts/db/pruneApiIdempotencyKeys.ts",
     liveCommand: "npm run db:verify:live",
     logicalBackupCommand: "npm run db:backup:encrypted",
     logicalBackupScript: "scripts/db/create-logical-backup.mjs",
@@ -791,6 +796,7 @@ async function checkDatabaseOperationsRunbook(
   const liveScript = scripts["db:verify:live"] ?? "";
   const productionGateScript = scripts["verify:enterprise:postgres"] ?? "";
   const missingScripts = [
+    databaseOperationsRunbook.evidence.apiIdempotencyPruneCommand,
     databaseOperationsRunbook.evidence.databaseOperationsEvidenceCommand,
     databaseOperationsRunbook.evidence.liveCommand,
     databaseOperationsRunbook.evidence.logicalBackupCommand,
@@ -846,6 +852,10 @@ async function checkDatabaseOperationsRunbook(
   }
 
   return passed("database-operations-runbook", {
+    apiIdempotencyPruneCommand:
+      databaseOperationsRunbook.evidence.apiIdempotencyPruneCommand,
+    apiIdempotencyPruneScript:
+      databaseOperationsRunbook.evidence.apiIdempotencyPruneScript,
     backupPolicy: databaseOperationsRunbook.backupPolicy,
     backupRole: databaseOperationsRunbook.evidence.backupRole,
     databaseOperationsEvidenceCommand:
@@ -868,6 +878,74 @@ async function checkDatabaseOperationsRunbook(
     rollbackStrategy: databaseOperationsRunbook.rollbackStrategy,
     rpoMinutes: databaseOperationsRunbook.rpoMinutes,
     rtoMinutes: databaseOperationsRunbook.rtoMinutes
+  });
+}
+
+async function checkTransientDataRetentionContract(
+  migrations: MigrationFile[]
+): Promise<ReadinessCheck> {
+  const scripts = await readPackageScripts();
+  const combinedMigrationSql = migrations.map((migration) => migration.upSql).join("\n");
+  const [pruneScriptSource, deploymentDocSource, apiContractDocSource] = await Promise.all([
+    fs.readFile(apiIdempotencyPruneScriptPath, "utf8"),
+    fs.readFile(deploymentDocPath, "utf8"),
+    fs.readFile(enterpriseApiContractDocPath, "utf8")
+  ]);
+  const requiredMigrationFragments = [
+    "ALTER TABLE enterprise_api_idempotency_keys",
+    "ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ",
+    "ALTER COLUMN expires_at SET DEFAULT (now() + interval '30 days')",
+    "CREATE INDEX CONCURRENTLY IF NOT EXISTS enterprise_api_idempotency_keys_expiry_idx",
+    "WHERE expires_at IS NOT NULL"
+  ];
+  const requiredScriptFragments = [
+    "parsePruneApiIdempotencyArgs",
+    "Provide --tenant-id or --all-tenants",
+    "status IN ('completed', 'failed')",
+    "COALESCE(expires_at, created_at + make_interval(days => $2::int)) <= now()",
+    "FOR UPDATE SKIP LOCKED",
+    "DELETE FROM enterprise_api_idempotency_keys",
+    "options.apply",
+    "defaultRetentionDays = 30"
+  ];
+  const requiredDocFragments = [
+    "db:prune-idempotency",
+    "Idempotency-Key",
+    "completed/failed idempotency records"
+  ];
+  const missingMigrationFragments = requiredMigrationFragments.filter(
+    (fragment) => !combinedMigrationSql.includes(fragment)
+  );
+  const missingScriptFragments = requiredScriptFragments.filter(
+    (fragment) => !pruneScriptSource.includes(fragment)
+  );
+  const missingDocFragments = requiredDocFragments.filter(
+    (fragment) =>
+      !deploymentDocSource.includes(fragment) &&
+      !apiContractDocSource.includes(fragment)
+  );
+  const pruneScript = scripts["db:prune-idempotency"] ?? "";
+
+  if (
+    pruneScript !== "tsx scripts/db/pruneApiIdempotencyKeys.ts" ||
+    missingMigrationFragments.length ||
+    missingScriptFragments.length ||
+    missingDocFragments.length
+  ) {
+    return failed("transient-data-retention-contract", {
+      actualPruneScript: pruneScript,
+      expectedPruneScript: "tsx scripts/db/pruneApiIdempotencyKeys.ts",
+      missingDocFragments,
+      missingMigrationFragments,
+      missingScriptFragments
+    });
+  }
+
+  return passed("transient-data-retention-contract", {
+    defaultRetentionDays: 30,
+    pruneCommand: databaseOperationsRunbook.evidence.apiIdempotencyPruneCommand,
+    pruneScript: databaseOperationsRunbook.evidence.apiIdempotencyPruneScript,
+    transientTables: ["enterprise_api_idempotency_keys"]
   });
 }
 
@@ -1092,6 +1170,7 @@ export async function buildStaticDatabaseReadiness(): Promise<StaticDatabaseRead
       await checkLogicalRestoreDrillContract(),
       await checkDatabaseOperationsEvidenceContract(),
       await checkDataGovernanceLifecycleContract(migrations),
+      await checkTransientDataRetentionContract(migrations),
       checkCriticalTenantQueryPerformanceContract(migrations),
       checkConcurrentIndexSafety(migrations),
       checkRlsCoverage(migrations, tenantScopedTables),

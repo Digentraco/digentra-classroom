@@ -318,6 +318,12 @@ The seventh migration adds AI provider governance persistence:
 
 - tenant-scoped provider credentials and external vault references
 - AI budget ledger rows for reservation, commitment, and release accounting
+- provider credential rotation lineage and source credential disablement are
+  added by the thirteenth migration
+- API idempotency replay records are added by the fourteenth migration, the
+  fifteenth migration adds `expires_at`, and the sixteenth migration adds the
+  `enterprise_api_idempotency_keys_expiry_idx` retention index for completed and
+  failed idempotency records
 
 The eighth and ninth migrations add no-downtime indexes for policy lifecycle
 operations stored in `enterprise_operational_records`:

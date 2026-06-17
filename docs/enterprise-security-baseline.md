@@ -84,6 +84,7 @@ These commands are the current enterprise release gates:
 - `DATABASE_BACKUP_URL=postgres://... DATABASE_BACKUP_ENCRYPTION_KEY=... npm run db:backup:encrypted`
 - `DATABASE_RESTORE_URL=postgres://... npm run db:restore-drill`
 - `DATABASE_URL=postgres://... npm run db:archive-ops-evidence`
+- `DATABASE_URL=postgres://... npm run db:prune-idempotency -- --tenant-id=tenant_prod --dry-run`
 - `npm run verify:enterprise-production-config:env` against the actual loaded production environment before promotion
 
 ## OWASP Baseline
