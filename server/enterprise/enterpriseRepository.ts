@@ -336,10 +336,12 @@ export async function createRiskRemediationPlan(
 
 export async function hardenEnterpriseLmsReadiness(
   input: HardenEnterpriseLmsReadinessInput,
-  actor: EnterpriseActor
+  actor: EnterpriseActor,
+  baseSnapshot?: EnterpriseSnapshot
 ): Promise<HardenEnterpriseLmsReadinessResult> {
   const result = await runEnterpriseLmsReadinessHardeningWorkflow({
     actor,
+    baseSnapshot,
     dependencies: {
       assertTenantScoped,
       buildEnterpriseProcurementReadinessPacket,
@@ -705,10 +707,12 @@ export async function updateCustomerSuccessMilestone(
 
 export async function updateImplementationChecklistItem(
   input: UpdateImplementationChecklistItemInput,
-  actor: EnterpriseActor
+  actor: EnterpriseActor,
+  baseSnapshot?: EnterpriseSnapshot
 ): Promise<EnterpriseSnapshot> {
   const snapshot = await runImplementationChecklistItemUpdateWorkflow({
     actor,
+    baseSnapshot,
     dependencies: {
       assertTenantScoped,
       createAuditLogEntry,

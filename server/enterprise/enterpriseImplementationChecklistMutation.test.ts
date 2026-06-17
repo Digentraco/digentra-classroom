@@ -235,4 +235,48 @@ describe("enterprise implementation checklist mutation", () => {
     });
     expect(stateRef.state.auditLog).toEqual([]);
   });
+
+  it("updates checklist items from the authoritative base snapshot when file state is stale", async () => {
+    const stateRef = {
+      state: stateFile(snapshotFixture({
+        implementationChecklist: []
+      }))
+    };
+    const baseSnapshot = snapshotFixture({
+      implementationChecklist: [
+        checklistItem({
+          category: "lms",
+          id: "check_postgres",
+          status: "in_progress"
+        })
+      ]
+    });
+
+    const snapshot = await runImplementationChecklistItemUpdateWorkflow({
+      actor,
+      baseSnapshot,
+      dependencies: workflowDependencies(stateRef),
+      request: {
+        id: "check_postgres",
+        status: "completed"
+      }
+    });
+
+    expect(snapshot.implementationChecklist).toEqual([
+      expect.objectContaining({
+        id: "check_postgres",
+        status: "completed"
+      })
+    ]);
+    expect(stateRef.state.snapshot.implementationChecklist).toEqual([
+      expect.objectContaining({
+        id: "check_postgres",
+        status: "completed"
+      })
+    ]);
+    expect(stateRef.state.auditLog[0]).toMatchObject({
+      action: "implementation.step.updated",
+      entityId: "check_postgres"
+    });
+  });
 });

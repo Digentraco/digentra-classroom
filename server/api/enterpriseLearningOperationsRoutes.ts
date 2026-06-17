@@ -76,7 +76,8 @@ export function registerEnterpriseLearningOperationsRoutes(app: Express) {
             id: routeParam(request.params.id),
             ...parsed.data
           } as UpdateImplementationChecklistItemInput,
-          actor
+          actor,
+          snapshot
         )
       });
     } catch (error) {
@@ -188,7 +189,8 @@ export function registerEnterpriseLearningOperationsRoutes(app: Express) {
         success: true,
         result: await hardenEnterpriseLmsReadiness(
           parsed.data as HardenEnterpriseLmsReadinessInput,
-          actor
+          actor,
+          snapshot
         )
       });
     } catch (error) {

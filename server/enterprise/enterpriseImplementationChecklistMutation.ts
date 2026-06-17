@@ -90,20 +90,28 @@ export async function runImplementationChecklistItemUpdateWorkflow<
   Actor extends ImplementationChecklistMutationActor
 >(input: {
   actor: Actor;
+  baseSnapshot?: EnterpriseSnapshot;
   dependencies: ImplementationChecklistItemUpdateWorkflowDependencies<Actor>;
   request: UpdateImplementationChecklistItemInput;
 }): Promise<EnterpriseSnapshot> {
   const currentState = await input.dependencies.loadState();
+  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
   const existingItem = findImplementationChecklistItemOrThrow(
-    currentState.snapshot,
+    baselineSnapshot,
     input.request.id
   );
   input.dependencies.assertTenantScoped(input.actor, existingItem.tenantId);
   const now = input.dependencies.now?.() ?? new Date().toISOString();
 
   const state = await input.dependencies.updateState((stateToUpdate) => {
+    const liveSnapshot = input.baseSnapshot
+      ? {
+          ...stateToUpdate.snapshot,
+          implementationChecklist: input.baseSnapshot.implementationChecklist
+        }
+      : stateToUpdate.snapshot;
     const liveItem = findImplementationChecklistItemOrThrow(
-      stateToUpdate.snapshot,
+      liveSnapshot,
       input.request.id
     );
     input.dependencies.assertTenantScoped(input.actor, liveItem.tenantId);
@@ -115,8 +123,8 @@ export async function runImplementationChecklistItemUpdateWorkflow<
     return {
       ...stateToUpdate,
       snapshot: {
-        ...stateToUpdate.snapshot,
-        implementationChecklist: stateToUpdate.snapshot.implementationChecklist.map((item) =>
+        ...liveSnapshot,
+        implementationChecklist: liveSnapshot.implementationChecklist.map((item) =>
           item.id === input.request.id
             ? applyImplementationChecklistItemUpdate({
                 blockerNote,

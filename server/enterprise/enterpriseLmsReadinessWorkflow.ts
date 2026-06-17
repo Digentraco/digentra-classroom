@@ -40,15 +40,18 @@ export interface LmsReadinessWorkflowDependencies {
   loadState: () => Promise<EnterpriseStateFile>;
   retryLmsSyncRun: (
     input: RetryLmsSyncRunInput,
-    actor: LmsReadinessActor
+    actor: LmsReadinessActor,
+    baseSnapshot?: EnterpriseSnapshot
   ) => Promise<EnterpriseSnapshot>;
   syncAssignmentToLms: (
     input: SyncAssignmentToLmsInput,
-    actor: LmsReadinessActor
+    actor: LmsReadinessActor,
+    baseSnapshot?: EnterpriseSnapshot
   ) => Promise<EnterpriseSnapshot>;
   updateImplementationChecklistItem: (
     input: UpdateImplementationChecklistItemInput,
-    actor: LmsReadinessActor
+    actor: LmsReadinessActor,
+    baseSnapshot?: EnterpriseSnapshot
   ) => Promise<EnterpriseSnapshot>;
 }
 
@@ -79,6 +82,7 @@ export interface EnterpriseLmsReadinessHardeningWorkflowDependencies<
 export interface LmsReadinessWorkflowResult {
   completedChecklistItemIds: string[];
   retriedRunIds: string[];
+  snapshot: EnterpriseSnapshot;
   syncedAssignmentIds: string[];
 }
 
@@ -88,53 +92,60 @@ export function defaultLmsReadinessNote(input: { actorName: string }): string {
 
 export async function runLmsReadinessWorkflow(input: {
   actor: LmsReadinessActor;
+  baseSnapshot?: EnterpriseSnapshot;
   dependencies: LmsReadinessWorkflowDependencies;
   integration: LmsIntegration;
   request: HardenEnterpriseLmsReadinessInput;
 }): Promise<LmsReadinessWorkflowResult> {
   let currentState = await input.dependencies.loadState();
+  let workflowSnapshot = input.baseSnapshot ?? currentState.snapshot;
   const retriedRunIds: string[] = [];
 
   if (input.request.retryFailedRuns !== false) {
-    for (const run of retryableLmsSyncRuns(currentState.snapshot.lmsSyncRuns)) {
-      await input.dependencies.retryLmsSyncRun(
+    for (const run of retryableLmsSyncRuns(workflowSnapshot.lmsSyncRuns)) {
+      workflowSnapshot = await input.dependencies.retryLmsSyncRun(
         {
           runId: run.id,
           integrationId: input.integration.id
         },
-        input.actor
+        input.actor,
+        workflowSnapshot
       );
       retriedRunIds.push(run.id);
     }
   }
 
   currentState = await input.dependencies.loadState();
+  workflowSnapshot = input.baseSnapshot ? workflowSnapshot : currentState.snapshot;
   const syncedAssignmentIds: string[] = [];
 
   if (input.request.syncDeliveredAssignments !== false) {
-    for (const assignment of assignmentsReadyForLmsSync(currentState.snapshot)) {
-      await input.dependencies.syncAssignmentToLms(
+    for (const assignment of assignmentsReadyForLmsSync(workflowSnapshot)) {
+      workflowSnapshot = await input.dependencies.syncAssignmentToLms(
         {
           assignmentId: assignment.id,
           integrationId: input.integration.id
         },
-        input.actor
+        input.actor,
+        workflowSnapshot
       );
       syncedAssignmentIds.push(assignment.id);
     }
   }
 
   currentState = await input.dependencies.loadState();
+  workflowSnapshot = input.baseSnapshot ? workflowSnapshot : currentState.snapshot;
   const completedChecklistItemIds: string[] = [];
 
   if (input.request.completeChecklist !== false) {
-    for (const item of incompleteLmsChecklistItems(currentState.snapshot)) {
-      await input.dependencies.updateImplementationChecklistItem(
+    for (const item of incompleteLmsChecklistItems(workflowSnapshot)) {
+      workflowSnapshot = await input.dependencies.updateImplementationChecklistItem(
         {
           id: item.id,
           status: "completed"
         },
-        input.actor
+        input.actor,
+        workflowSnapshot
       );
       completedChecklistItemIds.push(item.id);
     }
@@ -143,6 +154,7 @@ export async function runLmsReadinessWorkflow(input: {
   return {
     completedChecklistItemIds,
     retriedRunIds,
+    snapshot: workflowSnapshot,
     syncedAssignmentIds
   };
 }
@@ -151,6 +163,7 @@ export async function runEnterpriseLmsReadinessHardeningWorkflow<
   Actor extends LmsReadinessActor
 >(input: {
   actor: Actor;
+  baseSnapshot?: EnterpriseSnapshot;
   dependencies: EnterpriseLmsReadinessHardeningWorkflowDependencies<Actor>;
   request: HardenEnterpriseLmsReadinessInput;
 }): Promise<HardenEnterpriseLmsReadinessResult> {
@@ -158,14 +171,16 @@ export async function runEnterpriseLmsReadinessHardeningWorkflow<
     actorName: input.actor.name
   });
   const currentState = await input.dependencies.loadState();
-  input.dependencies.assertTenantScoped(input.actor, currentState.snapshot.tenant.id);
+  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  input.dependencies.assertTenantScoped(input.actor, baselineSnapshot.tenant.id);
 
   const integration = requireConnectedLmsIntegration({
     integrationId: input.request.integrationId,
-    snapshot: currentState.snapshot
+    snapshot: baselineSnapshot
   });
   const workflow = await runLmsReadinessWorkflow({
     actor: input.actor,
+    baseSnapshot: baselineSnapshot,
     dependencies: {
       loadState: input.dependencies.loadState,
       retryLmsSyncRun: input.dependencies.retryLmsSyncRun,
@@ -178,12 +193,13 @@ export async function runEnterpriseLmsReadinessHardeningWorkflow<
 
   const finalState = await input.dependencies.updateState((stateToUpdate) => ({
     ...stateToUpdate,
+    snapshot: workflow.snapshot,
     auditLog: [
       input.dependencies.createAuditLogEntry(
         input.actor,
         "lms.readiness_hardened",
         "enterprise",
-        stateToUpdate.snapshot.tenant.id,
+        workflow.snapshot.tenant.id,
         lmsReadinessHardenedAuditMetadata({
           completedChecklistItemIds: workflow.completedChecklistItemIds,
           integration,

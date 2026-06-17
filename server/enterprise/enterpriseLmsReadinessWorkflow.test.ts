@@ -184,7 +184,7 @@ describe("enterprise LMS readiness workflow", () => {
       }
     });
 
-    expect(result).toEqual({
+    expect(result).toMatchObject({
       completedChecklistItemIds: ["check_lms"],
       retriedRunIds: ["run_retry"],
       syncedAssignmentIds: ["assignment_ready"]
@@ -194,21 +194,24 @@ describe("enterprise LMS readiness workflow", () => {
         integrationId: integration.id,
         runId: "run_retry"
       },
-      actor
+      actor,
+      expect.any(Object)
     );
     expect(syncAssignmentToLms).toHaveBeenCalledWith(
       {
         assignmentId: "assignment_ready",
         integrationId: integration.id
       },
-      actor
+      actor,
+      expect.any(Object)
     );
     expect(updateImplementationChecklistItem).toHaveBeenCalledWith(
       {
         id: "check_lms",
         status: "completed"
       },
-      actor
+      actor,
+      expect.any(Object)
     );
   });
 
@@ -234,7 +237,7 @@ describe("enterprise LMS readiness workflow", () => {
       }
     });
 
-    expect(result).toEqual({
+    expect(result).toMatchObject({
       completedChecklistItemIds: [],
       retriedRunIds: [],
       syncedAssignmentIds: []
@@ -314,5 +317,134 @@ describe("enterprise LMS readiness workflow", () => {
     expect(retryLmsSyncRun).not.toHaveBeenCalled();
     expect(syncAssignmentToLms).not.toHaveBeenCalled();
     expect(updateImplementationChecklistItem).not.toHaveBeenCalled();
+  });
+
+  it("carries the authoritative base snapshot through LMS readiness steps", async () => {
+    const integration = enterpriseSnapshot.integrations.find(
+      (item) => item.status === "connected"
+    ) as LmsIntegration;
+    const staleState = stateFile({
+      ...clone(enterpriseSnapshot),
+      assignments: [],
+      implementationChecklist: [],
+      integrations: [integration],
+      lmsSyncRuns: []
+    });
+    let workflowSnapshot: EnterpriseSnapshot = {
+      ...clone(enterpriseSnapshot),
+      assignments: [
+        {
+          ...clone(enterpriseSnapshot.assignments[0]),
+          deliveryStatus: "delivered",
+          id: "assignment_postgres_ready",
+          lmsSyncStatus: "not_synced",
+          studentVisible: true
+        }
+      ],
+      implementationChecklist: [
+        {
+          category: "lms",
+          description: "Connect and validate LMS integration.",
+          id: "check_lms_postgres",
+          ownerRole: "school_admin",
+          required: true,
+          status: "in_progress",
+          tenantId: enterpriseSnapshot.tenant.id,
+          title: "Connect LMS"
+        }
+      ],
+      integrations: [integration],
+      lmsSyncRuns: [
+        {
+          ...clone(enterpriseSnapshot.lmsSyncRuns[0]),
+          attempt: 1,
+          id: "run_postgres_retry",
+          integrationId: integration.id,
+          maxAttempts: 3,
+          status: "failed"
+        }
+      ]
+    };
+    const seenBaseSnapshots: EnterpriseSnapshot[] = [];
+    const result = await runLmsReadinessWorkflow({
+      actor,
+      baseSnapshot: workflowSnapshot,
+      dependencies: {
+        loadState: vi.fn(async () => staleState),
+        retryLmsSyncRun: vi.fn(async (_input, _actor, baseSnapshot) => {
+          seenBaseSnapshots.push(baseSnapshot as EnterpriseSnapshot);
+          workflowSnapshot = {
+            ...workflowSnapshot,
+            lmsSyncRuns: workflowSnapshot.lmsSyncRuns.map((run) =>
+              run.id === "run_postgres_retry" ? { ...run, status: "synced" } : run
+            )
+          };
+          return workflowSnapshot;
+        }),
+        syncAssignmentToLms: vi.fn(async (_input, _actor, baseSnapshot) => {
+          seenBaseSnapshots.push(baseSnapshot as EnterpriseSnapshot);
+          workflowSnapshot = {
+            ...workflowSnapshot,
+            assignments: workflowSnapshot.assignments.map((assignment) =>
+              assignment.id === "assignment_postgres_ready"
+                ? { ...assignment, lmsIntegrationId: integration.id, lmsSyncStatus: "synced" }
+                : assignment
+            )
+          };
+          return workflowSnapshot;
+        }),
+        updateImplementationChecklistItem: vi.fn(async (_input, _actor, baseSnapshot) => {
+          seenBaseSnapshots.push(baseSnapshot as EnterpriseSnapshot);
+          workflowSnapshot = {
+            ...workflowSnapshot,
+            implementationChecklist: workflowSnapshot.implementationChecklist.map((item) =>
+              item.id === "check_lms_postgres" ? { ...item, status: "completed" } : item
+            )
+          };
+          return workflowSnapshot;
+        })
+      },
+      integration,
+      request: {
+        completeChecklist: true,
+        retryFailedRuns: true,
+        syncDeliveredAssignments: true
+      }
+    });
+
+    expect(result).toMatchObject({
+      completedChecklistItemIds: ["check_lms_postgres"],
+      retriedRunIds: ["run_postgres_retry"],
+      syncedAssignmentIds: ["assignment_postgres_ready"]
+    });
+    expect(result.snapshot.assignments[0]).toMatchObject({
+      id: "assignment_postgres_ready",
+      lmsSyncStatus: "synced"
+    });
+    expect(result.snapshot.implementationChecklist[0]).toMatchObject({
+      id: "check_lms_postgres",
+      status: "completed"
+    });
+    expect(seenBaseSnapshots.map((snapshot) => ({
+      assignments: snapshot.assignments.map((assignment) => assignment.id),
+      checklist: snapshot.implementationChecklist.map((item) => item.id),
+      runs: snapshot.lmsSyncRuns.map((run) => run.id)
+    }))).toEqual([
+      {
+        assignments: ["assignment_postgres_ready"],
+        checklist: ["check_lms_postgres"],
+        runs: ["run_postgres_retry"]
+      },
+      {
+        assignments: ["assignment_postgres_ready"],
+        checklist: ["check_lms_postgres"],
+        runs: ["run_postgres_retry"]
+      },
+      {
+        assignments: ["assignment_postgres_ready"],
+        checklist: ["check_lms_postgres"],
+        runs: ["run_postgres_retry"]
+      }
+    ]);
   });
 });
