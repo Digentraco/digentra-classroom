@@ -1,0 +1,40 @@
+{
+  "cli": {
+    "version": ">= 20.2.0",
+    "appVersionSource": "remote"
+  },
+  "build": {
+    "preview": {
+      "distribution": "internal",
+      "channel": "preview",
+      "env": {
+        "APP_ENV": "staging",
+        "DEPLOYMENT_TARGET": "cloudflare",
+        "ENTERPRISE_STATE_BACKEND": "postgres",
+        "EXPO_PUBLIC_API_BASE_URL": "https://staging-api.digentra.example",
+        "EXPO_PUBLIC_APP_NAME": "Digentra Classroom Preview",
+        "REQUIRE_ENTERPRISE_SESSION": "true",
+        "REQUIRE_TENANT_HEADER": "true"
+      },
+      "android": {
+        "buildType": "apk"
+      },
+      "ios": {
+        "simulator": false
+      }
+    },
+    "production": {
+      "autoIncrement": true,
+      "channel": "production",
+      "env": {
+        "APP_ENV": "production",
+        "DEPLOYMENT_TARGET": "cloudflare",
+        "ENTERPRISE_STATE_BACKEND": "postgres",
+        "EXPO_PUBLIC_API_BASE_URL": "https://api.digentra.example",
+        "EXPO_PUBLIC_APP_NAME": "Digentra Classroom",
+        "REQUIRE_ENTERPRISE_SESSION": "true",
+        "REQUIRE_TENANT_HEADER": "true"
+      }
+    }
+  }
+}

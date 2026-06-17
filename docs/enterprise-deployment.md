@@ -13,6 +13,8 @@ PostgreSQL as the authoritative system of record.
   non-secret routing/configuration values.
 - The web/mobile web bundle can be served behind Cloudflare with
   `EXPO_PUBLIC_API_BASE_URL` pointing at the API origin.
+- Native iOS and Android releases are governed by
+  `docs/enterprise-mobile-release.md`, `app.json`, and `eas.json`.
 - The current API is an Express/Node service. Deploy it as a Node runtime behind
   Cloudflare, or add a dedicated Worker-compatible adapter before moving API
   execution into Workers.
@@ -61,6 +63,8 @@ Production deployments must satisfy `.env.production.example`:
   production environment and rejects placeholder secret values.
 - `npm run verify:cloudflare-deployment` checks `wrangler.jsonc`,
   `cloudflare/edge-router.ts`, this deployment runbook, and CI wiring.
+- `npm run verify:mobile-release` checks Expo/EAS mobile release identity,
+  public runtime config, and secret boundaries.
 - `DATABASE_URL=postgres://... npm run verify:enterprise:postgres` is the local
   release gate for PostgreSQL-backed enterprise readiness. In production mode,
   the live database role check requires the connected runtime role to match

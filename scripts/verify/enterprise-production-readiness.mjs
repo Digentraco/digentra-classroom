@@ -53,6 +53,12 @@ const baseChecks = [
     title: "Cloudflare edge deployment contract"
   },
   {
+    command: ["run", "verify:mobile-release"],
+    name: "mobile-release",
+    required: true,
+    title: "Expo mobile release contract"
+  },
+  {
     command: ["run", "smoke:enterprise"],
     name: "enterprise-smoke",
     required: true,

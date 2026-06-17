@@ -7,6 +7,9 @@
     "scheme": "digentraclassroom",
     "userInterfaceStyle": "light",
     "newArchEnabled": true,
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
     "plugins": [
       "expo-router"
     ],
@@ -14,9 +17,17 @@
       "typedRoutes": true
     },
     "ios": {
+      "bundleIdentifier": "com.digentra.classroom",
+      "buildNumber": "1",
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false
+      },
       "supportsTablet": true
     },
     "android": {
+      "package": "com.digentra.classroom",
+      "permissions": [],
+      "versionCode": 1,
       "adaptiveIcon": {
         "backgroundColor": "#ffffff"
       }
@@ -24,6 +35,12 @@
     "web": {
       "bundler": "metro",
       "output": "static"
+    },
+    "extra": {
+      "enterprise": {
+        "apiBaseUrlEnv": "EXPO_PUBLIC_API_BASE_URL",
+        "mobileReleaseContract": "2026-06-17"
+      }
     }
   }
 }
