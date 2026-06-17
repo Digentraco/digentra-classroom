@@ -8,6 +8,9 @@ resource generation endpoint must use one of these approved gates:
 - `getEnterpriseRequestContext` only for auth bootstrap routes that create or
   accept sessions.
 - Signed IdP webhook validation for directory sync webhooks.
+- Signed fal.ai webhook validation for media/job callbacks. These webhooks must
+  also require `x-digentra-tenant-id`; production routes must never fall back to
+  seed tenant or actor identifiers such as `tenant_northview` or `user_001`.
 
 `/api/generate-resource` requires `resource.generate` before model work starts.
 Successful generation records AI safety governance before returning the
@@ -15,4 +18,6 @@ resource, so generated content is tied to the actor and audit trail.
 
 Run `npm run verify:enterprise-route-auth` to statically verify route coverage.
 `npm run verify:enterprise` also runs this as a required production readiness
-gate.
+gate. The verifier fails if a protected route is missing a gate, uses role-only
+authorization, relies on unapproved context-only access, or reintroduces seed
+identity fallback inside route handlers.

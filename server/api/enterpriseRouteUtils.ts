@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { Response } from "express";
+import type { Request, Response } from "express";
 import type { ZodError, ZodIssue } from "zod";
 import { EnterpriseRepositoryError } from "../enterprise/enterpriseErrors";
 import { AuthorizationError } from "../enterprise/authorization";
@@ -49,6 +49,16 @@ export function queryParam(value: unknown): string | undefined {
   }
 
   return typeof value === "string" ? value : undefined;
+}
+
+export function requiredHeader(request: Request, name: string, message: string): string {
+  const value = request.header(name)?.trim();
+
+  if (!value) {
+    throw new AuthorizationError(400, message);
+  }
+
+  return value;
 }
 
 function requestIdFromResponse(response: Response): string {

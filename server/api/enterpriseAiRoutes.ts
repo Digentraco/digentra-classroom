@@ -2,6 +2,7 @@ import type { Express, Request, Response } from "express";
 import { z } from "zod";
 import {
   queryParam,
+  requiredHeader,
   routeParam,
   sendRouteError,
   sendValidationError
@@ -474,6 +475,11 @@ export function registerEnterpriseAiRoutes(app: Express) {
     }
 
     try {
+      const tenantExternalKey = requiredHeader(
+        request,
+        "x-digentra-tenant-id",
+        "Tenant header is required for enterprise AI webhooks."
+      );
       const timestamp = request.header("x-digentra-ai-timestamp") ?? "";
       const signature = request.header("x-digentra-ai-signature") ?? "";
       verifyAiWebhookSignature({
@@ -491,7 +497,7 @@ export function registerEnterpriseAiRoutes(app: Express) {
             "x-digentra-ai-timestamp": timestamp
           },
           payload: parsed.data,
-          tenantExternalKey: request.header("x-digentra-tenant-id") ?? "tenant_northview"
+          tenantExternalKey
         })
       });
     } catch (error) {

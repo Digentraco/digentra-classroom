@@ -1,9 +1,10 @@
-import type { Response } from "express";
+import type { Request, Response } from "express";
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { AuthorizationError } from "../enterprise/authorization";
 import { EnterpriseRepositoryError } from "../enterprise/enterpriseErrors";
 import {
+  requiredHeader,
   sendRouteError,
   sendValidationError,
   type EnterpriseRouteErrorPayload
@@ -39,6 +40,21 @@ function payloadFrom(json: ReturnType<typeof vi.fn>): EnterpriseRouteErrorPayloa
 }
 
 describe("enterprise route response utilities", () => {
+  it("requires explicit headers for scoped webhook routes", () => {
+    const request = {
+      header(name: string) {
+        return name.toLowerCase() === "x-digentra-tenant-id" ? "  tenant_unit  " : undefined;
+      }
+    } as Request;
+
+    expect(
+      requiredHeader(request, "x-digentra-tenant-id", "Tenant header is required.")
+    ).toBe("tenant_unit");
+    expect(() =>
+      requiredHeader(request, "x-digentra-session-id", "Session header is required.")
+    ).toThrow("Session header is required.");
+  });
+
   it("sends structured repository errors with the request id", () => {
     const { response, headers, status, json } = createMockResponse("req_repository");
 

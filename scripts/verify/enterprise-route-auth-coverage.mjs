@@ -5,6 +5,8 @@ import { fileURLToPath } from "node:url";
 const routePathPattern =
   /app\.(get|post|patch|put|delete)\(\s*(["'`])([^"'`]+)\2\s*,/g;
 const protectedApiPrefixes = ["/api/enterprise", "/api/generate-resource"];
+const seedIdentityFallbackPattern =
+  /(?:\?\?|\|\|)\s*(["'`])(tenant_northview|user_001)\1/g;
 const contextualAuthRoutes = new Set([
   "POST /api/enterprise/auth/accept-invitation",
   "POST /api/enterprise/auth/demo-session",
@@ -84,6 +86,11 @@ function routeCoverage(route) {
     );
   const hasContextualAuthGate =
     contextualAuthRoutes.has(route.route) && hasRequestContext;
+  const hasSeedIdentityFallback = seedIdentityFallbackPattern.test(route.block);
+  seedIdentityFallbackPattern.lastIndex = 0;
+  const hasRequiredFalWebhookTenantScope =
+    route.path !== "/api/enterprise/ai/webhooks/fal" ||
+    /requiredHeader\([\s\S]*x-digentra-tenant-id/.test(route.block);
   const coverage = hasPermissionGate
     ? "permission"
     : hasSignedWebhookGate
@@ -99,6 +106,8 @@ function routeCoverage(route) {
   return {
     ...route,
     coverage,
+    hasRequiredFalWebhookTenantScope,
+    hasSeedIdentityFallback,
     permissions
   };
 }
@@ -133,6 +142,28 @@ function routeViolations(routes) {
           file: route.file,
           line: route.line,
           message: "Enterprise API route is context-only but is not an approved auth bootstrap route.",
+          route: route.route
+        }
+      ];
+    }
+
+    if (route.hasSeedIdentityFallback) {
+      return [
+        {
+          file: route.file,
+          line: route.line,
+          message: "Enterprise API route must not fall back to seed tenant or actor identifiers.",
+          route: route.route
+        }
+      ];
+    }
+
+    if (!route.hasRequiredFalWebhookTenantScope) {
+      return [
+        {
+          file: route.file,
+          line: route.line,
+          message: "Signed fal AI webhook route must require an explicit tenant header.",
           route: route.route
         }
       ];
