@@ -368,4 +368,145 @@ describe("enterprise template publication", () => {
       }
     });
   });
+
+  it("publishes templates from the authoritative snapshot when file state is stale", async () => {
+    const baseSnapshot = clone(enterpriseSnapshot);
+    const schoolUnit = baseSnapshot.organizationUnits.find((unit) => unit.type === "school");
+    const publishableApproval = approval({
+      id: "approval_authoritative",
+      organizationUnitId: schoolUnit?.id
+    });
+    const actor = {
+      id: "admin_workflow",
+      name: "Aylin Demir",
+      organizationUnitId: schoolUnit?.id,
+      roles: ["school_admin" as const],
+      tenantId: enterpriseSnapshot.tenant.id
+    };
+    const request: PublishTemplateInput = {
+      approvalId: publishableApproval.id,
+      gradeBand: "Grade 4",
+      organizationUnitId: schoolUnit?.id,
+      title: "Water Cycle Pack",
+      visibility: "school"
+    };
+    let state: EnterpriseStateFile = {
+      auditLog: [],
+      schemaVersion: 1,
+      snapshot: {
+        ...baseSnapshot,
+        approvals: [],
+        templates: []
+      },
+      updatedAt: "2026-06-15T12:00:00.000Z"
+    };
+    const authoritativeSnapshot = {
+      ...state.snapshot,
+      approvals: [publishableApproval],
+      templates: []
+    } as EnterpriseSnapshot;
+    const policyContexts: unknown[] = [];
+    const gateInputs: unknown[] = [];
+
+    const snapshot = await runTemplateApprovalPublicationWorkflow({
+      actor,
+      baseSnapshot: authoritativeSnapshot,
+      dependencies: {
+        applyPolicyDecision: async (action, policyActor, context): Promise<PolicyDecision> => {
+          policyContexts.push({ action, context, policyActor });
+          return {
+            action,
+            actorId: policyActor.id,
+            actorName: policyActor.name,
+            allowed: true,
+            createdAt: "2026-06-15T12:00:00.000Z",
+            effect: "allow",
+            entityId: context.entityId,
+            entityType: context.entityType,
+            id: "policy_publish_authoritative",
+            reasons: [],
+            requiresApproval: false,
+            ruleIds: [],
+            tenantId: policyActor.tenantId
+          };
+        },
+        assertOperationalPolicyGateClear: (_snapshot, gateInput) => {
+          gateInputs.push(gateInput);
+          return [];
+        },
+        assertPolicyAllowed: (decision) => {
+          expect(decision.allowed).toBe(true);
+        },
+        assertTenantScoped: (scopedActor, tenantId) => {
+          expect(tenantId).toBe(scopedActor.tenantId);
+        },
+        createAuditLogEntry: (
+          auditActor,
+          action,
+          entityType,
+          entityId,
+          metadata
+        ): AuditLogEntry => ({
+          action,
+          actorId: auditActor.id,
+          actorName: auditActor.name,
+          actorRoles: [...auditActor.roles],
+          createdAt: "2026-06-15T12:00:00.000Z",
+          entityId,
+          entityType,
+          id: "audit_publish_authoritative",
+          metadata,
+          tenantId: auditActor.tenantId
+        }),
+        isTenantWideTemplateRole: () => false,
+        loadState: async () => state,
+        organizationUnitNameFor: (snapshotToSearch, organizationUnitId) =>
+          snapshotToSearch.organizationUnits.find((unit) => unit.id === organizationUnitId)?.name,
+        resolveOrganizationUnitId: () => {
+          throw new Error("District organization resolution should not run for school publish.");
+        },
+        resolveScopedOrganizationUnitId: (_snapshot, scopedActor, organizationUnitId) => {
+          expect(scopedActor.id).toBe(actor.id);
+          return organizationUnitId;
+        },
+        resourceSafetyRiskForPolicy: () => "low",
+        resourceSafetyStatusForPolicy: () => "cleared",
+        templateVersionIdFactory: (templateId, version) => `${templateId}_v${version}`,
+        updateState: async (mutator) => {
+          state = mutator(state);
+          return state;
+        }
+      },
+      request
+    });
+
+    expect(policyContexts).toMatchObject([
+      {
+        action: "template.publish",
+        context: {
+          approvalStatus: "approved",
+          entityId: publishableApproval.id,
+          entityType: "approval",
+          hasResource: true,
+          organizationUnitId: schoolUnit?.id
+        }
+      }
+    ]);
+    expect(gateInputs).toHaveLength(2);
+    expect(snapshot.approvals[0].id).toBe(publishableApproval.id);
+    expect(snapshot.templates[0]).toMatchObject({
+      currentVersionId: expect.stringMatching(/^template_.*_v1$/),
+      sourceApprovalId: publishableApproval.id,
+      title: "Water Cycle Pack",
+      visibility: "school"
+    });
+    expect(state.auditLog[0]).toMatchObject({
+      action: "template.published",
+      metadata: {
+        approvalId: publishableApproval.id,
+        policyDecisionId: "policy_publish_authoritative",
+        visibility: "school"
+      }
+    });
+  });
 });

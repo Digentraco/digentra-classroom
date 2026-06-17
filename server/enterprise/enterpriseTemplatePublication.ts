@@ -246,11 +246,13 @@ export async function runTemplateApprovalPublicationWorkflow<
   Actor extends TemplatePublicationActor
 >(input: {
   actor: Actor;
+  baseSnapshot?: EnterpriseSnapshot;
   dependencies: TemplatePublicationWorkflowDependencies<Actor>;
   request: PublishTemplateInput;
 }): Promise<EnterpriseSnapshot> {
   const currentState = await input.dependencies.loadState();
-  const approval = currentState.snapshot.approvals.find(
+  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  const approval = baselineSnapshot.approvals.find(
     (item) => item.id === input.request.approvalId
   );
 
@@ -270,25 +272,20 @@ export async function runTemplateApprovalPublicationWorkflow<
     );
   }
 
-  const districtOrganizationUnitId = currentState.snapshot.organizationUnits.find(
+  const districtOrganizationUnitId = baselineSnapshot.organizationUnits.find(
     (unit) => unit.type === "district" && unit.status !== "archived"
   )?.id;
   const organizationUnitId =
     input.request.visibility === "district"
       ? input.dependencies.resolveOrganizationUnitId(
-          currentState.snapshot,
+          baselineSnapshot,
           input.request.organizationUnitId ?? districtOrganizationUnitId
         )
       : input.dependencies.resolveScopedOrganizationUnitId(
-          currentState.snapshot,
+          baselineSnapshot,
           input.actor,
           input.request.organizationUnitId ?? approval.organizationUnitId
         );
-  const organizationUnitName = input.dependencies.organizationUnitNameFor(
-    currentState.snapshot,
-    organizationUnitId
-  );
-
   const decision = await input.dependencies.applyPolicyDecision(
     "template.publish",
     input.actor,
@@ -307,8 +304,8 @@ export async function runTemplateApprovalPublicationWorkflow<
     }
   );
   input.dependencies.assertPolicyAllowed(decision);
-  const policyGateViolations = input.dependencies.assertOperationalPolicyGateClear(
-    currentState.snapshot,
+  input.dependencies.assertOperationalPolicyGateClear(
+    baselineSnapshot,
     {
       label: "template publish",
       actions: ["template.publish"],
@@ -317,45 +314,103 @@ export async function runTemplateApprovalPublicationWorkflow<
     }
   );
 
-  const existingTemplate = currentState.snapshot.templates.find(
+  const existingTemplate = baselineSnapshot.templates.find(
     (item) => item.sourceApprovalId === input.request.approvalId
   );
-  const publishableApproval = assertTemplateApprovalPublishable({
+  assertTemplateApprovalPublishable({
     approval,
     existingTemplate
   });
   const now = new Date().toISOString();
-  const { template } = buildTemplatePublicationArtifacts({
-    actor: input.actor,
-    approval: publishableApproval,
-    now,
-    organizationUnitId,
-    organizationUnitName,
-    publishInput: input.request,
-    templateVersionIdFactory: input.dependencies.templateVersionIdFactory
-  });
-  const auditMetadata = templatePublishedAuditMetadata({
-    approval: publishableApproval,
-    complianceGateViolations: policyGateViolations,
-    organizationUnitId,
-    policyDecisionId: decision.id,
-    publishInput: input.request
-  });
-  const auditEntry = input.dependencies.createAuditLogEntry(
-    input.actor,
-    "template.published",
-    "template",
-    template.id,
-    auditMetadata
-  );
 
-  const state = await input.dependencies.updateState((stateToUpdate) =>
-    applyTemplatePublicationStatePatch({
+  const state = await input.dependencies.updateState((stateToUpdate) => {
+    const liveSnapshot = input.baseSnapshot
+      ? {
+          ...stateToUpdate.snapshot,
+          approvals: input.baseSnapshot.approvals,
+          organizationUnits: input.baseSnapshot.organizationUnits,
+          policyViolations: input.baseSnapshot.policyViolations,
+          securityPolicy: input.baseSnapshot.securityPolicy,
+          templates: input.baseSnapshot.templates
+        }
+      : stateToUpdate.snapshot;
+    const liveApproval = liveSnapshot.approvals.find(
+      (item) => item.id === input.request.approvalId
+    );
+
+    if (!liveApproval) {
+      throw new EnterpriseRepositoryError(404, "Approval request was not found.");
+    }
+
+    input.dependencies.assertTenantScoped(input.actor, liveApproval.tenantId);
+
+    const liveDistrictOrganizationUnitId = liveSnapshot.organizationUnits.find(
+      (unit) => unit.type === "district" && unit.status !== "archived"
+    )?.id;
+    const liveOrganizationUnitId =
+      input.request.visibility === "district"
+        ? input.dependencies.resolveOrganizationUnitId(
+            liveSnapshot,
+            input.request.organizationUnitId ?? liveDistrictOrganizationUnitId
+          )
+        : input.dependencies.resolveScopedOrganizationUnitId(
+            liveSnapshot,
+            input.actor,
+            input.request.organizationUnitId ?? liveApproval.organizationUnitId
+          );
+    const liveOrganizationUnitName = input.dependencies.organizationUnitNameFor(
+      liveSnapshot,
+      liveOrganizationUnitId
+    );
+    const livePolicyGateViolations = input.dependencies.assertOperationalPolicyGateClear(
+      liveSnapshot,
+      {
+        label: "template publish",
+        actions: ["template.publish"],
+        entityType: "approval",
+        entityId: liveApproval.id
+      }
+    );
+    const liveExistingTemplate = liveSnapshot.templates.find(
+      (item) => item.sourceApprovalId === input.request.approvalId
+    );
+    const livePublishableApproval = assertTemplateApprovalPublishable({
+      approval: liveApproval,
+      existingTemplate: liveExistingTemplate
+    });
+    const { template: liveTemplate } = buildTemplatePublicationArtifacts({
+      actor: input.actor,
+      approval: livePublishableApproval,
+      now,
+      organizationUnitId: liveOrganizationUnitId,
+      organizationUnitName: liveOrganizationUnitName,
+      publishInput: input.request,
+      templateVersionIdFactory: input.dependencies.templateVersionIdFactory
+    });
+    const liveAuditMetadata = templatePublishedAuditMetadata({
+      approval: livePublishableApproval,
+      complianceGateViolations: livePolicyGateViolations,
+      organizationUnitId: liveOrganizationUnitId,
+      policyDecisionId: decision.id,
+      publishInput: input.request
+    });
+    const auditEntry = input.dependencies.createAuditLogEntry(
+      input.actor,
+      "template.published",
+      "template",
+      liveTemplate.id,
+      liveAuditMetadata
+    );
+
+    return applyTemplatePublicationStatePatch({
       auditEntries: [auditEntry],
-      state: stateToUpdate,
-      template
-    })
-  );
+      state: {
+        ...stateToUpdate,
+        snapshot: liveSnapshot
+      },
+      template: liveTemplate
+    });
+  });
 
   return state.snapshot;
 }

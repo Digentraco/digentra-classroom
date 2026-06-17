@@ -492,6 +492,119 @@ describe("enterprise approval workflow", () => {
     });
   });
 
+  it("updates approval status from the authoritative snapshot when file state is stale", async () => {
+    const actor = {
+      id: "reviewer_unit",
+      name: "Reviewer Unit",
+      roles: ["curriculum_lead" as const],
+      tenantId: enterpriseSnapshot.tenant.id
+    };
+    const staleApproval = approval({
+      requestType: "template_version",
+      resource: resource({ governance: governance({ status: "blocked" }) }),
+      templateId: "template_unit",
+      templateVersion: 2,
+      templateVersionId: "template_unit_v2"
+    });
+    const authoritativeApproval = approval({
+      requestType: "template_version",
+      resource: resource({ governance: governance({ status: "cleared" }) }),
+      templateId: "template_unit",
+      templateVersion: 2,
+      templateVersionId: "template_unit_v2"
+    });
+    const authoritativeTemplate = template({
+      approved: false,
+      currentVersionApprovalId: authoritativeApproval.id,
+      currentVersionApprovalStatus: "pending",
+      currentVersionId: "template_unit_v2",
+      lifecycleStatus: "needs_review",
+      version: 2
+    });
+    const authoritativeTask = reviewTask({
+      approvalId: authoritativeApproval.id,
+      status: "open"
+    });
+    let state: EnterpriseStateFile = {
+      auditLog: [],
+      schemaVersion: 1,
+      snapshot: {
+        ...clone(enterpriseSnapshot),
+        adminNotifications: [],
+        approvals: [staleApproval],
+        reviewTasks: [],
+        templates: [
+          template({
+            approved: true,
+            currentVersionApprovalId: "approval_old",
+            currentVersionApprovalStatus: "approved",
+            currentVersionId: "template_unit_v1",
+            lifecycleStatus: "published",
+            version: 1
+          })
+        ]
+      },
+      updatedAt: "2026-06-15T12:00:00.000Z"
+    };
+    const baseSnapshot = {
+      ...state.snapshot,
+      approvals: [authoritativeApproval],
+      reviewTasks: [authoritativeTask],
+      templates: [authoritativeTemplate]
+    } as EnterpriseSnapshot;
+
+    const result = await runApprovalStatusUpdateWorkflow({
+      actor,
+      approvalId: authoritativeApproval.id,
+      baseSnapshot,
+      dependencies: {
+        assertTenantScoped: () => undefined,
+        createAuditLogEntry: (auditActor, action, entityType, entityId, metadata): AuditLogEntry => ({
+          action,
+          actorId: auditActor.id,
+          actorName: auditActor.name,
+          actorRoles: auditActor.roles,
+          createdAt: "2026-06-15T12:00:00.000Z",
+          entityId,
+          entityType,
+          id: `audit_${action}`,
+          metadata,
+          tenantId: auditActor.tenantId
+        }),
+        loadState: async () => state,
+        updateState: async (mutator) => {
+          state = mutator(state);
+          return state;
+        }
+      },
+      status: "approved"
+    });
+
+    expect(result.approvals[0]).toMatchObject({
+      id: authoritativeApproval.id,
+      status: "approved"
+    });
+    expect(result.reviewTasks[0]).toMatchObject({
+      approvalId: authoritativeApproval.id,
+      completedById: actor.id,
+      status: "completed"
+    });
+    expect(result.templates[0]).toMatchObject({
+      approved: true,
+      approvedVersion: 2,
+      approvedVersionId: "template_unit_v2",
+      currentVersionApprovalId: authoritativeApproval.id,
+      currentVersionApprovalStatus: "approved",
+      lifecycleStatus: "published",
+      version: 2
+    });
+    expect(state.snapshot.approvals[0].resource?.governance?.status).toBe("cleared");
+    expect(state.auditLog.map((entry) => entry.action)).toEqual([
+      "review.task.completed",
+      "approval.status.updated"
+    ]);
+  });
+
   it("rechecks live approval state during status updates before writing", async () => {
     const actor = {
       id: "reviewer_unit",

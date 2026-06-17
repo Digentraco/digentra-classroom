@@ -182,10 +182,12 @@ export async function rollbackTemplateVersion(
 
 export async function publishTemplateFromApproval(
   input: PublishTemplateInput,
-  actor: EnterpriseActor
+  actor: EnterpriseActor,
+  baseSnapshot?: EnterpriseSnapshot
 ): Promise<EnterpriseSnapshot> {
   const snapshot = await runTemplateApprovalPublicationWorkflow({
     actor,
+    baseSnapshot,
     dependencies: {
       applyPolicyDecision,
       assertOperationalPolicyGateClear,

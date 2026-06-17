@@ -179,11 +179,13 @@ export async function submitApprovalRequest(
 export async function setApprovalStatus(
   id: string,
   status: ApprovalStatus,
-  actor: EnterpriseActor
+  actor: EnterpriseActor,
+  baseSnapshot?: EnterpriseSnapshot
 ): Promise<EnterpriseSnapshot> {
   const snapshot = await runApprovalStatusUpdateWorkflow({
     actor,
     approvalId: id,
+    baseSnapshot,
     dependencies: {
       assertTenantScoped,
       createAuditLogEntry,

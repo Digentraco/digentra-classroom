@@ -363,11 +363,13 @@ export async function runApprovalStatusUpdateWorkflow<
 >(input: {
   actor: Actor;
   approvalId: string;
+  baseSnapshot?: EnterpriseSnapshot;
   dependencies: ApprovalStatusUpdateWorkflowDependencies<Actor>;
   status: ApprovalStatus;
 }): Promise<EnterpriseSnapshot> {
   const currentState = await input.dependencies.loadState();
-  const existingApproval = currentState.snapshot.approvals.find(
+  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  const existingApproval = baselineSnapshot.approvals.find(
     (approval) => approval.id === input.approvalId
   );
 
@@ -380,7 +382,16 @@ export async function runApprovalStatusUpdateWorkflow<
 
   const completedAt = new Date().toISOString();
   const state = await input.dependencies.updateState((stateToUpdate) => {
-    const liveApproval = stateToUpdate.snapshot.approvals.find(
+    const liveSnapshot = input.baseSnapshot
+      ? {
+          ...stateToUpdate.snapshot,
+          adminNotifications: input.baseSnapshot.adminNotifications,
+          approvals: input.baseSnapshot.approvals,
+          reviewTasks: input.baseSnapshot.reviewTasks,
+          templates: input.baseSnapshot.templates
+        }
+      : stateToUpdate.snapshot;
+    const liveApproval = liveSnapshot.approvals.find(
       (approval) => approval.id === input.approvalId
     );
 
@@ -394,11 +405,11 @@ export async function runApprovalStatusUpdateWorkflow<
     const reviewCompletion =
       input.status === "pending"
         ? {
-            tasks: stateToUpdate.snapshot.reviewTasks,
+            tasks: liveSnapshot.reviewTasks,
             completedTasks: [] as ReviewTask[]
           }
         : completeReviewTasksForApproval(
-            stateToUpdate.snapshot.reviewTasks,
+            liveSnapshot.reviewTasks,
             input.approvalId,
             input.actor,
             completedAt
@@ -407,7 +418,7 @@ export async function runApprovalStatusUpdateWorkflow<
       approval: liveApproval,
       completedAt,
       reviewCompletion,
-      snapshot: stateToUpdate.snapshot,
+      snapshot: liveSnapshot,
       status: input.status
     });
 

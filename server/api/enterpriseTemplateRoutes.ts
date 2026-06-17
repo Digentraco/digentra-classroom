@@ -51,7 +51,8 @@ export function registerEnterpriseTemplateRoutes(app: Express) {
         success: true,
         snapshot: await publishTemplateFromApproval(
           parsed.data as PublishTemplateInput,
-          actor
+          actor,
+          snapshot
         )
       });
     } catch (error) {
@@ -245,7 +246,8 @@ export function registerEnterpriseTemplateRoutes(app: Express) {
         snapshot: await setApprovalStatus(
           routeParam(request.params.id),
           parsed.data.status,
-          actor
+          actor,
+          snapshot
         )
       });
     } catch (error) {
