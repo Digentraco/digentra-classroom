@@ -60,7 +60,7 @@ ledger because they are ignored build artifacts.
 | `88581b9` | Database migrations | Hardened migration dirty-state handling so failed migrations fail closed. |
 | `3b6d93d` | Database migrations | Added unknown migration history drift detection so production cannot hide schema drift. |
 | `d905662` | Database roles | Added production grant drift verification for owner/runtime/migration/backup/restore role separation. |
-| Current DB slice | Database roles | Adds a rollback-only disposable production role drill that proves grant drift detection against real PostgreSQL catalog data. |
+| `11cd3ec` | Database roles | Added a rollback-only disposable production role drill that proves grant drift detection against real PostgreSQL catalog data. |
 
 ## Release Gates
 
