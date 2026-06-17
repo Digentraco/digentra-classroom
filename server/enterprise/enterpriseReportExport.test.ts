@@ -370,4 +370,73 @@ describe("enterprise report export artifacts", () => {
       "report.export.requested"
     ]);
   });
+
+  it("runs report export workflow against the authoritative base snapshot when file state is stale", async () => {
+    const deps = dependencies();
+    const baseExport = {
+      id: "report_base_existing"
+    } as EnterpriseReportExport;
+    const baseSnapshot = {
+      ...enterpriseSnapshot,
+      reportExports: [baseExport]
+    };
+    let state: EnterpriseStateFile = {
+      auditLog: [],
+      schemaVersion: 1,
+      snapshot: {
+        ...enterpriseSnapshot,
+        reportExports: []
+      },
+      updatedAt: now
+    };
+
+    deps.buildUsageReport = vi.fn((snapshot) => {
+      expect(snapshot.reportExports).toEqual([baseExport]);
+      return usageReport();
+    });
+
+    const result = await runEnterpriseReportExportWorkflow({
+      actor,
+      baseSnapshot,
+      dependencies: {
+        ...deps,
+        createAuditLogEntry: (
+          auditActor,
+          action,
+          entityType,
+          entityId,
+          metadata
+        ): AuditLogEntry => ({
+          action,
+          actorId: auditActor.id,
+          actorName: auditActor.name,
+          actorRoles: ["owner"],
+          createdAt: now,
+          entityId,
+          entityType,
+          id: `audit_${action}_${entityId ?? "none"}`,
+          metadata,
+          tenantId: auditActor.tenantId
+        }),
+        updateState: async (mutator) => {
+          state = mutator(state);
+          return state;
+        }
+      },
+      request: {
+        format: "csv",
+        reportType: "usage_summary"
+      }
+    });
+
+    expect(deps.buildUsageReport).toHaveBeenCalledOnce();
+    expect(result.reportExports.map((item) => item.id)).toEqual([
+      "report_unit",
+      "report_base_existing"
+    ]);
+    expect(state.snapshot.reportExports.map((item) => item.id)).toEqual([
+      "report_unit",
+      "report_base_existing"
+    ]);
+  });
 });

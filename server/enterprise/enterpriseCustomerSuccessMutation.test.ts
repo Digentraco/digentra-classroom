@@ -205,6 +205,76 @@ describe("enterprise customer success mutation", () => {
     });
   });
 
+  it("reviews tenant health from the authoritative base snapshot when file state is stale", async () => {
+    const staleSnapshot = snapshot({
+      adminNotifications: [],
+      tenantHealth: tenantHealth({
+        score: 12,
+        status: "critical"
+      })
+    });
+    const baseSnapshot = snapshot({
+      adminNotifications: [
+        {
+          category: "customer_success",
+          createdAt: now,
+          entityId: "tenant_unit",
+          entityType: "tenant_health",
+          id: "notification_existing",
+          message: "Existing base notification",
+          severity: "warning",
+          status: "unread",
+          tenantId: "tenant_unit",
+          title: "Existing"
+        }
+      ],
+      tenantHealth: tenantHealth({
+        score: 74,
+        status: "healthy"
+      })
+    });
+    let state: EnterpriseStateFile = {
+      auditLog: [],
+      schemaVersion: 1,
+      snapshot: staleSnapshot,
+      updatedAt: now
+    };
+
+    const result = await runTenantHealthReviewWorkflow({
+      actor: actor(),
+      baseSnapshot,
+      dependencies: {
+        assertTenantScoped: (scopedActor, tenantId) => {
+          expect(tenantId).toBe(scopedActor.tenantId);
+        },
+        createAuditLogEntry: auditEntry,
+        loadState: async () => state,
+        notificationIdFactory: () => "notification_should_not_be_created",
+        updateState: async (mutator) => {
+          state = mutator(state);
+          return state;
+        }
+      }
+    });
+
+    expect(result.tenantHealth).toMatchObject({
+      reviewedAt: now,
+      reviewedByName: "Admin Unit",
+      score: 74,
+      status: "healthy"
+    });
+    expect(result.adminNotifications.map((notification) => notification.id)).toEqual([
+      "notification_existing"
+    ]);
+    expect(state.auditLog[0]).toMatchObject({
+      action: "tenant.health.reviewed",
+      metadata: {
+        score: 74,
+        status: "healthy"
+      }
+    });
+  });
+
   it("updates milestones and audit metadata", () => {
     const updated = applyCustomerSuccessMilestoneUpdate({
       milestone: milestone(),

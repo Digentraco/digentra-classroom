@@ -275,12 +275,14 @@ export async function runEnterpriseReportExportWorkflow<
   Actor extends EnterpriseReportExportActor
 >(input: {
   actor: Actor;
+  baseSnapshot?: EnterpriseSnapshot;
   dependencies: EnterpriseReportExportWorkflowDependencies<Actor>;
   request: CreateEnterpriseReportExportInput;
 }): Promise<EnterpriseSnapshot> {
   const state = await input.dependencies.updateState((stateToUpdate) => {
+    const liveSnapshot = input.baseSnapshot ?? stateToUpdate.snapshot;
     const { reportExport } = buildEnterpriseReportExportArtifacts(
-      stateToUpdate.snapshot,
+      liveSnapshot,
       stateToUpdate.auditLog,
       input.request,
       input.actor,
@@ -290,7 +292,7 @@ export async function runEnterpriseReportExportWorkflow<
     return {
       ...stateToUpdate,
       snapshot: applyEnterpriseReportExportSnapshotPatch(
-        stateToUpdate.snapshot,
+        liveSnapshot,
         reportExport
       ),
       auditLog: [

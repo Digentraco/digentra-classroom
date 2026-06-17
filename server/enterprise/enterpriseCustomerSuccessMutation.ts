@@ -131,19 +131,22 @@ export async function runTenantHealthReviewWorkflow<
   Actor extends CustomerSuccessMutationActor
 >(input: {
   actor: Actor;
+  baseSnapshot?: EnterpriseSnapshot;
   dependencies: CustomerSuccessMutationWorkflowDependencies<Actor>;
 }): Promise<EnterpriseSnapshot> {
   const currentState = await input.dependencies.loadState();
-  input.dependencies.assertTenantScoped(input.actor, currentState.snapshot.tenant.id);
+  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  input.dependencies.assertTenantScoped(input.actor, baselineSnapshot.tenant.id);
 
   const state = await input.dependencies.updateState((stateToUpdate) => {
-    input.dependencies.assertTenantScoped(input.actor, stateToUpdate.snapshot.tenant.id);
+    const liveSnapshot = input.baseSnapshot ?? stateToUpdate.snapshot;
+    input.dependencies.assertTenantScoped(input.actor, liveSnapshot.tenant.id);
 
     const now = new Date().toISOString();
     const reviewedHealth = buildReviewedTenantHealth({
       actorName: input.actor.name,
       now,
-      tenantHealth: stateToUpdate.snapshot.tenantHealth
+      tenantHealth: liveSnapshot.tenantHealth
     });
     const notification = buildTenantHealthReviewNotification({
       id:
@@ -151,18 +154,18 @@ export async function runTenantHealthReviewWorkflow<
         defaultTenantHealthNotificationId(),
       now,
       tenantId: input.actor.tenantId,
-      tenantName: stateToUpdate.snapshot.tenant.name,
+      tenantName: liveSnapshot.tenant.name,
       tenantHealth: reviewedHealth
     });
 
     return {
       ...stateToUpdate,
       snapshot: {
-        ...stateToUpdate.snapshot,
+        ...liveSnapshot,
         tenantHealth: reviewedHealth,
         adminNotifications: [
           ...(notification ? [notification] : []),
-          ...stateToUpdate.snapshot.adminNotifications
+          ...liveSnapshot.adminNotifications
         ]
       },
       auditLog: [
@@ -170,7 +173,7 @@ export async function runTenantHealthReviewWorkflow<
           input.actor,
           "tenant.health.reviewed",
           "tenant_health",
-          stateToUpdate.snapshot.tenant.id,
+          liveSnapshot.tenant.id,
           tenantHealthReviewedAuditMetadata(reviewedHealth)
         ),
         ...stateToUpdate.auditLog

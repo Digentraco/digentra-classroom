@@ -357,7 +357,8 @@ export function registerEnterpriseOverviewRoutes(app: Express) {
         success: true,
         result: await hardenEnterpriseRenewalReadiness(
           parsed.data as HardenEnterpriseRenewalReadinessInput,
-          actor
+          actor,
+          snapshot
         )
       });
     } catch (error) {

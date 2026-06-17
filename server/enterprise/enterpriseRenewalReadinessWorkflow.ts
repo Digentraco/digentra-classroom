@@ -34,17 +34,23 @@ export interface RenewalReadinessActor {
 export interface RenewalReadinessWorkflowDependencies {
   createEnterpriseReportExport: (
     input: { reportType: EnterpriseReportType; format: EnterpriseReportFormat },
-    actor: RenewalReadinessActor
+    actor: RenewalReadinessActor,
+    baseSnapshot?: EnterpriseSnapshot
   ) => Promise<EnterpriseSnapshot>;
   loadState: () => Promise<EnterpriseStateFile>;
-  reviewTenantHealth: (actor: RenewalReadinessActor) => Promise<unknown>;
+  reviewTenantHealth: (
+    actor: RenewalReadinessActor,
+    baseSnapshot?: EnterpriseSnapshot
+  ) => Promise<unknown>;
   updateCustomerSuccessMilestone: (
     input: UpdateCustomerSuccessMilestoneInput,
-    actor: RenewalReadinessActor
+    actor: RenewalReadinessActor,
+    baseSnapshot?: EnterpriseSnapshot
   ) => Promise<unknown>;
   updateLaunchWorkOrder: (
     input: UpdateLaunchWorkOrderInput,
-    actor: RenewalReadinessActor
+    actor: RenewalReadinessActor,
+    baseSnapshot?: EnterpriseSnapshot
   ) => Promise<unknown>;
 }
 
@@ -52,6 +58,7 @@ export interface RenewalReadinessWorkflowResult {
   completedMilestoneIds: string[];
   completedWorkOrderIds: string[];
   reportExportIds: string[];
+  snapshot: EnterpriseSnapshot;
 }
 
 export interface EnterpriseRenewalReadinessHardeningDependencies
@@ -73,7 +80,8 @@ export interface EnterpriseRenewalReadinessHardeningDependencies
   ) => EnterpriseTrustEvidencePacket;
   hardenEnterpriseAdoptionReadiness: (
     input: HardenEnterpriseAdoptionReadinessInput,
-    actor: RenewalReadinessActor
+    actor: RenewalReadinessActor,
+    baseSnapshot?: EnterpriseSnapshot
   ) => Promise<HardenEnterpriseAdoptionReadinessResult>;
 }
 
@@ -102,66 +110,145 @@ export function findNewReportExportId(input: {
   )?.id;
 }
 
+function snapshotFromWorkflowResult(
+  result: unknown,
+  fallbackSnapshot: EnterpriseSnapshot
+): EnterpriseSnapshot {
+  if (!result || typeof result !== "object") {
+    return fallbackSnapshot;
+  }
+
+  if ("snapshot" in result && typeof (result as { snapshot?: unknown }).snapshot === "object") {
+    return (result as { snapshot: EnterpriseSnapshot }).snapshot;
+  }
+
+  return "tenant" in result ? result as EnterpriseSnapshot : fallbackSnapshot;
+}
+
+function mergeLaunchWorkOrderSnapshot(
+  current: EnterpriseSnapshot,
+  updated: EnterpriseSnapshot
+): EnterpriseSnapshot {
+  return {
+    ...current,
+    adminNotifications: updated.adminNotifications,
+    launchWorkOrders: updated.launchWorkOrders,
+    policyViolations: updated.policyViolations,
+    teachers: updated.teachers
+  };
+}
+
+function mergeCustomerSuccessSnapshot(
+  current: EnterpriseSnapshot,
+  updated: EnterpriseSnapshot
+): EnterpriseSnapshot {
+  return {
+    ...current,
+    customerSuccessPlan: updated.customerSuccessPlan
+  };
+}
+
+function mergeTenantHealthSnapshot(
+  current: EnterpriseSnapshot,
+  updated: EnterpriseSnapshot
+): EnterpriseSnapshot {
+  return {
+    ...current,
+    adminNotifications: updated.adminNotifications,
+    tenantHealth: updated.tenantHealth
+  };
+}
+
+function mergeReportExportSnapshot(
+  current: EnterpriseSnapshot,
+  updated: EnterpriseSnapshot
+): EnterpriseSnapshot {
+  return {
+    ...current,
+    reportExports: updated.reportExports
+  };
+}
+
 export async function runRenewalReadinessWorkflow(input: {
   actor: RenewalReadinessActor;
+  baseSnapshot?: EnterpriseSnapshot;
   dependencies: RenewalReadinessWorkflowDependencies;
   note: string;
   request: HardenEnterpriseRenewalReadinessInput;
 }): Promise<RenewalReadinessWorkflowResult> {
-  let currentState = await input.dependencies.loadState();
+  const currentState = await input.dependencies.loadState();
+  let workflowSnapshot = input.baseSnapshot ?? currentState.snapshot;
   const completedWorkOrderIds: string[] = [];
 
   if (input.request.completeOpenWorkOrders !== false) {
-    const activeWorkOrders = currentState.snapshot.launchWorkOrders.filter(
+    const activeWorkOrders = workflowSnapshot.launchWorkOrders.filter(
       (workOrder) => workOrder.status !== "completed"
     );
 
     for (const workOrder of activeWorkOrders) {
-      await input.dependencies.updateLaunchWorkOrder(
-        {
-          id: workOrder.id,
-          status: "completed",
-          note: input.note
-        },
-        input.actor
+      workflowSnapshot = mergeLaunchWorkOrderSnapshot(
+        workflowSnapshot,
+        snapshotFromWorkflowResult(
+          await input.dependencies.updateLaunchWorkOrder(
+            {
+              id: workOrder.id,
+              status: "completed",
+              note: input.note
+            },
+            input.actor,
+            workflowSnapshot
+          ),
+          workflowSnapshot
+        )
       );
       completedWorkOrderIds.push(workOrder.id);
     }
   }
 
-  currentState = await input.dependencies.loadState();
   const completedMilestoneIds: string[] = [];
-  const renewalMilestone = currentState.snapshot.customerSuccessPlan.milestones.find(
+  const renewalMilestone = workflowSnapshot.customerSuccessPlan.milestones.find(
     (milestone) => milestone.id === "success_renewal_packet"
   );
 
   if (renewalMilestone && renewalMilestone.status !== "completed") {
-    await input.dependencies.updateCustomerSuccessMilestone(
-      {
-        id: renewalMilestone.id,
-        status: "completed",
-        note: input.note
-      },
-      input.actor
+    workflowSnapshot = mergeCustomerSuccessSnapshot(
+      workflowSnapshot,
+      snapshotFromWorkflowResult(
+        await input.dependencies.updateCustomerSuccessMilestone(
+          {
+            id: renewalMilestone.id,
+            status: "completed",
+            note: input.note
+          },
+          input.actor,
+          workflowSnapshot
+        ),
+        workflowSnapshot
+      )
     );
     completedMilestoneIds.push(renewalMilestone.id);
   }
 
-  await input.dependencies.reviewTenantHealth(input.actor);
+  workflowSnapshot = mergeTenantHealthSnapshot(
+    workflowSnapshot,
+    snapshotFromWorkflowResult(
+      await input.dependencies.reviewTenantHealth(input.actor, workflowSnapshot),
+      workflowSnapshot
+    )
+  );
 
   const exportFormat = input.request.exportFormat ?? "json";
   const reportExportIds: string[] = [];
 
   for (const reportType of renewalReportExportTypes()) {
-    const beforeExportIds = new Set(
-      (await input.dependencies.loadState()).snapshot.reportExports.map((report) => report.id)
-    );
+    const beforeExportIds = new Set(workflowSnapshot.reportExports.map((report) => report.id));
     const nextSnapshot = await input.dependencies.createEnterpriseReportExport(
       {
         reportType,
         format: exportFormat
       },
-      input.actor
+      input.actor,
+      workflowSnapshot
     );
     const reportExportId = findNewReportExportId({
       beforeIds: beforeExportIds,
@@ -172,17 +259,21 @@ export async function runRenewalReadinessWorkflow(input: {
     if (reportExportId) {
       reportExportIds.push(reportExportId);
     }
+
+    workflowSnapshot = mergeReportExportSnapshot(workflowSnapshot, nextSnapshot);
   }
 
   return {
     completedMilestoneIds,
     completedWorkOrderIds,
-    reportExportIds
+    reportExportIds,
+    snapshot: workflowSnapshot
   };
 }
 
 export async function runEnterpriseRenewalReadinessHardeningWorkflow(input: {
   actor: RenewalReadinessActor;
+  baseSnapshot?: EnterpriseSnapshot;
   dependencies: EnterpriseRenewalReadinessHardeningDependencies;
   request: HardenEnterpriseRenewalReadinessInput;
 }): Promise<HardenEnterpriseRenewalReadinessResult> {
@@ -197,15 +288,20 @@ export async function runEnterpriseRenewalReadinessHardeningWorkflow(input: {
       publishAssignments: input.request.publishAssignments ?? true,
       completeTeacherEnablement: input.request.completeTeacherEnablement ?? true
     },
-    input.actor
+    input.actor,
+    input.baseSnapshot
   );
   const workflow = await runRenewalReadinessWorkflow({
     actor: input.actor,
+    baseSnapshot: adoptionReadiness.snapshot,
     dependencies: input.dependencies,
     note,
     request: input.request
   });
-  const finalState = await input.dependencies.loadState();
+  const finalState = {
+    ...await input.dependencies.loadState(),
+    snapshot: workflow.snapshot
+  };
 
   return {
     snapshot: finalState.snapshot,

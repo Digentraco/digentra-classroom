@@ -602,10 +602,12 @@ export async function signOffTenantLaunch(
 
 export async function createEnterpriseReportExport(
   input: CreateEnterpriseReportExportInput,
-  actor: EnterpriseActor
+  actor: EnterpriseActor,
+  baseSnapshot?: EnterpriseSnapshot
 ): Promise<EnterpriseSnapshot> {
   const snapshot = await runEnterpriseReportExportWorkflow({
     actor,
+    baseSnapshot,
     dependencies: {
       buildLaunchEvidencePacket: buildEnterpriseLaunchEvidencePacket,
       buildProcurementReadinessPacket: buildEnterpriseProcurementReadinessPacket,
@@ -675,9 +677,13 @@ export async function updateLaunchOperationsPolicy(
   });
 }
 
-export async function reviewTenantHealth(actor: EnterpriseActor): Promise<EnterpriseSnapshot> {
+export async function reviewTenantHealth(
+  actor: EnterpriseActor,
+  baseSnapshot?: EnterpriseSnapshot
+): Promise<EnterpriseSnapshot> {
   const snapshot = await runTenantHealthReviewWorkflow({
     actor,
+    baseSnapshot,
     dependencies: {
       assertTenantScoped,
       createAuditLogEntry,
@@ -812,10 +818,12 @@ export async function hardenEnterpriseAdoptionReadiness(
 
 export async function hardenEnterpriseRenewalReadiness(
   input: HardenEnterpriseRenewalReadinessInput,
-  actor: EnterpriseActor
+  actor: EnterpriseActor,
+  baseSnapshot?: EnterpriseSnapshot
 ): Promise<HardenEnterpriseRenewalReadinessResult> {
   const result = await runEnterpriseRenewalReadinessHardeningWorkflow({
     actor,
+    baseSnapshot,
     dependencies: {
       buildEnterpriseProcurementReadinessPacket,
       buildEnterpriseRenewalEvidencePacket,
