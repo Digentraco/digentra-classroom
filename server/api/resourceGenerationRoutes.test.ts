@@ -141,7 +141,8 @@ describe("resource generation routes", () => {
     );
     expect(enforceAiGenerationPolicyPreflight).toHaveBeenCalledWith(
       defaultResourceInput,
-      expect.objectContaining({ id: "user_001", tenantId: "tenant_northview" })
+      expect.objectContaining({ id: "user_001", tenantId: "tenant_northview" }),
+      expect.objectContaining({ tenant: { id: "tenant_northview" } })
     );
     expect(
       vi.mocked(enforceAiGenerationPolicyPreflight).mock.invocationCallOrder[0]

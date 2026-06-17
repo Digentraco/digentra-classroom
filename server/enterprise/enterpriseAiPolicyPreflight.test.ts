@@ -211,4 +211,82 @@ describe("enterprise AI policy preflight", () => {
       }
     });
   });
+
+  it("uses the authoritative decision snapshot when repository state is stale", async () => {
+    let state: EnterpriseStateFile = {
+      auditLog: [],
+      schemaVersion: 1,
+      snapshot: {
+        ...(enterpriseSnapshot as EnterpriseSnapshot),
+        compliancePolicies: [
+          {
+            id: "policy_ai_generation_preflight",
+            tenantId: "tenant_northview",
+            name: "AI generation preflight guard",
+            description: "Stale file-backed policy.",
+            action: "resource.generate",
+            effect: "block",
+            status: "enabled",
+            severity: "critical",
+            approvalStatus: "approved"
+          }
+        ],
+        policyDecisions: [],
+        policyViolations: []
+      },
+      updatedAt: new Date().toISOString()
+    };
+    const decisionSnapshot = {
+      ...(enterpriseSnapshot as EnterpriseSnapshot),
+      compliancePolicies: [
+        {
+          id: "policy_ai_generation_preflight",
+          tenantId: "tenant_northview",
+          name: "AI generation preflight guard",
+          description: "Authoritative PostgreSQL policy.",
+          action: "resource.generate",
+          effect: "allow",
+          status: "enabled",
+          severity: "info",
+          approvalStatus: "approved",
+          effectiveAt: "2026-06-17T16:00:00.000Z"
+        }
+      ] satisfies CompliancePolicyRule[]
+    };
+    const updateState = vi.fn(async (mutator: (current: EnterpriseStateFile) => EnterpriseStateFile) => {
+      state = mutator(state);
+      return state;
+    });
+
+    const result = await runAiGenerationPolicyPreflightWorkflow({
+      actor,
+      decisionSnapshot,
+      dependencies: {
+        createAuditLogEntry: (entryActor, action, entityType, entityId, metadata) =>
+          auditEntry({
+            action,
+            actor: entryActor,
+            entityId,
+            entityType,
+            metadata
+          }),
+        updateState
+      },
+      resourceInput: {
+        ...defaultResourceInput,
+        topic: "Map"
+      }
+    });
+
+    expect(result.decision).toMatchObject({
+      allowed: true,
+      effect: "allow",
+      requiresApproval: false
+    });
+    expect(state.snapshot.policyDecisions[0]).toMatchObject({
+      effect: "allow",
+      ruleIds: expect.arrayContaining(["policy_ai_generation_preflight"])
+    });
+    expect(state.snapshot.policyViolations).toEqual([]);
+  });
 });

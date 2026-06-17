@@ -50,9 +50,9 @@ Generated from `server/api` route registrations and enterprise/resource client c
 | PATCH | `/api/enterprise/branding` | `patchApiEnterpriseBranding` | Enterprise | 1 | `server/api/enterpriseGovernanceRoutes.ts:220` |
 | POST | `/api/enterprise/classrooms` | `postApiEnterpriseClassrooms` | Roster | 1 | `server/api/enterpriseRosterRoutes.ts:58` |
 | PATCH | `/api/enterprise/compliance/policies/:id` | `patchApiEnterpriseCompliancePoliciesById` | Security and Governance | 1 | `server/api/enterpriseGovernanceRoutes.ts:310` |
-| POST | `/api/enterprise/compliance/violations/:id/acknowledge` | `postApiEnterpriseComplianceViolationsByIdAcknowledge` | Security and Governance | 0 | `server/api/enterpriseGovernanceRoutes.ts:337` |
-| PATCH | `/api/enterprise/compliance/violations/:id/status` | `patchApiEnterpriseComplianceViolationsByIdStatus` | Security and Governance | 1 | `server/api/enterpriseGovernanceRoutes.ts:405` |
-| POST | `/api/enterprise/compliance/violations/work-orders` | `postApiEnterpriseComplianceViolationsWorkOrders` | Security and Governance | 1 | `server/api/enterpriseGovernanceRoutes.ts:354` |
+| POST | `/api/enterprise/compliance/violations/:id/acknowledge` | `postApiEnterpriseComplianceViolationsByIdAcknowledge` | Security and Governance | 0 | `server/api/enterpriseGovernanceRoutes.ts:338` |
+| PATCH | `/api/enterprise/compliance/violations/:id/status` | `patchApiEnterpriseComplianceViolationsByIdStatus` | Security and Governance | 1 | `server/api/enterpriseGovernanceRoutes.ts:406` |
+| POST | `/api/enterprise/compliance/violations/work-orders` | `postApiEnterpriseComplianceViolationsWorkOrders` | Security and Governance | 1 | `server/api/enterpriseGovernanceRoutes.ts:355` |
 | GET | `/api/enterprise/continuity` | `getApiEnterpriseContinuity` | Enterprise | 1 | `server/api/enterpriseLearningOperationsRoutes.ts:251` |
 | GET | `/api/enterprise/curriculum/coverage` | `getApiEnterpriseCurriculumCoverage` | Learning Operations | 1 | `server/api/enterpriseOverviewRoutes.ts:162` |
 | POST | `/api/enterprise/curriculum/standards` | `postApiEnterpriseCurriculumStandards` | Learning Operations | 1 | `server/api/enterpriseOverviewRoutes.ts:176` |
@@ -88,8 +88,8 @@ Generated from `server/api` route registrations and enterprise/resource client c
 | GET | `/api/enterprise/lms-sync-queue` | `getApiEnterpriseLmsSyncQueue` | Learning Operations | 1 | `server/api/enterpriseLearningOperationsRoutes.ts:161` |
 | POST | `/api/enterprise/lms-sync-runs/:id/retry` | `postApiEnterpriseLmsSyncRunsByIdRetry` | Learning Operations | 1 | `server/api/enterpriseLearningOperationsRoutes.ts:365` |
 | POST | `/api/enterprise/lms/readiness-hardening` | `postApiEnterpriseLmsReadinessHardening` | Learning Operations | 1 | `server/api/enterpriseLearningOperationsRoutes.ts:175` |
-| POST | `/api/enterprise/organization-units` | `postApiEnterpriseOrganizationUnits` | Enterprise | 1 | `server/api/enterpriseGovernanceRoutes.ts:433` |
-| PATCH | `/api/enterprise/organization-units/:id` | `patchApiEnterpriseOrganizationUnitsById` | Enterprise | 1 | `server/api/enterpriseGovernanceRoutes.ts:457` |
+| POST | `/api/enterprise/organization-units` | `postApiEnterpriseOrganizationUnits` | Enterprise | 1 | `server/api/enterpriseGovernanceRoutes.ts:434` |
+| PATCH | `/api/enterprise/organization-units/:id` | `patchApiEnterpriseOrganizationUnitsById` | Enterprise | 1 | `server/api/enterpriseGovernanceRoutes.ts:458` |
 | GET | `/api/enterprise/procurement-readiness` | `getApiEnterpriseProcurementReadiness` | Enterprise | 1 | `server/api/enterpriseLearningOperationsRoutes.ts:307` |
 | GET | `/api/enterprise/progress-analytics` | `getApiEnterpriseProgressAnalytics` | Enterprise | 1 | `server/api/enterpriseOverviewRoutes.ts:148` |
 | POST | `/api/enterprise/renewal/readiness-hardening` | `postApiEnterpriseRenewalReadinessHardening` | Launch Operations | 1 | `server/api/enterpriseOverviewRoutes.ts:341` |
@@ -116,7 +116,7 @@ Generated from `server/api` route registrations and enterprise/resource client c
 | POST | `/api/enterprise/security/idp-directory-sync/jobs` | `postApiEnterpriseSecurityIdpDirectorySyncJobs` | Identity and Access | 1 | `server/api/enterpriseIdentityAccessRoutes.ts:415` |
 | POST | `/api/enterprise/security/idp-directory-sync/jobs/:jobId/run` | `postApiEnterpriseSecurityIdpDirectorySyncJobsByJobIdRun` | Identity and Access | 1 | `server/api/enterpriseIdentityAccessRoutes.ts:439` |
 | POST | `/api/enterprise/security/idp-directory-sync/webhook/:jobId` | `postApiEnterpriseSecurityIdpDirectorySyncWebhookByJobId` | Identity and Access | 0 | `server/api/enterpriseIdentityAccessRoutes.ts:500` |
-| POST | `/api/enterprise/security/policy-readiness-hardening` | `postApiEnterpriseSecurityPolicyReadinessHardening` | Security and Governance | 1 | `server/api/enterpriseGovernanceRoutes.ts:381` |
+| POST | `/api/enterprise/security/policy-readiness-hardening` | `postApiEnterpriseSecurityPolicyReadinessHardening` | Security and Governance | 1 | `server/api/enterpriseGovernanceRoutes.ts:382` |
 | POST | `/api/enterprise/security/sso-claim-mappings` | `postApiEnterpriseSecuritySsoClaimMappings` | Security and Governance | 1 | `server/api/enterpriseGovernanceRoutes.ts:146` |
 | POST | `/api/enterprise/security/sso-claims/evaluate` | `postApiEnterpriseSecuritySsoClaimsEvaluate` | Security and Governance | 1 | `server/api/enterpriseGovernanceRoutes.ts:175` |
 | POST | `/api/enterprise/security/sso-hardening` | `postApiEnterpriseSecuritySsoHardening` | Security and Governance | 1 | `server/api/enterpriseGovernanceRoutes.ts:117` |

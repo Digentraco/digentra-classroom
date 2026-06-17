@@ -229,6 +229,7 @@ export async function runAiGenerationPolicyPreflightWorkflow<
 >(input: {
   actor: Actor;
   dependencies: AiGenerationPolicyPreflightDependencies<Actor>;
+  decisionSnapshot?: EnterpriseSnapshot;
   resourceInput: ResourceInput;
 }): Promise<AiGenerationPolicyPreflightResult> {
   let preflightBuild: AiGenerationPolicyPreflightBuild | undefined;
@@ -238,7 +239,7 @@ export async function runAiGenerationPolicyPreflightWorkflow<
       input.resourceInput,
       input.actor,
       {
-        snapshot: currentState.snapshot
+        snapshot: input.decisionSnapshot ?? currentState.snapshot
       }
     );
     preflightBuild = build;

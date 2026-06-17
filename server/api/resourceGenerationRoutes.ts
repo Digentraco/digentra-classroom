@@ -107,7 +107,7 @@ export function registerResourceGenerationRoutes(
     try {
       const snapshot = await getEnterpriseSnapshot();
       const actor = getEnterpriseActorWithPermission(snapshot, request, "resource.generate");
-      await enforceAiGenerationPolicyPreflight(input, actor);
+      await enforceAiGenerationPolicyPreflight(input, actor, snapshot);
       const resource = await generateResourceWithEnterpriseLedger(input, options, actor);
       await recordAiSafetyEvaluation(resource, actor);
 

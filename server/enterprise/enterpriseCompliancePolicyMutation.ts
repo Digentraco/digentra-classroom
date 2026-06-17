@@ -108,11 +108,13 @@ export async function runCompliancePolicyRuleUpdateWorkflow<
   Actor extends CompliancePolicyMutationActor
 >(input: {
   actor: Actor;
+  baseSnapshot?: EnterpriseSnapshot;
   dependencies: CompliancePolicyRuleUpdateWorkflowDependencies<Actor>;
   request: UpdateCompliancePolicyRuleInput;
 }): Promise<EnterpriseSnapshot> {
   const currentState = await input.dependencies.loadState();
-  const existingRule = currentState.snapshot.compliancePolicies.find(
+  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  const existingRule = baselineSnapshot.compliancePolicies.find(
     (rule) => rule.id === input.request.id
   );
 
@@ -130,11 +132,18 @@ export async function runCompliancePolicyRuleUpdateWorkflow<
   });
   assertKnownOrganizationUnits({
     organizationUnitIds: rollbackTarget?.organizationUnitIds ?? organizationUnitIds,
-    snapshot: currentState.snapshot
+    snapshot: baselineSnapshot
   });
 
   const state = await input.dependencies.updateState((stateToUpdate) => {
-    const liveRule = stateToUpdate.snapshot.compliancePolicies.find(
+    const liveSnapshot = input.baseSnapshot
+      ? {
+          ...stateToUpdate.snapshot,
+          compliancePolicies: input.baseSnapshot.compliancePolicies,
+          organizationUnits: input.baseSnapshot.organizationUnits
+        }
+      : stateToUpdate.snapshot;
+    const liveRule = liveSnapshot.compliancePolicies.find(
       (rule) => rule.id === input.request.id
     );
 
@@ -150,7 +159,7 @@ export async function runCompliancePolicyRuleUpdateWorkflow<
     });
     assertKnownOrganizationUnits({
       organizationUnitIds: liveRollbackTarget?.organizationUnitIds ?? organizationUnitIds,
-      snapshot: stateToUpdate.snapshot
+      snapshot: liveSnapshot
     });
     const updatedRule = applyCompliancePolicyRuleLifecycleUpdate({
       actorName: input.actor.name,
@@ -165,7 +174,7 @@ export async function runCompliancePolicyRuleUpdateWorkflow<
       ...stateToUpdate,
       snapshot: {
         ...stateToUpdate.snapshot,
-        compliancePolicies: stateToUpdate.snapshot.compliancePolicies.map((rule) =>
+        compliancePolicies: liveSnapshot.compliancePolicies.map((rule) =>
           rule.id === input.request.id ? updatedRule : rule
         )
       },

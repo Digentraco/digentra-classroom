@@ -371,10 +371,12 @@ export async function recordAiSafetyEvaluation(
 
 export async function enforceAiGenerationPolicyPreflight(
   input: ResourceInput,
-  actor: EnterpriseActor
+  actor: EnterpriseActor,
+  decisionSnapshot?: EnterpriseSnapshot
 ): Promise<AiGenerationPolicyPreflightResult> {
   const result = await runAiGenerationPolicyPreflightWorkflow({
     actor,
+    decisionSnapshot,
     dependencies: {
       createAuditLogEntry,
       updateState
@@ -832,10 +834,12 @@ export async function activateTenantLaunch(
 
 export async function updateCompliancePolicyRule(
   input: UpdateCompliancePolicyRuleInput,
-  actor: EnterpriseActor
+  actor: EnterpriseActor,
+  baseSnapshot?: EnterpriseSnapshot
 ): Promise<EnterpriseSnapshot> {
   const snapshot = await runCompliancePolicyRuleUpdateWorkflow({
     actor,
+    baseSnapshot,
     dependencies: {
       assertTenantScoped,
       createAuditLogEntry,

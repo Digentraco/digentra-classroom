@@ -228,6 +228,65 @@ describe("enterprise compliance policy mutation", () => {
     });
   });
 
+  it("updates policy lifecycle from the authoritative snapshot when file state is stale", async () => {
+    const stateRef = {
+      state: stateFile({
+        compliancePolicies: [
+          policyRule({
+            effect: "allow",
+            severity: "info",
+            version: 1
+          })
+        ]
+      })
+    };
+    const baseSnapshot = {
+      ...stateRef.state.snapshot,
+      compliancePolicies: [
+        policyRule({
+          effect: "block",
+          severity: "critical",
+          version: 4,
+          previousVersion: 3,
+          changeSummary: "Current PostgreSQL policy state."
+        })
+      ]
+    } as EnterpriseSnapshot;
+
+    const result = await runCompliancePolicyRuleUpdateWorkflow({
+      actor: actor(),
+      baseSnapshot,
+      dependencies: dependencies(stateRef),
+      request: {
+        id: "policy_rule_unit",
+        effect: "allow",
+        severity: "info",
+        status: "enabled",
+        approvalStatus: "approved",
+        changeSummary: "Allow short classroom-safe prompts."
+      }
+    });
+
+    expect(result.compliancePolicies[0]).toMatchObject({
+      effect: "allow",
+      previousVersion: 4,
+      severity: "info",
+      version: 5
+    });
+    expect(stateRef.state.snapshot.compliancePolicies[0]).toMatchObject({
+      effect: "allow",
+      previousVersion: 4,
+      version: 5
+    });
+    expect(stateRef.state.auditLog[0]).toMatchObject({
+      metadata: {
+        changeSummary: "Allow short classroom-safe prompts.",
+        previousVersion: "4",
+        version: "5"
+      }
+    });
+  });
+
   it("rechecks live organization unit scope before writing policy audit", async () => {
     const stateRef = {
       state: stateFile()

@@ -326,7 +326,8 @@ export function registerEnterpriseGovernanceRoutes(app: Express) {
             id: routeParam(request.params.id),
             ...parsed.data
           } as UpdateCompliancePolicyRuleInput,
-          actor
+          actor,
+          snapshot
         )
       });
     } catch (error) {
