@@ -93,6 +93,13 @@ const postgresChecks = [
     title: "PostgreSQL logical backup restore drill"
   },
   {
+    command: ["run", "db:archive-ops-evidence"],
+    env: postgresCheckEnv,
+    name: "enterprise-db-operations-evidence-archive",
+    required: true,
+    title: "PostgreSQL database operations evidence archive"
+  },
+  {
     command: ["run", "smoke:enterprise-ai-provider-governance"],
     env: postgresCheckEnv,
     name: "enterprise-ai-provider-governance-postgres-smoke",

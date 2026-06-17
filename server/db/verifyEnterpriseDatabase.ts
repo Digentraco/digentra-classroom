@@ -72,7 +72,19 @@ const databaseConfigPath = path.join(rootDir, "server", "db", "config.ts");
 const productionRoleBootstrapPath = path.join(rootDir, "server", "db", "production-role-bootstrap.sql");
 const logicalBackupScriptPath = path.join(rootDir, "scripts", "db", "create-logical-backup.mjs");
 const logicalRestoreDrillScriptPath = path.join(rootDir, "scripts", "db", "run-logical-restore-drill.mjs");
+const databaseOperationsEvidenceScriptPath = path.join(
+  rootDir,
+  "scripts",
+  "db",
+  "archiveDatabaseOperationsEvidence.ts"
+);
 const migrationRunnerPath = path.join(rootDir, "server", "db", "migrate.ts");
+const operationalRecordsPath = path.join(
+  rootDir,
+  "server",
+  "enterprise",
+  "enterprisePostgresOperationalRecords.ts"
+);
 const productionEnvExamplePath = path.join(rootDir, ".env.production.example");
 const enterprisePostgresFoundationPath = path.join(rootDir, "docs", "enterprise-postgres-foundation.md");
 const productionReadinessPath = path.join(
@@ -87,6 +99,8 @@ const databaseOperationsRunbook = {
   backupPolicy: "managed-postgres-pitr-plus-daily-logical-backup",
   evidence: {
     backupRole: "digentra_backup",
+    databaseOperationsEvidenceCommand: "npm run db:archive-ops-evidence",
+    databaseOperationsEvidenceScript: "scripts/db/archiveDatabaseOperationsEvidence.ts",
     liveCommand: "npm run db:verify:live",
     logicalBackupCommand: "npm run db:backup:encrypted",
     logicalBackupScript: "scripts/db/create-logical-backup.mjs",
@@ -115,6 +129,7 @@ const databaseOperationsRunbook = {
     requiredProductionPostgresChecks: [
       "enterprise-db-live",
       "enterprise-db-logical-restore-drill",
+      "enterprise-db-operations-evidence-archive",
       "enterprise-ai-provider-governance-postgres-smoke",
       "enterprise-ai-ledger-postgres-smoke",
       "enterprise-ai-policy-preflight-postgres-smoke",
@@ -516,6 +531,84 @@ async function checkLogicalRestoreDrillContract(): Promise<ReadinessCheck> {
   });
 }
 
+async function checkDatabaseOperationsEvidenceContract(): Promise<ReadinessCheck> {
+  const [archiveScriptSource, operationalRecordsSource, runbookSource, readinessSource] =
+    await Promise.all([
+      fs.readFile(databaseOperationsEvidenceScriptPath, "utf8"),
+      fs.readFile(operationalRecordsPath, "utf8"),
+      fs.readFile(enterprisePostgresFoundationPath, "utf8"),
+      fs.readFile(productionReadinessPath, "utf8")
+    ]);
+  const scripts = await readPackageScripts();
+  const archiveScript = scripts["db:archive-ops-evidence"] ?? "";
+  const requiredArchiveFragments = [
+    "buildBackupEvidencePayload",
+    "buildRestoreDrillEvidencePayload",
+    "continuity_backup",
+    "restore_drill",
+    "upsertEnterpriseOperationalRecordsToPostgres",
+    "ENTERPRISE_EVIDENCE_TENANT_ID",
+    "database-operations-evidence-archive-report.json"
+  ];
+  const requiredOperationalFragments = [
+    "upsertEnterpriseOperationalRecordToPostgres",
+    "upsertEnterpriseOperationalRecordsToPostgres",
+    "set_config('app.tenant_id'",
+    "upsertOperationalRecord"
+  ];
+  const requiredRunbookFragments = [
+    "npm run db:archive-ops-evidence",
+    "enterprise_operational_records",
+    "continuityBackups",
+    "restoreDrills"
+  ];
+  const requiredReadinessFragments = [
+    "enterprise-db-operations-evidence-archive",
+    "db:archive-ops-evidence"
+  ];
+  const missingArchiveScript = archiveScript.trim() ? [] : ["db:archive-ops-evidence"];
+  const missingArchiveTerms = ["tsx", "archiveDatabaseOperationsEvidence.ts"].filter(
+    (term) => !archiveScript.includes(term)
+  );
+  const missingArchiveFragments = requiredArchiveFragments.filter(
+    (fragment) => !archiveScriptSource.includes(fragment)
+  );
+  const missingOperationalFragments = requiredOperationalFragments.filter(
+    (fragment) => !operationalRecordsSource.includes(fragment)
+  );
+  const missingRunbookFragments = requiredRunbookFragments.filter(
+    (fragment) => !runbookSource.includes(fragment)
+  );
+  const missingReadinessFragments = requiredReadinessFragments.filter(
+    (fragment) => !readinessSource.includes(fragment)
+  );
+
+  if (
+    missingArchiveScript.length ||
+    missingArchiveTerms.length ||
+    missingArchiveFragments.length ||
+    missingOperationalFragments.length ||
+    missingRunbookFragments.length ||
+    missingReadinessFragments.length
+  ) {
+    return failed("database-operations-evidence-contract", {
+      missingArchiveFragments,
+      missingArchiveScript,
+      missingArchiveTerms,
+      missingOperationalFragments,
+      missingReadinessFragments,
+      missingRunbookFragments
+    });
+  }
+
+  return passed("database-operations-evidence-contract", {
+    archiveCommand: databaseOperationsRunbook.evidence.databaseOperationsEvidenceCommand,
+    archiveScript: databaseOperationsRunbook.evidence.databaseOperationsEvidenceScript,
+    recordTypes: ["continuity_backup", "restore_drill"],
+    readModelFields: ["continuityBackups", "restoreDrills"]
+  });
+}
+
 async function checkDatabaseOperationsRunbook(
   migrations: MigrationFile[]
 ): Promise<ReadinessCheck> {
@@ -524,6 +617,7 @@ async function checkDatabaseOperationsRunbook(
   const liveScript = scripts["db:verify:live"] ?? "";
   const productionGateScript = scripts["verify:enterprise:postgres"] ?? "";
   const missingScripts = [
+    databaseOperationsRunbook.evidence.databaseOperationsEvidenceCommand,
     databaseOperationsRunbook.evidence.liveCommand,
     databaseOperationsRunbook.evidence.logicalBackupCommand,
     databaseOperationsRunbook.evidence.logicalRestoreDrillCommand,
@@ -575,6 +669,10 @@ async function checkDatabaseOperationsRunbook(
   return passed("database-operations-runbook", {
     backupPolicy: databaseOperationsRunbook.backupPolicy,
     backupRole: databaseOperationsRunbook.evidence.backupRole,
+    databaseOperationsEvidenceCommand:
+      databaseOperationsRunbook.evidence.databaseOperationsEvidenceCommand,
+    databaseOperationsEvidenceScript:
+      databaseOperationsRunbook.evidence.databaseOperationsEvidenceScript,
     evidenceReports: databaseOperationsRunbook.evidence.reports,
     liveCommand: databaseOperationsRunbook.evidence.liveCommand,
     logicalBackupCommand: databaseOperationsRunbook.evidence.logicalBackupCommand,
@@ -812,6 +910,7 @@ export async function buildStaticDatabaseReadiness(): Promise<StaticDatabaseRead
       await checkProductionRoleBootstrapContract(),
       await checkLogicalBackupContract(),
       await checkLogicalRestoreDrillContract(),
+      await checkDatabaseOperationsEvidenceContract(),
       checkConcurrentIndexSafety(migrations),
       checkRlsCoverage(migrations, tenantScopedTables),
       checkOperationalRecordCoverage(),

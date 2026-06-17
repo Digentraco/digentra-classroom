@@ -15,6 +15,8 @@ describe("enterprise database readiness verifier", () => {
           details: expect.objectContaining({
             backupPolicy: "managed-postgres-pitr-plus-daily-logical-backup",
             backupRole: "digentra_backup",
+            databaseOperationsEvidenceCommand: "npm run db:archive-ops-evidence",
+            databaseOperationsEvidenceScript: "scripts/db/archiveDatabaseOperationsEvidence.ts",
             liveCommand: "npm run db:verify:live",
             logicalBackupCommand: "npm run db:backup:encrypted",
             logicalBackupScript: "scripts/db/create-logical-backup.mjs",
@@ -25,6 +27,7 @@ describe("enterprise database readiness verifier", () => {
             restoreRole: "digentra_restore",
             requiredProductionPostgresChecks: expect.arrayContaining([
               "enterprise-db-logical-restore-drill",
+              "enterprise-db-operations-evidence-archive",
               "enterprise-ai-provider-governance-postgres-smoke",
               "enterprise-ai-ledger-postgres-smoke",
               "enterprise-ai-policy-preflight-postgres-smoke",
@@ -84,6 +87,16 @@ describe("enterprise database readiness verifier", () => {
             restoreRole: "digentra_restore"
           }),
           name: "logical-restore-drill-contract",
+          status: "passed"
+        }),
+        expect.objectContaining({
+          details: expect.objectContaining({
+            archiveCommand: "npm run db:archive-ops-evidence",
+            archiveScript: "scripts/db/archiveDatabaseOperationsEvidence.ts",
+            recordTypes: expect.arrayContaining(["continuity_backup", "restore_drill"]),
+            readModelFields: expect.arrayContaining(["continuityBackups", "restoreDrills"])
+          }),
+          name: "database-operations-evidence-contract",
           status: "passed"
         }),
         expect.objectContaining({

@@ -85,6 +85,9 @@ Production deployments must satisfy `.env.production.example`:
 - `DATABASE_RESTORE_URL=postgres://... npm run db:restore-drill` creates a
   disposable restore database, runs `pg_restore` in a single transaction,
   verifies restored migrations/RLS/extensions, and drops the restore database.
+- `DATABASE_URL=postgres://... npm run db:archive-ops-evidence` archives the
+  latest backup/restore drill manifests into PostgreSQL operational evidence
+  records for trust, continuity, and procurement read models.
 - `server/db/production-role-bootstrap.sql` is the idempotent PostgreSQL role and
   grant runbook for `DB_OWNER_ROLE`, `DB_MIGRATION_ROLE`, `DB_RUNTIME_ROLE`, and
   `DB_BACKUP_ROLE`, and `DB_RESTORE_ROLE`.

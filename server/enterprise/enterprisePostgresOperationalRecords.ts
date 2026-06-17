@@ -76,6 +76,19 @@ export interface OperationalRecordRow {
   record_type: string;
 }
 
+export interface OperationalRecordUpsertInput {
+  externalKey: string;
+  orderIndex?: number;
+  payload: JsonMap;
+  recordType: string;
+}
+
+export interface OperationalRecordUpsertResult {
+  databaseId: string;
+  externalKey: string;
+  recordType: string;
+}
+
 function json(value: unknown): string {
   return JSON.stringify(value ?? {});
 }
@@ -249,6 +262,54 @@ async function upsertOperationalRecord(
   );
 
   return operationalRecordUuid(input.recordType, input.externalKey);
+}
+
+export async function upsertEnterpriseOperationalRecordToPostgres(input: {
+  externalKey: string;
+  orderIndex?: number;
+  payload: JsonMap;
+  recordType: string;
+  tenantExternalKey: string;
+}): Promise<OperationalRecordUpsertResult> {
+  const [result] = await upsertEnterpriseOperationalRecordsToPostgres({
+    records: [input],
+    tenantExternalKey: input.tenantExternalKey
+  });
+
+  if (!result) {
+    throw new Error("PostgreSQL operational record upsert returned no result.");
+  }
+
+  return result;
+}
+
+export async function upsertEnterpriseOperationalRecordsToPostgres(input: {
+  records: OperationalRecordUpsertInput[];
+  tenantExternalKey: string;
+}): Promise<OperationalRecordUpsertResult[]> {
+  return withPostgresTransaction(async (client) => {
+    const tenantId = await resolveTenantId(client, input.tenantExternalKey);
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
+    const results: OperationalRecordUpsertResult[] = [];
+
+    for (const [index, record] of input.records.entries()) {
+      const databaseId = await upsertOperationalRecord(client, {
+        externalKey: record.externalKey,
+        orderIndex: record.orderIndex ?? index,
+        payload: record.payload,
+        recordType: record.recordType,
+        tenantId
+      });
+
+      results.push({
+        databaseId,
+        externalKey: record.externalKey,
+        recordType: record.recordType
+      });
+    }
+
+    return results;
+  }, getPostgresPool());
 }
 
 async function syncOperationalCollection(

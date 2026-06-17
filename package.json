@@ -20,6 +20,7 @@
     "db:backup": "node scripts/db/create-logical-backup.mjs",
     "db:backup:encrypted": "node scripts/db/create-logical-backup.mjs --require-encryption",
     "db:restore-drill": "node scripts/db/run-logical-restore-drill.mjs --create-backup",
+    "db:archive-ops-evidence": "tsx scripts/db/archiveDatabaseOperationsEvidence.ts",
     "db:verify": "tsx server/db/verifyEnterpriseDatabase.ts",
     "db:verify:live": "tsx server/db/verifyEnterpriseDatabase.ts --require-live --apply-migrations --include-restore-drill --include-import-idempotency",
     "contract:enterprise-api": "node scripts/contracts/generate-enterprise-api-contract.mjs",
