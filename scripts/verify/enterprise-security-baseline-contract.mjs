@@ -24,6 +24,7 @@ const docRequiredTokens = [
   "`d905662`",
   "Release Gates",
   "npm run verify:enterprise-security-baseline",
+  "npm run verify:enterprise-object-auth",
   "npm run verify:enterprise",
   "npm run verify:enterprise:postgres",
   "OWASP Baseline",
@@ -57,6 +58,10 @@ const packageRequiredScripts = new Map([
   [
     "verify:enterprise-security-baseline",
     "node scripts/verify/enterprise-security-baseline-contract.mjs"
+  ],
+  [
+    "verify:enterprise-object-auth",
+    "node scripts/verify/enterprise-object-authorization-contract.mjs"
   ]
 ]);
 
@@ -141,6 +146,19 @@ async function main() {
     Boolean(
       readiness?.includes("verify:enterprise-security-baseline") &&
         readiness.includes("enterprise-security-baseline")
+    ),
+    {
+      path: readinessPath
+    }
+  );
+
+  pushResult(
+    results,
+    "production-readiness-requires-object-auth",
+    "Production readiness gate runs the object-level authorization contract",
+    Boolean(
+      readiness?.includes("verify:enterprise-object-auth") &&
+        readiness.includes("enterprise-object-auth")
     ),
     {
       path: readinessPath

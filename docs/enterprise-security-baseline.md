@@ -70,6 +70,7 @@ ledger because they are ignored build artifacts.
 These commands are the current enterprise release gates:
 
 - `npm run verify:enterprise-security-baseline`
+- `npm run verify:enterprise-object-auth`
 - `npm run verify:enterprise`
 - `npm run verify:enterprise:audit` when registry access is available
 - `DATABASE_URL=postgres://... DATABASE_BACKUP_URL=postgres://... DATABASE_RESTORE_URL=postgres://... npm run verify:enterprise:postgres`
@@ -104,7 +105,7 @@ Digentra Classroom currently has no Web3 or smart contract surface.
 
 | Category | Digentra control intent |
 | --- | --- |
-| API1:2023 - Broken Object Level Authorization | Enforce tenant and object ownership at route, repository, and RLS layers. |
+| API1:2023 - Broken Object Level Authorization | Enforce tenant and object ownership at route, repository workflow, and RLS layers, including baseline and live-state object authorization checks for critical mutations. |
 | API2:2023 - Broken Authentication | Enforce enterprise sessions, SSO bootstrap boundaries, revocation, and production demo denial. |
 | API3:2023 - Broken Object Property Level Authorization | Validate mutation schemas and prevent clients from setting privileged fields. |
 | API4:2023 - Unrestricted Resource Consumption | Keep API rate limits, AI budget controls, outbox pacing, and LLM consumption limits. |
@@ -171,9 +172,8 @@ gate before implementation proceeds.
 
 ## Next Enterprise Backlog
 
-- Backend: deepen API object-level authorization tests, webhook replay defense,
-  provider credential rotation, idempotency keys, integration allowlists, and
-  security error handling.
+- Backend: deepen webhook replay defense, provider credential rotation,
+  idempotency keys, integration allowlists, and security error handling.
 - Web frontend: harden enterprise operations screens for loading/error/empty
   states, accessibility, sensitive-data redaction, and admin workflow review.
 - Mobile: add mobile-specific secure storage policy, production auth flow tests,

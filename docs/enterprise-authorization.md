@@ -20,8 +20,20 @@ because `ALLOW_DEMO_GENERATION=false`.
 Successful generation records AI safety governance before returning the
 resource, so generated content is tied to the actor and audit trail.
 
+Object-level authorization is enforced inside critical enterprise mutation
+workflows as a separate production contract. Assignment delivery, approval
+status, template versioning, data exports, data subject requests, roster sync,
+RBAC user roles, access review, compliance policy, and organization unit
+mutations must validate the baseline object tenant and re-authorize the live
+object inside the state update path before writing audit-backed changes.
+
 Run `npm run verify:enterprise-route-auth` to statically verify route coverage.
 `npm run verify:enterprise` also runs this as a required production readiness
 gate. The verifier fails if a protected route is missing a gate, uses role-only
 authorization, relies on unapproved context-only access, or reintroduces seed
 identity fallback inside route handlers.
+
+Run `npm run verify:enterprise-object-auth` to verify the critical
+object-level authorization manifest. `npm run verify:enterprise` also runs this
+as a required production readiness gate. The verifier fails if a protected
+mutation loses baseline or live-state tenant ownership checks.

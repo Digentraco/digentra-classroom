@@ -35,6 +35,12 @@ const baseChecks = [
     title: "Enterprise API authorization coverage"
   },
   {
+    command: ["run", "verify:enterprise-object-auth"],
+    name: "enterprise-object-auth",
+    required: true,
+    title: "Enterprise object-level authorization coverage"
+  },
+  {
     command: ["run", "verify:enterprise-db"],
     name: "enterprise-db",
     required: true,
