@@ -43,6 +43,21 @@ Run `npm run contract:enterprise-api` after changing `server/api` routes. The ge
 
 `npm run verify:enterprise-api-contract` runs in the enterprise readiness gate and fails if the OpenAPI document, typed endpoint registry, or coverage matrix drift from the current route/client surface.
 
+## Browser E2E Smoke
+
+`npm run test:e2e:enterprise-ui` starts the enterprise API and Expo web app on
+ephemeral local ports, then verifies:
+
+- `/school` in a desktop viewport reads snapshot, audit, analytics, and progress
+  analytics endpoints without console warnings or API failures.
+- `/implementation` in a mobile viewport reads snapshot, audit, implementation
+  readiness, and launch evidence endpoints without console warnings or API
+  failures.
+
+`DATABASE_URL=postgres://... npm run test:e2e:enterprise-ui:postgres` applies
+migrations, imports the enterprise state, and runs the same browser flow with the
+PostgreSQL read model enabled.
+
 ## Validation
 
 Zod validation failures must use `sendValidationError(response, parsed.error)` from `server/api/enterpriseRouteUtils.ts`. Use the optional custom message only when preserving an established public error string is important.

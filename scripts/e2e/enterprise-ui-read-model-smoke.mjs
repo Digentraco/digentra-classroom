@@ -1,0 +1,352 @@
+#!/usr/bin/env node
+
+import { spawn, spawnSync } from "node:child_process";
+import { createRequire } from "node:module";
+import fs from "node:fs/promises";
+import net from "node:net";
+import path from "node:path";
+import process from "node:process";
+import {
+  startEnterpriseApi,
+  stopEnterpriseApi
+} from "../smoke/enterprise-smoke-utils.mjs";
+
+const require = createRequire(import.meta.url);
+const rootDir = process.cwd();
+const args = new Set(process.argv.slice(2));
+const requirePostgres = args.has("--require-postgres");
+const preparePostgres = args.has("--prepare-postgres");
+const artifactDir = path.join(rootDir, "work", "e2e");
+const npmCommand = process.platform === "win32" ? "npm.cmd" : "npm";
+const expectedSchoolEndpoints = [
+  "/api/enterprise/audit-log",
+  "/api/enterprise/analytics",
+  "/api/enterprise/progress-analytics",
+  "/api/enterprise/snapshot"
+];
+const expectedImplementationEndpoints = [
+  "/api/enterprise/audit-log",
+  "/api/enterprise/implementation-readiness",
+  "/api/enterprise/implementation/launch-evidence",
+  "/api/enterprise/snapshot"
+];
+
+function loadPlaywright() {
+  try {
+    return require("playwright");
+  } catch {
+    return require(path.join(rootDir, "work/pw-runner/node_modules/playwright"));
+  }
+}
+
+function runCommand(command, commandArgs, env = {}) {
+  const result = spawnSync(command, commandArgs, {
+    cwd: rootDir,
+    env: {
+      ...process.env,
+      ...env
+    },
+    encoding: "utf8",
+    stdio: "pipe"
+  });
+
+  if (result.status !== 0) {
+    throw new Error(
+      `${command} ${commandArgs.join(" ")} failed.\n${result.stdout}\n${result.stderr}`
+    );
+  }
+}
+
+async function getFreePort() {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.on("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      const port = typeof address === "object" && address ? address.port : undefined;
+      server.close(() => {
+        if (!port) {
+          reject(new Error("Could not allocate an E2E web port."));
+          return;
+        }
+
+        resolve(port);
+      });
+    });
+  });
+}
+
+async function waitForUrl(url, child, timeoutMs = 90_000) {
+  const startedAt = Date.now();
+  let lastError;
+
+  while (Date.now() - startedAt < timeoutMs) {
+    if (child.exitCode !== null) {
+      throw new Error(`Web server exited early with code ${child.exitCode}.`);
+    }
+
+    try {
+      const response = await fetch(url);
+      if (response.ok) {
+        return;
+      }
+
+      lastError = new Error(`HTTP ${response.status}`);
+    } catch (error) {
+      lastError = error;
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+
+  throw new Error(`Web server did not become ready at ${url}: ${lastError?.message ?? "timeout"}`);
+}
+
+async function startExpoWeb({
+  apiBaseUrl,
+  webPort
+}) {
+  const logPath = path.join(artifactDir, `enterprise-ui-web-${webPort}.log`);
+  const logFile = await fs.open(logPath, "a");
+  const origin = `http://127.0.0.1:${webPort}`;
+  const child = spawn(npmCommand, ["run", "web", "--", "--port", String(webPort)], {
+    cwd: rootDir,
+    env: {
+      ...process.env,
+      EXPO_PUBLIC_API_BASE_URL: apiBaseUrl,
+      EXPO_PUBLIC_ENTERPRISE_ACTOR_ID: "user_001",
+      EXPO_PUBLIC_ENTERPRISE_TENANT_ID: "tenant_northview",
+      CI: "1",
+      NODE_ENV: "development"
+    },
+    stdio: ["ignore", logFile.fd, logFile.fd]
+  });
+
+  try {
+    await waitForUrl(`${origin}/school?qa=enterprise-ui-read-model-smoke`, child);
+  } catch (error) {
+    child.kill("SIGINT");
+    throw new Error(`${error.message}\nWeb log: ${logPath}`);
+  } finally {
+    await logFile.close();
+  }
+
+  return {
+    logPath,
+    origin,
+    process: child
+  };
+}
+
+function stopProcess(child) {
+  if (!child || child.exitCode !== null || child.killed) {
+    return;
+  }
+
+  child.kill("SIGINT");
+  setTimeout(() => {
+    if (child.exitCode === null && !child.killed) {
+      child.kill("SIGKILL");
+    }
+  }, 1500).unref();
+}
+
+async function waitForEndpointHits(responses, expectedPaths, timeoutMs = 15_000) {
+  const startedAt = Date.now();
+
+  while (Date.now() - startedAt < timeoutMs) {
+    const missing = expectedPaths.filter((expectedPath) =>
+      !responses.some((response) => response.path === expectedPath && response.status < 400)
+    );
+
+    if (!missing.length) {
+      return;
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+
+  throw new Error(
+    `Expected API endpoint hits were not observed: ${expectedPaths
+      .filter((expectedPath) =>
+        !responses.some((response) => response.path === expectedPath && response.status < 400)
+      )
+      .join(", ")}`
+  );
+}
+
+async function waitForBodyText(page, assertions, timeoutMs = 15_000) {
+  const startedAt = Date.now();
+  let bodyText = "";
+
+  while (Date.now() - startedAt < timeoutMs) {
+    bodyText = await page.locator("body").innerText().catch(() => "");
+
+    if (assertions.every((assertion) => bodyText.includes(assertion))) {
+      return bodyText;
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+
+  const missing = assertions.filter((assertion) => !bodyText.includes(assertion));
+  throw new Error(
+    `Expected page text was not observed: ${missing.join(", ")}\nBody text preview:\n${bodyText.slice(0, 2000)}`
+  );
+}
+
+function enterprisePathFromUrl(responseUrl) {
+  const parsed = new URL(responseUrl);
+  return parsed.pathname;
+}
+
+async function validatePage({
+  browser,
+  expectedEndpoints,
+  name,
+  screenshotPath,
+  textAssertions,
+  url,
+  viewport
+}) {
+  const page = await browser.newPage({ viewport });
+  const responses = [];
+  const consoleMessages = [];
+
+  page.on("response", (response) => {
+    const responseUrl = response.url();
+
+    if (responseUrl.includes("/api/enterprise")) {
+      responses.push({
+        path: enterprisePathFromUrl(responseUrl),
+        status: response.status(),
+        url: responseUrl
+      });
+    }
+  });
+  page.on("console", (message) => {
+    if (["error", "warning"].includes(message.type())) {
+      consoleMessages.push(`${message.type()}: ${message.text()}`);
+    }
+  });
+
+  try {
+    await page.goto(url, { waitUntil: "networkidle", timeout: 45_000 });
+    const bodyText = await waitForBodyText(page, textAssertions);
+
+    await waitForEndpointHits(responses, expectedEndpoints);
+    await page.screenshot({ fullPage: true, path: screenshotPath });
+
+    return {
+      consoleMessages,
+      expectedEndpoints,
+      name,
+      responseIssues: responses.filter((response) => response.status >= 400),
+      responses,
+      screenshotPath,
+      textLength: bodyText.length
+    };
+  } finally {
+    await page.close();
+  }
+}
+
+async function preparePostgresDatabase() {
+  if (!requirePostgres) {
+    return;
+  }
+
+  if (!process.env.DATABASE_URL?.trim()) {
+    throw new Error("DATABASE_URL is required for --require-postgres.");
+  }
+
+  if (!preparePostgres) {
+    return;
+  }
+
+  runCommand(npmCommand, ["run", "db:migrate"], {
+    ENTERPRISE_STATE_BACKEND: "postgres"
+  });
+  runCommand(npmCommand, ["run", "db:import-state"], {
+    ENTERPRISE_STATE_BACKEND: "postgres"
+  });
+}
+
+async function main() {
+  await fs.mkdir(artifactDir, { recursive: true });
+  await preparePostgresDatabase();
+
+  const apiEnv = {
+    CORS_ALLOWED_ORIGINS: "",
+    ...(requirePostgres ? { ENTERPRISE_STATE_BACKEND: "postgres" } : {})
+  };
+  const webPort = Number(process.env.E2E_WEB_PORT ?? await getFreePort());
+  const webOrigin = `http://127.0.0.1:${webPort}`;
+  const apiWithCors = await startEnterpriseApi({
+    env: {
+      ...apiEnv,
+      CORS_ALLOWED_ORIGINS: webOrigin
+    },
+    label: requirePostgres ? "enterprise-ui-e2e-postgres" : "enterprise-ui-e2e"
+  });
+  let web;
+
+  try {
+    web = await startExpoWeb({
+      apiBaseUrl: apiWithCors.baseUrl,
+      webPort
+    });
+    const { chromium } = loadPlaywright();
+    const browser = await chromium.launch({ headless: true });
+    const cases = [
+      {
+        expectedEndpoints: expectedSchoolEndpoints,
+        name: "desktop-school",
+        screenshotPath: path.join(artifactDir, "enterprise-ui-read-model-school-desktop.png"),
+        textAssertions: ["School Console", "Resources this month", "Progress & Intervention"],
+        url: `${web.origin}/school?qa=enterprise-ui-read-model-smoke`,
+        viewport: { width: 1440, height: 1000 }
+      },
+      {
+        expectedEndpoints: expectedImplementationEndpoints,
+        name: "mobile-implementation",
+        screenshotPath: path.join(artifactDir, "enterprise-ui-read-model-implementation-mobile.png"),
+        textAssertions: ["Implementation", "Launch gate", "Implementation Audit"],
+        url: `${web.origin}/implementation?qa=enterprise-ui-read-model-smoke`,
+        viewport: { width: 390, height: 844 }
+      }
+    ];
+    const results = [];
+
+    try {
+      for (const item of cases) {
+        results.push(await validatePage({ browser, ...item }));
+      }
+    } finally {
+      await browser.close();
+    }
+
+    const result = {
+      backend: requirePostgres ? "postgres" : "file",
+      ok: results.every(
+        (item) => !item.responseIssues.length && !item.consoleMessages.length
+      ),
+      results,
+      webOrigin
+    };
+
+    console.log(JSON.stringify(result, null, 2));
+
+    if (!result.ok) {
+      process.exitCode = 1;
+    }
+  } finally {
+    stopProcess(web?.process);
+    stopEnterpriseApi(apiWithCors.serverProcess);
+  }
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});
