@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { enterpriseSnapshot } from "../../src/features/enterprise/mockEnterpriseData";
 import type {
+  AuditLogEntry,
   EnterpriseIncident,
   EnterpriseSnapshot
 } from "../../src/features/enterprise/types";
@@ -13,8 +14,11 @@ import {
   enterpriseIncidentRunbookAuditMetadata,
   enterpriseIncidentUpdateAuditMetadata,
   enterpriseIncidentWorkOrderCreatedAuditMetadata,
-  resolveEnterpriseIncidentOwner
+  resolveEnterpriseIncidentOwner,
+  runEnterpriseIncidentCreationWorkflow,
+  runEnterpriseIncidentUpdateWorkflow
 } from "./enterpriseIncidentMutation";
+import type { EnterpriseStateFile } from "./enterpriseStateTypes";
 
 const now = "2026-06-14T12:00:00.000Z";
 
@@ -281,6 +285,164 @@ describe("enterprise incident mutation", () => {
       severity: "sev3",
       slaStatus: "resolved",
       status: "resolved"
+    });
+  });
+
+  it("creates incidents from the authoritative base snapshot when file state is stale", async () => {
+    const teacher = enterpriseSnapshot.teachers[0];
+    const baseSnapshot = {
+      ...enterpriseSnapshot,
+      adminNotifications: [],
+      enterpriseIncidents: [],
+      launchWorkOrders: [],
+      teachers: [teacher]
+    };
+    let state: EnterpriseStateFile = {
+      auditLog: [],
+      schemaVersion: 1,
+      snapshot: {
+        ...baseSnapshot,
+        teachers: [],
+        tenant: {
+          ...baseSnapshot.tenant,
+          id: "stale_tenant"
+        }
+      },
+      updatedAt: now
+    };
+    const actor = {
+      id: "admin_001",
+      name: "Aylin Demir",
+      tenantId: enterpriseSnapshot.tenant.id
+    };
+
+    const result = await runEnterpriseIncidentCreationWorkflow({
+      actor,
+      baseSnapshot,
+      dependencies: {
+        assertTenantScoped: (scopedActor, tenantId) => {
+          expect(scopedActor).toBe(actor);
+          expect(tenantId).toBe(actor.tenantId);
+        },
+        createAuditLogEntry: (
+          auditActor,
+          action,
+          entityType,
+          entityId,
+          metadata
+        ): AuditLogEntry => ({
+          action,
+          actorId: auditActor.id,
+          actorName: auditActor.name,
+          actorRoles: ["owner"],
+          createdAt: now,
+          entityId,
+          entityType,
+          id: `audit_${action}`,
+          metadata,
+          tenantId: auditActor.tenantId
+        }),
+        loadState: async () => state,
+        updateState: async (mutator) => {
+          state = mutator(state);
+          return state;
+        }
+      },
+      request: {
+        category: "availability",
+        createWorkOrder: false,
+        description: "Roster sync delay is blocking launch readiness.",
+        ownerUserId: teacher.id,
+        severity: "sev3",
+        title: "Roster sync delay"
+      }
+    });
+
+    expect(result.incident).toMatchObject({
+      ownerName: teacher.name,
+      ownerUserId: teacher.id,
+      tenantId: enterpriseSnapshot.tenant.id
+    });
+    expect(state.snapshot.enterpriseIncidents[0].ownerName).toBe(teacher.name);
+  });
+
+  it("updates incidents from the authoritative base snapshot when file state is stale", async () => {
+    const previousIncident = incident({ workOrderId: "work_order_incident" });
+    const baseSnapshot = {
+      ...enterpriseSnapshot,
+      enterpriseIncidents: [previousIncident],
+      launchWorkOrders: [
+        {
+          id: "work_order_incident",
+          status: "open"
+        }
+      ]
+    } as EnterpriseSnapshot;
+    let state: EnterpriseStateFile = {
+      auditLog: [],
+      schemaVersion: 1,
+      snapshot: {
+        ...baseSnapshot,
+        enterpriseIncidents: [],
+        tenant: {
+          ...baseSnapshot.tenant,
+          id: "stale_tenant"
+        }
+      },
+      updatedAt: now
+    };
+    const actor = {
+      id: "admin_001",
+      name: "Aylin Demir",
+      tenantId: "tenant_unit"
+    };
+
+    const result = await runEnterpriseIncidentUpdateWorkflow({
+      actor,
+      baseSnapshot,
+      dependencies: {
+        assertTenantScoped: (scopedActor, tenantId) => {
+          expect(scopedActor).toBe(actor);
+          expect(tenantId).toBe(scopedActor.tenantId);
+        },
+        createAuditLogEntry: (
+          auditActor,
+          action,
+          entityType,
+          entityId,
+          metadata
+        ): AuditLogEntry => ({
+          action,
+          actorId: auditActor.id,
+          actorName: auditActor.name,
+          actorRoles: ["owner"],
+          createdAt: now,
+          entityId,
+          entityType,
+          id: `audit_${action}`,
+          metadata,
+          tenantId: auditActor.tenantId
+        }),
+        loadState: async () => state,
+        updateState: async (mutator) => {
+          state = mutator(state);
+          return state;
+        }
+      },
+      request: {
+        id: previousIncident.id,
+        status: "resolved"
+      }
+    });
+
+    expect(result.incident.status).toBe("resolved");
+    expect(state.snapshot.enterpriseIncidents[0]).toMatchObject({
+      id: previousIncident.id,
+      status: "resolved"
+    });
+    expect(state.snapshot.launchWorkOrders[0]).toMatchObject({
+      id: "work_order_incident",
+      status: "completed"
     });
   });
 });

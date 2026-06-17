@@ -381,56 +381,62 @@ export async function runEnterpriseIncidentCreationWorkflow<
   Actor extends EnterpriseIncidentWorkflowActor
 >(input: {
   actor: Actor;
+  baseSnapshot?: EnterpriseSnapshot;
   dependencies: EnterpriseIncidentWorkflowDependencies<Actor>;
   request: CreateEnterpriseIncidentInput;
 }): Promise<EnterpriseIncidentMutationResult> {
   const currentState = await input.dependencies.loadState();
-  input.dependencies.assertTenantScoped(input.actor, currentState.snapshot.tenant.id);
+  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  input.dependencies.assertTenantScoped(input.actor, baselineSnapshot.tenant.id);
 
   const now = new Date().toISOString();
   const owner = resolveEnterpriseIncidentOwner({
     actor: input.actor,
     ownerUserId: input.request.ownerUserId,
-    teachers: currentState.snapshot.teachers
+    teachers: baselineSnapshot.teachers
   });
   const { incident, notification, workOrder } = buildEnterpriseIncidentCreationArtifacts({
     actor: input.actor,
     input: input.request,
     now,
     owner,
-    snapshot: currentState.snapshot
+    snapshot: baselineSnapshot
   });
 
-  const state = await input.dependencies.updateState((stateToUpdate) => ({
-    ...stateToUpdate,
-    snapshot: applyEnterpriseIncidentCreationSnapshotPatch({
-      incident,
-      notification,
-      snapshot: stateToUpdate.snapshot,
-      workOrder
-    }),
-    auditLog: [
-      ...(workOrder
-        ? [
-            input.dependencies.createAuditLogEntry(
-              input.actor,
-              "incident.work_order.created",
-              "launch_work_order",
-              workOrder.id,
-              enterpriseIncidentWorkOrderCreatedAuditMetadata(incident)
-            )
-          ]
-        : []),
-      input.dependencies.createAuditLogEntry(
-        input.actor,
-        "incident.created",
-        "enterprise_incident",
-        incident.id,
-        enterpriseIncidentCreatedAuditMetadata({ incident, workOrder })
-      ),
-      ...stateToUpdate.auditLog
-    ]
-  }));
+  const state = await input.dependencies.updateState((stateToUpdate) => {
+    const liveSnapshot = input.baseSnapshot ?? stateToUpdate.snapshot;
+
+    return {
+      ...stateToUpdate,
+      snapshot: applyEnterpriseIncidentCreationSnapshotPatch({
+        incident,
+        notification,
+        snapshot: liveSnapshot,
+        workOrder
+      }),
+      auditLog: [
+        ...(workOrder
+          ? [
+              input.dependencies.createAuditLogEntry(
+                input.actor,
+                "incident.work_order.created",
+                "launch_work_order",
+                workOrder.id,
+                enterpriseIncidentWorkOrderCreatedAuditMetadata(incident)
+              )
+            ]
+          : []),
+        input.dependencies.createAuditLogEntry(
+          input.actor,
+          "incident.created",
+          "enterprise_incident",
+          incident.id,
+          enterpriseIncidentCreatedAuditMetadata({ incident, workOrder })
+        ),
+        ...stateToUpdate.auditLog
+      ]
+    };
+  });
   const nextIncident =
     state.snapshot.enterpriseIncidents.find((item) => item.id === incident.id) ?? incident;
 
@@ -446,11 +452,13 @@ export async function runEnterpriseIncidentUpdateWorkflow<
   Actor extends EnterpriseIncidentWorkflowActor
 >(input: {
   actor: Actor;
+  baseSnapshot?: EnterpriseSnapshot;
   dependencies: EnterpriseIncidentWorkflowDependencies<Actor>;
   request: UpdateEnterpriseIncidentInput;
 }): Promise<EnterpriseIncidentMutationResult> {
   const currentState = await input.dependencies.loadState();
-  const incident = currentState.snapshot.enterpriseIncidents.find(
+  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  const incident = baselineSnapshot.enterpriseIncidents.find(
     (item) => item.id === input.request.id
   );
 
@@ -464,7 +472,7 @@ export async function runEnterpriseIncidentUpdateWorkflow<
   const owner = resolveEnterpriseIncidentOwner({
     actor: input.actor,
     ownerUserId: input.request.ownerUserId,
-    teachers: currentState.snapshot.teachers
+    teachers: baselineSnapshot.teachers
   });
   const {
     incident: nextIncident,
@@ -477,37 +485,41 @@ export async function runEnterpriseIncidentUpdateWorkflow<
     owner
   });
 
-  const state = await input.dependencies.updateState((stateToUpdate) => ({
-    ...stateToUpdate,
-    snapshot: applyEnterpriseIncidentSnapshotPatch({
-      incidentId: input.request.id,
-      nextIncident,
-      now,
-      previousIncident: incident,
-      snapshot: stateToUpdate.snapshot
-    }),
-    auditLog: [
-      ...(runbookStepUpdated
-        ? [
-            input.dependencies.createAuditLogEntry(
-              input.actor,
-              "incident.runbook_step.updated",
-              "enterprise_incident",
-              input.request.id,
-              enterpriseIncidentRunbookAuditMetadata(input.request)
-            )
-          ]
-        : []),
-      input.dependencies.createAuditLogEntry(
-        input.actor,
-        "incident.updated",
-        "enterprise_incident",
-        input.request.id,
-        enterpriseIncidentUpdateAuditMetadata(nextIncident)
-      ),
-      ...stateToUpdate.auditLog
-    ]
-  }));
+  const state = await input.dependencies.updateState((stateToUpdate) => {
+    const liveSnapshot = input.baseSnapshot ?? stateToUpdate.snapshot;
+
+    return {
+      ...stateToUpdate,
+      snapshot: applyEnterpriseIncidentSnapshotPatch({
+        incidentId: input.request.id,
+        nextIncident,
+        now,
+        previousIncident: incident,
+        snapshot: liveSnapshot
+      }),
+      auditLog: [
+        ...(runbookStepUpdated
+          ? [
+              input.dependencies.createAuditLogEntry(
+                input.actor,
+                "incident.runbook_step.updated",
+                "enterprise_incident",
+                input.request.id,
+                enterpriseIncidentRunbookAuditMetadata(input.request)
+              )
+            ]
+          : []),
+        input.dependencies.createAuditLogEntry(
+          input.actor,
+          "incident.updated",
+          "enterprise_incident",
+          input.request.id,
+          enterpriseIncidentUpdateAuditMetadata(nextIncident)
+        ),
+        ...stateToUpdate.auditLog
+      ]
+    };
+  });
   const savedIncident =
     state.snapshot.enterpriseIncidents.find((item) => item.id === input.request.id) ?? nextIncident;
 

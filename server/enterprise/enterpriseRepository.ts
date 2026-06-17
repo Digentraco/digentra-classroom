@@ -428,10 +428,12 @@ export async function hardenEnterpriseAiSafetyReadiness(
 
 export async function reviewLaunchWorkOrderSla(
   input: ReviewLaunchWorkOrderSlaInput,
-  actor: EnterpriseActor
+  actor: EnterpriseActor,
+  baseSnapshot?: EnterpriseSnapshot
 ): Promise<LaunchWorkOrderSlaReviewResult> {
   const result = await runLaunchWorkOrderSlaReviewWorkflow({
     actor,
+    baseSnapshot,
     dependencies: {
       assertTenantScoped,
       createAuditLogEntry,
@@ -446,10 +448,12 @@ export async function reviewLaunchWorkOrderSla(
 
 export async function runLaunchSlaMonitor(
   input: RunLaunchSlaMonitorInput,
-  actor: EnterpriseActor
+  actor: EnterpriseActor,
+  baseSnapshot?: EnterpriseSnapshot
 ): Promise<LaunchSlaMonitorRunResult> {
   const result = await runLaunchSlaMonitorWorkflow({
     actor,
+    baseSnapshot,
     dependencies: {
       assertTenantScoped,
       createAuditLogEntry,
@@ -465,10 +469,12 @@ export async function runLaunchSlaMonitor(
 
 export async function createEnterpriseIncident(
   input: CreateEnterpriseIncidentInput,
-  actor: EnterpriseActor
+  actor: EnterpriseActor,
+  baseSnapshot?: EnterpriseSnapshot
 ): Promise<EnterpriseIncidentMutationResult> {
   const result = await runEnterpriseIncidentCreationWorkflow({
     actor,
+    baseSnapshot,
     dependencies: {
       assertTenantScoped,
       createAuditLogEntry,
@@ -483,10 +489,12 @@ export async function createEnterpriseIncident(
 
 export async function updateEnterpriseIncident(
   input: UpdateEnterpriseIncidentInput,
-  actor: EnterpriseActor
+  actor: EnterpriseActor,
+  baseSnapshot?: EnterpriseSnapshot
 ): Promise<EnterpriseIncidentMutationResult> {
   const result = await runEnterpriseIncidentUpdateWorkflow({
     actor,
+    baseSnapshot,
     dependencies: {
       assertTenantScoped,
       createAuditLogEntry,

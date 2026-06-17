@@ -59,7 +59,11 @@ export function registerEnterpriseLaunchOperationsRoutes(app: Express) {
   
       response.json({
         success: true,
-        result: await reviewLaunchWorkOrderSla(parsed.data as ReviewLaunchWorkOrderSlaInput, actor)
+        result: await reviewLaunchWorkOrderSla(
+          parsed.data as ReviewLaunchWorkOrderSlaInput,
+          actor,
+          snapshot
+        )
       });
     } catch (error) {
       sendRouteError(response, error);
@@ -80,7 +84,11 @@ export function registerEnterpriseLaunchOperationsRoutes(app: Express) {
   
       response.json({
         success: true,
-        result: await runLaunchSlaMonitor(parsed.data as RunLaunchSlaMonitorInput, actor)
+        result: await runLaunchSlaMonitor(
+          parsed.data as RunLaunchSlaMonitorInput,
+          actor,
+          snapshot
+        )
       });
     } catch (error) {
       sendRouteError(response, error);
@@ -115,7 +123,11 @@ export function registerEnterpriseLaunchOperationsRoutes(app: Express) {
   
       response.status(201).json({
         success: true,
-        result: await createEnterpriseIncident(parsed.data as CreateEnterpriseIncidentInput, actor)
+        result: await createEnterpriseIncident(
+          parsed.data as CreateEnterpriseIncidentInput,
+          actor,
+          snapshot
+        )
       });
     } catch (error) {
       sendRouteError(response, error);
@@ -139,7 +151,11 @@ export function registerEnterpriseLaunchOperationsRoutes(app: Express) {
   
       response.json({
         success: true,
-        result: await updateEnterpriseIncident(parsed.data as UpdateEnterpriseIncidentInput, actor)
+        result: await updateEnterpriseIncident(
+          parsed.data as UpdateEnterpriseIncidentInput,
+          actor,
+          snapshot
+        )
       });
     } catch (error) {
       sendRouteError(response, error);

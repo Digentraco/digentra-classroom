@@ -1,8 +1,12 @@
 import type { Express, Request, Response } from "express";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  createEnterpriseIncident,
   getEnterpriseSnapshot,
+  reviewLaunchWorkOrderSla,
   reviewTenantHealth,
+  runLaunchSlaMonitor,
+  updateEnterpriseIncident,
   updateCustomerSuccessMilestone
 } from "../enterprise/enterpriseRepository";
 import { getEnterpriseActorWithPermission } from "../enterprise/authorization";
@@ -158,5 +162,93 @@ describe("enterprise launch operations routes", () => {
       success: true,
       snapshot
     });
+  });
+
+  it("passes the authoritative route snapshot into launch SLA workflows", async () => {
+    vi.mocked(reviewLaunchWorkOrderSla).mockResolvedValue({ snapshot } as never);
+    vi.mocked(runLaunchSlaMonitor).mockResolvedValue({ snapshot } as never);
+    const reviewHandler = createRegisteredPostHandler(
+      "/api/enterprise/launch-work-orders/sla-review"
+    );
+    const reviewRequest = createMockRequest({
+      dueSoonHours: 24,
+      escalateOverdueHours: 96,
+      note: "Review launch SLA."
+    });
+    await reviewHandler(reviewRequest, createMockResponse(reviewRequest).response);
+
+    const monitorHandler = createRegisteredPostHandler(
+      "/api/enterprise/launch-work-orders/sla-monitor"
+    );
+    const monitorRequest = createMockRequest({
+      note: "Run launch monitor.",
+      trigger: "manual"
+    });
+    await monitorHandler(monitorRequest, createMockResponse(monitorRequest).response);
+
+    expect(reviewLaunchWorkOrderSla).toHaveBeenCalledWith(
+      {
+        dueSoonHours: 24,
+        escalateOverdueHours: 96,
+        note: "Review launch SLA."
+      },
+      actor,
+      snapshot
+    );
+    expect(runLaunchSlaMonitor).toHaveBeenCalledWith(
+      {
+        note: "Run launch monitor.",
+        trigger: "manual"
+      },
+      actor,
+      snapshot
+    );
+  });
+
+  it("passes the authoritative route snapshot into incident mutations", async () => {
+    vi.mocked(createEnterpriseIncident).mockResolvedValue({ snapshot } as never);
+    vi.mocked(updateEnterpriseIncident).mockResolvedValue({ snapshot } as never);
+    const createHandler = createRegisteredPostHandler("/api/enterprise/incidents");
+    const createRequest = createMockRequest({
+      category: "availability",
+      createWorkOrder: true,
+      description: "Roster sync delay is blocking launch readiness.",
+      severity: "sev3",
+      title: "Roster sync delay"
+    });
+    const { response, status } = createMockResponse(createRequest);
+    await createHandler(createRequest, response);
+
+    const updateHandler = createRegisteredPatchHandler("/api/enterprise/incidents/:incidentId");
+    const updateRequest = createMockRequest(
+      {
+        note: "Resolved during launch standup.",
+        status: "resolved"
+      },
+      { incidentId: "incident_unit" }
+    );
+    await updateHandler(updateRequest, createMockResponse(updateRequest).response);
+
+    expect(status).toHaveBeenCalledWith(201);
+    expect(createEnterpriseIncident).toHaveBeenCalledWith(
+      {
+        category: "availability",
+        createWorkOrder: true,
+        description: "Roster sync delay is blocking launch readiness.",
+        severity: "sev3",
+        title: "Roster sync delay"
+      },
+      actor,
+      snapshot
+    );
+    expect(updateEnterpriseIncident).toHaveBeenCalledWith(
+      {
+        id: "incident_unit",
+        note: "Resolved during launch standup.",
+        status: "resolved"
+      },
+      actor,
+      snapshot
+    );
   });
 });

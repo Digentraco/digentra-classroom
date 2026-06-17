@@ -267,11 +267,13 @@ export async function runLaunchWorkOrderSlaReviewWorkflow<
   Actor extends LaunchOperationsActor
 >(input: {
   actor: Actor;
+  baseSnapshot?: EnterpriseSnapshot;
   dependencies: LaunchWorkOrderSlaReviewWorkflowDependencies<Actor>;
   request: ReviewLaunchWorkOrderSlaInput;
 }): Promise<LaunchWorkOrderSlaReviewResult> {
   const currentState = await input.dependencies.loadState();
-  input.dependencies.assertTenantScoped(input.actor, currentState.snapshot.tenant.id);
+  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  input.dependencies.assertTenantScoped(input.actor, baselineSnapshot.tenant.id);
 
   const now = input.dependencies.nowMs?.() ?? Date.now();
   const reviewedAt = new Date(now).toISOString();
@@ -280,10 +282,11 @@ export async function runLaunchWorkOrderSlaReviewWorkflow<
   let notificationsCreated = 0;
 
   const state = await input.dependencies.updateState((stateToUpdate) => {
-    input.dependencies.assertTenantScoped(input.actor, stateToUpdate.snapshot.tenant.id);
+    const liveSnapshot = input.baseSnapshot ?? stateToUpdate.snapshot;
+    input.dependencies.assertTenantScoped(input.actor, liveSnapshot.tenant.id);
 
     const policy = normalizeLaunchOperationsPolicy(
-      stateToUpdate.snapshot.launchOperationsPolicy
+      liveSnapshot.launchOperationsPolicy
     );
     const dueSoonHours = input.request.dueSoonHours ?? policy.dueSoonHours;
     const escalateOverdueHours =
@@ -291,7 +294,7 @@ export async function runLaunchWorkOrderSlaReviewWorkflow<
     const review = applyLaunchWorkOrderSlaReview({
       actor: input.actor,
       isVisibleToActor: (workOrder) =>
-        isLaunchWorkOrderVisibleToActor(stateToUpdate.snapshot, input.actor, workOrder),
+        isLaunchWorkOrderVisibleToActor(liveSnapshot, input.actor, workOrder),
       nowMs: now,
       policy,
       request: {
@@ -300,7 +303,7 @@ export async function runLaunchWorkOrderSlaReviewWorkflow<
         escalateOverdueHours
       },
       reviewedAt,
-      snapshot: stateToUpdate.snapshot
+      snapshot: liveSnapshot
     });
     eventsCreated = review.eventsCreated;
     escalated = review.escalated;
@@ -314,7 +317,7 @@ export async function runLaunchWorkOrderSlaReviewWorkflow<
           input.actor,
           "launch.work_order.sla_reviewed",
           "enterprise",
-          stateToUpdate.snapshot.tenant.id,
+          liveSnapshot.tenant.id,
           launchWorkOrderSlaReviewAuditMetadata({
             dueSoonHours,
             escalateOverdueHours,
@@ -414,7 +417,8 @@ export interface LaunchSlaMonitorWorkflowDependencies<
   loadState: () => Promise<EnterpriseStateFile>;
   reviewLaunchWorkOrderSla: (
     request: LaunchSlaMonitorReviewRequest,
-    actor: Actor
+    actor: Actor,
+    baseSnapshot?: EnterpriseSnapshot
   ) => Promise<LaunchWorkOrderSlaReviewResult>;
   updateState: (
     mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
@@ -429,20 +433,23 @@ type LaunchSlaMonitorReviewRequest = {
 
 export async function runLaunchSlaMonitorWorkflow<Actor extends LaunchOperationsActor>(input: {
   actor: Actor;
+  baseSnapshot?: EnterpriseSnapshot;
   dependencies: LaunchSlaMonitorWorkflowDependencies<Actor>;
   request: RunLaunchSlaMonitorInput;
 }): Promise<LaunchSlaMonitorRunResult> {
   const currentState = await input.dependencies.loadState();
-  input.dependencies.assertTenantScoped(input.actor, currentState.snapshot.tenant.id);
+  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  input.dependencies.assertTenantScoped(input.actor, baselineSnapshot.tenant.id);
 
   const trigger = input.request.trigger ?? "manual";
-  const policy = normalizeLaunchOperationsPolicy(currentState.snapshot.launchOperationsPolicy);
+  const policy = normalizeLaunchOperationsPolicy(baselineSnapshot.launchOperationsPolicy);
   const note = input.request.note?.trim() || undefined;
   const createdAt = new Date().toISOString();
   let digest: LaunchSlaMonitorDigest;
+  let digestSnapshot = baselineSnapshot;
 
   if (trigger === "scheduled" && !policy.autoReviewEnabled) {
-    const queue = buildLaunchWorkOrderQueueSummary(currentState.snapshot, input.actor);
+    const queue = buildLaunchWorkOrderQueueSummary(baselineSnapshot, input.actor);
     digest = buildLaunchSlaMonitorDigest({
       actor: input.actor,
       trigger,
@@ -462,8 +469,10 @@ export async function runLaunchSlaMonitorWorkflow<Actor extends LaunchOperations
         escalateOverdueHours: policy.escalateOverdueHours,
         note: note ?? "Launch SLA monitor reviewed work orders."
       },
-      input.actor
+      input.actor,
+      baselineSnapshot
     );
+    digestSnapshot = reviewResult.snapshot;
     digest = buildLaunchSlaMonitorDigest({
       actor: input.actor,
       trigger,
@@ -478,20 +487,24 @@ export async function runLaunchSlaMonitorWorkflow<Actor extends LaunchOperations
     });
   }
 
-  const state = await input.dependencies.updateState((stateToUpdate) => ({
-    ...stateToUpdate,
-    snapshot: applyLaunchSlaMonitorDigestSnapshotPatch(stateToUpdate.snapshot, digest),
-    auditLog: [
-      input.dependencies.createAuditLogEntry(
-        input.actor,
-        "launch.sla_monitor.run",
-        "enterprise",
-        stateToUpdate.snapshot.tenant.id,
-        launchSlaMonitorRunAuditMetadata(digest)
-      ),
-      ...stateToUpdate.auditLog
-    ]
-  }));
+  const state = await input.dependencies.updateState((stateToUpdate) => {
+    const liveSnapshot = digestSnapshot ?? stateToUpdate.snapshot;
+
+    return {
+      ...stateToUpdate,
+      snapshot: applyLaunchSlaMonitorDigestSnapshotPatch(liveSnapshot, digest),
+      auditLog: [
+        input.dependencies.createAuditLogEntry(
+          input.actor,
+          "launch.sla_monitor.run",
+          "enterprise",
+          liveSnapshot.tenant.id,
+          launchSlaMonitorRunAuditMetadata(digest)
+        ),
+        ...stateToUpdate.auditLog
+      ]
+    };
+  });
 
   return {
     snapshot: state.snapshot,

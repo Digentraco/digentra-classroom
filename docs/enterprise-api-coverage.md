@@ -57,8 +57,8 @@ Generated from `server/api` route registrations and enterprise/resource client c
 | GET | `/api/enterprise/curriculum/coverage` | `getApiEnterpriseCurriculumCoverage` | Learning Operations | 1 | `server/api/enterpriseOverviewRoutes.ts:163` |
 | POST | `/api/enterprise/curriculum/standards` | `postApiEnterpriseCurriculumStandards` | Learning Operations | 1 | `server/api/enterpriseOverviewRoutes.ts:177` |
 | PATCH | `/api/enterprise/curriculum/standards/:id` | `patchApiEnterpriseCurriculumStandardsById` | Learning Operations | 1 | `server/api/enterpriseOverviewRoutes.ts:202` |
-| POST | `/api/enterprise/customer-success/health-review` | `postApiEnterpriseCustomerSuccessHealthReview` | Launch Operations | 1 | `server/api/enterpriseLaunchOperationsRoutes.ts:177` |
-| PATCH | `/api/enterprise/customer-success/milestones/:id` | `patchApiEnterpriseCustomerSuccessMilestonesById` | Launch Operations | 1 | `server/api/enterpriseLaunchOperationsRoutes.ts:191` |
+| POST | `/api/enterprise/customer-success/health-review` | `postApiEnterpriseCustomerSuccessHealthReview` | Launch Operations | 1 | `server/api/enterpriseLaunchOperationsRoutes.ts:193` |
+| PATCH | `/api/enterprise/customer-success/milestones/:id` | `patchApiEnterpriseCustomerSuccessMilestonesById` | Launch Operations | 1 | `server/api/enterpriseLaunchOperationsRoutes.ts:207` |
 | POST | `/api/enterprise/data-governance/exports` | `postApiEnterpriseDataGovernanceExports` | Security and Governance | 1 | `server/api/enterpriseDataGovernanceRoutes.ts:28` |
 | POST | `/api/enterprise/data-governance/retention-runs` | `postApiEnterpriseDataGovernanceRetentionRuns` | Security and Governance | 1 | `server/api/enterpriseDataGovernanceRoutes.ts:53` |
 | POST | `/api/enterprise/data-governance/subject-requests` | `postApiEnterpriseDataGovernanceSubjectRequests` | Security and Governance | 1 | `server/api/enterpriseDataGovernanceRoutes.ts:78` |
@@ -74,15 +74,15 @@ Generated from `server/api` route registrations and enterprise/resource client c
 | GET | `/api/enterprise/implementation/launch-evidence` | `getApiEnterpriseImplementationLaunchEvidence` | Launch Operations | 1 | `server/api/enterpriseOverviewRoutes.ts:244` |
 | POST | `/api/enterprise/implementation/launch-readiness-hardening` | `postApiEnterpriseImplementationLaunchReadinessHardening` | Launch Operations | 1 | `server/api/enterpriseOverviewRoutes.ts:272` |
 | POST | `/api/enterprise/implementation/sign-off` | `postApiEnterpriseImplementationSignOff` | Launch Operations | 1 | `server/api/enterpriseOverviewRoutes.ts:397` |
-| GET | `/api/enterprise/incidents` | `getApiEnterpriseIncidents` | Launch Operations | 2 | `server/api/enterpriseLaunchOperationsRoutes.ts:90` |
-| POST | `/api/enterprise/incidents` | `postApiEnterpriseIncidents` | Launch Operations | 0 | `server/api/enterpriseLaunchOperationsRoutes.ts:104` |
-| PATCH | `/api/enterprise/incidents/:incidentId` | `patchApiEnterpriseIncidentsByIncidentId` | Launch Operations | 1 | `server/api/enterpriseLaunchOperationsRoutes.ts:125` |
+| GET | `/api/enterprise/incidents` | `getApiEnterpriseIncidents` | Launch Operations | 2 | `server/api/enterpriseLaunchOperationsRoutes.ts:98` |
+| POST | `/api/enterprise/incidents` | `postApiEnterpriseIncidents` | Launch Operations | 0 | `server/api/enterpriseLaunchOperationsRoutes.ts:112` |
+| PATCH | `/api/enterprise/incidents/:incidentId` | `patchApiEnterpriseIncidentsByIncidentId` | Launch Operations | 1 | `server/api/enterpriseLaunchOperationsRoutes.ts:137` |
 | POST | `/api/enterprise/invitations` | `postApiEnterpriseInvitations` | Identity and Access | 1 | `server/api/enterpriseIdentityAccessRoutes.ts:244` |
 | POST | `/api/enterprise/invitations/:id/revoke` | `postApiEnterpriseInvitationsByIdRevoke` | Identity and Access | 1 | `server/api/enterpriseIdentityAccessRoutes.ts:269` |
 | PATCH | `/api/enterprise/launch-operations-policy` | `patchApiEnterpriseLaunchOperationsPolicy` | Launch Operations | 1 | `server/api/enterpriseGovernanceRoutes.ts:277` |
 | GET | `/api/enterprise/launch-work-orders` | `getApiEnterpriseLaunchWorkOrders` | Launch Operations | 1 | `server/api/enterpriseLaunchOperationsRoutes.ts:34` |
-| PATCH | `/api/enterprise/launch-work-orders/:id` | `patchApiEnterpriseLaunchWorkOrdersById` | Launch Operations | 3 | `server/api/enterpriseLaunchOperationsRoutes.ts:149` |
-| POST | `/api/enterprise/launch-work-orders/sla-monitor` | `postApiEnterpriseLaunchWorkOrdersSlaMonitor` | Launch Operations | 0 | `server/api/enterpriseLaunchOperationsRoutes.ts:69` |
+| PATCH | `/api/enterprise/launch-work-orders/:id` | `patchApiEnterpriseLaunchWorkOrdersById` | Launch Operations | 3 | `server/api/enterpriseLaunchOperationsRoutes.ts:165` |
+| POST | `/api/enterprise/launch-work-orders/sla-monitor` | `postApiEnterpriseLaunchWorkOrdersSlaMonitor` | Launch Operations | 0 | `server/api/enterpriseLaunchOperationsRoutes.ts:73` |
 | POST | `/api/enterprise/launch-work-orders/sla-review` | `postApiEnterpriseLaunchWorkOrdersSlaReview` | Launch Operations | 0 | `server/api/enterpriseLaunchOperationsRoutes.ts:48` |
 | GET | `/api/enterprise/legal-privacy` | `getApiEnterpriseLegalPrivacy` | Security and Governance | 1 | `server/api/enterpriseLearningOperationsRoutes.ts:272` |
 | GET | `/api/enterprise/lms-sync-queue` | `getApiEnterpriseLmsSyncQueue` | Learning Operations | 1 | `server/api/enterpriseLearningOperationsRoutes.ts:166` |

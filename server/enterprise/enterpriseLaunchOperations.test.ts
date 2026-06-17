@@ -483,7 +483,10 @@ describe("enterprise launch operations", () => {
         escalateOverdueHours: 48,
         note: "Monitor now"
       },
-      workflowActor
+      workflowActor,
+      expect.objectContaining({
+        tenant: expect.objectContaining({ id: "tenant_unit" })
+      })
     );
     expect(result.digest).toMatchObject({
       status: "completed",
@@ -500,6 +503,85 @@ describe("enterprise launch operations", () => {
         trigger: "manual"
       }
     });
+  });
+
+  it("runs launch SLA monitor from the authoritative base snapshot when file state is stale", async () => {
+    const workflowActor: LaunchOperationsActor = {
+      id: "owner",
+      name: "Owner",
+      organizationUnitId: undefined,
+      roles: ["owner"],
+      tenantId: "tenant_unit"
+    };
+    const baseSnapshot = {
+      ...snapshotFixture(),
+      launchSlaDigests: []
+    } as EnterpriseSnapshot;
+    let state: EnterpriseStateFile = {
+      auditLog: [],
+      schemaVersion: 1,
+      snapshot: {
+        ...snapshotFixture(),
+        launchSlaDigests: [],
+        launchWorkOrders: [],
+        tenant: {
+          id: "stale_tenant"
+        }
+      } as unknown as EnterpriseSnapshot,
+      updatedAt: now.toISOString()
+    };
+    const reviewLaunchWorkOrderSla = vi.fn(
+      async (
+        _request: unknown,
+        _actor: LaunchOperationsActor,
+        childBaseSnapshot?: EnterpriseSnapshot
+      ): Promise<LaunchWorkOrderSlaReviewResult> => {
+        expect(childBaseSnapshot).toBe(baseSnapshot);
+
+        return {
+          snapshot: baseSnapshot,
+          queue: buildLaunchWorkOrderQueueSummary(baseSnapshot, workflowActor),
+          reviewedAt: now.toISOString(),
+          eventsCreated: 1,
+          notificationsCreated: 1,
+          escalated: 0
+        };
+      }
+    );
+
+    const result = await runLaunchSlaMonitorWorkflow({
+      actor: workflowActor,
+      baseSnapshot,
+      dependencies: {
+        assertTenantScoped: (actor, tenantId) => {
+          expect(actor).toBe(workflowActor);
+          expect(tenantId).toBe("tenant_unit");
+        },
+        createAuditLogEntry: (actor, action, entityType, entityId, metadata): AuditLogEntry => ({
+          action,
+          actorId: actor.id,
+          actorName: actor.name,
+          actorRoles: actor.roles,
+          createdAt: now.toISOString(),
+          entityId,
+          entityType,
+          id: "audit_launch_monitor_base_snapshot",
+          metadata,
+          tenantId: actor.tenantId
+        }),
+        loadState: async () => state,
+        reviewLaunchWorkOrderSla,
+        updateState: async (mutator) => {
+          state = mutator(state);
+          return state;
+        }
+      },
+      request: { trigger: "manual" }
+    });
+
+    expect(result.snapshot.tenant.id).toBe("tenant_unit");
+    expect(state.snapshot.launchWorkOrders).toHaveLength(baseSnapshot.launchWorkOrders.length);
+    expect(state.snapshot.launchSlaDigests[0]).toBe(result.digest);
   });
 
   it("runs launch work-order SLA review workflow with audit and scoped visibility", async () => {
@@ -583,6 +665,71 @@ describe("enterprise launch operations", () => {
         notificationsCreated: 2
       }
     });
+  });
+
+  it("runs launch work-order SLA review from the authoritative base snapshot when file state is stale", async () => {
+    const workflowActor: LaunchOperationsActor = {
+      id: "actor_school_a",
+      name: "School A Admin",
+      organizationUnitId: "school_a",
+      roles: ["school_admin"],
+      tenantId: "tenant_unit"
+    };
+    const baseSnapshot = {
+      ...snapshotFixture(),
+      adminNotifications: []
+    } as EnterpriseSnapshot;
+    let state: EnterpriseStateFile = {
+      auditLog: [],
+      schemaVersion: 1,
+      snapshot: {
+        ...snapshotFixture(),
+        adminNotifications: [],
+        launchWorkOrders: [],
+        tenant: {
+          id: "stale_tenant"
+        }
+      } as unknown as EnterpriseSnapshot,
+      updatedAt: now.toISOString()
+    };
+
+    const result = await runLaunchWorkOrderSlaReviewWorkflow({
+      actor: workflowActor,
+      baseSnapshot,
+      dependencies: {
+        assertTenantScoped: (actor, tenantId) => {
+          expect(actor).toBe(workflowActor);
+          expect(tenantId).toBe("tenant_unit");
+        },
+        createAuditLogEntry: (actor, action, entityType, entityId, metadata): AuditLogEntry => ({
+          action,
+          actorId: actor.id,
+          actorName: actor.name,
+          actorRoles: actor.roles,
+          createdAt: now.toISOString(),
+          entityId,
+          entityType,
+          id: "audit_launch_sla_review_base_snapshot",
+          metadata,
+          tenantId: actor.tenantId
+        }),
+        loadState: async () => state,
+        nowMs: () => now.getTime(),
+        updateState: async (mutator) => {
+          state = mutator(state);
+          return state;
+        }
+      },
+      request: {
+        note: "Base snapshot SLA review"
+      }
+    });
+
+    expect(result.snapshot.tenant.id).toBe("tenant_unit");
+    expect(result.snapshot.launchWorkOrders.find((item) => item.id === "open_due_soon")).toMatchObject({
+      slaStatus: "due_soon"
+    });
+    expect(state.snapshot.launchWorkOrders).toHaveLength(baseSnapshot.launchWorkOrders.length);
   });
 
   it("skips scheduled launch SLA monitor workflow when auto review is paused", async () => {
