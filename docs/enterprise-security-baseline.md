@@ -65,6 +65,7 @@ ledger because they are ignored build artifacts.
 | `bcfe9ee` | Database data governance | Added static and rollback-only PostgreSQL lifecycle gates for data exports, retention runs, and data subject requests. |
 | `70728a1` | Database performance | Added concurrent partial indexes plus static and rollback-only live performance gates for critical tenant queries. |
 | `0aa19d7` | Backend authorization | Added the object-level authorization contract gate for critical mutation workflows and wired it into production readiness. |
+| `6814061` | Backend webhooks | Added fal.ai and IdP webhook replay defense plus the production readiness contract gate. |
 
 ## Release Gates
 
