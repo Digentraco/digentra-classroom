@@ -3,6 +3,7 @@ import { defaultResourceInput } from "../../src/features/resource-generation/opt
 import type {
   AuditAction,
   AuditLogEntry,
+  CompliancePolicyRule,
   EnterpriseRole,
   EnterpriseSnapshot
 } from "../../src/features/enterprise/types";
@@ -72,6 +73,46 @@ describe("enterprise AI policy preflight", () => {
     expect(result.decision.ruleIds).toContain("copyright.permission_review");
   });
 
+  it("applies tenant AI generation policy rules to reviewable preflight findings", () => {
+    const snapshot = {
+      ...(enterpriseSnapshot as EnterpriseSnapshot),
+      compliancePolicies: [
+        {
+          id: "policy_ai_generation_preflight",
+          tenantId: "tenant_northview",
+          name: "AI generation preflight guard",
+          description: "Unit-test AI generation guard.",
+          action: "resource.generate",
+          effect: "block",
+          status: "enabled",
+          severity: "critical"
+        }
+      ] satisfies CompliancePolicyRule[]
+    };
+    const result = buildAiGenerationPolicyPreflightDecision(
+      {
+        ...defaultResourceInput,
+        topic: "Map"
+      },
+      actor,
+      {
+        snapshot
+      }
+    );
+
+    expect(result.decision).toMatchObject({
+      effect: "block",
+      allowed: false,
+      requiresApproval: false
+    });
+    expect(result.decision.ruleIds).toEqual(
+      expect.arrayContaining(["topic.too_short", "policy_ai_generation_preflight"])
+    );
+    expect(result.decision.reasons).toContain(
+      "Tenant policy \"AI generation preflight guard\" is active for AI generation preflight."
+    );
+  });
+
   it("records blocked preflight decisions with policy violations and audit metadata", async () => {
     let state: EnterpriseStateFile = {
       auditLog: [],
@@ -111,6 +152,7 @@ describe("enterprise AI policy preflight", () => {
     expect(result.snapshot.policyDecisions[0]?.id).toBe(result.decision.id);
     expect(result.snapshot.policyViolations[0]).toMatchObject({
       decisionId: result.decision.id,
+      severity: "critical",
       status: "open"
     });
     expect(state.auditLog[0]).toMatchObject({
@@ -119,6 +161,7 @@ describe("enterprise AI policy preflight", () => {
       metadata: {
         action: "resource.generate",
         effect: "block",
+        policyRuleIds: "policy_ai_generation_preflight",
         workflow: "ai.generation.preflight"
       }
     });

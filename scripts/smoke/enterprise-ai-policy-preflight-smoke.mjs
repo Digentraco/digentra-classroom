@@ -10,6 +10,8 @@ function hasPostgresPolicyPreflightConfig() {
   return process.env.ENTERPRISE_STATE_BACKEND === "postgres" && Boolean(process.env.DATABASE_URL);
 }
 
+const aiPreflightPolicyId = "policy_ai_generation_preflight";
+
 function resourceInput(topic) {
   return {
     resourceType: "worksheet",
@@ -71,6 +73,35 @@ async function upsertDemoModelAndCredential(api) {
   assert(credential.status === 200, `Provider credential upsert expected 200, got ${credential.status}.`);
 }
 
+async function assertAiPreflightPolicyExists(api) {
+  const snapshot = await request(api.baseUrl, "/api/enterprise/snapshot", {
+    requestPrefix: "ai_policy_preflight_smoke"
+  });
+  assert(snapshot.status === 200, `Enterprise snapshot expected 200, got ${snapshot.status}.`);
+  const policy = snapshot.payload.snapshot?.compliancePolicies?.find(
+    (item) => item.id === aiPreflightPolicyId
+  );
+  assert(
+    policy,
+    "AI generation preflight compliance policy was not present. Run db:verify:live or import the enterprise seed state."
+  );
+}
+
+async function updateAiPreflightPolicy(api, input) {
+  const response = await request(
+    api.baseUrl,
+    `/api/enterprise/compliance/policies/${encodeURIComponent(aiPreflightPolicyId)}`,
+    {
+      method: "PATCH",
+      body: input,
+      requestPrefix: "ai_policy_preflight_smoke"
+    }
+  );
+  assert(response.status === 200, `AI preflight policy update expected 200, got ${response.status}.`);
+
+  return response;
+}
+
 async function main() {
   if (!hasPostgresPolicyPreflightConfig()) {
     printSmokeResult({
@@ -91,8 +122,68 @@ async function main() {
 
   try {
     await upsertDemoModelAndCredential(api);
+    await assertAiPreflightPolicyExists(api);
 
     const marker = Date.now();
+    await updateAiPreflightPolicy(api, {
+      effect: "block",
+      severity: "critical",
+      status: "enabled"
+    });
+    const policyBlockedRequestId = `ai_policy_preflight_rule_block_${marker}`;
+    const policyBlocked = await request(api.baseUrl, "/api/generate-resource", {
+      method: "POST",
+      body: resourceInput("Map"),
+      headers: {
+        "x-digentra-request-id": policyBlockedRequestId
+      },
+      requestPrefix: "ai_policy_preflight_smoke"
+    });
+    assert(policyBlocked.status === 409, `Policy-controlled short topic expected 409, got ${policyBlocked.status}.`);
+
+    const policyBlockedDecisions = await request(api.baseUrl, "/api/enterprise/ai/policy-decisions?limit=50", {
+      requestPrefix: "ai_policy_preflight_smoke"
+    });
+    const policyBlockedDecision = policyBlockedDecisions.payload.policyDecisions.find(
+      (decision) => decision.requestId === policyBlockedRequestId
+    );
+    assert(policyBlockedDecision, "Policy-controlled blocked preflight decision was not persisted.");
+    assert(policyBlockedDecision.effect === "block", "Policy-controlled decision did not persist block effect.");
+    assert(
+      policyBlockedDecision.ruleIds.includes(aiPreflightPolicyId),
+      "Policy-controlled decision did not retain the AI generation preflight policy rule id."
+    );
+
+    await updateAiPreflightPolicy(api, {
+      effect: "allow",
+      severity: "info",
+      status: "enabled"
+    });
+    const policyAllowedRequestId = `ai_policy_preflight_rule_allow_${marker}`;
+    const policyAllowed = await request(api.baseUrl, "/api/generate-resource", {
+      method: "POST",
+      body: resourceInput("Map"),
+      headers: {
+        "x-digentra-request-id": policyAllowedRequestId
+      },
+      requestPrefix: "ai_policy_preflight_smoke"
+    });
+    assert(policyAllowed.status === 200, `Policy-controlled short topic expected 200, got ${policyAllowed.status}.`);
+    const policyAllowedDecisions = await request(api.baseUrl, "/api/enterprise/ai/policy-decisions?limit=50", {
+      requestPrefix: "ai_policy_preflight_smoke"
+    });
+    const policyAllowedDecision = policyAllowedDecisions.payload.policyDecisions.find(
+      (decision) => decision.requestId === policyAllowedRequestId
+    );
+    assert(policyAllowedDecision, "Policy-controlled allowed preflight decision was not persisted.");
+    assert(policyAllowedDecision.effect === "allow", "Policy-controlled decision did not persist allow effect.");
+
+    await updateAiPreflightPolicy(api, {
+      effect: "require_approval",
+      severity: "critical",
+      status: "enabled"
+    });
+
     const blockedTopic = `Copy verbatim textbook chapter policy smoke ${marker}`;
     const blockedRequestId = `ai_policy_preflight_blocked_${marker}`;
     const blocked = await request(api.baseUrl, "/api/generate-resource", {
@@ -174,9 +265,16 @@ async function main() {
       aiPolicyPreflight: "verified",
       allowedPolicyDecisionId: allowedDecision.id,
       blockedPolicyDecisionId: blockedDecision.id,
-      blockedRequestCreatedJob: false
+      blockedRequestCreatedJob: false,
+      policyControlledAllowedDecisionId: policyAllowedDecision.id,
+      policyControlledBlockedDecisionId: policyBlockedDecision.id
     });
   } finally {
+    await updateAiPreflightPolicy(api, {
+      effect: "require_approval",
+      severity: "critical",
+      status: "enabled"
+    }).catch(() => {});
     stopEnterpriseApi(api.serverProcess);
   }
 }

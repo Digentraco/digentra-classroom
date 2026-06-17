@@ -101,6 +101,9 @@ export function CompliancePolicyScreen() {
   const openViolations = snapshot.policyViolations.filter(
     (violation) => violation.status === "open"
   );
+  const aiGenerationPolicies = snapshot.compliancePolicies.filter(
+    (rule) => rule.action === "resource.generate"
+  );
   const filteredViolations = snapshot.policyViolations.filter(
     (violation) => violationFilter === "all" || violation.status === violationFilter
   );
@@ -262,6 +265,12 @@ export function CompliancePolicyScreen() {
           value={snapshot.policyDecisions.length}
           helper="Latest 500 retained"
           icon={<FileCheck2 size={18} color={colors.primaryDark} />}
+        />
+        <MetricCard
+          label="AI generation rules"
+          value={aiGenerationPolicies.length}
+          helper={`${aiGenerationPolicies.filter((rule) => rule.status === "enabled").length} enabled`}
+          icon={<ShieldAlert size={18} color={colors.primaryDark} />}
         />
       </View>
 

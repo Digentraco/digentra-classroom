@@ -4,6 +4,7 @@ import {
   buildEnterpriseOperationalSnapshotPatch,
   readEnterpriseOperationalRecordRows
 } from "./enterprisePostgresOperationalRecords";
+import { normalizeCompliancePolicies } from "./enterpriseRbacPolicyNormalization";
 import type {
   AccessReview,
   AccessReviewStatus,
@@ -1428,6 +1429,9 @@ export async function getPostgresEnterpriseSnapshot(
     const basePolicyDecisions = new Map(
       baseSnapshot.policyDecisions.map((decision) => [decision.id, decision])
     );
+    const operationalCompliancePolicies = Array.isArray(operationalSnapshotPatch.compliancePolicies)
+      ? operationalSnapshotPatch.compliancePolicies as EnterpriseSnapshot["compliancePolicies"]
+      : baseSnapshot.compliancePolicies;
     const resourcesByDatabaseId = new Map(
       resourceRows.map((row) => [row.id, mapResource(row)])
     );
@@ -1454,6 +1458,11 @@ export async function getPostgresEnterpriseSnapshot(
         "securityPolicy",
         baseSnapshot.securityPolicy
       ),
+      compliancePolicies: normalizeCompliancePolicies({
+        fallbackPolicies: baseSnapshot.compliancePolicies,
+        policies: operationalCompliancePolicies,
+        tenantId: tenantRow.external_key
+      }),
       sso: objectSetting(tenantSettings, "sso", baseSnapshot.sso),
       user: rootUser,
       organizationUnits: organizationUnitRows.map((row) =>

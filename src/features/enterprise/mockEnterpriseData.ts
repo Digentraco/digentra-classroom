@@ -1512,6 +1512,17 @@ export const enterpriseSnapshot: EnterpriseSnapshot = {
   ],
   compliancePolicies: [
     {
+      id: "policy_ai_generation_preflight",
+      name: "AI generation preflight guard",
+      description:
+        "Reviewable AI generation preflight findings follow tenant policy while critical safety, professional-advice, and copyright requests stay blocked.",
+      action: "resource.generate",
+      effect: "require_approval",
+      status: "enabled",
+      severity: "critical",
+      updatedAt: "2026-06-17T16:00:00.000Z"
+    },
+    {
       id: "policy_share_requires_review",
       name: "Review before school-wide sharing",
       description: "Resources must be curriculum-approved before school or district sharing.",
