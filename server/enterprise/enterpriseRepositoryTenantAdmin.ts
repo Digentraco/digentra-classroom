@@ -51,12 +51,13 @@ import {
   runSchoolBrandingUpdateWorkflow,
   runWorkspaceModeUpdateWorkflow
 } from "./enterpriseWorkspaceSettingsMutation";
+import { maybeMirrorTenantAdminSnapshotToPostgres } from "./enterprisePostgresTenantAdminWrites";
 
 export async function updateWorkspaceMode(
   mode: WorkspaceMode,
   actor: EnterpriseActor
 ): Promise<EnterpriseSnapshot> {
-  return runWorkspaceModeUpdateWorkflow({
+  const snapshot = await runWorkspaceModeUpdateWorkflow({
     actor,
     dependencies: {
       assertTenantScoped,
@@ -65,6 +66,7 @@ export async function updateWorkspaceMode(
     },
     mode
   });
+  return maybeMirrorTenantAdminSnapshotToPostgres(snapshot);
 }
 
 export async function updateSsoConfiguration(
@@ -117,7 +119,7 @@ export async function updateTenantSecurityPolicy(
   input: UpdateTenantSecurityInput,
   actor: EnterpriseActor
 ): Promise<EnterpriseSnapshot> {
-  return runTenantSecurityPolicyUpdateWorkflow({
+  const snapshot = await runTenantSecurityPolicyUpdateWorkflow({
     actor,
     dependencies: {
       createAuditLogEntry,
@@ -125,13 +127,14 @@ export async function updateTenantSecurityPolicy(
     },
     request: input
   });
+  return maybeMirrorTenantAdminSnapshotToPostgres(snapshot);
 }
 
 export async function updateTenantPlan(
   input: UpdateTenantPlanInput,
   actor: EnterpriseActor
 ): Promise<EnterpriseSnapshot> {
-  return runTenantPlanUpdateWorkflow({
+  const snapshot = await runTenantPlanUpdateWorkflow({
     actor,
     dependencies: {
       createAuditLogEntry,
@@ -140,13 +143,14 @@ export async function updateTenantPlan(
     },
     request: input
   });
+  return maybeMirrorTenantAdminSnapshotToPostgres(snapshot);
 }
 
 export async function updateSchoolBranding(
   input: UpdateSchoolBrandingInput,
   actor: EnterpriseActor
 ): Promise<EnterpriseSnapshot> {
-  return runSchoolBrandingUpdateWorkflow({
+  const snapshot = await runSchoolBrandingUpdateWorkflow({
     actor,
     dependencies: {
       assertTenantScoped,
@@ -155,13 +159,14 @@ export async function updateSchoolBranding(
     },
     request: input
   });
+  return maybeMirrorTenantAdminSnapshotToPostgres(snapshot);
 }
 
 export async function updateTenantExportPolicy(
   input: UpdateTenantExportPolicyInput,
   actor: EnterpriseActor
 ): Promise<EnterpriseSnapshot> {
-  return runTenantExportPolicyUpdateWorkflow({
+  const snapshot = await runTenantExportPolicyUpdateWorkflow({
     actor,
     dependencies: {
       assertTenantScoped,
@@ -170,6 +175,7 @@ export async function updateTenantExportPolicy(
     },
     request: input
   });
+  return maybeMirrorTenantAdminSnapshotToPostgres(snapshot);
 }
 
 export async function createOrganizationUnit(

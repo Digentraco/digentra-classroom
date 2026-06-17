@@ -18,6 +18,9 @@ in normal PostgreSQL first.
 - `ENTERPRISE_STATE_BACKEND=postgres` reads tenant, organization, user, role,
   session, and audit data from PostgreSQL while the remaining modules continue
   to fall back to the existing snapshot shape.
+- Tenant admin mutations for workspace mode, plan, branding, export policy, and
+  security policy mirror their resulting snapshot into PostgreSQL when the
+  Postgres backend is enabled.
 
 ## Migration Rules
 
