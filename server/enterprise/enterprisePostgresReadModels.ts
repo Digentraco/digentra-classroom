@@ -3,6 +3,9 @@ import { getPostgresPool, withPostgresTransaction } from "../db/pool";
 import type {
   AccessReview,
   AccessReviewStatus,
+  Assignment,
+  AssignmentDeliveryStatus,
+  AssignmentStatus,
   AuditAction,
   AuditLogEntry,
   BillingStatus,
@@ -13,20 +16,31 @@ import type {
   EnterpriseSession,
   EnterpriseSnapshot,
   EnterpriseUser,
+  MasteryBand,
   OrganizationUnit,
   OrganizationUnitStatus,
   OrganizationUnitType,
   SeatStatus,
   StudentAccount,
   StudentAccountStatus,
+  StudentSubmission,
+  StudentSubmissionStatus,
   TeacherSeat,
+  TemplateGovernanceStatus,
+  TemplateLibraryItem,
+  TemplateLifecycleStatus,
+  TemplateVisibility,
   TenantAccount,
   TenantPlan,
   TenantStatus,
   UserSessionStatus,
   WorkspaceMode
 } from "../../src/features/enterprise/types";
-import type { Subject } from "../../src/features/resource-generation/types";
+import type {
+  GeneratedResource,
+  ResourceInput,
+  Subject
+} from "../../src/features/resource-generation/types";
 
 type JsonMap = Record<string, unknown>;
 type AuditMetadata = AuditLogEntry["metadata"];
@@ -149,6 +163,70 @@ interface AccessReviewRow {
   created_at: Date | string;
 }
 
+interface ResourceRow {
+  id: string;
+  external_key: string | null;
+  title: string;
+  resource_type: string;
+  subject: string;
+  grade_level: string;
+  input: unknown;
+  content: unknown;
+  governance: unknown;
+  created_at: Date | string;
+  updated_at: Date | string;
+}
+
+interface TemplateRow {
+  id: string;
+  external_key: string | null;
+  owner_external_key: string | null;
+  owner_name: string | null;
+  name: string;
+  visibility: string;
+  lifecycle_status: string;
+  current_version: number;
+  template: unknown;
+  governance: unknown;
+  created_at: Date | string;
+  updated_at: Date | string;
+}
+
+interface AssignmentRow {
+  id: string;
+  external_key: string | null;
+  resource_id: string;
+  resource_external_key: string | null;
+  created_by_external_key: string | null;
+  created_by_name: string | null;
+  organization_unit_external_key: string | null;
+  title: string;
+  status: string;
+  delivery_status: string;
+  due_at: Date | string | null;
+  settings: unknown;
+  created_at: Date | string;
+  updated_at: Date | string;
+}
+
+interface StudentSubmissionRow {
+  id: string;
+  external_key: string | null;
+  assignment_external_key: string | null;
+  assignment_settings: unknown;
+  student_external_key: string | null;
+  student_name: string | null;
+  reviewed_by_external_key: string | null;
+  reviewed_by_name: string | null;
+  status: string;
+  response: unknown;
+  feedback: unknown;
+  submitted_at: Date | string | null;
+  reviewed_at: Date | string | null;
+  created_at: Date | string;
+  updated_at: Date | string;
+}
+
 interface AuditRow {
   id: string;
   tenant_external_key: string | null;
@@ -209,6 +287,14 @@ function numberFrom(value: unknown, fallback: number): number {
   return typeof value === "number" && Number.isFinite(value) ? value : fallback;
 }
 
+function optionalNumber(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+function booleanFrom(value: unknown, fallback: boolean): boolean {
+  return typeof value === "boolean" ? value : fallback;
+}
+
 function isoFrom(
   value: Date | string | null | undefined,
   fallback = new Date().toISOString()
@@ -225,6 +311,14 @@ function objectSetting<T>(settings: JsonMap, key: string, fallback: T): T {
   return value && typeof value === "object" && !Array.isArray(value)
     ? value as T
     : fallback;
+}
+
+function typedArrayFrom<T>(value: unknown): T[] {
+  return Array.isArray(value) ? value as T[] : [];
+}
+
+function compactObject<T extends JsonMap>(value: T): T | undefined {
+  return Object.keys(value).length > 0 ? value : undefined;
 }
 
 function auditMetadataFrom(value: unknown): AuditMetadata {
@@ -425,6 +519,274 @@ function mapAccessReview(row: AccessReviewRow, tenantExternalKey: string): Acces
     deprovisionedAccounts: row.deprovisioned_accounts,
     findings: Array.isArray(row.findings) ? row.findings as AccessReview["findings"] : [],
     resolvedFindingCount: row.resolved_finding_count ?? undefined
+  };
+}
+
+function fallbackResourceInput(
+  row: Pick<ResourceRow, "grade_level" | "resource_type" | "subject" | "title">,
+  input: JsonMap
+): ResourceInput {
+  return {
+    colorMode: stringFrom(input.colorMode, "black_white") as ResourceInput["colorMode"],
+    detailLevel: stringFrom(input.detailLevel, "standard") as ResourceInput["detailLevel"],
+    difficulty: stringFrom(input.difficulty, "medium") as ResourceInput["difficulty"],
+    gradeLevel: stringFrom(input.gradeLevel, row.grade_level),
+    includeAnswerKey: booleanFrom(input.includeAnswerKey, true),
+    questionCount: numberFrom(input.questionCount, 10),
+    resourceType: stringFrom(input.resourceType, row.resource_type) as ResourceInput["resourceType"],
+    subject: stringFrom(input.subject, row.subject) as ResourceInput["subject"],
+    topic: stringFrom(input.topic, row.title),
+    visualStyle: stringFrom(input.visualStyle, "clean") as ResourceInput["visualStyle"]
+  };
+}
+
+function mapResource(row: ResourceRow): GeneratedResource {
+  const content = asRecord(row.content) as Partial<GeneratedResource>;
+  const input = {
+    ...asRecord(row.input),
+    ...asRecord(content.input)
+  };
+  const governance = (
+    compactObject(asRecord(row.governance)) ??
+    content.governance
+  ) as GeneratedResource["governance"] | undefined;
+
+  return {
+    ...content,
+    id: row.external_key ?? stringFrom(content.id, row.id),
+    title: row.title || stringFrom(content.title, "Untitled resource"),
+    subtitle: optionalString(content.subtitle),
+    gradeLevel: row.grade_level || stringFrom(content.gradeLevel, "Unassigned"),
+    subject: stringFrom(content.subject, row.subject),
+    resourceType: stringFrom(content.resourceType, row.resource_type),
+    teacherNote: optionalString(content.teacherNote),
+    studentInstructions: optionalString(content.studentInstructions),
+    sections: typedArrayFrom<GeneratedResource["sections"][number]>(content.sections),
+    questions: typedArrayFrom<NonNullable<GeneratedResource["questions"]>[number]>(
+      content.questions
+    ),
+    vocabulary: typedArrayFrom<NonNullable<GeneratedResource["vocabulary"]>[number]>(
+      content.vocabulary
+    ),
+    answerKey: typedArrayFrom<NonNullable<GeneratedResource["answerKey"]>[number]>(
+      content.answerKey
+    ),
+    governance,
+    createdAt: stringFrom(content.createdAt, isoFrom(row.created_at)),
+    input: fallbackResourceInput(row, input)
+  };
+}
+
+function mapTemplate(
+  row: TemplateRow,
+  baseTemplate: TemplateLibraryItem | undefined,
+  tenantExternalKey: string
+): TemplateLibraryItem {
+  const storedTemplate = asRecord(row.template) as Partial<TemplateLibraryItem>;
+  const governance = asRecord(row.governance);
+  const resource = (storedTemplate.resource as GeneratedResource | undefined) ??
+    baseTemplate?.resource;
+
+  return {
+    ...baseTemplate,
+    ...storedTemplate,
+    id: row.external_key ?? stringFrom(storedTemplate.id, baseTemplate?.id ?? row.id),
+    tenantId: tenantExternalKey,
+    title: row.name,
+    version: row.current_version || numberFrom(storedTemplate.version, baseTemplate?.version ?? 1),
+    resourceType: stringFrom(
+      storedTemplate.resourceType,
+      resource?.input?.resourceType ?? baseTemplate?.resourceType ?? "worksheet"
+    ) as TemplateLibraryItem["resourceType"],
+    subject: stringFrom(
+      storedTemplate.subject,
+      resource?.input?.subject ?? baseTemplate?.subject ?? "general"
+    ) as TemplateLibraryItem["subject"],
+    gradeBand: stringFrom(
+      storedTemplate.gradeBand,
+      resource?.gradeLevel ?? baseTemplate?.gradeBand ?? "General"
+    ),
+    visibility: row.visibility as TemplateVisibility,
+    lifecycleStatus: row.lifecycle_status as TemplateLifecycleStatus,
+    governanceStatus: stringFrom(
+      governance.governanceStatus,
+      storedTemplate.governanceStatus ?? baseTemplate?.governanceStatus ?? "needs_review"
+    ) as TemplateGovernanceStatus,
+    approved: row.lifecycle_status === "published" || Boolean(storedTemplate.approved),
+    sourceApprovalId: optionalString(governance.sourceApprovalId) ??
+      storedTemplate.sourceApprovalId ??
+      baseTemplate?.sourceApprovalId,
+    usageCount: numberFrom(storedTemplate.usageCount, baseTemplate?.usageCount ?? 0),
+    tags: stringArrayFrom(governance.tags).length
+      ? stringArrayFrom(governance.tags)
+      : storedTemplate.tags ?? baseTemplate?.tags ?? [],
+    resource,
+    createdAt: stringFrom(storedTemplate.createdAt, isoFrom(row.created_at)),
+    createdById: row.owner_external_key ?? storedTemplate.createdById ?? baseTemplate?.createdById,
+    createdByName: row.owner_name ?? storedTemplate.createdByName ?? baseTemplate?.createdByName
+  };
+}
+
+function mapAssignment(
+  row: AssignmentRow,
+  baseAssignment: Assignment | undefined,
+  resource: GeneratedResource | undefined,
+  tenantExternalKey: string
+): Assignment {
+  const settings = asRecord(row.settings);
+  const legacyAssignment = asRecord(settings.legacyAssignment) as Partial<Assignment>;
+  const lms = asRecord(settings.lms);
+
+  return {
+    ...baseAssignment,
+    ...legacyAssignment,
+    id: row.external_key ?? stringFrom(legacyAssignment.id, baseAssignment?.id ?? row.id),
+    tenantId: tenantExternalKey,
+    title: row.title,
+    classroomId: stringFrom(
+      legacyAssignment.classroomId,
+      stringFrom(settings.classroomId, baseAssignment?.classroomId ?? "")
+    ),
+    resourceType: stringFrom(
+      legacyAssignment.resourceType,
+      resource?.input?.resourceType ?? baseAssignment?.resourceType ?? "worksheet"
+    ) as Assignment["resourceType"],
+    dueAt: isoFrom(row.due_at, legacyAssignment.dueAt ?? baseAssignment?.dueAt),
+    status: row.status as AssignmentStatus,
+    deliveryStatus: row.delivery_status as AssignmentDeliveryStatus,
+    studentVisible: booleanFrom(
+      settings.studentVisible,
+      legacyAssignment.studentVisible ?? baseAssignment?.studentVisible ?? false
+    ),
+    deliveryReadiness: objectSetting(
+      settings,
+      "deliveryReadiness",
+      legacyAssignment.deliveryReadiness ?? baseAssignment?.deliveryReadiness ?? {
+        approvalReady: false,
+        blockers: ["Assignment delivery readiness has not been calculated."],
+        dueDateReady: Boolean(row.due_at),
+        lmsReady: false,
+        recommendedActions: ["Recalculate assignment delivery readiness."],
+        resourceReady: Boolean(resource),
+        status: row.delivery_status as AssignmentDeliveryStatus,
+        studentVisible: false,
+        warnings: []
+      }
+    ),
+    studentCompletionRate: numberFrom(
+      settings.studentCompletionRate,
+      legacyAssignment.studentCompletionRate ?? baseAssignment?.studentCompletionRate ?? 0
+    ),
+    resource: resource ?? legacyAssignment.resource ?? baseAssignment?.resource,
+    organizationUnitId: row.organization_unit_external_key ??
+      legacyAssignment.organizationUnitId ??
+      baseAssignment?.organizationUnitId,
+    approvalId: optionalString(settings.approvalId) ??
+      legacyAssignment.approvalId ??
+      baseAssignment?.approvalId,
+    approvalStatus: (
+      optionalString(settings.approvalStatus) ??
+      legacyAssignment.approvalStatus ??
+      baseAssignment?.approvalStatus
+    ) as Assignment["approvalStatus"],
+    policyDecisionId: optionalString(settings.policyDecisionId) ??
+      legacyAssignment.policyDecisionId ??
+      baseAssignment?.policyDecisionId,
+    standardIds: stringArrayFrom(settings.standardIds).length
+      ? stringArrayFrom(settings.standardIds)
+      : legacyAssignment.standardIds ?? baseAssignment?.standardIds,
+    rubric: objectSetting(settings, "rubric", legacyAssignment.rubric ?? baseAssignment?.rubric),
+    lmsSyncStatus: (
+      optionalString(lms.status) ??
+      legacyAssignment.lmsSyncStatus ??
+      baseAssignment?.lmsSyncStatus
+    ) as Assignment["lmsSyncStatus"],
+    lmsIntegrationId: optionalString(lms.integrationId) ??
+      legacyAssignment.lmsIntegrationId ??
+      baseAssignment?.lmsIntegrationId,
+    lmsName: (
+      optionalString(lms.name) ??
+      legacyAssignment.lmsName ??
+      baseAssignment?.lmsName
+    ) as Assignment["lmsName"],
+    lmsSyncedAt: optionalString(lms.syncedAt) ??
+      legacyAssignment.lmsSyncedAt ??
+      baseAssignment?.lmsSyncedAt,
+    lmsExternalUrl: optionalString(lms.externalUrl) ??
+      legacyAssignment.lmsExternalUrl ??
+      baseAssignment?.lmsExternalUrl
+  };
+}
+
+function mapStudentSubmission(
+  row: StudentSubmissionRow,
+  baseSubmission: StudentSubmission | undefined,
+  tenantExternalKey: string
+): StudentSubmission {
+  const response = asRecord(row.response);
+  const feedback = asRecord(row.feedback);
+  const assignmentSettings = asRecord(row.assignment_settings);
+  const legacySubmission = asRecord(feedback.legacySubmission) as Partial<StudentSubmission>;
+
+  return {
+    ...baseSubmission,
+    ...legacySubmission,
+    id: row.external_key ?? stringFrom(legacySubmission.id, baseSubmission?.id ?? row.id),
+    tenantId: tenantExternalKey,
+    assignmentId: row.assignment_external_key ??
+      legacySubmission.assignmentId ??
+      baseSubmission?.assignmentId ??
+      "",
+    studentId: row.student_external_key ??
+      legacySubmission.studentId ??
+      baseSubmission?.studentId ??
+      "",
+    studentName: row.student_name ??
+      legacySubmission.studentName ??
+      baseSubmission?.studentName ??
+      "Unknown student",
+    classroomId: stringFrom(
+      legacySubmission.classroomId,
+      stringFrom(assignmentSettings.classroomId, baseSubmission?.classroomId ?? "")
+    ),
+    status: row.status as StudentSubmissionStatus,
+    responseText: stringFrom(
+      response.responseText,
+      legacySubmission.responseText ?? baseSubmission?.responseText ?? ""
+    ),
+    submittedAt: row.submitted_at
+      ? isoFrom(row.submitted_at)
+      : legacySubmission.submittedAt ?? baseSubmission?.submittedAt ?? isoFrom(row.created_at),
+    reviewedAt: row.reviewed_at
+      ? isoFrom(row.reviewed_at)
+      : legacySubmission.reviewedAt ?? baseSubmission?.reviewedAt,
+    reviewedById: row.reviewed_by_external_key ??
+      legacySubmission.reviewedById ??
+      baseSubmission?.reviewedById,
+    reviewedByName: row.reviewed_by_name ??
+      optionalString(feedback.reviewedByName) ??
+      legacySubmission.reviewedByName ??
+      baseSubmission?.reviewedByName,
+    score: optionalNumber(feedback.score) ??
+      legacySubmission.score ??
+      baseSubmission?.score,
+    maxScore: numberFrom(feedback.maxScore, legacySubmission.maxScore ?? baseSubmission?.maxScore ?? 0),
+    masteryBand: (
+      optionalString(feedback.masteryBand) ??
+      legacySubmission.masteryBand ??
+      baseSubmission?.masteryBand
+    ) as MasteryBand,
+    rubricScores: typedArrayFrom<NonNullable<StudentSubmission["rubricScores"]>[number]>(
+      feedback.rubricScores
+    ).length
+      ? typedArrayFrom<NonNullable<StudentSubmission["rubricScores"]>[number]>(
+          feedback.rubricScores
+        )
+      : legacySubmission.rubricScores ?? baseSubmission?.rubricScores,
+    feedback: optionalString(feedback.feedback) ??
+      legacySubmission.feedback ??
+      baseSubmission?.feedback,
+    returnedAt: legacySubmission.returnedAt ?? baseSubmission?.returnedAt
   };
 }
 
@@ -630,6 +992,94 @@ async function readAccessReviews(
   return result.rows;
 }
 
+async function readResources(client: PoolClient, tenantId: string): Promise<ResourceRow[]> {
+  const result = await client.query<ResourceRow>(
+    `
+      SELECT id, external_key, title, resource_type, subject, grade_level,
+        input, content, governance, created_at, updated_at
+      FROM enterprise_resources
+      WHERE tenant_id = $1 AND deleted_at IS NULL
+      ORDER BY created_at DESC, title
+    `,
+    [tenantId]
+  );
+
+  return result.rows;
+}
+
+async function readTemplates(client: PoolClient, tenantId: string): Promise<TemplateRow[]> {
+  const result = await client.query<TemplateRow>(
+    `
+      SELECT templates.id, templates.external_key,
+        owners.external_key AS owner_external_key,
+        owners.name AS owner_name,
+        templates.name, templates.visibility, templates.lifecycle_status,
+        templates.current_version, templates.template, templates.governance,
+        templates.created_at, templates.updated_at
+      FROM enterprise_resource_templates templates
+      LEFT JOIN enterprise_users owners ON owners.id = templates.owner_user_id
+      WHERE templates.tenant_id = $1 AND templates.deleted_at IS NULL
+      ORDER BY templates.updated_at DESC, templates.name
+    `,
+    [tenantId]
+  );
+
+  return result.rows;
+}
+
+async function readAssignments(client: PoolClient, tenantId: string): Promise<AssignmentRow[]> {
+  const result = await client.query<AssignmentRow>(
+    `
+      SELECT assignments.id, assignments.external_key, assignments.resource_id,
+        resources.external_key AS resource_external_key,
+        creators.external_key AS created_by_external_key,
+        creators.name AS created_by_name,
+        org.external_key AS organization_unit_external_key,
+        assignments.title, assignments.status, assignments.delivery_status,
+        assignments.due_at, assignments.settings,
+        assignments.created_at, assignments.updated_at
+      FROM enterprise_assignments assignments
+      LEFT JOIN enterprise_resources resources ON resources.id = assignments.resource_id
+      LEFT JOIN enterprise_users creators ON creators.id = assignments.created_by_user_id
+      LEFT JOIN enterprise_organization_units org ON org.id = assignments.organization_unit_id
+      WHERE assignments.tenant_id = $1 AND assignments.deleted_at IS NULL
+      ORDER BY assignments.due_at ASC NULLS LAST, assignments.created_at DESC
+    `,
+    [tenantId]
+  );
+
+  return result.rows;
+}
+
+async function readStudentSubmissions(
+  client: PoolClient,
+  tenantId: string
+): Promise<StudentSubmissionRow[]> {
+  const result = await client.query<StudentSubmissionRow>(
+    `
+      SELECT submissions.id, submissions.external_key,
+        assignments.external_key AS assignment_external_key,
+        assignments.settings AS assignment_settings,
+        students.external_key AS student_external_key,
+        students.name AS student_name,
+        reviewers.external_key AS reviewed_by_external_key,
+        reviewers.name AS reviewed_by_name,
+        submissions.status, submissions.response, submissions.feedback,
+        submissions.submitted_at, submissions.reviewed_at,
+        submissions.created_at, submissions.updated_at
+      FROM enterprise_student_submissions submissions
+      LEFT JOIN enterprise_assignments assignments ON assignments.id = submissions.assignment_id
+      LEFT JOIN enterprise_users students ON students.id = submissions.student_user_id
+      LEFT JOIN enterprise_users reviewers ON reviewers.id = submissions.reviewed_by_user_id
+      WHERE submissions.tenant_id = $1
+      ORDER BY submissions.submitted_at DESC NULLS LAST, submissions.created_at DESC
+    `,
+    [tenantId]
+  );
+
+  return result.rows;
+}
+
 async function readAuditLog(client: PoolClient, tenantId: string): Promise<AuditRow[]> {
   const result = await client.query<AuditRow>(
     `
@@ -671,9 +1121,23 @@ export async function getPostgresEnterpriseSnapshot(
     const classroomRows = await readClassrooms(client, tenantRow.id);
     const invitationRows = await readInvitations(client, tenantRow.id);
     const accessReviewRows = await readAccessReviews(client, tenantRow.id);
+    const resourceRows = await readResources(client, tenantRow.id);
+    const templateRows = await readTemplates(client, tenantRow.id);
+    const assignmentRows = await readAssignments(client, tenantRow.id);
+    const studentSubmissionRows = await readStudentSubmissions(client, tenantRow.id);
     const tenantSettings = asRecord(tenantRow.settings);
     const baseTeachers = new Map(baseSnapshot.teachers.map((teacher) => [teacher.id, teacher]));
     const baseStudents = new Map(baseSnapshot.students.map((student) => [student.id, student]));
+    const baseTemplates = new Map(baseSnapshot.templates.map((template) => [template.id, template]));
+    const baseAssignments = new Map(
+      baseSnapshot.assignments.map((assignment) => [assignment.id, assignment])
+    );
+    const baseSubmissions = new Map(
+      baseSnapshot.studentSubmissions.map((submission) => [submission.id, submission])
+    );
+    const resourcesByDatabaseId = new Map(
+      resourceRows.map((row) => [row.id, mapResource(row)])
+    );
     const rootUserRow =
       userRows.find((row) => row.external_key === baseSnapshot.user.id) ??
       userRows.find((row) => rolesFrom(row.roles).includes("owner"));
@@ -722,7 +1186,29 @@ export async function getPostgresEnterpriseSnapshot(
       classrooms: classroomRows.map((row) => mapClassroom(row, tenantRow.external_key)),
       sessions: sessionRows.map((row) => mapSession(row, tenantRow.external_key)),
       invitations: invitationRows.map((row) => mapInvitation(row, tenantRow.external_key)),
-      accessReviews: accessReviewRows.map((row) => mapAccessReview(row, tenantRow.external_key))
+      accessReviews: accessReviewRows.map((row) => mapAccessReview(row, tenantRow.external_key)),
+      templates: templateRows.map((row) =>
+        mapTemplate(
+          row,
+          row.external_key ? baseTemplates.get(row.external_key) : undefined,
+          tenantRow.external_key
+        )
+      ),
+      assignments: assignmentRows.map((row) =>
+        mapAssignment(
+          row,
+          row.external_key ? baseAssignments.get(row.external_key) : undefined,
+          resourcesByDatabaseId.get(row.resource_id),
+          tenantRow.external_key
+        )
+      ),
+      studentSubmissions: studentSubmissionRows.map((row) =>
+        mapStudentSubmission(
+          row,
+          row.external_key ? baseSubmissions.get(row.external_key) : undefined,
+          tenantRow.external_key
+        )
+      )
     };
   }, getPostgresPool());
 }

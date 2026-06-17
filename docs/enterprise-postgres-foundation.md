@@ -24,6 +24,9 @@ in normal PostgreSQL first.
 - Identity and roster mutations mirror organization units, users, roles,
   classrooms, sessions, invitations, access reviews, and audit log entries into
   PostgreSQL when the Postgres backend is enabled.
+- Learning mutations mirror generated resources, templates, assignments, student
+  submissions, and audit evidence into PostgreSQL when the Postgres backend is
+  enabled.
 
 ## Migration Rules
 
@@ -87,6 +90,15 @@ The second migration adds identity and roster extension tables:
 - classrooms
 - invitations
 - access reviews
+
+The third migration adds legacy `external_key` columns for learning records so
+the database can keep UUID primary keys while web and mobile continue receiving
+stable enterprise snapshot ids:
+
+- generated resources
+- template library items
+- assignments
+- student submissions
 
 The current file-backed enterprise state remains available while the product is
 migrated screen by screen to PostgreSQL-backed repositories.

@@ -42,12 +42,13 @@ import {
   runStudentSubmissionCreationWorkflow,
   runStudentSubmissionReviewWorkflow
 } from "./enterpriseStudentSubmissionNormalization";
+import { maybeMirrorEnterpriseLearningSnapshotToPostgres } from "./enterprisePostgresLearningWrites";
 
 export async function createStudentSubmission(
   input: CreateStudentSubmissionInput,
   actor: EnterpriseActor
 ): Promise<EnterpriseSnapshot> {
-  return runStudentSubmissionCreationWorkflow({
+  const snapshot = await runStudentSubmissionCreationWorkflow({
     actor,
     dependencies: {
       applyPolicyDecision,
@@ -60,13 +61,15 @@ export async function createStudentSubmission(
     },
     request: input
   });
+
+  return maybeMirrorEnterpriseLearningSnapshotToPostgres(snapshot);
 }
 
 export async function reviewStudentSubmission(
   input: ReviewStudentSubmissionInput,
   actor: EnterpriseActor
 ): Promise<EnterpriseSnapshot> {
-  return runStudentSubmissionReviewWorkflow({
+  const snapshot = await runStudentSubmissionReviewWorkflow({
     actor,
     dependencies: {
       assertTenantScoped,
@@ -76,13 +79,15 @@ export async function reviewStudentSubmission(
     },
     request: input
   });
+
+  return maybeMirrorEnterpriseLearningSnapshotToPostgres(snapshot);
 }
 
 export async function upsertAssignmentRubric(
   input: UpsertAssignmentRubricInput,
   actor: EnterpriseActor
 ): Promise<EnterpriseSnapshot> {
-  return runAssignmentRubricUpsertWorkflow({
+  const snapshot = await runAssignmentRubricUpsertWorkflow({
     actor,
     dependencies: {
       assertTenantScoped,
@@ -92,13 +97,15 @@ export async function upsertAssignmentRubric(
     },
     request: input
   });
+
+  return maybeMirrorEnterpriseLearningSnapshotToPostgres(snapshot);
 }
 
 export async function createAssignment(
   input: CreateAssignmentInput,
   actor: EnterpriseActor
 ): Promise<EnterpriseSnapshot> {
-  return runDirectAssignmentCreationWorkflow({
+  const snapshot = await runDirectAssignmentCreationWorkflow({
     actor,
     dependencies: {
       applyPolicyDecision,
@@ -113,13 +120,15 @@ export async function createAssignment(
     },
     request: input
   });
+
+  return maybeMirrorEnterpriseLearningSnapshotToPostgres(snapshot);
 }
 
 export async function updateAssignmentDelivery(
   input: UpdateAssignmentDeliveryInput,
   actor: EnterpriseActor
 ): Promise<EnterpriseSnapshot> {
-  return runAssignmentDeliveryUpdateWorkflow({
+  const snapshot = await runAssignmentDeliveryUpdateWorkflow({
     actor,
     dependencies: {
       applyPolicyDecision,
@@ -132,13 +141,15 @@ export async function updateAssignmentDelivery(
     },
     request: input
   });
+
+  return maybeMirrorEnterpriseLearningSnapshotToPostgres(snapshot);
 }
 
 export async function submitApprovalRequest(
   input: CreateApprovalRequestInput,
   actor: EnterpriseActor
 ): Promise<EnterpriseSnapshot> {
-  return runApprovalSubmissionWorkflow({
+  const snapshot = await runApprovalSubmissionWorkflow({
     actor,
     dependencies: {
       applyPolicyDecision,
@@ -153,6 +164,8 @@ export async function submitApprovalRequest(
     },
     request: input
   });
+
+  return maybeMirrorEnterpriseLearningSnapshotToPostgres(snapshot);
 }
 
 export async function setApprovalStatus(
@@ -160,7 +173,7 @@ export async function setApprovalStatus(
   status: ApprovalStatus,
   actor: EnterpriseActor
 ): Promise<EnterpriseSnapshot> {
-  return runApprovalStatusUpdateWorkflow({
+  const snapshot = await runApprovalStatusUpdateWorkflow({
     actor,
     approvalId: id,
     dependencies: {
@@ -171,4 +184,6 @@ export async function setApprovalStatus(
     },
     status
   });
+
+  return maybeMirrorEnterpriseLearningSnapshotToPostgres(snapshot);
 }

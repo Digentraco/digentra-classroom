@@ -51,12 +51,16 @@ import {
   runTemplateVersionRollbackWorkflow,
   templateVersionId
 } from "./enterpriseTemplateVersioning";
+import {
+  maybeMirrorEnterpriseLearningResultToPostgres,
+  maybeMirrorEnterpriseLearningSnapshotToPostgres
+} from "./enterprisePostgresLearningWrites";
 
 export async function createAssignmentFromTemplate(
   input: TemplateAssignmentPipelineInput,
   actor: EnterpriseActor
 ): Promise<TemplateAssignmentPipelineResult> {
-  return runTemplateAssignmentCreationWorkflow({
+  const result = await runTemplateAssignmentCreationWorkflow({
     actor,
     dependencies: {
       applyPolicyDecision,
@@ -73,6 +77,8 @@ export async function createAssignmentFromTemplate(
     },
     request: input
   });
+
+  return maybeMirrorEnterpriseLearningResultToPostgres(result);
 }
 
 function buildTemplateLineageReport(
@@ -109,7 +115,7 @@ export async function createTemplateVersion(
   input: CreateTemplateVersionInput,
   actor: EnterpriseActor
 ): Promise<TemplateVersionMutationResult> {
-  return runTemplateVersionCreationWorkflow({
+  const result = await runTemplateVersionCreationWorkflow({
     actor,
     dependencies: {
       assertTenantScoped,
@@ -122,13 +128,15 @@ export async function createTemplateVersion(
     },
     request: input
   });
+
+  return maybeMirrorEnterpriseLearningResultToPostgres(result);
 }
 
 export async function rollbackTemplateVersion(
   input: RollbackTemplateVersionInput,
   actor: EnterpriseActor
 ): Promise<TemplateVersionMutationResult> {
-  return runTemplateVersionRollbackWorkflow({
+  const result = await runTemplateVersionRollbackWorkflow({
     actor,
     dependencies: {
       assertTenantScoped,
@@ -140,13 +148,15 @@ export async function rollbackTemplateVersion(
     },
     request: input
   });
+
+  return maybeMirrorEnterpriseLearningResultToPostgres(result);
 }
 
 export async function publishTemplateFromApproval(
   input: PublishTemplateInput,
   actor: EnterpriseActor
 ): Promise<EnterpriseSnapshot> {
-  return runTemplateApprovalPublicationWorkflow({
+  const snapshot = await runTemplateApprovalPublicationWorkflow({
     actor,
     dependencies: {
       applyPolicyDecision,
@@ -166,13 +176,15 @@ export async function publishTemplateFromApproval(
     },
     request: input
   });
+
+  return maybeMirrorEnterpriseLearningSnapshotToPostgres(snapshot);
 }
 
 export async function useTemplateFromLibrary(
   input: UseTemplateInput,
   actor: EnterpriseActor
 ): Promise<EnterpriseSnapshot> {
-  return runTemplateUsageWorkflow({
+  const snapshot = await runTemplateUsageWorkflow({
     actor,
     dependencies: {
       assertTenantScoped,
@@ -183,13 +195,15 @@ export async function useTemplateFromLibrary(
     },
     request: input
   });
+
+  return maybeMirrorEnterpriseLearningSnapshotToPostgres(snapshot);
 }
 
 export async function updateTemplateGovernance(
   input: UpdateTemplateGovernanceInput,
   actor: EnterpriseActor
 ): Promise<EnterpriseSnapshot> {
-  return runTemplateGovernanceUpdateWorkflow({
+  const snapshot = await runTemplateGovernanceUpdateWorkflow({
     actor,
     dependencies: {
       assertTenantScoped,
@@ -203,4 +217,6 @@ export async function updateTemplateGovernance(
     },
     request: input
   });
+
+  return maybeMirrorEnterpriseLearningSnapshotToPostgres(snapshot);
 }

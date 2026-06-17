@@ -559,11 +559,12 @@ async function importResources(
     await client.query(
       `
         INSERT INTO enterprise_resources (
-          id, tenant_id, created_by_user_id, title, resource_type, subject,
+          id, tenant_id, external_key, created_by_user_id, title, resource_type, subject,
           grade_level, status, input, content, governance, created_at, updated_at
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, 'ready', $8, $9, $10, $11, $11)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'ready', $9, $10, $11, $12, $12)
         ON CONFLICT (id) DO UPDATE SET
+          external_key = EXCLUDED.external_key,
           title = EXCLUDED.title,
           resource_type = EXCLUDED.resource_type,
           subject = EXCLUDED.subject,
@@ -576,6 +577,7 @@ async function importResources(
       [
         resourceUuid(resource.id),
         tenantId,
+        resource.id,
         ownerId ? userUuid(ownerId) : null,
         resource.title,
         String(resource.input?.resourceType ?? resource.resourceType ?? "resource").toLowerCase(),
@@ -604,11 +606,12 @@ async function importTemplates(
     await client.query(
       `
         INSERT INTO enterprise_resource_templates (
-          id, tenant_id, owner_user_id, name, visibility, lifecycle_status,
+          id, tenant_id, external_key, owner_user_id, name, visibility, lifecycle_status,
           current_version, template, governance, created_at, updated_at
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11)
         ON CONFLICT (id) DO UPDATE SET
+          external_key = EXCLUDED.external_key,
           name = EXCLUDED.name,
           visibility = EXCLUDED.visibility,
           lifecycle_status = EXCLUDED.lifecycle_status,
@@ -620,12 +623,13 @@ async function importTemplates(
       [
         templateUuid(template.id),
         tenantId,
+        template.id,
         userUuid(snapshot.user.id),
         template.title,
         template.visibility,
         template.lifecycleStatus ?? (template.approved ? "published" : "needs_review"),
         template.version ?? 1,
-        json(template.resource ?? {}),
+        json(template),
         json({
           governanceStatus: template.governanceStatus,
           sourceApprovalId: template.sourceApprovalId,
@@ -648,11 +652,12 @@ async function importAssignments(
     await client.query(
       `
         INSERT INTO enterprise_assignments (
-          id, tenant_id, resource_id, created_by_user_id, organization_unit_id,
+          id, tenant_id, external_key, resource_id, created_by_user_id, organization_unit_id,
           title, status, delivery_status, due_at, settings, created_at, updated_at
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, now(), now())
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, now(), now())
         ON CONFLICT (id) DO UPDATE SET
+          external_key = EXCLUDED.external_key,
           resource_id = EXCLUDED.resource_id,
           organization_unit_id = EXCLUDED.organization_unit_id,
           title = EXCLUDED.title,
@@ -665,6 +670,7 @@ async function importAssignments(
       [
         assignmentUuid(assignment.id),
         tenantId,
+        assignment.id,
         resourceUuid(assignmentResourceLegacyId(assignment)),
         userUuid(snapshot.user.id),
         assignment.organizationUnitId ? orgUuid(assignment.organizationUnitId) : null,
@@ -683,6 +689,7 @@ async function importAssignments(
             status: assignment.lmsSyncStatus,
             syncedAt: assignment.lmsSyncedAt
           },
+          legacyAssignment: assignment,
           policyDecisionId: assignment.policyDecisionId,
           rubric: assignment.rubric,
           standardIds: assignment.standardIds,
@@ -705,11 +712,12 @@ async function importStudentSubmissions(
     await client.query(
       `
         INSERT INTO enterprise_student_submissions (
-          id, tenant_id, assignment_id, student_user_id, reviewed_by_user_id,
+          id, tenant_id, external_key, assignment_id, student_user_id, reviewed_by_user_id,
           status, response, feedback, submitted_at, reviewed_at, created_at, updated_at
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, now(), now())
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, now(), now())
         ON CONFLICT (id) DO UPDATE SET
+          external_key = EXCLUDED.external_key,
           reviewed_by_user_id = EXCLUDED.reviewed_by_user_id,
           status = EXCLUDED.status,
           response = EXCLUDED.response,
@@ -721,6 +729,7 @@ async function importStudentSubmissions(
       [
         legacyIdToUuid("enterprise_student_submission", submission.id),
         tenantId,
+        submission.id,
         assignmentUuid(submission.assignmentId),
         userUuid(submission.studentId),
         submission.reviewedById ? userUuid(submission.reviewedById) : null,
@@ -734,7 +743,8 @@ async function importStudentSubmissions(
           maxScore: submission.maxScore,
           reviewedByName: submission.reviewedByName,
           rubricScores: submission.rubricScores,
-          score: submission.score
+          score: submission.score,
+          legacySubmission: submission
         }),
         submission.submittedAt ?? null,
         submission.reviewedAt ?? null
