@@ -23,6 +23,10 @@ import {
   OPERATIONAL_COLLECTION_DEFINITIONS,
   OPERATIONAL_SINGLETON_DEFINITIONS
 } from "../enterprise/enterprisePostgresOperationalRecords";
+import {
+  POSTGRES_AUXILIARY_READ_MODEL_COVERAGE,
+  POSTGRES_SNAPSHOT_READ_MODEL_COVERAGE
+} from "../enterprise/enterprisePostgresReadModels";
 import type { AiSafetyEvaluation } from "../../src/features/enterprise/types";
 import type { GeneratedResource } from "../../src/features/resource-generation/types";
 
@@ -62,6 +66,7 @@ interface TableDefinition {
 
 const rootDir = process.cwd();
 const reportPath = path.join(rootDir, "work", "enterprise-database-readiness-report.json");
+const enterpriseTypesPath = path.join(rootDir, "src", "features", "enterprise", "types.ts");
 const expectedMigrationNamePattern = /^(\d{3})_[a-z0-9_]+\.sql$/;
 const requiredOperationalCollectionFields = [
   "adminNotifications",
@@ -313,6 +318,84 @@ function checkOperationalRecordCoverage(): ReadinessCheck {
   });
 }
 
+async function enterpriseSnapshotFields(): Promise<string[]> {
+  const source = await fs.readFile(enterpriseTypesPath, "utf8");
+  const interfaceMatch = source.match(/export\s+interface\s+EnterpriseSnapshot\s*\{([\s\S]*?)\n\}/);
+  const interfaceBody = interfaceMatch?.[1];
+
+  if (!interfaceBody) {
+    throw new Error("EnterpriseSnapshot interface could not be found.");
+  }
+
+  return [...interfaceBody.matchAll(/^\s+([a-zA-Z_][a-zA-Z0-9_]*)\??:/gm)]
+    .map((match) => match[1])
+    .sort();
+}
+
+async function checkPostgresReadModelCoverage(
+  tableDefinitions: TableDefinition[]
+): Promise<ReadinessCheck> {
+  const snapshotFields = await enterpriseSnapshotFields();
+  const snapshotCoverageFields = POSTGRES_SNAPSHOT_READ_MODEL_COVERAGE
+    .map((coverage) => String(coverage.field))
+    .sort();
+  const duplicateCoverageFields = unique(
+    snapshotCoverageFields.filter(
+      (field, index) => snapshotCoverageFields.indexOf(field) !== index
+    )
+  );
+  const missingSnapshotFields = snapshotFields.filter(
+    (field) => !snapshotCoverageFields.includes(field)
+  );
+  const unknownCoverageFields = snapshotCoverageFields.filter(
+    (field) => !snapshotFields.includes(field)
+  );
+  const migrationTables = new Set(tableDefinitions.map((table) => table.name));
+  const sourceTables = unique([
+    ...POSTGRES_SNAPSHOT_READ_MODEL_COVERAGE.flatMap((coverage) => coverage.sourceTables),
+    ...POSTGRES_AUXILIARY_READ_MODEL_COVERAGE.flatMap((coverage) => coverage.sourceTables)
+  ]).sort();
+  const missingSourceTables = sourceTables.filter((table) => !migrationTables.has(table));
+  const operationalFields = [
+    ...OPERATIONAL_COLLECTION_DEFINITIONS,
+    ...OPERATIONAL_SINGLETON_DEFINITIONS
+  ].map((definition) => String(definition.field));
+  const operationalCoverageFields = POSTGRES_SNAPSHOT_READ_MODEL_COVERAGE
+    .filter((coverage) => coverage.sourceKind === "operational_record")
+    .map((coverage) => String(coverage.field));
+  const missingOperationalFields = operationalFields.filter(
+    (field) => !operationalCoverageFields.includes(field)
+  );
+  const unknownOperationalCoverageFields = operationalCoverageFields.filter(
+    (field) => !operationalFields.includes(field)
+  );
+
+  if (
+    duplicateCoverageFields.length ||
+    missingSnapshotFields.length ||
+    unknownCoverageFields.length ||
+    missingSourceTables.length ||
+    missingOperationalFields.length ||
+    unknownOperationalCoverageFields.length
+  ) {
+    return failed("postgres-read-model-coverage", {
+      duplicateCoverageFields,
+      missingOperationalFields,
+      missingSnapshotFields,
+      missingSourceTables,
+      unknownCoverageFields,
+      unknownOperationalCoverageFields
+    });
+  }
+
+  return passed("postgres-read-model-coverage", {
+    auxiliaryReadModels: POSTGRES_AUXILIARY_READ_MODEL_COVERAGE.length,
+    operationalFields: operationalCoverageFields.length,
+    snapshotFields: snapshotCoverageFields.length,
+    sourceTables: sourceTables.length
+  });
+}
+
 export async function buildStaticDatabaseReadiness(): Promise<StaticDatabaseReadiness> {
   const migrations = await loadMigrationFiles();
   const tableDefinitions = extractTableDefinitions(migrations);
@@ -325,7 +408,8 @@ export async function buildStaticDatabaseReadiness(): Promise<StaticDatabaseRead
       checkMigrationChecksums(migrations),
       checkConcurrentIndexSafety(migrations),
       checkRlsCoverage(migrations, tenantScopedTables),
-      checkOperationalRecordCoverage()
+      checkOperationalRecordCoverage(),
+      await checkPostgresReadModelCoverage(tableDefinitions)
     ],
     migrationCount: migrations.length,
     tenantScopedTables

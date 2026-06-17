@@ -29,6 +29,16 @@ describe("enterprise database readiness verifier", () => {
           }),
           name: "operational-record-coverage",
           status: "passed"
+        }),
+        expect.objectContaining({
+          details: expect.objectContaining({
+            auxiliaryReadModels: 2,
+            operationalFields: expect.any(Number),
+            snapshotFields: expect.any(Number),
+            sourceTables: expect.any(Number)
+          }),
+          name: "postgres-read-model-coverage",
+          status: "passed"
         })
       ])
     );

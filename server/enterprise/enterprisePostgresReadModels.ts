@@ -54,6 +54,172 @@ import type {
 type JsonMap = Record<string, unknown>;
 type AuditMetadata = AuditLogEntry["metadata"];
 
+export type PostgresReadModelSourceKind =
+  | "application_policy"
+  | "operational_record"
+  | "postgres_table"
+  | "tenant_settings";
+
+export interface PostgresSnapshotReadModelCoverage {
+  field: keyof EnterpriseSnapshot;
+  sourceKind: PostgresReadModelSourceKind;
+  sourceTables: readonly string[];
+}
+
+export interface PostgresAuxiliaryReadModelCoverage {
+  name: "auditLog" | "generatedResourceHistory";
+  sourceKind: "postgres_table";
+  sourceTables: readonly string[];
+}
+
+const operationalRecordSourceTable = ["enterprise_operational_records"] as const;
+const tenantSettingsSourceTable = ["enterprise_tenants"] as const;
+
+function snapshotCoverage(
+  field: keyof EnterpriseSnapshot,
+  sourceKind: PostgresReadModelSourceKind,
+  sourceTables: readonly string[]
+): PostgresSnapshotReadModelCoverage {
+  return { field, sourceKind, sourceTables };
+}
+
+function postgresSnapshotField(
+  field: keyof EnterpriseSnapshot,
+  sourceTables: readonly string[]
+): PostgresSnapshotReadModelCoverage {
+  return snapshotCoverage(field, "postgres_table", sourceTables);
+}
+
+function operationalSnapshotField(
+  field: keyof EnterpriseSnapshot
+): PostgresSnapshotReadModelCoverage {
+  return snapshotCoverage(field, "operational_record", operationalRecordSourceTable);
+}
+
+function tenantSettingsSnapshotField(
+  field: keyof EnterpriseSnapshot
+): PostgresSnapshotReadModelCoverage {
+  return snapshotCoverage(field, "tenant_settings", tenantSettingsSourceTable);
+}
+
+export const POSTGRES_SNAPSHOT_READ_MODEL_COVERAGE = [
+  postgresSnapshotField("user", ["enterprise_users", "enterprise_user_roles"]),
+  tenantSettingsSnapshotField("branding"),
+  tenantSettingsSnapshotField("exportPolicy"),
+  tenantSettingsSnapshotField("launchOperationsPolicy"),
+  postgresSnapshotField("tenant", ["enterprise_tenants"]),
+  postgresSnapshotField("organizationUnits", ["enterprise_organization_units"]),
+  postgresSnapshotField("teachers", [
+    "enterprise_users",
+    "enterprise_user_roles",
+    "enterprise_organization_units"
+  ]),
+  postgresSnapshotField("students", [
+    "enterprise_users",
+    "enterprise_organization_units"
+  ]),
+  postgresSnapshotField("classrooms", [
+    "enterprise_classrooms",
+    "enterprise_organization_units",
+    "enterprise_users"
+  ]),
+  operationalSnapshotField("curriculumStandards"),
+  postgresSnapshotField("assignments", [
+    "enterprise_assignments",
+    "enterprise_resources",
+    "enterprise_users",
+    "enterprise_organization_units"
+  ]),
+  postgresSnapshotField("studentSubmissions", [
+    "enterprise_student_submissions",
+    "enterprise_assignments",
+    "enterprise_users"
+  ]),
+  operationalSnapshotField("approvals"),
+  operationalSnapshotField("analytics"),
+  postgresSnapshotField("integrations", ["enterprise_integrations"]),
+  operationalSnapshotField("lmsSyncRuns"),
+  postgresSnapshotField("aiSafetyEvaluations", [
+    "enterprise_ai_generation_jobs",
+    "enterprise_users"
+  ]),
+  tenantSettingsSnapshotField("sso"),
+  operationalSnapshotField("ssoClaimMappings"),
+  operationalSnapshotField("idpDirectorySyncJobs"),
+  operationalSnapshotField("idpDirectoryEventQueue"),
+  operationalSnapshotField("idpDirectorySyncRuns"),
+  tenantSettingsSnapshotField("securityPolicy"),
+  operationalSnapshotField("implementationChecklist"),
+  operationalSnapshotField("implementationSummary"),
+  operationalSnapshotField("launchReadiness"),
+  operationalSnapshotField("launchSlaDigests"),
+  operationalSnapshotField("tenantHealth"),
+  operationalSnapshotField("serviceHealthChecks"),
+  operationalSnapshotField("continuityBackups"),
+  operationalSnapshotField("restoreDrills"),
+  operationalSnapshotField("legalDocuments"),
+  operationalSnapshotField("supportCases"),
+  operationalSnapshotField("accessibilityArtifacts"),
+  operationalSnapshotField("customerSuccessPlan"),
+  operationalSnapshotField("dataExports"),
+  operationalSnapshotField("reportExports"),
+  operationalSnapshotField("retentionRuns"),
+  operationalSnapshotField("dataSubjectRequests"),
+  operationalSnapshotField("planUsage"),
+  operationalSnapshotField("planLimitEvents"),
+  operationalSnapshotField("rosterImportRuns"),
+  operationalSnapshotField("rosterSyncJobs"),
+  operationalSnapshotField("rosterSyncRuns"),
+  operationalSnapshotField("rosterImportIssueQueue"),
+  operationalSnapshotField("adminNotifications"),
+  operationalSnapshotField("enterpriseIncidents"),
+  operationalSnapshotField("launchWorkOrders"),
+  operationalSnapshotField("reviewTasks"),
+  operationalSnapshotField("compliancePolicies"),
+  postgresSnapshotField("policyDecisions", [
+    "enterprise_policy_decisions",
+    "enterprise_users"
+  ]),
+  operationalSnapshotField("policyViolations"),
+  snapshotCoverage("rolePermissions", "application_policy", []),
+  postgresSnapshotField("accessReviews", [
+    "enterprise_access_reviews",
+    "enterprise_users"
+  ]),
+  postgresSnapshotField("sessions", [
+    "enterprise_sessions",
+    "enterprise_users",
+    "enterprise_user_roles"
+  ]),
+  postgresSnapshotField("invitations", [
+    "enterprise_invitations",
+    "enterprise_organization_units",
+    "enterprise_users"
+  ]),
+  postgresSnapshotField("templates", [
+    "enterprise_resource_templates",
+    "enterprise_users"
+  ])
+] as const satisfies readonly PostgresSnapshotReadModelCoverage[];
+
+export const POSTGRES_AUXILIARY_READ_MODEL_COVERAGE = [
+  {
+    name: "auditLog",
+    sourceKind: "postgres_table",
+    sourceTables: [
+      "enterprise_audit_log",
+      "enterprise_tenants",
+      "enterprise_users",
+      "enterprise_user_roles"
+    ]
+  },
+  {
+    name: "generatedResourceHistory",
+    sourceKind: "postgres_table",
+    sourceTables: ["enterprise_resources"]
+  }
+] as const satisfies readonly PostgresAuxiliaryReadModelCoverage[];
+
 const enterpriseRoles: EnterpriseRole[] = [
   "owner",
   "school_admin",

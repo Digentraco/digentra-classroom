@@ -18,9 +18,10 @@ in normal PostgreSQL first.
   are checked with `DATABASE_URL=postgres://digentra:digentra@127.0.0.1:5432/digentra_classroom npm run db:verify:live`.
 - The existing file-backed state is imported with `npm run db:import-state`.
 - `ENTERPRISE_STATE_BACKEND=file` keeps the local JSON repository active.
-- `ENTERPRISE_STATE_BACKEND=postgres` reads tenant, organization, user, role,
-  session, and audit data from PostgreSQL while the remaining modules continue
-  to fall back to the existing snapshot shape.
+- `ENTERPRISE_STATE_BACKEND=postgres` rebuilds the enterprise read snapshot from
+  PostgreSQL tables and operational-record rows. The file-backed state remains
+  the local seed/import source and rollback path, not the authoritative runtime
+  read model.
 - Tenant admin mutations for workspace mode, plan, branding, export policy, and
   security policy mirror their resulting snapshot into PostgreSQL when the
   Postgres backend is enabled.
@@ -56,6 +57,10 @@ in normal PostgreSQL first.
 - `npm run db:verify` also enforces operational-record coverage for critical
   PostgreSQL-backed read models, including analytics, launch readiness,
   implementation summary, tenant health, and customer success singleton records.
+- `npm run db:verify` enforces PostgreSQL read-model coverage for every
+  `EnterpriseSnapshot` field and fails if a covered source table is missing from
+  migrations or an operational-record-backed field is not wired into the
+  Postgres snapshot coverage map.
 - `npm run db:verify:live` can apply local migrations, replay all migrations in
   an isolated restore-drill schema, run reverse migrations, and import the
   enterprise state twice to prove row counts remain idempotent.
