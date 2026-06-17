@@ -18,23 +18,23 @@ Generated from `server/api` route registrations and enterprise/resource client c
 | PATCH | `/api/enterprise/admin-notifications/:id` | `patchApiEnterpriseAdminNotificationsById` | Enterprise | 1 |  | `server/api/enterpriseRosterRoutes.ts:204` |
 | POST | `/api/enterprise/adoption/readiness-hardening` | `postApiEnterpriseAdoptionReadinessHardening` | Launch Operations | 1 |  | `server/api/enterpriseOverviewRoutes.ts:322` |
 | GET | `/api/enterprise/ai-safety/evaluations` | `getApiEnterpriseAiSafetyEvaluations` | AI Operations | 1 |  | `server/api/enterpriseLearningOperationsRoutes.ts:205` |
-| GET | `/api/enterprise/ai/budget` | `getApiEnterpriseAiBudget` | AI Operations | 1 |  | `server/api/enterpriseAiRoutes.ts:157` |
-| GET | `/api/enterprise/ai/jobs` | `getApiEnterpriseAiJobs` | AI Operations | 1 |  | `server/api/enterpriseAiRoutes.ts:238` |
-| POST | `/api/enterprise/ai/jobs` | `postApiEnterpriseAiJobs` | AI Operations | 1 |  | `server/api/enterpriseAiRoutes.ts:447` |
-| GET | `/api/enterprise/ai/jobs/:id` | `getApiEnterpriseAiJobsById` | AI Operations | 1 |  | `server/api/enterpriseAiRoutes.ts:257` |
-| GET | `/api/enterprise/ai/media-assets` | `getApiEnterpriseAiMediaAssets` | AI Operations | 1 |  | `server/api/enterpriseAiRoutes.ts:271` |
-| DELETE | `/api/enterprise/ai/media-assets/:id` | `deleteApiEnterpriseAiMediaAssetsById` | AI Operations | 1 |  | `server/api/enterpriseAiRoutes.ts:351` |
-| GET | `/api/enterprise/ai/media-assets/:id/access` | `getApiEnterpriseAiMediaAssetsByIdAccess` | AI Operations | 1 |  | `server/api/enterpriseAiRoutes.ts:290` |
-| POST | `/api/enterprise/ai/media-assets/:id/quarantine` | `postApiEnterpriseAiMediaAssetsByIdQuarantine` | AI Operations | 1 |  | `server/api/enterpriseAiRoutes.ts:325` |
-| GET | `/api/enterprise/ai/model-configs` | `getApiEnterpriseAiModelConfigs` | AI Operations | 1 |  | `server/api/enterpriseAiRoutes.ts:194` |
-| PUT | `/api/enterprise/ai/model-configs` | `putApiEnterpriseAiModelConfigs` | AI Operations | 1 |  | `server/api/enterpriseAiRoutes.ts:214` |
-| GET | `/api/enterprise/ai/outbox-events` | `getApiEnterpriseAiOutboxEvents` | AI Operations | 1 |  | `server/api/enterpriseAiRoutes.ts:377` |
-| POST | `/api/enterprise/ai/outbox-events/:id/retry` | `postApiEnterpriseAiOutboxEventsByIdRetry` | AI Operations | 1 |  | `server/api/enterpriseAiRoutes.ts:430` |
-| POST | `/api/enterprise/ai/outbox-events/dispatch` | `postApiEnterpriseAiOutboxEventsDispatch` | AI Operations | 1 |  | `server/api/enterpriseAiRoutes.ts:398` |
-| GET | `/api/enterprise/ai/policy-decisions` | `getApiEnterpriseAiPolicyDecisions` | AI Operations | 1 |  | `server/api/enterpriseAiRoutes.ts:173` |
-| GET | `/api/enterprise/ai/provider-credentials` | `getApiEnterpriseAiProviderCredentials` | AI Operations | 1 |  | `server/api/enterpriseAiRoutes.ts:117` |
-| PUT | `/api/enterprise/ai/provider-credentials` | `putApiEnterpriseAiProviderCredentials` | AI Operations | 1 |  | `server/api/enterpriseAiRoutes.ts:133` |
-| POST | `/api/enterprise/ai/webhooks/fal` | `postApiEnterpriseAiWebhooksFal` | AI Operations | 0 | fal.ai provider callback endpoint consumed by external webhook delivery. | `server/api/enterpriseAiRoutes.ts:472` |
+| GET | `/api/enterprise/ai/budget` | `getApiEnterpriseAiBudget` | AI Operations | 1 |  | `server/api/enterpriseAiRoutes.ts:199` |
+| GET | `/api/enterprise/ai/jobs` | `getApiEnterpriseAiJobs` | AI Operations | 1 |  | `server/api/enterpriseAiRoutes.ts:280` |
+| POST | `/api/enterprise/ai/jobs` | `postApiEnterpriseAiJobs` | AI Operations | 1 |  | `server/api/enterpriseAiRoutes.ts:489` |
+| GET | `/api/enterprise/ai/jobs/:id` | `getApiEnterpriseAiJobsById` | AI Operations | 1 |  | `server/api/enterpriseAiRoutes.ts:299` |
+| GET | `/api/enterprise/ai/media-assets` | `getApiEnterpriseAiMediaAssets` | AI Operations | 1 |  | `server/api/enterpriseAiRoutes.ts:313` |
+| DELETE | `/api/enterprise/ai/media-assets/:id` | `deleteApiEnterpriseAiMediaAssetsById` | AI Operations | 1 |  | `server/api/enterpriseAiRoutes.ts:393` |
+| GET | `/api/enterprise/ai/media-assets/:id/access` | `getApiEnterpriseAiMediaAssetsByIdAccess` | AI Operations | 1 |  | `server/api/enterpriseAiRoutes.ts:332` |
+| POST | `/api/enterprise/ai/media-assets/:id/quarantine` | `postApiEnterpriseAiMediaAssetsByIdQuarantine` | AI Operations | 1 |  | `server/api/enterpriseAiRoutes.ts:367` |
+| GET | `/api/enterprise/ai/model-configs` | `getApiEnterpriseAiModelConfigs` | AI Operations | 1 |  | `server/api/enterpriseAiRoutes.ts:236` |
+| PUT | `/api/enterprise/ai/model-configs` | `putApiEnterpriseAiModelConfigs` | AI Operations | 1 |  | `server/api/enterpriseAiRoutes.ts:256` |
+| GET | `/api/enterprise/ai/outbox-events` | `getApiEnterpriseAiOutboxEvents` | AI Operations | 1 |  | `server/api/enterpriseAiRoutes.ts:419` |
+| POST | `/api/enterprise/ai/outbox-events/:id/retry` | `postApiEnterpriseAiOutboxEventsByIdRetry` | AI Operations | 1 |  | `server/api/enterpriseAiRoutes.ts:472` |
+| POST | `/api/enterprise/ai/outbox-events/dispatch` | `postApiEnterpriseAiOutboxEventsDispatch` | AI Operations | 1 |  | `server/api/enterpriseAiRoutes.ts:440` |
+| GET | `/api/enterprise/ai/policy-decisions` | `getApiEnterpriseAiPolicyDecisions` | AI Operations | 1 |  | `server/api/enterpriseAiRoutes.ts:215` |
+| GET | `/api/enterprise/ai/provider-credentials` | `getApiEnterpriseAiProviderCredentials` | AI Operations | 1 |  | `server/api/enterpriseAiRoutes.ts:159` |
+| PUT | `/api/enterprise/ai/provider-credentials` | `putApiEnterpriseAiProviderCredentials` | AI Operations | 1 |  | `server/api/enterpriseAiRoutes.ts:175` |
+| POST | `/api/enterprise/ai/webhooks/fal` | `postApiEnterpriseAiWebhooksFal` | AI Operations | 0 | fal.ai provider callback endpoint consumed by external webhook delivery. | `server/api/enterpriseAiRoutes.ts:554` |
 | GET | `/api/enterprise/analytics` | `getApiEnterpriseAnalytics` | Enterprise | 1 |  | `server/api/enterpriseOverviewRoutes.ts:78` |
 | POST | `/api/enterprise/approvals` | `postApiEnterpriseApprovals` | Learning Operations | 1 |  | `server/api/enterpriseLearningOperationsRoutes.ts:579` |
 | POST | `/api/enterprise/approvals/:id/status` | `postApiEnterpriseApprovalsByIdStatus` | Learning Operations | 1 |  | `server/api/enterpriseTemplateRoutes.ts:235` |

@@ -76,6 +76,7 @@ These commands are the current enterprise release gates:
 - `npm run verify:enterprise-object-auth`
 - `npm run verify:enterprise-webhook-replay`
 - `npm run verify:enterprise-provider-credential-rotation`
+- `npm run verify:enterprise-idempotency-keys`
 - `npm run verify:enterprise`
 - `npm run verify:enterprise:audit` when registry access is available
 - `DATABASE_URL=postgres://... DATABASE_BACKUP_URL=postgres://... DATABASE_RESTORE_URL=postgres://... npm run verify:enterprise:postgres`
@@ -102,7 +103,7 @@ Digentra Classroom currently has no Web3 or smart contract surface.
 | A05:2025 - Injection | Keep schema validation, parameterized PostgreSQL access, route contract generation, and no ad hoc query concatenation at boundaries. |
 | A06:2025 - Insecure Design | Keep threat modeling, this baseline, production topology rules, forward-only migration rollback, and risk register workflows current. |
 | A07:2025 - Authentication Failures | Keep enterprise session enforcement, SSO readiness, invitation acceptance controls, directory sync checks, and demo-session production deny rules. |
-| A08:2025 - Software or Data Integrity Failures | Keep immutable migration checksums, outbox idempotency, backup manifests, artifact evidence, and restore drills. |
+| A08:2025 - Software or Data Integrity Failures | Keep immutable migration checksums, `Idempotency-Key` replay ledgers, outbox idempotency, backup manifests, artifact evidence, and restore drills. |
 | A09:2025 - Security Logging and Alerting Failures | Keep request ids, structured logs, audit integrity, readiness reports, service health, incident and trust evidence workflows. |
 | A10:2025 - Mishandling of Exceptional Conditions | Keep fail-closed verifier behavior, dirty migration detection, unknown migration drift detection, safe error output, and restore-drill cleanup. |
 
@@ -115,7 +116,7 @@ Digentra Classroom currently has no Web3 or smart contract surface.
 | API3:2023 - Broken Object Property Level Authorization | Validate mutation schemas and prevent clients from setting privileged fields. |
 | API4:2023 - Unrestricted Resource Consumption | Keep API rate limits, AI budget controls, outbox pacing, and LLM consumption limits. |
 | API5:2023 - Broken Function Level Authorization | Keep permission gates for every enterprise route and fail verification on role-only shortcuts. |
-| API6:2023 - Unrestricted Access to Sensitive Business Flows | Gate high-impact flows such as generation, exports, roster sync, provider credential rotation, and policy changes. |
+| API6:2023 - Unrestricted Access to Sensitive Business Flows | Gate high-impact flows such as generation, exports, roster sync, provider credential rotation, idempotent mutation replay, and policy changes. |
 | API7:2023 - Server Side Request Forgery | Keep outbound integrations allowlisted and never proxy arbitrary URLs through privileged server paths. |
 | API8:2023 - Security Misconfiguration | Keep production config, Cloudflare, CORS, header, and runtime env contracts enforced. |
 | API9:2023 - Improper Inventory Management | Keep generated API coverage and server-only endpoint notes current. |
@@ -177,8 +178,7 @@ gate before implementation proceeds.
 
 ## Next Enterprise Backlog
 
-- Backend: deepen idempotency keys, integration allowlists, and security error
-  handling.
+- Backend: deepen integration allowlists and security error handling.
 - Web frontend: harden enterprise operations screens for loading/error/empty
   states, accessibility, sensitive-data redaction, and admin workflow review.
 - Mobile: add mobile-specific secure storage policy, production auth flow tests,

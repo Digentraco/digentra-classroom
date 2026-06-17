@@ -7,6 +7,13 @@ import {
   sendRouteError,
   sendValidationError
 } from "./enterpriseRouteUtils";
+import {
+  claimEnterpriseIdempotencyKey,
+  completeEnterpriseIdempotencyKey,
+  enterpriseIdempotencyRequestHash,
+  failEnterpriseIdempotencyKey,
+  idempotencyKeyFromRequest
+} from "../enterprise/enterpriseApiIdempotency";
 import { getEnterpriseActorWithPermission } from "../enterprise/authorization";
 import { EnterpriseRepositoryError } from "../enterprise/enterpriseErrors";
 import { getEnterpriseSnapshot } from "../enterprise/enterpriseRepository";
@@ -45,6 +52,8 @@ import type {
 const aiModalities = ["text", "image", "video", "audio", "multimodal", "embedding"] as const;
 const aiProviderKeys = ["openai", "fal"] as const;
 const outboxStatuses = ["pending", "processing", "sent", "failed"] as const;
+const submitAiJobOperationKey = "enterprise.ai.jobs.submit";
+const submitAiJobRoutePath = "/api/enterprise/ai/jobs";
 
 function isAiModality(value: string | undefined): value is EnterpriseAiJobModality {
   return Boolean(value && aiModalities.includes(value as EnterpriseAiJobModality));
@@ -112,6 +121,39 @@ const aiMediaAssetAccessQuerySchema = z.object({
 const aiMediaAssetLifecycleSchema = z.object({
   reason: z.string().trim().min(1).max(500).optional()
 });
+
+async function markIdempotencyFailure(input: {
+  error: unknown;
+  recordId: string | undefined;
+  tenantExternalKey: string | undefined;
+}): Promise<void> {
+  if (!input.recordId || !input.tenantExternalKey) {
+    return;
+  }
+
+  try {
+    await failEnterpriseIdempotencyKey({
+      error: input.error,
+      recordId: input.recordId,
+      tenantExternalKey: input.tenantExternalKey
+    });
+  } catch (failureError) {
+    if (process.env.NODE_ENV === "test" || process.env.VITEST) {
+      return;
+    }
+
+    console.error(
+      JSON.stringify({
+        timestamp: new Date().toISOString(),
+        level: "error",
+        message: "Enterprise idempotency failure marker failed",
+        error: failureError instanceof Error
+          ? { message: failureError.message, stack: failureError.stack }
+          : { message: String(failureError) }
+      })
+    );
+  }
+}
 
 export function registerEnterpriseAiRoutes(app: Express) {
   app.get("/api/enterprise/ai/provider-credentials", async (request: Request, response: Response) => {
@@ -452,19 +494,59 @@ export function registerEnterpriseAiRoutes(app: Express) {
       return;
     }
 
+    let idempotencyRecordId: string | undefined;
+    let idempotencyTenantExternalKey: string | undefined;
+
     try {
       const snapshot = await getEnterpriseSnapshot();
       const actor = getEnterpriseActorWithPermission(snapshot, request, "resource.generate");
+      idempotencyTenantExternalKey = actor.tenantId;
+      const idempotencyKey = idempotencyKeyFromRequest(request);
+      const requestHash = enterpriseIdempotencyRequestHash({
+        body: parsed.data,
+        operationKey: submitAiJobOperationKey,
+        requestMethod: "POST",
+        requestPath: submitAiJobRoutePath
+      });
+      const idempotencyClaim = await claimEnterpriseIdempotencyKey({
+        actorExternalKey: actor.id,
+        idempotencyKey,
+        operationKey: submitAiJobOperationKey,
+        requestHash,
+        requestMethod: "POST",
+        requestPath: submitAiJobRoutePath,
+        tenantExternalKey: actor.tenantId
+      });
+
+      if (idempotencyClaim.status === "replayed") {
+        response.setHeader("x-digentra-idempotency-replayed", "true");
+        response.status(idempotencyClaim.responseStatus).json(idempotencyClaim.responseBody);
+        return;
+      }
+
+      idempotencyRecordId = idempotencyClaim.recordId;
       const result = await submitEnterpriseAiGenerationJob(
         parsed.data as SubmitEnterpriseAiJobInput,
         actor
       );
-
-      response.status(202).json({
+      const responseBody = {
         success: true,
         result
+      };
+
+      await completeEnterpriseIdempotencyKey({
+        recordId: idempotencyRecordId,
+        responseBody,
+        responseStatus: 202,
+        tenantExternalKey: actor.tenantId
       });
+      response.status(202).json(responseBody);
     } catch (error) {
+      await markIdempotencyFailure({
+        error,
+        recordId: idempotencyRecordId,
+        tenantExternalKey: idempotencyTenantExternalKey
+      });
       sendRouteError(response, error);
     }
   });

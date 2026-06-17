@@ -104,6 +104,11 @@ Production deployments must satisfy `.env.production.example`:
 - `server/db/production-role-bootstrap.sql` is the idempotent PostgreSQL role and
   grant runbook for `DB_OWNER_ROLE`, `DB_MIGRATION_ROLE`, `DB_RUNTIME_ROLE`, and
   `DB_BACKUP_ROLE`, and `DB_RESTORE_ROLE`.
+- AI job submission requires an `Idempotency-Key` header. PostgreSQL stores only
+  tenant, operation, key, request hash, response body, and processing lock state
+  in `enterprise_api_idempotency_keys`; duplicate completed requests replay the
+  cached response with `x-digentra-idempotency-replayed: true`, conflicting
+  payloads fail with 409, and active in-flight keys fail closed with 423.
 - `npm run smoke:enterprise-config` proves production boot fails for unsafe
   config, validates CORS/security headers, and verifies demo-session bootstrap is
   blocked in production.

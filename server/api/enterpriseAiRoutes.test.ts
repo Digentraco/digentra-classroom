@@ -4,7 +4,13 @@ import {
   processFalAiWebhook,
   upsertEnterpriseAiProviderCredential
 } from "../ai/aiJobRepository";
+import { submitEnterpriseAiGenerationJob } from "../ai/aiJobPipeline";
 import { verifyAiWebhookSignature } from "../ai/aiWebhookSecurity";
+import {
+  claimEnterpriseIdempotencyKey,
+  completeEnterpriseIdempotencyKey,
+  failEnterpriseIdempotencyKey
+} from "../enterprise/enterpriseApiIdempotency";
 import { registerEnterpriseAiRoutes } from "./enterpriseAiRoutes";
 import type { EnterpriseRouteErrorPayload } from "./enterpriseRouteUtils";
 
@@ -29,11 +35,27 @@ const aiWebhookSecurityMocks = vi.hoisted(() => ({
   verifyAiWebhookSignature: vi.fn()
 }));
 
+const enterpriseIdempotencyMocks = vi.hoisted(() => ({
+  claimEnterpriseIdempotencyKey: vi.fn(),
+  completeEnterpriseIdempotencyKey: vi.fn(),
+  failEnterpriseIdempotencyKey: vi.fn()
+}));
+
 vi.mock("../ai/aiJobRepository", () => aiJobRepositoryMocks);
 vi.mock("../ai/aiWebhookSecurity", () => aiWebhookSecurityMocks);
 vi.mock("../ai/aiJobPipeline", () => ({
   submitEnterpriseAiGenerationJob: vi.fn()
 }));
+vi.mock("../enterprise/enterpriseApiIdempotency", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../enterprise/enterpriseApiIdempotency")>();
+
+  return {
+    ...actual,
+    claimEnterpriseIdempotencyKey: enterpriseIdempotencyMocks.claimEnterpriseIdempotencyKey,
+    completeEnterpriseIdempotencyKey: enterpriseIdempotencyMocks.completeEnterpriseIdempotencyKey,
+    failEnterpriseIdempotencyKey: enterpriseIdempotencyMocks.failEnterpriseIdempotencyKey
+  };
+});
 vi.mock("../ai/aiOutboxDispatcher", () => ({
   dispatchEnterpriseAiOutboxBatch: vi.fn()
 }));
@@ -160,6 +182,17 @@ describe("enterprise AI routes", () => {
     vi.mocked(processFalAiWebhook).mockResolvedValue({
       event: { status: "completed" }
     } as never);
+    vi.mocked(claimEnterpriseIdempotencyKey).mockResolvedValue({
+      recordId: "idem_1",
+      status: "started"
+    } as never);
+    vi.mocked(submitEnterpriseAiGenerationJob).mockResolvedValue({
+      job: {
+        id: "job_1",
+        status: "queued"
+      },
+      submitted: true
+    } as never);
   });
 
   it("passes provider credential rotation metadata into the repository", async () => {
@@ -285,5 +318,140 @@ describe("enterprise AI routes", () => {
         tenantExternalKey: "tenant_prod"
       })
     );
+  });
+
+  it("requires an idempotency key before submitting AI jobs", async () => {
+    const handler = createRegisteredPostHandler("/api/enterprise/ai/jobs");
+    vi.mocked(authMocks.getEnterpriseActorWithPermission).mockReturnValue({
+      id: "teacher_1",
+      tenantId: "tenant_prod"
+    } as never);
+    const request = createMockRequest({
+      body: {
+        input: {
+          prompt: "Create a formative assessment."
+        },
+        modality: "text",
+        modelId: "gpt-5.4"
+      },
+      headers: {
+        "x-digentra-request-id": "req_missing_idempotency"
+      }
+    });
+    const { json, response, status } = createMockResponse(request);
+
+    await handler(request, response);
+
+    expect(status).toHaveBeenCalledWith(400);
+    expect(errorPayloadFrom(json)).toMatchObject({
+      success: false,
+      error: "Idempotency-Key header is required for this mutation.",
+      errorInfo: {
+        code: "bad_request",
+        requestId: "req_missing_idempotency",
+        status: 400
+      }
+    });
+    expect(claimEnterpriseIdempotencyKey).not.toHaveBeenCalled();
+    expect(submitEnterpriseAiGenerationJob).not.toHaveBeenCalled();
+  });
+
+  it("replays completed idempotent AI job submissions without submitting again", async () => {
+    const handler = createRegisteredPostHandler("/api/enterprise/ai/jobs");
+    const replayedBody = {
+      success: true,
+      result: {
+        job: {
+          id: "job_replayed",
+          status: "queued"
+        },
+        submitted: true
+      }
+    };
+    vi.mocked(authMocks.getEnterpriseActorWithPermission).mockReturnValue({
+      id: "teacher_1",
+      tenantId: "tenant_prod"
+    } as never);
+    vi.mocked(claimEnterpriseIdempotencyKey).mockResolvedValue({
+      responseBody: replayedBody,
+      responseStatus: 202,
+      status: "replayed"
+    } as never);
+    const request = createMockRequest({
+      body: {
+        input: {
+          prompt: "Create a formative assessment."
+        },
+        modality: "text",
+        modelId: "gpt-5.4"
+      },
+      headers: {
+        "Idempotency-Key": "ai-job:unit:001"
+      }
+    });
+    const { headers, json, response, status } = createMockResponse(request);
+
+    await handler(request, response);
+
+    expect(status).toHaveBeenCalledWith(202);
+    expect(headers.get("x-digentra-idempotency-replayed")).toBe("true");
+    expect(json).toHaveBeenCalledWith(replayedBody);
+    expect(submitEnterpriseAiGenerationJob).not.toHaveBeenCalled();
+    expect(completeEnterpriseIdempotencyKey).not.toHaveBeenCalled();
+  });
+
+  it("completes the idempotency record after submitting AI jobs", async () => {
+    const handler = createRegisteredPostHandler("/api/enterprise/ai/jobs");
+    vi.mocked(authMocks.getEnterpriseActorWithPermission).mockReturnValue({
+      id: "teacher_1",
+      tenantId: "tenant_prod"
+    } as never);
+    const request = createMockRequest({
+      body: {
+        input: {
+          prompt: "Create a formative assessment."
+        },
+        modality: "text",
+        modelId: "gpt-5.4"
+      },
+      headers: {
+        "Idempotency-Key": "ai-job:unit:002"
+      }
+    });
+    const { response, status } = createMockResponse(request);
+
+    await handler(request, response);
+
+    expect(claimEnterpriseIdempotencyKey).toHaveBeenCalledWith(
+      expect.objectContaining({
+        actorExternalKey: "teacher_1",
+        idempotencyKey: "ai-job:unit:002",
+        operationKey: "enterprise.ai.jobs.submit",
+        requestHash: expect.any(String),
+        tenantExternalKey: "tenant_prod"
+      })
+    );
+    expect(submitEnterpriseAiGenerationJob).toHaveBeenCalledWith(
+      expect.objectContaining({
+        modelId: "gpt-5.4",
+        modality: "text"
+      }),
+      expect.objectContaining({
+        id: "teacher_1",
+        tenantId: "tenant_prod"
+      })
+    );
+    expect(completeEnterpriseIdempotencyKey).toHaveBeenCalledWith(
+      expect.objectContaining({
+        recordId: "idem_1",
+        responseStatus: 202,
+        tenantExternalKey: "tenant_prod",
+        responseBody: expect.objectContaining({
+          success: true
+        })
+      })
+    );
+    expect(failEnterpriseIdempotencyKey).not.toHaveBeenCalled();
+    expect(status).toHaveBeenCalledWith(202);
   });
 });

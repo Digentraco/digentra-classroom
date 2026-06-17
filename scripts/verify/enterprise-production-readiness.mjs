@@ -53,6 +53,12 @@ const baseChecks = [
     title: "Enterprise AI provider credential rotation"
   },
   {
+    command: ["run", "verify:enterprise-idempotency-keys"],
+    name: "enterprise-idempotency-keys",
+    required: true,
+    title: "Enterprise API idempotency keys"
+  },
+  {
     command: ["run", "verify:enterprise-db"],
     name: "enterprise-db",
     required: true,

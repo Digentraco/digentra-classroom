@@ -45,6 +45,12 @@ function buildQueryString(params: Record<string, string | number | undefined>): 
   return query.toString();
 }
 
+function enterpriseIdempotencyKey(scope: string): string {
+  const randomId = globalThis.crypto?.randomUUID?.() ?? Math.random().toString(36).slice(2, 14);
+
+  return `${scope}:${Date.now()}:${randomId}`;
+}
+
 export async function listEnterpriseAiJobs(input: {
   limit?: number;
 } = {}): Promise<EnterpriseAiJob[]> {
@@ -261,12 +267,16 @@ export async function retryEnterpriseAiOutboxEvent(
 }
 
 export async function submitEnterpriseAiJob(
-  input: SubmitEnterpriseAiJobInput
+  input: SubmitEnterpriseAiJobInput,
+  options: { idempotencyKey?: string } = {}
 ): Promise<SubmitEnterpriseAiJobResult> {
   const baseUrl = assertEnterpriseAiApiBaseUrl();
   const response = await enterpriseFetch(`${baseUrl}/api/enterprise/ai/jobs`, {
     method: "POST",
-    headers: enterpriseHeaders(true),
+    headers: {
+      ...enterpriseHeaders(true),
+      "Idempotency-Key": options.idempotencyKey ?? enterpriseIdempotencyKey("ai-job")
+    },
     body: JSON.stringify(input)
   });
 

@@ -27,6 +27,7 @@ const docRequiredTokens = [
   "npm run verify:enterprise-object-auth",
   "npm run verify:enterprise-webhook-replay",
   "npm run verify:enterprise-provider-credential-rotation",
+  "npm run verify:enterprise-idempotency-keys",
   "npm run verify:enterprise",
   "npm run verify:enterprise:postgres",
   "OWASP Baseline",
@@ -72,6 +73,10 @@ const packageRequiredScripts = new Map([
   [
     "verify:enterprise-provider-credential-rotation",
     "node scripts/verify/enterprise-provider-credential-rotation-contract.mjs"
+  ],
+  [
+    "verify:enterprise-idempotency-keys",
+    "node scripts/verify/enterprise-idempotency-keys-contract.mjs"
   ]
 ]);
 
@@ -195,6 +200,19 @@ async function main() {
     Boolean(
       readiness?.includes("verify:enterprise-provider-credential-rotation") &&
         readiness.includes("enterprise-provider-credential-rotation")
+    ),
+    {
+      path: readinessPath
+    }
+  );
+
+  pushResult(
+    results,
+    "production-readiness-requires-idempotency-keys",
+    "Production readiness gate runs the API idempotency key contract",
+    Boolean(
+      readiness?.includes("verify:enterprise-idempotency-keys") &&
+        readiness.includes("enterprise-idempotency-keys")
     ),
     {
       path: readinessPath

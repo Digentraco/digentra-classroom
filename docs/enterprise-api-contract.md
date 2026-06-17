@@ -33,6 +33,15 @@ All enterprise route and validation failures should return:
 
 Clients should send `x-digentra-request-id`. The server echoes it on failures and generates an `api_` id when the header is absent. Operators can use the same value to connect client errors, API logs, and audit evidence.
 
+## Idempotency Keys
+
+High-impact mutations that can create external side effects require an
+`Idempotency-Key` header. `POST /api/enterprise/ai/jobs` binds the key to the
+tenant, operation, method, path, and canonical request hash. Completed duplicate
+requests replay the cached response with `x-digentra-idempotency-replayed:
+true`; different payloads with the same key fail with 409, and in-flight keys
+fail with 423 until their processing lock expires.
+
 ## Generated Contract
 
 Run `npm run contract:enterprise-api` after changing `server/api` routes. The generator updates:
