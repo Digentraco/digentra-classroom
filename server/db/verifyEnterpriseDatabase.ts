@@ -281,6 +281,9 @@ async function checkMigrationRunnerFailureSafetyContract(): Promise<ReadinessChe
     "dirtyMigrationNames",
     "assertNoDirtyMigrations",
     "assertNoDirtyMigrations(applied)",
+    "unknownAppliedMigrationNames",
+    "assertNoUnknownAppliedMigrations",
+    "assertNoUnknownAppliedMigrations(migrations, applied)",
     "VALUES ($1, $2, 0, TRUE)",
     "dirty = FALSE"
   ];
@@ -288,7 +291,8 @@ async function checkMigrationRunnerFailureSafetyContract(): Promise<ReadinessChe
     "advisory lock",
     "dirty migration",
     "dirty=true",
-    "dirty=false"
+    "dirty=false",
+    "unknown applied migration"
   ];
   const missingRunnerFragments = requiredRunnerFragments.filter(
     (fragment) => !migrationRunnerSource.includes(fragment)
@@ -307,7 +311,8 @@ async function checkMigrationRunnerFailureSafetyContract(): Promise<ReadinessChe
   return passed("migration-runner-failure-safety", {
     advisoryLock: true,
     dirtyStateTracking: true,
-    failClosedDirtyHistory: true
+    failClosedDirtyHistory: true,
+    failClosedUnknownHistory: true
   });
 }
 

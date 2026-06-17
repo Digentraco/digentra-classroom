@@ -15,7 +15,8 @@ describe("enterprise database readiness verifier", () => {
           details: expect.objectContaining({
             advisoryLock: true,
             dirtyStateTracking: true,
-            failClosedDirtyHistory: true
+            failClosedDirtyHistory: true,
+            failClosedUnknownHistory: true
           }),
           name: "migration-runner-failure-safety",
           status: "passed"

@@ -1,15 +1,28 @@
 import { describe, expect, it } from "vitest";
 import {
   assertNoDirtyMigrations,
+  assertNoUnknownAppliedMigrations,
   dirtyMigrationNames,
+  unknownAppliedMigrationNames,
   type AppliedMigration
 } from "./migrate";
+import type { MigrationFile } from "./migrationFiles";
 
 function appliedMigration(input: Partial<AppliedMigration> = {}): AppliedMigration {
   return {
     checksum: input.checksum ?? "checksum",
     dirty: input.dirty ?? false,
     name: input.name ?? "001_enterprise_foundation.sql"
+  };
+}
+
+function migrationFile(name: string): MigrationFile {
+  return {
+    checksum: `${name}:checksum`,
+    name,
+    noTransaction: false,
+    path: `/migrations/${name}`,
+    upSql: "SELECT 1;"
   };
 }
 
@@ -37,6 +50,41 @@ describe("enterprise migration runner safety", () => {
 
     expect(() => assertNoDirtyMigrations(applied)).toThrow(
       "Database migration history is dirty for 008_compliance_policy_lifecycle_indexes.sql"
+    );
+  });
+
+  it("identifies applied migration records that no longer have a migration file", () => {
+    const migrations = [
+      migrationFile("001_enterprise_foundation.sql"),
+      migrationFile("002_identity_roster_extensions.sql")
+    ];
+    const applied = new Map([
+      [
+        "001_enterprise_foundation.sql",
+        appliedMigration({ name: "001_enterprise_foundation.sql" })
+      ],
+      [
+        "999_manual_hotfix.sql",
+        appliedMigration({ name: "999_manual_hotfix.sql" })
+      ]
+    ]);
+
+    expect(unknownAppliedMigrationNames(migrations, applied)).toEqual([
+      "999_manual_hotfix.sql"
+    ]);
+  });
+
+  it("fails closed when migration history contains unknown applied records", () => {
+    const migrations = [migrationFile("001_enterprise_foundation.sql")];
+    const applied = new Map([
+      [
+        "999_manual_hotfix.sql",
+        appliedMigration({ name: "999_manual_hotfix.sql" })
+      ]
+    ]);
+
+    expect(() => assertNoUnknownAppliedMigrations(migrations, applied)).toThrow(
+      "Database migration history contains unknown applied migration(s): 999_manual_hotfix.sql"
     );
   });
 });

@@ -88,6 +88,10 @@ in normal PostgreSQL first.
   migration history remains. A dirty migration means an operator must inspect
   the database state and reconcile it with a new forward corrective migration or
   an explicit migration-record repair before the next deploy proceeds.
+- The runner also fails closed when `enterprise_schema_migrations` contains an
+  unknown applied migration that is not present in `server/db/migrations`; this
+  prevents production schema-history drift from being hidden by a green status
+  report.
 - `npm run db:verify` enforces migration ordering, reversible down SQL,
   checksum uniqueness, concurrent-index transaction safety, and
   row-level-security coverage for every tenant-scoped table before the

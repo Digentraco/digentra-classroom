@@ -79,6 +79,15 @@ export function dirtyMigrationNames(applied: Iterable<AppliedMigration>): string
     .map((migration) => migration.name);
 }
 
+export function unknownAppliedMigrationNames(
+  migrations: MigrationFile[],
+  applied: Map<string, AppliedMigration>
+): string[] {
+  const migrationNames = new Set(migrations.map((migration) => migration.name));
+
+  return Array.from(applied.keys()).filter((name) => !migrationNames.has(name));
+}
+
 async function runMigrationSql(
   client: PoolClient,
   migration: MigrationFile,
@@ -168,12 +177,26 @@ export function assertNoDirtyMigrations(applied: Map<string, AppliedMigration>):
   }
 }
 
+export function assertNoUnknownAppliedMigrations(
+  migrations: MigrationFile[],
+  applied: Map<string, AppliedMigration>
+): void {
+  const unknownNames = unknownAppliedMigrationNames(migrations, applied);
+
+  if (unknownNames.length) {
+    throw new Error(
+      `Database migration history contains unknown applied migration(s): ${unknownNames.join(", ")}. Restore the matching migration file or reconcile the database with a forward corrective migration before applying new migrations.`
+    );
+  }
+}
+
 export async function migrateToLatest(pool?: Pool): Promise<MigrationRunResult> {
   const migrations = await loadMigrationFiles();
   const run = async (activePool: Pool) =>
     withMigrationLock(activePool, async (client) => {
       const applied = await loadAppliedMigrations(client);
       assertNoDirtyMigrations(applied);
+      assertNoUnknownAppliedMigrations(migrations, applied);
       assertNoChecksumDrift(migrations, applied);
 
       const result: MigrationRunResult = {
@@ -220,6 +243,7 @@ export async function migrationStatus(pool?: Pool) {
     withMigrationLock(activePool, async (client) => {
       const applied = await loadAppliedMigrations(client);
       assertNoDirtyMigrations(applied);
+      assertNoUnknownAppliedMigrations(migrations, applied);
       assertNoChecksumDrift(migrations, applied);
 
       return migrations.map((migration) => ({
