@@ -29,7 +29,8 @@ describe("enterprise database readiness verifier", () => {
               "schema-restore-drill",
               "import-idempotency",
               "runtime-generated-resource-mirror",
-              "tenant-isolation-runtime"
+              "tenant-isolation-runtime",
+              "live-database-role-contract"
             ]),
             rollbackStrategy: "forward-only corrective production migrations",
             rpoMinutes: 15,

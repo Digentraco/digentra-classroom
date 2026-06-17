@@ -95,7 +95,8 @@ const databaseOperationsRunbook = {
       "schema-restore-drill",
       "import-idempotency",
       "runtime-generated-resource-mirror",
-      "tenant-isolation-runtime"
+      "tenant-isolation-runtime",
+      "live-database-role-contract"
     ],
     requiredProductionPostgresChecks: [
       "enterprise-db-live",
@@ -622,6 +623,101 @@ async function checkLiveRlsCoverage(tenantScopedTables: string[]): Promise<Readi
     }
 
     return passed("live-rls-catalog", {
+      tenantScopedTables: tenantScopedTables.length
+    });
+  });
+}
+
+async function checkLiveDatabaseRoleContract(
+  tenantScopedTables: string[]
+): Promise<ReadinessCheck> {
+  const expectedRuntimeRole = process.env.DB_RUNTIME_ROLE?.trim();
+  const productionMode =
+    process.env.APP_ENV === "production" || process.env.NODE_ENV === "production";
+
+  if (!expectedRuntimeRole) {
+    return productionMode
+      ? failed("live-database-role-contract", {
+          reason: "DB_RUNTIME_ROLE is required for production database readiness."
+        })
+      : skipped("live-database-role-contract", {
+          reason: "DB_RUNTIME_ROLE is not configured for this non-production live check."
+        });
+  }
+
+  return withPostgresClient(async (client) => {
+    const roleResult = await client.query<{
+      current_user: string;
+      rolbypassrls: boolean;
+      rolcreaterole: boolean;
+      rolsuper: boolean;
+    }>(
+      `
+        SELECT current_user, rolsuper, rolbypassrls, rolcreaterole
+        FROM pg_roles
+        WHERE rolname = current_user
+      `
+    );
+    const role = roleResult.rows[0];
+
+    if (!role) {
+      return failed("live-database-role-contract", {
+        expectedRuntimeRole,
+        reason: "Current PostgreSQL role could not be inspected."
+      });
+    }
+
+    const ownershipResult = await client.query<{
+      owner_name: string;
+      relforcerowsecurity: boolean;
+      table_name: string;
+    }>(
+      `
+        SELECT
+          c.relname AS table_name,
+          pg_get_userbyid(c.relowner) AS owner_name,
+          c.relforcerowsecurity
+        FROM pg_class c
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = 'public'
+          AND c.relkind = 'r'
+          AND c.relname = ANY($1)
+        ORDER BY c.relname
+      `,
+      [tenantScopedTables]
+    );
+    const ownedTenantTablesWithoutForceRls = ownershipResult.rows
+      .filter(
+        (table) =>
+          table.owner_name === role.current_user && !table.relforcerowsecurity
+      )
+      .map((table) => table.table_name);
+    const failures = [
+      role.current_user === expectedRuntimeRole ? undefined : "runtime-role-mismatch",
+      role.rolsuper ? "runtime-role-is-superuser" : undefined,
+      role.rolbypassrls ? "runtime-role-bypasses-rls" : undefined,
+      role.rolcreaterole ? "runtime-role-can-create-roles" : undefined,
+      ownedTenantTablesWithoutForceRls.length
+        ? "runtime-role-owns-tenant-tables-without-force-rls"
+        : undefined
+    ].filter(Boolean);
+
+    if (failures.length) {
+      return failed("live-database-role-contract", {
+        currentUser: role.current_user,
+        expectedRuntimeRole,
+        failures,
+        ownedTenantTablesWithoutForceRls,
+        rolbypassrls: role.rolbypassrls,
+        rolcreaterole: role.rolcreaterole,
+        rolsuper: role.rolsuper
+      });
+    }
+
+    return passed("live-database-role-contract", {
+      currentUser: role.current_user,
+      expectedRuntimeRole,
+      ownedTenantTablesWithoutForceRls,
       tenantScopedTables: tenantScopedTables.length
     });
   });
@@ -1204,6 +1300,7 @@ async function buildLiveDatabaseReadiness(
     );
     checks.push(await checkLiveMigrationStatus(options.applyMigrations));
     checks.push(await checkLiveRlsCoverage(tenantScopedTables));
+    checks.push(await checkLiveDatabaseRoleContract(tenantScopedTables));
     checks.push(await checkRuntimeTenantIsolation());
 
     if (options.includeRestoreDrill) {

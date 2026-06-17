@@ -22,7 +22,10 @@ const requiredDocumentedKeys = [
   "DB_APPLICATION_NAME",
   "DB_CONNECTION_TIMEOUT_MS",
   "DB_IDLE_TIMEOUT_MS",
+  "DB_MIGRATION_ROLE",
+  "DB_OWNER_ROLE",
   "DB_POOL_MAX",
+  "DB_RUNTIME_ROLE",
   "DB_STATEMENT_TIMEOUT_MS",
   "DEPLOYMENT_TARGET",
   "ENTERPRISE_STATE_BACKEND",
@@ -52,6 +55,9 @@ const productionRequiredKeys = [
   "DATABASE_SSL",
   "DATABASE_SSL_REJECT_UNAUTHORIZED",
   "DATABASE_URL",
+  "DB_MIGRATION_ROLE",
+  "DB_OWNER_ROLE",
+  "DB_RUNTIME_ROLE",
   "DEPLOYMENT_TARGET",
   "ENTERPRISE_STATE_BACKEND",
   "EXPO_PUBLIC_API_BASE_URL",
@@ -141,6 +147,19 @@ function isPostgresUrl(value) {
   } catch {
     return false;
   }
+}
+
+function postgresUrlUsername(value) {
+  try {
+    const parsed = new URL(value);
+    return parsed.username ? decodeURIComponent(parsed.username) : "";
+  } catch {
+    return "";
+  }
+}
+
+function isDatabaseRoleName(value) {
+  return /^[a-z_][a-z0-9_]{2,62}$/.test(value.trim());
 }
 
 function splitList(value) {
@@ -292,6 +311,47 @@ function validateProductionPolicy(results, env, options) {
     boolIsEnabled(env.DATABASE_SSL ?? "") && boolIsEnabled(env.DATABASE_SSL_REJECT_UNAUTHORIZED ?? ""),
     {
       keys: ["DATABASE_SSL", "DATABASE_SSL_REJECT_UNAUTHORIZED"]
+    }
+  );
+
+  const roleKeys = ["DB_RUNTIME_ROLE", "DB_MIGRATION_ROLE", "DB_OWNER_ROLE"];
+  const roleValues = Object.fromEntries(roleKeys.map((key) => [key, env[key]?.trim() ?? ""]));
+  const invalidRoleNames = roleKeys.filter((key) => !isDatabaseRoleName(roleValues[key]));
+  const uniqueRoles = new Set(roleKeys.map((key) => roleValues[key]));
+  const databaseUrlUsername = postgresUrlUsername(env.DATABASE_URL ?? "");
+  const runtimeUrlMatches =
+    options.allowPlaceholders && isPlaceholder(env.DATABASE_URL ?? "")
+      ? true
+      : databaseUrlUsername === roleValues.DB_RUNTIME_ROLE;
+
+  pushResult(
+    results,
+    `${options.sourceName}-database-role-names`,
+    `${options.sourceName} documents valid PostgreSQL role names`,
+    invalidRoleNames.length === 0,
+    {
+      invalidRoleNames,
+      keys: roleKeys
+    }
+  );
+  pushResult(
+    results,
+    `${options.sourceName}-database-role-separation`,
+    `${options.sourceName} separates runtime, migration, and owner database roles`,
+    uniqueRoles.size === roleKeys.length,
+    {
+      roles: roleKeys
+    }
+  );
+  pushResult(
+    results,
+    `${options.sourceName}-database-runtime-role-url`,
+    `${options.sourceName} binds DATABASE_URL to the non-owner runtime database role`,
+    runtimeUrlMatches,
+    {
+      databaseUrlUsername,
+      keys: ["DATABASE_URL", "DB_RUNTIME_ROLE"],
+      placeholderAllowed: options.allowPlaceholders
     }
   );
   pushResult(

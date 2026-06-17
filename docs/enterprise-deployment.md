@@ -28,6 +28,8 @@ Production deployments must satisfy `.env.production.example`:
 - `ENTERPRISE_STATE_BACKEND=postgres`
 - `DATABASE_URL` supplied by the deployment secret manager
 - `DATABASE_SSL=true` and `DATABASE_SSL_REJECT_UNAUTHORIZED=true`
+- `DB_RUNTIME_ROLE`, `DB_MIGRATION_ROLE`, and `DB_OWNER_ROLE` are distinct
+  PostgreSQL roles; `DATABASE_URL` must authenticate as `DB_RUNTIME_ROLE`
 - `OPENAI_API_KEY` and `FAL_KEY` supplied by the deployment secret manager
 - `AI_PROVIDER_ORDER=openai,fal`
 - `AI_DEFAULT_TEXT_PROVIDER=openai`
@@ -48,7 +50,10 @@ Production deployments must satisfy `.env.production.example`:
 - `npm run verify:enterprise-production-config:env` checks the currently loaded
   production environment and rejects placeholder secret values.
 - `DATABASE_URL=postgres://... npm run verify:enterprise:postgres` is the local
-  release gate for PostgreSQL-backed enterprise readiness.
+  release gate for PostgreSQL-backed enterprise readiness. In production mode,
+  the live database role check requires the connected runtime role to match
+  `DB_RUNTIME_ROLE` and to be non-superuser, non-`BYPASSRLS`, non-`CREATEROLE`,
+  and not an owner of tenant-scoped tables without forced RLS.
 - `npm run smoke:enterprise-config` proves production boot fails for unsafe
   config, validates CORS/security headers, and verifies demo-session bootstrap is
   blocked in production.

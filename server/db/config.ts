@@ -5,7 +5,10 @@ export interface DatabaseRuntimeConfigEnv {
   DB_APPLICATION_NAME?: string;
   DB_CONNECTION_TIMEOUT_MS?: string;
   DB_IDLE_TIMEOUT_MS?: string;
+  DB_MIGRATION_ROLE?: string;
+  DB_OWNER_ROLE?: string;
   DB_POOL_MAX?: string;
+  DB_RUNTIME_ROLE?: string;
   DB_STATEMENT_TIMEOUT_MS?: string;
 }
 

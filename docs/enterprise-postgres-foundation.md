@@ -11,6 +11,12 @@ in normal PostgreSQL first.
 - Local development can start PostgreSQL with `docker compose up -d postgres`.
 - `DATABASE_SSL=true` should be used for hosted production databases.
 - `DB_POOL_MAX`, timeouts, and `DB_APPLICATION_NAME` tune the Node API pool.
+- Production separates database duties:
+  `DB_RUNTIME_ROLE` is the only role used by `DATABASE_URL`, while
+  `DB_MIGRATION_ROLE` applies migrations and `DB_OWNER_ROLE` owns schema objects.
+  The runtime role must not be a superuser, must not have `BYPASSRLS` or
+  `CREATEROLE`, and must not own tenant-scoped tables unless forced RLS is
+  deliberately enabled.
 - Migrations are applied with `npm run db:migrate`.
 - Migration status is checked with `npm run db:migrate:status`.
 - Database readiness is checked with `npm run db:verify`.
@@ -78,6 +84,9 @@ in normal PostgreSQL first.
   a non-bypass runtime role. The proof inserts two tenants and users, verifies
   tenant A cannot see or update tenant B rows, and confirms a cross-tenant insert
   is rejected by RLS.
+- If `DB_RUNTIME_ROLE` is configured, `npm run db:verify:live` verifies the
+  active PostgreSQL role matches it and cannot bypass or own around RLS. In
+  production mode this role setting is required.
 - `npm run db:verify:live` also runs a rollback-only generated-resource mirror
   drill that proves runtime generation can write both the resource row and the
   paired AI safety job without polluting the live database.
