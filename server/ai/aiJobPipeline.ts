@@ -110,8 +110,17 @@ export async function submitEnterpriseAiGenerationJob(
       webhookUrl: input.webhookUrl
     });
 
+    const submittedJob = await markAiGenerationJobSubmitted(job.id, submission);
+
+    if (submission.result) {
+      return {
+        job: await completeAiGenerationJob(job.id, submission.result),
+        submitted: true
+      };
+    }
+
     return {
-      job: await markAiGenerationJobSubmitted(job.id, submission),
+      job: submittedJob,
       submitted: true
     };
   } catch (error) {

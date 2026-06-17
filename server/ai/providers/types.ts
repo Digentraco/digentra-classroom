@@ -18,6 +18,7 @@ export interface AiProviderSubmission {
   externalRequestId: string;
   providerKey: AiProviderKey;
   raw: unknown;
+  result?: AiProviderResult;
   status: AiJobStatus;
 }
 

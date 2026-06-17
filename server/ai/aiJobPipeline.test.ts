@@ -2,10 +2,15 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   completeAiGenerationJob,
   createQueuedAiGenerationJob,
-  markAiGenerationJobFailed
+  markAiGenerationJobFailed,
+  markAiGenerationJobSubmitted
 } from "./aiJobRepository";
-import { runSynchronousEnterpriseAiGenerationJob } from "./aiJobPipeline";
+import {
+  runSynchronousEnterpriseAiGenerationJob,
+  submitEnterpriseAiGenerationJob
+} from "./aiJobPipeline";
 import type { EnterpriseActor } from "../enterprise/enterpriseActor";
+import type { AiProviderAdapter } from "./providers/types";
 
 vi.mock("./aiJobRepository", () => ({
   completeAiGenerationJob: vi.fn(),
@@ -66,6 +71,19 @@ describe("AI job pipeline", () => {
       updatedAt: "2026-06-17T00:00:01.000Z",
       completedAt: "2026-06-17T00:00:01.000Z"
     });
+    vi.mocked(markAiGenerationJobSubmitted).mockResolvedValue({
+      id: "job_001",
+      tenantId: "tenant_northview",
+      requestedByUserId: "user_001",
+      providerKey: "openai",
+      modelId: "gpt-5.4",
+      modality: "text",
+      status: "succeeded",
+      input: {},
+      metadata: {},
+      createdAt: "2026-06-17T00:00:00.000Z",
+      updatedAt: "2026-06-17T00:00:01.000Z"
+    });
   });
 
   it("records synchronous generation jobs with tenant, requester, and completion metadata", async () => {
@@ -124,6 +142,72 @@ describe("AI job pipeline", () => {
     expect(markAiGenerationJobFailed).toHaveBeenCalledWith(
       "job_001",
       expect.objectContaining({ message: "model unavailable" })
+    );
+  });
+
+  it("completes submitted jobs when the provider returns an immediate result", async () => {
+    const openAiAdapter: AiProviderAdapter = {
+      providerKey: "openai",
+      result: async () => ({
+        data: { outputText: "ready" },
+        externalRequestId: "resp_001",
+        providerKey: "openai",
+        raw: {},
+        status: "succeeded"
+      }),
+      status: async () => ({
+        externalRequestId: "resp_001",
+        providerKey: "openai",
+        raw: {},
+        status: "succeeded"
+      }),
+      submit: async () => ({
+        externalRequestId: "resp_001",
+        providerKey: "openai",
+        raw: { id: "resp_001" },
+        result: {
+          data: { outputText: "ready" },
+          externalRequestId: "resp_001",
+          providerKey: "openai",
+          raw: { id: "resp_001" },
+          status: "succeeded"
+        },
+        status: "succeeded"
+      })
+    };
+
+    await submitEnterpriseAiGenerationJob(
+      {
+        modelId: "gpt-5.4",
+        modality: "text",
+        input: { prompt: "Create an exit ticket." }
+      },
+      actor,
+      {
+        registry: {
+          get: () => openAiAdapter,
+          getDefaultProvider: () => openAiAdapter,
+          list: () => ["openai"]
+        }
+      }
+    );
+
+    expect(markAiGenerationJobSubmitted).toHaveBeenCalledWith(
+      "job_001",
+      expect.objectContaining({
+        externalRequestId: "resp_001",
+        providerKey: "openai",
+        status: "succeeded"
+      })
+    );
+    expect(completeAiGenerationJob).toHaveBeenCalledWith(
+      "job_001",
+      expect.objectContaining({
+        data: { outputText: "ready" },
+        externalRequestId: "resp_001",
+        providerKey: "openai",
+        status: "succeeded"
+      })
     );
   });
 });

@@ -1,4 +1,5 @@
 import { createFalProviderAdapter } from "./falProvider";
+import { createOpenAiProviderAdapter } from "./openaiProvider";
 import type {
   AiModality,
   AiProviderAdapter,
@@ -31,7 +32,7 @@ function defaultProviderKeyForModality(modality: AiModality): AiProviderKey {
 }
 
 export function createAiProviderRegistry(
-  adapters: AiProviderAdapter[] = [createFalProviderAdapter()]
+  adapters: AiProviderAdapter[] = [createOpenAiProviderAdapter(), createFalProviderAdapter()]
 ): AiProviderRegistry {
   const adapterMap = new Map(adapters.map((adapter) => [adapter.providerKey, adapter]));
   const getAdapter = (providerKey: AiProviderKey) => {

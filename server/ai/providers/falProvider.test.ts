@@ -6,6 +6,15 @@ import type {
 } from "./types";
 
 describe("AI provider registry", () => {
+  it("registers OpenAI for text and fal for media by default", () => {
+    const registry = createAiProviderRegistry();
+
+    expect(registry.getDefaultProvider("text").providerKey).toBe("openai");
+    expect(registry.getDefaultProvider("embedding").providerKey).toBe("openai");
+    expect(registry.getDefaultProvider("image").providerKey).toBe("fal");
+    expect(registry.list()).toEqual(["openai", "fal"]);
+  });
+
   it("routes media workloads to fal when registered", () => {
     const falAdapter: AiProviderAdapter = {
       providerKey: "fal",

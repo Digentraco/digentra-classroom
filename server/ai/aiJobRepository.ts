@@ -1574,12 +1574,6 @@ export async function markAiGenerationJobSubmitted(
 	        }
 	      ]
 	    );
-	    await releaseAiBudget({
-	      client,
-	      jobId,
-	      reason: "provider_submission_failed"
-	    });
-
 	    return readAiJob(client, jobId);
 	  }, getPostgresPool());
 	}
@@ -1609,6 +1603,12 @@ export async function markAiGenerationJobFailed(
         }
       ]
     );
+
+    await releaseAiBudget({
+      client,
+      jobId,
+      reason: "provider_job_failed"
+    });
 
     return readAiJob(client, jobId);
   }, getPostgresPool());
