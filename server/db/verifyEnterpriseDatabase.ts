@@ -16,6 +16,12 @@ import {
   evaluateDatabaseObservabilitySnapshot
 } from "./databaseObservabilitySnapshot";
 import {
+  DATA_GOVERNANCE_OPERATIONAL_RECORD_CONTRACTS,
+  evaluateDataGovernanceLifecycleStaticContract,
+  evaluateDataGovernanceOperationalRecordPayloads,
+  type DataGovernanceOperationalRecordRow
+} from "./dataGovernanceLifecycleContract";
+import {
   migrateToLatest,
   migrationStatus
 } from "./migrate";
@@ -100,6 +106,24 @@ const operationalRecordsPath = path.join(
   "enterprise",
   "enterprisePostgresOperationalRecords.ts"
 );
+const dataRetentionWorkflowPath = path.join(
+  rootDir,
+  "server",
+  "enterprise",
+  "enterpriseDataRetentionWorkflow.ts"
+);
+const dataExportWorkflowPath = path.join(
+  rootDir,
+  "server",
+  "enterprise",
+  "enterpriseDataExportWorkflow.ts"
+);
+const dataSubjectRequestWorkflowPath = path.join(
+  rootDir,
+  "server",
+  "enterprise",
+  "enterpriseDataSubjectRequestMutation.ts"
+);
 const productionEnvExamplePath = path.join(rootDir, ".env.production.example");
 const enterprisePostgresFoundationPath = path.join(rootDir, "docs", "enterprise-postgres-foundation.md");
 const productionReadinessPath = path.join(
@@ -142,7 +166,8 @@ const databaseOperationsRunbook = {
       "live-database-role-contract",
       "live-production-grant-drift",
       "disposable-production-role-drill",
-      "database-observability-snapshot"
+      "database-observability-snapshot",
+      "data-governance-lifecycle-postgres"
     ],
     requiredProductionPostgresChecks: [
       "enterprise-db-live",
@@ -167,6 +192,7 @@ const requiredOperationalCollectionFields = [
   "approvals",
   "compliancePolicies",
   "dataExports",
+  "retentionRuns",
   "dataSubjectRequests",
   "enterpriseIncidents",
   "idpDirectoryEventQueue",
@@ -675,6 +701,48 @@ async function checkDatabaseOperationsEvidenceContract(): Promise<ReadinessCheck
   });
 }
 
+async function checkDataGovernanceLifecycleContract(
+  migrations: MigrationFile[]
+): Promise<ReadinessCheck> {
+  const [
+    dataExportWorkflowSource,
+    dataSubjectRequestWorkflowSource,
+    operationalRecordsSource,
+    retentionWorkflowSource
+  ] = await Promise.all([
+    fs.readFile(dataExportWorkflowPath, "utf8"),
+    fs.readFile(dataSubjectRequestWorkflowPath, "utf8"),
+    fs.readFile(operationalRecordsPath, "utf8"),
+    fs.readFile(dataRetentionWorkflowPath, "utf8")
+  ]);
+  const evaluation = evaluateDataGovernanceLifecycleStaticContract({
+    dataExportWorkflowSource,
+    dataSubjectRequestWorkflowSource,
+    migrationSql: migrations.map((migration) => migration.upSql).join("\n"),
+    operationalCollectionDefinitions: OPERATIONAL_COLLECTION_DEFINITIONS,
+    operationalRecordsSource,
+    retentionWorkflowSource
+  });
+
+  if (evaluation.failures.length) {
+    return failed("data-governance-lifecycle-contract", {
+      ...evaluation,
+      requiredRecordTypes: DATA_GOVERNANCE_OPERATIONAL_RECORD_CONTRACTS.map(
+        (contract) => contract.recordType
+      )
+    });
+  }
+
+  return passed("data-governance-lifecycle-contract", {
+    payloadJsonbMirror: true,
+    requiredRecordTypes: DATA_GOVERNANCE_OPERATIONAL_RECORD_CONTRACTS.map(
+      (contract) => contract.recordType
+    ),
+    retentionLegalHoldSemantics: true,
+    workflowAuditSemantics: true
+  });
+}
+
 async function checkDatabaseOperationsRunbook(
   migrations: MigrationFile[]
 ): Promise<ReadinessCheck> {
@@ -986,6 +1054,7 @@ export async function buildStaticDatabaseReadiness(): Promise<StaticDatabaseRead
       await checkLogicalBackupContract(),
       await checkLogicalRestoreDrillContract(),
       await checkDatabaseOperationsEvidenceContract(),
+      await checkDataGovernanceLifecycleContract(migrations),
       checkConcurrentIndexSafety(migrations),
       checkRlsCoverage(migrations, tenantScopedTables),
       checkOperationalRecordCoverage(),
@@ -2244,6 +2313,207 @@ async function checkRuntimeGeneratedResourceMirror(): Promise<ReadinessCheck> {
   });
 }
 
+interface DataGovernanceVerificationRecord {
+  completedAt: string;
+  externalKey: string;
+  occurredAt: string;
+  payload: Record<string, unknown>;
+  recordType: string;
+  status: string;
+  title: string;
+}
+
+function verificationDataGovernanceRecords(input: {
+  now: string;
+  suffix: string;
+  tenantExternalKey: string;
+}): DataGovernanceVerificationRecord[] {
+  const exportKey = `verify_data_export_${input.suffix}`;
+  const retentionKey = `verify_retention_run_${input.suffix}`;
+  const dsrKey = `verify_dsr_${input.suffix}`;
+
+  return [
+    {
+      completedAt: input.now,
+      externalKey: exportKey,
+      occurredAt: input.now,
+      payload: {
+        completedAt: input.now,
+        createdAt: input.now,
+        downloadUrl: `digentra://exports/${input.tenantExternalKey}/${exportKey}.json`,
+        format: "json",
+        id: exportKey,
+        recordCount: 1,
+        requestedById: "runtime_privacy_verifier",
+        requestedByName: "Runtime Privacy Verifier",
+        scope: "students",
+        status: "completed",
+        tenantId: input.tenantExternalKey
+      },
+      recordType: "data_export",
+      status: "completed",
+      title: "Runtime data export lifecycle verification"
+    },
+    {
+      completedAt: input.now,
+      externalKey: retentionKey,
+      occurredAt: input.now,
+      payload: {
+        completedAt: input.now,
+        createdAt: input.now,
+        cutoffDate: "2026-05-19T00:00:00.000Z",
+        id: retentionKey,
+        legalHoldEnabled: true,
+        legalHoldReason: "Runtime legal hold verification",
+        mode: "apply",
+        removed: {
+          auditLog: 0,
+          expiredInvitations: 0,
+          expiredSessions: 0,
+          policyDecisions: 0,
+          policyViolations: 0
+        },
+        retentionDays: 30,
+        startedById: "runtime_privacy_verifier",
+        startedByName: "Runtime Privacy Verifier",
+        status: "completed",
+        summary: {
+          auditLog: 1,
+          expiredInvitations: 1,
+          expiredSessions: 1,
+          policyDecisions: 1,
+          policyViolations: 1
+        },
+        tenantId: input.tenantExternalKey
+      },
+      recordType: "data_retention_run",
+      status: "completed",
+      title: "Runtime retention lifecycle verification"
+    },
+    {
+      completedAt: input.now,
+      externalKey: dsrKey,
+      occurredAt: input.now,
+      payload: {
+        createdAt: "2026-06-17T00:00:00.000Z",
+        id: dsrKey,
+        requestType: "export",
+        requesterName: "Runtime Parent Reviewer",
+        resolvedAt: input.now,
+        resolvedByName: "Runtime Privacy Verifier",
+        status: "fulfilled",
+        studentId: "runtime_student_verifier",
+        studentName: "Runtime Student Verifier",
+        tenantId: input.tenantExternalKey,
+        updatedAt: input.now
+      },
+      recordType: "data_subject_request",
+      status: "fulfilled",
+      title: "Runtime DSR lifecycle verification"
+    }
+  ];
+}
+
+async function checkLiveDataGovernanceLifecyclePostgres(): Promise<ReadinessCheck> {
+  return withPostgresClient(async (client) => {
+    await client.query("BEGIN");
+
+    try {
+      const tenantResult = await client.query<{
+        external_key: string;
+        id: string;
+      }>(
+        `
+          SELECT id, external_key
+          FROM enterprise_tenants
+          WHERE deleted_at IS NULL
+          ORDER BY created_at ASC
+          LIMIT 1
+        `
+      );
+      const tenant = tenantResult.rows[0];
+
+      if (!tenant) {
+        return failed("data-governance-lifecycle-postgres", {
+          reason: "No enterprise tenant was available after state import."
+        });
+      }
+
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenant.id]);
+
+      const now = new Date().toISOString();
+      const suffix = `${Date.now()}_${randomUUID().slice(0, 8)}`;
+      const records = verificationDataGovernanceRecords({
+        now,
+        suffix,
+        tenantExternalKey: tenant.external_key
+      });
+
+      for (const [index, record] of records.entries()) {
+        await client.query(
+          `
+            INSERT INTO enterprise_operational_records (
+              id, tenant_id, external_key, record_type, status, title,
+              order_index, completed_at, occurred_at, payload, created_at,
+              updated_at, deleted_at
+            )
+            VALUES (
+              $1, $2, $3, $4, $5, $6, $7, $8::TIMESTAMPTZ, $9::TIMESTAMPTZ,
+              $10::JSONB, now(), now(), NULL
+            )
+          `,
+          [
+            randomUuid(),
+            tenant.id,
+            record.externalKey,
+            record.recordType,
+            record.status,
+            record.title,
+            index,
+            record.completedAt,
+            record.occurredAt,
+            JSON.stringify(record.payload)
+          ]
+        );
+      }
+
+      const result = await client.query<DataGovernanceOperationalRecordRow>(
+        `
+          SELECT external_key, record_type, status, completed_at, occurred_at, payload
+          FROM enterprise_operational_records
+          WHERE tenant_id = $1
+            AND external_key = ANY($2::TEXT[])
+            AND deleted_at IS NULL
+          ORDER BY record_type, external_key
+        `,
+        [tenant.id, records.map((record) => record.externalKey)]
+      );
+      const expectedExternalKeys = new Set(records.map((record) => record.externalKey));
+      const returnedExternalKeys = new Set(result.rows.map((row) => row.external_key));
+      const missingExternalKeys = [...expectedExternalKeys].filter(
+        (externalKey) => !returnedExternalKeys.has(externalKey)
+      );
+      const evaluation = evaluateDataGovernanceOperationalRecordPayloads(result.rows);
+
+      if (missingExternalKeys.length || evaluation.failures.length) {
+        return failed("data-governance-lifecycle-postgres", {
+          ...evaluation,
+          missingExternalKeys
+        });
+      }
+
+      return passed("data-governance-lifecycle-postgres", {
+        checkedRecordTypes: evaluation.checkedRecordTypes,
+        rollbackOnly: true,
+        tenantExternalKey: tenant.external_key,
+        validatedRecords: evaluation.checkedRecords
+      });
+    } finally {
+      await client.query("ROLLBACK").catch(() => undefined);
+    }
+  });
+}
+
 async function checkDatabaseObservabilitySnapshot(
   expectedMigrationCount: number,
   tenantScopedTables: string[]
@@ -2320,6 +2590,7 @@ async function buildLiveDatabaseReadiness(
 
     if (options.includeImportIdempotency) {
       checks.push(await checkImportIdempotency());
+      checks.push(await checkLiveDataGovernanceLifecyclePostgres());
       checks.push(await checkRuntimeGeneratedResourceMirror());
     }
 

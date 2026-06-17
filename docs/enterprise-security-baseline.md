@@ -169,8 +169,8 @@ gate before implementation proceeds.
 
 ## Next Enterprise Backlog
 
-- Database: define retention/DSR execution semantics and add load/performance
-  gates for critical tenant queries.
+- Database: add load/performance gates for critical tenant queries and
+  high-volume retention/export/DSR scenarios.
 - Backend: deepen API object-level authorization tests, webhook replay defense,
   provider credential rotation, idempotency keys, integration allowlists, and
   security error handling.

@@ -56,6 +56,9 @@ in normal PostgreSQL first.
 - Tenant admin mutations for workspace mode, plan, branding, export policy, and
   security policy mirror their resulting snapshot into PostgreSQL when the
   Postgres backend is enabled.
+- Data governance workflows mirror data export requests, data retention runs,
+  and data subject requests into PostgreSQL operational records when the
+  Postgres backend is enabled.
 - Identity and roster mutations mirror organization units, users, roles,
   classrooms, sessions, invitations, access reviews, and audit log entries into
   PostgreSQL when the Postgres backend is enabled.
@@ -123,6 +126,10 @@ in normal PostgreSQL first.
 - `npm run db:verify` enforces the database operations evidence contract:
   logical backup and restore drill reports must be converted into
   `continuity_backup` and `restore_drill` operational records.
+- `npm run db:verify` enforces the data governance lifecycle contract: data
+  exports, retention runs, and data subject requests must be present in the
+  operational-record mirror, allowed by migrations, and backed by workflow audit,
+  legal hold, resolver, status, and timestamp semantics.
 - `npm run db:verify:live` can apply local migrations, replay all migrations in
   an isolated restore-drill schema, run reverse migrations, and import the
   enterprise state twice to prove row counts remain idempotent.
@@ -180,8 +187,8 @@ Every release candidate must produce database evidence before promotion:
 - `DATABASE_URL=postgres://digentra:digentra@127.0.0.1:5432/digentra_classroom npm run db:verify:live`
   applies migrations, rebuilds the schema inside an isolated restore-drill
   namespace, runs reverse migrations there, proves runtime tenant isolation,
-  imports enterprise state twice, and runs the rollback-only runtime generation
-  mirror drill.
+  imports enterprise state twice, runs the rollback-only data governance
+  lifecycle drill, and runs the rollback-only runtime generation mirror drill.
 - `DATABASE_BACKUP_URL=postgres://digentra:digentra@127.0.0.1:5432/digentra_classroom npm run db:backup`
   writes a local custom-format logical dump and manifest under
   `work/database-backups`.

@@ -54,7 +54,8 @@ describe("enterprise database readiness verifier", () => {
               "live-database-role-contract",
               "live-production-grant-drift",
               "disposable-production-role-drill",
-              "database-observability-snapshot"
+              "database-observability-snapshot",
+              "data-governance-lifecycle-postgres"
             ]),
             rollbackStrategy: "forward-only corrective production migrations",
             rpoMinutes: 15,
@@ -110,6 +111,20 @@ describe("enterprise database readiness verifier", () => {
             readModelFields: expect.arrayContaining(["continuityBackups", "restoreDrills"])
           }),
           name: "database-operations-evidence-contract",
+          status: "passed"
+        }),
+        expect.objectContaining({
+          details: expect.objectContaining({
+            payloadJsonbMirror: true,
+            requiredRecordTypes: expect.arrayContaining([
+              "data_export",
+              "data_retention_run",
+              "data_subject_request"
+            ]),
+            retentionLegalHoldSemantics: true,
+            workflowAuditSemantics: true
+          }),
+          name: "data-governance-lifecycle-contract",
           status: "passed"
         }),
         expect.objectContaining({
