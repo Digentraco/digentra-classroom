@@ -3,6 +3,7 @@ import { getPostgresPool, withPostgresTransaction } from "../db/pool";
 import type {
   AccessReview,
   AccessReviewStatus,
+  AiSafetyEvaluation,
   Assignment,
   AssignmentDeliveryStatus,
   AssignmentStatus,
@@ -16,10 +17,13 @@ import type {
   EnterpriseSession,
   EnterpriseSnapshot,
   EnterpriseUser,
+  IntegrationStatus,
+  LmsIntegration,
   MasteryBand,
   OrganizationUnit,
   OrganizationUnitStatus,
   OrganizationUnitType,
+  PolicyDecision,
   SeatStatus,
   StudentAccount,
   StudentAccountStatus,
@@ -225,6 +229,44 @@ interface StudentSubmissionRow {
   reviewed_at: Date | string | null;
   created_at: Date | string;
   updated_at: Date | string;
+}
+
+interface IntegrationRow {
+  id: string;
+  external_key: string | null;
+  provider_key: string;
+  status: string;
+  config: unknown;
+  created_at: Date | string;
+  updated_at: Date | string;
+}
+
+interface AiSafetyEvaluationRow {
+  id: string;
+  external_key: string | null;
+  requested_by_external_key: string | null;
+  requested_by_name: string | null;
+  provider_key: string;
+  model_id: string;
+  external_request_id: string | null;
+  prompt_hash: string | null;
+  input: unknown;
+  output: unknown;
+  metadata: unknown;
+  created_at: Date | string;
+  completed_at: Date | string | null;
+}
+
+interface PolicyDecisionRow {
+  id: string;
+  external_key: string | null;
+  actor_external_key: string | null;
+  actor_name: string | null;
+  action: string;
+  effect: string;
+  reasons: unknown;
+  context: unknown;
+  created_at: Date | string;
 }
 
 interface AuditRow {
@@ -790,6 +832,142 @@ function mapStudentSubmission(
   };
 }
 
+function mapIntegration(
+  row: IntegrationRow,
+  baseIntegration: LmsIntegration | undefined
+): LmsIntegration {
+  const config = asRecord(row.config) as Partial<LmsIntegration>;
+
+  return {
+    ...baseIntegration,
+    ...config,
+    id: row.external_key ?? stringFrom(config.id, baseIntegration?.id ?? row.provider_key),
+    name: stringFrom(
+      config.name,
+      baseIntegration?.name ?? "Google Classroom"
+    ) as LmsIntegration["name"],
+    status: row.status as IntegrationStatus,
+    description: stringFrom(
+      config.description,
+      baseIntegration?.description ?? `${row.provider_key} integration`
+    )
+  };
+}
+
+function mapAiSafetyEvaluation(
+  row: AiSafetyEvaluationRow,
+  baseEvaluation: AiSafetyEvaluation | undefined,
+  tenantExternalKey: string
+): AiSafetyEvaluation {
+  const output = asRecord(row.output) as Partial<AiSafetyEvaluation>;
+  const input = asRecord(row.input);
+  const metadata = asRecord(row.metadata);
+
+  return {
+    ...baseEvaluation,
+    ...output,
+    id: row.external_key ??
+      stringFrom(output.id, stringFrom(metadata.aiSafetyEvaluationId, row.external_request_id ?? row.id)),
+    tenantId: tenantExternalKey,
+    resourceId: stringFrom(
+      output.resourceId,
+      stringFrom(metadata.resourceId, baseEvaluation?.resourceId ?? "")
+    ),
+    resourceTitle: stringFrom(
+      output.resourceTitle,
+      stringFrom(metadata.resourceTitle, baseEvaluation?.resourceTitle ?? "Untitled resource")
+    ),
+    resourceType: stringFrom(output.resourceType, baseEvaluation?.resourceType ?? "Resource"),
+    subject: stringFrom(output.subject, baseEvaluation?.subject ?? "General"),
+    gradeLevel: stringFrom(output.gradeLevel, baseEvaluation?.gradeLevel ?? "General"),
+    status: stringFrom(
+      output.status,
+      baseEvaluation?.status ?? "needs_review"
+    ) as AiSafetyEvaluation["status"],
+    riskLevel: stringFrom(
+      output.riskLevel,
+      baseEvaluation?.riskLevel ?? "medium"
+    ) as AiSafetyEvaluation["riskLevel"],
+    flags: typedArrayFrom<AiSafetyEvaluation["flags"][number]>(
+      output.flags ?? baseEvaluation?.flags
+    ),
+    teacherReviewRequired: booleanFrom(
+      output.teacherReviewRequired,
+      baseEvaluation?.teacherReviewRequired ?? true
+    ),
+    checkedAt: stringFrom(output.checkedAt, isoFrom(row.completed_at ?? row.created_at)),
+    generatedById: row.requested_by_external_key ??
+      output.generatedById ??
+      baseEvaluation?.generatedById,
+    generatedByName: row.requested_by_name ??
+      output.generatedByName ??
+      baseEvaluation?.generatedByName,
+    modelProvider: stringFrom(
+      output.modelProvider,
+      row.provider_key
+    ) as AiSafetyEvaluation["modelProvider"],
+    promptPolicyVersion: stringFrom(
+      output.promptPolicyVersion,
+      baseEvaluation?.promptPolicyVersion ?? "digentra-resource-policy"
+    ),
+    inputFingerprint: stringFrom(
+      output.inputFingerprint,
+      stringFrom(row.prompt_hash, baseEvaluation?.inputFingerprint ?? row.id)
+    ),
+    sourceTopic: stringFrom(
+      output.sourceTopic,
+      stringFrom(input.sourceTopic, baseEvaluation?.sourceTopic ?? "")
+    )
+  };
+}
+
+function mapPolicyDecision(
+  row: PolicyDecisionRow,
+  baseDecision: PolicyDecision | undefined,
+  tenantExternalKey: string
+): PolicyDecision {
+  const context = asRecord(row.context);
+  const legacyDecision = asRecord(context.legacyDecision) as Partial<PolicyDecision>;
+
+  return {
+    ...baseDecision,
+    ...legacyDecision,
+    id: row.external_key ??
+      stringFrom(legacyDecision.id, stringFrom(context.legacyId, baseDecision?.id ?? row.id)),
+    tenantId: tenantExternalKey,
+    requestId: optionalString(context.requestId) ??
+      legacyDecision.requestId ??
+      baseDecision?.requestId,
+    action: row.action as PolicyDecision["action"],
+    effect: row.effect as PolicyDecision["effect"],
+    allowed: booleanFrom(context.allowed, legacyDecision.allowed ?? baseDecision?.allowed ?? false),
+    requiresApproval: booleanFrom(
+      context.requiresApproval,
+      legacyDecision.requiresApproval ?? baseDecision?.requiresApproval ?? false
+    ),
+    actorId: row.actor_external_key ??
+      legacyDecision.actorId ??
+      baseDecision?.actorId ??
+      "system",
+    actorName: row.actor_name ??
+      stringFrom(context.actorName, legacyDecision.actorName ?? baseDecision?.actorName ?? "System"),
+    entityType: stringFrom(
+      context.entityType,
+      legacyDecision.entityType ?? baseDecision?.entityType ?? "resource"
+    ) as PolicyDecision["entityType"],
+    entityId: optionalString(context.entityId) ??
+      legacyDecision.entityId ??
+      baseDecision?.entityId,
+    ruleIds: stringArrayFrom(context.ruleIds).length
+      ? stringArrayFrom(context.ruleIds)
+      : legacyDecision.ruleIds ?? baseDecision?.ruleIds ?? [],
+    reasons: stringArrayFrom(row.reasons).length
+      ? stringArrayFrom(row.reasons)
+      : legacyDecision.reasons ?? baseDecision?.reasons ?? [],
+    createdAt: isoFrom(row.created_at, legacyDecision.createdAt ?? baseDecision?.createdAt)
+  };
+}
+
 function maybeLegacyAuditEntry(row: AuditRow): AuditLogEntry | undefined {
   const metadata = asRecord(row.metadata);
   const legacyAuditEntry = asRecord(metadata.legacyAuditEntry);
@@ -1080,6 +1258,66 @@ async function readStudentSubmissions(
   return result.rows;
 }
 
+async function readIntegrations(client: PoolClient, tenantId: string): Promise<IntegrationRow[]> {
+  const result = await client.query<IntegrationRow>(
+    `
+      SELECT id, external_key, provider_key, status, config, created_at, updated_at
+      FROM enterprise_integrations
+      WHERE tenant_id = $1 AND integration_type = 'lms'
+      ORDER BY provider_key
+    `,
+    [tenantId]
+  );
+
+  return result.rows;
+}
+
+async function readAiSafetyEvaluations(
+  client: PoolClient,
+  tenantId: string
+): Promise<AiSafetyEvaluationRow[]> {
+  const result = await client.query<AiSafetyEvaluationRow>(
+    `
+      SELECT jobs.id, jobs.external_key,
+        requesters.external_key AS requested_by_external_key,
+        requesters.name AS requested_by_name,
+        jobs.provider_key, jobs.model_id, jobs.external_request_id,
+        jobs.prompt_hash, jobs.input, jobs.output, jobs.metadata,
+        jobs.created_at, jobs.completed_at
+      FROM enterprise_ai_generation_jobs jobs
+      LEFT JOIN enterprise_users requesters ON requesters.id = jobs.requested_by_user_id
+      WHERE jobs.tenant_id = $1
+        AND jobs.metadata ? 'aiSafetyEvaluationId'
+      ORDER BY jobs.completed_at DESC NULLS LAST, jobs.created_at DESC
+    `,
+    [tenantId]
+  );
+
+  return result.rows;
+}
+
+async function readPolicyDecisions(
+  client: PoolClient,
+  tenantId: string
+): Promise<PolicyDecisionRow[]> {
+  const result = await client.query<PolicyDecisionRow>(
+    `
+      SELECT decisions.id, decisions.external_key,
+        actors.external_key AS actor_external_key,
+        actors.name AS actor_name,
+        decisions.action, decisions.effect, decisions.reasons,
+        decisions.context, decisions.created_at
+      FROM enterprise_policy_decisions decisions
+      LEFT JOIN enterprise_users actors ON actors.id = decisions.actor_user_id
+      WHERE decisions.tenant_id = $1
+      ORDER BY decisions.created_at DESC
+    `,
+    [tenantId]
+  );
+
+  return result.rows;
+}
+
 async function readAuditLog(client: PoolClient, tenantId: string): Promise<AuditRow[]> {
   const result = await client.query<AuditRow>(
     `
@@ -1125,6 +1363,9 @@ export async function getPostgresEnterpriseSnapshot(
     const templateRows = await readTemplates(client, tenantRow.id);
     const assignmentRows = await readAssignments(client, tenantRow.id);
     const studentSubmissionRows = await readStudentSubmissions(client, tenantRow.id);
+    const integrationRows = await readIntegrations(client, tenantRow.id);
+    const aiSafetyEvaluationRows = await readAiSafetyEvaluations(client, tenantRow.id);
+    const policyDecisionRows = await readPolicyDecisions(client, tenantRow.id);
     const tenantSettings = asRecord(tenantRow.settings);
     const baseTeachers = new Map(baseSnapshot.teachers.map((teacher) => [teacher.id, teacher]));
     const baseStudents = new Map(baseSnapshot.students.map((student) => [student.id, student]));
@@ -1134,6 +1375,15 @@ export async function getPostgresEnterpriseSnapshot(
     );
     const baseSubmissions = new Map(
       baseSnapshot.studentSubmissions.map((submission) => [submission.id, submission])
+    );
+    const baseIntegrations = new Map(
+      baseSnapshot.integrations.map((integration) => [integration.id, integration])
+    );
+    const baseAiSafetyEvaluations = new Map(
+      baseSnapshot.aiSafetyEvaluations.map((evaluation) => [evaluation.id, evaluation])
+    );
+    const basePolicyDecisions = new Map(
+      baseSnapshot.policyDecisions.map((decision) => [decision.id, decision])
     );
     const resourcesByDatabaseId = new Map(
       resourceRows.map((row) => [row.id, mapResource(row)])
@@ -1206,6 +1456,26 @@ export async function getPostgresEnterpriseSnapshot(
         mapStudentSubmission(
           row,
           row.external_key ? baseSubmissions.get(row.external_key) : undefined,
+          tenantRow.external_key
+        )
+      ),
+      integrations: integrationRows.map((row) =>
+        mapIntegration(
+          row,
+          row.external_key ? baseIntegrations.get(row.external_key) : undefined
+        )
+      ),
+      aiSafetyEvaluations: aiSafetyEvaluationRows.map((row) =>
+        mapAiSafetyEvaluation(
+          row,
+          row.external_key ? baseAiSafetyEvaluations.get(row.external_key) : undefined,
+          tenantRow.external_key
+        )
+      ),
+      policyDecisions: policyDecisionRows.map((row) =>
+        mapPolicyDecision(
+          row,
+          row.external_key ? basePolicyDecisions.get(row.external_key) : undefined,
           tenantRow.external_key
         )
       )

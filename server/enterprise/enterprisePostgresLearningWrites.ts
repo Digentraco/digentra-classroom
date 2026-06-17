@@ -8,6 +8,7 @@ import type {
 } from "../../src/features/enterprise/types";
 import type { GeneratedResource } from "../../src/features/resource-generation/types";
 import { loadState } from "./enterpriseRepositoryKernel";
+import { syncEnterpriseGovernanceSnapshotToPostgres } from "./enterprisePostgresGovernanceWrites";
 import { mirrorEnterpriseIdentityStateToPostgres } from "./enterprisePostgresIdentityWrites";
 import { shouldUsePostgresEnterpriseState } from "./enterpriseRuntimeBackend";
 
@@ -431,6 +432,7 @@ export async function mirrorEnterpriseLearningStateToPostgres(
   }, getPostgresPool());
 
   await syncLearningSnapshot(snapshot, tenantId);
+  await syncEnterpriseGovernanceSnapshotToPostgres(snapshot);
 }
 
 export async function maybeMirrorEnterpriseLearningSnapshotToPostgres(

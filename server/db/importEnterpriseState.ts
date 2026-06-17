@@ -764,10 +764,12 @@ async function importIntegrations(
     await client.query(
       `
         INSERT INTO enterprise_integrations (
-          id, tenant_id, integration_type, provider_key, status, config, created_at, updated_at
+          id, tenant_id, external_key, integration_type, provider_key, status,
+          config, created_at, updated_at
         )
-        VALUES ($1, $2, 'lms', $3, $4, $5, now(), now())
+        VALUES ($1, $2, $3, 'lms', $4, $5, $6, now(), now())
         ON CONFLICT (tenant_id, integration_type, provider_key) DO UPDATE SET
+          external_key = EXCLUDED.external_key,
           status = EXCLUDED.status,
           config = EXCLUDED.config,
           updated_at = now()
@@ -775,6 +777,7 @@ async function importIntegrations(
       [
         legacyIdToUuid("enterprise_integration", integration.id),
         tenantId,
+        integration.id,
         integration.id,
         integration.status,
         json(integration)
@@ -805,12 +808,19 @@ async function importAiSafetyAsJobs(
     await client.query(
       `
         INSERT INTO enterprise_ai_generation_jobs (
-          id, tenant_id, requested_by_user_id, provider_key, model_id, status,
+          id, tenant_id, external_key, requested_by_user_id, provider_key, model_id, status,
           external_request_id, prompt_hash, input, output, metadata, created_at,
           updated_at, completed_at
         )
-        VALUES ($1, $2, $3, $4, $5, 'succeeded', $6, $7, $8, $9, $10, $11, $11, $11)
+        VALUES ($1, $2, $3, $4, $5, $6, 'succeeded', $7, $8, $9, $10, $11, $12, $12, $12)
         ON CONFLICT (id) DO UPDATE SET
+          external_key = EXCLUDED.external_key,
+          requested_by_user_id = EXCLUDED.requested_by_user_id,
+          provider_key = EXCLUDED.provider_key,
+          model_id = EXCLUDED.model_id,
+          external_request_id = EXCLUDED.external_request_id,
+          prompt_hash = EXCLUDED.prompt_hash,
+          input = EXCLUDED.input,
           output = EXCLUDED.output,
           metadata = EXCLUDED.metadata,
           updated_at = EXCLUDED.updated_at,
@@ -819,6 +829,7 @@ async function importAiSafetyAsJobs(
       [
         legacyIdToUuid("enterprise_ai_generation_job", evaluation.id),
         tenantId,
+        evaluation.id,
         evaluation.generatedById ? userUuid(evaluation.generatedById) : null,
         providerKey,
         evaluation.modelProvider || "demo",
@@ -850,10 +861,13 @@ async function importPolicyDecisions(
     await client.query(
       `
         INSERT INTO enterprise_policy_decisions (
-          id, tenant_id, actor_user_id, action, effect, severity, reasons, context, created_at
+          id, tenant_id, external_key, actor_user_id, action, effect, severity,
+          reasons, context, created_at
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
         ON CONFLICT (id) DO UPDATE SET
+          external_key = EXCLUDED.external_key,
+          actor_user_id = EXCLUDED.actor_user_id,
           action = EXCLUDED.action,
           effect = EXCLUDED.effect,
           severity = EXCLUDED.severity,
@@ -863,6 +877,7 @@ async function importPolicyDecisions(
       [
         legacyIdToUuid("enterprise_policy_decision", decision.id),
         tenantId,
+        decision.id,
         decision.actorId ? userUuid(decision.actorId) : null,
         decision.action,
         decision.effect,
@@ -870,8 +885,10 @@ async function importPolicyDecisions(
         JSON.stringify(decision.reasons ?? []),
         json({
           allowed: decision.allowed,
+          actorName: decision.actorName,
           entityId: decision.entityId,
           entityType: decision.entityType,
+          legacyDecision: decision,
           legacyId: decision.id,
           requestId: decision.requestId,
           requiresApproval: decision.requiresApproval,

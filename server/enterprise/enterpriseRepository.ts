@@ -44,6 +44,10 @@ import {
   runAiSafetyEvaluationRecordWorkflow,
   runEnterpriseAiSafetyReadinessHardeningWorkflow
 } from "./enterpriseAiSafety";
+import {
+  maybeMirrorEnterpriseGovernanceResultToPostgres,
+  maybeMirrorEnterpriseGovernanceSnapshotToPostgres
+} from "./enterprisePostgresGovernanceWrites";
 import { computePlanUsage } from "./enterprisePlanUsage";
 import {
   runTenantLaunchActivationWorkflow,
@@ -333,7 +337,7 @@ export async function recordAiSafetyEvaluation(
   resource: GeneratedResource,
   actor: EnterpriseActor
 ): Promise<EnterpriseSnapshot> {
-  return runAiSafetyEvaluationRecordWorkflow({
+  const snapshot = await runAiSafetyEvaluationRecordWorkflow({
     actor,
     dependencies: {
       createAuditLogEntry,
@@ -341,13 +345,15 @@ export async function recordAiSafetyEvaluation(
     },
     resource
   });
+
+  return maybeMirrorEnterpriseGovernanceSnapshotToPostgres(snapshot);
 }
 
 export async function hardenEnterpriseAiSafetyReadiness(
   input: HardenEnterpriseAiSafetyInput,
   actor: EnterpriseActor
 ): Promise<HardenEnterpriseAiSafetyResult> {
-  return runEnterpriseAiSafetyReadinessHardeningWorkflow({
+  const result = await runEnterpriseAiSafetyReadinessHardeningWorkflow({
     actor,
     dependencies: {
       assertTenantScoped,
@@ -359,6 +365,8 @@ export async function hardenEnterpriseAiSafetyReadiness(
     },
     request: input
   });
+
+  return maybeMirrorEnterpriseGovernanceResultToPostgres(result);
 }
 
 export async function reviewLaunchWorkOrderSla(

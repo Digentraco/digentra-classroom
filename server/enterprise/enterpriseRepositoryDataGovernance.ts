@@ -26,6 +26,7 @@ import {
   loadState,
   updateState
 } from "./enterpriseRepositoryKernel";
+import { maybeMirrorEnterpriseGovernanceSnapshotToPostgres } from "./enterprisePostgresGovernanceWrites";
 
 export async function createDataExportRequest(
   input: CreateDataExportRequestInput,
@@ -48,7 +49,7 @@ export async function runDataRetention(
   input: RunDataRetentionInput,
   actor: EnterpriseActor
 ): Promise<EnterpriseSnapshot> {
-  return runDataRetentionWorkflow({
+  const snapshot = await runDataRetentionWorkflow({
     actor,
     dependencies: {
       createAuditLogEntry,
@@ -56,6 +57,8 @@ export async function runDataRetention(
     },
     request: input
   });
+
+  return maybeMirrorEnterpriseGovernanceSnapshotToPostgres(snapshot);
 }
 
 export async function createDataSubjectRequest(

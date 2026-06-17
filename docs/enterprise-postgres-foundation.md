@@ -27,6 +27,9 @@ in normal PostgreSQL first.
 - Learning mutations mirror generated resources, templates, assignments, student
   submissions, and audit evidence into PostgreSQL when the Postgres backend is
   enabled.
+- Governance and operations mutations mirror LMS integrations, AI safety
+  evaluation jobs, and policy decisions into PostgreSQL when the Postgres
+  backend is enabled.
 
 ## Migration Rules
 
@@ -99,6 +102,13 @@ stable enterprise snapshot ids:
 - template library items
 - assignments
 - student submissions
+
+The fourth migration applies the same stable-id pattern to governance and
+operations records:
+
+- LMS integrations
+- AI generation jobs used for safety evaluation evidence
+- policy decisions
 
 The current file-backed enterprise state remains available while the product is
 migrated screen by screen to PostgreSQL-backed repositories.
