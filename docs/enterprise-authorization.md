@@ -12,6 +12,10 @@ resource generation endpoint must use one of these approved gates:
   also require `x-digentra-tenant-id`; production routes must never fall back to
   seed tenant or actor identifiers such as `tenant_northview` or `user_001`.
 
+`/api/enterprise/auth/demo-session` is a development bootstrap only. In
+production it must require an explicit tenant header and still return `403`
+because `ALLOW_DEMO_GENERATION=false`.
+
 `/api/generate-resource` requires `resource.generate` before model work starts.
 Successful generation records AI safety governance before returning the
 resource, so generated content is tied to the actor and audit trail.

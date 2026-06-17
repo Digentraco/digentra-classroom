@@ -49,6 +49,9 @@ Production deployments must satisfy `.env.production.example`:
   production environment and rejects placeholder secret values.
 - `DATABASE_URL=postgres://... npm run verify:enterprise:postgres` is the local
   release gate for PostgreSQL-backed enterprise readiness.
+- `npm run smoke:enterprise-config` proves production boot fails for unsafe
+  config, validates CORS/security headers, and verifies demo-session bootstrap is
+  blocked in production.
 - `.github/workflows/enterprise-readiness.yml` runs the PostgreSQL release gate
   against a PostgreSQL service and uploads readiness JSON reports.
 

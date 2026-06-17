@@ -367,4 +367,69 @@ describe("enterprise demo session", () => {
     })).rejects.toThrow("Only active staff can create a session.");
     expect(state.auditLog).toEqual([]);
   });
+
+  it("blocks demo session creation in production and when demo generation is disabled", async () => {
+    const originalNodeEnv = process.env.NODE_ENV;
+    const originalAllowDemoGeneration = process.env.ALLOW_DEMO_GENERATION;
+    const request = {
+      deviceName: "Managed Mac",
+      userId: "teacher_001"
+    };
+    const blockedDependencies = {
+      actorFromSessionSubject: () => {
+        throw new Error("Demo session guard should run before actor creation.");
+      },
+      createAuditLogEntry: () => {
+        throw new Error("Demo session guard should run before audit creation.");
+      },
+      createSessionRecord: () => {
+        throw new Error("Demo session guard should run before session creation.");
+      },
+      isActiveStudentAccount: () => true,
+      loadState: async () => {
+        throw new Error("Demo session guard should run before state loading.");
+      },
+      recordBlockedSessionAttempt: async () => undefined,
+      sessionPolicyBlockReason: () => undefined,
+      updateState: async () => {
+        throw new Error("Demo session guard should run before state mutation.");
+      }
+    };
+
+    try {
+      process.env.NODE_ENV = "production";
+      process.env.ALLOW_DEMO_GENERATION = "true";
+
+      await expect(
+        runEnterpriseDemoSessionCreationWorkflow({
+          context: {
+            tenantId: enterpriseSnapshot.tenant.id
+          },
+          dependencies: blockedDependencies,
+          request
+        })
+      ).rejects.toThrow("Demo session creation is disabled.");
+
+      process.env.NODE_ENV = "development";
+      process.env.ALLOW_DEMO_GENERATION = "false";
+
+      await expect(
+        runEnterpriseDemoSessionCreationWorkflow({
+          context: {
+            tenantId: enterpriseSnapshot.tenant.id
+          },
+          dependencies: blockedDependencies,
+          request
+        })
+      ).rejects.toThrow("Demo session creation is disabled.");
+    } finally {
+      process.env.NODE_ENV = originalNodeEnv;
+
+      if (originalAllowDemoGeneration === undefined) {
+        delete process.env.ALLOW_DEMO_GENERATION;
+      } else {
+        process.env.ALLOW_DEMO_GENERATION = originalAllowDemoGeneration;
+      }
+    }
+  });
 });

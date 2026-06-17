@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import {
   assert,
   printSmokeResult,
+  request,
   rootDir,
   startEnterpriseApi,
   stopEnterpriseApi
@@ -84,6 +85,10 @@ async function main() {
     },
     label: "enterprise-runtime-config"
   });
+  const demoSessionGuard = {
+    withTenant: 0,
+    withoutTenant: 0
+  };
 
   try {
     const allowed = await fetch(`${api.baseUrl}/health`, {
@@ -108,6 +113,28 @@ async function main() {
       }
     });
     const metricsPayload = await metrics.json();
+    const demoSessionWithoutTenant = await fetch(`${api.baseUrl}/api/enterprise/auth/demo-session`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-digentra-request-id": "runtime_config_demo_missing_tenant"
+      },
+      body: JSON.stringify({
+        deviceName: "Production Runtime Smoke",
+        userId: "user_001"
+      })
+    });
+    const demoSessionWithoutTenantPayload = await demoSessionWithoutTenant.json();
+    const demoSessionWithTenant = await request(api.baseUrl, "/api/enterprise/auth/demo-session", {
+      method: "POST",
+      body: {
+        deviceName: "Production Runtime Smoke",
+        userId: "user_001"
+      },
+      requestPrefix: "runtime_config_demo_disabled"
+    });
+    demoSessionGuard.withTenant = demoSessionWithTenant.status;
+    demoSessionGuard.withoutTenant = demoSessionWithoutTenant.status;
 
     assert(allowed.ok, "Allowed-origin health request should succeed.");
     assert(blocked.ok, "Blocked-origin health request should still reach health.");
@@ -132,6 +159,22 @@ async function main() {
     assert(
       metricsPayload.database?.name === "database",
       "Metrics endpoint should expose database readiness posture."
+    );
+    assert(
+      demoSessionWithoutTenant.status === 400,
+      `Production demo session without tenant expected 400, got ${demoSessionWithoutTenant.status}.`
+    );
+    assert(
+      demoSessionWithoutTenantPayload.errorInfo?.message === "Tenant header is required for enterprise requests.",
+      "Production auth bootstrap should require an explicit tenant header."
+    );
+    assert(
+      demoSessionWithTenant.status === 403,
+      `Production demo session with tenant expected 403, got ${demoSessionWithTenant.status}.`
+    );
+    assert(
+      demoSessionWithTenant.payload.errorInfo?.message === "Demo session creation is disabled.",
+      "Production auth bootstrap should disable demo session creation."
     );
     assert(
       allowed.headers.get("access-control-allow-origin") === allowedOrigin,
@@ -174,6 +217,12 @@ async function main() {
       name: "productionCorsAllowlist",
       observability: "metrics-ready",
       readiness: "ok",
+      status: "passed"
+    },
+    {
+      demoWithTenant: demoSessionGuard.withTenant,
+      demoWithoutTenant: demoSessionGuard.withoutTenant,
+      name: "productionDemoSessionGuard",
       status: "passed"
     }
   ]);
