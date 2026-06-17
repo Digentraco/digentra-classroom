@@ -97,13 +97,13 @@ async function loadEnterpriseReadModelState(options: {
 }
 
 export async function getEnterpriseSsoReadinessSummary(): Promise<EnterpriseSsoReadinessSummary> {
-  const state = await loadState();
-  return buildEnterpriseSsoReadinessSummary(state.snapshot, state.auditLog);
+  const { auditLog, snapshot } = await loadEnterpriseReadModelState();
+  return buildEnterpriseSsoReadinessSummary(snapshot, auditLog);
 }
 
 export async function getEnterpriseIdpDirectoryReadinessSummary(): Promise<EnterpriseIdpDirectoryReadinessSummary> {
-  const state = await loadState();
-  return buildEnterpriseIdpDirectoryReadinessSummary(state.snapshot);
+  const { snapshot } = await loadEnterpriseReadModelState();
+  return buildEnterpriseIdpDirectoryReadinessSummary(snapshot);
 }
 
 export async function getEnterpriseSnapshot(): Promise<EnterpriseSnapshot> {
@@ -122,8 +122,9 @@ export async function getEnterpriseRiskRegister(
     return buildEnterpriseRiskRegister(snapshotOverride);
   }
 
-  const state = await loadState();
-  const snapshot = await snapshotWithRuntimeStorageServiceHealth(state.snapshot, stateFilePath);
+  const { snapshot } = await loadEnterpriseReadModelState({
+    includeRuntimeStorageHealth: true
+  });
   return buildEnterpriseRiskRegister(snapshot);
 }
 
@@ -180,44 +181,45 @@ export async function getEnterpriseAuditIntegrityReport(): Promise<AuditIntegrit
 }
 
 export async function getReviewTaskQueueSummary(): Promise<ReviewTaskQueueSummary> {
-  const state = await loadState();
-  return buildReviewTaskQueueSummary(state.snapshot);
+  const { snapshot } = await loadEnterpriseReadModelState();
+  return buildReviewTaskQueueSummary(snapshot);
 }
 
 export async function getLmsSyncQueueSummary(): Promise<LmsSyncQueueSummary> {
-  const state = await loadState();
-  return buildLmsSyncQueueSummary(state.snapshot);
+  const { snapshot } = await loadEnterpriseReadModelState();
+  return buildLmsSyncQueueSummary(snapshot);
 }
 
 export async function getAiSafetyEvaluationSummary(): Promise<AiSafetyEvaluationSummary> {
-  const state = await loadState();
-  return buildAiSafetyEvaluationSummary(state.snapshot);
+  const { snapshot } = await loadEnterpriseReadModelState();
+  return buildAiSafetyEvaluationSummary(snapshot);
 }
 
 export async function getEnterpriseServiceHealthSummary(): Promise<EnterpriseServiceHealthSummary> {
-  const state = await loadState();
-  const snapshot = await snapshotWithRuntimeStorageServiceHealth(state.snapshot, stateFilePath);
+  const { snapshot } = await loadEnterpriseReadModelState({
+    includeRuntimeStorageHealth: true
+  });
   return buildEnterpriseServiceHealthSummary(snapshot);
 }
 
 export async function getEnterpriseContinuitySummary(): Promise<EnterpriseContinuitySummary> {
-  const state = await loadState();
-  return buildEnterpriseContinuitySummary(state.snapshot);
+  const { snapshot } = await loadEnterpriseReadModelState();
+  return buildEnterpriseContinuitySummary(snapshot);
 }
 
 export async function getEnterpriseLegalPrivacySummary(): Promise<EnterpriseLegalPrivacySummary> {
-  const state = await loadState();
-  return buildEnterpriseLegalPrivacySummary(state.snapshot);
+  const { snapshot } = await loadEnterpriseReadModelState();
+  return buildEnterpriseLegalPrivacySummary(snapshot);
 }
 
 export async function getEnterpriseSupportSlaSummary(): Promise<EnterpriseSupportSlaSummary> {
-  const state = await loadState();
-  return buildEnterpriseSupportSlaSummary(state.snapshot);
+  const { snapshot } = await loadEnterpriseReadModelState();
+  return buildEnterpriseSupportSlaSummary(snapshot);
 }
 
 export async function getEnterpriseAccessibilitySummary(): Promise<EnterpriseAccessibilitySummary> {
-  const state = await loadState();
-  return buildEnterpriseAccessibilitySummary(state.snapshot);
+  const { snapshot } = await loadEnterpriseReadModelState();
+  return buildEnterpriseAccessibilitySummary(snapshot);
 }
 
 export async function getEnterpriseProcurementReadinessPacket(): Promise<EnterpriseProcurementReadinessPacket> {
@@ -230,23 +232,23 @@ export async function getEnterpriseProcurementReadinessPacket(): Promise<Enterpr
 export async function getEnterpriseUsageReport(
   input?: EnterpriseReportPeriodInput
 ): Promise<EnterpriseUsageReport> {
-  const state = await loadState();
+  const { auditLog, snapshot } = await loadEnterpriseReadModelState();
   return buildEnterpriseUsageReport(
-    state.snapshot,
-    state.auditLog,
+    snapshot,
+    auditLog,
     input,
     computePlanUsage
   );
 }
 
 export async function getEnterpriseProgressAnalytics(): Promise<EnterpriseProgressAnalytics> {
-  const state = await loadState();
-  return buildEnterpriseProgressAnalytics(state.snapshot);
+  const { snapshot } = await loadEnterpriseReadModelState();
+  return buildEnterpriseProgressAnalytics(snapshot);
 }
 
 export async function getCurriculumCoverageReport(): Promise<CurriculumCoverageReport> {
-  const state = await loadState();
-  return buildCurriculumCoverageReport(state.snapshot);
+  const { snapshot } = await loadEnterpriseReadModelState();
+  return buildCurriculumCoverageReport(snapshot);
 }
 
 export async function getEnterpriseRenewalEvidencePacket(
@@ -278,21 +280,21 @@ export async function getEnterpriseTrustEvidencePacket(): Promise<EnterpriseTrus
 }
 
 export async function getDistrictLaunchConsole(): Promise<DistrictLaunchConsole> {
-  const state = await loadState();
-  return buildDistrictLaunchConsole(state.snapshot);
+  const { snapshot } = await loadEnterpriseReadModelState();
+  return buildDistrictLaunchConsole(snapshot);
 }
 
 export async function getLaunchWorkOrderQueueSummary(
   actor: EnterpriseActor
 ): Promise<LaunchWorkOrderQueueSummary> {
-  const state = await loadState();
-  assertTenantScoped(actor, state.snapshot.tenant.id);
-  return buildLaunchWorkOrderQueueSummary(state.snapshot, actor);
+  const { snapshot } = await loadEnterpriseReadModelState();
+  assertTenantScoped(actor, snapshot.tenant.id);
+  return buildLaunchWorkOrderQueueSummary(snapshot, actor);
 }
 
 export async function getEnterpriseIncidentQueueSummary(): Promise<EnterpriseIncidentQueueSummary> {
-  const state = await loadState();
-  return buildEnterpriseIncidentQueueSummary(state.snapshot);
+  const { snapshot } = await loadEnterpriseReadModelState();
+  return buildEnterpriseIncidentQueueSummary(snapshot);
 }
 
 export async function getStudentAssignments(

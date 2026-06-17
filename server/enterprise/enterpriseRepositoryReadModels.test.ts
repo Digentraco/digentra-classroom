@@ -1,0 +1,132 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { enterpriseSnapshot } from "../../src/features/enterprise/mockEnterpriseData";
+import type {
+  AuditLogEntry,
+  EnterpriseSnapshot
+} from "../../src/features/enterprise/types";
+
+const postgresReadModelMocks = vi.hoisted(() => ({
+  getPostgresEnterpriseAuditLog: vi.fn(),
+  getPostgresEnterpriseSnapshot: vi.fn(),
+  getPostgresGeneratedResourceHistory: vi.fn()
+}));
+
+vi.mock("./enterprisePostgresReadModels", () => postgresReadModelMocks);
+
+function clone<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T;
+}
+
+function auditEntry(overrides: Partial<AuditLogEntry> = {}): AuditLogEntry {
+  return {
+    id: "audit_postgres_read_model_001",
+    tenantId: "tenant_postgres_authority",
+    requestId: "read-model-test",
+    actorId: "user_001",
+    actorName: "Read Model Test",
+    actorRoles: ["owner"],
+    action: "session.blocked",
+    entityType: "session",
+    entityId: "session_postgres_authority",
+    createdAt: "2026-06-17T12:00:00.000Z",
+    metadata: {
+      reason: "sso claim mismatch"
+    },
+    ...overrides
+  };
+}
+
+function postgresSnapshot(): EnterpriseSnapshot {
+  return {
+    ...clone(enterpriseSnapshot),
+    tenant: {
+      ...enterpriseSnapshot.tenant,
+      id: "tenant_postgres_authority"
+    },
+    analytics: {
+      ...enterpriseSnapshot.analytics,
+      activeStudents: 321,
+      activeTeachers: 54,
+      resourcesGeneratedThisMonth: 987
+    }
+  };
+}
+
+describe("enterprise repository read models", () => {
+  let tempDir: string | undefined;
+  let previousBackend: string | undefined;
+  let previousStateFile: string | undefined;
+
+  beforeEach(async () => {
+    vi.resetModules();
+    postgresReadModelMocks.getPostgresEnterpriseAuditLog.mockReset();
+    postgresReadModelMocks.getPostgresEnterpriseSnapshot.mockReset();
+    postgresReadModelMocks.getPostgresGeneratedResourceHistory.mockReset();
+
+    previousBackend = process.env.ENTERPRISE_STATE_BACKEND;
+    previousStateFile = process.env.ENTERPRISE_STATE_FILE;
+    tempDir = await mkdtemp(path.join(tmpdir(), "digentra-read-models-"));
+    process.env.ENTERPRISE_STATE_BACKEND = "postgres";
+    process.env.ENTERPRISE_STATE_FILE = path.join(tempDir, "enterprise-state.json");
+  });
+
+  afterEach(async () => {
+    vi.resetModules();
+
+    if (previousBackend === undefined) {
+      delete process.env.ENTERPRISE_STATE_BACKEND;
+    } else {
+      process.env.ENTERPRISE_STATE_BACKEND = previousBackend;
+    }
+
+    if (previousStateFile === undefined) {
+      delete process.env.ENTERPRISE_STATE_FILE;
+    } else {
+      process.env.ENTERPRISE_STATE_FILE = previousStateFile;
+    }
+
+    if (tempDir) {
+      await rm(tempDir, { force: true, recursive: true });
+    }
+  });
+
+  it("builds SSO readiness from the authoritative Postgres snapshot and audit log", async () => {
+    postgresReadModelMocks.getPostgresEnterpriseSnapshot.mockResolvedValue(postgresSnapshot());
+    postgresReadModelMocks.getPostgresEnterpriseAuditLog.mockResolvedValue([
+      auditEntry()
+    ]);
+    const { getEnterpriseSsoReadinessSummary } = await import("./enterpriseRepositoryReadModels");
+
+    const summary = await getEnterpriseSsoReadinessSummary();
+
+    expect(summary.tenantId).toBe("tenant_postgres_authority");
+    expect(summary.blockedSessionAttempts).toBe(1);
+    expect(postgresReadModelMocks.getPostgresEnterpriseSnapshot).toHaveBeenCalledOnce();
+    expect(postgresReadModelMocks.getPostgresEnterpriseAuditLog).toHaveBeenCalledOnce();
+  });
+
+  it("builds usage reports from the authoritative Postgres snapshot and audit log", async () => {
+    postgresReadModelMocks.getPostgresEnterpriseSnapshot.mockResolvedValue(postgresSnapshot());
+    postgresReadModelMocks.getPostgresEnterpriseAuditLog.mockResolvedValue([
+      auditEntry({
+        action: "report.export.completed",
+        entityType: "report_export",
+        entityId: "report_postgres_authority"
+      })
+    ]);
+    const { getEnterpriseUsageReport } = await import("./enterpriseRepositoryReadModels");
+
+    const report = await getEnterpriseUsageReport({
+      periodStart: "2026-06-17T00:00:00.000Z",
+      periodEnd: "2026-06-18T00:00:00.000Z"
+    });
+
+    expect(report.tenantId).toBe("tenant_postgres_authority");
+    expect(report.summary.resourcesGenerated).toBe(987);
+    expect(report.summary.activeStudents).toBe(321);
+    expect(report.summary.auditEvents).toBe(1);
+  });
+});
