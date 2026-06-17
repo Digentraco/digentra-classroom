@@ -1,7 +1,9 @@
 import type { Express, Request, Response } from "express";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  createOrganizationUnit,
   getEnterpriseSnapshot,
+  updateOrganizationUnit,
   updateSchoolBranding,
   updateSsoConfiguration,
   updateTenantExportPolicy,
@@ -84,12 +86,13 @@ function createRegisteredPostHandler(routePath: string): RouteHandler {
   return handler;
 }
 
-function createMockRequest(body: unknown): Request {
+function createMockRequest(body: unknown, params: Request["params"] = {}): Request {
   return {
     body,
     header(name: string) {
       return name.toLowerCase() === "x-digentra-request-id" ? "req_governance" : undefined;
-    }
+    },
+    params
   } as unknown as Request;
 }
 
@@ -228,6 +231,67 @@ describe("enterprise governance routes", () => {
         forceSchoolBranding: true,
         includeFooterNote: true,
         includeTeacherReviewNote: true
+      },
+      actor,
+      snapshot
+    );
+  });
+
+  it("passes the authoritative route snapshot into organization unit creation and updates", async () => {
+    vi.mocked(createOrganizationUnit).mockResolvedValue(snapshot as never);
+    vi.mocked(updateOrganizationUnit).mockResolvedValue(snapshot as never);
+
+    const createHandler = createRegisteredPostHandler("/api/enterprise/organization-units");
+    const createRequest = createMockRequest({
+      adminUserIds: [],
+      gradeBands: ["Grade 5"],
+      name: "North Campus",
+      studentLimit: 400,
+      teacherSeatLimit: 40,
+      type: "school"
+    });
+    const { response: createResponse, status } = createMockResponse(createRequest);
+    await createHandler(createRequest, createResponse);
+
+    const updateHandler = createRegisteredPatchHandler("/api/enterprise/organization-units/:id");
+    const updateRequest = createMockRequest(
+      {
+        adminUserIds: [],
+        gradeBands: ["Grade 6"],
+        name: "North Campus",
+        status: "active",
+        studentLimit: 420,
+        teacherSeatLimit: 42,
+        type: "school"
+      },
+      { id: "org_north" }
+    );
+    await updateHandler(updateRequest, createMockResponse(updateRequest).response);
+
+    expect(status).toHaveBeenCalledWith(201);
+    expect(createOrganizationUnit).toHaveBeenCalledWith(
+      {
+        adminUserIds: [],
+        gradeBands: ["Grade 5"],
+        name: "North Campus",
+        status: "implementation",
+        studentLimit: 400,
+        teacherSeatLimit: 40,
+        type: "school"
+      },
+      actor,
+      snapshot
+    );
+    expect(updateOrganizationUnit).toHaveBeenCalledWith(
+      {
+        adminUserIds: [],
+        gradeBands: ["Grade 6"],
+        id: "org_north",
+        name: "North Campus",
+        status: "active",
+        studentLimit: 420,
+        teacherSeatLimit: 42,
+        type: "school"
       },
       actor,
       snapshot

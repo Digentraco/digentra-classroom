@@ -208,6 +208,39 @@ describe("enterprise organization unit mutation", () => {
     });
   });
 
+  it("creates organization units from the authoritative base snapshot when file state is stale", async () => {
+    const stateRef = {
+      state: stateFile(snapshotFixture({
+        organizationUnits: []
+      }))
+    };
+    const baseSnapshot = snapshotFixture();
+
+    const snapshot = await runOrganizationUnitCreationWorkflow({
+      actor,
+      baseSnapshot,
+      dependencies: workflowDependencies(stateRef),
+      request: {
+        adminUserIds: [],
+        gradeBands: ["Grade 5"],
+        name: "New School",
+        studentLimit: 120,
+        teacherSeatLimit: 12,
+        type: "school"
+      }
+    });
+
+    expect(snapshot.organizationUnits.map((unit) => unit.id).slice(0, 3)).toEqual([
+      "org_new",
+      "org_district",
+      "org_school"
+    ]);
+    expect(snapshot.organizationUnits[0]).toMatchObject({
+      name: "New School",
+      parentId: "org_district"
+    });
+  });
+
   it("updates organization units using live parent fallback metadata", async () => {
     const stateRef = { state: stateFile(snapshotFixture()) };
     const dependencies = {
@@ -261,6 +294,41 @@ describe("enterprise organization unit mutation", () => {
         status: "active",
         type: "school"
       }
+    });
+  });
+
+  it("updates organization units from the authoritative base snapshot when file state is stale", async () => {
+    const stateRef = {
+      state: stateFile(snapshotFixture({
+        organizationUnits: []
+      }))
+    };
+    const baseSnapshot = snapshotFixture();
+
+    const snapshot = await runOrganizationUnitUpdateWorkflow({
+      actor,
+      baseSnapshot,
+      dependencies: workflowDependencies(stateRef),
+      request: {
+        adminUserIds: [],
+        gradeBands: ["Grade 6"],
+        id: "org_school",
+        name: "Updated School",
+        status: "active",
+        studentLimit: 100,
+        teacherSeatLimit: 10,
+        type: "school"
+      }
+    });
+
+    expect(snapshot.organizationUnits.find((unit) => unit.id === "org_school")).toMatchObject({
+      name: "Updated School",
+      parentId: "org_district",
+      status: "active"
+    });
+    expect(stateRef.state.snapshot.organizationUnits.find((unit) => unit.id === "org_school")).toMatchObject({
+      name: "Updated School",
+      status: "active"
     });
   });
 

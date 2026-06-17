@@ -123,25 +123,27 @@ export async function runOrganizationUnitCreationWorkflow<
   Actor extends OrganizationUnitMutationActor
 >(input: {
   actor: Actor;
+  baseSnapshot?: EnterpriseSnapshot;
   dependencies: OrganizationUnitMutationWorkflowDependencies<Actor>;
   request: CreateOrganizationUnitInput;
 }): Promise<EnterpriseSnapshot> {
   const now = input.dependencies.now?.() ?? new Date().toISOString();
 
   const state = await input.dependencies.updateState((stateToUpdate) => {
+    const liveSnapshot = input.baseSnapshot ?? stateToUpdate.snapshot;
     const organizationUnit = buildOrganizationUnit({
       id: input.dependencies.organizationUnitIdFactory?.() ?? defaultOrganizationUnitId(),
       now,
       request: input.request,
-      snapshot: stateToUpdate.snapshot,
+      snapshot: liveSnapshot,
       tenantId: input.actor.tenantId
     });
 
     return {
       ...stateToUpdate,
       snapshot: {
-        ...stateToUpdate.snapshot,
-        organizationUnits: [organizationUnit, ...stateToUpdate.snapshot.organizationUnits]
+        ...liveSnapshot,
+        organizationUnits: [organizationUnit, ...liveSnapshot.organizationUnits]
       },
       auditLog: [
         input.dependencies.createAuditLogEntry(
@@ -163,20 +165,22 @@ export async function runOrganizationUnitUpdateWorkflow<
   Actor extends OrganizationUnitMutationActor
 >(input: {
   actor: Actor;
+  baseSnapshot?: EnterpriseSnapshot;
   dependencies: OrganizationUnitMutationWorkflowDependencies<Actor>;
   request: UpdateOrganizationUnitInput;
 }): Promise<EnterpriseSnapshot> {
   const currentState = await input.dependencies.loadState();
-  const existingUnit = findOrganizationUnitOrThrow(currentState.snapshot, input.request.id);
+  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  const existingUnit = findOrganizationUnitOrThrow(baselineSnapshot, input.request.id);
   input.dependencies.assertTenantScoped(input.actor, existingUnit.tenantId);
   const unitDetails = normalizeOrganizationUnitInput(
     input.request,
-    currentState.snapshot,
+    baselineSnapshot,
     existingUnit.id
   );
 
   await input.dependencies.assertOrganizationPlanCapacity(
-    currentState.snapshot,
+    baselineSnapshot,
     input.actor,
     existingUnit.id,
     unitDetails.teacherSeatLimit,
@@ -184,16 +188,17 @@ export async function runOrganizationUnitUpdateWorkflow<
   );
 
   const state = await input.dependencies.updateState((stateToUpdate) => {
-    const liveUnit = findOrganizationUnitOrThrow(stateToUpdate.snapshot, input.request.id);
+    const liveSnapshot = input.baseSnapshot ?? stateToUpdate.snapshot;
+    const liveUnit = findOrganizationUnitOrThrow(liveSnapshot, input.request.id);
     input.dependencies.assertTenantScoped(input.actor, liveUnit.tenantId);
     const liveUnitDetails = normalizeOrganizationUnitInput(
       input.request,
-      stateToUpdate.snapshot,
+      liveSnapshot,
       liveUnit.id
     );
     assertLiveOrganizationPlanCapacity({
       organizationUnitId: liveUnit.id,
-      snapshot: stateToUpdate.snapshot,
+      snapshot: liveSnapshot,
       studentLimit: liveUnitDetails.studentLimit,
       teacherSeatLimit: liveUnitDetails.teacherSeatLimit
     });
@@ -201,8 +206,8 @@ export async function runOrganizationUnitUpdateWorkflow<
     return {
       ...stateToUpdate,
       snapshot: {
-        ...stateToUpdate.snapshot,
-        organizationUnits: stateToUpdate.snapshot.organizationUnits.map((unit) =>
+        ...liveSnapshot,
+        organizationUnits: liveSnapshot.organizationUnits.map((unit) =>
           unit.id === input.request.id
             ? {
                 ...unit,

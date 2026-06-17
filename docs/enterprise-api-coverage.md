@@ -89,7 +89,7 @@ Generated from `server/api` route registrations and enterprise/resource client c
 | POST | `/api/enterprise/lms-sync-runs/:id/retry` | `postApiEnterpriseLmsSyncRunsByIdRetry` | Learning Operations | 1 | `server/api/enterpriseLearningOperationsRoutes.ts:373` |
 | POST | `/api/enterprise/lms/readiness-hardening` | `postApiEnterpriseLmsReadinessHardening` | Learning Operations | 1 | `server/api/enterpriseLearningOperationsRoutes.ts:180` |
 | POST | `/api/enterprise/organization-units` | `postApiEnterpriseOrganizationUnits` | Enterprise | 1 | `server/api/enterpriseGovernanceRoutes.ts:448` |
-| PATCH | `/api/enterprise/organization-units/:id` | `patchApiEnterpriseOrganizationUnitsById` | Enterprise | 1 | `server/api/enterpriseGovernanceRoutes.ts:472` |
+| PATCH | `/api/enterprise/organization-units/:id` | `patchApiEnterpriseOrganizationUnitsById` | Enterprise | 1 | `server/api/enterpriseGovernanceRoutes.ts:473` |
 | GET | `/api/enterprise/procurement-readiness` | `getApiEnterpriseProcurementReadiness` | Enterprise | 1 | `server/api/enterpriseLearningOperationsRoutes.ts:314` |
 | GET | `/api/enterprise/progress-analytics` | `getApiEnterpriseProgressAnalytics` | Enterprise | 1 | `server/api/enterpriseOverviewRoutes.ts:149` |
 | POST | `/api/enterprise/renewal/readiness-hardening` | `postApiEnterpriseRenewalReadinessHardening` | Launch Operations | 1 | `server/api/enterpriseOverviewRoutes.ts:347` |

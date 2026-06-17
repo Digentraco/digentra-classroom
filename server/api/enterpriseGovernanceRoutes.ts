@@ -461,7 +461,8 @@ export function registerEnterpriseGovernanceRoutes(app: Express) {
         success: true,
         snapshot: await createOrganizationUnit(
           parsed.data as CreateOrganizationUnitInput,
-          actor
+          actor,
+          snapshot
         )
       });
     } catch (error) {
@@ -488,7 +489,8 @@ export function registerEnterpriseGovernanceRoutes(app: Express) {
             id: routeParam(request.params.id),
             ...parsed.data
           } as UpdateOrganizationUnitInput,
-          actor
+          actor,
+          snapshot
         )
       });
     } catch (error) {

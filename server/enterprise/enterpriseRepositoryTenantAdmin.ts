@@ -204,10 +204,12 @@ export async function updateTenantExportPolicy(
 
 export async function createOrganizationUnit(
   input: CreateOrganizationUnitInput,
-  actor: EnterpriseActor
+  actor: EnterpriseActor,
+  baseSnapshot?: EnterpriseSnapshot
 ): Promise<EnterpriseSnapshot> {
   const snapshot = await runOrganizationUnitCreationWorkflow({
     actor,
+    baseSnapshot,
     dependencies: {
       assertOrganizationPlanCapacity,
       assertTenantScoped,
@@ -222,10 +224,12 @@ export async function createOrganizationUnit(
 
 export async function updateOrganizationUnit(
   input: UpdateOrganizationUnitInput,
-  actor: EnterpriseActor
+  actor: EnterpriseActor,
+  baseSnapshot?: EnterpriseSnapshot
 ): Promise<EnterpriseSnapshot> {
   const snapshot = await runOrganizationUnitUpdateWorkflow({
     actor,
+    baseSnapshot,
     dependencies: {
       assertOrganizationPlanCapacity,
       assertTenantScoped,
