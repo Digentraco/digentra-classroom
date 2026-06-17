@@ -103,10 +103,12 @@ export async function upsertAssignmentRubric(
 
 export async function createAssignment(
   input: CreateAssignmentInput,
-  actor: EnterpriseActor
+  actor: EnterpriseActor,
+  baseSnapshot?: EnterpriseSnapshot
 ): Promise<EnterpriseSnapshot> {
   const snapshot = await runDirectAssignmentCreationWorkflow({
     actor,
+    baseSnapshot,
     dependencies: {
       applyPolicyDecision,
       assertPolicyAllowed,
@@ -155,10 +157,12 @@ export async function updateAssignmentDelivery(
 
 export async function submitApprovalRequest(
   input: CreateApprovalRequestInput,
-  actor: EnterpriseActor
+  actor: EnterpriseActor,
+  baseSnapshot?: EnterpriseSnapshot
 ): Promise<EnterpriseSnapshot> {
   const snapshot = await runApprovalSubmissionWorkflow({
     actor,
+    baseSnapshot,
     dependencies: {
       applyPolicyDecision,
       createAuditLogEntry,

@@ -245,4 +245,132 @@ describe("enterprise direct assignment creation", () => {
       }
     });
   });
+
+  it("creates assignments from the authoritative snapshot when file state lacks approval", async () => {
+    const classroom = enterpriseSnapshot.classrooms[0];
+    const generatedResource = resource();
+    const approval = {
+      id: "approval_authoritative",
+      resource: generatedResource,
+      status: "approved",
+      tenantId: enterpriseSnapshot.tenant.id
+    } as ApprovalRequest;
+    const actor = {
+      id: "teacher_unit",
+      name: "Teacher Unit",
+      roles: ["teacher" as const],
+      tenantId: enterpriseSnapshot.tenant.id
+    };
+    const decision: PolicyDecision = {
+      action: "assignment.create",
+      actorId: actor.id,
+      actorName: actor.name,
+      allowed: true,
+      createdAt: "2026-06-15T12:00:00.000Z",
+      effect: "allow",
+      entityId: classroom.id,
+      entityType: "classroom",
+      id: "decision_assignment_authoritative",
+      reasons: [],
+      requiresApproval: false,
+      ruleIds: [],
+      tenantId: actor.tenantId
+    };
+    let state: EnterpriseStateFile = {
+      auditLog: [],
+      schemaVersion: 1,
+      snapshot: {
+        ...enterpriseSnapshot,
+        approvals: [],
+        assignments: [],
+        classrooms: [classroom]
+      } as EnterpriseSnapshot,
+      updatedAt: "2026-06-15T12:00:00.000Z"
+    };
+    const baseSnapshot = {
+      ...state.snapshot,
+      approvals: [approval],
+      classrooms: [classroom]
+    } as EnterpriseSnapshot;
+
+    const result = await runDirectAssignmentCreationWorkflow({
+      actor,
+      baseSnapshot,
+      dependencies: {
+        applyPolicyDecision: async (_action, _policyActor, context) => {
+          expect(context).toMatchObject({
+            approvalStatus: "approved",
+            classroomId: classroom.id,
+            resourceId: generatedResource.id
+          });
+          return decision;
+        },
+        assertPolicyAllowed: (policyDecision) => {
+          expect(policyDecision).toBe(decision);
+        },
+        assertTenantScoped: () => undefined,
+        assignmentIdFactory: () => "assign_authoritative",
+        computeAssignmentDeliveryReadiness: (snapshotForReadiness, assignment) => {
+          expect(snapshotForReadiness.approvals[0]).toMatchObject({
+            id: "approval_authoritative"
+          });
+
+          return {
+            approvalReady: assignment.approvalStatus === "approved",
+            blockers: [],
+            dueDateReady: true,
+            lmsReady: false,
+            recommendedActions: [],
+            resourceReady: Boolean(assignment.resource),
+            status: "ready",
+            studentVisible: false,
+            warnings: []
+          };
+        },
+        createAuditLogEntry: (auditActor, action, entityType, entityId, metadata): AuditLogEntry => ({
+          action,
+          actorId: auditActor.id,
+          actorName: auditActor.name,
+          actorRoles: auditActor.roles,
+          createdAt: "2026-06-15T12:00:00.000Z",
+          entityId,
+          entityType,
+          id: "audit_assignment_authoritative",
+          metadata,
+          tenantId: auditActor.tenantId
+        }),
+        loadState: async () => state,
+        resourceSafetyRiskForPolicy: () => "low",
+        resourceSafetyStatusForPolicy: () => "cleared",
+        updateState: async (mutator) => {
+          state = mutator(state);
+          return state;
+        }
+      },
+      request: {
+        approvalId: approval.id,
+        classroomId: classroom.id,
+        dueAt: "2026-06-30T00:00:00.000Z",
+        resource: generatedResource,
+        resourceType: "worksheet",
+        title: "Authoritative Assignment"
+      }
+    });
+
+    expect(result.assignments[0]).toMatchObject({
+      approvalId: "approval_authoritative",
+      approvalStatus: "approved",
+      id: "assign_authoritative",
+      policyDecisionId: "decision_assignment_authoritative"
+    });
+    expect(result.approvals[0]).toBe(approval);
+    expect(state.snapshot.approvals[0]).toBe(approval);
+    expect(state.auditLog[0]).toMatchObject({
+      action: "assignment.created",
+      metadata: {
+        approvalId: "approval_authoritative",
+        policyDecisionId: "decision_assignment_authoritative"
+      }
+    });
+  });
 });

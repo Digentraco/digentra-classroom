@@ -331,6 +331,147 @@ describe("enterprise approval workflow", () => {
     ]);
   });
 
+  it("submits approvals onto the authoritative snapshot when file state is stale", async () => {
+    const actor = {
+      id: "teacher_unit",
+      name: "Teacher Unit",
+      organizationUnitId: "school_unit",
+      roles: ["teacher" as const],
+      tenantId: enterpriseSnapshot.tenant.id
+    };
+    const existingApproval = approval({
+      id: "approval_authoritative_existing",
+      status: "approved"
+    });
+    const staleApproval = approval({
+      id: "approval_stale_file",
+      status: "rejected"
+    });
+    const existingTask = reviewTask({
+      approvalId: existingApproval.id,
+      id: "review_task_existing",
+      status: "completed"
+    });
+    let state: EnterpriseStateFile = {
+      auditLog: [],
+      schemaVersion: 1,
+      snapshot: {
+        ...clone(enterpriseSnapshot),
+        adminNotifications: [],
+        approvals: [staleApproval],
+        reviewTasks: []
+      },
+      updatedAt: "2026-06-15T12:00:00.000Z"
+    };
+    const baseSnapshot = {
+      ...state.snapshot,
+      adminNotifications: [
+        {
+          id: "notification_existing",
+          createdAt: "2026-06-14T00:00:00.000Z",
+          entityId: existingTask.id,
+          entityType: "review_task",
+          message: "Existing review task.",
+          severity: "info",
+          status: "resolved",
+          tenantId: enterpriseSnapshot.tenant.id,
+          title: "Existing review"
+        }
+      ],
+      approvals: [existingApproval],
+      organizationUnits: [
+        {
+          id: "school_unit",
+          name: "Northview Unit School",
+          tenantId: enterpriseSnapshot.tenant.id
+        }
+      ],
+      reviewTasks: [existingTask]
+    } as EnterpriseSnapshot;
+
+    const result = await runApprovalSubmissionWorkflow({
+      actor,
+      baseSnapshot,
+      dependencies: {
+        applyPolicyDecision: async (_action, _policyActor, context) => {
+          expect(context).toMatchObject({
+            organizationUnitId: "school_unit",
+            resourceId: "resource_unit"
+          });
+
+          return {
+            action: "resource.share",
+            actorId: actor.id,
+            actorName: actor.name,
+            allowed: true,
+            createdAt: "2026-06-15T12:00:00.000Z",
+            effect: "allow",
+            entityId: "resource_unit",
+            entityType: "resource",
+            id: "decision_resource_share_authoritative",
+            reasons: [],
+            requiresApproval: false,
+            ruleIds: [],
+            tenantId: actor.tenantId
+          };
+        },
+        approvalIdFactory: () => "approval_authoritative_submission",
+        createAuditLogEntry: (auditActor, action, entityType, entityId, metadata): AuditLogEntry => ({
+          action,
+          actorId: auditActor.id,
+          actorName: auditActor.name,
+          actorRoles: auditActor.roles,
+          createdAt: "2026-06-15T12:00:00.000Z",
+          entityId,
+          entityType,
+          id: `audit_${action}`,
+          metadata,
+          tenantId: auditActor.tenantId
+        }),
+        loadState: async () => state,
+        organizationUnitNameFor: (snapshotToSearch, organizationUnitId) =>
+          snapshotToSearch.organizationUnits.find((unit) => unit.id === organizationUnitId)?.name,
+        resolveScopedOrganizationUnitId: (snapshotToSearch, _actor, organizationUnitId) => {
+          expect(snapshotToSearch.approvals[0].id).toBe(existingApproval.id);
+          return organizationUnitId;
+        },
+        resourceSafetyReviewFlags: () => ["AI safety cleared with teacher review."],
+        resourceSafetyRiskForPolicy: () => "low",
+        resourceSafetyStatusForPolicy: () => "cleared",
+        updateState: async (mutator) => {
+          state = mutator(state);
+          return state;
+        }
+      },
+      request: {
+        organizationUnitId: "school_unit",
+        requestType: "resource",
+        resource: resource({ governance: governance() }),
+        resourceType: "worksheet",
+        riskFlags: [],
+        subject: "science",
+        title: "Authoritative Approval Review"
+      }
+    });
+
+    expect(result.approvals.map((item) => item.id)).toEqual([
+      "approval_authoritative_submission",
+      "approval_authoritative_existing"
+    ]);
+    expect(result.reviewTasks.map((item) => item.approvalId)).toEqual([
+      "approval_authoritative_submission",
+      "approval_authoritative_existing"
+    ]);
+    expect(result.adminNotifications[1]).toMatchObject({
+      id: "notification_existing"
+    });
+    expect(result.approvals[0]).toMatchObject({
+      organizationUnitId: "school_unit",
+      organizationUnitName: "Northview Unit School"
+    });
+    expect(state.snapshot.approvals.some((item) => item.id === "approval_stale_file")).toBe(false);
+  });
+
   it("blocks approval when AI safety governance blocked the resource", () => {
     expect(() =>
       assertApprovalStatusTransitionAllowed(

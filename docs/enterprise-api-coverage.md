@@ -98,7 +98,7 @@ Generated from `server/api` route registrations and enterprise/resource client c
 | GET | `/api/enterprise/reports/trust-evidence` | `getApiEnterpriseReportsTrustEvidence` | Security and Governance | 1 | `server/api/enterpriseOverviewRoutes.ts:510` |
 | GET | `/api/enterprise/reports/usage` | `getApiEnterpriseReportsUsage` | Security and Governance | 1 | `server/api/enterpriseOverviewRoutes.ts:462` |
 | GET | `/api/enterprise/resources/generated` | `getApiEnterpriseResourcesGenerated` | Enterprise | 1 | `server/api/enterpriseOverviewRoutes.ts:92` |
-| GET | `/api/enterprise/review-tasks` | `getApiEnterpriseReviewTasks` | Learning Operations | 1 | `server/api/enterpriseLearningOperationsRoutes.ts:591` |
+| GET | `/api/enterprise/review-tasks` | `getApiEnterpriseReviewTasks` | Learning Operations | 1 | `server/api/enterpriseLearningOperationsRoutes.ts:592` |
 | GET | `/api/enterprise/risk-register` | `getApiEnterpriseRiskRegister` | Security and Governance | 1 | `server/api/enterpriseOverviewRoutes.ts:110` |
 | POST | `/api/enterprise/risk-register/remediation-plan` | `postApiEnterpriseRiskRegisterRemediationPlan` | Security and Governance | 1 | `server/api/enterpriseOverviewRoutes.ts:124` |
 | PATCH | `/api/enterprise/roster/import-issues/:id` | `patchApiEnterpriseRosterImportIssuesById` | Roster | 1 | `server/api/enterpriseRosterRoutes.ts:176` |

@@ -222,17 +222,19 @@ export async function runApprovalSubmissionWorkflow<
   Actor extends ApprovalSubmissionWorkflowActor
 >(input: {
   actor: Actor;
+  baseSnapshot?: EnterpriseSnapshot;
   dependencies: ApprovalSubmissionWorkflowDependencies<Actor>;
   request: CreateApprovalRequestInput;
 }): Promise<EnterpriseSnapshot> {
   const currentState = await input.dependencies.loadState();
+  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
   const organizationUnitId = input.dependencies.resolveScopedOrganizationUnitId(
-    currentState.snapshot,
+    baselineSnapshot,
     input.actor,
     input.request.organizationUnitId
   );
   const organizationUnitName = input.dependencies.organizationUnitNameFor(
-    currentState.snapshot,
+    baselineSnapshot,
     organizationUnitId
   );
 
@@ -264,8 +266,18 @@ export async function runApprovalSubmissionWorkflow<
     organizationUnitName,
     riskFlags
   });
-  const state = await input.dependencies.updateState((stateToUpdate) =>
-    applyApprovalSubmissionStatePatch({
+  const state = await input.dependencies.updateState((stateToUpdate) => {
+    const liveSnapshot = input.baseSnapshot
+      ? {
+          ...stateToUpdate.snapshot,
+          adminNotifications: input.baseSnapshot.adminNotifications,
+          approvals: input.baseSnapshot.approvals,
+          organizationUnits: input.baseSnapshot.organizationUnits,
+          reviewTasks: input.baseSnapshot.reviewTasks
+        }
+      : stateToUpdate.snapshot;
+
+    return applyApprovalSubmissionStatePatch({
       approval,
       auditEntries: [
         input.dependencies.createAuditLogEntry(
@@ -284,10 +296,13 @@ export async function runApprovalSubmissionWorkflow<
         )
       ],
       notification,
-      state: stateToUpdate,
+      state: {
+        ...stateToUpdate,
+        snapshot: liveSnapshot
+      },
       task
-    })
-  );
+    });
+  });
 
   return state.snapshot;
 }

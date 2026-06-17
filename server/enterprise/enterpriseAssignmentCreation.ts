@@ -138,11 +138,13 @@ export async function runDirectAssignmentCreationWorkflow<
   Actor extends DirectAssignmentCreationActor
 >(input: {
   actor: Actor;
+  baseSnapshot?: EnterpriseSnapshot;
   dependencies: DirectAssignmentCreationWorkflowDependencies<Actor>;
   request: CreateAssignmentInput;
 }): Promise<EnterpriseSnapshot> {
   const currentState = await input.dependencies.loadState();
-  const classroom = currentState.snapshot.classrooms.find(
+  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  const classroom = baselineSnapshot.classrooms.find(
     (item) => item.id === input.request.classroomId
   );
 
@@ -152,8 +154,8 @@ export async function runDirectAssignmentCreationWorkflow<
 
   input.dependencies.assertTenantScoped(input.actor, classroom.tenantId);
   const approval = input.request.approvalId
-    ? currentState.snapshot.approvals.find((item) => item.id === input.request.approvalId)
-    : currentState.snapshot.approvals.find(
+    ? baselineSnapshot.approvals.find((item) => item.id === input.request.approvalId)
+    : baselineSnapshot.approvals.find(
         (item) => item.resource?.id === input.request.resource.id && item.status === "approved"
       );
 
@@ -178,7 +180,17 @@ export async function runDirectAssignmentCreationWorkflow<
   input.dependencies.assertPolicyAllowed(decision);
 
   const state = await input.dependencies.updateState((stateToUpdate) => {
-    const latestClassroom = stateToUpdate.snapshot.classrooms.find(
+    const liveSnapshot = input.baseSnapshot
+      ? {
+          ...stateToUpdate.snapshot,
+          approvals: input.baseSnapshot.approvals,
+          assignments: input.baseSnapshot.assignments,
+          classrooms: input.baseSnapshot.classrooms,
+          integrations: input.baseSnapshot.integrations,
+          securityPolicy: input.baseSnapshot.securityPolicy
+        }
+      : stateToUpdate.snapshot;
+    const latestClassroom = liveSnapshot.classrooms.find(
       (item) => item.id === input.request.classroomId
     );
 
@@ -189,8 +201,8 @@ export async function runDirectAssignmentCreationWorkflow<
     input.dependencies.assertTenantScoped(input.actor, latestClassroom.tenantId);
 
     const latestApproval = input.request.approvalId
-      ? stateToUpdate.snapshot.approvals.find((item) => item.id === input.request.approvalId)
-      : stateToUpdate.snapshot.approvals.find(
+      ? liveSnapshot.approvals.find((item) => item.id === input.request.approvalId)
+      : liveSnapshot.approvals.find(
           (item) =>
             item.resource?.id === input.request.resource.id && item.status === "approved"
         );
@@ -210,7 +222,7 @@ export async function runDirectAssignmentCreationWorkflow<
       classroom: latestClassroom,
       deliveryReadinessFactory: (pendingAssignment) =>
         input.dependencies.computeAssignmentDeliveryReadiness(
-          stateToUpdate.snapshot,
+          liveSnapshot,
           pendingAssignment
         ),
       policyDecisionId: decision.id,
@@ -220,7 +232,7 @@ export async function runDirectAssignmentCreationWorkflow<
     return {
       ...stateToUpdate,
       snapshot: applyDirectAssignmentCreationSnapshotPatch(
-        stateToUpdate.snapshot,
+        liveSnapshot,
         assignment
       ),
       auditLog: [

@@ -151,7 +151,7 @@ export function registerEnterpriseLearningOperationsRoutes(app: Express) {
   
       response.status(201).json({
         success: true,
-        snapshot: await createAssignment(parsed.data as CreateAssignmentInput, actor)
+        snapshot: await createAssignment(parsed.data as CreateAssignmentInput, actor, snapshot)
       });
     } catch (error) {
       sendRouteError(response, error);
@@ -580,7 +580,8 @@ export function registerEnterpriseLearningOperationsRoutes(app: Express) {
         success: true,
         snapshot: await submitApprovalRequest(
           parsed.data as CreateApprovalRequestInput,
-          actor
+          actor,
+          snapshot
         )
       });
     } catch (error) {
