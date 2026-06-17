@@ -1,0 +1,541 @@
+import fs from "fs/promises";
+import path from "path";
+import type { PoolClient } from "pg";
+import { importEnterpriseStateFile } from "./importEnterpriseState";
+import {
+  loadMigrationFiles,
+  type MigrationFile
+} from "./migrationFiles";
+import {
+  closePostgresPool,
+  withPostgresClient
+} from "./pool";
+import {
+  migrateToLatest,
+  migrationStatus
+} from "./migrate";
+
+type CheckStatus = "failed" | "passed" | "skipped";
+
+interface ReadinessCheck {
+  details?: Record<string, unknown>;
+  name: string;
+  required: boolean;
+  status: CheckStatus;
+}
+
+interface StaticDatabaseReadiness {
+  checks: ReadinessCheck[];
+  migrationCount: number;
+  tenantScopedTables: string[];
+}
+
+interface LiveDatabaseReadiness {
+  checks: ReadinessCheck[];
+  database?: string;
+  user?: string;
+}
+
+interface VerifyOptions {
+  applyMigrations: boolean;
+  includeImportIdempotency: boolean;
+  includeRestoreDrill: boolean;
+  requireLive: boolean;
+}
+
+interface TableDefinition {
+  body: string;
+  migration: string;
+  name: string;
+}
+
+const rootDir = process.cwd();
+const reportPath = path.join(rootDir, "work", "enterprise-database-readiness-report.json");
+const expectedMigrationNamePattern = /^(\d{3})_[a-z0-9_]+\.sql$/;
+
+function passed(
+  name: string,
+  details?: Record<string, unknown>,
+  required = true
+): ReadinessCheck {
+  return { details, name, required, status: "passed" };
+}
+
+function failed(
+  name: string,
+  details?: Record<string, unknown>,
+  required = true
+): ReadinessCheck {
+  return { details, name, required, status: "failed" };
+}
+
+function skipped(
+  name: string,
+  details?: Record<string, unknown>,
+  required = false
+): ReadinessCheck {
+  return { details, name, required, status: "skipped" };
+}
+
+function unique<T>(values: T[]): T[] {
+  return Array.from(new Set(values));
+}
+
+function migrationNumber(migration: MigrationFile): number | undefined {
+  const match = migration.name.match(expectedMigrationNamePattern);
+  return match ? Number(match[1]) : undefined;
+}
+
+function checkMigrationOrder(migrations: MigrationFile[]): ReadinessCheck {
+  const invalidNames = migrations
+    .filter((migration) => !expectedMigrationNamePattern.test(migration.name))
+    .map((migration) => migration.name);
+  const numbers = migrations.map(migrationNumber);
+  const duplicateNumbers = unique(
+    numbers.filter((value, index) => value !== undefined && numbers.indexOf(value) !== index)
+  );
+  const gaps = numbers.flatMap((value, index) => {
+    const expected = index + 1;
+
+    return value === expected ? [] : [{ expected, received: value ?? null }];
+  });
+
+  if (invalidNames.length || duplicateNumbers.length || gaps.length) {
+    return failed("migration-order", {
+      duplicateNumbers,
+      gaps,
+      invalidNames
+    });
+  }
+
+  return passed("migration-order", {
+    first: migrations[0]?.name,
+    last: migrations.at(-1)?.name,
+    total: migrations.length
+  });
+}
+
+function checkMigrationDownSql(migrations: MigrationFile[]): ReadinessCheck {
+  const missingDown = migrations
+    .filter((migration) => !migration.downSql?.trim())
+    .map((migration) => migration.name);
+
+  if (missingDown.length) {
+    return failed("migration-down-sql", { missingDown });
+  }
+
+  return passed("migration-down-sql", {
+    reversibleMigrationCount: migrations.length
+  });
+}
+
+function checkMigrationChecksums(migrations: MigrationFile[]): ReadinessCheck {
+  const duplicateChecksums = unique(
+    migrations
+      .map((migration) => migration.checksum)
+      .filter((checksum, index, checksums) => checksums.indexOf(checksum) !== index)
+  );
+
+  if (duplicateChecksums.length) {
+    return failed("migration-checksums", { duplicateChecksums });
+  }
+
+  return passed("migration-checksums", {
+    checksums: migrations.map((migration) => ({
+      checksum: migration.checksum,
+      name: migration.name
+    }))
+  });
+}
+
+function extractTableDefinitions(migrations: MigrationFile[]): TableDefinition[] {
+  const tablePattern =
+    /CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?([a-zA-Z_][a-zA-Z0-9_]*)\s*\(([\s\S]*?)\);/gi;
+  const tables: TableDefinition[] = [];
+
+  for (const migration of migrations) {
+    for (const match of migration.upSql.matchAll(tablePattern)) {
+      tables.push({
+        body: match[2],
+        migration: migration.name,
+        name: match[1]
+      });
+    }
+  }
+
+  return tables;
+}
+
+function tenantScopedTablesFromDefinitions(tables: TableDefinition[]): string[] {
+  return tables
+    .filter((table) => table.name === "enterprise_tenants" || /\btenant_id\b/i.test(table.body))
+    .map((table) => table.name)
+    .sort();
+}
+
+function checkRlsCoverage(
+  migrations: MigrationFile[],
+  tenantScopedTables: string[]
+): ReadinessCheck {
+  const combinedSql = migrations.map((migration) => migration.upSql).join("\n");
+  const rlsEnabledTables = new Set(
+    [...combinedSql.matchAll(/ALTER\s+TABLE\s+([a-zA-Z_][a-zA-Z0-9_]*)\s+ENABLE\s+ROW\s+LEVEL\s+SECURITY/gi)]
+      .map((match) => match[1])
+  );
+  const policyTables = new Set(
+    [...combinedSql.matchAll(/CREATE\s+POLICY\s+[a-zA-Z_][a-zA-Z0-9_]*\s+ON\s+([a-zA-Z_][a-zA-Z0-9_]*)/gi)]
+      .map((match) => match[1])
+  );
+  const missingRls = tenantScopedTables.filter((table) => !rlsEnabledTables.has(table));
+  const missingPolicies = tenantScopedTables.filter((table) => !policyTables.has(table));
+
+  if (missingRls.length || missingPolicies.length) {
+    return failed("migration-rls-coverage", {
+      missingPolicies,
+      missingRls,
+      tenantScopedTables
+    });
+  }
+
+  return passed("migration-rls-coverage", {
+    tenantScopedTables
+  });
+}
+
+export async function buildStaticDatabaseReadiness(): Promise<StaticDatabaseReadiness> {
+  const migrations = await loadMigrationFiles();
+  const tableDefinitions = extractTableDefinitions(migrations);
+  const tenantScopedTables = tenantScopedTablesFromDefinitions(tableDefinitions);
+
+  return {
+    checks: [
+      checkMigrationOrder(migrations),
+      checkMigrationDownSql(migrations),
+      checkMigrationChecksums(migrations),
+      checkRlsCoverage(migrations, tenantScopedTables)
+    ],
+    migrationCount: migrations.length,
+    tenantScopedTables
+  };
+}
+
+async function readLiveDatabaseIdentity(client: PoolClient) {
+  const result = await client.query<{
+    database_name: string;
+    user_name: string;
+    version: string;
+  }>(
+    `
+      SELECT
+        current_database() AS database_name,
+        current_user AS user_name,
+        version() AS version
+    `
+  );
+
+  return result.rows[0];
+}
+
+async function checkLiveMigrationStatus(applyMigrations: boolean): Promise<ReadinessCheck> {
+  const appliedResult = applyMigrations ? await migrateToLatest() : undefined;
+  const status = await migrationStatus();
+  const pending = status.filter((migration) => migration.status !== "applied");
+
+  if (pending.length) {
+    return failed("live-migration-status", {
+      appliedBeforeCheck: appliedResult,
+      pending
+    });
+  }
+
+  return passed("live-migration-status", {
+    appliedBeforeCheck: appliedResult,
+    total: status.length
+  });
+}
+
+async function checkLiveRlsCoverage(tenantScopedTables: string[]): Promise<ReadinessCheck> {
+  return withPostgresClient(async (client) => {
+    const result = await client.query<{
+      policy_count: string;
+      rls_enabled: boolean;
+      table_name: string;
+    }>(
+      `
+        SELECT
+          c.relname AS table_name,
+          c.relrowsecurity AS rls_enabled,
+          COUNT(p.policyname)::TEXT AS policy_count
+        FROM pg_class c
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        LEFT JOIN pg_policies p ON p.schemaname = n.nspname AND p.tablename = c.relname
+        WHERE n.nspname = 'public'
+          AND c.relkind = 'r'
+          AND c.relname = ANY($1)
+        GROUP BY c.relname, c.relrowsecurity
+        ORDER BY c.relname
+      `,
+      [tenantScopedTables]
+    );
+    const tableMap = new Map(result.rows.map((row) => [row.table_name, row]));
+    const missingTables = tenantScopedTables.filter((table) => !tableMap.has(table));
+    const missingRls = result.rows
+      .filter((row) => !row.rls_enabled)
+      .map((row) => row.table_name);
+    const missingPolicies = result.rows
+      .filter((row) => Number(row.policy_count) < 1)
+      .map((row) => row.table_name);
+
+    if (missingTables.length || missingRls.length || missingPolicies.length) {
+      return failed("live-rls-catalog", {
+        missingPolicies,
+        missingRls,
+        missingTables
+      });
+    }
+
+    return passed("live-rls-catalog", {
+      tenantScopedTables: tenantScopedTables.length
+    });
+  });
+}
+
+function restoreDrillSchemaName(): string {
+  return `enterprise_restore_drill_${Date.now()}_${Math.random()
+    .toString(16)
+    .slice(2, 10)}`;
+}
+
+async function runSchemaRestoreDrill(): Promise<ReadinessCheck> {
+  const migrations = await loadMigrationFiles();
+
+  return withPostgresClient(async (client) => {
+    const schema = restoreDrillSchemaName();
+
+    try {
+      await client.query(`CREATE SCHEMA ${schema}`);
+      await client.query(`SET search_path TO ${schema}, public`);
+
+      for (const migration of migrations) {
+        await client.query(migration.upSql);
+      }
+
+      const tableCountResult = await client.query<{ count: string }>(
+        `
+          SELECT COUNT(*)::TEXT AS count
+          FROM information_schema.tables
+          WHERE table_schema = $1 AND table_type = 'BASE TABLE'
+        `,
+        [schema]
+      );
+      const tableCountAfterUp = Number(tableCountResult.rows[0]?.count ?? 0);
+
+      for (const migration of [...migrations].reverse()) {
+        if (!migration.downSql) {
+          throw new Error(`${migration.name} does not define a down migration.`);
+        }
+
+        await client.query(migration.downSql);
+      }
+
+      const remainingTablesResult = await client.query<{ count: string }>(
+        `
+          SELECT COUNT(*)::TEXT AS count
+          FROM information_schema.tables
+          WHERE table_schema = $1 AND table_type = 'BASE TABLE'
+        `,
+        [schema]
+      );
+      const remainingTablesAfterDown = Number(remainingTablesResult.rows[0]?.count ?? 0);
+
+      if (tableCountAfterUp < 1 || remainingTablesAfterDown !== 0) {
+        return failed("schema-restore-drill", {
+          remainingTablesAfterDown,
+          schema,
+          tableCountAfterUp
+        });
+      }
+
+      return passed("schema-restore-drill", {
+        migrations: migrations.length,
+        schema,
+        tableCountAfterUp
+      });
+    } finally {
+      await client.query("RESET search_path").catch(() => undefined);
+      await client.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`).catch(() => undefined);
+    }
+  });
+}
+
+async function enterpriseTableCounts(): Promise<Record<string, number>> {
+  return withPostgresClient(async (client) => {
+    const tables = await client.query<{ table_name: string }>(
+      `
+        SELECT table_name
+        FROM information_schema.tables
+        WHERE table_schema = 'public'
+          AND table_type = 'BASE TABLE'
+          AND table_name LIKE 'enterprise_%'
+          AND table_name <> 'enterprise_schema_migrations'
+        ORDER BY table_name
+      `
+    );
+    const counts: Record<string, number> = {};
+
+    for (const { table_name: tableName } of tables.rows) {
+      const result = await client.query<{ count: string }>(
+        `SELECT COUNT(*)::TEXT AS count FROM ${tableName}`
+      );
+      counts[tableName] = Number(result.rows[0]?.count ?? 0);
+    }
+
+    return counts;
+  });
+}
+
+async function checkImportIdempotency(): Promise<ReadinessCheck> {
+  const firstImport = await importEnterpriseStateFile();
+  const firstCounts = await enterpriseTableCounts();
+  const secondImport = await importEnterpriseStateFile();
+  const secondCounts = await enterpriseTableCounts();
+  const changedTables = Object.keys(secondCounts)
+    .filter((table) => firstCounts[table] !== secondCounts[table])
+    .map((table) => ({
+      afterFirstImport: firstCounts[table],
+      afterSecondImport: secondCounts[table],
+      table
+    }));
+
+  if (changedTables.length) {
+    return failed("import-idempotency", {
+      changedTables,
+      firstImport,
+      secondImport
+    });
+  }
+
+  return passed("import-idempotency", {
+    firstImport,
+    secondImport,
+    tableCounts: secondCounts
+  });
+}
+
+async function buildLiveDatabaseReadiness(
+  options: VerifyOptions,
+  tenantScopedTables: string[]
+): Promise<LiveDatabaseReadiness> {
+  const checks: ReadinessCheck[] = [];
+
+  if (!process.env.DATABASE_URL?.trim()) {
+    checks.push(
+      options.requireLive
+        ? failed("live-database", {
+            reason: "DATABASE_URL is required for live database readiness."
+          })
+        : skipped("live-database", {
+            reason: "DATABASE_URL is not configured; static migration checks still ran."
+          })
+    );
+
+    return { checks };
+  }
+
+  return withPostgresClient(async (client) => {
+    const identity = await readLiveDatabaseIdentity(client);
+
+    checks.push(
+      passed("live-database", {
+        database: identity.database_name,
+        user: identity.user_name,
+        version: identity.version
+      })
+    );
+    checks.push(await checkLiveMigrationStatus(options.applyMigrations));
+    checks.push(await checkLiveRlsCoverage(tenantScopedTables));
+
+    if (options.includeRestoreDrill) {
+      checks.push(await runSchemaRestoreDrill());
+    }
+
+    if (options.includeImportIdempotency) {
+      checks.push(await checkImportIdempotency());
+    }
+
+    return {
+      checks,
+      database: identity.database_name,
+      user: identity.user_name
+    };
+  });
+}
+
+function parseOptions(): VerifyOptions {
+  const args = new Set(process.argv.slice(2));
+
+  return {
+    applyMigrations: args.has("--apply-migrations"),
+    includeImportIdempotency: args.has("--include-import-idempotency"),
+    includeRestoreDrill: args.has("--include-restore-drill"),
+    requireLive: args.has("--require-live")
+  };
+}
+
+function readinessOk(checks: ReadinessCheck[]): boolean {
+  return checks.every((check) => check.status === "passed" || !check.required);
+}
+
+async function writeReport(report: unknown): Promise<void> {
+  await fs.mkdir(path.dirname(reportPath), { recursive: true });
+  await fs.writeFile(reportPath, `${JSON.stringify(report, null, 2)}\n`, "utf8");
+}
+
+async function main(): Promise<void> {
+  const options = parseOptions();
+  const staticReadiness = await buildStaticDatabaseReadiness();
+  const liveReadiness = await buildLiveDatabaseReadiness(
+    options,
+    staticReadiness.tenantScopedTables
+  );
+  const checks = [...staticReadiness.checks, ...liveReadiness.checks];
+  const report = {
+    generatedAt: new Date().toISOString(),
+    ok: readinessOk(checks),
+    options,
+    reportPath,
+    summary: {
+      failed: checks.filter((check) => check.status === "failed").length,
+      passed: checks.filter((check) => check.status === "passed").length,
+      skipped: checks.filter((check) => check.status === "skipped").length,
+      total: checks.length
+    },
+    static: {
+      migrationCount: staticReadiness.migrationCount,
+      tenantScopedTables: staticReadiness.tenantScopedTables.length
+    },
+    live: {
+      database: liveReadiness.database,
+      user: liveReadiness.user
+    },
+    checks
+  };
+
+  await writeReport(report);
+  console.log(JSON.stringify(report, null, 2));
+
+  if (!report.ok) {
+    process.exitCode = 1;
+  }
+}
+
+if (require.main === module) {
+  main()
+    .catch((error) => {
+      console.error(error);
+      process.exitCode = 1;
+    })
+    .finally(() => {
+      void closePostgresPool();
+    });
+}

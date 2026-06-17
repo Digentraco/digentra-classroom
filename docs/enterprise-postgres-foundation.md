@@ -13,6 +13,9 @@ in normal PostgreSQL first.
 - `DB_POOL_MAX`, timeouts, and `DB_APPLICATION_NAME` tune the Node API pool.
 - Migrations are applied with `npm run db:migrate`.
 - Migration status is checked with `npm run db:migrate:status`.
+- Database readiness is checked with `npm run db:verify`.
+- Local/live PostgreSQL readiness, schema restore drill, and import idempotency
+  are checked with `DATABASE_URL=postgres://digentra:digentra@127.0.0.1:5432/digentra_classroom npm run db:verify:live`.
 - The existing file-backed state is imported with `npm run db:import-state`.
 - `ENTERPRISE_STATE_BACKEND=file` keeps the local JSON repository active.
 - `ENTERPRISE_STATE_BACKEND=postgres` reads tenant, organization, user, role,
@@ -43,6 +46,12 @@ in normal PostgreSQL first.
 - Applied migration checksums are stored in `enterprise_schema_migrations`.
 - If an applied migration file changes, the runner fails. Create a new forward
   migration instead.
+- `npm run db:verify` enforces migration ordering, reversible down SQL,
+  checksum uniqueness, and row-level-security coverage for every tenant-scoped
+  table before the enterprise readiness gate can pass.
+- `npm run db:verify:live` can apply local migrations, replay all migrations in
+  an isolated restore-drill schema, run reverse migrations, and import the
+  enterprise state twice to prove row counts remain idempotent.
 - Production rollback is forward-only: ship a new migration that restores the
   intended state.
 

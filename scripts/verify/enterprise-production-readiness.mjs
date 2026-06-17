@@ -27,6 +27,12 @@ const baseChecks = [
     title: "Enterprise API contract coverage"
   },
   {
+    command: ["run", "verify:enterprise-db"],
+    name: "enterprise-db",
+    required: true,
+    title: "Enterprise database readiness"
+  },
+  {
     command: ["run", "smoke:enterprise"],
     name: "enterprise-smoke",
     required: true,
