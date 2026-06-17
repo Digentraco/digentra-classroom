@@ -926,10 +926,12 @@ export async function acknowledgePolicyViolation(
 
 export async function updateAdminNotificationStatus(
   input: UpdateAdminNotificationInput,
-  actor: EnterpriseActor
+  actor: EnterpriseActor,
+  baseSnapshot?: EnterpriseSnapshot
 ): Promise<EnterpriseSnapshot> {
   const snapshot = await runAdminNotificationStatusUpdateWorkflow({
     actor,
+    baseSnapshot,
     dependencies: {
       assertTenantScoped,
       createAuditLogEntry,

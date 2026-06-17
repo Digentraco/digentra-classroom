@@ -13,7 +13,7 @@ Generated from `server/api` route registrations and enterprise/resource client c
 | PATCH | `/api/enterprise/access-control/roles/:role` | `patchApiEnterpriseAccessControlRolesByRole` | Identity and Access | 1 | `server/api/enterpriseIdentityAccessRoutes.ts:67` |
 | PATCH | `/api/enterprise/access-control/users/:userId/roles` | `patchApiEnterpriseAccessControlUsersByUserIdRoles` | Identity and Access | 1 | `server/api/enterpriseIdentityAccessRoutes.ts:100` |
 | GET | `/api/enterprise/accessibility` | `getApiEnterpriseAccessibility` | Enterprise | 1 | `server/api/enterpriseLearningOperationsRoutes.ts:300` |
-| PATCH | `/api/enterprise/admin-notifications/:id` | `patchApiEnterpriseAdminNotificationsById` | Enterprise | 1 | `server/api/enterpriseRosterRoutes.ts:203` |
+| PATCH | `/api/enterprise/admin-notifications/:id` | `patchApiEnterpriseAdminNotificationsById` | Enterprise | 1 | `server/api/enterpriseRosterRoutes.ts:204` |
 | POST | `/api/enterprise/adoption/readiness-hardening` | `postApiEnterpriseAdoptionReadinessHardening` | Launch Operations | 1 | `server/api/enterpriseOverviewRoutes.ts:322` |
 | GET | `/api/enterprise/ai-safety/evaluations` | `getApiEnterpriseAiSafetyEvaluations` | AI Operations | 1 | `server/api/enterpriseLearningOperationsRoutes.ts:205` |
 | GET | `/api/enterprise/ai/budget` | `getApiEnterpriseAiBudget` | AI Operations | 1 | `server/api/enterpriseAiRoutes.ts:153` |

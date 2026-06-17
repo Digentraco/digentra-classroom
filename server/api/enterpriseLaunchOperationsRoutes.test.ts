@@ -1,0 +1,162 @@
+import type { Express, Request, Response } from "express";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  getEnterpriseSnapshot,
+  reviewTenantHealth,
+  updateCustomerSuccessMilestone
+} from "../enterprise/enterpriseRepository";
+import { getEnterpriseActorWithPermission } from "../enterprise/authorization";
+import { registerEnterpriseLaunchOperationsRoutes } from "./enterpriseLaunchOperationsRoutes";
+
+const repositoryMocks = vi.hoisted(() => ({
+  createEnterpriseIncident: vi.fn(),
+  getEnterpriseIncidentQueueSummary: vi.fn(),
+  getEnterpriseSnapshot: vi.fn(),
+  getLaunchWorkOrderQueueSummary: vi.fn(),
+  reviewLaunchWorkOrderSla: vi.fn(),
+  reviewTenantHealth: vi.fn(),
+  runLaunchSlaMonitor: vi.fn(),
+  updateCustomerSuccessMilestone: vi.fn(),
+  updateEnterpriseIncident: vi.fn(),
+  updateLaunchWorkOrder: vi.fn()
+}));
+
+const authMocks = vi.hoisted(() => ({
+  getEnterpriseActorWithPermission: vi.fn()
+}));
+
+vi.mock("../enterprise/enterpriseRepository", () => repositoryMocks);
+vi.mock("../enterprise/authorization", () => authMocks);
+
+type RouteHandler = (request: Request, response: Response) => Promise<void>;
+
+function createRegisteredPostHandler(routePath: string): RouteHandler {
+  const handlers = new Map<string, RouteHandler>();
+  const app = {
+    get: vi.fn(),
+    patch: vi.fn(),
+    post: vi.fn((path: string, routeHandler: RouteHandler) => {
+      handlers.set(path, routeHandler);
+    })
+  } as unknown as Express;
+
+  registerEnterpriseLaunchOperationsRoutes(app);
+
+  const handler = handlers.get(routePath);
+
+  if (!handler) {
+    throw new Error(`${routePath} route was not registered.`);
+  }
+
+  return handler;
+}
+
+function createRegisteredPatchHandler(routePath: string): RouteHandler {
+  const handlers = new Map<string, RouteHandler>();
+  const app = {
+    get: vi.fn(),
+    patch: vi.fn((path: string, routeHandler: RouteHandler) => {
+      handlers.set(path, routeHandler);
+    }),
+    post: vi.fn()
+  } as unknown as Express;
+
+  registerEnterpriseLaunchOperationsRoutes(app);
+
+  const handler = handlers.get(routePath);
+
+  if (!handler) {
+    throw new Error(`${routePath} route was not registered.`);
+  }
+
+  return handler;
+}
+
+function createMockRequest(body: unknown = {}, params: Request["params"] = {}) {
+  return {
+    body,
+    header(name: string) {
+      return name.toLowerCase() === "x-digentra-request-id" ? "req_launch_ops" : undefined;
+    },
+    params
+  } as unknown as Request;
+}
+
+function createMockResponse(request: Request) {
+  let response: Response;
+  const json = vi.fn((_payload: unknown) => response);
+  const status = vi.fn((_statusCode: number) => response);
+
+  response = {
+    json,
+    req: request,
+    status
+  } as unknown as Response;
+
+  return { json, response, status };
+}
+
+describe("enterprise launch operations routes", () => {
+  const snapshot = {
+    tenant: { id: "tenant_northview" },
+    tenantHealth: { status: "at_risk" }
+  };
+  const actor = {
+    id: "user_001",
+    name: "Owner",
+    roles: ["owner"],
+    tenantId: "tenant_northview"
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(getEnterpriseSnapshot).mockResolvedValue(snapshot as never);
+    vi.mocked(getEnterpriseActorWithPermission).mockReturnValue(actor as never);
+  });
+
+  it("passes the authoritative route snapshot into tenant health review", async () => {
+    vi.mocked(reviewTenantHealth).mockResolvedValue(snapshot as never);
+    const handler = createRegisteredPostHandler("/api/enterprise/customer-success/health-review");
+    const request = createMockRequest();
+    const { json, response } = createMockResponse(request);
+
+    await handler(request, response);
+
+    expect(reviewTenantHealth).toHaveBeenCalledWith(actor, snapshot);
+    expect(json).toHaveBeenCalledWith({
+      success: true,
+      snapshot
+    });
+  });
+
+  it("passes the authoritative route snapshot into customer success milestone updates", async () => {
+    vi.mocked(updateCustomerSuccessMilestone).mockResolvedValue(snapshot as never);
+    const handler = createRegisteredPatchHandler(
+      "/api/enterprise/customer-success/milestones/:id"
+    );
+    const request = createMockRequest(
+      {
+        note: "Completed during launch office hours.",
+        status: "completed"
+      },
+      { id: "success_renewal_packet" }
+    );
+    const { json, response } = createMockResponse(request);
+
+    await handler(request, response);
+
+    expect(updateCustomerSuccessMilestone).toHaveBeenCalledWith(
+      {
+        id: "success_renewal_packet",
+        note: "Completed during launch office hours.",
+        status: "completed"
+      },
+      actor,
+      snapshot
+    );
+    expect(json).toHaveBeenCalledWith({
+      success: true,
+      snapshot
+    });
+  });
+});

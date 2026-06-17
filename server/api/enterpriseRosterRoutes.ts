@@ -192,7 +192,8 @@ export function registerEnterpriseRosterRoutes(app: Express) {
             id: routeParam(request.params.id),
             ...parsed.data
           } as UpdateRosterImportIssueInput,
-          actor
+          actor,
+          snapshot
         )
       });
     } catch (error) {
@@ -219,7 +220,8 @@ export function registerEnterpriseRosterRoutes(app: Express) {
             id: routeParam(request.params.id),
             ...parsed.data
           } as UpdateAdminNotificationInput,
-          actor
+          actor,
+          snapshot
         )
       });
     } catch (error) {

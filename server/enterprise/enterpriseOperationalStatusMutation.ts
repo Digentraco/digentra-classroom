@@ -120,17 +120,25 @@ export async function runRosterImportIssueStatusUpdateWorkflow<
   Actor extends OperationalStatusMutationActor
 >(input: {
   actor: Actor;
+  baseSnapshot?: EnterpriseSnapshot;
   dependencies: OperationalStatusMutationWorkflowDependencies<Actor>;
   request: UpdateRosterImportIssueInput;
 }): Promise<EnterpriseSnapshot> {
   const currentState = await input.dependencies.loadState();
-  const issue = findRosterImportIssueOrThrow(currentState.snapshot, input.request.id);
+  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  const issue = findRosterImportIssueOrThrow(baselineSnapshot, input.request.id);
 
   input.dependencies.assertTenantScoped(input.actor, issue.tenantId);
 
   const state = await input.dependencies.updateState((stateToUpdate) => {
+    const liveSnapshot = input.baseSnapshot
+      ? {
+          ...stateToUpdate.snapshot,
+          rosterImportIssueQueue: input.baseSnapshot.rosterImportIssueQueue
+        }
+      : stateToUpdate.snapshot;
     const liveIssue = findRosterImportIssueOrThrow(
-      stateToUpdate.snapshot,
+      liveSnapshot,
       input.request.id
     );
 
@@ -147,8 +155,8 @@ export async function runRosterImportIssueStatusUpdateWorkflow<
     return {
       ...stateToUpdate,
       snapshot: {
-        ...stateToUpdate.snapshot,
-        rosterImportIssueQueue: stateToUpdate.snapshot.rosterImportIssueQueue.map((item) =>
+        ...liveSnapshot,
+        rosterImportIssueQueue: liveSnapshot.rosterImportIssueQueue.map((item) =>
           item.id === input.request.id ? updatedIssue : item
         )
       },
@@ -172,20 +180,28 @@ export async function runAdminNotificationStatusUpdateWorkflow<
   Actor extends OperationalStatusMutationActor
 >(input: {
   actor: Actor;
+  baseSnapshot?: EnterpriseSnapshot;
   dependencies: OperationalStatusMutationWorkflowDependencies<Actor>;
   request: UpdateAdminNotificationInput;
 }): Promise<EnterpriseSnapshot> {
   const currentState = await input.dependencies.loadState();
+  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
   const notification = findAdminNotificationOrThrow(
-    currentState.snapshot,
+    baselineSnapshot,
     input.request.id
   );
 
   input.dependencies.assertTenantScoped(input.actor, notification.tenantId);
 
   const state = await input.dependencies.updateState((stateToUpdate) => {
+    const liveSnapshot = input.baseSnapshot
+      ? {
+          ...stateToUpdate.snapshot,
+          adminNotifications: input.baseSnapshot.adminNotifications
+        }
+      : stateToUpdate.snapshot;
     const liveNotification = findAdminNotificationOrThrow(
-      stateToUpdate.snapshot,
+      liveSnapshot,
       input.request.id
     );
 
@@ -201,8 +217,8 @@ export async function runAdminNotificationStatusUpdateWorkflow<
     return {
       ...stateToUpdate,
       snapshot: {
-        ...stateToUpdate.snapshot,
-        adminNotifications: stateToUpdate.snapshot.adminNotifications.map((item) =>
+        ...liveSnapshot,
+        adminNotifications: liveSnapshot.adminNotifications.map((item) =>
           item.id === input.request.id ? updatedNotification : item
         )
       },

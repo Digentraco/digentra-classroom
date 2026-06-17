@@ -96,10 +96,12 @@ export async function runRosterSyncJob(
 
 export async function updateRosterImportIssueStatus(
   input: UpdateRosterImportIssueInput,
-  actor: EnterpriseActor
+  actor: EnterpriseActor,
+  baseSnapshot?: EnterpriseSnapshot
 ): Promise<EnterpriseSnapshot> {
   const snapshot = await runRosterImportIssueStatusUpdateWorkflow({
     actor,
+    baseSnapshot,
     dependencies: {
       assertTenantScoped,
       createAuditLogEntry,

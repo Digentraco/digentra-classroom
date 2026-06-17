@@ -207,6 +207,49 @@ describe("enterprise operational status mutation", () => {
     expect(state.auditLog).toHaveLength(0);
   });
 
+  it("updates roster import issues from the authoritative base snapshot when file state is stale", async () => {
+    let state: EnterpriseStateFile = {
+      auditLog: [],
+      schemaVersion: 1,
+      snapshot: snapshot({ rosterImportIssueQueue: [] }),
+      updatedAt: now
+    };
+    const baseSnapshot = snapshot({
+      rosterImportIssueQueue: [rosterIssue({ id: "issue_base" })]
+    });
+
+    const result = await runRosterImportIssueStatusUpdateWorkflow({
+      actor: actor(),
+      baseSnapshot,
+      dependencies: {
+        assertTenantScoped: (scopedActor, tenantId) => {
+          expect(tenantId).toBe(scopedActor.tenantId);
+        },
+        createAuditLogEntry: auditEntry,
+        loadState: async () => state,
+        updateState: async (mutator) => {
+          state = mutator(state);
+          return state;
+        }
+      },
+      request: {
+        id: "issue_base",
+        resolutionNote: "Resolved from authoritative queue.",
+        status: "resolved"
+      }
+    });
+
+    expect(result.rosterImportIssueQueue[0]).toMatchObject({
+      id: "issue_base",
+      resolutionNote: "Resolved from authoritative queue.",
+      status: "resolved"
+    });
+    expect(state.snapshot.rosterImportIssueQueue[0]).toMatchObject({
+      id: "issue_base",
+      status: "resolved"
+    });
+  });
+
   it("audits live admin notification metadata during status writes", async () => {
     let state: EnterpriseStateFile = {
       auditLog: [],
@@ -262,6 +305,48 @@ describe("enterprise operational status mutation", () => {
         severity: "critical",
         status: "read"
       }
+    });
+  });
+
+  it("updates admin notifications from the authoritative base snapshot when file state is stale", async () => {
+    let state: EnterpriseStateFile = {
+      auditLog: [],
+      schemaVersion: 1,
+      snapshot: snapshot({ adminNotifications: [] }),
+      updatedAt: now
+    };
+    const baseSnapshot = snapshot({
+      adminNotifications: [notification({ id: "notification_base" })]
+    });
+
+    const result = await runAdminNotificationStatusUpdateWorkflow({
+      actor: actor(),
+      baseSnapshot,
+      dependencies: {
+        assertTenantScoped: (scopedActor, tenantId) => {
+          expect(tenantId).toBe(scopedActor.tenantId);
+        },
+        createAuditLogEntry: auditEntry,
+        loadState: async () => state,
+        updateState: async (mutator) => {
+          state = mutator(state);
+          return state;
+        }
+      },
+      request: {
+        id: "notification_base",
+        status: "read"
+      }
+    });
+
+    expect(result.adminNotifications[0]).toMatchObject({
+      id: "notification_base",
+      readAt: now,
+      status: "read"
+    });
+    expect(state.snapshot.adminNotifications[0]).toMatchObject({
+      id: "notification_base",
+      status: "read"
     });
   });
 });

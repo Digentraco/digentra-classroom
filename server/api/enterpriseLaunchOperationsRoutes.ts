@@ -181,7 +181,7 @@ export function registerEnterpriseLaunchOperationsRoutes(app: Express) {
   
       response.json({
         success: true,
-        snapshot: await reviewTenantHealth(actor)
+        snapshot: await reviewTenantHealth(actor, snapshot)
       });
     } catch (error) {
       sendRouteError(response, error);
@@ -207,7 +207,8 @@ export function registerEnterpriseLaunchOperationsRoutes(app: Express) {
             id: routeParam(request.params.id),
             ...parsed.data
           } as UpdateCustomerSuccessMilestoneInput,
-          actor
+          actor,
+          snapshot
         )
       });
     } catch (error) {
