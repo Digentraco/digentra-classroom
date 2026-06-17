@@ -85,11 +85,14 @@ describe("enterprise RBAC and policy normalization", () => {
 
     expect(normalized).toEqual([
       expect.objectContaining({
+        approvalStatus: "approved",
+        effectiveAt: now.toISOString(),
         id: "policy_unit",
         organizationUnitIds: ["school_a"],
         status: "enabled",
         tenantId: "tenant_unit",
-        updatedAt: now.toISOString()
+        updatedAt: now.toISOString(),
+        version: 1
       }),
       expect.objectContaining({
         id: "policy_new",

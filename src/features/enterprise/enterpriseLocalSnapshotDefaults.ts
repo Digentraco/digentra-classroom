@@ -10,6 +10,7 @@ import {
 } from "./enterpriseLocalReadModels";
 import { normalizeLocalReviewTasks, recomputeApprovalQueue } from "./enterpriseLocalLaunchReadiness";
 import { localMasteryBandForRate } from "./enterpriseLocalLearningAnalytics";
+import { normalizeCompliancePolicyRuleLifecycle } from "./enterpriseCompliancePolicyLifecycle";
 import type {
   Assignment,
   AssignmentDeliveryReadiness,
@@ -386,6 +387,7 @@ export function withEnterpriseSnapshotDefaults(snapshot: EnterpriseSnapshot): En
     ...approval,
     requestType: approval.requestType ?? "resource"
   }));
+  const defaultsNow = new Date().toISOString();
 
   const snapshotWithDefaults: EnterpriseSnapshot = {
     ...snapshot,
@@ -528,6 +530,19 @@ export function withEnterpriseSnapshotDefaults(snapshot: EnterpriseSnapshot): En
     rosterImportIssueQueue:
       raw.rosterImportIssueQueue ?? enterpriseSnapshot.rosterImportIssueQueue,
     adminNotifications: raw.adminNotifications ?? enterpriseSnapshot.adminNotifications,
+    compliancePolicies: (raw.compliancePolicies ?? enterpriseSnapshot.compliancePolicies).map((policy) =>
+      normalizeCompliancePolicyRuleLifecycle({
+        now: defaultsNow,
+        rule: {
+          ...policy,
+          tenantId: policy.tenantId ?? snapshot.tenant.id,
+          status: policy.status ?? "enabled",
+          effect: policy.effect ?? "allow",
+          severity: policy.severity ?? "info",
+          updatedAt: policy.updatedAt ?? defaultsNow
+        }
+      })
+    ),
     enterpriseIncidents: normalizeLocalEnterpriseIncidents(raw.enterpriseIncidents),
     serviceHealthChecks: normalizeLocalEnterpriseServiceHealthChecks(raw.serviceHealthChecks),
     continuityBackups: normalizeLocalEnterpriseContinuityBackups(raw.continuityBackups),

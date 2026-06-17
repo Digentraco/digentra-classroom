@@ -13,6 +13,7 @@ import type {
   PolicySeverity,
   PolicyViolation
 } from "../../src/features/enterprise/types";
+import { isCompliancePolicyRuleEnforceable } from "../../src/features/enterprise/enterpriseCompliancePolicyLifecycle";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
 
 export interface PolicyDecisionActor {
@@ -340,7 +341,7 @@ function matchingPolicyRules(
       rule.id !== "policy_assignment_archived_unit" &&
       rule.id !== "policy_student_access_toggle" &&
       rule.action === action &&
-      rule.status === "enabled" &&
+      isCompliancePolicyRuleEnforceable(rule) &&
       isPolicyRuleInScope(rule, context)
   );
 }

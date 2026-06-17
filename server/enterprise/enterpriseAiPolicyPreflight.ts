@@ -15,6 +15,7 @@ import type {
   PolicySeverity,
   PolicyViolation
 } from "../../src/features/enterprise/types";
+import { isCompliancePolicyRuleEnforceable } from "../../src/features/enterprise/enterpriseCompliancePolicyLifecycle";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
 import type { PolicyDecisionActor } from "./enterprisePolicyDecision";
 
@@ -77,7 +78,7 @@ function matchingAiGenerationPolicyRules(
   return (snapshot?.compliancePolicies ?? []).filter(
     (rule) =>
       rule.action === "resource.generate" &&
-      rule.status === "enabled" &&
+      isCompliancePolicyRuleEnforceable(rule) &&
       isPolicyRuleInActorScope(rule, actor)
   );
 }

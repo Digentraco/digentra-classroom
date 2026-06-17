@@ -1520,6 +1520,12 @@ export const enterpriseSnapshot: EnterpriseSnapshot = {
       effect: "require_approval",
       status: "enabled",
       severity: "critical",
+      version: 1,
+      approvalStatus: "approved",
+      effectiveAt: "2026-06-17T16:00:00.000Z",
+      approvedAt: "2026-06-17T16:00:00.000Z",
+      approvedByName: "Aylin Demir",
+      changeSummary: "Initial enterprise AI generation preflight policy.",
       updatedAt: "2026-06-17T16:00:00.000Z"
     },
     {

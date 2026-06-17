@@ -85,6 +85,8 @@ async function assertAiPreflightPolicyExists(api) {
     policy,
     "AI generation preflight compliance policy was not present. Run db:verify:live or import the enterprise seed state."
   );
+
+  return policy;
 }
 
 async function updateAiPreflightPolicy(api, input) {
@@ -100,6 +102,12 @@ async function updateAiPreflightPolicy(api, input) {
   assert(response.status === 200, `AI preflight policy update expected 200, got ${response.status}.`);
 
   return response;
+}
+
+function policyFromUpdate(response) {
+  return response.payload.snapshot?.compliancePolicies?.find(
+    (item) => item.id === aiPreflightPolicyId
+  );
 }
 
 async function main() {
@@ -122,14 +130,29 @@ async function main() {
 
   try {
     await upsertDemoModelAndCredential(api);
-    await assertAiPreflightPolicyExists(api);
+    const initialPolicy = await assertAiPreflightPolicyExists(api);
 
     const marker = Date.now();
-    await updateAiPreflightPolicy(api, {
+    const effectiveAt = new Date(marker - 1000).toISOString();
+    const blockedPolicyUpdate = await updateAiPreflightPolicy(api, {
       effect: "block",
       severity: "critical",
-      status: "enabled"
+      status: "enabled",
+      approvalStatus: "approved",
+      effectiveAt,
+      changeSummary: `Block short AI preflight smoke ${marker}.`
     });
+    const blockedPolicyRule = policyFromUpdate(blockedPolicyUpdate);
+    assert(blockedPolicyRule, "Blocked policy update did not return the policy rule.");
+    assert(
+      (blockedPolicyRule.version ?? 0) > (initialPolicy.version ?? 1),
+      "Blocked policy update did not increment the policy version."
+    );
+    assert(blockedPolicyRule.approvalStatus === "approved", "Blocked policy update was not approved.");
+    assert(
+      blockedPolicyRule.changeSummary === `Block short AI preflight smoke ${marker}.`,
+      "Blocked policy update did not persist change summary."
+    );
     const policyBlockedRequestId = `ai_policy_preflight_rule_block_${marker}`;
     const policyBlocked = await request(api.baseUrl, "/api/generate-resource", {
       method: "POST",
@@ -157,7 +180,10 @@ async function main() {
     await updateAiPreflightPolicy(api, {
       effect: "allow",
       severity: "info",
-      status: "enabled"
+      status: "enabled",
+      approvalStatus: "approved",
+      effectiveAt,
+      changeSummary: `Allow short AI preflight smoke ${marker}.`
     });
     const policyAllowedRequestId = `ai_policy_preflight_rule_allow_${marker}`;
     const policyAllowed = await request(api.baseUrl, "/api/generate-resource", {
@@ -181,7 +207,10 @@ async function main() {
     await updateAiPreflightPolicy(api, {
       effect: "require_approval",
       severity: "critical",
-      status: "enabled"
+      status: "enabled",
+      approvalStatus: "approved",
+      effectiveAt,
+      changeSummary: `Restore AI preflight review smoke ${marker}.`
     });
 
     const blockedTopic = `Copy verbatim textbook chapter policy smoke ${marker}`;
@@ -267,13 +296,17 @@ async function main() {
       blockedPolicyDecisionId: blockedDecision.id,
       blockedRequestCreatedJob: false,
       policyControlledAllowedDecisionId: policyAllowedDecision.id,
-      policyControlledBlockedDecisionId: policyBlockedDecision.id
+      policyControlledBlockedDecisionId: policyBlockedDecision.id,
+      policyLifecycleVersion: blockedPolicyRule.version
     });
   } finally {
     await updateAiPreflightPolicy(api, {
       effect: "require_approval",
       severity: "critical",
-      status: "enabled"
+      status: "enabled",
+      approvalStatus: "approved",
+      effectiveAt: new Date().toISOString(),
+      changeSummary: "Restore enterprise AI preflight policy after smoke."
     }).catch(() => {});
     stopEnterpriseApi(api.serverProcess);
   }

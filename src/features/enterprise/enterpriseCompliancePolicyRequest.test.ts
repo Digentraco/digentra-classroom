@@ -31,4 +31,24 @@ describe("enterprise compliance policy request", () => {
 
     expect(body.organizationUnitIds).toBeUndefined();
   });
+
+  it("includes policy lifecycle fields when provided", () => {
+    const body = buildUpdateCompliancePolicyRuleRequestBody({
+      id: "policy_rule_001",
+      status: "enabled",
+      effect: "allow",
+      severity: "info",
+      approvalStatus: "approved",
+      effectiveAt: " 2026-06-20T09:00:00.000Z ",
+      changeSummary: " Restore policy. ",
+      rollbackVersion: 2
+    });
+
+    expect(body).toMatchObject({
+      approvalStatus: "approved",
+      changeSummary: "Restore policy.",
+      effectiveAt: "2026-06-20T09:00:00.000Z",
+      rollbackVersion: 2
+    });
+  });
 });

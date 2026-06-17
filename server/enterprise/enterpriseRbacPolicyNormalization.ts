@@ -2,6 +2,7 @@ import type {
   CompliancePolicyRule,
   RolePermissionMatrixItem
 } from "../../src/features/enterprise/types";
+import { normalizeCompliancePolicyRuleLifecycle } from "../../src/features/enterprise/enterpriseCompliancePolicyLifecycle";
 
 export interface NormalizeRoleMatrixInput {
   matrix?: RolePermissionMatrixItem[];
@@ -51,15 +52,20 @@ export function normalizeCompliancePolicies(
     });
   });
 
-  return Array.from(policyById.values()).map((policy) => ({
-    ...policy,
-    tenantId: policy.tenantId ?? input.tenantId,
-    status: policy.status ?? "enabled",
-    effect: policy.effect ?? "allow",
-    severity: policy.severity ?? "info",
-    organizationUnitIds: policy.organizationUnitIds?.length
-      ? Array.from(new Set(policy.organizationUnitIds))
-      : undefined,
-    updatedAt: policy.updatedAt ?? now.toISOString()
-  }));
+  return Array.from(policyById.values()).map((policy) =>
+    normalizeCompliancePolicyRuleLifecycle({
+      now: now.toISOString(),
+      rule: {
+        ...policy,
+        tenantId: policy.tenantId ?? input.tenantId,
+        status: policy.status ?? "enabled",
+        effect: policy.effect ?? "allow",
+        severity: policy.severity ?? "info",
+        organizationUnitIds: policy.organizationUnitIds?.length
+          ? Array.from(new Set(policy.organizationUnitIds))
+          : undefined,
+        updatedAt: policy.updatedAt ?? now.toISOString()
+      }
+    })
+  );
 }

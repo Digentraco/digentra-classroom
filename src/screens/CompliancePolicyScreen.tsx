@@ -11,6 +11,7 @@ import { useEnterpriseStore } from "@/features/enterprise/enterpriseStore";
 import { useEnterpriseHydration } from "@/features/enterprise/useEnterpriseHydration";
 import {
   PolicyRuleEffect,
+  PolicyRuleApprovalStatus,
   PolicyRuleStatus,
   PolicySeverity,
   PolicyViolationStatus,
@@ -23,6 +24,12 @@ import { typography } from "@/theme/typography";
 const policyStatuses: PolicyRuleStatus[] = ["enabled", "disabled"];
 const policyEffects: PolicyRuleEffect[] = ["allow", "require_approval", "block"];
 const policySeverities: PolicySeverity[] = ["info", "warning", "critical"];
+const policyApprovalStatuses: PolicyRuleApprovalStatus[] = [
+  "approved",
+  "pending_approval",
+  "draft",
+  "rejected"
+];
 const violationFilters: ("all" | PolicyViolationStatus)[] = [
   "open",
   "acknowledged",
@@ -56,6 +63,26 @@ function severityTone(severity: PolicySeverity) {
   }
 
   return "neutral" as const;
+}
+
+function approvalTone(status: PolicyRuleApprovalStatus | undefined) {
+  if (status === "approved") {
+    return "success" as const;
+  }
+
+  if (status === "rejected") {
+    return "danger" as const;
+  }
+
+  if (status === "pending_approval") {
+    return "warning" as const;
+  }
+
+  return "neutral" as const;
+}
+
+function formatLifecycleDate(value?: string) {
+  return value ? value.slice(0, 16).replace("T", " ") : "not scheduled";
 }
 
 export function CompliancePolicyScreen() {
@@ -95,7 +122,11 @@ export function CompliancePolicyScreen() {
         status: ruleDraft.status ?? selectedRule.status,
         effect: ruleDraft.effect ?? selectedRule.effect,
         severity: ruleDraft.severity ?? selectedRule.severity,
-        organizationUnitIds: scopedUnitIds.length ? scopedUnitIds : undefined
+        organizationUnitIds: scopedUnitIds.length ? scopedUnitIds : undefined,
+        approvalStatus: ruleDraft.approvalStatus ?? selectedRule.approvalStatus ?? "approved",
+        effectiveAt: ruleDraft.effectiveAt ?? selectedRule.effectiveAt ?? selectedRule.updatedAt,
+        changeSummary: ruleDraft.changeSummary,
+        rollbackVersion: ruleDraft.rollbackVersion
       }
     : undefined;
   const openViolations = snapshot.policyViolations.filter(
@@ -104,6 +135,12 @@ export function CompliancePolicyScreen() {
   const aiGenerationPolicies = snapshot.compliancePolicies.filter(
     (rule) => rule.action === "resource.generate"
   );
+  const approvedPolicies = snapshot.compliancePolicies.filter(
+    (rule) => (rule.approvalStatus ?? "approved") === "approved"
+  );
+  const rollbackVersions = [...(selectedRule?.versionHistory ?? [])]
+    .sort((left, right) => right.version - left.version)
+    .slice(0, 5);
   const filteredViolations = snapshot.policyViolations.filter(
     (violation) => violationFilter === "all" || violation.status === violationFilter
   );
@@ -261,9 +298,9 @@ export function CompliancePolicyScreen() {
           icon={<AlertTriangle size={18} color={colors.primaryDark} />}
         />
         <MetricCard
-          label="Policy decisions"
-          value={snapshot.policyDecisions.length}
-          helper="Latest 500 retained"
+          label="Approved rules"
+          value={approvedPolicies.length}
+          helper={`${snapshot.compliancePolicies.length} versioned policies`}
           icon={<FileCheck2 size={18} color={colors.primaryDark} />}
         />
         <MetricCard
@@ -297,6 +334,14 @@ export function CompliancePolicyScreen() {
             <View style={styles.rowCopy}>
               <Text style={styles.rowTitle}>{selectedRule.name}</Text>
               <Text style={styles.rowMeta}>{selectedRule.description}</Text>
+              <View style={styles.lifecycleRow}>
+                <StatusPill label={`v${selectedRule.version ?? 1}`} />
+                <StatusPill
+                  label={formatLabel(ruleForm.approvalStatus ?? "approved")}
+                  tone={approvalTone(ruleForm.approvalStatus)}
+                />
+                <StatusPill label={`Effective ${formatLifecycleDate(ruleForm.effectiveAt)}`} />
+              </View>
             </View>
             <StatusPill label={formatLabel(selectedRule.action)} />
           </View>
@@ -342,6 +387,81 @@ export function CompliancePolicyScreen() {
               ))}
             </View>
           </View>
+
+          <View style={styles.field}>
+            <Text style={styles.label}>Approval</Text>
+            <View style={styles.chipRow}>
+              {policyApprovalStatuses.map((approvalStatus) => (
+                <SelectChip
+                  key={approvalStatus}
+                  label={formatLabel(approvalStatus)}
+                  selected={ruleForm.approvalStatus === approvalStatus}
+                  onPress={() => setRuleDraft((draft) => ({ ...draft, approvalStatus }))}
+                />
+              ))}
+            </View>
+          </View>
+
+          <View style={styles.formGrid}>
+            <View style={styles.formGridItem}>
+              <Text style={styles.label}>Effective At</Text>
+              <TextInput
+                value={ruleForm.effectiveAt ?? ""}
+                onChangeText={(effectiveAt) =>
+                  setRuleDraft((draft) => ({ ...draft, effectiveAt }))
+                }
+                placeholder="2026-06-17T16:00:00.000Z"
+                placeholderTextColor={colors.textSoft}
+                style={styles.input}
+              />
+            </View>
+            <View style={styles.formGridItem}>
+              <Text style={styles.label}>Change Summary</Text>
+              <TextInput
+                value={ruleDraft.changeSummary ?? ""}
+                onChangeText={(changeSummary) =>
+                  setRuleDraft((draft) => ({ ...draft, changeSummary }))
+                }
+                placeholder="Version change summary"
+                placeholderTextColor={colors.textSoft}
+                style={styles.input}
+              />
+            </View>
+          </View>
+
+          {rollbackVersions.length ? (
+            <View style={styles.field}>
+              <Text style={styles.label}>Rollback Target</Text>
+              <View style={styles.chipRow}>
+                <SelectChip
+                  label="None"
+                  selected={!ruleForm.rollbackVersion}
+                  onPress={() =>
+                    setRuleDraft((draft) => ({ ...draft, rollbackVersion: undefined }))
+                  }
+                />
+                {rollbackVersions.map((version) => (
+                  <SelectChip
+                    key={version.version}
+                    label={`v${version.version} ${formatLabel(version.effect)}`}
+                    selected={ruleForm.rollbackVersion === version.version}
+                    onPress={() => {
+                      setRuleDraft((draft) => ({
+                        ...draft,
+                        rollbackVersion: version.version,
+                        status: version.status,
+                        effect: version.effect,
+                        severity: version.severity,
+                        changeSummary:
+                          draft.changeSummary ?? `Rollback to policy version ${version.version}.`
+                      }));
+                      setScopeDraft(version.organizationUnitIds ?? []);
+                    }}
+                  />
+                ))}
+              </View>
+            </View>
+          ) : null}
 
           <View style={styles.field}>
             <Text style={styles.label}>Organization Scope</Text>
@@ -562,6 +682,26 @@ const styles = StyleSheet.create({
   headerButton: { minHeight: 38, paddingHorizontal: spacing.md },
   field: { gap: spacing.sm },
   label: { ...typography.label, color: colors.text },
+  formGrid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: spacing.sm
+  },
+  formGridItem: {
+    flexGrow: 1,
+    minWidth: 220,
+    gap: spacing.sm
+  },
+  input: {
+    minHeight: 44,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 8,
+    backgroundColor: colors.surfaceMuted,
+    color: colors.text,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm
+  },
   chipRow: {
     flexDirection: "row",
     flexWrap: "wrap",
@@ -586,6 +726,12 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     backgroundColor: colors.surfaceMuted,
     padding: spacing.md
+  },
+  lifecycleRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: spacing.xs,
+    marginTop: spacing.xs
   },
   violationRow: {
     minHeight: 94,

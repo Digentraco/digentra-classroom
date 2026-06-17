@@ -2,9 +2,14 @@ import { EnterpriseApiError } from "./enterpriseApiErrors";
 import {
   AuditLogEntry,
   CompliancePolicyRule,
+  CompliancePolicyRuleVersion,
   EnterpriseSnapshot,
   UpdateCompliancePolicyRuleInput
 } from "./types";
+import {
+  applyCompliancePolicyRuleLifecycleUpdate,
+  findCompliancePolicyRollbackVersion
+} from "./enterpriseCompliancePolicyLifecycle";
 
 export interface RunLocalCompliancePolicyRuleUpdateInput {
   input: UpdateCompliancePolicyRuleInput;
@@ -29,6 +34,28 @@ export function normalizePolicyOrganizationUnitIds(ids?: string[]) {
   return ids?.length ? Array.from(new Set(ids.filter(Boolean))) : undefined;
 }
 
+function rollbackTargetOrThrow(input: {
+  existing: CompliancePolicyRule;
+  request: UpdateCompliancePolicyRuleInput;
+  updatedAt: string;
+}): CompliancePolicyRuleVersion | undefined {
+  if (!input.request.rollbackVersion) {
+    return undefined;
+  }
+
+  const target = findCompliancePolicyRollbackVersion({
+    rule: input.existing,
+    rollbackVersion: input.request.rollbackVersion,
+    updatedAt: input.updatedAt
+  });
+
+  if (!target) {
+    throw new EnterpriseApiError("Rollback target policy version was not found.");
+  }
+
+  return target;
+}
+
 export function runLocalCompliancePolicyRuleUpdate({
   input,
   snapshot,
@@ -43,14 +70,19 @@ export function runLocalCompliancePolicyRuleUpdate({
   }
 
   const organizationUnitIds = normalizePolicyOrganizationUnitIds(input.organizationUnitIds);
-  const rule: CompliancePolicyRule = {
-    ...existing,
-    status: input.status,
-    effect: input.effect,
-    severity: input.severity,
-    organizationUnitIds,
+  const rollbackTarget = rollbackTargetOrThrow({
+    existing,
+    request: input,
     updatedAt: now
-  };
+  });
+  const rule = applyCompliancePolicyRuleLifecycleUpdate({
+    actorName: snapshot.user.name,
+    existingRule: existing,
+    organizationUnitIds,
+    request: input,
+    rollbackTarget,
+    updatedAt: now
+  });
   const nextSnapshot = {
     ...snapshot,
     compliancePolicies: snapshot.compliancePolicies.map((item) =>
@@ -62,10 +94,19 @@ export function runLocalCompliancePolicyRuleUpdate({
     snapshot: nextSnapshot,
     auditLog: [
       createAuditLogEntry("policy.rule.updated", "policy", input.id, {
-        status: input.status,
-        effect: input.effect,
-        severity: input.severity,
-        organizationUnitIds: organizationUnitIds?.join(",") || null
+        status: rule.status,
+        effect: rule.effect,
+        severity: rule.severity,
+        organizationUnitIds: rule.organizationUnitIds?.join(",") || null,
+        version: String(rule.version ?? ""),
+        previousVersion: String(rule.previousVersion ?? ""),
+        approvalStatus: rule.approvalStatus ?? null,
+        effectiveAt: rule.effectiveAt ?? null,
+        approvedByName: rule.approvedByName ?? null,
+        changeSummary: rule.changeSummary ?? null,
+        rollbackVersion: input.rollbackVersion ? String(input.rollbackVersion) : null,
+        rollbackTargetStatus: rollbackTarget?.status ?? null,
+        requestedOrganizationUnitIds: organizationUnitIds?.join(",") || null
       }),
       ...auditLog
     ],

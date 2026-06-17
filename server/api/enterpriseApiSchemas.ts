@@ -200,12 +200,22 @@ export const createReportExportSchema = reportPeriodSchema.extend({
 export const policyRuleStatusSchema = z.enum(["enabled", "disabled"]);
 export const policyRuleEffectSchema = z.enum(["allow", "require_approval", "block"]);
 export const policySeveritySchema = z.enum(["info", "warning", "critical"]);
+export const policyRuleApprovalStatusSchema = z.enum([
+  "draft",
+  "pending_approval",
+  "approved",
+  "rejected"
+]);
 
 export const updateCompliancePolicyRuleSchema = z.object({
   status: policyRuleStatusSchema,
   effect: policyRuleEffectSchema,
   severity: policySeveritySchema,
-  organizationUnitIds: z.array(z.string().trim().min(1).max(120)).max(100).optional()
+  organizationUnitIds: z.array(z.string().trim().min(1).max(120)).max(100).optional(),
+  approvalStatus: policyRuleApprovalStatusSchema.optional(),
+  effectiveAt: z.string().datetime().optional(),
+  changeSummary: z.string().trim().max(500).optional(),
+  rollbackVersion: z.number().int().positive().optional()
 });
 
 export const updatePolicyViolationStatusSchema = z.object({
@@ -793,4 +803,3 @@ export const updateAssignmentDeliverySchema = z.object({
   action: z.enum(["publish", "close", "remind"]),
   note: z.string().trim().max(500).optional()
 });
-

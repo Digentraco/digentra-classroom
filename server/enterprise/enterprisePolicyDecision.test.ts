@@ -220,6 +220,41 @@ describe("enterprise policy decision", () => {
     expect(decision.ruleIds).toEqual([]);
   });
 
+  it("ignores policy rules that are not approved or not yet effective", () => {
+    const decision = evaluatePolicyDecision(
+      snapshot({
+        compliancePolicies: [
+          rule({
+            action: "resource.share",
+            approvalStatus: "draft",
+            effect: "block",
+            id: "policy_share_draft"
+          }),
+          rule({
+            action: "resource.share",
+            approvalStatus: "approved",
+            effect: "block",
+            effectiveAt: "2999-01-01T00:00:00.000Z",
+            id: "policy_share_future"
+          })
+        ],
+        securityPolicy: {
+          ...enterpriseSnapshot.securityPolicy,
+          requireApprovalBeforeSharing: false
+        }
+      }),
+      actor(),
+      "resource.share",
+      {
+        entityType: "resource",
+        organizationUnitId: "school_unit"
+      }
+    );
+
+    expect(decision.effect).toBe("allow");
+    expect(decision.ruleIds).toEqual([]);
+  });
+
   it("records applied blocking decisions with violation and audit metadata", async () => {
     let state: EnterpriseStateFile = {
       schemaVersion: 1,

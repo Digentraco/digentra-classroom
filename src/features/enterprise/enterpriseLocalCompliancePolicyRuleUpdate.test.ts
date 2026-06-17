@@ -52,6 +52,9 @@ describe("enterprise local compliance policy rule update", () => {
         status: "disabled",
         effect: "block",
         severity: "critical",
+        approvalStatus: "approved",
+        effectiveAt: "2026-06-20T09:00:00.000Z",
+        changeSummary: "Escalate sharing policy.",
         organizationUnitIds: [
           "org_school_northview_elementary",
           "org_school_northview_middle",
@@ -69,9 +72,24 @@ describe("enterprise local compliance policy rule update", () => {
       status: "disabled",
       effect: "block",
       severity: "critical",
+      version: 2,
+      previousVersion: 1,
+      approvalStatus: "approved",
+      effectiveAt: "2026-06-20T09:00:00.000Z",
+      approvedAt: now,
+      approvedByName: enterpriseSnapshot.user.name,
+      changeSummary: "Escalate sharing policy.",
       organizationUnitIds: ["org_school_northview_elementary", "org_school_northview_middle"],
       updatedAt: now
     });
+    expect(result.rule.versionHistory).toEqual([
+      expect.objectContaining({
+        effect: "require_approval",
+        severity: "warning",
+        status: "enabled",
+        version: 1
+      })
+    ]);
     expect(result.snapshot.compliancePolicies.find((rule) => rule.id === "policy_share_requires_review")).toEqual(
       result.rule
     );
@@ -80,10 +98,83 @@ describe("enterprise local compliance policy rule update", () => {
       entityType: "policy",
       entityId: "policy_share_requires_review",
       metadata: {
+        approvalStatus: "approved",
+        approvedByName: enterpriseSnapshot.user.name,
+        changeSummary: "Escalate sharing policy.",
         status: "disabled",
         effect: "block",
         severity: "critical",
+        effectiveAt: "2026-06-20T09:00:00.000Z",
+        previousVersion: "1",
+        version: "2",
         organizationUnitIds: "org_school_northview_elementary,org_school_northview_middle"
+      }
+    });
+  });
+
+  it("restores a retained policy version as a new version", () => {
+    const baseSnapshot = snapshot();
+    const policy = baseSnapshot.compliancePolicies.find(
+      (rule) => rule.id === "policy_share_requires_review"
+    );
+
+    if (!policy) {
+      throw new Error("Expected policy fixture.");
+    }
+
+    policy.version = 3;
+    policy.effect = "block";
+    policy.severity = "critical";
+    policy.organizationUnitIds = ["org_school_northview_middle"];
+    policy.versionHistory = [
+      {
+        approvalStatus: "approved",
+        createdAt: "2026-06-13T12:00:00.000Z",
+        effect: "require_approval",
+        organizationUnitIds: ["org_school_northview_elementary"],
+        severity: "warning",
+        status: "enabled",
+        version: 1
+      }
+    ];
+
+    const result = runLocalCompliancePolicyRuleUpdate({
+      input: {
+        id: "policy_share_requires_review",
+        status: "enabled",
+        effect: "block",
+        severity: "critical",
+        approvalStatus: "approved",
+        rollbackVersion: 1,
+        changeSummary: "Restore school sharing v1."
+      },
+      snapshot: baseSnapshot,
+      auditLog: [],
+      now,
+      createAuditLogEntry: auditEntry
+    });
+
+    expect(result.rule).toMatchObject({
+      effect: "require_approval",
+      organizationUnitIds: ["org_school_northview_elementary"],
+      previousVersion: 3,
+      rollbackVersion: 1,
+      severity: "warning",
+      version: 4
+    });
+    expect(result.rule.versionHistory).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ version: 1, effect: "require_approval" }),
+        expect.objectContaining({ version: 3, effect: "block" })
+      ])
+    );
+    expect(result.auditLog[0]).toMatchObject({
+      metadata: {
+        changeSummary: "Restore school sharing v1.",
+        effect: "require_approval",
+        rollbackTargetStatus: "enabled",
+        rollbackVersion: "1",
+        version: "4"
       }
     });
   });

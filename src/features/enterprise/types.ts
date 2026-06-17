@@ -1646,7 +1646,36 @@ export interface CompliancePolicyRule {
   status: PolicyRuleStatus;
   severity: PolicySeverity;
   organizationUnitIds?: string[];
+  version?: number;
+  previousVersion?: number;
+  approvalStatus?: PolicyRuleApprovalStatus;
+  effectiveAt?: string;
+  approvedAt?: string;
+  approvedByName?: string;
+  changeSummary?: string;
+  rollbackVersion?: number;
+  versionHistory?: CompliancePolicyRuleVersion[];
   updatedAt?: string;
+}
+
+export type PolicyRuleApprovalStatus =
+  | "draft"
+  | "pending_approval"
+  | "approved"
+  | "rejected";
+
+export interface CompliancePolicyRuleVersion {
+  version: number;
+  status: PolicyRuleStatus;
+  effect: PolicyRuleEffect;
+  severity: PolicySeverity;
+  organizationUnitIds?: string[];
+  approvalStatus: PolicyRuleApprovalStatus;
+  effectiveAt?: string;
+  approvedAt?: string;
+  approvedByName?: string;
+  changeSummary?: string;
+  createdAt: string;
 }
 
 export interface PolicyDecision {
@@ -3106,6 +3135,10 @@ export interface UpdateCompliancePolicyRuleInput {
   effect: PolicyRuleEffect;
   severity: PolicySeverity;
   organizationUnitIds?: string[];
+  approvalStatus?: PolicyRuleApprovalStatus;
+  effectiveAt?: string;
+  changeSummary?: string;
+  rollbackVersion?: number;
 }
 
 export interface UpdateRolePermissionsInput {

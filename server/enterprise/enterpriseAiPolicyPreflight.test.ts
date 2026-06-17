@@ -113,6 +113,51 @@ describe("enterprise AI policy preflight", () => {
     );
   });
 
+  it("ignores tenant AI generation policies that are not approved or not yet effective", () => {
+    const snapshot = {
+      ...(enterpriseSnapshot as EnterpriseSnapshot),
+      compliancePolicies: [
+        {
+          id: "policy_ai_generation_draft",
+          tenantId: "tenant_northview",
+          name: "Draft AI generation guard",
+          description: "Draft AI generation guard.",
+          action: "resource.generate",
+          effect: "block",
+          status: "enabled",
+          severity: "critical",
+          approvalStatus: "pending_approval"
+        },
+        {
+          id: "policy_ai_generation_future",
+          tenantId: "tenant_northview",
+          name: "Future AI generation guard",
+          description: "Future AI generation guard.",
+          action: "resource.generate",
+          effect: "block",
+          status: "enabled",
+          severity: "critical",
+          approvalStatus: "approved",
+          effectiveAt: "2999-01-01T00:00:00.000Z"
+        }
+      ] satisfies CompliancePolicyRule[]
+    };
+    const result = buildAiGenerationPolicyPreflightDecision(
+      {
+        ...defaultResourceInput,
+        topic: "Map"
+      },
+      actor,
+      {
+        snapshot
+      }
+    );
+
+    expect(result.decision.effect).toBe("require_approval");
+    expect(result.decision.ruleIds).not.toContain("policy_ai_generation_draft");
+    expect(result.decision.ruleIds).not.toContain("policy_ai_generation_future");
+  });
+
   it("records blocked preflight decisions with policy violations and audit metadata", async () => {
     let state: EnterpriseStateFile = {
       auditLog: [],

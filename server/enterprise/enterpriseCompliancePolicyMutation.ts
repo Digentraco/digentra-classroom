@@ -2,15 +2,21 @@ import type {
   AuditAction,
   AuditLogEntry,
   CompliancePolicyRule,
+  CompliancePolicyRuleVersion,
   EnterpriseSnapshot,
   UpdateCompliancePolicyRuleInput
 } from "../../src/features/enterprise/types";
+import {
+  applyCompliancePolicyRuleLifecycleUpdate,
+  findCompliancePolicyRollbackVersion
+} from "../../src/features/enterprise/enterpriseCompliancePolicyLifecycle";
 import { EnterpriseRepositoryError } from "./enterpriseErrors";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
 
 export interface CompliancePolicyMutationActor {
   id: string;
   tenantId: string;
+  name?: string;
 }
 
 export interface CompliancePolicyRuleUpdateWorkflowDependencies<
@@ -53,31 +59,48 @@ function assertKnownOrganizationUnits(input: {
   }
 }
 
-function applyCompliancePolicyRuleUpdate(input: {
+function rollbackTargetOrThrow(input: {
   existingRule: CompliancePolicyRule;
-  organizationUnitIds?: string[];
   request: UpdateCompliancePolicyRuleInput;
   updatedAt: string;
-}): CompliancePolicyRule {
-  return {
-    ...input.existingRule,
-    status: input.request.status,
-    effect: input.request.effect,
-    severity: input.request.severity,
-    organizationUnitIds: input.organizationUnitIds,
+}): CompliancePolicyRuleVersion | undefined {
+  if (!input.request.rollbackVersion) {
+    return undefined;
+  }
+
+  const target = findCompliancePolicyRollbackVersion({
+    rule: input.existingRule,
+    rollbackVersion: input.request.rollbackVersion,
     updatedAt: input.updatedAt
-  };
+  });
+
+  if (!target) {
+    throw new EnterpriseRepositoryError(409, "Rollback target policy version was not found.");
+  }
+
+  return target;
 }
 
 function compliancePolicyRuleUpdatedAuditMetadata(input: {
   organizationUnitIds?: string[];
   request: UpdateCompliancePolicyRuleInput;
+  rollbackTarget?: CompliancePolicyRuleVersion;
+  updatedRule: CompliancePolicyRule;
 }): Record<string, null | string> {
   return {
-    status: input.request.status,
-    effect: input.request.effect,
-    severity: input.request.severity,
-    organizationUnitIds: input.organizationUnitIds?.join(",") || null
+    status: input.updatedRule.status,
+    effect: input.updatedRule.effect,
+    severity: input.updatedRule.severity,
+    organizationUnitIds: input.updatedRule.organizationUnitIds?.join(",") || null,
+    version: String(input.updatedRule.version ?? ""),
+    previousVersion: String(input.updatedRule.previousVersion ?? ""),
+    approvalStatus: input.updatedRule.approvalStatus ?? null,
+    effectiveAt: input.updatedRule.effectiveAt ?? null,
+    approvedByName: input.updatedRule.approvedByName ?? null,
+    changeSummary: input.updatedRule.changeSummary ?? null,
+    rollbackVersion: input.request.rollbackVersion ? String(input.request.rollbackVersion) : null,
+    rollbackTargetStatus: input.rollbackTarget?.status ?? null,
+    requestedOrganizationUnitIds: input.organizationUnitIds?.join(",") || null
   };
 }
 
@@ -99,12 +122,17 @@ export async function runCompliancePolicyRuleUpdateWorkflow<
 
   input.dependencies.assertTenantScoped(input.actor, existingRule.tenantId);
   const organizationUnitIds = normalizedOrganizationUnitIds(input.request);
+  const updatedAt = input.dependencies.now?.() ?? new Date().toISOString();
+  const rollbackTarget = rollbackTargetOrThrow({
+    existingRule,
+    request: input.request,
+    updatedAt
+  });
   assertKnownOrganizationUnits({
-    organizationUnitIds,
+    organizationUnitIds: rollbackTarget?.organizationUnitIds ?? organizationUnitIds,
     snapshot: currentState.snapshot
   });
 
-  const updatedAt = input.dependencies.now?.() ?? new Date().toISOString();
   const state = await input.dependencies.updateState((stateToUpdate) => {
     const liveRule = stateToUpdate.snapshot.compliancePolicies.find(
       (rule) => rule.id === input.request.id
@@ -115,9 +143,22 @@ export async function runCompliancePolicyRuleUpdateWorkflow<
     }
 
     input.dependencies.assertTenantScoped(input.actor, liveRule.tenantId);
+    const liveRollbackTarget = rollbackTargetOrThrow({
+      existingRule: liveRule,
+      request: input.request,
+      updatedAt
+    });
     assertKnownOrganizationUnits({
-      organizationUnitIds,
+      organizationUnitIds: liveRollbackTarget?.organizationUnitIds ?? organizationUnitIds,
       snapshot: stateToUpdate.snapshot
+    });
+    const updatedRule = applyCompliancePolicyRuleLifecycleUpdate({
+      actorName: input.actor.name,
+      existingRule: liveRule,
+      organizationUnitIds,
+      request: input.request,
+      rollbackTarget: liveRollbackTarget,
+      updatedAt
     });
 
     return {
@@ -125,14 +166,7 @@ export async function runCompliancePolicyRuleUpdateWorkflow<
       snapshot: {
         ...stateToUpdate.snapshot,
         compliancePolicies: stateToUpdate.snapshot.compliancePolicies.map((rule) =>
-          rule.id === input.request.id
-            ? applyCompliancePolicyRuleUpdate({
-                existingRule: rule,
-                organizationUnitIds,
-                request: input.request,
-                updatedAt
-              })
-            : rule
+          rule.id === input.request.id ? updatedRule : rule
         )
       },
       auditLog: [
@@ -143,7 +177,9 @@ export async function runCompliancePolicyRuleUpdateWorkflow<
           input.request.id,
           compliancePolicyRuleUpdatedAuditMetadata({
             organizationUnitIds,
-            request: input.request
+            request: input.request,
+            rollbackTarget: liveRollbackTarget,
+            updatedRule
           })
         ),
         ...stateToUpdate.auditLog

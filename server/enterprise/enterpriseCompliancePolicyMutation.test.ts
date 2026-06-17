@@ -17,6 +17,7 @@ const now = "2026-06-15T12:00:00.000Z";
 function actor(): CompliancePolicyMutationActor {
   return {
     id: "admin_unit",
+    name: "Admin Unit",
     tenantId: "tenant_unit"
   };
 }
@@ -114,6 +115,9 @@ describe("enterprise compliance policy mutation", () => {
         effect: "block",
         severity: "critical",
         status: "enabled",
+        approvalStatus: "approved",
+        effectiveAt: "2026-06-20T09:00:00.000Z",
+        changeSummary: "Escalate student access enforcement.",
         organizationUnitIds: ["school_unit", "school_unit", "school_two"]
       }
     });
@@ -123,16 +127,103 @@ describe("enterprise compliance policy mutation", () => {
       organizationUnitIds: ["school_unit", "school_two"],
       severity: "critical",
       status: "enabled",
+      version: 2,
+      previousVersion: 1,
+      approvalStatus: "approved",
+      effectiveAt: "2026-06-20T09:00:00.000Z",
+      approvedAt: now,
+      approvedByName: "Admin Unit",
+      changeSummary: "Escalate student access enforcement.",
       updatedAt: now
     });
+    expect(result.compliancePolicies[0].versionHistory).toEqual([
+      expect.objectContaining({
+        effect: "allow",
+        severity: "info",
+        status: "enabled",
+        version: 1
+      })
+    ]);
     expect(stateRef.state.auditLog[0]).toMatchObject({
       action: "policy.rule.updated",
       entityId: "policy_rule_unit",
       metadata: {
+        approvalStatus: "approved",
+        approvedByName: "Admin Unit",
+        changeSummary: "Escalate student access enforcement.",
         effect: "block",
+        effectiveAt: "2026-06-20T09:00:00.000Z",
         organizationUnitIds: "school_unit,school_two",
+        previousVersion: "1",
         severity: "critical",
-        status: "enabled"
+        status: "enabled",
+        version: "2"
+      }
+    });
+  });
+
+  it("rolls policy rules forward from a retained version snapshot", async () => {
+    const stateRef = {
+      state: stateFile({
+        compliancePolicies: [
+          policyRule({
+            effect: "block",
+            organizationUnitIds: ["school_two"],
+            severity: "critical",
+            version: 3,
+            versionHistory: [
+              {
+                approvalStatus: "approved",
+                createdAt: "2026-06-13T12:00:00.000Z",
+                effect: "allow",
+                organizationUnitIds: ["school_unit"],
+                severity: "info",
+                status: "enabled",
+                version: 1
+              }
+            ]
+          })
+        ],
+        organizationUnits: [organizationUnit(), organizationUnit({ id: "school_two" })]
+      })
+    };
+
+    const result = await runCompliancePolicyRuleUpdateWorkflow({
+      actor: actor(),
+      dependencies: dependencies(stateRef),
+      request: {
+        id: "policy_rule_unit",
+        effect: "block",
+        severity: "critical",
+        status: "enabled",
+        approvalStatus: "approved",
+        rollbackVersion: 1,
+        changeSummary: "Restore v1 student access policy."
+      }
+    });
+
+    expect(result.compliancePolicies[0]).toMatchObject({
+      effect: "allow",
+      organizationUnitIds: ["school_unit"],
+      previousVersion: 3,
+      rollbackVersion: 1,
+      severity: "info",
+      status: "enabled",
+      version: 4
+    });
+    expect(result.compliancePolicies[0].versionHistory).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ version: 1, effect: "allow" }),
+        expect.objectContaining({ version: 3, effect: "block" })
+      ])
+    );
+    expect(stateRef.state.auditLog[0]).toMatchObject({
+      metadata: {
+        changeSummary: "Restore v1 student access policy.",
+        effect: "allow",
+        rollbackTargetStatus: "enabled",
+        rollbackVersion: "1",
+        version: "4"
       }
     });
   });
