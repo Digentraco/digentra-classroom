@@ -268,6 +268,49 @@ function checkMigrationChecksums(migrations: MigrationFile[]): ReadinessCheck {
   });
 }
 
+async function checkMigrationRunnerFailureSafetyContract(): Promise<ReadinessCheck> {
+  const [migrationRunnerSource, runbookSource] = await Promise.all([
+    fs.readFile(migrationRunnerPath, "utf8"),
+    fs.readFile(enterprisePostgresFoundationPath, "utf8")
+  ]);
+  const requiredRunnerFragments = [
+    "pg_advisory_lock(hashtext($1))",
+    "pg_advisory_unlock(hashtext($1))",
+    "dirty BOOLEAN NOT NULL DEFAULT false",
+    "ADD COLUMN IF NOT EXISTS dirty BOOLEAN NOT NULL DEFAULT false",
+    "dirtyMigrationNames",
+    "assertNoDirtyMigrations",
+    "assertNoDirtyMigrations(applied)",
+    "VALUES ($1, $2, 0, TRUE)",
+    "dirty = FALSE"
+  ];
+  const requiredRunbookFragments = [
+    "advisory lock",
+    "dirty migration",
+    "dirty=true",
+    "dirty=false"
+  ];
+  const missingRunnerFragments = requiredRunnerFragments.filter(
+    (fragment) => !migrationRunnerSource.includes(fragment)
+  );
+  const missingRunbookFragments = requiredRunbookFragments.filter(
+    (fragment) => !runbookSource.includes(fragment)
+  );
+
+  if (missingRunnerFragments.length || missingRunbookFragments.length) {
+    return failed("migration-runner-failure-safety", {
+      missingRunnerFragments,
+      missingRunbookFragments
+    });
+  }
+
+  return passed("migration-runner-failure-safety", {
+    advisoryLock: true,
+    dirtyStateTracking: true,
+    failClosedDirtyHistory: true
+  });
+}
+
 async function readPackageScripts(): Promise<Record<string, string>> {
   const packageSource = await fs.readFile(packageJsonPath, "utf8");
   const packageJson = JSON.parse(packageSource) as { scripts?: unknown };
@@ -906,6 +949,7 @@ export async function buildStaticDatabaseReadiness(): Promise<StaticDatabaseRead
       checkMigrationOrder(migrations),
       checkMigrationDownSql(migrations),
       checkMigrationChecksums(migrations),
+      await checkMigrationRunnerFailureSafetyContract(),
       await checkDatabaseOperationsRunbook(migrations),
       await checkProductionRoleBootstrapContract(),
       await checkLogicalBackupContract(),

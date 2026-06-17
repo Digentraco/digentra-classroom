@@ -10,8 +10,9 @@ import {
   createPostgresPool
 } from "./pool";
 
-interface AppliedMigration {
+export interface AppliedMigration {
   checksum: string;
+  dirty: boolean;
   name: string;
 }
 
@@ -58,14 +59,24 @@ async function ensureMigrationTable(client: PoolClient): Promise<void> {
       dirty BOOLEAN NOT NULL DEFAULT false
     )
   `);
+  await client.query(`
+    ALTER TABLE enterprise_schema_migrations
+    ADD COLUMN IF NOT EXISTS dirty BOOLEAN NOT NULL DEFAULT false
+  `);
 }
 
 async function loadAppliedMigrations(client: PoolClient): Promise<Map<string, AppliedMigration>> {
   const result = await client.query<AppliedMigration>(
-    "SELECT name, checksum FROM enterprise_schema_migrations ORDER BY name"
+    "SELECT name, checksum, dirty FROM enterprise_schema_migrations ORDER BY name"
   );
 
   return new Map(result.rows.map((row) => [row.name, row]));
+}
+
+export function dirtyMigrationNames(applied: Iterable<AppliedMigration>): string[] {
+  return Array.from(applied)
+    .filter((migration) => migration.dirty)
+    .map((migration) => migration.name);
 }
 
 async function runMigrationSql(
@@ -147,11 +158,22 @@ function assertNoChecksumDrift(
   }
 }
 
+export function assertNoDirtyMigrations(applied: Map<string, AppliedMigration>): void {
+  const dirtyNames = dirtyMigrationNames(applied.values());
+
+  if (dirtyNames.length) {
+    throw new Error(
+      `Database migration history is dirty for ${dirtyNames.join(", ")}. Inspect the database and ship a corrective migration or reconcile the migration record before applying new migrations.`
+    );
+  }
+}
+
 export async function migrateToLatest(pool?: Pool): Promise<MigrationRunResult> {
   const migrations = await loadMigrationFiles();
   const run = async (activePool: Pool) =>
     withMigrationLock(activePool, async (client) => {
       const applied = await loadAppliedMigrations(client);
+      assertNoDirtyMigrations(applied);
       assertNoChecksumDrift(migrations, applied);
 
       const result: MigrationRunResult = {
@@ -165,11 +187,21 @@ export async function migrateToLatest(pool?: Pool): Promise<MigrationRunResult> 
           continue;
         }
 
+        await client.query(
+          `
+            INSERT INTO enterprise_schema_migrations (name, checksum, execution_ms, dirty)
+            VALUES ($1, $2, 0, TRUE)
+          `,
+          [migration.name, migration.checksum]
+        );
         const executionMs = await runMigrationSql(client, migration, "up");
         await client.query(
           `
-            INSERT INTO enterprise_schema_migrations (name, checksum, execution_ms)
-            VALUES ($1, $2, $3)
+            UPDATE enterprise_schema_migrations
+            SET execution_ms = $3,
+                dirty = FALSE,
+                applied_at = now()
+            WHERE name = $1 AND checksum = $2
           `,
           [migration.name, migration.checksum, executionMs]
         );
@@ -187,6 +219,7 @@ export async function migrationStatus(pool?: Pool) {
   const run = async (activePool: Pool) =>
     withMigrationLock(activePool, async (client) => {
       const applied = await loadAppliedMigrations(client);
+      assertNoDirtyMigrations(applied);
       assertNoChecksumDrift(migrations, applied);
 
       return migrations.map((migration) => ({

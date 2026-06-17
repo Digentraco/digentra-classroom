@@ -13,6 +13,15 @@ describe("enterprise database readiness verifier", () => {
         expect.objectContaining({ name: "migration-checksums", status: "passed" }),
         expect.objectContaining({
           details: expect.objectContaining({
+            advisoryLock: true,
+            dirtyStateTracking: true,
+            failClosedDirtyHistory: true
+          }),
+          name: "migration-runner-failure-safety",
+          status: "passed"
+        }),
+        expect.objectContaining({
+          details: expect.objectContaining({
             backupPolicy: "managed-postgres-pitr-plus-daily-logical-backup",
             backupRole: "digentra_backup",
             databaseOperationsEvidenceCommand: "npm run db:archive-ops-evidence",

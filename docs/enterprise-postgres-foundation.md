@@ -81,6 +81,13 @@ in normal PostgreSQL first.
 - Applied migration checksums are stored in `enterprise_schema_migrations`.
 - If an applied migration file changes, the runner fails. Create a new forward
   migration instead.
+- The migration runner takes a PostgreSQL advisory lock before applying or
+  checking migrations. Before each pending migration starts it records
+  `dirty=true` in `enterprise_schema_migrations`, flips the record to
+  `dirty=false` only after the migration succeeds, and fails closed if any dirty
+  migration history remains. A dirty migration means an operator must inspect
+  the database state and reconcile it with a new forward corrective migration or
+  an explicit migration-record repair before the next deploy proceeds.
 - `npm run db:verify` enforces migration ordering, reversible down SQL,
   checksum uniqueness, concurrent-index transaction safety, and
   row-level-security coverage for every tenant-scoped table before the
