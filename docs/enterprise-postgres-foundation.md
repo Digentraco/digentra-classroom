@@ -140,5 +140,10 @@ enterprise evidence and workflow state:
 - service health, continuity, legal/privacy, support, accessibility, curriculum,
   approval, and SSO-claim evidence
 
+The sixth migration hardens AI outbox operations with dispatch audit fields:
+
+- `last_attempted_at` for worker lease recovery and operational timelines
+- `last_error` for retry diagnostics and dead-letter review
+
 The current file-backed enterprise state remains available while the product is
 migrated screen by screen to PostgreSQL-backed repositories.

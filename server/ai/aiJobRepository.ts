@@ -109,6 +109,8 @@ interface OutboxEventRow {
   attempts: number;
   available_at: Date | string;
   created_at: Date | string;
+  last_attempted_at: Date | string | null;
+  last_error: string | null;
   processed_at: Date | string | null;
 }
 
@@ -141,6 +143,25 @@ export interface ListAiMediaAssetsInput {
 export interface ListAiOutboxEventsInput {
   limit?: number;
   status?: EnterpriseOutboxEvent["status"];
+  tenantExternalKey: string;
+}
+
+export interface ClaimAiOutboxEventsInput {
+  limit?: number;
+  staleProcessingSeconds?: number;
+  tenantExternalKey: string;
+}
+
+export interface RecordAiOutboxDispatchSuccessInput {
+  outboxEventId: string;
+  tenantExternalKey: string;
+}
+
+export interface RecordAiOutboxDispatchFailureInput {
+  errorMessage: string;
+  exhausted: boolean;
+  outboxEventId: string;
+  retryAfterSeconds?: number;
   tenantExternalKey: string;
 }
 
@@ -255,6 +276,8 @@ function mapOutboxEventRow(row: OutboxEventRow): EnterpriseOutboxEvent {
     attempts: row.attempts,
     availableAt: isoFrom(row.available_at) ?? new Date().toISOString(),
     createdAt: isoFrom(row.created_at) ?? new Date().toISOString(),
+    lastAttemptedAt: isoFrom(row.last_attempted_at),
+    lastError: row.last_error ?? undefined,
     processedAt: isoFrom(row.processed_at)
   };
 }
@@ -265,6 +288,14 @@ function normalizeLimit(value: number | undefined): number {
   }
 
   return Math.min(Math.max(Math.trunc(value as number), 1), 100);
+}
+
+function normalizeSeconds(value: number | undefined, fallback: number, max: number): number {
+  if (!Number.isFinite(value)) {
+    return fallback;
+  }
+
+  return Math.min(Math.max(Math.trunc(value as number), 1), max);
 }
 
 function optionalString(value: unknown): string | undefined {
@@ -776,7 +807,7 @@ async function enqueueOutboxEvent(input: {
       VALUES ($1, $2, $3, $4, $5, 'pending')
       RETURNING id, $6::text AS tenant_external_key, aggregate_type,
         aggregate_id, event_type, payload, status, attempts,
-        available_at, created_at, processed_at
+        available_at, created_at, last_attempted_at, last_error, processed_at
     `,
     [
       input.tenantId,
@@ -1057,7 +1088,8 @@ export async function listAiOutboxEvents(
         SELECT events.id, tenants.external_key AS tenant_external_key,
           events.aggregate_type, events.aggregate_id, events.event_type,
           events.payload, events.status, events.attempts,
-          events.available_at, events.created_at, events.processed_at
+          events.available_at, events.created_at, events.last_attempted_at,
+          events.last_error, events.processed_at
         FROM enterprise_outbox_events events
         LEFT JOIN enterprise_tenants tenants ON tenants.id = events.tenant_id
         WHERE events.tenant_id = $1
@@ -1069,6 +1101,134 @@ export async function listAiOutboxEvents(
     );
 
     return result.rows.map(mapOutboxEventRow);
+  }, getPostgresPool());
+}
+
+export async function claimAiOutboxEvents(
+  input: ClaimAiOutboxEventsInput
+): Promise<EnterpriseOutboxEvent[]> {
+  return withPostgresTransaction(async (client) => {
+    const tenant = await resolveTenant(client, input.tenantExternalKey);
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenant.id]);
+    const result = await client.query<OutboxEventRow>(
+      `
+        WITH claimable AS (
+          SELECT id
+          FROM enterprise_outbox_events
+          WHERE tenant_id = $1
+            AND (
+              (status = 'pending' AND available_at <= now())
+              OR (
+                status = 'processing'
+                AND (
+                  last_attempted_at IS NULL
+                  OR last_attempted_at <= now() - ($3::int * interval '1 second')
+                )
+              )
+            )
+          ORDER BY available_at ASC, created_at ASC, id ASC
+          LIMIT $2
+          FOR UPDATE SKIP LOCKED
+        )
+        UPDATE enterprise_outbox_events events
+        SET status = 'processing',
+          attempts = events.attempts + 1,
+          last_attempted_at = now(),
+          last_error = NULL
+        FROM claimable
+        WHERE events.id = claimable.id
+        RETURNING events.id, $4::text AS tenant_external_key,
+          events.aggregate_type, events.aggregate_id, events.event_type,
+          events.payload, events.status, events.attempts,
+          events.available_at, events.created_at, events.last_attempted_at,
+          events.last_error, events.processed_at
+      `,
+      [
+        tenant.id,
+        normalizeLimit(input.limit),
+        normalizeSeconds(input.staleProcessingSeconds, 300, 86_400),
+        tenant.externalKey
+      ]
+    );
+
+    return result.rows.map(mapOutboxEventRow);
+  }, getPostgresPool());
+}
+
+export async function recordAiOutboxDispatchSuccess(
+  input: RecordAiOutboxDispatchSuccessInput
+): Promise<EnterpriseOutboxEvent> {
+  return withPostgresTransaction(async (client) => {
+    const tenant = await resolveTenant(client, input.tenantExternalKey);
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenant.id]);
+    const result = await client.query<OutboxEventRow>(
+      `
+        UPDATE enterprise_outbox_events events
+        SET status = 'sent',
+          last_error = NULL,
+          processed_at = now()
+        WHERE events.id = $1
+          AND events.tenant_id = $2
+          AND events.status = 'processing'
+        RETURNING events.id, $3::text AS tenant_external_key,
+          events.aggregate_type, events.aggregate_id, events.event_type,
+          events.payload, events.status, events.attempts,
+          events.available_at, events.created_at, events.last_attempted_at,
+          events.last_error, events.processed_at
+      `,
+      [input.outboxEventId, tenant.id, tenant.externalKey]
+    );
+    const row = result.rows[0];
+
+    if (!row) {
+      throw new EnterpriseRepositoryError(404, "Enterprise outbox event was not claimable for success.");
+    }
+
+    return mapOutboxEventRow(row);
+  }, getPostgresPool());
+}
+
+export async function recordAiOutboxDispatchFailure(
+  input: RecordAiOutboxDispatchFailureInput
+): Promise<EnterpriseOutboxEvent> {
+  return withPostgresTransaction(async (client) => {
+    const tenant = await resolveTenant(client, input.tenantExternalKey);
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenant.id]);
+    const result = await client.query<OutboxEventRow>(
+      `
+        UPDATE enterprise_outbox_events events
+        SET status = CASE WHEN $3::boolean THEN 'failed' ELSE 'pending' END,
+          available_at = CASE
+            WHEN $3::boolean THEN events.available_at
+            ELSE now() + ($4::int * interval '1 second')
+          END,
+          last_error = $5,
+          processed_at = CASE WHEN $3::boolean THEN now() ELSE NULL END
+        WHERE events.id = $1
+          AND events.tenant_id = $2
+          AND events.status = 'processing'
+        RETURNING events.id, $6::text AS tenant_external_key,
+          events.aggregate_type, events.aggregate_id, events.event_type,
+          events.payload, events.status, events.attempts,
+          events.available_at, events.created_at, events.last_attempted_at,
+          events.last_error, events.processed_at
+      `,
+      [
+        input.outboxEventId,
+        tenant.id,
+        input.exhausted,
+        normalizeSeconds(input.retryAfterSeconds, 60, 86_400),
+        input.errorMessage.slice(0, 2_000),
+        tenant.externalKey
+      ]
+    );
+    const row = result.rows[0];
+
+    if (!row) {
+      throw new EnterpriseRepositoryError(404, "Enterprise outbox event was not claimable for failure.");
+    }
+
+    return mapOutboxEventRow(row);
   }, getPostgresPool());
 }
 

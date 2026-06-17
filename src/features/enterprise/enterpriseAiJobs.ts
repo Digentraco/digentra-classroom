@@ -80,6 +80,8 @@ export interface EnterpriseOutboxEvent {
   attempts: number;
   availableAt: string;
   createdAt: string;
+  lastAttemptedAt?: string;
+  lastError?: string;
   processedAt?: string;
 }
 

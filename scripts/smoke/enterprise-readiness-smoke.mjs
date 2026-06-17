@@ -246,6 +246,12 @@ const gates = [
     name: "ai-media-webhook",
     script: "smoke:enterprise-ai-media-webhook",
     title: "AI media webhook, asset ledger, and outbox"
+  },
+  {
+    category: "ai-governance",
+    name: "ai-outbox-dispatcher",
+    script: "smoke:enterprise-ai-outbox-dispatcher",
+    title: "AI outbox dispatcher retry and dead-letter controls"
   }
 ];
 
