@@ -171,6 +171,14 @@ export const ENTERPRISE_API_ENDPOINTS = [
     "tag": "AI Operations"
   },
   {
+    "clientReferenceCount": 1,
+    "method": "GET",
+    "operationId": "getApiEnterpriseAiPolicyDecisions",
+    "path": "/api/enterprise/ai/policy-decisions",
+    "source": "server/api/enterpriseAiRoutes.ts",
+    "tag": "AI Operations"
+  },
+  {
     "clientReferenceCount": 2,
     "method": "GET",
     "operationId": "getApiEnterpriseAiProviderCredentials",

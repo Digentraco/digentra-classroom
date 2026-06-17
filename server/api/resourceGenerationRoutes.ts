@@ -12,6 +12,7 @@ import { sendRouteError, sendValidationError } from "./enterpriseRouteUtils";
 import { getEnterpriseActorWithPermission } from "../enterprise/authorization";
 import type { EnterpriseActor } from "../enterprise/enterpriseActor";
 import {
+  enforceAiGenerationPolicyPreflight,
   getEnterpriseSnapshot,
   recordAiSafetyEvaluation
 } from "../enterprise/enterpriseRepository";
@@ -106,6 +107,7 @@ export function registerResourceGenerationRoutes(
     try {
       const snapshot = await getEnterpriseSnapshot();
       const actor = getEnterpriseActorWithPermission(snapshot, request, "resource.generate");
+      await enforceAiGenerationPolicyPreflight(input, actor);
       const resource = await generateResourceWithEnterpriseLedger(input, options, actor);
       await recordAiSafetyEvaluation(resource, actor);
 

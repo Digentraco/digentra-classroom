@@ -65,6 +65,7 @@
     "smoke:enterprise-learning-lifecycle": "node scripts/smoke/enterprise-learning-lifecycle-smoke.mjs",
     "smoke:enterprise-template-assignment-lineage": "node scripts/smoke/enterprise-template-assignment-lineage-smoke.mjs",
     "smoke:enterprise-ai-ledger": "node scripts/smoke/enterprise-ai-ledger-smoke.mjs",
+    "smoke:enterprise-ai-policy-preflight": "node scripts/smoke/enterprise-ai-policy-preflight-smoke.mjs",
     "smoke:enterprise-ai-provider-governance": "node scripts/smoke/enterprise-ai-provider-governance-smoke.mjs",
     "smoke:enterprise-ai-media-webhook": "node scripts/smoke/enterprise-ai-media-webhook-smoke.mjs",
     "smoke:enterprise-ai-media-storage": "node scripts/smoke/enterprise-ai-media-storage-smoke.mjs",

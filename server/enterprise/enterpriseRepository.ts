@@ -1,4 +1,7 @@
-import { GeneratedResource } from "../../src/features/resource-generation/types";
+import type {
+  GeneratedResource,
+  ResourceInput
+} from "../../src/features/resource-generation/types";
 import type { EnterpriseActor } from "./enterpriseActor";
 import { EnterpriseRepositoryError } from "./enterpriseErrors";
 import {
@@ -45,9 +48,16 @@ import {
   runEnterpriseAiSafetyReadinessHardeningWorkflow
 } from "./enterpriseAiSafety";
 import {
+  runAiGenerationPolicyPreflightWorkflow,
+  type AiGenerationPolicyPreflightResult
+} from "./enterpriseAiPolicyPreflight";
+import {
   maybeMirrorEnterpriseOperationalResultToPostgres,
   maybeMirrorEnterpriseOperationalSnapshotToPostgres
 } from "./enterprisePostgresOperationalRecords";
+import {
+  maybeMirrorEnterpriseGovernanceSnapshotToPostgres
+} from "./enterprisePostgresGovernanceWrites";
 import { maybeMirrorGeneratedResourceToPostgres } from "./enterprisePostgresLearningWrites";
 import { computePlanUsage } from "./enterprisePlanUsage";
 import {
@@ -357,6 +367,31 @@ export async function recordAiSafetyEvaluation(
   });
 
   return maybeMirrorGeneratedResourceToPostgres(snapshot, resource, actor);
+}
+
+export async function enforceAiGenerationPolicyPreflight(
+  input: ResourceInput,
+  actor: EnterpriseActor
+): Promise<AiGenerationPolicyPreflightResult> {
+  const result = await runAiGenerationPolicyPreflightWorkflow({
+    actor,
+    dependencies: {
+      createAuditLogEntry,
+      updateState
+    },
+    resourceInput: input
+  });
+
+  await maybeMirrorEnterpriseGovernanceSnapshotToPostgres(result.snapshot);
+
+  if (result.decision.effect === "block") {
+    throw new EnterpriseRepositoryError(
+      409,
+      `AI generation policy preflight blocked this request: ${result.decision.reasons.join(" ")}`
+    );
+  }
+
+  return result;
 }
 
 export async function hardenEnterpriseAiSafetyReadiness(

@@ -112,7 +112,10 @@ export {
   fetchEnterpriseLmsSyncQueue,
   hardenEnterpriseLmsReadiness
 } from "./enterpriseApiLearningReadiness";
-export { submitEnterpriseAiJob } from "./enterpriseApiAiJobs";
+export {
+  listEnterpriseAiPolicyDecisions,
+  submitEnterpriseAiJob
+} from "./enterpriseApiAiJobs";
 export type {
   EnterpriseAiJob,
   EnterpriseAiJobModality,

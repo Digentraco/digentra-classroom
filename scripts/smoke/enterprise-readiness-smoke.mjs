@@ -243,6 +243,12 @@ const gates = [
   },
   {
     category: "ai-governance",
+    name: "ai-policy-preflight",
+    script: "smoke:enterprise-ai-policy-preflight",
+    title: "AI generation policy preflight and policy decision ledger"
+  },
+  {
+    category: "ai-governance",
     name: "ai-provider-governance",
     script: "smoke:enterprise-ai-provider-governance",
     title: "AI provider credentials, model approval, and budget guardrails"

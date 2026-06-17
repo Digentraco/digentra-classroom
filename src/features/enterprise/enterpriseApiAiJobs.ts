@@ -21,6 +21,7 @@ import type {
   UpsertEnterpriseAiModelConfigInput,
   UpsertEnterpriseAiProviderCredentialInput
 } from "./enterpriseAiJobs";
+import type { PolicyDecision } from "./types";
 
 function assertEnterpriseAiApiBaseUrl(): string {
   if (!API_BASE_URL) {
@@ -129,6 +130,21 @@ export async function getEnterpriseAiBudgetSummary(): Promise<EnterpriseAiBudget
   });
 
   return parseEnterpriseResponse<EnterpriseAiBudgetSummary>(response, "budget");
+}
+
+export async function listEnterpriseAiPolicyDecisions(input: {
+  limit?: number;
+} = {}): Promise<PolicyDecision[]> {
+  const baseUrl = assertEnterpriseAiApiBaseUrl();
+  const queryString = buildQueryString({ limit: input.limit });
+  const response = await enterpriseFetch(
+    `${baseUrl}/api/enterprise/ai/policy-decisions${queryString ? `?${queryString}` : ""}`,
+    {
+      headers: enterpriseHeaders()
+    }
+  );
+
+  return parseEnterpriseResponse<PolicyDecision[]>(response, "policyDecisions");
 }
 
 export async function listEnterpriseAiMediaAssets(input: {

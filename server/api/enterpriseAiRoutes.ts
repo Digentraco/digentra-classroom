@@ -166,6 +166,27 @@ export function registerEnterpriseAiRoutes(app: Express) {
     }
   });
 
+  app.get("/api/enterprise/ai/policy-decisions", async (request: Request, response: Response) => {
+    try {
+      const snapshot = await getEnterpriseSnapshot();
+      getEnterpriseActorWithPermission(snapshot, request, "security.manage");
+      const limitParam = queryParam(request.query.limit);
+      const requestedLimit = limitParam ? Number(limitParam) : undefined;
+      const limit = Number.isFinite(requestedLimit)
+        ? Math.min(Math.max(Math.trunc(requestedLimit as number), 1), 100)
+        : 50;
+
+      response.json({
+        success: true,
+        policyDecisions: snapshot.policyDecisions
+          .filter((decision) => decision.action === "resource.generate")
+          .slice(0, limit)
+      });
+    } catch (error) {
+      sendRouteError(response, error);
+    }
+  });
+
   app.get("/api/enterprise/ai/model-configs", async (request: Request, response: Response) => {
     try {
       const snapshot = await getEnterpriseSnapshot();

@@ -10,6 +10,7 @@ import {
   RotateCcw,
   Send,
   ShieldAlert,
+  ShieldCheck,
   Trash2
 } from "lucide-react-native";
 import { EnterpriseStatusBanner } from "@/components/EnterpriseStatusBanner";
@@ -27,6 +28,7 @@ import {
   listEnterpriseAiMediaAssets,
   listEnterpriseAiModelConfigs,
   listEnterpriseAiOutboxEvents,
+  listEnterpriseAiPolicyDecisions,
   listEnterpriseAiProviderCredentials,
   quarantineEnterpriseAiMediaAsset,
   retryEnterpriseAiOutboxEvent
@@ -41,6 +43,7 @@ import type {
   EnterpriseOutboxEvent,
   EnterpriseOutboxEventStatus
 } from "@/features/enterprise/enterpriseAiJobs";
+import type { PolicyDecision } from "@/features/enterprise/types";
 import { colors } from "@/theme/colors";
 import { spacing } from "@/theme/spacing";
 import { typography } from "@/theme/typography";
@@ -52,6 +55,7 @@ interface AiOperationsState {
   mediaAssets: EnterpriseMediaAsset[];
   modelConfigs: EnterpriseAiModelConfig[];
   outboxEvents: EnterpriseOutboxEvent[];
+  policyDecisions: PolicyDecision[];
   providerCredentials: EnterpriseAiProviderCredential[];
   budget?: EnterpriseAiBudgetSummary;
 }
@@ -61,21 +65,30 @@ const emptyState: AiOperationsState = {
   mediaAssets: [],
   modelConfigs: [],
   outboxEvents: [],
+  policyDecisions: [],
   providerCredentials: []
 };
 
 const outboxFilters: OutboxFilter[] = ["all", "pending", "processing", "failed", "sent"];
 
 function statusTone(status: string): "neutral" | "success" | "warning" | "danger" {
-  if (["succeeded", "sent", "available", "approved", "active"].includes(status)) {
+  if (["succeeded", "sent", "available", "approved", "active", "allow"].includes(status)) {
     return "success";
   }
 
-  if (["queued", "running", "pending", "processing", "sandbox", "rotating"].includes(status)) {
+  if ([
+    "queued",
+    "running",
+    "pending",
+    "processing",
+    "sandbox",
+    "rotating",
+    "require_approval"
+  ].includes(status)) {
     return "warning";
   }
 
-  if (["failed", "cancelled", "quarantined", "deleted", "disabled"].includes(status)) {
+  if (["failed", "cancelled", "quarantined", "deleted", "disabled", "block"].includes(status)) {
     return "danger";
   }
 
@@ -124,11 +137,20 @@ export function AiOperationsScreen() {
     setError(undefined);
 
     try {
-      const [jobs, mediaAssets, modelConfigs, outboxEvents, providerCredentials, budget] = await Promise.all([
+      const [
+        jobs,
+        mediaAssets,
+        modelConfigs,
+        outboxEvents,
+        policyDecisions,
+        providerCredentials,
+        budget
+      ] = await Promise.all([
         listEnterpriseAiJobs({ limit: 50 }),
         listEnterpriseAiMediaAssets({ limit: 50 }),
         listEnterpriseAiModelConfigs(),
         listEnterpriseAiOutboxEvents({ limit: 100 }),
+        listEnterpriseAiPolicyDecisions({ limit: 50 }),
         listEnterpriseAiProviderCredentials(),
         getEnterpriseAiBudgetSummary()
       ]);
@@ -139,6 +161,7 @@ export function AiOperationsScreen() {
         mediaAssets,
         modelConfigs,
         outboxEvents,
+        policyDecisions,
         providerCredentials
       });
     } catch (loadError) {
@@ -166,6 +189,10 @@ export function AiOperationsScreen() {
   const pendingOutbox = state.outboxEvents.filter((event) => event.status === "pending").length;
   const failedOutbox = state.outboxEvents.filter((event) => event.status === "failed").length;
   const approvedModels = state.modelConfigs.filter((config) => config.status === "approved").length;
+  const blockedPolicyDecisions = state.policyDecisions.filter((decision) => decision.effect === "block").length;
+  const reviewPolicyDecisions = state.policyDecisions.filter(
+    (decision) => decision.effect === "require_approval"
+  ).length;
   const activeCredentials = state.providerCredentials.filter((credential) => credential.status === "active").length;
 
   const runDispatch = async () => {
@@ -317,6 +344,12 @@ export function AiOperationsScreen() {
           helper={`${formatCents(state.budget?.budgetUsedCents)} used, ${formatCents(state.budget?.budgetReservedCents)} reserved`}
           icon={<Boxes size={18} color={colors.primaryDark} />}
         />
+        <MetricCard
+          label="Policy guard"
+          value={blockedPolicyDecisions}
+          helper={`${reviewPolicyDecisions} review, ${state.policyDecisions.length} preflight`}
+          icon={<ShieldCheck size={18} color={colors.primaryDark} />}
+        />
       </View>
 
       <View style={styles.toolbar}>
@@ -391,6 +424,39 @@ export function AiOperationsScreen() {
         ) : (
           <View style={styles.emptyPanel}>
             <Text style={styles.emptyTitle}>No outbox events in this view</Text>
+          </View>
+        )}
+      </View>
+
+      <View style={styles.section}>
+        <View style={styles.sectionHeader}>
+          <Text style={styles.sectionTitle}>Policy Guard</Text>
+          <StatusPill label={`${state.policyDecisions.length} preflight`} />
+        </View>
+        {state.policyDecisions.length ? (
+          <View style={styles.list}>
+            {state.policyDecisions.slice(0, 8).map((decision) => (
+              <View key={decision.id} style={styles.rowCard}>
+                <View style={styles.rowTop}>
+                  <View style={styles.rowCopy}>
+                    <Text style={styles.rowTitle}>{decision.action}</Text>
+                    <Text style={styles.rowMeta}>
+                      {decision.actorName} · {formatDate(decision.createdAt)} · {shortId(decision.requestId)}
+                    </Text>
+                  </View>
+                  <StatusPill label={decision.effect} tone={statusTone(decision.effect)} />
+                </View>
+                {decision.reasons[0] ? (
+                  <Text numberOfLines={2} style={styles.rowMeta}>
+                    {decision.reasons[0]}
+                  </Text>
+                ) : null}
+              </View>
+            ))}
+          </View>
+        ) : (
+          <View style={styles.emptyPanel}>
+            <Text style={styles.emptyTitle}>No AI policy decisions</Text>
           </View>
         )}
       </View>

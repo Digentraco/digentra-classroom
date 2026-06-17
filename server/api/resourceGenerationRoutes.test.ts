@@ -2,7 +2,9 @@ import type { Express, Request, Response } from "express";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { defaultResourceInput } from "../../src/features/resource-generation/options";
 import { callModel } from "../ai/callModel";
+import { EnterpriseRepositoryError } from "../enterprise/enterpriseErrors";
 import {
+  enforceAiGenerationPolicyPreflight,
   getEnterpriseSnapshot,
   recordAiSafetyEvaluation
 } from "../enterprise/enterpriseRepository";
@@ -18,6 +20,7 @@ vi.mock("../ai/callModel", () => ({
 }));
 
 vi.mock("../enterprise/enterpriseRepository", () => ({
+  enforceAiGenerationPolicyPreflight: vi.fn(),
   getEnterpriseSnapshot: vi.fn(),
   recordAiSafetyEvaluation: vi.fn()
 }));
@@ -79,7 +82,9 @@ function createMockResponse(request: Request) {
 
 describe("resource generation routes", () => {
   beforeEach(() => {
+    vi.clearAllMocks();
     vi.mocked(getEnterpriseSnapshot).mockResolvedValue({ tenant: { id: "tenant_northview" } } as never);
+    vi.mocked(enforceAiGenerationPolicyPreflight).mockResolvedValue({} as never);
     vi.mocked(recordAiSafetyEvaluation).mockResolvedValue(undefined as never);
     vi.mocked(callModel).mockResolvedValue("{}");
     vi.mocked(getEnterpriseActorWithPermission).mockReturnValue({
@@ -112,10 +117,11 @@ describe("resource generation routes", () => {
       }
     });
     expect(callModel).not.toHaveBeenCalled();
+    expect(enforceAiGenerationPolicyPreflight).not.toHaveBeenCalled();
     expect(recordAiSafetyEvaluation).not.toHaveBeenCalled();
   });
 
-  it("records AI safety governance before returning generated resources", async () => {
+  it("enforces AI generation preflight before returning generated resources", async () => {
     const handler = createRegisteredHandler({ useDemoGeneration: true });
     const request = createMockRequest();
     const { json, response, status } = createMockResponse(request);
@@ -133,5 +139,42 @@ describe("resource generation routes", () => {
       expect.objectContaining({ input: defaultResourceInput }),
       expect.objectContaining({ id: "user_001", tenantId: "tenant_northview" })
     );
+    expect(enforceAiGenerationPolicyPreflight).toHaveBeenCalledWith(
+      defaultResourceInput,
+      expect.objectContaining({ id: "user_001", tenantId: "tenant_northview" })
+    );
+    expect(
+      vi.mocked(enforceAiGenerationPolicyPreflight).mock.invocationCallOrder[0]
+    ).toBeLessThan(
+      vi.mocked(recordAiSafetyEvaluation).mock.invocationCallOrder[0]
+    );
+  });
+
+  it("blocks generation when AI policy preflight rejects the input", async () => {
+    vi.mocked(enforceAiGenerationPolicyPreflight).mockRejectedValue(
+      new EnterpriseRepositoryError(
+        409,
+        "AI generation policy preflight blocked this request."
+      )
+    );
+    const handler = createRegisteredHandler({ useDemoGeneration: false });
+    const request = createMockRequest();
+    const { json, response, status } = createMockResponse(request);
+
+    await handler(request, response);
+
+    expect(status).toHaveBeenCalledWith(409);
+    expect(json.mock.calls[0]?.[0]).toMatchObject({
+      success: false,
+      requestId: "req_generate",
+      errorInfo: {
+        code: "conflict",
+        message: "AI generation policy preflight blocked this request.",
+        requestId: "req_generate",
+        status: 409
+      }
+    });
+    expect(callModel).not.toHaveBeenCalled();
+    expect(recordAiSafetyEvaluation).not.toHaveBeenCalled();
   });
 });
