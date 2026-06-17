@@ -145,10 +145,60 @@ describe("enterprise data governance readiness", () => {
       action: "data.subject_request.updated",
       entityId: "dsr_open",
       metadata: {
-        hardening: true,
+      hardening: true,
         status: "fulfilled"
       }
     });
+  });
+
+  it("fulfills open data subject requests from the authoritative base snapshot when file state is stale", async () => {
+    const stateRef = {
+      state: {
+        auditLog: [],
+        schemaVersion: 1 as const,
+        snapshot: testSnapshot({
+          dataSubjectRequests: []
+        }),
+        updatedAt: "2026-06-15T12:00:00.000Z"
+      } satisfies EnterpriseStateFile
+    };
+    const baseSnapshot = testSnapshot({
+      dataSubjectRequests: [
+        {
+          createdAt: "2026-06-15T00:00:00.000Z",
+          id: "dsr_authoritative",
+          requesterName: "Parent",
+          requestType: "export",
+          status: "open",
+          studentId: "student_001",
+          studentName: "Maya K.",
+          tenantId: enterpriseSnapshot.tenant.id
+        }
+      ]
+    });
+
+    const result = await runDataGovernanceReadinessHardeningWorkflow({
+      actor: actor(),
+      baseSnapshot,
+      dependencies: readinessDependencies(stateRef),
+      request: { subjectRequestStatus: "fulfilled" }
+    });
+
+    expect(result.updatedRequestIds).toEqual(["dsr_authoritative"]);
+    expect(result.openDataSubjectRequests).toBe(0);
+    expect(stateRef.state.snapshot.dataSubjectRequests).toEqual([
+      expect.objectContaining({
+        id: "dsr_authoritative",
+        resolvedByName: "Admin Unit",
+        status: "fulfilled"
+      })
+    ]);
+    expect(stateRef.state.auditLog).toEqual([
+      expect.objectContaining({
+        action: "data.subject_request.updated",
+        entityId: "dsr_authoritative"
+      })
+    ]);
   });
 
   it("is idempotent when no data subject requests are open", async () => {

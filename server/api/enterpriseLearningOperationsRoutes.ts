@@ -226,7 +226,8 @@ export function registerEnterpriseLearningOperationsRoutes(app: Express) {
         success: true,
         result: await hardenEnterpriseAiSafetyReadiness(
           parsed.data as HardenEnterpriseAiSafetyInput,
-          actor
+          actor,
+          snapshot
         )
       });
     } catch (error) {

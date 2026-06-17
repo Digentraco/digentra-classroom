@@ -199,23 +199,25 @@ export async function runEnterpriseAiSafetyReadinessHardeningWorkflow<
   Actor extends AiSafetyReadinessActor
 >(input: {
   actor: Actor;
+  baseSnapshot?: EnterpriseSnapshot;
   dependencies: AiSafetyReadinessWorkflowDependencies<Actor>;
   request: HardenEnterpriseAiSafetyInput;
 }): Promise<HardenEnterpriseAiSafetyResult> {
   const currentState = await input.dependencies.loadState();
-  input.dependencies.assertTenantScoped(input.actor, currentState.snapshot.tenant.id);
+  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  input.dependencies.assertTenantScoped(input.actor, baselineSnapshot.tenant.id);
 
-  if (!flaggedAiSafetyEvaluations(currentState.snapshot).length) {
+  if (!flaggedAiSafetyEvaluations(baselineSnapshot).length) {
     return {
-      snapshot: currentState.snapshot,
+      snapshot: baselineSnapshot,
       reviewedEvaluationIds: [],
-      aiSafetySummary: buildAiSafetyEvaluationSummary(currentState.snapshot),
+      aiSafetySummary: buildAiSafetyEvaluationSummary(baselineSnapshot),
       procurementReadiness: input.dependencies.buildEnterpriseProcurementReadinessPacket(
-        currentState.snapshot,
+        baselineSnapshot,
         currentState.auditLog
       ),
       trustEvidence: input.dependencies.buildEnterpriseTrustEvidencePacket(
-        currentState.snapshot,
+        baselineSnapshot,
         currentState.auditLog
       )
     };
@@ -226,12 +228,18 @@ export async function runEnterpriseAiSafetyReadinessHardeningWorkflow<
   let reviewedEvaluationIds: string[] = [];
 
   const state = await input.dependencies.updateState((stateToUpdate) => {
-    input.dependencies.assertTenantScoped(input.actor, stateToUpdate.snapshot.tenant.id);
-    const liveFlaggedEvaluations = flaggedAiSafetyEvaluations(stateToUpdate.snapshot);
+    const liveSnapshot = input.baseSnapshot ?? stateToUpdate.snapshot;
+    input.dependencies.assertTenantScoped(input.actor, liveSnapshot.tenant.id);
+    const liveFlaggedEvaluations = flaggedAiSafetyEvaluations(liveSnapshot);
     reviewedEvaluationIds = liveFlaggedEvaluations.map((evaluation) => evaluation.id);
 
     if (!liveFlaggedEvaluations.length) {
-      return stateToUpdate;
+      return input.baseSnapshot
+        ? {
+            ...stateToUpdate,
+            snapshot: liveSnapshot
+          }
+        : stateToUpdate;
     }
 
     const flaggedIds = new Set(reviewedEvaluationIds);
@@ -239,8 +247,8 @@ export async function runEnterpriseAiSafetyReadinessHardeningWorkflow<
     return {
       ...stateToUpdate,
       snapshot: {
-        ...stateToUpdate.snapshot,
-        aiSafetyEvaluations: stateToUpdate.snapshot.aiSafetyEvaluations.map((evaluation) =>
+        ...liveSnapshot,
+        aiSafetyEvaluations: liveSnapshot.aiSafetyEvaluations.map((evaluation) =>
           flaggedIds.has(evaluation.id)
             ? {
                 ...evaluation,

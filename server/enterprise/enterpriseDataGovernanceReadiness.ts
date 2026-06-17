@@ -50,72 +50,92 @@ export async function runDataGovernanceReadinessHardeningWorkflow<
   Actor extends DataGovernanceReadinessActor
 >(input: {
   actor: Actor;
+  baseSnapshot?: EnterpriseSnapshot;
   dependencies: DataGovernanceReadinessDependencies<Actor>;
   request: HardenEnterpriseDataGovernanceInput;
 }): Promise<HardenEnterpriseDataGovernanceResult> {
   const currentState = await input.dependencies.loadState();
-  input.dependencies.assertTenantScoped(input.actor, currentState.snapshot.tenant.id);
+  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  input.dependencies.assertTenantScoped(input.actor, baselineSnapshot.tenant.id);
 
   const status = input.request.subjectRequestStatus ?? "fulfilled";
-  const openRequests = currentState.snapshot.dataSubjectRequests.filter(
+  const openRequests = baselineSnapshot.dataSubjectRequests.filter(
     (request) => request.status === "open" || request.status === "in_review"
   );
 
   if (!openRequests.length) {
     return {
-      snapshot: currentState.snapshot,
+      snapshot: baselineSnapshot,
       updatedRequestIds: [],
       openDataSubjectRequests: 0,
       procurementReadiness: input.dependencies.buildEnterpriseProcurementReadinessPacket(
-        currentState.snapshot,
+        baselineSnapshot,
         currentState.auditLog
       ),
       trustEvidence: input.dependencies.buildEnterpriseTrustEvidencePacket(
-        currentState.snapshot,
+        baselineSnapshot,
         currentState.auditLog
       )
     };
   }
 
   const now = new Date().toISOString();
-  const openRequestIds = new Set(openRequests.map((request) => request.id));
-  const state = await input.dependencies.updateState((stateToUpdate) => ({
-    ...stateToUpdate,
-    snapshot: {
-      ...stateToUpdate.snapshot,
-      dataSubjectRequests: stateToUpdate.snapshot.dataSubjectRequests.map((request) =>
-        openRequestIds.has(request.id)
-          ? {
-              ...request,
-              status,
-              updatedAt: now,
-              resolvedAt: now,
-              resolvedByName: input.actor.name
-            }
-          : request
-      )
-    },
-    auditLog: [
-      ...openRequests.map((request) =>
-        input.dependencies.createAuditLogEntry(
-          input.actor,
-          "data.subject_request.updated",
-          "data_subject_request",
-          request.id,
-          {
-            status,
-            resolvedAt: now,
-            hardening: true
+  let updatedRequestIds: string[] = [];
+  const state = await input.dependencies.updateState((stateToUpdate) => {
+    const liveSnapshot = input.baseSnapshot ?? stateToUpdate.snapshot;
+    const liveOpenRequests = liveSnapshot.dataSubjectRequests.filter(
+      (request) => request.status === "open" || request.status === "in_review"
+    );
+    const openRequestIds = new Set(liveOpenRequests.map((request) => request.id));
+    updatedRequestIds = [...openRequestIds];
+
+    if (!liveOpenRequests.length) {
+      return input.baseSnapshot
+        ? {
+            ...stateToUpdate,
+            snapshot: liveSnapshot
           }
+        : stateToUpdate;
+    }
+
+    return {
+      ...stateToUpdate,
+      snapshot: {
+        ...liveSnapshot,
+        dataSubjectRequests: liveSnapshot.dataSubjectRequests.map((request) =>
+          openRequestIds.has(request.id)
+            ? {
+                ...request,
+                status,
+                updatedAt: now,
+                resolvedAt: now,
+                resolvedByName: input.actor.name
+              }
+            : request
         )
-      ),
-      ...stateToUpdate.auditLog
-    ]
-  }));
+      },
+      auditLog: [
+        ...liveOpenRequests.map((request) =>
+          input.dependencies.createAuditLogEntry(
+            input.actor,
+            "data.subject_request.updated",
+            "data_subject_request",
+            request.id,
+            {
+              status,
+              resolvedAt: now,
+              hardening: true
+            }
+          )
+        ),
+        ...stateToUpdate.auditLog
+      ]
+    };
+  });
 
   return {
     snapshot: state.snapshot,
-    updatedRequestIds: [...openRequestIds],
+    updatedRequestIds,
     openDataSubjectRequests: openDataSubjectRequestCount(state.snapshot),
     procurementReadiness: input.dependencies.buildEnterpriseProcurementReadinessPacket(
       state.snapshot,

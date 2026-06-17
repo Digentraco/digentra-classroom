@@ -134,7 +134,8 @@ export function registerEnterpriseDataGovernanceRoutes(app: Express) {
       const actor = getEnterpriseActorWithPermission(snapshot, request, "data.manage");
       const result = await hardenEnterpriseDataGovernanceReadiness(
         parsed.data as HardenEnterpriseDataGovernanceInput,
-        actor
+        actor,
+        snapshot
       );
   
       response.json({

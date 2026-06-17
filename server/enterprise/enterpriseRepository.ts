@@ -400,10 +400,12 @@ export async function enforceAiGenerationPolicyPreflight(
 
 export async function hardenEnterpriseAiSafetyReadiness(
   input: HardenEnterpriseAiSafetyInput,
-  actor: EnterpriseActor
+  actor: EnterpriseActor,
+  baseSnapshot?: EnterpriseSnapshot
 ): Promise<HardenEnterpriseAiSafetyResult> {
   const result = await runEnterpriseAiSafetyReadinessHardeningWorkflow({
     actor,
+    baseSnapshot,
     dependencies: {
       assertTenantScoped,
       buildEnterpriseProcurementReadinessPacket,

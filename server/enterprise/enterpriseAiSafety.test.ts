@@ -388,6 +388,54 @@ describe("enterprise AI safety", () => {
     ]);
   });
 
+  it("hardens flagged evaluations from the authoritative base snapshot when file state is stale", async () => {
+    const stateRef = {
+      current: stateFile([
+        evaluation({ id: "stale_clear", status: "cleared", riskLevel: "low" })
+      ])
+    };
+    const dependencies = workflowDependencies(stateRef);
+    const baseSnapshot = snapshot([
+      evaluation({ id: "postgres_review", status: "needs_review", riskLevel: "medium" }),
+      evaluation({ id: "postgres_clear", status: "cleared", riskLevel: "low" })
+    ]);
+
+    const result = await runEnterpriseAiSafetyReadinessHardeningWorkflow({
+      actor,
+      baseSnapshot,
+      dependencies,
+      request: { reviewNote: "Authoritative Postgres review." }
+    });
+
+    expect(result.reviewedEvaluationIds).toEqual(["postgres_review"]);
+    expect(result.snapshot.aiSafetyEvaluations).toEqual([
+      expect.objectContaining({
+        id: "postgres_review",
+        riskLevel: "low",
+        status: "cleared",
+        teacherReviewRequired: false
+      }),
+      expect.objectContaining({
+        id: "postgres_clear",
+        riskLevel: "low",
+        status: "cleared"
+      })
+    ]);
+    expect(stateRef.current.snapshot.aiSafetyEvaluations.map((item) => item.id)).toEqual([
+      "postgres_review",
+      "postgres_clear"
+    ]);
+    expect(stateRef.current.auditLog).toEqual([
+      expect.objectContaining({
+        action: "ai.safety.reviewed",
+        entityId: "postgres_review",
+        metadata: expect.objectContaining({
+          reviewNote: "Authoritative Postgres review."
+        })
+      })
+    ]);
+  });
+
   it("returns evidence packets without writing when no evaluations are flagged", async () => {
     const stateRef = {
       current: stateFile([

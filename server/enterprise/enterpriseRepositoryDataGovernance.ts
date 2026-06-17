@@ -26,7 +26,10 @@ import {
   loadState,
   updateState
 } from "./enterpriseRepositoryKernel";
-import { maybeMirrorEnterpriseOperationalSnapshotToPostgres } from "./enterprisePostgresOperationalRecords";
+import {
+  maybeMirrorEnterpriseOperationalResultToPostgres,
+  maybeMirrorEnterpriseOperationalSnapshotToPostgres
+} from "./enterprisePostgresOperationalRecords";
 
 export async function createDataExportRequest(
   input: CreateDataExportRequestInput,
@@ -101,10 +104,12 @@ export async function updateDataSubjectRequestStatus(
 
 export async function hardenEnterpriseDataGovernanceReadiness(
   input: HardenEnterpriseDataGovernanceInput,
-  actor: EnterpriseActor
+  actor: EnterpriseActor,
+  baseSnapshot?: EnterpriseSnapshot
 ): Promise<HardenEnterpriseDataGovernanceResult> {
-  return runDataGovernanceReadinessHardeningWorkflow({
+  const result = await runDataGovernanceReadinessHardeningWorkflow({
     actor,
+    baseSnapshot,
     dependencies: {
       assertTenantScoped,
       buildEnterpriseProcurementReadinessPacket,
@@ -115,4 +120,6 @@ export async function hardenEnterpriseDataGovernanceReadiness(
     },
     request: input
   });
+
+  return maybeMirrorEnterpriseOperationalResultToPostgres(result);
 }
