@@ -129,10 +129,12 @@ export async function evaluateSsoClaims(
 
 export async function updateTenantSecurityPolicy(
   input: UpdateTenantSecurityInput,
-  actor: EnterpriseActor
+  actor: EnterpriseActor,
+  baseSnapshot?: EnterpriseSnapshot
 ): Promise<EnterpriseSnapshot> {
   const snapshot = await runTenantSecurityPolicyUpdateWorkflow({
     actor,
+    baseSnapshot,
     dependencies: {
       createAuditLogEntry,
       updateState

@@ -109,6 +109,18 @@ describe("enterprise adoption readiness workflow", () => {
       loadState: async () => clone(state),
       updateAssignmentDelivery: async (input) => {
         publishedAssignmentIds.push(input.assignmentId);
+        state = {
+          ...state,
+          snapshot: {
+            ...state.snapshot,
+            assignments: state.snapshot.assignments.map((assignment) =>
+              assignment.id === input.assignmentId
+                ? { ...assignment, deliveryStatus: "delivered", studentVisible: true }
+                : assignment
+            )
+          }
+        };
+        return state.snapshot;
       },
       updateCustomerSuccessMilestone: async (input) => {
         completedMilestoneIds.push(input.id);
@@ -126,6 +138,7 @@ describe("enterprise adoption readiness workflow", () => {
             }
           }
         };
+        return state.snapshot;
       },
       updateState: async (mutator) => {
         state = mutator(state);
@@ -142,6 +155,7 @@ describe("enterprise adoption readiness workflow", () => {
             }
           }
         };
+        return state.snapshot;
       }
     };
 
@@ -239,6 +253,7 @@ describe("enterprise adoption readiness workflow", () => {
             }
           }
         };
+        return state.snapshot;
       },
       updateState: async (mutator) => {
         state = mutator(state);
@@ -255,6 +270,7 @@ describe("enterprise adoption readiness workflow", () => {
             }
           }
         };
+        return state.snapshot;
       }
     };
 
@@ -276,5 +292,151 @@ describe("enterprise adoption readiness workflow", () => {
     expect(result.launchEvidence).toBeDefined();
     expect(result.procurementReadiness.tenantId).toBe(enterpriseSnapshot.tenant.id);
     expect(result.trustEvidence.tenantId).toBe(enterpriseSnapshot.tenant.id);
+  });
+
+  it("runs top-level adoption hardening from the authoritative base snapshot when file state is stale", async () => {
+    let state = stateWithAdoptionWork();
+    state = {
+      ...state,
+      snapshot: {
+        ...state.snapshot,
+        assignments: [],
+        customerSuccessPlan: {
+          ...state.snapshot.customerSuccessPlan,
+          milestones: []
+        },
+        securityPolicy: {
+          ...state.snapshot.securityPolicy,
+          allowStudentSelfAccess: true
+        }
+      }
+    };
+    let workflowSnapshot = stateWithAdoptionWork().snapshot;
+    const actor = {
+      id: "admin_unit",
+      name: "Aylin Demir",
+      tenantId: enterpriseSnapshot.tenant.id
+    };
+    const seenBaseSnapshots: EnterpriseSnapshot[] = [];
+    const dependencies: EnterpriseAdoptionReadinessHardeningDependencies<typeof actor> = {
+      buildEnterpriseLaunchEvidencePacket,
+      buildEnterpriseProcurementReadinessPacket,
+      buildEnterpriseTrustEvidencePacket,
+      createAuditLogEntry: (
+        auditActor,
+        action: AuditAction,
+        entityType: AuditLogEntry["entityType"],
+        entityId,
+        metadata
+      ) => ({
+        action,
+        actorId: auditActor.id,
+        actorName: auditActor.name,
+        actorRoles: ["school_admin"],
+        createdAt: "2026-06-14T00:00:00.000Z",
+        entityId,
+        entityType,
+        id: `audit_${entityId}`,
+        metadata,
+        tenantId: auditActor.tenantId
+      }),
+      hardenEnterpriseLaunchApproval: async (_input, _actor, baseSnapshot) => {
+        seenBaseSnapshots.push(baseSnapshot as EnterpriseSnapshot);
+        return {
+          launchEvidence: {} as never,
+          procurementReadiness: {} as never,
+          snapshot: workflowSnapshot,
+          trustEvidence: {} as never
+        } as never;
+      },
+      hardenEnterpriseLmsReadiness: async (_input, _actor, baseSnapshot) => {
+        seenBaseSnapshots.push(baseSnapshot as EnterpriseSnapshot);
+        return {
+          completedChecklistItemIds: [],
+          integrationId: "lms_google",
+          lmsSyncQueue: {} as never,
+          procurementReadiness: {} as never,
+          retriedRunIds: [],
+          snapshot: workflowSnapshot,
+          syncedAssignmentIds: [],
+          trustEvidence: {} as never
+        };
+      },
+      isConflictError: () => false,
+      loadState: async () => clone(state),
+      updateAssignmentDelivery: async (input, _actor, baseSnapshot) => {
+        seenBaseSnapshots.push(baseSnapshot as EnterpriseSnapshot);
+        workflowSnapshot = {
+          ...workflowSnapshot,
+          assignments: workflowSnapshot.assignments.map((assignment) =>
+            assignment.id === input.assignmentId
+              ? { ...assignment, deliveryStatus: "delivered", studentVisible: true }
+              : assignment
+          )
+        };
+        return workflowSnapshot;
+      },
+      updateCustomerSuccessMilestone: async (input, _actor, baseSnapshot) => {
+        seenBaseSnapshots.push(baseSnapshot as EnterpriseSnapshot);
+        workflowSnapshot = {
+          ...workflowSnapshot,
+          customerSuccessPlan: {
+            ...workflowSnapshot.customerSuccessPlan,
+            milestones: workflowSnapshot.customerSuccessPlan.milestones.map((milestone) =>
+              milestone.id === input.id ? { ...milestone, status: input.status } : milestone
+            )
+          }
+        };
+        return workflowSnapshot;
+      },
+      updateState: async (mutator) => {
+        state = mutator({
+          ...state,
+          snapshot: workflowSnapshot
+        });
+        workflowSnapshot = state.snapshot;
+        return clone(state);
+      },
+      updateTenantSecurityPolicy: async (policy, _actor, baseSnapshot) => {
+        seenBaseSnapshots.push(baseSnapshot as EnterpriseSnapshot);
+        workflowSnapshot = {
+          ...workflowSnapshot,
+          securityPolicy: {
+            ...workflowSnapshot.securityPolicy,
+            ...policy
+          }
+        };
+        return workflowSnapshot;
+      }
+    };
+
+    const result = await runEnterpriseAdoptionReadinessHardeningWorkflow({
+      actor,
+      baseSnapshot: workflowSnapshot,
+      dependencies,
+      request: {
+        acknowledgeCriticalRisks: true,
+        acknowledgeWarnings: true,
+        completeTeacherEnablement: true,
+        publishAssignments: true,
+        syncAssignmentsToLms: true
+      }
+    });
+
+    expect(result.completedMilestoneIds).toEqual([
+      "success_launch_gate",
+      "success_teacher_enablement"
+    ]);
+    expect(result.publishedAssignmentIds).toEqual(["assignment_adoption_unit"]);
+    expect(result.snapshot.securityPolicy.allowStudentSelfAccess).toBe(true);
+    expect(result.snapshot.assignments[0]).toMatchObject({
+      id: "assignment_adoption_unit",
+      deliveryStatus: "delivered",
+      studentVisible: true
+    });
+    expect(seenBaseSnapshots.length).toBeGreaterThan(3);
+    expect(seenBaseSnapshots.every((snapshot) =>
+      snapshot.assignments.some((assignment) => assignment.id === "assignment_adoption_unit")
+    )).toBe(true);
   });
 });

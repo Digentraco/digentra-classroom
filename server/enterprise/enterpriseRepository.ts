@@ -691,10 +691,12 @@ export async function reviewTenantHealth(actor: EnterpriseActor): Promise<Enterp
 
 export async function updateCustomerSuccessMilestone(
   input: UpdateCustomerSuccessMilestoneInput,
-  actor: EnterpriseActor
+  actor: EnterpriseActor,
+  baseSnapshot?: EnterpriseSnapshot
 ): Promise<EnterpriseSnapshot> {
   const snapshot = await runCustomerSuccessMilestoneUpdateWorkflow({
     actor,
+    baseSnapshot,
     dependencies: {
       assertTenantScoped,
       createAuditLogEntry,
@@ -781,10 +783,12 @@ export async function hardenEnterpriseLaunchApproval(
 
 export async function hardenEnterpriseAdoptionReadiness(
   input: HardenEnterpriseAdoptionReadinessInput,
-  actor: EnterpriseActor
+  actor: EnterpriseActor,
+  baseSnapshot?: EnterpriseSnapshot
 ): Promise<HardenEnterpriseAdoptionReadinessResult> {
   const result = await runEnterpriseAdoptionReadinessHardeningWorkflow({
     actor,
+    baseSnapshot,
     dependencies: {
       buildEnterpriseLaunchEvidencePacket,
       buildEnterpriseProcurementReadinessPacket,

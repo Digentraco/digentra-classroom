@@ -185,25 +185,33 @@ export async function runCustomerSuccessMilestoneUpdateWorkflow<
   Actor extends CustomerSuccessMutationActor
 >(input: {
   actor: Actor;
+  baseSnapshot?: EnterpriseSnapshot;
   dependencies: CustomerSuccessMutationWorkflowDependencies<Actor>;
   request: UpdateCustomerSuccessMilestoneInput;
 }): Promise<EnterpriseSnapshot> {
   const currentState = await input.dependencies.loadState();
-  findCustomerSuccessMilestoneOrThrow(currentState.snapshot, input.request.id);
+  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  findCustomerSuccessMilestoneOrThrow(baselineSnapshot, input.request.id);
   input.dependencies.assertTenantScoped(
     input.actor,
-    currentState.snapshot.customerSuccessPlan.tenantId
+    baselineSnapshot.customerSuccessPlan.tenantId
   );
 
   const state = await input.dependencies.updateState((stateToUpdate) => {
+    const liveSnapshot = input.baseSnapshot
+      ? {
+          ...stateToUpdate.snapshot,
+          customerSuccessPlan: input.baseSnapshot.customerSuccessPlan
+        }
+      : stateToUpdate.snapshot;
     const liveMilestone = findCustomerSuccessMilestoneOrThrow(
-      stateToUpdate.snapshot,
+      liveSnapshot,
       input.request.id
     );
 
     input.dependencies.assertTenantScoped(
       input.actor,
-      stateToUpdate.snapshot.customerSuccessPlan.tenantId
+      liveSnapshot.customerSuccessPlan.tenantId
     );
 
     const now = new Date().toISOString();
@@ -216,10 +224,10 @@ export async function runCustomerSuccessMilestoneUpdateWorkflow<
     return {
       ...stateToUpdate,
       snapshot: {
-        ...stateToUpdate.snapshot,
+        ...liveSnapshot,
         customerSuccessPlan: {
-          ...stateToUpdate.snapshot.customerSuccessPlan,
-          milestones: stateToUpdate.snapshot.customerSuccessPlan.milestones.map((milestone) =>
+          ...liveSnapshot.customerSuccessPlan,
+          milestones: liveSnapshot.customerSuccessPlan.milestones.map((milestone) =>
             milestone.id === input.request.id ? updatedMilestone : milestone
           ),
           updatedAt: now

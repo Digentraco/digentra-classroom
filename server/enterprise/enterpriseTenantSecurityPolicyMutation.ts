@@ -97,22 +97,29 @@ export async function runTenantSecurityPolicyUpdateWorkflow<
   Actor extends TenantSecurityPolicyMutationActor
 >(input: {
   actor: Actor;
+  baseSnapshot?: EnterpriseSnapshot;
   dependencies: TenantSecurityPolicyUpdateWorkflowDependencies<Actor>;
   request: UpdateTenantSecurityInput;
 }): Promise<EnterpriseSnapshot> {
   const state = await input.dependencies.updateState((stateToUpdate) => {
+    const liveSnapshot = input.baseSnapshot
+      ? {
+          ...stateToUpdate.snapshot,
+          securityPolicy: input.baseSnapshot.securityPolicy
+        }
+      : stateToUpdate.snapshot;
     const now = input.dependencies.now?.() ?? new Date().toISOString();
     const nextPolicy = buildTenantSecurityPolicyUpdate({
       actor: input.actor,
       now,
       request: input.request,
-      snapshot: stateToUpdate.snapshot
+      snapshot: liveSnapshot
     });
 
     return {
       ...stateToUpdate,
       snapshot: {
-        ...stateToUpdate.snapshot,
+        ...liveSnapshot,
         securityPolicy: nextPolicy
       },
       auditLog: [

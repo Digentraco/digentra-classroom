@@ -332,7 +332,8 @@ export function registerEnterpriseOverviewRoutes(app: Express) {
         success: true,
         result: await hardenEnterpriseAdoptionReadiness(
           parsed.data as HardenEnterpriseAdoptionReadinessInput,
-          actor
+          actor,
+          snapshot
         )
       });
     } catch (error) {

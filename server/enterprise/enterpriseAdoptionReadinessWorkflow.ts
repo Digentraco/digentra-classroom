@@ -47,24 +47,28 @@ export interface AdoptionReadinessWorkflowDependencies<Actor extends AdoptionRea
       retryFailedRuns: boolean;
       syncDeliveredAssignments: boolean;
     },
-    actor: Actor
+    actor: Actor,
+    baseSnapshot?: EnterpriseSnapshot
   ) => Promise<HardenEnterpriseLmsReadinessResult>;
   isConflictError: (error: unknown) => boolean;
   loadState: () => Promise<EnterpriseStateFile>;
   updateAssignmentDelivery: (
     input: UpdateAssignmentDeliveryInput,
-    actor: Actor
+    actor: Actor,
+    baseSnapshot?: EnterpriseSnapshot
   ) => Promise<unknown>;
   updateCustomerSuccessMilestone: (
     input: UpdateCustomerSuccessMilestoneInput,
-    actor: Actor
+    actor: Actor,
+    baseSnapshot?: EnterpriseSnapshot
   ) => Promise<unknown>;
   updateState: (
     mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
   ) => Promise<EnterpriseStateFile>;
   updateTenantSecurityPolicy: (
     input: UpdateTenantSecurityInput,
-    actor: Actor
+    actor: Actor,
+    baseSnapshot?: EnterpriseSnapshot
   ) => Promise<unknown>;
 }
 
@@ -92,8 +96,24 @@ export interface EnterpriseAdoptionReadinessHardeningDependencies<
   ) => EnterpriseTrustEvidencePacket;
   hardenEnterpriseLaunchApproval: (
     input: HardenEnterpriseAdoptionReadinessInput,
-    actor: Actor
+    actor: Actor,
+    baseSnapshot?: EnterpriseSnapshot
   ) => Promise<HardenEnterpriseLaunchApprovalResult>;
+}
+
+function snapshotFromWorkflowResult(
+  result: unknown,
+  fallbackSnapshot: EnterpriseSnapshot
+): EnterpriseSnapshot {
+  if (!result || typeof result !== "object") {
+    return fallbackSnapshot;
+  }
+
+  if ("snapshot" in result && typeof (result as { snapshot?: unknown }).snapshot === "object") {
+    return (result as { snapshot: EnterpriseSnapshot }).snapshot;
+  }
+
+  return "tenant" in result ? result as EnterpriseSnapshot : fallbackSnapshot;
 }
 
 export async function completeAdoptionReadinessMilestones<Actor extends AdoptionReadinessWorkflowActor>(
@@ -103,31 +123,39 @@ export async function completeAdoptionReadinessMilestones<Actor extends Adoption
     request: HardenEnterpriseAdoptionReadinessInput;
     dependencies: Pick<
       AdoptionReadinessWorkflowDependencies<Actor>,
-      "loadState" | "updateCustomerSuccessMilestone"
+      "updateCustomerSuccessMilestone"
     >;
+    baseSnapshot: EnterpriseSnapshot;
   }
-): Promise<string[]> {
+): Promise<{ completedMilestoneIds: string[]; snapshot: EnterpriseSnapshot }> {
   const milestoneIds = adoptionReadinessMilestoneIds(input.request);
-  const currentState = await input.dependencies.loadState();
   const completedMilestoneIds: string[] = [];
+  let workflowSnapshot = input.baseSnapshot;
 
-  for (const milestone of currentState.snapshot.customerSuccessPlan.milestones) {
+  for (const milestone of workflowSnapshot.customerSuccessPlan.milestones) {
     if (!milestoneIds.has(milestone.id) || milestone.status === "completed") {
       continue;
     }
 
-    await input.dependencies.updateCustomerSuccessMilestone(
-      {
-        id: milestone.id,
-        status: "completed",
-        note: input.note
-      },
-      input.actor
+    workflowSnapshot = snapshotFromWorkflowResult(
+      await input.dependencies.updateCustomerSuccessMilestone(
+        {
+          id: milestone.id,
+          status: "completed",
+          note: input.note
+        },
+        input.actor,
+        workflowSnapshot
+      ),
+      workflowSnapshot
     );
     completedMilestoneIds.push(milestone.id);
   }
 
-  return completedMilestoneIds;
+  return {
+    completedMilestoneIds,
+    snapshot: workflowSnapshot
+  };
 }
 
 export async function publishAdoptionReadinessAssignments<Actor extends AdoptionReadinessWorkflowActor>(
@@ -144,35 +172,40 @@ export async function publishAdoptionReadinessAssignments<Actor extends Adoption
       | "updateState"
       | "updateTenantSecurityPolicy"
     >;
+    baseSnapshot: EnterpriseSnapshot;
   }
 ): Promise<{
   publishedAssignmentIds: string[];
   skippedAssignmentIds: string[];
+  snapshot: EnterpriseSnapshot;
 }> {
   const publishedAssignmentIds: string[] = [];
   const skippedAssignmentIds: string[] = [];
+  let workflowSnapshot = input.baseSnapshot;
 
   if (input.request.publishAssignments === false) {
     return {
       publishedAssignmentIds,
-      skippedAssignmentIds
+      skippedAssignmentIds,
+      snapshot: workflowSnapshot
     };
   }
 
-  let currentState = await input.dependencies.loadState();
-
-  if (!currentState.snapshot.securityPolicy.allowStudentSelfAccess) {
-    await input.dependencies.updateTenantSecurityPolicy(
-      {
-        ...currentState.snapshot.securityPolicy,
-        allowStudentSelfAccess: true
-      },
-      input.actor
+  if (!workflowSnapshot.securityPolicy.allowStudentSelfAccess) {
+    workflowSnapshot = snapshotFromWorkflowResult(
+      await input.dependencies.updateTenantSecurityPolicy(
+        {
+          ...workflowSnapshot.securityPolicy,
+          allowStudentSelfAccess: true
+        },
+        input.actor,
+        workflowSnapshot
+      ),
+      workflowSnapshot
     );
-    currentState = await input.dependencies.loadState();
   }
 
-  const assignmentsToPublish = adoptionAssignmentsToPublish(currentState.snapshot.assignments);
+  const assignmentsToPublish = adoptionAssignmentsToPublish(workflowSnapshot.assignments);
   const assignmentsToPrepare = adoptionAssignmentsToPrepare(assignmentsToPublish);
 
   if (assignmentsToPrepare.length) {
@@ -182,11 +215,11 @@ export async function publishAdoptionReadinessAssignments<Actor extends Adoption
       note: input.note
     });
 
-    await input.dependencies.updateState((stateToUpdate) => {
+    const preparedState = await input.dependencies.updateState((stateToUpdate) => {
       const preparation = applyAdoptionAssignmentPreparation({
         assignmentIds: assignmentsToPrepare.map((assignment) => assignment.id),
         now,
-        snapshot: stateToUpdate.snapshot
+        snapshot: workflowSnapshot
       });
 
       return {
@@ -206,17 +239,22 @@ export async function publishAdoptionReadinessAssignments<Actor extends Adoption
         ]
       };
     });
+    workflowSnapshot = preparedState.snapshot;
   }
 
   for (const assignment of assignmentsToPublish) {
     try {
-      await input.dependencies.updateAssignmentDelivery(
-        {
-          assignmentId: assignment.id,
-          action: "publish",
-          note: input.note
-        },
-        input.actor
+      workflowSnapshot = snapshotFromWorkflowResult(
+        await input.dependencies.updateAssignmentDelivery(
+          {
+            assignmentId: assignment.id,
+            action: "publish",
+            note: input.note
+          },
+          input.actor,
+          workflowSnapshot
+        ),
+        workflowSnapshot
       );
       publishedAssignmentIds.push(assignment.id);
     } catch (error) {
@@ -231,7 +269,8 @@ export async function publishAdoptionReadinessAssignments<Actor extends Adoption
 
   return {
     publishedAssignmentIds,
-    skippedAssignmentIds
+    skippedAssignmentIds,
+    snapshot: workflowSnapshot
   };
 }
 
@@ -244,11 +283,11 @@ export async function hardenAdoptionReadinessLms<Actor extends AdoptionReadiness
       AdoptionReadinessWorkflowDependencies<Actor>,
       "hardenEnterpriseLmsReadiness" | "loadState"
     >;
+    baseSnapshot: EnterpriseSnapshot;
   }
 ): Promise<HardenEnterpriseLmsReadinessResult | undefined> {
-  const currentState = await input.dependencies.loadState();
   const connectedLmsIntegration = adoptionLmsIntegration({
-    integrations: currentState.snapshot.integrations,
+    integrations: input.baseSnapshot.integrations,
     lmsIntegrationId: input.request.lmsIntegrationId
   });
 
@@ -270,30 +309,48 @@ export async function hardenAdoptionReadinessLms<Actor extends AdoptionReadiness
       syncDeliveredAssignments: true,
       completeChecklist: true
     },
-    input.actor
+    input.actor,
+    input.baseSnapshot
   );
 }
 
 export async function runAdoptionReadinessWorkflow<Actor extends AdoptionReadinessWorkflowActor>(
   input: {
     actor: Actor;
+    baseSnapshot?: EnterpriseSnapshot;
     note: string;
     request: HardenEnterpriseAdoptionReadinessInput;
     dependencies: AdoptionReadinessWorkflowDependencies<Actor>;
   }
-): Promise<AdoptionReadinessWorkflowResult> {
-  const completedMilestoneIds = await completeAdoptionReadinessMilestones(input);
+): Promise<AdoptionReadinessWorkflowResult & { snapshot: EnterpriseSnapshot }> {
+  const currentState = await input.dependencies.loadState();
+  let workflowSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  const milestoneResult = await completeAdoptionReadinessMilestones({
+    ...input,
+    baseSnapshot: workflowSnapshot
+  });
+  workflowSnapshot = milestoneResult.snapshot;
   const {
     publishedAssignmentIds,
-    skippedAssignmentIds
-  } = await publishAdoptionReadinessAssignments(input);
-  const lmsReadiness = await hardenAdoptionReadinessLms(input);
+    skippedAssignmentIds,
+    snapshot
+  } = await publishAdoptionReadinessAssignments({
+    ...input,
+    baseSnapshot: workflowSnapshot
+  });
+  workflowSnapshot = snapshot;
+  const lmsReadiness = await hardenAdoptionReadinessLms({
+    ...input,
+    baseSnapshot: workflowSnapshot
+  });
+  workflowSnapshot = lmsReadiness?.snapshot ?? workflowSnapshot;
 
   return {
-    completedMilestoneIds,
+    completedMilestoneIds: milestoneResult.completedMilestoneIds,
     publishedAssignmentIds,
     skippedAssignmentIds,
-    lmsReadiness
+    lmsReadiness,
+    snapshot: workflowSnapshot
   };
 }
 
@@ -301,6 +358,7 @@ export async function runEnterpriseAdoptionReadinessHardeningWorkflow<
   Actor extends AdoptionReadinessWorkflowActor
 >(input: {
   actor: Actor;
+  baseSnapshot?: EnterpriseSnapshot;
   dependencies: EnterpriseAdoptionReadinessHardeningDependencies<Actor>;
   request: HardenEnterpriseAdoptionReadinessInput;
 }): Promise<HardenEnterpriseAdoptionReadinessResult> {
@@ -313,15 +371,20 @@ export async function runEnterpriseAdoptionReadinessHardeningWorkflow<
       ...input.request,
       note
     },
-    input.actor
+    input.actor,
+    input.baseSnapshot
   );
   const workflow = await runAdoptionReadinessWorkflow({
     actor: input.actor,
+    baseSnapshot: launchApproval.snapshot,
     note,
     request: input.request,
     dependencies: input.dependencies
   });
-  const finalState = await input.dependencies.loadState();
+  const finalState = {
+    ...await input.dependencies.loadState(),
+    snapshot: workflow.snapshot
+  };
 
   return {
     snapshot: finalState.snapshot,
