@@ -1,0 +1,344 @@
+import fs from "node:fs/promises";
+import path from "node:path";
+
+const rootDir = process.cwd();
+const reportPath = path.join(rootDir, "work", "enterprise-database-completion-report.json");
+
+const requiredFiles = [
+  "server/db/config.ts",
+  "server/db/migrate.ts",
+  "server/db/migrations/001_enterprise_foundation.sql",
+  "server/db/migrations/005_operational_records.sql",
+  "server/db/migrations/007_ai_provider_governance.sql",
+  "server/db/migrations/013_ai_provider_credential_rotation.sql",
+  "server/db/migrations/014_enterprise_api_idempotency_keys.sql",
+  "server/db/migrations/015_api_idempotency_retention.sql",
+  "server/db/migrations/016_api_idempotency_retention_index.sql",
+  "server/db/production-role-bootstrap.sql",
+  "server/db/verifyEnterpriseDatabase.ts",
+  "server/db/verifyEnterpriseDatabase.test.ts",
+  "scripts/db/create-logical-backup.mjs",
+  "scripts/db/run-logical-restore-drill.mjs",
+  "scripts/db/archiveDatabaseOperationsEvidence.ts",
+  "scripts/db/pruneApiIdempotencyKeys.ts",
+  ".github/workflows/enterprise-readiness.yml",
+  "docs/enterprise-postgres-foundation.md",
+  "docs/enterprise-deployment.md",
+  "docs/enterprise-security-baseline.md"
+];
+
+const sourceContracts = [
+  {
+    file: "package.json",
+    title: "Database release commands are wired into the enterprise package scripts",
+    checks: [
+      {
+        name: "database-command-surface",
+        tokens: [
+          "\"db:migrate\": \"tsx server/db/migrate.ts up\"",
+          "\"db:migrate:status\": \"tsx server/db/migrate.ts status\"",
+          "\"db:verify\": \"tsx server/db/verifyEnterpriseDatabase.ts\"",
+          "\"db:verify:live\": \"tsx server/db/verifyEnterpriseDatabase.ts --require-live --apply-migrations --include-restore-drill --include-import-idempotency\"",
+          "\"db:backup:encrypted\": \"node scripts/db/create-logical-backup.mjs --require-encryption\"",
+          "\"db:restore-drill\": \"node scripts/db/run-logical-restore-drill.mjs --create-backup\"",
+          "\"db:archive-ops-evidence\": \"tsx scripts/db/archiveDatabaseOperationsEvidence.ts\"",
+          "\"db:prune-idempotency\": \"tsx scripts/db/pruneApiIdempotencyKeys.ts\""
+        ]
+      },
+      {
+        name: "database-completion-gate-command",
+        tokens: [
+          "\"verify:enterprise-database-completion\": \"node scripts/verify/enterprise-database-completion-contract.mjs\"",
+          "\"verify:enterprise-db\": \"npm run db:verify && npm run verify:enterprise-database-completion\"",
+          "\"verify:enterprise:postgres\": \"npm run test:unit && node scripts/verify/enterprise-production-readiness.mjs --include-postgres\""
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/db/verifyEnterpriseDatabase.ts",
+    title: "Database readiness proves static and live production controls",
+    checks: [
+      {
+        name: "database-static-readiness-coverage",
+        tokens: [
+          "migration-order",
+          "migration-down-sql",
+          "migration-checksums",
+          "migration-runner-failure-safety",
+          "production-role-bootstrap-contract",
+          "logical-backup-contract",
+          "logical-restore-drill-contract",
+          "database-operations-evidence-contract",
+          "data-governance-lifecycle-contract",
+          "transient-data-retention-contract",
+          "critical-tenant-query-performance-contract",
+          "migration-concurrent-index-safety",
+          "migration-rls-coverage",
+          "operational-record-coverage",
+          "postgres-read-model-coverage"
+        ]
+      },
+      {
+        name: "database-live-readiness-coverage",
+        tokens: [
+          "schema-restore-drill",
+          "import-idempotency",
+          "runtime-generated-resource-mirror",
+          "tenant-isolation-runtime",
+          "live-database-role-contract",
+          "live-production-grant-drift",
+          "disposable-production-role-drill",
+          "database-observability-snapshot",
+          "data-governance-lifecycle-postgres",
+          "critical-tenant-query-performance-postgres"
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/db/migrate.ts",
+    title: "Migration runner fails closed and preserves production migration integrity",
+    checks: [
+      {
+        name: "migration-runner-integrity",
+        tokens: [
+          "pg_advisory_lock(hashtext($1))",
+          "dirty BOOLEAN NOT NULL DEFAULT false",
+          "assertNoDirtyMigrations",
+          "assertNoUnknownAppliedMigrations",
+          "assertNoChecksumDrift",
+          "DB_OWNER_ROLE",
+          "SET ROLE",
+          "RESET ROLE"
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/db/production-role-bootstrap.sql",
+    title: "Production PostgreSQL roles are least-privilege and separated",
+    checks: [
+      {
+        name: "production-role-separation",
+        tokens: [
+          "CREATE ROLE digentra_owner",
+          "CREATE ROLE digentra_migrator",
+          "CREATE ROLE digentra_app",
+          "CREATE ROLE digentra_backup",
+          "CREATE ROLE digentra_restore",
+          "NOBYPASSRLS",
+          "REVOKE ALL ON DATABASE digentra_classroom FROM PUBLIC",
+          "GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO digentra_app",
+          "GRANT SELECT ON ALL TABLES IN SCHEMA public TO digentra_backup"
+        ]
+      }
+    ]
+  },
+  {
+    file: "scripts/verify/enterprise-production-readiness.mjs",
+    title: "Enterprise production readiness includes database completion",
+    checks: [
+      {
+        name: "production-readiness-database-gates",
+        tokens: [
+          "verify:enterprise-db",
+          "enterprise-db",
+          "enterprise-db-live",
+          "enterprise-db-logical-restore-drill",
+          "enterprise-db-operations-evidence-archive",
+          "enterprise-ui-postgres-e2e"
+        ]
+      }
+    ]
+  },
+  {
+    file: ".github/workflows/enterprise-readiness.yml",
+    title: "CI runs the PostgreSQL enterprise release gate",
+    checks: [
+      {
+        name: "ci-postgres-release-gate",
+        tokens: [
+          "postgres:16",
+          "DATABASE_URL",
+          "DATABASE_BACKUP_URL",
+          "DATABASE_RESTORE_URL",
+          "npm run verify:enterprise:postgres",
+          "actions/upload-artifact@v4",
+          "work/*.json"
+        ]
+      }
+    ]
+  },
+  {
+    file: "docs/enterprise-postgres-foundation.md",
+    title: "PostgreSQL foundation documents database completion gates",
+    checks: [
+      {
+        name: "postgres-foundation-completion-doc",
+        tokens: [
+          "Database completion gate",
+          "npm run verify:enterprise-database-completion",
+          "npm run verify:enterprise-db",
+          "npm run verify:enterprise:postgres",
+          "migration ordering",
+          "row-level-security coverage",
+          "logical backup",
+          "logical restore drill",
+          "transient data retention",
+          "production role bootstrap"
+        ]
+      }
+    ]
+  },
+  {
+    file: "docs/enterprise-security-baseline.md",
+    title: "Enterprise security baseline exposes database completion as a release gate",
+    checks: [
+      {
+        name: "security-baseline-database-completion",
+        tokens: [
+          "npm run verify:enterprise-database-completion",
+          "npm run verify:enterprise-db",
+          "Database and data plane",
+          "Database retention"
+        ]
+      }
+    ]
+  }
+];
+
+function missingTokens(contents, tokens) {
+  return tokens.filter((token) => !contents.includes(token));
+}
+
+function pushResult(results, name, title, passed, details = {}) {
+  results.push({
+    details,
+    name,
+    status: passed ? "passed" : "failed",
+    title
+  });
+}
+
+async function readText(filePath) {
+  try {
+    return await fs.readFile(filePath, "utf8");
+  } catch (error) {
+    if (error && error.code === "ENOENT") {
+      return undefined;
+    }
+
+    throw error;
+  }
+}
+
+async function listMigrationFiles() {
+  const migrationDir = path.join(rootDir, "server", "db", "migrations");
+  const entries = await fs.readdir(migrationDir, { withFileTypes: true });
+
+  return entries
+    .filter((entry) => entry.isFile() && entry.name.endsWith(".sql"))
+    .map((entry) => entry.name)
+    .sort();
+}
+
+async function main() {
+  await fs.mkdir(path.dirname(reportPath), { recursive: true });
+
+  const results = [];
+
+  for (const relativePath of requiredFiles) {
+    const absolutePath = path.join(rootDir, relativePath);
+    const contents = await readText(absolutePath);
+
+    pushResult(results, `${relativePath}:exists`, `${relativePath} exists`, Boolean(contents), {
+      path: absolutePath
+    });
+  }
+
+  const migrationFiles = await listMigrationFiles();
+  const expectedLatestMigration = "016_api_idempotency_retention_index.sql";
+  const migrationNumbers = migrationFiles.map((file) => Number(file.slice(0, 3)));
+  const missingMigrationNumbers = Array.from(
+    { length: Math.max(...migrationNumbers, 0) },
+    (_, index) => index + 1
+  ).filter((number) => !migrationNumbers.includes(number));
+
+  pushResult(
+    results,
+    "database-migration-sequence-complete",
+    "Database migrations are sequential through the latest enterprise data-plane gate",
+    migrationFiles.length >= 16 &&
+      migrationFiles.at(-1) === expectedLatestMigration &&
+      missingMigrationNumbers.length === 0,
+    {
+      expectedLatestMigration,
+      latestMigration: migrationFiles.at(-1),
+      migrationCount: migrationFiles.length,
+      missingMigrationNumbers
+    }
+  );
+
+  for (const contract of sourceContracts) {
+    const absolutePath = path.join(rootDir, contract.file);
+    const contents = await readText(absolutePath);
+
+    pushResult(results, `${contract.file}:exists`, `${contract.title} file exists`, Boolean(contents), {
+      path: absolutePath
+    });
+
+    if (!contents) {
+      continue;
+    }
+
+    for (const check of contract.checks) {
+      const missing = missingTokens(contents, check.tokens);
+
+      pushResult(results, check.name, `${contract.title}: ${check.name}`, missing.length === 0, {
+        file: contract.file,
+        missing,
+        requiredTokens: check.tokens
+      });
+    }
+  }
+
+  const failed = results.filter((result) => result.status !== "passed");
+  const report = {
+    generatedAt: new Date().toISOString(),
+    ok: failed.length === 0,
+    reportPath,
+    results,
+    summary: {
+      failed: failed.length,
+      passed: results.length - failed.length,
+      total: results.length
+    }
+  };
+
+  await fs.writeFile(reportPath, `${JSON.stringify(report, null, 2)}\n`, "utf8");
+
+  console.log(
+    JSON.stringify(
+      {
+        ok: report.ok,
+        reportPath,
+        checks: results.map((result) => ({
+          name: result.name,
+          status: result.status
+        }))
+      },
+      null,
+      2
+    )
+  );
+
+  if (!report.ok) {
+    process.exitCode = 1;
+  }
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

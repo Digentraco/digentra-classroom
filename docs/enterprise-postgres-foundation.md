@@ -176,6 +176,22 @@ in normal PostgreSQL first.
 - Production rollback is forward-only: ship a new migration that restores the
   intended state.
 
+## Database Completion Gate
+
+`npm run verify:enterprise-database-completion` is the Database completion gate.
+It does not replace live PostgreSQL evidence; it proves that the complete
+database control plane is wired into source, docs, CI, and release commands
+before promotion. `npm run verify:enterprise-db` runs both `npm run db:verify`
+and this completion gate.
+
+The completion gate checks migration ordering, reversible migration files,
+checksum and dirty-state failure behavior, row-level-security coverage,
+production role bootstrap, logical backup, logical restore drill, operations
+evidence archival, data governance lifecycle coverage, transient data retention,
+critical tenant-query performance, PostgreSQL read-model coverage, CI
+PostgreSQL service wiring, and the live release path behind
+`npm run verify:enterprise:postgres`.
+
 ## Backup, Restore, and Rollback Runbook
 
 Production PostgreSQL must be provisioned with managed point-in-time recovery

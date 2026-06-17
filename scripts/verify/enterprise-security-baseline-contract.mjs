@@ -28,6 +28,8 @@ const docRequiredTokens = [
   "npm run verify:enterprise-webhook-replay",
   "npm run verify:enterprise-provider-credential-rotation",
   "npm run verify:enterprise-idempotency-keys",
+  "npm run verify:enterprise-database-completion",
+  "npm run verify:enterprise-db",
   "npm run verify:enterprise",
   "npm run verify:enterprise:postgres",
   "npm run db:prune-idempotency",
@@ -78,6 +80,10 @@ const packageRequiredScripts = new Map([
   [
     "verify:enterprise-idempotency-keys",
     "node scripts/verify/enterprise-idempotency-keys-contract.mjs"
+  ],
+  [
+    "verify:enterprise-database-completion",
+    "node scripts/verify/enterprise-database-completion-contract.mjs"
   ]
 ]);
 

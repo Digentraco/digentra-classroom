@@ -79,6 +79,8 @@ These commands are the current enterprise release gates:
 - `npm run verify:enterprise-webhook-replay`
 - `npm run verify:enterprise-provider-credential-rotation`
 - `npm run verify:enterprise-idempotency-keys`
+- `npm run verify:enterprise-database-completion`
+- `npm run verify:enterprise-db`
 - `npm run verify:enterprise`
 - `npm run verify:enterprise:audit` when registry access is available
 - `DATABASE_URL=postgres://... DATABASE_BACKUP_URL=postgres://... DATABASE_RESTORE_URL=postgres://... npm run verify:enterprise:postgres`
