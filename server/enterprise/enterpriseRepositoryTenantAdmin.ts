@@ -59,10 +59,12 @@ import {
 
 export async function updateWorkspaceMode(
   mode: WorkspaceMode,
-  actor: EnterpriseActor
+  actor: EnterpriseActor,
+  baseSnapshot?: EnterpriseSnapshot
 ): Promise<EnterpriseSnapshot> {
   const snapshot = await runWorkspaceModeUpdateWorkflow({
     actor,
+    baseSnapshot,
     dependencies: {
       assertTenantScoped,
       createAuditLogEntry,
@@ -75,10 +77,12 @@ export async function updateWorkspaceMode(
 
 export async function updateSsoConfiguration(
   input: UpdateSsoInput,
-  actor: EnterpriseActor
+  actor: EnterpriseActor,
+  baseSnapshot?: EnterpriseSnapshot
 ): Promise<EnterpriseSnapshot> {
   return runSsoConfigurationUpdateWorkflow({
     actor,
+    baseSnapshot,
     dependencies: {
       assertTenantScoped,
       createAuditLogEntry,
@@ -164,10 +168,12 @@ export async function updateTenantPlan(
 
 export async function updateSchoolBranding(
   input: UpdateSchoolBrandingInput,
-  actor: EnterpriseActor
+  actor: EnterpriseActor,
+  baseSnapshot?: EnterpriseSnapshot
 ): Promise<EnterpriseSnapshot> {
   const snapshot = await runSchoolBrandingUpdateWorkflow({
     actor,
+    baseSnapshot,
     dependencies: {
       assertTenantScoped,
       createAuditLogEntry,
@@ -180,10 +186,12 @@ export async function updateSchoolBranding(
 
 export async function updateTenantExportPolicy(
   input: UpdateTenantExportPolicyInput,
-  actor: EnterpriseActor
+  actor: EnterpriseActor,
+  baseSnapshot?: EnterpriseSnapshot
 ): Promise<EnterpriseSnapshot> {
   const snapshot = await runTenantExportPolicyUpdateWorkflow({
     actor,
+    baseSnapshot,
     dependencies: {
       assertTenantScoped,
       createAuditLogEntry,

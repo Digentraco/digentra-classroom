@@ -90,18 +90,26 @@ export async function runWorkspaceModeUpdateWorkflow<
   Actor extends WorkspaceSettingsMutationActor
 >(input: {
   actor: Actor;
+  baseSnapshot?: EnterpriseSnapshot;
   dependencies: WorkspaceSettingsWorkflowDependencies<Actor>;
   mode: WorkspaceMode;
 }): Promise<EnterpriseSnapshot> {
   const state = await input.dependencies.updateState((stateToUpdate) => {
-    input.dependencies.assertTenantScoped(input.actor, stateToUpdate.snapshot.tenant.id);
+    const liveSnapshot = input.baseSnapshot
+      ? {
+          ...stateToUpdate.snapshot,
+          tenant: input.baseSnapshot.tenant,
+          user: input.baseSnapshot.user
+        }
+      : stateToUpdate.snapshot;
+    input.dependencies.assertTenantScoped(input.actor, liveSnapshot.tenant.id);
 
     return {
       ...stateToUpdate,
       snapshot: {
-        ...stateToUpdate.snapshot,
+        ...liveSnapshot,
         user: {
-          ...stateToUpdate.snapshot.user,
+          ...liveSnapshot.user,
           mode: input.mode
         }
       },
@@ -125,17 +133,25 @@ export async function runSchoolBrandingUpdateWorkflow<
   Actor extends WorkspaceSettingsMutationActor
 >(input: {
   actor: Actor;
+  baseSnapshot?: EnterpriseSnapshot;
   dependencies: WorkspaceSettingsWorkflowDependencies<Actor>;
   request: UpdateSchoolBrandingInput;
 }): Promise<EnterpriseSnapshot> {
   const branding = normalizeBranding(input.request);
   const state = await input.dependencies.updateState((stateToUpdate) => {
-    input.dependencies.assertTenantScoped(input.actor, stateToUpdate.snapshot.tenant.id);
+    const liveSnapshot = input.baseSnapshot
+      ? {
+          ...stateToUpdate.snapshot,
+          branding: input.baseSnapshot.branding,
+          tenant: input.baseSnapshot.tenant
+        }
+      : stateToUpdate.snapshot;
+    input.dependencies.assertTenantScoped(input.actor, liveSnapshot.tenant.id);
 
     return {
       ...stateToUpdate,
       snapshot: {
-        ...stateToUpdate.snapshot,
+        ...liveSnapshot,
         branding
       },
       auditLog: [

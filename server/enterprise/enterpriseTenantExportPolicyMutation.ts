@@ -67,6 +67,7 @@ export async function runTenantExportPolicyUpdateWorkflow<
   Actor extends TenantExportPolicyMutationActor
 >(input: {
   actor: Actor;
+  baseSnapshot?: EnterpriseSnapshot;
   dependencies: TenantExportPolicyUpdateWorkflowDependencies<Actor>;
   request: UpdateTenantExportPolicyInput;
 }): Promise<EnterpriseSnapshot> {
@@ -75,12 +76,19 @@ export async function runTenantExportPolicyUpdateWorkflow<
     updatedAt: new Date().toISOString()
   });
   const state = await input.dependencies.updateState((stateToUpdate) => {
-    input.dependencies.assertTenantScoped(input.actor, stateToUpdate.snapshot.tenant.id);
+    const liveSnapshot = input.baseSnapshot
+      ? {
+          ...stateToUpdate.snapshot,
+          exportPolicy: input.baseSnapshot.exportPolicy,
+          tenant: input.baseSnapshot.tenant
+        }
+      : stateToUpdate.snapshot;
+    input.dependencies.assertTenantScoped(input.actor, liveSnapshot.tenant.id);
 
     return {
       ...stateToUpdate,
       snapshot: {
-        ...stateToUpdate.snapshot,
+        ...liveSnapshot,
         exportPolicy
       },
       auditLog: [

@@ -52,17 +52,25 @@ export async function runSsoConfigurationUpdateWorkflow<
   Actor extends SsoConfigurationMutationActor
 >(input: {
   actor: Actor;
+  baseSnapshot?: EnterpriseSnapshot;
   dependencies: SsoConfigurationUpdateWorkflowDependencies<Actor>;
   request: UpdateSsoInput;
 }): Promise<EnterpriseSnapshot> {
   const configuration = buildSsoConfiguration(input.request);
   const state = await input.dependencies.updateState((stateToUpdate) => {
-    input.dependencies.assertTenantScoped(input.actor, stateToUpdate.snapshot.tenant.id);
+    const liveSnapshot = input.baseSnapshot
+      ? {
+          ...stateToUpdate.snapshot,
+          sso: input.baseSnapshot.sso,
+          tenant: input.baseSnapshot.tenant
+        }
+      : stateToUpdate.snapshot;
+    input.dependencies.assertTenantScoped(input.actor, liveSnapshot.tenant.id);
 
     return {
       ...stateToUpdate,
       snapshot: {
-        ...stateToUpdate.snapshot,
+        ...liveSnapshot,
         sso: configuration
       },
       auditLog: [

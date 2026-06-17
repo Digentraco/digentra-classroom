@@ -126,6 +126,75 @@ describe("enterprise workspace settings mutation", () => {
     });
   });
 
+  it("updates workspace mode from the authoritative base snapshot when file state is stale", async () => {
+    let state = stateFile("other_tenant");
+    const baseSnapshot = {
+      ...state.snapshot,
+      tenant: { id: "tenant_unit" },
+      user: {
+        id: "admin_unit",
+        mode: "creator"
+      }
+    } as EnterpriseSnapshot;
+
+    const result = await runWorkspaceModeUpdateWorkflow({
+      actor,
+      baseSnapshot,
+      dependencies: {
+        assertTenantScoped: (scopedActor, tenantId) => {
+          expect(tenantId).toBe(scopedActor.tenantId);
+        },
+        createAuditLogEntry,
+        updateState: async (mutator) => {
+          state = mutator(state);
+          return state;
+        }
+      },
+      mode: "school"
+    });
+
+    expect(result.tenant.id).toBe("tenant_unit");
+    expect(result.user).toMatchObject({
+      id: "admin_unit",
+      mode: "school"
+    });
+  });
+
+  it("updates branding from the authoritative base snapshot when file state is stale", async () => {
+    let state = stateFile("other_tenant");
+    const baseSnapshot = {
+      ...state.snapshot,
+      branding: normalizeBranding({ displayName: "Base Academy" }),
+      tenant: { id: "tenant_unit" }
+    } as EnterpriseSnapshot;
+
+    const result = await runSchoolBrandingUpdateWorkflow({
+      actor,
+      baseSnapshot,
+      dependencies: {
+        assertTenantScoped: (scopedActor, tenantId) => {
+          expect(tenantId).toBe(scopedActor.tenantId);
+        },
+        createAuditLogEntry,
+        updateState: async (mutator) => {
+          state = mutator(state);
+          return state;
+        }
+      },
+      request: {
+        displayName: "  Northview Academy  ",
+        footerNote: "  Review before distribution.  ",
+        primaryColor: " #123ABC "
+      }
+    });
+
+    expect(result.tenant.id).toBe("tenant_unit");
+    expect(result.branding).toMatchObject({
+      displayName: "Northview Academy",
+      primaryColor: "#123abc"
+    });
+  });
+
   it("rejects invalid brand colors before writing audit", async () => {
     let state = stateFile();
     const createAudit = vi.fn(createAuditLogEntry);

@@ -117,6 +117,44 @@ describe("enterprise tenant export policy mutation", () => {
     });
   });
 
+  it("updates tenant export policy from the authoritative base snapshot when file state is stale", async () => {
+    let state = stateFile("other_tenant");
+    const baseSnapshot = {
+      ...state.snapshot,
+      tenant: { id: "tenant_unit" }
+    } as EnterpriseSnapshot;
+
+    const result = await runTenantExportPolicyUpdateWorkflow({
+      actor,
+      baseSnapshot,
+      dependencies: {
+        assertTenantScoped: (scopedActor, tenantId) => {
+          expect(tenantId).toBe(scopedActor.tenantId);
+        },
+        createAuditLogEntry,
+        updateState: async (mutator) => {
+          state = mutator(state);
+          return state;
+        }
+      },
+      request: {
+        allowTeacherPdfThemeOverride: false,
+        defaultPaperSize: "a4",
+        defaultPdfTheme: "low_ink",
+        forceSchoolBranding: true,
+        includeFooterNote: true,
+        includeTeacherReviewNote: true
+      }
+    });
+
+    expect(result.tenant.id).toBe("tenant_unit");
+    expect(result.exportPolicy).toMatchObject({
+      defaultPaperSize: "a4",
+      defaultPdfTheme: "low_ink",
+      forceSchoolBranding: true
+    });
+  });
+
   it("rejects export policy updates outside tenant scope", async () => {
     let state = stateFile("other_tenant");
     const createAudit = vi.fn(createAuditLogEntry);

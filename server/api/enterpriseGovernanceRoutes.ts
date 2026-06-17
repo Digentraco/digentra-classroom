@@ -72,7 +72,7 @@ export function registerEnterpriseGovernanceRoutes(app: Express) {
   
       response.json({
         success: true,
-        snapshot: await updateWorkspaceMode(parsed.data.mode, actor)
+        snapshot: await updateWorkspaceMode(parsed.data.mode, actor, snapshot)
       });
     } catch (error) {
       sendRouteError(response, error);
@@ -93,7 +93,7 @@ export function registerEnterpriseGovernanceRoutes(app: Express) {
   
       response.json({
         success: true,
-        snapshot: await updateSsoConfiguration(parsed.data as UpdateSsoInput, actor)
+        snapshot: await updateSsoConfiguration(parsed.data as UpdateSsoInput, actor, snapshot)
       });
     } catch (error) {
       sendRouteError(response, error);
@@ -215,7 +215,8 @@ export function registerEnterpriseGovernanceRoutes(app: Express) {
         success: true,
         snapshot: await updateTenantSecurityPolicy(
           parsed.data as UpdateTenantSecurityInput,
-          actor
+          actor,
+          snapshot
         )
       });
     } catch (error) {
@@ -237,7 +238,11 @@ export function registerEnterpriseGovernanceRoutes(app: Express) {
   
       response.json({
         success: true,
-        snapshot: await updateSchoolBranding(parsed.data as UpdateSchoolBrandingInput, actor)
+        snapshot: await updateSchoolBranding(
+          parsed.data as UpdateSchoolBrandingInput,
+          actor,
+          snapshot
+        )
       });
     } catch (error) {
       sendRouteError(response, error);
@@ -260,7 +265,8 @@ export function registerEnterpriseGovernanceRoutes(app: Express) {
         success: true,
         snapshot: await updateTenantExportPolicy(
           parsed.data as UpdateTenantExportPolicyInput,
-          actor
+          actor,
+          snapshot
         )
       });
     } catch (error) {

@@ -122,6 +122,43 @@ describe("enterprise SSO configuration mutation", () => {
     });
   });
 
+  it("updates SSO configuration from the authoritative base snapshot when file state is stale", async () => {
+    let state = stateFile("other_tenant");
+    const baseSnapshot = {
+      ...state.snapshot,
+      tenant: { id: "tenant_unit" }
+    } as EnterpriseSnapshot;
+
+    const result = await runSsoConfigurationUpdateWorkflow({
+      actor,
+      baseSnapshot,
+      dependencies: {
+        assertTenantScoped: (scopedActor, tenantId) => {
+          expect(tenantId).toBe(scopedActor.tenantId);
+        },
+        createAuditLogEntry,
+        updateState: async (mutator) => {
+          state = mutator(state);
+          return state;
+        }
+      },
+      request: {
+        provider: "SAML",
+        status: "connected",
+        enforcedForStaff: true,
+        enforcedForStudents: true
+      }
+    });
+
+    expect(result.tenant.id).toBe("tenant_unit");
+    expect(result.sso).toEqual({
+      provider: "SAML",
+      status: "connected",
+      enforcedForStaff: true,
+      enforcedForStudents: true
+    });
+  });
+
   it("rejects SSO configuration updates outside tenant scope", async () => {
     let state = stateFile("other_tenant");
     const createAudit = vi.fn(createAuditLogEntry);
