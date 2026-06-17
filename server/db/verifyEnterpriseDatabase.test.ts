@@ -13,6 +13,23 @@ describe("enterprise database readiness verifier", () => {
         expect.objectContaining({ name: "migration-checksums", status: "passed" }),
         expect.objectContaining({
           details: expect.objectContaining({
+            backupPolicy: "managed-postgres-pitr-plus-daily-logical-backup",
+            liveCommand: "npm run db:verify:live",
+            productionGateCommand: "npm run verify:enterprise:postgres",
+            requiredLiveChecks: expect.arrayContaining([
+              "schema-restore-drill",
+              "import-idempotency",
+              "runtime-generated-resource-mirror"
+            ]),
+            rollbackStrategy: "forward-only corrective production migrations",
+            rpoMinutes: 15,
+            rtoMinutes: 30
+          }),
+          name: "database-operations-runbook",
+          status: "passed"
+        }),
+        expect.objectContaining({
+          details: expect.objectContaining({
             concurrentIndexMigrations: expect.arrayContaining([
               "008_compliance_policy_lifecycle_indexes.sql",
               "009_compliance_policy_payload_gin.sql"

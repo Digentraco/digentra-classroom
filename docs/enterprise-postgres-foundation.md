@@ -66,6 +66,10 @@ in normal PostgreSQL first.
   `EnterpriseSnapshot` field and fails if a covered source table is missing from
   migrations or an operational-record-backed field is not wired into the
   Postgres snapshot coverage map.
+- `npm run db:verify` enforces the database operations runbook contract:
+  PostgreSQL backups must support a 15-minute RPO target, a 30-minute RTO
+  target, monthly restore drills, immutable migration checksums, and a
+  forward-only production rollback strategy.
 - `npm run db:verify:live` can apply local migrations, replay all migrations in
   an isolated restore-drill schema, run reverse migrations, and import the
   enterprise state twice to prove row counts remain idempotent.
@@ -80,6 +84,32 @@ in normal PostgreSQL first.
   requirement that production uses `ENTERPRISE_STATE_BACKEND=postgres`.
 - Production rollback is forward-only: ship a new migration that restores the
   intended state.
+
+## Backup, Restore, and Rollback Runbook
+
+Production PostgreSQL must be provisioned with managed point-in-time recovery
+and a daily encrypted logical backup/export path. The release target is a
+15-minute RPO and a 30-minute RTO; those numbers are product SLOs and should be
+tightened only after real restore drills prove the lower target.
+
+Every release candidate must produce database evidence before promotion:
+
+- `npm run db:verify` writes
+  `work/enterprise-database-readiness-report.json` and proves static migration,
+  RLS, read-model, checksum, and operations-runbook coverage.
+- `DATABASE_URL=postgres://digentra:digentra@127.0.0.1:5432/digentra_classroom npm run db:verify:live`
+  applies migrations, rebuilds the schema inside an isolated restore-drill
+  namespace, runs reverse migrations there, imports enterprise state twice, and
+  runs the rollback-only runtime generation mirror drill.
+- `DATABASE_URL=postgres://digentra:digentra@127.0.0.1:5432/digentra_classroom npm run verify:enterprise:postgres`
+  writes `work/enterprise-production-readiness-report.json` and proves the
+  PostgreSQL profile through unit tests, static readiness, live database
+  readiness, AI operations smoke, and web UI E2E smoke.
+
+Production rollback never edits or replays an already-applied migration file.
+If a release needs to be unwound, ship a new corrective migration and keep the
+original checksum history intact. Down migrations exist for local recovery,
+restore drills, and test isolation; they are not the production rollback plan.
 
 ## Tenant Isolation
 

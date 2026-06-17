@@ -26,4 +26,7 @@ whether the runtime intentionally skips Postgres because `DATABASE_URL` is not
 set.
 
 Use `npm run db:verify:live` for deeper live checks: migration status, RLS
-catalog coverage, restore drill, and import idempotency.
+catalog coverage, restore drill, import idempotency, and rollback-only runtime
+generation mirror evidence. The command writes
+`work/enterprise-database-readiness-report.json`; the PostgreSQL release gate
+adds `work/enterprise-production-readiness-report.json`.

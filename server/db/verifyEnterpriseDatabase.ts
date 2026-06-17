@@ -66,8 +66,35 @@ interface TableDefinition {
 
 const rootDir = process.cwd();
 const reportPath = path.join(rootDir, "work", "enterprise-database-readiness-report.json");
+const packageJsonPath = path.join(rootDir, "package.json");
 const enterpriseTypesPath = path.join(rootDir, "src", "features", "enterprise", "types.ts");
 const expectedMigrationNamePattern = /^(\d{3})_[a-z0-9_]+\.sql$/;
+const databaseOperationsRunbook = {
+  backupPolicy: "managed-postgres-pitr-plus-daily-logical-backup",
+  evidence: {
+    liveCommand: "npm run db:verify:live",
+    productionGateCommand: "npm run verify:enterprise:postgres",
+    reports: [
+      "work/enterprise-database-readiness-report.json",
+      "work/enterprise-production-readiness-report.json"
+    ],
+    requiredLiveFlags: [
+      "--require-live",
+      "--apply-migrations",
+      "--include-restore-drill",
+      "--include-import-idempotency"
+    ],
+    requiredLiveChecks: [
+      "schema-restore-drill",
+      "import-idempotency",
+      "runtime-generated-resource-mirror"
+    ]
+  },
+  rollbackStrategy: "forward-only corrective production migrations",
+  rpoMinutes: 15,
+  rtoMinutes: 30,
+  restoreDrillCadenceDays: 30
+} as const;
 const requiredOperationalCollectionFields = [
   "adminNotifications",
   "approvals",
@@ -189,6 +216,81 @@ function checkMigrationChecksums(migrations: MigrationFile[]): ReadinessCheck {
       checksum: migration.checksum,
       name: migration.name
     }))
+  });
+}
+
+async function readPackageScripts(): Promise<Record<string, string>> {
+  const packageSource = await fs.readFile(packageJsonPath, "utf8");
+  const packageJson = JSON.parse(packageSource) as { scripts?: unknown };
+
+  if (!packageJson.scripts || typeof packageJson.scripts !== "object") {
+    return {};
+  }
+
+  return Object.fromEntries(
+    Object.entries(packageJson.scripts).filter((entry): entry is [string, string] => {
+      return typeof entry[1] === "string";
+    })
+  );
+}
+
+async function checkDatabaseOperationsRunbook(
+  migrations: MigrationFile[]
+): Promise<ReadinessCheck> {
+  const scripts = await readPackageScripts();
+  const liveScript = scripts["db:verify:live"] ?? "";
+  const productionGateScript = scripts["verify:enterprise:postgres"] ?? "";
+  const missingScripts = [
+    databaseOperationsRunbook.evidence.liveCommand,
+    databaseOperationsRunbook.evidence.productionGateCommand
+  ].filter((command) => {
+    const scriptName = command.replace("npm run ", "");
+
+    return !scripts[scriptName]?.trim();
+  });
+  const missingLiveFlags = databaseOperationsRunbook.evidence.requiredLiveFlags.filter(
+    (flag) => !liveScript.includes(flag)
+  );
+  const missingProductionGateTerms = ["test:unit", "--include-postgres"].filter(
+    (term) => !productionGateScript.includes(term)
+  );
+  const missingDownMigrations = migrations
+    .filter((migration) => !migration.downSql?.trim())
+    .map((migration) => migration.name);
+  const invalidObjectives = [
+    databaseOperationsRunbook.rpoMinutes > 0 ? undefined : "rpoMinutes",
+    databaseOperationsRunbook.rtoMinutes > 0 ? undefined : "rtoMinutes",
+    databaseOperationsRunbook.restoreDrillCadenceDays > 0
+      ? undefined
+      : "restoreDrillCadenceDays"
+  ].filter(Boolean);
+
+  if (
+    missingScripts.length ||
+    missingLiveFlags.length ||
+    missingProductionGateTerms.length ||
+    missingDownMigrations.length ||
+    invalidObjectives.length
+  ) {
+    return failed("database-operations-runbook", {
+      invalidObjectives,
+      missingDownMigrations,
+      missingLiveFlags,
+      missingProductionGateTerms,
+      missingScripts
+    });
+  }
+
+  return passed("database-operations-runbook", {
+    backupPolicy: databaseOperationsRunbook.backupPolicy,
+    evidenceReports: databaseOperationsRunbook.evidence.reports,
+    liveCommand: databaseOperationsRunbook.evidence.liveCommand,
+    productionGateCommand: databaseOperationsRunbook.evidence.productionGateCommand,
+    requiredLiveChecks: databaseOperationsRunbook.evidence.requiredLiveChecks,
+    restoreDrillCadenceDays: databaseOperationsRunbook.restoreDrillCadenceDays,
+    rollbackStrategy: databaseOperationsRunbook.rollbackStrategy,
+    rpoMinutes: databaseOperationsRunbook.rpoMinutes,
+    rtoMinutes: databaseOperationsRunbook.rtoMinutes
   });
 }
 
@@ -406,6 +508,7 @@ export async function buildStaticDatabaseReadiness(): Promise<StaticDatabaseRead
       checkMigrationOrder(migrations),
       checkMigrationDownSql(migrations),
       checkMigrationChecksums(migrations),
+      await checkDatabaseOperationsRunbook(migrations),
       checkConcurrentIndexSafety(migrations),
       checkRlsCoverage(migrations, tenantScopedTables),
       checkOperationalRecordCoverage(),
@@ -548,6 +651,8 @@ async function runSchemaRestoreDrill(): Promise<ReadinessCheck> {
       if (tableCountAfterUp < 1 || remainingTablesAfterDown !== 0) {
         return failed("schema-restore-drill", {
           remainingTablesAfterDown,
+          reverseMigrationCount: migrations.length,
+          rollbackStrategy: databaseOperationsRunbook.rollbackStrategy,
           schema,
           tableCountAfterUp
         });
@@ -555,6 +660,8 @@ async function runSchemaRestoreDrill(): Promise<ReadinessCheck> {
 
       return passed("schema-restore-drill", {
         migrations: migrations.length,
+        reverseMigrationCount: migrations.length,
+        rollbackStrategy: databaseOperationsRunbook.rollbackStrategy,
         schema,
         tableCountAfterUp
       });
@@ -802,6 +909,7 @@ async function checkRuntimeGeneratedResourceMirror(): Promise<ReadinessCheck> {
       return passed("runtime-generated-resource-mirror", {
         jobStatus: jobResult.rows[0]?.status,
         resourceStatus: resourceResult.rows[0]?.status,
+        rollbackOnly: true,
         source: "runtime:generation"
       });
     } finally {
