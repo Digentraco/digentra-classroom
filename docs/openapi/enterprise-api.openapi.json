@@ -2146,7 +2146,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseTemplateRoutes.ts",
-          "line": 232
+          "line": 235
         }
       }
     },
@@ -9511,7 +9511,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseTemplateRoutes.ts",
-          "line": 160
+          "line": 161
         }
       }
     },
@@ -9597,7 +9597,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseTemplateRoutes.ts",
-          "line": 205
+          "line": 207
         }
       }
     },
@@ -9673,7 +9673,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseTemplateRoutes.ts",
-          "line": 90
+          "line": 91
         }
       }
     },
@@ -9759,7 +9759,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseTemplateRoutes.ts",
-          "line": 132
+          "line": 133
         }
       }
     },
@@ -9931,7 +9931,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseTemplateRoutes.ts",
-          "line": 104
+          "line": 105
         }
       }
     },

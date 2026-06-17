@@ -606,14 +606,16 @@ export async function runTemplateAssignmentCreationWorkflow<
   Actor extends TemplateAssignmentWorkflowActor
 >(input: {
   actor: Actor;
+  baseSnapshot?: EnterpriseSnapshot;
   dependencies: TemplateAssignmentCreationWorkflowDependencies<Actor>;
   request: TemplateAssignmentPipelineInput;
 }): Promise<TemplateAssignmentPipelineResult> {
   const currentState = await input.dependencies.loadState();
-  const candidateTemplate = currentState.snapshot.templates.find(
+  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  const candidateTemplate = baselineSnapshot.templates.find(
     (item) => item.id === input.request.templateId
   );
-  const candidateClassroom = currentState.snapshot.classrooms.find(
+  const candidateClassroom = baselineSnapshot.classrooms.find(
     (item) => item.id === input.request.classroomId
   );
 
@@ -626,7 +628,7 @@ export async function runTemplateAssignmentCreationWorkflow<
     template: candidateTemplate,
     templateVisible: candidateTemplate
       ? input.dependencies.isTemplateVisibleToActor(
-          currentState.snapshot,
+          baselineSnapshot,
           input.actor,
           candidateTemplate
         )
@@ -640,8 +642,8 @@ export async function runTemplateAssignmentCreationWorkflow<
     templateApprovalStatus,
     warnings: pipelineWarnings
   } = prepareTemplateAssignmentPipeline({
-    curriculumStandards: currentState.snapshot.curriculumStandards,
-    integrations: currentState.snapshot.integrations,
+    curriculumStandards: baselineSnapshot.curriculumStandards,
+    integrations: baselineSnapshot.integrations,
     request: input.request,
     template
   });
@@ -672,7 +674,7 @@ export async function runTemplateAssignmentCreationWorkflow<
     classroom,
     deliveryReadinessFactory: (assignment) =>
       input.dependencies.computeAssignmentDeliveryReadiness(
-        currentState.snapshot,
+        baselineSnapshot,
         assignment
       ),
     lmsIntegration,
@@ -686,8 +688,20 @@ export async function runTemplateAssignmentCreationWorkflow<
     templateVersionIdFactory: input.dependencies.templateVersionIdFactory
   });
 
-  const state = await input.dependencies.updateState((stateToUpdate) =>
-    applyTemplateAssignmentStatePatch({
+  const state = await input.dependencies.updateState((stateToUpdate) => {
+    const liveSnapshot = input.baseSnapshot
+      ? {
+          ...stateToUpdate.snapshot,
+          assignments: input.baseSnapshot.assignments,
+          classrooms: input.baseSnapshot.classrooms,
+          curriculumStandards: input.baseSnapshot.curriculumStandards,
+          integrations: input.baseSnapshot.integrations,
+          securityPolicy: input.baseSnapshot.securityPolicy,
+          templates: input.baseSnapshot.templates
+        }
+      : stateToUpdate.snapshot;
+
+    return applyTemplateAssignmentStatePatch({
       actorName: input.actor.name,
       assignment: assignmentPlan.artifacts.assignmentWithReadiness,
       auditEntries: templateAssignmentAuditDescriptors({
@@ -705,10 +719,13 @@ export async function runTemplateAssignmentCreationWorkflow<
       ),
       classroomId: classroom.id,
       now,
-      state: stateToUpdate,
+      state: {
+        ...stateToUpdate,
+        snapshot: liveSnapshot
+      },
       templateId: template.id
-    })
-  );
+    });
+  });
 
   return buildTemplateAssignmentPipelineResultFromState({
     plan: assignmentPlan,

@@ -178,11 +178,13 @@ export async function runTemplateGovernanceUpdateWorkflow<
   Actor extends TemplateGovernanceWorkflowActor
 >(input: {
   actor: Actor;
+  baseSnapshot?: EnterpriseSnapshot;
   dependencies: TemplateGovernanceWorkflowDependencies<Actor>;
   request: UpdateTemplateGovernanceInput;
 }): Promise<EnterpriseSnapshot> {
   const currentState = await input.dependencies.loadState();
-  const template = findTemplateOrThrow(currentState.snapshot, input.request.id);
+  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  const template = findTemplateOrThrow(baselineSnapshot, input.request.id);
 
   input.dependencies.assertTenantScoped(input.actor, template.tenantId);
   buildTemplateGovernanceUpdatePlan({
@@ -190,12 +192,19 @@ export async function runTemplateGovernanceUpdateWorkflow<
     dependencies: input.dependencies,
     now: new Date().toISOString(),
     request: input.request,
-    snapshot: currentState.snapshot,
+    snapshot: baselineSnapshot,
     template
   });
 
   const state = await input.dependencies.updateState((stateToUpdate) => {
-    const liveTemplate = findTemplateOrThrow(stateToUpdate.snapshot, input.request.id);
+    const liveSnapshot = input.baseSnapshot
+      ? {
+          ...stateToUpdate.snapshot,
+          organizationUnits: input.baseSnapshot.organizationUnits,
+          templates: input.baseSnapshot.templates
+        }
+      : stateToUpdate.snapshot;
+    const liveTemplate = findTemplateOrThrow(liveSnapshot, input.request.id);
 
     input.dependencies.assertTenantScoped(input.actor, liveTemplate.tenantId);
 
@@ -204,7 +213,7 @@ export async function runTemplateGovernanceUpdateWorkflow<
       dependencies: input.dependencies,
       now: new Date().toISOString(),
       request: input.request,
-      snapshot: stateToUpdate.snapshot,
+      snapshot: liveSnapshot,
       template: liveTemplate
     });
 
@@ -218,7 +227,10 @@ export async function runTemplateGovernanceUpdateWorkflow<
       ),
       plan,
       request: input.request,
-      state: stateToUpdate
+      state: {
+        ...stateToUpdate,
+        snapshot: liveSnapshot
+      }
     });
   });
 

@@ -241,4 +241,91 @@ describe("enterprise template governance mutation", () => {
       }
     });
   });
+
+  it("updates governance from the authoritative snapshot when file state is stale", async () => {
+    let state: EnterpriseStateFile = {
+      auditLog: [],
+      schemaVersion: 1,
+      snapshot: snapshotWithTemplate(
+        template({
+          governanceStatus: "blocked",
+          tags: ["stale-file"],
+          version: 2
+        })
+      ),
+      updatedAt: NOW
+    };
+    const authoritativeTemplate = template({
+      governanceStatus: "school_safe",
+      tags: ["authoritative"],
+      version: 9
+    });
+    const baseSnapshot = {
+      ...state.snapshot,
+      templates: [authoritativeTemplate]
+    } as EnterpriseSnapshot;
+
+    const result = await runTemplateGovernanceUpdateWorkflow({
+      actor: {
+        id: "admin_unit",
+        name: "Curriculum Lead",
+        organizationUnitId: "school_unit",
+        roles: ["curriculum_lead"],
+        tenantId: "tenant_unit"
+      },
+      baseSnapshot,
+      dependencies: {
+        ...dependencies,
+        assertTenantScoped: () => undefined,
+        createAuditLogEntry: (
+          actor,
+          action,
+          entityType,
+          entityId,
+          metadata
+        ): AuditLogEntry => ({
+          action,
+          actorId: actor.id,
+          actorName: actor.name,
+          actorRoles: actor.roles,
+          createdAt: NOW,
+          entityId,
+          entityType,
+          id: `audit_${action}_${entityId ?? "none"}`,
+          metadata,
+          tenantId: actor.tenantId
+        }),
+        loadState: async () => state,
+        updateState: async (mutator) => {
+          state = mutator(state);
+          return state;
+        }
+      },
+      request: {
+        id: authoritativeTemplate.id,
+        governanceNote: "  Authoritative review.  ",
+        governanceStatus: "needs_review"
+      }
+    });
+
+    expect(result.templates[0]).toMatchObject({
+      governanceNote: "Authoritative review.",
+      governanceStatus: "needs_review",
+      tags: ["authoritative"],
+      version: 10
+    });
+    expect(state.snapshot.templates[0]).toMatchObject({
+      governanceStatus: "needs_review",
+      tags: ["authoritative"],
+      version: 10
+    });
+    expect(state.auditLog[0]).toMatchObject({
+      action: "template.governance.updated",
+      metadata: {
+        governanceStatus: "needs_review",
+        updatedAt: NOW,
+        version: 10
+      }
+    });
+  });
 });

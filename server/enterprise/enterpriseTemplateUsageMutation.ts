@@ -105,26 +105,35 @@ export function templateUsedAuditMetadata(input: {
 
 export async function runTemplateUsageWorkflow<Actor extends TemplateUsageActor>(input: {
   actor: Actor;
+  baseSnapshot?: EnterpriseSnapshot;
   dependencies: TemplateUsageWorkflowDependencies<Actor>;
   request: UseTemplateInput;
 }): Promise<EnterpriseSnapshot> {
   const currentState = await input.dependencies.loadState();
-  const template = findTemplateOrThrow(currentState.snapshot, input.request.id);
+  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  const template = findTemplateOrThrow(baselineSnapshot, input.request.id);
 
   assertTemplateUsableByActor({
     actor: input.actor,
     dependencies: input.dependencies,
-    snapshot: currentState.snapshot,
+    snapshot: baselineSnapshot,
     template
   });
 
   const state = await input.dependencies.updateState((stateToUpdate) => {
-    const liveTemplate = findTemplateOrThrow(stateToUpdate.snapshot, input.request.id);
+    const liveSnapshot = input.baseSnapshot
+      ? {
+          ...stateToUpdate.snapshot,
+          organizationUnits: input.baseSnapshot.organizationUnits,
+          templates: input.baseSnapshot.templates
+        }
+      : stateToUpdate.snapshot;
+    const liveTemplate = findTemplateOrThrow(liveSnapshot, input.request.id);
 
     assertTemplateUsableByActor({
       actor: input.actor,
       dependencies: input.dependencies,
-      snapshot: stateToUpdate.snapshot,
+      snapshot: liveSnapshot,
       template: liveTemplate
     });
 
@@ -137,8 +146,8 @@ export async function runTemplateUsageWorkflow<Actor extends TemplateUsageActor>
     return {
       ...stateToUpdate,
       snapshot: {
-        ...stateToUpdate.snapshot,
-        templates: stateToUpdate.snapshot.templates.map((item) =>
+        ...liveSnapshot,
+        templates: liveSnapshot.templates.map((item) =>
           item.id === input.request.id ? updatedTemplate : item
         )
       },

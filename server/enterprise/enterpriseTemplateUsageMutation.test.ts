@@ -171,6 +171,73 @@ describe("enterprise template usage mutation", () => {
     });
   });
 
+  it("records usage from the authoritative snapshot when file state is stale", async () => {
+    const authoritativeTemplate = template({
+      governanceStatus: "school_safe",
+      organizationUnitId: "school_unit",
+      organizationUnitName: "Northview School",
+      usageCount: 7,
+      visibility: "school"
+    });
+    let state: EnterpriseStateFile = {
+      auditLog: [],
+      schemaVersion: 1,
+      snapshot: snapshot(
+        template({
+          governanceStatus: "blocked",
+          organizationUnitId: "other_unit",
+          organizationUnitName: "Other School",
+          usageCount: 2
+        })
+      ),
+      updatedAt: now
+    };
+    const baseSnapshot = {
+      ...state.snapshot,
+      organizationUnits: snapshot().organizationUnits,
+      templates: [authoritativeTemplate]
+    } as EnterpriseSnapshot;
+
+    const result = await runTemplateUsageWorkflow({
+      actor: actor(),
+      baseSnapshot,
+      dependencies: {
+        assertTenantScoped: () => undefined,
+        createAuditLogEntry: auditEntry,
+        isTemplateVisibleToActor,
+        loadState: async () => state,
+        updateState: async (mutator) => {
+          state = mutator(state);
+          return state;
+        }
+      },
+      request: {
+        id: authoritativeTemplate.id,
+        useContext: "assignment"
+      }
+    });
+
+    expect(result.templates[0]).toMatchObject({
+      governanceStatus: "school_safe",
+      lastUsedAt: now,
+      lastUsedByName: "Teacher Unit",
+      organizationUnitId: "school_unit",
+      usageCount: 8
+    });
+    expect(state.snapshot.templates[0]).toMatchObject({
+      governanceStatus: "school_safe",
+      usageCount: 8
+    });
+    expect(state.auditLog[0]).toMatchObject({
+      action: "template.used",
+      metadata: {
+        organizationUnitId: "school_unit",
+        useContext: "assignment",
+        visibility: "school"
+      }
+    });
+  });
+
   it("rejects usage when the live template becomes blocked", async () => {
     let state: EnterpriseStateFile = {
       auditLog: [],

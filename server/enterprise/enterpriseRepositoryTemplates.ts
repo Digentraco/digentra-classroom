@@ -63,10 +63,12 @@ import { shouldUsePostgresEnterpriseState } from "./enterpriseRuntimeBackend";
 
 export async function createAssignmentFromTemplate(
   input: TemplateAssignmentPipelineInput,
-  actor: EnterpriseActor
+  actor: EnterpriseActor,
+  baseSnapshot?: EnterpriseSnapshot
 ): Promise<TemplateAssignmentPipelineResult> {
   const result = await runTemplateAssignmentCreationWorkflow({
     actor,
+    baseSnapshot,
     dependencies: {
       applyPolicyDecision,
       assertPolicyAllowed,
@@ -212,10 +214,12 @@ export async function publishTemplateFromApproval(
 
 export async function useTemplateFromLibrary(
   input: UseTemplateInput,
-  actor: EnterpriseActor
+  actor: EnterpriseActor,
+  baseSnapshot?: EnterpriseSnapshot
 ): Promise<EnterpriseSnapshot> {
   const snapshot = await runTemplateUsageWorkflow({
     actor,
+    baseSnapshot,
     dependencies: {
       assertTenantScoped,
       createAuditLogEntry,
@@ -231,10 +235,12 @@ export async function useTemplateFromLibrary(
 
 export async function updateTemplateGovernance(
   input: UpdateTemplateGovernanceInput,
-  actor: EnterpriseActor
+  actor: EnterpriseActor,
+  baseSnapshot?: EnterpriseSnapshot
 ): Promise<EnterpriseSnapshot> {
   const snapshot = await runTemplateGovernanceUpdateWorkflow({
     actor,
+    baseSnapshot,
     dependencies: {
       assertTenantScoped,
       createAuditLogEntry,

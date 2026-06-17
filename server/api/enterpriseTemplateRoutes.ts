@@ -79,7 +79,8 @@ export function registerEnterpriseTemplateRoutes(app: Express) {
             id: routeParam(request.params.id),
             ...parsed.data
           } as UseTemplateInput,
-          actor
+          actor,
+          snapshot
         )
       });
     } catch (error) {
@@ -194,7 +195,8 @@ export function registerEnterpriseTemplateRoutes(app: Express) {
             templateId: routeParam(request.params.id),
             ...parsed.data
           } as TemplateAssignmentPipelineInput,
-          actor
+          actor,
+          snapshot
         )
       });
     } catch (error) {
@@ -221,7 +223,8 @@ export function registerEnterpriseTemplateRoutes(app: Express) {
             id: routeParam(request.params.id),
             ...parsed.data
           } as UpdateTemplateGovernanceInput,
-          actor
+          actor,
+          snapshot
         )
       });
     } catch (error) {

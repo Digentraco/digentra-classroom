@@ -3,6 +3,7 @@ import { enterpriseSnapshot } from "../../src/features/enterprise/mockEnterprise
 import type {
   AssignmentDeliveryReadiness,
   AuditLogEntry,
+  EnterpriseSnapshot,
   PolicyDecision,
   TemplateAssignmentPipelineInput,
   LmsIntegration,
@@ -573,6 +574,169 @@ describe("enterprise template assignment pipeline", () => {
       warnings: []
     });
     expect(result.snapshot.assignments).toHaveLength(1);
+    expect(state.auditLog.map((entry) => entry.action)).toEqual([
+      "template.assignment.created",
+      "assignment.created"
+    ]);
+  });
+
+  it("creates template assignments from the authoritative snapshot when file state is stale", async () => {
+    const seedSnapshot = clone(enterpriseSnapshot);
+    const classroom = seedSnapshot.classrooms[0];
+    const authoritativeTemplate = template({
+      currentVersionId: "template_authoritative_v5",
+      governanceStatus: "school_safe",
+      id: "template_authoritative",
+      lifecycleStatus: "published",
+      title: "Authoritative Water Cycle Template",
+      usageCount: 7,
+      version: 5
+    });
+    const staleTemplate = template({
+      governanceStatus: "blocked",
+      id: authoritativeTemplate.id,
+      lifecycleStatus: "needs_review",
+      resource: undefined,
+      usageCount: 1,
+      version: 1
+    });
+    const actor = {
+      id: "teacher_workflow",
+      name: "Aylin Demir",
+      roles: ["teacher"] as const,
+      tenantId: enterpriseSnapshot.tenant.id
+    };
+    let state: EnterpriseStateFile = {
+      auditLog: [],
+      schemaVersion: 1,
+      snapshot: {
+        ...seedSnapshot,
+        assignments: [],
+        classrooms: [classroom, ...seedSnapshot.classrooms.slice(1)],
+        templates: [staleTemplate]
+      },
+      updatedAt: "2026-06-14T00:00:00.000Z"
+    };
+    const baseSnapshot = {
+      ...state.snapshot,
+      assignments: [],
+      templates: [authoritativeTemplate]
+    } as EnterpriseSnapshot;
+    const policyContexts: unknown[] = [];
+
+    const result = await runTemplateAssignmentCreationWorkflow({
+      actor,
+      baseSnapshot,
+      dependencies: {
+        applyPolicyDecision: async (action, policyActor, context): Promise<PolicyDecision> => {
+          policyContexts.push({ action, context, policyActor });
+          return {
+            action,
+            actorId: policyActor.id,
+            actorName: policyActor.name,
+            allowed: true,
+            createdAt: "2026-06-14T00:00:00.000Z",
+            effect: "allow",
+            entityId: context.entityId,
+            entityType: context.entityType,
+            id: "policy_template_assignment_authoritative",
+            reasons: [],
+            requiresApproval: false,
+            ruleIds: [],
+            tenantId: policyActor.tenantId
+          };
+        },
+        assertPolicyAllowed: (decision) => {
+          expect(decision.allowed).toBe(true);
+        },
+        assertTenantScoped: () => undefined,
+        computeAssignmentDeliveryReadiness: (snapshotForReadiness, assignment) => {
+          expect(snapshotForReadiness.templates[0]).toMatchObject({
+            currentVersionId: "template_authoritative_v5",
+            version: 5
+          });
+
+          return {
+            approvalReady: true,
+            blockers: [],
+            dueDateReady: true,
+            lmsReady: true,
+            recommendedActions: [],
+            resourceReady: true,
+            status: assignment.studentVisible ? "delivered" : "ready",
+            studentVisible: assignment.studentVisible,
+            warnings: []
+          };
+        },
+        createAuditLogEntry: (
+          auditActor,
+          action,
+          entityType,
+          entityId,
+          metadata
+        ): AuditLogEntry => ({
+          action,
+          actorId: auditActor.id,
+          actorName: auditActor.name,
+          actorRoles: [...auditActor.roles],
+          createdAt: "2026-06-14T00:00:00.000Z",
+          entityId,
+          entityType,
+          id: `audit_${action}`,
+          metadata,
+          tenantId: auditActor.tenantId
+        }),
+        isTemplateVisibleToActor: () => true,
+        loadState: async () => state,
+        resourceSafetyRiskForPolicy: () => "low",
+        resourceSafetyStatusForPolicy: () => "cleared",
+        templateVersionIdFactory: (templateId, version) => `${templateId}_v${version}`,
+        updateState: async (mutator) => {
+          state = mutator(state);
+          return state;
+        }
+      },
+      request: {
+        attachRubric: true,
+        classroomId: classroom.id,
+        dueAt: "2026-06-30T00:00:00.000Z",
+        publishImmediately: true,
+        syncToLms: false,
+        templateId: authoritativeTemplate.id,
+        title: "Authoritative assignment"
+      }
+    });
+
+    expect(policyContexts).toMatchObject([
+      {
+        action: "assignment.create",
+        context: {
+          approvalStatus: "approved",
+          entityId: authoritativeTemplate.id,
+          entityType: "template",
+          hasResource: true,
+          resourceId: authoritativeTemplate.resource?.id
+        }
+      }
+    ]);
+    expect(result.assignment).toMatchObject({
+      deliveryStatus: "delivered",
+      sourceTemplateId: authoritativeTemplate.id,
+      sourceTemplateVersion: 5,
+      sourceTemplateVersionId: "template_authoritative_v5",
+      studentVisible: true,
+      title: "Authoritative assignment"
+    });
+    expect(result.template).toMatchObject({
+      id: authoritativeTemplate.id,
+      usageCount: 8,
+      version: 5
+    });
+    expect(state.snapshot.templates[0]).toMatchObject({
+      governanceStatus: "school_safe",
+      usageCount: 8,
+      version: 5
+    });
     expect(state.auditLog.map((entry) => entry.action)).toEqual([
       "template.assignment.created",
       "assignment.created"
