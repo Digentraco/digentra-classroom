@@ -40,9 +40,38 @@ import type {
   EnterpriseTrustEvidencePacket,
   EnterpriseUsageReport,
   LaunchEvidencePacket,
+  LaunchReadinessReport,
   LaunchWorkOrderQueueSummary,
-  ReviewTaskQueueSummary
+  ReviewTaskQueueSummary,
+  UsageAnalytics
 } from "./types";
+
+export async function fetchEnterpriseAnalytics(): Promise<UsageAnalytics> {
+  if (!API_BASE_URL) {
+    return localEnterpriseState.snapshot.analytics;
+  }
+
+  const response = await enterpriseFetch(`${API_BASE_URL}/api/enterprise/analytics`, {
+    headers: enterpriseHeaders(true)
+  });
+
+  return parseEnterpriseResponse<UsageAnalytics>(response, "analytics");
+}
+
+export async function fetchEnterpriseImplementationReadiness(): Promise<LaunchReadinessReport> {
+  if (!API_BASE_URL) {
+    return localEnterpriseState.snapshot.launchReadiness;
+  }
+
+  const response = await enterpriseFetch(
+    `${API_BASE_URL}/api/enterprise/implementation-readiness`,
+    {
+      headers: enterpriseHeaders(true)
+    }
+  );
+
+  return parseEnterpriseResponse<LaunchReadinessReport>(response, "readiness");
+}
 
 export async function fetchEnterpriseServiceHealth(): Promise<EnterpriseServiceHealthSummary> {
   if (!API_BASE_URL) {

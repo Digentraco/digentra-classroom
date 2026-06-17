@@ -75,7 +75,7 @@ export const ENTERPRISE_API_ENDPOINTS = [
     "tag": "AI Operations"
   },
   {
-    "clientReferenceCount": 2,
+    "clientReferenceCount": 1,
     "method": "GET",
     "operationId": "getApiEnterpriseAiJobs",
     "path": "/api/enterprise/ai/jobs",
@@ -83,7 +83,7 @@ export const ENTERPRISE_API_ENDPOINTS = [
     "tag": "AI Operations"
   },
   {
-    "clientReferenceCount": 0,
+    "clientReferenceCount": 1,
     "method": "POST",
     "operationId": "postApiEnterpriseAiJobs",
     "path": "/api/enterprise/ai/jobs",
@@ -131,7 +131,7 @@ export const ENTERPRISE_API_ENDPOINTS = [
     "tag": "AI Operations"
   },
   {
-    "clientReferenceCount": 2,
+    "clientReferenceCount": 1,
     "method": "GET",
     "operationId": "getApiEnterpriseAiModelConfigs",
     "path": "/api/enterprise/ai/model-configs",
@@ -139,7 +139,7 @@ export const ENTERPRISE_API_ENDPOINTS = [
     "tag": "AI Operations"
   },
   {
-    "clientReferenceCount": 0,
+    "clientReferenceCount": 1,
     "method": "PUT",
     "operationId": "putApiEnterpriseAiModelConfigs",
     "path": "/api/enterprise/ai/model-configs",
@@ -179,7 +179,7 @@ export const ENTERPRISE_API_ENDPOINTS = [
     "tag": "AI Operations"
   },
   {
-    "clientReferenceCount": 2,
+    "clientReferenceCount": 1,
     "method": "GET",
     "operationId": "getApiEnterpriseAiProviderCredentials",
     "path": "/api/enterprise/ai/provider-credentials",
@@ -187,7 +187,7 @@ export const ENTERPRISE_API_ENDPOINTS = [
     "tag": "AI Operations"
   },
   {
-    "clientReferenceCount": 0,
+    "clientReferenceCount": 1,
     "method": "PUT",
     "operationId": "putApiEnterpriseAiProviderCredentials",
     "path": "/api/enterprise/ai/provider-credentials",
@@ -199,11 +199,12 @@ export const ENTERPRISE_API_ENDPOINTS = [
     "method": "POST",
     "operationId": "postApiEnterpriseAiWebhooksFal",
     "path": "/api/enterprise/ai/webhooks/fal",
+    "serverOnlyReason": "fal.ai provider callback endpoint consumed by external webhook delivery.",
     "source": "server/api/enterpriseAiRoutes.ts",
     "tag": "AI Operations"
   },
   {
-    "clientReferenceCount": 0,
+    "clientReferenceCount": 1,
     "method": "GET",
     "operationId": "getApiEnterpriseAnalytics",
     "path": "/api/enterprise/analytics",
@@ -291,7 +292,7 @@ export const ENTERPRISE_API_ENDPOINTS = [
     "tag": "Identity and Access"
   },
   {
-    "clientReferenceCount": 3,
+    "clientReferenceCount": 2,
     "method": "POST",
     "operationId": "postApiEnterpriseAuthDemoSession",
     "path": "/api/enterprise/auth/demo-session",
@@ -339,7 +340,7 @@ export const ENTERPRISE_API_ENDPOINTS = [
     "tag": "Security and Governance"
   },
   {
-    "clientReferenceCount": 0,
+    "clientReferenceCount": 1,
     "method": "POST",
     "operationId": "postApiEnterpriseComplianceViolationsByIdAcknowledge",
     "path": "/api/enterprise/compliance/violations/:id/acknowledge",
@@ -475,7 +476,7 @@ export const ENTERPRISE_API_ENDPOINTS = [
     "tag": "Launch Operations"
   },
   {
-    "clientReferenceCount": 0,
+    "clientReferenceCount": 1,
     "method": "GET",
     "operationId": "getApiEnterpriseImplementationReadiness",
     "path": "/api/enterprise/implementation-readiness",
@@ -531,7 +532,7 @@ export const ENTERPRISE_API_ENDPOINTS = [
     "tag": "Launch Operations"
   },
   {
-    "clientReferenceCount": 2,
+    "clientReferenceCount": 1,
     "method": "GET",
     "operationId": "getApiEnterpriseIncidents",
     "path": "/api/enterprise/incidents",
@@ -539,7 +540,7 @@ export const ENTERPRISE_API_ENDPOINTS = [
     "tag": "Launch Operations"
   },
   {
-    "clientReferenceCount": 0,
+    "clientReferenceCount": 1,
     "method": "POST",
     "operationId": "postApiEnterpriseIncidents",
     "path": "/api/enterprise/incidents",
@@ -587,7 +588,7 @@ export const ENTERPRISE_API_ENDPOINTS = [
     "tag": "Launch Operations"
   },
   {
-    "clientReferenceCount": 3,
+    "clientReferenceCount": 1,
     "method": "PATCH",
     "operationId": "patchApiEnterpriseLaunchWorkOrdersById",
     "path": "/api/enterprise/launch-work-orders/:id",
@@ -595,7 +596,7 @@ export const ENTERPRISE_API_ENDPOINTS = [
     "tag": "Launch Operations"
   },
   {
-    "clientReferenceCount": 0,
+    "clientReferenceCount": 1,
     "method": "POST",
     "operationId": "postApiEnterpriseLaunchWorkOrdersSlaMonitor",
     "path": "/api/enterprise/launch-work-orders/sla-monitor",
@@ -603,7 +604,7 @@ export const ENTERPRISE_API_ENDPOINTS = [
     "tag": "Launch Operations"
   },
   {
-    "clientReferenceCount": 0,
+    "clientReferenceCount": 1,
     "method": "POST",
     "operationId": "postApiEnterpriseLaunchWorkOrdersSlaReview",
     "path": "/api/enterprise/launch-work-orders/sla-review",
@@ -863,6 +864,7 @@ export const ENTERPRISE_API_ENDPOINTS = [
     "method": "POST",
     "operationId": "postApiEnterpriseSecurityIdpDirectorySyncWebhookByJobId",
     "path": "/api/enterprise/security/idp-directory-sync/webhook/:jobId",
+    "serverOnlyReason": "Identity provider directory sync callback consumed by external webhook delivery.",
     "source": "server/api/enterpriseIdentityAccessRoutes.ts",
     "tag": "Identity and Access"
   },
@@ -1063,6 +1065,7 @@ export const ENTERPRISE_API_ENDPOINTS = [
     "method": "GET",
     "operationId": "getHealth",
     "path": "/health",
+    "serverOnlyReason": "Operations probe consumed by infrastructure, not web/mobile clients.",
     "source": "server/api/generate-resource.ts",
     "tag": "Operations"
   },
@@ -1071,14 +1074,16 @@ export const ENTERPRISE_API_ENDPOINTS = [
     "method": "GET",
     "operationId": "getMetrics",
     "path": "/metrics",
+    "serverOnlyReason": "Operations probe consumed by infrastructure, not web/mobile clients.",
     "source": "server/api/generate-resource.ts",
-    "tag": "Enterprise"
+    "tag": "Operations"
   },
   {
     "clientReferenceCount": 0,
     "method": "GET",
     "operationId": "getReady",
     "path": "/ready",
+    "serverOnlyReason": "Operations probe consumed by infrastructure, not web/mobile clients.",
     "source": "server/api/generate-resource.ts",
     "tag": "Operations"
   }

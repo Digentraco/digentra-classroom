@@ -126,9 +126,11 @@ export type {
 } from "./enterpriseAiJobs";
 export {
   fetchEnterpriseAccessibility,
+  fetchEnterpriseAnalytics,
   fetchEnterpriseAuditIntegrity,
   fetchEnterpriseAuditLog,
   fetchEnterpriseContinuity,
+  fetchEnterpriseImplementationReadiness,
   fetchEnterpriseIncidentQueue,
   fetchEnterpriseLaunchEvidencePacket,
   fetchEnterpriseLaunchWorkOrderQueue,

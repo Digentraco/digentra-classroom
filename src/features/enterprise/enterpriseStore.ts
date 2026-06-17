@@ -162,7 +162,9 @@ export interface EnterpriseState {
   hydrate: () => Promise<void>;
   loadAuditLog: () => Promise<void>;
   loadAuditIntegrity: () => Promise<void>;
+  loadAnalytics: () => Promise<void>;
   loadUsageReport: () => Promise<void>;
+  loadImplementationReadiness: () => Promise<void>;
   loadProgressAnalytics: () => Promise<void>;
   loadCurriculumCoverageReport: () => Promise<void>;
   loadRiskRegister: () => Promise<void>;

@@ -65,7 +65,7 @@ function routeBody(source, matchIndex, nextIndex) {
 }
 
 function routeTag(routePath) {
-  if (routePath === "/health" || routePath === "/ready") {
+  if (routePath === "/health" || routePath === "/metrics" || routePath === "/ready") {
     return "Operations";
   }
 
@@ -133,6 +133,22 @@ function routeTag(routePath) {
   }
 
   return "Enterprise";
+}
+
+function serverOnlyReason(routePath) {
+  if (routePath === "/health" || routePath === "/metrics" || routePath === "/ready") {
+    return "Operations probe consumed by infrastructure, not web/mobile clients.";
+  }
+
+  if (routePath === "/api/enterprise/ai/webhooks/fal") {
+    return "fal.ai provider callback endpoint consumed by external webhook delivery.";
+  }
+
+  if (routePath === "/api/enterprise/security/idp-directory-sync/webhook/:jobId") {
+    return "Identity provider directory sync callback consumed by external webhook delivery.";
+  }
+
+  return undefined;
 }
 
 function pascalCase(value) {
@@ -221,6 +237,7 @@ async function extractServerEndpoints() {
         method,
         operationId: operationId(method, routePath),
         path: routePath,
+        serverOnlyReason: serverOnlyReason(routePath),
         source: relativePath(filePath),
         sourceLine: lineNumberForIndex(source, match.index),
         successStatusCodes: successStatusCodes(
@@ -249,6 +266,52 @@ function normalizeClientPath(rawPath) {
     : normalized;
 }
 
+function findEnclosingFetchCall(source, matchIndex) {
+  const callCandidates = [
+    source.lastIndexOf("enterpriseFetch(", matchIndex),
+    source.lastIndexOf("globalThis.fetch(", matchIndex),
+    source.lastIndexOf("fetch(", matchIndex)
+  ].filter((index) => index >= 0);
+  const callIndex = Math.max(...callCandidates, -1);
+
+  if (callIndex < 0) {
+    return "";
+  }
+
+  const openParenIndex = source.indexOf("(", callIndex);
+  let depth = 0;
+
+  for (let index = openParenIndex; index < source.length; index += 1) {
+    const character = source[index];
+
+    if (character === "(") {
+      depth += 1;
+    }
+
+    if (character === ")") {
+      depth -= 1;
+    }
+
+    if (depth === 0) {
+      return source.slice(callIndex, index + 1);
+    }
+  }
+
+  return source.slice(callIndex);
+}
+
+function inferClientReferenceMethod(source, matchIndex) {
+  const fetchCall = findEnclosingFetchCall(source, matchIndex);
+
+  if (!fetchCall) {
+    return undefined;
+  }
+
+  const method = fetchCall.match(/\bmethod\s*:\s*["`](GET|POST|PUT|PATCH|DELETE)["`]/i)?.[1];
+
+  return method ? method.toUpperCase() : "GET";
+}
+
 async function extractClientReferences() {
   const files = (
     await Promise.all(
@@ -269,19 +332,32 @@ async function extractClientReferences() {
     const source = await fs.readFile(filePath, "utf8");
     const lines = source.split("\n");
 
+    let lineStartIndex = 0;
+
     lines.forEach((line, index) => {
       if (!line.includes("/api/enterprise") && !line.includes("/api/generate-resource")) {
+        lineStartIndex += line.length + 1;
         return;
       }
 
       for (const match of line.matchAll(clientPathPattern)) {
+        const matchIndex = lineStartIndex + match.index;
+        const method = inferClientReferenceMethod(source, matchIndex);
+
+        if (!method) {
+          continue;
+        }
+
         references.push({
           file: relativePath(filePath),
           line: index + 1,
+          method,
           path: normalizeClientPath(match[1]),
           raw: match[1]
         });
       }
+
+      lineStartIndex += line.length + 1;
     });
   }
 
@@ -321,7 +397,9 @@ function attachClientReferences(endpoints, clientReferences) {
   const unknownClientReferences = [];
 
   for (const reference of clientReferences) {
-    const match = endpointMatchers.find(({ regex }) => regex.test(reference.path));
+    const match = endpointMatchers.find(
+      ({ endpoint, regex }) => endpoint.method === reference.method && regex.test(reference.path)
+    );
 
     if (!match) {
       unknownClientReferences.push(reference);
@@ -332,6 +410,7 @@ function attachClientReferences(endpoints, clientReferences) {
     match.endpoint.clientReferences.push({
       file: reference.file,
       line: reference.line,
+      method: reference.method,
       path: reference.path
     });
   }
@@ -424,7 +503,8 @@ function buildOpenApi(endpoints, version) {
       "x-digentra-source": {
         clientReferenceCount: endpoint.clientReferences?.length ?? 0,
         file: endpoint.source,
-        line: endpoint.sourceLine
+        line: endpoint.sourceLine,
+        ...(endpoint.serverOnlyReason ? { serverOnlyReason: endpoint.serverOnlyReason } : {})
       }
     };
   }
@@ -521,6 +601,7 @@ function buildGeneratedContract(endpoints) {
     method: endpoint.method,
     operationId: endpoint.operationId,
     path: endpoint.path,
+    ...(endpoint.serverOnlyReason ? { serverOnlyReason: endpoint.serverOnlyReason } : {}),
     source: endpoint.source,
     tag: endpoint.tag
   }));
@@ -549,7 +630,14 @@ export function isEnterpriseApiPath(path: string): path is EnterpriseApiPath {
 `;
 }
 
-function buildCoverageMarkdown(endpoints, unknownClientReferences) {
+function clientFacingEndpointsWithoutReferences(endpoints) {
+  return endpoints.filter(
+    (endpoint) => !endpoint.serverOnlyReason && (endpoint.clientReferences?.length ?? 0) === 0
+  );
+}
+
+function buildCoverageMarkdown(endpoints, unknownClientReferences, missingClientReferences) {
+  const serverOnlyEndpoints = endpoints.filter((endpoint) => endpoint.serverOnlyReason);
   const lines = [
     "# Enterprise API Coverage",
     "",
@@ -560,24 +648,39 @@ function buildCoverageMarkdown(endpoints, unknownClientReferences) {
       (count, endpoint) => count + (endpoint.clientReferences?.length ?? 0),
       0
     )}`,
+    `- Server-only endpoints: ${serverOnlyEndpoints.length}`,
+    `- Client-facing endpoints without client references: ${missingClientReferences.length}`,
     `- Unknown client references: ${unknownClientReferences.length}`,
     "",
-    "| Method | Path | Operation | Tag | Client refs | Source |",
-    "| --- | --- | --- | --- | ---: | --- |"
+    "| Method | Path | Operation | Tag | Client refs | Notes | Source |",
+    "| --- | --- | --- | --- | ---: | --- | --- |"
   ];
 
   for (const endpoint of endpoints) {
     lines.push(
-      `| ${endpoint.method} | \`${endpoint.path}\` | \`${endpoint.operationId}\` | ${endpoint.tag} | ${endpoint.clientReferences?.length ?? 0} | \`${endpoint.source}:${endpoint.sourceLine}\` |`
+      `| ${endpoint.method} | \`${endpoint.path}\` | \`${endpoint.operationId}\` | ${endpoint.tag} | ${endpoint.clientReferences?.length ?? 0} | ${endpoint.serverOnlyReason ?? ""} | \`${endpoint.source}:${endpoint.sourceLine}\` |`
     );
+  }
+
+  if (missingClientReferences.length) {
+    lines.push("", "## Client-Facing Endpoints Without Client References", "");
+    lines.push("| Method | Path | Source |", "| --- | --- | --- |");
+
+    for (const endpoint of missingClientReferences) {
+      lines.push(
+        `| ${endpoint.method} | \`${endpoint.path}\` | \`${endpoint.source}:${endpoint.sourceLine}\` |`
+      );
+    }
   }
 
   if (unknownClientReferences.length) {
     lines.push("", "## Unknown Client References", "");
-    lines.push("| Path | Source |", "| --- | --- |");
+    lines.push("| Method | Path | Source |", "| --- | --- | --- |");
 
     for (const reference of unknownClientReferences) {
-      lines.push(`| \`${reference.path}\` | \`${reference.file}:${reference.line}\` |`);
+      lines.push(
+        `| ${reference.method} | \`${reference.path}\` | \`${reference.file}:${reference.line}\` |`
+      );
     }
   }
 
@@ -613,24 +716,40 @@ async function main() {
   const endpoints = await extractServerEndpoints();
   const clientReferences = await extractClientReferences();
   const unknownClientReferences = attachClientReferences(endpoints, clientReferences);
+  const missingClientReferences = clientFacingEndpointsWithoutReferences(endpoints);
 
   if (unknownClientReferences.length) {
     for (const reference of unknownClientReferences) {
       console.error(
-        `Unknown client API reference ${reference.path} in ${reference.file}:${reference.line}`
+        `Unknown client API reference ${reference.method} ${reference.path} in ${reference.file}:${reference.line}`
+      );
+    }
+  }
+
+  if (missingClientReferences.length) {
+    for (const endpoint of missingClientReferences) {
+      console.error(
+        `Client-facing endpoint without client API reference ${endpoint.method} ${endpoint.path} in ${endpoint.source}:${endpoint.sourceLine}`
       );
     }
   }
 
   const openApi = `${JSON.stringify(buildOpenApi(endpoints, version), null, 2)}\n`;
   const generatedContract = buildGeneratedContract(endpoints);
-  const coverage = buildCoverageMarkdown(endpoints, unknownClientReferences);
+  const coverage = buildCoverageMarkdown(
+    endpoints,
+    unknownClientReferences,
+    missingClientReferences
+  );
   const results = await Promise.all([
     writeOrCheck(openApiFilePath, openApi),
     writeOrCheck(generatedContractPath, generatedContract),
     writeOrCheck(coveragePath, coverage)
   ]);
-  const ok = results.every(Boolean) && unknownClientReferences.length === 0;
+  const ok =
+    results.every(Boolean) &&
+    unknownClientReferences.length === 0 &&
+    missingClientReferences.length === 0;
 
   console.log(
     JSON.stringify(
@@ -638,6 +757,8 @@ async function main() {
         ok,
         endpoints: endpoints.length,
         clientReferences: clientReferences.length,
+        serverOnlyEndpoints: endpoints.filter((endpoint) => endpoint.serverOnlyReason).length,
+        missingClientReferences: missingClientReferences.length,
         unknownClientReferences: unknownClientReferences.length,
         files: [openApiFilePath, generatedContractPath, coveragePath].map(relativePath)
       },

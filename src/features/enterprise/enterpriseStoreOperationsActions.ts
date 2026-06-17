@@ -1,6 +1,7 @@
 import type { StateCreator } from "zustand";
 import {
   activateEnterpriseTenantLaunch,
+  acknowledgeEnterprisePolicyViolation,
   createEnterpriseIncident,
   createEnterpriseLaunchApprovalWorkOrders,
   createEnterpriseOrganizationUnit,
@@ -576,7 +577,26 @@ export function createEnterpriseStoreOperationsActions(
       }
     },
     acknowledgePolicyViolation: async (violationId) => {
-      await get().updatePolicyViolationStatus(violationId, { status: "acknowledged" });
+      const previousSnapshot = get().snapshot;
+
+      set({ isSaving: true, error: undefined });
+
+      try {
+        const snapshot = await acknowledgeEnterprisePolicyViolation(violationId);
+        set({
+          snapshot,
+          mode: snapshot.user.mode,
+          isSaving: false
+        });
+        await get().loadAuditLog();
+      } catch (error) {
+        set({
+          snapshot: previousSnapshot,
+          error: errorMessage(error),
+          isSaving: false
+        });
+        throw error;
+      }
     },
     updatePolicyViolationStatus: async (violationId, input) => {
       const previousSnapshot = get().snapshot;

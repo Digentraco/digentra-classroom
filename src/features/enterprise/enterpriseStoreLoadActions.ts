@@ -3,11 +3,13 @@ import {
   fetchCurriculumCoverageReport,
   fetchDistrictLaunchConsole,
   fetchEnterpriseAccessibility,
+  fetchEnterpriseAnalytics,
   fetchEnterpriseAiSafetyEvaluations,
   fetchEnterpriseAuditIntegrity,
   fetchEnterpriseAuditLog,
   fetchEnterpriseContinuity,
   fetchEnterpriseIdpDirectoryReadiness,
+  fetchEnterpriseImplementationReadiness,
   fetchEnterpriseIncidentQueue,
   fetchEnterpriseLaunchEvidencePacket,
   fetchEnterpriseLaunchWorkOrderQueue,
@@ -38,7 +40,9 @@ type EnterpriseStoreLoadActions = Pick<
   | "hydrate"
   | "loadAuditLog"
   | "loadAuditIntegrity"
+  | "loadAnalytics"
   | "loadUsageReport"
+  | "loadImplementationReadiness"
   | "loadProgressAnalytics"
   | "loadCurriculumCoverageReport"
   | "loadRiskRegister"
@@ -107,10 +111,38 @@ export function createEnterpriseStoreLoadActions(
         set({ error: errorMessage(error) });
       }
     },
+    loadAnalytics: async () => {
+      try {
+        const analytics = await fetchEnterpriseAnalytics();
+        const snapshot = get().snapshot;
+        set({
+          snapshot: {
+            ...snapshot,
+            analytics
+          }
+        });
+      } catch (error) {
+        set({ error: errorMessage(error) });
+      }
+    },
     loadUsageReport: async () => {
       try {
         const usageReport = await fetchEnterpriseUsageReport();
         set({ usageReport });
+      } catch (error) {
+        set({ error: errorMessage(error) });
+      }
+    },
+    loadImplementationReadiness: async () => {
+      try {
+        const launchReadiness = await fetchEnterpriseImplementationReadiness();
+        const snapshot = get().snapshot;
+        set({
+          snapshot: {
+            ...snapshot,
+            launchReadiness
+          }
+        });
       } catch (error) {
         set({ error: errorMessage(error) });
       }

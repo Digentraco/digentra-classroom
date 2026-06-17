@@ -395,7 +395,28 @@ export async function updateEnterpriseCompliancePolicyRule(
 export async function acknowledgeEnterprisePolicyViolation(
   violationId: string
 ): Promise<EnterpriseSnapshot> {
-  return updateEnterprisePolicyViolationStatus(violationId, { status: "acknowledged" });
+  if (!API_BASE_URL) {
+    const result = runLocalPolicyViolationStatusUpdate({
+      violationId,
+      input: { status: "acknowledged" },
+      snapshot: localEnterpriseState.snapshot,
+      auditLog: localEnterpriseState.auditLog,
+      createAuditLogEntry: createLocalAuditLogEntry
+    });
+    commitLocalEnterpriseState(result);
+
+    return localEnterpriseState.snapshot;
+  }
+
+  const response = await enterpriseFetch(
+    `${API_BASE_URL}/api/enterprise/compliance/violations/${violationId}/acknowledge`,
+    {
+      method: "POST",
+      headers: enterpriseHeaders(true)
+    }
+  );
+
+  return parseEnterpriseSnapshotResponse(response);
 }
 
 export async function updateEnterprisePolicyViolationStatus(

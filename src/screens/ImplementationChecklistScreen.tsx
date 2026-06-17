@@ -99,6 +99,7 @@ export function ImplementationChecklistScreen() {
     signOffTenantLaunch,
     createReportExport,
     loadAuditLog,
+    loadImplementationReadiness,
     loadLaunchEvidencePacket,
     isSaving,
     error,
@@ -119,8 +120,9 @@ export function ImplementationChecklistScreen() {
 
   useEffect(() => {
     void loadAuditLog();
+    void loadImplementationReadiness();
     void loadLaunchEvidencePacket();
-  }, [loadAuditLog, loadLaunchEvidencePacket]);
+  }, [loadAuditLog, loadImplementationReadiness, loadLaunchEvidencePacket]);
 
   const checklist = snapshot.implementationChecklist;
   const summary = snapshot.implementationSummary;

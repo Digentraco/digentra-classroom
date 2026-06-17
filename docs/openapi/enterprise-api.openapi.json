@@ -800,7 +800,7 @@
           "AI Operations"
         ],
         "x-digentra-source": {
-          "clientReferenceCount": 2,
+          "clientReferenceCount": 1,
           "file": "server/api/enterpriseAiRoutes.ts",
           "line": 234
         }
@@ -875,7 +875,7 @@
           "required": false
         },
         "x-digentra-source": {
-          "clientReferenceCount": 0,
+          "clientReferenceCount": 1,
           "file": "server/api/enterpriseAiRoutes.ts",
           "line": 443
         }
@@ -1323,7 +1323,7 @@
           "AI Operations"
         ],
         "x-digentra-source": {
-          "clientReferenceCount": 2,
+          "clientReferenceCount": 1,
           "file": "server/api/enterpriseAiRoutes.ts",
           "line": 190
         }
@@ -1398,7 +1398,7 @@
           "required": false
         },
         "x-digentra-source": {
-          "clientReferenceCount": 0,
+          "clientReferenceCount": 1,
           "file": "server/api/enterpriseAiRoutes.ts",
           "line": 210
         }
@@ -1762,7 +1762,7 @@
           "AI Operations"
         ],
         "x-digentra-source": {
-          "clientReferenceCount": 2,
+          "clientReferenceCount": 1,
           "file": "server/api/enterpriseAiRoutes.ts",
           "line": 113
         }
@@ -1837,7 +1837,7 @@
           "required": false
         },
         "x-digentra-source": {
-          "clientReferenceCount": 0,
+          "clientReferenceCount": 1,
           "file": "server/api/enterpriseAiRoutes.ts",
           "line": 129
         }
@@ -1916,7 +1916,8 @@
         "x-digentra-source": {
           "clientReferenceCount": 0,
           "file": "server/api/enterpriseAiRoutes.ts",
-          "line": 468
+          "line": 468,
+          "serverOnlyReason": "fal.ai provider callback endpoint consumed by external webhook delivery."
         }
       }
     },
@@ -1981,7 +1982,7 @@
           "Enterprise"
         ],
         "x-digentra-source": {
-          "clientReferenceCount": 0,
+          "clientReferenceCount": 1,
           "file": "server/api/enterpriseOverviewRoutes.ts",
           "line": 78
         }
@@ -2853,7 +2854,7 @@
           "required": false
         },
         "x-digentra-source": {
-          "clientReferenceCount": 3,
+          "clientReferenceCount": 2,
           "file": "server/api/enterpriseIdentityAccessRoutes.ts",
           "line": 308
         }
@@ -3333,7 +3334,7 @@
           "required": false
         },
         "x-digentra-source": {
-          "clientReferenceCount": 0,
+          "clientReferenceCount": 1,
           "file": "server/api/enterpriseGovernanceRoutes.ts",
           "line": 351
         }
@@ -4647,7 +4648,7 @@
           "Launch Operations"
         ],
         "x-digentra-source": {
-          "clientReferenceCount": 0,
+          "clientReferenceCount": 1,
           "file": "server/api/enterpriseOverviewRoutes.ts",
           "line": 230
         }
@@ -5166,7 +5167,7 @@
           "Launch Operations"
         ],
         "x-digentra-source": {
-          "clientReferenceCount": 2,
+          "clientReferenceCount": 1,
           "file": "server/api/enterpriseLaunchOperationsRoutes.ts",
           "line": 98
         }
@@ -5241,7 +5242,7 @@
           "required": false
         },
         "x-digentra-source": {
-          "clientReferenceCount": 0,
+          "clientReferenceCount": 1,
           "file": "server/api/enterpriseLaunchOperationsRoutes.ts",
           "line": 112
         }
@@ -5720,7 +5721,7 @@
           "required": false
         },
         "x-digentra-source": {
-          "clientReferenceCount": 3,
+          "clientReferenceCount": 1,
           "file": "server/api/enterpriseLaunchOperationsRoutes.ts",
           "line": 165
         }
@@ -5797,7 +5798,7 @@
           "required": false
         },
         "x-digentra-source": {
-          "clientReferenceCount": 0,
+          "clientReferenceCount": 1,
           "file": "server/api/enterpriseLaunchOperationsRoutes.ts",
           "line": 73
         }
@@ -5874,7 +5875,7 @@
           "required": false
         },
         "x-digentra-source": {
-          "clientReferenceCount": 0,
+          "clientReferenceCount": 1,
           "file": "server/api/enterpriseLaunchOperationsRoutes.ts",
           "line": 48
         }
@@ -8293,7 +8294,8 @@
         "x-digentra-source": {
           "clientReferenceCount": 0,
           "file": "server/api/enterpriseIdentityAccessRoutes.ts",
-          "line": 516
+          "line": 516,
+          "serverOnlyReason": "Identity provider directory sync callback consumed by external webhook delivery."
         }
       }
     },
@@ -10238,7 +10240,8 @@
         "x-digentra-source": {
           "clientReferenceCount": 0,
           "file": "server/api/generate-resource.ts",
-          "line": 48
+          "line": 48,
+          "serverOnlyReason": "Operations probe consumed by infrastructure, not web/mobile clients."
         }
       }
     },
@@ -10300,12 +10303,13 @@
         },
         "summary": "getMetrics",
         "tags": [
-          "Enterprise"
+          "Operations"
         ],
         "x-digentra-source": {
           "clientReferenceCount": 0,
           "file": "server/api/generate-resource.ts",
-          "line": 52
+          "line": 52,
+          "serverOnlyReason": "Operations probe consumed by infrastructure, not web/mobile clients."
         }
       }
     },
@@ -10372,7 +10376,8 @@
         "x-digentra-source": {
           "clientReferenceCount": 0,
           "file": "server/api/generate-resource.ts",
-          "line": 65
+          "line": 65,
+          "serverOnlyReason": "Operations probe consumed by infrastructure, not web/mobile clients."
         }
       }
     }

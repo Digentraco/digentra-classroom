@@ -53,15 +53,22 @@ function riskTone(risk?: ProgressRiskLevel) {
 }
 
 export function SchoolDashboardScreen() {
-  const { snapshot, auditLog, progressAnalytics, loadAuditLog, loadProgressAnalytics } =
-    useEnterpriseStore();
+  const {
+    snapshot,
+    auditLog,
+    progressAnalytics,
+    loadAnalytics,
+    loadAuditLog,
+    loadProgressAnalytics
+  } = useEnterpriseStore();
   const { analytics } = snapshot;
   useEnterpriseHydration();
 
   useEffect(() => {
+    void loadAnalytics();
     void loadAuditLog();
     void loadProgressAnalytics();
-  }, [loadAuditLog, loadProgressAnalytics]);
+  }, [loadAnalytics, loadAuditLog, loadProgressAnalytics]);
 
   return (
     <Screen>
