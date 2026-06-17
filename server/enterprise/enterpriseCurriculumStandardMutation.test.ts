@@ -166,6 +166,43 @@ describe("enterprise curriculum standard mutation", () => {
     });
   });
 
+  it("creates curriculum standards from the authoritative base snapshot when file state is stale", async () => {
+    let state: EnterpriseStateFile = {
+      auditLog: [],
+      schemaVersion: 1,
+      snapshot: snapshot(),
+      updatedAt: now
+    };
+    const baseSnapshot = snapshot({
+      curriculumStandards: [standard({ id: "std_existing", code: "SCI-4-EXISTING" })]
+    });
+
+    const result = await runCurriculumStandardCreationWorkflow({
+      actor: actor(),
+      baseSnapshot,
+      dependencies: {
+        assertTenantScoped: () => undefined,
+        createAuditLogEntry: auditEntry,
+        curriculumStandardIdFactory: () => "std_new",
+        loadState: async () => state,
+        updateState: async (mutator) => {
+          state = mutator(state);
+          return state;
+        }
+      },
+      request: createRequest()
+    });
+
+    expect(result.curriculumStandards.map((item) => item.id)).toEqual([
+      "std_new",
+      "std_existing"
+    ]);
+    expect(state.snapshot.curriculumStandards.map((item) => item.id)).toEqual([
+      "std_new",
+      "std_existing"
+    ]);
+  });
+
   it("rejects create writes when a duplicate code appears in live state", async () => {
     let state: EnterpriseStateFile = {
       auditLog: [],
@@ -302,5 +339,43 @@ describe("enterprise curriculum standard mutation", () => {
       "std_target",
       "std_duplicate"
     ]);
+  });
+
+  it("updates curriculum standards from the authoritative base snapshot when file state is stale", async () => {
+    let state: EnterpriseStateFile = {
+      auditLog: [],
+      schemaVersion: 1,
+      snapshot: snapshot(),
+      updatedAt: now
+    };
+    const baseSnapshot = snapshot({
+      curriculumStandards: [standard()]
+    });
+
+    const result = await runCurriculumStandardUpdateWorkflow({
+      actor: actor(),
+      baseSnapshot,
+      dependencies: {
+        assertTenantScoped: (scopedActor, tenantId) => {
+          expect(tenantId).toBe(scopedActor.tenantId);
+        },
+        createAuditLogEntry: auditEntry,
+        loadState: async () => state,
+        updateState: async (mutator) => {
+          state = mutator(state);
+          return state;
+        }
+      },
+      request: updateRequest()
+    });
+
+    expect(result.curriculumStandards[0]).toMatchObject({
+      code: "SCI-4-UPDATED",
+      id: "std_target"
+    });
+    expect(state.snapshot.curriculumStandards[0]).toMatchObject({
+      code: "SCI-4-UPDATED",
+      id: "std_target"
+    });
   });
 });

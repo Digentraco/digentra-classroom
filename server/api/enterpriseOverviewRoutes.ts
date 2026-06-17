@@ -190,7 +190,8 @@ export function registerEnterpriseOverviewRoutes(app: Express) {
         success: true,
         snapshot: await createCurriculumStandard(
           parsed.data as CreateCurriculumStandardInput,
-          actor
+          actor,
+          snapshot
         )
       });
     } catch (error) {
@@ -217,7 +218,8 @@ export function registerEnterpriseOverviewRoutes(app: Express) {
             id: routeParam(request.params.id),
             ...parsed.data
           } as UpdateCurriculumStandardInput,
-          actor
+          actor,
+          snapshot
         )
       });
     } catch (error) {

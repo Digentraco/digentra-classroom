@@ -116,6 +116,27 @@ function createRegisteredPostHandler(routePath: string): RouteHandler {
   return handler;
 }
 
+function createRegisteredPatchHandler(routePath: string): RouteHandler {
+  const handlers = new Map<string, RouteHandler>();
+  const app = {
+    get: vi.fn(),
+    patch: vi.fn((path: string, routeHandler: RouteHandler) => {
+      handlers.set(path, routeHandler);
+    }),
+    post: vi.fn()
+  } as unknown as Express;
+
+  registerEnterpriseOverviewRoutes(app);
+
+  const handler = handlers.get(routePath);
+
+  if (!handler) {
+    throw new Error(`${routePath} route was not registered.`);
+  }
+
+  return handler;
+}
+
 function createMockRequest(query: Request["query"] = {}) {
   return {
     body: undefined,
@@ -130,6 +151,14 @@ function createMockPostRequest(body: unknown) {
   return {
     ...createMockRequest(),
     body
+  } as unknown as Request;
+}
+
+function createMockPatchRequest(body: unknown, params: Request["params"] = {}) {
+  return {
+    ...createMockRequest(),
+    body,
+    params
   } as unknown as Request;
 }
 
@@ -234,6 +263,93 @@ describe("enterprise overview resource routes", () => {
       {
         format: "json",
         reportType: "usage_summary"
+      },
+      expect.objectContaining({
+        id: "user_001",
+        tenantId: "tenant_northview"
+      }),
+      snapshot
+    );
+    expect(json).toHaveBeenCalledWith({
+      success: true,
+      snapshot: exportedSnapshot
+    });
+  });
+
+  it("passes the authoritative route snapshot into curriculum standard creation", async () => {
+    const snapshot = {
+      curriculumStandards: [{ id: "std_existing" }],
+      tenant: { id: "tenant_northview" }
+    };
+    const exportedSnapshot = {
+      ...snapshot,
+      curriculumStandards: [{ id: "std_new" }, ...snapshot.curriculumStandards]
+    };
+    vi.mocked(getEnterpriseSnapshot).mockResolvedValue(snapshot as never);
+    vi.mocked(repositoryMocks.createCurriculumStandard).mockResolvedValue(exportedSnapshot as never);
+    const handler = createRegisteredPostHandler("/api/enterprise/curriculum/standards");
+    const request = createMockPostRequest({
+      code: "SCI-4-1",
+      description: "Students explain the water cycle.",
+      gradeBand: "Grade 4",
+      subject: "science"
+    });
+    const { json, response, status } = createMockResponse(request);
+
+    await handler(request, response);
+
+    expect(status).toHaveBeenCalledWith(201);
+    expect(repositoryMocks.createCurriculumStandard).toHaveBeenCalledWith(
+      {
+        code: "SCI-4-1",
+        description: "Students explain the water cycle.",
+        gradeBand: "Grade 4",
+        subject: "science"
+      },
+      expect.objectContaining({
+        id: "user_001",
+        tenantId: "tenant_northview"
+      }),
+      snapshot
+    );
+    expect(json).toHaveBeenCalledWith({
+      success: true,
+      snapshot: exportedSnapshot
+    });
+  });
+
+  it("passes the authoritative route snapshot into curriculum standard updates", async () => {
+    const snapshot = {
+      curriculumStandards: [{ id: "std_existing" }],
+      tenant: { id: "tenant_northview" }
+    };
+    const exportedSnapshot = {
+      ...snapshot,
+      curriculumStandards: [{ id: "std_existing", code: "SCI-4-UPDATED" }]
+    };
+    vi.mocked(getEnterpriseSnapshot).mockResolvedValue(snapshot as never);
+    vi.mocked(repositoryMocks.updateCurriculumStandard).mockResolvedValue(exportedSnapshot as never);
+    const handler = createRegisteredPatchHandler("/api/enterprise/curriculum/standards/:id");
+    const request = createMockPatchRequest(
+      {
+        code: "SCI-4-UPDATED",
+        description: "Students explain weather systems.",
+        gradeBand: "Grade 4",
+        subject: "science"
+      },
+      { id: "std_existing" }
+    );
+    const { json, response } = createMockResponse(request);
+
+    await handler(request, response);
+
+    expect(repositoryMocks.updateCurriculumStandard).toHaveBeenCalledWith(
+      {
+        code: "SCI-4-UPDATED",
+        description: "Students explain weather systems.",
+        gradeBand: "Grade 4",
+        id: "std_existing",
+        subject: "science"
       },
       expect.objectContaining({
         id: "user_001",

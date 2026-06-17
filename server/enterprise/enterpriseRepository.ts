@@ -634,10 +634,12 @@ export async function createEnterpriseReportExport(
 
 export async function createCurriculumStandard(
   input: CreateCurriculumStandardInput,
-  actor: EnterpriseActor
+  actor: EnterpriseActor,
+  baseSnapshot?: EnterpriseSnapshot
 ): Promise<EnterpriseSnapshot> {
   const snapshot = await runCurriculumStandardCreationWorkflow({
     actor,
+    baseSnapshot,
     dependencies: {
       assertTenantScoped,
       createAuditLogEntry,
@@ -652,10 +654,12 @@ export async function createCurriculumStandard(
 
 export async function updateCurriculumStandard(
   input: UpdateCurriculumStandardInput,
-  actor: EnterpriseActor
+  actor: EnterpriseActor,
+  baseSnapshot?: EnterpriseSnapshot
 ): Promise<EnterpriseSnapshot> {
   const snapshot = await runCurriculumStandardUpdateWorkflow({
     actor,
+    baseSnapshot,
     dependencies: {
       assertTenantScoped,
       createAuditLogEntry,

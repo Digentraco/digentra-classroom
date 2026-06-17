@@ -114,21 +114,30 @@ export async function runCurriculumStandardCreationWorkflow<
   Actor extends CurriculumStandardMutationActor
 >(input: {
   actor: Actor;
+  baseSnapshot?: EnterpriseSnapshot;
   dependencies: CurriculumStandardMutationWorkflowDependencies<Actor>;
   request: CreateCurriculumStandardInput;
 }): Promise<EnterpriseSnapshot> {
   const currentState = await input.dependencies.loadState();
+  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
   const code = normalizeCurriculumStandardCode(input.request.code);
 
   assertCurriculumStandardCodeAvailable({
     code,
-    snapshot: currentState.snapshot
+    snapshot: baselineSnapshot
   });
 
   const state = await input.dependencies.updateState((stateToUpdate) => {
+    const liveSnapshot = input.baseSnapshot
+      ? {
+          ...stateToUpdate.snapshot,
+          curriculumStandards: input.baseSnapshot.curriculumStandards
+        }
+      : stateToUpdate.snapshot;
+
     assertCurriculumStandardCodeAvailable({
       code,
-      snapshot: stateToUpdate.snapshot
+      snapshot: liveSnapshot
     });
 
     const standard = buildCurriculumStandard({
@@ -142,8 +151,8 @@ export async function runCurriculumStandardCreationWorkflow<
     return {
       ...stateToUpdate,
       snapshot: {
-        ...stateToUpdate.snapshot,
-        curriculumStandards: [standard, ...stateToUpdate.snapshot.curriculumStandards]
+        ...liveSnapshot,
+        curriculumStandards: [standard, ...liveSnapshot.curriculumStandards]
       },
       auditLog: [
         input.dependencies.createAuditLogEntry(
@@ -165,23 +174,31 @@ export async function runCurriculumStandardUpdateWorkflow<
   Actor extends CurriculumStandardMutationActor
 >(input: {
   actor: Actor;
+  baseSnapshot?: EnterpriseSnapshot;
   dependencies: CurriculumStandardMutationWorkflowDependencies<Actor>;
   request: UpdateCurriculumStandardInput;
 }): Promise<EnterpriseSnapshot> {
   const currentState = await input.dependencies.loadState();
-  const existing = findCurriculumStandardOrThrow(currentState.snapshot, input.request.id);
+  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  const existing = findCurriculumStandardOrThrow(baselineSnapshot, input.request.id);
   const code = normalizeCurriculumStandardCode(input.request.code);
 
   input.dependencies.assertTenantScoped(input.actor, existing.tenantId);
   assertCurriculumStandardCodeAvailable({
     code,
     excludingId: input.request.id,
-    snapshot: currentState.snapshot
+    snapshot: baselineSnapshot
   });
 
   const state = await input.dependencies.updateState((stateToUpdate) => {
+    const liveSnapshot = input.baseSnapshot
+      ? {
+          ...stateToUpdate.snapshot,
+          curriculumStandards: input.baseSnapshot.curriculumStandards
+        }
+      : stateToUpdate.snapshot;
     const liveExisting = findCurriculumStandardOrThrow(
-      stateToUpdate.snapshot,
+      liveSnapshot,
       input.request.id
     );
 
@@ -189,7 +206,7 @@ export async function runCurriculumStandardUpdateWorkflow<
     assertCurriculumStandardCodeAvailable({
       code,
       excludingId: input.request.id,
-      snapshot: stateToUpdate.snapshot
+      snapshot: liveSnapshot
     });
 
     const updated = applyCurriculumStandardUpdate({
@@ -200,8 +217,8 @@ export async function runCurriculumStandardUpdateWorkflow<
     return {
       ...stateToUpdate,
       snapshot: {
-        ...stateToUpdate.snapshot,
-        curriculumStandards: stateToUpdate.snapshot.curriculumStandards.map((standard) =>
+        ...liveSnapshot,
+        curriculumStandards: liveSnapshot.curriculumStandards.map((standard) =>
           standard.id === input.request.id ? updated : standard
         )
       },
