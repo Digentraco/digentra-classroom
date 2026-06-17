@@ -10,12 +10,17 @@ in normal PostgreSQL first.
 - `DATABASE_URL` points at the primary PostgreSQL database.
 - `DATABASE_MIGRATION_URL` points at the migration credential and is used by
   `npm run db:migrate` and live readiness migration checks when configured.
+- `DATABASE_BACKUP_URL` points at the read-only logical backup credential used
+  by `npm run db:backup` and `npm run db:backup:encrypted`.
+- `DATABASE_BACKUP_ENCRYPTION_KEY` is required for production encrypted logical
+  backup exports.
 - Local development can start PostgreSQL with `docker compose up -d postgres`.
 - `DATABASE_SSL=true` should be used for hosted production databases.
 - `DB_POOL_MAX`, timeouts, and `DB_APPLICATION_NAME` tune the Node API pool.
 - Production separates database duties:
   `DB_RUNTIME_ROLE` is the only role used by `DATABASE_URL`, while
-  `DB_MIGRATION_ROLE` applies migrations and `DB_OWNER_ROLE` owns schema objects.
+  `DB_MIGRATION_ROLE` applies migrations, `DB_OWNER_ROLE` owns schema objects,
+  and `DB_BACKUP_ROLE` reads backup exports through `DATABASE_BACKUP_URL`.
   The runtime role must not be a superuser, must not have `BYPASSRLS` or
   `CREATEROLE`, and must not own tenant-scoped tables unless forced RLS is
   deliberately enabled.
@@ -24,6 +29,8 @@ in normal PostgreSQL first.
 - Migrations are applied with `npm run db:migrate`.
 - Migration status is checked with `npm run db:migrate:status`.
 - Database readiness is checked with `npm run db:verify`.
+- Local logical backup export is created with `npm run db:backup`.
+- Encrypted logical backup export is created with `npm run db:backup:encrypted`.
 - Local/live PostgreSQL readiness, schema restore drill, and import idempotency
   are checked with `DATABASE_URL=postgres://digentra:digentra@127.0.0.1:5432/digentra_classroom npm run db:verify:live`.
 - The full enterprise PostgreSQL release gate is
@@ -82,10 +89,14 @@ in normal PostgreSQL first.
   target, monthly restore drills, immutable migration checksums, and a
   forward-only production rollback strategy.
 - `npm run db:verify` also enforces the production role bootstrap contract:
-  the SQL runbook must create distinct owner, migration, and runtime roles,
-  revoke public defaults, grant only runtime DML privileges to `digentra_app`,
+  the SQL runbook must create distinct owner, migration, runtime, and backup
+  roles, revoke public defaults, grant only runtime DML privileges to
+  `digentra_app`, grant read-only table/sequence access to `digentra_backup`,
   and the migration runner must support `DATABASE_MIGRATION_URL` plus
   `DB_OWNER_ROLE` ownership routing.
+- `npm run db:verify` enforces the logical backup contract: `pg_dump` custom
+  format, backup-role URL separation, encrypted AES-256-GCM output, SHA-256
+  manifest evidence, and a documented restore-drill command.
 - `npm run db:verify:live` can apply local migrations, replay all migrations in
   an isolated restore-drill schema, run reverse migrations, and import the
   enterprise state twice to prove row counts remain idempotent.
@@ -126,6 +137,12 @@ Every release candidate must produce database evidence before promotion:
   namespace, runs reverse migrations there, proves runtime tenant isolation,
   imports enterprise state twice, and runs the rollback-only runtime generation
   mirror drill.
+- `DATABASE_BACKUP_URL=postgres://digentra:digentra@127.0.0.1:5432/digentra_classroom npm run db:backup`
+  writes a local custom-format logical dump and manifest under
+  `work/database-backups`.
+- `DATABASE_BACKUP_URL=postgres://digentra_backup:<secret>@db.example:5432/digentra_classroom DATABASE_BACKUP_ENCRYPTION_KEY=<secret> npm run db:backup:encrypted`
+  writes an encrypted logical dump and manifest with SHA-256 digest,
+  AES-256-GCM metadata, RPO/RTO targets, and restore drill evidence.
 - `DATABASE_URL=postgres://digentra:digentra@127.0.0.1:5432/digentra_classroom npm run verify:enterprise:postgres`
   writes `work/enterprise-production-readiness-report.json` and proves the
   PostgreSQL profile through unit tests, static readiness, live database
@@ -136,6 +153,15 @@ Production rollback never edits or replays an already-applied migration file.
 If a release needs to be unwound, ship a new corrective migration and keep the
 original checksum history intact. Down migrations exist for local recovery,
 restore drills, and test isolation; they are not the production rollback plan.
+
+Restore drills must verify the dump before promotion:
+
+```bash
+pg_restore --list <backup.dump>
+```
+
+Encrypted backups must be decrypted only inside an isolated restore environment,
+then restored into a disposable database before any production promotion.
 
 ## Tenant Isolation
 

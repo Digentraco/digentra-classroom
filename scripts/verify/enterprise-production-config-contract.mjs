@@ -16,11 +16,14 @@ const requiredDocumentedKeys = [
   "APP_ENV",
   "CLOUDFLARE_ENV",
   "CORS_ALLOWED_ORIGINS",
+  "DATABASE_BACKUP_ENCRYPTION_KEY",
+  "DATABASE_BACKUP_URL",
   "DATABASE_SSL",
   "DATABASE_SSL_REJECT_UNAUTHORIZED",
   "DATABASE_MIGRATION_URL",
   "DATABASE_URL",
   "DB_APPLICATION_NAME",
+  "DB_BACKUP_ROLE",
   "DB_CONNECTION_TIMEOUT_MS",
   "DB_IDLE_TIMEOUT_MS",
   "DB_MIGRATION_ROLE",
@@ -53,10 +56,13 @@ const productionRequiredKeys = [
   "APP_ENV",
   "CLOUDFLARE_ENV",
   "CORS_ALLOWED_ORIGINS",
+  "DATABASE_BACKUP_ENCRYPTION_KEY",
+  "DATABASE_BACKUP_URL",
   "DATABASE_SSL",
   "DATABASE_SSL_REJECT_UNAUTHORIZED",
   "DATABASE_MIGRATION_URL",
   "DATABASE_URL",
+  "DB_BACKUP_ROLE",
   "DB_MIGRATION_ROLE",
   "DB_OWNER_ROLE",
   "DB_RUNTIME_ROLE",
@@ -71,7 +77,14 @@ const productionRequiredKeys = [
   "REQUIRE_TENANT_HEADER"
 ];
 
-const secretKeys = new Set(["DATABASE_MIGRATION_URL", "DATABASE_URL", "FAL_KEY", "OPENAI_API_KEY"]);
+const secretKeys = new Set([
+  "DATABASE_BACKUP_ENCRYPTION_KEY",
+  "DATABASE_BACKUP_URL",
+  "DATABASE_MIGRATION_URL",
+  "DATABASE_URL",
+  "FAL_KEY",
+  "OPENAI_API_KEY"
+]);
 const demoPublicIdentifiers = new Map([
   ["EXPO_PUBLIC_ENTERPRISE_ACTOR_ID", "user_001"],
   ["EXPO_PUBLIC_ENTERPRISE_TENANT_ID", "tenant_northview"]
@@ -320,6 +333,18 @@ function validateProductionPolicy(results, env, options) {
   );
   pushResult(
     results,
+    `${options.sourceName}-database-backup-url`,
+    `${options.sourceName} uses a production PostgreSQL backup URL`,
+    options.allowPlaceholders
+      ? isPlaceholder(env.DATABASE_BACKUP_URL ?? "")
+      : isPostgresUrl(env.DATABASE_BACKUP_URL ?? ""),
+    {
+      key: "DATABASE_BACKUP_URL",
+      placeholderAllowed: options.allowPlaceholders
+    }
+  );
+  pushResult(
+    results,
     `${options.sourceName}-database-ssl`,
     `${options.sourceName} requires TLS database connections`,
     boolIsEnabled(env.DATABASE_SSL ?? "") && boolIsEnabled(env.DATABASE_SSL_REJECT_UNAUTHORIZED ?? ""),
@@ -328,12 +353,13 @@ function validateProductionPolicy(results, env, options) {
     }
   );
 
-  const roleKeys = ["DB_RUNTIME_ROLE", "DB_MIGRATION_ROLE", "DB_OWNER_ROLE"];
+  const roleKeys = ["DB_RUNTIME_ROLE", "DB_MIGRATION_ROLE", "DB_OWNER_ROLE", "DB_BACKUP_ROLE"];
   const roleValues = Object.fromEntries(roleKeys.map((key) => [key, env[key]?.trim() ?? ""]));
   const invalidRoleNames = roleKeys.filter((key) => !isDatabaseRoleName(roleValues[key]));
   const uniqueRoles = new Set(roleKeys.map((key) => roleValues[key]));
   const databaseUrlUsername = postgresUrlUsername(env.DATABASE_URL ?? "");
   const migrationUrlUsername = postgresUrlUsername(env.DATABASE_MIGRATION_URL ?? "");
+  const backupUrlUsername = postgresUrlUsername(env.DATABASE_BACKUP_URL ?? "");
   const runtimeUrlMatches =
     options.allowPlaceholders && isPlaceholder(env.DATABASE_URL ?? "")
       ? true
@@ -342,6 +368,10 @@ function validateProductionPolicy(results, env, options) {
     options.allowPlaceholders && isPlaceholder(env.DATABASE_MIGRATION_URL ?? "")
       ? true
       : migrationUrlUsername === roleValues.DB_MIGRATION_ROLE;
+  const backupUrlMatches =
+    options.allowPlaceholders && isPlaceholder(env.DATABASE_BACKUP_URL ?? "")
+      ? true
+      : backupUrlUsername === roleValues.DB_BACKUP_ROLE;
 
   pushResult(
     results,
@@ -356,7 +386,7 @@ function validateProductionPolicy(results, env, options) {
   pushResult(
     results,
     `${options.sourceName}-database-role-separation`,
-    `${options.sourceName} separates runtime, migration, and owner database roles`,
+    `${options.sourceName} separates runtime, migration, owner, and backup database roles`,
     uniqueRoles.size === roleKeys.length,
     {
       roles: roleKeys
@@ -381,6 +411,17 @@ function validateProductionPolicy(results, env, options) {
     {
       keys: ["DATABASE_MIGRATION_URL", "DB_MIGRATION_ROLE"],
       migrationUrlUsername,
+      placeholderAllowed: options.allowPlaceholders
+    }
+  );
+  pushResult(
+    results,
+    `${options.sourceName}-database-backup-role-url`,
+    `${options.sourceName} binds DATABASE_BACKUP_URL to the backup database role`,
+    backupUrlMatches,
+    {
+      backupUrlUsername,
+      keys: ["DATABASE_BACKUP_URL", "DB_BACKUP_ROLE"],
       placeholderAllowed: options.allowPlaceholders
     }
   );

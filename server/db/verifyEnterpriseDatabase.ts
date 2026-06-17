@@ -70,7 +70,10 @@ const reportPath = path.join(rootDir, "work", "enterprise-database-readiness-rep
 const packageJsonPath = path.join(rootDir, "package.json");
 const databaseConfigPath = path.join(rootDir, "server", "db", "config.ts");
 const productionRoleBootstrapPath = path.join(rootDir, "server", "db", "production-role-bootstrap.sql");
+const logicalBackupScriptPath = path.join(rootDir, "scripts", "db", "create-logical-backup.mjs");
 const migrationRunnerPath = path.join(rootDir, "server", "db", "migrate.ts");
+const productionEnvExamplePath = path.join(rootDir, ".env.production.example");
+const enterprisePostgresFoundationPath = path.join(rootDir, "docs", "enterprise-postgres-foundation.md");
 const productionReadinessPath = path.join(
   rootDir,
   "scripts",
@@ -82,7 +85,10 @@ const expectedMigrationNamePattern = /^(\d{3})_[a-z0-9_]+\.sql$/;
 const databaseOperationsRunbook = {
   backupPolicy: "managed-postgres-pitr-plus-daily-logical-backup",
   evidence: {
+    backupRole: "digentra_backup",
     liveCommand: "npm run db:verify:live",
+    logicalBackupCommand: "npm run db:backup:encrypted",
+    logicalBackupScript: "scripts/db/create-logical-backup.mjs",
     productionGateCommand: "npm run verify:enterprise:postgres",
     reports: [
       "work/enterprise-database-readiness-report.json",
@@ -268,13 +274,17 @@ async function checkProductionRoleBootstrapContract(): Promise<ReadinessCheck> {
     "CREATE ROLE digentra_owner",
     "CREATE ROLE digentra_migrator",
     "CREATE ROLE digentra_app",
+    "CREATE ROLE digentra_backup",
     "ALTER ROLE digentra_migrator LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS",
     "ALTER ROLE digentra_app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS",
-    "GRANT CONNECT ON DATABASE digentra_classroom TO digentra_app, digentra_migrator",
+    "ALTER ROLE digentra_backup LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS",
+    "GRANT CONNECT ON DATABASE digentra_classroom TO digentra_app, digentra_migrator, digentra_backup",
     "REVOKE ALL ON DATABASE digentra_classroom FROM PUBLIC",
     "REVOKE CREATE ON SCHEMA public FROM PUBLIC",
     "GRANT digentra_owner TO digentra_migrator",
     "GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO digentra_app",
+    "GRANT SELECT ON ALL TABLES IN SCHEMA public TO digentra_backup",
+    "GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO digentra_backup",
     "ALTER DEFAULT PRIVILEGES FOR ROLE digentra_owner IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO digentra_app"
   ];
   const missingSqlFragments = requiredSqlFragments.filter(
@@ -307,7 +317,98 @@ async function checkProductionRoleBootstrapContract(): Promise<ReadinessCheck> {
     migrationRunnerUsesOwnerRole: true,
     migrationUrlSupported: true,
     roleBootstrapSql: databaseOperationsRunbook.evidence.roleBootstrapSql,
-    roles: ["digentra_app", "digentra_migrator", "digentra_owner"]
+    roles: ["digentra_app", "digentra_backup", "digentra_migrator", "digentra_owner"]
+  });
+}
+
+async function checkLogicalBackupContract(): Promise<ReadinessCheck> {
+  const [backupScriptSource, bootstrapSql, productionEnvSource, runbookSource] =
+    await Promise.all([
+      fs.readFile(logicalBackupScriptPath, "utf8"),
+      fs.readFile(productionRoleBootstrapPath, "utf8"),
+      fs.readFile(productionEnvExamplePath, "utf8"),
+      fs.readFile(enterprisePostgresFoundationPath, "utf8")
+    ]);
+  const scripts = await readPackageScripts();
+  const compactSql = bootstrapSql.replace(/\s+/g, " ").trim();
+  const backupScripts = {
+    "db:backup": scripts["db:backup"] ?? "",
+    "db:backup:encrypted": scripts["db:backup:encrypted"] ?? ""
+  };
+  const requiredScriptFragments = [
+    "pg_dump",
+    "--format=custom",
+    "DATABASE_BACKUP_URL",
+    "DATABASE_BACKUP_ENCRYPTION_KEY",
+    "DATABASE_BACKUP_DRIVER",
+    "requireDedicatedBackupUrl",
+    "aes-256-gcm",
+    "sha256",
+    "manifest",
+    "restoreDrillCommand"
+  ];
+  const requiredSqlFragments = [
+    "CREATE ROLE digentra_backup",
+    "ALTER ROLE digentra_backup LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS",
+    "GRANT CONNECT ON DATABASE digentra_classroom TO digentra_app, digentra_migrator, digentra_backup",
+    "GRANT SELECT ON ALL TABLES IN SCHEMA public TO digentra_backup",
+    "ALTER DEFAULT PRIVILEGES FOR ROLE digentra_owner IN SCHEMA public GRANT SELECT ON TABLES TO digentra_backup"
+  ];
+  const requiredEnvFragments = [
+    "DATABASE_BACKUP_URL",
+    "DATABASE_BACKUP_ENCRYPTION_KEY",
+    "DB_BACKUP_ROLE=\"digentra_backup\""
+  ];
+  const requiredRunbookFragments = [
+    "npm run db:backup:encrypted",
+    "DATABASE_BACKUP_URL",
+    "DATABASE_BACKUP_ENCRYPTION_KEY",
+    "digentra_backup"
+  ];
+  const missingBackupScripts = Object.entries(backupScripts)
+    .filter(([, script]) => !script.trim())
+    .map(([name]) => name);
+  const missingEncryptedTerms = ["--require-encryption"].filter(
+    (term) => !backupScripts["db:backup:encrypted"].includes(term)
+  );
+  const missingScriptFragments = requiredScriptFragments.filter(
+    (fragment) => !backupScriptSource.includes(fragment)
+  );
+  const missingSqlFragments = requiredSqlFragments.filter(
+    (fragment) => !compactSql.includes(fragment)
+  );
+  const missingEnvFragments = requiredEnvFragments.filter(
+    (fragment) => !productionEnvSource.includes(fragment)
+  );
+  const missingRunbookFragments = requiredRunbookFragments.filter(
+    (fragment) => !runbookSource.includes(fragment)
+  );
+
+  if (
+    missingBackupScripts.length ||
+    missingEncryptedTerms.length ||
+    missingScriptFragments.length ||
+    missingSqlFragments.length ||
+    missingEnvFragments.length ||
+    missingRunbookFragments.length
+  ) {
+    return failed("logical-backup-contract", {
+      missingBackupScripts,
+      missingEncryptedTerms,
+      missingEnvFragments,
+      missingRunbookFragments,
+      missingScriptFragments,
+      missingSqlFragments
+    });
+  }
+
+  return passed("logical-backup-contract", {
+    backupRole: databaseOperationsRunbook.evidence.backupRole,
+    encryptedBackupRequired: true,
+    logicalBackupCommand: databaseOperationsRunbook.evidence.logicalBackupCommand,
+    logicalBackupScript: databaseOperationsRunbook.evidence.logicalBackupScript,
+    manifestIncludesSha256: true,
+    pgDumpFormat: "custom"
   });
 }
 
@@ -320,6 +421,7 @@ async function checkDatabaseOperationsRunbook(
   const productionGateScript = scripts["verify:enterprise:postgres"] ?? "";
   const missingScripts = [
     databaseOperationsRunbook.evidence.liveCommand,
+    databaseOperationsRunbook.evidence.logicalBackupCommand,
     databaseOperationsRunbook.evidence.productionGateCommand
   ].filter((command) => {
     const scriptName = command.replace("npm run ", "");
@@ -367,8 +469,11 @@ async function checkDatabaseOperationsRunbook(
 
   return passed("database-operations-runbook", {
     backupPolicy: databaseOperationsRunbook.backupPolicy,
+    backupRole: databaseOperationsRunbook.evidence.backupRole,
     evidenceReports: databaseOperationsRunbook.evidence.reports,
     liveCommand: databaseOperationsRunbook.evidence.liveCommand,
+    logicalBackupCommand: databaseOperationsRunbook.evidence.logicalBackupCommand,
+    logicalBackupScript: databaseOperationsRunbook.evidence.logicalBackupScript,
     productionGateCommand: databaseOperationsRunbook.evidence.productionGateCommand,
     roleBootstrapSql: databaseOperationsRunbook.evidence.roleBootstrapSql,
     requiredProductionPostgresChecks:
@@ -597,6 +702,7 @@ export async function buildStaticDatabaseReadiness(): Promise<StaticDatabaseRead
       checkMigrationChecksums(migrations),
       await checkDatabaseOperationsRunbook(migrations),
       await checkProductionRoleBootstrapContract(),
+      await checkLogicalBackupContract(),
       checkConcurrentIndexSafety(migrations),
       checkRlsCoverage(migrations, tenantScopedTables),
       checkOperationalRecordCoverage(),

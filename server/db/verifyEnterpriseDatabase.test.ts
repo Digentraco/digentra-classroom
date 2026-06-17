@@ -14,7 +14,10 @@ describe("enterprise database readiness verifier", () => {
         expect.objectContaining({
           details: expect.objectContaining({
             backupPolicy: "managed-postgres-pitr-plus-daily-logical-backup",
+            backupRole: "digentra_backup",
             liveCommand: "npm run db:verify:live",
+            logicalBackupCommand: "npm run db:backup:encrypted",
+            logicalBackupScript: "scripts/db/create-logical-backup.mjs",
             productionGateCommand: "npm run verify:enterprise:postgres",
             roleBootstrapSql: "server/db/production-role-bootstrap.sql",
             requiredProductionPostgresChecks: expect.arrayContaining([
@@ -45,9 +48,26 @@ describe("enterprise database readiness verifier", () => {
             migrationRunnerUsesOwnerRole: true,
             migrationUrlSupported: true,
             roleBootstrapSql: "server/db/production-role-bootstrap.sql",
-            roles: expect.arrayContaining(["digentra_app", "digentra_migrator", "digentra_owner"])
+            roles: expect.arrayContaining([
+              "digentra_app",
+              "digentra_backup",
+              "digentra_migrator",
+              "digentra_owner"
+            ])
           }),
           name: "production-role-bootstrap-contract",
+          status: "passed"
+        }),
+        expect.objectContaining({
+          details: expect.objectContaining({
+            backupRole: "digentra_backup",
+            encryptedBackupRequired: true,
+            logicalBackupCommand: "npm run db:backup:encrypted",
+            logicalBackupScript: "scripts/db/create-logical-backup.mjs",
+            manifestIncludesSha256: true,
+            pgDumpFormat: "custom"
+          }),
+          name: "logical-backup-contract",
           status: "passed"
         }),
         expect.objectContaining({

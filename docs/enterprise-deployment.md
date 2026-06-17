@@ -39,9 +39,14 @@ Production deployments must satisfy `.env.production.example`:
 - `DATABASE_URL` supplied by the deployment secret manager
 - `DATABASE_MIGRATION_URL` supplied by the deployment secret manager for
   migration jobs only
+- `DATABASE_BACKUP_URL` supplied by the deployment secret manager for logical
+  backup jobs only
+- `DATABASE_BACKUP_ENCRYPTION_KEY` supplied by the deployment secret manager
 - `DATABASE_SSL=true` and `DATABASE_SSL_REJECT_UNAUTHORIZED=true`
-- `DB_RUNTIME_ROLE`, `DB_MIGRATION_ROLE`, and `DB_OWNER_ROLE` are distinct
-  PostgreSQL roles; `DATABASE_URL` must authenticate as `DB_RUNTIME_ROLE`
+- `DB_RUNTIME_ROLE`, `DB_MIGRATION_ROLE`, `DB_OWNER_ROLE`, and
+  `DB_BACKUP_ROLE` are distinct PostgreSQL roles; `DATABASE_URL` must
+  authenticate as `DB_RUNTIME_ROLE`, `DATABASE_MIGRATION_URL` as
+  `DB_MIGRATION_ROLE`, and `DATABASE_BACKUP_URL` as `DB_BACKUP_ROLE`
 - `OPENAI_API_KEY` and `FAL_KEY` supplied by the deployment secret manager
 - `AI_PROVIDER_ORDER=openai,fal`
 - `AI_DEFAULT_TEXT_PROVIDER=openai`
@@ -70,8 +75,12 @@ Production deployments must satisfy `.env.production.example`:
   the live database role check requires the connected runtime role to match
   `DB_RUNTIME_ROLE` and to be non-superuser, non-`BYPASSRLS`, non-`CREATEROLE`,
   and not an owner of tenant-scoped tables without forced RLS.
+- `DATABASE_BACKUP_URL=postgres://... DATABASE_BACKUP_ENCRYPTION_KEY=... npm run db:backup:encrypted`
+  creates the encrypted logical backup artifact and manifest expected before a
+  production release promotion.
 - `server/db/production-role-bootstrap.sql` is the idempotent PostgreSQL role and
-  grant runbook for `DB_OWNER_ROLE`, `DB_MIGRATION_ROLE`, and `DB_RUNTIME_ROLE`.
+  grant runbook for `DB_OWNER_ROLE`, `DB_MIGRATION_ROLE`, `DB_RUNTIME_ROLE`, and
+  `DB_BACKUP_ROLE`.
 - `npm run smoke:enterprise-config` proves production boot fails for unsafe
   config, validates CORS/security headers, and verifies demo-session bootstrap is
   blocked in production.

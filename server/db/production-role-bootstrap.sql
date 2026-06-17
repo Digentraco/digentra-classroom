@@ -4,6 +4,7 @@
 -- after schema changes when grants need to be reconciled. The application must
 -- connect with digentra_app through DATABASE_URL. Migrations connect with
 -- digentra_migrator through DATABASE_MIGRATION_URL and SET ROLE digentra_owner.
+-- Logical backups connect with digentra_backup through DATABASE_BACKUP_URL.
 
 BEGIN;
 
@@ -41,6 +42,16 @@ BEGIN
       NOINHERIT
       NOBYPASSRLS;
   END IF;
+
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'digentra_backup') THEN
+    CREATE ROLE digentra_backup
+      LOGIN
+      NOSUPERUSER
+      NOCREATEDB
+      NOCREATEROLE
+      NOINHERIT
+      NOBYPASSRLS;
+  END IF;
 END
 $$;
 
@@ -68,8 +79,16 @@ ALTER ROLE digentra_app
   NOINHERIT
   NOBYPASSRLS;
 
-GRANT CONNECT ON DATABASE digentra_classroom TO digentra_app, digentra_migrator;
-GRANT USAGE ON SCHEMA public TO digentra_app, digentra_migrator;
+ALTER ROLE digentra_backup
+  LOGIN
+  NOSUPERUSER
+  NOCREATEDB
+  NOCREATEROLE
+  NOINHERIT
+  NOBYPASSRLS;
+
+GRANT CONNECT ON DATABASE digentra_classroom TO digentra_app, digentra_migrator, digentra_backup;
+GRANT USAGE ON SCHEMA public TO digentra_app, digentra_migrator, digentra_backup;
 GRANT CREATE ON SCHEMA public TO digentra_owner;
 GRANT digentra_owner TO digentra_migrator;
 
@@ -113,6 +132,8 @@ $$;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO digentra_app;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO digentra_app;
 GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO digentra_app;
+GRANT SELECT ON ALL TABLES IN SCHEMA public TO digentra_backup;
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO digentra_backup;
 
 ALTER DEFAULT PRIVILEGES FOR ROLE digentra_owner IN SCHEMA public
   GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO digentra_app;
@@ -120,5 +141,9 @@ ALTER DEFAULT PRIVILEGES FOR ROLE digentra_owner IN SCHEMA public
   GRANT USAGE, SELECT ON SEQUENCES TO digentra_app;
 ALTER DEFAULT PRIVILEGES FOR ROLE digentra_owner IN SCHEMA public
   GRANT EXECUTE ON FUNCTIONS TO digentra_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE digentra_owner IN SCHEMA public
+  GRANT SELECT ON TABLES TO digentra_backup;
+ALTER DEFAULT PRIVILEGES FOR ROLE digentra_owner IN SCHEMA public
+  GRANT USAGE, SELECT ON SEQUENCES TO digentra_backup;
 
 COMMIT;

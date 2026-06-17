@@ -1,0 +1,289 @@
+import { createCipheriv, createHash, randomBytes } from "node:crypto";
+import { createReadStream, createWriteStream } from "node:fs";
+import fs from "node:fs/promises";
+import { pipeline } from "node:stream/promises";
+import { spawn } from "node:child_process";
+import path from "node:path";
+
+const rootDir = process.cwd();
+const defaultOutputDir = path.join(rootDir, "work", "database-backups");
+const productionMode = process.env.APP_ENV === "production" || process.env.NODE_ENV === "production";
+
+function parseArgs() {
+  const args = {
+    driver: process.env.DATABASE_BACKUP_DRIVER || "auto",
+    keepPlaintext: false,
+    outputDir: defaultOutputDir,
+    requireEncryption: productionMode
+  };
+
+  for (const arg of process.argv.slice(2)) {
+    if (arg === "--keep-plaintext") {
+      args.keepPlaintext = true;
+    } else if (arg === "--require-encryption") {
+      args.requireEncryption = true;
+    } else if (arg === "--no-require-encryption") {
+      args.requireEncryption = false;
+    } else if (arg.startsWith("--driver=")) {
+      args.driver = arg.slice("--driver=".length);
+    } else if (arg.startsWith("--output-dir=")) {
+      args.outputDir = path.resolve(rootDir, arg.slice("--output-dir=".length));
+    }
+  }
+
+  return args;
+}
+
+function databaseUrl(options = {}) {
+  const backupUrl = process.env.DATABASE_BACKUP_URL?.trim();
+  const value =
+    backupUrl ||
+    process.env.DATABASE_MIGRATION_URL?.trim() ||
+    process.env.DATABASE_URL?.trim();
+
+  if (options.requireDedicatedBackupUrl && !backupUrl) {
+    throw new Error("DATABASE_BACKUP_URL is required for production or encrypted logical backups.");
+  }
+
+  if (!value) {
+    throw new Error("DATABASE_BACKUP_URL or DATABASE_URL is required for logical backups.");
+  }
+
+  return value;
+}
+
+function databaseSummary(urlValue) {
+  const parsed = new URL(urlValue);
+
+  return {
+    database: parsed.pathname.replace(/^\//, ""),
+    host: parsed.hostname,
+    port: parsed.port || undefined,
+    username: decodeURIComponent(parsed.username || "")
+  };
+}
+
+function backupCommand(driver, urlValue) {
+  const pgDumpArgs = [
+    "--format=custom",
+    "--no-owner",
+    "--no-privileges",
+    "--verbose",
+    "--dbname",
+    urlValue
+  ];
+
+  if (driver === "docker") {
+    return {
+      args: ["compose", "exec", "-T", "postgres", "pg_dump", ...pgDumpArgs],
+      command: "docker",
+      driver
+    };
+  }
+
+  if (driver === "pg_dump") {
+    return {
+      args: pgDumpArgs,
+      command: "pg_dump",
+      driver
+    };
+  }
+
+  throw new Error(`Unsupported DATABASE_BACKUP_DRIVER "${driver}". Use auto, docker, or pg_dump.`);
+}
+
+function canRun(command, args) {
+  return new Promise((resolve) => {
+    const child = spawn(command, args, {
+      cwd: rootDir,
+      stdio: "ignore"
+    });
+
+    child.on("error", () => resolve(false));
+    child.on("close", (code) => resolve(code === 0));
+  });
+}
+
+async function resolveDriver(requestedDriver) {
+  if (requestedDriver !== "auto") {
+    return requestedDriver;
+  }
+
+  if (await canRun("docker", ["compose", "exec", "-T", "postgres", "pg_dump", "--version"])) {
+    return "docker";
+  }
+
+  if (await canRun("pg_dump", ["--version"])) {
+    return "pg_dump";
+  }
+
+  throw new Error("Neither docker compose pg_dump nor local pg_dump is available.");
+}
+
+function runBackupToFile(commandSpec, outputPath) {
+  return new Promise((resolve, reject) => {
+    const output = createWriteStream(outputPath, { flags: "wx" });
+    const child = spawn(commandSpec.command, commandSpec.args, {
+      cwd: rootDir,
+      stdio: ["ignore", "pipe", "pipe"]
+    });
+    let stderr = "";
+    let childCode;
+    let outputFinished = false;
+    let settled = false;
+
+    const fail = (error) => {
+      if (!settled) {
+        settled = true;
+        reject(error);
+      }
+    };
+    const finishIfReady = () => {
+      if (!settled && childCode === 0 && outputFinished) {
+        settled = true;
+        resolve(stderr);
+      }
+    };
+
+    child.stderr.on("data", (chunk) => {
+      stderr += chunk.toString();
+    });
+    child.on("error", fail);
+    output.on("error", fail);
+    child.stdout.pipe(output);
+    child.on("close", (code) => {
+      childCode = code;
+
+      if (code !== 0) {
+        fail(new Error(`pg_dump exited with code ${code}.\n${stderr}`));
+      }
+
+      finishIfReady();
+    });
+    output.on("finish", () => {
+      outputFinished = true;
+      finishIfReady();
+    });
+  });
+}
+
+async function fileDigest(filePath) {
+  const hash = createHash("sha256");
+  let byteSize = 0;
+
+  for await (const chunk of createReadStream(filePath)) {
+    byteSize += chunk.length;
+    hash.update(chunk);
+  }
+
+  return {
+    byteSize,
+    sha256: hash.digest("hex")
+  };
+}
+
+function deriveEncryptionKey(secret) {
+  return createHash("sha256").update(secret).digest();
+}
+
+async function encryptFile(inputPath, outputPath, secret) {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", deriveEncryptionKey(secret), iv);
+
+  await pipeline(createReadStream(inputPath), cipher, createWriteStream(outputPath, { flags: "wx" }));
+
+  return {
+    algorithm: "aes-256-gcm",
+    authTag: cipher.getAuthTag().toString("base64"),
+    iv: iv.toString("base64")
+  };
+}
+
+async function main() {
+  const args = parseArgs();
+  const encryptionKey = process.env.DATABASE_BACKUP_ENCRYPTION_KEY?.trim();
+
+  if (args.requireEncryption && !encryptionKey) {
+    throw new Error("DATABASE_BACKUP_ENCRYPTION_KEY is required for encrypted logical backups.");
+  }
+
+  if (productionMode && args.keepPlaintext) {
+    throw new Error("--keep-plaintext is not allowed in production backup mode.");
+  }
+
+  await fs.mkdir(args.outputDir, { recursive: true });
+
+  const urlValue = databaseUrl({ requireDedicatedBackupUrl: productionMode || args.requireEncryption });
+  const driver = await resolveDriver(args.driver);
+  const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
+  const baseName = `digentra-classroom-${timestamp}`;
+  const dumpPath = path.join(args.outputDir, `${baseName}.dump`);
+  const encryptedPath = `${dumpPath}.enc`;
+  const manifestPath = path.join(args.outputDir, `${baseName}.manifest.json`);
+  const commandSpec = backupCommand(driver, urlValue);
+  const stderr = await runBackupToFile(commandSpec, dumpPath);
+  const dumpDigest = await fileDigest(dumpPath);
+  let encryption;
+  let encryptedDigest;
+
+  if (encryptionKey) {
+    encryption = await encryptFile(dumpPath, encryptedPath, encryptionKey);
+    encryptedDigest = await fileDigest(encryptedPath);
+
+    if (!args.keepPlaintext) {
+      await fs.rm(dumpPath, { force: true });
+    }
+  }
+
+  const summary = databaseSummary(urlValue);
+  const manifest = {
+    backupPolicy: "managed-postgres-pitr-plus-daily-logical-backup",
+    command: {
+      driver,
+      stderrExcerpt: stderr.split(/\r?\n/).filter(Boolean).slice(-10)
+    },
+    createdAt: new Date().toISOString(),
+    database: summary,
+    files: {
+      dump: args.keepPlaintext || !encryptionKey
+        ? {
+            byteSize: dumpDigest.byteSize,
+            path: path.relative(rootDir, dumpPath),
+            sha256: dumpDigest.sha256
+          }
+        : undefined,
+      encryptedDump: encryptedDigest
+        ? {
+            byteSize: encryptedDigest.byteSize,
+            encryption,
+            path: path.relative(rootDir, encryptedPath),
+            sha256: encryptedDigest.sha256
+          }
+        : undefined
+    },
+    restoreDrillCommand:
+      "pg_restore --list <backup.dump> && restore into an isolated database before promotion",
+    rpoMinutes: 15,
+    rtoMinutes: 30
+  };
+
+  await fs.writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
+
+  console.log(
+    JSON.stringify(
+      {
+        ok: true,
+        manifestPath,
+        encrypted: Boolean(encryptedDigest),
+        dumpPath: args.keepPlaintext || !encryptionKey ? dumpPath : undefined
+      },
+      null,
+      2
+    )
+  );
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});
