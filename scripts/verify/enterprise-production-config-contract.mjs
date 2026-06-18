@@ -11,6 +11,12 @@ const runtimeBackendPath = path.join(
   "enterprise",
   "enterpriseRuntimeBackend.ts"
 );
+const stateStorePath = path.join(
+  rootDir,
+  "server",
+  "enterprise",
+  "enterpriseStateStore.ts"
+);
 const checkCurrentEnv = process.argv.includes("--current-env");
 
 const requiredDocumentedKeys = [
@@ -976,6 +982,29 @@ async function validateRuntimeBackendGuard(results) {
   );
 }
 
+async function validateStateStoreBackendGuard(results) {
+  const source = await fs.readFile(stateStorePath, "utf8");
+  const requiredTokens = [
+    "resolveEnterpriseStateBackend",
+    "EnterpriseRuntimeEnvironment",
+    "environment = process.env",
+    "assertFileStateBackendAllowed",
+    "assertFileStateBackendAllowed();"
+  ];
+  const missingTokens = requiredTokens.filter((token) => !source.includes(token));
+
+  pushResult(
+    results,
+    "state-store-postgres-authority-guard",
+    "File state store cannot bypass enterprise production PostgreSQL authority",
+    missingTokens.length === 0,
+    {
+      file: "server/enterprise/enterpriseStateStore.ts",
+      missingTokens
+    }
+  );
+}
+
 async function main() {
   const results = [];
   const localExample = await readEnvFile(localExamplePath);
@@ -984,6 +1013,7 @@ async function main() {
   validateLocalExample(results, localExample);
   validateNoPublicSecrets(results, localExample, "local-example");
   await validateRuntimeBackendGuard(results);
+  await validateStateStoreBackendGuard(results);
 
   if (checkCurrentEnv) {
     validateProductionPolicy(results, process.env, {

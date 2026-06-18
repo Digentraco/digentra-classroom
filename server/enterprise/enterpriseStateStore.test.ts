@@ -14,6 +14,7 @@ import {
   createEnterpriseStateStore,
   type EnterpriseStateFile
 } from "./enterpriseStateStore";
+import type { EnterpriseRuntimeEnvironment } from "./enterpriseRuntimeBackend";
 
 function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
@@ -35,9 +36,13 @@ function normalizeState(state: EnterpriseStateFile): EnterpriseStateFile {
   };
 }
 
-function createTestStore(stateFilePath: string) {
+function createTestStore(
+  stateFilePath: string,
+  environment?: EnterpriseRuntimeEnvironment
+) {
   return createEnterpriseStateStore({
     createInitialState,
+    environment,
     normalizeLoadedState: normalizeState,
     normalizeUpdatedState: normalizeState,
     stateFilePath
@@ -68,6 +73,38 @@ async function createStateFilePath() {
 }
 
 describe("enterprise state store", () => {
+  it("fails closed before using file-backed state as production authority", async () => {
+    const stateFilePath = await createStateFilePath();
+    const store = createTestStore(stateFilePath, {
+      APP_ENV: "production",
+      ENTERPRISE_STATE_BACKEND: "file"
+    });
+
+    await expect(store.loadState()).rejects.toThrow(
+      "ENTERPRISE_STATE_BACKEND must be \"postgres\""
+    );
+    await expect(store.updateState((state) => state)).rejects.toThrow(
+      "ENTERPRISE_STATE_BACKEND must be \"postgres\""
+    );
+  });
+
+  it("allows the local state store as a seed/import bridge under PostgreSQL production authority", async () => {
+    const stateFilePath = await createStateFilePath();
+    const store = createTestStore(stateFilePath, {
+      APP_ENV: "production",
+      ENTERPRISE_STATE_BACKEND: "postgres"
+    });
+
+    const loadedState = await store.loadState();
+    const updatedState = await store.updateState((state) => ({
+      ...state,
+      auditLog: [createAuditEntry(30, "report.export.requested"), ...state.auditLog]
+    }));
+
+    expect(loadedState.snapshot.tenant.id).toBe(enterpriseSnapshot.tenant.id);
+    expect(updatedState.auditLog).toHaveLength(1);
+  });
+
   it("recovers from a backup when the primary state JSON is corrupt", async () => {
     const stateFilePath = await createStateFilePath();
     const store = createTestStore(stateFilePath);

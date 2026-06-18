@@ -83,6 +83,9 @@ in normal PostgreSQL first.
   `CLOUDFLARE_ENV=production`, or a Cloudflare production deploy attempts to use
   `ENTERPRISE_STATE_BACKEND=file`; mirror paths are transition import/sync
   bridges, not a production source of truth.
+- The file-backed state store also checks the same backend authority before
+  `loadState` or `updateState`, so direct local-state access cannot bypass the
+  production PostgreSQL requirement.
 - Tenant admin mutations for workspace mode, plan, branding, export policy, and
   security policy mirror their resulting snapshot into PostgreSQL when the
   Postgres backend is enabled.

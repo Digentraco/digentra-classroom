@@ -13,6 +13,10 @@ import {
   readStateFileBackup
 } from "./stateFileBackup";
 import { withFileLock } from "./stateFileLock";
+import {
+  resolveEnterpriseStateBackend,
+  type EnterpriseRuntimeEnvironment
+} from "./enterpriseRuntimeBackend";
 
 export type { EnterpriseStateFile } from "./enterpriseStateTypes";
 
@@ -25,6 +29,7 @@ export interface EnterpriseStateStore {
 
 interface EnterpriseStateStoreOptions {
   createInitialState: () => EnterpriseStateFile;
+  environment?: EnterpriseRuntimeEnvironment;
   normalizeLoadedState: (state: EnterpriseStateFile) => EnterpriseStateFile;
   normalizeUpdatedState?: (state: EnterpriseStateFile) => EnterpriseStateFile;
   sanitizeState?: (state: EnterpriseStateFile) => EnterpriseStateFile;
@@ -52,6 +57,7 @@ function asReadError(error: unknown): EnterpriseRepositoryError {
 
 export function createEnterpriseStateStore({
   createInitialState,
+  environment = process.env,
   normalizeLoadedState,
   normalizeUpdatedState = normalizeLoadedState,
   sanitizeState,
@@ -60,6 +66,10 @@ export function createEnterpriseStateStore({
   let stateCache: EnterpriseStateFile | null = null;
   let stateCacheMtimeMs: number | null = null;
   let stateMutationQueue: Promise<unknown> = Promise.resolve();
+
+  function assertFileStateBackendAllowed(): void {
+    resolveEnterpriseStateBackend(undefined, environment);
+  }
 
   async function persistStateUnlocked(
     state: EnterpriseStateFile,
@@ -115,6 +125,8 @@ export function createEnterpriseStateStore({
   async function loadState(
     options: { bypassCache?: boolean } = {}
   ): Promise<EnterpriseStateFile> {
+    assertFileStateBackendAllowed();
+
     if (stateCache && !options.bypassCache) {
       try {
         const stat = await fs.stat(stateFilePath);
@@ -172,6 +184,8 @@ export function createEnterpriseStateStore({
   async function updateState(
     mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
   ): Promise<EnterpriseStateFile> {
+    assertFileStateBackendAllowed();
+
     const operation = stateMutationQueue.then(async () => {
       return withFileLock(stateFilePath, async () => {
         stateCache = null;
