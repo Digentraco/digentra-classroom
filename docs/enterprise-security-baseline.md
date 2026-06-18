@@ -121,7 +121,7 @@ protocol before selecting the next enterprise slice:
 | `495b6b1` | Backend launch SLA monitor timeout enforcement | Added server-side launch SLA monitor timeout, failed digest evidence, and 503 route handling. |
 | `69279dd` | Web SSO callback account persistence | Added production IdP callback and error screens plus multi-tenant account picker persistence. |
 | `1beec7b` | Web SSO step-up access review handoff | Added production IdP step-up/MFA recovery states and account access review handoff coverage. |
-| `pending` | Web IdP device trust access review evidence | Added IdP device-trust and session re-auth policy evidence plus access review evidence export handoff coverage. |
+| `a94c361` | Web IdP device trust access review evidence | Added IdP device-trust and session re-auth policy evidence plus access review evidence export handoff coverage. |
 
 ## Release Gates
 
