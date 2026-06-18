@@ -87,6 +87,7 @@ const sourceContracts = [
           "CI_DB_RESTORE_PASSWORD",
           "DATABASE_URL",
           "DATABASE_BACKUP_URL",
+          "DATABASE_BACKUP_ENCRYPTION_KEY",
           "DATABASE_MIGRATION_URL",
           "DATABASE_RESTORE_URL",
           "DATABASE_ROLE_DRILL_URL",

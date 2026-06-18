@@ -284,16 +284,30 @@ async function createLocalBackup(args) {
 
   await fs.mkdir(args.backupOutputDir, { recursive: true });
 
-  const result = await runCommand(process.execPath, [
+  const backupArgs = [
     "scripts/db/create-logical-backup.mjs",
-    "--keep-plaintext",
-    "--no-require-encryption",
     `--output-dir=${args.backupOutputDir}`
-  ]);
+  ];
+
+  if (args.requireEncryptedBackup) {
+    backupArgs.push("--require-encryption");
+  } else {
+    backupArgs.push("--keep-plaintext", "--no-require-encryption");
+  }
+
+  const result = await runCommand(process.execPath, backupArgs);
   const parsed = parseLastJsonObject(result.stdout);
 
-  if (!parsed?.dumpPath || !parsed?.manifestPath) {
-    throw new Error("Logical backup creation did not return dumpPath and manifestPath.");
+  if (!parsed?.manifestPath) {
+    throw new Error("Logical backup creation did not return a manifestPath.");
+  }
+
+  if (args.requireEncryptedBackup) {
+    return resolveBackupFromManifest(parsed.manifestPath, args.outputDir);
+  }
+
+  if (!parsed.dumpPath) {
+    throw new Error("Plaintext logical backup creation did not return dumpPath.");
   }
 
   return {

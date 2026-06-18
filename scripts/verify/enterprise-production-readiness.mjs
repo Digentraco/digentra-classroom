@@ -10,6 +10,7 @@ const includePostgres =
   process.argv.includes("--include-postgres") || process.argv.includes("--postgres-live");
 
 const staticDatabaseContractEnv = {
+  DATABASE_BACKUP_ENCRYPTION_KEY: "",
   DATABASE_BACKUP_URL: "",
   DATABASE_MIGRATION_URL: "",
   DATABASE_RESTORE_URL: "",
@@ -265,7 +266,7 @@ const postgresChecks = [
     title: "Live PostgreSQL migration, restore, and import readiness"
   },
   {
-    command: ["run", "db:restore-drill"],
+    command: ["run", "db:restore-drill", "--", "--require-encrypted-backup"],
     env: postgresCheckEnv,
     name: "enterprise-db-logical-restore-drill",
     required: true,
@@ -416,6 +417,7 @@ function runCheck(check) {
 function createEnvironmentCheckResult() {
   const hasDatabaseUrl = Boolean(process.env.DATABASE_URL?.trim());
   const hasBackupUrl = Boolean(process.env.DATABASE_BACKUP_URL?.trim());
+  const hasBackupEncryptionKey = Boolean(process.env.DATABASE_BACKUP_ENCRYPTION_KEY?.trim());
   const hasRestoreUrl = Boolean(process.env.DATABASE_RESTORE_URL?.trim());
   const hasRoleDrillUrl = Boolean(process.env.DATABASE_ROLE_DRILL_URL?.trim());
   const requiresRoleDrill = ["1", "true", "yes", "require", "required"].includes(
@@ -424,18 +426,19 @@ function createEnvironmentCheckResult() {
   const missing = [
     hasDatabaseUrl ? undefined : "DATABASE_URL",
     hasBackupUrl ? undefined : "DATABASE_BACKUP_URL",
+    hasBackupEncryptionKey ? undefined : "DATABASE_BACKUP_ENCRYPTION_KEY",
     hasRestoreUrl ? undefined : "DATABASE_RESTORE_URL",
     hasRoleDrillUrl ? undefined : "DATABASE_ROLE_DRILL_URL",
     requiresRoleDrill ? undefined : "REQUIRE_DB_ROLE_DRILL"
   ].filter(Boolean);
 
   return {
-    command: "DATABASE_URL=<set> DATABASE_BACKUP_URL=<set> DATABASE_RESTORE_URL=<set> DATABASE_ROLE_DRILL_URL=<set> REQUIRE_DB_ROLE_DRILL=true npm run verify:enterprise:postgres",
+    command: "DATABASE_URL=<set> DATABASE_BACKUP_URL=<set> DATABASE_BACKUP_ENCRYPTION_KEY=<secret> DATABASE_RESTORE_URL=<set> DATABASE_ROLE_DRILL_URL=<set> REQUIRE_DB_ROLE_DRILL=true npm run verify:enterprise:postgres",
     durationMs: 0,
     name: "postgres-live-env",
     reason: missing.length
       ? `${missing.join(", ")} required for live PostgreSQL readiness checks.`
-      : "PostgreSQL runtime, backup, restore, and role-drill URLs are configured for live readiness checks.",
+      : "PostgreSQL runtime, encrypted backup, restore, and role-drill URLs are configured for live readiness checks.",
     required: true,
     status: missing.length === 0 ? "passed" : "failed",
     title: "PostgreSQL live readiness environment"

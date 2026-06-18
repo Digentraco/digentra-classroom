@@ -37,6 +37,7 @@ describe("enterprise database readiness verifier", () => {
             logicalRestoreDrillCommand: "npm run db:restore-drill",
             logicalRestoreDrillScript: "scripts/db/run-logical-restore-drill.mjs",
             productionGateCommand: "npm run verify:enterprise:postgres",
+            encryptedRestoreDrillFlag: "--require-encrypted-backup",
             roleBootstrapSql: "server/db/production-role-bootstrap.sql",
             roleDrillRequireEnv: "REQUIRE_DB_ROLE_DRILL",
             roleDrillUrlEnv: "DATABASE_ROLE_DRILL_URL",
@@ -106,6 +107,7 @@ describe("enterprise database readiness verifier", () => {
             logicalRestoreDrillCommand: "npm run db:restore-drill",
             logicalRestoreDrillScript: "scripts/db/run-logical-restore-drill.mjs",
             pgRestoreSingleTransaction: true,
+            encryptedRestoreDrillFlag: "--require-encrypted-backup",
             restoreRole: "digentra_restore"
           }),
           name: "logical-restore-drill-contract",

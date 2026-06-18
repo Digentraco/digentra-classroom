@@ -180,6 +180,7 @@ const databaseOperationsRunbook = {
       "work/enterprise-production-readiness-report.json"
     ],
     roleBootstrapSql: "server/db/production-role-bootstrap.sql",
+    encryptedRestoreDrillFlag: "--require-encrypted-backup",
     restoreRole: "digentra_restore",
     roleDrillRequireEnv: "REQUIRE_DB_ROLE_DRILL",
     roleDrillUrlEnv: "DATABASE_ROLE_DRILL_URL",
@@ -607,6 +608,9 @@ async function checkLogicalRestoreDrillContract(): Promise<ReadinessCheck> {
     "DATABASE_RESTORE_URL",
     "DATABASE_RESTORE_DRIVER",
     "DATABASE_BACKUP_ENCRYPTION_KEY",
+    "--require-encryption",
+    "manifest-encrypted-dump",
+    "temporaryPlaintextDeleted",
     "--single-transaction",
     "--exit-on-error",
     "enterprise_schema_migrations",
@@ -630,7 +634,9 @@ async function checkLogicalRestoreDrillContract(): Promise<ReadinessCheck> {
   ];
   const requiredReadinessFragments = [
     "enterprise-db-logical-restore-drill",
-    "db:restore-drill"
+    "db:restore-drill",
+    "DATABASE_BACKUP_ENCRYPTION_KEY",
+    databaseOperationsRunbook.evidence.encryptedRestoreDrillFlag
   ];
   const missingRestoreScript = restoreScript.trim() ? [] : ["db:restore-drill"];
   const missingRestoreTerms = ["--create-backup"].filter((term) => !restoreScript.includes(term));
@@ -672,6 +678,7 @@ async function checkLogicalRestoreDrillContract(): Promise<ReadinessCheck> {
 
   return passed("logical-restore-drill-contract", {
     disposableDatabaseRequired: true,
+    encryptedRestoreDrillFlag: databaseOperationsRunbook.evidence.encryptedRestoreDrillFlag,
     logicalRestoreDrillCommand: databaseOperationsRunbook.evidence.logicalRestoreDrillCommand,
     logicalRestoreDrillScript: databaseOperationsRunbook.evidence.logicalRestoreDrillScript,
     pgRestoreSingleTransaction: true,
@@ -965,6 +972,10 @@ async function checkDatabaseOperationsRunbook(
     databaseOperationsRunbook.evidence.requiredProductionPostgresChecks.filter(
       (checkName) => !productionReadinessSource.includes(checkName)
     );
+  const missingEncryptedRestoreDrillFragments = [
+    "DATABASE_BACKUP_ENCRYPTION_KEY",
+    databaseOperationsRunbook.evidence.encryptedRestoreDrillFlag
+  ].filter((fragment) => !productionReadinessSource.includes(fragment));
   const missingRoleDrillFragments = [
     databaseOperationsRunbook.evidence.roleDrillRequireEnv,
     databaseOperationsRunbook.evidence.roleDrillUrlEnv,
@@ -990,6 +1001,7 @@ async function checkDatabaseOperationsRunbook(
     missingLiveFlags.length ||
     missingLiveChecks.length ||
     missingProductionGateTerms.length ||
+    missingEncryptedRestoreDrillFragments.length ||
     missingProductionPostgresChecks.length ||
     missingProductionRoleDrillFragments.length ||
     missingRoleDrillFragments.length ||
@@ -1002,6 +1014,7 @@ async function checkDatabaseOperationsRunbook(
       missingLiveChecks,
       missingLiveFlags,
       missingProductionGateTerms,
+      missingEncryptedRestoreDrillFragments,
       missingProductionPostgresChecks,
       missingProductionRoleDrillFragments,
       missingRoleDrillFragments,
@@ -1031,6 +1044,7 @@ async function checkDatabaseOperationsRunbook(
     logicalRestoreDrillCommand: databaseOperationsRunbook.evidence.logicalRestoreDrillCommand,
     logicalRestoreDrillScript: databaseOperationsRunbook.evidence.logicalRestoreDrillScript,
     productionGateCommand: databaseOperationsRunbook.evidence.productionGateCommand,
+    encryptedRestoreDrillFlag: databaseOperationsRunbook.evidence.encryptedRestoreDrillFlag,
     roleBootstrapSql: databaseOperationsRunbook.evidence.roleBootstrapSql,
     roleDrillRequireEnv: databaseOperationsRunbook.evidence.roleDrillRequireEnv,
     roleDrillUrlEnv: databaseOperationsRunbook.evidence.roleDrillUrlEnv,
