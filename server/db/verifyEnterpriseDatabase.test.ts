@@ -74,6 +74,7 @@ describe("enterprise database readiness verifier", () => {
               "live-production-grant-drift",
               "disposable-production-role-drill",
               "database-observability-snapshot",
+              "audit-log-append-only-postgres",
               "data-governance-lifecycle-postgres",
               "operational-record-payload-digest-postgres",
               "critical-tenant-query-performance-postgres"
@@ -183,6 +184,16 @@ describe("enterprise database readiness verifier", () => {
             rollbackOnlyLiveGate: "operational-record-payload-digest-postgres"
           }),
           name: "operational-record-payload-integrity-contract",
+          status: "passed"
+        }),
+        expect.objectContaining({
+          details: expect.objectContaining({
+            rollbackOnlyLiveGate: "audit-log-append-only-postgres",
+            sourceConflictPolicy: "insert-only-do-nothing",
+            table: "enterprise_audit_log",
+            trigger: "enterprise_audit_log_append_only"
+          }),
+          name: "audit-log-append-only-contract",
           status: "passed"
         }),
         expect.objectContaining({

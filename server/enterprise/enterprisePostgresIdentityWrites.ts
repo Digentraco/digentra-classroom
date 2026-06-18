@@ -668,12 +668,7 @@ async function syncAuditLog(
           (SELECT id FROM enterprise_users WHERE tenant_id = $2 AND external_key = $3 AND deleted_at IS NULL LIMIT 1),
           $4, $5, $6, $7, $8::inet, $9, $10, $11, $12, $13
         )
-        ON CONFLICT (id) DO UPDATE SET
-          actor_user_id = EXCLUDED.actor_user_id,
-          request_id = EXCLUDED.request_id,
-          metadata = EXCLUDED.metadata,
-          previous_hash = EXCLUDED.previous_hash,
-          hash = EXCLUDED.hash
+        ON CONFLICT (id) DO NOTHING
       `,
       [
         auditUuid(entry.id),

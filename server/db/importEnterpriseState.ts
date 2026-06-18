@@ -920,10 +920,7 @@ async function importAuditLog(
           ip_address, user_agent, metadata, previous_hash, hash, created_at
         )
         VALUES ($1, $2, $3, $4, $5, $6, $7, $8::inet, $9, $10, $11, $12, $13)
-        ON CONFLICT (id) DO UPDATE SET
-          metadata = EXCLUDED.metadata,
-          previous_hash = EXCLUDED.previous_hash,
-          hash = EXCLUDED.hash
+        ON CONFLICT (id) DO NOTHING
       `,
       [
         auditUuid(entry.id),

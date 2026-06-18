@@ -437,6 +437,14 @@ The first migration creates:
 - policy decisions
 - hash-chain audit log
 
+Migration `024_audit_log_append_only.sql` makes the hash-chain audit log
+append-only at the database boundary. The `enterprise_audit_log_append_only`
+trigger allows idempotent no-op upserts but blocks any changed update or delete
+against `enterprise_audit_log`. The live release gate
+`audit-log-append-only-postgres` inserts a rollback-only verifier row, confirms a
+no-op update is still safe for import idempotency, and proves tampering updates
+and deletes fail closed before promotion.
+
 The second migration adds identity and roster extension tables:
 
 - classrooms

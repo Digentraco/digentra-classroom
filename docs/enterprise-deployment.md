@@ -229,6 +229,11 @@ Production deployments must satisfy `.env.production.example`:
   `enterprise_operational_records_payload_sha256_idx` index supports forensic
   lookup, and PostgreSQL read-model hydration rejects digest mismatches before
   returning trust, continuity, procurement, incident, or AI evidence.
+- The hash-chain audit log is an append-only audit log in PostgreSQL. The
+  `enterprise_audit_log_append_only` trigger rejects changed updates and deletes
+  while permitting idempotent no-op import writes, and the
+  `audit-log-append-only-postgres` release check proves that behavior with a
+  rollback-only verifier row.
 - `server/db/production-role-bootstrap.sql` is the idempotent PostgreSQL role and
   grant runbook for `DB_OWNER_ROLE`, `DB_MIGRATION_ROLE`, `DB_RUNTIME_ROLE`, and
   `DB_BACKUP_ROLE`, and `DB_RESTORE_ROLE`. It keeps the backup credential

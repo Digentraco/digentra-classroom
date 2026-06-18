@@ -209,6 +209,7 @@ const databaseOperationsRunbook = {
       "live-production-grant-drift",
       "disposable-production-role-drill",
       "database-observability-snapshot",
+      "audit-log-append-only-postgres",
       "data-governance-lifecycle-postgres",
       "operational-record-payload-digest-postgres",
       "critical-tenant-query-performance-postgres"
@@ -1044,6 +1045,90 @@ async function checkOperationalRecordPayloadIntegrityContract(
   });
 }
 
+async function checkAuditLogAppendOnlyContract(
+  migrations: MigrationFile[]
+): Promise<ReadinessCheck> {
+  const migrationNames = migrations.map((migration) => migration.name);
+  const combinedMigrationSql = migrations.map((migration) => migration.upSql).join("\n");
+  const [
+    postgresFoundationSource,
+    deploymentRunbookSource,
+    securityBaselineSource,
+    identityWritesSource,
+    importStateSource
+  ] =
+    await Promise.all([
+      fs.readFile(enterprisePostgresFoundationPath, "utf8"),
+      fs.readFile(deploymentDocPath, "utf8"),
+      fs.readFile(path.join(rootDir, "docs", "enterprise-security-baseline.md"), "utf8"),
+      fs.readFile(path.join(rootDir, "server", "enterprise", "enterprisePostgresIdentityWrites.ts"), "utf8"),
+      fs.readFile(path.join(rootDir, "server", "db", "importEnterpriseState.ts"), "utf8")
+    ]);
+  const requiredMigrationNames = ["024_audit_log_append_only.sql"];
+  const requiredMigrationFragments = [
+    "digentra_prevent_audit_log_mutation",
+    "enterprise_audit_log_append_only",
+    "BEFORE UPDATE OR DELETE ON enterprise_audit_log",
+    "to_jsonb(NEW) IS DISTINCT FROM to_jsonb(OLD)",
+    "enterprise_audit_log is append-only"
+  ];
+  const requiredDocFragments = [
+    "append-only audit log",
+    "enterprise_audit_log_append_only",
+    "audit-log-append-only-postgres"
+  ];
+  const requiredSourceFragments = [
+    {
+      fragment: "syncAuditLog append-only conflict handling",
+      present:
+        identityWritesSource.includes("async function syncAuditLog") &&
+        identityWritesSource.includes("ON CONFLICT (id) DO NOTHING")
+    },
+    {
+      fragment: "importAuditLog append-only conflict handling",
+      present:
+        importStateSource.includes("async function importAuditLog") &&
+        importStateSource.includes("ON CONFLICT (id) DO NOTHING")
+    }
+  ];
+  const missingMigrationNames = requiredMigrationNames.filter(
+    (name) => !migrationNames.includes(name)
+  );
+  const missingMigrationFragments = requiredMigrationFragments.filter(
+    (fragment) => !combinedMigrationSql.includes(fragment)
+  );
+  const missingDocFragments = requiredDocFragments.filter(
+    (fragment) =>
+      !postgresFoundationSource.includes(fragment) &&
+      !deploymentRunbookSource.includes(fragment) &&
+      !securityBaselineSource.includes(fragment)
+  );
+  const missingSourceFragments = requiredSourceFragments
+    .filter((fragment) => !fragment.present)
+    .map((fragment) => fragment.fragment);
+
+  if (
+    missingMigrationNames.length ||
+    missingMigrationFragments.length ||
+    missingDocFragments.length ||
+    missingSourceFragments.length
+  ) {
+    return failed("audit-log-append-only-contract", {
+      missingDocFragments,
+      missingMigrationFragments,
+      missingMigrationNames,
+      missingSourceFragments
+    });
+  }
+
+  return passed("audit-log-append-only-contract", {
+    rollbackOnlyLiveGate: "audit-log-append-only-postgres",
+    sourceConflictPolicy: "insert-only-do-nothing",
+    table: "enterprise_audit_log",
+    trigger: "enterprise_audit_log_append_only"
+  });
+}
+
 function checkCriticalTenantQueryPerformanceContract(
   migrations: MigrationFile[]
 ): ReadinessCheck {
@@ -1518,6 +1603,7 @@ export async function buildStaticDatabaseReadiness(): Promise<StaticDatabaseRead
       await checkAiOperationsEvidenceContract(migrations),
       await checkDataGovernanceLifecycleContract(migrations),
       await checkOperationalRecordPayloadIntegrityContract(migrations),
+      await checkAuditLogAppendOnlyContract(migrations),
       await checkTransientDataRetentionContract(migrations),
       checkCriticalTenantQueryPerformanceContract(migrations),
       checkConcurrentIndexSafety(migrations),
@@ -3304,6 +3390,127 @@ async function checkOperationalRecordPayloadDigestPostgres(): Promise<ReadinessC
   });
 }
 
+async function expectAuditMutationBlocked(
+  client: PoolClient,
+  operationName: string,
+  sql: string,
+  values: unknown[]
+): Promise<boolean> {
+  const savepointName = `audit_${operationName}_blocked`;
+
+  await client.query(`SAVEPOINT ${savepointName}`);
+
+  try {
+    await client.query(sql, values);
+    await client.query(`ROLLBACK TO SAVEPOINT ${savepointName}`);
+    await client.query(`RELEASE SAVEPOINT ${savepointName}`);
+    return false;
+  } catch (error) {
+    await client.query(`ROLLBACK TO SAVEPOINT ${savepointName}`).catch(() => undefined);
+    await client.query(`RELEASE SAVEPOINT ${savepointName}`).catch(() => undefined);
+
+    return error instanceof Error && /enterprise_audit_log is append-only/.test(error.message);
+  }
+}
+
+async function checkAuditLogAppendOnlyPostgres(): Promise<ReadinessCheck> {
+  return withPostgresClient(async (client) => {
+    await client.query("BEGIN");
+
+    try {
+      const tenant = await readVerificationTenant(client);
+
+      if (!tenant) {
+        return failed("audit-log-append-only-postgres", {
+          reason: "No enterprise tenant was available after state import."
+        });
+      }
+
+      const auditId = randomUuid();
+      const now = new Date().toISOString();
+      const hash = `audit_append_only_${randomUUID().replace(/-/g, "")}`;
+
+      await client.query(
+        `
+          INSERT INTO enterprise_audit_log (
+            id, tenant_id, actor_user_id, request_id, action, entity_type,
+            entity_id, ip_address, user_agent, metadata, previous_hash, hash,
+            created_at
+          )
+          VALUES (
+            $1::UUID, $2::UUID, NULL, $3, 'database.audit.append_only.verifier',
+            'enterprise_audit_log', $7, NULL, 'digentra-db-verifier',
+            $4::JSONB, 'GENESIS', $5, $6::TIMESTAMPTZ
+          )
+        `,
+        [
+          auditId,
+          tenant.id,
+          `audit_append_only_${auditId}`,
+          JSON.stringify({
+            purpose: "rollback-only audit append-only verification",
+            tenantExternalKey: tenant.external_key
+          }),
+          hash,
+          now,
+          auditId
+        ]
+      );
+
+      await client.query(
+        `
+          UPDATE enterprise_audit_log
+          SET metadata = metadata
+          WHERE id = $1
+        `,
+        [auditId]
+      );
+
+      const updateBlocked = await expectAuditMutationBlocked(
+        client,
+        "update",
+        `
+          UPDATE enterprise_audit_log
+          SET metadata = metadata || '{"tampered": true}'::JSONB
+          WHERE id = $1
+        `,
+        [auditId]
+      );
+      const deleteBlocked = await expectAuditMutationBlocked(
+        client,
+        "delete",
+        `
+          DELETE FROM enterprise_audit_log
+          WHERE id = $1
+        `,
+        [auditId]
+      );
+
+      if (!updateBlocked || !deleteBlocked) {
+        return failed("audit-log-append-only-postgres", {
+          deleteBlocked,
+          updateBlocked
+        });
+      }
+
+      return passed("audit-log-append-only-postgres", {
+        deleteBlocked,
+        noOpUpdateAllowed: true,
+        rollbackOnly: true,
+        tenantExternalKey: tenant.external_key,
+        trigger: "enterprise_audit_log_append_only",
+        updateBlocked
+      });
+    } catch (error) {
+      return failed("audit-log-append-only-postgres", {
+        error: error instanceof Error ? error.message : String(error)
+      });
+    } finally {
+      await client.query("ROLLBACK").catch(() => undefined);
+    }
+  });
+}
+
 interface CriticalTenantQueryPerformanceTenant {
   externalKey: string;
   id: string;
@@ -3667,6 +3874,7 @@ async function buildLiveDatabaseReadiness(
 
     if (options.includeImportIdempotency) {
       checks.push(await checkImportIdempotency());
+      checks.push(await checkAuditLogAppendOnlyPostgres());
       checks.push(await checkLiveDataGovernanceLifecyclePostgres());
       checks.push(await checkOperationalRecordPayloadDigestPostgres());
       checks.push(await checkCriticalTenantQueryPerformancePostgres());
