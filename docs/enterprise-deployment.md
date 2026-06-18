@@ -251,6 +251,9 @@ Production deployments must satisfy `.env.production.example`:
 - `ALLOW_ROLE_OVERRIDE=false`
 - `REQUIRE_TENANT_HEADER=true`
 - `REQUIRE_ENTERPRISE_SESSION=true`
+- `ENTERPRISE_RUNTIME_TENANT_ID` is set server-side for PostgreSQL read-model
+  tenant authority; server code must not use `EXPO_PUBLIC_*` tenant identifiers
+  to select database rows.
 - `CORS_ALLOWED_ORIGINS` contains only explicit HTTPS frontend/admin origins
 - `EXPO_PUBLIC_ENTERPRISE_SESSION_ID` remains empty
 - `EXPO_PUBLIC_ENTERPRISE_TENANT_ID` and `EXPO_PUBLIC_ENTERPRISE_ACTOR_ID` never

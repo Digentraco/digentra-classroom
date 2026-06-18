@@ -65,6 +65,8 @@ const requiredFiles = [
   "server/db/verifyEnterpriseDatabase.test.ts",
   "server/enterprise/enterpriseRuntimeBackend.ts",
   "server/enterprise/enterpriseRuntimeBackend.test.ts",
+  "server/enterprise/enterprisePostgresReadModels.ts",
+  "server/enterprise/enterprisePostgresReadModels.test.ts",
   "server/enterprise/enterpriseStateStore.ts",
   "server/enterprise/enterpriseStateStore.test.ts",
   "scripts/db/create-logical-backup.mjs",
@@ -428,6 +430,42 @@ const sourceContracts = [
           "APP_ENV: \"production\"",
           "ENTERPRISE_STATE_BACKEND: \"file\"",
           "ENTERPRISE_STATE_BACKEND: \"postgres\""
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/enterprise/enterprisePostgresReadModels.ts",
+    title: "PostgreSQL read models use server-side tenant authority",
+    checks: [
+      {
+        name: "postgres-read-model-server-tenant-authority",
+        tokens: [
+          "PostgresReadModelEnvironment",
+          "ENTERPRISE_RUNTIME_TENANT_ID",
+          "resolvePostgresReadTenantExternalKey",
+          "TENANT_EXTERNAL_KEY_PATTERN",
+          "ENTERPRISE_RUNTIME_TENANT_ID must be a server-side tenant external key.",
+          "const tenantExternalKey = resolvePostgresReadTenantExternalKey(baseSnapshot)"
+        ],
+        forbiddenTokens: [
+          "EXPO_PUBLIC_ENTERPRISE_TENANT_ID"
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/enterprise/enterprisePostgresReadModels.test.ts",
+    title: "PostgreSQL read model tenant authority has unit coverage",
+    checks: [
+      {
+        name: "postgres-read-model-server-tenant-authority-test",
+        tokens: [
+          "uses only the server-side runtime tenant override for PostgreSQL read models",
+          "does not trust public frontend tenant identifiers for server-side PostgreSQL reads",
+          "fails closed on invalid server-side tenant keys",
+          "ENTERPRISE_RUNTIME_TENANT_ID",
+          "EXPO_PUBLIC_ENTERPRISE_TENANT_ID"
         ]
       }
     ]
@@ -822,10 +860,13 @@ async function main() {
 
     for (const check of contract.checks) {
       const missing = missingTokens(contents, check.tokens);
+      const forbidden = check.forbiddenTokens?.filter((token) => contents.includes(token)) ?? [];
 
-      pushResult(results, check.name, `${contract.title}: ${check.name}`, missing.length === 0, {
+      pushResult(results, check.name, `${contract.title}: ${check.name}`, missing.length === 0 && forbidden.length === 0, {
         file: contract.file,
+        forbidden,
         missing,
+        forbiddenTokens: check.forbiddenTokens ?? [],
         requiredTokens: check.tokens
       });
     }

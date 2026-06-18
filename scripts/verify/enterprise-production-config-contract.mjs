@@ -70,6 +70,7 @@ const requiredDocumentedKeys = [
   "ENTERPRISE_AI_OUTBOX_WEBHOOK_SECRET",
   "ENTERPRISE_AI_OUTBOX_WEBHOOK_URL",
   "ENTERPRISE_INTEGRATION_ALLOWED_HOSTS",
+  "ENTERPRISE_RUNTIME_TENANT_ID",
   "EXPO_PUBLIC_API_BASE_URL",
   "EXPO_PUBLIC_APP_NAME",
   "EXPO_PUBLIC_ENTERPRISE_ACTOR_ID",
@@ -135,6 +136,7 @@ const productionRequiredKeys = [
   "ENTERPRISE_AI_OUTBOX_WEBHOOK_SECRET",
   "ENTERPRISE_AI_OUTBOX_WEBHOOK_URL",
   "ENTERPRISE_INTEGRATION_ALLOWED_HOSTS",
+  "ENTERPRISE_RUNTIME_TENANT_ID",
   "EXPO_PUBLIC_API_BASE_URL",
   "FAL_KEY",
   "NODE_ENV",
@@ -321,6 +323,10 @@ function postgresUrlUsername(value) {
 
 function isDatabaseRoleName(value) {
   return /^[a-z_][a-z0-9_]{2,62}$/.test(value.trim());
+}
+
+function isTenantExternalKey(value) {
+  return /^[a-zA-Z0-9][a-zA-Z0-9_.:-]{1,127}$/.test(value.trim());
 }
 
 function splitList(value) {
@@ -785,6 +791,18 @@ function validateProductionPolicy(results, env, options) {
     isHttpsUrl(env.EXPO_PUBLIC_API_BASE_URL ?? ""),
     {
       key: "EXPO_PUBLIC_API_BASE_URL"
+    }
+  );
+  pushResult(
+    results,
+    `${options.sourceName}-server-runtime-tenant`,
+    `${options.sourceName} uses a server-side tenant authority for PostgreSQL read models`,
+    options.allowPlaceholders
+      ? isPlaceholder(env.ENTERPRISE_RUNTIME_TENANT_ID ?? "")
+      : isTenantExternalKey(env.ENTERPRISE_RUNTIME_TENANT_ID ?? ""),
+    {
+      key: "ENTERPRISE_RUNTIME_TENANT_ID",
+      placeholderAllowed: options.allowPlaceholders
     }
   );
   pushResult(

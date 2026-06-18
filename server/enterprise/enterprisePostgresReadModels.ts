@@ -359,6 +359,28 @@ export interface PostgresGeneratedResourceHistoryOptions {
   source?: string;
 }
 
+export interface PostgresReadModelEnvironment {
+  ENTERPRISE_RUNTIME_TENANT_ID?: string;
+  [key: string]: string | undefined;
+}
+
+const TENANT_EXTERNAL_KEY_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9_.:-]{1,127}$/;
+
+export function resolvePostgresReadTenantExternalKey(
+  baseSnapshot: EnterpriseSnapshot,
+  env: PostgresReadModelEnvironment = process.env
+): string {
+  const tenantExternalKey = env.ENTERPRISE_RUNTIME_TENANT_ID?.trim() || baseSnapshot.tenant.id;
+
+  if (!TENANT_EXTERNAL_KEY_PATTERN.test(tenantExternalKey)) {
+    throw new Error(
+      "ENTERPRISE_RUNTIME_TENANT_ID must be a server-side tenant external key."
+    );
+  }
+
+  return tenantExternalKey;
+}
+
 interface TemplateRow {
   id: string;
   external_key: string | null;
@@ -1563,8 +1585,7 @@ async function readAuditLog(client: PoolClient, tenantId: string): Promise<Audit
 export async function getPostgresEnterpriseSnapshot(
   baseSnapshot: EnterpriseSnapshot
 ): Promise<EnterpriseSnapshot> {
-  const tenantExternalKey =
-    process.env.EXPO_PUBLIC_ENTERPRISE_TENANT_ID?.trim() || baseSnapshot.tenant.id;
+  const tenantExternalKey = resolvePostgresReadTenantExternalKey(baseSnapshot);
 
   return withPostgresTransaction(async (client) => {
     const tenantRow = await readTenant(client, tenantExternalKey);
@@ -1716,8 +1737,7 @@ export async function getPostgresEnterpriseSnapshot(
 export async function getPostgresEnterpriseAuditLog(
   baseSnapshot: EnterpriseSnapshot
 ): Promise<AuditLogEntry[]> {
-  const tenantExternalKey =
-    process.env.EXPO_PUBLIC_ENTERPRISE_TENANT_ID?.trim() || baseSnapshot.tenant.id;
+  const tenantExternalKey = resolvePostgresReadTenantExternalKey(baseSnapshot);
 
   return withPostgresTransaction(async (client) => {
     const tenantRow = await readTenant(client, tenantExternalKey);
@@ -1732,8 +1752,7 @@ export async function getPostgresGeneratedResourceHistory(
   baseSnapshot: EnterpriseSnapshot,
   options: PostgresGeneratedResourceHistoryOptions = {}
 ): Promise<GeneratedResource[]> {
-  const tenantExternalKey =
-    process.env.EXPO_PUBLIC_ENTERPRISE_TENANT_ID?.trim() || baseSnapshot.tenant.id;
+  const tenantExternalKey = resolvePostgresReadTenantExternalKey(baseSnapshot);
 
   return withPostgresTransaction(async (client) => {
     const tenantRow = await readTenant(client, tenantExternalKey);
