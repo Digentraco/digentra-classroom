@@ -319,12 +319,17 @@ token wiring. The generated checks include
 `generated-production-readiness-report-valid`,
 `generated-encrypted-backup-manifest-valid`,
 `generated-restore-drill-report-valid`, and
-`generated-ai-operations-archive-valid`. These prove the live PostgreSQL
-readiness report passed with migrations/import/restore enabled, the production
-readiness pre-promotion report passed required PostgreSQL checks, the backup
-manifest is encrypted with the expected PITR/WAL/retention policy, the
-disposable restore drill deleted temporary plaintext and dropped the restore
-database, and database plus AI operations evidence was persisted.
+`generated-ai-operations-archive-valid`. The gate also emits
+`generated-evidence-artifact-digests-valid` and refuses archive-referenced
+evidence paths unless they resolve to local JSON artifacts under `work/`, so
+promotion review cannot be tricked into reading arbitrary local files or
+unchecked external evidence. These checks prove the live PostgreSQL readiness
+report passed with migrations/import/restore enabled, the production readiness
+pre-promotion report passed required PostgreSQL checks, the backup manifest is
+encrypted with the expected PITR/WAL/retention policy, the disposable restore
+drill deleted temporary plaintext and dropped the restore database, all packet
+artifacts are digest-pinned, and database plus AI operations evidence was
+persisted.
 
 The gate also requires release owners to keep production database variables and
 role boundaries explicit: `DATABASE_URL`, `DATABASE_BACKUP_URL`,

@@ -63,6 +63,7 @@ const requiredFiles = [
   "server/api/readinessResponse.test.ts",
   "server/db/verifyEnterpriseDatabase.ts",
   "server/db/verifyEnterpriseDatabase.test.ts",
+  "server/db/databasePromotionEvidence.test.ts",
   "server/db/logicalBackupSafety.test.ts",
   "server/db/logicalRestoreDrillSafety.test.ts",
   "server/enterprise/enterpriseRuntimeBackend.ts",
@@ -113,6 +114,41 @@ const sourceContracts = [
           "\"verify:enterprise-database-promotion-evidence\": \"node scripts/verify/enterprise-database-promotion-evidence-contract.mjs\"",
           "\"verify:enterprise-db\": \"npm run db:verify && npm run verify:enterprise-database-completion\"",
           "\"verify:enterprise:postgres\": \"ENTERPRISE_STATE_BACKEND=file npm run test:unit && ENTERPRISE_STATE_BACKEND=postgres node scripts/verify/enterprise-production-readiness.mjs --include-postgres\""
+        ]
+      }
+    ]
+  },
+  {
+    file: "scripts/verify/enterprise-database-promotion-evidence-contract.mjs",
+    title: "Database promotion evidence gate path-scopes and digest-pins generated evidence",
+    checks: [
+      {
+        name: "database-promotion-evidence-path-and-digest-guard",
+        tokens: [
+          "resolvePromotionEvidencePath",
+          "Promotion evidence path must stay under work/.",
+          "Promotion evidence path must be a JSON artifact.",
+          "fileSha256",
+          "generated-evidence-artifact-digests-valid",
+          "evidenceArtifacts",
+          "pathToFileURL"
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/db/databasePromotionEvidence.test.ts",
+    title: "Database promotion evidence path guard has unit coverage",
+    checks: [
+      {
+        name: "database-promotion-evidence-path-guard-tests",
+        tokens: [
+          "accepts JSON evidence artifacts under the workspace work directory",
+          "rejects promotion evidence paths outside work",
+          "rejects non-local or non-JSON promotion evidence paths",
+          "Promotion evidence path must stay under work/.",
+          "Promotion evidence path must be a JSON artifact.",
+          "Promotion evidence path must be a local JSON artifact."
         ]
       }
     ]

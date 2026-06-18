@@ -71,7 +71,11 @@ evidence needed to reconstruct a release decision:
 The database promotion evidence packet is the database-specific subset of this
 artifact set. It ties static DB readiness, live PostgreSQL readiness,
 backup/restore drill evidence, operations evidence archival, redaction
-requirements, and production role/env separation to the same source revision.
+requirements, artifact path scoping, SHA-256 digest pinning, and production
+role/env separation to the same source revision. Archive-referenced database
+evidence must stay under `work/` as local JSON artifacts; external paths,
+parent traversal, and non-JSON evidence are rejected before promotion evidence
+is read.
 
 GitHub Actions uploads `work/*.json` as `enterprise-readiness-reports`. These
 reports are evidence artifacts and must not contain raw secrets, local absolute

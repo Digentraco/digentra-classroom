@@ -341,7 +341,11 @@ Production deployments must satisfy `.env.production.example`:
   include the static database readiness report, completion report,
   `enterprise-database-promotion-evidence-report.json`, production readiness
   report, encrypted-backup path, restore-drill evidence, and
-  operations-evidence archival. Release owners must confirm
+  operations-evidence archival. Archive-referenced evidence paths must resolve
+  to local JSON files under `work/`, and the promotion report records
+  SHA-256 digests for the generated database readiness, completion, production
+  readiness, backup manifest, restore drill, database operations, and AI
+  operations artifacts. Release owners must confirm
   `DATABASE_BACKUP_ENCRYPTION_KEY`, `DB_RUNTIME_ROLE`, `DB_MIGRATION_ROLE`,
   `DB_BACKUP_ROLE`, `DB_RESTORE_ROLE`, `DATABASE_ROLE_DRILL_URL`, and
   `REQUIRE_DB_ROLE_DRILL=true` are sourced from the secret manager or managed

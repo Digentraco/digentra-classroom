@@ -1,5 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
+import { createHash } from "node:crypto";
+import { pathToFileURL } from "node:url";
 
 const rootDir = process.cwd();
 const reportPath = path.join(rootDir, "work", "enterprise-database-promotion-evidence-report.json");
@@ -12,7 +14,8 @@ const requiredFiles = [
   "docs/enterprise-postgres-foundation.md",
   "docs/enterprise-deployment.md",
   "docs/enterprise-secops-provenance.md",
-  "docs/enterprise-security-baseline.md"
+  "docs/enterprise-security-baseline.md",
+  "server/db/databasePromotionEvidence.test.ts"
 ];
 
 const sourceContracts = [
@@ -141,6 +144,23 @@ const sourceContracts = [
     ]
   },
   {
+    file: "server/db/databasePromotionEvidence.test.ts",
+    title: "Database promotion evidence path guard is unit covered",
+    checks: [
+      {
+        name: "database-promotion-evidence-path-guard-tests",
+        tokens: [
+          "accepts JSON evidence artifacts under the workspace work directory",
+          "rejects promotion evidence paths outside work",
+          "rejects non-local or non-JSON promotion evidence paths",
+          "Promotion evidence path must stay under work/.",
+          "Promotion evidence path must be a JSON artifact.",
+          "Promotion evidence path must be a local JSON artifact."
+        ]
+      }
+    ]
+  },
+  {
     file: "docs/enterprise-postgres-foundation.md",
     title: "PostgreSQL foundation defines promotion evidence requirements",
     checks: [
@@ -186,7 +206,10 @@ const sourceContracts = [
           "credentials",
           "local absolute paths",
           "database endpoint details",
-          "disposable restore database names"
+          "disposable restore database names",
+          "generated-evidence-artifact-digests-valid",
+          "under `work/`",
+          "digest-pinned"
         ]
       }
     ]
@@ -211,7 +234,9 @@ const sourceContracts = [
           "DB_RUNTIME_ROLE",
           "DB_MIGRATION_ROLE",
           "DB_BACKUP_ROLE",
-          "DB_RESTORE_ROLE"
+          "DB_RESTORE_ROLE",
+          "local JSON files under `work/`",
+          "SHA-256 digests"
         ]
       }
     ]
@@ -226,6 +251,8 @@ const sourceContracts = [
           "database promotion evidence packet",
           "work/enterprise-database-promotion-evidence-report.json",
           "PostgreSQL backup/restore evidence exists and is redacted",
+          "artifact path scoping",
+          "SHA-256 digest pinning",
           "actions/upload-artifact@v4",
           "work/*.json"
         ]
@@ -274,6 +301,60 @@ async function readText(relativePath) {
   }
 }
 
+function isPathInside(parentPath, childPath) {
+  const relativePath = path.relative(parentPath, childPath);
+
+  return Boolean(
+    relativePath === "" || (!relativePath.startsWith("..") && !path.isAbsolute(relativePath))
+  );
+}
+
+export function resolvePromotionEvidencePath(evidencePath, options = {}) {
+  const baseRoot = options.rootDir ?? rootDir;
+  const evidenceRoot = path.join(baseRoot, "work");
+
+  if (typeof evidencePath !== "string" || !evidencePath.trim()) {
+    return {
+      error: "Promotion evidence path is required."
+    };
+  }
+
+  const trimmedPath = evidencePath.trim();
+
+  if (/^[a-z][a-z0-9+.-]*:\/\//iu.test(trimmedPath)) {
+    return {
+      error: "Promotion evidence path must be a local JSON artifact."
+    };
+  }
+
+  const absolutePath = path.isAbsolute(trimmedPath)
+    ? path.normalize(trimmedPath)
+    : path.resolve(baseRoot, trimmedPath);
+
+  if (!isPathInside(evidenceRoot, absolutePath)) {
+    return {
+      error: "Promotion evidence path must stay under work/.",
+      path: absolutePath
+    };
+  }
+
+  if (path.extname(absolutePath) !== ".json") {
+    return {
+      error: "Promotion evidence path must be a JSON artifact.",
+      path: absolutePath
+    };
+  }
+
+  return {
+    path: absolutePath,
+    relativePath: path.relative(baseRoot, absolutePath).split(path.sep).join("/")
+  };
+}
+
+function fileSha256(contents) {
+  return `sha256:${createHash("sha256").update(contents).digest("hex")}`;
+}
+
 async function readJson(relativePath) {
   const contents = await readText(relativePath);
 
@@ -289,35 +370,49 @@ async function readJson(relativePath) {
     return {
       data: JSON.parse(contents),
       error: undefined,
-      path: path.join(rootDir, relativePath)
+      path: path.join(rootDir, relativePath),
+      relativePath,
+      sha256: fileSha256(contents)
     };
   } catch (error) {
     return {
       data: undefined,
       error: error instanceof Error ? error.message : String(error),
-      path: path.join(rootDir, relativePath)
+      path: path.join(rootDir, relativePath),
+      relativePath,
+      sha256: fileSha256(contents)
     };
   }
 }
 
 async function readJsonPath(evidencePath) {
-  const absolutePath = path.isAbsolute(evidencePath)
-    ? evidencePath
-    : path.join(rootDir, evidencePath);
+  const resolved = resolvePromotionEvidencePath(evidencePath);
+
+  if (resolved.error) {
+    return {
+      data: undefined,
+      error: resolved.error,
+      path: resolved.path,
+      relativePath: undefined
+    };
+  }
 
   try {
-    const contents = await fs.readFile(absolutePath, "utf8");
+    const contents = await fs.readFile(resolved.path, "utf8");
 
     return {
       data: JSON.parse(contents),
       error: undefined,
-      path: absolutePath
+      path: resolved.path,
+      relativePath: resolved.relativePath,
+      sha256: fileSha256(contents)
     };
   } catch (error) {
     return {
       data: undefined,
       error: error instanceof Error ? error.message : String(error),
-      path: absolutePath
+      path: resolved.path,
+      relativePath: resolved.relativePath
     };
   }
 }
@@ -340,6 +435,13 @@ function hasRecordType(writes, recordType) {
 
 function hasSha256(value) {
   return typeof value === "string" && /^sha256:[a-f0-9]{64}$/u.test(value);
+}
+
+function artifactDigestDetails(reports) {
+  return reports.map((report) => ({
+    path: report.relativePath ?? report.path,
+    sha256: report.sha256
+  }));
 }
 
 function pushJsonExists(results, name, title, report) {
@@ -597,6 +699,28 @@ async function pushGeneratedEvidenceChecks(results) {
       writeRecordTypes: asArray(aiOperationsArchive.data?.writes).map((write) => write.recordType)
     }
   );
+
+  const evidenceArtifacts = [
+    readinessReport,
+    completionReport,
+    productionReport,
+    databaseOperationsArchive,
+    aiOperationsArchive,
+    backupManifest,
+    restoreReport
+  ];
+
+  pushResult(
+    results,
+    "generated-evidence-artifact-digests-valid",
+    "Generated evidence artifacts are workspace-scoped and digest-pinned",
+    evidenceArtifacts.every(
+      (artifact) => artifact.data && !artifact.error && hasSha256(artifact.sha256)
+    ),
+    {
+      evidenceArtifacts: artifactDigestDetails(evidenceArtifacts)
+    }
+  );
 }
 
 async function main() {
@@ -671,7 +795,9 @@ async function main() {
   }
 }
 
-main().catch((error) => {
-  console.error(error);
-  process.exitCode = 1;
-});
+if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+  main().catch((error) => {
+    console.error(error);
+    process.exitCode = 1;
+  });
+}
