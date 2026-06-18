@@ -35,6 +35,7 @@
     "verify:enterprise-ai-provider-observability": "node scripts/verify/enterprise-ai-provider-observability-contract.mjs",
     "verify:enterprise-ai-eval-failover": "node scripts/verify/enterprise-ai-eval-failover-contract.mjs",
     "verify:enterprise-ai-ops-evidence-archive": "node scripts/verify/enterprise-ai-ops-evidence-archive-contract.mjs",
+    "verify:enterprise-ai-ops-evidence-access": "node scripts/verify/enterprise-ai-ops-evidence-access-contract.mjs",
     "verify:enterprise-provider-credential-rotation": "node scripts/verify/enterprise-provider-credential-rotation-contract.mjs",
     "verify:enterprise-idempotency-keys": "node scripts/verify/enterprise-idempotency-keys-contract.mjs",
     "verify:enterprise-database-completion": "node scripts/verify/enterprise-database-completion-contract.mjs",

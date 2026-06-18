@@ -14,6 +14,7 @@ import {
   failEnterpriseIdempotencyKey
 } from "../enterprise/enterpriseApiIdempotency";
 import { EnterpriseRepositoryError } from "../enterprise/enterpriseErrors";
+import { listEnterpriseAiOperationsEvidenceFromPostgres } from "../enterprise/enterprisePostgresOperationalRecords";
 import { getEnterpriseSnapshot } from "../enterprise/enterpriseRepository";
 import { registerEnterpriseAiRoutes } from "./enterpriseAiRoutes";
 import type { EnterpriseRouteErrorPayload } from "./enterpriseRouteUtils";
@@ -92,6 +93,9 @@ const authMocks = vi.hoisted(() => {
 vi.mock("../enterprise/authorization", () => authMocks);
 vi.mock("../enterprise/enterpriseRepository", () => ({
   getEnterpriseSnapshot: vi.fn()
+}));
+vi.mock("../enterprise/enterprisePostgresOperationalRecords", () => ({
+  listEnterpriseAiOperationsEvidenceFromPostgres: vi.fn()
 }));
 
 type RouteHandler = (request: Request, response: Response) => Promise<void>;
@@ -225,6 +229,34 @@ describe("enterprise AI routes", () => {
       slaMetrics: [],
       windowHours: 24
     } as never);
+    vi.mocked(listEnterpriseAiOperationsEvidenceFromPostgres).mockResolvedValue([
+      {
+        category: "ai_provider_failover",
+        checks: {
+          failed: [],
+          passed: 4,
+          total: 4
+        },
+        completedAt: "2026-06-18T10:00:00.000Z",
+        evidence: ["AI provider failover evidence archived."],
+        generatedAt: "2026-06-18T10:00:00.000Z",
+        id: "ai_provider_failover_001",
+        incidentUse: "Incident responders can verify bounded failover.",
+        recommendations: ["Attach this PostgreSQL operational record."],
+        releaseGate: "verify:enterprise-ai-eval-failover",
+        severity: "info",
+        sourceAction: "ai_operations_evidence_archive",
+        sourceEntityId: "verify:enterprise-ai-eval-failover",
+        sourceEntityType: "enterprise_readiness_report",
+        sourceReport: {
+          path: "work/enterprise-ai-eval-failover-report.json",
+          sha256: "sha256:abc"
+        },
+        status: "passed",
+        tenantId: "tenant_prod",
+        title: "AI provider failover evidence"
+      }
+    ] as never);
     vi.mocked(rollbackEnterpriseAiModelConfigPolicy).mockResolvedValue({
       modelConfig: {
         capabilities: {},
@@ -411,6 +443,65 @@ describe("enterprise AI routes", () => {
         report: expect.objectContaining({
           status: "failed",
           tenantId: "tenant_prod"
+        }),
+        success: true
+      })
+    );
+  });
+
+  it("returns archived AI operations evidence with security scope and procurement export filters", async () => {
+    const handler = createRegisteredGetHandler("/api/enterprise/ai/operations-evidence");
+    vi.mocked(authMocks.getEnterpriseActorWithPermission).mockReturnValue({
+      id: "security_admin",
+      tenantId: "tenant_prod"
+    } as never);
+    const request = createMockRequest({
+      query: {
+        category: "ai_provider_failover",
+        exportProfile: "procurement",
+        limit: "10",
+        releaseGate: "verify:enterprise-ai-eval-failover",
+        status: "passed"
+      }
+    });
+    const { json, response, status } = createMockResponse(request);
+
+    await handler(request, response);
+
+    expect(status).not.toHaveBeenCalled();
+    expect(authMocks.getEnterpriseActorWithPermission).toHaveBeenCalledWith(
+      expect.anything(),
+      request,
+      "security.manage"
+    );
+    expect(listEnterpriseAiOperationsEvidenceFromPostgres).toHaveBeenCalledWith({
+      category: "ai_provider_failover",
+      limit: 10,
+      releaseGate: "verify:enterprise-ai-eval-failover",
+      status: "passed",
+      tenantExternalKey: "tenant_prod"
+    });
+    expect(json).toHaveBeenCalledWith(
+      expect.objectContaining({
+        result: expect.objectContaining({
+          evidence: [
+            expect.objectContaining({
+              id: "ai_provider_failover_001",
+              status: "passed"
+            })
+          ],
+          exportBundle: expect.objectContaining({
+            filters: expect.objectContaining({
+              exportProfile: "procurement",
+              status: "passed"
+            }),
+            includedRecordIds: ["ai_provider_failover_001"],
+            profile: "procurement",
+            summary: expect.objectContaining({
+              passed: 1,
+              total: 1
+            })
+          })
         }),
         success: true
       })

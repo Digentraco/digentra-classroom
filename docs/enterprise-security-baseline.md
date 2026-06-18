@@ -75,6 +75,7 @@ ledger because they are ignored build artifacts.
 | `52071ff` | Backend provider observability | Added provider SLA observability, cost anomaly alerts, model policy rollback controls, shared web/mobile client contracts, and a release gate for AI operations. |
 | `c793e7c` | Backend AI eval failover | Added AI evaluation regression reports, provider failover policy, failover ledger reassignment, AI incident playbook steps, shared web/mobile client contracts, and a release gate for AI operations. |
 | `35e54e2` | Backend AI ops evidence archive | Added AI operations evidence archival into PostgreSQL operational records for AI evaluation regression, provider failover, provider observability, procurement review, and incident response. |
+| `pending` | Backend AI ops evidence access | Added secured AI operations evidence access and export filters for procurement packets and incident review bundles. |
 
 ## Release Gates
 
@@ -88,6 +89,7 @@ These commands are the current enterprise release gates:
 - `npm run verify:enterprise-ai-provider-observability`
 - `npm run verify:enterprise-ai-eval-failover`
 - `npm run verify:enterprise-ai-ops-evidence-archive`
+- `npm run verify:enterprise-ai-ops-evidence-access`
 - `npm run verify:enterprise-provider-credential-rotation`
 - `npm run verify:enterprise-idempotency-keys`
 - `npm run verify:enterprise-database-completion`
@@ -121,7 +123,7 @@ Digentra Classroom currently has no Web3 or smart contract surface.
 | A06:2025 - Insecure Design | Keep threat modeling, this baseline, production topology rules, forward-only migration rollback, and risk register workflows current. |
 | A07:2025 - Authentication Failures | Keep enterprise session enforcement, SSO readiness, invitation acceptance controls, directory sync checks, and demo-session production deny rules. |
 | A08:2025 - Software or Data Integrity Failures | Keep immutable migration checksums, `Idempotency-Key` replay ledgers, outbox idempotency, backup manifests, artifact evidence, and restore drills. |
-| A09:2025 - Security Logging and Alerting Failures | Keep request ids, structured logs, audit integrity, readiness reports, service health, provider SLA observability, AI evaluation regression reports, AI operations evidence archival, incident, and trust evidence workflows. |
+| A09:2025 - Security Logging and Alerting Failures | Keep request ids, structured logs, audit integrity, readiness reports, service health, provider SLA observability, AI evaluation regression reports, AI operations evidence archival, secured AI operations evidence access, incident, and trust evidence workflows. |
 | A10:2025 - Mishandling of Exceptional Conditions | Keep fail-closed verifier behavior, dirty migration detection, unknown migration drift detection, safe error output, provider timeout controls, provider failover policy, model policy rollback, and restore-drill cleanup. |
 
 ### OWASP API Security Top 10 2023
@@ -133,7 +135,7 @@ Digentra Classroom currently has no Web3 or smart contract surface.
 | API3:2023 - Broken Object Property Level Authorization | Validate mutation schemas and prevent clients from setting privileged fields. |
 | API4:2023 - Unrestricted Resource Consumption | Keep API rate limits, AI budget controls, provider cost anomaly alerts, bounded provider failover attempts, outbox pacing, and LLM consumption limits. |
 | API5:2023 - Broken Function Level Authorization | Keep permission gates for every enterprise route and fail verification on role-only shortcuts. |
-| API6:2023 - Unrestricted Access to Sensitive Business Flows | Gate high-impact flows such as generation, exports, roster sync, provider credential rotation, idempotent mutation replay, and model policy rollback changes. |
+| API6:2023 - Unrestricted Access to Sensitive Business Flows | Gate high-impact flows such as generation, exports, AI operations evidence access, roster sync, provider credential rotation, idempotent mutation replay, and model policy rollback changes. |
 | API7:2023 - Server Side Request Forgery | Keep outbound integrations allowlisted through `ENTERPRISE_INTEGRATION_ALLOWED_HOSTS`, reject local/IP literal/non-HTTPS/userinfo destinations, and never proxy arbitrary URLs through privileged server paths. |
 | API8:2023 - Security Misconfiguration | Keep production config, Cloudflare, CORS, header, and runtime env contracts enforced. |
 | API9:2023 - Improper Inventory Management | Keep generated API coverage and server-only endpoint notes current. |
@@ -166,7 +168,7 @@ Digentra Classroom currently has no Web3 or smart contract surface.
 | LLM06:2025 - Excessive Agency | Keep AI jobs behind explicit user actions, policy gates, outbox controls, and no autonomous privileged tool execution. |
 | LLM07:2025 - System Prompt Leakage | Do not expose system prompts, provider secrets, policy internals, or private runbook data to clients. |
 | LLM08:2025 - Vector and Embedding Weaknesses | If RAG/vector search is added, require tenant partitioning, provenance, poisoning checks, and retrieval authorization. |
-| LLM09:2025 - Misinformation | Keep teacher review, standards alignment, safety evaluations, AI evaluation regression reports, archived AI operations evidence, and traceable generation metadata. |
+| LLM09:2025 - Misinformation | Keep teacher review, standards alignment, safety evaluations, AI evaluation regression reports, archived AI operations evidence, secured evidence exports, and traceable generation metadata. |
 | LLM10:2025 - Unbounded Consumption | Keep rate limits, AI budgets, provider order controls, provider timeout behavior, circuit-breaker policy, bounded provider failover attempts, provider cost anomaly alerts, model policy rollback, and outbox throttling. |
 
 ### OWASP Top 10 for Agentic Applications 2026
@@ -214,9 +216,10 @@ gate before implementation proceeds.
 
 ## Next Enterprise Backlog
 
-- Backend: expose archived AI operational evidence through secured read APIs and admin-facing export filters for procurement and incident review.
-- Web frontend: harden enterprise operations screens for loading/error/empty
-  states, accessibility, sensitive-data redaction, and admin workflow review.
+- Web frontend: surface archived AI operational evidence export filters in the
+  enterprise AI operations console, then continue hardening operations screens
+  for loading/error/empty states, accessibility, sensitive-data redaction, and
+  admin workflow review.
 - Mobile: add mobile-specific secure storage policy, production auth flow tests,
   network failure states, and store release evidence.
 - Cloudflare: add WAF/rate-limit policy documentation, Worker preview smoke,

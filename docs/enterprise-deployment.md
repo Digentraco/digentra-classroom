@@ -156,6 +156,9 @@ Production deployments must satisfy `.env.production.example`:
 - `npm run verify:enterprise-ai-ops-evidence-archive` checks that AI operations
   evidence archival has migration coverage, safe payload construction,
   production readiness wiring, and documentation.
+- `npm run verify:enterprise-ai-ops-evidence-access` checks the secured AI
+  operations evidence API, PostgreSQL read filters, shared web/mobile client
+  types, and procurement/incident export bundle contracts.
 - `DATABASE_URL=postgres://... npm run db:archive-ai-ops-evidence` archives AI operations evidence
   into PostgreSQL operational records for procurement and
   incident review. It summarizes AI evaluation regression, provider failover,

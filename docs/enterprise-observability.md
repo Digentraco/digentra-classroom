@@ -53,3 +53,9 @@ adds `work/enterprise-production-readiness-report.json`.
   `ai_provider_failover_evidence`, and `ai_provider_observability_evidence`
   records so procurement packets and incident reviews can cite the same
   PostgreSQL evidence surface.
+- AI operations evidence access is available at
+  `GET /api/enterprise/ai/operations-evidence` for `security.manage`
+  administrators. Use `exportProfile=procurement` for procurement packets and
+  `exportProfile=incident_review` for incident response bundles; both profiles
+  preserve tenant scope, release-gate filters, category summaries, source report
+  checksums, and failed/critical evidence counts.

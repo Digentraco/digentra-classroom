@@ -31,6 +31,7 @@ const docRequiredTokens = [
   "npm run verify:enterprise-ai-provider-observability",
   "npm run verify:enterprise-ai-eval-failover",
   "npm run verify:enterprise-ai-ops-evidence-archive",
+  "npm run verify:enterprise-ai-ops-evidence-access",
   "npm run verify:enterprise-provider-credential-rotation",
   "npm run verify:enterprise-idempotency-keys",
   "npm run verify:enterprise-database-completion",
@@ -69,8 +70,10 @@ const docRequiredTokens = [
   "Backend provider observability",
   "Backend AI eval failover",
   "Backend AI ops evidence archive",
+  "Backend AI ops evidence access",
   "AI evaluation regression",
   "AI operations evidence archival",
+  "AI operations evidence access",
   "provider failover policy",
   "cost anomaly alerts",
   "model policy rollback",
@@ -113,6 +116,10 @@ const packageRequiredScripts = new Map([
   [
     "verify:enterprise-ai-ops-evidence-archive",
     "node scripts/verify/enterprise-ai-ops-evidence-archive-contract.mjs"
+  ],
+  [
+    "verify:enterprise-ai-ops-evidence-access",
+    "node scripts/verify/enterprise-ai-ops-evidence-access-contract.mjs"
   ],
   [
     "verify:enterprise-provider-credential-rotation",
@@ -300,6 +307,19 @@ async function main() {
     Boolean(
       readiness?.includes("verify:enterprise-ai-ops-evidence-archive") &&
         readiness.includes("enterprise-ai-ops-evidence-archive")
+    ),
+    {
+      path: readinessPath
+    }
+  );
+
+  pushResult(
+    results,
+    "production-readiness-requires-ai-ops-evidence-access",
+    "Production readiness gate runs the AI operations evidence access contract",
+    Boolean(
+      readiness?.includes("verify:enterprise-ai-ops-evidence-access") &&
+        readiness.includes("enterprise-ai-ops-evidence-access")
     ),
     {
       path: readinessPath

@@ -44,6 +44,21 @@ fail with 423 until their processing lock expires. Completed/failed idempotency
 records expire after the database retention window and are pruned with
 `npm run db:prune-idempotency`.
 
+## AI Operations Evidence
+
+`GET /api/enterprise/ai/operations-evidence` exposes archived AI operations
+evidence from PostgreSQL operational records for administrators with
+`security.manage`. The endpoint accepts `category`, `status`, `releaseGate`,
+and `limit` filters, plus `exportProfile=procurement` or
+`exportProfile=incident_review` to return an export bundle with included record
+ids, category counts, failed/critical summaries, and profile-specific review
+checklists.
+
+The endpoint is read-only and does not expose raw readiness stdout, provider
+secrets, local filesystem paths, or unscoped tenant data. Web and mobile clients
+use `listEnterpriseAiOperationsEvidence` from
+`src/features/enterprise/enterpriseApiAiJobs.ts`.
+
 ## Generated Contract
 
 Run `npm run contract:enterprise-api` after changing `server/api` routes. The generator updates:

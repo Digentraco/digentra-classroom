@@ -24,6 +24,7 @@ import {
   hasConfiguredAiOutboxWebhookDestination
 } from "../ai/aiOutboxHttpDelivery";
 import { buildEnterpriseAiEvaluationRegressionReport } from "../ai/aiEvaluationRegression";
+import { buildEnterpriseAiOperationsEvidenceExport } from "../ai/aiOperationsEvidenceExport";
 import {
   deleteAiMediaAsset,
   getAiProviderObservabilityReport,
@@ -42,6 +43,7 @@ import {
   upsertEnterpriseAiProviderCredential,
   upsertEnterpriseAiModelConfig
 } from "../ai/aiJobRepository";
+import { listEnterpriseAiOperationsEvidenceFromPostgres } from "../enterprise/enterprisePostgresOperationalRecords";
 import { createSignedMediaAssetAccess } from "../ai/mediaAssetStorage";
 import { verifyAiWebhookSignature } from "../ai/aiWebhookSecurity";
 import type {
@@ -137,6 +139,18 @@ const aiMediaAssetLifecycleSchema = z.object({
 
 const aiProviderObservabilityQuerySchema = z.object({
   windowHours: z.coerce.number().int().min(1).max(720).optional()
+});
+
+const aiOperationsEvidenceQuerySchema = z.object({
+  category: z.enum([
+    "ai_evaluation_regression",
+    "ai_provider_failover",
+    "ai_provider_observability"
+  ]).optional(),
+  exportProfile: z.enum(["incident_review", "procurement"]).optional(),
+  limit: z.coerce.number().int().min(1).max(100).optional(),
+  releaseGate: z.string().trim().min(1).max(160).optional(),
+  status: z.enum(["failed", "passed"]).optional()
 });
 
 async function markIdempotencyFailure(input: {
@@ -264,6 +278,44 @@ export function registerEnterpriseAiRoutes(app: Express) {
           evaluations: snapshot.aiSafetyEvaluations,
           tenantId: actor.tenantId
         })
+      });
+    } catch (error) {
+      sendRouteError(response, error);
+    }
+  });
+
+  app.get("/api/enterprise/ai/operations-evidence", async (request: Request, response: Response) => {
+    const parsed = aiOperationsEvidenceQuerySchema.safeParse(request.query ?? {});
+
+    if (!parsed.success) {
+      sendValidationError(response, parsed.error);
+      return;
+    }
+
+    try {
+      const snapshot = await getEnterpriseSnapshot();
+      const actor = getEnterpriseActorWithPermission(snapshot, request, "security.manage");
+      const evidence = await listEnterpriseAiOperationsEvidenceFromPostgres({
+        category: parsed.data.category,
+        limit: parsed.data.limit,
+        releaseGate: parsed.data.releaseGate,
+        status: parsed.data.status,
+        tenantExternalKey: actor.tenantId
+      });
+      const exportBundle = parsed.data.exportProfile
+        ? buildEnterpriseAiOperationsEvidenceExport({
+            evidence,
+            filters: parsed.data,
+            profile: parsed.data.exportProfile
+          })
+        : undefined;
+
+      response.json({
+        success: true,
+        result: {
+          evidence,
+          ...(exportBundle ? { exportBundle } : {})
+        }
       });
     } catch (error) {
       sendRouteError(response, error);

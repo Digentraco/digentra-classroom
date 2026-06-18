@@ -11,6 +11,8 @@ import type {
   EnterpriseAiModelConfig,
   EnterpriseAiModelPolicyRollbackResult,
   EnterpriseAiEvaluationRegressionReport,
+  EnterpriseAiOperationsEvidenceFilter,
+  EnterpriseAiOperationsEvidenceResult,
   EnterpriseAiProviderObservabilityReport,
   EnterpriseAiProviderCredential,
   EnterpriseAiProviderKey,
@@ -181,6 +183,27 @@ export async function getEnterpriseAiEvaluationRegressionReport(): Promise<Enter
   });
 
   return parseEnterpriseResponse<EnterpriseAiEvaluationRegressionReport>(response, "report");
+}
+
+export async function listEnterpriseAiOperationsEvidence(
+  input: EnterpriseAiOperationsEvidenceFilter = {}
+): Promise<EnterpriseAiOperationsEvidenceResult> {
+  const baseUrl = assertEnterpriseAiApiBaseUrl();
+  const queryString = buildQueryString({
+    category: input.category,
+    exportProfile: input.exportProfile,
+    limit: input.limit,
+    releaseGate: input.releaseGate,
+    status: input.status
+  });
+  const response = await enterpriseFetch(
+    `${baseUrl}/api/enterprise/ai/operations-evidence${queryString ? `?${queryString}` : ""}`,
+    {
+      headers: enterpriseHeaders()
+    }
+  );
+
+  return parseEnterpriseResponse<EnterpriseAiOperationsEvidenceResult>(response, "result");
 }
 
 export async function listEnterpriseAiPolicyDecisions(input: {

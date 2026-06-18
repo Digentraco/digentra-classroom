@@ -5,6 +5,11 @@ import type {
   AuditLogEntry,
   EnterpriseSnapshot
 } from "../../src/features/enterprise/types";
+import type {
+  EnterpriseAiOperationsEvidenceCategory,
+  EnterpriseAiOperationsEvidenceRecord,
+  EnterpriseAiOperationsEvidenceStatus
+} from "../../src/features/enterprise/enterpriseAiJobs";
 import { loadState } from "./enterpriseRepositoryKernel";
 import { mirrorEnterpriseGovernanceStateToPostgres } from "./enterprisePostgresGovernanceWrites";
 import { shouldUsePostgresEnterpriseState } from "./enterpriseRuntimeBackend";
@@ -64,6 +69,20 @@ const operationalRecordTypes = [
   ...OPERATIONAL_SINGLETON_DEFINITIONS.map((definition) => definition.recordType)
 ];
 
+const aiOperationsEvidenceRecordTypes = [
+  "ai_evaluation_regression_evidence",
+  "ai_provider_failover_evidence",
+  "ai_provider_observability_evidence"
+] as const;
+
+const aiOperationsEvidenceRecordTypeByCategory = {
+  ai_evaluation_regression: "ai_evaluation_regression_evidence",
+  ai_provider_failover: "ai_provider_failover_evidence",
+  ai_provider_observability: "ai_provider_observability_evidence"
+} as const satisfies Record<EnterpriseAiOperationsEvidenceCategory, string>;
+
+type AiOperationsEvidenceRecordType = typeof aiOperationsEvidenceRecordTypes[number];
+
 export interface OperationalRecordSummary {
   collections: number;
   records: number;
@@ -89,6 +108,14 @@ export interface OperationalRecordUpsertResult {
   recordType: string;
 }
 
+export interface AiOperationsEvidenceReadInput {
+  category?: EnterpriseAiOperationsEvidenceCategory;
+  limit?: number;
+  releaseGate?: string;
+  status?: EnterpriseAiOperationsEvidenceStatus;
+  tenantExternalKey: string;
+}
+
 function json(value: unknown): string {
   return JSON.stringify(value ?? {});
 }
@@ -103,6 +130,34 @@ function asRecord(value: unknown): JsonMap {
 
 function optionalString(value: unknown): string | undefined {
   return typeof value === "string" && value ? value : undefined;
+}
+
+function optionalNumber(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+function optionalStringArray(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) {
+    return undefined;
+  }
+
+  const strings = value.filter((item): item is string => typeof item === "string");
+
+  return strings.length === value.length ? strings : undefined;
+}
+
+function isAiOperationsEvidenceStatus(
+  value: unknown
+): value is EnterpriseAiOperationsEvidenceStatus {
+  return value === "failed" || value === "passed";
+}
+
+function isAiOperationsEvidenceCategory(
+  value: unknown
+): value is EnterpriseAiOperationsEvidenceCategory {
+  return value === "ai_evaluation_regression" ||
+    value === "ai_provider_failover" ||
+    value === "ai_provider_observability";
 }
 
 function timestampOrNull(value: unknown): string | null {
@@ -197,6 +252,62 @@ function occurredAtForRecord(payload: JsonMap): string | null {
   return timestampOrNull(payload.createdAt) ??
     timestampOrNull(payload.updatedAt) ??
     timestampOrNull(payload.generatedAt);
+}
+
+function isAiOperationsEvidenceRecord(
+  value: unknown
+): value is EnterpriseAiOperationsEvidenceRecord {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return false;
+  }
+
+  const record = value as Record<string, unknown>;
+  const checks = record.checks as Record<string, unknown> | undefined;
+  const sourceReport = record.sourceReport as Record<string, unknown> | undefined;
+
+  return isAiOperationsEvidenceCategory(record.category) &&
+    isAiOperationsEvidenceStatus(record.status) &&
+    (record.severity === "critical" || record.severity === "info") &&
+    optionalString(record.id) !== undefined &&
+    optionalString(record.tenantId) !== undefined &&
+    optionalString(record.title) !== undefined &&
+    optionalString(record.releaseGate) !== undefined &&
+    optionalString(record.generatedAt) !== undefined &&
+    optionalString(record.completedAt) !== undefined &&
+    record.sourceAction === "ai_operations_evidence_archive" &&
+    record.sourceEntityType === "enterprise_readiness_report" &&
+    optionalString(record.sourceEntityId) !== undefined &&
+    optionalString(record.incidentUse) !== undefined &&
+    optionalStringArray(record.evidence) !== undefined &&
+    optionalStringArray(record.recommendations) !== undefined &&
+    Boolean(checks && optionalNumber(checks.passed) !== undefined) &&
+    Boolean(checks && optionalNumber(checks.total) !== undefined) &&
+    Boolean(checks && optionalStringArray(checks.failed) !== undefined) &&
+    Boolean(sourceReport && optionalString(sourceReport.path) !== undefined) &&
+    Boolean(sourceReport && optionalString(sourceReport.sha256) !== undefined);
+}
+
+function assertAiOperationsEvidenceRecord(input: {
+  payload: unknown;
+  recordType: string;
+}): EnterpriseAiOperationsEvidenceRecord {
+  if (!isAiOperationsEvidenceRecord(input.payload)) {
+    throw new Error(`Invalid AI operations evidence payload for ${input.recordType}.`);
+  }
+
+  if (aiOperationsEvidenceRecordTypeByCategory[input.payload.category] !== input.recordType) {
+    throw new Error(
+      `AI operations evidence payload category does not match ${input.recordType}.`
+    );
+  }
+
+  return input.payload;
+}
+
+function aiOperationsEvidenceLimit(limit: number | undefined): number {
+  return Number.isFinite(limit)
+    ? Math.min(Math.max(Math.trunc(limit as number), 1), 100)
+    : 50;
 }
 
 async function upsertOperationalRecord(
@@ -434,6 +545,45 @@ export async function readEnterpriseOperationalRecordRows(
   );
 
   return result.rows;
+}
+
+export async function listEnterpriseAiOperationsEvidenceFromPostgres(
+  input: AiOperationsEvidenceReadInput
+): Promise<EnterpriseAiOperationsEvidenceRecord[]> {
+  return withPostgresTransaction(async (client) => {
+    const tenantId = await resolveTenantId(client, input.tenantExternalKey);
+    const recordTypes: AiOperationsEvidenceRecordType[] = input.category
+      ? [aiOperationsEvidenceRecordTypeByCategory[input.category] as AiOperationsEvidenceRecordType]
+      : [...aiOperationsEvidenceRecordTypes];
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
+    const result = await client.query<OperationalRecordRow>(
+      `
+        SELECT external_key, record_type, payload
+        FROM enterprise_operational_records
+        WHERE tenant_id = $1
+          AND deleted_at IS NULL
+          AND record_type = ANY($2::text[])
+          AND ($3::text IS NULL OR status = $3)
+          AND ($4::text IS NULL OR payload->>'releaseGate' = $4)
+        ORDER BY occurred_at DESC NULLS LAST, updated_at DESC, order_index
+        LIMIT $5
+      `,
+      [
+        tenantId,
+        recordTypes,
+        input.status ?? null,
+        input.releaseGate ?? null,
+        aiOperationsEvidenceLimit(input.limit)
+      ]
+    );
+
+    return result.rows.map((row) =>
+      assertAiOperationsEvidenceRecord({
+        payload: row.payload,
+        recordType: row.record_type
+      })
+    );
+  }, getPostgresPool());
 }
 
 export function buildEnterpriseOperationalSnapshotPatch(

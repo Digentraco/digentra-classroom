@@ -77,6 +77,12 @@ const baseChecks = [
     title: "Enterprise AI operations evidence archive"
   },
   {
+    command: ["run", "verify:enterprise-ai-ops-evidence-access"],
+    name: "enterprise-ai-ops-evidence-access",
+    required: true,
+    title: "Enterprise AI operations evidence access and export filters"
+  },
+  {
     command: ["run", "verify:enterprise-provider-credential-rotation"],
     name: "enterprise-provider-credential-rotation",
     required: true,

@@ -158,6 +158,70 @@ export interface EnterpriseAiProviderFailoverReport {
   selectedProviderKey?: EnterpriseAiProviderKey;
 }
 
+export type EnterpriseAiOperationsEvidenceCategory =
+  | "ai_evaluation_regression"
+  | "ai_provider_failover"
+  | "ai_provider_observability";
+
+export type EnterpriseAiOperationsEvidenceStatus = "failed" | "passed";
+export type EnterpriseAiOperationsEvidenceSeverity = "critical" | "info";
+export type EnterpriseAiOperationsEvidenceExportProfile = "incident_review" | "procurement";
+
+export interface EnterpriseAiOperationsEvidenceRecord {
+  category: EnterpriseAiOperationsEvidenceCategory;
+  checks: {
+    failed: string[];
+    passed: number;
+    total: number;
+  };
+  completedAt: string;
+  evidence: string[];
+  generatedAt: string;
+  id: string;
+  incidentUse: string;
+  recommendations: string[];
+  releaseGate: string;
+  severity: EnterpriseAiOperationsEvidenceSeverity;
+  sourceAction: "ai_operations_evidence_archive";
+  sourceEntityId: string;
+  sourceEntityType: "enterprise_readiness_report";
+  sourceReport: {
+    path: string;
+    sha256: string;
+  };
+  status: EnterpriseAiOperationsEvidenceStatus;
+  tenantId: string;
+  title: string;
+}
+
+export interface EnterpriseAiOperationsEvidenceFilter {
+  category?: EnterpriseAiOperationsEvidenceCategory;
+  exportProfile?: EnterpriseAiOperationsEvidenceExportProfile;
+  limit?: number;
+  releaseGate?: string;
+  status?: EnterpriseAiOperationsEvidenceStatus;
+}
+
+export interface EnterpriseAiOperationsEvidenceExportBundle {
+  checklist: string[];
+  filters: EnterpriseAiOperationsEvidenceFilter;
+  generatedAt: string;
+  includedRecordIds: string[];
+  profile: EnterpriseAiOperationsEvidenceExportProfile;
+  summary: {
+    byCategory: Record<EnterpriseAiOperationsEvidenceCategory, number>;
+    critical: number;
+    failed: number;
+    passed: number;
+    total: number;
+  };
+}
+
+export interface EnterpriseAiOperationsEvidenceResult {
+  evidence: EnterpriseAiOperationsEvidenceRecord[];
+  exportBundle?: EnterpriseAiOperationsEvidenceExportBundle;
+}
+
 export type EnterpriseMediaAssetStorageProvider = "r2" | "s3" | "local";
 export type EnterpriseMediaAssetStatus = "available" | "quarantined" | "deleted";
 

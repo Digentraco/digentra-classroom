@@ -165,6 +165,14 @@ export const ENTERPRISE_API_ENDPOINTS = [
   {
     "clientReferenceCount": 1,
     "method": "GET",
+    "operationId": "getApiEnterpriseAiOperationsEvidence",
+    "path": "/api/enterprise/ai/operations-evidence",
+    "source": "server/api/enterpriseAiRoutes.ts",
+    "tag": "AI Operations"
+  },
+  {
+    "clientReferenceCount": 1,
+    "method": "GET",
     "operationId": "getApiEnterpriseAiOutboxEvents",
     "path": "/api/enterprise/ai/outbox-events",
     "source": "server/api/enterpriseAiRoutes.ts",
