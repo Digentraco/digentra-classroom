@@ -322,6 +322,35 @@ function resolveManifestFilePath(manifestPath, filePath) {
   return path.isAbsolute(filePath) ? filePath : path.resolve(rootDir, filePath);
 }
 
+function positiveManifestInteger(manifest, field) {
+  const value = manifest[field];
+
+  return Number.isInteger(value) && value > 0 ? value : undefined;
+}
+
+function validateEncryptedBackupRecoveryPolicy(manifest) {
+  const rpoMinutes = positiveManifestInteger(manifest, "rpoMinutes");
+  const rtoMinutes = positiveManifestInteger(manifest, "rtoMinutes");
+  const retentionDays = positiveManifestInteger(manifest, "retentionDays");
+  const restoreDrillCadenceDays = positiveManifestInteger(manifest, "restoreDrillCadenceDays");
+  const invalid = [
+    manifest.pitrEnabled === true ? undefined : "pitrEnabled",
+    manifest.walArchiveEnabled === true ? undefined : "walArchiveEnabled",
+    rpoMinutes && rpoMinutes <= 15 ? undefined : "rpoMinutes",
+    rtoMinutes && rtoMinutes <= 30 ? undefined : "rtoMinutes",
+    retentionDays && retentionDays >= 30 ? undefined : "retentionDays",
+    restoreDrillCadenceDays && restoreDrillCadenceDays <= 30
+      ? undefined
+      : "restoreDrillCadenceDays"
+  ].filter(Boolean);
+
+  if (invalid.length) {
+    throw new Error(
+      `Encrypted backup manifest is missing required recovery policy fields: ${invalid.join(", ")}.`
+    );
+  }
+}
+
 async function resolveBackupFromManifest(manifestPath, outputDir) {
   const manifest = JSON.parse(await fs.readFile(manifestPath, "utf8"));
   const dump = manifest.files?.dump;
@@ -347,6 +376,8 @@ async function resolveBackupFromManifest(manifestPath, outputDir) {
   if (!encryptedDump?.path) {
     throw new Error("Backup manifest does not contain a dump or encryptedDump path.");
   }
+
+  validateEncryptedBackupRecoveryPolicy(manifest);
 
   const encryptionKey = process.env.DATABASE_BACKUP_ENCRYPTION_KEY?.trim();
 

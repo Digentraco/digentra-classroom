@@ -28,6 +28,8 @@ describe("enterprise database readiness verifier", () => {
             aiOperationsEvidenceCommand: "npm run db:archive-ai-ops-evidence",
             aiOperationsEvidenceScript: "scripts/db/archiveAiOperationsEvidence.ts",
             backupPolicy: "managed-postgres-pitr-plus-daily-logical-backup",
+            backupRetentionDays: 35,
+            backupRetentionEnv: "DATABASE_BACKUP_RETENTION_DAYS",
             backupRole: "digentra_backup",
             databaseOperationsEvidenceCommand: "npm run db:archive-ops-evidence",
             databaseOperationsEvidenceScript: "scripts/db/archiveDatabaseOperationsEvidence.ts",
@@ -38,9 +40,14 @@ describe("enterprise database readiness verifier", () => {
             logicalRestoreDrillScript: "scripts/db/run-logical-restore-drill.mjs",
             productionGateCommand: "npm run verify:enterprise:postgres",
             encryptedRestoreDrillFlag: "--require-encrypted-backup",
+            pitrEnabledEnv: "DATABASE_PITR_ENABLED",
+            pitrRpoEnv: "DATABASE_PITR_RPO_MINUTES",
+            pitrRtoEnv: "DATABASE_PITR_RTO_MINUTES",
+            restoreDrillCadenceEnv: "DATABASE_RESTORE_DRILL_CADENCE_DAYS",
             roleBootstrapSql: "server/db/production-role-bootstrap.sql",
             roleDrillRequireEnv: "REQUIRE_DB_ROLE_DRILL",
             roleDrillUrlEnv: "DATABASE_ROLE_DRILL_URL",
+            walArchiveEnabledEnv: "DATABASE_WAL_ARCHIVE_ENABLED",
             restoreRole: "digentra_restore",
             requiredProductionPostgresChecks: expect.arrayContaining([
               "enterprise-db-logical-restore-drill",
@@ -92,11 +99,16 @@ describe("enterprise database readiness verifier", () => {
         expect.objectContaining({
           details: expect.objectContaining({
             backupRole: "digentra_backup",
+            backupRetentionDays: 35,
             encryptedBackupRequired: true,
             logicalBackupCommand: "npm run db:backup:encrypted",
             logicalBackupScript: "scripts/db/create-logical-backup.mjs",
             manifestIncludesSha256: true,
-            pgDumpFormat: "custom"
+            pgDumpFormat: "custom",
+            pitrEnabledEnv: "DATABASE_PITR_ENABLED",
+            rpoMinutes: 15,
+            rtoMinutes: 30,
+            walArchiveEnabledEnv: "DATABASE_WAL_ARCHIVE_ENABLED"
           }),
           name: "logical-backup-contract",
           status: "passed"

@@ -187,6 +187,79 @@ function deriveEncryptionKey(secret) {
   return createHash("sha256").update(secret).digest();
 }
 
+function positiveIntegerEnv(name, fallback) {
+  const value = process.env[name]?.trim();
+
+  if (!value) {
+    return fallback;
+  }
+
+  const parsed = Number(value);
+
+  if (!Number.isInteger(parsed) || parsed <= 0) {
+    throw new Error(`${name} must be a positive integer.`);
+  }
+
+  return parsed;
+}
+
+function boolEnv(name, fallback) {
+  const value = process.env[name]?.trim().toLowerCase();
+
+  if (!value) {
+    return fallback;
+  }
+
+  if (["1", "true", "yes", "enabled", "require", "required"].includes(value)) {
+    return true;
+  }
+
+  if (["0", "false", "no", "disabled", "disable"].includes(value)) {
+    return false;
+  }
+
+  throw new Error(`${name} must be true or false.`);
+}
+
+function recoveryPolicyFromEnv() {
+  return {
+    retentionDays: positiveIntegerEnv("DATABASE_BACKUP_RETENTION_DAYS", 35),
+    restoreDrillCadenceDays: positiveIntegerEnv("DATABASE_RESTORE_DRILL_CADENCE_DAYS", 30),
+    rpoMinutes: positiveIntegerEnv("DATABASE_PITR_RPO_MINUTES", 15),
+    rtoMinutes: positiveIntegerEnv("DATABASE_PITR_RTO_MINUTES", 30),
+    walArchiveEnabled: boolEnv("DATABASE_WAL_ARCHIVE_ENABLED", productionMode),
+    pitrEnabled: boolEnv("DATABASE_PITR_ENABLED", productionMode)
+  };
+}
+
+function validateRecoveryPolicy(policy, options = {}) {
+  const requiredEnv = [
+    "DATABASE_PITR_ENABLED",
+    "DATABASE_WAL_ARCHIVE_ENABLED",
+    "DATABASE_PITR_RPO_MINUTES",
+    "DATABASE_PITR_RTO_MINUTES",
+    "DATABASE_BACKUP_RETENTION_DAYS",
+    "DATABASE_RESTORE_DRILL_CADENCE_DAYS"
+  ];
+  const missingExplicitEnv = options.requireExplicitEnv
+    ? requiredEnv.filter((name) => !process.env[name]?.trim())
+    : [];
+  const invalid = [
+    ...missingExplicitEnv,
+    policy.pitrEnabled === true ? undefined : "DATABASE_PITR_ENABLED",
+    policy.walArchiveEnabled === true ? undefined : "DATABASE_WAL_ARCHIVE_ENABLED",
+    policy.rpoMinutes <= 15 ? undefined : "DATABASE_PITR_RPO_MINUTES",
+    policy.rtoMinutes <= 30 ? undefined : "DATABASE_PITR_RTO_MINUTES",
+    policy.retentionDays >= 30 ? undefined : "DATABASE_BACKUP_RETENTION_DAYS",
+    policy.restoreDrillCadenceDays <= 30 ? undefined : "DATABASE_RESTORE_DRILL_CADENCE_DAYS"
+  ].filter(Boolean);
+  const uniqueInvalid = [...new Set(invalid)];
+
+  if (uniqueInvalid.length) {
+    throw new Error(`Encrypted logical backups require recovery policy: ${uniqueInvalid.join(", ")}.`);
+  }
+}
+
 async function encryptFile(inputPath, outputPath, secret) {
   const iv = randomBytes(12);
   const cipher = createCipheriv("aes-256-gcm", deriveEncryptionKey(secret), iv);
@@ -215,6 +288,12 @@ async function main() {
   await fs.mkdir(args.outputDir, { recursive: true });
 
   const urlValue = databaseUrl({ requireDedicatedBackupUrl: productionMode || args.requireEncryption });
+  const recoveryPolicy = recoveryPolicyFromEnv();
+
+  if (productionMode || args.requireEncryption) {
+    validateRecoveryPolicy(recoveryPolicy, { requireExplicitEnv: true });
+  }
+
   const driver = await resolveDriver(args.driver);
   const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
   const baseName = `digentra-classroom-${timestamp}`;
@@ -264,8 +343,7 @@ async function main() {
     },
     restoreDrillCommand:
       "pg_restore --list <backup.dump> && restore into an isolated database before promotion",
-    rpoMinutes: 15,
-    rtoMinutes: 30
+    ...recoveryPolicy
   };
 
   await fs.writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, "utf8");

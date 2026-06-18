@@ -162,6 +162,7 @@ const databaseOperationsRunbook = {
   backupPolicy: "managed-postgres-pitr-plus-daily-logical-backup",
   evidence: {
     backupRole: "digentra_backup",
+    backupRetentionEnv: "DATABASE_BACKUP_RETENTION_DAYS",
     databaseOperationsEvidenceCommand: "npm run db:archive-ops-evidence",
     databaseOperationsEvidenceScript: "scripts/db/archiveDatabaseOperationsEvidence.ts",
     apiIdempotencyPruneCommand: "npm run db:prune-idempotency",
@@ -181,9 +182,14 @@ const databaseOperationsRunbook = {
     ],
     roleBootstrapSql: "server/db/production-role-bootstrap.sql",
     encryptedRestoreDrillFlag: "--require-encrypted-backup",
+    pitrEnabledEnv: "DATABASE_PITR_ENABLED",
+    pitrRpoEnv: "DATABASE_PITR_RPO_MINUTES",
+    pitrRtoEnv: "DATABASE_PITR_RTO_MINUTES",
+    restoreDrillCadenceEnv: "DATABASE_RESTORE_DRILL_CADENCE_DAYS",
     restoreRole: "digentra_restore",
     roleDrillRequireEnv: "REQUIRE_DB_ROLE_DRILL",
     roleDrillUrlEnv: "DATABASE_ROLE_DRILL_URL",
+    walArchiveEnabledEnv: "DATABASE_WAL_ARCHIVE_ENABLED",
     requiredLiveFlags: [
       "--require-live",
       "--apply-migrations",
@@ -217,6 +223,7 @@ const databaseOperationsRunbook = {
     ]
   },
   rollbackStrategy: "forward-only corrective production migrations",
+  backupRetentionDays: 35,
   rpoMinutes: 15,
   rtoMinutes: 30,
   restoreDrillCadenceDays: 30
@@ -521,7 +528,15 @@ async function checkLogicalBackupContract(): Promise<ReadinessCheck> {
     "aes-256-gcm",
     "sha256",
     "manifest",
-    "restoreDrillCommand"
+    "restoreDrillCommand",
+    "validateRecoveryPolicy",
+    "requireExplicitEnv",
+    "DATABASE_PITR_ENABLED",
+    "DATABASE_WAL_ARCHIVE_ENABLED",
+    "DATABASE_PITR_RPO_MINUTES",
+    "DATABASE_PITR_RTO_MINUTES",
+    "DATABASE_BACKUP_RETENTION_DAYS",
+    "DATABASE_RESTORE_DRILL_CADENCE_DAYS"
   ];
   const requiredSqlFragments = [
     "CREATE ROLE digentra_backup",
@@ -534,12 +549,21 @@ async function checkLogicalBackupContract(): Promise<ReadinessCheck> {
   const requiredEnvFragments = [
     "DATABASE_BACKUP_URL",
     "DATABASE_BACKUP_ENCRYPTION_KEY",
+    "DATABASE_PITR_ENABLED",
+    "DATABASE_WAL_ARCHIVE_ENABLED",
+    "DATABASE_PITR_RPO_MINUTES",
+    "DATABASE_PITR_RTO_MINUTES",
+    "DATABASE_BACKUP_RETENTION_DAYS",
+    "DATABASE_RESTORE_DRILL_CADENCE_DAYS",
     "DB_BACKUP_ROLE=\"digentra_backup\""
   ];
   const requiredRunbookFragments = [
     "npm run db:backup:encrypted",
     "DATABASE_BACKUP_URL",
     "DATABASE_BACKUP_ENCRYPTION_KEY",
+    "DATABASE_PITR_ENABLED",
+    "DATABASE_WAL_ARCHIVE_ENABLED",
+    "DATABASE_BACKUP_RETENTION_DAYS",
     "digentra_backup"
   ];
   const missingBackupScripts = Object.entries(backupScripts)
@@ -581,11 +605,16 @@ async function checkLogicalBackupContract(): Promise<ReadinessCheck> {
 
   return passed("logical-backup-contract", {
     backupRole: databaseOperationsRunbook.evidence.backupRole,
+    backupRetentionDays: databaseOperationsRunbook.backupRetentionDays,
     encryptedBackupRequired: true,
     logicalBackupCommand: databaseOperationsRunbook.evidence.logicalBackupCommand,
     logicalBackupScript: databaseOperationsRunbook.evidence.logicalBackupScript,
     manifestIncludesSha256: true,
-    pgDumpFormat: "custom"
+    pgDumpFormat: "custom",
+    pitrEnabledEnv: databaseOperationsRunbook.evidence.pitrEnabledEnv,
+    rpoMinutes: databaseOperationsRunbook.rpoMinutes,
+    rtoMinutes: databaseOperationsRunbook.rtoMinutes,
+    walArchiveEnabledEnv: databaseOperationsRunbook.evidence.walArchiveEnabledEnv
   });
 }
 
@@ -611,6 +640,11 @@ async function checkLogicalRestoreDrillContract(): Promise<ReadinessCheck> {
     "--require-encryption",
     "manifest-encrypted-dump",
     "temporaryPlaintextDeleted",
+    "validateEncryptedBackupRecoveryPolicy",
+    "pitrEnabled",
+    "walArchiveEnabled",
+    "retentionDays",
+    "restoreDrillCadenceDays",
     "--single-transaction",
     "--exit-on-error",
     "enterprise_schema_migrations",
@@ -976,6 +1010,19 @@ async function checkDatabaseOperationsRunbook(
     "DATABASE_BACKUP_ENCRYPTION_KEY",
     databaseOperationsRunbook.evidence.encryptedRestoreDrillFlag
   ].filter((fragment) => !productionReadinessSource.includes(fragment));
+  const recoveryPolicyFragments = [
+    databaseOperationsRunbook.evidence.pitrEnabledEnv,
+    databaseOperationsRunbook.evidence.walArchiveEnabledEnv,
+    databaseOperationsRunbook.evidence.pitrRpoEnv,
+    databaseOperationsRunbook.evidence.pitrRtoEnv,
+    databaseOperationsRunbook.evidence.backupRetentionEnv,
+    databaseOperationsRunbook.evidence.restoreDrillCadenceEnv
+  ];
+  const missingRecoveryPolicyFragments = recoveryPolicyFragments.filter(
+    (fragment) =>
+      !productionReadinessSource.includes(fragment) ||
+      !databaseVerifierSource.includes(fragment)
+  );
   const missingRoleDrillFragments = [
     databaseOperationsRunbook.evidence.roleDrillRequireEnv,
     databaseOperationsRunbook.evidence.roleDrillUrlEnv,
@@ -993,7 +1040,8 @@ async function checkDatabaseOperationsRunbook(
     databaseOperationsRunbook.rtoMinutes > 0 ? undefined : "rtoMinutes",
     databaseOperationsRunbook.restoreDrillCadenceDays > 0
       ? undefined
-      : "restoreDrillCadenceDays"
+      : "restoreDrillCadenceDays",
+    databaseOperationsRunbook.backupRetentionDays >= 30 ? undefined : "backupRetentionDays"
   ].filter(Boolean);
 
   if (
@@ -1002,6 +1050,7 @@ async function checkDatabaseOperationsRunbook(
     missingLiveChecks.length ||
     missingProductionGateTerms.length ||
     missingEncryptedRestoreDrillFragments.length ||
+    missingRecoveryPolicyFragments.length ||
     missingProductionPostgresChecks.length ||
     missingProductionRoleDrillFragments.length ||
     missingRoleDrillFragments.length ||
@@ -1015,6 +1064,7 @@ async function checkDatabaseOperationsRunbook(
       missingLiveFlags,
       missingProductionGateTerms,
       missingEncryptedRestoreDrillFragments,
+      missingRecoveryPolicyFragments,
       missingProductionPostgresChecks,
       missingProductionRoleDrillFragments,
       missingRoleDrillFragments,
@@ -1033,6 +1083,8 @@ async function checkDatabaseOperationsRunbook(
       databaseOperationsRunbook.evidence.aiOperationsEvidenceScript,
     backupPolicy: databaseOperationsRunbook.backupPolicy,
     backupRole: databaseOperationsRunbook.evidence.backupRole,
+    backupRetentionDays: databaseOperationsRunbook.backupRetentionDays,
+    backupRetentionEnv: databaseOperationsRunbook.evidence.backupRetentionEnv,
     databaseOperationsEvidenceCommand:
       databaseOperationsRunbook.evidence.databaseOperationsEvidenceCommand,
     databaseOperationsEvidenceScript:
@@ -1045,9 +1097,14 @@ async function checkDatabaseOperationsRunbook(
     logicalRestoreDrillScript: databaseOperationsRunbook.evidence.logicalRestoreDrillScript,
     productionGateCommand: databaseOperationsRunbook.evidence.productionGateCommand,
     encryptedRestoreDrillFlag: databaseOperationsRunbook.evidence.encryptedRestoreDrillFlag,
+    pitrEnabledEnv: databaseOperationsRunbook.evidence.pitrEnabledEnv,
+    pitrRpoEnv: databaseOperationsRunbook.evidence.pitrRpoEnv,
+    pitrRtoEnv: databaseOperationsRunbook.evidence.pitrRtoEnv,
+    restoreDrillCadenceEnv: databaseOperationsRunbook.evidence.restoreDrillCadenceEnv,
     roleBootstrapSql: databaseOperationsRunbook.evidence.roleBootstrapSql,
     roleDrillRequireEnv: databaseOperationsRunbook.evidence.roleDrillRequireEnv,
     roleDrillUrlEnv: databaseOperationsRunbook.evidence.roleDrillUrlEnv,
+    walArchiveEnabledEnv: databaseOperationsRunbook.evidence.walArchiveEnabledEnv,
     restoreRole: databaseOperationsRunbook.evidence.restoreRole,
     requiredProductionPostgresChecks:
       databaseOperationsRunbook.evidence.requiredProductionPostgresChecks,

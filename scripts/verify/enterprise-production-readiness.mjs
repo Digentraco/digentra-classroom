@@ -11,12 +11,18 @@ const includePostgres =
 
 const staticDatabaseContractEnv = {
   DATABASE_BACKUP_ENCRYPTION_KEY: "",
+  DATABASE_BACKUP_RETENTION_DAYS: "",
   DATABASE_BACKUP_URL: "",
   DATABASE_MIGRATION_URL: "",
+  DATABASE_PITR_ENABLED: "",
+  DATABASE_PITR_RPO_MINUTES: "",
+  DATABASE_PITR_RTO_MINUTES: "",
   DATABASE_RESTORE_URL: "",
+  DATABASE_RESTORE_DRILL_CADENCE_DAYS: "",
   DATABASE_ROLE_DRILL_URL: "",
   DATABASE_SSL: "",
   DATABASE_URL: "",
+  DATABASE_WAL_ARCHIVE_ENABLED: "",
   REQUIRE_DB_ROLE_DRILL: ""
 };
 
@@ -418,7 +424,19 @@ function createEnvironmentCheckResult() {
   const hasDatabaseUrl = Boolean(process.env.DATABASE_URL?.trim());
   const hasBackupUrl = Boolean(process.env.DATABASE_BACKUP_URL?.trim());
   const hasBackupEncryptionKey = Boolean(process.env.DATABASE_BACKUP_ENCRYPTION_KEY?.trim());
+  const hasBackupRetentionDays = Boolean(process.env.DATABASE_BACKUP_RETENTION_DAYS?.trim());
+  const hasPitrEnabled = ["1", "true", "yes", "enabled", "require", "required"].includes(
+    process.env.DATABASE_PITR_ENABLED?.trim().toLowerCase() ?? ""
+  );
+  const hasWalArchiveEnabled = ["1", "true", "yes", "enabled", "require", "required"].includes(
+    process.env.DATABASE_WAL_ARCHIVE_ENABLED?.trim().toLowerCase() ?? ""
+  );
+  const hasPitrRpoMinutes = Boolean(process.env.DATABASE_PITR_RPO_MINUTES?.trim());
+  const hasPitrRtoMinutes = Boolean(process.env.DATABASE_PITR_RTO_MINUTES?.trim());
   const hasRestoreUrl = Boolean(process.env.DATABASE_RESTORE_URL?.trim());
+  const hasRestoreDrillCadenceDays = Boolean(
+    process.env.DATABASE_RESTORE_DRILL_CADENCE_DAYS?.trim()
+  );
   const hasRoleDrillUrl = Boolean(process.env.DATABASE_ROLE_DRILL_URL?.trim());
   const requiresRoleDrill = ["1", "true", "yes", "require", "required"].includes(
     process.env.REQUIRE_DB_ROLE_DRILL?.trim().toLowerCase() ?? ""
@@ -427,18 +445,24 @@ function createEnvironmentCheckResult() {
     hasDatabaseUrl ? undefined : "DATABASE_URL",
     hasBackupUrl ? undefined : "DATABASE_BACKUP_URL",
     hasBackupEncryptionKey ? undefined : "DATABASE_BACKUP_ENCRYPTION_KEY",
+    hasPitrEnabled ? undefined : "DATABASE_PITR_ENABLED",
+    hasWalArchiveEnabled ? undefined : "DATABASE_WAL_ARCHIVE_ENABLED",
+    hasPitrRpoMinutes ? undefined : "DATABASE_PITR_RPO_MINUTES",
+    hasPitrRtoMinutes ? undefined : "DATABASE_PITR_RTO_MINUTES",
+    hasBackupRetentionDays ? undefined : "DATABASE_BACKUP_RETENTION_DAYS",
     hasRestoreUrl ? undefined : "DATABASE_RESTORE_URL",
+    hasRestoreDrillCadenceDays ? undefined : "DATABASE_RESTORE_DRILL_CADENCE_DAYS",
     hasRoleDrillUrl ? undefined : "DATABASE_ROLE_DRILL_URL",
     requiresRoleDrill ? undefined : "REQUIRE_DB_ROLE_DRILL"
   ].filter(Boolean);
 
   return {
-    command: "DATABASE_URL=<set> DATABASE_BACKUP_URL=<set> DATABASE_BACKUP_ENCRYPTION_KEY=<secret> DATABASE_RESTORE_URL=<set> DATABASE_ROLE_DRILL_URL=<set> REQUIRE_DB_ROLE_DRILL=true npm run verify:enterprise:postgres",
+    command: "DATABASE_URL=<set> DATABASE_BACKUP_URL=<set> DATABASE_BACKUP_ENCRYPTION_KEY=<secret> DATABASE_PITR_ENABLED=true DATABASE_WAL_ARCHIVE_ENABLED=true DATABASE_PITR_RPO_MINUTES=15 DATABASE_PITR_RTO_MINUTES=30 DATABASE_BACKUP_RETENTION_DAYS=35 DATABASE_RESTORE_DRILL_CADENCE_DAYS=30 DATABASE_RESTORE_URL=<set> DATABASE_ROLE_DRILL_URL=<set> REQUIRE_DB_ROLE_DRILL=true npm run verify:enterprise:postgres",
     durationMs: 0,
     name: "postgres-live-env",
     reason: missing.length
       ? `${missing.join(", ")} required for live PostgreSQL readiness checks.`
-      : "PostgreSQL runtime, encrypted backup, restore, and role-drill URLs are configured for live readiness checks.",
+      : "PostgreSQL runtime, PITR/WAL policy, encrypted backup, restore, and role-drill URLs are configured for live readiness checks.",
     required: true,
     status: missing.length === 0 ? "passed" : "failed",
     title: "PostgreSQL live readiness environment"

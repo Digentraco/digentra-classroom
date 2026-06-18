@@ -84,7 +84,13 @@ jobs:
           CI_DB_MIGRATOR_PASSWORD: digentra_migrator_ci
           CI_DB_RESTORE_PASSWORD: digentra_restore_ci
           DATABASE_BACKUP_ENCRYPTION_KEY: digentra_backup_encryption_ci
+          DATABASE_BACKUP_RETENTION_DAYS: "35"
+          DATABASE_PITR_ENABLED: "true"
+          DATABASE_PITR_RPO_MINUTES: "15"
+          DATABASE_PITR_RTO_MINUTES: "30"
+          DATABASE_RESTORE_DRILL_CADENCE_DAYS: "30"
           DATABASE_SSL: "false"
+          DATABASE_WAL_ARCHIVE_ENABLED: "true"
           DB_BACKUP_ROLE: digentra_backup
           DB_MIGRATION_ROLE: digentra_migrator
           DB_OWNER_ROLE: digentra_owner

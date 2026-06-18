@@ -24,13 +24,19 @@ const requiredDocumentedKeys = [
   "CLOUDFLARE_ENV",
   "CORS_ALLOWED_ORIGINS",
   "DATABASE_BACKUP_ENCRYPTION_KEY",
+  "DATABASE_BACKUP_RETENTION_DAYS",
   "DATABASE_BACKUP_URL",
+  "DATABASE_PITR_ENABLED",
+  "DATABASE_PITR_RPO_MINUTES",
+  "DATABASE_PITR_RTO_MINUTES",
   "DATABASE_RESTORE_URL",
+  "DATABASE_RESTORE_DRILL_CADENCE_DAYS",
   "DATABASE_ROLE_DRILL_URL",
   "DATABASE_SSL",
   "DATABASE_SSL_REJECT_UNAUTHORIZED",
   "DATABASE_MIGRATION_URL",
   "DATABASE_URL",
+  "DATABASE_WAL_ARCHIVE_ENABLED",
   "DB_APPLICATION_NAME",
   "DB_BACKUP_ROLE",
   "DB_CONNECTION_TIMEOUT_MS",
@@ -78,13 +84,19 @@ const productionRequiredKeys = [
   "CLOUDFLARE_ENV",
   "CORS_ALLOWED_ORIGINS",
   "DATABASE_BACKUP_ENCRYPTION_KEY",
+  "DATABASE_BACKUP_RETENTION_DAYS",
   "DATABASE_BACKUP_URL",
+  "DATABASE_PITR_ENABLED",
+  "DATABASE_PITR_RPO_MINUTES",
+  "DATABASE_PITR_RTO_MINUTES",
   "DATABASE_RESTORE_URL",
+  "DATABASE_RESTORE_DRILL_CADENCE_DAYS",
   "DATABASE_ROLE_DRILL_URL",
   "DATABASE_SSL",
   "DATABASE_SSL_REJECT_UNAUTHORIZED",
   "DATABASE_MIGRATION_URL",
   "DATABASE_URL",
+  "DATABASE_WAL_ARCHIVE_ENABLED",
   "DB_BACKUP_ROLE",
   "DB_MIGRATION_ROLE",
   "DB_OWNER_ROLE",
@@ -296,6 +308,12 @@ function isPositiveInteger(value) {
   return Number.isInteger(parsed) && parsed > 0;
 }
 
+function positiveIntegerValue(value) {
+  const parsed = Number(value);
+
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : undefined;
+}
+
 function pushResult(results, name, title, passed, details = {}) {
   results.push({
     details,
@@ -486,6 +504,50 @@ function validateProductionPolicy(results, env, options) {
     boolIsEnabled(env.DATABASE_SSL ?? "") && boolIsEnabled(env.DATABASE_SSL_REJECT_UNAUTHORIZED ?? ""),
     {
       keys: ["DATABASE_SSL", "DATABASE_SSL_REJECT_UNAUTHORIZED"]
+    }
+  );
+
+  const recoveryPolicy = {
+    backupRetentionDays: positiveIntegerValue(env.DATABASE_BACKUP_RETENTION_DAYS ?? ""),
+    restoreDrillCadenceDays: positiveIntegerValue(env.DATABASE_RESTORE_DRILL_CADENCE_DAYS ?? ""),
+    rpoMinutes: positiveIntegerValue(env.DATABASE_PITR_RPO_MINUTES ?? ""),
+    rtoMinutes: positiveIntegerValue(env.DATABASE_PITR_RTO_MINUTES ?? "")
+  };
+  const invalidRecoveryPolicy = [
+    boolIsEnabled(env.DATABASE_PITR_ENABLED ?? "") ? undefined : "DATABASE_PITR_ENABLED",
+    boolIsEnabled(env.DATABASE_WAL_ARCHIVE_ENABLED ?? "")
+      ? undefined
+      : "DATABASE_WAL_ARCHIVE_ENABLED",
+    recoveryPolicy.rpoMinutes && recoveryPolicy.rpoMinutes <= 15
+      ? undefined
+      : "DATABASE_PITR_RPO_MINUTES",
+    recoveryPolicy.rtoMinutes && recoveryPolicy.rtoMinutes <= 30
+      ? undefined
+      : "DATABASE_PITR_RTO_MINUTES",
+    recoveryPolicy.backupRetentionDays && recoveryPolicy.backupRetentionDays >= 30
+      ? undefined
+      : "DATABASE_BACKUP_RETENTION_DAYS",
+    recoveryPolicy.restoreDrillCadenceDays && recoveryPolicy.restoreDrillCadenceDays <= 30
+      ? undefined
+      : "DATABASE_RESTORE_DRILL_CADENCE_DAYS"
+  ].filter(Boolean);
+
+  pushResult(
+    results,
+    `${options.sourceName}-database-recovery-policy`,
+    `${options.sourceName} requires managed PITR, WAL archival, restore objectives, and backup retention`,
+    invalidRecoveryPolicy.length === 0,
+    {
+      invalidRecoveryPolicy,
+      keys: [
+        "DATABASE_PITR_ENABLED",
+        "DATABASE_WAL_ARCHIVE_ENABLED",
+        "DATABASE_PITR_RPO_MINUTES",
+        "DATABASE_PITR_RTO_MINUTES",
+        "DATABASE_BACKUP_RETENTION_DAYS",
+        "DATABASE_RESTORE_DRILL_CADENCE_DAYS"
+      ],
+      policy: recoveryPolicy
     }
   );
 

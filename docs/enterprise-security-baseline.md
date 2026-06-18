@@ -175,8 +175,8 @@ These commands are the current enterprise release gates:
 - `npm run verify:cloudflare-deployment`
 - `npm run verify:enterprise`
 - `npm run verify:enterprise:audit` when registry access is available
-- `DATABASE_URL=postgres://... DATABASE_BACKUP_URL=postgres://... DATABASE_BACKUP_ENCRYPTION_KEY=... DATABASE_MIGRATION_URL=postgres://... DATABASE_RESTORE_URL=postgres://... DATABASE_ROLE_DRILL_URL=postgres://... REQUIRE_DB_ROLE_DRILL=true DB_RUNTIME_ROLE=... DB_MIGRATION_ROLE=... DB_OWNER_ROLE=... DB_BACKUP_ROLE=... DB_RESTORE_ROLE=... npm run verify:enterprise:postgres`
-- `DATABASE_BACKUP_URL=postgres://... DATABASE_BACKUP_ENCRYPTION_KEY=... npm run db:backup:encrypted`
+- `DATABASE_URL=postgres://... DATABASE_BACKUP_URL=postgres://... DATABASE_BACKUP_ENCRYPTION_KEY=... DATABASE_PITR_ENABLED=true DATABASE_WAL_ARCHIVE_ENABLED=true DATABASE_PITR_RPO_MINUTES=15 DATABASE_PITR_RTO_MINUTES=30 DATABASE_BACKUP_RETENTION_DAYS=35 DATABASE_RESTORE_DRILL_CADENCE_DAYS=30 DATABASE_MIGRATION_URL=postgres://... DATABASE_RESTORE_URL=postgres://... DATABASE_ROLE_DRILL_URL=postgres://... REQUIRE_DB_ROLE_DRILL=true DB_RUNTIME_ROLE=... DB_MIGRATION_ROLE=... DB_OWNER_ROLE=... DB_BACKUP_ROLE=... DB_RESTORE_ROLE=... npm run verify:enterprise:postgres`
+- `DATABASE_BACKUP_URL=postgres://... DATABASE_BACKUP_ENCRYPTION_KEY=... DATABASE_PITR_ENABLED=true DATABASE_WAL_ARCHIVE_ENABLED=true DATABASE_BACKUP_RETENTION_DAYS=35 npm run db:backup:encrypted`
 - `DATABASE_RESTORE_URL=postgres://... npm run db:restore-drill`
 - `DATABASE_URL=postgres://... npm run db:archive-ops-evidence`
 - `DATABASE_URL=postgres://... npm run db:archive-ai-ops-evidence`
