@@ -118,7 +118,7 @@ protocol before selecting the next enterprise slice:
 | `e6e04e5` | Web session, tenant, and long-running operation resilience | Added E2E coverage for session recovery, tenant-scoped workspace switching, and long-running admin operation loading/completion states. |
 | `72ced2e` | Web auth denial and operation cancellation hardening | Added cross-tenant denial UX, expired-session auth handoff, and long-running cancellation affordance coverage. |
 | `94fa1d7` | Web SSO handoff tenant audit timeout tuning | Added production SSO provider handoff, tenant switch audit trail, and launch timeout policy tuning coverage. |
-| `pending` | Backend launch SLA monitor timeout enforcement | Added server-side launch SLA monitor timeout, failed digest evidence, and 503 route handling. |
+| `495b6b1` | Backend launch SLA monitor timeout enforcement | Added server-side launch SLA monitor timeout, failed digest evidence, and 503 route handling. |
 
 ## Release Gates
 
