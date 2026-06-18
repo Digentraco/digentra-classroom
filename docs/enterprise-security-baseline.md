@@ -137,6 +137,7 @@ protocol before selecting the next enterprise slice:
 | `09be7ca` | Database recovery policy evidence | Requires managed PITR, WAL archival, 15-minute RPO, 30-minute RTO, 35-day backup retention, and 30-day restore-drill cadence across production env contracts, encrypted backup manifests, restore drills, CI, and PostgreSQL release gates. |
 | `15778a5` | Database timeout posture | Added runtime and migration lock, statement, idle-in-transaction, pool, and connection timeout policy across env contracts, pool config, migration session guards, runtime readiness, CI, and PostgreSQL release gates. |
 | `e4ff806` | Database operations evidence freshness | Requires fresh paired encrypted backup and restore-drill evidence before archiving PostgreSQL operational records, including manifest pairing, max-age enforcement, temporary plaintext cleanup, and recovery-policy validation. |
+| `60d9757` | Database operational record payload integrity | Adds canonical payload SHA-256 sealing for PostgreSQL operational records, fail-closed read-model digest verification, concurrent forensic lookup indexing, and rollback-only live tamper detection in the database release gate. |
 
 ## Release Gates
 
