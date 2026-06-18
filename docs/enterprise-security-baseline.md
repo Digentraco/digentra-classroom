@@ -136,6 +136,7 @@ protocol before selecting the next enterprise slice:
 | `2d35ab3` | Database encrypted restore drill | Requires `DATABASE_BACKUP_ENCRYPTION_KEY` for the PostgreSQL release profile, makes the full release gate restore from an encrypted logical backup manifest, and decrypts temporary backups only inside the disposable restore workflow. |
 | `09be7ca` | Database recovery policy evidence | Requires managed PITR, WAL archival, 15-minute RPO, 30-minute RTO, 35-day backup retention, and 30-day restore-drill cadence across production env contracts, encrypted backup manifests, restore drills, CI, and PostgreSQL release gates. |
 | `15778a5` | Database timeout posture | Added runtime and migration lock, statement, idle-in-transaction, pool, and connection timeout policy across env contracts, pool config, migration session guards, runtime readiness, CI, and PostgreSQL release gates. |
+| `e4ff806` | Database operations evidence freshness | Requires fresh paired encrypted backup and restore-drill evidence before archiving PostgreSQL operational records, including manifest pairing, max-age enforcement, temporary plaintext cleanup, and recovery-policy validation. |
 
 ## Release Gates
 
