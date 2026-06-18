@@ -24,7 +24,7 @@ const sourceContracts = [
         name: "database-promotion-package-scripts",
         tokens: [
           "\"verify:enterprise-database-promotion-evidence\": \"node scripts/verify/enterprise-database-promotion-evidence-contract.mjs\"",
-          "\"verify:enterprise-db\": \"npm run db:verify && npm run verify:enterprise-database-completion && npm run verify:enterprise-database-promotion-evidence\"",
+          "\"verify:enterprise-db\": \"npm run db:verify && npm run verify:enterprise-database-completion\"",
           "\"verify:enterprise:postgres\": \"npm run test:unit && node scripts/verify/enterprise-production-readiness.mjs --include-postgres\"",
           "\"db:backup:encrypted\": \"node scripts/db/create-logical-backup.mjs --require-encryption\"",
           "\"db:restore-drill\": \"node scripts/db/run-logical-restore-drill.mjs --create-backup\"",
@@ -44,6 +44,9 @@ const sourceContracts = [
           "verify:enterprise-database-promotion-evidence",
           "enterprise-database-promotion-evidence",
           "Enterprise database promotion evidence packet",
+          "const promotionEvidenceCheck",
+          "writeReadinessReport(report)",
+          "results.push(await runCheck(promotionEvidenceCheck))",
           "staticDatabaseContractEnv",
           "DATABASE_PITR_ENABLED",
           "DATABASE_WAL_ARCHIVE_ENABLED",
@@ -266,6 +269,329 @@ async function readText(relativePath) {
   }
 }
 
+async function readJson(relativePath) {
+  const contents = await readText(relativePath);
+
+  if (!contents) {
+    return {
+      data: undefined,
+      error: "missing",
+      path: path.join(rootDir, relativePath)
+    };
+  }
+
+  try {
+    return {
+      data: JSON.parse(contents),
+      error: undefined,
+      path: path.join(rootDir, relativePath)
+    };
+  } catch (error) {
+    return {
+      data: undefined,
+      error: error instanceof Error ? error.message : String(error),
+      path: path.join(rootDir, relativePath)
+    };
+  }
+}
+
+async function readJsonPath(evidencePath) {
+  const absolutePath = path.isAbsolute(evidencePath)
+    ? evidencePath
+    : path.join(rootDir, evidencePath);
+
+  try {
+    const contents = await fs.readFile(absolutePath, "utf8");
+
+    return {
+      data: JSON.parse(contents),
+      error: undefined,
+      path: absolutePath
+    };
+  } catch (error) {
+    return {
+      data: undefined,
+      error: error instanceof Error ? error.message : String(error),
+      path: absolutePath
+    };
+  }
+}
+
+function asArray(value) {
+  return Array.isArray(value) ? value : [];
+}
+
+function namedStatusPassed(items, name) {
+  return asArray(items).some((item) => item?.name === name && item.status === "passed");
+}
+
+function missingPassedNames(items, names) {
+  return names.filter((name) => !namedStatusPassed(items, name));
+}
+
+function hasRecordType(writes, recordType) {
+  return asArray(writes).some((write) => write?.recordType === recordType);
+}
+
+function hasSha256(value) {
+  return typeof value === "string" && /^sha256:[a-f0-9]{64}$/u.test(value);
+}
+
+function pushJsonExists(results, name, title, report) {
+  pushResult(results, name, title, Boolean(report.data) && !report.error, {
+    error: report.error,
+    path: report.path
+  });
+}
+
+async function pushGeneratedEvidenceChecks(results) {
+  const readinessReport = await readJson("work/enterprise-database-readiness-report.json");
+  const completionReport = await readJson("work/enterprise-database-completion-report.json");
+  const productionReport = await readJson("work/enterprise-production-readiness-report.json");
+  const databaseOperationsArchive = await readJson(
+    "work/database-operations-evidence-archive-report.json"
+  );
+  const aiOperationsArchive = await readJson("work/ai-operations-evidence-archive-report.json");
+
+  pushJsonExists(
+    results,
+    "generated-database-readiness-report-exists",
+    "Generated database readiness report exists",
+    readinessReport
+  );
+  pushJsonExists(
+    results,
+    "generated-database-completion-report-exists",
+    "Generated database completion report exists",
+    completionReport
+  );
+  pushJsonExists(
+    results,
+    "generated-production-readiness-report-exists",
+    "Generated production readiness report exists",
+    productionReport
+  );
+  pushJsonExists(
+    results,
+    "generated-database-operations-archive-exists",
+    "Generated database operations evidence archive exists",
+    databaseOperationsArchive
+  );
+  pushJsonExists(
+    results,
+    "generated-ai-operations-archive-exists",
+    "Generated AI operations evidence archive exists",
+    aiOperationsArchive
+  );
+
+  const readinessChecks = [
+    "live-migration-status",
+    "live-rls-catalog",
+    "live-database-role-contract",
+    "disposable-production-role-drill",
+    "schema-restore-drill",
+    "core-foundation-integrity-postgres",
+    "tenant-relationship-integrity-postgres"
+  ];
+  const missingReadinessChecks = missingPassedNames(readinessReport.data?.checks, readinessChecks);
+
+  pushResult(
+    results,
+    "generated-database-readiness-report-valid",
+    "Generated database readiness report proves live PostgreSQL readiness",
+    Boolean(readinessReport.data) &&
+      readinessReport.data.ok === true &&
+      readinessReport.data.options?.requireLive === true &&
+      readinessReport.data.options?.applyMigrations === true &&
+      readinessReport.data.options?.includeRestoreDrill === true &&
+      readinessReport.data.options?.includeImportIdempotency === true &&
+      readinessReport.data.summary?.failed === 0 &&
+      readinessReport.data.summary?.passed >= 69 &&
+      missingReadinessChecks.length === 0,
+    {
+      missingReadinessChecks,
+      options: readinessReport.data?.options,
+      path: readinessReport.path,
+      summary: readinessReport.data?.summary
+    }
+  );
+
+  pushResult(
+    results,
+    "generated-database-completion-report-valid",
+    "Generated database completion report proves the database contract is complete",
+    Boolean(completionReport.data) &&
+      completionReport.data.ok === true &&
+      completionReport.data.summary?.failed === 0 &&
+      completionReport.data.summary?.passed >= 105,
+    {
+      path: completionReport.path,
+      summary: completionReport.data?.summary
+    }
+  );
+
+  const requiredProductionChecks = [
+    "postgres-live-env",
+    "enterprise-db-live",
+    "enterprise-db-logical-restore-drill",
+    "enterprise-db-operations-evidence-archive",
+    "enterprise-ai-ops-evidence-archive-postgres",
+    "enterprise-ui-postgres-e2e"
+  ];
+  const missingProductionChecks = missingPassedNames(
+    productionReport.data?.results,
+    requiredProductionChecks
+  );
+
+  pushResult(
+    results,
+    "generated-production-readiness-report-valid",
+    "Generated production readiness report proves live PostgreSQL promotion checks",
+    Boolean(productionReport.data) &&
+      productionReport.data.ok === true &&
+      productionReport.data.includePostgres === true &&
+      productionReport.data.summary?.failedRequired === 0 &&
+      missingProductionChecks.length === 0,
+    {
+      missingProductionChecks,
+      path: productionReport.path,
+      summary: productionReport.data?.summary
+    }
+  );
+
+  pushResult(
+    results,
+    "generated-database-operations-archive-valid",
+    "Generated database operations archive proves backup and restore evidence was persisted",
+    Boolean(databaseOperationsArchive.data) &&
+      databaseOperationsArchive.data.ok === true &&
+      databaseOperationsArchive.data.dryRun === false &&
+      databaseOperationsArchive.data.backup?.status === "completed" &&
+      databaseOperationsArchive.data.backup?.encrypted === true &&
+      databaseOperationsArchive.data.restoreDrill?.status === "passed" &&
+      hasRecordType(databaseOperationsArchive.data.writes, "continuity_backup") &&
+      hasRecordType(databaseOperationsArchive.data.writes, "restore_drill") &&
+      typeof databaseOperationsArchive.data.backupManifestPath === "string" &&
+      typeof databaseOperationsArchive.data.restoreReportPath === "string",
+    {
+      backupManifestPath: databaseOperationsArchive.data?.backupManifestPath,
+      path: databaseOperationsArchive.path,
+      restoreReportPath: databaseOperationsArchive.data?.restoreReportPath,
+      writeRecordTypes: asArray(databaseOperationsArchive.data?.writes).map((write) => write.recordType)
+    }
+  );
+
+  const backupManifest = databaseOperationsArchive.data?.backupManifestPath
+    ? await readJsonPath(databaseOperationsArchive.data.backupManifestPath)
+    : { data: undefined, error: "missing backupManifestPath", path: undefined };
+
+  pushJsonExists(
+    results,
+    "generated-encrypted-backup-manifest-exists",
+    "Generated encrypted backup manifest exists",
+    backupManifest
+  );
+
+  pushResult(
+    results,
+    "generated-encrypted-backup-manifest-valid",
+    "Generated encrypted backup manifest proves encrypted PITR-ready backup policy",
+    Boolean(backupManifest.data) &&
+      backupManifest.data.pitrEnabled === true &&
+      backupManifest.data.walArchiveEnabled === true &&
+      backupManifest.data.retentionDays >= 35 &&
+      backupManifest.data.rpoMinutes <= 15 &&
+      backupManifest.data.rtoMinutes <= 30 &&
+      backupManifest.data.files?.encryptedDump?.byteSize > 0 &&
+      backupManifest.data.files?.encryptedDump?.encryption?.algorithm === "aes-256-gcm" &&
+      hasSha256(`sha256:${backupManifest.data.files?.encryptedDump?.sha256 ?? ""}`) &&
+      typeof backupManifest.data.files?.encryptedDump?.path === "string" &&
+      backupManifest.data.files.encryptedDump.path.endsWith(".enc"),
+    {
+      encryptionAlgorithm: backupManifest.data?.files?.encryptedDump?.encryption?.algorithm,
+      path: backupManifest.path,
+      retentionDays: backupManifest.data?.retentionDays,
+      rpoMinutes: backupManifest.data?.rpoMinutes,
+      rtoMinutes: backupManifest.data?.rtoMinutes
+    }
+  );
+
+  const restoreReport = databaseOperationsArchive.data?.restoreReportPath
+    ? await readJsonPath(databaseOperationsArchive.data.restoreReportPath)
+    : { data: undefined, error: "missing restoreReportPath", path: undefined };
+
+  pushJsonExists(
+    results,
+    "generated-restore-drill-report-exists",
+    "Generated restore drill report exists",
+    restoreReport
+  );
+
+  pushResult(
+    results,
+    "generated-restore-drill-report-valid",
+    "Generated restore drill report proves disposable encrypted restore success",
+    Boolean(restoreReport.data) &&
+      restoreReport.data.ok === true &&
+      asArray(restoreReport.data.failures).length === 0 &&
+      restoreReport.data.backup?.encryptedSource === true &&
+      restoreReport.data.backup?.temporaryPlaintextDeleted === true &&
+      restoreReport.data.backup?.manifestPath === databaseOperationsArchive.data?.backupManifestPath &&
+      restoreReport.data.database?.created === true &&
+      restoreReport.data.database?.dropped === true &&
+      restoreReport.data.evidence?.tableCount >= 26 &&
+      restoreReport.data.evidence?.migrationCount >= 51 &&
+      restoreReport.data.evidence?.rlsEnabledTables >= 24 &&
+      restoreReport.data.evidence?.policyCount >= 48,
+    {
+      evidence: restoreReport.data?.evidence
+        ? {
+            migrationCount: restoreReport.data.evidence.migrationCount,
+            policyCount: restoreReport.data.evidence.policyCount,
+            rlsEnabledTables: restoreReport.data.evidence.rlsEnabledTables,
+            tableCount: restoreReport.data.evidence.tableCount
+          }
+        : undefined,
+      path: restoreReport.path,
+      temporaryPlaintextDeleted: restoreReport.data?.backup?.temporaryPlaintextDeleted
+    }
+  );
+
+  const requiredAiEvidence = [
+    "evaluationRegression",
+    "providerFailover",
+    "providerObservability"
+  ];
+  const missingAiEvidence = requiredAiEvidence.filter((name) => {
+    const evidence = aiOperationsArchive.data?.evidence?.[name];
+
+    return (
+      !evidence ||
+      evidence.status !== "passed" ||
+      typeof evidence.releaseGate !== "string" ||
+      !hasSha256(evidence.sourceReport?.sha256)
+    );
+  });
+
+  pushResult(
+    results,
+    "generated-ai-operations-archive-valid",
+    "Generated AI operations archive proves provider evidence was persisted",
+    Boolean(aiOperationsArchive.data) &&
+      aiOperationsArchive.data.ok === true &&
+      aiOperationsArchive.data.dryRun === false &&
+      hasRecordType(aiOperationsArchive.data.writes, "ai_evaluation_regression_evidence") &&
+      hasRecordType(aiOperationsArchive.data.writes, "ai_provider_failover_evidence") &&
+      hasRecordType(aiOperationsArchive.data.writes, "ai_provider_observability_evidence") &&
+      missingAiEvidence.length === 0,
+    {
+      missingAiEvidence,
+      path: aiOperationsArchive.path,
+      writeRecordTypes: asArray(aiOperationsArchive.data?.writes).map((write) => write.recordType)
+    }
+  );
+}
+
 async function main() {
   await fs.mkdir(path.dirname(reportPath), { recursive: true });
 
@@ -300,6 +626,8 @@ async function main() {
       });
     }
   }
+
+  await pushGeneratedEvidenceChecks(results);
 
   const failed = results.filter((result) => result.status !== "passed");
   const report = {

@@ -277,6 +277,19 @@ requires these command/report surfaces to be wired and preserved:
 - `work/database-operations-evidence-archive-report.json`
 - `work/ai-operations-evidence-archive-report.json`
 
+The promotion gate validates the generated evidence packet, not only the source
+token wiring. The generated checks include
+`generated-database-readiness-report-valid`,
+`generated-production-readiness-report-valid`,
+`generated-encrypted-backup-manifest-valid`,
+`generated-restore-drill-report-valid`, and
+`generated-ai-operations-archive-valid`. These prove the live PostgreSQL
+readiness report passed with migrations/import/restore enabled, the production
+readiness pre-promotion report passed required PostgreSQL checks, the backup
+manifest is encrypted with the expected PITR/WAL/retention policy, the
+disposable restore drill deleted temporary plaintext and dropped the restore
+database, and database plus AI operations evidence was persisted.
+
 The gate also requires release owners to keep production database variables and
 role boundaries explicit: `DATABASE_URL`, `DATABASE_BACKUP_URL`,
 `DATABASE_RESTORE_URL`, `DATABASE_ROLE_DRILL_URL`,

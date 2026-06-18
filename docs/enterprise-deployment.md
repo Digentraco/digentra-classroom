@@ -335,6 +335,15 @@ Production deployments must satisfy `.env.production.example`:
   database contract in this gate is isolated from live `DATABASE_URL` values;
   live migration and import evidence is produced by the PostgreSQL checks that
   run after the static contract.
+- `npm run verify:enterprise:postgres` writes a pre-promotion production
+  readiness report after the live PostgreSQL checks pass, then runs
+  `npm run verify:enterprise-database-promotion-evidence` as the final database
+  release gate. That gate validates `generated-database-readiness-report-valid`,
+  `generated-production-readiness-report-valid`,
+  `generated-encrypted-backup-manifest-valid`,
+  `generated-restore-drill-report-valid`, and
+  `generated-ai-operations-archive-valid` before the final production readiness
+  report is written.
 - `DATABASE_BACKUP_URL=postgres://... DATABASE_BACKUP_ENCRYPTION_KEY=... npm run db:backup:encrypted`
   creates the encrypted logical backup artifact and manifest expected before a
   production release promotion.

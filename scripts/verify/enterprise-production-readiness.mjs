@@ -207,12 +207,6 @@ const baseChecks = [
     title: "Enterprise database readiness static contract"
   },
   {
-    command: ["run", "verify:enterprise-database-promotion-evidence"],
-    name: "enterprise-database-promotion-evidence",
-    required: true,
-    title: "Enterprise database promotion evidence packet"
-  },
-  {
     command: ["run", "verify:enterprise-security-baseline"],
     name: "enterprise-security-baseline",
     required: true,
@@ -261,6 +255,13 @@ const baseChecks = [
     title: "Enterprise smoke gates"
   }
 ];
+
+const promotionEvidenceCheck = {
+  command: ["run", "verify:enterprise-database-promotion-evidence"],
+  name: "enterprise-database-promotion-evidence",
+  required: true,
+  title: "Enterprise database promotion evidence packet"
+};
 
 const auditCheck = {
   command: ["run", "audit"],
@@ -523,6 +524,31 @@ function createSkippedPostgresCheckResult(check) {
   };
 }
 
+function createReadinessReport(results) {
+  const failedRequired = results.filter(
+    (result) => result.required && result.status !== "passed"
+  );
+
+  return {
+    generatedAt: new Date().toISOString(),
+    includeAudit,
+    includePostgres,
+    ok: failedRequired.length === 0,
+    reportPath,
+    results,
+    summary: {
+      failedRequired: failedRequired.length,
+      passed: results.filter((result) => result.status === "passed").length,
+      skipped: results.filter((result) => result.status === "skipped").length,
+      total: results.length
+    }
+  };
+}
+
+async function writeReadinessReport(report) {
+  await fs.writeFile(reportPath, `${JSON.stringify(report, null, 2)}\n`, "utf8");
+}
+
 async function main() {
   await fs.mkdir(path.dirname(reportPath), { recursive: true });
 
@@ -564,25 +590,15 @@ async function main() {
     });
   }
 
-  const failedRequired = results.filter(
-    (result) => result.required && result.status !== "passed"
-  );
-  const report = {
-    generatedAt: new Date().toISOString(),
-    includeAudit,
-    includePostgres,
-    ok: failedRequired.length === 0,
-    reportPath,
-    results,
-    summary: {
-      failedRequired: failedRequired.length,
-      passed: results.filter((result) => result.status === "passed").length,
-      skipped: results.filter((result) => result.status === "skipped").length,
-      total: results.length
-    }
-  };
+  let report = createReadinessReport(results);
 
-  await fs.writeFile(reportPath, `${JSON.stringify(report, null, 2)}\n`, "utf8");
+  if (shouldRunChecks && report.ok) {
+    await writeReadinessReport(report);
+    results.push(await runCheck(promotionEvidenceCheck));
+    report = createReadinessReport(results);
+  }
+
+  await writeReadinessReport(report);
 
   console.log(
     JSON.stringify(

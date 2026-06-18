@@ -96,7 +96,7 @@ const sourceContracts = [
         tokens: [
           "\"verify:enterprise-database-completion\": \"node scripts/verify/enterprise-database-completion-contract.mjs\"",
           "\"verify:enterprise-database-promotion-evidence\": \"node scripts/verify/enterprise-database-promotion-evidence-contract.mjs\"",
-          "\"verify:enterprise-db\": \"npm run db:verify && npm run verify:enterprise-database-completion && npm run verify:enterprise-database-promotion-evidence\"",
+          "\"verify:enterprise-db\": \"npm run db:verify && npm run verify:enterprise-database-completion\"",
           "\"verify:enterprise:postgres\": \"npm run test:unit && node scripts/verify/enterprise-production-readiness.mjs --include-postgres\""
         ]
       }
@@ -430,6 +430,9 @@ const sourceContracts = [
           "enterprise-db",
           "staticDatabaseContractEnv",
           "Enterprise database readiness static contract",
+          "const promotionEvidenceCheck",
+          "writeReadinessReport(report)",
+          "results.push(await runCheck(promotionEvidenceCheck))",
           "enterprise-database-promotion-evidence",
           "enterprise-db-live",
           "enterprise-db-logical-restore-drill",
@@ -506,6 +509,10 @@ const sourceContracts = [
           "npm run verify:enterprise:postgres",
           "Database Promotion Evidence Gate",
           "work/enterprise-database-promotion-evidence-report.json",
+          "generated-database-readiness-report-valid",
+          "generated-production-readiness-report-valid",
+          "generated-encrypted-backup-manifest-valid",
+          "generated-restore-drill-report-valid",
           "migration ordering",
           "row-level-security coverage",
           "logical backup",
