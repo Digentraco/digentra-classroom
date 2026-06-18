@@ -39,6 +39,7 @@ const docRequiredTokens = [
   "npm run verify:enterprise-idempotency-keys",
   "npm run verify:enterprise-database-completion",
   "npm run verify:enterprise-db",
+  "npm run verify:enterprise-secops-provenance",
   "npm run verify:enterprise",
   "npm run verify:enterprise:postgres",
   "npm run db:archive-ai-ops-evidence",
@@ -89,6 +90,10 @@ const docRequiredTokens = [
   "Mobile",
   "Cloudflare production",
   "CI/CD, SecOps, and production",
+  "CI/CD SecOps provenance",
+  "SBOM/dependency evidence",
+  "secret scan",
+  "artifact provenance",
   "Next Enterprise Backlog"
 ];
 
@@ -152,6 +157,10 @@ const packageRequiredScripts = new Map([
   [
     "verify:enterprise-database-completion",
     "node scripts/verify/enterprise-database-completion-contract.mjs"
+  ],
+  [
+    "verify:enterprise-secops-provenance",
+    "node scripts/verify/enterprise-secops-provenance-contract.mjs"
   ]
 ]);
 
@@ -405,6 +414,19 @@ async function main() {
     Boolean(
       readiness?.includes("verify:enterprise-idempotency-keys") &&
         readiness.includes("enterprise-idempotency-keys")
+    ),
+    {
+      path: readinessPath
+    }
+  );
+
+  pushResult(
+    results,
+    "production-readiness-requires-secops-provenance",
+    "Production readiness gate runs the SecOps provenance contract",
+    Boolean(
+      readiness?.includes("verify:enterprise-secops-provenance") &&
+        readiness.includes("enterprise-secops-provenance")
     ),
     {
       path: readinessPath

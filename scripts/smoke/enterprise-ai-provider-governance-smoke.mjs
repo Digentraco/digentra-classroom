@@ -98,6 +98,9 @@ async function main() {
 
     const blockedSandbox = await request(api.baseUrl, "/api/enterprise/ai/jobs", {
       method: "POST",
+      headers: {
+        "Idempotency-Key": `ai-provider-governance-sandbox-${Date.now()}`
+      },
       body: {
         providerKey: "fal",
         modelId: sandboxModelId,

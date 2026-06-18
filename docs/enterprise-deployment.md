@@ -115,6 +115,12 @@ Production deployments must satisfy `.env.production.example`:
   the enterprise delivery ledger, and the continuity rule that must be updated
   before material database, backend, frontend, mobile, Cloudflare, or CI/CD
   changes are committed.
+- `npm run verify:enterprise-secops-provenance` writes
+  `work/enterprise-secops-provenance-report.json` and
+  `work/enterprise-secops-sbom.json`, then checks high-confidence secret scan
+  results, SBOM/dependency evidence, `package-lock.json` digest, artifact provenance,
+  GitHub Actions upload wiring, and the security review and incident drill
+  checklist in `docs/enterprise-secops-provenance.md`.
 - `npm run verify:enterprise-integration-allowlist` checks the shared outbound
   integration URL validator, AI job webhook submission, AI outbox webhook
   delivery, safe route error behavior, production env contract, and this

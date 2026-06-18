@@ -125,6 +125,12 @@ const baseChecks = [
     title: "Enterprise security baseline and delivery ledger"
   },
   {
+    command: ["run", "verify:enterprise-secops-provenance"],
+    name: "enterprise-secops-provenance",
+    required: true,
+    title: "Enterprise SecOps provenance, secret hygiene, SBOM, and release artifact evidence"
+  },
+  {
     command: ["run", "verify:enterprise-production-config"],
     name: "enterprise-production-config",
     required: true,

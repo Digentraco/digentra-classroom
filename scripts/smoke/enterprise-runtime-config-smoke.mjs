@@ -21,6 +21,11 @@ function runProductionBootFailure() {
         ALLOW_DEMO_GENERATION: "true",
         ALLOW_ROLE_OVERRIDE: "true",
         CORS_ALLOWED_ORIGINS: "*",
+        DATABASE_BACKUP_URL: "",
+        DATABASE_MIGRATION_URL: "",
+        DATABASE_RESTORE_URL: "",
+        DATABASE_URL: "",
+        ENTERPRISE_STATE_BACKEND: "file",
         NODE_ENV: "production",
         OPENAI_API_KEY: "",
         PORT: "8787"
@@ -80,6 +85,11 @@ async function main() {
       ALLOW_DEMO_GENERATION: "false",
       ALLOW_ROLE_OVERRIDE: "false",
       CORS_ALLOWED_ORIGINS: allowedOrigin,
+      DATABASE_BACKUP_URL: "",
+      DATABASE_MIGRATION_URL: "",
+      DATABASE_RESTORE_URL: "",
+      DATABASE_URL: "",
+      ENTERPRISE_STATE_BACKEND: "file",
       NODE_ENV: "production",
       OPENAI_API_KEY: "smoke_openai_key"
     },
