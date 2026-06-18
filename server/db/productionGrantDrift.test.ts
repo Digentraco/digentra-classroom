@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   evaluateProductionGrantDrift,
+  type ProductionBackupPolicyRow,
   type ProductionGrantDriftInput,
   type ProductionRoleCatalogRow,
   type ProductionRoleNames,
@@ -46,8 +47,19 @@ function tableGrant(
   };
 }
 
+function backupPolicy(
+  overrides: Partial<ProductionBackupPolicyRow> = {}
+): ProductionBackupPolicyRow {
+  return {
+    hasBackupSelectPolicy: true,
+    tableName: "enterprise_users",
+    ...overrides
+  };
+}
+
 function validInput(): ProductionGrantDriftInput {
   return {
+    backupPolicies: [backupPolicy()],
     memberships: [
       {
         hasMembership: true,
@@ -127,6 +139,7 @@ describe("production PostgreSQL grant drift evaluation", () => {
     expect(report.missingRoles).toEqual([]);
     expect(report.objectOwnerDrift).toEqual([]);
     expect(report.tableGrantDrift).toEqual([]);
+    expect(report.backupPolicyDrift).toEqual([]);
   });
 
   it("flags unsafe role attributes, owner drift, missing membership, and table grant drift", () => {
@@ -159,6 +172,7 @@ describe("production PostgreSQL grant drift evaluation", () => {
       tableGrant(roleNames.runtime, { canDelete: false, canUpdate: false }),
       tableGrant(roleNames.backup, { canInsert: true, canUpdate: true })
     ];
+    input.backupPolicies = [backupPolicy({ hasBackupSelectPolicy: false })];
 
     const report = evaluateProductionGrantDrift(input);
 
@@ -168,7 +182,8 @@ describe("production PostgreSQL grant drift evaluation", () => {
         "missing-role-memberships",
         "object-owner-drift",
         "scope-privilege-drift",
-        "table-grant-drift"
+        "table-grant-drift",
+        "backup-rls-policy-drift"
       ])
     );
     expect(report.unsafeRoleAttributes).toEqual([
@@ -205,6 +220,7 @@ describe("production PostgreSQL grant drift evaluation", () => {
         }
       ])
     );
+    expect(report.backupPolicyDrift).toEqual(["enterprise_users"]);
   });
 
   it("reports missing production roles before evaluating deeper grant drift", () => {
@@ -214,6 +230,7 @@ describe("production PostgreSQL grant drift evaluation", () => {
     input.objectOwners = [];
     input.scopePrivileges = [];
     input.tableGrants = [];
+    input.backupPolicies = [];
 
     const report = evaluateProductionGrantDrift(input);
 

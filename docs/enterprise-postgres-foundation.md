@@ -49,16 +49,17 @@ in normal PostgreSQL first.
   stdout/stderr, and disposable restore database names before evidence is stored
   in PostgreSQL or written to archive reports.
 - Local/live PostgreSQL readiness, schema restore drill, and import idempotency
-  are checked with `DATABASE_URL=postgres://digentra:digentra@127.0.0.1:5432/digentra_classroom npm run db:verify:live`.
+  are checked with the role-profile command:
+  `DATABASE_URL=postgres://digentra_app:<secret>@127.0.0.1:5432/digentra_classroom DATABASE_MIGRATION_URL=postgres://digentra_migrator:<secret>@127.0.0.1:5432/digentra_classroom DATABASE_BACKUP_URL=postgres://digentra_backup:<secret>@127.0.0.1:5432/digentra_classroom DATABASE_RESTORE_URL=postgres://digentra_restore:<secret>@127.0.0.1:5432/postgres DB_RUNTIME_ROLE=digentra_app DB_MIGRATION_ROLE=digentra_migrator DB_OWNER_ROLE=digentra_owner DB_BACKUP_ROLE=digentra_backup DB_RESTORE_ROLE=digentra_restore npm run db:verify:live`.
 - CI bootstraps the local PostgreSQL service with
   `server/db/production-role-bootstrap.sql`, assigns dummy CI-only passwords to
   `digentra_app`, `digentra_migrator`, `digentra_backup`, and
   `digentra_restore`, and runs the release gate with separate runtime,
   migration, backup, and restore URLs plus all `DB_*_ROLE` variables. This makes
-  `live-database-role-contract` and `live-production-grant-drift` pass or fail in
-  CI instead of remaining skipped.
+  `live-database-role-contract`, `live-production-grant-drift`, and
+  `backup-rls-policy-drift` pass or fail in CI instead of remaining skipped.
 - The full enterprise PostgreSQL release gate is
-  `DATABASE_URL=postgres://digentra:digentra@127.0.0.1:5432/digentra_classroom DATABASE_BACKUP_URL=postgres://digentra:digentra@127.0.0.1:5432/digentra_classroom DATABASE_RESTORE_URL=postgres://digentra:digentra@127.0.0.1:5432/postgres npm run verify:enterprise:postgres`;
+  `DATABASE_URL=postgres://digentra_app:<secret>@127.0.0.1:5432/digentra_classroom DATABASE_MIGRATION_URL=postgres://digentra_migrator:<secret>@127.0.0.1:5432/digentra_classroom DATABASE_BACKUP_URL=postgres://digentra_backup:<secret>@127.0.0.1:5432/digentra_classroom DATABASE_RESTORE_URL=postgres://digentra_restore:<secret>@127.0.0.1:5432/postgres DB_RUNTIME_ROLE=digentra_app DB_MIGRATION_ROLE=digentra_migrator DB_OWNER_ROLE=digentra_owner DB_BACKUP_ROLE=digentra_backup DB_RESTORE_ROLE=digentra_restore npm run verify:enterprise:postgres`;
   it runs unit tests, static enterprise readiness checks, live PostgreSQL
   migration/restore/import verification, logical backup restore drill,
   Postgres-backed AI provider governance, job ledger, policy preflight, media
@@ -177,8 +178,10 @@ in normal PostgreSQL first.
   runs `live-production-grant-drift` to verify owner/runtime/migration/backup
   and restore role attributes, migration owner membership, application object
   ownership, runtime DML grants, backup read-only grants, and database/schema
-  privileges against the live PostgreSQL catalog. In production mode missing
-  role variables fail the gate.
+  privileges against the live PostgreSQL catalog. It also verifies that every
+  tenant-scoped RLS table keeps the backup role's explicit full-export policy;
+  missing coverage is reported as `backup-rls-policy-drift`. In production mode
+  missing role variables fail the gate.
 - The schema restore drill uses `DATABASE_MIGRATION_URL` and routes ownership
   through `DB_OWNER_ROLE`, so the application runtime role remains least
   privilege and does not need schema creation privileges. Runtime import,
@@ -283,31 +286,32 @@ Every release candidate must produce database evidence before promotion:
 - `npm run db:verify` writes
   `work/enterprise-database-readiness-report.json` and proves static migration,
   RLS, read-model, checksum, and operations-runbook coverage.
-- `DATABASE_URL=postgres://digentra:digentra@127.0.0.1:5432/digentra_classroom npm run db:verify:live`
+- `DATABASE_URL=postgres://digentra_app:<secret>@127.0.0.1:5432/digentra_classroom DATABASE_MIGRATION_URL=postgres://digentra_migrator:<secret>@127.0.0.1:5432/digentra_classroom DATABASE_BACKUP_URL=postgres://digentra_backup:<secret>@127.0.0.1:5432/digentra_classroom DATABASE_RESTORE_URL=postgres://digentra_restore:<secret>@127.0.0.1:5432/postgres DB_RUNTIME_ROLE=digentra_app DB_MIGRATION_ROLE=digentra_migrator DB_OWNER_ROLE=digentra_owner DB_BACKUP_ROLE=digentra_backup DB_RESTORE_ROLE=digentra_restore npm run db:verify:live`
   applies migrations, rebuilds the schema inside an isolated restore-drill
   namespace, runs reverse migrations there, proves runtime tenant isolation,
   imports enterprise state twice, runs the rollback-only data governance
-  lifecycle drill, runs the rollback-only critical query performance drill, and
-  runs the rollback-only runtime generation mirror drill.
-- `DATABASE_BACKUP_URL=postgres://digentra:digentra@127.0.0.1:5432/digentra_classroom npm run db:backup`
+  lifecycle drill, runs the rollback-only critical query performance drill,
+  verifies backup RLS full-export policy coverage, and runs the rollback-only
+  runtime generation mirror drill.
+- `DATABASE_BACKUP_URL=postgres://digentra_backup:<secret>@127.0.0.1:5432/digentra_classroom npm run db:backup`
   writes a local custom-format logical dump and manifest under
   `work/database-backups`.
 - `DATABASE_BACKUP_URL=postgres://digentra_backup:<secret>@db.example:5432/digentra_classroom DATABASE_BACKUP_ENCRYPTION_KEY=<secret> npm run db:backup:encrypted`
   writes an encrypted logical dump and manifest with SHA-256 digest,
   AES-256-GCM metadata, RPO/RTO targets, restore drill evidence, and backup-role
   RLS policy coverage through `pg_dump --enable-row-security`.
-- `DATABASE_BACKUP_URL=postgres://digentra:digentra@127.0.0.1:5432/digentra_classroom DATABASE_RESTORE_URL=postgres://digentra:digentra@127.0.0.1:5432/postgres npm run db:restore-drill`
+- `DATABASE_BACKUP_URL=postgres://digentra_backup:<secret>@127.0.0.1:5432/digentra_classroom DATABASE_RESTORE_URL=postgres://digentra_restore:<secret>@127.0.0.1:5432/postgres npm run db:restore-drill`
   creates a fresh logical backup, restores it into a disposable database,
   verifies restored migrations, RLS policies, extensions, and table counts, then
   drops the disposable database.
-- `DATABASE_URL=postgres://digentra:digentra@127.0.0.1:5432/digentra_classroom npm run db:archive-ops-evidence`
+- `DATABASE_URL=postgres://digentra_app:<secret>@127.0.0.1:5432/digentra_classroom npm run db:archive-ops-evidence`
   archives the latest restore drill manifest and paired backup manifest into
   `enterprise_operational_records`, where the Postgres read model exposes them
   as `continuityBackups` and `restoreDrills`. The stored payload summarizes
   backup/restore evidence without raw stdout, connection strings, credentials,
   local absolute paths, database endpoint details, or disposable restore
   database names.
-- `DATABASE_URL=postgres://digentra:digentra@127.0.0.1:5432/digentra_classroom npm run db:archive-ai-ops-evidence`
+- `DATABASE_URL=postgres://digentra_app:<secret>@127.0.0.1:5432/digentra_classroom npm run db:archive-ai-ops-evidence`
   performs AI operations evidence archival by summarizing the latest AI
   evaluation regression, provider failover, and provider observability readiness
   reports into `enterprise_operational_records` as
@@ -315,7 +319,7 @@ Every release candidate must produce database evidence before promotion:
   `ai_provider_observability_evidence` rows. The payload stores bounded check
   summaries, source report checksums, release gates, and incident-use guidance
   without persisting raw stdout or local absolute paths.
-- `DATABASE_URL=postgres://digentra:digentra@127.0.0.1:5432/digentra_classroom DATABASE_BACKUP_URL=postgres://digentra:digentra@127.0.0.1:5432/digentra_classroom DATABASE_RESTORE_URL=postgres://digentra:digentra@127.0.0.1:5432/postgres npm run verify:enterprise:postgres`
+- `DATABASE_URL=postgres://digentra_app:<secret>@127.0.0.1:5432/digentra_classroom DATABASE_MIGRATION_URL=postgres://digentra_migrator:<secret>@127.0.0.1:5432/digentra_classroom DATABASE_BACKUP_URL=postgres://digentra_backup:<secret>@127.0.0.1:5432/digentra_classroom DATABASE_RESTORE_URL=postgres://digentra_restore:<secret>@127.0.0.1:5432/postgres DB_RUNTIME_ROLE=digentra_app DB_MIGRATION_ROLE=digentra_migrator DB_OWNER_ROLE=digentra_owner DB_BACKUP_ROLE=digentra_backup DB_RESTORE_ROLE=digentra_restore npm run verify:enterprise:postgres`
   writes `work/enterprise-production-readiness-report.json` and proves the
   PostgreSQL profile through unit tests, static readiness, live database
   readiness, logical backup restore, AI provider governance, job ledger, policy

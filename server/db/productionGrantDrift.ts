@@ -45,7 +45,13 @@ export interface ProductionTableGrantRow {
   tableName: string;
 }
 
+export interface ProductionBackupPolicyRow {
+  hasBackupSelectPolicy: boolean;
+  tableName: string;
+}
+
 export interface ProductionGrantDriftInput {
+  backupPolicies: ProductionBackupPolicyRow[];
   memberships: ProductionRoleMembershipRow[];
   objectOwners: ProductionObjectOwnerRow[];
   roleNames: ProductionRoleNames;
@@ -55,6 +61,7 @@ export interface ProductionGrantDriftInput {
 }
 
 export interface ProductionGrantDriftReport {
+  backupPolicyDrift: string[];
   failures: string[];
   missingMemberships: string[];
   missingRoles: string[];
@@ -254,6 +261,7 @@ export function evaluateProductionGrantDrift(
 
   if (missingRoles.length) {
     return {
+      backupPolicyDrift: [],
       failures: ["missing-production-roles"],
       missingMemberships: [],
       missingRoles,
@@ -337,16 +345,21 @@ export function evaluateProductionGrantDrift(
 
     return [];
   });
+  const backupPolicyDrift = input.backupPolicies
+    .filter((policy) => !policy.hasBackupSelectPolicy)
+    .map((policy) => policy.tableName);
   const failures = [
     missingRoles.length ? "missing-production-roles" : undefined,
     unsafeRoleAttributes.length ? "unsafe-role-attributes" : undefined,
     missingMemberships.length ? "missing-role-memberships" : undefined,
     objectOwnerDrift.length ? "object-owner-drift" : undefined,
     scopePrivilegeDrift.length ? "scope-privilege-drift" : undefined,
-    tableGrantDrift.length ? "table-grant-drift" : undefined
+    tableGrantDrift.length ? "table-grant-drift" : undefined,
+    backupPolicyDrift.length ? "backup-rls-policy-drift" : undefined
   ].filter((failure): failure is string => Boolean(failure));
 
   return {
+    backupPolicyDrift,
     failures,
     missingMemberships,
     missingRoles,

@@ -155,7 +155,7 @@ Production deployments must satisfy `.env.production.example`:
   `work/cloudflare-edge-preview-smoke-report.json`.
 - `npm run verify:mobile-release` checks Expo/EAS mobile release identity,
   public runtime config, and secret boundaries.
-- `DATABASE_URL=postgres://... DATABASE_BACKUP_URL=postgres://... DATABASE_RESTORE_URL=postgres://... npm run verify:enterprise:postgres`
+- `DATABASE_URL=postgres://digentra_app:<secret>@... DATABASE_MIGRATION_URL=postgres://digentra_migrator:<secret>@... DATABASE_BACKUP_URL=postgres://digentra_backup:<secret>@... DATABASE_RESTORE_URL=postgres://digentra_restore:<secret>@... DB_RUNTIME_ROLE=digentra_app DB_MIGRATION_ROLE=digentra_migrator DB_OWNER_ROLE=digentra_owner DB_BACKUP_ROLE=digentra_backup DB_RESTORE_ROLE=digentra_restore npm run verify:enterprise:postgres`
   is the local release gate for PostgreSQL-backed enterprise readiness. In
   production mode, the live database role check requires the connected runtime
   role to match `DB_RUNTIME_ROLE` and to be non-superuser, non-`BYPASSRLS`,
@@ -163,7 +163,8 @@ Production deployments must satisfy `.env.production.example`:
   When all `DB_*_ROLE` variables are configured, the same live gate also checks
   production grant drift across role attributes, migration owner membership,
   application object ownership, runtime DML grants, backup read-only grants, and
-  database/schema privileges.
+  database/schema privileges, plus backup RLS full-export policy drift for every
+  tenant-scoped RLS table.
 - CI runs that same PostgreSQL profile with dummy CI-only role passwords created
   during the workflow from `server/db/production-role-bootstrap.sql`. Production
   must source equivalent role credentials from the deployment secret manager or

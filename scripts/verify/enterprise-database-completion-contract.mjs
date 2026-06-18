@@ -270,6 +270,37 @@ const sourceContracts = [
     ]
   },
   {
+    file: "server/db/productionGrantDrift.ts",
+    title: "Production grant drift verifies backup RLS export coverage",
+    checks: [
+      {
+        name: "production-grant-drift-backup-rls-policy",
+        tokens: [
+          "ProductionBackupPolicyRow",
+          "backupPolicies",
+          "backupPolicyDrift",
+          "hasBackupSelectPolicy",
+          "backup-rls-policy-drift"
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/db/verifyEnterpriseDatabase.ts",
+    title: "Live production grant drift reads backup RLS policies",
+    checks: [
+      {
+        name: "live-production-grant-drift-backup-rls-catalog",
+        tokens: [
+          "pg_policy",
+          "digentra_backup_full_logical_backup_select",
+          "pg_get_expr(p.polqual, p.polrelid)",
+          "backupPolicyCount"
+        ]
+      }
+    ]
+  },
+  {
     file: "server/db/production-role-bootstrap.sql",
     title: "Production PostgreSQL roles are least-privilege and separated",
     checks: [
@@ -367,6 +398,7 @@ const sourceContracts = [
           "AI operations evidence archival",
           "transient data retention",
           "runtime database readiness",
+          "backup-rls-policy-drift",
           "production readiness response redaction",
           "database operations evidence redaction",
           "production role bootstrap",

@@ -37,6 +37,7 @@ import {
 } from "./migrate";
 import {
   evaluateProductionGrantDrift,
+  type ProductionBackupPolicyRow,
   type ProductionGrantDriftInput,
   type ProductionObjectOwnerRow,
   type ProductionRoleCatalogRow,
@@ -1571,6 +1572,7 @@ async function readProductionGrantDriftInput(
 
   if (roleNameValues.some((roleName) => !existingRoles.has(roleName))) {
     return {
+      backupPolicies: [],
       memberships: [],
       objectOwners: [],
       roleNames,
@@ -1662,8 +1664,42 @@ async function readProductionGrantDriftInput(
     `,
     [roleNameValues]
   );
+  const backupPolicies = await client.query<ProductionBackupPolicyRow>(
+    `
+      WITH backup_role AS (
+        SELECT oid AS role_oid
+        FROM pg_roles
+        WHERE rolname = $1
+      ),
+      application_tables AS (
+        SELECT c.oid, c.relname
+        FROM pg_class c
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = 'public'
+          AND c.relkind IN ('r', 'p')
+          AND c.relrowsecurity
+          AND (c.relname LIKE 'enterprise_%' OR c.relname LIKE 'digentra_%')
+      )
+      SELECT
+        relname AS "tableName",
+        EXISTS (
+          SELECT 1
+          FROM pg_policy p
+          CROSS JOIN backup_role br
+          WHERE p.polrelid = application_tables.oid
+            AND p.polname = 'digentra_backup_full_logical_backup_select'
+            AND p.polcmd IN ('r', '*')
+            AND br.role_oid = ANY(p.polroles)
+            AND pg_get_expr(p.polqual, p.polrelid) IN ('true', '(true)')
+        ) AS "hasBackupSelectPolicy"
+      FROM application_tables
+      ORDER BY relname
+    `,
+    [roleNames.backup]
+  );
 
   return {
+    backupPolicies: backupPolicies.rows,
     memberships: memberships.rows,
     objectOwners: objectOwners.rows,
     roleNames,
@@ -1718,7 +1754,8 @@ async function checkLiveProductionGrantDrift(): Promise<ReadinessCheck> {
       ).length,
       backupTableGrantCount: input.tableGrants.filter(
         (grant) => grant.roleName === roleNames.backup
-      ).length
+      ).length,
+      backupPolicyCount: input.backupPolicies.length
     });
   });
 }
@@ -1823,8 +1860,42 @@ async function readDisposableProductionGrantDriftInput(
     `,
     [roleNameValues, schemaName, tableName, [roleNames.runtime, roleNames.backup]]
   );
+  const backupPolicies = await client.query<ProductionBackupPolicyRow>(
+    `
+      WITH backup_role AS (
+        SELECT oid AS role_oid
+        FROM pg_roles
+        WHERE rolname = $1
+      ),
+      checked_table AS (
+        SELECT c.oid, c.relname
+        FROM pg_class c
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = $2
+          AND c.relkind IN ('r', 'p')
+          AND c.relname = $3
+          AND c.relrowsecurity
+      )
+      SELECT
+        relname AS "tableName",
+        EXISTS (
+          SELECT 1
+          FROM pg_policy p
+          CROSS JOIN backup_role br
+          WHERE p.polrelid = checked_table.oid
+            AND p.polname = 'digentra_backup_full_logical_backup_select'
+            AND p.polcmd IN ('r', '*')
+            AND br.role_oid = ANY(p.polroles)
+            AND pg_get_expr(p.polqual, p.polrelid) IN ('true', '(true)')
+        ) AS "hasBackupSelectPolicy"
+      FROM checked_table
+      ORDER BY relname
+    `,
+    [roleNames.backup, schemaName, tableName]
+  );
 
   return {
+    backupPolicies: backupPolicies.rows,
     memberships: memberships.rows,
     objectOwners: objectOwners.rows,
     roleNames,
@@ -1969,6 +2040,15 @@ async function checkDisposableProductionRoleDrill(): Promise<ReadinessCheck> {
           tenant_id UUID NOT NULL,
           payload JSONB NOT NULL DEFAULT '{}'::JSONB
         )
+      `);
+      await client.query(`ALTER TABLE ${qualifiedTableName} ENABLE ROW LEVEL SECURITY`);
+      await client.query(`ALTER TABLE ${qualifiedTableName} FORCE ROW LEVEL SECURITY`);
+      await client.query(`
+        CREATE POLICY digentra_backup_full_logical_backup_select
+        ON ${qualifiedTableName}
+        FOR SELECT
+        TO ${sqlIdentifier(roleNames.backup)}
+        USING (true)
       `);
       await client.query("RESET ROLE");
       await client.query(
