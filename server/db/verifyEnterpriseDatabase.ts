@@ -230,6 +230,7 @@ const databaseOperationsRunbook = {
       "operational-record-payload-constraints-postgres",
       "api-idempotency-request-hash-postgres",
       "outbox-dispatch-state-postgres",
+      "ai-provider-credential-integrity-postgres",
       "critical-tenant-query-performance-postgres"
     ],
     requiredProductionPostgresChecks: [
@@ -1609,6 +1610,103 @@ async function checkOutboxDispatchStateContract(
   });
 }
 
+async function checkAiProviderCredentialIntegrityContract(
+  migrations: MigrationFile[]
+): Promise<ReadinessCheck> {
+  const migrationNames = migrations.map((migration) => migration.name);
+  const combinedMigrationSql = migrations.map((migration) => migration.upSql).join("\n");
+  const [repositorySource, deploymentDocSource, postgresFoundationSource] = await Promise.all([
+    fs.readFile(aiJobRepositoryPath, "utf8"),
+    fs.readFile(deploymentDocPath, "utf8"),
+    fs.readFile(enterprisePostgresFoundationPath, "utf8")
+  ]);
+  const requiredMigrationNames = [
+    "007_ai_provider_governance.sql",
+    "013_ai_provider_credential_rotation.sql",
+    "029_validate_ai_provider_credential_integrity.sql",
+    "030_harden_ai_provider_credential_hash_integrity.sql"
+  ];
+  const requiredMigrationFragments = [
+    "enterprise_ai_provider_credentials_secret_ref_present",
+    "CHECK (btrim(secret_ref) <> '') NOT VALID",
+    "enterprise_ai_provider_credentials_encrypted_hash_check",
+    "credential_type <> 'encrypted_secret'",
+    "secret_hash IS NOT NULL",
+    "btrim(secret_hash) <> ''",
+    "enterprise_ai_provider_credentials_disabled_at_check",
+    "status = 'disabled'",
+    "disabled_at IS NOT NULL",
+    "status IN ('active', 'rotating')",
+    "disabled_at IS NULL",
+    "enterprise_ai_provider_credentials_rotation_lineage_check",
+    "rotated_from_credential_id IS NULL",
+    "rotated_at IS NOT NULL",
+    "rotation_reason IS NOT NULL",
+    "btrim(rotation_reason) <> ''",
+    "enterprise_ai_provider_credentials_json_shape_check",
+    "jsonb_typeof(allowed_modalities) = 'array'",
+    "jsonb_typeof(metadata) = 'object'",
+    "VALIDATE CONSTRAINT enterprise_ai_provider_credentials_json_shape_check"
+  ];
+  const requiredRepositoryFragments = [
+    "credentialResolutionError",
+    "credential.credentialType === \"env\"",
+    "credential.credentialType === \"encrypted_secret\" && !credential.secretHash",
+    "CASE WHEN $5 = 'disabled' THEN now() ELSE NULL END",
+    "disabled_at = CASE",
+    "disabled_at = COALESCE(disabled_at, now())",
+    "rotated_from_credential_id",
+    "allowed_modalities",
+    "metadata = metadata || $3::jsonb"
+  ];
+  const requiredDocFragments = [
+    "enterprise_ai_provider_credentials_secret_ref_present",
+    "ai-provider-credential-integrity-postgres",
+    "enterprise_ai_provider_credentials_json_shape_check"
+  ];
+  const missingMigrationNames = requiredMigrationNames.filter(
+    (name) => !migrationNames.includes(name)
+  );
+  const missingMigrationFragments = requiredMigrationFragments.filter(
+    (fragment) => !combinedMigrationSql.includes(fragment)
+  );
+  const missingRepositoryFragments = requiredRepositoryFragments.filter(
+    (fragment) => !repositorySource.includes(fragment)
+  );
+  const missingDocFragments = requiredDocFragments.filter(
+    (fragment) =>
+      !deploymentDocSource.includes(fragment) && !postgresFoundationSource.includes(fragment)
+  );
+
+  if (
+    missingMigrationNames.length ||
+    missingMigrationFragments.length ||
+    missingRepositoryFragments.length ||
+    missingDocFragments.length
+  ) {
+    return failed("ai-provider-credential-integrity-contract", {
+      missingDocFragments,
+      missingMigrationFragments,
+      missingMigrationNames,
+      missingRepositoryFragments
+    });
+  }
+
+  return passed("ai-provider-credential-integrity-contract", {
+    constraints: [
+      "enterprise_ai_provider_credentials_secret_ref_present",
+      "enterprise_ai_provider_credentials_encrypted_hash_check",
+      "enterprise_ai_provider_credentials_disabled_at_check",
+      "enterprise_ai_provider_credentials_rotation_lineage_check",
+      "enterprise_ai_provider_credentials_json_shape_check"
+    ],
+    liveGate: "ai-provider-credential-integrity-postgres",
+    migration: "030_harden_ai_provider_credential_hash_integrity.sql",
+    prerequisiteMigration: "029_validate_ai_provider_credential_integrity.sql",
+    table: "enterprise_ai_provider_credentials"
+  });
+}
+
 function checkConcurrentIndexSafety(migrations: MigrationFile[]): ReadinessCheck {
   const concurrentIndexPattern = /\b(?:CREATE|DROP)\s+INDEX\s+CONCURRENTLY\b/gi;
   const concurrentIndexCount = (sql: string | undefined) =>
@@ -1842,6 +1940,7 @@ export async function buildStaticDatabaseReadiness(): Promise<StaticDatabaseRead
       await checkTransientDataRetentionContract(migrations),
       await checkApiIdempotencyRequestHashContract(migrations),
       await checkOutboxDispatchStateContract(migrations),
+      await checkAiProviderCredentialIntegrityContract(migrations),
       checkCriticalTenantQueryPerformanceContract(migrations),
       checkConcurrentIndexSafety(migrations),
       checkRlsCoverage(migrations, tenantScopedTables),
@@ -4227,6 +4326,308 @@ async function checkOutboxDispatchStatePostgres(): Promise<ReadinessCheck> {
   });
 }
 
+const aiProviderCredentialIntegrityConstraintNames = [
+  "enterprise_ai_provider_credentials_secret_ref_present",
+  "enterprise_ai_provider_credentials_encrypted_hash_check",
+  "enterprise_ai_provider_credentials_disabled_at_check",
+  "enterprise_ai_provider_credentials_rotation_lineage_check",
+  "enterprise_ai_provider_credentials_json_shape_check"
+] as const;
+
+async function expectAiProviderCredentialInvalidStateBlocked(input: {
+  allowedModalities: unknown;
+  client: PoolClient;
+  credentialType: "encrypted_secret" | "env" | "external_vault";
+  disabledAt: string | null;
+  metadata: unknown;
+  name: string;
+  providerKey: string;
+  rotatedAt: string | null;
+  rotatedFromCredentialId: string | null;
+  rotationReason: string | null;
+  secretHash: string | null;
+  secretRef: string;
+  status: "active" | "disabled" | "rotating";
+  tenantId: string;
+}): Promise<{ blocked: boolean; error?: string; name: string }> {
+  const savepoint = `ai_provider_credential_invalid_${input.name}`;
+  await input.client.query(`SAVEPOINT ${savepoint}`);
+
+  try {
+    await input.client.query(
+      `
+        INSERT INTO enterprise_ai_provider_credentials (
+          id, tenant_id, provider_key, external_key, display_name, status,
+          credential_type, secret_ref, secret_hash, allowed_modalities, metadata,
+          rotated_from_credential_id, rotation_reason, rotated_at, disabled_at
+        )
+        VALUES (
+          $1, $2, $3, $4, 'Invalid provider credential verification',
+          $5, $6, $7, $8, $9::JSONB, $10::JSONB, $11::UUID,
+          $12, $13::TIMESTAMPTZ, $14::TIMESTAMPTZ
+        )
+      `,
+      [
+        randomUuid(),
+        input.tenantId,
+        input.providerKey,
+        `invalid_${input.name}`,
+        input.status,
+        input.credentialType,
+        input.secretRef,
+        input.secretHash,
+        JSON.stringify(input.allowedModalities),
+        JSON.stringify(input.metadata),
+        input.rotatedFromCredentialId,
+        input.rotationReason,
+        input.rotatedAt,
+        input.disabledAt
+      ]
+    );
+    await input.client.query(`ROLLBACK TO SAVEPOINT ${savepoint}`);
+
+    return { blocked: false, name: input.name };
+  } catch (error) {
+    const postgresErrorCode =
+      typeof error === "object" && error !== null && "code" in error
+        ? (error as { code?: string }).code
+        : undefined;
+    await input.client.query(`ROLLBACK TO SAVEPOINT ${savepoint}`);
+
+    return {
+      blocked: postgresErrorCode === "23514",
+      error: error instanceof Error ? error.message : String(error),
+      name: input.name
+    };
+  } finally {
+    await input.client.query(`RELEASE SAVEPOINT ${savepoint}`).catch(() => undefined);
+  }
+}
+
+async function checkAiProviderCredentialIntegrityPostgres(): Promise<ReadinessCheck> {
+  return withPostgresClient(async (client) => {
+    await client.query("BEGIN");
+
+    try {
+      const result = await client.query<{
+        constraint_name: string;
+        constraint_type: string;
+        definition: string;
+        validated: boolean;
+      }>(
+        `
+          SELECT
+            con.conname AS constraint_name,
+            con.contype AS constraint_type,
+            pg_get_constraintdef(con.oid) AS definition,
+            con.convalidated AS validated
+          FROM pg_constraint con
+          JOIN pg_class rel ON rel.oid = con.conrelid
+          JOIN pg_namespace nsp ON nsp.oid = rel.relnamespace
+          WHERE nsp.nspname = 'public'
+            AND rel.relname = 'enterprise_ai_provider_credentials'
+            AND con.conname = ANY($1::TEXT[])
+          ORDER BY con.conname
+        `,
+        [aiProviderCredentialIntegrityConstraintNames]
+      );
+      const rowsByName = new Map(result.rows.map((row) => [row.constraint_name, row]));
+      const missingConstraints = aiProviderCredentialIntegrityConstraintNames.filter(
+        (name) => !rowsByName.has(name)
+      );
+      const unvalidatedConstraints = result.rows
+        .filter((row) => row.constraint_type !== "c" || !row.validated)
+        .map((row) => ({
+          constraintName: row.constraint_name,
+          constraintType: row.constraint_type,
+          validated: row.validated
+        }));
+      const missingDefinitionFragments = [
+        {
+          constraintName: "enterprise_ai_provider_credentials_secret_ref_present",
+          fragment: "btrim(secret_ref)"
+        },
+        {
+          constraintName: "enterprise_ai_provider_credentials_encrypted_hash_check",
+          fragment: "btrim(secret_hash)"
+        },
+        {
+          constraintName: "enterprise_ai_provider_credentials_disabled_at_check",
+          fragment: "disabled_at IS NOT NULL"
+        },
+        {
+          constraintName: "enterprise_ai_provider_credentials_rotation_lineage_check",
+          fragment: "rotation_reason IS NOT NULL"
+        },
+        {
+          constraintName: "enterprise_ai_provider_credentials_json_shape_check",
+          fragment: "jsonb_typeof(allowed_modalities)"
+        }
+      ].filter((requirement) => {
+        const row = rowsByName.get(requirement.constraintName);
+
+        return !row?.definition.includes(requirement.fragment);
+      });
+
+      if (
+        missingConstraints.length ||
+        unvalidatedConstraints.length ||
+        missingDefinitionFragments.length
+      ) {
+        return failed("ai-provider-credential-integrity-postgres", {
+          missingConstraints,
+          missingDefinitionFragments,
+          unvalidatedConstraints
+        });
+      }
+
+      const tenant = await readVerificationTenant(client);
+
+      if (!tenant) {
+        return failed("ai-provider-credential-integrity-postgres", {
+          reason: "No enterprise tenant was available after state import."
+        });
+      }
+
+      const providerResult = await client.query<{ provider_key: string }>(
+        `
+          SELECT provider_key
+          FROM enterprise_ai_providers
+          WHERE provider_key IN ('openai', 'fal')
+          ORDER BY provider_key
+          LIMIT 1
+        `
+      );
+      const providerKey = providerResult.rows[0]?.provider_key;
+
+      if (!providerKey) {
+        return failed("ai-provider-credential-integrity-postgres", {
+          reason: "No enterprise AI provider was available after state import."
+        });
+      }
+
+      const sourceCredentialId = randomUuid();
+      await client.query(
+        `
+          INSERT INTO enterprise_ai_provider_credentials (
+            id, tenant_id, provider_key, external_key, display_name, status,
+            credential_type, secret_ref, secret_hash, allowed_modalities, metadata
+          )
+          VALUES (
+            $1, $2, $3, 'verification_source', 'Verification source credential',
+            'active', 'env', 'OPENAI_API_KEY', NULL, '[]'::JSONB, '{}'::JSONB
+          )
+        `,
+        [sourceCredentialId, tenant.id, providerKey]
+      );
+
+      const now = new Date().toISOString();
+      const baseInvalidCredentialInput = {
+        allowedModalities: [],
+        credentialType: "env" as const,
+        disabledAt: null,
+        metadata: {},
+        rotatedAt: null,
+        rotatedFromCredentialId: null,
+        rotationReason: null,
+        secretHash: null,
+        secretRef: "OPENAI_API_KEY",
+        status: "active" as const
+      };
+      const invalidCaseInputs: Omit<
+        Parameters<typeof expectAiProviderCredentialInvalidStateBlocked>[0],
+        "client" | "providerKey" | "tenantId"
+      >[] = [
+        {
+          ...baseInvalidCredentialInput,
+          name: "blank_secret_ref",
+          secretRef: "   "
+        },
+        {
+          ...baseInvalidCredentialInput,
+          credentialType: "encrypted_secret",
+          name: "encrypted_secret_missing_hash",
+          secretRef: "vault://openai/verification"
+        },
+        {
+          ...baseInvalidCredentialInput,
+          credentialType: "encrypted_secret",
+          name: "encrypted_secret_blank_hash",
+          secretHash: "   ",
+          secretRef: "vault://openai/verification"
+        },
+        {
+          ...baseInvalidCredentialInput,
+          name: "disabled_without_disabled_at",
+          status: "disabled"
+        },
+        {
+          ...baseInvalidCredentialInput,
+          disabledAt: now,
+          name: "active_with_disabled_at"
+        },
+        {
+          ...baseInvalidCredentialInput,
+          name: "rotation_without_audit_fields",
+          rotatedFromCredentialId: sourceCredentialId
+        },
+        {
+          ...baseInvalidCredentialInput,
+          name: "rotation_without_reason",
+          rotatedAt: now,
+          rotatedFromCredentialId: sourceCredentialId
+        },
+        {
+          ...baseInvalidCredentialInput,
+          allowedModalities: {},
+          name: "modalities_not_array"
+        },
+        {
+          ...baseInvalidCredentialInput,
+          metadata: [],
+          name: "metadata_not_object"
+        }
+      ];
+      const invalidCases: Awaited<
+        ReturnType<typeof expectAiProviderCredentialInvalidStateBlocked>
+      >[] = [];
+
+      for (const invalidCaseInput of invalidCaseInputs) {
+        invalidCases.push(
+          await expectAiProviderCredentialInvalidStateBlocked({
+            ...invalidCaseInput,
+            client,
+            providerKey,
+            tenantId: tenant.id
+          })
+        );
+      }
+      const unblockedInvalidCases = invalidCases.filter((invalidCase) => !invalidCase.blocked);
+
+      if (unblockedInvalidCases.length) {
+        return failed("ai-provider-credential-integrity-postgres", {
+          invalidCases
+        });
+      }
+
+      return passed("ai-provider-credential-integrity-postgres", {
+        constraints: [...aiProviderCredentialIntegrityConstraintNames],
+        convalidated: true,
+        invalidCasesBlocked: invalidCases.map((invalidCase) => invalidCase.name),
+        rollbackOnly: true,
+        table: "enterprise_ai_provider_credentials",
+        tenantExternalKey: tenant.external_key
+      });
+    } catch (error) {
+      return failed("ai-provider-credential-integrity-postgres", {
+        error: error instanceof Error ? error.message : String(error)
+      });
+    } finally {
+      await client.query("ROLLBACK").catch(() => undefined);
+    }
+  });
+}
+
 async function expectAuditMutationBlocked(
   client: PoolClient,
   operationName: string,
@@ -4748,6 +5149,7 @@ async function buildLiveDatabaseReadiness(
       checks.push(await checkOperationalRecordPayloadConstraintsPostgres());
       checks.push(await checkApiIdempotencyRequestHashPostgres());
       checks.push(await checkOutboxDispatchStatePostgres());
+      checks.push(await checkAiProviderCredentialIntegrityPostgres());
       checks.push(await checkCriticalTenantQueryPerformancePostgres());
       checks.push(await checkRuntimeGeneratedResourceMirror());
     }

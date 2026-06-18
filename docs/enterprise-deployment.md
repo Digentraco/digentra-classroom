@@ -35,6 +35,12 @@ PostgreSQL as the authoritative system of record.
   `/api/enterprise/ai/provider-credentials` path with `rotateFromCredentialId`.
   The old credential is disabled in the same transaction and the new credential
   records rotation lineage for audit and rollback review.
+  Migrations `029_validate_ai_provider_credential_integrity.sql` and
+  `030_harden_ai_provider_credential_hash_integrity.sql` validate provider
+  credential secret references, encrypted-secret hash metadata, disabled
+  credential timestamps, rotation lineage, and JSON payload shape; the
+  `ai-provider-credential-integrity-postgres` live gate proves malformed
+  provider credential rows are rejected inside PostgreSQL before release.
 - AI job webhook URLs and AI outbox webhook delivery must pass the backend
   outbound integration allowlist. Production uses DNS-only
   `ENTERPRISE_INTEGRATION_ALLOWED_HOSTS`, rejects local/IP literal/non-HTTPS

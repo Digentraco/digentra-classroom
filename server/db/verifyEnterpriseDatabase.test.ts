@@ -86,6 +86,7 @@ describe("enterprise database readiness verifier", () => {
               "operational-record-payload-constraints-postgres",
               "api-idempotency-request-hash-postgres",
               "outbox-dispatch-state-postgres",
+              "ai-provider-credential-integrity-postgres",
               "critical-tenant-query-performance-postgres"
             ]),
             rollbackStrategy: "forward-only corrective production migrations",
@@ -247,6 +248,23 @@ describe("enterprise database readiness verifier", () => {
             table: "enterprise_outbox_events"
           }),
           name: "outbox-dispatch-state-contract",
+          status: "passed"
+        }),
+        expect.objectContaining({
+          details: expect.objectContaining({
+            constraints: expect.arrayContaining([
+              "enterprise_ai_provider_credentials_secret_ref_present",
+              "enterprise_ai_provider_credentials_encrypted_hash_check",
+              "enterprise_ai_provider_credentials_disabled_at_check",
+              "enterprise_ai_provider_credentials_rotation_lineage_check",
+              "enterprise_ai_provider_credentials_json_shape_check"
+            ]),
+            liveGate: "ai-provider-credential-integrity-postgres",
+            migration: "030_harden_ai_provider_credential_hash_integrity.sql",
+            prerequisiteMigration: "029_validate_ai_provider_credential_integrity.sql",
+            table: "enterprise_ai_provider_credentials"
+          }),
+          name: "ai-provider-credential-integrity-contract",
           status: "passed"
         }),
         expect.objectContaining({

@@ -515,6 +515,15 @@ The seventh migration adds AI provider governance persistence:
 - AI budget ledger rows for reservation, commitment, and release accounting
 - provider credential rotation lineage and source credential disablement are
   added by the thirteenth migration
+- the twenty-ninth migration validates
+  `enterprise_ai_provider_credentials_secret_ref_present`,
+  `enterprise_ai_provider_credentials_encrypted_hash_check`,
+  `enterprise_ai_provider_credentials_disabled_at_check`,
+  `enterprise_ai_provider_credentials_rotation_lineage_check`, and
+  `enterprise_ai_provider_credentials_json_shape_check`; the
+  thirtieth migration hardens the encrypted-secret hash check against blank
+  hashes, and the `ai-provider-credential-integrity-postgres` live gate proves
+  malformed provider credential state cannot enter PostgreSQL before release
 - API idempotency replay records are added by the fourteenth migration, the
   fifteenth migration adds `expires_at`, and the sixteenth migration adds the
   `enterprise_api_idempotency_keys_expiry_idx` retention index for completed and
