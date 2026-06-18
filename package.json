@@ -44,6 +44,7 @@
     "verify:enterprise-database-completion": "node scripts/verify/enterprise-database-completion-contract.mjs",
     "verify:enterprise-db": "npm run db:verify && npm run verify:enterprise-database-completion",
     "verify:enterprise-security-baseline": "node scripts/verify/enterprise-security-baseline-contract.mjs",
+    "verify:enterprise-continuity-ledger": "node scripts/verify/enterprise-continuity-ledger-contract.mjs",
     "verify:enterprise-secops-provenance": "node scripts/verify/enterprise-secops-provenance-contract.mjs",
     "verify:enterprise-production-config": "node scripts/verify/enterprise-production-config-contract.mjs",
     "verify:enterprise-production-config:env": "node scripts/verify/enterprise-production-config-contract.mjs --current-env",

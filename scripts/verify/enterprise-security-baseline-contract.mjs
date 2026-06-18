@@ -12,6 +12,11 @@ const docRequiredTokens = [
   "Enterprise Delivery Ledger and Security Baseline",
   "Last reviewed: 2026-06-18.",
   "Update Rule",
+  "Active Resume Protocol",
+  "`git status --short`",
+  "`git log --oneline -8`",
+  "`npm run verify:enterprise-continuity-ledger`",
+  "Newest user request wins",
   "Current Enterprise Sequence",
   "Recent Enterprise Completion Log",
   "`2802c97`",
@@ -40,6 +45,7 @@ const docRequiredTokens = [
   "npm run verify:enterprise-database-completion",
   "npm run verify:enterprise-db",
   "npm run verify:enterprise-secops-provenance",
+  "npm run verify:enterprise-continuity-ledger",
   "npm run verify:enterprise",
   "npm run verify:enterprise:postgres",
   "npm run db:archive-ai-ops-evidence",
@@ -91,6 +97,8 @@ const docRequiredTokens = [
   "Cloudflare production",
   "CI/CD, SecOps, and production",
   "CI/CD SecOps provenance",
+  "CI/CD continuity ledger",
+  "cold-context resume protocol",
   "SBOM/dependency evidence",
   "secret scan",
   "artifact provenance",
@@ -101,6 +109,10 @@ const packageRequiredScripts = new Map([
   [
     "verify:enterprise-security-baseline",
     "node scripts/verify/enterprise-security-baseline-contract.mjs"
+  ],
+  [
+    "verify:enterprise-continuity-ledger",
+    "node scripts/verify/enterprise-continuity-ledger-contract.mjs"
   ],
   [
     "verify:enterprise-access-control-ui",
@@ -435,11 +447,38 @@ async function main() {
 
   pushResult(
     results,
+    "production-readiness-requires-continuity-ledger",
+    "Production readiness gate runs the enterprise continuity ledger contract",
+    Boolean(
+      readiness?.includes("verify:enterprise-continuity-ledger") &&
+        readiness.includes("enterprise-continuity-ledger")
+    ),
+    {
+      path: readinessPath
+    }
+  );
+
+  pushResult(
+    results,
     "deployment-doc-links-baseline",
     "Enterprise deployment runbook references the baseline gate",
     Boolean(
       deploymentDoc?.includes("docs/enterprise-security-baseline.md") &&
         deploymentDoc.includes("verify:enterprise-security-baseline")
+    ),
+    {
+      path: deploymentDocPath
+    }
+  );
+
+  pushResult(
+    results,
+    "deployment-doc-links-continuity-ledger",
+    "Enterprise deployment runbook references the continuity ledger gate",
+    Boolean(
+      deploymentDoc?.includes("verify:enterprise-continuity-ledger") &&
+        deploymentDoc.includes("cold-context resume") &&
+        deploymentDoc.includes("protocol")
     ),
     {
       path: deploymentDocPath

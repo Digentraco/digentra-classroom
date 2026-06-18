@@ -26,6 +26,21 @@ changes one of these surfaces:
 Generated reports under `work/` are evidence outputs. They do not replace this
 ledger because they are ignored build artifacts.
 
+## Active Resume Protocol
+
+When a future Codex context starts cold or resumes after compaction, use this
+protocol before selecting the next enterprise slice:
+
+- Run `git status --short` and do not overwrite unrelated user changes.
+- Run `git log --oneline -8` and compare the latest material enterprise commit
+  with the Recent Enterprise Completion Log.
+- Run `npm run verify:enterprise-security-baseline` and
+  `npm run verify:enterprise-continuity-ledger` before trusting the ledger.
+- Read Current Enterprise Sequence and Next Enterprise Backlog, then continue
+  with the highest-impact unfinished database, backend, frontend, mobile,
+  Cloudflare, or production hardening item.
+- Newest user request wins when it conflicts with older backlog context.
+
 ## Current Enterprise Sequence
 
 1. Database and data plane: PostgreSQL is the authoritative enterprise system of
@@ -60,6 +75,10 @@ ledger because they are ignored build artifacts.
 | `88581b9` | Database migrations | Hardened migration dirty-state handling so failed migrations fail closed. |
 | `3b6d93d` | Database migrations | Added unknown migration history drift detection so production cannot hide schema drift. |
 | `d905662` | Database roles | Added production grant drift verification for owner/runtime/migration/backup/restore role separation. |
+| `39fc683` | Database roles | Enforced the production database role model for runtime, migration, backup, and restore separation. |
+| `d8f97c9` | Database roles | Added the production database role bootstrap runbook and config contract. |
+| `48924ac` | Cloudflare deployment | Added the Cloudflare edge deployment contract for Worker routing, security headers, CI wiring, and `wrangler.jsonc`. |
+| `d125a6d` | Security baseline | Added the enterprise security baseline ledger, OWASP coverage, release gates, and continuity update rule. |
 | `11cd3ec` | Database roles | Added a rollback-only disposable production role drill that proves grant drift detection against real PostgreSQL catalog data. |
 | `0d2cbe8` | Database observability | Added live database observability snapshot evidence for migrations, tenant table stats, RLS policies, invalid indexes, lock waits, and timeout posture. |
 | `bcfe9ee` | Database data governance | Added static and rollback-only PostgreSQL lifecycle gates for data exports, retention runs, and data subject requests. |
@@ -70,6 +89,7 @@ ledger because they are ignored build artifacts.
 | `e0ec856` | Database readiness response redaction | Added production `/ready` and `/metrics` database readiness redaction so drift evidence keeps failure codes and counts without exposing database names, runtime roles, raw DB errors, or tenant table names. |
 | `a382068` | Database operations evidence redaction | Added backup/restore evidence archival redaction so PostgreSQL operational records keep checksums, counts, and drill status without storing connection strings, credentials, local absolute paths, database endpoint details, raw stdout/stderr, or disposable restore database names. |
 | `1ca1863` | CI/CD SecOps provenance | Added the SecOps provenance gate for high-confidence secret scan, SBOM/dependency evidence, lockfile digest, artifact provenance, CI upload evidence, security review checklist, and incident drill checklist. |
+| `pending` | CI/CD continuity ledger | Added the continuity ledger gate that verifies recent material enterprise commits are recorded, documents the cold-context resume protocol, and wires the check into production readiness. |
 | `0aa19d7` | Backend authorization | Added the object-level authorization contract gate for critical mutation workflows and wired it into production readiness. |
 | `6814061` | Backend webhooks | Added fal.ai and IdP webhook replay defense plus the production readiness contract gate. |
 | `a3f8884` | Backend credentials | Added AI provider credential rotation lineage, atomic source credential disablement, and the production readiness contract gate. |
@@ -106,6 +126,7 @@ These commands are the current enterprise release gates:
 - `npm run verify:enterprise-database-completion`
 - `npm run verify:enterprise-db`
 - `npm run verify:enterprise-secops-provenance`
+- `npm run verify:enterprise-continuity-ledger`
 - `npm run verify:enterprise`
 - `npm run verify:enterprise:audit` when registry access is available
 - `DATABASE_URL=postgres://... DATABASE_BACKUP_URL=postgres://... DATABASE_RESTORE_URL=postgres://... npm run verify:enterprise:postgres`

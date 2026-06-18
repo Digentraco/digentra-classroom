@@ -115,6 +115,10 @@ Production deployments must satisfy `.env.production.example`:
   the enterprise delivery ledger, and the continuity rule that must be updated
   before material database, backend, frontend, mobile, Cloudflare, or CI/CD
   changes are committed.
+- `npm run verify:enterprise-continuity-ledger` checks the cold-context resume
+  protocol, validates that recent material enterprise commits are recorded in
+  the delivery ledger, and writes
+  `work/enterprise-continuity-ledger-report.json`.
 - `npm run verify:enterprise-secops-provenance` writes
   `work/enterprise-secops-provenance-report.json` and
   `work/enterprise-secops-sbom.json`, then checks high-confidence secret scan

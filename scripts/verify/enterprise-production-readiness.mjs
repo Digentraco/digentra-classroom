@@ -125,6 +125,12 @@ const baseChecks = [
     title: "Enterprise security baseline and delivery ledger"
   },
   {
+    command: ["run", "verify:enterprise-continuity-ledger"],
+    name: "enterprise-continuity-ledger",
+    required: true,
+    title: "Enterprise continuity ledger and cold-context resume protocol"
+  },
+  {
     command: ["run", "verify:enterprise-secops-provenance"],
     name: "enterprise-secops-provenance",
     required: true,
