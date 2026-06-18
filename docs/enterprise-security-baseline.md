@@ -106,7 +106,7 @@ protocol before selecting the next enterprise slice:
 | `8a60848` | Web access control action review | Added Access Control destructive-action review, retryable network recovery, accessibility labels/live regions, screenshot-backed accessibility checks, screenshot-backed E2E coverage, and production-readiness contract wiring. |
 | `ff2b484` | Web district launch queue hardening | Added District Launch work-order queue filters, pagination-safe long queues, retryable network recovery, live status messaging, screenshot-backed E2E coverage, and production-readiness contract wiring. |
 | `f21b84b` | Web compliance policy remediation queue | Added Compliance Policy remediation queue pagination, retryable policy remediation actions, live status messaging, accessibility labels, screenshot-backed E2E coverage, and production-readiness contract wiring. |
-| `pending` | Web admin command center hardening | Added Admin Command Center keyboard/focus recovery, retryable network failure states, trust/incident accessibility coverage, and screenshot-backed E2E evidence. |
+| `38966a5` | Web admin command center hardening | Added Admin Command Center keyboard/focus recovery, retryable network failure states, trust/incident accessibility coverage, and screenshot-backed E2E evidence. |
 
 ## Release Gates
 
