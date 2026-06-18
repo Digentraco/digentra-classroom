@@ -446,10 +446,13 @@ const sourceContracts = [
           "resolvePostgresReadTenantExternalKey",
           "TENANT_EXTERNAL_KEY_PATTERN",
           "ENTERPRISE_RUNTIME_TENANT_ID must be a server-side tenant external key.",
-          "const tenantExternalKey = resolvePostgresReadTenantExternalKey(baseSnapshot)"
+          "const tenantExternalKey = resolvePostgresReadTenantExternalKey(baseSnapshot)",
+          "withPostgresReadTransaction",
+          "return withPostgresReadTransaction(async (client) =>"
         ],
         forbiddenTokens: [
-          "EXPO_PUBLIC_ENTERPRISE_TENANT_ID"
+          "EXPO_PUBLIC_ENTERPRISE_TENANT_ID",
+          "withPostgresTransaction"
         ]
       }
     ]
@@ -480,6 +483,10 @@ const sourceContracts = [
           "AsyncLocalStorage",
           "transactionClientStorage",
           "activeTransactionClient",
+          "runPostgresTransaction",
+          "beginStatement",
+          "\"BEGIN READ ONLY\"",
+          "withPostgresReadTransaction",
           "return callback(activeTransactionClient)",
           "transactionClientStorage.run(client, () => callback(client))",
           "BEGIN",
@@ -498,9 +505,14 @@ const sourceContracts = [
         tokens: [
           "reuses the active transaction client for nested unit-of-work calls",
           "rolls back the outer transaction once when a nested unit-of-work fails",
+          "opens top-level PostgreSQL read models in read-only transactions",
+          "reuses an active write transaction when read models run inside a projection unit of work",
+          "rolls back a read-only transaction once when a read model fails",
           "expect(innerClient).toBe(outerClient)",
           "[\"BEGIN\", \"SELECT 1\", \"COMMIT\"]",
-          "[\"BEGIN\", \"SELECT before_failure\", \"ROLLBACK\"]"
+          "[\"BEGIN\", \"SELECT before_failure\", \"ROLLBACK\"]",
+          "[\"BEGIN READ ONLY\", \"SELECT read_model\", \"COMMIT\"]",
+          "\"SELECT before_read_failure\""
         ]
       }
     ]

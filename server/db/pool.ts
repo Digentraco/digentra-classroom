@@ -93,7 +93,8 @@ export async function withPostgresClient<T>(
   }
 }
 
-export async function withPostgresTransaction<T>(
+async function runPostgresTransaction<T>(
+  beginStatement: "BEGIN" | "BEGIN READ ONLY",
   callback: (client: PoolClient) => Promise<T>,
   pool?: Pool
 ): Promise<T> {
@@ -104,7 +105,7 @@ export async function withPostgresTransaction<T>(
   }
 
   return withPostgresClient(async (client) => {
-    await client.query("BEGIN");
+    await client.query(beginStatement);
     let committed = false;
 
     try {
@@ -120,4 +121,18 @@ export async function withPostgresTransaction<T>(
       throw error;
     }
   }, pool ?? getPostgresPool());
+}
+
+export async function withPostgresTransaction<T>(
+  callback: (client: PoolClient) => Promise<T>,
+  pool?: Pool
+): Promise<T> {
+  return runPostgresTransaction("BEGIN", callback, pool);
+}
+
+export async function withPostgresReadTransaction<T>(
+  callback: (client: PoolClient) => Promise<T>,
+  pool?: Pool
+): Promise<T> {
+  return runPostgresTransaction("BEGIN READ ONLY", callback, pool);
 }

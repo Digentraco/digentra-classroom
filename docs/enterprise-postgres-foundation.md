@@ -89,6 +89,9 @@ in normal PostgreSQL first.
 - PostgreSQL read models resolve tenant authority from server-side
   `ENTERPRISE_RUNTIME_TENANT_ID` or the authoritative base snapshot, never from
   public frontend `EXPO_PUBLIC_*` tenant identifiers.
+- PostgreSQL read-model hydration runs inside `BEGIN READ ONLY` transactions so
+  query paths cannot accidentally mutate projection tables while assembling API
+  read models.
 - Composite identity, governance, learning, generated-resource, and operational
   projections run as one PostgreSQL unit of work. Nested projection helpers reuse
   the active transaction client, so a failed downstream projection rolls back the

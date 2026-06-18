@@ -1,6 +1,9 @@
 import type { Pool, PoolClient, QueryResult } from "pg";
 import { describe, expect, it } from "vitest";
-import { withPostgresTransaction } from "./pool";
+import {
+  withPostgresReadTransaction,
+  withPostgresTransaction
+} from "./pool";
 
 function createPoolStub() {
   const queries: string[] = [];
@@ -72,5 +75,55 @@ describe("withPostgresTransaction", () => {
     expect(stub.getConnectCount()).toBe(1);
     expect(stub.getReleaseCount()).toBe(1);
     expect(stub.queries).toEqual(["BEGIN", "SELECT before_failure", "ROLLBACK"]);
+  });
+});
+
+describe("withPostgresReadTransaction", () => {
+  it("opens top-level PostgreSQL read models in read-only transactions", async () => {
+    const stub = createPoolStub();
+
+    const result = await withPostgresReadTransaction(async (client) => {
+      await client.query("SELECT read_model");
+      return "read";
+    }, stub.pool);
+
+    expect(result).toBe("read");
+    expect(stub.getConnectCount()).toBe(1);
+    expect(stub.getReleaseCount()).toBe(1);
+    expect(stub.queries).toEqual(["BEGIN READ ONLY", "SELECT read_model", "COMMIT"]);
+  });
+
+  it("reuses an active write transaction when read models run inside a projection unit of work", async () => {
+    const stub = createPoolStub();
+
+    await withPostgresTransaction(async (outerClient) => {
+      await withPostgresReadTransaction(async (readClient) => {
+        expect(readClient).toBe(outerClient);
+        await readClient.query("SELECT nested_read");
+      }, stub.pool);
+    }, stub.pool);
+
+    expect(stub.getConnectCount()).toBe(1);
+    expect(stub.getReleaseCount()).toBe(1);
+    expect(stub.queries).toEqual(["BEGIN", "SELECT nested_read", "COMMIT"]);
+  });
+
+  it("rolls back a read-only transaction once when a read model fails", async () => {
+    const stub = createPoolStub();
+
+    await expect(
+      withPostgresReadTransaction(async (client) => {
+        await client.query("SELECT before_read_failure");
+        throw new Error("read model failed");
+      }, stub.pool)
+    ).rejects.toThrow("read model failed");
+
+    expect(stub.getConnectCount()).toBe(1);
+    expect(stub.getReleaseCount()).toBe(1);
+    expect(stub.queries).toEqual([
+      "BEGIN READ ONLY",
+      "SELECT before_read_failure",
+      "ROLLBACK"
+    ]);
   });
 });

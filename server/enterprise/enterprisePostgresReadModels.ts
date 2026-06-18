@@ -1,6 +1,6 @@
 import type { PoolClient } from "pg";
 import { legacyIdToUuid } from "../db/legacyIds";
-import { getPostgresPool, withPostgresTransaction } from "../db/pool";
+import { getPostgresPool, withPostgresReadTransaction } from "../db/pool";
 import {
   buildEnterpriseOperationalSnapshotPatch,
   readEnterpriseOperationalRecordRows
@@ -1587,7 +1587,7 @@ export async function getPostgresEnterpriseSnapshot(
 ): Promise<EnterpriseSnapshot> {
   const tenantExternalKey = resolvePostgresReadTenantExternalKey(baseSnapshot);
 
-  return withPostgresTransaction(async (client) => {
+  return withPostgresReadTransaction(async (client) => {
     const tenantRow = await readTenant(client, tenantExternalKey);
     await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantRow.id]);
 
@@ -1739,7 +1739,7 @@ export async function getPostgresEnterpriseAuditLog(
 ): Promise<AuditLogEntry[]> {
   const tenantExternalKey = resolvePostgresReadTenantExternalKey(baseSnapshot);
 
-  return withPostgresTransaction(async (client) => {
+  return withPostgresReadTransaction(async (client) => {
     const tenantRow = await readTenant(client, tenantExternalKey);
     await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantRow.id]);
     const rows = await readAuditLog(client, tenantRow.id);
@@ -1754,7 +1754,7 @@ export async function getPostgresGeneratedResourceHistory(
 ): Promise<GeneratedResource[]> {
   const tenantExternalKey = resolvePostgresReadTenantExternalKey(baseSnapshot);
 
-  return withPostgresTransaction(async (client) => {
+  return withPostgresReadTransaction(async (client) => {
     const tenantRow = await readTenant(client, tenantExternalKey);
     await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantRow.id]);
     const rows = await readResources(client, tenantRow.id, {
