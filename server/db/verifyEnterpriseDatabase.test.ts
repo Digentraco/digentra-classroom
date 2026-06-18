@@ -556,6 +556,15 @@ describe("enterprise database readiness verifier", () => {
         }),
         expect.objectContaining({
           details: expect.objectContaining({
+            importTransaction: "withPostgresTransaction",
+            projections: expect.arrayContaining(["identity", "operational_records"]),
+            tenantContext: "transaction-local app.tenant_id"
+          }),
+          name: "state-import-projection-atomicity-contract",
+          status: "passed"
+        }),
+        expect.objectContaining({
+          details: expect.objectContaining({
             concurrentIndexMigrations: expect.arrayContaining([
               "008_compliance_policy_lifecycle_indexes.sql",
               "009_compliance_policy_payload_gin.sql",

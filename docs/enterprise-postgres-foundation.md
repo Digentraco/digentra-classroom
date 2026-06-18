@@ -74,6 +74,9 @@ in normal PostgreSQL first.
   lifecycle, outbox dispatcher, AI operations smoke, and the PostgreSQL-backed
   web UI E2E smoke.
 - The existing file-backed state is imported with `npm run db:import-state`.
+  Enterprise state import, identity mirroring, and operational-record snapshot
+  sync commit as one PostgreSQL transaction, so a projection failure rolls back
+  the whole import instead of leaving partially imported tenant state.
 - `ENTERPRISE_STATE_BACKEND=file` keeps the local JSON repository active.
 - `ENTERPRISE_STATE_BACKEND=postgres` rebuilds the enterprise read snapshot from
   PostgreSQL tables and operational-record rows. The file-backed state remains
@@ -321,8 +324,8 @@ Inside `npm run verify:enterprise:postgres`, unit tests run with
 `ENTERPRISE_STATE_BACKEND=file` and the static database contract runs with live
 database environment variables stripped, so neither can fail or pass based on an
 already-migrated local database. Live schema migration, restore drill, import
-idempotency, and PostgreSQL E2E evidence are proven by the dedicated live
-Postgres checks that follow it.
+idempotency, state import projection atomicity, and PostgreSQL E2E evidence are
+proven by the dedicated live Postgres checks that follow it.
 
 Older partitioned enterprise state manifests use additive snapshot partition defaults,
 including `sessionPolicyExceptionApprovals`, during read/import.

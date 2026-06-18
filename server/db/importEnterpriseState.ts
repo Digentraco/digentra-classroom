@@ -979,6 +979,9 @@ export async function importEnterpriseStateFile(
     counts.invitations = state.snapshot.invitations.length;
     counts.operationalRecords = countOperationalRecords(state.snapshot).records;
 
+    await mirrorEnterpriseIdentityStateToPostgres(state.snapshot, state.auditLog);
+    await syncEnterpriseOperationalRecordsSnapshotToPostgres(state.snapshot);
+
     return {
       counts,
       stateFilePath,
@@ -986,9 +989,6 @@ export async function importEnterpriseStateFile(
       tenantId
     };
   }, getPostgresPool());
-
-  await mirrorEnterpriseIdentityStateToPostgres(state.snapshot, state.auditLog);
-  await syncEnterpriseOperationalRecordsSnapshotToPostgres(state.snapshot);
 
   return result;
 }

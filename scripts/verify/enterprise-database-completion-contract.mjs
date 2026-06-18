@@ -697,6 +697,23 @@ const sourceContracts = [
     ]
   },
   {
+    file: "server/db/importEnterpriseState.ts",
+    title: "Enterprise state import is a single transaction unit of work",
+    checks: [
+      {
+        name: "state-import-projection-transaction-boundary",
+        tokens: [
+          "const result = await withPostgresTransaction(async (client) =>",
+          "await client.query(\"SELECT set_config('app.tenant_id', $1, true)\", [expectedTenantId])",
+          "await importAuditLog(client, state.auditLog, counts)",
+          "await mirrorEnterpriseIdentityStateToPostgres(state.snapshot, state.auditLog)",
+          "await syncEnterpriseOperationalRecordsSnapshotToPostgres(state.snapshot)",
+          "return result"
+        ]
+      }
+    ]
+  },
+  {
     file: "server/db/productionGrantDrift.ts",
     title: "Production grant drift verifies backup RLS export coverage",
     checks: [

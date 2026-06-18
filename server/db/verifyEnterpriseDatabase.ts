@@ -1571,6 +1571,46 @@ function checkCriticalTenantQueryPerformanceContract(
   });
 }
 
+async function checkStateImportProjectionAtomicityContract(): Promise<ReadinessCheck> {
+  const source = await fs.readFile(enterpriseStateImportPath, "utf8");
+  const transactionStart = source.indexOf(
+    "const result = await withPostgresTransaction(async (client) =>"
+  );
+  const transactionEnd =
+    transactionStart >= 0 ? source.indexOf("}, getPostgresPool());", transactionStart) : -1;
+  const requiredFragments = [
+    "await client.query(\"SELECT set_config('app.tenant_id', $1, true)\", [expectedTenantId])",
+    "await importAuditLog(client, state.auditLog, counts)",
+    "await mirrorEnterpriseIdentityStateToPostgres(state.snapshot, state.auditLog)",
+    "await syncEnterpriseOperationalRecordsSnapshotToPostgres(state.snapshot)"
+  ];
+  const missingFragments = requiredFragments.filter((fragment) => !source.includes(fragment));
+  const outsideTransaction = requiredFragments.filter((fragment) => {
+    const index = source.indexOf(fragment);
+
+    return index < transactionStart || index > transactionEnd;
+  });
+
+  if (
+    transactionStart < 0 ||
+    transactionEnd < 0 ||
+    missingFragments.length ||
+    outsideTransaction.length
+  ) {
+    return failed("state-import-projection-atomicity-contract", {
+      missingFragments,
+      outsideTransaction,
+      transactionBoundaryFound: transactionStart >= 0 && transactionEnd > transactionStart
+    });
+  }
+
+  return passed("state-import-projection-atomicity-contract", {
+    importTransaction: "withPostgresTransaction",
+    projections: ["identity", "operational_records"],
+    tenantContext: "transaction-local app.tenant_id"
+  });
+}
+
 async function checkDatabaseOperationsRunbook(
   migrations: MigrationFile[]
 ): Promise<ReadinessCheck> {
@@ -3642,6 +3682,7 @@ export async function buildStaticDatabaseReadiness(): Promise<StaticDatabaseRead
       await checkAuditLogAppendOnlyContract(migrations),
       await checkCoreFoundationIntegrityContract(migrations),
       await checkTenantRelationshipIntegrityContract(migrations),
+      await checkStateImportProjectionAtomicityContract(),
       await checkTransientDataRetentionContract(migrations),
       await checkApiIdempotencyRequestHashContract(migrations),
       await checkOutboxDispatchStateContract(migrations),
