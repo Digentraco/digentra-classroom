@@ -89,6 +89,7 @@ describe("enterprise database readiness verifier", () => {
               "webhook-event-integrity-postgres",
               "policy-decision-integrity-postgres",
               "integration-integrity-postgres",
+              "identity-access-lifecycle-integrity-postgres",
               "session-lifecycle-integrity-postgres",
               "ai-model-config-integrity-postgres",
               "ai-provider-credential-integrity-postgres",
@@ -303,6 +304,25 @@ describe("enterprise database readiness verifier", () => {
             table: "enterprise_integrations"
           }),
           name: "integration-integrity-contract",
+          status: "passed"
+        }),
+        expect.objectContaining({
+          details: expect.objectContaining({
+            constraints: expect.arrayContaining([
+              "enterprise_user_roles_grant_actor_check",
+              "enterprise_invitations_identity_payload_check",
+              "enterprise_invitations_status_timestamp_check",
+              "enterprise_access_reviews_review_evidence_check"
+            ]),
+            liveGate: "identity-access-lifecycle-integrity-postgres",
+            migration: "040_validate_identity_access_lifecycle_integrity.sql",
+            tables: expect.arrayContaining([
+              "enterprise_user_roles",
+              "enterprise_invitations",
+              "enterprise_access_reviews"
+            ])
+          }),
+          name: "identity-access-lifecycle-integrity-contract",
           status: "passed"
         }),
         expect.objectContaining({

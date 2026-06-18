@@ -265,6 +265,7 @@ const databaseOperationsRunbook = {
       "webhook-event-integrity-postgres",
       "policy-decision-integrity-postgres",
       "integration-integrity-postgres",
+      "identity-access-lifecycle-integrity-postgres",
       "session-lifecycle-integrity-postgres",
       "ai-model-config-integrity-postgres",
       "ai-provider-credential-integrity-postgres",
@@ -1964,6 +1965,119 @@ async function checkIntegrationIntegrityContract(
   });
 }
 
+async function checkIdentityAccessLifecycleIntegrityContract(
+  migrations: MigrationFile[]
+): Promise<ReadinessCheck> {
+  const migrationNames = migrations.map((migration) => migration.name);
+  const combinedMigrationSql = migrations.map((migration) => migration.upSql).join("\n");
+  const [identityWritesSource, readModelSource, deploymentDocSource, postgresFoundationSource] =
+    await Promise.all([
+      fs.readFile(enterprisePostgresIdentityWritesPath, "utf8"),
+      fs.readFile(enterprisePostgresReadModelsPath, "utf8"),
+      fs.readFile(deploymentDocPath, "utf8"),
+      fs.readFile(enterprisePostgresFoundationPath, "utf8")
+    ]);
+  const requiredMigrationNames = [
+    "001_enterprise_foundation.sql",
+    "002_identity_roster_extensions.sql",
+    "040_validate_identity_access_lifecycle_integrity.sql"
+  ];
+  const requiredMigrationFragments = [
+    "enterprise_user_roles_grant_actor_check",
+    "granted_by_user_id <> user_id",
+    "enterprise_invitations_identity_payload_check",
+    "btrim(email::TEXT) <> ''",
+    "jsonb_typeof(roles) = 'array'",
+    "roles <@ '[\"school_admin\", \"curriculum_lead\", \"teacher\", \"reviewer\"]'::JSONB",
+    "enterprise_invitations_status_timestamp_check",
+    "expires_at > created_at",
+    "accepted_at <= expires_at",
+    "accepted_by_user_id IS NOT NULL",
+    "status IN ('pending', 'expired')",
+    "enterprise_access_reviews_review_evidence_check",
+    "period_start <= period_end",
+    "jsonb_typeof(reviewer_roles) = 'array'",
+    "reviewer_roles <@ '[\"owner\", \"school_admin\", \"curriculum_lead\", \"teacher\", \"student\", \"reviewer\"]'::JSONB",
+    "jsonb_typeof(findings) = 'array'",
+    "resolved_finding_count <= jsonb_array_length(findings)",
+    "status = 'completed'",
+    "completed_at >= created_at",
+    "btrim(completion_note) <> ''",
+    "VALIDATE CONSTRAINT enterprise_access_reviews_review_evidence_check"
+  ];
+  const requiredIdentityWriterFragments = [
+    "INSERT INTO enterprise_user_roles (tenant_id, user_id, role)",
+    "INSERT INTO enterprise_invitations",
+    "token_preview, expires_at, accepted_at, revoked_at, metadata",
+    "INSERT INTO enterprise_access_reviews",
+    "resolved_finding_count, completion_note, completed_at",
+    "await syncInvitations(client, tenantId, snapshot.invitations)",
+    "await syncAccessReviews(client, tenantId, snapshot.accessReviews)"
+  ];
+  const requiredReadModelFragments = [
+    "\"enterprise_user_roles\"",
+    "\"enterprise_invitations\"",
+    "\"enterprise_access_reviews\"",
+    "invitations.accepted_at",
+    "invitations.revoked_at",
+    "reviews.resolved_finding_count",
+    "ORDER BY reviews.period_end DESC"
+  ];
+  const requiredDocFragments = [
+    "enterprise_user_roles_grant_actor_check",
+    "enterprise_invitations_status_timestamp_check",
+    "identity-access-lifecycle-integrity-postgres"
+  ];
+  const missingMigrationNames = requiredMigrationNames.filter(
+    (name) => !migrationNames.includes(name)
+  );
+  const missingMigrationFragments = requiredMigrationFragments.filter(
+    (fragment) => !combinedMigrationSql.includes(fragment)
+  );
+  const missingIdentityWriterFragments = requiredIdentityWriterFragments.filter(
+    (fragment) => !identityWritesSource.includes(fragment)
+  );
+  const missingReadModelFragments = requiredReadModelFragments.filter(
+    (fragment) => !readModelSource.includes(fragment)
+  );
+  const missingDocFragments = requiredDocFragments.filter(
+    (fragment) =>
+      !deploymentDocSource.includes(fragment) && !postgresFoundationSource.includes(fragment)
+  );
+
+  if (
+    missingMigrationNames.length ||
+    missingMigrationFragments.length ||
+    missingIdentityWriterFragments.length ||
+    missingReadModelFragments.length ||
+    missingDocFragments.length
+  ) {
+    return failed("identity-access-lifecycle-integrity-contract", {
+      missingDocFragments,
+      missingIdentityWriterFragments,
+      missingMigrationFragments,
+      missingMigrationNames,
+      missingReadModelFragments
+    });
+  }
+
+  return passed("identity-access-lifecycle-integrity-contract", {
+    constraints: [
+      "enterprise_user_roles_grant_actor_check",
+      "enterprise_invitations_identity_payload_check",
+      "enterprise_invitations_status_timestamp_check",
+      "enterprise_access_reviews_review_evidence_check"
+    ],
+    liveGate: "identity-access-lifecycle-integrity-postgres",
+    migration: "040_validate_identity_access_lifecycle_integrity.sql",
+    tables: [
+      "enterprise_user_roles",
+      "enterprise_invitations",
+      "enterprise_access_reviews"
+    ]
+  });
+}
+
 async function checkSessionLifecycleIntegrityContract(
   migrations: MigrationFile[]
 ): Promise<ReadinessCheck> {
@@ -2869,6 +2983,7 @@ export async function buildStaticDatabaseReadiness(): Promise<StaticDatabaseRead
       await checkWebhookEventIntegrityContract(migrations),
       await checkPolicyDecisionIntegrityContract(migrations),
       await checkIntegrationIntegrityContract(migrations),
+      await checkIdentityAccessLifecycleIntegrityContract(migrations),
       await checkSessionLifecycleIntegrityContract(migrations),
       await checkAiModelConfigIntegrityContract(migrations),
       await checkAiProviderCredentialIntegrityContract(migrations),
@@ -6102,6 +6217,532 @@ async function checkIntegrationIntegrityPostgres(): Promise<ReadinessCheck> {
   });
 }
 
+const identityAccessLifecycleIntegrityConstraintNames = [
+  "enterprise_user_roles_grant_actor_check",
+  "enterprise_invitations_identity_payload_check",
+  "enterprise_invitations_status_timestamp_check",
+  "enterprise_access_reviews_review_evidence_check"
+] as const;
+
+async function expectRoleGrantInvalidStateBlocked(input: {
+  client: PoolClient;
+  name: string;
+  role: "curriculum_lead" | "owner" | "reviewer" | "school_admin" | "student" | "teacher";
+  tenantId: string;
+  userId: string;
+}): Promise<{ blocked: boolean; error?: string; name: string }> {
+  const savepoint = `role_grant_invalid_${input.name}`;
+  await input.client.query(`SAVEPOINT ${savepoint}`);
+
+  try {
+    await input.client.query(
+      `
+        INSERT INTO enterprise_user_roles (
+          tenant_id, user_id, role, granted_by_user_id, granted_at
+        )
+        VALUES ($1, $2, $3, $2, now())
+      `,
+      [
+        input.tenantId,
+        input.userId,
+        input.role
+      ]
+    );
+    await input.client.query(`ROLLBACK TO SAVEPOINT ${savepoint}`);
+
+    return { blocked: false, name: input.name };
+  } catch (error) {
+    const postgresErrorCode =
+      typeof error === "object" && error !== null && "code" in error
+        ? (error as { code?: string }).code
+        : undefined;
+    await input.client.query(`ROLLBACK TO SAVEPOINT ${savepoint}`);
+
+    return {
+      blocked: postgresErrorCode === "23514",
+      error: error instanceof Error ? error.message : String(error),
+      name: input.name
+    };
+  } finally {
+    await input.client.query(`RELEASE SAVEPOINT ${savepoint}`).catch(() => undefined);
+  }
+}
+
+async function expectInvitationInvalidStateBlocked(input: {
+  acceptedAt: string | null;
+  acceptedByUserId: string | null;
+  client: PoolClient;
+  createdAt: string;
+  email: string;
+  expiresAt: string;
+  name: string;
+  revokedAt: string | null;
+  roles: unknown;
+  status: "accepted" | "expired" | "pending" | "revoked";
+  tenantId: string;
+  tokenPreview: string;
+  userId: string;
+}): Promise<{ blocked: boolean; error?: string; name: string }> {
+  const savepoint = `invitation_invalid_${input.name}`;
+  await input.client.query(`SAVEPOINT ${savepoint}`);
+
+  try {
+    await input.client.query(
+      `
+        INSERT INTO enterprise_invitations (
+          id, tenant_id, invited_by_user_id, accepted_by_user_id, external_key,
+          email, name, roles, status, token_preview, expires_at, accepted_at,
+          revoked_at, metadata, created_at
+        )
+        VALUES (
+          $1, $2, $3, $4, $5, $6, 'Verification Invitation',
+          $7::JSONB, $8, $9, $10::TIMESTAMPTZ, $11::TIMESTAMPTZ,
+          $12::TIMESTAMPTZ, $13::JSONB, $14::TIMESTAMPTZ
+        )
+      `,
+      [
+        randomUuid(),
+        input.tenantId,
+        input.userId,
+        input.acceptedByUserId,
+        `invitation_verification_${randomUUID()}`,
+        input.email,
+        JSON.stringify(input.roles),
+        input.status,
+        input.tokenPreview,
+        input.expiresAt,
+        input.acceptedAt,
+        input.revokedAt,
+        JSON.stringify({ legacyId: "invitation_verification" }),
+        input.createdAt
+      ]
+    );
+    await input.client.query(`ROLLBACK TO SAVEPOINT ${savepoint}`);
+
+    return { blocked: false, name: input.name };
+  } catch (error) {
+    const postgresErrorCode =
+      typeof error === "object" && error !== null && "code" in error
+        ? (error as { code?: string }).code
+        : undefined;
+    await input.client.query(`ROLLBACK TO SAVEPOINT ${savepoint}`);
+
+    return {
+      blocked: postgresErrorCode === "23514",
+      error: error instanceof Error ? error.message : String(error),
+      name: input.name
+    };
+  } finally {
+    await input.client.query(`RELEASE SAVEPOINT ${savepoint}`).catch(() => undefined);
+  }
+}
+
+async function expectAccessReviewInvalidStateBlocked(input: {
+  client: PoolClient;
+  completedAt: string | null;
+  completionNote: string | null;
+  createdAt: string;
+  findings: unknown;
+  name: string;
+  periodEnd: string;
+  periodStart: string;
+  resolvedFindingCount: number | null;
+  reviewerName: string;
+  reviewerRoles: unknown;
+  status: "completed" | "open";
+  tenantId: string;
+  userId: string;
+}): Promise<{ blocked: boolean; error?: string; name: string }> {
+  const savepoint = `access_review_invalid_${input.name}`;
+  await input.client.query(`SAVEPOINT ${savepoint}`);
+
+  try {
+    await input.client.query(
+      `
+        INSERT INTO enterprise_access_reviews (
+          id, tenant_id, reviewer_user_id, external_key, status,
+          period_start, period_end, reviewer_name, reviewer_roles,
+          total_staff_accounts, total_student_accounts, active_sessions,
+          privileged_accounts, deprovisioned_accounts, findings,
+          resolved_finding_count, completion_note, completed_at, created_at
+        )
+        VALUES (
+          $1, $2, $3, $4, $5, $6::TIMESTAMPTZ, $7::TIMESTAMPTZ,
+          $8, $9::JSONB, 10, 100, 4, 2, 1, $10::JSONB,
+          $11, $12, $13::TIMESTAMPTZ, $14::TIMESTAMPTZ
+        )
+      `,
+      [
+        randomUuid(),
+        input.tenantId,
+        input.userId,
+        `access_review_verification_${randomUUID()}`,
+        input.status,
+        input.periodStart,
+        input.periodEnd,
+        input.reviewerName,
+        JSON.stringify(input.reviewerRoles),
+        JSON.stringify(input.findings),
+        input.resolvedFindingCount,
+        input.completionNote,
+        input.completedAt,
+        input.createdAt
+      ]
+    );
+    await input.client.query(`ROLLBACK TO SAVEPOINT ${savepoint}`);
+
+    return { blocked: false, name: input.name };
+  } catch (error) {
+    const postgresErrorCode =
+      typeof error === "object" && error !== null && "code" in error
+        ? (error as { code?: string }).code
+        : undefined;
+    await input.client.query(`ROLLBACK TO SAVEPOINT ${savepoint}`);
+
+    return {
+      blocked: postgresErrorCode === "23514",
+      error: error instanceof Error ? error.message : String(error),
+      name: input.name
+    };
+  } finally {
+    await input.client.query(`RELEASE SAVEPOINT ${savepoint}`).catch(() => undefined);
+  }
+}
+
+async function checkIdentityAccessLifecycleIntegrityPostgres(): Promise<ReadinessCheck> {
+  return withPostgresClient(async (client) => {
+    await client.query("BEGIN");
+
+    try {
+      const result = await client.query<{
+        constraint_name: string;
+        constraint_type: string;
+        definition: string;
+        validated: boolean;
+      }>(
+        `
+          SELECT
+            con.conname AS constraint_name,
+            con.contype AS constraint_type,
+            pg_get_constraintdef(con.oid) AS definition,
+            con.convalidated AS validated
+          FROM pg_constraint con
+          JOIN pg_class rel ON rel.oid = con.conrelid
+          JOIN pg_namespace nsp ON nsp.oid = rel.relnamespace
+          WHERE nsp.nspname = 'public'
+            AND con.conname = ANY($1::TEXT[])
+          ORDER BY con.conname
+        `,
+        [identityAccessLifecycleIntegrityConstraintNames]
+      );
+      const rowsByName = new Map(result.rows.map((row) => [row.constraint_name, row]));
+      const missingConstraints = identityAccessLifecycleIntegrityConstraintNames.filter(
+        (name) => !rowsByName.has(name)
+      );
+      const unvalidatedConstraints = result.rows
+        .filter((row) => row.constraint_type !== "c" || !row.validated)
+        .map((row) => ({
+          constraintName: row.constraint_name,
+          constraintType: row.constraint_type,
+          validated: row.validated
+        }));
+      const missingDefinitionFragments = [
+        {
+          constraintName: "enterprise_user_roles_grant_actor_check",
+          fragment: "granted_by_user_id <> user_id"
+        },
+        {
+          constraintName: "enterprise_invitations_identity_payload_check",
+          fragment: "jsonb_typeof(roles)"
+        },
+        {
+          constraintName: "enterprise_invitations_status_timestamp_check",
+          fragment: "accepted_by_user_id IS NOT NULL"
+        },
+        {
+          constraintName: "enterprise_access_reviews_review_evidence_check",
+          fragment: "period_start <= period_end"
+        },
+        {
+          constraintName: "enterprise_access_reviews_review_evidence_check",
+          fragment: "resolved_finding_count <= jsonb_array_length(findings)"
+        }
+      ].filter((requirement) => {
+        const row = rowsByName.get(requirement.constraintName);
+
+        return !row?.definition.includes(requirement.fragment);
+      });
+
+      if (
+        missingConstraints.length ||
+        unvalidatedConstraints.length ||
+        missingDefinitionFragments.length
+      ) {
+        return failed("identity-access-lifecycle-integrity-postgres", {
+          missingConstraints,
+          missingDefinitionFragments,
+          unvalidatedConstraints
+        });
+      }
+
+      const tenant = await readVerificationTenant(client);
+
+      if (!tenant) {
+        return failed("identity-access-lifecycle-integrity-postgres", {
+          reason: "No enterprise tenant was available after state import."
+        });
+      }
+
+      const userResult = await client.query<{ id: string }>(
+        `
+          SELECT id
+          FROM enterprise_users
+          WHERE tenant_id = $1
+            AND deleted_at IS NULL
+          ORDER BY created_at, id
+          LIMIT 1
+        `,
+        [tenant.id]
+      );
+      const userId = userResult.rows[0]?.id;
+
+      if (!userId) {
+        return failed("identity-access-lifecycle-integrity-postgres", {
+          reason: "No enterprise user was available after state import."
+        });
+      }
+
+      const roleVerificationUserId = randomUuid();
+      const roleVerificationExternalKey = `role_grant_verification_${randomUUID()}`;
+      await client.query(
+        `
+          INSERT INTO enterprise_users (
+            id, tenant_id, external_key, email, name, user_type, status, metadata
+          )
+          VALUES (
+            $1, $2, $3, $4, 'Role Grant Verification User', 'staff', 'active',
+            '{}'::JSONB
+          )
+        `,
+        [
+          roleVerificationUserId,
+          tenant.id,
+          roleVerificationExternalKey,
+          `${roleVerificationExternalKey}@example.edu`
+        ]
+      );
+
+      const roleInvalidCases = [
+        await expectRoleGrantInvalidStateBlocked({
+          client,
+          name: "self_granted_role",
+          role: "reviewer",
+          tenantId: tenant.id,
+          userId: roleVerificationUserId
+        })
+      ];
+      const baseInvitationInput = {
+        acceptedAt: null,
+        acceptedByUserId: null,
+        createdAt: "2026-06-18T10:00:00.000Z",
+        email: "verify.identity@example.edu",
+        expiresAt: "2026-06-25T10:00:00.000Z",
+        revokedAt: null,
+        roles: ["teacher"],
+        status: "pending" as const,
+        tokenPreview: "tok_verification",
+        userId
+      };
+      const invitationInputs: Omit<
+        Parameters<typeof expectInvitationInvalidStateBlocked>[0],
+        "client" | "tenantId"
+      >[] = [
+        {
+          ...baseInvitationInput,
+          name: "blank_email",
+          email: "   "
+        },
+        {
+          ...baseInvitationInput,
+          name: "blank_token_preview",
+          tokenPreview: "   "
+        },
+        {
+          ...baseInvitationInput,
+          name: "roles_not_array",
+          roles: {}
+        },
+        {
+          ...baseInvitationInput,
+          name: "empty_roles",
+          roles: []
+        },
+        {
+          ...baseInvitationInput,
+          name: "invalid_invitation_role",
+          roles: ["owner"]
+        },
+        {
+          ...baseInvitationInput,
+          expiresAt: "2026-06-18T10:00:00.000Z",
+          name: "expires_not_after_created"
+        },
+        {
+          ...baseInvitationInput,
+          name: "accepted_missing_user",
+          acceptedAt: "2026-06-18T11:00:00.000Z",
+          status: "accepted"
+        },
+        {
+          ...baseInvitationInput,
+          acceptedAt: "2026-06-26T10:00:00.000Z",
+          acceptedByUserId: userId,
+          name: "accepted_after_expiry",
+          status: "accepted"
+        },
+        {
+          ...baseInvitationInput,
+          name: "revoked_missing_timestamp",
+          status: "revoked"
+        },
+        {
+          ...baseInvitationInput,
+          name: "pending_with_accepted_at",
+          acceptedAt: "2026-06-18T11:00:00.000Z"
+        }
+      ];
+      const invitationInvalidCases: Awaited<
+        ReturnType<typeof expectInvitationInvalidStateBlocked>
+      >[] = [];
+
+      for (const invalidCaseInput of invitationInputs) {
+        invitationInvalidCases.push(
+          await expectInvitationInvalidStateBlocked({
+            ...invalidCaseInput,
+            client,
+            tenantId: tenant.id
+          })
+        );
+      }
+
+      const baseReviewInput = {
+        completedAt: null,
+        completionNote: null,
+        createdAt: "2026-06-18T10:00:00.000Z",
+        findings: [
+          {
+            id: "finding_1",
+            issue: "Verification finding",
+            severity: "warning"
+          }
+        ],
+        periodEnd: "2026-06-18T10:00:00.000Z",
+        periodStart: "2026-05-18T10:00:00.000Z",
+        resolvedFindingCount: null,
+        reviewerName: "Verification Reviewer",
+        reviewerRoles: ["owner"],
+        status: "open" as const,
+        userId
+      };
+      const accessReviewInputs: Omit<
+        Parameters<typeof expectAccessReviewInvalidStateBlocked>[0],
+        "client" | "tenantId"
+      >[] = [
+        {
+          ...baseReviewInput,
+          name: "blank_reviewer_name",
+          reviewerName: "   "
+        },
+        {
+          ...baseReviewInput,
+          name: "period_start_after_end",
+          periodStart: "2026-06-19T10:00:00.000Z"
+        },
+        {
+          ...baseReviewInput,
+          name: "reviewer_roles_not_array",
+          reviewerRoles: {}
+        },
+        {
+          ...baseReviewInput,
+          name: "empty_reviewer_roles",
+          reviewerRoles: []
+        },
+        {
+          ...baseReviewInput,
+          name: "findings_not_array",
+          findings: {}
+        },
+        {
+          ...baseReviewInput,
+          name: "completed_missing_note",
+          completedAt: "2026-06-18T12:00:00.000Z",
+          resolvedFindingCount: 1,
+          status: "completed"
+        },
+        {
+          ...baseReviewInput,
+          name: "open_with_completed_at",
+          completedAt: "2026-06-18T12:00:00.000Z"
+        },
+        {
+          ...baseReviewInput,
+          name: "resolved_count_exceeds_findings",
+          completedAt: "2026-06-18T12:00:00.000Z",
+          completionNote: "Completed verification review.",
+          resolvedFindingCount: 2,
+          status: "completed"
+        }
+      ];
+      const accessReviewInvalidCases: Awaited<
+        ReturnType<typeof expectAccessReviewInvalidStateBlocked>
+      >[] = [];
+
+      for (const invalidCaseInput of accessReviewInputs) {
+        accessReviewInvalidCases.push(
+          await expectAccessReviewInvalidStateBlocked({
+            ...invalidCaseInput,
+            client,
+            tenantId: tenant.id
+          })
+        );
+      }
+
+      const invalidCases = [
+        ...roleInvalidCases,
+        ...invitationInvalidCases,
+        ...accessReviewInvalidCases
+      ];
+      const unblockedInvalidCases = invalidCases.filter((invalidCase) => !invalidCase.blocked);
+
+      if (unblockedInvalidCases.length) {
+        return failed("identity-access-lifecycle-integrity-postgres", {
+          invalidCases
+        });
+      }
+
+      return passed("identity-access-lifecycle-integrity-postgres", {
+        constraints: [...identityAccessLifecycleIntegrityConstraintNames],
+        convalidated: true,
+        invalidCasesBlocked: invalidCases.map((invalidCase) => invalidCase.name),
+        rollbackOnly: true,
+        tables: [
+          "enterprise_user_roles",
+          "enterprise_invitations",
+          "enterprise_access_reviews"
+        ],
+        tenantExternalKey: tenant.external_key
+      });
+    } catch (error) {
+      return failed("identity-access-lifecycle-integrity-postgres", {
+        error: error instanceof Error ? error.message : String(error)
+      });
+    } finally {
+      await client.query("ROLLBACK").catch(() => undefined);
+    }
+  });
+}
+
 const sessionLifecycleIntegrityConstraintNames = [
   "enterprise_sessions_identity_present_check",
   "enterprise_sessions_time_order_check",
@@ -8482,6 +9123,7 @@ async function buildLiveDatabaseReadiness(
       checks.push(await checkWebhookEventIntegrityPostgres());
       checks.push(await checkPolicyDecisionIntegrityPostgres());
       checks.push(await checkIntegrationIntegrityPostgres());
+      checks.push(await checkIdentityAccessLifecycleIntegrityPostgres());
       checks.push(await checkSessionLifecycleIntegrityPostgres());
       checks.push(await checkAiModelConfigIntegrityPostgres());
       checks.push(await checkAiProviderCredentialIntegrityPostgres());

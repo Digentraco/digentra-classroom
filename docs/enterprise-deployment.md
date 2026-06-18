@@ -108,6 +108,16 @@ PostgreSQL as the authoritative system of record.
   `enterprise_session_policy_exception_payload_check`; the
   `session-lifecycle-integrity-postgres` live gate proves malformed session and
   policy exception rows are rejected before promotion.
+- Identity and access lifecycle ledgers must keep role grants from self-grant
+  ambiguity, invitation roles/status evidence consistent, and access review
+  completion evidence bounded by findings. Migration
+  `040_validate_identity_access_lifecycle_integrity.sql` validates
+  `enterprise_user_roles_grant_actor_check`,
+  `enterprise_invitations_identity_payload_check`,
+  `enterprise_invitations_status_timestamp_check`, and
+  `enterprise_access_reviews_review_evidence_check`; the
+  `identity-access-lifecycle-integrity-postgres` live gate proves malformed
+  role grant, invitation, and access review rows are rejected before promotion.
 - AI job webhook URLs and AI outbox webhook delivery must pass the backend
   outbound integration allowlist. Production uses DNS-only
   `ENTERPRISE_INTEGRATION_ALLOWED_HOSTS`, rejects local/IP literal/non-HTTPS

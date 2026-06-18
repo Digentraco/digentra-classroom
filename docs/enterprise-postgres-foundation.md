@@ -499,6 +499,15 @@ review evidence through `enterprise_sessions_identity_present_check`,
 `session-lifecycle-integrity-postgres` live gate proves malformed session and
 policy exception rows are rejected inside a rollback-only PostgreSQL
 verification transaction.
+Migration `040_validate_identity_access_lifecycle_integrity.sql` validates
+identity and access lifecycle evidence for role grants, invitations, and access
+reviews through `enterprise_user_roles_grant_actor_check`,
+`enterprise_invitations_identity_payload_check`,
+`enterprise_invitations_status_timestamp_check`, and
+`enterprise_access_reviews_review_evidence_check`; the
+`identity-access-lifecycle-integrity-postgres` live gate proves malformed role
+grant, invitation, and access review rows are rejected inside a rollback-only
+PostgreSQL verification transaction.
 
 FAL production calls should prefer queue submission, status polling, results,
 and webhooks rather than exposing direct model calls to the frontend.
