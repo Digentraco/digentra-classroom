@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { Request } from "express";
 import type { PoolClient } from "pg";
+import { legacyIdToUuid } from "../db/legacyIds";
 import { getPostgresPool, withPostgresTransaction } from "../db/pool";
 import { EnterpriseRepositoryError } from "./enterpriseErrors";
 
@@ -105,14 +106,20 @@ async function resolveTenant(
   client: PoolClient,
   tenantExternalKey: string
 ): Promise<TenantIdentity> {
+  const expectedTenantId = legacyIdToUuid("enterprise_tenant", tenantExternalKey);
+
+  await client.query("SELECT set_config('app.tenant_id', $1, true)", [expectedTenantId]);
+
   const result = await client.query<TenantIdentity>(
     `
       SELECT id
       FROM enterprise_tenants
-      WHERE external_key = $1 AND deleted_at IS NULL
+      WHERE id = $1
+        AND external_key = $2
+        AND deleted_at IS NULL
       LIMIT 1
     `,
-    [tenantExternalKey]
+    [expectedTenantId, tenantExternalKey]
   );
   const tenant = result.rows[0];
 

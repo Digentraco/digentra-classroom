@@ -78,30 +78,35 @@ function validInput(): ProductionGrantDriftInput {
     scopePrivileges: [
       {
         canConnectDatabase: true,
+        canCreateDatabase: false,
         canCreateSchema: false,
         canUseSchema: true,
         roleName: roleNames.runtime
       },
       {
         canConnectDatabase: true,
+        canCreateDatabase: false,
         canCreateSchema: false,
         canUseSchema: true,
         roleName: roleNames.migration
       },
       {
         canConnectDatabase: false,
+        canCreateDatabase: true,
         canCreateSchema: true,
         canUseSchema: false,
         roleName: roleNames.owner
       },
       {
         canConnectDatabase: true,
+        canCreateDatabase: false,
         canCreateSchema: false,
         canUseSchema: true,
         roleName: roleNames.backup
       },
       {
         canConnectDatabase: true,
+        canCreateDatabase: false,
         canCreateSchema: false,
         canUseSchema: false,
         roleName: roleNames.restore

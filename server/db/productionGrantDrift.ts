@@ -30,6 +30,7 @@ export interface ProductionObjectOwnerRow {
 
 export interface ProductionRoleScopePrivilegeRow {
   canConnectDatabase: boolean;
+  canCreateDatabase: boolean;
   canCreateSchema: boolean;
   canUseSchema: boolean;
   roleName: string;
@@ -158,6 +159,10 @@ function missingScopePrivileges(
       return !privileges.canConnectDatabase;
     }
 
+    if (privilege === "CREATE_DATABASE") {
+      return !privileges.canCreateDatabase;
+    }
+
     if (privilege === "USAGE") {
       return !privileges.canUseSchema;
     }
@@ -182,6 +187,10 @@ function unexpectedScopePrivileges(
   }
 
   return forbidden.filter((privilege) => {
+    if (privilege === "CREATE_DATABASE") {
+      return privileges.canCreateDatabase;
+    }
+
     if (privilege === "CREATE") {
       return privileges.canCreateSchema;
     }
@@ -288,7 +297,7 @@ export function evaluateProductionGrantDrift(
     },
     {
       forbidden: [],
-      required: ["CREATE"],
+      required: ["CREATE_DATABASE", "CREATE"],
       roleName: input.roleNames.owner
     },
     {

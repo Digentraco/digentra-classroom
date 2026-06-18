@@ -1,13 +1,12 @@
-import { randomUUID } from "node:crypto";
 import {
   assert,
   printSmokeResult
 } from "./enterprise-smoke-utils.mjs";
 import { dispatchEnterpriseAiOutboxBatch } from "../../server/ai/aiOutboxDispatcher";
+import { legacyIdToUuid } from "../../server/db/legacyIds";
 import { migrateToLatest } from "../../server/db/migrate";
 import {
   closePostgresPool,
-  withPostgresClient,
   withPostgresTransaction
 } from "../../server/db/pool";
 
@@ -33,8 +32,8 @@ function hasPostgresOutboxConfig() {
 }
 
 async function seedOutboxEvents(): Promise<SeededOutboxEvents> {
-  const tenantId = randomUUID();
   const tenantExternalKey = `tenant_outbox_smoke_${Date.now()}`;
+  const tenantId = legacyIdToUuid("enterprise_tenant", tenantExternalKey);
   const nowMarker = Date.now();
 
   return withPostgresTransaction(async (client) => {
@@ -92,7 +91,7 @@ async function seedOutboxEvents(): Promise<SeededOutboxEvents> {
 }
 
 async function readOutboxStates(input: SeededOutboxEvents): Promise<OutboxEventState[]> {
-  return withPostgresClient(async (client) => {
+  return withPostgresTransaction(async (client) => {
     await client.query("SELECT set_config('app.tenant_id', $1, true)", [input.tenantId]);
     const result = await client.query<OutboxEventState>(
       `

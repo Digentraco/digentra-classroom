@@ -1,4 +1,5 @@
 import type { PoolClient } from "pg";
+import { legacyIdToUuid } from "../db/legacyIds";
 import { getPostgresPool, withPostgresTransaction } from "../db/pool";
 import {
   buildEnterpriseOperationalSnapshotPatch,
@@ -1199,15 +1200,21 @@ function mapAuditEntry(row: AuditRow, tenantExternalKey: string): AuditLogEntry 
 }
 
 async function readTenant(client: PoolClient, tenantExternalKey: string): Promise<TenantRow> {
+  const expectedTenantId = legacyIdToUuid("enterprise_tenant", tenantExternalKey);
+
+  await client.query("SELECT set_config('app.tenant_id', $1, true)", [expectedTenantId]);
+
   const result = await client.query<TenantRow>(
     `
       SELECT id, external_key, name, status, plan, billing_status, region, settings,
         created_at, updated_at
       FROM enterprise_tenants
-      WHERE external_key = $1 AND deleted_at IS NULL
+      WHERE id = $1
+        AND external_key = $2
+        AND deleted_at IS NULL
       LIMIT 1
     `,
-    [tenantExternalKey]
+    [expectedTenantId, tenantExternalKey]
   );
   const tenant = result.rows[0];
 

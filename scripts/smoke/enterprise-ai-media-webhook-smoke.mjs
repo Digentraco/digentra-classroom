@@ -7,6 +7,7 @@ import {
   startEnterpriseApi,
   stopEnterpriseApi
 } from "./enterprise-smoke-utils.mjs";
+import { readTenantWithRlsContext } from "./postgres-tenant-context.mjs";
 
 const webhookSecret = "northview-fal-webhook-smoke-secret-2026";
 
@@ -45,13 +46,9 @@ async function seedFalJob({ externalRequestId }) {
 
   try {
     await client.query("BEGIN");
-    const tenant = await client.query(
-      "SELECT id FROM enterprise_tenants WHERE external_key = $1 LIMIT 1",
-      ["tenant_northview"]
-    );
-    const tenantId = tenant.rows[0]?.id;
+    const tenant = await readTenantWithRlsContext(client, "tenant_northview");
+    const tenantId = tenant?.id;
     assert(tenantId, "Tenant tenant_northview was not found in PostgreSQL.");
-    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
     const user = await client.query(
       "SELECT id FROM enterprise_users WHERE tenant_id = $1 AND external_key = $2 LIMIT 1",
       [tenantId, "user_001"]

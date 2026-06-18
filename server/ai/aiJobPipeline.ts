@@ -172,22 +172,26 @@ export async function runSynchronousEnterpriseAiGenerationJob<Value>(
 
   try {
     const output = await executor();
-    const completedJob = await completeAiGenerationJob(job.id, {
-      costCents: output.costCents,
-      data: output.value,
-      externalRequestId: job.externalRequestId ?? job.id,
-      latencyMs: Date.now() - startedAt,
-      providerKey,
-      raw: output.raw ?? output.value,
-      status: "succeeded"
-    });
+    const completedJob = await completeAiGenerationJob(
+      job.id,
+      {
+        costCents: output.costCents,
+        data: output.value,
+        externalRequestId: job.externalRequestId ?? job.id,
+        latencyMs: Date.now() - startedAt,
+        providerKey,
+        raw: output.raw ?? output.value,
+        status: "succeeded"
+      },
+      actor.tenantId
+    );
 
     return {
       job: completedJob,
       value: output.value
     };
   } catch (error) {
-    await markAiGenerationJobFailed(job.id, error);
+    await markAiGenerationJobFailed(job.id, error, {}, actor.tenantId);
     throw error;
   }
 }
@@ -271,11 +275,19 @@ export async function submitEnterpriseAiGenerationJob(
               }
             : undefined
         };
-        const submittedJob = await markAiGenerationJobSubmitted(job.id, submissionWithFailover);
+        const submittedJob = await markAiGenerationJobSubmitted(
+          job.id,
+          submissionWithFailover,
+          actor.tenantId
+        );
 
         if (submissionWithFailover.result) {
           return {
-            job: await completeAiGenerationJob(job.id, submissionWithFailover.result),
+            job: await completeAiGenerationJob(
+              job.id,
+              submissionWithFailover.result,
+              actor.tenantId
+            ),
             submitted: true
           };
         }
@@ -308,7 +320,7 @@ export async function submitEnterpriseAiGenerationJob(
         explicitProviderRequested: Boolean(input.providerKey),
         policy
       })
-    });
+    }, actor.tenantId);
     throw error;
   }
 }

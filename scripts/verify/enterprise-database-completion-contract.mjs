@@ -283,8 +283,10 @@ const sourceContracts = [
           "CREATE ROLE digentra_restore",
           "NOBYPASSRLS",
           "REVOKE ALL ON DATABASE digentra_classroom FROM PUBLIC",
+          "GRANT CREATE ON DATABASE digentra_classroom TO digentra_owner",
           "GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO digentra_app",
-          "GRANT SELECT ON ALL TABLES IN SCHEMA public TO digentra_backup"
+          "GRANT SELECT ON ALL TABLES IN SCHEMA public TO digentra_backup",
+          "digentra_backup_full_logical_backup_select"
         ]
       }
     ]
@@ -319,9 +321,24 @@ const sourceContracts = [
         name: "ci-postgres-release-gate",
         tokens: [
           "postgres:16",
+          "server/db/production-role-bootstrap.sql",
+          "CI_DB_APP_PASSWORD",
+          "CI_DB_MIGRATOR_PASSWORD",
+          "CI_DB_BACKUP_PASSWORD",
+          "CI_DB_RESTORE_PASSWORD",
           "DATABASE_URL",
           "DATABASE_BACKUP_URL",
+          "DATABASE_MIGRATION_URL",
           "DATABASE_RESTORE_URL",
+          "DB_RUNTIME_ROLE",
+          "DB_MIGRATION_ROLE",
+          "DB_OWNER_ROLE",
+          "DB_BACKUP_ROLE",
+          "DB_RESTORE_ROLE",
+          "digentra_app",
+          "digentra_migrator",
+          "digentra_backup",
+          "digentra_restore",
           "npm run verify:enterprise:postgres",
           "actions/upload-artifact@v4",
           "work/*.json"

@@ -53,17 +53,48 @@ jobs:
       - name: Install PostgreSQL client tools
         run: sudo apt-get update && sudo apt-get install -y postgresql-client
 
+      - name: Bootstrap PostgreSQL production roles
+        env:
+          CI_DB_APP_PASSWORD: digentra_app_ci
+          CI_DB_BACKUP_PASSWORD: digentra_backup_ci
+          CI_DB_MIGRATOR_PASSWORD: digentra_migrator_ci
+          CI_DB_RESTORE_PASSWORD: digentra_restore_ci
+        run: |
+          psql postgres://digentra:digentra@127.0.0.1:5432/digentra_classroom \
+            -v ON_ERROR_STOP=1 \
+            -v app_password="$CI_DB_APP_PASSWORD" \
+            -v migrator_password="$CI_DB_MIGRATOR_PASSWORD" \
+            -v backup_password="$CI_DB_BACKUP_PASSWORD" \
+            -v restore_password="$CI_DB_RESTORE_PASSWORD" <<'SQL'
+          \i server/db/production-role-bootstrap.sql
+          ALTER ROLE digentra_app PASSWORD :'app_password';
+          ALTER ROLE digentra_migrator PASSWORD :'migrator_password';
+          ALTER ROLE digentra_backup PASSWORD :'backup_password';
+          ALTER ROLE digentra_restore PASSWORD :'restore_password';
+          GRANT CONNECT ON DATABASE postgres TO digentra_restore;
+          SQL
+
       - name: Run Cloudflare edge preview smoke
         run: npm run smoke:cloudflare-edge-preview
 
       - name: Run enterprise release gate
         env:
+          CI_DB_APP_PASSWORD: digentra_app_ci
+          CI_DB_BACKUP_PASSWORD: digentra_backup_ci
+          CI_DB_MIGRATOR_PASSWORD: digentra_migrator_ci
+          CI_DB_RESTORE_PASSWORD: digentra_restore_ci
           DATABASE_SSL: "false"
-          DATABASE_BACKUP_URL: postgres://digentra:digentra@127.0.0.1:5432/digentra_classroom
-          DATABASE_MIGRATION_URL: postgres://digentra:digentra@127.0.0.1:5432/digentra_classroom
-          DATABASE_RESTORE_URL: postgres://digentra:digentra@127.0.0.1:5432/postgres
-          DATABASE_URL: postgres://digentra:digentra@127.0.0.1:5432/digentra_classroom
-        run: npm run verify:enterprise:postgres
+          DB_BACKUP_ROLE: digentra_backup
+          DB_MIGRATION_ROLE: digentra_migrator
+          DB_OWNER_ROLE: digentra_owner
+          DB_RESTORE_ROLE: digentra_restore
+          DB_RUNTIME_ROLE: digentra_app
+        run: |
+          DATABASE_URL="postgres://digentra_app:${CI_DB_APP_PASSWORD}@127.0.0.1:5432/digentra_classroom" \
+          DATABASE_BACKUP_URL="postgres://digentra_backup:${CI_DB_BACKUP_PASSWORD}@127.0.0.1:5432/digentra_classroom" \
+          DATABASE_MIGRATION_URL="postgres://digentra_migrator:${CI_DB_MIGRATOR_PASSWORD}@127.0.0.1:5432/digentra_classroom" \
+          DATABASE_RESTORE_URL="postgres://digentra_restore:${CI_DB_RESTORE_PASSWORD}@127.0.0.1:5432/postgres" \
+          npm run verify:enterprise:postgres
 
       - name: Run enterprise SecOps provenance gate
         run: npm run verify:enterprise-secops-provenance

@@ -50,6 +50,13 @@ in normal PostgreSQL first.
   in PostgreSQL or written to archive reports.
 - Local/live PostgreSQL readiness, schema restore drill, and import idempotency
   are checked with `DATABASE_URL=postgres://digentra:digentra@127.0.0.1:5432/digentra_classroom npm run db:verify:live`.
+- CI bootstraps the local PostgreSQL service with
+  `server/db/production-role-bootstrap.sql`, assigns dummy CI-only passwords to
+  `digentra_app`, `digentra_migrator`, `digentra_backup`, and
+  `digentra_restore`, and runs the release gate with separate runtime,
+  migration, backup, and restore URLs plus all `DB_*_ROLE` variables. This makes
+  `live-database-role-contract` and `live-production-grant-drift` pass or fail in
+  CI instead of remaining skipped.
 - The full enterprise PostgreSQL release gate is
   `DATABASE_URL=postgres://digentra:digentra@127.0.0.1:5432/digentra_classroom DATABASE_BACKUP_URL=postgres://digentra:digentra@127.0.0.1:5432/digentra_classroom DATABASE_RESTORE_URL=postgres://digentra:digentra@127.0.0.1:5432/postgres npm run verify:enterprise:postgres`;
   it runs unit tests, static enterprise readiness checks, live PostgreSQL
@@ -132,11 +139,13 @@ in normal PostgreSQL first.
   the SQL runbook must create distinct owner, migration, runtime, and backup
   roles, revoke public defaults, grant only runtime DML privileges to
   `digentra_app`, grant read-only table/sequence access to `digentra_backup`,
-  and the migration runner must support `DATABASE_MIGRATION_URL` plus
-  `DB_OWNER_ROLE` ownership routing.
+  create the `digentra_backup_full_logical_backup_select` RLS policy for
+  logical exports without granting `BYPASSRLS`, and the migration runner must
+  support `DATABASE_MIGRATION_URL` plus `DB_OWNER_ROLE` ownership routing.
 - `npm run db:verify` enforces the logical backup contract: `pg_dump` custom
-  format, backup-role URL separation, encrypted AES-256-GCM output, SHA-256
-  manifest evidence, and a documented restore-drill command.
+  format with `--enable-row-security`, backup-role URL separation, encrypted
+  AES-256-GCM output, SHA-256 manifest evidence, and a documented restore-drill
+  command.
 - `npm run db:verify` enforces the logical restore drill contract:
   `pg_restore --single-transaction`, a dedicated restore role, a disposable
   `digentra_restore_drill_*` database, restored migration/RLS evidence, and
@@ -170,6 +179,12 @@ in normal PostgreSQL first.
   ownership, runtime DML grants, backup read-only grants, and database/schema
   privileges against the live PostgreSQL catalog. In production mode missing
   role variables fail the gate.
+- The schema restore drill uses `DATABASE_MIGRATION_URL` and routes ownership
+  through `DB_OWNER_ROLE`, so the application runtime role remains least
+  privilege and does not need schema creation privileges. Runtime import,
+  mirror, data-governance, and performance checks set transaction-local
+  `app.tenant_id` before touching tenant tables, proving the RLS path under
+  `digentra_app` instead of relying on owner bypass.
 - When the connected verification role can create roles, `npm run db:verify:live`
   also runs `disposable-production-role-drill`: it creates rollback-only owner,
   migration, runtime, backup, and restore roles plus a disposable table, proves
@@ -206,12 +221,13 @@ and this completion gate.
 
 The completion gate checks migration ordering, reversible migration files,
 checksum and dirty-state failure behavior, row-level-security coverage,
-production role bootstrap, logical backup, logical restore drill, operations
-evidence archival, data governance lifecycle coverage, transient data retention,
-critical tenant-query performance, PostgreSQL read-model coverage, runtime
-database readiness drift coverage, production readiness response redaction, CI
-database operations evidence redaction, CI PostgreSQL service wiring, and the
-live release path behind
+production role bootstrap, CI production-role profile wiring, logical backup,
+logical restore drill, operations evidence archival, data governance lifecycle
+coverage, transient data retention, critical tenant-query performance,
+PostgreSQL read-model coverage, runtime database readiness drift coverage,
+production readiness response redaction, CI database operations evidence
+redaction, database operations evidence redaction, CI PostgreSQL service wiring,
+and the live release path behind
 `npm run verify:enterprise:postgres`.
 
 ## Database Promotion Evidence Gate
@@ -278,7 +294,8 @@ Every release candidate must produce database evidence before promotion:
   `work/database-backups`.
 - `DATABASE_BACKUP_URL=postgres://digentra_backup:<secret>@db.example:5432/digentra_classroom DATABASE_BACKUP_ENCRYPTION_KEY=<secret> npm run db:backup:encrypted`
   writes an encrypted logical dump and manifest with SHA-256 digest,
-  AES-256-GCM metadata, RPO/RTO targets, and restore drill evidence.
+  AES-256-GCM metadata, RPO/RTO targets, restore drill evidence, and backup-role
+  RLS policy coverage through `pg_dump --enable-row-security`.
 - `DATABASE_BACKUP_URL=postgres://digentra:digentra@127.0.0.1:5432/digentra_classroom DATABASE_RESTORE_URL=postgres://digentra:digentra@127.0.0.1:5432/postgres npm run db:restore-drill`
   creates a fresh logical backup, restores it into a disposable database,
   verifies restored migrations, RLS policies, extensions, and table counts, then

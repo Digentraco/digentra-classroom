@@ -6,6 +6,7 @@ import {
   startEnterpriseApi,
   stopEnterpriseApi
 } from "./enterprise-smoke-utils.mjs";
+import { readTenantWithRlsContext } from "./postgres-tenant-context.mjs";
 
 const quarantineReason = "Smoke quarantine before moderation review.";
 const deleteReason = "Smoke delete after retention policy evaluation.";
@@ -33,13 +34,9 @@ async function seedMediaAsset() {
     await client.query("BEGIN");
 
     try {
-      const tenant = await client.query(
-        "SELECT id FROM enterprise_tenants WHERE external_key = $1 LIMIT 1",
-        ["tenant_northview"]
-      );
-      const tenantId = tenant.rows[0]?.id;
+      const tenant = await readTenantWithRlsContext(client, "tenant_northview");
+      const tenantId = tenant?.id;
       assert(tenantId, "Tenant tenant_northview was not found in PostgreSQL.");
-      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
 
       const user = await client.query(
         "SELECT id FROM enterprise_users WHERE tenant_id = $1 AND external_key = $2 LIMIT 1",
@@ -86,20 +83,28 @@ async function seedMediaAsset() {
 
 async function readLifecycleOutbox({ assetId, tenantId }) {
   return withClient(async (client) => {
-    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
-    const result = await client.query(
-      `
-        SELECT event_type
-        FROM enterprise_outbox_events
-        WHERE tenant_id = $1
-          AND aggregate_type = 'media_asset'
-          AND aggregate_id = $2
-        ORDER BY created_at ASC
-      `,
-      [tenantId, assetId]
-    );
+    await client.query("BEGIN");
 
-    return result.rows.map((row) => row.event_type);
+    try {
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
+      const result = await client.query(
+        `
+          SELECT event_type
+          FROM enterprise_outbox_events
+          WHERE tenant_id = $1
+            AND aggregate_type = 'media_asset'
+            AND aggregate_id = $2
+          ORDER BY created_at ASC
+        `,
+        [tenantId, assetId]
+      );
+      await client.query("COMMIT");
+
+      return result.rows.map((row) => row.event_type);
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => {});
+      throw error;
+    }
   });
 }
 

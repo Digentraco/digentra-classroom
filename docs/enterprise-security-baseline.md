@@ -129,6 +129,7 @@ protocol before selecting the next enterprise slice:
 | `cf80a8c` | Web mobile auth recovery handoff E2E | Added mobile viewport expired-session SSO handoff coverage with compact recovery banner layout, tenant/session header checks, denied demo bootstrap, and raw provider token redaction. |
 | `8a676ed` | Database promotion evidence gate | Added the database promotion evidence packet contract for PostgreSQL live readiness, backup/restore drills, operations evidence archival, artifact provenance, role/env boundaries, and redaction requirements. |
 | `91534f8` | Live PostgreSQL production profile | Fixed live Postgres release gating so static DB contracts are isolated from live env values, older additive snapshot partitions backfill `sessionPolicyExceptionApprovals`, and `npm run verify:enterprise:postgres` passes with migration, restore, import, archive, smoke, and UI E2E evidence. |
+| `pending` | Database production role CI profile | Proves the PostgreSQL release gate under separated runtime, migration, backup, restore, and owner roles in CI; keeps live role contract and production grant drift checks passing instead of skipped; hardens runtime RLS tenant context and schema restore ownership routing. |
 
 ## Release Gates
 
@@ -170,7 +171,7 @@ These commands are the current enterprise release gates:
 - `npm run verify:cloudflare-deployment`
 - `npm run verify:enterprise`
 - `npm run verify:enterprise:audit` when registry access is available
-- `DATABASE_URL=postgres://... DATABASE_BACKUP_URL=postgres://... DATABASE_RESTORE_URL=postgres://... npm run verify:enterprise:postgres`
+- `DATABASE_URL=postgres://... DATABASE_BACKUP_URL=postgres://... DATABASE_MIGRATION_URL=postgres://... DATABASE_RESTORE_URL=postgres://... DB_RUNTIME_ROLE=... DB_MIGRATION_ROLE=... DB_OWNER_ROLE=... DB_BACKUP_ROLE=... DB_RESTORE_ROLE=... npm run verify:enterprise:postgres`
 - `DATABASE_BACKUP_URL=postgres://... DATABASE_BACKUP_ENCRYPTION_KEY=... npm run db:backup:encrypted`
 - `DATABASE_RESTORE_URL=postgres://... npm run db:restore-drill`
 - `DATABASE_URL=postgres://... npm run db:archive-ops-evidence`

@@ -164,6 +164,11 @@ Production deployments must satisfy `.env.production.example`:
   production grant drift across role attributes, migration owner membership,
   application object ownership, runtime DML grants, backup read-only grants, and
   database/schema privileges.
+- CI runs that same PostgreSQL profile with dummy CI-only role passwords created
+  during the workflow from `server/db/production-role-bootstrap.sql`. Production
+  must source equivalent role credentials from the deployment secret manager or
+  managed database role configuration; do not reuse CI fixture passwords outside
+  the ephemeral PostgreSQL service.
 - `npm run verify:enterprise-database-promotion-evidence` verifies the
   database promotion evidence packet before production approval. The packet must
   include the static database readiness report, completion report,
@@ -198,7 +203,9 @@ Production deployments must satisfy `.env.production.example`:
   payloads with source report checksums.
 - `server/db/production-role-bootstrap.sql` is the idempotent PostgreSQL role and
   grant runbook for `DB_OWNER_ROLE`, `DB_MIGRATION_ROLE`, `DB_RUNTIME_ROLE`, and
-  `DB_BACKUP_ROLE`, and `DB_RESTORE_ROLE`.
+  `DB_BACKUP_ROLE`, and `DB_RESTORE_ROLE`. It keeps the backup credential
+  `NOBYPASSRLS` and grants full logical-export visibility through the explicit
+  `digentra_backup_full_logical_backup_select` RLS policy.
 - AI job submission requires an `Idempotency-Key` header. PostgreSQL stores only
   tenant, operation, key, request hash, response body, and processing lock state
   in `enterprise_api_idempotency_keys`; duplicate completed requests replay the
@@ -212,8 +219,10 @@ Production deployments must satisfy `.env.production.example`:
 - `npm run smoke:enterprise-config` proves production boot fails for unsafe
   config, validates CORS/security headers, and verifies demo-session bootstrap is
   blocked in production.
-- `.github/workflows/enterprise-readiness.yml` runs the PostgreSQL release gate
-  against a PostgreSQL service and uploads readiness JSON reports.
+- `.github/workflows/enterprise-readiness.yml` bootstraps separated PostgreSQL
+  runtime, migration, backup, restore, and owner roles against a PostgreSQL
+  service, runs the PostgreSQL release gate with those role URLs and `DB_*_ROLE`
+  variables, and uploads readiness JSON reports.
 
 ## Rollback Rules
 

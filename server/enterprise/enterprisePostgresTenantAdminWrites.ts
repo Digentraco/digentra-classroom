@@ -1,3 +1,4 @@
+import { legacyIdToUuid } from "../db/legacyIds";
 import { getPostgresPool, withPostgresTransaction } from "../db/pool";
 import { shouldUsePostgresEnterpriseState } from "./enterpriseRuntimeBackend";
 import type { EnterpriseSnapshot } from "../../src/features/enterprise/types";
@@ -42,6 +43,10 @@ export async function mirrorTenantAdminSnapshotToPostgres(
   snapshot: EnterpriseSnapshot
 ): Promise<void> {
   await withPostgresTransaction(async (client) => {
+    const expectedTenantId = legacyIdToUuid("enterprise_tenant", snapshot.tenant.id);
+
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [expectedTenantId]);
+
     const tenant = await client.query<{ id: string }>(
       `
         UPDATE enterprise_tenants
@@ -52,7 +57,9 @@ export async function mirrorTenantAdminSnapshotToPostgres(
           region = $6,
           settings = settings || $7::jsonb,
           updated_at = now()
-        WHERE external_key = $1 AND deleted_at IS NULL
+        WHERE id = $8
+          AND external_key = $1
+          AND deleted_at IS NULL
         RETURNING id
       `,
       [
@@ -62,7 +69,8 @@ export async function mirrorTenantAdminSnapshotToPostgres(
         snapshot.tenant.plan,
         snapshot.tenant.billingStatus,
         snapshot.tenant.dataRegion,
-        buildTenantAdminSettingsPatch(snapshot)
+        buildTenantAdminSettingsPatch(snapshot),
+        expectedTenantId
       ]
     );
     const tenantId = tenant.rows[0]?.id;
@@ -71,7 +79,6 @@ export async function mirrorTenantAdminSnapshotToPostgres(
       throw new Error(`PostgreSQL tenant ${snapshot.tenant.id} was not found.`);
     }
 
-    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
     await client.query(
       `
         UPDATE enterprise_users

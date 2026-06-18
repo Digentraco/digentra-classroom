@@ -1,5 +1,6 @@
 import type { PoolClient } from "pg";
 import { createHash } from "crypto";
+import { legacyIdToUuid } from "../db/legacyIds";
 import { getPostgresPool, withPostgresTransaction } from "../db/pool";
 import { EnterpriseRepositoryError } from "../enterprise/enterpriseErrors";
 import type {
@@ -454,14 +455,20 @@ async function resolveTenant(
   client: PoolClient,
   tenantExternalKey: string
 ): Promise<TenantIdentity> {
+  const expectedTenantId = legacyIdToUuid("enterprise_tenant", tenantExternalKey);
+
+  await client.query("SELECT set_config('app.tenant_id', $1, true)", [expectedTenantId]);
+
   const result = await client.query<{ id: string; external_key: string }>(
     `
       SELECT id, external_key
       FROM enterprise_tenants
-      WHERE external_key = $1 AND deleted_at IS NULL
+      WHERE id = $1
+        AND external_key = $2
+        AND deleted_at IS NULL
       LIMIT 1
     `,
-    [tenantExternalKey]
+    [expectedTenantId, tenantExternalKey]
   );
   const tenant = result.rows[0];
 
@@ -1944,13 +1951,18 @@ export async function getAiBudgetSummary(
 
 export async function markAiGenerationJobSubmitted(
   jobId: string,
-  submission: AiProviderSubmission
+  submission: AiProviderSubmission,
+  tenantExternalKey?: string
 ): Promise<EnterpriseAiJob> {
   return withPostgresTransaction(async (client) => {
+    if (tenantExternalKey) {
+      await resolveTenant(client, tenantExternalKey);
+    }
+
     await ensureProvider(client, submission.providerKey);
-	    await client.query(
-	      `
-	        UPDATE enterprise_ai_generation_jobs
+    await client.query(
+      `
+        UPDATE enterprise_ai_generation_jobs
         SET status = $2,
           external_request_id = $3,
           external_gateway_request_id = $4,
@@ -1968,9 +1980,9 @@ export async function markAiGenerationJobSubmitted(
         {
           providerRawSubmission: submission.raw,
           submittedAt: new Date().toISOString()
-	        }
-	      ]
-	    );
+        }
+      ]
+    );
     await client.query(
       `
         UPDATE enterprise_ai_budget_ledger
@@ -1988,23 +2000,28 @@ export async function markAiGenerationJobSubmitted(
         }
       ]
     );
-	    return readAiJob(client, jobId);
-	  }, getPostgresPool());
-	}
+    return readAiJob(client, jobId);
+  }, getPostgresPool());
+}
 
 export async function markAiGenerationJobFailed(
   jobId: string,
   error: unknown,
-  metadata: JsonMap = {}
+  metadata: JsonMap = {},
+  tenantExternalKey?: string
 ): Promise<EnterpriseAiJob> {
   const message = redactAiProviderErrorMessage(
     error instanceof Error ? error.message : "AI provider request failed."
   );
 
   return withPostgresTransaction(async (client) => {
-	    await client.query(
-	      `
-	        UPDATE enterprise_ai_generation_jobs
+    if (tenantExternalKey) {
+      await resolveTenant(client, tenantExternalKey);
+    }
+
+    await client.query(
+      `
+        UPDATE enterprise_ai_generation_jobs
         SET status = 'failed',
           error_message = $2,
           metadata = metadata || $3::jsonb,
@@ -2034,9 +2051,14 @@ export async function markAiGenerationJobFailed(
 
 export async function completeAiGenerationJob(
   jobId: string,
-  result: AiProviderResult
+  result: AiProviderResult,
+  tenantExternalKey?: string
 ): Promise<EnterpriseAiJob> {
   return withPostgresTransaction(async (client) => {
+    if (tenantExternalKey) {
+      await resolveTenant(client, tenantExternalKey);
+    }
+
     await ensureProvider(client, result.providerKey);
     await client.query(
       `
@@ -2060,10 +2082,10 @@ export async function completeAiGenerationJob(
           resultReceivedAt: new Date().toISOString()
         },
         result.costCents ?? null,
-	        result.latencyMs ?? null,
+        result.latencyMs ?? null,
         result.providerKey
-	      ]
-	    );
+      ]
+    );
     await client.query(
       `
         UPDATE enterprise_ai_budget_ledger
@@ -2081,15 +2103,15 @@ export async function completeAiGenerationJob(
         }
       ]
     );
-	    await commitAiBudget({
-	      actualCostCents: result.costCents,
-	      client,
-	      jobId
-	    });
+    await commitAiBudget({
+      actualCostCents: result.costCents,
+      client,
+      jobId
+    });
 
-	    return readAiJob(client, jobId);
-	  }, getPostgresPool());
-	}
+    return readAiJob(client, jobId);
+  }, getPostgresPool());
+}
 
 export async function listAiMediaAssets(
   input: ListAiMediaAssetsInput

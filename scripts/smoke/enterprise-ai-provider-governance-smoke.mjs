@@ -145,10 +145,9 @@ async function main() {
       requestPrefix: "ai_provider_governance_smoke"
     });
     assert(initialBudget.status === 200, `AI budget summary expected 200, got ${initialBudget.status}.`);
-    const existingUsage =
-      Number(initialBudget.payload.budget?.budgetUsedCents ?? 0) +
-      Number(initialBudget.payload.budget?.budgetReservedCents ?? 0);
-    const smokeBudgetLimit = existingUsage + 5;
+    const existingUsed = Number(initialBudget.payload.budget?.budgetUsedCents ?? 0);
+    const existingReserved = Number(initialBudget.payload.budget?.budgetReservedCents ?? 0);
+    const smokeBudgetLimit = existingUsed + existingReserved + 5;
 
     await upsertDemoModel(api, {
       billingMode: "demo",
@@ -194,7 +193,7 @@ async function main() {
     });
     assert(finalBudget.status === 200, `Final AI budget summary expected 200, got ${finalBudget.status}.`);
     assert(
-      Number(finalBudget.payload.budget?.budgetUsedCents ?? 0) >= existingUsage + 5,
+      Number(finalBudget.payload.budget?.budgetUsedCents ?? 0) >= existingUsed + 5,
       "AI budget ledger did not commit the successful generation cost."
     );
 

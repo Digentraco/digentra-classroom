@@ -66,6 +66,7 @@ function databaseSummary(urlValue) {
 function backupCommand(driver, urlValue) {
   const pgDumpArgs = [
     "--format=custom",
+    "--enable-row-security",
     "--no-owner",
     "--no-privileges",
     "--verbose",

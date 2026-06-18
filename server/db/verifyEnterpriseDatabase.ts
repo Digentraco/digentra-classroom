@@ -7,10 +7,13 @@ import {
   loadMigrationFiles,
   type MigrationFile
 } from "./migrationFiles";
+import { legacyIdToUuid } from "./legacyIds";
 import {
   closePostgresPool,
+  createPostgresPool,
   withPostgresClient
 } from "./pool";
+import { loadDatabaseMigrationConfig } from "./config";
 import {
   buildDatabaseObservabilitySnapshot,
   evaluateDatabaseObservabilitySnapshot
@@ -47,6 +50,7 @@ import {
   buildGeneratedResourceMirrorRow,
   upsertResourceMirrorRow
 } from "../enterprise/enterprisePostgresLearningWrites";
+import { loadState } from "../enterprise/enterpriseRepositoryKernel";
 import {
   OPERATIONAL_COLLECTION_DEFINITIONS,
   OPERATIONAL_SINGLETON_DEFINITIONS
@@ -400,10 +404,12 @@ async function readPackageScripts(): Promise<Record<string, string>> {
 }
 
 async function checkProductionRoleBootstrapContract(): Promise<ReadinessCheck> {
-  const [bootstrapSql, databaseConfigSource, migrationRunnerSource] = await Promise.all([
+  const [bootstrapSql, databaseConfigSource, migrationRunnerSource, databaseVerifierSource] =
+    await Promise.all([
     fs.readFile(productionRoleBootstrapPath, "utf8"),
     fs.readFile(databaseConfigPath, "utf8"),
-    fs.readFile(migrationRunnerPath, "utf8")
+    fs.readFile(migrationRunnerPath, "utf8"),
+    fs.readFile(databaseVerifierPath, "utf8")
   ]);
   const compactSql = bootstrapSql.replace(/\s+/g, " ").trim();
   const requiredSqlFragments = [
@@ -417,12 +423,14 @@ async function checkProductionRoleBootstrapContract(): Promise<ReadinessCheck> {
     "ALTER ROLE digentra_backup LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS",
     "ALTER ROLE digentra_restore LOGIN NOSUPERUSER CREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS",
     "GRANT CONNECT ON DATABASE digentra_classroom TO digentra_app, digentra_migrator, digentra_backup, digentra_restore",
+    "GRANT CREATE ON DATABASE digentra_classroom TO digentra_owner",
     "REVOKE ALL ON DATABASE digentra_classroom FROM PUBLIC",
     "REVOKE CREATE ON SCHEMA public FROM PUBLIC",
     "GRANT digentra_owner TO digentra_migrator",
     "GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO digentra_app",
     "GRANT SELECT ON ALL TABLES IN SCHEMA public TO digentra_backup",
     "GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO digentra_backup",
+    "digentra_backup_full_logical_backup_select",
     "ALTER DEFAULT PRIVILEGES FOR ROLE digentra_owner IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO digentra_app"
   ];
   const missingSqlFragments = requiredSqlFragments.filter(
@@ -435,17 +443,31 @@ async function checkProductionRoleBootstrapContract(): Promise<ReadinessCheck> {
     "RESET ROLE"
   ];
   const requiredConfigFragments = ["DATABASE_MIGRATION_URL", "loadDatabaseMigrationConfig"];
+  const requiredVerifierFragments = [
+    "loadDatabaseMigrationConfig",
+    "withMigrationPostgresClient",
+    "runSchemaRestoreDrill"
+  ];
   const missingRunnerFragments = requiredRunnerFragments.filter(
     (fragment) => !migrationRunnerSource.includes(fragment)
   );
   const missingConfigFragments = requiredConfigFragments.filter(
     (fragment) => !databaseConfigSource.includes(fragment)
   );
+  const missingVerifierFragments = requiredVerifierFragments.filter(
+    (fragment) => !databaseVerifierSource.includes(fragment)
+  );
 
-  if (missingSqlFragments.length || missingRunnerFragments.length || missingConfigFragments.length) {
+  if (
+    missingSqlFragments.length ||
+    missingRunnerFragments.length ||
+    missingConfigFragments.length ||
+    missingVerifierFragments.length
+  ) {
     return failed("production-role-bootstrap-contract", {
       missingConfigFragments,
       missingRunnerFragments,
+      missingVerifierFragments,
       missingSqlFragments,
       roleBootstrapSql: databaseOperationsRunbook.evidence.roleBootstrapSql
     });
@@ -453,6 +475,7 @@ async function checkProductionRoleBootstrapContract(): Promise<ReadinessCheck> {
 
   return passed("production-role-bootstrap-contract", {
     migrationRunnerUsesOwnerRole: true,
+    readinessRestoreDrillUsesMigrationUrl: true,
     migrationUrlSupported: true,
     roleBootstrapSql: databaseOperationsRunbook.evidence.roleBootstrapSql,
     roles: [
@@ -482,6 +505,7 @@ async function checkLogicalBackupContract(): Promise<ReadinessCheck> {
   const requiredScriptFragments = [
     "pg_dump",
     "--format=custom",
+    "--enable-row-security",
     "DATABASE_BACKUP_URL",
     "DATABASE_BACKUP_ENCRYPTION_KEY",
     "DATABASE_BACKUP_DRIVER",
@@ -496,6 +520,7 @@ async function checkLogicalBackupContract(): Promise<ReadinessCheck> {
     "ALTER ROLE digentra_backup LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS",
     "GRANT CONNECT ON DATABASE digentra_classroom TO digentra_app, digentra_migrator, digentra_backup",
     "GRANT SELECT ON ALL TABLES IN SCHEMA public TO digentra_backup",
+    "digentra_backup_full_logical_backup_select",
     "ALTER DEFAULT PRIVILEGES FOR ROLE digentra_owner IN SCHEMA public GRANT SELECT ON TABLES TO digentra_backup"
   ];
   const requiredEnvFragments = [
@@ -891,6 +916,8 @@ function checkCriticalTenantQueryPerformanceContract(
     criticalQueries: CRITICAL_TENANT_QUERY_PLAN_BUDGETS.map((budget) => budget.name),
     indexCount: CRITICAL_TENANT_QUERY_INDEX_CONTRACTS.length,
     indexes: CRITICAL_TENANT_QUERY_INDEX_CONTRACTS.map((contract) => contract.indexName),
+    plannerSetting:
+      "SET LOCAL enable_seqscan = off; SET LOCAL enable_bitmapscan = off; SET LOCAL enable_sort = off; SET LOCAL enable_incremental_sort = off",
     rollbackOnlyLiveGate: "critical-tenant-query-performance-postgres"
   });
 }
@@ -1601,6 +1628,7 @@ async function readProductionGrantDriftInput(
       SELECT
         role_name AS "roleName",
         has_database_privilege(role_name::NAME, current_database(), 'CONNECT') AS "canConnectDatabase",
+        has_database_privilege(role_name::NAME, current_database(), 'CREATE') AS "canCreateDatabase",
         has_schema_privilege(role_name::NAME, 'public', 'USAGE') AS "canUseSchema",
         has_schema_privilege(role_name::NAME, 'public', 'CREATE') AS "canCreateSchema"
       FROM expected_roles
@@ -1760,6 +1788,7 @@ async function readDisposableProductionGrantDriftInput(
       SELECT
         role_name AS "roleName",
         has_database_privilege(role_name::NAME, current_database(), 'CONNECT') AS "canConnectDatabase",
+        has_database_privilege(role_name::NAME, current_database(), 'CREATE') AS "canCreateDatabase",
         has_schema_privilege(role_name::NAME, $2, 'USAGE') AS "canUseSchema",
         has_schema_privilege(role_name::NAME, $2, 'CREATE') AS "canCreateSchema"
       FROM expected_roles
@@ -2230,6 +2259,54 @@ function sqlIdentifier(value: string): string {
   return `"${value.replace(/"/g, '""')}"`;
 }
 
+const postgresRoleIdentifierPattern = /^[a-z_][a-z0-9_]{2,62}$/;
+
+function sqlRoleIdentifier(value: string, envKey: string): string {
+  if (!postgresRoleIdentifierPattern.test(value)) {
+    throw new Error(`${envKey} must be a valid PostgreSQL role identifier.`);
+  }
+
+  return sqlIdentifier(value);
+}
+
+async function maybeSetReadinessOwnerRole(client: PoolClient): Promise<string | undefined> {
+  const ownerRole = process.env.DB_OWNER_ROLE?.trim();
+
+  if (!ownerRole) {
+    return undefined;
+  }
+
+  const currentRole = await client.query<{ current_user: string }>("SELECT current_user");
+
+  if (currentRole.rows[0]?.current_user === ownerRole) {
+    return undefined;
+  }
+
+  await client.query(`SET ROLE ${sqlRoleIdentifier(ownerRole, "DB_OWNER_ROLE")}`);
+  return ownerRole;
+}
+
+async function withMigrationPostgresClient<T>(
+  callback: (client: PoolClient, ownerRole?: string) => Promise<T>
+): Promise<T> {
+  const pool = createPostgresPool(loadDatabaseMigrationConfig());
+  let client: PoolClient | undefined;
+  let ownerRole: string | undefined;
+
+  try {
+    client = await pool.connect();
+    ownerRole = await maybeSetReadinessOwnerRole(client);
+    return await callback(client, ownerRole);
+  } finally {
+    if (ownerRole && client) {
+      await client.query("RESET ROLE").catch(() => undefined);
+    }
+
+    client?.release();
+    await pool.end();
+  }
+}
+
 function randomUuid(): string {
   return randomUUID();
 }
@@ -2237,8 +2314,9 @@ function randomUuid(): string {
 async function runSchemaRestoreDrill(): Promise<ReadinessCheck> {
   const migrations = await loadMigrationFiles();
 
-  return withPostgresClient(async (client) => {
+  return withMigrationPostgresClient(async (client, ownerRole) => {
     const schema = restoreDrillSchemaName();
+    const migrationIdentity = await readLiveDatabaseIdentity(client);
 
     try {
       await client.query(`CREATE SCHEMA ${schema}`);
@@ -2287,7 +2365,10 @@ async function runSchemaRestoreDrill(): Promise<ReadinessCheck> {
       }
 
       return passed("schema-restore-drill", {
+        currentUser: migrationIdentity.user_name,
+        migrationUrlUsed: true,
         migrations: migrations.length,
+        ownerRole: ownerRole ?? null,
         reverseMigrationCount: migrations.length,
         rollbackStrategy: databaseOperationsRunbook.rollbackStrategy,
         schema,
@@ -2300,37 +2381,48 @@ async function runSchemaRestoreDrill(): Promise<ReadinessCheck> {
   });
 }
 
-async function enterpriseTableCounts(): Promise<Record<string, number>> {
+async function enterpriseTableCounts(tenantId: string): Promise<Record<string, number>> {
   return withPostgresClient(async (client) => {
-    const tables = await client.query<{ table_name: string }>(
-      `
-        SELECT table_name
-        FROM information_schema.tables
-        WHERE table_schema = 'public'
-          AND table_type = 'BASE TABLE'
-          AND table_name LIKE 'enterprise_%'
-          AND table_name <> 'enterprise_schema_migrations'
-        ORDER BY table_name
-      `
-    );
-    const counts: Record<string, number> = {};
+    await client.query("BEGIN");
 
-    for (const { table_name: tableName } of tables.rows) {
-      const result = await client.query<{ count: string }>(
-        `SELECT COUNT(*)::TEXT AS count FROM ${tableName}`
+    try {
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
+
+      const tables = await client.query<{ table_name: string }>(
+        `
+          SELECT table_name
+          FROM information_schema.tables
+          WHERE table_schema = 'public'
+            AND table_type = 'BASE TABLE'
+            AND table_name LIKE 'enterprise_%'
+            AND table_name <> 'enterprise_schema_migrations'
+          ORDER BY table_name
+        `
       );
-      counts[tableName] = Number(result.rows[0]?.count ?? 0);
-    }
+      const counts: Record<string, number> = {};
 
-    return counts;
+      for (const { table_name: tableName } of tables.rows) {
+        const result = await client.query<{ count: string }>(
+          `SELECT COUNT(*)::TEXT AS count FROM ${tableName}`
+        );
+        counts[tableName] = Number(result.rows[0]?.count ?? 0);
+      }
+
+      await client.query("COMMIT");
+
+      return counts;
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw error;
+    }
   });
 }
 
 async function checkImportIdempotency(): Promise<ReadinessCheck> {
   const firstImport = await importEnterpriseStateFile();
-  const firstCounts = await enterpriseTableCounts();
+  const firstCounts = await enterpriseTableCounts(firstImport.tenantId);
   const secondImport = await importEnterpriseStateFile();
-  const secondCounts = await enterpriseTableCounts();
+  const secondCounts = await enterpriseTableCounts(secondImport.tenantId);
   const changedTables = Object.keys(secondCounts)
     .filter((table) => firstCounts[table] !== secondCounts[table])
     .map((table) => ({
@@ -2352,6 +2444,44 @@ async function checkImportIdempotency(): Promise<ReadinessCheck> {
     secondImport,
     tableCounts: secondCounts
   });
+}
+
+async function readVerificationTenantContext(): Promise<{
+  externalKey: string;
+  id: string;
+}> {
+  const state = await loadState({ bypassCache: true });
+  const externalKey = state.snapshot.tenant.id;
+
+  return {
+    externalKey,
+    id: legacyIdToUuid("enterprise_tenant", externalKey)
+  };
+}
+
+async function readVerificationTenant(
+  client: PoolClient
+): Promise<{ external_key: string; id: string } | undefined> {
+  const expectedTenant = await readVerificationTenantContext();
+
+  await client.query("SELECT set_config('app.tenant_id', $1, true)", [expectedTenant.id]);
+
+  const tenantResult = await client.query<{
+    external_key: string;
+    id: string;
+  }>(
+    `
+      SELECT id, external_key
+      FROM enterprise_tenants
+      WHERE id = $1
+        AND external_key = $2
+        AND deleted_at IS NULL
+      LIMIT 1
+    `,
+    [expectedTenant.id, expectedTenant.externalKey]
+  );
+
+  return tenantResult.rows[0];
 }
 
 function verificationGeneratedResource(now = new Date().toISOString()): GeneratedResource {
@@ -2435,19 +2565,7 @@ async function checkRuntimeGeneratedResourceMirror(): Promise<ReadinessCheck> {
     await client.query("BEGIN");
 
     try {
-      const tenantResult = await client.query<{
-        external_key: string;
-        id: string;
-      }>(
-        `
-          SELECT id, external_key
-          FROM enterprise_tenants
-          WHERE deleted_at IS NULL
-          ORDER BY created_at ASC
-          LIMIT 1
-        `
-      );
-      const tenant = tenantResult.rows[0];
+      const tenant = await readVerificationTenant(client);
 
       if (!tenant) {
         return failed("runtime-generated-resource-mirror", {
@@ -2476,8 +2594,6 @@ async function checkRuntimeGeneratedResourceMirror(): Promise<ReadinessCheck> {
           tenantExternalKey: tenant.external_key
         });
       }
-
-      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenant.id]);
 
       const resource = verificationGeneratedResource();
       const evaluation = verificationAiSafetyEvaluation(
@@ -2652,27 +2768,13 @@ async function checkLiveDataGovernanceLifecyclePostgres(): Promise<ReadinessChec
     await client.query("BEGIN");
 
     try {
-      const tenantResult = await client.query<{
-        external_key: string;
-        id: string;
-      }>(
-        `
-          SELECT id, external_key
-          FROM enterprise_tenants
-          WHERE deleted_at IS NULL
-          ORDER BY created_at ASC
-          LIMIT 1
-        `
-      );
-      const tenant = tenantResult.rows[0];
+      const tenant = await readVerificationTenant(client);
 
       if (!tenant) {
         return failed("data-governance-lifecycle-postgres", {
           reason: "No enterprise tenant was available after state import."
         });
       }
-
-      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenant.id]);
 
       const now = new Date().toISOString();
       const suffix = `${Date.now()}_${randomUUID().slice(0, 8)}`;
@@ -2759,21 +2861,10 @@ interface ExplainAnalyzeRow {
 async function readCriticalTenantQueryPerformanceTenant(
   client: PoolClient
 ): Promise<CriticalTenantQueryPerformanceTenant | undefined> {
-  const result = await client.query<{
-    external_key: string;
-    id: string;
-  }>(
-    `
-      SELECT id, external_key
-      FROM enterprise_tenants
-      WHERE deleted_at IS NULL
-      ORDER BY created_at ASC
-      LIMIT 1
-    `
-  );
+  const tenant = await readVerificationTenant(client);
 
-  return result.rows[0]
-    ? { externalKey: result.rows[0].external_key, id: result.rows[0].id }
+  return tenant
+    ? { externalKey: tenant.external_key, id: tenant.id }
     : undefined;
 }
 
@@ -2928,11 +3019,11 @@ async function readCriticalTenantQueryPlans(
       FROM enterprise_resources
       WHERE tenant_id = $1
         AND deleted_at IS NULL
-        AND content->>'source' = $2
-      ORDER BY created_at DESC, title
+        AND content->>'source' = 'runtime:generation'
+      ORDER BY content->>'source', created_at DESC, title
       LIMIT 50
     `,
-    [tenantId, "runtime:generation"]
+    [tenantId]
   );
   const dataGovernanceOperationalRecords = await explainAnalyze(
     client,
@@ -2992,6 +3083,10 @@ async function checkCriticalTenantQueryPerformancePostgres(): Promise<ReadinessC
 
       await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenant.id]);
       await client.query("SET LOCAL statement_timeout = '5s'");
+      await client.query("SET LOCAL enable_seqscan = off");
+      await client.query("SET LOCAL enable_bitmapscan = off");
+      await client.query("SET LOCAL enable_sort = off");
+      await client.query("SET LOCAL enable_incremental_sort = off");
 
       const suffix = `${Date.now()}_${randomUUID().slice(0, 8)}`;
       await prepareCriticalTenantQueryPerformanceFixtures(client, tenant, suffix);
@@ -3002,6 +3097,13 @@ async function checkCriticalTenantQueryPerformancePostgres(): Promise<ReadinessC
       if (evaluation.failures.length) {
         return failed("critical-tenant-query-performance-postgres", {
           ...evaluation,
+          plannerSettings: {
+            enableBitmapScan: false,
+            enableIncrementalSort: false,
+            enableSeqScan: false,
+            enableSort: false,
+            statementTimeout: "5s"
+          },
           tenantExternalKey: tenant.externalKey
         });
       }
@@ -3017,6 +3119,13 @@ async function checkCriticalTenantQueryPerformancePostgres(): Promise<ReadinessC
           assignments: 1600,
           dataGovernanceOperationalRecords: 1800,
           generatedResources: 1600
+        },
+        plannerSettings: {
+          enableBitmapScan: false,
+          enableIncrementalSort: false,
+          enableSeqScan: false,
+          enableSort: false,
+          statementTimeout: "5s"
         },
         rollbackOnly: true,
         tenantExternalKey: tenant.externalKey

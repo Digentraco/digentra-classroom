@@ -173,18 +173,26 @@ function orgUuid(legacyId: string | undefined): string {
   return legacyIdToUuid("enterprise_organization_unit", legacyId);
 }
 
+function tenantUuid(legacyId: string | undefined): string {
+  return legacyIdToUuid("enterprise_tenant", legacyId);
+}
+
 async function resolveTenantId(
   client: PoolClient,
   tenantExternalKey: string
 ): Promise<string> {
+  const expectedTenantId = tenantUuid(tenantExternalKey);
+
+  await client.query("SELECT set_config('app.tenant_id', $1, true)", [expectedTenantId]);
+
   const result = await client.query<{ id: string }>(
     `
       SELECT id
       FROM enterprise_tenants
-      WHERE external_key = $1 AND deleted_at IS NULL
+      WHERE id = $1 AND external_key = $2 AND deleted_at IS NULL
       LIMIT 1
     `,
-    [tenantExternalKey]
+    [expectedTenantId, tenantExternalKey]
   );
   const tenantId = result.rows[0]?.id;
 

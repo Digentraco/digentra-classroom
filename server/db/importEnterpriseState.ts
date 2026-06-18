@@ -960,6 +960,10 @@ export async function importEnterpriseStateFile(
   const counts = emptyCounts();
 
   const result = await withPostgresTransaction(async (client) => {
+    const expectedTenantId = tenantUuid(state.snapshot.tenant.id);
+
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [expectedTenantId]);
+
     const tenantId = await importTenant(client, state.snapshot, counts);
 
     await importOrganizationUnits(client, state.snapshot, tenantId, counts);

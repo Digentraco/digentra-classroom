@@ -190,7 +190,8 @@ function isAllowedSecretFinding({ file, line, patternName }) {
   if (
     patternName === "postgres-credential-url" &&
     (normalizedLine.includes("postgres://digentra:digentra@127.0.0.1") ||
-      normalizedLine.includes("postgres://digentra:digentra@localhost"))
+      normalizedLine.includes("postgres://digentra:digentra@localhost") ||
+      normalizedLine.includes("${CI_DB_"))
   ) {
     return true;
   }

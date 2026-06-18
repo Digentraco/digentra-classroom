@@ -108,6 +108,7 @@ ALTER ROLE digentra_restore
   NOBYPASSRLS;
 
 GRANT CONNECT ON DATABASE digentra_classroom TO digentra_app, digentra_migrator, digentra_backup, digentra_restore;
+GRANT CREATE ON DATABASE digentra_classroom TO digentra_owner;
 GRANT USAGE ON SCHEMA public TO digentra_app, digentra_migrator, digentra_backup;
 GRANT CREATE ON SCHEMA public TO digentra_owner;
 GRANT digentra_owner TO digentra_migrator;
@@ -133,6 +134,29 @@ BEGIN
       EXECUTE format('ALTER VIEW public.%I OWNER TO digentra_owner', object_row.relname);
     ELSIF object_row.relkind = 'm' THEN
       EXECUTE format('ALTER MATERIALIZED VIEW public.%I OWNER TO digentra_owner', object_row.relname);
+    END IF;
+  END LOOP;
+
+  FOR object_row IN
+    SELECT c.oid, c.relname
+    FROM pg_class c
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'public'
+      AND c.relkind IN ('r', 'p')
+      AND c.relrowsecurity
+      AND (c.relname LIKE 'enterprise_%' OR c.relname LIKE 'digentra_%')
+    ORDER BY c.relname
+  LOOP
+    IF NOT EXISTS (
+      SELECT 1
+      FROM pg_policy p
+      WHERE p.polrelid = object_row.oid
+        AND p.polname = 'digentra_backup_full_logical_backup_select'
+    ) THEN
+      EXECUTE format(
+        'CREATE POLICY digentra_backup_full_logical_backup_select ON public.%I FOR SELECT TO digentra_backup USING (true)',
+        object_row.relname
+      );
     END IF;
   END LOOP;
 

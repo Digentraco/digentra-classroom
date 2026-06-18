@@ -138,7 +138,8 @@ describe("AI job pipeline", () => {
         providerKey: "openai",
         raw: { id: "res_001" },
         status: "succeeded"
-      })
+      }),
+      "tenant_northview"
     );
   });
 
@@ -160,7 +161,9 @@ describe("AI job pipeline", () => {
 
     expect(markAiGenerationJobFailed).toHaveBeenCalledWith(
       "job_001",
-      expect.objectContaining({ message: "model unavailable" })
+      expect.objectContaining({ message: "model unavailable" }),
+      {},
+      "tenant_northview"
     );
   });
 
@@ -217,7 +220,8 @@ describe("AI job pipeline", () => {
         externalRequestId: "resp_001",
         providerKey: "openai",
         status: "succeeded"
-      })
+      }),
+      "tenant_northview"
     );
     expect(completeAiGenerationJob).toHaveBeenCalledWith(
       "job_001",
@@ -226,7 +230,8 @@ describe("AI job pipeline", () => {
         externalRequestId: "resp_001",
         providerKey: "openai",
         status: "succeeded"
-      })
+      }),
+      "tenant_northview"
     );
   });
 
@@ -323,7 +328,8 @@ describe("AI job pipeline", () => {
             selectedProviderKey: "fal"
           })
         })
-      })
+      }),
+      "tenant_northview"
     );
     expect(completeAiGenerationJob).toHaveBeenCalledWith(
       "job_001",
@@ -334,7 +340,8 @@ describe("AI job pipeline", () => {
             failoverUsed: true
           })
         })
-      })
+      }),
+      "tenant_northview"
     );
     expect(markAiGenerationJobFailed).not.toHaveBeenCalled();
   });
@@ -410,7 +417,8 @@ describe("AI job pipeline", () => {
           explicitProviderRequested: true,
           failoverUsed: false
         })
-      })
+      }),
+      "tenant_northview"
     );
   });
 
@@ -481,7 +489,8 @@ describe("AI job pipeline", () => {
           explicitProviderRequested: true,
           failoverUsed: false
         })
-      })
+      }),
+      "tenant_northview"
     );
   });
 });
