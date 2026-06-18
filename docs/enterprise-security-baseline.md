@@ -76,7 +76,7 @@ ledger because they are ignored build artifacts.
 | `c793e7c` | Backend AI eval failover | Added AI evaluation regression reports, provider failover policy, failover ledger reassignment, AI incident playbook steps, shared web/mobile client contracts, and a release gate for AI operations. |
 | `35e54e2` | Backend AI ops evidence archive | Added AI operations evidence archival into PostgreSQL operational records for AI evaluation regression, provider failover, provider observability, procurement review, and incident response. |
 | `1f4c792` | Backend AI ops evidence access | Added secured AI operations evidence access and export filters for procurement packets and incident review bundles. |
-| `pending` | Web AI ops evidence console | Surfaced archived AI operations evidence export filters, export summaries, loading/error/empty states, operational redaction, and UI/smoke contract coverage in the AI operations console. |
+| `1184a3f` | Web AI ops evidence console | Surfaced archived AI operations evidence export filters, export summaries, loading/error/empty states, operational redaction, and UI/smoke contract coverage in the AI operations console. |
 
 ## Release Gates
 
