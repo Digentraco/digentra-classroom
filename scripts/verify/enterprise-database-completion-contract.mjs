@@ -41,6 +41,14 @@ const requiredFiles = [
   "server/db/migrations/041_validate_roster_classroom_lifecycle_integrity.sql",
   "server/db/migrations/042_validate_learning_delivery_lifecycle_integrity.sql",
   "server/db/migrations/043_validate_core_foundation_integrity.sql",
+  "server/db/migrations/044_tenant_relationship_org_unit_reference_index.sql",
+  "server/db/migrations/045_tenant_relationship_user_reference_index.sql",
+  "server/db/migrations/046_tenant_relationship_resource_template_reference_index.sql",
+  "server/db/migrations/047_tenant_relationship_resource_reference_index.sql",
+  "server/db/migrations/048_tenant_relationship_assignment_reference_index.sql",
+  "server/db/migrations/049_tenant_relationship_ai_generation_job_reference_index.sql",
+  "server/db/migrations/050_tenant_relationship_ai_provider_credential_reference_index.sql",
+  "server/db/migrations/051_enforce_tenant_relationship_integrity.sql",
   "server/db/production-role-bootstrap.sql",
   "server/db/databaseReadiness.ts",
   "server/db/databaseReadiness.test.ts",
@@ -272,6 +280,7 @@ const sourceContracts = [
           "operational-record-payload-integrity-contract",
           "audit-log-append-only-contract",
           "core-foundation-integrity-contract",
+          "tenant-relationship-integrity-contract",
           "transient-data-retention-contract",
           "api-idempotency-request-hash-contract",
           "outbox-dispatch-state-contract",
@@ -311,6 +320,7 @@ const sourceContracts = [
           "database-observability-snapshot",
           "audit-log-append-only-postgres",
           "core-foundation-integrity-postgres",
+          "tenant-relationship-integrity-postgres",
           "data-governance-lifecycle-postgres",
           "operational-record-payload-digest-postgres",
           "operational-record-payload-digest-coverage-postgres",
@@ -584,7 +594,7 @@ async function main() {
   }
 
   const migrationFiles = await listMigrationFiles();
-  const expectedLatestMigration = "043_validate_core_foundation_integrity.sql";
+  const expectedLatestMigration = "051_enforce_tenant_relationship_integrity.sql";
   const migrationNumbers = migrationFiles.map((file) => Number(file.slice(0, 3)));
   const missingMigrationNumbers = Array.from(
     { length: Math.max(...migrationNumbers, 0) },
@@ -595,7 +605,7 @@ async function main() {
     results,
     "database-migration-sequence-complete",
     "Database migrations are sequential through the latest enterprise data-plane gate",
-      migrationFiles.length >= 43 &&
+      migrationFiles.length >= 51 &&
       migrationFiles.at(-1) === expectedLatestMigration &&
       missingMigrationNumbers.length === 0,
     {

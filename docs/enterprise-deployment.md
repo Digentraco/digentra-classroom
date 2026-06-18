@@ -153,6 +153,17 @@ PostgreSQL as the authoritative system of record.
   `core-foundation-integrity-postgres` live gate proves malformed tenant,
   organization unit, user, audit, and AI provider rows are rejected before
   promotion.
+- Tenant-scoped relationships must not cross tenant boundaries even when a row
+  carries a valid referenced UUID. Migrations `044` through `050` create
+  one concurrent `(tenant_id, id)` reference index each, and migration
+  `051_enforce_tenant_relationship_integrity.sql` validates composite foreign
+  keys such as `enterprise_assignments_resource_tenant_fk`,
+  `enterprise_student_submissions_assignment_tenant_fk`,
+  `enterprise_sessions_user_tenant_fk`, and
+  `enterprise_ai_provider_credentials_rotated_from_tenant_fk`; the
+  `tenant-relationship-integrity-postgres` live gate proves existing data has
+  zero cross-tenant relationship drift and rollback-only malformed relationship
+  inserts are rejected before promotion.
 - AI job webhook URLs and AI outbox webhook delivery must pass the backend
   outbound integration allowlist. Production uses DNS-only
   `ENTERPRISE_INTEGRATION_ALLOWED_HOSTS`, rejects local/IP literal/non-HTTPS

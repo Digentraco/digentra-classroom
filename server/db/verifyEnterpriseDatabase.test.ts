@@ -80,6 +80,7 @@ describe("enterprise database readiness verifier", () => {
               "database-observability-snapshot",
               "audit-log-append-only-postgres",
               "core-foundation-integrity-postgres",
+              "tenant-relationship-integrity-postgres",
               "data-governance-lifecycle-postgres",
               "operational-record-payload-digest-postgres",
               "operational-record-payload-digest-coverage-postgres",
@@ -391,6 +392,16 @@ describe("enterprise database readiness verifier", () => {
             ])
           }),
           name: "core-foundation-integrity-contract",
+          status: "passed"
+        }),
+        expect.objectContaining({
+          details: expect.objectContaining({
+            compositeForeignKeys: 29,
+            liveGate: "tenant-relationship-integrity-postgres",
+            migration: "051_enforce_tenant_relationship_integrity.sql",
+            tenantReferenceIndexes: 7
+          }),
+          name: "tenant-relationship-integrity-contract",
           status: "passed"
         }),
         expect.objectContaining({

@@ -262,6 +262,7 @@ const databaseOperationsRunbook = {
       "database-observability-snapshot",
       "audit-log-append-only-postgres",
       "core-foundation-integrity-postgres",
+      "tenant-relationship-integrity-postgres",
       "data-governance-lifecycle-postgres",
       "operational-record-payload-digest-postgres",
       "operational-record-payload-digest-coverage-postgres",
@@ -1317,6 +1318,76 @@ async function checkCoreFoundationIntegrityContract(
       "enterprise_audit_log",
       "enterprise_ai_providers"
     ]
+  });
+}
+
+async function checkTenantRelationshipIntegrityContract(
+  migrations: MigrationFile[]
+): Promise<ReadinessCheck> {
+  const migrationNames = migrations.map((migration) => migration.name);
+  const combinedMigrationSql = migrations.map((migration) => migration.upSql).join("\n");
+  const [deploymentDocSource, postgresFoundationSource] = await Promise.all([
+    fs.readFile(deploymentDocPath, "utf8"),
+    fs.readFile(enterprisePostgresFoundationPath, "utf8")
+  ]);
+  const requiredMigrationNames = [
+    "021_force_tenant_rls.sql",
+    "044_tenant_relationship_org_unit_reference_index.sql",
+    "045_tenant_relationship_user_reference_index.sql",
+    "046_tenant_relationship_resource_template_reference_index.sql",
+    "047_tenant_relationship_resource_reference_index.sql",
+    "048_tenant_relationship_assignment_reference_index.sql",
+    "049_tenant_relationship_ai_generation_job_reference_index.sql",
+    "050_tenant_relationship_ai_provider_credential_reference_index.sql",
+    "051_enforce_tenant_relationship_integrity.sql"
+  ];
+  const requiredMigrationFragments = [
+    "-- migrate:no-transaction",
+    "CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS enterprise_users_tenant_id_id_uidx",
+    "CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS enterprise_assignments_tenant_id_id_uidx",
+    "enterprise_users_organization_unit_tenant_fk",
+    "FOREIGN KEY (tenant_id, organization_unit_id)",
+    "enterprise_assignments_resource_tenant_fk",
+    "FOREIGN KEY (tenant_id, resource_id)",
+    "enterprise_student_submissions_assignment_tenant_fk",
+    "enterprise_sessions_user_tenant_fk",
+    "enterprise_ai_provider_credentials_rotated_from_tenant_fk",
+    "VALIDATE CONSTRAINT enterprise_ai_provider_credentials_rotated_from_tenant_fk"
+  ];
+  const requiredDocFragments = [
+    "051_enforce_tenant_relationship_integrity.sql",
+    "tenant-relationship-integrity-postgres",
+    "enterprise_assignments_resource_tenant_fk",
+    "enterprise_student_submissions_assignment_tenant_fk"
+  ];
+  const missingMigrationNames = requiredMigrationNames.filter(
+    (name) => !migrationNames.includes(name)
+  );
+  const missingMigrationFragments = requiredMigrationFragments.filter(
+    (fragment) => !combinedMigrationSql.includes(fragment)
+  );
+  const missingDocFragments = requiredDocFragments.filter(
+    (fragment) =>
+      !deploymentDocSource.includes(fragment) && !postgresFoundationSource.includes(fragment)
+  );
+
+  if (
+    missingMigrationNames.length ||
+    missingMigrationFragments.length ||
+    missingDocFragments.length
+  ) {
+    return failed("tenant-relationship-integrity-contract", {
+      missingDocFragments,
+      missingMigrationFragments,
+      missingMigrationNames
+    });
+  }
+
+    return passed("tenant-relationship-integrity-contract", {
+    compositeForeignKeys: tenantRelationshipIntegrityConstraintNames.length,
+    liveGate: "tenant-relationship-integrity-postgres",
+    migration: "051_enforce_tenant_relationship_integrity.sql",
+    tenantReferenceIndexes: tenantRelationshipIntegrityUniqueIndexNames.length
   });
 }
 
@@ -3319,6 +3390,7 @@ export async function buildStaticDatabaseReadiness(): Promise<StaticDatabaseRead
       await checkOperationalRecordPayloadIntegrityContract(migrations),
       await checkAuditLogAppendOnlyContract(migrations),
       await checkCoreFoundationIntegrityContract(migrations),
+      await checkTenantRelationshipIntegrityContract(migrations),
       await checkTransientDataRetentionContract(migrations),
       await checkApiIdempotencyRequestHashContract(migrations),
       await checkOutboxDispatchStateContract(migrations),
@@ -8733,6 +8805,759 @@ async function checkCoreFoundationIntegrityPostgres(): Promise<ReadinessCheck> {
   });
 }
 
+const tenantRelationshipIntegrityUniqueIndexNames = [
+  "enterprise_organization_units_tenant_id_id_uidx",
+  "enterprise_users_tenant_id_id_uidx",
+  "enterprise_resource_templates_tenant_id_id_uidx",
+  "enterprise_resources_tenant_id_id_uidx",
+  "enterprise_assignments_tenant_id_id_uidx",
+  "enterprise_ai_generation_jobs_tenant_id_id_uidx",
+  "enterprise_ai_provider_credentials_tenant_id_id_uidx"
+] as const;
+
+const tenantRelationshipIntegrityRelationships = [
+  {
+    childColumn: "parent_id",
+    childTable: "enterprise_organization_units",
+    constraintName: "enterprise_organization_units_parent_tenant_fk",
+    parentTable: "enterprise_organization_units"
+  },
+  {
+    childColumn: "organization_unit_id",
+    childTable: "enterprise_users",
+    constraintName: "enterprise_users_organization_unit_tenant_fk",
+    parentTable: "enterprise_organization_units"
+  },
+  {
+    childColumn: "user_id",
+    childTable: "enterprise_user_roles",
+    constraintName: "enterprise_user_roles_user_tenant_fk",
+    parentTable: "enterprise_users"
+  },
+  {
+    childColumn: "granted_by_user_id",
+    childTable: "enterprise_user_roles",
+    constraintName: "enterprise_user_roles_granted_by_tenant_fk",
+    parentTable: "enterprise_users"
+  },
+  {
+    childColumn: "owner_user_id",
+    childTable: "enterprise_resource_templates",
+    constraintName: "enterprise_resource_templates_owner_tenant_fk",
+    parentTable: "enterprise_users"
+  },
+  {
+    childColumn: "created_by_user_id",
+    childTable: "enterprise_resources",
+    constraintName: "enterprise_resources_created_by_tenant_fk",
+    parentTable: "enterprise_users"
+  },
+  {
+    childColumn: "template_id",
+    childTable: "enterprise_resources",
+    constraintName: "enterprise_resources_template_tenant_fk",
+    parentTable: "enterprise_resource_templates"
+  },
+  {
+    childColumn: "created_by_user_id",
+    childTable: "enterprise_assignments",
+    constraintName: "enterprise_assignments_created_by_tenant_fk",
+    parentTable: "enterprise_users"
+  },
+  {
+    childColumn: "organization_unit_id",
+    childTable: "enterprise_assignments",
+    constraintName: "enterprise_assignments_organization_unit_tenant_fk",
+    parentTable: "enterprise_organization_units"
+  },
+  {
+    childColumn: "resource_id",
+    childTable: "enterprise_assignments",
+    constraintName: "enterprise_assignments_resource_tenant_fk",
+    parentTable: "enterprise_resources"
+  },
+  {
+    childColumn: "assignment_id",
+    childTable: "enterprise_student_submissions",
+    constraintName: "enterprise_student_submissions_assignment_tenant_fk",
+    parentTable: "enterprise_assignments"
+  },
+  {
+    childColumn: "student_user_id",
+    childTable: "enterprise_student_submissions",
+    constraintName: "enterprise_student_submissions_student_tenant_fk",
+    parentTable: "enterprise_users"
+  },
+  {
+    childColumn: "reviewed_by_user_id",
+    childTable: "enterprise_student_submissions",
+    constraintName: "enterprise_student_submissions_reviewer_tenant_fk",
+    parentTable: "enterprise_users"
+  },
+  {
+    childColumn: "requested_by_user_id",
+    childTable: "enterprise_ai_generation_jobs",
+    constraintName: "enterprise_ai_generation_jobs_requested_by_tenant_fk",
+    parentTable: "enterprise_users"
+  },
+  {
+    childColumn: "created_by_user_id",
+    childTable: "enterprise_media_assets",
+    constraintName: "enterprise_media_assets_created_by_tenant_fk",
+    parentTable: "enterprise_users"
+  },
+  {
+    childColumn: "generation_job_id",
+    childTable: "enterprise_media_assets",
+    constraintName: "enterprise_media_assets_generation_job_tenant_fk",
+    parentTable: "enterprise_ai_generation_jobs"
+  },
+  {
+    childColumn: "actor_user_id",
+    childTable: "enterprise_audit_log",
+    constraintName: "enterprise_audit_log_actor_tenant_fk",
+    parentTable: "enterprise_users"
+  },
+  {
+    childColumn: "actor_user_id",
+    childTable: "enterprise_policy_decisions",
+    constraintName: "enterprise_policy_decisions_actor_tenant_fk",
+    parentTable: "enterprise_users"
+  },
+  {
+    childColumn: "organization_unit_id",
+    childTable: "enterprise_classrooms",
+    constraintName: "enterprise_classrooms_organization_unit_tenant_fk",
+    parentTable: "enterprise_organization_units"
+  },
+  {
+    childColumn: "teacher_user_id",
+    childTable: "enterprise_classrooms",
+    constraintName: "enterprise_classrooms_teacher_tenant_fk",
+    parentTable: "enterprise_users"
+  },
+  {
+    childColumn: "organization_unit_id",
+    childTable: "enterprise_invitations",
+    constraintName: "enterprise_invitations_organization_unit_tenant_fk",
+    parentTable: "enterprise_organization_units"
+  },
+  {
+    childColumn: "invited_by_user_id",
+    childTable: "enterprise_invitations",
+    constraintName: "enterprise_invitations_invited_by_tenant_fk",
+    parentTable: "enterprise_users"
+  },
+  {
+    childColumn: "accepted_by_user_id",
+    childTable: "enterprise_invitations",
+    constraintName: "enterprise_invitations_accepted_by_tenant_fk",
+    parentTable: "enterprise_users"
+  },
+  {
+    childColumn: "reviewer_user_id",
+    childTable: "enterprise_access_reviews",
+    constraintName: "enterprise_access_reviews_reviewer_tenant_fk",
+    parentTable: "enterprise_users"
+  },
+  {
+    childColumn: "organization_unit_id",
+    childTable: "enterprise_operational_records",
+    constraintName: "enterprise_operational_records_organization_unit_tenant_fk",
+    parentTable: "enterprise_organization_units"
+  },
+  {
+    childColumn: "generation_job_id",
+    childTable: "enterprise_ai_budget_ledger",
+    constraintName: "enterprise_ai_budget_ledger_generation_job_tenant_fk",
+    parentTable: "enterprise_ai_generation_jobs"
+  },
+  {
+    childColumn: "actor_user_id",
+    childTable: "enterprise_api_idempotency_keys",
+    constraintName: "enterprise_api_idempotency_keys_actor_tenant_fk",
+    parentTable: "enterprise_users"
+  },
+  {
+    childColumn: "user_id",
+    childTable: "enterprise_sessions",
+    constraintName: "enterprise_sessions_user_tenant_fk",
+    parentTable: "enterprise_users"
+  },
+  {
+    childColumn: "rotated_from_credential_id",
+    childTable: "enterprise_ai_provider_credentials",
+    constraintName: "enterprise_ai_provider_credentials_rotated_from_tenant_fk",
+    parentTable: "enterprise_ai_provider_credentials"
+  }
+] as const;
+
+const tenantRelationshipIntegrityConstraintNames = tenantRelationshipIntegrityRelationships.map(
+  (relationship) => relationship.constraintName
+);
+
+function tenantRelationshipIntegrityDriftSql(): string {
+  return tenantRelationshipIntegrityRelationships
+    .map(
+      (relationship) => `
+        SELECT
+          '${relationship.constraintName}' AS constraint_name,
+          count(*)::INTEGER AS violations
+        FROM ${relationship.childTable} child
+        JOIN ${relationship.parentTable} parent
+          ON parent.id = child.${relationship.childColumn}
+        WHERE child.${relationship.childColumn} IS NOT NULL
+          AND child.tenant_id IS NOT NULL
+          AND parent.tenant_id IS DISTINCT FROM child.tenant_id
+      `
+    )
+    .join("\nUNION ALL\n");
+}
+
+async function expectTenantRelationshipInvalidStateBlocked(input: {
+  client: PoolClient;
+  name: string;
+  statement: string;
+  tenantContextId: string;
+  values: unknown[];
+}): Promise<{ blocked: boolean; error?: string; name: string }> {
+  const savepoint = `tenant_relationship_invalid_${input.name}`;
+  await input.client.query(`SAVEPOINT ${savepoint}`);
+
+  try {
+    await input.client.query("SELECT set_config('app.tenant_id', $1, true)", [
+      input.tenantContextId
+    ]);
+    await input.client.query(input.statement, input.values);
+    await input.client.query(`ROLLBACK TO SAVEPOINT ${savepoint}`);
+
+    return { blocked: false, name: input.name };
+  } catch (error) {
+    const postgresErrorCode =
+      typeof error === "object" && error !== null && "code" in error
+        ? (error as { code?: string }).code
+        : undefined;
+    await input.client.query(`ROLLBACK TO SAVEPOINT ${savepoint}`);
+
+    return {
+      blocked: postgresErrorCode === "23503",
+      error: error instanceof Error ? error.message : String(error),
+      name: input.name
+    };
+  } finally {
+    await input.client.query(`RELEASE SAVEPOINT ${savepoint}`).catch(() => undefined);
+  }
+}
+
+async function seedTenantRelationshipVerificationRows(input: {
+  client: PoolClient;
+  createdAt: string;
+  tenantAId: string;
+  tenantBId: string;
+  updatedAt: string;
+}): Promise<{
+  assignmentAId: string;
+  credentialBId: string;
+  orgAId: string;
+  orgBId: string;
+  resourceBId: string;
+  userAId: string;
+  userBId: string;
+}> {
+  const tenantAExternalKey = `tenant_relationship_a_${randomUUID()}`;
+  const tenantBExternalKey = `tenant_relationship_b_${randomUUID()}`;
+  const orgAId = randomUuid();
+  const orgBId = randomUuid();
+  const userAId = randomUuid();
+  const userBId = randomUuid();
+  const resourceAId = randomUuid();
+  const resourceBId = randomUuid();
+  const assignmentAId = randomUuid();
+  const credentialBId = randomUuid();
+  const resourceInput = {
+    colorMode: "color",
+    detailLevel: "standard",
+    difficulty: "medium",
+    gradeLevel: "Grade 5",
+    includeAnswerKey: true,
+    questionCount: 5,
+    resourceType: "worksheet",
+    subject: "general",
+    topic: "Tenant relationship verification",
+    visualStyle: "clean"
+  };
+
+  for (const [tenantId, externalKey, name] of [
+    [input.tenantAId, tenantAExternalKey, "Tenant Relationship A"],
+    [input.tenantBId, tenantBExternalKey, "Tenant Relationship B"]
+  ]) {
+    await input.client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
+    await input.client.query(
+      `
+        INSERT INTO enterprise_tenants (
+          id, external_key, name, status, plan, billing_status, region, settings,
+          created_at, updated_at
+        )
+        VALUES (
+          $1, $2, $3, 'implementation', 'pilot', 'trialing', 'global', '{}'::JSONB,
+          $4::TIMESTAMPTZ, $5::TIMESTAMPTZ
+        )
+      `,
+      [tenantId, externalKey, name, input.createdAt, input.updatedAt]
+    );
+  }
+
+  for (const [tenantId, orgId, externalKey, name] of [
+    [input.tenantAId, orgAId, `tenant_relationship_org_a_${randomUUID()}`, "School A"],
+    [input.tenantBId, orgBId, `tenant_relationship_org_b_${randomUUID()}`, "School B"]
+  ]) {
+    await input.client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
+    await input.client.query(
+      `
+        INSERT INTO enterprise_organization_units (
+          id, tenant_id, external_key, name, type, status, grade_bands, settings,
+          created_at, updated_at
+        )
+        VALUES (
+          $1, $2, $3, $4, 'school', 'active', '[]'::JSONB, '{}'::JSONB,
+          $5::TIMESTAMPTZ, $6::TIMESTAMPTZ
+        )
+      `,
+      [orgId, tenantId, externalKey, name, input.createdAt, input.updatedAt]
+    );
+  }
+
+  for (const [tenantId, orgId, userId, externalKey, email, name] of [
+    [
+      input.tenantAId,
+      orgAId,
+      userAId,
+      `tenant_relationship_user_a_${randomUUID()}`,
+      `tenant.relationship.a.${randomUUID()}@example.edu`,
+      "Teacher A"
+    ],
+    [
+      input.tenantBId,
+      orgBId,
+      userBId,
+      `tenant_relationship_user_b_${randomUUID()}`,
+      `tenant.relationship.b.${randomUUID()}@example.edu`,
+      "Teacher B"
+    ]
+  ]) {
+    await input.client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
+    await input.client.query(
+      `
+        INSERT INTO enterprise_users (
+          id, tenant_id, organization_unit_id, external_key, email, name,
+          user_type, status, metadata, created_at, updated_at
+        )
+        VALUES (
+          $1, $2, $3, $4, $5, $6, 'staff', 'active', '{}'::JSONB,
+          $7::TIMESTAMPTZ, $8::TIMESTAMPTZ
+        )
+      `,
+      [userId, tenantId, orgId, externalKey, email, name, input.createdAt, input.updatedAt]
+    );
+  }
+
+  for (const [tenantId, userId, resourceId, externalKey, title] of [
+    [
+      input.tenantAId,
+      userAId,
+      resourceAId,
+      `tenant_relationship_resource_a_${randomUUID()}`,
+      "Tenant Relationship Resource A"
+    ],
+    [
+      input.tenantBId,
+      userBId,
+      resourceBId,
+      `tenant_relationship_resource_b_${randomUUID()}`,
+      "Tenant Relationship Resource B"
+    ]
+  ]) {
+    const resourceContent = {
+      createdAt: input.createdAt,
+      gradeLevel: "Grade 5",
+      id: externalKey,
+      resourceType: "worksheet",
+      sections: [],
+      source: "tenant-relationship-verification",
+      subject: "general",
+      title
+    };
+    await input.client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
+    await input.client.query(
+      `
+        INSERT INTO enterprise_resources (
+          id, tenant_id, external_key, created_by_user_id, title, resource_type,
+          subject, grade_level, status, input, content, governance, created_at, updated_at
+        )
+        VALUES (
+          $1, $2, $3, $4, $5, 'worksheet', 'general', 'Grade 5', 'ready',
+          $6::JSONB, $7::JSONB, '{}'::JSONB, $8::TIMESTAMPTZ, $9::TIMESTAMPTZ
+        )
+      `,
+      [
+        resourceId,
+        tenantId,
+        externalKey,
+        userId,
+        title,
+        JSON.stringify(resourceInput),
+        JSON.stringify(resourceContent),
+        input.createdAt,
+        input.updatedAt
+      ]
+    );
+  }
+
+  await input.client.query("SELECT set_config('app.tenant_id', $1, true)", [input.tenantAId]);
+  await input.client.query(
+    `
+      INSERT INTO enterprise_assignments (
+        id, tenant_id, resource_id, created_by_user_id, organization_unit_id,
+        external_key, title, status, delivery_status, due_at, settings,
+        created_at, updated_at
+      )
+      VALUES (
+        $1, $2, $3, $4, $5, $6, 'Tenant Relationship Assignment A',
+        'assigned', 'delivered', $7::TIMESTAMPTZ, $8::JSONB,
+        $9::TIMESTAMPTZ, $10::TIMESTAMPTZ
+      )
+    `,
+    [
+      assignmentAId,
+      input.tenantAId,
+      resourceAId,
+      userAId,
+      orgAId,
+      `tenant_relationship_assignment_a_${randomUUID()}`,
+      "2026-06-25T10:00:00.000Z",
+      JSON.stringify({
+        classroomId: "tenant_relationship_classroom_a",
+        deliveryReadiness: {
+          blockers: [],
+          status: "delivered",
+          warnings: []
+        },
+        studentCompletionRate: 0,
+        studentVisible: true
+      }),
+      input.createdAt,
+      input.updatedAt
+    ]
+  );
+
+  await input.client.query("SELECT set_config('app.tenant_id', $1, true)", [input.tenantBId]);
+  await input.client.query(
+    `
+      INSERT INTO enterprise_ai_provider_credentials (
+        id, tenant_id, provider_key, external_key, display_name, status,
+        credential_type, secret_ref, allowed_modalities, metadata,
+        created_at, updated_at
+      )
+      VALUES (
+        $1, $2, 'openai', $3, 'Tenant Relationship Credential B', 'active',
+        'env', 'OPENAI_API_KEY', '[]'::JSONB, '{}'::JSONB,
+        $4::TIMESTAMPTZ, $5::TIMESTAMPTZ
+      )
+    `,
+    [
+      credentialBId,
+      input.tenantBId,
+      `tenant_relationship_credential_b_${randomUUID()}`,
+      input.createdAt,
+      input.updatedAt
+    ]
+  );
+
+  return {
+    assignmentAId,
+    credentialBId,
+    orgAId,
+    orgBId,
+    resourceBId,
+    userAId,
+    userBId
+  };
+}
+
+async function checkTenantRelationshipIntegrityPostgres(): Promise<ReadinessCheck> {
+  return withMigrationPostgresClient(async (client) => {
+    await client.query("BEGIN");
+
+    try {
+      const constraintResult = await client.query<{
+        constraint_name: string;
+        constraint_type: string;
+        definition: string;
+        validated: boolean;
+      }>(
+        `
+          SELECT
+            con.conname AS constraint_name,
+            con.contype AS constraint_type,
+            pg_get_constraintdef(con.oid) AS definition,
+            con.convalidated AS validated
+          FROM pg_constraint con
+          JOIN pg_class rel ON rel.oid = con.conrelid
+          JOIN pg_namespace nsp ON nsp.oid = rel.relnamespace
+          WHERE nsp.nspname = 'public'
+            AND con.conname = ANY($1::TEXT[])
+          ORDER BY con.conname
+        `,
+        [tenantRelationshipIntegrityConstraintNames]
+      );
+      const rowsByName = new Map(
+        constraintResult.rows.map((row) => [row.constraint_name, row])
+      );
+      const missingConstraints = tenantRelationshipIntegrityConstraintNames.filter(
+        (name) => !rowsByName.has(name)
+      );
+      const unvalidatedConstraints = constraintResult.rows
+        .filter((row) => row.constraint_type !== "f" || !row.validated)
+        .map((row) => ({
+          constraintName: row.constraint_name,
+          constraintType: row.constraint_type,
+          validated: row.validated
+        }));
+      const missingDefinitionFragments = [
+        {
+          constraintName: "enterprise_assignments_resource_tenant_fk",
+          fragment: "FOREIGN KEY (tenant_id, resource_id)"
+        },
+        {
+          constraintName: "enterprise_student_submissions_assignment_tenant_fk",
+          fragment: "FOREIGN KEY (tenant_id, assignment_id)"
+        },
+        {
+          constraintName: "enterprise_sessions_user_tenant_fk",
+          fragment: "FOREIGN KEY (tenant_id, user_id)"
+        }
+      ].filter((requirement) => {
+        const row = rowsByName.get(requirement.constraintName);
+
+        return !row?.definition.includes(requirement.fragment);
+      });
+      const indexResult = await client.query<{ indexname: string }>(
+        `
+          SELECT indexname
+          FROM pg_indexes
+          WHERE schemaname = 'public'
+            AND indexname = ANY($1::TEXT[])
+          ORDER BY indexname
+        `,
+        [tenantRelationshipIntegrityUniqueIndexNames]
+      );
+      const existingIndexes = new Set(indexResult.rows.map((row) => row.indexname));
+      const missingIndexes = tenantRelationshipIntegrityUniqueIndexNames.filter(
+        (name) => !existingIndexes.has(name)
+      );
+      const driftResult = await client.query<{
+        constraint_name: string;
+        violations: number;
+      }>(tenantRelationshipIntegrityDriftSql());
+      const driftViolations = driftResult.rows.filter((row) => Number(row.violations) > 0);
+
+      if (
+        missingConstraints.length ||
+        unvalidatedConstraints.length ||
+        missingDefinitionFragments.length ||
+        missingIndexes.length ||
+        driftViolations.length
+      ) {
+        return failed("tenant-relationship-integrity-postgres", {
+          driftViolations,
+          missingConstraints,
+          missingDefinitionFragments,
+          missingIndexes,
+          unvalidatedConstraints
+        });
+      }
+
+      const createdAt = "2026-06-18T10:00:00.000Z";
+      const updatedAt = "2026-06-18T11:00:00.000Z";
+      const tenantAId = randomUuid();
+      const tenantBId = randomUuid();
+      const seed = await seedTenantRelationshipVerificationRows({
+        client,
+        createdAt,
+        tenantAId,
+        tenantBId,
+        updatedAt
+      });
+      const invalidCases = [
+        await expectTenantRelationshipInvalidStateBlocked({
+          client,
+          name: "user_org_unit_cross_tenant",
+          statement: `
+            INSERT INTO enterprise_users (
+              id, tenant_id, organization_unit_id, external_key, email, name,
+              user_type, status, metadata, created_at, updated_at
+            )
+            VALUES (
+              $1, $2, $3, $4, $5, 'Cross Tenant User', 'staff', 'active',
+              '{}'::JSONB, $6::TIMESTAMPTZ, $7::TIMESTAMPTZ
+            )
+          `,
+          tenantContextId: tenantAId,
+          values: [
+            randomUuid(),
+            tenantAId,
+            seed.orgBId,
+            `tenant_relationship_invalid_user_${randomUUID()}`,
+            `tenant.relationship.invalid.${randomUUID()}@example.edu`,
+            createdAt,
+            updatedAt
+          ]
+        }),
+        await expectTenantRelationshipInvalidStateBlocked({
+          client,
+          name: "assignment_resource_cross_tenant",
+          statement: `
+            INSERT INTO enterprise_assignments (
+              id, tenant_id, resource_id, created_by_user_id, organization_unit_id,
+              external_key, title, status, delivery_status, due_at, settings,
+              created_at, updated_at
+            )
+            VALUES (
+              $1, $2, $3, $4, $5, $6, 'Cross Tenant Assignment',
+              'assigned', 'delivered', $7::TIMESTAMPTZ, $8::JSONB,
+              $9::TIMESTAMPTZ, $10::TIMESTAMPTZ
+            )
+          `,
+          tenantContextId: tenantAId,
+          values: [
+            randomUuid(),
+            tenantAId,
+            seed.resourceBId,
+            seed.userAId,
+            seed.orgAId,
+            `tenant_relationship_invalid_assignment_${randomUUID()}`,
+            "2026-06-25T10:00:00.000Z",
+            JSON.stringify({
+              classroomId: "tenant_relationship_classroom_invalid",
+              deliveryReadiness: {
+                blockers: [],
+                status: "delivered",
+                warnings: []
+              },
+              studentCompletionRate: 0,
+              studentVisible: true
+            }),
+            createdAt,
+            updatedAt
+          ]
+        }),
+        await expectTenantRelationshipInvalidStateBlocked({
+          client,
+          name: "submission_student_cross_tenant",
+          statement: `
+            INSERT INTO enterprise_student_submissions (
+              id, tenant_id, assignment_id, student_user_id, external_key, status,
+              response, feedback, submitted_at, created_at, updated_at
+            )
+            VALUES (
+              $1, $2, $3, $4, $5, 'submitted',
+              $6::JSONB, '{}'::JSONB, $7::TIMESTAMPTZ,
+              $8::TIMESTAMPTZ, $9::TIMESTAMPTZ
+            )
+          `,
+          tenantContextId: tenantAId,
+          values: [
+            randomUuid(),
+            tenantAId,
+            seed.assignmentAId,
+            seed.userBId,
+            `tenant_relationship_invalid_submission_${randomUUID()}`,
+            JSON.stringify({
+              responseText: "Cross tenant student response"
+            }),
+            updatedAt,
+            createdAt,
+            updatedAt
+          ]
+        }),
+        await expectTenantRelationshipInvalidStateBlocked({
+          client,
+          name: "session_user_cross_tenant",
+          statement: `
+            INSERT INTO enterprise_sessions (
+              id, tenant_id, user_id, status, device_name, ip_address, user_agent,
+              created_at, last_seen_at, expires_at, metadata
+            )
+            VALUES (
+              $1, $2, $3, 'active', 'cross-tenant-device',
+              '192.0.2.44'::inet, 'tenant-relationship-verifier',
+              $4::TIMESTAMPTZ, $5::TIMESTAMPTZ, $6::TIMESTAMPTZ, '{}'::JSONB
+            )
+          `,
+          tenantContextId: tenantAId,
+          values: [
+            randomUuid(),
+            tenantAId,
+            seed.userBId,
+            createdAt,
+            updatedAt,
+            "2026-06-25T11:00:00.000Z"
+          ]
+        }),
+        await expectTenantRelationshipInvalidStateBlocked({
+          client,
+          name: "credential_rotation_cross_tenant",
+          statement: `
+            INSERT INTO enterprise_ai_provider_credentials (
+              id, tenant_id, provider_key, external_key, display_name, status,
+              credential_type, secret_ref, allowed_modalities, metadata,
+              rotated_from_credential_id, rotated_at, rotation_reason,
+              created_at, updated_at
+            )
+            VALUES (
+              $1, $2, 'openai', $3, 'Cross Tenant Credential', 'active',
+              'env', 'OPENAI_API_KEY', '[]'::JSONB, '{}'::JSONB,
+              $4, $5::TIMESTAMPTZ, 'tenant relationship verification',
+              $6::TIMESTAMPTZ, $7::TIMESTAMPTZ
+            )
+          `,
+          tenantContextId: tenantAId,
+          values: [
+            randomUuid(),
+            tenantAId,
+            `tenant_relationship_invalid_credential_${randomUUID()}`,
+            seed.credentialBId,
+            updatedAt,
+            createdAt,
+            updatedAt
+          ]
+        })
+      ];
+      const unblockedInvalidCases = invalidCases.filter((invalidCase) => !invalidCase.blocked);
+
+      if (unblockedInvalidCases.length) {
+        return failed("tenant-relationship-integrity-postgres", {
+          invalidCases
+        });
+      }
+
+      return passed("tenant-relationship-integrity-postgres", {
+        compositeForeignKeys: tenantRelationshipIntegrityConstraintNames.length,
+        driftViolations: 0,
+        invalidCasesBlocked: invalidCases.map((invalidCase) => invalidCase.name),
+        rollbackOnly: true,
+        tenantReferenceIndexes: tenantRelationshipIntegrityUniqueIndexNames.length
+      });
+    } catch (error) {
+      return failed("tenant-relationship-integrity-postgres", {
+        error: error instanceof Error ? error.message : String(error)
+      });
+    } finally {
+      await client.query("ROLLBACK").catch(() => undefined);
+    }
+  });
+}
+
 const sessionLifecycleIntegrityConstraintNames = [
   "enterprise_sessions_identity_present_check",
   "enterprise_sessions_time_order_check",
@@ -11123,6 +11948,7 @@ async function buildLiveDatabaseReadiness(
       checks.push(await checkImportIdempotency());
       checks.push(await checkAuditLogAppendOnlyPostgres());
       checks.push(await checkCoreFoundationIntegrityPostgres());
+      checks.push(await checkTenantRelationshipIntegrityPostgres());
       checks.push(await checkLiveDataGovernanceLifecyclePostgres());
       checks.push(await checkOperationalRecordPayloadDigestPostgres());
       checks.push(await checkOperationalRecordPayloadDigestCoveragePostgres());

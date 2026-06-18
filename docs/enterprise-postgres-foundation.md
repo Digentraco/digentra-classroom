@@ -249,8 +249,9 @@ The completion gate checks migration ordering, reversible migration files,
 checksum and dirty-state failure behavior, row-level-security coverage,
 production role bootstrap, CI production-role profile wiring, logical backup,
 logical restore drill, operations evidence archival, data governance lifecycle
-coverage, core foundation integrity, roster/classroom lifecycle evidence,
-learning delivery lifecycle evidence, transient data retention, critical tenant-query performance,
+coverage, core foundation integrity, tenant relationship integrity,
+roster/classroom lifecycle evidence, learning delivery lifecycle evidence,
+transient data retention, critical tenant-query performance,
 PostgreSQL read-model coverage, runtime database readiness drift coverage,
 production readiness response redaction, CI database operations evidence
 redaction, database operations evidence redaction, CI PostgreSQL service wiring,
