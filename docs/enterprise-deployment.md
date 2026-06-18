@@ -41,6 +41,18 @@ PostgreSQL as the authoritative system of record.
   credential timestamps, rotation lineage, and JSON payload shape; the
   `ai-provider-credential-integrity-postgres` live gate proves malformed
   provider credential rows are rejected inside PostgreSQL before release.
+- AI model configs must preserve non-empty provider/model/display identity,
+  object-shaped capabilities/safety/cost policy JSON, explicit approved-model
+  safety and monthly budget evidence, nonnegative integer cost policy values,
+  and no top-level secret material in persisted model policy. Migration
+  `038_validate_ai_model_config_integrity.sql` validates
+  `enterprise_ai_model_configs_identity_present_check`,
+  `enterprise_ai_model_configs_policy_json_shape_check`,
+  `enterprise_ai_model_configs_approved_policy_evidence_check`,
+  `enterprise_ai_model_configs_cost_policy_numeric_check`, and
+  `enterprise_ai_model_configs_secret_boundary_check`; the
+  `ai-model-config-integrity-postgres` live gate proves malformed model config
+  rows are rejected inside PostgreSQL before release.
 - AI budget accounting must persist only valid reservation, commitment, and
   release rows. Migration `031_validate_ai_budget_ledger_integrity.sql`
   validates budget period order, provider/model identity, metadata shape, and

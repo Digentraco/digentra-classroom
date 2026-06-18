@@ -79,7 +79,8 @@ async function main() {
         },
         costPolicy: {
           billingMode: "demo",
-          costCentsPerRun: 0
+          costCentsPerRun: 0,
+          monthlyBudgetCents: 999999999
         }
       },
       requestPrefix: "ai_ledger_smoke"

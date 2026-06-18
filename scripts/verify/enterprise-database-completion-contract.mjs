@@ -35,6 +35,7 @@ const requiredFiles = [
   "server/db/migrations/035_validate_webhook_event_integrity.sql",
   "server/db/migrations/036_validate_policy_decision_integrity.sql",
   "server/db/migrations/037_validate_integration_integrity.sql",
+  "server/db/migrations/038_validate_ai_model_config_integrity.sql",
   "server/db/production-role-bootstrap.sql",
   "server/db/databaseReadiness.ts",
   "server/db/databaseReadiness.test.ts",
@@ -271,6 +272,7 @@ const sourceContracts = [
           "webhook-event-integrity-contract",
           "policy-decision-integrity-contract",
           "integration-integrity-contract",
+          "ai-model-config-integrity-contract",
           "ai-provider-credential-integrity-contract",
           "ai-budget-ledger-integrity-contract",
           "ai-generation-job-integrity-contract",
@@ -308,6 +310,7 @@ const sourceContracts = [
           "webhook-event-integrity-postgres",
           "policy-decision-integrity-postgres",
           "integration-integrity-postgres",
+          "ai-model-config-integrity-postgres",
           "ai-provider-credential-integrity-postgres",
           "ai-budget-ledger-integrity-postgres",
           "ai-generation-job-integrity-postgres",
@@ -566,7 +569,7 @@ async function main() {
   }
 
   const migrationFiles = await listMigrationFiles();
-  const expectedLatestMigration = "037_validate_integration_integrity.sql";
+  const expectedLatestMigration = "038_validate_ai_model_config_integrity.sql";
   const migrationNumbers = migrationFiles.map((file) => Number(file.slice(0, 3)));
   const missingMigrationNumbers = Array.from(
     { length: Math.max(...migrationNumbers, 0) },
@@ -577,7 +580,7 @@ async function main() {
     results,
     "database-migration-sequence-complete",
     "Database migrations are sequential through the latest enterprise data-plane gate",
-      migrationFiles.length >= 37 &&
+      migrationFiles.length >= 38 &&
       migrationFiles.at(-1) === expectedLatestMigration &&
       missingMigrationNumbers.length === 0,
     {

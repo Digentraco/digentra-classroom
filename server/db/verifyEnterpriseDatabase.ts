@@ -253,6 +253,7 @@ const databaseOperationsRunbook = {
       "webhook-event-integrity-postgres",
       "policy-decision-integrity-postgres",
       "integration-integrity-postgres",
+      "ai-model-config-integrity-postgres",
       "ai-provider-credential-integrity-postgres",
       "ai-budget-ledger-integrity-postgres",
       "ai-generation-job-integrity-postgres",
@@ -1950,6 +1951,103 @@ async function checkIntegrationIntegrityContract(
   });
 }
 
+async function checkAiModelConfigIntegrityContract(
+  migrations: MigrationFile[]
+): Promise<ReadinessCheck> {
+  const migrationNames = migrations.map((migration) => migration.name);
+  const combinedMigrationSql = migrations.map((migration) => migration.upSql).join("\n");
+  const [repositorySource, deploymentDocSource, postgresFoundationSource] = await Promise.all([
+    fs.readFile(aiJobRepositoryPath, "utf8"),
+    fs.readFile(deploymentDocPath, "utf8"),
+    fs.readFile(enterprisePostgresFoundationPath, "utf8")
+  ]);
+  const requiredMigrationNames = [
+    "001_enterprise_foundation.sql",
+    "038_validate_ai_model_config_integrity.sql"
+  ];
+  const requiredMigrationFragments = [
+    "enterprise_ai_model_configs_identity_present_check",
+    "btrim(provider_key) <> ''",
+    "btrim(model_id) <> ''",
+    "length(btrim(model_id)) <= 240",
+    "btrim(display_name) <> ''",
+    "enterprise_ai_model_configs_policy_json_shape_check",
+    "jsonb_typeof(capabilities) = 'object'",
+    "jsonb_typeof(safety_policy) = 'object'",
+    "jsonb_typeof(cost_policy) = 'object'",
+    "enterprise_ai_model_configs_approved_policy_evidence_check",
+    "status <> 'approved'",
+    "safety_policy <> '{}'::JSONB",
+    "cost_policy ? 'monthlyBudgetCents'",
+    "enterprise_ai_model_configs_cost_policy_numeric_check",
+    "cost_policy->>'monthlyBudgetCents' ~ '^[0-9]+$'",
+    "cost_policy->>'costCentsPerRun' ~ '^[0-9]+$'",
+    "enterprise_ai_model_configs_secret_boundary_check",
+    "capabilities ?| ARRAY",
+    "safety_policy ?| ARRAY",
+    "cost_policy ?| ARRAY",
+    "'clientSecret'",
+    "'webhook_secret'",
+    "VALIDATE CONSTRAINT enterprise_ai_model_configs_secret_boundary_check"
+  ];
+  const requiredRepositoryFragments = [
+    "INSERT INTO enterprise_ai_model_configs",
+    "tenant_id, provider_key, model_id, display_name, modality, status",
+    "capabilities, safety_policy, cost_policy",
+    "input.status ?? \"sandbox\"",
+    "input.capabilities ?? {}",
+    "input.safetyPolicy ?? {}",
+    "input.costPolicy ?? {}",
+    "readApprovedAiModelConfig",
+    "modelConfig.status !== \"approved\""
+  ];
+  const requiredDocFragments = [
+    "enterprise_ai_model_configs_secret_boundary_check",
+    "ai-model-config-integrity-postgres",
+    "enterprise_ai_model_configs_approved_policy_evidence_check"
+  ];
+  const missingMigrationNames = requiredMigrationNames.filter(
+    (name) => !migrationNames.includes(name)
+  );
+  const missingMigrationFragments = requiredMigrationFragments.filter(
+    (fragment) => !combinedMigrationSql.includes(fragment)
+  );
+  const missingRepositoryFragments = requiredRepositoryFragments.filter(
+    (fragment) => !repositorySource.includes(fragment)
+  );
+  const missingDocFragments = requiredDocFragments.filter(
+    (fragment) =>
+      !deploymentDocSource.includes(fragment) && !postgresFoundationSource.includes(fragment)
+  );
+
+  if (
+    missingMigrationNames.length ||
+    missingMigrationFragments.length ||
+    missingRepositoryFragments.length ||
+    missingDocFragments.length
+  ) {
+    return failed("ai-model-config-integrity-contract", {
+      missingDocFragments,
+      missingMigrationFragments,
+      missingMigrationNames,
+      missingRepositoryFragments
+    });
+  }
+
+  return passed("ai-model-config-integrity-contract", {
+    constraints: [
+      "enterprise_ai_model_configs_identity_present_check",
+      "enterprise_ai_model_configs_policy_json_shape_check",
+      "enterprise_ai_model_configs_approved_policy_evidence_check",
+      "enterprise_ai_model_configs_cost_policy_numeric_check",
+      "enterprise_ai_model_configs_secret_boundary_check"
+    ],
+    liveGate: "ai-model-config-integrity-postgres",
+    migration: "038_validate_ai_model_config_integrity.sql",
+    table: "enterprise_ai_model_configs"
+  });
+}
+
 async function checkAiProviderCredentialIntegrityContract(
   migrations: MigrationFile[]
 ): Promise<ReadinessCheck> {
@@ -2612,6 +2710,7 @@ export async function buildStaticDatabaseReadiness(): Promise<StaticDatabaseRead
       await checkWebhookEventIntegrityContract(migrations),
       await checkPolicyDecisionIntegrityContract(migrations),
       await checkIntegrationIntegrityContract(migrations),
+      await checkAiModelConfigIntegrityContract(migrations),
       await checkAiProviderCredentialIntegrityContract(migrations),
       await checkAiBudgetLedgerIntegrityContract(migrations),
       await checkAiGenerationJobIntegrityContract(migrations),
@@ -5843,6 +5942,327 @@ async function checkIntegrationIntegrityPostgres(): Promise<ReadinessCheck> {
   });
 }
 
+const aiModelConfigIntegrityConstraintNames = [
+  "enterprise_ai_model_configs_identity_present_check",
+  "enterprise_ai_model_configs_policy_json_shape_check",
+  "enterprise_ai_model_configs_approved_policy_evidence_check",
+  "enterprise_ai_model_configs_cost_policy_numeric_check",
+  "enterprise_ai_model_configs_secret_boundary_check"
+] as const;
+
+async function expectAiModelConfigInvalidStateBlocked(input: {
+  capabilities: unknown;
+  client: PoolClient;
+  costPolicy: unknown;
+  displayName: string;
+  modelId: string;
+  modality: "audio" | "embedding" | "image" | "multimodal" | "text" | "video";
+  name: string;
+  providerKey: string;
+  safetyPolicy: unknown;
+  status: "approved" | "disabled" | "sandbox";
+  tenantId: string;
+}): Promise<{ blocked: boolean; error?: string; name: string }> {
+  const savepoint = `ai_model_config_invalid_${input.name}`;
+  await input.client.query(`SAVEPOINT ${savepoint}`);
+
+  try {
+    await input.client.query(
+      `
+        INSERT INTO enterprise_ai_model_configs (
+          id, tenant_id, provider_key, model_id, display_name, modality, status,
+          capabilities, safety_policy, cost_policy
+        )
+        VALUES (
+          $1, $2, $3, $4, $5, $6, $7,
+          $8::JSONB, $9::JSONB, $10::JSONB
+        )
+      `,
+      [
+        randomUuid(),
+        input.tenantId,
+        input.providerKey,
+        input.modelId,
+        input.displayName,
+        input.modality,
+        input.status,
+        JSON.stringify(input.capabilities),
+        JSON.stringify(input.safetyPolicy),
+        JSON.stringify(input.costPolicy)
+      ]
+    );
+    await input.client.query(`ROLLBACK TO SAVEPOINT ${savepoint}`);
+
+    return { blocked: false, name: input.name };
+  } catch (error) {
+    const postgresErrorCode =
+      typeof error === "object" && error !== null && "code" in error
+        ? (error as { code?: string }).code
+        : undefined;
+    await input.client.query(`ROLLBACK TO SAVEPOINT ${savepoint}`);
+
+    return {
+      blocked: postgresErrorCode === "23514",
+      error: error instanceof Error ? error.message : String(error),
+      name: input.name
+    };
+  } finally {
+    await input.client.query(`RELEASE SAVEPOINT ${savepoint}`).catch(() => undefined);
+  }
+}
+
+async function checkAiModelConfigIntegrityPostgres(): Promise<ReadinessCheck> {
+  return withPostgresClient(async (client) => {
+    await client.query("BEGIN");
+
+    try {
+      const result = await client.query<{
+        constraint_name: string;
+        constraint_type: string;
+        definition: string;
+        validated: boolean;
+      }>(
+        `
+          SELECT
+            con.conname AS constraint_name,
+            con.contype AS constraint_type,
+            pg_get_constraintdef(con.oid) AS definition,
+            con.convalidated AS validated
+          FROM pg_constraint con
+          JOIN pg_class rel ON rel.oid = con.conrelid
+          JOIN pg_namespace nsp ON nsp.oid = rel.relnamespace
+          WHERE nsp.nspname = 'public'
+            AND rel.relname = 'enterprise_ai_model_configs'
+            AND con.conname = ANY($1::TEXT[])
+          ORDER BY con.conname
+        `,
+        [aiModelConfigIntegrityConstraintNames]
+      );
+      const rowsByName = new Map(result.rows.map((row) => [row.constraint_name, row]));
+      const missingConstraints = aiModelConfigIntegrityConstraintNames.filter(
+        (name) => !rowsByName.has(name)
+      );
+      const unvalidatedConstraints = result.rows
+        .filter((row) => row.constraint_type !== "c" || !row.validated)
+        .map((row) => ({
+          constraintName: row.constraint_name,
+          constraintType: row.constraint_type,
+          validated: row.validated
+        }));
+      const missingDefinitionFragments = [
+        {
+          constraintName: "enterprise_ai_model_configs_identity_present_check",
+          fragment: "btrim(model_id)"
+        },
+        {
+          constraintName: "enterprise_ai_model_configs_policy_json_shape_check",
+          fragment: "jsonb_typeof(capabilities)"
+        },
+        {
+          constraintName: "enterprise_ai_model_configs_approved_policy_evidence_check",
+          fragment: "monthlyBudgetCents"
+        },
+        {
+          constraintName: "enterprise_ai_model_configs_cost_policy_numeric_check",
+          fragment: "costCentsPerRun"
+        },
+        {
+          constraintName: "enterprise_ai_model_configs_secret_boundary_check",
+          fragment: "?| ARRAY"
+        }
+      ].filter((requirement) => {
+        const row = rowsByName.get(requirement.constraintName);
+
+        return !row?.definition.includes(requirement.fragment);
+      });
+
+      if (
+        missingConstraints.length ||
+        unvalidatedConstraints.length ||
+        missingDefinitionFragments.length
+      ) {
+        return failed("ai-model-config-integrity-postgres", {
+          missingConstraints,
+          missingDefinitionFragments,
+          unvalidatedConstraints
+        });
+      }
+
+      const tenant = await readVerificationTenant(client);
+
+      if (!tenant) {
+        return failed("ai-model-config-integrity-postgres", {
+          reason: "No enterprise tenant was available after state import."
+        });
+      }
+
+      const providerResult = await client.query<{ provider_key: string }>(
+        `
+          SELECT provider_key
+          FROM enterprise_ai_providers
+          WHERE provider_key IN ('openai', 'fal')
+          ORDER BY provider_key
+          LIMIT 1
+        `
+      );
+      const providerKey = providerResult.rows[0]?.provider_key;
+
+      if (!providerKey) {
+        return failed("ai-model-config-integrity-postgres", {
+          reason: "No enterprise AI provider was available after state import."
+        });
+      }
+
+      const baseModelId = `verification-model-${randomUUID()}`;
+      const baseInvalidModelConfigInput = {
+        capabilities: {
+          structuredResourceJson: true
+        },
+        costPolicy: {
+          costCentsPerRun: 0,
+          monthlyBudgetCents: 1000
+        },
+        displayName: "Verification AI model",
+        modality: "text" as const,
+        modelId: baseModelId,
+        safetyPolicy: {
+          aiSafetyEvaluationRequired: true
+        },
+        status: "approved" as const
+      };
+      const invalidCaseInputs: Omit<
+        Parameters<typeof expectAiModelConfigInvalidStateBlocked>[0],
+        "client" | "providerKey" | "tenantId"
+      >[] = [
+        {
+          ...baseInvalidModelConfigInput,
+          modelId: "   ",
+          name: "blank_model_id"
+        },
+        {
+          ...baseInvalidModelConfigInput,
+          modelId: "x".repeat(241),
+          name: "model_id_too_long"
+        },
+        {
+          ...baseInvalidModelConfigInput,
+          displayName: "   ",
+          name: "blank_display_name"
+        },
+        {
+          ...baseInvalidModelConfigInput,
+          capabilities: [],
+          name: "capabilities_not_object"
+        },
+        {
+          ...baseInvalidModelConfigInput,
+          name: "safety_policy_not_object",
+          safetyPolicy: []
+        },
+        {
+          ...baseInvalidModelConfigInput,
+          costPolicy: [],
+          name: "cost_policy_not_object"
+        },
+        {
+          ...baseInvalidModelConfigInput,
+          name: "approved_empty_safety_policy",
+          safetyPolicy: {}
+        },
+        {
+          ...baseInvalidModelConfigInput,
+          costPolicy: {
+            costCentsPerRun: 0
+          },
+          name: "approved_missing_monthly_budget"
+        },
+        {
+          ...baseInvalidModelConfigInput,
+          costPolicy: {
+            costCentsPerRun: 0,
+            monthlyBudgetCents: "not-a-number"
+          },
+          name: "monthly_budget_nonnumeric"
+        },
+        {
+          ...baseInvalidModelConfigInput,
+          costPolicy: {
+            costCentsPerRun: 0,
+            monthlyBudgetCents: -1
+          },
+          name: "monthly_budget_negative"
+        },
+        {
+          ...baseInvalidModelConfigInput,
+          costPolicy: {
+            costCentsPerRun: -1,
+            monthlyBudgetCents: 1000
+          },
+          name: "cost_per_run_negative"
+        },
+        {
+          ...baseInvalidModelConfigInput,
+          capabilities: {
+            secret: "must-not-store"
+          },
+          name: "top_level_capabilities_secret"
+        },
+        {
+          ...baseInvalidModelConfigInput,
+          name: "top_level_safety_client_secret",
+          safetyPolicy: {
+            clientSecret: "must-not-store"
+          }
+        },
+        {
+          ...baseInvalidModelConfigInput,
+          costPolicy: {
+            monthlyBudgetCents: 1000,
+            token: "must-not-store"
+          },
+          name: "top_level_cost_token"
+        }
+      ];
+      const invalidCases: Awaited<
+        ReturnType<typeof expectAiModelConfigInvalidStateBlocked>
+      >[] = [];
+
+      for (const invalidCaseInput of invalidCaseInputs) {
+        invalidCases.push(
+          await expectAiModelConfigInvalidStateBlocked({
+            ...invalidCaseInput,
+            client,
+            providerKey,
+            tenantId: tenant.id
+          })
+        );
+      }
+      const unblockedInvalidCases = invalidCases.filter((invalidCase) => !invalidCase.blocked);
+
+      if (unblockedInvalidCases.length) {
+        return failed("ai-model-config-integrity-postgres", {
+          invalidCases
+        });
+      }
+
+      return passed("ai-model-config-integrity-postgres", {
+        constraints: [...aiModelConfigIntegrityConstraintNames],
+        convalidated: true,
+        invalidCasesBlocked: invalidCases.map((invalidCase) => invalidCase.name),
+        rollbackOnly: true,
+        table: "enterprise_ai_model_configs",
+        tenantExternalKey: tenant.external_key
+      });
+    } catch (error) {
+      return failed("ai-model-config-integrity-postgres", {
+        error: error instanceof Error ? error.message : String(error)
+      });
+    } finally {
+      await client.query("ROLLBACK").catch(() => undefined);
+    }
+  });
+}
+
 const aiProviderCredentialIntegrityConstraintNames = [
   "enterprise_ai_provider_credentials_secret_ref_present",
   "enterprise_ai_provider_credentials_encrypted_hash_check",
@@ -7433,6 +7853,7 @@ async function buildLiveDatabaseReadiness(
       checks.push(await checkWebhookEventIntegrityPostgres());
       checks.push(await checkPolicyDecisionIntegrityPostgres());
       checks.push(await checkIntegrationIntegrityPostgres());
+      checks.push(await checkAiModelConfigIntegrityPostgres());
       checks.push(await checkAiProviderCredentialIntegrityPostgres());
       checks.push(await checkAiBudgetLedgerIntegrityPostgres());
       checks.push(await checkAiGenerationJobIntegrityPostgres());

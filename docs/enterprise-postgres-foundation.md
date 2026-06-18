@@ -478,6 +478,17 @@ config evidence, and top-level secret exclusion through
 `enterprise_integrations_secret_boundary_check`; the
 `integration-integrity-postgres` live gate proves malformed integration rows are
 rejected inside a rollback-only PostgreSQL verification transaction.
+Migration `038_validate_ai_model_config_integrity.sql` validates AI model config
+identity, capabilities/safety/cost policy JSON object shape, approved-model
+safety and monthly budget evidence, nonnegative cost policy values, and
+top-level secret exclusion through
+`enterprise_ai_model_configs_identity_present_check`,
+`enterprise_ai_model_configs_policy_json_shape_check`,
+`enterprise_ai_model_configs_approved_policy_evidence_check`,
+`enterprise_ai_model_configs_cost_policy_numeric_check`, and
+`enterprise_ai_model_configs_secret_boundary_check`; the
+`ai-model-config-integrity-postgres` live gate proves malformed model config
+rows are rejected inside a rollback-only PostgreSQL verification transaction.
 
 FAL production calls should prefer queue submission, status polling, results,
 and webhooks rather than exposing direct model calls to the frontend.
@@ -560,6 +571,16 @@ attempt states are rejected inside a rollback-only verification transaction.
 The seventh migration adds AI provider governance persistence:
 
 - tenant-scoped provider credentials and external vault references
+- tenant/global model config policy rows for approved AI model governance
+- the thirty-eighth migration validates
+  `enterprise_ai_model_configs_identity_present_check`,
+  `enterprise_ai_model_configs_policy_json_shape_check`,
+  `enterprise_ai_model_configs_approved_policy_evidence_check`,
+  `enterprise_ai_model_configs_cost_policy_numeric_check`, and
+  `enterprise_ai_model_configs_secret_boundary_check`; the
+  `ai-model-config-integrity-postgres` live gate proves malformed model config
+  identity, policy shape, approval evidence, cost policy values, and persisted
+  secret material cannot enter PostgreSQL before release
 - AI budget ledger rows for reservation, commitment, and release accounting
 - the thirty-first migration validates
   `enterprise_ai_budget_ledger_period_order_check`,
