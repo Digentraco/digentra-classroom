@@ -60,6 +60,11 @@ function aiSafetyLabel(status?: string) {
   return `AI ${titleCase(status.replace(/_/g, " "))}`;
 }
 
+interface FailedAssignmentAction {
+  label: string;
+  retry: () => void;
+}
+
 export function AssignmentManagementScreen() {
   const {
     snapshot,
@@ -76,6 +81,7 @@ export function AssignmentManagementScreen() {
   } = useEnterpriseStore();
   const setCurrentResource = useResourceStore((state) => state.setCurrentResource);
   const [localError, setLocalError] = useState<string>();
+  const [failedAction, setFailedAction] = useState<FailedAssignmentAction>();
   const [successMessage, setSuccessMessage] = useState<string>();
   const connectedIntegration = snapshot.integrations.find(
     (integration) => integration.status === "connected"
@@ -126,85 +132,111 @@ export function AssignmentManagementScreen() {
     void loadLmsSyncQueue();
   }, [loadLmsSyncQueue]);
 
-  async function syncLms(assignmentId: string) {
+  function clearAssignmentMessageState() {
     clearError();
+    setFailedAction(undefined);
     setLocalError(undefined);
     setSuccessMessage(undefined);
+  }
+
+  function assignmentActionErrorMessage(actionError: unknown, fallback: string) {
+    return actionError instanceof Error ? actionError.message : fallback;
+  }
+
+  async function runAssignmentMutation(
+    label: string,
+    fallbackMessage: string,
+    action: () => Promise<string>
+  ) {
+    clearAssignmentMessageState();
+
+    try {
+      const message = await action();
+      setSuccessMessage(message);
+    } catch (actionError) {
+      setLocalError(assignmentActionErrorMessage(actionError, fallbackMessage));
+      setFailedAction({
+        label,
+        retry: () => {
+          void runAssignmentMutation(label, fallbackMessage, action);
+        }
+      });
+    }
+  }
+
+  function refreshAssignmentReadModels() {
+    clearAssignmentMessageState();
+    void loadLmsSyncQueue();
+  }
+
+  async function syncLms(assignmentId: string) {
+    clearAssignmentMessageState();
 
     if (!connectedIntegration) {
       setLocalError("No connected LMS integration is available.");
       return;
     }
 
-    try {
+    await runAssignmentMutation("Sync assignment to LMS", "LMS sync failed.", async () => {
       await syncAssignmentToLms({
         assignmentId,
         integrationId: connectedIntegration.id
       });
-      setSuccessMessage("Assignment was synced to LMS.");
-    } catch (error) {
-      setLocalError(error instanceof Error ? error.message : "LMS sync failed.");
-    }
+      return "Assignment was synced to LMS.";
+    });
   }
 
   async function retryLms(runId: string) {
-    clearError();
-    setLocalError(undefined);
-    setSuccessMessage(undefined);
+    clearAssignmentMessageState();
 
     if (!connectedIntegration) {
       setLocalError("No connected LMS integration is available for retry.");
       return;
     }
 
-    try {
+    await runAssignmentMutation("Retry LMS sync", "LMS retry failed.", async () => {
       await retryLmsSyncRun({
         runId,
         integrationId: connectedIntegration.id
       });
-      setSuccessMessage("LMS sync retry completed.");
-    } catch (error) {
-      setLocalError(error instanceof Error ? error.message : "LMS retry failed.");
-    }
+      return "LMS sync retry completed.";
+    });
   }
 
   async function deliveryAction(
     assignmentId: string,
     action: "publish" | "close" | "remind"
   ) {
-    clearError();
-    setLocalError(undefined);
-    setSuccessMessage(undefined);
+    const actionCopy = {
+      close: {
+        label: "Close assignment",
+        note: "Closed from assignment delivery console.",
+        success: "Assignment was closed."
+      },
+      publish: {
+        label: "Publish assignment",
+        note: "Published from assignment delivery console.",
+        success: "Assignment is visible to students."
+      },
+      remind: {
+        label: "Send assignment reminder",
+        note: "Reminder sent from assignment delivery console.",
+        success: "Reminder was recorded."
+      }
+    } satisfies Record<typeof action, { label: string; note: string; success: string }>;
 
-    try {
+    await runAssignmentMutation(actionCopy[action].label, "Assignment delivery update failed.", async () => {
       await updateAssignmentDelivery({
         assignmentId,
         action,
-        note:
-          action === "publish"
-            ? "Published from assignment delivery console."
-            : action === "close"
-              ? "Closed from assignment delivery console."
-              : "Reminder sent from assignment delivery console."
+        note: actionCopy[action].note
       });
-      setSuccessMessage(
-        action === "publish"
-          ? "Assignment is visible to students."
-          : action === "close"
-            ? "Assignment was closed."
-            : "Reminder was recorded."
-      );
-    } catch (error) {
-      setLocalError(error instanceof Error ? error.message : "Assignment delivery update failed.");
-    }
+      return actionCopy[action].success;
+    });
   }
 
   async function reviewSubmission(submissionId: string) {
-    clearError();
-    setLocalError(undefined);
-    setSuccessMessage(undefined);
-
-    try {
+    await runAssignmentMutation("Review student submission", "Submission review failed.", async () => {
       const submission = snapshot.studentSubmissions.find((item) => item.id === submissionId);
       const assignment = snapshot.assignments.find(
         (item) => item.id === submission?.assignmentId
@@ -223,16 +255,11 @@ export function AssignmentManagementScreen() {
           : "Reviewed from the assignment console. Good progress; revise any missed details before the next activity.",
         rubricScores
       });
-      setSuccessMessage("Student submission was reviewed.");
-    } catch (error) {
-      setLocalError(error instanceof Error ? error.message : "Submission review failed.");
-    }
+      return "Student submission was reviewed.";
+    });
   }
 
   async function attachRubric(assignmentId: string) {
-    clearError();
-    setLocalError(undefined);
-    setSuccessMessage(undefined);
     const assignment = snapshot.assignments.find((item) => item.id === assignmentId);
     const classroom = snapshot.classrooms.find((item) => item.id === assignment?.classroomId);
     const subject = assignment?.resource?.input.subject ?? classroom?.subjectFocus[0] ?? "general";
@@ -244,7 +271,7 @@ export function AssignmentManagementScreen() {
       .slice(0, 3);
     const fallbackStandards = standards.length ? standards : snapshot.curriculumStandards.slice(0, 3);
 
-    try {
+    await runAssignmentMutation("Attach assignment rubric", "Rubric update failed.", async () => {
       await upsertAssignmentRubric({
         assignmentId,
         title: `${assignment?.title ?? "Assignment"} Rubric`,
@@ -270,15 +297,15 @@ export function AssignmentManagementScreen() {
           }
         ]
       });
-      setSuccessMessage("Rubric and standards alignment were attached.");
-    } catch (error) {
-      setLocalError(error instanceof Error ? error.message : "Rubric update failed.");
-    }
+      return "Rubric and standards alignment were attached.";
+    });
   }
 
   const lmsRuns = lmsSyncQueue?.runs ?? snapshot.lmsSyncRuns;
   const failedLmsRuns = lmsRuns.filter((run) => run.status === "failed");
   const retryableLmsRuns = failedLmsRuns.filter((run) => run.attempt < run.maxAttempts);
+  const visibleStatusMessage = localError || error || successMessage;
+  const hasVisibleError = Boolean(localError || error);
 
   return (
     <Screen>
@@ -294,14 +321,44 @@ export function AssignmentManagementScreen() {
 
       <EnterpriseStatusBanner />
 
-      {(localError || error || successMessage) ? (
-        <View style={styles.notice}>
-          <Text style={styles.noticeText}>{localError || error || successMessage}</Text>
+      {visibleStatusMessage ? (
+        <View
+          accessibilityLiveRegion={hasVisibleError ? "assertive" : "polite"}
+          accessibilityRole={hasVisibleError ? "alert" : "summary"}
+          style={[styles.notice, hasVisibleError ? styles.errorNotice : styles.successNotice]}
+        >
+          <View style={styles.noticeHeader}>
+            <Text style={styles.noticeTitle}>
+              {hasVisibleError ? "Assignment action needs attention" : "Assignment action completed"}
+            </Text>
+            {failedAction ? <StatusPill label={failedAction.label} tone="warning" /> : null}
+          </View>
+          <Text style={styles.noticeText}>{visibleStatusMessage}</Text>
+          {hasVisibleError ? (
+            <View style={styles.noticeActions}>
+              {failedAction ? (
+                <PrimaryButton
+                  accessibilityLabel={`Retry last assignment action: ${failedAction.label}`}
+                  label="Retry Last Assignment Action"
+                  onPress={failedAction.retry}
+                  style={styles.noticeButton}
+                  variant="secondary"
+                />
+              ) : null}
+              <PrimaryButton
+                accessibilityLabel="Refresh assignment LMS read models"
+                label="Refresh Assignment Data"
+                onPress={refreshAssignmentReadModels}
+                style={styles.noticeButton}
+                variant={failedAction ? "ghost" : "secondary"}
+              />
+            </View>
+          ) : null}
         </View>
       ) : null}
 
       {deliveryComplianceGate.blocked ? (
-        <View style={styles.notice}>
+        <View style={[styles.notice, styles.warningNotice]}>
           <Text style={styles.noticeTitle}>Compliance gate blocking delivery</Text>
           {deliveryComplianceGate.blockers.slice(0, 3).map((blocker) => (
             <Text key={blocker} style={styles.noticeText}>- {blocker}</Text>
@@ -390,6 +447,7 @@ export function AssignmentManagementScreen() {
                 />
                 {submission.status === "submitted" ? (
                   <PrimaryButton
+                    accessibilityLabel={`Review submission for ${submission.studentName}`}
                     label={assignment?.rubric ? "Review Rubric" : "Review 8/10"}
                     disabled={isSaving}
                     onPress={() => void reviewSubmission(submission.id)}
@@ -429,6 +487,7 @@ export function AssignmentManagementScreen() {
               <StatusPill label={run.status} tone={lmsRunTone(run.status)} />
               {run.status === "failed" && run.attempt < run.maxAttempts ? (
                 <PrimaryButton
+                  accessibilityLabel={`Retry LMS sync for ${run.assignmentTitle}`}
                   label={isSaving ? "Retrying..." : "Retry"}
                   variant="secondary"
                   disabled={isSaving || !connectedIntegration}
@@ -573,6 +632,7 @@ export function AssignmentManagementScreen() {
                   </>
                 ) : (
                   <PrimaryButton
+                    accessibilityLabel={`Attach rubric for ${assignment.title}`}
                     label="Attach Rubric"
                     variant="secondary"
                     disabled={isSaving}
@@ -634,6 +694,11 @@ export function AssignmentManagementScreen() {
 
               <View style={styles.buttonRow}>
                 <PrimaryButton
+                  accessibilityLabel={
+                    assignment.resource
+                      ? `Open assignment resource ${assignment.title}`
+                      : `Assignment resource pending for ${assignment.title}`
+                  }
                   label={assignment.resource ? "Open Resource" : "Resource Pending"}
                   variant="secondary"
                   disabled={!assignment.resource}
@@ -646,12 +711,22 @@ export function AssignmentManagementScreen() {
                   style={styles.button}
                 />
                 <PrimaryButton
+                  accessibilityLabel={
+                    isSynced
+                      ? `Assignment ${assignment.title} already synced to LMS`
+                      : `Sync assignment ${assignment.title} to LMS`
+                  }
                   label={isSynced ? "Synced" : isSaving ? "Syncing..." : "Sync LMS"}
                   disabled={isSaving || isSynced || !connectedIntegration}
                   onPress={() => void syncLms(assignment.id)}
                   style={styles.button}
                 />
                 <PrimaryButton
+                  accessibilityLabel={
+                    assignment.studentVisible
+                      ? `Assignment ${assignment.title} already delivered`
+                      : `Publish assignment ${assignment.title}`
+                  }
                   label={assignment.studentVisible ? "Delivered" : "Publish"}
                   variant={assignment.studentVisible ? "secondary" : "primary"}
                   icon={<CheckCircle2 size={16} color={assignment.studentVisible ? colors.primaryDark : "#ffffff"} />}
@@ -660,6 +735,7 @@ export function AssignmentManagementScreen() {
                   style={styles.button}
                 />
                 <PrimaryButton
+                  accessibilityLabel={`Send reminder for assignment ${assignment.title}`}
                   label="Remind"
                   variant="secondary"
                   icon={<Bell size={16} color={colors.primaryDark} />}
@@ -668,6 +744,7 @@ export function AssignmentManagementScreen() {
                   style={styles.button}
                 />
                 <PrimaryButton
+                  accessibilityLabel={`Close assignment ${assignment.title}`}
                   label="Close"
                   variant="danger"
                   disabled={isSaving || assignment.deliveryStatus === "closed"}
@@ -702,14 +779,35 @@ const styles = StyleSheet.create({
     minWidth: 0
   },
   notice: {
+    gap: spacing.sm,
     borderWidth: 1,
     borderColor: colors.border,
     borderRadius: 8,
     backgroundColor: colors.surface,
     padding: spacing.md
   },
-  noticeTitle: { ...typography.label, color: colors.text, marginBottom: spacing.xs },
+  errorNotice: {
+    borderColor: colors.danger,
+    backgroundColor: colors.dangerSoft
+  },
+  successNotice: {
+    borderColor: colors.success,
+    backgroundColor: "#eaf7ed"
+  },
+  warningNotice: {
+    borderColor: colors.amber,
+    backgroundColor: colors.amberSoft
+  },
+  noticeHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: spacing.sm
+  },
+  noticeTitle: { ...typography.label, color: colors.text },
   noticeText: { ...typography.body, color: colors.text },
+  noticeActions: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
+  noticeButton: { minWidth: 210 },
   metricGrid: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
   panel: {
     gap: spacing.md,

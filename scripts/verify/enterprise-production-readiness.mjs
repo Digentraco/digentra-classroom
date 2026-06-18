@@ -53,6 +53,12 @@ const baseChecks = [
     title: "Security Settings UI recovery, identity controls, and screenshot coverage"
   },
   {
+    command: ["run", "verify:enterprise-assignment-management-ui"],
+    name: "enterprise-assignment-management-ui",
+    required: true,
+    title: "Assignment Management UI recovery, LMS sync, and screenshot coverage"
+  },
+  {
     command: ["run", "verify:enterprise-district-launch-ui"],
     name: "enterprise-district-launch-ui",
     required: true,

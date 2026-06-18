@@ -32,6 +32,7 @@ const docRequiredTokens = [
   "npm run verify:enterprise-access-control-ui",
   "npm run verify:enterprise-roster-management-ui",
   "npm run verify:enterprise-security-settings-ui",
+  "npm run verify:enterprise-assignment-management-ui",
   "npm run verify:enterprise-district-launch-ui",
   "npm run verify:enterprise-compliance-policy-ui",
   "npm run verify:enterprise-admin-command-center-ui",
@@ -93,6 +94,8 @@ const docRequiredTokens = [
   "idempotency-keyed roster imports",
   "Web security settings hardening",
   "retryable identity controls",
+  "Web assignment management hardening",
+  "retryable LMS and delivery actions",
   "Web district launch queue hardening",
   "Web compliance policy remediation queue",
   "Web admin command center hardening",
@@ -154,6 +157,10 @@ const packageRequiredScripts = new Map([
   [
     "verify:enterprise-security-settings-ui",
     "node scripts/verify/enterprise-security-settings-ui-contract.mjs"
+  ],
+  [
+    "verify:enterprise-assignment-management-ui",
+    "node scripts/verify/enterprise-assignment-management-ui-contract.mjs"
   ],
   [
     "verify:enterprise-district-launch-ui",
@@ -337,6 +344,19 @@ async function main() {
     Boolean(
       readiness?.includes("verify:enterprise-security-settings-ui") &&
         readiness.includes("enterprise-security-settings-ui")
+    ),
+    {
+      path: readinessPath
+    }
+  );
+
+  pushResult(
+    results,
+    "production-readiness-requires-assignment-management-ui",
+    "Production readiness gate runs the Assignment Management UI contract",
+    Boolean(
+      readiness?.includes("verify:enterprise-assignment-management-ui") &&
+        readiness.includes("enterprise-assignment-management-ui")
     ),
     {
       path: readinessPath

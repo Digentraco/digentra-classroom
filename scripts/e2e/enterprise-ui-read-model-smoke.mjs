@@ -34,6 +34,10 @@ const expectedSecuritySettingsEndpoints = [
   "/api/enterprise/security/sso-readiness",
   "/api/enterprise/snapshot"
 ];
+const expectedAssignmentManagementEndpoints = [
+  "/api/enterprise/lms-sync-queue",
+  "/api/enterprise/snapshot"
+];
 const expectedImplementationEndpoints = [
   "/api/enterprise/audit-log",
   "/api/enterprise/implementation-readiness",
@@ -375,6 +379,20 @@ async function main() {
           "Tenant Security Policy"
         ],
         url: `${web.origin}/security?qa=enterprise-ui-read-model-smoke`,
+        viewport: { width: 1440, height: 1300 }
+      },
+      {
+        expectedEndpoints: expectedAssignmentManagementEndpoints,
+        name: "desktop-assignment-management",
+        screenshotPath: path.join(artifactDir, "enterprise-ui-read-model-assignment-management-desktop.png"),
+        textAssertions: [
+          "Assignments",
+          "Submission Review Queue",
+          "LMS Sync Operations",
+          "Assignment Queue",
+          "Rubric & Standards"
+        ],
+        url: `${web.origin}/assignments?qa=enterprise-ui-read-model-smoke`,
         viewport: { width: 1440, height: 1300 }
       },
       {

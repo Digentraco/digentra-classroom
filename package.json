@@ -31,6 +31,7 @@
     "verify:enterprise-access-control-ui": "node scripts/verify/enterprise-access-control-ui-contract.mjs",
     "verify:enterprise-roster-management-ui": "node scripts/verify/enterprise-roster-management-ui-contract.mjs",
     "verify:enterprise-security-settings-ui": "node scripts/verify/enterprise-security-settings-ui-contract.mjs",
+    "verify:enterprise-assignment-management-ui": "node scripts/verify/enterprise-assignment-management-ui-contract.mjs",
     "verify:enterprise-district-launch-ui": "node scripts/verify/enterprise-district-launch-ui-contract.mjs",
     "verify:enterprise-compliance-policy-ui": "node scripts/verify/enterprise-compliance-policy-ui-contract.mjs",
     "verify:enterprise-admin-command-center-ui": "node scripts/verify/enterprise-admin-command-center-ui-contract.mjs",
