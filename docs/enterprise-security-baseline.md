@@ -128,7 +128,7 @@ protocol before selecting the next enterprise slice:
 | `031a2fe` | Web policy exception expiry review E2E | Added screenshot-backed SSO access review coverage for expired device trust exceptions, mobile recovery evidence, tenant/session headers, and redacted IdP callback payloads. |
 | `cf80a8c` | Web mobile auth recovery handoff E2E | Added mobile viewport expired-session SSO handoff coverage with compact recovery banner layout, tenant/session header checks, denied demo bootstrap, and raw provider token redaction. |
 | `8a676ed` | Database promotion evidence gate | Added the database promotion evidence packet contract for PostgreSQL live readiness, backup/restore drills, operations evidence archival, artifact provenance, role/env boundaries, and redaction requirements. |
-| `pending` | Live PostgreSQL production profile | Fixed live Postgres release gating so static DB contracts are isolated from live env values, older additive snapshot partitions backfill `sessionPolicyExceptionApprovals`, and `npm run verify:enterprise:postgres` passes with migration, restore, import, archive, smoke, and UI E2E evidence. |
+| `91534f8` | Live PostgreSQL production profile | Fixed live Postgres release gating so static DB contracts are isolated from live env values, older additive snapshot partitions backfill `sessionPolicyExceptionApprovals`, and `npm run verify:enterprise:postgres` passes with migration, restore, import, archive, smoke, and UI E2E evidence. |
 
 ## Release Gates
 
