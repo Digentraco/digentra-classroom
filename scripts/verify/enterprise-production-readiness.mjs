@@ -47,6 +47,12 @@ const baseChecks = [
     title: "District Launch UI pagination, retry recovery, and screenshot coverage"
   },
   {
+    command: ["run", "verify:enterprise-compliance-policy-ui"],
+    name: "enterprise-compliance-policy-ui",
+    required: true,
+    title: "Compliance Policy UI remediation queue, retry recovery, and screenshot coverage"
+  },
+  {
     command: ["run", "verify:enterprise-object-auth"],
     name: "enterprise-object-auth",
     required: true,

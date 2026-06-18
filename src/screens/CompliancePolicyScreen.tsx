@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { StyleSheet, Text, TextInput, View } from "react-native";
-import { AlertTriangle, FileCheck2, ListChecks, ShieldAlert } from "lucide-react-native";
+import { AlertTriangle, FileCheck2, ListChecks, RotateCcw, ShieldAlert } from "lucide-react-native";
 import { EnterpriseStatusBanner } from "@/components/EnterpriseStatusBanner";
 import { MetricCard } from "@/components/MetricCard";
 import { PrimaryButton } from "@/components/PrimaryButton";
@@ -36,6 +36,12 @@ const violationFilters: ("all" | PolicyViolationStatus)[] = [
   "resolved",
   "all"
 ];
+const violationPageSize = 5;
+
+interface FailedComplianceAction {
+  label: string;
+  retry: () => void;
+}
 
 function formatLabel(value: string) {
   return value.replace(/_/g, " ").replace(/\./g, " ");
@@ -85,6 +91,10 @@ function formatLifecycleDate(value?: string) {
   return value ? value.slice(0, 16).replace("T", " ") : "not scheduled";
 }
 
+function complianceErrorText(error: unknown) {
+  return error instanceof Error ? error.message : "Compliance policy request failed.";
+}
+
 export function CompliancePolicyScreen() {
   const {
     snapshot,
@@ -102,8 +112,10 @@ export function CompliancePolicyScreen() {
   const [ruleDraft, setRuleDraft] = useState<Partial<UpdateCompliancePolicyRuleInput>>({});
   const [scopeDraft, setScopeDraft] = useState<string[]>();
   const [violationFilter, setViolationFilter] = useState<"all" | PolicyViolationStatus>("open");
+  const [violationPage, setViolationPage] = useState(1);
   const [resolutionNotes, setResolutionNotes] = useState<Record<string, string>>({});
   const [localError, setLocalError] = useState<string>();
+  const [failedAction, setFailedAction] = useState<FailedComplianceAction>();
   const [successMessage, setSuccessMessage] = useState<string>();
 
   useEnterpriseHydration();
@@ -144,6 +156,19 @@ export function CompliancePolicyScreen() {
   const filteredViolations = snapshot.policyViolations.filter(
     (violation) => violationFilter === "all" || violation.status === violationFilter
   );
+  const violationTotalPages = Math.max(1, Math.ceil(filteredViolations.length / violationPageSize));
+  const safeViolationPage = Math.min(violationPage, violationTotalPages);
+  const visibleViolations = filteredViolations.slice(
+    (safeViolationPage - 1) * violationPageSize,
+    safeViolationPage * violationPageSize
+  );
+  const violationQueueStart = filteredViolations.length
+    ? (safeViolationPage - 1) * violationPageSize + 1
+    : 0;
+  const violationQueueEnd = Math.min(safeViolationPage * violationPageSize, filteredViolations.length);
+  const violationQueueStatus = filteredViolations.length
+    ? `Showing ${violationQueueStart}-${violationQueueEnd} of ${filteredViolations.length} policy violations`
+    : "No policy violations match this queue filter.";
   const policyWorkOrdersByViolationId = useMemo(
     () =>
       new Map(
@@ -190,7 +215,27 @@ export function CompliancePolicyScreen() {
     setRuleDraft({});
     setScopeDraft(undefined);
     setLocalError(undefined);
+    setFailedAction(undefined);
     setSuccessMessage(undefined);
+  }
+
+  async function runComplianceMutation(label: string, action: () => Promise<string>) {
+    setLocalError(undefined);
+    setSuccessMessage(undefined);
+    setFailedAction(undefined);
+
+    try {
+      const nextSuccessMessage = await action();
+      setSuccessMessage(nextSuccessMessage);
+    } catch (error) {
+      setLocalError(complianceErrorText(error));
+      setFailedAction({
+        label,
+        retry: () => {
+          void runComplianceMutation(label, action);
+        }
+      });
+    }
   }
 
   function toggleScope(unitId: string) {
@@ -205,29 +250,35 @@ export function CompliancePolicyScreen() {
   async function saveRule() {
     setLocalError(undefined);
     setSuccessMessage(undefined);
+    setFailedAction(undefined);
 
     if (!ruleForm) {
       setLocalError("Choose a policy rule first.");
       return;
     }
 
-    await updateCompliancePolicyRule(ruleForm);
-    setRuleDraft({});
-    setScopeDraft(undefined);
-    setSuccessMessage("Compliance policy was saved.");
+    await runComplianceMutation("Save compliance policy", async () => {
+      await updateCompliancePolicyRule(ruleForm);
+      setRuleDraft({});
+      setScopeDraft(undefined);
+      return "Compliance policy was saved.";
+    });
   }
 
   async function acknowledgeViolation(violationId: string) {
     setLocalError(undefined);
     setSuccessMessage(undefined);
 
-    await acknowledgePolicyViolation(violationId);
-    setSuccessMessage("Policy violation was acknowledged.");
+    await runComplianceMutation("Acknowledge policy violation", async () => {
+      await acknowledgePolicyViolation(violationId);
+      return "Policy violation was acknowledged.";
+    });
   }
 
   async function resolveViolation(violationId: string) {
     setLocalError(undefined);
     setSuccessMessage(undefined);
+    setFailedAction(undefined);
 
     const resolutionNote = resolutionNotes[violationId]?.trim();
     if (!resolutionNote) {
@@ -235,31 +286,33 @@ export function CompliancePolicyScreen() {
       return;
     }
 
-    await updatePolicyViolationStatus(violationId, {
-      status: "resolved",
-      resolutionNote
+    await runComplianceMutation("Resolve policy violation", async () => {
+      await updatePolicyViolationStatus(violationId, {
+        status: "resolved",
+        resolutionNote
+      });
+      setResolutionNotes((current) => {
+        const next = { ...current };
+        delete next[violationId];
+        return next;
+      });
+      return "Policy violation was resolved.";
     });
-    setResolutionNotes((current) => {
-      const next = { ...current };
-      delete next[violationId];
-      return next;
-    });
-    setSuccessMessage("Policy violation was resolved.");
   }
 
   async function createRemediationWorkOrders(violationIds?: string[]) {
     setLocalError(undefined);
     setSuccessMessage(undefined);
 
-    await createPolicyViolationWorkOrders({
-      violationIds,
-      note: "Created from compliance policy remediation console."
-    });
-    setSuccessMessage(
-      violationIds?.length
+    await runComplianceMutation("Create policy remediation work orders", async () => {
+      await createPolicyViolationWorkOrders({
+        violationIds,
+        note: "Created from compliance policy remediation console."
+      });
+      return violationIds?.length
         ? "Policy remediation work order was created."
-        : "Policy remediation work orders were created for open violations."
-    );
+        : "Policy remediation work orders were created for open violations.";
+    });
   }
 
   return (
@@ -276,9 +329,23 @@ export function CompliancePolicyScreen() {
 
       <EnterpriseStatusBanner />
 
-      {localError ? <Text style={styles.errorText}>{localError}</Text> : null}
+      {localError ? (
+        <View accessibilityLiveRegion="assertive" accessibilityRole="alert" style={styles.errorBox}>
+          <Text style={styles.errorText}>{localError}</Text>
+          {failedAction ? (
+            <PrimaryButton
+              label={isSaving ? "Retrying..." : "Retry Last Action"}
+              variant="secondary"
+              disabled={isSaving}
+              onPress={failedAction.retry}
+              icon={<RotateCcw size={16} color={colors.text} />}
+              style={styles.retryButton}
+            />
+          ) : null}
+        </View>
+      ) : null}
       {successMessage ? (
-        <View style={styles.successBox}>
+        <View accessibilityLiveRegion="polite" accessibilityRole="summary" style={styles.successBox}>
           <Text style={styles.successTitle}>Saved</Text>
           <Text style={styles.successText}>{successMessage}</Text>
         </View>
@@ -406,6 +473,7 @@ export function CompliancePolicyScreen() {
             <View style={styles.formGridItem}>
               <Text style={styles.label}>Effective At</Text>
               <TextInput
+                accessibilityLabel="Policy effective date"
                 value={ruleForm.effectiveAt ?? ""}
                 onChangeText={(effectiveAt) =>
                   setRuleDraft((draft) => ({ ...draft, effectiveAt }))
@@ -418,6 +486,7 @@ export function CompliancePolicyScreen() {
             <View style={styles.formGridItem}>
               <Text style={styles.label}>Change Summary</Text>
               <TextInput
+                accessibilityLabel="Policy change summary"
                 value={ruleDraft.changeSummary ?? ""}
                 onChangeText={(changeSummary) =>
                   setRuleDraft((draft) => ({ ...draft, changeSummary }))
@@ -493,7 +562,10 @@ export function CompliancePolicyScreen() {
 
       <View style={styles.panel}>
         <View style={styles.panelHeader}>
-          <Text style={styles.panelTitle}>Policy Violations</Text>
+          <View style={styles.rowCopy}>
+            <Text style={styles.panelTitle}>Policy Remediation Queue</Text>
+            <Text style={styles.body}>Owner-tracked policy remediation work for tenant safety gates.</Text>
+          </View>
           <View style={styles.headerActions}>
             <StatusPill label={`${filteredViolations.length} shown`} />
             <PrimaryButton
@@ -505,24 +577,49 @@ export function CompliancePolicyScreen() {
             />
           </View>
         </View>
-        <View style={styles.chipRow}>
-          {violationFilters.map((status) => (
-            <SelectChip
-              key={status}
-              label={formatLabel(status)}
-              selected={violationFilter === status}
-              onPress={() => setViolationFilter(status)}
+        <View accessibilityRole="toolbar" style={styles.queueToolbar}>
+          <View style={styles.queueFilterRow}>
+            {violationFilters.map((status) => (
+              <SelectChip
+                key={status}
+                label={formatLabel(status)}
+                selected={violationFilter === status}
+                onPress={() => {
+                  setViolationFilter(status);
+                  setViolationPage(1);
+                }}
+              />
+            ))}
+          </View>
+          <View style={styles.queuePager}>
+            <PrimaryButton
+              label="Previous"
+              variant="secondary"
+              disabled={safeViolationPage <= 1}
+              onPress={() => setViolationPage(Math.max(1, safeViolationPage - 1))}
+              style={styles.pagerButton}
             />
-          ))}
+            <Text accessibilityLiveRegion="polite" style={styles.queueStatus}>
+              {violationQueueStatus}
+            </Text>
+            <PrimaryButton
+              label="Next"
+              variant="secondary"
+              disabled={safeViolationPage >= violationTotalPages}
+              onPress={() => setViolationPage(Math.min(violationTotalPages, safeViolationPage + 1))}
+              style={styles.pagerButton}
+            />
+          </View>
         </View>
         {filteredViolations.length ? (
-          filteredViolations.slice(0, 8).map((violation) => {
+          <View accessibilityRole="list" style={styles.queueList}>
+            {visibleViolations.map((violation) => {
             const decision = decisionById.get(violation.decisionId);
             const remediationWorkOrder = policyWorkOrdersByViolationId.get(violation.id);
             const activeRemediationWorkOrder = activePolicyWorkOrdersByViolationId.get(violation.id);
 
             return (
-            <View key={violation.id} style={styles.violationRow}>
+            <View key={violation.id} accessibilityRole="summary" style={styles.violationRow}>
               <View style={styles.rowCopy}>
                 <Text style={styles.rowTitle}>{formatLabel(violation.action)}</Text>
                 <Text style={styles.rowMeta}>{violation.reasons.join(" ")}</Text>
@@ -544,6 +641,7 @@ export function CompliancePolicyScreen() {
                 ) : null}
                 {violation.status !== "resolved" ? (
                   <TextInput
+                    accessibilityLabel={`Resolution note for ${formatLabel(violation.action)}`}
                     multiline
                     value={resolutionNotes[violation.id] ?? ""}
                     onChangeText={(value) =>
@@ -593,7 +691,8 @@ export function CompliancePolicyScreen() {
               </View>
             </View>
             );
-          })
+          })}
+          </View>
         ) : (
           <Text style={styles.body}>No policy violations match this filter.</Text>
         )}
@@ -680,6 +779,11 @@ const styles = StyleSheet.create({
     gap: spacing.sm
   },
   headerButton: { minHeight: 38, paddingHorizontal: spacing.md },
+  retryButton: {
+    alignSelf: "flex-start",
+    minHeight: 38,
+    paddingHorizontal: spacing.md
+  },
   field: { gap: spacing.sm },
   label: { ...typography.label, color: colors.text },
   formGrid: {
@@ -706,6 +810,37 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     flexWrap: "wrap",
     gap: spacing.sm
+  },
+  queueToolbar: {
+    gap: spacing.sm
+  },
+  queueFilterRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: spacing.sm
+  },
+  queuePager: {
+    minHeight: 48,
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: spacing.sm
+  },
+  pagerButton: {
+    minHeight: 38,
+    minWidth: 104,
+    paddingHorizontal: spacing.sm
+  },
+  queueStatus: {
+    ...typography.caption,
+    minWidth: 220,
+    flex: 1,
+    color: colors.textMuted,
+    textAlign: "center"
+  },
+  queueList: {
+    gap: spacing.md
   },
   policyChip: {
     flexGrow: 1,
@@ -779,6 +914,14 @@ const styles = StyleSheet.create({
     textAlignVertical: "top"
   },
   body: { ...typography.body, color: colors.text },
+  errorBox: {
+    gap: spacing.sm,
+    borderWidth: 1,
+    borderColor: "#ffcbc5",
+    borderRadius: 8,
+    backgroundColor: colors.dangerSoft,
+    padding: spacing.md
+  },
   errorText: { ...typography.label, color: colors.danger },
   successBox: {
     gap: 2,

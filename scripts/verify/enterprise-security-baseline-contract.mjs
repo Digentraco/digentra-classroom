@@ -26,6 +26,7 @@ const docRequiredTokens = [
   "npm run verify:enterprise-security-baseline",
   "npm run verify:enterprise-access-control-ui",
   "npm run verify:enterprise-district-launch-ui",
+  "npm run verify:enterprise-compliance-policy-ui",
   "npm run verify:enterprise-object-auth",
   "npm run verify:enterprise-webhook-replay",
   "npm run verify:enterprise-integration-allowlist",
@@ -75,6 +76,7 @@ const docRequiredTokens = [
   "Backend AI ops evidence access",
   "Web access control action review",
   "Web district launch queue hardening",
+  "Web compliance policy remediation queue",
   "AI evaluation regression",
   "AI operations evidence archival",
   "AI operations evidence access",
@@ -100,6 +102,10 @@ const packageRequiredScripts = new Map([
   [
     "verify:enterprise-district-launch-ui",
     "node scripts/verify/enterprise-district-launch-ui-contract.mjs"
+  ],
+  [
+    "verify:enterprise-compliance-policy-ui",
+    "node scripts/verify/enterprise-compliance-policy-ui-contract.mjs"
   ],
   [
     "verify:enterprise-object-auth",
@@ -254,6 +260,19 @@ async function main() {
     Boolean(
       readiness?.includes("verify:enterprise-district-launch-ui") &&
         readiness.includes("enterprise-district-launch-ui")
+    ),
+    {
+      path: readinessPath
+    }
+  );
+
+  pushResult(
+    results,
+    "production-readiness-requires-compliance-policy-ui",
+    "Production readiness gate runs the Compliance Policy UI contract",
+    Boolean(
+      readiness?.includes("verify:enterprise-compliance-policy-ui") &&
+        readiness.includes("enterprise-compliance-policy-ui")
     ),
     {
       path: readinessPath

@@ -79,6 +79,7 @@ ledger because they are ignored build artifacts.
 | `1184a3f` | Web AI ops evidence console | Surfaced archived AI operations evidence export filters, export summaries, loading/error/empty states, operational redaction, and UI/smoke contract coverage in the AI operations console. |
 | `8a60848` | Web access control action review | Added Access Control destructive-action review, retryable network recovery, accessibility labels/live regions, screenshot-backed E2E coverage, and production-readiness contract wiring. |
 | `ff2b484` | Web district launch queue hardening | Added District Launch work-order queue filters, pagination-safe long queues, retryable network recovery, live status messaging, screenshot-backed E2E coverage, and production-readiness contract wiring. |
+| `pending` | Web compliance policy remediation queue | Added Compliance Policy remediation queue pagination, retryable policy remediation actions, live status messaging, accessibility labels, screenshot-backed E2E coverage, and production-readiness contract wiring. |
 
 ## Release Gates
 
@@ -87,6 +88,7 @@ These commands are the current enterprise release gates:
 - `npm run verify:enterprise-security-baseline`
 - `npm run verify:enterprise-access-control-ui`
 - `npm run verify:enterprise-district-launch-ui`
+- `npm run verify:enterprise-compliance-policy-ui`
 - `npm run verify:enterprise-object-auth`
 - `npm run verify:enterprise-webhook-replay`
 - `npm run verify:enterprise-integration-allowlist`
@@ -222,9 +224,9 @@ gate before implementation proceeds.
 ## Next Enterprise Backlog
 
 - Web frontend: continue hardening admin operations screens for keyboard/focus
-  polish, offline/network failure states beyond Access Control and District
-  Launch, and screenshot-backed accessibility checks across more production
-  workflows.
+  polish, offline/network failure states beyond Access Control, District Launch,
+  and Compliance Policy, and screenshot-backed accessibility checks across more
+  production workflows.
 - Mobile: add mobile-specific secure storage policy, production auth flow tests,
   network failure states, and store release evidence.
 - Cloudflare: add WAF/rate-limit policy documentation, Worker preview smoke,

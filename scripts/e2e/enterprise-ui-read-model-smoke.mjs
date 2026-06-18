@@ -38,6 +38,10 @@ const expectedDistrictLaunchEndpoints = [
   "/api/enterprise/district-launch-console",
   "/api/enterprise/snapshot"
 ];
+const expectedComplianceEndpoints = [
+  "/api/enterprise/audit-log",
+  "/api/enterprise/snapshot"
+];
 const expectedAiOperationsEndpoints = [
   "/api/enterprise/ai/budget",
   "/api/enterprise/ai/jobs",
@@ -360,6 +364,21 @@ async function main() {
           "Next"
         ],
         url: `${web.origin}/district-launch?qa=enterprise-ui-read-model-smoke`,
+        viewport: { width: 1440, height: 1100 }
+      },
+      {
+        expectedEndpoints: expectedComplianceEndpoints,
+        name: "desktop-compliance-policy",
+        screenshotPath: path.join(artifactDir, "enterprise-ui-read-model-compliance-policy-desktop.png"),
+        textAssertions: [
+          "Compliance Policy",
+          "Policy Remediation Queue",
+          "Owner-tracked policy remediation work",
+          "Decision Ledger",
+          "Previous",
+          "Next"
+        ],
+        url: `${web.origin}/compliance?qa=enterprise-ui-read-model-smoke`,
         viewport: { width: 1440, height: 1100 }
       }
     ];
