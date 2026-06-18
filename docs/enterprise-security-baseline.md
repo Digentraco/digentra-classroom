@@ -68,6 +68,7 @@ protocol before selecting the next enterprise slice:
 | Commit / slice | Area | Enterprise control added |
 | --- | --- | --- |
 | `172afb7` | Database tenant isolation | Added `021_force_tenant_rls.sql`, forced RLS enforcement for tenant-scoped tables, runtime `/ready` forced-RLS drift detection, redacted posture counts, and static/live completion gate coverage. |
+| `5c0d1b6` | Database role drill gate | Added `DATABASE_ROLE_DRILL_URL`, required `REQUIRE_DB_ROLE_DRILL=true` for the PostgreSQL release profile, moved the rollback-only production role drill onto a dedicated verification connection, and made CI fail instead of skip when disposable role drift proof cannot run. |
 | `257a735` | Database backup/RLS drift | Added live backup RLS full-export policy drift verification for tenant-scoped tables, rollback-only drill coverage, role-profile runbook examples, and completion-gate contract coverage. |
 | `2802c97` | Mobile | Added the mobile release readiness contract for Expo identity, public config, and secret boundaries. |
 | `573045a` | Mobile production hardening | Added mobile native storage policy, production auth flow checks, network failure states, store release evidence, and runtime tests. |
