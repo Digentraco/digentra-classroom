@@ -65,6 +65,12 @@ const baseChecks = [
     title: "Enterprise AI provider SLA, cost anomaly, and model rollback controls"
   },
   {
+    command: ["run", "verify:enterprise-ai-eval-failover"],
+    name: "enterprise-ai-eval-failover",
+    required: true,
+    title: "Enterprise AI evaluation regression, provider failover, and incident playbooks"
+  },
+  {
     command: ["run", "verify:enterprise-provider-credential-rotation"],
     name: "enterprise-provider-credential-rotation",
     required: true,

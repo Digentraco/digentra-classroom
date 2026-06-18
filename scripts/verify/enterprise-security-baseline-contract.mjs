@@ -29,6 +29,7 @@ const docRequiredTokens = [
   "npm run verify:enterprise-integration-allowlist",
   "npm run verify:enterprise-ai-provider-resilience",
   "npm run verify:enterprise-ai-provider-observability",
+  "npm run verify:enterprise-ai-eval-failover",
   "npm run verify:enterprise-provider-credential-rotation",
   "npm run verify:enterprise-idempotency-keys",
   "npm run verify:enterprise-database-completion",
@@ -64,6 +65,9 @@ const docRequiredTokens = [
   "Backend integration allowlist",
   "Backend provider resilience",
   "Backend provider observability",
+  "Backend AI eval failover",
+  "AI evaluation regression",
+  "provider failover policy",
   "cost anomaly alerts",
   "model policy rollback",
   "Web frontend",
@@ -97,6 +101,10 @@ const packageRequiredScripts = new Map([
   [
     "verify:enterprise-ai-provider-observability",
     "node scripts/verify/enterprise-ai-provider-observability-contract.mjs"
+  ],
+  [
+    "verify:enterprise-ai-eval-failover",
+    "node scripts/verify/enterprise-ai-eval-failover-contract.mjs"
   ],
   [
     "verify:enterprise-provider-credential-rotation",
@@ -258,6 +266,19 @@ async function main() {
     Boolean(
       readiness?.includes("verify:enterprise-ai-provider-observability") &&
         readiness.includes("enterprise-ai-provider-observability")
+    ),
+    {
+      path: readinessPath
+    }
+  );
+
+  pushResult(
+    results,
+    "production-readiness-requires-ai-eval-failover",
+    "Production readiness gate runs the AI evaluation failover contract",
+    Boolean(
+      readiness?.includes("verify:enterprise-ai-eval-failover") &&
+        readiness.includes("enterprise-ai-eval-failover")
     ),
     {
       path: readinessPath

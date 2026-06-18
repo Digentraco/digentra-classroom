@@ -735,7 +735,74 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseAiRoutes.ts",
-          "line": 215
+          "line": 216
+        }
+      }
+    },
+    "/api/enterprise/ai/evaluation-regressions": {
+      "get": {
+        "operationId": "getApiEnterpriseAiEvaluationRegressions",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnterpriseSuccessEnvelope"
+                }
+              }
+            },
+            "description": "Successful response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnterpriseErrorEnvelope"
+                }
+              }
+            },
+            "description": "Validation or malformed request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnterpriseErrorEnvelope"
+                }
+              }
+            },
+            "description": "Missing or inactive enterprise session"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnterpriseErrorEnvelope"
+                }
+              }
+            },
+            "description": "Actor is not authorized for the requested enterprise action"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnterpriseErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unexpected server error"
+          }
+        },
+        "summary": "getApiEnterpriseAiEvaluationRegressions",
+        "tags": [
+          "AI Operations"
+        ],
+        "x-digentra-source": {
+          "clientReferenceCount": 1,
+          "file": "server/api/enterpriseAiRoutes.ts",
+          "line": 256
         }
       }
     },
@@ -802,7 +869,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseAiRoutes.ts",
-          "line": 346
+          "line": 364
         }
       },
       "post": {
@@ -877,7 +944,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseAiRoutes.ts",
-          "line": 555
+          "line": 573
         }
       }
     },
@@ -953,7 +1020,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseAiRoutes.ts",
-          "line": 365
+          "line": 383
         }
       }
     },
@@ -1020,7 +1087,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseAiRoutes.ts",
-          "line": 379
+          "line": 397
         }
       }
     },
@@ -1096,7 +1163,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseAiRoutes.ts",
-          "line": 459
+          "line": 477
         }
       }
     },
@@ -1172,7 +1239,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseAiRoutes.ts",
-          "line": 398
+          "line": 416
         }
       }
     },
@@ -1258,7 +1325,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseAiRoutes.ts",
-          "line": 433
+          "line": 451
         }
       }
     },
@@ -1325,7 +1392,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseAiRoutes.ts",
-          "line": 276
+          "line": 294
         }
       },
       "put": {
@@ -1400,7 +1467,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseAiRoutes.ts",
-          "line": 296
+          "line": 314
         }
       }
     },
@@ -1486,7 +1553,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseAiRoutes.ts",
-          "line": 320
+          "line": 338
         }
       }
     },
@@ -1553,7 +1620,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseAiRoutes.ts",
-          "line": 485
+          "line": 503
         }
       }
     },
@@ -1639,7 +1706,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseAiRoutes.ts",
-          "line": 538
+          "line": 556
         }
       }
     },
@@ -1716,7 +1783,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseAiRoutes.ts",
-          "line": 506
+          "line": 524
         }
       }
     },
@@ -1783,7 +1850,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseAiRoutes.ts",
-          "line": 255
+          "line": 273
         }
       }
     },
@@ -1850,7 +1917,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseAiRoutes.ts",
-          "line": 175
+          "line": 176
         }
       },
       "put": {
@@ -1925,7 +1992,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseAiRoutes.ts",
-          "line": 191
+          "line": 192
         }
       }
     },
@@ -1992,7 +2059,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseAiRoutes.ts",
-          "line": 231
+          "line": 232
         }
       }
     },
@@ -2069,7 +2136,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 0,
           "file": "server/api/enterpriseAiRoutes.ts",
-          "line": 620,
+          "line": 638,
           "serverOnlyReason": "fal.ai provider callback endpoint consumed by external webhook delivery."
         }
       }

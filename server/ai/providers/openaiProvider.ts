@@ -138,6 +138,7 @@ export function createOpenAiProviderAdapter(options: {
 
   return {
     providerKey: "openai",
+    supportedModalities: ["text", "embedding", "multimodal"],
     async submit(request: AiProviderRequest): Promise<AiProviderSubmission> {
       const response = await withAiProviderResilience({
         execute: () =>

@@ -76,4 +76,39 @@ describe("enterprise incident runbook", () => {
     ]);
     expect(steps[0].id).toBe("incident_step_ack_fixed");
   });
+
+  it("adds AI provider regression and failover steps for AI safety incidents", () => {
+    const suffixes = [
+      "ack",
+      "contain",
+      "notify",
+      "remediate",
+      "postmortem",
+      "freeze",
+      "regression",
+      "failover"
+    ];
+    const steps = buildIncidentRunbookSteps({
+      category: "ai_safety",
+      createdAt: "2026-06-15T12:00:00.000Z",
+      idSuffixFactory: () => suffixes.shift() ?? "fallback",
+      ownerRole: "owner",
+      severity: "sev2"
+    });
+
+    expect(steps.map((step) => step.title)).toEqual([
+      "Acknowledge and assign accountable owner",
+      "Contain impact and document affected users",
+      "Freeze risky model policy and capture provider observability",
+      "Run AI evaluation regression harness and attach failing cases",
+      "Apply provider failover, model rollback, or credential disablement",
+      "Notify internal stakeholders and customer owner",
+      "Remediate root cause and link evidence",
+      "Complete postmortem and prevention actions"
+    ]);
+    expect(steps[3]).toMatchObject({
+      ownerRole: "curriculum_lead",
+      status: "pending"
+    });
+  });
 });

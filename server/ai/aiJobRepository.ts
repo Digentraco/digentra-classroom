@@ -1947,13 +1947,15 @@ export async function markAiGenerationJobSubmitted(
   submission: AiProviderSubmission
 ): Promise<EnterpriseAiJob> {
   return withPostgresTransaction(async (client) => {
+    await ensureProvider(client, submission.providerKey);
 	    await client.query(
 	      `
 	        UPDATE enterprise_ai_generation_jobs
         SET status = $2,
           external_request_id = $3,
           external_gateway_request_id = $4,
-          metadata = metadata || $5::jsonb,
+          provider_key = $5,
+          metadata = metadata || $6::jsonb,
           updated_at = now()
         WHERE id = $1
       `,
@@ -1962,19 +1964,38 @@ export async function markAiGenerationJobSubmitted(
         submission.status,
         submission.externalRequestId,
         submission.externalGatewayRequestId ?? null,
+        submission.providerKey,
         {
           providerRawSubmission: submission.raw,
           submittedAt: new Date().toISOString()
 	        }
 	      ]
 	    );
+    await client.query(
+      `
+        UPDATE enterprise_ai_budget_ledger
+        SET provider_key = $2,
+          metadata = metadata || $3::jsonb,
+          updated_at = now()
+        WHERE generation_job_id = $1
+      `,
+      [
+        jobId,
+        submission.providerKey,
+        {
+          providerFailoverBudgetReassignedAt: new Date().toISOString(),
+          submittedProviderKey: submission.providerKey
+        }
+      ]
+    );
 	    return readAiJob(client, jobId);
 	  }, getPostgresPool());
 	}
 
 export async function markAiGenerationJobFailed(
   jobId: string,
-  error: unknown
+  error: unknown,
+  metadata: JsonMap = {}
 ): Promise<EnterpriseAiJob> {
   const message = redactAiProviderErrorMessage(
     error instanceof Error ? error.message : "AI provider request failed."
@@ -1995,6 +2016,7 @@ export async function markAiGenerationJobFailed(
         jobId,
         message,
         {
+          ...metadata,
           failedAt: new Date().toISOString()
         }
       ]
@@ -2015,6 +2037,7 @@ export async function completeAiGenerationJob(
   result: AiProviderResult
 ): Promise<EnterpriseAiJob> {
   return withPostgresTransaction(async (client) => {
+    await ensureProvider(client, result.providerKey);
     await client.query(
       `
         UPDATE enterprise_ai_generation_jobs
@@ -2022,6 +2045,7 @@ export async function completeAiGenerationJob(
           output = $3,
           cost_cents = COALESCE($5, cost_cents),
           latency_ms = COALESCE($6, latency_ms),
+          provider_key = $7,
           metadata = metadata || $4::jsonb,
           updated_at = now(),
           completed_at = now()
@@ -2036,9 +2060,27 @@ export async function completeAiGenerationJob(
           resultReceivedAt: new Date().toISOString()
         },
         result.costCents ?? null,
-	        result.latencyMs ?? null
+	        result.latencyMs ?? null,
+        result.providerKey
 	      ]
 	    );
+    await client.query(
+      `
+        UPDATE enterprise_ai_budget_ledger
+        SET provider_key = $2,
+          metadata = metadata || $3::jsonb,
+          updated_at = now()
+        WHERE generation_job_id = $1
+      `,
+      [
+        jobId,
+        result.providerKey,
+        {
+          completedProviderKey: result.providerKey,
+          providerFailoverBudgetCompletedAt: new Date().toISOString()
+        }
+      ]
+    );
 	    await commitAiBudget({
 	      actualCostCents: result.costCents,
 	      client,

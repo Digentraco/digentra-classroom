@@ -46,8 +46,9 @@ const sourceContracts = [
         tokens: [
           "assertEnterpriseIntegrationUrlAllowed",
           "purpose: \"ai_job_webhook\"",
+          "url: input.webhookUrl",
           "webhookUrl",
-          "provider.submit"
+          "candidate.submit"
         ]
       }
     ]

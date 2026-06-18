@@ -41,10 +41,18 @@ PostgreSQL as the authoritative system of record.
   `AI_PROVIDER_CIRCUIT_WINDOW_MS`, and `AI_PROVIDER_CIRCUIT_OPEN_MS`.
   Provider raw responses and repository failure messages are redacted before
   they are persisted in AI job metadata.
+- Automatic provider failover must be explicitly configured with
+  `AI_PROVIDER_FAILOVER_ENABLED` and `AI_PROVIDER_FAILOVER_MAX_ATTEMPTS`. The
+  API only fails over non-explicit provider requests, records redacted attempt
+  metadata, and keeps pinned provider requests pinned for deterministic audits.
 - AI provider operations must expose the secured
   `/api/enterprise/ai/provider-observability` path for tenant-scoped SLA,
   latency, failure-rate, and cost-anomaly review before production traffic is
   expanded.
+- AI evaluation regression must expose the secured
+  `/api/enterprise/ai/evaluation-regressions` path for release review of
+  blocked/high-risk evaluations, policy provenance, teacher-review boundaries,
+  and demo/fallback provider evidence.
 - AI model policy rollback must go through the secured
   `/api/enterprise/ai/model-configs/:id/rollback` path so rollback reason,
   ticket, actor, previous policy, and target policy are persisted for audit.
@@ -78,6 +86,9 @@ Production deployments must satisfy `.env.production.example`:
 - `AI_PROVIDER_TIMEOUT_MS`, `AI_PROVIDER_CIRCUIT_FAILURE_THRESHOLD`,
   `AI_PROVIDER_CIRCUIT_WINDOW_MS`, and `AI_PROVIDER_CIRCUIT_OPEN_MS` are
   positive integers tuned for the production provider SLA
+- `AI_PROVIDER_FAILOVER_ENABLED=true`
+- `AI_PROVIDER_FAILOVER_MAX_ATTEMPTS` is a positive integer and should stay low
+  enough to avoid cascading provider spend during incidents
 - `ENTERPRISE_INTEGRATION_ALLOWED_HOSTS` contains only approved DNS hostnames or
   wildcard DNS suffixes for outbound webhook integrations
 - `ENTERPRISE_AI_OUTBOX_WEBHOOK_URL` is an HTTPS URL whose host is included in
@@ -116,6 +127,10 @@ Production deployments must satisfy `.env.production.example`:
   observability, cost anomaly alerts, model policy rollback controls, shared
   web/mobile API contracts, production readiness wiring, and this deployment
   runbook.
+- `npm run verify:enterprise-ai-eval-failover` checks AI evaluation regression
+  reports, provider failover attempt metadata, provider/budget ledger
+  reassignment, AI incident runbook steps, production env failover policy,
+  shared web/mobile API contracts, and this deployment runbook.
 - `npm run verify:cloudflare-deployment` checks `wrangler.jsonc`,
   `cloudflare/edge-router.ts`, this deployment runbook, and CI wiring.
 - `npm run verify:mobile-release` checks Expo/EAS mobile release identity,
@@ -170,3 +185,7 @@ Production deployments must satisfy `.env.production.example`:
 - For AI provider incidents, prefer model policy rollback or credential
   disablement first when the issue is isolated to a model, provider, cost
   policy, or safety policy.
+- AI safety incidents must run the evaluation regression harness, attach failing
+  cases to the incident record, capture provider observability, then choose
+  provider failover, model policy rollback, or credential disablement based on
+  blast radius.

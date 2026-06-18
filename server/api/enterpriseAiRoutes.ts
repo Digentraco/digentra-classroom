@@ -23,6 +23,7 @@ import {
   dispatchAiOutboxEventToWebhook,
   hasConfiguredAiOutboxWebhookDestination
 } from "../ai/aiOutboxHttpDelivery";
+import { buildEnterpriseAiEvaluationRegressionReport } from "../ai/aiEvaluationRegression";
 import {
   deleteAiMediaAsset,
   getAiProviderObservabilityReport,
@@ -245,6 +246,23 @@ export function registerEnterpriseAiRoutes(app: Express) {
         observability: await getAiProviderObservabilityReport({
           tenantExternalKey: actor.tenantId,
           windowHours: parsed.data.windowHours
+        })
+      });
+    } catch (error) {
+      sendRouteError(response, error);
+    }
+  });
+
+  app.get("/api/enterprise/ai/evaluation-regressions", async (request: Request, response: Response) => {
+    try {
+      const snapshot = await getEnterpriseSnapshot();
+      const actor = getEnterpriseActorWithPermission(snapshot, request, "security.manage");
+
+      response.json({
+        success: true,
+        report: buildEnterpriseAiEvaluationRegressionReport({
+          evaluations: snapshot.aiSafetyEvaluations,
+          tenantId: actor.tenantId
         })
       });
     } catch (error) {

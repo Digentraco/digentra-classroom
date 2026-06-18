@@ -35,6 +35,10 @@ export function createAiProviderRegistry(
   adapters: AiProviderAdapter[] = [createOpenAiProviderAdapter(), createFalProviderAdapter()]
 ): AiProviderRegistry {
   const adapterMap = new Map(adapters.map((adapter) => [adapter.providerKey, adapter]));
+  const orderedProviders = () => [
+    ...parseProviderOrder().filter((provider) => adapterMap.has(provider)),
+    ...Array.from(adapterMap.keys()).filter((provider) => !parseProviderOrder().includes(provider))
+  ];
   const getAdapter = (providerKey: AiProviderKey) => {
     const adapter = adapterMap.get(providerKey);
 
@@ -65,7 +69,7 @@ export function createAiProviderRegistry(
       return getAdapter(fallback);
     },
     list() {
-      return Array.from(adapterMap.keys());
+      return orderedProviders();
     }
   };
 }

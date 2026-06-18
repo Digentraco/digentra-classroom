@@ -33,3 +33,17 @@ history, tenant table statistics, invalid indexes, RLS policy visibility,
 activity/lock waits, and database timeout settings. The command writes
 `work/enterprise-database-readiness-report.json`; the PostgreSQL release gate
 adds `work/enterprise-production-readiness-report.json`.
+
+## AI Operations Visibility
+
+- `GET /api/enterprise/ai/provider-observability` reports tenant-scoped AI
+  provider SLA, failure-rate, p95 latency, and cost-anomaly signals.
+- `GET /api/enterprise/ai/evaluation-regressions` reports deterministic AI
+  evaluation regression status for blocked/high-risk resources, policy
+  provenance, teacher-review boundaries, and demo/fallback provider evidence.
+- Provider failover attempt metadata is persisted redacted under the AI job raw
+  provider evidence, and PostgreSQL provider and budget ledgers are reassigned
+  to the provider that actually accepted or completed the job.
+- AI safety incident runbooks must capture provider observability, run the
+  evaluation regression harness, and record whether provider failover, model
+  rollback, or credential disablement contained the incident.

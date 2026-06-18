@@ -10,8 +10,19 @@ import {
   createAiProviderRegistry,
   type AiProviderRegistry
 } from "./providers/providerRegistry";
-import type { AiModality, AiProviderKey } from "./providers/types";
+import {
+  redactAiProviderErrorMessage,
+  redactAiProviderPayload
+} from "./providers/providerResilience";
 import type {
+  AiModality,
+  AiProviderAdapter,
+  AiProviderKey,
+  AiProviderSubmission
+} from "./providers/types";
+import type {
+  EnterpriseAiProviderFailoverAttempt,
+  EnterpriseAiProviderFailoverReport,
   SubmitEnterpriseAiJobInput,
   SubmitEnterpriseAiJobResult
 } from "../../src/features/enterprise/enterpriseAiJobs";
@@ -19,6 +30,11 @@ import { assertEnterpriseIntegrationUrlAllowed } from "../enterprise/enterpriseI
 
 export interface SubmitEnterpriseAiGenerationJobOptions {
   registry?: AiProviderRegistry;
+}
+
+interface AiProviderFailoverPolicy {
+  enabled: boolean;
+  maxAttempts: number;
 }
 
 export interface RunSynchronousEnterpriseAiJobOutput<Value> {
@@ -44,6 +60,99 @@ function promptHash(input: SubmitEnterpriseAiJobInput): string {
       })
     )
     .digest("hex");
+}
+
+function boolFromEnv(value: string | undefined, fallback: boolean): boolean {
+  if (value === undefined || value.trim() === "") {
+    return fallback;
+  }
+
+  return ["1", "true", "yes", "on"].includes(value.trim().toLowerCase());
+}
+
+function positiveIntegerFromEnv(value: string | undefined, fallback: number): number {
+  const parsed = Number(value);
+
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+export function aiProviderFailoverPolicy(
+  env: NodeJS.ProcessEnv = process.env
+): AiProviderFailoverPolicy {
+  return {
+    enabled: boolFromEnv(env.AI_PROVIDER_FAILOVER_ENABLED, true),
+    maxAttempts: Math.min(
+      positiveIntegerFromEnv(env.AI_PROVIDER_FAILOVER_MAX_ATTEMPTS, 2),
+      5
+    )
+  };
+}
+
+function supportsModality(adapter: AiProviderAdapter, modality: AiModality): boolean {
+  return !adapter.supportedModalities || adapter.supportedModalities.includes(modality);
+}
+
+function uniqueAdapters(adapters: AiProviderAdapter[]): AiProviderAdapter[] {
+  const seen = new Set<AiProviderKey>();
+
+  return adapters.filter((adapter) => {
+    if (seen.has(adapter.providerKey)) {
+      return false;
+    }
+
+    seen.add(adapter.providerKey);
+    return true;
+  });
+}
+
+export function buildAiProviderFailoverChain(input: {
+  input: SubmitEnterpriseAiJobInput;
+  policy?: AiProviderFailoverPolicy;
+  registry: AiProviderRegistry;
+}): AiProviderAdapter[] {
+  const modality = input.input.modality as AiModality;
+  const preferred = input.input.providerKey
+    ? input.registry.get(input.input.providerKey as AiProviderKey)
+    : input.registry.getDefaultProvider(modality);
+  const policy = input.policy ?? aiProviderFailoverPolicy();
+
+  if (!policy.enabled || input.input.providerKey) {
+    return [preferred];
+  }
+
+  return uniqueAdapters([
+    preferred,
+    ...input.registry.list().map((providerKey) => input.registry.get(providerKey))
+  ])
+    .filter((adapter) => supportsModality(adapter, modality))
+    .slice(0, policy.maxAttempts);
+}
+
+function failoverReport(input: {
+  attempts: EnterpriseAiProviderFailoverAttempt[];
+  explicitProviderRequested: boolean;
+  policy: AiProviderFailoverPolicy;
+  selectedProviderKey?: AiProviderKey;
+}): EnterpriseAiProviderFailoverReport {
+  return {
+    attempts: input.attempts,
+    enabled: input.policy.enabled,
+    explicitProviderRequested: input.explicitProviderRequested,
+    failoverUsed: input.attempts.length > 1,
+    maxAttempts: input.policy.maxAttempts,
+    selectedProviderKey: input.selectedProviderKey
+  };
+}
+
+function rawWithFailoverMetadata(raw: unknown, report: EnterpriseAiProviderFailoverReport) {
+  return redactAiProviderPayload({
+    providerFailover: report,
+    providerRaw: raw
+  });
+}
+
+function failedSubmissionError(submission: AiProviderSubmission): Error {
+  return new Error(`AI provider ${submission.providerKey} returned failed submission status.`);
 }
 
 export async function runSynchronousEnterpriseAiGenerationJob<Value>(
@@ -89,9 +198,18 @@ export async function submitEnterpriseAiGenerationJob(
   options: SubmitEnterpriseAiGenerationJobOptions = {}
 ): Promise<SubmitEnterpriseAiJobResult> {
   const registry = options.registry ?? createAiProviderRegistry();
-  const provider = input.providerKey
-    ? registry.get(input.providerKey as AiProviderKey)
-    : registry.getDefaultProvider(input.modality as AiModality);
+  const policy = aiProviderFailoverPolicy();
+  const providers = buildAiProviderFailoverChain({
+    input,
+    policy,
+    registry
+  });
+  const provider = providers[0];
+  const attempts: EnterpriseAiProviderFailoverAttempt[] = [];
+
+  if (!provider) {
+    throw new Error(`No AI provider adapter is registered for ${input.modality}.`);
+  }
 
   const job = await createQueuedAiGenerationJob({
     ...input,
@@ -109,30 +227,88 @@ export async function submitEnterpriseAiGenerationJob(
           url: input.webhookUrl
         })
       : undefined;
-    const submission = await provider.submit({
-      input: input.input,
-      metadata: input.metadata,
-      modelId: input.modelId,
-      priority: input.priority,
-      startTimeoutSeconds: input.startTimeoutSeconds,
-      webhookUrl
-    });
 
-    const submittedJob = await markAiGenerationJobSubmitted(job.id, submission);
+    let lastProviderError: unknown;
 
-    if (submission.result) {
-      return {
-        job: await completeAiGenerationJob(job.id, submission.result),
-        submitted: true
-      };
+    for (const candidate of providers) {
+      const startedAt = new Date().toISOString();
+
+      try {
+        const submission = await candidate.submit({
+          input: input.input,
+          metadata: input.metadata,
+          modelId: input.modelId,
+          priority: input.priority,
+          startTimeoutSeconds: input.startTimeoutSeconds,
+          webhookUrl
+        });
+
+        if (submission.status === "failed") {
+          throw failedSubmissionError(submission);
+        }
+
+        const completedAt = new Date().toISOString();
+        attempts.push({
+          completedAt,
+          providerKey: candidate.providerKey,
+          startedAt,
+          status: "succeeded"
+        });
+
+        const report = failoverReport({
+          attempts,
+          explicitProviderRequested: Boolean(input.providerKey),
+          policy,
+          selectedProviderKey: submission.providerKey
+        });
+        const submissionWithFailover: AiProviderSubmission = {
+          ...submission,
+          raw: rawWithFailoverMetadata(submission.raw, report),
+          result: submission.result
+            ? {
+                ...submission.result,
+                raw: rawWithFailoverMetadata(submission.result.raw, report)
+              }
+            : undefined
+        };
+        const submittedJob = await markAiGenerationJobSubmitted(job.id, submissionWithFailover);
+
+        if (submissionWithFailover.result) {
+          return {
+            job: await completeAiGenerationJob(job.id, submissionWithFailover.result),
+            submitted: true
+          };
+        }
+
+        return {
+          job: submittedJob,
+          submitted: true
+        };
+      } catch (error) {
+        lastProviderError = error;
+        attempts.push({
+          completedAt: new Date().toISOString(),
+          errorMessage: redactAiProviderErrorMessage(
+            error instanceof Error ? error.message : "AI provider request failed."
+          ),
+          providerKey: candidate.providerKey,
+          startedAt,
+          status: "failed"
+        });
+      }
     }
 
-    return {
-      job: submittedJob,
-      submitted: true
-    };
+    throw lastProviderError instanceof Error
+      ? lastProviderError
+      : new Error("All configured AI provider failover attempts failed.");
   } catch (error) {
-    await markAiGenerationJobFailed(job.id, error);
+    await markAiGenerationJobFailed(job.id, error, {
+      providerFailover: failoverReport({
+        attempts,
+        explicitProviderRequested: Boolean(input.providerKey),
+        policy
+      })
+    });
     throw error;
   }
 }

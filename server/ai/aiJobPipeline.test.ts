@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   completeAiGenerationJob,
   createQueuedAiGenerationJob,
@@ -27,8 +27,13 @@ const actor: EnterpriseActor = {
 };
 
 describe("AI job pipeline", () => {
+  const originalFailoverEnabled = process.env.AI_PROVIDER_FAILOVER_ENABLED;
+  const originalFailoverMaxAttempts = process.env.AI_PROVIDER_FAILOVER_MAX_ATTEMPTS;
+
   beforeEach(() => {
     vi.clearAllMocks();
+    delete process.env.AI_PROVIDER_FAILOVER_ENABLED;
+    delete process.env.AI_PROVIDER_FAILOVER_MAX_ATTEMPTS;
     vi.mocked(createQueuedAiGenerationJob).mockResolvedValue({
       id: "job_001",
       tenantId: "tenant_northview",
@@ -84,6 +89,20 @@ describe("AI job pipeline", () => {
       createdAt: "2026-06-17T00:00:00.000Z",
       updatedAt: "2026-06-17T00:00:01.000Z"
     });
+  });
+
+  afterEach(() => {
+    if (originalFailoverEnabled === undefined) {
+      delete process.env.AI_PROVIDER_FAILOVER_ENABLED;
+    } else {
+      process.env.AI_PROVIDER_FAILOVER_ENABLED = originalFailoverEnabled;
+    }
+
+    if (originalFailoverMaxAttempts === undefined) {
+      delete process.env.AI_PROVIDER_FAILOVER_MAX_ATTEMPTS;
+    } else {
+      process.env.AI_PROVIDER_FAILOVER_MAX_ATTEMPTS = originalFailoverMaxAttempts;
+    }
   });
 
   it("records synchronous generation jobs with tenant, requester, and completion metadata", async () => {
@@ -211,6 +230,190 @@ describe("AI job pipeline", () => {
     );
   });
 
+  it("fails over to the next compatible provider and records redacted attempt metadata", async () => {
+    const openAiSubmit = vi.fn(async () => {
+      throw new Error("OpenAI timeout with token sk-secret-value");
+    });
+    const falSubmit = vi.fn(async () => ({
+      externalRequestId: "fal_queued_001",
+      providerKey: "fal" as const,
+      raw: { request_id: "fal_queued_001" },
+      result: {
+        data: { outputText: "fallback ready" },
+        externalRequestId: "fal_queued_001",
+        providerKey: "fal" as const,
+        raw: { request_id: "fal_queued_001" },
+        status: "succeeded" as const
+      },
+      status: "succeeded" as const
+    }));
+    const openAiAdapter: AiProviderAdapter = {
+      providerKey: "openai",
+      supportedModalities: ["multimodal"],
+      result: async () => ({
+        data: {},
+        externalRequestId: "openai_result",
+        providerKey: "openai",
+        raw: {},
+        status: "succeeded"
+      }),
+      status: async () => ({
+        externalRequestId: "openai_status",
+        providerKey: "openai",
+        raw: {},
+        status: "queued"
+      }),
+      submit: openAiSubmit
+    };
+    const falAdapter: AiProviderAdapter = {
+      providerKey: "fal",
+      supportedModalities: ["multimodal"],
+      result: async () => ({
+        data: {},
+        externalRequestId: "fal_result",
+        providerKey: "fal",
+        raw: {},
+        status: "succeeded"
+      }),
+      status: async () => ({
+        externalRequestId: "fal_status",
+        providerKey: "fal",
+        raw: {},
+        status: "queued"
+      }),
+      submit: falSubmit
+    };
+
+    await submitEnterpriseAiGenerationJob(
+      {
+        input: { prompt: "Create a multimodal lesson." },
+        modality: "multimodal",
+        modelId: "digentra-multimodal"
+      },
+      actor,
+      {
+        registry: {
+          get: (providerKey) => providerKey === "openai" ? openAiAdapter : falAdapter,
+          getDefaultProvider: () => openAiAdapter,
+          list: () => ["openai", "fal"]
+        }
+      }
+    );
+
+    expect(openAiSubmit).toHaveBeenCalledTimes(1);
+    expect(falSubmit).toHaveBeenCalledTimes(1);
+    expect(markAiGenerationJobSubmitted).toHaveBeenCalledWith(
+      "job_001",
+      expect.objectContaining({
+        providerKey: "fal",
+        raw: expect.objectContaining({
+          providerFailover: expect.objectContaining({
+            attempts: [
+              expect.objectContaining({
+                errorMessage: expect.stringContaining("[redacted]"),
+                providerKey: "openai",
+                status: "failed"
+              }),
+              expect.objectContaining({
+                providerKey: "fal",
+                status: "succeeded"
+              })
+            ],
+            failoverUsed: true,
+            selectedProviderKey: "fal"
+          })
+        })
+      })
+    );
+    expect(completeAiGenerationJob).toHaveBeenCalledWith(
+      "job_001",
+      expect.objectContaining({
+        providerKey: "fal",
+        raw: expect.objectContaining({
+          providerFailover: expect.objectContaining({
+            failoverUsed: true
+          })
+        })
+      })
+    );
+    expect(markAiGenerationJobFailed).not.toHaveBeenCalled();
+  });
+
+  it("does not fail over when the request explicitly pins a provider", async () => {
+    const openAiSubmit = vi.fn(async () => {
+      throw new Error("OpenAI unavailable");
+    });
+    const falSubmit = vi.fn();
+    const openAiAdapter: AiProviderAdapter = {
+      providerKey: "openai",
+      supportedModalities: ["text"],
+      result: async () => ({
+        data: {},
+        externalRequestId: "openai_result",
+        providerKey: "openai",
+        raw: {},
+        status: "succeeded"
+      }),
+      status: async () => ({
+        externalRequestId: "openai_status",
+        providerKey: "openai",
+        raw: {},
+        status: "queued"
+      }),
+      submit: openAiSubmit
+    };
+    const falAdapter: AiProviderAdapter = {
+      providerKey: "fal",
+      supportedModalities: ["text"],
+      result: async () => ({
+        data: {},
+        externalRequestId: "fal_result",
+        providerKey: "fal",
+        raw: {},
+        status: "succeeded"
+      }),
+      status: async () => ({
+        externalRequestId: "fal_status",
+        providerKey: "fal",
+        raw: {},
+        status: "queued"
+      }),
+      submit: falSubmit
+    };
+
+    await expect(
+      submitEnterpriseAiGenerationJob(
+        {
+          input: { prompt: "Pinned provider." },
+          modality: "text",
+          modelId: "gpt-5.4",
+          providerKey: "openai"
+        },
+        actor,
+        {
+          registry: {
+            get: (providerKey) => providerKey === "openai" ? openAiAdapter : falAdapter,
+            getDefaultProvider: () => openAiAdapter,
+            list: () => ["openai", "fal"]
+          }
+        }
+      )
+    ).rejects.toThrow("OpenAI unavailable");
+
+    expect(openAiSubmit).toHaveBeenCalledTimes(1);
+    expect(falSubmit).not.toHaveBeenCalled();
+    expect(markAiGenerationJobFailed).toHaveBeenCalledWith(
+      "job_001",
+      expect.objectContaining({ message: "OpenAI unavailable" }),
+      expect.objectContaining({
+        providerFailover: expect.objectContaining({
+          explicitProviderRequested: true,
+          failoverUsed: false
+        })
+      })
+    );
+  });
+
   it("blocks submitted webhook URLs that are not in the enterprise integration allowlist", async () => {
     const originalNodeEnv = process.env.NODE_ENV;
     const originalAllowedHosts = process.env.ENTERPRISE_INTEGRATION_ALLOWED_HOSTS;
@@ -271,6 +474,13 @@ describe("AI job pipeline", () => {
       "job_001",
       expect.objectContaining({
         message: "Outbound integration destination is not allowlisted."
+      }),
+      expect.objectContaining({
+        providerFailover: expect.objectContaining({
+          attempts: [],
+          explicitProviderRequested: true,
+          failoverUsed: false
+        })
       })
     );
   });

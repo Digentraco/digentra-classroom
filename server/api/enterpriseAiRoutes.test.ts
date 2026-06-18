@@ -209,7 +209,10 @@ function errorPayloadFrom(json: ReturnType<typeof vi.fn>): EnterpriseRouteErrorP
 describe("enterprise AI routes", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.mocked(getEnterpriseSnapshot).mockResolvedValue({} as never);
+    vi.mocked(getEnterpriseSnapshot).mockResolvedValue({
+      aiSafetyEvaluations: [],
+      tenant: { id: "tenant_prod" }
+    } as never);
     vi.mocked(processFalAiWebhook).mockResolvedValue({
       event: { status: "completed" }
     } as never);
@@ -359,6 +362,57 @@ describe("enterprise AI routes", () => {
         observability: expect.objectContaining({
           windowHours: 24
         })
+      })
+    );
+  });
+
+  it("returns AI evaluation regression report with security scope", async () => {
+    const handler = createRegisteredGetHandler("/api/enterprise/ai/evaluation-regressions");
+    vi.mocked(getEnterpriseSnapshot).mockResolvedValue({
+      aiSafetyEvaluations: [
+        {
+          checkedAt: "2026-06-18T00:00:00.000Z",
+          flags: [],
+          gradeLevel: "Grade 6",
+          id: "eval_demo",
+          inputFingerprint: "fingerprint_demo",
+          modelProvider: "demo",
+          promptPolicyVersion: "digentra-resource-policy-2026-06",
+          resourceId: "resource_demo",
+          resourceTitle: "Demo Resource",
+          resourceType: "lesson",
+          riskLevel: "low",
+          sourceTopic: "Fractions",
+          status: "cleared",
+          subject: "Math",
+          teacherReviewRequired: false,
+          tenantId: "tenant_prod"
+        }
+      ],
+      tenant: { id: "tenant_prod" }
+    } as never);
+    vi.mocked(authMocks.getEnterpriseActorWithPermission).mockReturnValue({
+      id: "security_admin",
+      tenantId: "tenant_prod"
+    } as never);
+    const request = createMockRequest({});
+    const { json, response, status } = createMockResponse(request);
+
+    await handler(request, response);
+
+    expect(status).not.toHaveBeenCalled();
+    expect(authMocks.getEnterpriseActorWithPermission).toHaveBeenCalledWith(
+      expect.anything(),
+      request,
+      "security.manage"
+    );
+    expect(json).toHaveBeenCalledWith(
+      expect.objectContaining({
+        report: expect.objectContaining({
+          status: "failed",
+          tenantId: "tenant_prod"
+        }),
+        success: true
       })
     );
   });

@@ -73,6 +73,7 @@ ledger because they are ignored build artifacts.
 | `8f88fef` | Backend integration allowlist | Added shared outbound integration allowlist enforcement for AI job webhooks and AI outbox webhook delivery, safe route errors, production env checks, and a release gate. |
 | `8c0ae7e` | Backend provider resilience | Added `AI_PROVIDER_TIMEOUT_MS`, provider timeout, circuit-breaker, response redaction, repository error redaction, production env checks, and a release gate for OpenAI/fal.ai adapters. |
 | `52071ff` | Backend provider observability | Added provider SLA observability, cost anomaly alerts, model policy rollback controls, shared web/mobile client contracts, and a release gate for AI operations. |
+| pending | Backend AI eval failover | Added AI evaluation regression reports, provider failover policy, failover ledger reassignment, AI incident playbook steps, shared web/mobile client contracts, and a release gate for AI operations. |
 
 ## Release Gates
 
@@ -84,6 +85,7 @@ These commands are the current enterprise release gates:
 - `npm run verify:enterprise-integration-allowlist`
 - `npm run verify:enterprise-ai-provider-resilience`
 - `npm run verify:enterprise-ai-provider-observability`
+- `npm run verify:enterprise-ai-eval-failover`
 - `npm run verify:enterprise-provider-credential-rotation`
 - `npm run verify:enterprise-idempotency-keys`
 - `npm run verify:enterprise-database-completion`
@@ -116,8 +118,8 @@ Digentra Classroom currently has no Web3 or smart contract surface.
 | A06:2025 - Insecure Design | Keep threat modeling, this baseline, production topology rules, forward-only migration rollback, and risk register workflows current. |
 | A07:2025 - Authentication Failures | Keep enterprise session enforcement, SSO readiness, invitation acceptance controls, directory sync checks, and demo-session production deny rules. |
 | A08:2025 - Software or Data Integrity Failures | Keep immutable migration checksums, `Idempotency-Key` replay ledgers, outbox idempotency, backup manifests, artifact evidence, and restore drills. |
-| A09:2025 - Security Logging and Alerting Failures | Keep request ids, structured logs, audit integrity, readiness reports, service health, provider SLA observability, incident, and trust evidence workflows. |
-| A10:2025 - Mishandling of Exceptional Conditions | Keep fail-closed verifier behavior, dirty migration detection, unknown migration drift detection, safe error output, provider timeout controls, model policy rollback, and restore-drill cleanup. |
+| A09:2025 - Security Logging and Alerting Failures | Keep request ids, structured logs, audit integrity, readiness reports, service health, provider SLA observability, AI evaluation regression reports, incident, and trust evidence workflows. |
+| A10:2025 - Mishandling of Exceptional Conditions | Keep fail-closed verifier behavior, dirty migration detection, unknown migration drift detection, safe error output, provider timeout controls, provider failover policy, model policy rollback, and restore-drill cleanup. |
 
 ### OWASP API Security Top 10 2023
 
@@ -126,13 +128,13 @@ Digentra Classroom currently has no Web3 or smart contract surface.
 | API1:2023 - Broken Object Level Authorization | Enforce tenant and object ownership at route, repository workflow, and RLS layers, including baseline and live-state object authorization checks for critical mutations. |
 | API2:2023 - Broken Authentication | Enforce enterprise sessions, SSO bootstrap boundaries, revocation, and production demo denial. |
 | API3:2023 - Broken Object Property Level Authorization | Validate mutation schemas and prevent clients from setting privileged fields. |
-| API4:2023 - Unrestricted Resource Consumption | Keep API rate limits, AI budget controls, provider cost anomaly alerts, outbox pacing, and LLM consumption limits. |
+| API4:2023 - Unrestricted Resource Consumption | Keep API rate limits, AI budget controls, provider cost anomaly alerts, bounded provider failover attempts, outbox pacing, and LLM consumption limits. |
 | API5:2023 - Broken Function Level Authorization | Keep permission gates for every enterprise route and fail verification on role-only shortcuts. |
 | API6:2023 - Unrestricted Access to Sensitive Business Flows | Gate high-impact flows such as generation, exports, roster sync, provider credential rotation, idempotent mutation replay, and model policy rollback changes. |
 | API7:2023 - Server Side Request Forgery | Keep outbound integrations allowlisted through `ENTERPRISE_INTEGRATION_ALLOWED_HOSTS`, reject local/IP literal/non-HTTPS/userinfo destinations, and never proxy arbitrary URLs through privileged server paths. |
 | API8:2023 - Security Misconfiguration | Keep production config, Cloudflare, CORS, header, and runtime env contracts enforced. |
 | API9:2023 - Improper Inventory Management | Keep generated API coverage and server-only endpoint notes current. |
-| API10:2023 - Unsafe Consumption of APIs | Keep OpenAI, fal.ai, IdP, LMS, and webhook integrations schema-validated, signed where applicable, replay-protected, allowlisted, timeout-bound, circuit-breaker protected, SLA-observed, response redaction enforced, and isolated from client secrets. |
+| API10:2023 - Unsafe Consumption of APIs | Keep OpenAI, fal.ai, IdP, LMS, and webhook integrations schema-validated, signed where applicable, replay-protected, allowlisted, timeout-bound, circuit-breaker protected, failover-attempt audited, SLA-observed, response redaction enforced, and isolated from client secrets. |
 
 ### OWASP Mobile Top 10 2024
 
@@ -161,8 +163,8 @@ Digentra Classroom currently has no Web3 or smart contract surface.
 | LLM06:2025 - Excessive Agency | Keep AI jobs behind explicit user actions, policy gates, outbox controls, and no autonomous privileged tool execution. |
 | LLM07:2025 - System Prompt Leakage | Do not expose system prompts, provider secrets, policy internals, or private runbook data to clients. |
 | LLM08:2025 - Vector and Embedding Weaknesses | If RAG/vector search is added, require tenant partitioning, provenance, poisoning checks, and retrieval authorization. |
-| LLM09:2025 - Misinformation | Keep teacher review, standards alignment, safety evaluations, and traceable generation metadata. |
-| LLM10:2025 - Unbounded Consumption | Keep rate limits, AI budgets, provider order controls, provider timeout behavior, circuit-breaker policy, provider cost anomaly alerts, model policy rollback, and outbox throttling. |
+| LLM09:2025 - Misinformation | Keep teacher review, standards alignment, safety evaluations, AI evaluation regression reports, and traceable generation metadata. |
+| LLM10:2025 - Unbounded Consumption | Keep rate limits, AI budgets, provider order controls, provider timeout behavior, circuit-breaker policy, bounded provider failover attempts, provider cost anomaly alerts, model policy rollback, and outbox throttling. |
 
 ### OWASP Top 10 for Agentic Applications 2026
 
@@ -179,9 +181,9 @@ before agentic workflows are introduced.
 | ASI05:2026 - Unexpected Code Execution (RCE) | Do not execute model output as code; isolate any future sandboxed execution behind explicit policy, egress, and audit controls. |
 | ASI06:2026 - Memory & Context Poisoning | Treat memory, RAG, templates, imports, and conversation context as untrusted data with provenance and tenant partitioning. |
 | ASI07:2026 - Insecure Inter-Agent Communication | Require signed, schema-validated, tenant-scoped, replay-protected messages before any agent-to-agent channel exists. |
-| ASI08:2026 - Cascading Failures | Keep provider circuit breakers, SLA observability, outbox pacing, rollback paths, and incident workflows connected. |
+| ASI08:2026 - Cascading Failures | Keep provider circuit breakers, bounded provider failover attempts, SLA observability, outbox pacing, rollback paths, and incident workflows connected. |
 | ASI09:2026 - Human-Agent Trust Exploitation | Keep teacher/admin review, clear provenance, no hidden autonomy, and safe UX copy for AI-generated decisions. |
-| ASI10:2026 - Rogue Agents | Require kill switches, model policy rollback, credential disablement, audit trails, and no autonomous privileged execution. |
+| ASI10:2026 - Rogue Agents | Require kill switches, AI evaluation regression evidence, model policy rollback, credential disablement, audit trails, and no autonomous privileged execution. |
 
 ### OWASP Top 10 CI/CD Security Risks
 
@@ -209,7 +211,7 @@ gate before implementation proceeds.
 
 ## Next Enterprise Backlog
 
-- Backend: add AI evaluation regression harnesses, provider failover policy, and production incident playbooks for AI operations.
+- Backend: archive AI evaluation regression and provider failover evidence into PostgreSQL operational records for procurement and incident review.
 - Web frontend: harden enterprise operations screens for loading/error/empty
   states, accessibility, sensitive-data redaction, and admin workflow review.
 - Mobile: add mobile-specific secure storage policy, production auth flow tests,

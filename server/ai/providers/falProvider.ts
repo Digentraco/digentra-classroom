@@ -91,6 +91,7 @@ export function createFalProviderAdapter(options: {
 
   return {
     providerKey: "fal",
+    supportedModalities: ["image", "video", "audio", "multimodal"],
     async submit(request: AiProviderRequest): Promise<AiProviderSubmission> {
       try {
         const response = await withAiProviderResilience({

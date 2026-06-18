@@ -77,6 +77,14 @@ export const ENTERPRISE_API_ENDPOINTS = [
   {
     "clientReferenceCount": 1,
     "method": "GET",
+    "operationId": "getApiEnterpriseAiEvaluationRegressions",
+    "path": "/api/enterprise/ai/evaluation-regressions",
+    "source": "server/api/enterpriseAiRoutes.ts",
+    "tag": "AI Operations"
+  },
+  {
+    "clientReferenceCount": 1,
+    "method": "GET",
     "operationId": "getApiEnterpriseAiJobs",
     "path": "/api/enterprise/ai/jobs",
     "source": "server/api/enterpriseAiRoutes.ts",

@@ -42,6 +42,7 @@ export interface AiProviderResult {
 
 export interface AiProviderAdapter {
   providerKey: AiProviderKey;
+  supportedModalities?: AiModality[];
   result(modelId: string, externalRequestId: string): Promise<AiProviderResult>;
   status(modelId: string, externalRequestId: string): Promise<AiProviderStatus>;
   submit(request: AiProviderRequest): Promise<AiProviderSubmission>;

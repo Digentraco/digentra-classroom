@@ -110,6 +110,54 @@ export interface EnterpriseAiProviderObservabilityReport {
   windowHours: number;
 }
 
+export type EnterpriseAiEvaluationRegressionStatus = "passed" | "warning" | "failed";
+
+export interface EnterpriseAiEvaluationRegressionCase {
+  actualValue: number | string;
+  category:
+    | "coverage"
+    | "metadata"
+    | "policy"
+    | "provider"
+    | "review"
+    | "risk";
+  evidence: string;
+  expectedValue: number | string;
+  id: string;
+  recommendedAction?: string;
+  status: EnterpriseAiEvaluationRegressionStatus;
+  title: string;
+}
+
+export interface EnterpriseAiEvaluationRegressionReport {
+  cases: EnterpriseAiEvaluationRegressionCase[];
+  failed: number;
+  generatedAt: string;
+  passed: number;
+  recommendations: string[];
+  status: EnterpriseAiEvaluationRegressionStatus;
+  tenantId: string;
+  total: number;
+  warnings: number;
+}
+
+export interface EnterpriseAiProviderFailoverAttempt {
+  completedAt: string;
+  errorMessage?: string;
+  providerKey: EnterpriseAiProviderKey;
+  startedAt: string;
+  status: "failed" | "succeeded";
+}
+
+export interface EnterpriseAiProviderFailoverReport {
+  attempts: EnterpriseAiProviderFailoverAttempt[];
+  enabled: boolean;
+  explicitProviderRequested: boolean;
+  failoverUsed: boolean;
+  maxAttempts: number;
+  selectedProviderKey?: EnterpriseAiProviderKey;
+}
+
 export type EnterpriseMediaAssetStorageProvider = "r2" | "s3" | "local";
 export type EnterpriseMediaAssetStatus = "available" | "quarantined" | "deleted";
 

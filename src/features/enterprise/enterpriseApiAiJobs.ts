@@ -10,6 +10,7 @@ import type {
   EnterpriseAiJobModality,
   EnterpriseAiModelConfig,
   EnterpriseAiModelPolicyRollbackResult,
+  EnterpriseAiEvaluationRegressionReport,
   EnterpriseAiProviderObservabilityReport,
   EnterpriseAiProviderCredential,
   EnterpriseAiProviderKey,
@@ -171,6 +172,15 @@ export async function getEnterpriseAiProviderObservability(input: {
   );
 
   return parseEnterpriseResponse<EnterpriseAiProviderObservabilityReport>(response, "observability");
+}
+
+export async function getEnterpriseAiEvaluationRegressionReport(): Promise<EnterpriseAiEvaluationRegressionReport> {
+  const baseUrl = assertEnterpriseAiApiBaseUrl();
+  const response = await enterpriseFetch(`${baseUrl}/api/enterprise/ai/evaluation-regressions`, {
+    headers: enterpriseHeaders()
+  });
+
+  return parseEnterpriseResponse<EnterpriseAiEvaluationRegressionReport>(response, "report");
 }
 
 export async function listEnterpriseAiPolicyDecisions(input: {
