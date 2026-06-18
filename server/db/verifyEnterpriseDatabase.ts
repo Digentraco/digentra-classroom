@@ -266,6 +266,7 @@ const databaseOperationsRunbook = {
       "policy-decision-integrity-postgres",
       "integration-integrity-postgres",
       "identity-access-lifecycle-integrity-postgres",
+      "roster-classroom-lifecycle-integrity-postgres",
       "session-lifecycle-integrity-postgres",
       "ai-model-config-integrity-postgres",
       "ai-provider-credential-integrity-postgres",
@@ -2078,6 +2079,142 @@ async function checkIdentityAccessLifecycleIntegrityContract(
   });
 }
 
+async function checkRosterClassroomLifecycleIntegrityContract(
+  migrations: MigrationFile[]
+): Promise<ReadinessCheck> {
+  const migrationNames = migrations.map((migration) => migration.name);
+  const combinedMigrationSql = migrations.map((migration) => migration.upSql).join("\n");
+  const [
+    identityWritesSource,
+    operationalRecordsSource,
+    readModelSource,
+    deploymentDocSource,
+    postgresFoundationSource
+  ] = await Promise.all([
+    fs.readFile(enterprisePostgresIdentityWritesPath, "utf8"),
+    fs.readFile(operationalRecordsPath, "utf8"),
+    fs.readFile(enterprisePostgresReadModelsPath, "utf8"),
+    fs.readFile(deploymentDocPath, "utf8"),
+    fs.readFile(enterprisePostgresFoundationPath, "utf8")
+  ]);
+  const requiredMigrationNames = [
+    "002_identity_roster_extensions.sql",
+    "005_operational_records.sql",
+    "041_validate_roster_classroom_lifecycle_integrity.sql"
+  ];
+  const requiredMigrationFragments = [
+    "enterprise_classrooms_identity_payload_check",
+    "btrim(name) <> ''",
+    "btrim(grade_level) <> ''",
+    "jsonb_typeof(subject_focus) = 'array'",
+    "jsonb_typeof(metadata) = 'object'",
+    "enterprise_classrooms_lifecycle_timestamp_check",
+    "updated_at >= created_at",
+    "deleted_at >= created_at",
+    "enterprise_operational_records_roster_lifecycle_payload_check",
+    "record_type NOT IN",
+    "'roster_import_run'",
+    "'roster_sync_job'",
+    "'roster_sync_run'",
+    "'roster_import_issue'",
+    "external_key = payload->>'id'",
+    "status = payload->>'status'",
+    "payload->>'source' IN ('csv', 'sis', 'manual')",
+    "payload->>'frequency' IN ('manual', 'hourly', 'daily', 'weekly')",
+    "payload->>'issueCount' ~ '^[0-9]+$'",
+    "payload->'issue'->>'level' IN ('warning', 'error')",
+    "payload ?| ARRAY",
+    "'clientSecret'",
+    "'tokenPreview'",
+    "VALIDATE CONSTRAINT enterprise_operational_records_roster_lifecycle_payload_check"
+  ];
+  const requiredIdentityWriterFragments = [
+    "async function syncClassrooms",
+    "INSERT INTO enterprise_classrooms",
+    "json(classroom.subjectFocus)",
+    "json({",
+    "legacyId: classroom.id",
+    "await syncClassrooms(client, tenantId, snapshot.classrooms)"
+  ];
+  const requiredOperationalRecordFragments = [
+    "{ field: \"rosterImportIssueQueue\", recordType: \"roster_import_issue\" }",
+    "{ field: \"rosterImportRuns\", recordType: \"roster_import_run\" }",
+    "{ field: \"rosterSyncJobs\", recordType: \"roster_sync_job\" }",
+    "{ field: \"rosterSyncRuns\", recordType: \"roster_sync_run\" }",
+    "statusForRecord(input.payload)",
+    "operationalRecordPayloadDigest(input.payload)"
+  ];
+  const requiredReadModelFragments = [
+    "\"enterprise_classrooms\"",
+    "async function readClassrooms",
+    "classrooms.subject_focus",
+    "WHERE classrooms.tenant_id = $1 AND classrooms.deleted_at IS NULL",
+    "classrooms: classroomRows.map((row) => mapClassroom(row, tenantRow.external_key))"
+  ];
+  const requiredDocFragments = [
+    "enterprise_classrooms_identity_payload_check",
+    "enterprise_operational_records_roster_lifecycle_payload_check",
+    "roster-classroom-lifecycle-integrity-postgres"
+  ];
+  const missingMigrationNames = requiredMigrationNames.filter(
+    (name) => !migrationNames.includes(name)
+  );
+  const missingMigrationFragments = requiredMigrationFragments.filter(
+    (fragment) => !combinedMigrationSql.includes(fragment)
+  );
+  const missingIdentityWriterFragments = requiredIdentityWriterFragments.filter(
+    (fragment) => !identityWritesSource.includes(fragment)
+  );
+  const missingOperationalRecordFragments = requiredOperationalRecordFragments.filter(
+    (fragment) => !operationalRecordsSource.includes(fragment)
+  );
+  const missingReadModelFragments = requiredReadModelFragments.filter(
+    (fragment) => !readModelSource.includes(fragment)
+  );
+  const missingDocFragments = requiredDocFragments.filter(
+    (fragment) =>
+      !deploymentDocSource.includes(fragment) && !postgresFoundationSource.includes(fragment)
+  );
+
+  if (
+    missingMigrationNames.length ||
+    missingMigrationFragments.length ||
+    missingIdentityWriterFragments.length ||
+    missingOperationalRecordFragments.length ||
+    missingReadModelFragments.length ||
+    missingDocFragments.length
+  ) {
+    return failed("roster-classroom-lifecycle-integrity-contract", {
+      missingDocFragments,
+      missingIdentityWriterFragments,
+      missingMigrationFragments,
+      missingMigrationNames,
+      missingOperationalRecordFragments,
+      missingReadModelFragments
+    });
+  }
+
+  return passed("roster-classroom-lifecycle-integrity-contract", {
+    constraints: [
+      "enterprise_classrooms_identity_payload_check",
+      "enterprise_classrooms_lifecycle_timestamp_check",
+      "enterprise_operational_records_roster_lifecycle_payload_check"
+    ],
+    liveGate: "roster-classroom-lifecycle-integrity-postgres",
+    migration: "041_validate_roster_classroom_lifecycle_integrity.sql",
+    recordTypes: [
+      "roster_import_issue",
+      "roster_import_run",
+      "roster_sync_job",
+      "roster_sync_run"
+    ],
+    tables: [
+      "enterprise_classrooms",
+      "enterprise_operational_records"
+    ]
+  });
+}
+
 async function checkSessionLifecycleIntegrityContract(
   migrations: MigrationFile[]
 ): Promise<ReadinessCheck> {
@@ -2984,6 +3121,7 @@ export async function buildStaticDatabaseReadiness(): Promise<StaticDatabaseRead
       await checkPolicyDecisionIntegrityContract(migrations),
       await checkIntegrationIntegrityContract(migrations),
       await checkIdentityAccessLifecycleIntegrityContract(migrations),
+      await checkRosterClassroomLifecycleIntegrityContract(migrations),
       await checkSessionLifecycleIntegrityContract(migrations),
       await checkAiModelConfigIntegrityContract(migrations),
       await checkAiProviderCredentialIntegrityContract(migrations),
@@ -6743,6 +6881,459 @@ async function checkIdentityAccessLifecycleIntegrityPostgres(): Promise<Readines
   });
 }
 
+const rosterClassroomLifecycleIntegrityConstraintNames = [
+  "enterprise_classrooms_identity_payload_check",
+  "enterprise_classrooms_lifecycle_timestamp_check",
+  "enterprise_operational_records_roster_lifecycle_payload_check"
+] as const;
+
+async function expectClassroomInvalidStateBlocked(input: {
+  classroomName: string;
+  client: PoolClient;
+  createdAt: string;
+  deletedAt: string | null;
+  externalKey: string | null;
+  gradeLevel: string;
+  metadata: unknown;
+  name: string;
+  subjectFocus: unknown;
+  tenantId: string;
+  updatedAt: string;
+}): Promise<{ blocked: boolean; error?: string; name: string }> {
+  const savepoint = `classroom_invalid_${input.name}`;
+  await input.client.query(`SAVEPOINT ${savepoint}`);
+
+  try {
+    await input.client.query(
+      `
+        INSERT INTO enterprise_classrooms (
+          id, tenant_id, external_key, name, grade_level, student_count,
+          subject_focus, status, metadata, created_at, updated_at, deleted_at
+        )
+        VALUES (
+          $1, $2, $3, $4, $5, 0, $6::JSONB, 'active', $7::JSONB,
+          $8::TIMESTAMPTZ, $9::TIMESTAMPTZ, $10::TIMESTAMPTZ
+        )
+      `,
+      [
+        randomUuid(),
+        input.tenantId,
+        input.externalKey,
+        input.classroomName,
+        input.gradeLevel,
+        JSON.stringify(input.subjectFocus),
+        JSON.stringify(input.metadata),
+        input.createdAt,
+        input.updatedAt,
+        input.deletedAt
+      ]
+    );
+    await input.client.query(`ROLLBACK TO SAVEPOINT ${savepoint}`);
+
+    return { blocked: false, name: input.name };
+  } catch (error) {
+    const postgresErrorCode =
+      typeof error === "object" && error !== null && "code" in error
+        ? (error as { code?: string }).code
+        : undefined;
+    await input.client.query(`ROLLBACK TO SAVEPOINT ${savepoint}`);
+
+    return {
+      blocked: postgresErrorCode === "23514",
+      error: error instanceof Error ? error.message : String(error),
+      name: input.name
+    };
+  } finally {
+    await input.client.query(`RELEASE SAVEPOINT ${savepoint}`).catch(() => undefined);
+  }
+}
+
+async function expectRosterOperationalRecordInvalidStateBlocked(input: {
+  client: PoolClient;
+  externalKey: string;
+  name: string;
+  payload: Record<string, unknown>;
+  recordType: "roster_import_issue" | "roster_import_run" | "roster_sync_job" | "roster_sync_run";
+  status: string | null;
+  tenantId: string;
+}): Promise<{ blocked: boolean; error?: string; name: string }> {
+  const savepoint = `roster_op_invalid_${input.name}`;
+  await input.client.query(`SAVEPOINT ${savepoint}`);
+
+  try {
+    await input.client.query(
+      `
+        INSERT INTO enterprise_operational_records (
+          id, tenant_id, external_key, record_type, status, title, order_index,
+          payload, payload_sha256, payload_integrity_version
+        )
+        VALUES (
+          $1, $2, $3, $4, $5, 'Roster lifecycle verification', 0,
+          $6::JSONB, $7, $8
+        )
+      `,
+      [
+        randomUuid(),
+        input.tenantId,
+        input.externalKey,
+        input.recordType,
+        input.status,
+        JSON.stringify(input.payload),
+        operationalRecordPayloadDigest(input.payload),
+        operationalRecordPayloadIntegrityVersion
+      ]
+    );
+    await input.client.query(`ROLLBACK TO SAVEPOINT ${savepoint}`);
+
+    return { blocked: false, name: input.name };
+  } catch (error) {
+    const postgresErrorCode =
+      typeof error === "object" && error !== null && "code" in error
+        ? (error as { code?: string }).code
+        : undefined;
+    await input.client.query(`ROLLBACK TO SAVEPOINT ${savepoint}`);
+
+    return {
+      blocked: postgresErrorCode === "23514",
+      error: error instanceof Error ? error.message : String(error),
+      name: input.name
+    };
+  } finally {
+    await input.client.query(`RELEASE SAVEPOINT ${savepoint}`).catch(() => undefined);
+  }
+}
+
+function rosterImportSummaryFixture(): Record<string, number> {
+  return {
+    classroomsSkipped: 0,
+    classroomsToCreate: 1,
+    conflicts: 0,
+    errors: 0,
+    studentsSkipped: 0,
+    studentsToCreate: 0,
+    teachersSkipped: 0,
+    teachersToCreate: 1,
+    warnings: 0
+  };
+}
+
+async function checkRosterClassroomLifecycleIntegrityPostgres(): Promise<ReadinessCheck> {
+  return withPostgresClient(async (client) => {
+    await client.query("BEGIN");
+
+    try {
+      const result = await client.query<{
+        constraint_name: string;
+        constraint_type: string;
+        definition: string;
+        validated: boolean;
+      }>(
+        `
+          SELECT
+            con.conname AS constraint_name,
+            con.contype AS constraint_type,
+            pg_get_constraintdef(con.oid) AS definition,
+            con.convalidated AS validated
+          FROM pg_constraint con
+          JOIN pg_class rel ON rel.oid = con.conrelid
+          JOIN pg_namespace nsp ON nsp.oid = rel.relnamespace
+          WHERE nsp.nspname = 'public'
+            AND con.conname = ANY($1::TEXT[])
+          ORDER BY con.conname
+        `,
+        [rosterClassroomLifecycleIntegrityConstraintNames]
+      );
+      const rowsByName = new Map(result.rows.map((row) => [row.constraint_name, row]));
+      const missingConstraints = rosterClassroomLifecycleIntegrityConstraintNames.filter(
+        (name) => !rowsByName.has(name)
+      );
+      const unvalidatedConstraints = result.rows
+        .filter((row) => row.constraint_type !== "c" || !row.validated)
+        .map((row) => ({
+          constraintName: row.constraint_name,
+          constraintType: row.constraint_type,
+          validated: row.validated
+        }));
+      const missingDefinitionFragments = [
+        {
+          constraintName: "enterprise_classrooms_identity_payload_check",
+          fragment: "jsonb_typeof(subject_focus)"
+        },
+        {
+          constraintName: "enterprise_classrooms_lifecycle_timestamp_check",
+          fragment: "updated_at >= created_at"
+        },
+        {
+          constraintName: "enterprise_operational_records_roster_lifecycle_payload_check",
+          fragment: "roster_import_run"
+        },
+        {
+          constraintName: "enterprise_operational_records_roster_lifecycle_payload_check",
+          fragment: "roster_sync_job"
+        }
+      ].filter((requirement) => {
+        const row = rowsByName.get(requirement.constraintName);
+
+        return !row?.definition.includes(requirement.fragment);
+      });
+
+      if (
+        missingConstraints.length ||
+        unvalidatedConstraints.length ||
+        missingDefinitionFragments.length
+      ) {
+        return failed("roster-classroom-lifecycle-integrity-postgres", {
+          missingConstraints,
+          missingDefinitionFragments,
+          unvalidatedConstraints
+        });
+      }
+
+      const tenant = await readVerificationTenant(client);
+
+      if (!tenant) {
+        return failed("roster-classroom-lifecycle-integrity-postgres", {
+          reason: "No enterprise tenant was available after state import."
+        });
+      }
+
+      const createdAt = "2026-06-18T10:00:00.000Z";
+      const updatedAt = "2026-06-18T11:00:00.000Z";
+      const classroomBase = {
+        classroomName: "Verification Classroom",
+        client,
+        createdAt,
+        deletedAt: null,
+        externalKey: `classroom_verification_${randomUUID()}`,
+        gradeLevel: "Grade 5",
+        metadata: {
+          legacyId: "classroom_verification"
+        },
+        subjectFocus: ["math"],
+        tenantId: tenant.id,
+        updatedAt
+      };
+      const classroomInvalidCases = [
+        await expectClassroomInvalidStateBlocked({
+          ...classroomBase,
+          name: "blank_external_key",
+          externalKey: "   "
+        }),
+        await expectClassroomInvalidStateBlocked({
+          ...classroomBase,
+          name: "blank_classroom_name",
+          classroomName: "   "
+        }),
+        await expectClassroomInvalidStateBlocked({
+          ...classroomBase,
+          name: "blank_grade_level",
+          gradeLevel: "   "
+        }),
+        await expectClassroomInvalidStateBlocked({
+          ...classroomBase,
+          name: "subject_focus_not_array",
+          subjectFocus: {}
+        }),
+        await expectClassroomInvalidStateBlocked({
+          ...classroomBase,
+          name: "metadata_not_object",
+          metadata: []
+        }),
+        await expectClassroomInvalidStateBlocked({
+          ...classroomBase,
+          name: "updated_before_created",
+          updatedAt: "2026-06-18T09:59:59.000Z"
+        }),
+        await expectClassroomInvalidStateBlocked({
+          ...classroomBase,
+          name: "deleted_before_created",
+          deletedAt: "2026-06-18T09:59:59.000Z"
+        })
+      ];
+      const importRunId = `roster_import_run_verification_${randomUUID()}`;
+      const importRunMissingSummaryId = `roster_import_run_no_summary_${randomUUID()}`;
+      const syncJobId = `roster_sync_job_verification_${randomUUID()}`;
+      const syncRunId = `roster_sync_run_verification_${randomUUID()}`;
+      const issueId = `roster_import_issue_verification_${randomUUID()}`;
+      const baseImportRunPayload = {
+        createdAt,
+        id: importRunId,
+        issues: [],
+        mode: "apply",
+        requestedById: "verification_user",
+        requestedByName: "Verification User",
+        source: "csv",
+        status: "applied",
+        summary: rosterImportSummaryFixture(),
+        tenantId: tenant.external_key
+      };
+      const operationalInvalidCases = [
+        await expectRosterOperationalRecordInvalidStateBlocked({
+          client,
+          externalKey: `mismatched_${importRunId}`,
+          name: "roster_external_key_mismatch",
+          payload: baseImportRunPayload,
+          recordType: "roster_import_run",
+          status: "applied",
+          tenantId: tenant.id
+        }),
+        await expectRosterOperationalRecordInvalidStateBlocked({
+          client,
+          externalKey: importRunId,
+          name: "roster_status_mismatch",
+          payload: baseImportRunPayload,
+          recordType: "roster_import_run",
+          status: "blocked",
+          tenantId: tenant.id
+        }),
+        await expectRosterOperationalRecordInvalidStateBlocked({
+          client,
+          externalKey: importRunMissingSummaryId,
+          name: "roster_import_missing_summary",
+          payload: {
+            ...baseImportRunPayload,
+            id: importRunMissingSummaryId,
+            summary: undefined
+          },
+          recordType: "roster_import_run",
+          status: "applied",
+          tenantId: tenant.id
+        }),
+        await expectRosterOperationalRecordInvalidStateBlocked({
+          client,
+          externalKey: importRunId,
+          name: "roster_import_secret_payload",
+          payload: {
+            ...baseImportRunPayload,
+            apiKey: "should-not-persist"
+          },
+          recordType: "roster_import_run",
+          status: "applied",
+          tenantId: tenant.id
+        }),
+        await expectRosterOperationalRecordInvalidStateBlocked({
+          client,
+          externalKey: syncJobId,
+          name: "roster_sync_job_manual_source",
+          payload: {
+            enabled: true,
+            frequency: "daily",
+            id: syncJobId,
+            mode: "apply",
+            providerName: "Verification SIS",
+            samplePayload: {},
+            source: "manual",
+            status: "scheduled",
+            tenantId: tenant.external_key,
+            updatedAt
+          },
+          recordType: "roster_sync_job",
+          status: "scheduled",
+          tenantId: tenant.id
+        }),
+        await expectRosterOperationalRecordInvalidStateBlocked({
+          client,
+          externalKey: syncRunId,
+          name: "roster_sync_run_bad_issue_count",
+          payload: {
+            completedAt: updatedAt,
+            id: syncRunId,
+            issueCount: "many",
+            jobId: syncJobId,
+            mode: "apply",
+            providerName: "Verification SIS",
+            source: "sis",
+            startedAt: createdAt,
+            status: "failed",
+            summary: rosterImportSummaryFixture(),
+            tenantId: tenant.external_key
+          },
+          recordType: "roster_sync_run",
+          status: "failed",
+          tenantId: tenant.id
+        }),
+        await expectRosterOperationalRecordInvalidStateBlocked({
+          client,
+          externalKey: issueId,
+          name: "roster_issue_invalid_level",
+          payload: {
+            createdAt,
+            id: issueId,
+            importRunId,
+            issue: {
+              level: "critical",
+              message: "Verification issue",
+              rowIndex: 0,
+              rowType: "student"
+            },
+            status: "open",
+            tenantId: tenant.external_key
+          },
+          recordType: "roster_import_issue",
+          status: "open",
+          tenantId: tenant.id
+        }),
+        await expectRosterOperationalRecordInvalidStateBlocked({
+          client,
+          externalKey: issueId,
+          name: "roster_issue_resolved_without_evidence",
+          payload: {
+            createdAt,
+            id: issueId,
+            importRunId,
+            issue: {
+              level: "error",
+              message: "Verification issue",
+              rowIndex: 0,
+              rowType: "student"
+            },
+            status: "resolved",
+            tenantId: tenant.external_key
+          },
+          recordType: "roster_import_issue",
+          status: "resolved",
+          tenantId: tenant.id
+        })
+      ];
+      const invalidCases = [
+        ...classroomInvalidCases,
+        ...operationalInvalidCases
+      ];
+      const unblockedInvalidCases = invalidCases.filter((invalidCase) => !invalidCase.blocked);
+
+      if (unblockedInvalidCases.length) {
+        return failed("roster-classroom-lifecycle-integrity-postgres", {
+          invalidCases
+        });
+      }
+
+      return passed("roster-classroom-lifecycle-integrity-postgres", {
+        constraints: [...rosterClassroomLifecycleIntegrityConstraintNames],
+        convalidated: true,
+        invalidCasesBlocked: invalidCases.map((invalidCase) => invalidCase.name),
+        recordTypes: [
+          "roster_import_issue",
+          "roster_import_run",
+          "roster_sync_job",
+          "roster_sync_run"
+        ],
+        rollbackOnly: true,
+        tables: [
+          "enterprise_classrooms",
+          "enterprise_operational_records"
+        ],
+        tenantExternalKey: tenant.external_key
+      });
+    } catch (error) {
+      return failed("roster-classroom-lifecycle-integrity-postgres", {
+        error: error instanceof Error ? error.message : String(error)
+      });
+    } finally {
+      await client.query("ROLLBACK").catch(() => undefined);
+    }
+  });
+}
+
 const sessionLifecycleIntegrityConstraintNames = [
   "enterprise_sessions_identity_present_check",
   "enterprise_sessions_time_order_check",
@@ -9124,6 +9715,7 @@ async function buildLiveDatabaseReadiness(
       checks.push(await checkPolicyDecisionIntegrityPostgres());
       checks.push(await checkIntegrationIntegrityPostgres());
       checks.push(await checkIdentityAccessLifecycleIntegrityPostgres());
+      checks.push(await checkRosterClassroomLifecycleIntegrityPostgres());
       checks.push(await checkSessionLifecycleIntegrityPostgres());
       checks.push(await checkAiModelConfigIntegrityPostgres());
       checks.push(await checkAiProviderCredentialIntegrityPostgres());

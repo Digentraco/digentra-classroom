@@ -118,6 +118,17 @@ PostgreSQL as the authoritative system of record.
   `enterprise_access_reviews_review_evidence_check`; the
   `identity-access-lifecycle-integrity-postgres` live gate proves malformed
   role grant, invitation, and access review rows are rejected before promotion.
+- Roster/classroom lifecycle ledgers must keep classroom identity fields
+  non-empty, JSON shapes bounded, lifecycle timestamps monotonic, and roster
+  import/sync operational records aligned to payload identity/status evidence
+  without persisted secrets. Migration
+  `041_validate_roster_classroom_lifecycle_integrity.sql` validates
+  `enterprise_classrooms_identity_payload_check`,
+  `enterprise_classrooms_lifecycle_timestamp_check`, and
+  `enterprise_operational_records_roster_lifecycle_payload_check`; the
+  `roster-classroom-lifecycle-integrity-postgres` live gate proves malformed
+  classroom, roster import, roster sync, and roster issue rows are rejected
+  before promotion.
 - AI job webhook URLs and AI outbox webhook delivery must pass the backend
   outbound integration allowlist. Production uses DNS-only
   `ENTERPRISE_INTEGRATION_ALLOWED_HOSTS`, rejects local/IP literal/non-HTTPS

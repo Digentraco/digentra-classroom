@@ -249,11 +249,11 @@ The completion gate checks migration ordering, reversible migration files,
 checksum and dirty-state failure behavior, row-level-security coverage,
 production role bootstrap, CI production-role profile wiring, logical backup,
 logical restore drill, operations evidence archival, data governance lifecycle
-coverage, transient data retention, critical tenant-query performance,
-PostgreSQL read-model coverage, runtime database readiness drift coverage,
-production readiness response redaction, CI database operations evidence
-redaction, database operations evidence redaction, CI PostgreSQL service wiring,
-and the live release path behind
+coverage, roster/classroom lifecycle evidence, transient data retention,
+critical tenant-query performance, PostgreSQL read-model coverage, runtime
+database readiness drift coverage, production readiness response redaction, CI
+database operations evidence redaction, database operations evidence redaction,
+CI PostgreSQL service wiring, and the live release path behind
 `npm run verify:enterprise:postgres`.
 
 ## Database Promotion Evidence Gate
