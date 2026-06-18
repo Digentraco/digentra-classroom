@@ -67,6 +67,7 @@ protocol before selecting the next enterprise slice:
 
 | Commit / slice | Area | Enterprise control added |
 | --- | --- | --- |
+| `bf8c37d` | Database projection atomicity runbook | Recorded the PostgreSQL projection atomicity runbook guidance so cold-context resumes preserve the single-transaction projection rule alongside the security baseline ledger. |
 | `c641964` | Database projection atomicity | Made nested PostgreSQL transaction helpers reuse the active transaction client and wrapped composite identity, governance, learning, generated-resource, and operational projections as one unit of work so failed downstream writes roll back instead of leaving partial read models; added unit and completion-contract coverage. |
 | `ecceea2` | Database authority completion contract | Extended the database completion gate so PostgreSQL authority is proven end-to-end: runtime production guard coverage, file-state store guard coverage, unit tests for both, and documentation that mirror paths are only transition import/sync bridges rather than a production source of truth. |
 | `563a81b` | Database package authority gates | Updated the packaged PostgreSQL enterprise gates so unit tests stay isolated with `ENTERPRISE_STATE_BACKEND=file` while the readiness phase explicitly runs with `ENTERPRISE_STATE_BACKEND=postgres`; completion and promotion evidence contracts now verify the packaged command carries the authority boundary itself. |
