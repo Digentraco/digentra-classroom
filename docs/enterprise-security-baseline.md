@@ -116,7 +116,7 @@ protocol before selecting the next enterprise slice:
 | `b9b608a` | Web cross-workflow resilience sweep | Added responsive, keyboard, and network failure E2E coverage across Assignment Management, Data Governance, Reports, and Billing enterprise journeys. |
 | `75948c9` | Web role journey coverage | Added launch owner, teacher, school admin, and district admin E2E journey coverage with route, API, and screenshot-backed evidence. |
 | `e6e04e5` | Web session, tenant, and long-running operation resilience | Added E2E coverage for session recovery, tenant-scoped workspace switching, and long-running admin operation loading/completion states. |
-| `pending` | Web auth denial and operation cancellation hardening | Added cross-tenant denial UX, expired-session auth handoff, and long-running cancellation affordance coverage. |
+| `72ced2e` | Web auth denial and operation cancellation hardening | Added cross-tenant denial UX, expired-session auth handoff, and long-running cancellation affordance coverage. |
 
 ## Release Gates
 
