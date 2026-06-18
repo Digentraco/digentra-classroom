@@ -74,7 +74,7 @@ ledger because they are ignored build artifacts.
 | `8c0ae7e` | Backend provider resilience | Added `AI_PROVIDER_TIMEOUT_MS`, provider timeout, circuit-breaker, response redaction, repository error redaction, production env checks, and a release gate for OpenAI/fal.ai adapters. |
 | `52071ff` | Backend provider observability | Added provider SLA observability, cost anomaly alerts, model policy rollback controls, shared web/mobile client contracts, and a release gate for AI operations. |
 | `c793e7c` | Backend AI eval failover | Added AI evaluation regression reports, provider failover policy, failover ledger reassignment, AI incident playbook steps, shared web/mobile client contracts, and a release gate for AI operations. |
-| `pending` | Backend AI ops evidence archive | Added AI operations evidence archival into PostgreSQL operational records for AI evaluation regression, provider failover, provider observability, procurement review, and incident response. |
+| `35e54e2` | Backend AI ops evidence archive | Added AI operations evidence archival into PostgreSQL operational records for AI evaluation regression, provider failover, provider observability, procurement review, and incident response. |
 
 ## Release Gates
 
