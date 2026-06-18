@@ -10527,7 +10527,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 0,
           "file": "server/api/generate-resource.ts",
-          "line": 48,
+          "line": 46,
           "serverOnlyReason": "Operations probe consumed by infrastructure, not web/mobile clients."
         }
       }
@@ -10595,7 +10595,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 0,
           "file": "server/api/generate-resource.ts",
-          "line": 52,
+          "line": 50,
           "serverOnlyReason": "Operations probe consumed by infrastructure, not web/mobile clients."
         }
       }
@@ -10663,7 +10663,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 0,
           "file": "server/api/generate-resource.ts",
-          "line": 65,
+          "line": 63,
           "serverOnlyReason": "Operations probe consumed by infrastructure, not web/mobile clients."
         }
       }

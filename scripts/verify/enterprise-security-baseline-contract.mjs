@@ -68,6 +68,7 @@ const docRequiredTokens = [
   "out-of-scope trigger",
   "Database and data plane",
   "Database runtime readiness",
+  "Database readiness response redaction",
   "Backend and AI operations",
   "Backend integration allowlist",
   "Backend provider resilience",

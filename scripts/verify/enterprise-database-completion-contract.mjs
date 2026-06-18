@@ -19,6 +19,8 @@ const requiredFiles = [
   "server/db/production-role-bootstrap.sql",
   "server/db/databaseReadiness.ts",
   "server/db/databaseReadiness.test.ts",
+  "server/api/readinessResponse.ts",
+  "server/api/readinessResponse.test.ts",
   "server/db/verifyEnterpriseDatabase.ts",
   "server/db/verifyEnterpriseDatabase.test.ts",
   "scripts/db/create-logical-backup.mjs",
@@ -92,6 +94,51 @@ const sourceContracts = [
           "fails closed when runtime evidence shows migration drift",
           "missing-tenant-scoped-tables",
           "tenant-table-policy-missing"
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/api/readinessResponse.ts",
+    title: "Production readiness responses redact database internals",
+    checks: [
+      {
+        name: "runtime-database-readiness-response-redaction",
+        tokens: [
+          "sanitizeReadinessCheckForResponse",
+          "sanitizeReadinessChecksForResponse",
+          "Database readiness details are redacted in production.",
+          "missingPolicyTableCount",
+          "missingRlsTableCount",
+          "statementTimeoutConfigured"
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/api/readinessResponse.test.ts",
+    title: "Production readiness response redaction has unit coverage",
+    checks: [
+      {
+        name: "runtime-database-readiness-redaction-test-coverage",
+        tokens: [
+          "redacts database internals from production readiness responses",
+          "not.toContain(\"enterprise_assignments\")",
+          "not.toContain(\"digentra_classroom_prod\")",
+          "Database readiness details are redacted in production."
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/api/generate-resource.ts",
+    title: "Runtime endpoints use sanitized readiness checks",
+    checks: [
+      {
+        name: "runtime-endpoints-use-sanitized-database-readiness",
+        tokens: [
+          "sanitizeReadinessCheckForResponse(database, runtimeConfig.isProduction)",
+          "sanitizeReadinessChecksForResponse(checks, runtimeConfig.isProduction)"
         ]
       }
     ]
@@ -231,6 +278,7 @@ const sourceContracts = [
           "AI operations evidence archival",
           "transient data retention",
           "runtime database readiness",
+          "production readiness response redaction",
           "production role bootstrap"
         ]
       }

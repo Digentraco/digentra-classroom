@@ -36,6 +36,9 @@ in normal PostgreSQL first.
 - Runtime `/ready` database readiness checks PostgreSQL migration count,
   dirty migration history, tenant-scoped RLS/policy posture, pool saturation,
   and statement-timeout posture before reporting the API ready.
+- Production `/ready` and `/metrics` responses redact database names, runtime
+  role names, raw database errors, and tenant table names while preserving
+  failure codes and posture counts for operations.
 - Local logical backup export is created with `npm run db:backup`.
 - Encrypted logical backup export is created with `npm run db:backup:encrypted`.
 - Logical backup restore drill is run with `npm run db:restore-drill`.
@@ -113,6 +116,10 @@ in normal PostgreSQL first.
   `server/db/databaseReadiness.ts` must fail closed when `/ready` observes
   pending or dirty migrations, missing tenant-scoped tables, disabled RLS,
   missing policies, pool saturation, or disabled statement timeout.
+- `npm run db:verify` also enforces production readiness response redaction:
+  `/ready` and `/metrics` must keep database drift evidence useful without
+  exposing database identifiers, runtime role names, tenant table names, or raw
+  PostgreSQL error text.
 - `npm run db:verify` enforces the database operations runbook contract:
   PostgreSQL backups must support a 15-minute RPO target, a 30-minute RTO
   target, monthly restore drills, immutable migration checksums, and a
@@ -196,8 +203,8 @@ checksum and dirty-state failure behavior, row-level-security coverage,
 production role bootstrap, logical backup, logical restore drill, operations
 evidence archival, data governance lifecycle coverage, transient data retention,
 critical tenant-query performance, PostgreSQL read-model coverage, runtime
-database readiness drift coverage, CI PostgreSQL service wiring, and the live
-release path behind
+database readiness drift coverage, production readiness response redaction, CI
+PostgreSQL service wiring, and the live release path behind
 `npm run verify:enterprise:postgres`.
 
 ## Backup, Restore, and Rollback Runbook

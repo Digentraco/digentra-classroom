@@ -11,6 +11,10 @@ generates an `api_` id and uses it for logs, errors, readiness, and metrics.
   limiting, observability, enterprise state, and database posture.
 - `GET /metrics` returns process-local HTTP counters, latency snapshots, and
   database pool readiness.
+- In production, `/ready` and `/metrics` redact database internals from the
+  response: database names, runtime role names, raw database errors, and tenant
+  table names are replaced with counts, status codes, failure codes, and
+  timeout posture.
 
 ## Request Logging
 
@@ -20,10 +24,11 @@ and user id. Test runs suppress request logs with `NODE_ENV=test`.
 
 ## Database Visibility
 
-Readiness and metrics expose database status without leaking credentials:
-configured/initialized state, pool counts, connection check latency, and
-whether the runtime intentionally skips Postgres because `DATABASE_URL` is not
-set.
+Readiness and metrics expose database status without leaking credentials or
+internal schema identifiers: configured/initialized state, pool status,
+connection check latency, failure codes, migration counts, tenant RLS/policy
+counts, and whether the runtime intentionally skips Postgres because
+`DATABASE_URL` is not set.
 
 Use `npm run db:verify:live` for deeper live checks: migration status, RLS
 catalog coverage, production runtime role contract, rollback-only tenant

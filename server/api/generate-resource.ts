@@ -8,6 +8,11 @@ import {
   getHttpMetricsSnapshot
 } from "../observability/httpMetrics";
 import { buildDatabaseReadinessCheck } from "../db/databaseReadiness";
+import {
+  sanitizeReadinessCheckForResponse,
+  sanitizeReadinessChecksForResponse,
+  type ReadinessCheck
+} from "./readinessResponse";
 
 import { registerEnterpriseDataGovernanceRoutes } from "./enterpriseDataGovernanceRoutes";
 import { registerEnterpriseGovernanceRoutes } from "./enterpriseGovernanceRoutes";
@@ -24,13 +29,6 @@ import { getEnterpriseSnapshot } from "../enterprise/enterpriseRepository";
 const runtimeConfig = loadRuntimeConfig();
 const app = express();
 const port = runtimeConfig.port;
-
-interface ReadinessCheck {
-  details?: unknown;
-  name: string;
-  required: boolean;
-  status: "fail" | "pass" | "skip";
-}
 
 app.use(createSecurityHeadersMiddleware(runtimeConfig));
 app.use(createRequestObservabilityMiddleware());
@@ -58,7 +56,7 @@ app.get("/metrics", async (_request: Request, response: Response) => {
     version: process.env.npm_package_version || "0.1.0",
     generatedAt: new Date().toISOString(),
     http: getHttpMetricsSnapshot(),
-    database
+    database: sanitizeReadinessCheckForResponse(database, runtimeConfig.isProduction)
   });
 });
 
@@ -103,7 +101,7 @@ app.get("/ready", async (_request: Request, response: Response) => {
       service: "digentra-classroom-api",
       environment: runtimeConfig.isProduction ? "production" : "development",
       generatedAt: new Date().toISOString(),
-      checks,
+      checks: sanitizeReadinessChecksForResponse(checks, runtimeConfig.isProduction),
       error: runtimeConfig.isProduction
         ? "Enterprise state is unavailable."
         : error instanceof Error
@@ -121,7 +119,7 @@ app.get("/ready", async (_request: Request, response: Response) => {
     version: process.env.npm_package_version || "0.1.0",
     environment: runtimeConfig.isProduction ? "production" : "development",
     generatedAt: new Date().toISOString(),
-    checks
+    checks: sanitizeReadinessChecksForResponse(checks, runtimeConfig.isProduction)
   });
 });
 
