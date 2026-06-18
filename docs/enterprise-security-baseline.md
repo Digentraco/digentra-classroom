@@ -122,6 +122,7 @@ protocol before selecting the next enterprise slice:
 | `69279dd` | Web SSO callback account persistence | Added production IdP callback and error screens plus multi-tenant account picker persistence. |
 | `1beec7b` | Web SSO step-up access review handoff | Added production IdP step-up/MFA recovery states and account access review handoff coverage. |
 | `a94c361` | Web IdP device trust access review evidence | Added IdP device-trust and session re-auth policy evidence plus access review evidence export handoff coverage. |
+| `pending` | Web session risk device revocation queue | Added production session risk scoring, device revocation queue, and IdP policy exception review coverage. |
 
 ## Release Gates
 
@@ -282,9 +283,10 @@ gate before implementation proceeds.
 
 ## Next Enterprise Backlog
 
-- Web frontend: after IdP device-trust/session re-auth policy and access
-  review evidence export handoff, continue production session risk scoring,
-  device revocation queue, and IdP policy exception review.
+- Web frontend: after production session risk scoring, device revocation queue,
+  and IdP policy exception review, continue privileged session anomaly
+  notifications, policy exception approval workflow, and mobile parity for
+  high-risk session recovery.
 - Mobile: after local hardening, add real App Store Connect and Play Console
   promotion evidence once store accounts, signing owners, and production bundle
   targets are fixed.

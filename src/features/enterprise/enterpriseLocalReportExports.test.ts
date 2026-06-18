@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { enterpriseSnapshot } from "./mockEnterpriseData";
 import { buildLocalUsageReport } from "./enterpriseLocalReports";
 import { buildLocalEnterpriseRiskRegister } from "./enterpriseLocalRiskRegister";
+import { buildEnterpriseDeviceRevocationQueue } from "./enterpriseSessionSecurityPolicy";
 import {
   LocalReportExportBuilders,
   runLocalReportExport
@@ -266,7 +267,12 @@ describe("enterprise local report exports", () => {
         completedAt: now
       }
     ];
-    const expectedRecordCount = 1 + 1 + 2 + 1;
+    const expectedRecordCount =
+      1 +
+      1 +
+      2 +
+      buildEnterpriseDeviceRevocationQueue(initialSnapshot.sessions).length +
+      1;
 
     const result = runLocalReportExport({
       input: {

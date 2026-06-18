@@ -523,6 +523,8 @@ async function runProductionSsoStepUpAndAccessReviewHandoff(browser, origin) {
       "IdP gated",
       "Request req_access_review",
       "Device Trust & Re-auth Policy",
+      "Session Risk & Device Revocation Queue",
+      "IdP policy exception review",
       "Export Access Review Evidence",
       "Access Review",
       "Create Review",
@@ -553,7 +555,7 @@ async function runProductionSsoStepUpAndAccessReviewHandoff(browser, origin) {
     await exportButton.click();
     await exportResponsePromise;
     await waitForBodyText(page, [
-      "Access review evidence export was created with device trust and re-auth policy evidence."
+      "Access review evidence export was created with session risk, device trust, and re-auth policy evidence."
     ]);
     await waitForResponseMatch(
       telemetry.responses,

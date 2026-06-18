@@ -59,6 +59,8 @@ const sourceContracts = [
           "SSO account access review handoff",
           "access review handoff session-backed snapshot",
           "Device Trust & Re-auth Policy",
+          "Session Risk & Device Revocation Queue",
+          "IdP policy exception review",
           "Export Access Review Evidence",
           "access_review_evidence",
           "access review evidence export handoff",
@@ -230,10 +232,14 @@ const sourceContracts = [
           "Review account assignment, privileged roles, active sessions, and open findings",
           "Request evidence pending",
           "enterpriseSessionSecuritySummary",
+          "buildEnterpriseDeviceRevocationQueue",
           "Device Trust & Re-auth Policy",
+          "Session Risk & Device Revocation Queue",
+          "IdP policy exception review",
+          "Review device revoke for",
           "Export Access Review Evidence",
           "access_review_evidence",
-          "Access review evidence export was created with device trust and re-auth policy evidence."
+          "Access review evidence export was created with session risk, device trust, and re-auth policy evidence."
         ]
       }
     ]
@@ -249,6 +255,10 @@ const sourceContracts = [
           "enterpriseSessionRequiresReauth",
           "enterpriseSessionNeedsDeviceTrustReview",
           "enterpriseSessionSecuritySummary",
+          "buildEnterpriseSessionRiskAssessment",
+          "buildEnterpriseDeviceRevocationQueue",
+          "riskScore",
+          "idpPolicyException",
           "untrustedDevices",
           "reauthDue"
         ]
@@ -280,6 +290,7 @@ const sourceContracts = [
         tokens: [
           "access_review_evidence",
           "recordCountForAccessReviewEvidence",
+          "buildEnterpriseDeviceRevocationQueue",
           "input.periodStart",
           "input.periodEnd"
         ]
@@ -523,7 +534,9 @@ const sourceContracts = [
           "Web SSO step-up access review handoff",
           "production IdP step-up/MFA recovery states and account access review handoff coverage",
           "Web IdP device trust access review evidence",
-          "IdP device-trust and session re-auth policy evidence plus access review evidence export handoff coverage"
+          "IdP device-trust and session re-auth policy evidence plus access review evidence export handoff coverage",
+          "Web session risk device revocation queue",
+          "production session risk scoring, device revocation queue, and IdP policy exception review coverage"
         ]
       }
     ]

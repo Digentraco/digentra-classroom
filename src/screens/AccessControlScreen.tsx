@@ -17,7 +17,11 @@ import { SelectChip } from "@/components/SelectChip";
 import { StatusPill } from "@/components/StatusPill";
 import { useEnterpriseStore } from "@/features/enterprise/enterpriseStore";
 import { useEnterpriseHydration } from "@/features/enterprise/useEnterpriseHydration";
-import { enterpriseSessionSecuritySummary } from "@/features/enterprise/enterpriseSessionSecurityPolicy";
+import {
+  buildEnterpriseDeviceRevocationQueue,
+  enterpriseSessionSecuritySummary,
+  type EnterpriseSessionRiskLevel
+} from "@/features/enterprise/enterpriseSessionSecurityPolicy";
 import {
   EnterprisePermission,
   AccessReviewFinding,
@@ -129,6 +133,18 @@ function errorText(error: unknown) {
   return error instanceof Error ? error.message : "Access request failed.";
 }
 
+function sessionRiskTone(level: EnterpriseSessionRiskLevel) {
+  if (level === "critical") {
+    return "danger" as const;
+  }
+
+  if (level === "high" || level === "medium") {
+    return "warning" as const;
+  }
+
+  return "success" as const;
+}
+
 function firstRouteParam(value: RouteParamValue) {
   const candidate = Array.isArray(value) ? value[0] : value;
   return typeof candidate === "string" ? candidate.trim() : "";
@@ -228,6 +244,10 @@ export function AccessControlScreen() {
   const criticalAccessFindings = openAccessFindings.filter((finding) => finding.severity === "critical");
   const sessionSecuritySummary = useMemo(
     () => enterpriseSessionSecuritySummary(snapshot.sessions),
+    [snapshot.sessions]
+  );
+  const deviceRevocationQueue = useMemo(
+    () => buildEnterpriseDeviceRevocationQueue(snapshot.sessions),
     [snapshot.sessions]
   );
   const stagedOperationLabel = pendingReviewAction?.title ?? "No high-impact operation is staged.";
@@ -422,7 +442,7 @@ export function AccessControlScreen() {
         reportType: "access_review_evidence",
         format: "json"
       });
-      return "Access review evidence export was created with device trust and re-auth policy evidence.";
+      return "Access review evidence export was created with session risk, device trust, and re-auth policy evidence.";
     });
   }
 
@@ -846,6 +866,49 @@ export function AccessControlScreen() {
           </Text>
         </View>
 
+        <View style={styles.sessionRiskPanel}>
+          <View style={styles.panelHeader}>
+            <Text style={styles.rowTitle}>Session Risk & Device Revocation Queue</Text>
+            <StatusPill
+              label={`${sessionSecuritySummary.revocationQueue} queued`}
+              tone={sessionSecuritySummary.revocationQueue ? "danger" : "success"}
+            />
+          </View>
+          <Text style={styles.rowMeta}>
+            IdP policy exception review: {sessionSecuritySummary.idpPolicyExceptions} device trust exception(s) require security owner review before attestation.
+          </Text>
+          {deviceRevocationQueue.slice(0, 4).map((item) => {
+            const session = snapshot.sessions.find((candidate) => candidate.id === item.sessionId);
+
+            return (
+              <View key={item.sessionId} style={styles.sessionRiskRow}>
+                <View style={styles.rowCopy}>
+                  <Text style={styles.rowTitle}>
+                    {item.userName} - risk {item.riskScore}
+                  </Text>
+                  <Text style={styles.rowMeta}>
+                    {item.reasonCodes.join(", ")} - {item.recommendedAction}
+                  </Text>
+                </View>
+                <View style={styles.sessionRiskActions}>
+                  <StatusPill label={item.riskLevel} tone={sessionRiskTone(item.riskLevel)} />
+                  <PrimaryButton
+                    accessibilityLabel={`Review device revoke for ${item.userName}`}
+                    label="Review Revoke"
+                    variant="danger"
+                    disabled={isSaving || !session}
+                    onPress={() => session && requestRevokeSession(session)}
+                    style={styles.riskButton}
+                  />
+                </View>
+              </View>
+            );
+          })}
+          {deviceRevocationQueue.length ? null : (
+            <Text style={styles.body}>No session risk exceptions are queued.</Text>
+          )}
+        </View>
+
         {latestAccessReview ? (
           <View style={styles.reviewSummary}>
             <Text style={styles.rowTitle}>
@@ -1101,6 +1164,34 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     backgroundColor: colors.surfaceMuted,
     padding: spacing.md
+  },
+  sessionRiskPanel: {
+    gap: spacing.sm,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 8,
+    backgroundColor: colors.surfaceMuted,
+    padding: spacing.md
+  },
+  sessionRiskRow: {
+    minHeight: 76,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: spacing.md,
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
+    paddingTop: spacing.md
+  },
+  sessionRiskActions: {
+    width: 142,
+    gap: spacing.sm,
+    alignItems: "stretch"
+  },
+  riskButton: {
+    minHeight: 38,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: spacing.sm
   },
   findingRow: {
     minHeight: 72,

@@ -13,6 +13,7 @@ import type {
   LaunchEvidencePacket,
   PlanUsageSnapshot
 } from "../../src/features/enterprise/types";
+import { buildEnterpriseDeviceRevocationQueue } from "../../src/features/enterprise/enterpriseSessionSecurityPolicy";
 import {
   recordCountForEnterpriseEvidenceBundle,
   recordCountForAccessReviewEvidence,
@@ -237,7 +238,14 @@ function reportExportRecordCount(input: ReportExportRecordCountInput): number {
   }
 
   if (input.input.reportType === "access_review_evidence") {
-    return recordCountForAccessReviewEvidence(input.snapshot);
+    const deviceRevocationQueueLength = buildEnterpriseDeviceRevocationQueue(
+      input.snapshot.sessions
+    ).length;
+
+    return recordCountForAccessReviewEvidence(
+      input.snapshot,
+      deviceRevocationQueueLength
+    );
   }
 
   return recordCountForReport(input.usageReport as EnterpriseUsageReport);

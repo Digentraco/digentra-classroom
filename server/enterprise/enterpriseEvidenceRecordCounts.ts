@@ -6,6 +6,7 @@ import type {
   EnterpriseTrustEvidencePacket,
   LaunchEvidencePacket
 } from "../../src/features/enterprise/types";
+import { buildEnterpriseDeviceRevocationQueue } from "../../src/features/enterprise/enterpriseSessionSecurityPolicy";
 
 export interface EnterpriseEvidenceBundleRecordCountPacket {
   launchEvidence: LaunchEvidencePacket;
@@ -134,13 +135,17 @@ export function recordCountForLaunchOperations(snapshot: EnterpriseSnapshot): nu
   );
 }
 
-export function recordCountForAccessReviewEvidence(snapshot: EnterpriseSnapshot): number {
+export function recordCountForAccessReviewEvidence(
+  snapshot: EnterpriseSnapshot,
+  deviceRevocationQueueLength = buildEnterpriseDeviceRevocationQueue(snapshot.sessions).length
+): number {
   return (
     1 +
     snapshot.accessReviews.reduce(
       (total, review) => total + 1 + review.findings.length,
       0
     ) +
+    deviceRevocationQueueLength +
     snapshot.reportExports.filter((reportExport) =>
       ["access_review_evidence", "trust_evidence", "renewal_evidence", "enterprise_evidence_bundle"].includes(
         reportExport.reportType

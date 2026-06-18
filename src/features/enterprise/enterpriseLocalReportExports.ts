@@ -11,6 +11,7 @@ import {
   EnterpriseUsageReport,
   LaunchEvidencePacket
 } from "./types";
+import { buildEnterpriseDeviceRevocationQueue } from "./enterpriseSessionSecurityPolicy";
 
 export interface LocalReportExportBuilders {
   buildUsageReport: (input: CreateEnterpriseReportExportInput) => EnterpriseUsageReport;
@@ -134,6 +135,7 @@ function countAccessReviewEvidenceRecords(snapshot: EnterpriseSnapshot): number 
   return (
     1 +
     snapshot.accessReviews.reduce((total, review) => total + 1 + review.findings.length, 0) +
+    buildEnterpriseDeviceRevocationQueue(snapshot.sessions).length +
     snapshot.reportExports.filter((reportExport) =>
       ["access_review_evidence", "trust_evidence", "renewal_evidence", "enterprise_evidence_bundle"].includes(
         reportExport.reportType
