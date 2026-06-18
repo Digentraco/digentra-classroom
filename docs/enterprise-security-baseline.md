@@ -67,6 +67,7 @@ protocol before selecting the next enterprise slice:
 
 | Commit / slice | Area | Enterprise control added |
 | --- | --- | --- |
+| `4f9c22e` | Database AI budget ledger integrity | Added migration `031` to validate AI budget ledger period order, provider/model identity, metadata shape, and released zero-amount accounting; wired static/live gates proving malformed budget ledger rows are rejected inside rollback-only PostgreSQL verification. |
 | `cf54551` | Database AI provider credential integrity | Added migrations `029` and `030` to validate AI provider credential secret references, encrypted-secret hash metadata, disabled timestamps, rotation lineage, and JSON payload shape; wired static/live gates proving malformed credential rows are rejected inside rollback-only PostgreSQL verification. |
 | `169dc48` | Database outbox state machine contract | Added migration `028` to validate AI outbox dispatch state invariants, wired static/live readiness gates, and proved malformed sent, processing, and attempt states are rejected inside rollback-only PostgreSQL verification. |
 | `0ec3cea` | Database API idempotency hash constraint | Added migration `027` to validate `enterprise_api_idempotency_keys.request_hash` as canonical SHA-256 hex, wired static and live readiness gates, and proved malformed replay-ledger hashes are rejected inside a rollback-only PostgreSQL verification transaction. |
