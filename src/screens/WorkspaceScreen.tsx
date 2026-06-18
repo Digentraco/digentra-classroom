@@ -3,8 +3,11 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 import { router } from "expo-router";
 import {
   Building2,
+  CheckCircle2,
+  Database,
   GraduationCap,
   LibraryBig,
+  RotateCcw,
   ShieldCheck,
   UserRoundCog
 } from "lucide-react-native";
@@ -12,6 +15,10 @@ import { EnterpriseStatusBanner } from "@/components/EnterpriseStatusBanner";
 import { Screen } from "@/components/Screen";
 import { StatusPill } from "@/components/StatusPill";
 import { useEnterpriseStore } from "@/features/enterprise/enterpriseStore";
+import {
+  tenantAccountSelectionFromSnapshot,
+  type EnterpriseTenantAccountSelection
+} from "@/features/enterprise/enterpriseTenantAccountPersistence";
 import type { AuditLogEntry, WorkspaceMode } from "@/features/enterprise/types";
 import { useEnterpriseHydration } from "@/features/enterprise/useEnterpriseHydration";
 import { colors } from "@/theme/colors";
@@ -76,8 +83,30 @@ function formatAuditTime(createdAt: string | undefined) {
   return Number.isNaN(timestamp.getTime()) ? createdAt : timestamp.toLocaleString();
 }
 
+function uniqueTenantAccounts(accounts: EnterpriseTenantAccountSelection[]) {
+  const seen = new Set<string>();
+
+  return accounts.filter((account) => {
+    if (seen.has(account.tenantId)) {
+      return false;
+    }
+
+    seen.add(account.tenantId);
+    return true;
+  });
+}
+
 export function WorkspaceScreen() {
-  const { auditLog, loadAuditLog, snapshot, mode, setMode } = useEnterpriseStore();
+  const {
+    auditLog,
+    clearTenantAccountSelection,
+    loadAuditLog,
+    snapshot,
+    mode,
+    selectTenantAccount,
+    setMode,
+    tenantAccountSelection
+  } = useEnterpriseStore();
   useEnterpriseHydration();
 
   useEffect(() => {
@@ -97,6 +126,19 @@ export function WorkspaceScreen() {
     metadataText(latestModeAudit?.metadata, "tenantName") || snapshot.tenant.name;
   const tenantId =
     metadataText(latestModeAudit?.metadata, "tenantId") || snapshot.tenant.id;
+  const snapshotTenantAccount = useMemo(
+    () => tenantAccountSelectionFromSnapshot(snapshot, "snapshot"),
+    [snapshot]
+  );
+  const accountOptions = useMemo(
+    () =>
+      uniqueTenantAccounts([
+        ...(tenantAccountSelection ? [tenantAccountSelection] : []),
+        snapshotTenantAccount
+      ]),
+    [snapshotTenantAccount, tenantAccountSelection]
+  );
+  const activeTenantAccount = tenantAccountSelection ?? snapshotTenantAccount;
 
   return (
     <Screen>
@@ -112,6 +154,70 @@ export function WorkspaceScreen() {
       </View>
 
       <EnterpriseStatusBanner />
+
+      <View style={styles.accountPanel}>
+        <View style={styles.auditHeader}>
+          <View style={styles.accountTitleRow}>
+            <Database size={18} color={colors.primaryDark} />
+            <Text style={styles.auditTitle}>Multi-tenant account picker</Text>
+          </View>
+          <StatusPill
+            label={
+              tenantAccountSelection?.tenantId === snapshot.tenant.id
+                ? "Persisted account"
+                : "Runtime account"
+            }
+            tone="success"
+          />
+        </View>
+        <View style={styles.auditGrid}>
+          {accountOptions.map((account) => {
+            const selected = account.tenantId === activeTenantAccount.tenantId;
+
+            return (
+              <Pressable
+                key={account.tenantId}
+                accessibilityLabel={`Select tenant account ${account.tenantName}`}
+                accessibilityRole="button"
+                accessibilityState={{ selected }}
+                onPress={() => {
+                  void selectTenantAccount({
+                    ...account,
+                    source: "operator",
+                    selectedAt: new Date().toISOString()
+                  });
+                }}
+                style={[styles.accountItem, selected && styles.accountItemSelected]}
+              >
+                <View style={styles.modeTop}>
+                  <Text style={[styles.auditValue, selected && styles.selectedText]}>
+                    {account.tenantName}
+                  </Text>
+                  {selected ? <CheckCircle2 size={17} color={colors.success} /> : null}
+                </View>
+                <Text style={styles.auditHint}>{account.tenantId}</Text>
+                <Text style={styles.auditHint}>{account.primaryDomain || "domain pending"}</Text>
+              </Pressable>
+            );
+          })}
+        </View>
+        <View style={styles.accountFooter}>
+          <Text style={styles.auditHint}>
+            Active API tenant header: {activeTenantAccount.tenantId}
+          </Text>
+          <Pressable
+            accessibilityLabel="Clear persisted tenant account selection"
+            accessibilityRole="button"
+            onPress={() => {
+              void clearTenantAccountSelection();
+            }}
+            style={styles.clearAccountButton}
+          >
+            <RotateCcw size={15} color={colors.primaryDark} />
+            <Text style={styles.clearAccountText}>Reset</Text>
+          </Pressable>
+        </View>
+      </View>
 
       <View style={styles.modeGrid}>
         {modes.map((item) => {
@@ -257,6 +363,20 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surface,
     padding: spacing.md
   },
+  accountPanel: {
+    gap: spacing.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 8,
+    backgroundColor: colors.surface,
+    padding: spacing.md
+  },
+  accountTitleRow: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.xs
+  },
   auditHeader: {
     flexDirection: "row",
     alignItems: "center",
@@ -281,6 +401,43 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     backgroundColor: colors.surfaceMuted,
     padding: spacing.md
+  },
+  accountItem: {
+    width: "48%",
+    minHeight: 96,
+    gap: 2,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 8,
+    backgroundColor: colors.surfaceMuted,
+    padding: spacing.md
+  },
+  accountItemSelected: {
+    borderColor: colors.primary,
+    backgroundColor: colors.primarySoft
+  },
+  accountFooter: {
+    minHeight: 40,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: spacing.md
+  },
+  clearAccountButton: {
+    minHeight: 36,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: spacing.xs,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 8,
+    backgroundColor: colors.surfaceMuted,
+    paddingHorizontal: spacing.md
+  },
+  clearAccountText: {
+    ...typography.label,
+    color: colors.primaryDark
   },
   auditLabel: {
     ...typography.caption,

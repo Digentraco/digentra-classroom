@@ -45,6 +45,10 @@ import {
 } from "./enterpriseApi";
 import type { EnterpriseState } from "./enterpriseStore";
 import { errorMessage } from "./enterpriseStoreActionUtils";
+import {
+  clearRuntimeEnterpriseTenantAccountSelection,
+  persistRuntimeEnterpriseTenantAccountSelection
+} from "./enterpriseTenantAccountPersistence";
 
 type EnterpriseStoreSet = Parameters<StateCreator<EnterpriseState>>[0];
 type EnterpriseStoreGet = Parameters<StateCreator<EnterpriseState>>[1];
@@ -88,6 +92,8 @@ type EnterpriseStoreTenantActions = Pick<
   | "updateRolePermissions"
   | "updateUserRoles"
   | "revokeSession"
+  | "selectTenantAccount"
+  | "clearTenantAccountSelection"
   | "setMode"
 >;
 
@@ -931,6 +937,27 @@ export function createEnterpriseStoreTenantActions(
         });
         throw error;
       }
+    },
+    selectTenantAccount: async (selection, options = {}) => {
+      const persistedSelection = await persistRuntimeEnterpriseTenantAccountSelection(selection);
+
+      set({
+        tenantAccountSelection: persistedSelection,
+        error: undefined
+      });
+
+      if (options.hydrateAfterSelect !== false) {
+        await get().hydrate();
+        await get().loadAuditLog();
+      }
+    },
+    clearTenantAccountSelection: async () => {
+      await clearRuntimeEnterpriseTenantAccountSelection();
+      set({
+        tenantAccountSelection: undefined,
+        error: undefined
+      });
+      await get().hydrate();
     },
     setMode: async (mode) => {
       const previousSnapshot = get().snapshot;

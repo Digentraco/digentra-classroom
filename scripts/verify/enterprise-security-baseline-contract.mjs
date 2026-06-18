@@ -123,6 +123,8 @@ const docRequiredTokens = [
   "production SSO provider handoff, tenant switch audit trail, and launch timeout policy tuning",
   "Backend launch SLA monitor timeout enforcement",
   "server-side launch SLA monitor timeout, failed digest evidence, and 503 route handling",
+  "Web SSO callback account persistence",
+  "production IdP callback and error screens plus multi-tenant account picker persistence",
   "Web district launch queue hardening",
   "Web compliance policy remediation queue",
   "Web admin command center hardening",

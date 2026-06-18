@@ -6,6 +6,10 @@ import { createEnterpriseStoreReadinessActions } from "./enterpriseStoreReadines
 import { createEnterpriseStoreTenantActions } from "./enterpriseStoreTenantActions";
 import { enterpriseSnapshot } from "./mockEnterpriseData";
 import {
+  getRuntimeEnterpriseTenantAccountSelection,
+  type EnterpriseTenantAccountSelection
+} from "./enterpriseTenantAccountPersistence";
+import {
   AiSafetyEvaluationSummary,
   ApprovalStatus,
   AcceptEnterpriseInvitationInput,
@@ -154,6 +158,7 @@ export interface EnterpriseState {
   lastTemplateAssignmentResult?: TemplateAssignmentPipelineResult;
   templateLineageReport?: TemplateLineageReport;
   lastTemplateVersionResult?: TemplateVersionMutationResult;
+  tenantAccountSelection?: EnterpriseTenantAccountSelection;
   mode: WorkspaceMode;
   hasHydrated: boolean;
   isHydrating: boolean;
@@ -284,6 +289,11 @@ export interface EnterpriseState {
   updateRolePermissions: (input: UpdateRolePermissionsInput) => Promise<void>;
   updateUserRoles: (input: UpdateUserRolesInput) => Promise<void>;
   revokeSession: (sessionId: string) => Promise<void>;
+  selectTenantAccount: (
+    selection: EnterpriseTenantAccountSelection,
+    options?: { hydrateAfterSelect?: boolean }
+  ) => Promise<void>;
+  clearTenantAccountSelection: () => Promise<void>;
   setMode: (mode: WorkspaceMode) => Promise<void>;
   setApprovalStatus: (id: string, status: ApprovalStatus) => Promise<void>;
   clearError: () => void;
@@ -315,6 +325,7 @@ export const useEnterpriseStore = create<EnterpriseState>((set, get) => ({
   lastRiskRemediationPlan: undefined,
   templateLineageReport: undefined,
   lastTemplateVersionResult: undefined,
+  tenantAccountSelection: getRuntimeEnterpriseTenantAccountSelection(),
   mode: enterpriseSnapshot.user.mode,
   hasHydrated: false,
   isHydrating: false,

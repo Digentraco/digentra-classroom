@@ -125,6 +125,34 @@ function enterprisePathFromUrl(responseUrl) {
   return parsed.pathname;
 }
 
+async function createProductionSsoSession(apiBaseUrl) {
+  const response = await fetch(`${apiBaseUrl}/api/enterprise/auth/sso-session`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-digentra-actor-id": actorId,
+      "x-digentra-tenant-id": tenantId,
+      "x-digentra-user-id": actorId,
+      "x-digentra-request-id": "req_seed_sso_callback"
+    },
+    body: JSON.stringify({
+      email: "sso.callback@northview.edu",
+      name: "SSO Callback Admin",
+      claims: {
+        groups: ["northview-admins"]
+      },
+      deviceName: "Playwright SSO callback"
+    })
+  });
+  const payload = await response.json();
+
+  if (!response.ok || !payload.auth?.session?.id) {
+    throw new Error(`Could not create production SSO session: ${JSON.stringify(payload)}`);
+  }
+
+  return payload.auth.session;
+}
+
 function attachTelemetry(page) {
   const responses = [];
   const consoleMessages = [];
@@ -364,6 +392,74 @@ async function runProductionSsoHandoffScreen(browser, origin) {
     };
   } finally {
     await page.unroute("**/api/enterprise/**").catch(() => undefined);
+    await page.close();
+  }
+}
+
+async function runProductionSsoCallbackAndTenantPersistence(browser, origin, apiBaseUrl) {
+  const page = await browser.newPage({ viewport: { width: 1366, height: 1000 } });
+  const telemetry = attachTelemetry(page);
+  const screenshotPath = path.join(
+    artifactDir,
+    "enterprise-production-sso-callback-account-picker.png"
+  );
+  const session = await createProductionSsoSession(apiBaseUrl);
+
+  try {
+    await page.goto(
+      `${origin}/sso-callback?request_id=req_sso_callback&tenant_id=${tenantId}&actor_id=${session.userId}&session_id=${session.id}`,
+      {
+        waitUntil: "networkidle",
+        timeout: 45_000
+      }
+    );
+    await waitForBodyText(page, [
+      "Production SSO Callback Complete",
+      "Enterprise session stored",
+      "Callback verified",
+      "req_sso_callback",
+      "Opaque session id is never displayed."
+    ]);
+    await page.goto(`${origin}/workspace?qa=${qaTag}&account=picker`, {
+      waitUntil: "networkidle",
+      timeout: 45_000
+    });
+    const bodyText = await waitForBodyText(page, [
+      "Multi-tenant account picker",
+      "Persisted account",
+      "Active API tenant header",
+      "tenant_northview",
+      "Tenant switch audit trail"
+    ]);
+    await waitForResponseMatch(
+      telemetry.responses,
+      (response) =>
+        response.path === "/api/enterprise/snapshot" &&
+        response.method === "GET" &&
+        response.status === 200 &&
+        response.actorHeader === session.userId &&
+        response.tenantHeader === tenantId &&
+        response.sessionHeader === session.id,
+      "persisted SSO callback session-backed workspace snapshot"
+    );
+
+    await page.screenshot({ fullPage: true, path: screenshotPath });
+    const consolePartitions = partitionExpectedSessionConsole(telemetry.consoleMessages);
+
+    return {
+      bodyTextLength: bodyText.length,
+      consoleMessages: consolePartitions.unexpectedConsoleMessages,
+      expectedConsoleMessages: consolePartitions.expectedConsoleMessages,
+      name: "production-sso-callback-account-picker-persistence",
+      responseIssues: unexpectedResponseIssues(
+        telemetry.responses,
+        (response) => response.status === 401 && response.path !== "/api/enterprise/auth/demo-session"
+      ),
+      responses: telemetry.responses,
+      screenshotPath,
+      tenantHeaderIssues: tenantHeaderIssues(telemetry.responses)
+    };
+  } finally {
     await page.close();
   }
 }
@@ -767,6 +863,11 @@ async function main() {
     try {
       results.push(await runSessionBootstrapRecovery(browser, web.origin));
       results.push(await runProductionSsoHandoffScreen(browser, web.origin));
+      results.push(await runProductionSsoCallbackAndTenantPersistence(
+        browser,
+        web.origin,
+        apiWithCors.baseUrl
+      ));
       results.push(await runCrossTenantDenialUx(browser, web.origin));
       results.push(await runTenantScopedWorkspaceSwitch(browser, web.origin));
       results.push(await runTimeoutPolicyTuning(browser, web.origin));

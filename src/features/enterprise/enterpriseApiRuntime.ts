@@ -4,12 +4,24 @@ import {
   ENTERPRISE_SESSION_ID,
   ENTERPRISE_TENANT_ID
 } from "@/config/appConfig";
+import {
+  getRuntimeEnterpriseTenantId,
+  restoreRuntimeEnterpriseTenantAccountSelection
+} from "./enterpriseTenantAccountPersistence";
+export {
+  clearRuntimeEnterpriseTenantAccountSelection,
+  getRuntimeEnterpriseTenantAccountSelection,
+  persistRuntimeEnterpriseTenantAccountSelection,
+  restoreRuntimeEnterpriseTenantAccountSelection
+} from "./enterpriseTenantAccountPersistence";
 
 const runtimeEnterpriseSessionStorageKey = "digentra.enterprise.sessionId";
+const runtimeEnterpriseActorStorageKey = "digentra.enterprise.actorId";
 
 type EnterpriseSessionBootstrap = () => Promise<string | undefined>;
 
 let runtimeEnterpriseSessionId = ENTERPRISE_SESSION_ID || readStoredEnterpriseSessionId();
+let runtimeEnterpriseActorId = readStoredEnterpriseActorId();
 let enterpriseSessionBootstrap: EnterpriseSessionBootstrap | undefined;
 let enterpriseSessionBootstrapPromise: Promise<string | undefined> | undefined;
 
@@ -20,6 +32,18 @@ function readStoredEnterpriseSessionId() {
 
   try {
     return window.localStorage.getItem(runtimeEnterpriseSessionStorageKey) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+function readStoredEnterpriseActorId() {
+  if (typeof window === "undefined" || !window.localStorage) {
+    return "";
+  }
+
+  try {
+    return window.localStorage.getItem(runtimeEnterpriseActorStorageKey) ?? "";
   } catch {
     return "";
   }
@@ -39,6 +63,26 @@ export function persistRuntimeEnterpriseSessionId(sessionId: string) {
   }
 }
 
+export function persistRuntimeEnterpriseActorId(actorId: string) {
+  const trimmedActorId = actorId.trim();
+
+  if (!/^[A-Za-z0-9_.:-]{3,120}$/.test(trimmedActorId)) {
+    return;
+  }
+
+  runtimeEnterpriseActorId = trimmedActorId;
+
+  if (typeof window === "undefined" || !window.localStorage) {
+    return;
+  }
+
+  try {
+    window.localStorage.setItem(runtimeEnterpriseActorStorageKey, trimmedActorId);
+  } catch {
+    // Storage can be unavailable in private or native runtimes; in-memory actor still works.
+  }
+}
+
 function clearRuntimeEnterpriseSessionId() {
   runtimeEnterpriseSessionId = "";
 
@@ -53,13 +97,27 @@ function clearRuntimeEnterpriseSessionId() {
   }
 }
 
+function clearRuntimeEnterpriseActorId() {
+  runtimeEnterpriseActorId = "";
+
+  if (typeof window === "undefined" || !window.localStorage) {
+    return;
+  }
+
+  try {
+    window.localStorage.removeItem(runtimeEnterpriseActorStorageKey);
+  } catch {
+    // Best-effort cleanup only.
+  }
+}
+
 export function enterpriseHeaders(
   includeJson = false,
   options: { includeSession?: boolean } = {}
 ): HeadersInit {
   const headers: Record<string, string> = {
-    "x-digentra-user-id": ENTERPRISE_ACTOR_ID,
-    "x-digentra-tenant-id": ENTERPRISE_TENANT_ID,
+    "x-digentra-user-id": runtimeEnterpriseActorId || ENTERPRISE_ACTOR_ID,
+    "x-digentra-tenant-id": getRuntimeEnterpriseTenantId(ENTERPRISE_TENANT_ID),
     "x-digentra-request-id": `web_${Date.now()}`
   };
 
@@ -77,6 +135,8 @@ export function enterpriseHeaders(
 export function configureEnterpriseSessionBootstrap(bootstrap: EnterpriseSessionBootstrap) {
   enterpriseSessionBootstrap = bootstrap;
 }
+
+void restoreRuntimeEnterpriseTenantAccountSelection();
 
 function canBootstrapEnterpriseDemoSession() {
   return Boolean(API_BASE_URL) && !ENTERPRISE_SESSION_ID && process.env.NODE_ENV !== "production";
@@ -174,6 +234,7 @@ export async function enterpriseFetch(url: string, init?: RequestInit): Promise<
   if (!shouldBootstrapEnterpriseSession(url, response.status, payload)) {
     if (requestSessionId && !ENTERPRISE_SESSION_ID && isEnterpriseSessionFailure(response.status, payload)) {
       clearRuntimeEnterpriseSessionId();
+      clearRuntimeEnterpriseActorId();
     }
 
     return response;

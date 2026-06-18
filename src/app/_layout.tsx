@@ -33,6 +33,7 @@ export default function RootLayout() {
         <Stack.Screen name="history" options={{ title: "History" }} />
         <Stack.Screen name="settings" options={{ title: "Settings" }} />
         <Stack.Screen name="workspace" options={{ title: "Workspace" }} />
+        <Stack.Screen name="sso-callback" options={{ title: "SSO Callback" }} />
         <Stack.Screen name="school" options={{ title: "School Console" }} />
         <Stack.Screen name="district-launch" options={{ title: "District Launch" }} />
         <Stack.Screen name="admin-center" options={{ title: "Admin Center" }} />

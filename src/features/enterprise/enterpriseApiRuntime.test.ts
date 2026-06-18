@@ -283,4 +283,56 @@ describe("enterprise API runtime", () => {
       "session_native_memory"
     );
   });
+
+  it("persists the selected tenant account and sends it on enterprise headers", async () => {
+    installWindowStorage();
+    vi.resetModules();
+    const runtime = await import("./enterpriseApiRuntime");
+
+    await runtime.persistRuntimeEnterpriseTenantAccountSelection({
+      tenantId: "tenant_enterprise_west",
+      tenantName: "Enterprise West",
+      primaryDomain: "west.example.edu",
+      selectedAt: "2026-06-18T09:00:00.000Z",
+      source: "operator"
+    });
+
+    const headers = new Headers(runtime.enterpriseHeaders(true));
+
+    expect(headers.get("x-digentra-tenant-id")).toBe("tenant_enterprise_west");
+    expect(window.localStorage.getItem("digentra.enterprise.tenantAccount.v1")).toContain(
+      "tenant_enterprise_west"
+    );
+  });
+
+  it("persists the selected SSO actor and sends it on enterprise headers", async () => {
+    installWindowStorage();
+    vi.resetModules();
+    const runtime = await import("./enterpriseApiRuntime");
+
+    runtime.persistRuntimeEnterpriseActorId("teacher_sso_001");
+
+    const headers = new Headers(runtime.enterpriseHeaders(true));
+
+    expect(headers.get("x-digentra-user-id")).toBe("teacher_sso_001");
+    expect(window.localStorage.getItem("digentra.enterprise.actorId")).toBe("teacher_sso_001");
+  });
+
+  it("ignores malformed persisted tenant accounts and keeps the configured tenant header", async () => {
+    installWindowStorage();
+    window.localStorage.setItem(
+      "digentra.enterprise.tenantAccount.v1",
+      JSON.stringify({
+        tenantId: "../../tenant",
+        tenantName: "Bad Tenant",
+        primaryDomain: "bad.example"
+      })
+    );
+    vi.resetModules();
+    const runtime = await import("./enterpriseApiRuntime");
+
+    const headers = new Headers(runtime.enterpriseHeaders(true));
+
+    expect(headers.get("x-digentra-tenant-id")).toBe("tenant_northview");
+  });
 });

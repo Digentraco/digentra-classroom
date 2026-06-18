@@ -31,6 +31,11 @@ import {
 } from "./enterpriseApi";
 import type { EnterpriseState } from "./enterpriseStore";
 import { errorMessage } from "./enterpriseStoreActionUtils";
+import {
+  persistRuntimeEnterpriseTenantAccountSelection,
+  restoreRuntimeEnterpriseTenantAccountSelection,
+  tenantAccountSelectionFromSnapshot
+} from "./enterpriseTenantAccountPersistence";
 
 type EnterpriseStoreSet = Parameters<StateCreator<EnterpriseState>>[0];
 type EnterpriseStoreGet = Parameters<StateCreator<EnterpriseState>>[1];
@@ -80,9 +85,16 @@ export function createEnterpriseStoreLoadActions(
       set({ isHydrating: true, error: undefined });
 
       try {
+        const restoredTenantAccountSelection =
+          await restoreRuntimeEnterpriseTenantAccountSelection();
         const snapshot = await fetchEnterpriseSnapshot();
+        const tenantAccountSelection =
+          await persistRuntimeEnterpriseTenantAccountSelection(
+            tenantAccountSelectionFromSnapshot(snapshot, "snapshot")
+          );
         set({
           snapshot,
+          tenantAccountSelection: tenantAccountSelection ?? restoredTenantAccountSelection,
           mode: snapshot.user.mode,
           hasHydrated: true,
           isHydrating: false
@@ -90,6 +102,7 @@ export function createEnterpriseStoreLoadActions(
       } catch (error) {
         set({
           error: errorMessage(error),
+          tenantAccountSelection: get().tenantAccountSelection,
           hasHydrated: true,
           isHydrating: false
         });

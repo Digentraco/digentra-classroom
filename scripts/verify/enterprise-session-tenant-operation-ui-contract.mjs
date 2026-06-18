@@ -33,6 +33,19 @@ const sourceContracts = [
         ]
       },
       {
+        name: "production-sso-callback-account-picker-persistence",
+        tokens: [
+          "production-sso-callback-account-picker-persistence",
+          "/api/enterprise/auth/sso-session",
+          "/sso-callback?request_id=req_sso_callback",
+          "actor_id=${session.userId}",
+          "Production SSO Callback Complete",
+          "Multi-tenant account picker",
+          "persisted SSO callback session-backed workspace snapshot",
+          "enterprise-production-sso-callback-account-picker.png"
+        ]
+      },
+      {
         name: "expanded-sweep-rate-limit-budget",
         tokens: [
           "RATE_LIMIT_MAX",
@@ -126,6 +139,55 @@ const sourceContracts = [
     ]
   },
   {
+    file: "src/app/sso-callback.tsx",
+    title: "Expo route exposes production SSO callback handling",
+    checks: [
+      {
+        name: "production-sso-callback-route",
+        tokens: [
+          "SsoCallbackScreen"
+        ]
+      }
+    ]
+  },
+  {
+    file: "src/screens/SsoCallbackScreen.tsx",
+    title: "Production SSO callback screen stores safe session and tenant account state",
+    checks: [
+      {
+        name: "production-sso-callback-screen",
+        tokens: [
+          "callbackState.title",
+          "persistRuntimeEnterpriseSessionId",
+          "persistRuntimeEnterpriseActorId",
+          "persistRuntimeEnterpriseTenantAccountSelection",
+          "scrubSsoCallbackUrl",
+          "Opaque session id is never displayed.",
+          "Retry SSO Handoff"
+        ]
+      }
+    ]
+  },
+  {
+    file: "src/features/enterprise/enterpriseSsoCallbackState.ts",
+    title: "Production SSO callback parser redacts provider secrets",
+    checks: [
+      {
+        name: "production-sso-callback-safe-parser",
+        tokens: [
+          "buildEnterpriseSsoCallbackState",
+          "Production SSO Callback Complete",
+          "Production SSO Callback Error",
+          "actor_id",
+          "invalid_state",
+          "The identity provider callback state could not be verified.",
+          "session_id",
+          "Enterprise session stored for the selected tenant workspace."
+        ]
+      }
+    ]
+  },
+  {
     file: "src/features/enterprise/enterpriseApiRuntime.ts",
     title: "Enterprise runtime clears expired production sessions",
     checks: [
@@ -134,7 +196,33 @@ const sourceContracts = [
         tokens: [
           "isEnterpriseSessionFailure",
           "clearRuntimeEnterpriseSessionId",
+          "persistRuntimeEnterpriseActorId",
           "requestSessionId && !ENTERPRISE_SESSION_ID"
+        ]
+      },
+      {
+        name: "runtime-tenant-account-persistence",
+        tokens: [
+          "getRuntimeEnterpriseTenantId",
+          "persistRuntimeEnterpriseTenantAccountSelection",
+          "restoreRuntimeEnterpriseTenantAccountSelection",
+          "x-digentra-tenant-id"
+        ]
+      }
+    ]
+  },
+  {
+    file: "src/features/enterprise/enterpriseTenantAccountPersistence.ts",
+    title: "Tenant account persistence stores bounded non-secret tenant metadata",
+    checks: [
+      {
+        name: "tenant-account-persistence",
+        tokens: [
+          "enterpriseTenantAccountStorageKey",
+          "normalizeEnterpriseTenantAccountSelection",
+          "tenantAccountSelectionFromSnapshot",
+          "AsyncStorage",
+          "tenantId"
         ]
       }
     ]
@@ -155,7 +243,7 @@ const sourceContracts = [
   },
   {
     file: "src/screens/WorkspaceScreen.tsx",
-    title: "Workspace switcher renders tenant switch audit trail",
+    title: "Workspace switcher renders tenant switch audit trail and persisted account picker",
     checks: [
       {
         name: "tenant-switch-audit-trail",
@@ -166,6 +254,16 @@ const sourceContracts = [
           "toMode",
           "Last switch",
           "Request"
+        ]
+      },
+      {
+        name: "multi-tenant-account-picker-persistence",
+        tokens: [
+          "Multi-tenant account picker",
+          "tenantAccountSelectionFromSnapshot",
+          "selectTenantAccount",
+          "clearTenantAccountSelection",
+          "Active API tenant header"
         ]
       }
     ]
@@ -308,7 +406,9 @@ const sourceContracts = [
           "Web SSO handoff tenant audit timeout tuning",
           "production SSO provider handoff, tenant switch audit trail, and launch timeout policy tuning",
           "Backend launch SLA monitor timeout enforcement",
-          "server-side launch SLA monitor timeout, failed digest evidence, and 503 route handling"
+          "server-side launch SLA monitor timeout, failed digest evidence, and 503 route handling",
+          "Web SSO callback account persistence",
+          "production IdP callback and error screens plus multi-tenant account picker persistence"
         ]
       }
     ]
