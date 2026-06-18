@@ -127,7 +127,7 @@ protocol before selecting the next enterprise slice:
 | `41aa9c1` | Mobile high-risk session recovery | Added mobile high-risk session recovery contract, policy exception expiry fail-closed behavior, privileged anomaly owner routing, and expiry evidence in session risk UI. |
 | `031a2fe` | Web policy exception expiry review E2E | Added screenshot-backed SSO access review coverage for expired device trust exceptions, mobile recovery evidence, tenant/session headers, and redacted IdP callback payloads. |
 | `cf80a8c` | Web mobile auth recovery handoff E2E | Added mobile viewport expired-session SSO handoff coverage with compact recovery banner layout, tenant/session header checks, denied demo bootstrap, and raw provider token redaction. |
-| `pending` | Database promotion evidence gate | Added the database promotion evidence packet contract for PostgreSQL live readiness, backup/restore drills, operations evidence archival, artifact provenance, role/env boundaries, and redaction requirements. |
+| `8a676ed` | Database promotion evidence gate | Added the database promotion evidence packet contract for PostgreSQL live readiness, backup/restore drills, operations evidence archival, artifact provenance, role/env boundaries, and redaction requirements. |
 
 ## Release Gates
 
