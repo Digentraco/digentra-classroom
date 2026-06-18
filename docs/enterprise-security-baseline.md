@@ -68,6 +68,7 @@ ledger because they are ignored build artifacts.
 | `bb83774` | Database completion | Added the database completion gate that audits migrations, roles, backup/restore, RLS, CI, docs, and release wiring. |
 | `db8b03d` | Database runtime readiness | Added runtime `/ready` database drift checks for pending/dirty migrations, tenant-scoped RLS and policy posture, pool saturation, and statement-timeout posture. |
 | `e0ec856` | Database readiness response redaction | Added production `/ready` and `/metrics` database readiness redaction so drift evidence keeps failure codes and counts without exposing database names, runtime roles, raw DB errors, or tenant table names. |
+| `pending` | Database operations evidence redaction | Added backup/restore evidence archival redaction so PostgreSQL operational records keep checksums, counts, and drill status without storing connection strings, credentials, local absolute paths, database endpoint details, raw stdout/stderr, or disposable restore database names. |
 | `0aa19d7` | Backend authorization | Added the object-level authorization contract gate for critical mutation workflows and wired it into production readiness. |
 | `6814061` | Backend webhooks | Added fal.ai and IdP webhook replay defense plus the production readiness contract gate. |
 | `a3f8884` | Backend credentials | Added AI provider credential rotation lineage, atomic source credential disablement, and the production readiness contract gate. |
@@ -127,13 +128,13 @@ Digentra Classroom currently has no Web3 or smart contract surface.
 | A01:2025 - Broken Access Control | Keep route authorization coverage, tenant headers, session requirements, RBAC permission gates, RLS, and production role checks fail closed. |
 | A02:2025 - Security Misconfiguration | Keep `.env.production.example`, Cloudflare Worker config, CORS, security headers, demo-mode blockers, and production env verification under gate. |
 | A03:2025 - Software Supply Chain Failures | Keep `npm audit`, lockfile review, CI integrity, package override review, and CI/CD risk controls in the release path. |
-| A04:2025 - Cryptographic Failures | Keep HTTPS-only origins, encrypted backups, no frontend secrets, signed webhooks, and strict database SSL expectations. |
+| A04:2025 - Cryptographic Failures | Keep HTTPS-only origins, encrypted backups, no frontend secrets, signed webhooks, secret-safe database evidence archival, and strict database SSL expectations. |
 | A05:2025 - Injection | Keep schema validation, parameterized PostgreSQL access, route contract generation, and no ad hoc query concatenation at boundaries. |
 | A06:2025 - Insecure Design | Keep threat modeling, this baseline, production topology rules, forward-only migration rollback, and risk register workflows current. |
 | A07:2025 - Authentication Failures | Keep enterprise session enforcement, SSO readiness, invitation acceptance controls, directory sync checks, and demo-session production deny rules. |
-| A08:2025 - Software or Data Integrity Failures | Keep immutable migration checksums, `Idempotency-Key` replay ledgers, outbox idempotency, backup manifests, artifact evidence, and restore drills. |
-| A09:2025 - Security Logging and Alerting Failures | Keep request ids, structured logs, audit integrity, readiness reports, service health, provider SLA observability, AI evaluation regression reports, AI operations evidence archival, secured AI operations evidence access, incident, and trust evidence workflows. |
-| A10:2025 - Mishandling of Exceptional Conditions | Keep fail-closed verifier behavior, dirty migration detection, unknown migration drift detection, safe error output, provider timeout controls, provider failover policy, model policy rollback, and restore-drill cleanup. |
+| A08:2025 - Software or Data Integrity Failures | Keep immutable migration checksums, `Idempotency-Key` replay ledgers, outbox idempotency, backup manifests, redacted artifact evidence, and restore drills. |
+| A09:2025 - Security Logging and Alerting Failures | Keep request ids, structured logs, audit integrity, readiness reports, service health, provider SLA observability, AI evaluation regression reports, redacted database operations evidence archival, AI operations evidence archival, secured AI operations evidence access, incident, and trust evidence workflows. |
+| A10:2025 - Mishandling of Exceptional Conditions | Keep fail-closed verifier behavior, dirty migration detection, unknown migration drift detection, safe error output, database evidence redaction, provider timeout controls, provider failover policy, model policy rollback, and restore-drill cleanup. |
 
 ### OWASP API Security Top 10 2023
 
@@ -208,7 +209,7 @@ before agentic workflows are introduced.
 | CICD-SEC-3 - Dependency Chain Abuse | Audit dependencies, review lockfile changes, and pin trusted package manager behavior. |
 | CICD-SEC-4 - Poisoned Pipeline Execution | Treat workflow changes as sensitive and review scripts that execute remote or generated code. |
 | CICD-SEC-5 - Insufficient PBAC | Separate build, migration, backup, restore, and deploy permissions. |
-| CICD-SEC-6 - Insufficient Credential Hygiene | Keep secrets out of source, public Expo config, logs, generated reports, and local commits. |
+| CICD-SEC-6 - Insufficient Credential Hygiene | Keep secrets out of source, public Expo config, logs, generated reports, database operations evidence archives, and local commits. |
 | CICD-SEC-7 - Insecure System Configuration | Keep CI, Cloudflare, database, and EAS production configuration checked by contract scripts. |
 | CICD-SEC-8 - Ungoverned Usage of 3rd Party Services | Track OpenAI, fal.ai, Cloudflare, Expo/EAS, LMS, IdP, and email/SMS providers under explicit governance. |
 | CICD-SEC-9 - Improper Artifact Integrity Validation | Preserve migration checksums, backup manifests, restore evidence, and deploy artifact provenance. |

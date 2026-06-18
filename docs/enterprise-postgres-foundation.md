@@ -44,6 +44,10 @@ in normal PostgreSQL first.
 - Logical backup restore drill is run with `npm run db:restore-drill`.
 - Database backup/restore evidence is archived into PostgreSQL operational
   records with `npm run db:archive-ops-evidence`.
+- Database operations evidence archival redacts connection strings, credentials,
+  local absolute paths, database host names, source database names, raw
+  stdout/stderr, and disposable restore database names before evidence is stored
+  in PostgreSQL or written to archive reports.
 - Local/live PostgreSQL readiness, schema restore drill, and import idempotency
   are checked with `DATABASE_URL=postgres://digentra:digentra@127.0.0.1:5432/digentra_classroom npm run db:verify:live`.
 - The full enterprise PostgreSQL release gate is
@@ -139,7 +143,9 @@ in normal PostgreSQL first.
   cleanup after the drill.
 - `npm run db:verify` enforces the database operations evidence contract:
   logical backup and restore drill reports must be converted into
-  `continuity_backup` and `restore_drill` operational records.
+  `continuity_backup` and `restore_drill` operational records without raw
+  stdout, connection strings, credentials, local absolute paths, database host
+  names, source database names, or disposable restore database names.
 - `npm run db:verify` enforces the data governance lifecycle contract: data
   exports, retention runs, and data subject requests must be present in the
   operational-record mirror, allowed by migrations, and backed by workflow audit,
@@ -204,7 +210,8 @@ production role bootstrap, logical backup, logical restore drill, operations
 evidence archival, data governance lifecycle coverage, transient data retention,
 critical tenant-query performance, PostgreSQL read-model coverage, runtime
 database readiness drift coverage, production readiness response redaction, CI
-PostgreSQL service wiring, and the live release path behind
+database operations evidence redaction, CI PostgreSQL service wiring, and the
+live release path behind
 `npm run verify:enterprise:postgres`.
 
 ## Backup, Restore, and Rollback Runbook
@@ -238,7 +245,10 @@ Every release candidate must produce database evidence before promotion:
 - `DATABASE_URL=postgres://digentra:digentra@127.0.0.1:5432/digentra_classroom npm run db:archive-ops-evidence`
   archives the latest restore drill manifest and paired backup manifest into
   `enterprise_operational_records`, where the Postgres read model exposes them
-  as `continuityBackups` and `restoreDrills`.
+  as `continuityBackups` and `restoreDrills`. The stored payload summarizes
+  backup/restore evidence without raw stdout, connection strings, credentials,
+  local absolute paths, database endpoint details, or disposable restore
+  database names.
 - `DATABASE_URL=postgres://digentra:digentra@127.0.0.1:5432/digentra_classroom npm run db:archive-ai-ops-evidence`
   performs AI operations evidence archival by summarizing the latest AI
   evaluation regression, provider failover, and provider observability readiness

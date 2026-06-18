@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   buildBackupEvidencePayload,
-  buildRestoreDrillEvidencePayload
+  buildRestoreDrillEvidencePayload,
+  redactDatabaseOperationsEvidenceText
 } from "../../scripts/db/archiveDatabaseOperationsEvidence";
 
 describe("database operations evidence archive mapping", () => {
@@ -39,6 +40,7 @@ describe("database operations evidence archive mapping", () => {
       rpoMinutes: 15,
       scope: "tenant_state",
       status: "completed",
+      storageRegion: "managed-postgres-logical-backup",
       tenantId: "tenant_northview"
     });
     expect(backup.evidence).toEqual(
@@ -81,20 +83,84 @@ describe("database operations evidence archive mapping", () => {
 
     expect(restoreDrill).toMatchObject({
       backupRunId: "db_backup_aaaaaaaaaaaaaaaa",
-      id: "db_restore_digentra_restore_drill_mqil93pi_yux68d57",
       recoveredRecords: 859,
       status: "passed",
       tenantId: "tenant_northview",
       testedByName: "Digentra enterprise database gate"
     });
+    expect(restoreDrill.id).toMatch(/^db_restore_[a-f0-9]{16}$/);
     expect(restoreDrill.validationSummary).toContain("25 enterprise tables");
     expect(restoreDrill.evidence).toEqual(
       expect.arrayContaining([
-        "Disposable database digentra_restore_drill_mqil93pi_yux68d57 dropped: true.",
+        "Disposable restore database dropped: true.",
         "pg_restore driver: docker.",
         "TOC entries validated: 250.",
         "Recovered row count: 859."
       ])
     );
+  });
+
+  it("redacts database operation paths, connection strings, and target names before archival", () => {
+    const backup = buildBackupEvidencePayload({
+      manifest: {
+        command: { driver: "pg_dump" },
+        createdAt: "2026-06-18T08:00:00.000Z",
+        database: {
+          database: "digentra_classroom_prod",
+          host: "db.internal.example",
+          port: "5432",
+          username: "digentra_backup"
+        },
+        files: {
+          dump: {
+            byteSize: 99,
+            path: "/Users/operator/private/digentra.dump",
+            sha256: "b".repeat(64)
+          }
+        }
+      },
+      manifestPath: "/Users/operator/private/digentra.manifest.json",
+      recoveredRecords: 12,
+      tenantExternalKey: "tenant_enterprise"
+    });
+    const restoreDrill = buildRestoreDrillEvidencePayload({
+      backupRunId: backup.id,
+      report: {
+        createdAt: "2026-06-18T08:05:00.000Z",
+        database: {
+          dropped: true,
+          target: { database: "digentra_restore_drill_prod_secret_12345678" }
+        },
+        driver: "pg_restore",
+        evidence: {
+          migrationCount: 18,
+          policyCount: 25,
+          rlsEnabledTables: 25,
+          rowCounts: { enterprise_tenants: 12 },
+          tableCount: 25
+        },
+        ok: true,
+        restore: { tocEntries: 120 }
+      },
+      reportPath: "/Users/operator/private/restore.manifest.json",
+      tenantExternalKey: "tenant_enterprise"
+    });
+    const archivedJson = JSON.stringify({ backup, restoreDrill });
+
+    expect(backup.storageRegion).toBe("managed-postgres-logical-backup");
+    expect(backup.evidence.join("\n")).toContain("external/digentra.manifest.json");
+    expect(restoreDrill.evidence.join("\n")).toContain("external/restore.manifest.json");
+    expect(archivedJson).not.toContain("/Users/operator");
+    expect(archivedJson).not.toContain("db.internal.example");
+    expect(archivedJson).not.toContain("digentra_classroom_prod");
+    expect(archivedJson).not.toContain("digentra_restore_drill_prod_secret_12345678");
+
+    const redacted = redactDatabaseOperationsEvidenceText(
+      "DATABASE_URL=postgres://digentra:secret@db.internal.example:5432/digentra /Users/operator/private/file.dump"
+    );
+
+    expect(redacted).toContain("DATABASE_URL=[redacted]");
+    expect(redacted).not.toContain("secret@");
+    expect(redacted).not.toContain("/Users/operator");
   });
 });

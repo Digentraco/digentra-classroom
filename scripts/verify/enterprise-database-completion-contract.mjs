@@ -144,6 +144,37 @@ const sourceContracts = [
     ]
   },
   {
+    file: "scripts/db/archiveDatabaseOperationsEvidence.ts",
+    title: "Database operations evidence archival redacts sensitive backup and restore details",
+    checks: [
+      {
+        name: "database-operations-evidence-redaction",
+        tokens: [
+          "redactDatabaseOperationsEvidenceText",
+          "postgresUrlPattern",
+          "secretAssignmentPattern",
+          "archiveEvidencePath",
+          "Database operations evidence summarized without raw stdout, connection strings, credentials, or local absolute paths."
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/db/databaseOperationsEvidenceArchive.test.ts",
+    title: "Database operations evidence redaction has unit coverage",
+    checks: [
+      {
+        name: "database-operations-evidence-redaction-test-coverage",
+        tokens: [
+          "redacts database operation paths, connection strings, and target names before archival",
+          "DATABASE_URL=[redacted]",
+          "not.toContain(\"/Users/operator\")",
+          "not.toContain(\"digentra_restore_drill_prod_secret_12345678\")"
+        ]
+      }
+    ]
+  },
+  {
     file: "server/db/verifyEnterpriseDatabase.ts",
     title: "Database readiness proves static and live production controls",
     checks: [
@@ -279,6 +310,7 @@ const sourceContracts = [
           "transient data retention",
           "runtime database readiness",
           "production readiness response redaction",
+          "database operations evidence redaction",
           "production role bootstrap"
         ]
       }

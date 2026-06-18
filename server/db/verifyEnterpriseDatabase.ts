@@ -659,6 +659,8 @@ async function checkDatabaseOperationsEvidenceContract(): Promise<ReadinessCheck
   const requiredArchiveFragments = [
     "buildBackupEvidencePayload",
     "buildRestoreDrillEvidencePayload",
+    "redactDatabaseOperationsEvidenceText",
+    "Database operations evidence summarized without raw stdout, connection strings, credentials, or local absolute paths.",
     "continuity_backup",
     "restore_drill",
     "upsertEnterpriseOperationalRecordsToPostgres",

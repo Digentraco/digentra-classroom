@@ -92,6 +92,11 @@ const rootDir = process.cwd();
 const defaultRestoreReportDir = path.join(rootDir, "work", "database-restore-drills");
 const defaultOutputPath = path.join(rootDir, "work", "database-operations-evidence-archive-report.json");
 const defaultRetentionDays = 90;
+const redactedValue = "[redacted]";
+const postgresUrlPattern = /\bpostgres(?:ql)?:\/\/[^\s"',)]+/gi;
+const secretAssignmentPattern =
+  /\b((?:DATABASE(?:_[A-Z0-9]+)?_URL|DATABASE_BACKUP_ENCRYPTION_KEY|PGPASSWORD|PASSWORD|SECRET|TOKEN|API_KEY))=([^\s"',)]+)/gi;
+const absolutePathPattern = /(?:[A-Za-z]:\\|\/Users\/|\/private\/|\/var\/folders\/|\/tmp\/|\/repo\/)[^\s"',)]*/g;
 
 function parseArgs(argv = process.argv.slice(2)): ArchiveOptions {
   const options: ArchiveOptions = {
@@ -128,6 +133,24 @@ function stableHash(value: unknown): string {
   return createHash("sha256").update(JSON.stringify(value ?? null)).digest("hex");
 }
 
+export function redactDatabaseOperationsEvidenceText(value: unknown): string {
+  return String(value ?? "")
+    .replace(postgresUrlPattern, "postgres://[redacted]")
+    .replace(secretAssignmentPattern, "$1=[redacted]")
+    .replace(absolutePathPattern, redactedValue);
+}
+
+function archiveEvidencePath(filePath: string): string {
+  const resolvedPath = path.resolve(rootDir, filePath);
+  const relativePath = path.relative(rootDir, resolvedPath);
+
+  if (relativePath && !relativePath.startsWith("..") && !path.isAbsolute(relativePath)) {
+    return relativePath.split(path.sep).join("/");
+  }
+
+  return `external/${path.basename(filePath)}`;
+}
+
 function addDays(isoDate: string, days: number): string {
   const startedAt = new Date(isoDate);
   const baseTime = Number.isFinite(startedAt.getTime()) ? startedAt.getTime() : Date.now();
@@ -140,11 +163,16 @@ function shortSha(value: string | undefined): string {
 }
 
 function sourceDatabaseLabel(manifest: LogicalBackupManifest): string {
-  return [
+  const hasDatabaseIdentity = [
     manifest.database?.database,
     manifest.database?.host,
-    manifest.database?.port
-  ].filter(Boolean).join("@") || "postgres";
+    manifest.database?.port,
+    manifest.database?.username
+  ].some(Boolean);
+
+  return hasDatabaseIdentity
+    ? "managed-postgres-logical-backup"
+    : "postgres-logical-backup";
 }
 
 function restoredRecordCount(report: RestoreDrillReport | undefined): number {
@@ -191,14 +219,15 @@ export function buildBackupEvidencePayload(input: {
     recordCount: Math.max(0, Math.round(input.recoveredRecords ?? 0)),
     checksum: `sha256:${checksum}`,
     evidence: [
-      `Logical PostgreSQL backup manifest archived from ${path.relative(rootDir, input.manifestPath)}.`,
+      `Logical PostgreSQL backup manifest archived from ${archiveEvidencePath(input.manifestPath)}.`,
       `Backup driver: ${input.manifest.command?.driver ?? "unknown"}.`,
       encrypted
         ? `Backup artifact encrypted${algorithm ? ` with ${algorithm}` : ""}.`
         : "Plaintext backup artifact accepted only for local restore drill evidence.",
       `Backup artifact size: ${file?.byteSize ?? 0} bytes.`,
-      `Checksum verified: sha256:${shortSha(checksum)}.`
-    ]
+      `Checksum verified: sha256:${shortSha(checksum)}.`,
+      "Database operations evidence summarized without raw stdout, connection strings, credentials, or local absolute paths."
+    ].map(redactDatabaseOperationsEvidenceText)
   };
 }
 
@@ -215,9 +244,17 @@ export function buildRestoreDrillEvidencePayload(input: {
   const policyCount = input.report.evidence?.policyCount ?? 0;
   const targetDatabase = input.report.database?.target?.database ?? stableHash(input.report).slice(0, 12);
   const passed = Boolean(input.report.ok && input.report.database?.dropped);
+  const restoreDrillId = shortSha(
+    stableHash({
+      createdAt: input.report.createdAt,
+      reportPath: archiveEvidencePath(input.reportPath),
+      targetDatabase,
+      tenant: input.tenantExternalKey
+    })
+  );
 
   return {
-    id: `db_restore_${targetDatabase}`,
+    id: `db_restore_${restoreDrillId}`,
     tenantId: input.tenantExternalKey,
     backupRunId: input.backupRunId,
     status: passed ? "passed" : "failed",
@@ -229,12 +266,13 @@ export function buildRestoreDrillEvidencePayload(input: {
       `Restored ${tableCount} enterprise tables, ${migrationCount} migrations, ` +
       `${rlsEnabledTables} RLS-enabled tables, and ${policyCount} policies into a disposable database.`,
     evidence: [
-      `Restore drill report archived from ${path.relative(rootDir, input.reportPath)}.`,
-      `Disposable database ${targetDatabase} dropped: ${input.report.database?.dropped === true}.`,
+      `Restore drill report archived from ${archiveEvidencePath(input.reportPath)}.`,
+      `Disposable restore database dropped: ${input.report.database?.dropped === true}.`,
       `pg_restore driver: ${input.report.driver ?? "unknown"}.`,
       `TOC entries validated: ${input.report.restore?.tocEntries ?? 0}.`,
-      `Recovered row count: ${rowCount}.`
-    ],
+      `Recovered row count: ${rowCount}.`,
+      "Database operations evidence summarized without raw stdout, connection strings, credentials, or local absolute paths."
+    ].map(redactDatabaseOperationsEvidenceText),
     ...(passed
       ? {}
       : {
@@ -360,11 +398,11 @@ async function main() {
     `${JSON.stringify(
       {
         backup: archive.backup,
-        backupManifestPath: path.relative(rootDir, archive.backupManifestPath),
+        backupManifestPath: archiveEvidencePath(archive.backupManifestPath),
         dryRun: options.dryRun,
         ok: true,
         restoreDrill: archive.restoreDrill,
-        restoreReportPath: path.relative(rootDir, archive.restoreReportPath),
+        restoreReportPath: archiveEvidencePath(archive.restoreReportPath),
         tenantExternalKey: options.tenantExternalKey,
         writes
       },
@@ -380,7 +418,7 @@ async function main() {
         ok: true,
         backupId: archive.backup.id,
         dryRun: options.dryRun,
-        outputPath: options.outputPath,
+        outputPath: archiveEvidencePath(options.outputPath),
         restoreDrillId: archive.restoreDrill.id,
         writes
       },
