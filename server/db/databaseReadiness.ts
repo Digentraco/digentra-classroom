@@ -5,9 +5,42 @@ import {
   type PostgresPoolTelemetry
 } from "./pool";
 import { loadDatabaseRuntimeConfig } from "./config";
+import { loadMigrationFiles } from "./migrationFiles";
+
+interface QueryableClient {
+  query<T extends Record<string, unknown> = Record<string, unknown>>(
+    text: string,
+    values?: unknown[]
+  ): Promise<{ rows: T[] }>;
+}
+
+export interface RuntimeDatabaseReadinessEvidence {
+  migrations: {
+    appliedCount: number;
+    dirtyCount: number;
+    expectedCount: number;
+    latestAppliedAt: string | null;
+    pendingCount: number;
+  };
+  rls: {
+    missingPolicyTables: string[];
+    missingRlsTables: string[];
+    policyTables: number;
+    rlsEnabledTables: number;
+    tenantScopedTables: number;
+  };
+  runtime: {
+    applicationName: string | null;
+    databaseName: string;
+    statementTimeout: string;
+    userName: string;
+  };
+}
 
 export interface DatabaseReadinessCheck {
   details: {
+    evidence?: RuntimeDatabaseReadinessEvidence;
+    failures?: string[];
     latencyMs?: number;
     message?: string;
     pool: PostgresPoolTelemetry;
@@ -19,6 +52,146 @@ export interface DatabaseReadinessCheck {
 
 function databaseIsRequired(): boolean {
   return process.env.ENTERPRISE_STATE_BACKEND?.trim().toLowerCase() === "postgres";
+}
+
+function toNumber(value: string | number | null | undefined): number {
+  if (typeof value === "number") {
+    return value;
+  }
+
+  return Number(value ?? 0);
+}
+
+function asIsoString(value: Date | string | null | undefined): string | null {
+  if (!value) {
+    return null;
+  }
+
+  return value instanceof Date ? value.toISOString() : value;
+}
+
+function settingIsDisabled(value: string): boolean {
+  return ["0", "0ms", "0s"].includes(value.trim().toLowerCase());
+}
+
+export async function buildRuntimeDatabaseReadinessEvidence(
+  client: QueryableClient,
+  expectedMigrationCount: number
+): Promise<RuntimeDatabaseReadinessEvidence> {
+  const runtime = await client.query<{
+    applicationName: string | null;
+    databaseName: string;
+    statementTimeout: string;
+    userName: string;
+  }>(
+    `
+      SELECT
+        current_database() AS "databaseName",
+        current_user AS "userName",
+        current_setting('statement_timeout') AS "statementTimeout",
+        NULLIF(current_setting('application_name', true), '') AS "applicationName"
+    `
+  );
+  const migrations = await client.query<{
+    appliedCount: string;
+    dirtyCount: string;
+    latestAppliedAt: Date | null;
+  }>(
+    `
+      SELECT
+        COUNT(*)::TEXT AS "appliedCount",
+        COUNT(*) FILTER (WHERE dirty)::TEXT AS "dirtyCount",
+        MAX(applied_at) AS "latestAppliedAt"
+      FROM enterprise_schema_migrations
+    `
+  );
+  const rls = await client.query<{
+    missingPolicyTables: string[] | null;
+    missingRlsTables: string[] | null;
+    policyTables: string;
+    rlsEnabledTables: string;
+    tenantScopedTables: string;
+  }>(
+    `
+      WITH tenant_tables AS (
+        SELECT DISTINCT table_name
+        FROM information_schema.columns
+        WHERE table_schema = 'public'
+          AND (column_name = 'tenant_id' OR table_name = 'enterprise_tenants')
+      ),
+      table_posture AS (
+        SELECT
+          t.table_name,
+          COALESCE(c.relrowsecurity, false) AS rls_enabled,
+          COUNT(p.policyname) AS policy_count
+        FROM tenant_tables t
+        LEFT JOIN pg_class c ON c.relname = t.table_name
+        LEFT JOIN pg_namespace n ON n.oid = c.relnamespace AND n.nspname = 'public'
+        LEFT JOIN pg_policies p ON p.schemaname = 'public' AND p.tablename = t.table_name
+        WHERE n.nspname = 'public' OR c.oid IS NULL
+        GROUP BY t.table_name, c.relrowsecurity
+      )
+      SELECT
+        COUNT(*)::TEXT AS "tenantScopedTables",
+        COUNT(*) FILTER (WHERE rls_enabled)::TEXT AS "rlsEnabledTables",
+        COUNT(*) FILTER (WHERE policy_count > 0)::TEXT AS "policyTables",
+        COALESCE(
+          ARRAY_AGG(table_name ORDER BY table_name) FILTER (WHERE NOT rls_enabled),
+          ARRAY[]::TEXT[]
+        ) AS "missingRlsTables",
+        COALESCE(
+          ARRAY_AGG(table_name ORDER BY table_name) FILTER (WHERE policy_count < 1),
+          ARRAY[]::TEXT[]
+        ) AS "missingPolicyTables"
+      FROM table_posture
+    `
+  );
+  const runtimeRow = runtime.rows[0];
+  const migrationRow = migrations.rows[0];
+  const rlsRow = rls.rows[0];
+  const appliedCount = toNumber(migrationRow?.appliedCount);
+
+  return {
+    migrations: {
+      appliedCount,
+      dirtyCount: toNumber(migrationRow?.dirtyCount),
+      expectedCount: expectedMigrationCount,
+      latestAppliedAt: asIsoString(migrationRow?.latestAppliedAt),
+      pendingCount: Math.max(0, expectedMigrationCount - appliedCount)
+    },
+    rls: {
+      missingPolicyTables: rlsRow?.missingPolicyTables ?? [],
+      missingRlsTables: rlsRow?.missingRlsTables ?? [],
+      policyTables: toNumber(rlsRow?.policyTables),
+      rlsEnabledTables: toNumber(rlsRow?.rlsEnabledTables),
+      tenantScopedTables: toNumber(rlsRow?.tenantScopedTables)
+    },
+    runtime: {
+      applicationName: runtimeRow?.applicationName ?? null,
+      databaseName: runtimeRow?.databaseName ?? "",
+      statementTimeout: runtimeRow?.statementTimeout ?? "",
+      userName: runtimeRow?.userName ?? ""
+    }
+  };
+}
+
+export function evaluateRuntimeDatabaseReadinessEvidence(
+  evidence: RuntimeDatabaseReadinessEvidence
+): string[] {
+  return [
+    evidence.runtime.databaseName ? undefined : "missing-database-identity",
+    evidence.runtime.userName ? undefined : "missing-database-user",
+    settingIsDisabled(evidence.runtime.statementTimeout)
+      ? "statement-timeout-disabled"
+      : undefined,
+    evidence.migrations.appliedCount >= evidence.migrations.expectedCount
+      ? undefined
+      : "pending-applied-migrations",
+    evidence.migrations.dirtyCount === 0 ? undefined : "dirty-migration-history",
+    evidence.rls.tenantScopedTables > 0 ? undefined : "missing-tenant-scoped-tables",
+    evidence.rls.missingRlsTables.length ? "tenant-table-rls-disabled" : undefined,
+    evidence.rls.missingPolicyTables.length ? "tenant-table-policy-missing" : undefined
+  ].filter((failure): failure is string => Boolean(failure));
 }
 
 export async function buildDatabaseReadinessCheck(): Promise<DatabaseReadinessCheck> {
@@ -41,20 +214,26 @@ export async function buildDatabaseReadinessCheck(): Promise<DatabaseReadinessCh
   try {
     loadDatabaseRuntimeConfig();
 
+    const expectedMigrationCount = (await loadMigrationFiles()).length;
     const pool = getPostgresPool();
     const startedAt = performance.now();
-    await pool.query("SELECT 1");
+    const evidence = await buildRuntimeDatabaseReadinessEvidence(pool, expectedMigrationCount);
+    const failures = evaluateRuntimeDatabaseReadinessEvidence(evidence);
     const latencyMs = Math.round(performance.now() - startedAt);
     const poolTelemetry = getPostgresPoolTelemetry(pool);
+    const poolFailures = poolTelemetry.status === "saturated" ? ["database-pool-saturated"] : [];
+    const allFailures = [...poolFailures, ...failures];
 
     return {
       details: {
+        evidence,
+        failures: allFailures,
         latencyMs,
         pool: poolTelemetry
       },
       name: "database",
       required: true,
-      status: poolTelemetry.status === "saturated" ? "fail" : "pass"
+      status: allFailures.length ? "fail" : "pass"
     };
   } catch (error) {
     return {

@@ -1,6 +1,35 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { buildDatabaseReadinessCheck } from "./databaseReadiness";
+import {
+  buildDatabaseReadinessCheck,
+  evaluateRuntimeDatabaseReadinessEvidence,
+  type RuntimeDatabaseReadinessEvidence
+} from "./databaseReadiness";
 import { closePostgresPool, getPostgresPoolTelemetry } from "./pool";
+
+function healthyEvidence(): RuntimeDatabaseReadinessEvidence {
+  return {
+    migrations: {
+      appliedCount: 18,
+      dirtyCount: 0,
+      expectedCount: 18,
+      latestAppliedAt: "2026-06-18T00:00:00.000Z",
+      pendingCount: 0
+    },
+    rls: {
+      missingPolicyTables: [],
+      missingRlsTables: [],
+      policyTables: 24,
+      rlsEnabledTables: 24,
+      tenantScopedTables: 24
+    },
+    runtime: {
+      applicationName: "digentra-classroom-api",
+      databaseName: "digentra_classroom",
+      statementTimeout: "30s",
+      userName: "digentra_app"
+    }
+  };
+}
 
 describe("database readiness", () => {
   afterEach(async () => {
@@ -36,5 +65,40 @@ describe("database readiness", () => {
       required: true,
       status: "fail"
     });
+  });
+
+  it("passes runtime evidence when migrations, tenant RLS, and timeout posture are healthy", () => {
+    expect(evaluateRuntimeDatabaseReadinessEvidence(healthyEvidence())).toEqual([]);
+  });
+
+  it("fails closed when runtime evidence shows migration drift, disabled timeout, or tenant RLS gaps", () => {
+    const evidence = healthyEvidence();
+    evidence.runtime.statementTimeout = "0";
+    evidence.migrations.appliedCount = 17;
+    evidence.migrations.dirtyCount = 1;
+    evidence.migrations.pendingCount = 1;
+    evidence.rls.missingRlsTables = ["enterprise_assignments"];
+    evidence.rls.missingPolicyTables = ["enterprise_users"];
+
+    expect(evaluateRuntimeDatabaseReadinessEvidence(evidence)).toEqual(
+      expect.arrayContaining([
+        "statement-timeout-disabled",
+        "pending-applied-migrations",
+        "dirty-migration-history",
+        "tenant-table-rls-disabled",
+        "tenant-table-policy-missing"
+      ])
+    );
+  });
+
+  it("fails closed when no tenant-scoped tables are observable in the runtime schema", () => {
+    const evidence = healthyEvidence();
+    evidence.rls.tenantScopedTables = 0;
+    evidence.rls.rlsEnabledTables = 0;
+    evidence.rls.policyTables = 0;
+
+    expect(evaluateRuntimeDatabaseReadinessEvidence(evidence)).toContain(
+      "missing-tenant-scoped-tables"
+    );
   });
 });

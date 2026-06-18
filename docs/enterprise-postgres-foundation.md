@@ -33,6 +33,9 @@ in normal PostgreSQL first.
 - Migrations are applied with `npm run db:migrate`.
 - Migration status is checked with `npm run db:migrate:status`.
 - Database readiness is checked with `npm run db:verify`.
+- Runtime `/ready` database readiness checks PostgreSQL migration count,
+  dirty migration history, tenant-scoped RLS/policy posture, pool saturation,
+  and statement-timeout posture before reporting the API ready.
 - Local logical backup export is created with `npm run db:backup`.
 - Encrypted logical backup export is created with `npm run db:backup:encrypted`.
 - Logical backup restore drill is run with `npm run db:restore-drill`.
@@ -106,6 +109,10 @@ in normal PostgreSQL first.
   `EnterpriseSnapshot` field and fails if a covered source table is missing from
   migrations or an operational-record-backed field is not wired into the
   Postgres snapshot coverage map.
+- `npm run db:verify` enforces the runtime database readiness contract:
+  `server/db/databaseReadiness.ts` must fail closed when `/ready` observes
+  pending or dirty migrations, missing tenant-scoped tables, disabled RLS,
+  missing policies, pool saturation, or disabled statement timeout.
 - `npm run db:verify` enforces the database operations runbook contract:
   PostgreSQL backups must support a 15-minute RPO target, a 30-minute RTO
   target, monthly restore drills, immutable migration checksums, and a
@@ -188,8 +195,9 @@ The completion gate checks migration ordering, reversible migration files,
 checksum and dirty-state failure behavior, row-level-security coverage,
 production role bootstrap, logical backup, logical restore drill, operations
 evidence archival, data governance lifecycle coverage, transient data retention,
-critical tenant-query performance, PostgreSQL read-model coverage, CI
-PostgreSQL service wiring, and the live release path behind
+critical tenant-query performance, PostgreSQL read-model coverage, runtime
+database readiness drift coverage, CI PostgreSQL service wiring, and the live
+release path behind
 `npm run verify:enterprise:postgres`.
 
 ## Backup, Restore, and Rollback Runbook

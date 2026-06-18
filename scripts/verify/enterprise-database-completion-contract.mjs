@@ -17,6 +17,8 @@ const requiredFiles = [
   "server/db/migrations/017_ai_operations_evidence_record_types.sql",
   "server/db/migrations/018_ai_operations_evidence_index.sql",
   "server/db/production-role-bootstrap.sql",
+  "server/db/databaseReadiness.ts",
+  "server/db/databaseReadiness.test.ts",
   "server/db/verifyEnterpriseDatabase.ts",
   "server/db/verifyEnterpriseDatabase.test.ts",
   "scripts/db/create-logical-backup.mjs",
@@ -55,6 +57,41 @@ const sourceContracts = [
           "\"verify:enterprise-database-completion\": \"node scripts/verify/enterprise-database-completion-contract.mjs\"",
           "\"verify:enterprise-db\": \"npm run db:verify && npm run verify:enterprise-database-completion\"",
           "\"verify:enterprise:postgres\": \"npm run test:unit && node scripts/verify/enterprise-production-readiness.mjs --include-postgres\""
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/db/databaseReadiness.ts",
+    title: "Runtime database readiness fails closed on migration and tenant RLS drift",
+    checks: [
+      {
+        name: "runtime-database-readiness-drift-coverage",
+        tokens: [
+          "buildRuntimeDatabaseReadinessEvidence",
+          "evaluateRuntimeDatabaseReadinessEvidence",
+          "enterprise_schema_migrations",
+          "information_schema.columns",
+          "pending-applied-migrations",
+          "dirty-migration-history",
+          "tenant-table-rls-disabled",
+          "tenant-table-policy-missing",
+          "statement-timeout-disabled"
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/db/databaseReadiness.test.ts",
+    title: "Runtime database readiness has fail-closed unit coverage",
+    checks: [
+      {
+        name: "runtime-database-readiness-test-coverage",
+        tokens: [
+          "evaluateRuntimeDatabaseReadinessEvidence",
+          "fails closed when runtime evidence shows migration drift",
+          "missing-tenant-scoped-tables",
+          "tenant-table-policy-missing"
         ]
       }
     ]
@@ -193,6 +230,7 @@ const sourceContracts = [
           "logical restore drill",
           "AI operations evidence archival",
           "transient data retention",
+          "runtime database readiness",
           "production role bootstrap"
         ]
       }

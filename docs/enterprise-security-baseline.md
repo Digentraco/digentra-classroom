@@ -66,6 +66,7 @@ ledger because they are ignored build artifacts.
 | `70728a1` | Database performance | Added concurrent partial indexes plus static and rollback-only live performance gates for critical tenant queries. |
 | `0025187` | Database retention | Added API idempotency record expiry, concurrent retention index, batch pruning command, and DB readiness contract coverage. |
 | `bb83774` | Database completion | Added the database completion gate that audits migrations, roles, backup/restore, RLS, CI, docs, and release wiring. |
+| `pending` | Database runtime readiness | Added runtime `/ready` database drift checks for pending/dirty migrations, tenant-scoped RLS and policy posture, pool saturation, and statement-timeout posture. |
 | `0aa19d7` | Backend authorization | Added the object-level authorization contract gate for critical mutation workflows and wired it into production readiness. |
 | `6814061` | Backend webhooks | Added fal.ai and IdP webhook replay defense plus the production readiness contract gate. |
 | `a3f8884` | Backend credentials | Added AI provider credential rotation lineage, atomic source credential disablement, and the production readiness contract gate. |

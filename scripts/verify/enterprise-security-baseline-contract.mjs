@@ -67,6 +67,7 @@ const docRequiredTokens = [
   "OWASP Smart Contract Top 10 : 2026",
   "out-of-scope trigger",
   "Database and data plane",
+  "Database runtime readiness",
   "Backend and AI operations",
   "Backend integration allowlist",
   "Backend provider resilience",
