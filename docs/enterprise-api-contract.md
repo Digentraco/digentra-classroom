@@ -42,7 +42,10 @@ requests replay the cached response with `x-digentra-idempotency-replayed:
 true`; different payloads with the same key fail with 409, and in-flight keys
 fail with 423 until their processing lock expires. Completed/failed idempotency
 records expire after the database retention window and are pruned with
-`npm run db:prune-idempotency`.
+`npm run db:prune-idempotency`. PostgreSQL validates the stored `request_hash`
+through `enterprise_api_idempotency_keys_request_hash_check`, and
+`api-idempotency-request-hash-postgres` proves malformed hashes cannot enter the
+replay ledger.
 
 ## AI Operations Evidence
 

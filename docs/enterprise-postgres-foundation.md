@@ -509,7 +509,11 @@ The seventh migration adds AI provider governance persistence:
 - API idempotency replay records are added by the fourteenth migration, the
   fifteenth migration adds `expires_at`, and the sixteenth migration adds the
   `enterprise_api_idempotency_keys_expiry_idx` retention index for completed and
-  failed idempotency records
+  failed idempotency records. The twenty-seventh migration validates
+  `enterprise_api_idempotency_keys_request_hash_check` so replay conflict
+  detection can only persist canonical SHA-256 `request_hash` values, and the
+  `api-idempotency-request-hash-postgres` live gate proves invalid hashes are
+  rejected inside a rollback-only verification transaction
 - AI operations evidence record types are added by the seventeenth migration,
   and the eighteenth migration adds the
   `enterprise_operational_records_ai_evidence_idx` no-downtime partial index for

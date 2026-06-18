@@ -84,6 +84,7 @@ describe("enterprise database readiness verifier", () => {
               "operational-record-payload-digest-coverage-postgres",
               "operational-record-payload-not-null-postgres",
               "operational-record-payload-constraints-postgres",
+              "api-idempotency-request-hash-postgres",
               "critical-tenant-query-performance-postgres"
             ]),
             rollbackStrategy: "forward-only corrective production migrations",
@@ -219,6 +220,17 @@ describe("enterprise database readiness verifier", () => {
             transientTables: expect.arrayContaining(["enterprise_api_idempotency_keys"])
           }),
           name: "transient-data-retention-contract",
+          status: "passed"
+        }),
+        expect.objectContaining({
+          details: expect.objectContaining({
+            constraint: "enterprise_api_idempotency_keys_request_hash_check",
+            hashAlgorithm: "sha256",
+            liveGate: "api-idempotency-request-hash-postgres",
+            migration: "027_validate_api_idempotency_request_hash.sql",
+            table: "enterprise_api_idempotency_keys"
+          }),
+          name: "api-idempotency-request-hash-contract",
           status: "passed"
         }),
         expect.objectContaining({

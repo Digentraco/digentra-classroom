@@ -256,6 +256,10 @@ Production deployments must satisfy `.env.production.example`:
   in `enterprise_api_idempotency_keys`; duplicate completed requests replay the
   cached response with `x-digentra-idempotency-replayed: true`, conflicting
   payloads fail with 409, and active in-flight keys fail closed with 423.
+  Migration `027_validate_api_idempotency_request_hash.sql` validates
+  `enterprise_api_idempotency_keys_request_hash_check`, and the
+  `api-idempotency-request-hash-postgres` gate proves `request_hash` values must
+  be canonical SHA-256 hex digests before release.
 - `npm run db:prune-idempotency -- --tenant-id=tenant_prod --dry-run` previews
   expired completed/failed idempotency records before deletion. Use `--apply`
   only from an approved maintenance run; the script deletes in tenant-scoped

@@ -40,6 +40,37 @@ const sourceContracts = [
     ]
   },
   {
+    file: "server/db/migrations/027_validate_api_idempotency_request_hash.sql",
+    title: "API idempotency request hashes are constrained in PostgreSQL",
+    checks: [
+      {
+        name: "api-idempotency-request-hash-constraint",
+        tokens: [
+          "enterprise_api_idempotency_keys_request_hash_check",
+          "CHECK (request_hash ~ '^[a-f0-9]{64}$') NOT VALID",
+          "VALIDATE CONSTRAINT enterprise_api_idempotency_keys_request_hash_check",
+          "DROP CONSTRAINT IF EXISTS enterprise_api_idempotency_keys_request_hash_check"
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/db/verifyEnterpriseDatabase.ts",
+    title: "Database readiness proves API idempotency request hash constraints live",
+    checks: [
+      {
+        name: "api-idempotency-request-hash-live-gate",
+        tokens: [
+          "api-idempotency-request-hash-contract",
+          "api-idempotency-request-hash-postgres",
+          "enterprise_api_idempotency_keys_request_hash_check",
+          "not-a-sha256-digest",
+          "23514"
+        ]
+      }
+    ]
+  },
+  {
     file: "server/enterprise/enterpriseApiIdempotency.ts",
     title: "API idempotency helper claims and replays requests safely",
     checks: [

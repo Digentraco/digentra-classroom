@@ -133,6 +133,12 @@ const operationalRecordsPath = path.join(
   "enterprise",
   "enterprisePostgresOperationalRecords.ts"
 );
+const enterpriseApiIdempotencyPath = path.join(
+  rootDir,
+  "server",
+  "enterprise",
+  "enterpriseApiIdempotency.ts"
+);
 const dataRetentionWorkflowPath = path.join(
   rootDir,
   "server",
@@ -220,6 +226,7 @@ const databaseOperationsRunbook = {
       "operational-record-payload-digest-coverage-postgres",
       "operational-record-payload-not-null-postgres",
       "operational-record-payload-constraints-postgres",
+      "api-idempotency-request-hash-postgres",
       "critical-tenant-query-performance-postgres"
     ],
     requiredProductionPostgresChecks: [
@@ -1431,6 +1438,74 @@ async function checkTransientDataRetentionContract(
   });
 }
 
+async function checkApiIdempotencyRequestHashContract(
+  migrations: MigrationFile[]
+): Promise<ReadinessCheck> {
+  const migrationNames = migrations.map((migration) => migration.name);
+  const combinedMigrationSql = migrations.map((migration) => migration.upSql).join("\n");
+  const [idempotencySource, deploymentDocSource, postgresFoundationSource] = await Promise.all([
+    fs.readFile(enterpriseApiIdempotencyPath, "utf8"),
+    fs.readFile(deploymentDocPath, "utf8"),
+    fs.readFile(enterprisePostgresFoundationPath, "utf8")
+  ]);
+  const requiredMigrationNames = [
+    "014_enterprise_api_idempotency_keys.sql",
+    "027_validate_api_idempotency_request_hash.sql"
+  ];
+  const requiredMigrationFragments = [
+    "request_hash TEXT NOT NULL",
+    "enterprise_api_idempotency_keys_request_hash_check",
+    "CHECK (request_hash ~ '^[a-f0-9]{64}$') NOT VALID",
+    "VALIDATE CONSTRAINT enterprise_api_idempotency_keys_request_hash_check"
+  ];
+  const requiredSourceFragments = [
+    "enterpriseIdempotencyRequestHash",
+    "createHash(\"sha256\")",
+    ".digest(\"hex\")",
+    "Idempotency key conflicts with a different request payload."
+  ];
+  const requiredDocFragments = [
+    "enterprise_api_idempotency_keys_request_hash_check",
+    "api-idempotency-request-hash-postgres",
+    "request_hash"
+  ];
+  const missingMigrationNames = requiredMigrationNames.filter(
+    (name) => !migrationNames.includes(name)
+  );
+  const missingMigrationFragments = requiredMigrationFragments.filter(
+    (fragment) => !combinedMigrationSql.includes(fragment)
+  );
+  const missingSourceFragments = requiredSourceFragments.filter(
+    (fragment) => !idempotencySource.includes(fragment)
+  );
+  const missingDocFragments = requiredDocFragments.filter(
+    (fragment) =>
+      !deploymentDocSource.includes(fragment) && !postgresFoundationSource.includes(fragment)
+  );
+
+  if (
+    missingMigrationNames.length ||
+    missingMigrationFragments.length ||
+    missingSourceFragments.length ||
+    missingDocFragments.length
+  ) {
+    return failed("api-idempotency-request-hash-contract", {
+      missingDocFragments,
+      missingMigrationFragments,
+      missingMigrationNames,
+      missingSourceFragments
+    });
+  }
+
+  return passed("api-idempotency-request-hash-contract", {
+    constraint: "enterprise_api_idempotency_keys_request_hash_check",
+    hashAlgorithm: "sha256",
+    liveGate: "api-idempotency-request-hash-postgres",
+    migration: "027_validate_api_idempotency_request_hash.sql",
+    table: "enterprise_api_idempotency_keys"
+  });
+}
+
 function checkConcurrentIndexSafety(migrations: MigrationFile[]): ReadinessCheck {
   const concurrentIndexPattern = /\b(?:CREATE|DROP)\s+INDEX\s+CONCURRENTLY\b/gi;
   const concurrentIndexCount = (sql: string | undefined) =>
@@ -1662,6 +1737,7 @@ export async function buildStaticDatabaseReadiness(): Promise<StaticDatabaseRead
       await checkOperationalRecordPayloadIntegrityContract(migrations),
       await checkAuditLogAppendOnlyContract(migrations),
       await checkTransientDataRetentionContract(migrations),
+      await checkApiIdempotencyRequestHashContract(migrations),
       checkCriticalTenantQueryPerformanceContract(migrations),
       checkConcurrentIndexSafety(migrations),
       checkRlsCoverage(migrations, tenantScopedTables),
@@ -3725,6 +3801,111 @@ async function checkOperationalRecordPayloadConstraintsPostgres(): Promise<Readi
   });
 }
 
+async function checkApiIdempotencyRequestHashPostgres(): Promise<ReadinessCheck> {
+  return withPostgresClient(async (client) => {
+    await client.query("BEGIN");
+
+    try {
+      const constraintResult = await client.query<{
+        constraint_name: string;
+        constraint_type: string;
+        definition: string;
+        validated: boolean;
+      }>(
+        `
+          SELECT
+            con.conname AS constraint_name,
+            con.contype AS constraint_type,
+            pg_get_constraintdef(con.oid) AS definition,
+            con.convalidated AS validated
+          FROM pg_constraint con
+          JOIN pg_class rel ON rel.oid = con.conrelid
+          JOIN pg_namespace nsp ON nsp.oid = rel.relnamespace
+          WHERE nsp.nspname = 'public'
+            AND rel.relname = 'enterprise_api_idempotency_keys'
+            AND con.conname = 'enterprise_api_idempotency_keys_request_hash_check'
+          LIMIT 1
+        `
+      );
+      const constraint = constraintResult.rows[0];
+
+      if (
+        !constraint ||
+        constraint.constraint_type !== "c" ||
+        !constraint.validated ||
+        !constraint.definition.includes("request_hash") ||
+        !constraint.definition.includes("^[a-f0-9]{64}$")
+      ) {
+        return failed("api-idempotency-request-hash-postgres", {
+          constraint: constraint ?? null,
+          expectedConstraint: "enterprise_api_idempotency_keys_request_hash_check"
+        });
+      }
+
+      const tenant = await readVerificationTenant(client);
+
+      if (!tenant) {
+        return failed("api-idempotency-request-hash-postgres", {
+          reason: "No enterprise tenant was available after state import."
+        });
+      }
+
+      let invalidHashBlocked = false;
+      let invalidHashError: string | undefined;
+
+      try {
+        await client.query(
+          `
+            INSERT INTO enterprise_api_idempotency_keys (
+              id, tenant_id, actor_user_id, operation_key, idempotency_key,
+              request_hash, request_method, request_path, status, locked_until
+            )
+            VALUES (
+              $1, $2, NULL, $3, $4, $5, 'POST', '/enterprise/ai/jobs',
+              'processing', now() + interval '30 seconds'
+            )
+          `,
+          [
+            randomUuid(),
+            tenant.id,
+            "verify-api-idempotency-request-hash",
+            `verify_${Date.now()}_${randomUUID().slice(0, 8)}`,
+            "not-a-sha256-digest"
+          ]
+        );
+      } catch (error) {
+        const postgresErrorCode =
+          typeof error === "object" && error !== null && "code" in error
+            ? (error as { code?: string }).code
+            : undefined;
+        invalidHashBlocked = postgresErrorCode === "23514";
+        invalidHashError = error instanceof Error ? error.message : String(error);
+      }
+
+      if (!invalidHashBlocked) {
+        return failed("api-idempotency-request-hash-postgres", {
+          invalidHashBlocked,
+          invalidHashError
+        });
+      }
+
+      return passed("api-idempotency-request-hash-postgres", {
+        convalidated: true,
+        constraint: "enterprise_api_idempotency_keys_request_hash_check",
+        invalidHashBlocked,
+        table: "enterprise_api_idempotency_keys",
+        tenantExternalKey: tenant.external_key
+      });
+    } catch (error) {
+      return failed("api-idempotency-request-hash-postgres", {
+        error: error instanceof Error ? error.message : String(error)
+      });
+    } finally {
+      await client.query("ROLLBACK").catch(() => undefined);
+    }
+  });
+}
+
 async function expectAuditMutationBlocked(
   client: PoolClient,
   operationName: string,
@@ -4244,6 +4425,7 @@ async function buildLiveDatabaseReadiness(
       checks.push(await checkOperationalRecordPayloadDigestCoveragePostgres());
       checks.push(await checkOperationalRecordPayloadNotNullPostgres());
       checks.push(await checkOperationalRecordPayloadConstraintsPostgres());
+      checks.push(await checkApiIdempotencyRequestHashPostgres());
       checks.push(await checkCriticalTenantQueryPerformancePostgres());
       checks.push(await checkRuntimeGeneratedResourceMirror());
     }
