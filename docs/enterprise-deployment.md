@@ -46,6 +46,11 @@ PostgreSQL as the authoritative system of record.
   validates budget period order, provider/model identity, metadata shape, and
   released zero-amount accounting; the `ai-budget-ledger-integrity-postgres`
   live gate proves malformed ledger rows are rejected before promotion.
+- AI generation job ledgers must keep valid provider/model identity, JSON
+  input/output/metadata shape, nonnegative cost/latency, and terminal
+  completion timestamps. Migration `032_validate_ai_generation_job_integrity.sql`
+  and the `ai-generation-job-integrity-postgres` live gate prove malformed job
+  rows are rejected before promotion.
 - AI job webhook URLs and AI outbox webhook delivery must pass the backend
   outbound integration allowlist. Production uses DNS-only
   `ENTERPRISE_INTEGRATION_ALLOWED_HOSTS`, rejects local/IP literal/non-HTTPS

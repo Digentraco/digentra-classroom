@@ -430,6 +430,14 @@ FAL credentials stay server-side in `FAL_KEY`. Model calls should go through the
 provider adapter in `server/ai/providers`, and job metadata should be persisted
 in `enterprise_ai_generation_jobs` before results are attached to resources or
 media assets.
+Migration `032_validate_ai_generation_job_integrity.sql` validates
+`enterprise_ai_generation_jobs_identity_present_check`,
+`enterprise_ai_generation_jobs_json_shape_check`,
+`enterprise_ai_generation_jobs_cost_latency_nonnegative_check`,
+`enterprise_ai_generation_jobs_terminal_completed_check`, and
+`enterprise_ai_generation_jobs_completed_after_created_check`; the
+`ai-generation-job-integrity-postgres` live gate proves malformed AI job ledger
+rows are rejected inside a rollback-only PostgreSQL verification transaction.
 
 FAL production calls should prefer queue submission, status polling, results,
 and webhooks rather than exposing direct model calls to the frontend.

@@ -140,6 +140,13 @@ const enterpriseApiIdempotencyPath = path.join(
   "enterpriseApiIdempotency.ts"
 );
 const aiJobRepositoryPath = path.join(rootDir, "server", "ai", "aiJobRepository.ts");
+const aiJobPipelinePath = path.join(rootDir, "server", "ai", "aiJobPipeline.ts");
+const enterprisePostgresGovernanceWritesPath = path.join(
+  rootDir,
+  "server",
+  "enterprise",
+  "enterprisePostgresGovernanceWrites.ts"
+);
 const aiOutboxDispatcherPath = path.join(rootDir, "server", "ai", "aiOutboxDispatcher.ts");
 const dataRetentionWorkflowPath = path.join(
   rootDir,
@@ -232,6 +239,7 @@ const databaseOperationsRunbook = {
       "outbox-dispatch-state-postgres",
       "ai-provider-credential-integrity-postgres",
       "ai-budget-ledger-integrity-postgres",
+      "ai-generation-job-integrity-postgres",
       "critical-tenant-query-performance-postgres"
     ],
     requiredProductionPostgresChecks: [
@@ -1797,6 +1805,138 @@ async function checkAiBudgetLedgerIntegrityContract(
   });
 }
 
+async function checkAiGenerationJobIntegrityContract(
+  migrations: MigrationFile[]
+): Promise<ReadinessCheck> {
+  const migrationNames = migrations.map((migration) => migration.name);
+  const combinedMigrationSql = migrations.map((migration) => migration.upSql).join("\n");
+  const [
+    repositorySource,
+    pipelineSource,
+    governanceMirrorSource,
+    deploymentDocSource,
+    postgresFoundationSource
+  ] =
+    await Promise.all([
+      fs.readFile(aiJobRepositoryPath, "utf8"),
+      fs.readFile(aiJobPipelinePath, "utf8"),
+      fs.readFile(enterprisePostgresGovernanceWritesPath, "utf8"),
+      fs.readFile(deploymentDocPath, "utf8"),
+      fs.readFile(enterprisePostgresFoundationPath, "utf8")
+    ]);
+  const requiredMigrationNames = [
+    "001_enterprise_foundation.sql",
+    "032_validate_ai_generation_job_integrity.sql"
+  ];
+  const requiredMigrationFragments = [
+    "enterprise_ai_generation_jobs_identity_present_check",
+    "btrim(provider_key) <> ''",
+    "btrim(model_id) <> ''",
+    "enterprise_ai_generation_jobs_json_shape_check",
+    "jsonb_typeof(input) = 'object'",
+    "jsonb_typeof(output) = 'object'",
+    "jsonb_typeof(metadata) = 'object'",
+    "enterprise_ai_generation_jobs_cost_latency_nonnegative_check",
+    "cost_cents IS NULL OR cost_cents >= 0",
+    "latency_ms IS NULL OR latency_ms >= 0",
+    "enterprise_ai_generation_jobs_terminal_completed_check",
+    "status IN ('succeeded', 'failed', 'cancelled')",
+    "completed_at IS NOT NULL",
+    "status IN ('queued', 'running')",
+    "completed_at IS NULL",
+    "enterprise_ai_generation_jobs_completed_after_created_check",
+    "completed_at >= created_at",
+    "VALIDATE CONSTRAINT enterprise_ai_generation_jobs_completed_after_created_check"
+  ];
+  const requiredRepositoryFragments = [
+    "createQueuedAiGenerationJob",
+    "INSERT INTO enterprise_ai_generation_jobs",
+    "VALUES ($1, $2, $3, $4, 'queued'",
+    "prompt_hash, input, metadata",
+    "markAiGenerationJobSubmitted",
+    "status = $2",
+    "external_request_id = $3",
+    "external_gateway_request_id = $4",
+    "completeAiGenerationJob",
+    "output = $3",
+    "cost_cents = COALESCE($5, cost_cents)",
+    "latency_ms = COALESCE($6, latency_ms)",
+    "completed_at = now()",
+    "markAiGenerationJobFailed",
+    "SET status = 'failed'",
+    "error_message = $2",
+    "completed_at = CASE WHEN $2 IN ('succeeded', 'failed', 'cancelled') THEN now() ELSE completed_at END"
+  ];
+  const requiredPipelineFragments = [
+    "submitEnterpriseAiGenerationJob",
+    "const submittedJob = await markAiGenerationJobSubmitted",
+    "submissionWithFailover.result",
+    "await completeAiGenerationJob",
+    "await markAiGenerationJobFailed"
+  ];
+  const requiredGovernanceMirrorFragments = [
+    "syncAiSafetyEvaluations",
+    "created_at = LEAST(enterprise_ai_generation_jobs.created_at, EXCLUDED.created_at)",
+    "completed_at = GREATEST(",
+    "LEAST(enterprise_ai_generation_jobs.created_at, EXCLUDED.created_at)"
+  ];
+  const requiredDocFragments = [
+    "enterprise_ai_generation_jobs_terminal_completed_check",
+    "ai-generation-job-integrity-postgres",
+    "enterprise_ai_generation_jobs_json_shape_check"
+  ];
+  const missingMigrationNames = requiredMigrationNames.filter(
+    (name) => !migrationNames.includes(name)
+  );
+  const missingMigrationFragments = requiredMigrationFragments.filter(
+    (fragment) => !combinedMigrationSql.includes(fragment)
+  );
+  const missingRepositoryFragments = requiredRepositoryFragments.filter(
+    (fragment) => !repositorySource.includes(fragment)
+  );
+  const missingPipelineFragments = requiredPipelineFragments.filter(
+    (fragment) => !pipelineSource.includes(fragment)
+  );
+  const missingGovernanceMirrorFragments = requiredGovernanceMirrorFragments.filter(
+    (fragment) => !governanceMirrorSource.includes(fragment)
+  );
+  const missingDocFragments = requiredDocFragments.filter(
+    (fragment) =>
+      !deploymentDocSource.includes(fragment) && !postgresFoundationSource.includes(fragment)
+  );
+
+  if (
+    missingMigrationNames.length ||
+    missingMigrationFragments.length ||
+    missingRepositoryFragments.length ||
+    missingPipelineFragments.length ||
+    missingGovernanceMirrorFragments.length ||
+    missingDocFragments.length
+  ) {
+    return failed("ai-generation-job-integrity-contract", {
+      missingDocFragments,
+      missingGovernanceMirrorFragments,
+      missingMigrationFragments,
+      missingMigrationNames,
+      missingPipelineFragments,
+      missingRepositoryFragments
+    });
+  }
+
+  return passed("ai-generation-job-integrity-contract", {
+    constraints: [
+      "enterprise_ai_generation_jobs_identity_present_check",
+      "enterprise_ai_generation_jobs_json_shape_check",
+      "enterprise_ai_generation_jobs_cost_latency_nonnegative_check",
+      "enterprise_ai_generation_jobs_terminal_completed_check",
+      "enterprise_ai_generation_jobs_completed_after_created_check"
+    ],
+    liveGate: "ai-generation-job-integrity-postgres",
+    migration: "032_validate_ai_generation_job_integrity.sql",
+    table: "enterprise_ai_generation_jobs"
+  });
+}
+
 function checkConcurrentIndexSafety(migrations: MigrationFile[]): ReadinessCheck {
   const concurrentIndexPattern = /\b(?:CREATE|DROP)\s+INDEX\s+CONCURRENTLY\b/gi;
   const concurrentIndexCount = (sql: string | undefined) =>
@@ -2032,6 +2172,7 @@ export async function buildStaticDatabaseReadiness(): Promise<StaticDatabaseRead
       await checkOutboxDispatchStateContract(migrations),
       await checkAiProviderCredentialIntegrityContract(migrations),
       await checkAiBudgetLedgerIntegrityContract(migrations),
+      await checkAiGenerationJobIntegrityContract(migrations),
       checkCriticalTenantQueryPerformanceContract(migrations),
       checkConcurrentIndexSafety(migrations),
       checkRlsCoverage(migrations, tenantScopedTables),
@@ -4957,6 +5098,285 @@ async function checkAiBudgetLedgerIntegrityPostgres(): Promise<ReadinessCheck> {
   });
 }
 
+const aiGenerationJobIntegrityConstraintNames = [
+  "enterprise_ai_generation_jobs_identity_present_check",
+  "enterprise_ai_generation_jobs_json_shape_check",
+  "enterprise_ai_generation_jobs_cost_latency_nonnegative_check",
+  "enterprise_ai_generation_jobs_terminal_completed_check",
+  "enterprise_ai_generation_jobs_completed_after_created_check"
+] as const;
+
+async function expectAiGenerationJobInvalidStateBlocked(input: {
+  client: PoolClient;
+  completedAt: string | null;
+  costCents: number | null;
+  createdAt: string;
+  inputPayload: unknown;
+  latencyMs: number | null;
+  metadata: unknown;
+  modelId: string;
+  name: string;
+  output: unknown | null;
+  providerKey: string;
+  status: "cancelled" | "failed" | "queued" | "running" | "succeeded";
+  tenantId: string;
+}): Promise<{ blocked: boolean; error?: string; name: string }> {
+  const savepoint = `ai_generation_job_invalid_${input.name}`;
+  await input.client.query(`SAVEPOINT ${savepoint}`);
+
+  try {
+    await input.client.query(
+      `
+        INSERT INTO enterprise_ai_generation_jobs (
+          id, tenant_id, provider_key, model_id, status, input, output,
+          cost_cents, latency_ms, metadata, created_at, completed_at
+        )
+        VALUES (
+          $1, $2, $3, $4, $5, $6::JSONB, $7::JSONB,
+          $8, $9, $10::JSONB, $11::TIMESTAMPTZ, $12::TIMESTAMPTZ
+        )
+      `,
+      [
+        randomUuid(),
+        input.tenantId,
+        input.providerKey,
+        input.modelId,
+        input.status,
+        JSON.stringify(input.inputPayload),
+        input.output === null ? null : JSON.stringify(input.output),
+        input.costCents,
+        input.latencyMs,
+        JSON.stringify(input.metadata),
+        input.createdAt,
+        input.completedAt
+      ]
+    );
+    await input.client.query(`ROLLBACK TO SAVEPOINT ${savepoint}`);
+
+    return { blocked: false, name: input.name };
+  } catch (error) {
+    const postgresErrorCode =
+      typeof error === "object" && error !== null && "code" in error
+        ? (error as { code?: string }).code
+        : undefined;
+    await input.client.query(`ROLLBACK TO SAVEPOINT ${savepoint}`);
+
+    return {
+      blocked: postgresErrorCode === "23514",
+      error: error instanceof Error ? error.message : String(error),
+      name: input.name
+    };
+  } finally {
+    await input.client.query(`RELEASE SAVEPOINT ${savepoint}`).catch(() => undefined);
+  }
+}
+
+async function checkAiGenerationJobIntegrityPostgres(): Promise<ReadinessCheck> {
+  return withPostgresClient(async (client) => {
+    await client.query("BEGIN");
+
+    try {
+      const result = await client.query<{
+        constraint_name: string;
+        constraint_type: string;
+        definition: string;
+        validated: boolean;
+      }>(
+        `
+          SELECT
+            con.conname AS constraint_name,
+            con.contype AS constraint_type,
+            pg_get_constraintdef(con.oid) AS definition,
+            con.convalidated AS validated
+          FROM pg_constraint con
+          JOIN pg_class rel ON rel.oid = con.conrelid
+          JOIN pg_namespace nsp ON nsp.oid = rel.relnamespace
+          WHERE nsp.nspname = 'public'
+            AND rel.relname = 'enterprise_ai_generation_jobs'
+            AND con.conname = ANY($1::TEXT[])
+          ORDER BY con.conname
+        `,
+        [aiGenerationJobIntegrityConstraintNames]
+      );
+      const rowsByName = new Map(result.rows.map((row) => [row.constraint_name, row]));
+      const missingConstraints = aiGenerationJobIntegrityConstraintNames.filter(
+        (name) => !rowsByName.has(name)
+      );
+      const unvalidatedConstraints = result.rows
+        .filter((row) => row.constraint_type !== "c" || !row.validated)
+        .map((row) => ({
+          constraintName: row.constraint_name,
+          constraintType: row.constraint_type,
+          validated: row.validated
+        }));
+      const missingDefinitionFragments = [
+        {
+          constraintName: "enterprise_ai_generation_jobs_identity_present_check",
+          fragment: "btrim(model_id)"
+        },
+        {
+          constraintName: "enterprise_ai_generation_jobs_json_shape_check",
+          fragment: "jsonb_typeof(input)"
+        },
+        {
+          constraintName: "enterprise_ai_generation_jobs_cost_latency_nonnegative_check",
+          fragment: "latency_ms >= 0"
+        },
+        {
+          constraintName: "enterprise_ai_generation_jobs_terminal_completed_check",
+          fragment: "completed_at IS NOT NULL"
+        },
+        {
+          constraintName: "enterprise_ai_generation_jobs_completed_after_created_check",
+          fragment: "completed_at >= created_at"
+        }
+      ].filter((requirement) => {
+        const row = rowsByName.get(requirement.constraintName);
+
+        return !row?.definition.includes(requirement.fragment);
+      });
+
+      if (
+        missingConstraints.length ||
+        unvalidatedConstraints.length ||
+        missingDefinitionFragments.length
+      ) {
+        return failed("ai-generation-job-integrity-postgres", {
+          missingConstraints,
+          missingDefinitionFragments,
+          unvalidatedConstraints
+        });
+      }
+
+      const tenant = await readVerificationTenant(client);
+
+      if (!tenant) {
+        return failed("ai-generation-job-integrity-postgres", {
+          reason: "No enterprise tenant was available after state import."
+        });
+      }
+
+      const providerResult = await client.query<{ provider_key: string }>(
+        `
+          SELECT provider_key
+          FROM enterprise_ai_providers
+          WHERE provider_key IN ('openai', 'fal')
+          ORDER BY provider_key
+          LIMIT 1
+        `
+      );
+      const providerKey = providerResult.rows[0]?.provider_key;
+
+      if (!providerKey) {
+        return failed("ai-generation-job-integrity-postgres", {
+          reason: "No enterprise AI provider was available after state import."
+        });
+      }
+
+      const createdAt = "2026-06-01T12:00:00.000Z";
+      const completedAt = "2026-06-01T12:01:00.000Z";
+      const baseInvalidJobInput = {
+        completedAt: null,
+        costCents: null,
+        createdAt,
+        inputPayload: { prompt: "verification" },
+        latencyMs: null,
+        metadata: {},
+        modelId: "verification-model",
+        output: null,
+        status: "queued" as const
+      };
+      const invalidCaseInputs: Omit<
+        Parameters<typeof expectAiGenerationJobInvalidStateBlocked>[0],
+        "client" | "providerKey" | "tenantId"
+      >[] = [
+        {
+          ...baseInvalidJobInput,
+          modelId: "   ",
+          name: "blank_model_id"
+        },
+        {
+          ...baseInvalidJobInput,
+          inputPayload: [],
+          name: "input_not_object"
+        },
+        {
+          ...baseInvalidJobInput,
+          name: "output_not_object",
+          output: []
+        },
+        {
+          ...baseInvalidJobInput,
+          metadata: [],
+          name: "metadata_not_object"
+        },
+        {
+          ...baseInvalidJobInput,
+          costCents: -1,
+          name: "negative_cost"
+        },
+        {
+          ...baseInvalidJobInput,
+          latencyMs: -1,
+          name: "negative_latency"
+        },
+        {
+          ...baseInvalidJobInput,
+          name: "terminal_without_completed_at",
+          status: "succeeded"
+        },
+        {
+          ...baseInvalidJobInput,
+          completedAt,
+          name: "queued_with_completed_at"
+        },
+        {
+          ...baseInvalidJobInput,
+          completedAt: "2026-06-01T11:59:00.000Z",
+          name: "completed_before_created",
+          status: "failed"
+        }
+      ];
+      const invalidCases: Awaited<
+        ReturnType<typeof expectAiGenerationJobInvalidStateBlocked>
+      >[] = [];
+
+      for (const invalidCaseInput of invalidCaseInputs) {
+        invalidCases.push(
+          await expectAiGenerationJobInvalidStateBlocked({
+            ...invalidCaseInput,
+            client,
+            providerKey,
+            tenantId: tenant.id
+          })
+        );
+      }
+      const unblockedInvalidCases = invalidCases.filter((invalidCase) => !invalidCase.blocked);
+
+      if (unblockedInvalidCases.length) {
+        return failed("ai-generation-job-integrity-postgres", {
+          invalidCases
+        });
+      }
+
+      return passed("ai-generation-job-integrity-postgres", {
+        constraints: [...aiGenerationJobIntegrityConstraintNames],
+        convalidated: true,
+        invalidCasesBlocked: invalidCases.map((invalidCase) => invalidCase.name),
+        rollbackOnly: true,
+        table: "enterprise_ai_generation_jobs",
+        tenantExternalKey: tenant.external_key
+      });
+    } catch (error) {
+      return failed("ai-generation-job-integrity-postgres", {
+        error: error instanceof Error ? error.message : String(error)
+      });
+    } finally {
+      await client.query("ROLLBACK").catch(() => undefined);
+    }
+  });
+}
+
 async function expectAuditMutationBlocked(
   client: PoolClient,
   operationName: string,
@@ -5480,6 +5900,7 @@ async function buildLiveDatabaseReadiness(
       checks.push(await checkOutboxDispatchStatePostgres());
       checks.push(await checkAiProviderCredentialIntegrityPostgres());
       checks.push(await checkAiBudgetLedgerIntegrityPostgres());
+      checks.push(await checkAiGenerationJobIntegrityPostgres());
       checks.push(await checkCriticalTenantQueryPerformancePostgres());
       checks.push(await checkRuntimeGeneratedResourceMirror());
     }

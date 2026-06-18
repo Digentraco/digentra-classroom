@@ -88,6 +88,7 @@ describe("enterprise database readiness verifier", () => {
               "outbox-dispatch-state-postgres",
               "ai-provider-credential-integrity-postgres",
               "ai-budget-ledger-integrity-postgres",
+              "ai-generation-job-integrity-postgres",
               "critical-tenant-query-performance-postgres"
             ]),
             rollbackStrategy: "forward-only corrective production migrations",
@@ -281,6 +282,22 @@ describe("enterprise database readiness verifier", () => {
             table: "enterprise_ai_budget_ledger"
           }),
           name: "ai-budget-ledger-integrity-contract",
+          status: "passed"
+        }),
+        expect.objectContaining({
+          details: expect.objectContaining({
+            constraints: expect.arrayContaining([
+              "enterprise_ai_generation_jobs_identity_present_check",
+              "enterprise_ai_generation_jobs_json_shape_check",
+              "enterprise_ai_generation_jobs_cost_latency_nonnegative_check",
+              "enterprise_ai_generation_jobs_terminal_completed_check",
+              "enterprise_ai_generation_jobs_completed_after_created_check"
+            ]),
+            liveGate: "ai-generation-job-integrity-postgres",
+            migration: "032_validate_ai_generation_job_integrity.sql",
+            table: "enterprise_ai_generation_jobs"
+          }),
+          name: "ai-generation-job-integrity-contract",
           status: "passed"
         }),
         expect.objectContaining({

@@ -162,8 +162,12 @@ export async function syncAiSafetyEvaluations(
           input = EXCLUDED.input,
           output = EXCLUDED.output,
           metadata = EXCLUDED.metadata,
-          updated_at = EXCLUDED.updated_at,
-          completed_at = EXCLUDED.completed_at
+          created_at = LEAST(enterprise_ai_generation_jobs.created_at, EXCLUDED.created_at),
+          updated_at = GREATEST(enterprise_ai_generation_jobs.updated_at, EXCLUDED.updated_at),
+          completed_at = GREATEST(
+            EXCLUDED.completed_at,
+            LEAST(enterprise_ai_generation_jobs.created_at, EXCLUDED.created_at)
+          )
       `,
       [
         aiGenerationJobUuid(evaluation.id),
