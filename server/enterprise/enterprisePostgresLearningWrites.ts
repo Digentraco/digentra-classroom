@@ -484,15 +484,17 @@ export async function mirrorEnterpriseLearningStateToPostgres(
   snapshot: EnterpriseSnapshot,
   auditLog: AuditLogEntry[]
 ): Promise<void> {
-  await mirrorEnterpriseIdentityStateToPostgres(snapshot, auditLog);
+  await withPostgresTransaction(async () => {
+    await mirrorEnterpriseIdentityStateToPostgres(snapshot, auditLog);
 
-  const tenantId = await withPostgresTransaction(async (client) => {
-    return resolveTenantId(client, snapshot.tenant.id);
+    const tenantId = await withPostgresTransaction(async (client) => {
+      return resolveTenantId(client, snapshot.tenant.id);
+    }, getPostgresPool());
+
+    await syncLearningSnapshot(snapshot, tenantId);
+    await syncEnterpriseGovernanceSnapshotToPostgres(snapshot);
+    await syncEnterpriseOperationalRecordsSnapshotToPostgres(snapshot);
   }, getPostgresPool());
-
-  await syncLearningSnapshot(snapshot, tenantId);
-  await syncEnterpriseGovernanceSnapshotToPostgres(snapshot);
-  await syncEnterpriseOperationalRecordsSnapshotToPostgres(snapshot);
 }
 
 export async function maybeMirrorEnterpriseLearningSnapshotToPostgres(
@@ -524,9 +526,10 @@ export async function maybeMirrorGeneratedResourceToPostgres(
   }
 
   const state = await loadState({ bypassCache: true });
-  await mirrorEnterpriseIdentityStateToPostgres(snapshot, state.auditLog);
 
   await withPostgresTransaction(async (client) => {
+    await mirrorEnterpriseIdentityStateToPostgres(snapshot, state.auditLog);
+
     const tenantId = await resolveTenantId(client, snapshot.tenant.id);
     await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
     await upsertResourceMirrorRow(
@@ -535,9 +538,9 @@ export async function maybeMirrorGeneratedResourceToPostgres(
       buildGeneratedResourceMirrorRow(resource, actor)
     );
     await syncAiSafetyEvaluations(client, tenantId, [evaluation]);
-  }, getPostgresPool());
 
-  await syncEnterpriseOperationalRecordsSnapshotToPostgres(snapshot);
+    await syncEnterpriseOperationalRecordsSnapshotToPostgres(snapshot);
+  }, getPostgresPool());
 
   return snapshot;
 }

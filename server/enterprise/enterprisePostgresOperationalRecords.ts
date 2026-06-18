@@ -702,8 +702,10 @@ export async function mirrorEnterpriseOperationalStateToPostgres(
   snapshot: EnterpriseSnapshot,
   auditLog: AuditLogEntry[]
 ): Promise<OperationalRecordSummary> {
-  await mirrorEnterpriseGovernanceStateToPostgres(snapshot, auditLog);
-  return syncEnterpriseOperationalRecordsSnapshotToPostgres(snapshot);
+  return withPostgresTransaction(async () => {
+    await mirrorEnterpriseGovernanceStateToPostgres(snapshot, auditLog);
+    return syncEnterpriseOperationalRecordsSnapshotToPostgres(snapshot);
+  }, getPostgresPool());
 }
 
 export async function maybeMirrorEnterpriseOperationalSnapshotToPostgres(

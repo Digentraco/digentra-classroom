@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { Pool, PoolClient } from "pg";
 import {
   DatabaseRuntimeConfig,
@@ -5,6 +6,7 @@ import {
 } from "./config";
 
 let postgresPool: Pool | undefined;
+const transactionClientStorage = new AsyncLocalStorage<PoolClient>();
 
 export interface PostgresPoolTelemetry {
   configured: boolean;
@@ -93,18 +95,29 @@ export async function withPostgresClient<T>(
 
 export async function withPostgresTransaction<T>(
   callback: (client: PoolClient) => Promise<T>,
-  pool = getPostgresPool()
+  pool?: Pool
 ): Promise<T> {
+  const activeTransactionClient = transactionClientStorage.getStore();
+
+  if (activeTransactionClient) {
+    return callback(activeTransactionClient);
+  }
+
   return withPostgresClient(async (client) => {
     await client.query("BEGIN");
+    let committed = false;
 
     try {
-      const result = await callback(client);
+      const result = await transactionClientStorage.run(client, () => callback(client));
       await client.query("COMMIT");
+      committed = true;
       return result;
     } catch (error) {
-      await client.query("ROLLBACK");
+      if (!committed) {
+        await client.query("ROLLBACK");
+      }
+
       throw error;
     }
-  }, pool);
+  }, pool ?? getPostgresPool());
 }

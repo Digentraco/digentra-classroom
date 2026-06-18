@@ -277,8 +277,10 @@ export async function mirrorEnterpriseGovernanceStateToPostgres(
   snapshot: EnterpriseSnapshot,
   auditLog: AuditLogEntry[]
 ): Promise<void> {
-  await mirrorEnterpriseIdentityStateToPostgres(snapshot, auditLog);
-  await syncEnterpriseGovernanceSnapshotToPostgres(snapshot);
+  await withPostgresTransaction(async () => {
+    await mirrorEnterpriseIdentityStateToPostgres(snapshot, auditLog);
+    await syncEnterpriseGovernanceSnapshotToPostgres(snapshot);
+  }, getPostgresPool());
 }
 
 export async function maybeMirrorEnterpriseGovernanceSnapshotToPostgres(

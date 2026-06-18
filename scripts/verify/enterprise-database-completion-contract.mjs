@@ -53,6 +53,8 @@ const requiredFiles = [
   "server/db/migrations/053_prune_outbox_smoke_tenants.sql",
   "server/db/migrations/054_force_prune_outbox_smoke_tenants.sql",
   "server/db/production-role-bootstrap.sql",
+  "server/db/pool.ts",
+  "server/db/pool.test.ts",
   "server/db/databaseReadiness.ts",
   "server/db/databaseReadiness.test.ts",
   "server/enterprise/enterpriseStatePersistence.ts",
@@ -431,6 +433,41 @@ const sourceContracts = [
     ]
   },
   {
+    file: "server/db/pool.ts",
+    title: "PostgreSQL transaction helper preserves composite projection atomicity",
+    checks: [
+      {
+        name: "postgres-nested-transaction-unit-of-work",
+        tokens: [
+          "AsyncLocalStorage",
+          "transactionClientStorage",
+          "activeTransactionClient",
+          "return callback(activeTransactionClient)",
+          "transactionClientStorage.run(client, () => callback(client))",
+          "BEGIN",
+          "COMMIT",
+          "ROLLBACK"
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/db/pool.test.ts",
+    title: "PostgreSQL transaction helper has nested unit-of-work coverage",
+    checks: [
+      {
+        name: "postgres-nested-transaction-unit-of-work-test",
+        tokens: [
+          "reuses the active transaction client for nested unit-of-work calls",
+          "rolls back the outer transaction once when a nested unit-of-work fails",
+          "expect(innerClient).toBe(outerClient)",
+          "[\"BEGIN\", \"SELECT 1\", \"COMMIT\"]",
+          "[\"BEGIN\", \"SELECT before_failure\", \"ROLLBACK\"]"
+        ]
+      }
+    ]
+  },
+  {
     file: "server/db/migrate.ts",
     title: "Migration runner fails closed and preserves production migration integrity",
     checks: [
@@ -445,6 +482,55 @@ const sourceContracts = [
           "DB_OWNER_ROLE",
           "SET ROLE",
           "RESET ROLE"
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/enterprise/enterprisePostgresGovernanceWrites.ts",
+    title: "Governance PostgreSQL projection is a single transaction unit of work",
+    checks: [
+      {
+        name: "governance-projection-transaction-boundary",
+        tokens: [
+          "mirrorEnterpriseGovernanceStateToPostgres",
+          "await withPostgresTransaction(async () =>",
+          "await mirrorEnterpriseIdentityStateToPostgres(snapshot, auditLog)",
+          "await syncEnterpriseGovernanceSnapshotToPostgres(snapshot)"
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/enterprise/enterprisePostgresLearningWrites.ts",
+    title: "Learning PostgreSQL projection is a single transaction unit of work",
+    checks: [
+      {
+        name: "learning-projection-transaction-boundary",
+        tokens: [
+          "mirrorEnterpriseLearningStateToPostgres",
+          "await withPostgresTransaction(async () =>",
+          "await mirrorEnterpriseIdentityStateToPostgres(snapshot, auditLog)",
+          "await syncLearningSnapshot(snapshot, tenantId)",
+          "await syncEnterpriseGovernanceSnapshotToPostgres(snapshot)",
+          "await syncEnterpriseOperationalRecordsSnapshotToPostgres(snapshot)",
+          "maybeMirrorGeneratedResourceToPostgres",
+          "await syncAiSafetyEvaluations(client, tenantId, [evaluation])"
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/enterprise/enterprisePostgresOperationalRecords.ts",
+    title: "Operational PostgreSQL projection is a single transaction unit of work",
+    checks: [
+      {
+        name: "operational-projection-transaction-boundary",
+        tokens: [
+          "mirrorEnterpriseOperationalStateToPostgres",
+          "return withPostgresTransaction(async () =>",
+          "await mirrorEnterpriseGovernanceStateToPostgres(snapshot, auditLog)",
+          "return syncEnterpriseOperationalRecordsSnapshotToPostgres(snapshot)"
         ]
       }
     ]
