@@ -1,3 +1,4 @@
+import { createHash } from "crypto";
 import type { PoolClient } from "pg";
 import { legacyIdToUuid } from "../db/legacyIds";
 import { getPostgresPool, withPostgresTransaction } from "../db/pool";
@@ -84,6 +85,8 @@ const aiOperationsEvidenceRecordTypeByCategory = {
 
 type AiOperationsEvidenceRecordType = typeof aiOperationsEvidenceRecordTypes[number];
 
+export const operationalRecordPayloadIntegrityVersion = "canonical-json-sha256-v1";
+
 export interface OperationalRecordSummary {
   collections: number;
   records: number;
@@ -93,6 +96,8 @@ export interface OperationalRecordSummary {
 export interface OperationalRecordRow {
   external_key: string;
   payload: unknown;
+  payload_integrity_version?: string | null;
+  payload_sha256?: string | null;
   record_type: string;
 }
 
@@ -117,16 +122,60 @@ export interface AiOperationsEvidenceReadInput {
   tenantExternalKey: string;
 }
 
-function json(value: unknown): string {
-  return JSON.stringify(value ?? {});
-}
-
 function asRecord(value: unknown): JsonMap {
   if (value && typeof value === "object" && !Array.isArray(value)) {
     return value as JsonMap;
   }
 
   return {};
+}
+
+export function canonicalOperationalRecordPayload(value: unknown): string {
+  if (Array.isArray(value)) {
+    return `[${value.map(canonicalOperationalRecordPayload).join(",")}]`;
+  }
+
+  if (value && typeof value === "object") {
+    const record = value as Record<string, unknown>;
+
+    return `{${Object.keys(record)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${canonicalOperationalRecordPayload(record[key])}`)
+      .join(",")}}`;
+  }
+
+  return value === undefined ? "null" : JSON.stringify(value);
+}
+
+export function operationalRecordPayloadDigest(value: unknown): string {
+  return createHash("sha256").update(canonicalOperationalRecordPayload(value)).digest("hex");
+}
+
+export function assertOperationalRecordPayloadDigest(row: OperationalRecordRow): void {
+  if (
+    row.payload_integrity_version &&
+    row.payload_integrity_version !== operationalRecordPayloadIntegrityVersion
+  ) {
+    throw new Error(
+      `Unsupported operational record payload integrity version for ${row.record_type}/${row.external_key}.`
+    );
+  }
+
+  if (!row.payload_sha256) {
+    return;
+  }
+
+  const actualDigest = operationalRecordPayloadDigest(row.payload);
+
+  if (row.payload_sha256 !== actualDigest) {
+    throw new Error(
+      `Operational record payload digest mismatch for ${row.record_type}/${row.external_key}.`
+    );
+  }
+}
+
+function json(value: unknown): string {
+  return JSON.stringify(value ?? {});
 }
 
 function optionalString(value: unknown): string | undefined {
@@ -336,12 +385,12 @@ async function upsertOperationalRecord(
       INSERT INTO enterprise_operational_records (
         id, tenant_id, external_key, record_type, status, title, severity,
         organization_unit_id, related_entity_type, related_entity_id, order_index,
-        due_at, started_at, completed_at, occurred_at, payload, created_at,
-        updated_at, deleted_at
+        due_at, started_at, completed_at, occurred_at, payload, payload_sha256,
+        payload_integrity_version, created_at, updated_at, deleted_at
       )
       VALUES (
         $1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
-        $11, $12, $13, $14, $15, $16, now(), now(), NULL
+        $11, $12, $13, $14, $15, $16, $17, $18, now(), now(), NULL
       )
       ON CONFLICT (id) DO UPDATE SET
         external_key = EXCLUDED.external_key,
@@ -358,6 +407,8 @@ async function upsertOperationalRecord(
         completed_at = EXCLUDED.completed_at,
         occurred_at = EXCLUDED.occurred_at,
         payload = EXCLUDED.payload,
+        payload_sha256 = EXCLUDED.payload_sha256,
+        payload_integrity_version = EXCLUDED.payload_integrity_version,
         updated_at = now(),
         deleted_at = NULL
     `,
@@ -377,7 +428,9 @@ async function upsertOperationalRecord(
       startedAtForRecord(input.payload),
       completedAtForRecord(input.payload),
       occurredAtForRecord(input.payload),
-      json(input.payload)
+      json(input.payload),
+      operationalRecordPayloadDigest(input.payload),
+      operationalRecordPayloadIntegrityVersion
     ]
   );
 
@@ -543,7 +596,7 @@ export async function readEnterpriseOperationalRecordRows(
 ): Promise<OperationalRecordRow[]> {
   const result = await client.query<OperationalRecordRow>(
     `
-      SELECT external_key, record_type, payload
+      SELECT external_key, record_type, payload, payload_sha256, payload_integrity_version
       FROM enterprise_operational_records
       WHERE tenant_id = $1
         AND deleted_at IS NULL
@@ -552,6 +605,10 @@ export async function readEnterpriseOperationalRecordRows(
     `,
     [tenantId, operationalRecordTypes]
   );
+
+  for (const row of result.rows) {
+    assertOperationalRecordPayloadDigest(row);
+  }
 
   return result.rows;
 }
@@ -567,7 +624,7 @@ export async function listEnterpriseAiOperationsEvidenceFromPostgres(
     await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
     const result = await client.query<OperationalRecordRow>(
       `
-        SELECT external_key, record_type, payload
+        SELECT external_key, record_type, payload, payload_sha256, payload_integrity_version
         FROM enterprise_operational_records
         WHERE tenant_id = $1
           AND deleted_at IS NULL
@@ -586,12 +643,14 @@ export async function listEnterpriseAiOperationsEvidenceFromPostgres(
       ]
     );
 
-    return result.rows.map((row) =>
-      assertAiOperationsEvidenceRecord({
+    return result.rows.map((row) => {
+      assertOperationalRecordPayloadDigest(row);
+
+      return assertAiOperationsEvidenceRecord({
         payload: row.payload,
         recordType: row.record_type
-      })
-    );
+      });
+    });
   }, getPostgresPool());
 }
 
@@ -601,6 +660,7 @@ export function buildEnterpriseOperationalSnapshotPatch(
   const rowsByType = new Map<string, OperationalRecordRow[]>();
 
   for (const row of rows) {
+    assertOperationalRecordPayloadDigest(row);
     rowsByType.set(row.record_type, [
       ...(rowsByType.get(row.record_type) ?? []),
       row

@@ -223,6 +223,12 @@ Production deployments must satisfy `.env.production.example`:
   incident review. It summarizes AI evaluation regression, provider failover,
   and provider observability reports as bounded `enterprise_operational_records`
   payloads with source report checksums.
+- Operational records use an operational record payload digest stored in
+  `payload_sha256` with
+  `payload_integrity_version=canonical-json-sha256-v1`. The
+  `enterprise_operational_records_payload_sha256_idx` index supports forensic
+  lookup, and PostgreSQL read-model hydration rejects digest mismatches before
+  returning trust, continuity, procurement, incident, or AI evidence.
 - `server/db/production-role-bootstrap.sql` is the idempotent PostgreSQL role and
   grant runbook for `DB_OWNER_ROLE`, `DB_MIGRATION_ROLE`, `DB_RUNTIME_ROLE`, and
   `DB_BACKUP_ROLE`, and `DB_RESTORE_ROLE`. It keeps the backup credential

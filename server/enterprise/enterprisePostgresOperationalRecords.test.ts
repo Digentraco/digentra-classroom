@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { EnterpriseSnapshot } from "../../src/features/enterprise/types";
 import {
+  assertOperationalRecordPayloadDigest,
   buildEnterpriseOperationalSnapshotPatch,
   countOperationalRecords,
+  operationalRecordPayloadDigest,
+  operationalRecordPayloadIntegrityVersion,
   type OperationalRecordRow
 } from "./enterprisePostgresOperationalRecords";
 
@@ -55,10 +58,13 @@ describe("enterprise operational PostgreSQL records", () => {
   });
 
   it("rebuilds operational snapshot fields from persisted rows", () => {
+    const notificationPayload = { id: "notification_001", status: "unread", title: "Review roster" };
     const rows: OperationalRecordRow[] = [
       {
         external_key: "notification_001",
-        payload: { id: "notification_001", status: "unread", title: "Review roster" },
+        payload: notificationPayload,
+        payload_integrity_version: operationalRecordPayloadIntegrityVersion,
+        payload_sha256: operationalRecordPayloadDigest(notificationPayload),
         record_type: "admin_notification"
       },
       {
@@ -111,5 +117,39 @@ describe("enterprise operational PostgreSQL records", () => {
       },
       tenantHealth: { status: "healthy", score: 96 }
     });
+  });
+
+  it("hashes operational record payloads canonically independent of object key order", () => {
+    const first = operationalRecordPayloadDigest({
+      id: "record_001",
+      nested: { beta: 2, alpha: 1 },
+      status: "completed"
+    });
+    const second = operationalRecordPayloadDigest({
+      status: "completed",
+      nested: { alpha: 1, beta: 2 },
+      id: "record_001"
+    });
+
+    expect(first).toMatch(/^[a-f0-9]{64}$/);
+    expect(first).toBe(second);
+  });
+
+  it("rejects tampered operational record payloads before rebuilding read models", () => {
+    const originalPayload = { id: "tenantHealth", score: 99, status: "healthy" };
+    const tamperedRow: OperationalRecordRow = {
+      external_key: "tenantHealth",
+      payload: { ...originalPayload, score: 12 },
+      payload_integrity_version: operationalRecordPayloadIntegrityVersion,
+      payload_sha256: operationalRecordPayloadDigest(originalPayload),
+      record_type: "tenant_health"
+    };
+
+    expect(() => assertOperationalRecordPayloadDigest(tamperedRow)).toThrow(
+      /payload digest mismatch/
+    );
+    expect(() => buildEnterpriseOperationalSnapshotPatch([tamperedRow])).toThrow(
+      /payload digest mismatch/
+    );
   });
 });

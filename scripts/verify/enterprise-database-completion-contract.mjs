@@ -19,6 +19,8 @@ const requiredFiles = [
   "server/db/migrations/019_session_policy_exception_record_type.sql",
   "server/db/migrations/020_session_policy_exception_index.sql",
   "server/db/migrations/021_force_tenant_rls.sql",
+  "server/db/migrations/022_operational_record_payload_digest.sql",
+  "server/db/migrations/023_operational_record_payload_digest_index.sql",
   "server/db/production-role-bootstrap.sql",
   "server/db/databaseReadiness.ts",
   "server/db/databaseReadiness.test.ts",
@@ -245,6 +247,7 @@ const sourceContracts = [
           "database-operations-evidence-contract",
           "ai-operations-evidence-contract",
           "data-governance-lifecycle-contract",
+          "operational-record-payload-integrity-contract",
           "transient-data-retention-contract",
           "critical-tenant-query-performance-contract",
           "migration-concurrent-index-safety",
@@ -269,6 +272,7 @@ const sourceContracts = [
           "connectionSource",
           "database-observability-snapshot",
           "data-governance-lifecycle-postgres",
+          "operational-record-payload-digest-postgres",
           "critical-tenant-query-performance-postgres"
         ]
       }
@@ -523,7 +527,7 @@ async function main() {
   }
 
   const migrationFiles = await listMigrationFiles();
-  const expectedLatestMigration = "021_force_tenant_rls.sql";
+  const expectedLatestMigration = "023_operational_record_payload_digest_index.sql";
   const migrationNumbers = migrationFiles.map((file) => Number(file.slice(0, 3)));
   const missingMigrationNumbers = Array.from(
     { length: Math.max(...migrationNumbers, 0) },
@@ -534,7 +538,7 @@ async function main() {
     results,
     "database-migration-sequence-complete",
     "Database migrations are sequential through the latest enterprise data-plane gate",
-      migrationFiles.length >= 20 &&
+      migrationFiles.length >= 23 &&
       migrationFiles.at(-1) === expectedLatestMigration &&
       missingMigrationNumbers.length === 0,
     {

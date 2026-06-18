@@ -385,6 +385,24 @@ The app database user should not own the tables in production, and forced RLS
 keeps tenant isolation enforced even if future ownership drift appears before a
 release gate catches it.
 
+## Operational Record Integrity
+
+`enterprise_operational_records` stores the procurement, incident, continuity,
+restore, and AI operations evidence that enterprise reviewers depend on.
+Migration `022_operational_record_payload_digest.sql` adds an operational record
+payload digest with `payload_sha256` and
+`payload_integrity_version=canonical-json-sha256-v1`. Migration
+`023_operational_record_payload_digest_index.sql` adds the forensic lookup index
+concurrently. New writer paths compute the digest from canonical JSON before
+persistence, and read-model hydration fails closed when a stored digest no
+longer matches the payload.
+
+The `enterprise_operational_records_payload_sha256_idx` index is a forensic
+lookup path for duplicated or disputed evidence payloads. Existing rows are not
+bulk-backfilled in this expand migration; the release gate proves new writes and
+rollback-only verification records carry the digest without scanning the whole
+table during promotion.
+
 ## AI Provider Strategy
 
 OpenAI remains the default text provider for structured educational generation.

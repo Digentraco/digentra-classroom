@@ -75,6 +75,7 @@ describe("enterprise database readiness verifier", () => {
               "disposable-production-role-drill",
               "database-observability-snapshot",
               "data-governance-lifecycle-postgres",
+              "operational-record-payload-digest-postgres",
               "critical-tenant-query-performance-postgres"
             ]),
             rollbackStrategy: "forward-only corrective production migrations",
@@ -176,6 +177,16 @@ describe("enterprise database readiness verifier", () => {
         }),
         expect.objectContaining({
           details: expect.objectContaining({
+            digestColumn: "payload_sha256",
+            forensicIndex: "enterprise_operational_records_payload_sha256_idx",
+            integrityVersion: "canonical-json-sha256-v1",
+            rollbackOnlyLiveGate: "operational-record-payload-digest-postgres"
+          }),
+          name: "operational-record-payload-integrity-contract",
+          status: "passed"
+        }),
+        expect.objectContaining({
+          details: expect.objectContaining({
             defaultRetentionDays: 30,
             pruneCommand: "npm run db:prune-idempotency",
             pruneScript: "scripts/db/pruneApiIdempotencyKeys.ts",
@@ -210,7 +221,8 @@ describe("enterprise database readiness verifier", () => {
               "010_assignment_due_read_index.sql",
               "011_resource_history_source_index.sql",
               "012_operational_record_snapshot_order_index.sql",
-              "018_ai_operations_evidence_index.sql"
+              "018_ai_operations_evidence_index.sql",
+              "023_operational_record_payload_digest_index.sql"
             ])
           }),
           name: "migration-concurrent-index-safety",

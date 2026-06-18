@@ -56,8 +56,12 @@ import {
 } from "../enterprise/enterprisePostgresLearningWrites";
 import { loadState } from "../enterprise/enterpriseRepositoryKernel";
 import {
+  assertOperationalRecordPayloadDigest,
   OPERATIONAL_COLLECTION_DEFINITIONS,
-  OPERATIONAL_SINGLETON_DEFINITIONS
+  OPERATIONAL_SINGLETON_DEFINITIONS,
+  operationalRecordPayloadDigest,
+  operationalRecordPayloadIntegrityVersion,
+  type OperationalRecordRow
 } from "../enterprise/enterprisePostgresOperationalRecords";
 import {
   POSTGRES_AUXILIARY_READ_MODEL_COVERAGE,
@@ -206,6 +210,7 @@ const databaseOperationsRunbook = {
       "disposable-production-role-drill",
       "database-observability-snapshot",
       "data-governance-lifecycle-postgres",
+      "operational-record-payload-digest-postgres",
       "critical-tenant-query-performance-postgres"
     ],
     requiredProductionPostgresChecks: [
@@ -966,6 +971,79 @@ async function checkDataGovernanceLifecycleContract(
   });
 }
 
+async function checkOperationalRecordPayloadIntegrityContract(
+  migrations: MigrationFile[]
+): Promise<ReadinessCheck> {
+  const migrationNames = migrations.map((migration) => migration.name);
+  const combinedMigrationSql = migrations.map((migration) => migration.upSql).join("\n");
+  const [operationalRecordsSource, postgresFoundationSource, deploymentRunbookSource] =
+    await Promise.all([
+      fs.readFile(operationalRecordsPath, "utf8"),
+      fs.readFile(enterprisePostgresFoundationPath, "utf8"),
+      fs.readFile(path.join(rootDir, "docs", "enterprise-deployment.md"), "utf8")
+    ]);
+  const requiredMigrationNames = [
+    "022_operational_record_payload_digest.sql",
+    "023_operational_record_payload_digest_index.sql"
+  ];
+  const requiredMigrationFragments = [
+    "ADD COLUMN IF NOT EXISTS payload_sha256 TEXT",
+    "payload_integrity_version TEXT NOT NULL DEFAULT 'canonical-json-sha256-v1'",
+    "enterprise_operational_records_payload_sha256_check",
+    "enterprise_operational_records_payload_integrity_version_check",
+    "NOT VALID",
+    "CREATE INDEX CONCURRENTLY IF NOT EXISTS enterprise_operational_records_payload_sha256_idx"
+  ];
+  const requiredSourceFragments = [
+    "operationalRecordPayloadDigest",
+    "canonicalOperationalRecordPayload",
+    "assertOperationalRecordPayloadDigest",
+    "payload_sha256",
+    "payload_integrity_version",
+    "canonical-json-sha256-v1"
+  ];
+  const requiredDocFragments = [
+    "operational record payload digest",
+    "payload_sha256",
+    "canonical-json-sha256-v1",
+    "enterprise_operational_records_payload_sha256_idx"
+  ];
+  const missingMigrationNames = requiredMigrationNames.filter(
+    (name) => !migrationNames.includes(name)
+  );
+  const missingMigrationFragments = requiredMigrationFragments.filter(
+    (fragment) => !combinedMigrationSql.includes(fragment)
+  );
+  const missingSourceFragments = requiredSourceFragments.filter(
+    (fragment) => !operationalRecordsSource.includes(fragment)
+  );
+  const missingDocFragments = requiredDocFragments.filter(
+    (fragment) =>
+      !postgresFoundationSource.includes(fragment) && !deploymentRunbookSource.includes(fragment)
+  );
+
+  if (
+    missingMigrationNames.length ||
+    missingMigrationFragments.length ||
+    missingSourceFragments.length ||
+    missingDocFragments.length
+  ) {
+    return failed("operational-record-payload-integrity-contract", {
+      missingDocFragments,
+      missingMigrationFragments,
+      missingMigrationNames,
+      missingSourceFragments
+    });
+  }
+
+  return passed("operational-record-payload-integrity-contract", {
+    digestColumn: "payload_sha256",
+    forensicIndex: "enterprise_operational_records_payload_sha256_idx",
+    integrityVersion: operationalRecordPayloadIntegrityVersion,
+    rollbackOnlyLiveGate: "operational-record-payload-digest-postgres"
+  });
+}
+
 function checkCriticalTenantQueryPerformanceContract(
   migrations: MigrationFile[]
 ): ReadinessCheck {
@@ -1439,6 +1517,7 @@ export async function buildStaticDatabaseReadiness(): Promise<StaticDatabaseRead
       await checkDatabaseOperationsEvidenceContract(),
       await checkAiOperationsEvidenceContract(migrations),
       await checkDataGovernanceLifecycleContract(migrations),
+      await checkOperationalRecordPayloadIntegrityContract(migrations),
       await checkTransientDataRetentionContract(migrations),
       checkCriticalTenantQueryPerformanceContract(migrations),
       checkConcurrentIndexSafety(migrations),
@@ -3100,6 +3179,131 @@ async function checkLiveDataGovernanceLifecyclePostgres(): Promise<ReadinessChec
   });
 }
 
+async function checkOperationalRecordPayloadDigestPostgres(): Promise<ReadinessCheck> {
+  return withPostgresClient(async (client) => {
+    await client.query("BEGIN");
+
+    try {
+      const tenant = await readVerificationTenant(client);
+
+      if (!tenant) {
+        return failed("operational-record-payload-digest-postgres", {
+          reason: "No enterprise tenant was available after state import."
+        });
+      }
+
+      const now = new Date().toISOString();
+      const externalKey = `payload_digest_verifier_${Date.now()}_${randomUUID().slice(0, 8)}`;
+      const payload = {
+        createdAt: now,
+        id: externalKey,
+        status: "completed",
+        tenantId: tenant.external_key,
+        verification: {
+          alpha: 1,
+          beta: 2
+        }
+      };
+      const payloadDigest = operationalRecordPayloadDigest(payload);
+
+      await client.query(
+        `
+          INSERT INTO enterprise_operational_records (
+            id, tenant_id, external_key, record_type, status, title, order_index,
+            completed_at, occurred_at, payload, payload_sha256,
+            payload_integrity_version, created_at, updated_at, deleted_at
+          )
+          VALUES (
+            $1, $2, $3, 'service_health_check', 'completed',
+            'Operational record payload digest verification', 0,
+            $4::TIMESTAMPTZ, $4::TIMESTAMPTZ, $5::JSONB, $6, $7, now(), now(), NULL
+          )
+        `,
+        [
+          randomUuid(),
+          tenant.id,
+          externalKey,
+          now,
+          JSON.stringify(payload),
+          payloadDigest,
+          operationalRecordPayloadIntegrityVersion
+        ]
+      );
+
+      const inserted = await client.query<OperationalRecordRow>(
+        `
+          SELECT external_key, record_type, payload, payload_sha256, payload_integrity_version
+          FROM enterprise_operational_records
+          WHERE tenant_id = $1
+            AND external_key = $2
+            AND deleted_at IS NULL
+          LIMIT 1
+        `,
+        [tenant.id, externalKey]
+      );
+      const insertedRow = inserted.rows[0];
+
+      if (!insertedRow) {
+        return failed("operational-record-payload-digest-postgres", {
+          reason: "Inserted digest verification record was not readable."
+        });
+      }
+
+      assertOperationalRecordPayloadDigest(insertedRow);
+
+      await client.query(
+        `
+          UPDATE enterprise_operational_records
+          SET payload = payload || '{"tampered": true}'::JSONB,
+              updated_at = now()
+          WHERE tenant_id = $1
+            AND external_key = $2
+        `,
+        [tenant.id, externalKey]
+      );
+
+      const tampered = await client.query<OperationalRecordRow>(
+        `
+          SELECT external_key, record_type, payload, payload_sha256, payload_integrity_version
+          FROM enterprise_operational_records
+          WHERE tenant_id = $1
+            AND external_key = $2
+            AND deleted_at IS NULL
+          LIMIT 1
+        `,
+        [tenant.id, externalKey]
+      );
+      let tamperDetected = false;
+
+      try {
+        assertOperationalRecordPayloadDigest(tampered.rows[0] as OperationalRecordRow);
+      } catch (error) {
+        tamperDetected = error instanceof Error && /payload digest mismatch/.test(error.message);
+      }
+
+      if (!tamperDetected) {
+        return failed("operational-record-payload-digest-postgres", {
+          reason: "Tampered operational record payload was not detected."
+        });
+      }
+
+      return passed("operational-record-payload-digest-postgres", {
+        digestColumn: "payload_sha256",
+        integrityVersion: operationalRecordPayloadIntegrityVersion,
+        rollbackOnly: true,
+        tamperDetected,
+        tenantExternalKey: tenant.external_key
+      });
+    } catch (error) {
+      return failed("operational-record-payload-digest-postgres", {
+        error: error instanceof Error ? error.message : String(error)
+      });
+    } finally {
+      await client.query("ROLLBACK").catch(() => undefined);
+    }
+  });
+}
+
 interface CriticalTenantQueryPerformanceTenant {
   externalKey: string;
   id: string;
@@ -3464,6 +3668,7 @@ async function buildLiveDatabaseReadiness(
     if (options.includeImportIdempotency) {
       checks.push(await checkImportIdempotency());
       checks.push(await checkLiveDataGovernanceLifecyclePostgres());
+      checks.push(await checkOperationalRecordPayloadDigestPostgres());
       checks.push(await checkCriticalTenantQueryPerformancePostgres());
       checks.push(await checkRuntimeGeneratedResourceMirror());
     }
