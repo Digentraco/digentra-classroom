@@ -9,6 +9,7 @@ import {
   createEnterpriseDemoSession,
   createEnterpriseInvitation,
   createEnterpriseReportExport,
+  createEnterpriseSessionPolicyExceptionApproval,
   createEnterpriseStudent,
   createEnterpriseTeacherSeat,
   deprovisionEnterpriseUser,
@@ -35,6 +36,7 @@ import {
   updateEnterpriseRosterImportIssue,
   updateEnterpriseSchoolBranding,
   updateEnterpriseSecurityPolicy,
+  updateEnterpriseSessionPolicyExceptionApproval,
   updateEnterpriseSso,
   updateEnterpriseTenantPlan,
   updateEnterpriseUserRoles,
@@ -92,6 +94,8 @@ type EnterpriseStoreTenantActions = Pick<
   | "updateRolePermissions"
   | "updateUserRoles"
   | "revokeSession"
+  | "requestSessionPolicyExceptionApproval"
+  | "reviewSessionPolicyExceptionApproval"
   | "selectTenantAccount"
   | "clearTenantAccountSelection"
   | "setMode"
@@ -926,6 +930,50 @@ export function createEnterpriseStoreTenantActions(
         set({
           snapshot,
           mode: snapshot.user.mode,
+          isSaving: false
+        });
+        await get().loadAuditLog();
+      } catch (error) {
+        set({
+          snapshot: previousSnapshot,
+          error: errorMessage(error),
+          isSaving: false
+        });
+        throw error;
+      }
+    },
+    requestSessionPolicyExceptionApproval: async (input) => {
+      const previousSnapshot = get().snapshot;
+
+      set({ isSaving: true, error: undefined });
+
+      try {
+        const result = await createEnterpriseSessionPolicyExceptionApproval(input);
+        set({
+          snapshot: result.snapshot,
+          mode: result.snapshot.user.mode,
+          isSaving: false
+        });
+        await get().loadAuditLog();
+      } catch (error) {
+        set({
+          snapshot: previousSnapshot,
+          error: errorMessage(error),
+          isSaving: false
+        });
+        throw error;
+      }
+    },
+    reviewSessionPolicyExceptionApproval: async (input) => {
+      const previousSnapshot = get().snapshot;
+
+      set({ isSaving: true, error: undefined });
+
+      try {
+        const result = await updateEnterpriseSessionPolicyExceptionApproval(input);
+        set({
+          snapshot: result.snapshot,
+          mode: result.snapshot.user.mode,
           isSaving: false
         });
         await get().loadAuditLog();

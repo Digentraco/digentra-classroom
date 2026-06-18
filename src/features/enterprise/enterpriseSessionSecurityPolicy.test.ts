@@ -100,9 +100,52 @@ describe("enterprise session security policy", () => {
       active: 2,
       deviceTrustAttested: 1,
       idpPolicyExceptions: 1,
+      policyExceptionsApproved: 0,
+      policyExceptionsPending: 0,
       reauthDue: 1,
       revocationQueue: 1,
       untrustedDevices: 1
+    });
+  });
+
+  it("keeps approved policy exceptions auditable without waiving re-authentication", () => {
+    const riskySession = session({
+      deviceName: "Personal Chrome",
+      deviceTrustLevel: "untrusted",
+      id: "session_approved_exception",
+      reauthRequiredAt: "2026-06-18T10:00:00.000Z"
+    });
+    const assessment = buildEnterpriseSessionRiskAssessment(riskySession, now, [
+      {
+        id: "session_exception_approved",
+        tenantId: "tenant_unit",
+        sessionId: riskySession.id,
+        userId: riskySession.userId,
+        userName: riskySession.userName,
+        deviceName: riskySession.deviceName,
+        ipAddress: riskySession.ipAddress,
+        riskLevel: "critical",
+        riskScore: 100,
+        reasonCodes: ["reauth_due", "untrusted_device"],
+        recommendedAction: "Review.",
+        status: "approved",
+        requestedById: "owner_unit",
+        requestedByName: "Owner Unit",
+        createdAt: "2026-06-18T09:00:00.000Z",
+        reviewDueAt: "2026-06-18T13:00:00.000Z",
+        reviewedAt: "2026-06-18T09:30:00.000Z",
+        reviewedById: "owner_unit",
+        reviewedByName: "Owner Unit"
+      }
+    ]);
+
+    expect(assessment).toMatchObject({
+      approvedPolicyExceptionId: "session_exception_approved",
+      idpPolicyException: false,
+      reasonCodes: ["reauth_due", "approved_policy_exception"],
+      requiresReauth: true,
+      requiresRevocation: false,
+      riskLevel: "medium"
     });
   });
 });

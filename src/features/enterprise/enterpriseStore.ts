@@ -35,6 +35,7 @@ import {
   CreateEnterpriseIncidentInput,
   CreateEnterpriseInvitationInput,
   CreateEnterpriseReportExportInput,
+  CreateSessionPolicyExceptionApprovalInput,
   CreateLaunchApprovalWorkOrdersInput,
   CreatePolicyViolationWorkOrdersInput,
   CreateRiskRemediationPlanInput,
@@ -106,6 +107,7 @@ import {
   UpdateRosterImportIssueInput,
   UpdateRolePermissionsInput,
   UpdateSchoolBrandingInput,
+  UpdateSessionPolicyExceptionApprovalInput,
   UpdateSsoInput,
   HardenEnterpriseIdpDirectoryInput,
   HardenEnterpriseLaunchApprovalInput,
@@ -289,6 +291,8 @@ export interface EnterpriseState {
   updateRolePermissions: (input: UpdateRolePermissionsInput) => Promise<void>;
   updateUserRoles: (input: UpdateUserRolesInput) => Promise<void>;
   revokeSession: (sessionId: string) => Promise<void>;
+  requestSessionPolicyExceptionApproval: (input: CreateSessionPolicyExceptionApprovalInput) => Promise<void>;
+  reviewSessionPolicyExceptionApproval: (input: UpdateSessionPolicyExceptionApprovalInput) => Promise<void>;
   selectTenantAccount: (
     selection: EnterpriseTenantAccountSelection,
     options?: { hydrateAfterSelect?: boolean }

@@ -2,6 +2,10 @@ import type {
   GeneratedResource,
   ResourceInput
 } from "../../src/features/resource-generation/types";
+import {
+  applySessionPolicyExceptionApproval,
+  applySessionPolicyExceptionApprovalStatus
+} from "../../src/features/enterprise/enterpriseSessionPolicyExceptionApprovals";
 import type { EnterpriseActor } from "./enterpriseActor";
 import { EnterpriseRepositoryError } from "./enterpriseErrors";
 import {
@@ -131,11 +135,13 @@ import {
   CreateRiskRemediationPlanInput,
   CreateRiskRemediationPlanResult,
   CreateEnterpriseReportExportInput,
+  CreateSessionPolicyExceptionApprovalInput,
   ActivateTenantLaunchInput,
   DistrictLaunchUnitActionInput,
   DistrictLaunchUnitActionResult,
   EnterpriseIncidentMutationResult,
   EnterpriseSnapshot,
+  SessionPolicyExceptionApprovalResult,
   LaunchApprovalWorkOrderResult,
   LaunchEvidencePacket,
   LaunchSlaMonitorRunResult,
@@ -145,6 +151,7 @@ import {
   LaunchWorkOrderSlaReviewResult,
   SignOffTenantLaunchInput,
   UpdatePolicyViolationStatusInput,
+  UpdateSessionPolicyExceptionApprovalInput,
   HardenEnterpriseAdoptionReadinessInput,
   HardenEnterpriseAdoptionReadinessResult,
   HardenEnterpriseAiSafetyInput,
@@ -653,6 +660,139 @@ export async function createEnterpriseReportExport(
   });
 
   return maybeMirrorEnterpriseOperationalSnapshotToPostgres(snapshot);
+}
+
+export async function createSessionPolicyExceptionApproval(
+  input: CreateSessionPolicyExceptionApprovalInput,
+  actor: EnterpriseActor,
+  baseSnapshot?: EnterpriseSnapshot
+): Promise<SessionPolicyExceptionApprovalResult> {
+  const state = await updateState((stateToUpdate) => {
+    const liveSnapshot = baseSnapshot
+      ? {
+          ...stateToUpdate.snapshot,
+          adminNotifications: baseSnapshot.adminNotifications,
+          reviewTasks: baseSnapshot.reviewTasks,
+          sessionPolicyExceptionApprovals: baseSnapshot.sessionPolicyExceptionApprovals,
+          sessions: baseSnapshot.sessions
+        }
+      : stateToUpdate.snapshot;
+    const session = liveSnapshot.sessions.find((item) => item.id === input.sessionId);
+
+    if (!session) {
+      throw new EnterpriseRepositoryError(404, "Session was not found.");
+    }
+
+    assertTenantScoped(actor, session.tenantId ?? liveSnapshot.tenant.id);
+
+    try {
+      const application = applySessionPolicyExceptionApproval({
+        actor,
+        createAuditLogEntry: (action, entityType, entityId, metadata) =>
+          createAuditLogEntry(actor, action, entityType, entityId, metadata),
+        reviewerNote: input.reviewerNote,
+        sessionId: input.sessionId,
+        snapshot: liveSnapshot
+      });
+
+      return {
+        ...stateToUpdate,
+        snapshot: application.snapshot,
+        auditLog: [...application.auditLog, ...stateToUpdate.auditLog]
+      };
+    } catch (error) {
+      if (error instanceof EnterpriseRepositoryError) {
+        throw error;
+      }
+
+      const message = error instanceof Error ? error.message : "Session policy exception approval failed.";
+      const statusCode = message.includes("already exists") || message.includes("does not require")
+        ? 409
+        : 400;
+
+      throw new EnterpriseRepositoryError(statusCode, message);
+    }
+  });
+  const approval = state.snapshot.sessionPolicyExceptionApprovals.find(
+    (item) => item.sessionId === input.sessionId && item.status === "pending"
+  );
+
+  if (!approval) {
+    throw new EnterpriseRepositoryError(
+      500,
+      "Session policy exception approval was not persisted."
+    );
+  }
+
+  return maybeMirrorEnterpriseOperationalResultToPostgres({
+    approval,
+    snapshot: state.snapshot
+  });
+}
+
+export async function updateSessionPolicyExceptionApproval(
+  input: UpdateSessionPolicyExceptionApprovalInput,
+  actor: EnterpriseActor,
+  baseSnapshot?: EnterpriseSnapshot
+): Promise<SessionPolicyExceptionApprovalResult> {
+  const state = await updateState((stateToUpdate) => {
+    const liveSnapshot = baseSnapshot
+      ? {
+          ...stateToUpdate.snapshot,
+          adminNotifications: baseSnapshot.adminNotifications,
+          reviewTasks: baseSnapshot.reviewTasks,
+          sessionPolicyExceptionApprovals: baseSnapshot.sessionPolicyExceptionApprovals,
+          sessions: baseSnapshot.sessions
+        }
+      : stateToUpdate.snapshot;
+    const approval = liveSnapshot.sessionPolicyExceptionApprovals.find((item) => item.id === input.id);
+
+    if (!approval) {
+      throw new EnterpriseRepositoryError(404, "Session policy exception approval was not found.");
+    }
+
+    assertTenantScoped(actor, approval.tenantId);
+
+    try {
+      const application = applySessionPolicyExceptionApprovalStatus({
+        actor,
+        approvalId: input.id,
+        createAuditLogEntry: (action, entityType, entityId, metadata) =>
+          createAuditLogEntry(actor, action, entityType, entityId, metadata),
+        reviewerNote: input.reviewerNote,
+        snapshot: liveSnapshot,
+        status: input.status
+      });
+
+      return {
+        ...stateToUpdate,
+        snapshot: application.snapshot,
+        auditLog: [...application.auditLog, ...stateToUpdate.auditLog]
+      };
+    } catch (error) {
+      if (error instanceof EnterpriseRepositoryError) {
+        throw error;
+      }
+
+      const message = error instanceof Error ? error.message : "Session policy exception review failed.";
+      const statusCode = message.includes("already been reviewed") ? 409 : 400;
+
+      throw new EnterpriseRepositoryError(statusCode, message);
+    }
+  });
+  const approval = state.snapshot.sessionPolicyExceptionApprovals.find((item) => item.id === input.id);
+
+  if (!approval) {
+    throw new EnterpriseRepositoryError(
+      500,
+      "Session policy exception approval status was not persisted."
+    );
+  }
+
+  return maybeMirrorEnterpriseOperationalResultToPostgres({
+    approval,
+    snapshot: state.snapshot
+  });
 }
 
 export async function createCurriculumStandard(

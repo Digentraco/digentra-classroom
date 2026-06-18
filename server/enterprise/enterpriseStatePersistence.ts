@@ -30,6 +30,7 @@ const SNAPSHOT_PARTITION_FIELDS = {
     "assignments",
     "studentSubmissions",
     "approvals",
+    "sessionPolicyExceptionApprovals",
     "aiSafetyEvaluations",
     "reviewTasks",
     "templates"

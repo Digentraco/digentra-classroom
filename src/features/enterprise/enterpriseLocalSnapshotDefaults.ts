@@ -339,6 +339,7 @@ export function withEnterpriseSnapshotDefaults(snapshot: EnterpriseSnapshot): En
     rosterSyncRuns?: EnterpriseSnapshot["rosterSyncRuns"];
     rosterImportIssueQueue?: EnterpriseSnapshot["rosterImportIssueQueue"];
     adminNotifications?: EnterpriseSnapshot["adminNotifications"];
+    sessionPolicyExceptionApprovals?: EnterpriseSnapshot["sessionPolicyExceptionApprovals"];
     enterpriseIncidents?: EnterpriseSnapshot["enterpriseIncidents"];
     serviceHealthChecks?: EnterpriseSnapshot["serviceHealthChecks"];
     continuityBackups?: EnterpriseSnapshot["continuityBackups"];
@@ -530,6 +531,8 @@ export function withEnterpriseSnapshotDefaults(snapshot: EnterpriseSnapshot): En
     rosterImportIssueQueue:
       raw.rosterImportIssueQueue ?? enterpriseSnapshot.rosterImportIssueQueue,
     adminNotifications: raw.adminNotifications ?? enterpriseSnapshot.adminNotifications,
+    sessionPolicyExceptionApprovals:
+      raw.sessionPolicyExceptionApprovals ?? enterpriseSnapshot.sessionPolicyExceptionApprovals,
     compliancePolicies: (raw.compliancePolicies ?? enterpriseSnapshot.compliancePolicies).map((policy) =>
       normalizeCompliancePolicyRuleLifecycle({
         now: defaultsNow,

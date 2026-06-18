@@ -1,4 +1,7 @@
-import type { EnterpriseSession } from "./types";
+import type {
+  EnterpriseSession,
+  SessionPolicyExceptionApproval
+} from "./types";
 
 export type EnterpriseSessionRiskLevel = "low" | "medium" | "high" | "critical";
 
@@ -7,6 +10,7 @@ export interface EnterpriseSessionRiskAssessment {
   idpPolicyException: boolean;
   reasonCodes: string[];
   recommendedAction: string;
+  approvedPolicyExceptionId?: string;
   requiresReauth: boolean;
   requiresRevocation: boolean;
   riskLevel: EnterpriseSessionRiskLevel;
@@ -58,6 +62,7 @@ function riskLevelFromScore(score: number): EnterpriseSessionRiskLevel {
 }
 
 function recommendedAction(input: {
+  approvedPolicyException: boolean;
   isExpired: boolean;
   requiresReauth: boolean;
   untrustedDevice: boolean;
@@ -68,6 +73,14 @@ function recommendedAction(input: {
 
   if (input.untrustedDevice && input.requiresReauth) {
     return "Revoke the device session or require managed-device attestation plus IdP re-authentication.";
+  }
+
+  if (input.approvedPolicyException && input.requiresReauth) {
+    return "Force IdP re-authentication; approved device exception remains audit-evidence only.";
+  }
+
+  if (input.approvedPolicyException) {
+    return "Approved device trust exception is active; review before the next access attestation.";
   }
 
   if (input.untrustedDevice) {
@@ -83,28 +96,37 @@ function recommendedAction(input: {
 
 export function buildEnterpriseSessionRiskAssessment(
   session: EnterpriseSession,
-  nowMs = Date.now()
+  nowMs = Date.now(),
+  policyExceptionApprovals: SessionPolicyExceptionApproval[] = []
 ): EnterpriseSessionRiskAssessment {
   const isActive = session.status === "active";
   const isExpired = new Date(session.expiresAt).getTime() <= nowMs;
   const requiresReauth = isActive && !isExpired && enterpriseSessionRequiresReauth(session, nowMs);
-  const untrustedDevice = isActive && !isExpired && enterpriseSessionNeedsDeviceTrustReview(session);
+  const approvedPolicyException = policyExceptionApprovals.find(
+    (approval) => approval.sessionId === session.id && approval.status === "approved"
+  );
+  const rawUntrustedDevice = isActive && !isExpired && enterpriseSessionNeedsDeviceTrustReview(session);
+  const untrustedDevice = rawUntrustedDevice && !approvedPolicyException;
   const reasonCodes = [
     isExpired ? "expired_session" : undefined,
     requiresReauth ? "reauth_due" : undefined,
-    untrustedDevice ? "untrusted_device" : undefined
+    untrustedDevice ? "untrusted_device" : undefined,
+    rawUntrustedDevice && approvedPolicyException ? "approved_policy_exception" : undefined
   ].filter((code): code is string => Boolean(code));
   const riskScore =
     (isExpired ? 95 : 0) +
     (untrustedDevice ? 55 : 0) +
+    (rawUntrustedDevice && approvedPolicyException ? 10 : 0) +
     (requiresReauth ? 35 : 0) +
     (isActive && session.roles.some((role) => role !== "student") ? 10 : 0);
 
   return {
+    approvedPolicyExceptionId: approvedPolicyException?.id,
     deviceName: session.deviceName,
     idpPolicyException: untrustedDevice,
     reasonCodes,
     recommendedAction: recommendedAction({
+      approvedPolicyException: Boolean(approvedPolicyException),
       isExpired,
       requiresReauth,
       untrustedDevice
@@ -121,10 +143,13 @@ export function buildEnterpriseSessionRiskAssessment(
 
 export function buildEnterpriseDeviceRevocationQueue(
   sessions: EnterpriseSession[],
-  nowMs = Date.now()
+  nowMs = Date.now(),
+  policyExceptionApprovals: SessionPolicyExceptionApproval[] = []
 ) {
   return sessions
-    .map((session) => buildEnterpriseSessionRiskAssessment(session, nowMs))
+    .map((session) =>
+      buildEnterpriseSessionRiskAssessment(session, nowMs, policyExceptionApprovals)
+    )
     .filter((assessment) => assessment.riskLevel !== "low")
     .sort((left, right) => {
       if (right.riskScore !== left.riskScore) {
@@ -137,7 +162,8 @@ export function buildEnterpriseDeviceRevocationQueue(
 
 export function enterpriseSessionSecuritySummary(
   sessions: EnterpriseSession[],
-  nowMs = Date.now()
+  nowMs = Date.now(),
+  policyExceptionApprovals: SessionPolicyExceptionApproval[] = []
 ) {
   const activeSessions = sessions.filter((session) => session.status === "active");
   const untrustedDevices = activeSessions.filter(enterpriseSessionNeedsDeviceTrustReview);
@@ -145,7 +171,11 @@ export function enterpriseSessionSecuritySummary(
     new Date(session.expiresAt).getTime() > nowMs &&
     enterpriseSessionRequiresReauth(session, nowMs)
   );
-  const revocationQueue = buildEnterpriseDeviceRevocationQueue(sessions, nowMs);
+  const revocationQueue = buildEnterpriseDeviceRevocationQueue(
+    sessions,
+    nowMs,
+    policyExceptionApprovals
+  );
 
   return {
     active: activeSessions.length,
@@ -153,6 +183,8 @@ export function enterpriseSessionSecuritySummary(
       (session) => enterpriseSessionDeviceTrustLevel(session) !== "untrusted"
     ).length,
     idpPolicyExceptions: revocationQueue.filter((item) => item.idpPolicyException).length,
+    policyExceptionsApproved: policyExceptionApprovals.filter((approval) => approval.status === "approved").length,
+    policyExceptionsPending: policyExceptionApprovals.filter((approval) => approval.status === "pending").length,
     reauthDue: reauthDue.length,
     revocationQueue: revocationQueue.length,
     untrustedDevices: untrustedDevices.length

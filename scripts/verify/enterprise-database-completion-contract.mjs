@@ -16,6 +16,8 @@ const requiredFiles = [
   "server/db/migrations/016_api_idempotency_retention_index.sql",
   "server/db/migrations/017_ai_operations_evidence_record_types.sql",
   "server/db/migrations/018_ai_operations_evidence_index.sql",
+  "server/db/migrations/019_session_policy_exception_record_type.sql",
+  "server/db/migrations/020_session_policy_exception_index.sql",
   "server/db/production-role-bootstrap.sql",
   "server/db/databaseReadiness.ts",
   "server/db/databaseReadiness.test.ts",
@@ -383,7 +385,7 @@ async function main() {
   }
 
   const migrationFiles = await listMigrationFiles();
-  const expectedLatestMigration = "018_ai_operations_evidence_index.sql";
+  const expectedLatestMigration = "020_session_policy_exception_index.sql";
   const migrationNumbers = migrationFiles.map((file) => Number(file.slice(0, 3)));
   const missingMigrationNumbers = Array.from(
     { length: Math.max(...migrationNumbers, 0) },
@@ -394,7 +396,7 @@ async function main() {
     results,
     "database-migration-sequence-complete",
     "Database migrations are sequential through the latest enterprise data-plane gate",
-      migrationFiles.length >= 18 &&
+      migrationFiles.length >= 20 &&
       migrationFiles.at(-1) === expectedLatestMigration &&
       missingMigrationNumbers.length === 0,
     {

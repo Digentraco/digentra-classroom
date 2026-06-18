@@ -378,6 +378,10 @@ The seventh migration adds AI provider governance persistence:
   `enterprise_operational_records_ai_evidence_idx` no-downtime partial index for
   procurement and incident review of AI evaluation regression, provider
   failover, and provider observability evidence
+- Session policy exception approval evidence is added to operational records by
+  the nineteenth migration, and the twentieth migration adds the
+  `enterprise_operational_records_session_policy_exception_idx` no-downtime
+  partial index for security-owner approval review
 
 The eighth and ninth migrations add no-downtime indexes for policy lifecycle
 operations stored in `enterprise_operational_records`:

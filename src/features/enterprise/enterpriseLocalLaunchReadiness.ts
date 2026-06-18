@@ -454,6 +454,10 @@ export function recomputeApprovalQueue(snapshot: EnterpriseSnapshot): Enterprise
 
 
 function localReviewTaskSlaHours(approval: EnterpriseSnapshot["approvals"][number]) {
+  if (approval.requestType === "session_policy_exception") {
+    return 4;
+  }
+
   return approval.requestType === "template_version" ? 24 : 48;
 }
 
@@ -490,7 +494,11 @@ function localReviewTaskPriorityForApproval(
     ? (dueTime - referenceTime) / (60 * 60 * 1000)
     : 999;
 
-  if (remainingHours <= 0 || approval.requestType === "template_version") {
+  if (
+    remainingHours <= 0 ||
+    approval.requestType === "template_version" ||
+    approval.requestType === "session_policy_exception"
+  ) {
     return "urgent";
   }
 
@@ -524,10 +532,14 @@ function buildLocalReviewTaskForApproval(
     title:
       approval.requestType === "template_version"
         ? `Review ${approval.templateTitle ?? approval.title} v${approval.templateVersion ?? "?"}`
+        : approval.requestType === "session_policy_exception"
+          ? `Review session policy exception for ${approval.title}`
         : `Review ${approval.title}`,
     taskType:
       approval.requestType === "template_version"
         ? "template_version_approval"
+        : approval.requestType === "session_policy_exception"
+          ? "session_policy_exception_approval"
         : "resource_approval",
     status: "open",
     priority,
@@ -563,7 +575,13 @@ function buildLocalReviewNotification(
       task.priority === "urgent"
         ? "Curriculum review SLA needs attention"
         : "Curriculum review queued",
-    message: `${approval.title} is waiting for ${approval.requestType === "template_version" ? "template version" : "resource"} review.`,
+    message: `${approval.title} is waiting for ${
+      approval.requestType === "template_version"
+        ? "template version"
+        : approval.requestType === "session_policy_exception"
+          ? "session policy exception"
+          : "resource"
+    } review.`,
     entityType: "review_task" as const,
     entityId: task.id,
     createdAt: task.createdAt
@@ -604,6 +622,13 @@ export function normalizeLocalReviewTasks(
       ...task,
       tenantId: task.tenantId ?? tenantId,
       approvalRequestType: task.approvalRequestType ?? approval?.requestType ?? "resource",
+      taskType:
+        task.taskType ??
+        (approval?.requestType === "template_version"
+          ? "template_version_approval"
+          : approval?.requestType === "session_policy_exception"
+            ? "session_policy_exception_approval"
+            : "resource_approval"),
       status: nextStatus,
       priority: task.priority ?? (approval ? localReviewTaskPriorityForApproval(approval, dueAt) : "normal"),
       assignedRole: task.assignedRole ?? "curriculum_lead",

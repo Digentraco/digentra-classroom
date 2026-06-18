@@ -2,8 +2,8 @@
 
 Generated from `server/api` route registrations and enterprise/resource client calls.
 
-- Server endpoints: 139
-- Client references matched: 135
+- Server endpoints: 141
+- Client references matched: 137
 - Server-only endpoints: 5
 - Client-facing endpoints without client references: 0
 - Unknown client references: 0
@@ -14,10 +14,10 @@ Generated from `server/api` route registrations and enterprise/resource client c
 | POST | `/api/enterprise/access-control/reviews/:id/complete` | `postApiEnterpriseAccessControlReviewsByIdComplete` | Identity and Access | 1 |  | `server/api/enterpriseIdentityAccessRoutes.ts:157` |
 | PATCH | `/api/enterprise/access-control/roles/:role` | `patchApiEnterpriseAccessControlRolesByRole` | Identity and Access | 1 |  | `server/api/enterpriseIdentityAccessRoutes.ts:67` |
 | PATCH | `/api/enterprise/access-control/users/:userId/roles` | `patchApiEnterpriseAccessControlUsersByUserIdRoles` | Identity and Access | 1 |  | `server/api/enterpriseIdentityAccessRoutes.ts:101` |
-| GET | `/api/enterprise/accessibility` | `getApiEnterpriseAccessibility` | Enterprise | 1 |  | `server/api/enterpriseLearningOperationsRoutes.ts:300` |
+| GET | `/api/enterprise/accessibility` | `getApiEnterpriseAccessibility` | Enterprise | 1 |  | `server/api/enterpriseLearningOperationsRoutes.ts:360` |
 | PATCH | `/api/enterprise/admin-notifications/:id` | `patchApiEnterpriseAdminNotificationsById` | Enterprise | 1 |  | `server/api/enterpriseRosterRoutes.ts:204` |
 | POST | `/api/enterprise/adoption/readiness-hardening` | `postApiEnterpriseAdoptionReadinessHardening` | Launch Operations | 1 |  | `server/api/enterpriseOverviewRoutes.ts:322` |
-| GET | `/api/enterprise/ai-safety/evaluations` | `getApiEnterpriseAiSafetyEvaluations` | AI Operations | 1 |  | `server/api/enterpriseLearningOperationsRoutes.ts:205` |
+| GET | `/api/enterprise/ai-safety/evaluations` | `getApiEnterpriseAiSafetyEvaluations` | AI Operations | 1 |  | `server/api/enterpriseLearningOperationsRoutes.ts:265` |
 | GET | `/api/enterprise/ai/budget` | `getApiEnterpriseAiBudget` | AI Operations | 1 |  | `server/api/enterpriseAiRoutes.ts:230` |
 | GET | `/api/enterprise/ai/evaluation-regressions` | `getApiEnterpriseAiEvaluationRegressions` | AI Operations | 1 |  | `server/api/enterpriseAiRoutes.ts:270` |
 | GET | `/api/enterprise/ai/jobs` | `getApiEnterpriseAiJobs` | AI Operations | 1 |  | `server/api/enterpriseAiRoutes.ts:416` |
@@ -40,13 +40,13 @@ Generated from `server/api` route registrations and enterprise/resource client c
 | GET | `/api/enterprise/ai/provider-observability` | `getApiEnterpriseAiProviderObservability` | AI Operations | 1 |  | `server/api/enterpriseAiRoutes.ts:246` |
 | POST | `/api/enterprise/ai/webhooks/fal` | `postApiEnterpriseAiWebhooksFal` | AI Operations | 0 | fal.ai provider callback endpoint consumed by external webhook delivery. | `server/api/enterpriseAiRoutes.ts:690` |
 | GET | `/api/enterprise/analytics` | `getApiEnterpriseAnalytics` | Enterprise | 1 |  | `server/api/enterpriseOverviewRoutes.ts:78` |
-| POST | `/api/enterprise/approvals` | `postApiEnterpriseApprovals` | Learning Operations | 1 |  | `server/api/enterpriseLearningOperationsRoutes.ts:579` |
+| POST | `/api/enterprise/approvals` | `postApiEnterpriseApprovals` | Learning Operations | 1 |  | `server/api/enterpriseLearningOperationsRoutes.ts:639` |
 | POST | `/api/enterprise/approvals/:id/status` | `postApiEnterpriseApprovalsByIdStatus` | Learning Operations | 1 |  | `server/api/enterpriseTemplateRoutes.ts:235` |
-| POST | `/api/enterprise/assignments` | `postApiEnterpriseAssignments` | Learning Operations | 1 |  | `server/api/enterpriseLearningOperationsRoutes.ts:127` |
-| POST | `/api/enterprise/assignments/:id/delivery` | `postApiEnterpriseAssignmentsByIdDelivery` | Learning Operations | 1 |  | `server/api/enterpriseLearningOperationsRoutes.ts:401` |
-| POST | `/api/enterprise/assignments/:id/lms-sync` | `postApiEnterpriseAssignmentsByIdLmsSync` | Learning Operations | 1 |  | `server/api/enterpriseLearningOperationsRoutes.ts:328` |
-| PUT | `/api/enterprise/assignments/:id/rubric` | `putApiEnterpriseAssignmentsByIdRubric` | Learning Operations | 1 |  | `server/api/enterpriseLearningOperationsRoutes.ts:449` |
-| POST | `/api/enterprise/assignments/:id/submissions` | `postApiEnterpriseAssignmentsByIdSubmissions` | Learning Operations | 1 |  | `server/api/enterpriseLearningOperationsRoutes.ts:497` |
+| POST | `/api/enterprise/assignments` | `postApiEnterpriseAssignments` | Learning Operations | 1 |  | `server/api/enterpriseLearningOperationsRoutes.ts:187` |
+| POST | `/api/enterprise/assignments/:id/delivery` | `postApiEnterpriseAssignmentsByIdDelivery` | Learning Operations | 1 |  | `server/api/enterpriseLearningOperationsRoutes.ts:461` |
+| POST | `/api/enterprise/assignments/:id/lms-sync` | `postApiEnterpriseAssignmentsByIdLmsSync` | Learning Operations | 1 |  | `server/api/enterpriseLearningOperationsRoutes.ts:388` |
+| PUT | `/api/enterprise/assignments/:id/rubric` | `putApiEnterpriseAssignmentsByIdRubric` | Learning Operations | 1 |  | `server/api/enterpriseLearningOperationsRoutes.ts:509` |
+| POST | `/api/enterprise/assignments/:id/submissions` | `postApiEnterpriseAssignmentsByIdSubmissions` | Learning Operations | 1 |  | `server/api/enterpriseLearningOperationsRoutes.ts:557` |
 | GET | `/api/enterprise/audit-log` | `getApiEnterpriseAuditLog` | Security and Governance | 1 |  | `server/api/enterpriseOverviewRoutes.ts:447` |
 | GET | `/api/enterprise/audit-log/integrity` | `getApiEnterpriseAuditLogIntegrity` | Security and Governance | 1 |  | `server/api/enterpriseOverviewRoutes.ts:461` |
 | POST | `/api/enterprise/auth/accept-invitation` | `postApiEnterpriseAuthAcceptInvitation` | Identity and Access | 1 |  | `server/api/enterpriseIdentityAccessRoutes.ts:283` |
@@ -59,7 +59,7 @@ Generated from `server/api` route registrations and enterprise/resource client c
 | POST | `/api/enterprise/compliance/violations/:id/acknowledge` | `postApiEnterpriseComplianceViolationsByIdAcknowledge` | Security and Governance | 1 |  | `server/api/enterpriseGovernanceRoutes.ts:351` |
 | PATCH | `/api/enterprise/compliance/violations/:id/status` | `patchApiEnterpriseComplianceViolationsByIdStatus` | Security and Governance | 1 |  | `server/api/enterpriseGovernanceRoutes.ts:421` |
 | POST | `/api/enterprise/compliance/violations/work-orders` | `postApiEnterpriseComplianceViolationsWorkOrders` | Security and Governance | 1 |  | `server/api/enterpriseGovernanceRoutes.ts:368` |
-| GET | `/api/enterprise/continuity` | `getApiEnterpriseContinuity` | Enterprise | 1 |  | `server/api/enterpriseLearningOperationsRoutes.ts:258` |
+| GET | `/api/enterprise/continuity` | `getApiEnterpriseContinuity` | Enterprise | 1 |  | `server/api/enterpriseLearningOperationsRoutes.ts:318` |
 | GET | `/api/enterprise/curriculum/coverage` | `getApiEnterpriseCurriculumCoverage` | Learning Operations | 1 |  | `server/api/enterpriseOverviewRoutes.ts:163` |
 | POST | `/api/enterprise/curriculum/standards` | `postApiEnterpriseCurriculumStandards` | Learning Operations | 1 |  | `server/api/enterpriseOverviewRoutes.ts:177` |
 | PATCH | `/api/enterprise/curriculum/standards/:id` | `patchApiEnterpriseCurriculumStandardsById` | Learning Operations | 1 |  | `server/api/enterpriseOverviewRoutes.ts:202` |
@@ -72,9 +72,9 @@ Generated from `server/api` route registrations and enterprise/resource client c
 | GET | `/api/enterprise/district-launch-console` | `getApiEnterpriseDistrictLaunchConsole` | Enterprise | 1 |  | `server/api/enterpriseOverviewRoutes.ts:258` |
 | POST | `/api/enterprise/district-launch-console/actions` | `postApiEnterpriseDistrictLaunchConsoleActions` | Enterprise | 1 |  | `server/api/enterpriseOverviewRoutes.ts:372` |
 | PATCH | `/api/enterprise/export-policy` | `patchApiEnterpriseExportPolicy` | Security and Governance | 1 |  | `server/api/enterpriseGovernanceRoutes.ts:252` |
-| PATCH | `/api/enterprise/implementation-checklist/:id` | `patchApiEnterpriseImplementationChecklistById` | Launch Operations | 1 |  | `server/api/enterpriseLearningOperationsRoutes.ts:60` |
+| PATCH | `/api/enterprise/implementation-checklist/:id` | `patchApiEnterpriseImplementationChecklistById` | Launch Operations | 1 |  | `server/api/enterpriseLearningOperationsRoutes.ts:64` |
 | GET | `/api/enterprise/implementation-readiness` | `getApiEnterpriseImplementationReadiness` | Launch Operations | 1 |  | `server/api/enterpriseOverviewRoutes.ts:230` |
-| POST | `/api/enterprise/implementation/activate` | `postApiEnterpriseImplementationActivate` | Launch Operations | 1 |  | `server/api/enterpriseLearningOperationsRoutes.ts:88` |
+| POST | `/api/enterprise/implementation/activate` | `postApiEnterpriseImplementationActivate` | Launch Operations | 1 |  | `server/api/enterpriseLearningOperationsRoutes.ts:92` |
 | POST | `/api/enterprise/implementation/launch-approval-hardening` | `postApiEnterpriseImplementationLaunchApprovalHardening` | Launch Operations | 1 |  | `server/api/enterpriseOverviewRoutes.ts:297` |
 | POST | `/api/enterprise/implementation/launch-approval/work-orders` | `postApiEnterpriseImplementationLaunchApprovalWorkOrders` | Launch Operations | 1 |  | `server/api/enterpriseOverviewRoutes.ts:422` |
 | GET | `/api/enterprise/implementation/launch-evidence` | `getApiEnterpriseImplementationLaunchEvidence` | Launch Operations | 1 |  | `server/api/enterpriseOverviewRoutes.ts:244` |
@@ -90,13 +90,13 @@ Generated from `server/api` route registrations and enterprise/resource client c
 | PATCH | `/api/enterprise/launch-work-orders/:id` | `patchApiEnterpriseLaunchWorkOrdersById` | Launch Operations | 1 |  | `server/api/enterpriseLaunchOperationsRoutes.ts:165` |
 | POST | `/api/enterprise/launch-work-orders/sla-monitor` | `postApiEnterpriseLaunchWorkOrdersSlaMonitor` | Launch Operations | 1 |  | `server/api/enterpriseLaunchOperationsRoutes.ts:73` |
 | POST | `/api/enterprise/launch-work-orders/sla-review` | `postApiEnterpriseLaunchWorkOrdersSlaReview` | Launch Operations | 1 |  | `server/api/enterpriseLaunchOperationsRoutes.ts:48` |
-| GET | `/api/enterprise/legal-privacy` | `getApiEnterpriseLegalPrivacy` | Security and Governance | 1 |  | `server/api/enterpriseLearningOperationsRoutes.ts:272` |
-| GET | `/api/enterprise/lms-sync-queue` | `getApiEnterpriseLmsSyncQueue` | Learning Operations | 1 |  | `server/api/enterpriseLearningOperationsRoutes.ts:166` |
-| POST | `/api/enterprise/lms-sync-runs/:id/retry` | `postApiEnterpriseLmsSyncRunsByIdRetry` | Learning Operations | 1 |  | `server/api/enterpriseLearningOperationsRoutes.ts:373` |
-| POST | `/api/enterprise/lms/readiness-hardening` | `postApiEnterpriseLmsReadinessHardening` | Learning Operations | 1 |  | `server/api/enterpriseLearningOperationsRoutes.ts:180` |
+| GET | `/api/enterprise/legal-privacy` | `getApiEnterpriseLegalPrivacy` | Security and Governance | 1 |  | `server/api/enterpriseLearningOperationsRoutes.ts:332` |
+| GET | `/api/enterprise/lms-sync-queue` | `getApiEnterpriseLmsSyncQueue` | Learning Operations | 1 |  | `server/api/enterpriseLearningOperationsRoutes.ts:226` |
+| POST | `/api/enterprise/lms-sync-runs/:id/retry` | `postApiEnterpriseLmsSyncRunsByIdRetry` | Learning Operations | 1 |  | `server/api/enterpriseLearningOperationsRoutes.ts:433` |
+| POST | `/api/enterprise/lms/readiness-hardening` | `postApiEnterpriseLmsReadinessHardening` | Learning Operations | 1 |  | `server/api/enterpriseLearningOperationsRoutes.ts:240` |
 | POST | `/api/enterprise/organization-units` | `postApiEnterpriseOrganizationUnits` | Enterprise | 1 |  | `server/api/enterpriseGovernanceRoutes.ts:450` |
 | PATCH | `/api/enterprise/organization-units/:id` | `patchApiEnterpriseOrganizationUnitsById` | Enterprise | 1 |  | `server/api/enterpriseGovernanceRoutes.ts:475` |
-| GET | `/api/enterprise/procurement-readiness` | `getApiEnterpriseProcurementReadiness` | Enterprise | 1 |  | `server/api/enterpriseLearningOperationsRoutes.ts:314` |
+| GET | `/api/enterprise/procurement-readiness` | `getApiEnterpriseProcurementReadiness` | Enterprise | 1 |  | `server/api/enterpriseLearningOperationsRoutes.ts:374` |
 | GET | `/api/enterprise/progress-analytics` | `getApiEnterpriseProgressAnalytics` | Enterprise | 1 |  | `server/api/enterpriseOverviewRoutes.ts:149` |
 | POST | `/api/enterprise/renewal/readiness-hardening` | `postApiEnterpriseRenewalReadinessHardening` | Launch Operations | 1 |  | `server/api/enterpriseOverviewRoutes.ts:347` |
 | POST | `/api/enterprise/reports/exports` | `postApiEnterpriseReportsExports` | Security and Governance | 1 |  | `server/api/enterpriseOverviewRoutes.ts:537` |
@@ -104,7 +104,7 @@ Generated from `server/api` route registrations and enterprise/resource client c
 | GET | `/api/enterprise/reports/trust-evidence` | `getApiEnterpriseReportsTrustEvidence` | Security and Governance | 1 |  | `server/api/enterpriseOverviewRoutes.ts:523` |
 | GET | `/api/enterprise/reports/usage` | `getApiEnterpriseReportsUsage` | Security and Governance | 1 |  | `server/api/enterpriseOverviewRoutes.ts:475` |
 | GET | `/api/enterprise/resources/generated` | `getApiEnterpriseResourcesGenerated` | Enterprise | 1 |  | `server/api/enterpriseOverviewRoutes.ts:92` |
-| GET | `/api/enterprise/review-tasks` | `getApiEnterpriseReviewTasks` | Learning Operations | 1 |  | `server/api/enterpriseLearningOperationsRoutes.ts:604` |
+| GET | `/api/enterprise/review-tasks` | `getApiEnterpriseReviewTasks` | Learning Operations | 1 |  | `server/api/enterpriseLearningOperationsRoutes.ts:664` |
 | GET | `/api/enterprise/risk-register` | `getApiEnterpriseRiskRegister` | Security and Governance | 1 |  | `server/api/enterpriseOverviewRoutes.ts:110` |
 | POST | `/api/enterprise/risk-register/remediation-plan` | `postApiEnterpriseRiskRegisterRemediationPlan` | Security and Governance | 1 |  | `server/api/enterpriseOverviewRoutes.ts:124` |
 | PATCH | `/api/enterprise/roster/import-issues/:id` | `patchApiEnterpriseRosterImportIssuesById` | Roster | 1 |  | `server/api/enterpriseRosterRoutes.ts:176` |
@@ -113,7 +113,7 @@ Generated from `server/api` route registrations and enterprise/resource client c
 | POST | `/api/enterprise/roster/sync-jobs/:id/run` | `postApiEnterpriseRosterSyncJobsByIdRun` | Roster | 1 |  | `server/api/enterpriseRosterRoutes.ts:150` |
 | PATCH | `/api/enterprise/security-policy` | `patchApiEnterpriseSecurityPolicy` | Security and Governance | 1 |  | `server/api/enterpriseGovernanceRoutes.ts:202` |
 | POST | `/api/enterprise/security/access-review-hardening` | `postApiEnterpriseSecurityAccessReviewHardening` | Security and Governance | 1 |  | `server/api/enterpriseIdentityAccessRoutes.ts:187` |
-| POST | `/api/enterprise/security/ai-safety-hardening` | `postApiEnterpriseSecurityAiSafetyHardening` | Security and Governance | 1 |  | `server/api/enterpriseLearningOperationsRoutes.ts:219` |
+| POST | `/api/enterprise/security/ai-safety-hardening` | `postApiEnterpriseSecurityAiSafetyHardening` | Security and Governance | 1 |  | `server/api/enterpriseLearningOperationsRoutes.ts:279` |
 | POST | `/api/enterprise/security/data-governance-hardening` | `postApiEnterpriseSecurityDataGovernanceHardening` | Security and Governance | 1 |  | `server/api/enterpriseDataGovernanceRoutes.ts:131` |
 | POST | `/api/enterprise/security/idp-directory-hardening` | `postApiEnterpriseSecurityIdpDirectoryHardening` | Identity and Access | 1 |  | `server/api/enterpriseIdentityAccessRoutes.ts:372` |
 | GET | `/api/enterprise/security/idp-directory-readiness` | `getApiEnterpriseSecurityIdpDirectoryReadiness` | Identity and Access | 1 |  | `server/api/enterpriseIdentityAccessRoutes.ts:358` |
@@ -127,14 +127,16 @@ Generated from `server/api` route registrations and enterprise/resource client c
 | POST | `/api/enterprise/security/sso-claims/evaluate` | `postApiEnterpriseSecuritySsoClaimsEvaluate` | Security and Governance | 1 |  | `server/api/enterpriseGovernanceRoutes.ts:177` |
 | POST | `/api/enterprise/security/sso-hardening` | `postApiEnterpriseSecuritySsoHardening` | Security and Governance | 1 |  | `server/api/enterpriseGovernanceRoutes.ts:117` |
 | GET | `/api/enterprise/security/sso-readiness` | `getApiEnterpriseSecuritySsoReadiness` | Security and Governance | 1 |  | `server/api/enterpriseGovernanceRoutes.ts:103` |
-| GET | `/api/enterprise/service-health` | `getApiEnterpriseServiceHealth` | Enterprise | 1 |  | `server/api/enterpriseLearningOperationsRoutes.ts:244` |
-| POST | `/api/enterprise/sessions/:id/revoke` | `postApiEnterpriseSessionsByIdRevoke` | Enterprise | 1 |  | `server/api/enterpriseLearningOperationsRoutes.ts:113` |
+| GET | `/api/enterprise/service-health` | `getApiEnterpriseServiceHealth` | Enterprise | 1 |  | `server/api/enterpriseLearningOperationsRoutes.ts:304` |
+| POST | `/api/enterprise/session-policy-exceptions/:id/status` | `postApiEnterpriseSessionPolicyExceptionsByIdStatus` | Enterprise | 1 |  | `server/api/enterpriseLearningOperationsRoutes.ts:159` |
+| POST | `/api/enterprise/sessions/:id/policy-exception-approvals` | `postApiEnterpriseSessionsByIdPolicyExceptionApprovals` | Enterprise | 1 |  | `server/api/enterpriseLearningOperationsRoutes.ts:131` |
+| POST | `/api/enterprise/sessions/:id/revoke` | `postApiEnterpriseSessionsByIdRevoke` | Enterprise | 1 |  | `server/api/enterpriseLearningOperationsRoutes.ts:117` |
 | GET | `/api/enterprise/snapshot` | `getApiEnterpriseSnapshot` | Enterprise | 1 |  | `server/api/enterpriseOverviewRoutes.ts:64` |
 | PATCH | `/api/enterprise/sso` | `patchApiEnterpriseSso` | Enterprise | 1 |  | `server/api/enterpriseGovernanceRoutes.ts:82` |
 | POST | `/api/enterprise/students` | `postApiEnterpriseStudents` | Roster | 1 |  | `server/api/enterpriseRosterRoutes.ts:79` |
 | GET | `/api/enterprise/students/:studentId/assignments` | `getApiEnterpriseStudentsByStudentIdAssignments` | Roster | 1 |  | `server/api/enterpriseOverviewRoutes.ts:562` |
-| POST | `/api/enterprise/submissions/:id/review` | `postApiEnterpriseSubmissionsByIdReview` | Learning Operations | 1 |  | `server/api/enterpriseLearningOperationsRoutes.ts:530` |
-| GET | `/api/enterprise/support-sla` | `getApiEnterpriseSupportSla` | Enterprise | 1 |  | `server/api/enterpriseLearningOperationsRoutes.ts:286` |
+| POST | `/api/enterprise/submissions/:id/review` | `postApiEnterpriseSubmissionsByIdReview` | Learning Operations | 1 |  | `server/api/enterpriseLearningOperationsRoutes.ts:590` |
+| GET | `/api/enterprise/support-sla` | `getApiEnterpriseSupportSla` | Enterprise | 1 |  | `server/api/enterpriseLearningOperationsRoutes.ts:346` |
 | POST | `/api/enterprise/teacher-seats` | `postApiEnterpriseTeacherSeats` | Roster | 1 |  | `server/api/enterpriseRosterRoutes.ts:37` |
 | POST | `/api/enterprise/templates` | `postApiEnterpriseTemplates` | Learning Operations | 1 |  | `server/api/enterpriseTemplateRoutes.ts:38` |
 | POST | `/api/enterprise/templates/:id/assign` | `postApiEnterpriseTemplatesByIdAssign` | Learning Operations | 1 |  | `server/api/enterpriseTemplateRoutes.ts:161` |

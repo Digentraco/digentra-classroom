@@ -951,6 +951,22 @@ export const ENTERPRISE_API_ENDPOINTS = [
   {
     "clientReferenceCount": 1,
     "method": "POST",
+    "operationId": "postApiEnterpriseSessionPolicyExceptionsByIdStatus",
+    "path": "/api/enterprise/session-policy-exceptions/:id/status",
+    "source": "server/api/enterpriseLearningOperationsRoutes.ts",
+    "tag": "Enterprise"
+  },
+  {
+    "clientReferenceCount": 1,
+    "method": "POST",
+    "operationId": "postApiEnterpriseSessionsByIdPolicyExceptionApprovals",
+    "path": "/api/enterprise/sessions/:id/policy-exception-approvals",
+    "source": "server/api/enterpriseLearningOperationsRoutes.ts",
+    "tag": "Enterprise"
+  },
+  {
+    "clientReferenceCount": 1,
+    "method": "POST",
     "operationId": "postApiEnterpriseSessionsByIdRevoke",
     "path": "/api/enterprise/sessions/:id/revoke",
     "source": "server/api/enterpriseLearningOperationsRoutes.ts",

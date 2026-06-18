@@ -170,6 +170,8 @@ export function AccessControlScreen() {
     updateRolePermissions,
     updateUserRoles,
     revokeSession,
+    requestSessionPolicyExceptionApproval,
+    reviewSessionPolicyExceptionApproval,
     loadAuditLog,
     isSaving
   } = useEnterpriseStore();
@@ -233,6 +235,8 @@ export function AccessControlScreen() {
           "invitation.revoked",
           "session.created",
           "session.revoked",
+          "session.policy_exception.requested",
+          "session.policy_exception.reviewed",
           "access.review.created",
           "access.review.completed"
         ].includes(entry.action)
@@ -243,12 +247,31 @@ export function AccessControlScreen() {
   const openAccessFindings = latestAccessReview?.findings.filter((finding) => finding.status === "open") ?? [];
   const criticalAccessFindings = openAccessFindings.filter((finding) => finding.severity === "critical");
   const sessionSecuritySummary = useMemo(
-    () => enterpriseSessionSecuritySummary(snapshot.sessions),
-    [snapshot.sessions]
+    () =>
+      enterpriseSessionSecuritySummary(
+        snapshot.sessions,
+        undefined,
+        snapshot.sessionPolicyExceptionApprovals
+      ),
+    [snapshot.sessions, snapshot.sessionPolicyExceptionApprovals]
   );
   const deviceRevocationQueue = useMemo(
-    () => buildEnterpriseDeviceRevocationQueue(snapshot.sessions),
-    [snapshot.sessions]
+    () =>
+      buildEnterpriseDeviceRevocationQueue(
+        snapshot.sessions,
+        undefined,
+        snapshot.sessionPolicyExceptionApprovals
+      ),
+    [snapshot.sessions, snapshot.sessionPolicyExceptionApprovals]
+  );
+  const sessionPolicyApprovalsBySessionId = useMemo(
+    () =>
+      new Map(
+        snapshot.sessionPolicyExceptionApprovals
+          .filter((approval) => approval.status === "pending" || approval.status === "approved")
+          .map((approval) => [approval.sessionId, approval])
+      ),
+    [snapshot.sessionPolicyExceptionApprovals]
   );
   const stagedOperationLabel = pendingReviewAction?.title ?? "No high-impact operation is staged.";
 
@@ -443,6 +466,34 @@ export function AccessControlScreen() {
         format: "json"
       });
       return "Access review evidence export was created with session risk, device trust, and re-auth policy evidence.";
+    });
+  }
+
+  async function requestPolicyExceptionApproval(sessionId: string, userName: string) {
+    await runAccessMutation("Request Policy Exception Approval", async () => {
+      await requestSessionPolicyExceptionApproval({
+        sessionId,
+        reviewerNote: `Security owner review requested for ${userName}.`
+      });
+      return "Session policy exception approval was queued with review task, notification, and audit evidence.";
+    });
+  }
+
+  async function reviewPolicyExceptionApproval(
+    approvalId: string,
+    status: "approved" | "rejected",
+    userName: string
+  ) {
+    await runAccessMutation("Review Policy Exception Approval", async () => {
+      await reviewSessionPolicyExceptionApproval({
+        id: approvalId,
+        status,
+        reviewerNote:
+          status === "approved"
+            ? `Approved managed-device exception for ${userName}.`
+            : `Rejected device exception for ${userName}; revoke or require attestation.`
+      });
+      return `Session policy exception approval was ${status} with operational evidence.`;
     });
   }
 
@@ -875,10 +926,19 @@ export function AccessControlScreen() {
             />
           </View>
           <Text style={styles.rowMeta}>
-            IdP policy exception review: {sessionSecuritySummary.idpPolicyExceptions} device trust exception(s) require security owner review before attestation.
+            IdP policy exception review: {sessionSecuritySummary.idpPolicyExceptions} device trust exception(s) require security owner review before attestation. {sessionSecuritySummary.policyExceptionsPending} pending approval(s), {sessionSecuritySummary.policyExceptionsApproved} approved exception(s).
+          </Text>
+          <Text style={styles.rowMeta}>
+            Policy exception approval workflow creates review tasks, security notifications, audit entries, and PostgreSQL operational evidence before an exception can be approved.
           </Text>
           {deviceRevocationQueue.slice(0, 4).map((item) => {
             const session = snapshot.sessions.find((candidate) => candidate.id === item.sessionId);
+            const policyApproval = sessionPolicyApprovalsBySessionId.get(item.sessionId);
+            const canRequestPolicyApproval =
+              Boolean(session) &&
+              item.idpPolicyException &&
+              item.reasonCodes.includes("untrusted_device") &&
+              !item.reasonCodes.includes("expired_session");
 
             return (
               <View key={item.sessionId} style={styles.sessionRiskRow}>
@@ -892,6 +952,42 @@ export function AccessControlScreen() {
                 </View>
                 <View style={styles.sessionRiskActions}>
                   <StatusPill label={item.riskLevel} tone={sessionRiskTone(item.riskLevel)} />
+                  {policyApproval ? (
+                    <>
+                      <StatusPill label={`exception ${policyApproval.status}`} tone={policyApproval.status === "approved" ? "success" : "warning"} />
+                      {policyApproval.status === "pending" ? (
+                        <>
+                          <PrimaryButton
+                            accessibilityLabel={`Approve session policy exception for ${item.userName}`}
+                            label="Approve"
+                            variant="secondary"
+                            disabled={isSaving}
+                            onPress={() => void reviewPolicyExceptionApproval(policyApproval.id, "approved", item.userName)}
+                            style={styles.riskButton}
+                          />
+                          <PrimaryButton
+                            accessibilityLabel={`Reject session policy exception for ${item.userName}`}
+                            label="Reject"
+                            variant="danger"
+                            disabled={isSaving}
+                            onPress={() => void reviewPolicyExceptionApproval(policyApproval.id, "rejected", item.userName)}
+                            style={styles.riskButton}
+                          />
+                        </>
+                      ) : null}
+                    </>
+                  ) : (
+                    canRequestPolicyApproval ? (
+                      <PrimaryButton
+                        accessibilityLabel={`Request policy exception approval for ${item.userName}`}
+                        label="Request Approval"
+                        variant="secondary"
+                        disabled={isSaving}
+                        onPress={() => void requestPolicyExceptionApproval(item.sessionId, item.userName)}
+                        style={styles.riskButton}
+                      />
+                    ) : null
+                  )}
                   <PrimaryButton
                     accessibilityLabel={`Review device revoke for ${item.userName}`}
                     label="Review Revoke"
@@ -907,6 +1003,22 @@ export function AccessControlScreen() {
           {deviceRevocationQueue.length ? null : (
             <Text style={styles.body}>No session risk exceptions are queued.</Text>
           )}
+          {snapshot.sessionPolicyExceptionApprovals.slice(0, 3).map((approval) => (
+            <View key={approval.id} style={styles.sessionRiskRow}>
+              <View style={styles.rowCopy}>
+                <Text style={styles.rowTitle}>
+                  Policy exception approval - {approval.userName}
+                </Text>
+                <Text style={styles.rowMeta}>
+                  {approval.status} - risk {approval.riskScore}; due {new Date(approval.reviewDueAt).toLocaleDateString()}.
+                </Text>
+              </View>
+              <StatusPill
+                label={approval.status}
+                tone={approval.status === "approved" ? "success" : approval.status === "rejected" ? "danger" : "warning"}
+              />
+            </View>
+          ))}
         </View>
 
         {latestAccessReview ? (
@@ -1184,7 +1296,7 @@ const styles = StyleSheet.create({
     paddingTop: spacing.md
   },
   sessionRiskActions: {
-    width: 142,
+    width: 168,
     gap: spacing.sm,
     alignItems: "stretch"
   },

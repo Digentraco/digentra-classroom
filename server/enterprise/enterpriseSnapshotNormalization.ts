@@ -346,6 +346,8 @@ export function normalizeEnterpriseSnapshot(
     assignments: summarizedAssignments,
     studentSubmissions: normalizedStudentSubmissions,
     approvals: normalizedApprovals,
+    sessionPolicyExceptionApprovals:
+      snapshot.sessionPolicyExceptionApprovals ?? enterpriseSnapshot.sessionPolicyExceptionApprovals,
     analytics: {
       ...enterpriseSnapshot.analytics,
       ...snapshot.analytics

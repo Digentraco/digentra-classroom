@@ -94,13 +94,15 @@ export {
   createEnterpriseDataExport,
   createEnterpriseIncident,
   createEnterpriseReportExport,
+  createEnterpriseSessionPolicyExceptionApproval,
   reviewEnterpriseLaunchWorkOrderSla,
   reviewEnterpriseTenantHealth,
   runEnterpriseLaunchSlaMonitor,
   updateEnterpriseAdminNotification,
   updateEnterpriseApprovalStatus,
   updateEnterpriseCustomerSuccessMilestone,
-  updateEnterpriseIncident
+  updateEnterpriseIncident,
+  updateEnterpriseSessionPolicyExceptionApproval
 } from "./enterpriseApiOperations";
 export {
   fetchEnterpriseIdpDirectoryReadiness,

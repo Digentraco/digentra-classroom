@@ -123,6 +123,7 @@ protocol before selecting the next enterprise slice:
 | `1beec7b` | Web SSO step-up access review handoff | Added production IdP step-up/MFA recovery states and account access review handoff coverage. |
 | `a94c361` | Web IdP device trust access review evidence | Added IdP device-trust and session re-auth policy evidence plus access review evidence export handoff coverage. |
 | `d76e8ec` | Web session risk device revocation queue | Added production session risk scoring, device revocation queue, and IdP policy exception review coverage. |
+| `pending` | Session policy exception approval workflow | Added security-owner approval workflow, anomaly notifications, audit evidence, and PostgreSQL operational records for session policy exceptions. |
 
 ## Release Gates
 
@@ -283,10 +284,9 @@ gate before implementation proceeds.
 
 ## Next Enterprise Backlog
 
-- Web frontend: after production session risk scoring, device revocation queue,
-  and IdP policy exception review, continue privileged session anomaly
-  notifications, policy exception approval workflow, and mobile parity for
-  high-risk session recovery.
+- Web frontend: after session policy exception approval workflow, continue
+  mobile parity for high-risk session recovery, privileged session anomaly
+  notification tuning, and exception expiry review.
 - Mobile: after local hardening, add real App Store Connect and Play Console
   promotion evidence once store accounts, signing owners, and production bundle
   targets are fixed.

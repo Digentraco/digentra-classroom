@@ -236,6 +236,10 @@ const sourceContracts = [
           "Device Trust & Re-auth Policy",
           "Session Risk & Device Revocation Queue",
           "IdP policy exception review",
+          "Request policy exception approval for",
+          "Approve session policy exception for",
+          "Reject session policy exception for",
+          "Policy exception approval",
           "Review device revoke for",
           "Export Access Review Evidence",
           "access_review_evidence",
@@ -259,8 +263,87 @@ const sourceContracts = [
           "buildEnterpriseDeviceRevocationQueue",
           "riskScore",
           "idpPolicyException",
+          "approvedPolicyExceptionId",
+          "policyExceptionsPending",
+          "policyExceptionsApproved",
           "untrustedDevices",
           "reauthDue"
+        ]
+      }
+    ]
+  },
+  {
+    file: "src/features/enterprise/enterpriseSessionPolicyExceptionApprovals.ts",
+    title: "Shared session policy exception approval workflow creates review evidence",
+    checks: [
+      {
+        name: "session-policy-exception-approval-workflow",
+        tokens: [
+          "applySessionPolicyExceptionApproval",
+          "applySessionPolicyExceptionApprovalStatus",
+          "session_policy_exception_approval",
+          "session.policy_exception.requested",
+          "session.policy_exception.reviewed",
+          "Privileged session anomaly requires approval"
+        ]
+      }
+    ]
+  },
+  {
+    file: "src/features/enterprise/enterpriseApiOperations.ts",
+    title: "Client API supports session policy exception approval operations",
+    checks: [
+      {
+        name: "client-session-policy-exception-api",
+        tokens: [
+          "createEnterpriseSessionPolicyExceptionApproval",
+          "updateEnterpriseSessionPolicyExceptionApproval",
+          "/policy-exception-approvals",
+          "/session-policy-exceptions/"
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/api/enterpriseLearningOperationsRoutes.ts",
+    title: "Backend routes protect session policy exception approvals",
+    checks: [
+      {
+        name: "route-session-policy-exception-approval",
+        tokens: [
+          "/api/enterprise/sessions/:id/policy-exception-approvals",
+          "/api/enterprise/session-policy-exceptions/:id/status",
+          "sessionPolicyExceptionApprovalSchema",
+          "sessionPolicyExceptionApprovalStatusSchema",
+          "security.manage"
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/db/migrations/019_session_policy_exception_record_type.sql",
+    title: "PostgreSQL operational records allow session policy exception evidence",
+    checks: [
+      {
+        name: "migration-session-policy-exception-record-type",
+        tokens: [
+          "enterprise_operational_records_record_type_check",
+          "session_policy_exception_approval",
+          "-- migrate:down"
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/db/migrations/020_session_policy_exception_index.sql",
+    title: "PostgreSQL session policy exception evidence has no-downtime index",
+    checks: [
+      {
+        name: "migration-session-policy-exception-index",
+        tokens: [
+          "CREATE INDEX CONCURRENTLY IF NOT EXISTS enterprise_operational_records_session_policy_exception_idx",
+          "record_type = 'session_policy_exception_approval'",
+          "DROP INDEX CONCURRENTLY IF EXISTS enterprise_operational_records_session_policy_exception_idx"
         ]
       }
     ]
@@ -536,7 +619,9 @@ const sourceContracts = [
           "Web IdP device trust access review evidence",
           "IdP device-trust and session re-auth policy evidence plus access review evidence export handoff coverage",
           "Web session risk device revocation queue",
-          "production session risk scoring, device revocation queue, and IdP policy exception review coverage"
+          "production session risk scoring, device revocation queue, and IdP policy exception review coverage",
+          "Session policy exception approval workflow",
+          "security-owner approval workflow, anomaly notifications, audit evidence, and PostgreSQL operational records for session policy exceptions"
         ]
       }
     ]

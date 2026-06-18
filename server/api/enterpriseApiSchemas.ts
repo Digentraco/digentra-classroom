@@ -5,6 +5,15 @@ export const approvalStatusSchema = z.object({
   status: z.enum(["pending", "approved", "changes_requested", "rejected"])
 });
 
+export const sessionPolicyExceptionApprovalSchema = z.object({
+  reviewerNote: z.string().trim().max(500).optional()
+});
+
+export const sessionPolicyExceptionApprovalStatusSchema = z.object({
+  status: z.enum(["approved", "rejected"]),
+  reviewerNote: z.string().trim().max(500).optional()
+});
+
 export const enterpriseRoleSchema = z.enum([
   "owner",
   "school_admin",

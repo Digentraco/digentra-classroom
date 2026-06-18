@@ -131,6 +131,8 @@ const docRequiredTokens = [
   "IdP device-trust and session re-auth policy evidence plus access review evidence export handoff coverage",
   "Web session risk device revocation queue",
   "production session risk scoring, device revocation queue, and IdP policy exception review coverage",
+  "Session policy exception approval workflow",
+  "security-owner approval workflow, anomaly notifications, audit evidence, and PostgreSQL operational records for session policy exceptions",
   "Web district launch queue hardening",
   "Web compliance policy remediation queue",
   "Web admin command center hardening",

@@ -13,6 +13,10 @@ export interface ReviewTaskCompleter {
 }
 
 export function reviewTaskSlaHours(approval: ApprovalRequest): number {
+  if (approval.requestType === "session_policy_exception") {
+    return 4;
+  }
+
   return approval.requestType === "template_version" ? 24 : 48;
 }
 
@@ -50,7 +54,11 @@ export function reviewTaskPriorityForApproval(
     : 999;
   const riskCount = approval.riskFlags.length;
 
-  if (remainingHours <= 0 || approval.requestType === "template_version") {
+  if (
+    remainingHours <= 0 ||
+    approval.requestType === "template_version" ||
+    approval.requestType === "session_policy_exception"
+  ) {
     return "urgent";
   }
 
@@ -88,11 +96,15 @@ export function buildReviewTaskForApproval(
     title:
       approval.requestType === "template_version"
         ? `Review ${approval.templateTitle ?? approval.title} v${approval.templateVersion ?? "?"}`
-        : `Review ${approval.title}`,
+        : approval.requestType === "session_policy_exception"
+          ? `Review session policy exception for ${approval.title}`
+          : `Review ${approval.title}`,
     taskType:
       approval.requestType === "template_version"
         ? "template_version_approval"
-        : "resource_approval",
+        : approval.requestType === "session_policy_exception"
+          ? "session_policy_exception_approval"
+          : "resource_approval",
     status: "open",
     priority,
     assignedRole: "curriculum_lead",
@@ -126,7 +138,13 @@ export function buildReviewNotificationForTask(
       task.priority === "urgent"
         ? "Curriculum review SLA needs attention"
         : "Curriculum review queued",
-    message: `${approval.title} is waiting for ${approval.requestType === "template_version" ? "template version" : "resource"} review.`,
+    message: `${approval.title} is waiting for ${
+      approval.requestType === "template_version"
+        ? "template version"
+        : approval.requestType === "session_policy_exception"
+          ? "session policy exception"
+          : "resource"
+    } review.`,
     entityType: "review_task",
     entityId: task.id,
     createdAt: task.createdAt
@@ -177,6 +195,8 @@ export function normalizeReviewTasks(
         task.taskType ??
         (approval?.requestType === "template_version"
           ? "template_version_approval"
+          : approval?.requestType === "session_policy_exception"
+            ? "session_policy_exception_approval"
           : "resource_approval"),
       status: nextStatus,
       priority: task.priority ?? (approval ? reviewTaskPriorityForApproval(approval, dueAt) : "normal"),

@@ -577,6 +577,7 @@ export const enterpriseSnapshot: EnterpriseSnapshot = {
       riskFlags: ["Adult/general language level"]
     }
   ],
+  sessionPolicyExceptionApprovals: [],
   analytics: {
     resourcesGeneratedThisMonth: 186,
     pdfExportsThisMonth: 143,

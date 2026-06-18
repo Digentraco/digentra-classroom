@@ -44,6 +44,7 @@ export const OPERATIONAL_COLLECTION_DEFINITIONS = [
   { field: "rosterSyncJobs", recordType: "roster_sync_job" },
   { field: "rosterSyncRuns", recordType: "roster_sync_run" },
   { field: "serviceHealthChecks", recordType: "service_health_check" },
+  { field: "sessionPolicyExceptionApprovals", recordType: "session_policy_exception_approval" },
   { field: "ssoClaimMappings", recordType: "sso_claim_mapping" },
   { field: "supportCases", recordType: "support_case" },
   { field: "accessibilityArtifacts", recordType: "accessibility_artifact" }

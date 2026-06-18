@@ -525,6 +525,7 @@ async function runProductionSsoStepUpAndAccessReviewHandoff(browser, origin) {
       "Device Trust & Re-auth Policy",
       "Session Risk & Device Revocation Queue",
       "IdP policy exception review",
+      "Policy exception approval workflow creates review tasks",
       "Export Access Review Evidence",
       "Access Review",
       "Create Review",

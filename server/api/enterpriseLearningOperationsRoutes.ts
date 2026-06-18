@@ -8,6 +8,8 @@ import {
   hardenAiSafetyReadinessSchema,
   hardenLmsReadinessSchema,
   reviewStudentSubmissionSchema,
+  sessionPolicyExceptionApprovalSchema,
+  sessionPolicyExceptionApprovalStatusSchema,
   syncAssignmentLmsSchema,
   updateAssignmentDeliverySchema,
   updateImplementationChecklistItemSchema,
@@ -16,6 +18,7 @@ import {
 import {
   activateTenantLaunch,
   createAssignment,
+  createSessionPolicyExceptionApproval,
   createStudentSubmission,
   EnterpriseRepositoryError,
   getAiSafetyEvaluationSummary,
@@ -37,6 +40,7 @@ import {
   syncAssignmentToLms,
   updateAssignmentDelivery,
   updateImplementationChecklistItem,
+  updateSessionPolicyExceptionApproval,
   upsertAssignmentRubric
 } from "../enterprise/enterpriseRepository";
 import {
@@ -118,6 +122,62 @@ export function registerEnterpriseLearningOperationsRoutes(app: Express) {
       response.json({
         success: true,
         snapshot: await revokeEnterpriseSession(routeParam(request.params.id), actor, snapshot)
+      });
+    } catch (error) {
+      sendRouteError(response, error);
+    }
+  });
+
+  app.post("/api/enterprise/sessions/:id/policy-exception-approvals", async (request: Request, response: Response) => {
+    const parsed = sessionPolicyExceptionApprovalSchema.safeParse(request.body ?? {});
+
+    if (!parsed.success) {
+      sendValidationError(response, parsed.error);
+      return;
+    }
+
+    try {
+      const snapshot = await getEnterpriseSnapshot();
+      const actor = getEnterpriseActorWithPermission(snapshot, request, "security.manage");
+
+      response.status(201).json({
+        success: true,
+        result: await createSessionPolicyExceptionApproval(
+          {
+            sessionId: routeParam(request.params.id),
+            ...parsed.data
+          },
+          actor,
+          snapshot
+        )
+      });
+    } catch (error) {
+      sendRouteError(response, error);
+    }
+  });
+
+  app.post("/api/enterprise/session-policy-exceptions/:id/status", async (request: Request, response: Response) => {
+    const parsed = sessionPolicyExceptionApprovalStatusSchema.safeParse(request.body ?? {});
+
+    if (!parsed.success) {
+      sendValidationError(response, parsed.error);
+      return;
+    }
+
+    try {
+      const snapshot = await getEnterpriseSnapshot();
+      const actor = getEnterpriseActorWithPermission(snapshot, request, "security.manage");
+
+      response.json({
+        success: true,
+        result: await updateSessionPolicyExceptionApproval(
+          {
+            id: routeParam(request.params.id),
+            ...parsed.data
+          },
+          actor,
+          snapshot
+        )
       });
     } catch (error) {
       sendRouteError(response, error);

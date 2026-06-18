@@ -226,6 +226,7 @@ const requiredOperationalCollectionFields = [
   "policyViolations",
   "reportExports",
   "reviewTasks",
+  "sessionPolicyExceptionApprovals",
   "rosterImportIssueQueue",
   "rosterImportRuns",
   "rosterSyncJobs",

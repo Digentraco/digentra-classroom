@@ -7,6 +7,10 @@ import { runLocalApprovalRequestCreation } from "./enterpriseLocalApprovalReques
 import { runLocalAdminNotificationUpdate } from "./enterpriseLocalAdminNotificationUpdate";
 import { runLocalTenantHealthReview } from "./enterpriseLocalTenantHealthReview";
 import { runLocalApprovalStatusUpdate } from "./enterpriseLocalApprovalStatus";
+import {
+  applySessionPolicyExceptionApproval,
+  applySessionPolicyExceptionApprovalStatus
+} from "./enterpriseSessionPolicyExceptionApprovals";
 import { runLocalEnterpriseIncidentCreation } from "./enterpriseLocalIncidentCreation";
 import { runLocalDataExportCreation } from "./enterpriseLocalDataExportCreation";
 import {
@@ -49,6 +53,7 @@ import type {
   CreateDataExportRequestInput,
   CreateEnterpriseIncidentInput,
   CreateEnterpriseReportExportInput,
+  CreateSessionPolicyExceptionApprovalInput,
   EnterpriseIncidentMutationResult,
   EnterpriseSnapshot,
   LaunchSlaMonitorRunResult,
@@ -57,7 +62,9 @@ import type {
   RunLaunchSlaMonitorInput,
   UpdateAdminNotificationInput,
   UpdateCustomerSuccessMilestoneInput,
-  UpdateEnterpriseIncidentInput
+  UpdateEnterpriseIncidentInput,
+  UpdateSessionPolicyExceptionApprovalInput,
+  SessionPolicyExceptionApprovalResult
 } from "./types";
 
 export async function reviewEnterpriseLaunchWorkOrderSla(
@@ -271,6 +278,78 @@ export async function createEnterpriseApprovalRequest(
   });
 
   return parseEnterpriseSnapshotResponse(response);
+}
+
+export async function createEnterpriseSessionPolicyExceptionApproval(
+  input: CreateSessionPolicyExceptionApprovalInput
+): Promise<SessionPolicyExceptionApprovalResult> {
+  if (!API_BASE_URL) {
+    const result = applySessionPolicyExceptionApproval({
+      actor: localEnterpriseState.snapshot.user,
+      createAuditLogEntry: createLocalAuditLogEntry,
+      reviewerNote: input.reviewerNote,
+      sessionId: input.sessionId,
+      snapshot: localEnterpriseState.snapshot
+    });
+    commitLocalEnterpriseState({
+      snapshot: result.snapshot,
+      auditLog: [...result.auditLog, ...localEnterpriseState.auditLog]
+    });
+
+    return {
+      snapshot: localEnterpriseState.snapshot,
+      approval: result.approval
+    };
+  }
+
+  const response = await enterpriseFetch(
+    `${API_BASE_URL}/api/enterprise/sessions/${encodeURIComponent(input.sessionId)}/policy-exception-approvals`,
+    {
+      method: "POST",
+      headers: enterpriseHeaders(true),
+      body: JSON.stringify({ reviewerNote: input.reviewerNote })
+    }
+  );
+
+  return parseEnterpriseResponse<SessionPolicyExceptionApprovalResult>(response, "result");
+}
+
+export async function updateEnterpriseSessionPolicyExceptionApproval(
+  input: UpdateSessionPolicyExceptionApprovalInput
+): Promise<SessionPolicyExceptionApprovalResult> {
+  if (!API_BASE_URL) {
+    const result = applySessionPolicyExceptionApprovalStatus({
+      actor: localEnterpriseState.snapshot.user,
+      approvalId: input.id,
+      createAuditLogEntry: createLocalAuditLogEntry,
+      reviewerNote: input.reviewerNote,
+      snapshot: localEnterpriseState.snapshot,
+      status: input.status
+    });
+    commitLocalEnterpriseState({
+      snapshot: result.snapshot,
+      auditLog: [...result.auditLog, ...localEnterpriseState.auditLog]
+    });
+
+    return {
+      snapshot: localEnterpriseState.snapshot,
+      approval: result.approval
+    };
+  }
+
+  const response = await enterpriseFetch(
+    `${API_BASE_URL}/api/enterprise/session-policy-exceptions/${encodeURIComponent(input.id)}/status`,
+    {
+      method: "POST",
+      headers: enterpriseHeaders(true),
+      body: JSON.stringify({
+        reviewerNote: input.reviewerNote,
+        status: input.status
+      })
+    }
+  );
+
+  return parseEnterpriseResponse<SessionPolicyExceptionApprovalResult>(response, "result");
 }
 
 export async function updateEnterpriseAdminNotification(

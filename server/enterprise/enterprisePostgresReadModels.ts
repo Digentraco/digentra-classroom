@@ -175,6 +175,7 @@ export const POSTGRES_SNAPSHOT_READ_MODEL_COVERAGE = [
   operationalSnapshotField("enterpriseIncidents"),
   operationalSnapshotField("launchWorkOrders"),
   operationalSnapshotField("reviewTasks"),
+  operationalSnapshotField("sessionPolicyExceptionApprovals"),
   operationalSnapshotField("compliancePolicies"),
   postgresSnapshotField("policyDecisions", [
     "enterprise_policy_decisions",

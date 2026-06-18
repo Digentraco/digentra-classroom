@@ -38,7 +38,8 @@ export type ProgressRiskLevel = "low" | "medium" | "high";
 export type MasteryBand = "developing" | "approaching" | "secure" | "advanced";
 
 export type ApprovalStatus = "pending" | "approved" | "changes_requested" | "rejected";
-export type ApprovalRequestType = "resource" | "template_version";
+export type ApprovalRequestType = "resource" | "template_version" | "session_policy_exception";
+export type SessionPolicyExceptionApprovalStatus = "pending" | "approved" | "rejected";
 
 export type IntegrationStatus = "not_connected" | "connected" | "needs_attention";
 
@@ -128,7 +129,10 @@ export type ReviewTaskStatus = "open" | "in_progress" | "completed" | "overdue" 
 
 export type ReviewTaskPriority = "low" | "normal" | "high" | "urgent";
 
-export type ReviewTaskType = "resource_approval" | "template_version_approval";
+export type ReviewTaskType =
+  | "resource_approval"
+  | "template_version_approval"
+  | "session_policy_exception_approval";
 
 export type TenantHealthStatus = "healthy" | "watch" | "at_risk" | "critical";
 
@@ -388,6 +392,8 @@ export type AuditAction =
   | "invitation.revoked"
   | "session.created"
   | "session.blocked"
+  | "session.policy_exception.requested"
+  | "session.policy_exception.reviewed"
   | "data.export.requested"
   | "data.export.completed"
   | "data.retention.run"
@@ -1514,6 +1520,45 @@ export interface EnterpriseSession {
   reauthRequiredAt?: string;
   expiresAt: string;
   revokedAt?: string;
+}
+
+export interface SessionPolicyExceptionApproval {
+  id: string;
+  tenantId: string;
+  sessionId: string;
+  userId: string;
+  userName: string;
+  deviceName: string;
+  ipAddress: string;
+  riskLevel: "medium" | "high" | "critical";
+  riskScore: number;
+  reasonCodes: string[];
+  recommendedAction: string;
+  status: SessionPolicyExceptionApprovalStatus;
+  requestedById: string;
+  requestedByName: string;
+  createdAt: string;
+  reviewDueAt: string;
+  reviewedAt?: string;
+  reviewedById?: string;
+  reviewedByName?: string;
+  reviewerNote?: string;
+}
+
+export interface CreateSessionPolicyExceptionApprovalInput {
+  sessionId: string;
+  reviewerNote?: string;
+}
+
+export interface UpdateSessionPolicyExceptionApprovalInput {
+  id: string;
+  status: Exclude<SessionPolicyExceptionApprovalStatus, "pending">;
+  reviewerNote?: string;
+}
+
+export interface SessionPolicyExceptionApprovalResult {
+  snapshot: EnterpriseSnapshot;
+  approval: SessionPolicyExceptionApproval;
 }
 
 export interface AccessReviewFinding {
@@ -3459,6 +3504,7 @@ export interface EnterpriseSnapshot {
   enterpriseIncidents: EnterpriseIncident[];
   launchWorkOrders: LaunchWorkOrder[];
   reviewTasks: ReviewTask[];
+  sessionPolicyExceptionApprovals: SessionPolicyExceptionApproval[];
   compliancePolicies: CompliancePolicyRule[];
   policyDecisions: PolicyDecision[];
   policyViolations: PolicyViolation[];
