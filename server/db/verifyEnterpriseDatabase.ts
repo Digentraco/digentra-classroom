@@ -141,6 +141,12 @@ const enterpriseApiIdempotencyPath = path.join(
 );
 const aiJobRepositoryPath = path.join(rootDir, "server", "ai", "aiJobRepository.ts");
 const aiJobPipelinePath = path.join(rootDir, "server", "ai", "aiJobPipeline.ts");
+const enterprisePostgresIdentityWritesPath = path.join(
+  rootDir,
+  "server",
+  "enterprise",
+  "enterprisePostgresIdentityWrites.ts"
+);
 const enterprisePostgresGovernanceWritesPath = path.join(
   rootDir,
   "server",
@@ -148,6 +154,12 @@ const enterprisePostgresGovernanceWritesPath = path.join(
   "enterprisePostgresGovernanceWrites.ts"
 );
 const enterpriseStateImportPath = path.join(rootDir, "server", "db", "importEnterpriseState.ts");
+const enterprisePostgresReadModelsPath = path.join(
+  rootDir,
+  "server",
+  "enterprise",
+  "enterprisePostgresReadModels.ts"
+);
 const enterprisePolicyDecisionPath = path.join(
   rootDir,
   "server",
@@ -253,6 +265,7 @@ const databaseOperationsRunbook = {
       "webhook-event-integrity-postgres",
       "policy-decision-integrity-postgres",
       "integration-integrity-postgres",
+      "session-lifecycle-integrity-postgres",
       "ai-model-config-integrity-postgres",
       "ai-provider-credential-integrity-postgres",
       "ai-budget-ledger-integrity-postgres",
@@ -1951,6 +1964,152 @@ async function checkIntegrationIntegrityContract(
   });
 }
 
+async function checkSessionLifecycleIntegrityContract(
+  migrations: MigrationFile[]
+): Promise<ReadinessCheck> {
+  const migrationNames = migrations.map((migration) => migration.name);
+  const combinedMigrationSql = migrations.map((migration) => migration.upSql).join("\n");
+  const [
+    identityWritesSource,
+    importSource,
+    operationalRecordsSource,
+    readModelSource,
+    deploymentDocSource,
+    postgresFoundationSource
+  ] = await Promise.all([
+    fs.readFile(enterprisePostgresIdentityWritesPath, "utf8"),
+    fs.readFile(enterpriseStateImportPath, "utf8"),
+    fs.readFile(operationalRecordsPath, "utf8"),
+    fs.readFile(enterprisePostgresReadModelsPath, "utf8"),
+    fs.readFile(deploymentDocPath, "utf8"),
+    fs.readFile(enterprisePostgresFoundationPath, "utf8")
+  ]);
+  const requiredMigrationNames = [
+    "001_enterprise_foundation.sql",
+    "019_session_policy_exception_record_type.sql",
+    "020_session_policy_exception_index.sql",
+    "039_validate_session_lifecycle_integrity.sql"
+  ];
+  const requiredMigrationFragments = [
+    "enterprise_sessions_identity_present_check",
+    "btrim(device_name) <> ''",
+    "jsonb_typeof(metadata) = 'object'",
+    "enterprise_sessions_time_order_check",
+    "last_seen_at >= created_at",
+    "expires_at > created_at",
+    "revoked_at >= created_at",
+    "enterprise_sessions_status_timestamp_check",
+    "status = 'revoked'",
+    "status IN ('active', 'expired')",
+    "enterprise_session_policy_exception_payload_check",
+    "record_type <> 'session_policy_exception_approval'",
+    "status = payload->>'status'",
+    "external_key = payload->>'id'",
+    "payload->>'riskLevel' IN ('medium', 'high', 'critical')",
+    "jsonb_array_length(payload->'reasonCodes') > 0",
+    "(payload->>'riskScore')::INTEGER BETWEEN 0 AND 100",
+    "(payload->>'exceptionTtlHours')::INTEGER BETWEEN 1 AND 168",
+    "jsonb_typeof(payload->'privilegedSession') = 'boolean'",
+    "jsonb_typeof(payload->'mobileRecoveryRequired') = 'boolean'",
+    "payload ? 'exceptionExpiresAt'",
+    "payload ?| ARRAY",
+    "'clientSecret'",
+    "'webhook_secret'",
+    "VALIDATE CONSTRAINT enterprise_session_policy_exception_payload_check"
+  ];
+  const requiredIdentityWriterFragments = [
+    "INSERT INTO enterprise_sessions",
+    "created_at, last_seen_at, expires_at, revoked_at, metadata",
+    "timestamp(session.lastSeenAt, session.createdAt)",
+    "deviceTrustLevel",
+    "reauthRequiredAt",
+    "legacyId: session.id"
+  ];
+  const requiredImportFragments = [
+    "importSessions",
+    "INSERT INTO enterprise_sessions",
+    "created_at, last_seen_at, expires_at, revoked_at, metadata",
+    "timestamp(session.lastSeenAt, session.createdAt)",
+    "legacyId: session.id"
+  ];
+  const requiredOperationalRecordFragments = [
+    "{ field: \"sessionPolicyExceptionApprovals\", recordType: \"session_policy_exception_approval\" }",
+    "statusForRecord(input.payload)",
+    "dueAtForRecord(input.payload)",
+    "occurredAtForRecord(input.payload)",
+    "operationalRecordPayloadDigest(input.payload)"
+  ];
+  const requiredReadModelFragments = [
+    "operationalSnapshotField(\"sessionPolicyExceptionApprovals\")",
+    "\"enterprise_sessions\"",
+    "sessions.revoked_at",
+    "sessions.metadata",
+    "ORDER BY sessions.last_seen_at DESC"
+  ];
+  const requiredDocFragments = [
+    "enterprise_sessions_status_timestamp_check",
+    "enterprise_session_policy_exception_payload_check",
+    "session-lifecycle-integrity-postgres"
+  ];
+  const missingMigrationNames = requiredMigrationNames.filter(
+    (name) => !migrationNames.includes(name)
+  );
+  const missingMigrationFragments = requiredMigrationFragments.filter(
+    (fragment) => !combinedMigrationSql.includes(fragment)
+  );
+  const missingIdentityWriterFragments = requiredIdentityWriterFragments.filter(
+    (fragment) => !identityWritesSource.includes(fragment)
+  );
+  const missingImportFragments = requiredImportFragments.filter(
+    (fragment) => !importSource.includes(fragment)
+  );
+  const missingOperationalRecordFragments = requiredOperationalRecordFragments.filter(
+    (fragment) => !operationalRecordsSource.includes(fragment)
+  );
+  const missingReadModelFragments = requiredReadModelFragments.filter(
+    (fragment) => !readModelSource.includes(fragment)
+  );
+  const missingDocFragments = requiredDocFragments.filter(
+    (fragment) =>
+      !deploymentDocSource.includes(fragment) && !postgresFoundationSource.includes(fragment)
+  );
+
+  if (
+    missingMigrationNames.length ||
+    missingMigrationFragments.length ||
+    missingIdentityWriterFragments.length ||
+    missingImportFragments.length ||
+    missingOperationalRecordFragments.length ||
+    missingReadModelFragments.length ||
+    missingDocFragments.length
+  ) {
+    return failed("session-lifecycle-integrity-contract", {
+      missingDocFragments,
+      missingIdentityWriterFragments,
+      missingImportFragments,
+      missingMigrationFragments,
+      missingMigrationNames,
+      missingOperationalRecordFragments,
+      missingReadModelFragments
+    });
+  }
+
+  return passed("session-lifecycle-integrity-contract", {
+    constraints: [
+      "enterprise_sessions_identity_present_check",
+      "enterprise_sessions_time_order_check",
+      "enterprise_sessions_status_timestamp_check",
+      "enterprise_session_policy_exception_payload_check"
+    ],
+    liveGate: "session-lifecycle-integrity-postgres",
+    migration: "039_validate_session_lifecycle_integrity.sql",
+    tables: [
+      "enterprise_sessions",
+      "enterprise_operational_records"
+    ]
+  });
+}
+
 async function checkAiModelConfigIntegrityContract(
   migrations: MigrationFile[]
 ): Promise<ReadinessCheck> {
@@ -2710,6 +2869,7 @@ export async function buildStaticDatabaseReadiness(): Promise<StaticDatabaseRead
       await checkWebhookEventIntegrityContract(migrations),
       await checkPolicyDecisionIntegrityContract(migrations),
       await checkIntegrationIntegrityContract(migrations),
+      await checkSessionLifecycleIntegrityContract(migrations),
       await checkAiModelConfigIntegrityContract(migrations),
       await checkAiProviderCredentialIntegrityContract(migrations),
       await checkAiBudgetLedgerIntegrityContract(migrations),
@@ -5942,6 +6102,475 @@ async function checkIntegrationIntegrityPostgres(): Promise<ReadinessCheck> {
   });
 }
 
+const sessionLifecycleIntegrityConstraintNames = [
+  "enterprise_sessions_identity_present_check",
+  "enterprise_sessions_time_order_check",
+  "enterprise_sessions_status_timestamp_check",
+  "enterprise_session_policy_exception_payload_check"
+] as const;
+
+async function expectSessionInvalidStateBlocked(input: {
+  client: PoolClient;
+  createdAt: string;
+  deviceName: string;
+  expiresAt: string;
+  lastSeenAt: string;
+  metadata: unknown;
+  name: string;
+  revokedAt: string | null;
+  status: "active" | "expired" | "revoked";
+  tenantId: string;
+  userId: string;
+}): Promise<{ blocked: boolean; error?: string; name: string }> {
+  const savepoint = `session_invalid_${input.name}`;
+  await input.client.query(`SAVEPOINT ${savepoint}`);
+
+  try {
+    await input.client.query(
+      `
+        INSERT INTO enterprise_sessions (
+          id, tenant_id, user_id, status, device_name, ip_address, user_agent,
+          created_at, last_seen_at, expires_at, revoked_at, metadata
+        )
+        VALUES (
+          $1, $2, $3, $4, $5, '192.0.2.10'::inet, 'verification',
+          $6::TIMESTAMPTZ, $7::TIMESTAMPTZ, $8::TIMESTAMPTZ, $9::TIMESTAMPTZ,
+          $10::JSONB
+        )
+      `,
+      [
+        randomUuid(),
+        input.tenantId,
+        input.userId,
+        input.status,
+        input.deviceName,
+        input.createdAt,
+        input.lastSeenAt,
+        input.expiresAt,
+        input.revokedAt,
+        JSON.stringify(input.metadata)
+      ]
+    );
+    await input.client.query(`ROLLBACK TO SAVEPOINT ${savepoint}`);
+
+    return { blocked: false, name: input.name };
+  } catch (error) {
+    const postgresErrorCode =
+      typeof error === "object" && error !== null && "code" in error
+        ? (error as { code?: string }).code
+        : undefined;
+    await input.client.query(`ROLLBACK TO SAVEPOINT ${savepoint}`);
+
+    return {
+      blocked: postgresErrorCode === "23514",
+      error: error instanceof Error ? error.message : String(error),
+      name: input.name
+    };
+  } finally {
+    await input.client.query(`RELEASE SAVEPOINT ${savepoint}`).catch(() => undefined);
+  }
+}
+
+async function expectSessionPolicyExceptionInvalidStateBlocked(input: {
+  client: PoolClient;
+  dueAt: string;
+  externalKey: string;
+  name: string;
+  occurredAt: string;
+  payload: unknown;
+  severity: string | null;
+  status: string | null;
+  tenantId: string;
+}): Promise<{ blocked: boolean; error?: string; name: string }> {
+  const savepoint = `spe_invalid_${input.name}`;
+  await input.client.query(`SAVEPOINT ${savepoint}`);
+
+  try {
+    await input.client.query(
+      `
+        INSERT INTO enterprise_operational_records (
+          id, tenant_id, external_key, record_type, status, title, severity,
+          order_index, due_at, occurred_at, payload, payload_sha256,
+          payload_integrity_version
+        )
+        VALUES (
+          $1, $2, $3, 'session_policy_exception_approval', $4,
+          'Session policy exception verification', $5, 0,
+          $6::TIMESTAMPTZ, $7::TIMESTAMPTZ, $8::JSONB, $9, $10
+        )
+      `,
+      [
+        randomUuid(),
+        input.tenantId,
+        input.externalKey,
+        input.status,
+        input.severity,
+        input.dueAt,
+        input.occurredAt,
+        JSON.stringify(input.payload),
+        operationalRecordPayloadDigest(input.payload),
+        operationalRecordPayloadIntegrityVersion
+      ]
+    );
+    await input.client.query(`ROLLBACK TO SAVEPOINT ${savepoint}`);
+
+    return { blocked: false, name: input.name };
+  } catch (error) {
+    const postgresErrorCode =
+      typeof error === "object" && error !== null && "code" in error
+        ? (error as { code?: string }).code
+        : undefined;
+    await input.client.query(`ROLLBACK TO SAVEPOINT ${savepoint}`);
+
+    return {
+      blocked: postgresErrorCode === "23514",
+      error: error instanceof Error ? error.message : String(error),
+      name: input.name
+    };
+  } finally {
+    await input.client.query(`RELEASE SAVEPOINT ${savepoint}`).catch(() => undefined);
+  }
+}
+
+async function checkSessionLifecycleIntegrityPostgres(): Promise<ReadinessCheck> {
+  return withPostgresClient(async (client) => {
+    await client.query("BEGIN");
+
+    try {
+      const result = await client.query<{
+        constraint_name: string;
+        constraint_type: string;
+        definition: string;
+        validated: boolean;
+      }>(
+        `
+          SELECT
+            con.conname AS constraint_name,
+            con.contype AS constraint_type,
+            pg_get_constraintdef(con.oid) AS definition,
+            con.convalidated AS validated
+          FROM pg_constraint con
+          JOIN pg_class rel ON rel.oid = con.conrelid
+          JOIN pg_namespace nsp ON nsp.oid = rel.relnamespace
+          WHERE nsp.nspname = 'public'
+            AND (
+              (
+                rel.relname = 'enterprise_sessions'
+                AND con.conname = ANY($1::TEXT[])
+              )
+              OR (
+                rel.relname = 'enterprise_operational_records'
+                AND con.conname = 'enterprise_session_policy_exception_payload_check'
+              )
+            )
+          ORDER BY con.conname
+        `,
+        [sessionLifecycleIntegrityConstraintNames]
+      );
+      const rowsByName = new Map(result.rows.map((row) => [row.constraint_name, row]));
+      const missingConstraints = sessionLifecycleIntegrityConstraintNames.filter(
+        (name) => !rowsByName.has(name)
+      );
+      const unvalidatedConstraints = result.rows
+        .filter((row) => row.constraint_type !== "c" || !row.validated)
+        .map((row) => ({
+          constraintName: row.constraint_name,
+          constraintType: row.constraint_type,
+          validated: row.validated
+        }));
+      const missingDefinitionFragments = [
+        {
+          constraintName: "enterprise_sessions_identity_present_check",
+          fragment: "btrim(device_name)"
+        },
+        {
+          constraintName: "enterprise_sessions_time_order_check",
+          fragment: "last_seen_at >= created_at"
+        },
+        {
+          constraintName: "enterprise_sessions_status_timestamp_check",
+          fragment: "revoked_at IS NOT NULL"
+        },
+        {
+          constraintName: "enterprise_session_policy_exception_payload_check",
+          fragment: "session_policy_exception_approval"
+        },
+        {
+          constraintName: "enterprise_session_policy_exception_payload_check",
+          fragment: "exceptionExpiresAt"
+        },
+        {
+          constraintName: "enterprise_session_policy_exception_payload_check",
+          fragment: "?| ARRAY"
+        }
+      ].filter((requirement) => {
+        const row = rowsByName.get(requirement.constraintName);
+
+        return !row?.definition.includes(requirement.fragment);
+      });
+
+      if (
+        missingConstraints.length ||
+        unvalidatedConstraints.length ||
+        missingDefinitionFragments.length
+      ) {
+        return failed("session-lifecycle-integrity-postgres", {
+          missingConstraints,
+          missingDefinitionFragments,
+          unvalidatedConstraints
+        });
+      }
+
+      const tenant = await readVerificationTenant(client);
+
+      if (!tenant) {
+        return failed("session-lifecycle-integrity-postgres", {
+          reason: "No enterprise tenant was available after state import."
+        });
+      }
+
+      const userResult = await client.query<{ id: string }>(
+        `
+          SELECT id
+          FROM enterprise_users
+          WHERE tenant_id = $1
+            AND deleted_at IS NULL
+          ORDER BY created_at, id
+          LIMIT 1
+        `,
+        [tenant.id]
+      );
+      const userId = userResult.rows[0]?.id;
+
+      if (!userId) {
+        return failed("session-lifecycle-integrity-postgres", {
+          reason: "No enterprise user was available after state import."
+        });
+      }
+
+      const baseSessionInput = {
+        createdAt: "2026-06-18T10:00:00.000Z",
+        deviceName: "Verification browser",
+        expiresAt: "2026-06-19T10:00:00.000Z",
+        lastSeenAt: "2026-06-18T10:05:00.000Z",
+        metadata: {
+          legacyId: "session_verification",
+          roles: ["owner"]
+        },
+        revokedAt: null,
+        status: "active" as const
+      };
+      const invalidSessionInputs: Omit<
+        Parameters<typeof expectSessionInvalidStateBlocked>[0],
+        "client" | "tenantId" | "userId"
+      >[] = [
+        {
+          ...baseSessionInput,
+          deviceName: "   ",
+          name: "blank_device_name"
+        },
+        {
+          ...baseSessionInput,
+          metadata: [],
+          name: "metadata_not_object"
+        },
+        {
+          ...baseSessionInput,
+          lastSeenAt: "2026-06-18T09:59:00.000Z",
+          name: "last_seen_before_created"
+        },
+        {
+          ...baseSessionInput,
+          expiresAt: "2026-06-18T10:00:00.000Z",
+          name: "expires_not_after_created"
+        },
+        {
+          ...baseSessionInput,
+          name: "revoked_missing_timestamp",
+          status: "revoked"
+        },
+        {
+          ...baseSessionInput,
+          name: "active_with_revoked_timestamp",
+          revokedAt: "2026-06-18T10:10:00.000Z"
+        },
+        {
+          ...baseSessionInput,
+          name: "expired_with_revoked_timestamp",
+          revokedAt: "2026-06-18T10:10:00.000Z",
+          status: "expired"
+        },
+        {
+          ...baseSessionInput,
+          name: "revoked_before_created",
+          revokedAt: "2026-06-18T09:59:00.000Z",
+          status: "revoked"
+        }
+      ];
+      const sessionInvalidCases: Awaited<
+        ReturnType<typeof expectSessionInvalidStateBlocked>
+      >[] = [];
+
+      for (const invalidCaseInput of invalidSessionInputs) {
+        sessionInvalidCases.push(
+          await expectSessionInvalidStateBlocked({
+            ...invalidCaseInput,
+            client,
+            tenantId: tenant.id,
+            userId
+          })
+        );
+      }
+
+      const baseApprovalId = `session_policy_exception_verification_${randomUUID()}`;
+      const basePolicyPayload = {
+        createdAt: "2026-06-18T10:00:00.000Z",
+        deviceName: "Verification browser",
+        exceptionTtlHours: 8,
+        id: baseApprovalId,
+        ipAddress: "192.0.2.10",
+        mobileRecoveryRequired: true,
+        privilegedSession: true,
+        reasonCodes: ["reauth_due", "untrusted_device"],
+        recommendedAction: "Review session policy exception.",
+        requestedById: "user_001",
+        requestedByName: "Verification Owner",
+        reviewDueAt: "2026-06-18T12:00:00.000Z",
+        riskLevel: "critical",
+        riskScore: 100,
+        sessionId: "session_verification",
+        status: "pending",
+        userId: "user_001",
+        userName: "Verification User"
+      };
+      const basePolicyInput = {
+        dueAt: "2026-06-18T12:00:00.000Z",
+        externalKey: baseApprovalId,
+        occurredAt: "2026-06-18T10:00:00.000Z",
+        payload: basePolicyPayload,
+        severity: "critical",
+        status: "pending"
+      };
+      const invalidPolicyInputs: Omit<
+        Parameters<typeof expectSessionPolicyExceptionInvalidStateBlocked>[0],
+        "client" | "tenantId"
+      >[] = [
+        {
+          ...basePolicyInput,
+          name: "payload_not_object",
+          payload: []
+        },
+        {
+          ...basePolicyInput,
+          name: "status_mismatch",
+          status: "approved"
+        },
+        {
+          ...basePolicyInput,
+          name: "missing_session_id",
+          payload: {
+            ...basePolicyPayload,
+            sessionId: undefined
+          }
+        },
+        {
+          ...basePolicyInput,
+          name: "empty_reason_codes",
+          payload: {
+            ...basePolicyPayload,
+            reasonCodes: []
+          }
+        },
+        {
+          ...basePolicyInput,
+          name: "risk_score_out_of_range",
+          payload: {
+            ...basePolicyPayload,
+            riskScore: 101
+          }
+        },
+        {
+          ...basePolicyInput,
+          name: "exception_ttl_zero",
+          payload: {
+            ...basePolicyPayload,
+            exceptionTtlHours: 0
+          }
+        },
+        {
+          ...basePolicyInput,
+          name: "terminal_missing_reviewed_at",
+          payload: {
+            ...basePolicyPayload,
+            status: "rejected"
+          },
+          status: "rejected"
+        },
+        {
+          ...basePolicyInput,
+          name: "approved_missing_exception_expiry",
+          payload: {
+            ...basePolicyPayload,
+            reviewedAt: "2026-06-18T10:30:00.000Z",
+            reviewedById: "user_001",
+            reviewedByName: "Verification Owner",
+            status: "approved"
+          },
+          status: "approved"
+        },
+        {
+          ...basePolicyInput,
+          name: "top_level_client_secret",
+          payload: {
+            ...basePolicyPayload,
+            clientSecret: "must-not-store"
+          }
+        }
+      ];
+      const policyInvalidCases: Awaited<
+        ReturnType<typeof expectSessionPolicyExceptionInvalidStateBlocked>
+      >[] = [];
+
+      for (const invalidCaseInput of invalidPolicyInputs) {
+        policyInvalidCases.push(
+          await expectSessionPolicyExceptionInvalidStateBlocked({
+            ...invalidCaseInput,
+            client,
+            tenantId: tenant.id
+          })
+        );
+      }
+
+      const invalidCases = [...sessionInvalidCases, ...policyInvalidCases];
+      const unblockedInvalidCases = invalidCases.filter((invalidCase) => !invalidCase.blocked);
+
+      if (unblockedInvalidCases.length) {
+        return failed("session-lifecycle-integrity-postgres", {
+          invalidCases
+        });
+      }
+
+      return passed("session-lifecycle-integrity-postgres", {
+        constraints: [...sessionLifecycleIntegrityConstraintNames],
+        convalidated: true,
+        invalidCasesBlocked: invalidCases.map((invalidCase) => invalidCase.name),
+        rollbackOnly: true,
+        tables: [
+          "enterprise_sessions",
+          "enterprise_operational_records"
+        ],
+        tenantExternalKey: tenant.external_key
+      });
+    } catch (error) {
+      return failed("session-lifecycle-integrity-postgres", {
+        error: error instanceof Error ? error.message : String(error)
+      });
+    } finally {
+      await client.query("ROLLBACK").catch(() => undefined);
+    }
+  });
+}
+
 const aiModelConfigIntegrityConstraintNames = [
   "enterprise_ai_model_configs_identity_present_check",
   "enterprise_ai_model_configs_policy_json_shape_check",
@@ -7853,6 +8482,7 @@ async function buildLiveDatabaseReadiness(
       checks.push(await checkWebhookEventIntegrityPostgres());
       checks.push(await checkPolicyDecisionIntegrityPostgres());
       checks.push(await checkIntegrationIntegrityPostgres());
+      checks.push(await checkSessionLifecycleIntegrityPostgres());
       checks.push(await checkAiModelConfigIntegrityPostgres());
       checks.push(await checkAiProviderCredentialIntegrityPostgres());
       checks.push(await checkAiBudgetLedgerIntegrityPostgres());

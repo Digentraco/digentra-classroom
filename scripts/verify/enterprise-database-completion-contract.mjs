@@ -36,6 +36,7 @@ const requiredFiles = [
   "server/db/migrations/036_validate_policy_decision_integrity.sql",
   "server/db/migrations/037_validate_integration_integrity.sql",
   "server/db/migrations/038_validate_ai_model_config_integrity.sql",
+  "server/db/migrations/039_validate_session_lifecycle_integrity.sql",
   "server/db/production-role-bootstrap.sql",
   "server/db/databaseReadiness.ts",
   "server/db/databaseReadiness.test.ts",
@@ -272,6 +273,7 @@ const sourceContracts = [
           "webhook-event-integrity-contract",
           "policy-decision-integrity-contract",
           "integration-integrity-contract",
+          "session-lifecycle-integrity-contract",
           "ai-model-config-integrity-contract",
           "ai-provider-credential-integrity-contract",
           "ai-budget-ledger-integrity-contract",
@@ -310,6 +312,7 @@ const sourceContracts = [
           "webhook-event-integrity-postgres",
           "policy-decision-integrity-postgres",
           "integration-integrity-postgres",
+          "session-lifecycle-integrity-postgres",
           "ai-model-config-integrity-postgres",
           "ai-provider-credential-integrity-postgres",
           "ai-budget-ledger-integrity-postgres",
@@ -569,7 +572,7 @@ async function main() {
   }
 
   const migrationFiles = await listMigrationFiles();
-  const expectedLatestMigration = "038_validate_ai_model_config_integrity.sql";
+  const expectedLatestMigration = "039_validate_session_lifecycle_integrity.sql";
   const migrationNumbers = migrationFiles.map((file) => Number(file.slice(0, 3)));
   const missingMigrationNumbers = Array.from(
     { length: Math.max(...migrationNumbers, 0) },
@@ -580,7 +583,7 @@ async function main() {
     results,
     "database-migration-sequence-complete",
     "Database migrations are sequential through the latest enterprise data-plane gate",
-      migrationFiles.length >= 38 &&
+      migrationFiles.length >= 39 &&
       migrationFiles.at(-1) === expectedLatestMigration &&
       missingMigrationNumbers.length === 0,
     {

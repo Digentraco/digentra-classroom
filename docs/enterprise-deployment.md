@@ -98,6 +98,16 @@ PostgreSQL as the authoritative system of record.
   `enterprise_integrations_secret_boundary_check`; the
   `integration-integrity-postgres` live gate proves malformed integration rows
   are rejected before promotion.
+- Session lifecycle ledgers must keep non-empty device identity, object
+  metadata, monotonic created/last-seen/expiry timestamps, revoked timestamp
+  semantics, and session policy exception review evidence in operational
+  records. Migration `039_validate_session_lifecycle_integrity.sql` validates
+  `enterprise_sessions_identity_present_check`,
+  `enterprise_sessions_time_order_check`,
+  `enterprise_sessions_status_timestamp_check`, and
+  `enterprise_session_policy_exception_payload_check`; the
+  `session-lifecycle-integrity-postgres` live gate proves malformed session and
+  policy exception rows are rejected before promotion.
 - AI job webhook URLs and AI outbox webhook delivery must pass the backend
   outbound integration allowlist. Production uses DNS-only
   `ENTERPRISE_INTEGRATION_ALLOWED_HOSTS`, rejects local/IP literal/non-HTTPS

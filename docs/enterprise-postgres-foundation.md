@@ -489,6 +489,16 @@ top-level secret exclusion through
 `enterprise_ai_model_configs_secret_boundary_check`; the
 `ai-model-config-integrity-postgres` live gate proves malformed model config
 rows are rejected inside a rollback-only PostgreSQL verification transaction.
+Migration `039_validate_session_lifecycle_integrity.sql` validates enterprise
+session identity, metadata shape, created/last-seen/expiry timestamp order,
+revoked timestamp semantics, and session policy exception operational-record
+review evidence through `enterprise_sessions_identity_present_check`,
+`enterprise_sessions_time_order_check`,
+`enterprise_sessions_status_timestamp_check`, and
+`enterprise_session_policy_exception_payload_check`; the
+`session-lifecycle-integrity-postgres` live gate proves malformed session and
+policy exception rows are rejected inside a rollback-only PostgreSQL
+verification transaction.
 
 FAL production calls should prefer queue submission, status polling, results,
 and webhooks rather than exposing direct model calls to the frontend.
