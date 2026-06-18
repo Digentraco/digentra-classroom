@@ -5,6 +5,7 @@ import { pipeline } from "node:stream/promises";
 import { spawn } from "node:child_process";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { buildReleaseProvenance } from "../lib/releaseProvenance.mjs";
 
 const rootDir = process.cwd();
 const defaultOutputDir = path.join(rootDir, "work", "database-backups");
@@ -394,6 +395,10 @@ async function main() {
           }
         : undefined
     },
+    releaseProvenance: buildReleaseProvenance({
+      rootDir,
+      tool: "scripts/db/create-logical-backup.mjs"
+    }),
     restoreDrillCommand:
       "pg_restore --list <backup.dump> && restore into an isolated database before promotion",
     ...recoveryPolicy

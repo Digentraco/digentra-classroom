@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { buildReleaseProvenance } from "../lib/releaseProvenance.mjs";
 
 const rootDir = process.cwd();
 const npmCommand = process.platform === "win32" ? "npm.cmd" : "npm";
@@ -540,6 +541,10 @@ function createReadinessReport(results) {
     includeAudit,
     includePostgres,
     ok: failedRequired.length === 0,
+    releaseProvenance: buildReleaseProvenance({
+      rootDir,
+      tool: "scripts/verify/enterprise-production-readiness.mjs"
+    }),
     reportPath,
     results,
     summary: {

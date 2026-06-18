@@ -4,6 +4,7 @@ import path from "path";
 import { pathToFileURL } from "url";
 import { closePostgresPool } from "../../server/db/pool";
 import { upsertEnterpriseOperationalRecordsToPostgres } from "../../server/enterprise/enterprisePostgresOperationalRecords";
+import { buildReleaseProvenance } from "../lib/releaseProvenance.mjs";
 import type {
   EnterpriseContinuityBackupRun,
   EnterpriseRestoreDrill
@@ -594,6 +595,10 @@ async function main() {
         dryRun: options.dryRun,
         evidenceMaxAgeMinutes: archive.evidenceMaxAgeMinutes,
         ok: true,
+        releaseProvenance: buildReleaseProvenance({
+          rootDir,
+          tool: "scripts/db/archiveDatabaseOperationsEvidence.ts"
+        }),
         restoreDrill: archive.restoreDrill,
         restoreReportPath: archiveEvidencePath(archive.restoreReportPath),
         tenantExternalKey: options.tenantExternalKey,

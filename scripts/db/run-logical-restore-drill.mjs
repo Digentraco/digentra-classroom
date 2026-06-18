@@ -7,6 +7,7 @@ import { pipeline } from "node:stream/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import pg from "pg";
+import { buildReleaseProvenance } from "../lib/releaseProvenance.mjs";
 
 const { Client } = pg;
 
@@ -712,6 +713,10 @@ async function main() {
       evidence,
       failures,
       ok: true,
+      releaseProvenance: buildReleaseProvenance({
+        rootDir,
+        tool: "scripts/db/run-logical-restore-drill.mjs"
+      }),
       restore: {
         stderrExcerpt: restore.stderr
           .split(/\r?\n/)

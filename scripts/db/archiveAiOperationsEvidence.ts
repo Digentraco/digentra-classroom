@@ -4,6 +4,7 @@ import path from "path";
 import { pathToFileURL } from "url";
 import { closePostgresPool } from "../../server/db/pool";
 import { upsertEnterpriseOperationalRecordsToPostgres } from "../../server/enterprise/enterprisePostgresOperationalRecords";
+import { buildReleaseProvenance } from "../lib/releaseProvenance.mjs";
 import {
   resolveEnterpriseEvidenceTenantExternalKey,
   type EnterpriseEvidenceTenantEnvironment
@@ -400,6 +401,10 @@ async function main() {
           providerObservability: archive.providerObservability
         },
         ok: true,
+        releaseProvenance: buildReleaseProvenance({
+          rootDir,
+          tool: "scripts/db/archiveAiOperationsEvidence.ts"
+        }),
         providerObservabilityReportPath: relativeSourcePath(
           archive.providerObservabilityReportPath
         ),

@@ -2,12 +2,23 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { pathToFileURL } from "node:url";
+import {
+  buildReleaseProvenance,
+  RELEASE_PROVENANCE_SCHEMA
+} from "../lib/releaseProvenance.mjs";
 
 const rootDir = process.cwd();
 const reportPath = path.join(rootDir, "work", "enterprise-database-promotion-evidence-report.json");
 
 const requiredFiles = [
+  "scripts/lib/releaseProvenance.mjs",
+  "scripts/lib/releaseProvenance.d.mts",
   "package.json",
+  "server/db/verifyEnterpriseDatabase.ts",
+  "scripts/db/create-logical-backup.mjs",
+  "scripts/db/run-logical-restore-drill.mjs",
+  "scripts/db/archiveDatabaseOperationsEvidence.ts",
+  "scripts/db/archiveAiOperationsEvidence.ts",
   "scripts/verify/enterprise-production-readiness.mjs",
   "scripts/verify/enterprise-database-completion-contract.mjs",
   ".github/workflows/enterprise-readiness.yml",
@@ -19,6 +30,28 @@ const requiredFiles = [
 ];
 
 const sourceContracts = [
+  {
+    file: "scripts/lib/releaseProvenance.mjs",
+    title: "Release provenance helper records source and CI identity",
+    checks: [
+      {
+        name: "release-provenance-helper-contract",
+        tokens: [
+          "RELEASE_PROVENANCE_SCHEMA",
+          "digentra-release-provenance-v1",
+          "GITHUB_SHA",
+          "GITHUB_REF_NAME",
+          "GITHUB_RUN_ID",
+          "GITHUB_RUN_ATTEMPT",
+          "GITHUB_WORKFLOW",
+          "git",
+          "status",
+          "package-lock.json",
+          "packageLockSha256"
+        ]
+      }
+    ]
+  },
   {
     file: "package.json",
     title: "Database promotion evidence commands are exposed",
@@ -38,6 +71,76 @@ const sourceContracts = [
     ]
   },
   {
+    file: "server/db/verifyEnterpriseDatabase.ts",
+    title: "Database readiness reports carry release provenance",
+    checks: [
+      {
+        name: "database-readiness-release-provenance",
+        tokens: [
+          "buildReleaseProvenance",
+          "releaseProvenance",
+          "server/db/verifyEnterpriseDatabase.ts"
+        ]
+      }
+    ]
+  },
+  {
+    file: "scripts/db/create-logical-backup.mjs",
+    title: "Logical backup manifests carry release provenance",
+    checks: [
+      {
+        name: "logical-backup-release-provenance",
+        tokens: [
+          "buildReleaseProvenance",
+          "releaseProvenance",
+          "scripts/db/create-logical-backup.mjs"
+        ]
+      }
+    ]
+  },
+  {
+    file: "scripts/db/run-logical-restore-drill.mjs",
+    title: "Restore drill reports carry release provenance",
+    checks: [
+      {
+        name: "restore-drill-release-provenance",
+        tokens: [
+          "buildReleaseProvenance",
+          "releaseProvenance",
+          "scripts/db/run-logical-restore-drill.mjs"
+        ]
+      }
+    ]
+  },
+  {
+    file: "scripts/db/archiveDatabaseOperationsEvidence.ts",
+    title: "Database operations archive carries release provenance",
+    checks: [
+      {
+        name: "database-operations-archive-release-provenance",
+        tokens: [
+          "buildReleaseProvenance",
+          "releaseProvenance",
+          "scripts/db/archiveDatabaseOperationsEvidence.ts"
+        ]
+      }
+    ]
+  },
+  {
+    file: "scripts/db/archiveAiOperationsEvidence.ts",
+    title: "AI operations archive carries release provenance",
+    checks: [
+      {
+        name: "ai-operations-archive-release-provenance",
+        tokens: [
+          "buildReleaseProvenance",
+          "releaseProvenance",
+          "scripts/db/archiveAiOperationsEvidence.ts"
+        ]
+      }
+    ]
+  },
+  {
     file: "scripts/verify/enterprise-production-readiness.mjs",
     title: "Production readiness runs the database promotion evidence gate",
     checks: [
@@ -47,6 +150,8 @@ const sourceContracts = [
           "verify:enterprise-database-promotion-evidence",
           "enterprise-database-promotion-evidence",
           "Enterprise database promotion evidence packet",
+          "buildReleaseProvenance",
+          "releaseProvenance",
           "const promotionEvidenceCheck",
           "writeReadinessReport(report)",
           "results.push(await runCheck(promotionEvidenceCheck))",
@@ -82,6 +187,8 @@ const sourceContracts = [
           "verify:enterprise-database-promotion-evidence",
           "enterprise-database-promotion-evidence",
           "Database Promotion Evidence Gate",
+          "buildReleaseProvenance",
+          "releaseProvenance",
           "work/enterprise-database-promotion-evidence-report.json"
         ]
       }
@@ -156,6 +263,8 @@ const sourceContracts = [
           "uses the latest nested evidence timestamp for promotion freshness",
           "marks promotion evidence artifacts stale when they exceed the max age",
           "uses DATABASE_OPERATIONS_EVIDENCE_MAX_AGE_MINUTES for promotion freshness",
+          "requires every promotion artifact to carry matching release provenance",
+          "rejects promotion evidence artifacts from a different git head",
           "Promotion evidence path must stay under work/.",
           "Promotion evidence path must be a JSON artifact.",
           "Promotion evidence path must be a local JSON artifact."
@@ -212,6 +321,8 @@ const sourceContracts = [
           "disposable restore database names",
           "generated-evidence-artifact-digests-valid",
           "generated-evidence-artifact-freshness-valid",
+          "generated-evidence-artifact-provenance-valid",
+          "releaseProvenance",
           "DATABASE_OPERATIONS_EVIDENCE_MAX_AGE_MINUTES",
           "under `work/`",
           "digest-pinned"
@@ -242,6 +353,7 @@ const sourceContracts = [
           "DB_RESTORE_ROLE",
           "local JSON files under `work/`",
           "SHA-256 digests",
+          "releaseProvenance",
           "DATABASE_OPERATIONS_EVIDENCE_MAX_AGE_MINUTES"
         ]
       }
@@ -260,6 +372,8 @@ const sourceContracts = [
           "artifact path scoping",
           "SHA-256 digest pinning",
           "freshness enforcement",
+          "same source revision",
+          "releaseProvenance",
           "actions/upload-artifact@v4",
           "work/*.json"
         ]
@@ -537,6 +651,90 @@ export function buildPromotionEvidenceFreshness(artifacts, options = {}) {
       };
     }),
     maxAgeMinutes
+  };
+}
+
+function releaseProvenanceIdentity(provenance) {
+  return {
+    ciJob: provenance.ci?.job ?? null,
+    ciProvider: provenance.ci?.provider ?? null,
+    ciRef: provenance.ci?.ref ?? null,
+    ciRunAttempt: provenance.ci?.runAttempt ?? null,
+    ciRunId: provenance.ci?.runId ?? null,
+    ciWorkflow: provenance.ci?.workflow ?? null,
+    dirtyWorktree: provenance.source?.dirtyWorktree,
+    gitBranch: provenance.source?.gitBranch ?? null,
+    gitHead: provenance.source?.gitHead,
+    packageLockSha256: provenance.source?.packageLockSha256,
+    schema: provenance.schema
+  };
+}
+
+function isReleaseProvenance(value) {
+  return (
+    value &&
+    typeof value === "object" &&
+    value.schema === RELEASE_PROVENANCE_SCHEMA &&
+    typeof value.source?.dirtyWorktree === "boolean" &&
+    typeof value.source?.gitHead === "string" &&
+    /^[a-f0-9]{40}$/u.test(value.source.gitHead) &&
+    hasSha256(value.source?.packageLockSha256) &&
+    (value.ci?.provider === "github-actions" || value.ci?.provider === "local")
+  );
+}
+
+export function promotionEvidenceProvenanceFingerprint(provenance) {
+  if (!isReleaseProvenance(provenance)) {
+    return undefined;
+  }
+
+  return JSON.stringify(releaseProvenanceIdentity(provenance));
+}
+
+export function buildPromotionEvidenceProvenance(artifacts) {
+  let expectedFingerprint;
+  let expectedIdentity;
+
+  return {
+    artifacts: artifacts.map((artifact) => {
+      const pathLabel = artifact.relativePath ?? artifact.path;
+
+      if (!artifact.data || artifact.error) {
+        return {
+          path: pathLabel,
+          status: "missing"
+        };
+      }
+
+      const provenance = artifact.data.releaseProvenance;
+      const fingerprint = promotionEvidenceProvenanceFingerprint(provenance);
+
+      if (!provenance) {
+        return {
+          path: pathLabel,
+          status: "missing-provenance"
+        };
+      }
+
+      if (!fingerprint) {
+        return {
+          path: pathLabel,
+          status: "invalid-provenance"
+        };
+      }
+
+      if (!expectedFingerprint) {
+        expectedFingerprint = fingerprint;
+        expectedIdentity = releaseProvenanceIdentity(provenance);
+      }
+
+      return {
+        identity: releaseProvenanceIdentity(provenance),
+        path: pathLabel,
+        status: fingerprint === expectedFingerprint ? "matched" : "mismatched"
+      };
+    }),
+    expectedIdentity
   };
 }
 
@@ -839,6 +1037,19 @@ async function pushGeneratedEvidenceChecks(results) {
       maxAgeMinutes: freshness.maxAgeMinutes
     }
   );
+
+  const provenance = buildPromotionEvidenceProvenance(evidenceArtifacts);
+
+  pushResult(
+    results,
+    "generated-evidence-artifact-provenance-valid",
+    "Generated evidence artifacts share the same release provenance",
+    provenance.artifacts.every((artifact) => artifact.status === "matched"),
+    {
+      evidenceArtifacts: provenance.artifacts,
+      expectedIdentity: provenance.expectedIdentity
+    }
+  );
 }
 
 async function main() {
@@ -882,6 +1093,10 @@ async function main() {
   const report = {
     generatedAt: new Date().toISOString(),
     ok: failed.length === 0,
+    releaseProvenance: buildReleaseProvenance({
+      rootDir,
+      tool: "scripts/verify/enterprise-database-promotion-evidence-contract.mjs"
+    }),
     reportPath,
     results,
     summary: {

@@ -348,6 +348,9 @@ Production deployments must satisfy `.env.production.example`:
   operations artifacts. Every packet artifact must also remain within
   `DATABASE_OPERATIONS_EVIDENCE_MAX_AGE_MINUTES`, so stale readiness,
   backup/restore, or operations evidence cannot approve a later promotion.
+  Every packet artifact must also carry matching `releaseProvenance` for the
+  same source revision, package-lock digest, dirty-worktree state, and CI run
+  identity before production approval.
   Release owners must confirm
   `DATABASE_BACKUP_ENCRYPTION_KEY`, `DB_RUNTIME_ROLE`, `DB_MIGRATION_ROLE`,
   `DB_BACKUP_ROLE`, `DB_RESTORE_ROLE`, `DATABASE_ROLE_DRILL_URL`, and

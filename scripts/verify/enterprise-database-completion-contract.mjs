@@ -1,5 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
+import { buildReleaseProvenance } from "../lib/releaseProvenance.mjs";
 
 const rootDir = process.cwd();
 const reportPath = path.join(rootDir, "work", "enterprise-database-completion-report.json");
@@ -132,6 +133,9 @@ const sourceContracts = [
           "generated-evidence-artifact-digests-valid",
           "buildPromotionEvidenceFreshness",
           "generated-evidence-artifact-freshness-valid",
+          "buildPromotionEvidenceProvenance",
+          "generated-evidence-artifact-provenance-valid",
+          "releaseProvenance",
           "DATABASE_OPERATIONS_EVIDENCE_MAX_AGE_MINUTES",
           "evidenceArtifacts",
           "pathToFileURL"
@@ -151,6 +155,8 @@ const sourceContracts = [
           "rejects non-local or non-JSON promotion evidence paths",
           "marks promotion evidence artifacts stale when they exceed the max age",
           "uses DATABASE_OPERATIONS_EVIDENCE_MAX_AGE_MINUTES for promotion freshness",
+          "requires every promotion artifact to carry matching release provenance",
+          "rejects promotion evidence artifacts from a different git head",
           "Promotion evidence path must stay under work/.",
           "Promotion evidence path must be a JSON artifact.",
           "Promotion evidence path must be a local JSON artifact."
@@ -1152,6 +1158,10 @@ async function main() {
   const report = {
     generatedAt: new Date().toISOString(),
     ok: failed.length === 0,
+    releaseProvenance: buildReleaseProvenance({
+      rootDir,
+      tool: "scripts/verify/enterprise-database-completion-contract.mjs"
+    }),
     reportPath,
     results,
     summary: {

@@ -2,6 +2,7 @@ import { randomUUID } from "crypto";
 import fs from "fs/promises";
 import path from "path";
 import type { PoolClient } from "pg";
+import { buildReleaseProvenance } from "../../scripts/lib/releaseProvenance.mjs";
 import { importEnterpriseStateFile } from "./importEnterpriseState";
 import {
   loadMigrationFiles,
@@ -12728,6 +12729,10 @@ async function main(): Promise<void> {
     generatedAt: new Date().toISOString(),
     ok: readinessOk(checks),
     options,
+    releaseProvenance: buildReleaseProvenance({
+      rootDir,
+      tool: "server/db/verifyEnterpriseDatabase.ts"
+    }),
     reportPath,
     summary: {
       failed: checks.filter((check) => check.status === "failed").length,

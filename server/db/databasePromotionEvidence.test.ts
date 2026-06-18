@@ -1,8 +1,10 @@
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  buildPromotionEvidenceProvenance,
   buildPromotionEvidenceFreshness,
   latestPromotionEvidenceTimestamp,
+  promotionEvidenceProvenanceFingerprint,
   promotionEvidenceMaxAgeMinutes,
   resolvePromotionEvidencePath
 } from "../../scripts/verify/enterprise-database-promotion-evidence-contract.mjs";
@@ -156,5 +158,81 @@ describe("database promotion evidence freshness guard", () => {
     expect(
       promotionEvidenceMaxAgeMinutes(invalidMaxAgeEnv)
     ).toBe(60);
+  });
+});
+
+const baseReleaseProvenance = {
+  ci: {
+    provider: "local"
+  },
+  generatedBy: "test",
+  schema: "digentra-release-provenance-v1",
+  source: {
+    dirtyWorktree: false,
+    gitBranch: "main",
+    gitHead: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    packageLockSha256: `sha256:${"b".repeat(64)}`
+  }
+};
+
+describe("database promotion evidence release provenance guard", () => {
+  it("requires every promotion artifact to carry matching release provenance", () => {
+    const provenance = buildPromotionEvidenceProvenance([
+      {
+        data: { releaseProvenance: baseReleaseProvenance },
+        relativePath: "work/enterprise-database-readiness-report.json"
+      },
+      {
+        data: {
+          releaseProvenance: {
+            ...baseReleaseProvenance,
+            generatedBy: "different-writer"
+          }
+        },
+        relativePath: "work/enterprise-database-completion-report.json"
+      }
+    ]);
+
+    expect(provenance.artifacts.map((artifact: { status: string }) => artifact.status)).toEqual([
+      "matched",
+      "matched"
+    ]);
+    expect(promotionEvidenceProvenanceFingerprint(baseReleaseProvenance)).toBe(
+      promotionEvidenceProvenanceFingerprint({
+        ...baseReleaseProvenance,
+        generatedBy: "different-writer"
+      })
+    );
+  });
+
+  it("rejects promotion evidence artifacts from a different git head", () => {
+    const provenance = buildPromotionEvidenceProvenance([
+      {
+        data: { releaseProvenance: baseReleaseProvenance },
+        relativePath: "work/enterprise-database-readiness-report.json"
+      },
+      {
+        data: {
+          releaseProvenance: {
+            ...baseReleaseProvenance,
+            source: {
+              ...baseReleaseProvenance.source,
+              gitHead: "cccccccccccccccccccccccccccccccccccccccc"
+            }
+          }
+        },
+        relativePath: "work/enterprise-production-readiness-report.json"
+      },
+      {
+        data: {},
+        relativePath: "work/database-restore-drills/latest.manifest.json"
+      }
+    ]);
+
+    expect(provenance.artifacts.map((artifact: { status: string }) => artifact.status)).toEqual([
+      "matched",
+      "mismatched",
+      "missing-provenance"
+    ]);
   });
 });
