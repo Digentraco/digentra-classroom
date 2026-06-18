@@ -298,6 +298,8 @@ async function syncUsersAndRoles(
   const users = buildIdentityUserMirrorRows(snapshot);
   const userIds = users.map((user) => userUuid(user.externalKey));
 
+  await softDeleteUsersOutsideCurrentMirror(client, tenantId, userIds);
+
   for (const user of users) {
     await client.query(
       `
@@ -350,6 +352,14 @@ async function syncUsersAndRoles(
     }
   }
 
+  await softDeleteUsersOutsideCurrentMirror(client, tenantId, userIds);
+}
+
+async function softDeleteUsersOutsideCurrentMirror(
+  client: PoolClient,
+  tenantId: string,
+  userIds: string[]
+): Promise<void> {
   await client.query(
     userIds.length > 0
       ? `
@@ -357,6 +367,7 @@ async function syncUsersAndRoles(
           SET deleted_at = now()
           WHERE tenant_id = $1
             AND user_type IN ('staff', 'student')
+            AND deleted_at IS NULL
             AND NOT (id = ANY($2::uuid[]))
         `
       : `
@@ -364,6 +375,7 @@ async function syncUsersAndRoles(
           SET deleted_at = now()
           WHERE tenant_id = $1
             AND user_type IN ('staff', 'student')
+            AND deleted_at IS NULL
         `,
     userIds.length > 0 ? [tenantId, userIds] : [tenantId]
   );
