@@ -59,6 +59,12 @@ const baseChecks = [
     title: "Assignment Management UI recovery, LMS sync, and screenshot coverage"
   },
   {
+    command: ["run", "verify:enterprise-data-governance-ui"],
+    name: "enterprise-data-governance-ui",
+    required: true,
+    title: "Data Governance UI recovery, privacy controls, and screenshot coverage"
+  },
+  {
     command: ["run", "verify:enterprise-district-launch-ui"],
     name: "enterprise-district-launch-ui",
     required: true,

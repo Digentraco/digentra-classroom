@@ -47,8 +47,9 @@ function requestTone(request: DataSubjectRequest) {
   return request.status === "in_review" ? "warning" : "neutral";
 }
 
-function errorText(error: unknown) {
-  return error instanceof Error ? error.message : "Data governance request failed.";
+interface FailedDataGovernanceAction {
+  label: string;
+  retry: () => void;
 }
 
 export function DataGovernanceScreen() {
@@ -59,8 +60,11 @@ export function DataGovernanceScreen() {
     runDataRetention,
     createDataSubjectRequest,
     updateDataSubjectRequest,
+    hydrate,
     loadAuditLog,
-    isSaving
+    isSaving,
+    error,
+    clearError
   } = useEnterpriseStore();
   const [exportScope, setExportScope] = useState<DataExportScope>("tenant");
   const [exportFormat, setExportFormat] = useState<DataExportFormat>("json");
@@ -72,6 +76,7 @@ export function DataGovernanceScreen() {
   const [requestReason, setRequestReason] = useState("Review requested for student activity data.");
   const [localError, setLocalError] = useState<string>();
   const [successMessage, setSuccessMessage] = useState<string>();
+  const [failedAction, setFailedAction] = useState<FailedDataGovernanceAction>();
 
   useEnterpriseHydration();
 
@@ -96,68 +101,102 @@ export function DataGovernanceScreen() {
     [auditLog]
   );
 
-  async function requestExport() {
+  function clearDataGovernanceMessageState() {
+    clearError();
+    setFailedAction(undefined);
     setLocalError(undefined);
     setSuccessMessage(undefined);
+  }
+
+  function dataGovernanceActionErrorMessage(actionError: unknown, fallback: string) {
+    return actionError instanceof Error ? actionError.message : fallback;
+  }
+
+  async function runDataGovernanceMutation(
+    label: string,
+    fallbackMessage: string,
+    action: () => Promise<string>
+  ) {
+    clearDataGovernanceMessageState();
 
     try {
+      const message = await action();
+      setSuccessMessage(message);
+    } catch (actionError) {
+      setLocalError(dataGovernanceActionErrorMessage(actionError, fallbackMessage));
+      setFailedAction({
+        label,
+        retry: () => {
+          void runDataGovernanceMutation(label, fallbackMessage, action);
+        }
+      });
+    }
+  }
+
+  function refreshDataGovernanceReadModels() {
+    clearDataGovernanceMessageState();
+    void hydrate().then(() => loadAuditLog());
+  }
+
+  async function requestExport() {
+    await runDataGovernanceMutation("Record data export", "Data export request failed.", async () => {
       await createDataExport({
         scope: exportScope,
         format: exportFormat,
         studentId: exportScope === "students" ? exportStudentId : undefined,
         organizationUnitId: exportScope === "students" ? exportOrganizationUnitId : undefined
       });
-      setSuccessMessage("Data export was recorded.");
-    } catch (error) {
-      setLocalError(errorText(error));
-    }
+      return "Data export was recorded.";
+    });
   }
 
   async function runRetention(mode: RetentionRunMode) {
-    setLocalError(undefined);
-    setSuccessMessage(undefined);
-
-    try {
-      await runDataRetention({ mode });
-      setSuccessMessage(mode === "apply" ? "Retention was applied." : "Retention dry run was recorded.");
-    } catch (error) {
-      setLocalError(errorText(error));
-    }
+    await runDataGovernanceMutation(
+      mode === "apply" ? "Apply retention policy" : "Run retention dry run",
+      "Retention run failed.",
+      async () => {
+        await runDataRetention({ mode });
+        return mode === "apply" ? "Retention was applied." : "Retention dry run was recorded.";
+      }
+    );
   }
 
   async function createSubjectRequest() {
-    setLocalError(undefined);
-    setSuccessMessage(undefined);
+    clearDataGovernanceMessageState();
 
     if (!requestStudentId) {
       setLocalError("Choose a student.");
       return;
     }
 
-    try {
-      await createDataSubjectRequest({
-        studentId: requestStudentId,
-        requesterName,
-        requestType,
-        reason: requestReason
-      });
-      setSuccessMessage("Student data request was created.");
-    } catch (error) {
-      setLocalError(errorText(error));
-    }
+    await runDataGovernanceMutation(
+      "Create student data request",
+      "Student data request failed.",
+      async () => {
+        await createDataSubjectRequest({
+          studentId: requestStudentId,
+          requesterName,
+          requestType,
+          reason: requestReason
+        });
+        return "Student data request was created.";
+      }
+    );
   }
 
-  async function updateSubjectStatus(id: string, status: DataSubjectRequestStatus) {
-    setLocalError(undefined);
-    setSuccessMessage(undefined);
-
-    try {
-      await updateDataSubjectRequest({ id, status });
-      setSuccessMessage("Student data request was updated.");
-    } catch (error) {
-      setLocalError(errorText(error));
-    }
+  async function updateSubjectStatus(request: DataSubjectRequest, status: DataSubjectRequestStatus) {
+    await runDataGovernanceMutation(
+      `Update ${request.studentName} data request`,
+      "Student data request update failed.",
+      async () => {
+        await updateDataSubjectRequest({ id: request.id, status });
+        return "Student data request was updated.";
+      }
+    );
   }
+
+  const visibleStatusMessage = localError || error || successMessage;
+  const hasVisibleError = Boolean(localError || error);
 
   return (
     <Screen>
@@ -173,11 +212,39 @@ export function DataGovernanceScreen() {
 
       <EnterpriseStatusBanner />
 
-      {localError ? <Text style={styles.errorText}>{localError}</Text> : null}
-      {successMessage ? (
-        <View style={styles.successBox}>
-          <Text style={styles.successTitle}>Saved</Text>
-          <Text style={styles.successText}>{successMessage}</Text>
+      {visibleStatusMessage ? (
+        <View
+          accessibilityLiveRegion={hasVisibleError ? "assertive" : "polite"}
+          accessibilityRole={hasVisibleError ? "alert" : "summary"}
+          style={[styles.notice, hasVisibleError ? styles.errorNotice : styles.successNotice]}
+        >
+          <View style={styles.noticeHeader}>
+            <Text style={styles.noticeTitle}>
+              {hasVisibleError ? "Data governance action needs attention" : "Data governance action completed"}
+            </Text>
+            {failedAction ? <StatusPill label={failedAction.label} tone="warning" /> : null}
+          </View>
+          <Text style={styles.noticeText}>{visibleStatusMessage}</Text>
+          {hasVisibleError ? (
+            <View style={styles.noticeActions}>
+              {failedAction ? (
+                <PrimaryButton
+                  accessibilityLabel={`Retry last data governance action: ${failedAction.label}`}
+                  label="Retry Last Data Governance Action"
+                  onPress={failedAction.retry}
+                  style={styles.noticeButton}
+                  variant="secondary"
+                />
+              ) : null}
+              <PrimaryButton
+                accessibilityLabel="Refresh data governance read models"
+                label="Refresh Data Governance Data"
+                onPress={refreshDataGovernanceReadModels}
+                style={styles.noticeButton}
+                variant={failedAction ? "ghost" : "secondary"}
+              />
+            </View>
+          ) : null}
         </View>
       ) : null}
 
@@ -210,6 +277,7 @@ export function DataGovernanceScreen() {
             {exportScopes.map((scope) => (
               <SelectChip
                 key={scope}
+                accessibilityLabel={`Select data export scope ${formatLabel(scope)}`}
                 label={scope}
                 selected={exportScope === scope}
                 onPress={() => setExportScope(scope)}
@@ -223,6 +291,7 @@ export function DataGovernanceScreen() {
             {exportFormats.map((format) => (
               <SelectChip
                 key={format}
+                accessibilityLabel={`Select data export format ${format.toUpperCase()}`}
                 label={format.toUpperCase()}
                 selected={exportFormat === format}
                 onPress={() => setExportFormat(format)}
@@ -236,6 +305,7 @@ export function DataGovernanceScreen() {
               <Text style={styles.label}>Student Filter</Text>
               <View style={styles.chipRow}>
                 <SelectChip
+                  accessibilityLabel="Clear data export student filter"
                   label="All students"
                   selected={!exportStudentId}
                   onPress={() => setExportStudentId(undefined)}
@@ -243,6 +313,7 @@ export function DataGovernanceScreen() {
                 {snapshot.students.map((student) => (
                   <SelectChip
                     key={student.id}
+                    accessibilityLabel={`Filter data export to student ${student.name}`}
                     label={student.name}
                     selected={exportStudentId === student.id}
                     onPress={() => setExportStudentId(student.id)}
@@ -254,6 +325,7 @@ export function DataGovernanceScreen() {
               <Text style={styles.label}>Organization Filter</Text>
               <View style={styles.chipRow}>
                 <SelectChip
+                  accessibilityLabel="Clear data export organization filter"
                   label="Any unit"
                   selected={!exportOrganizationUnitId}
                   onPress={() => setExportOrganizationUnitId(undefined)}
@@ -261,6 +333,7 @@ export function DataGovernanceScreen() {
                 {snapshot.organizationUnits.map((unit) => (
                   <SelectChip
                     key={unit.id}
+                    accessibilityLabel={`Filter data export to organization unit ${unit.name}`}
                     label={unit.name}
                     selected={exportOrganizationUnitId === unit.id}
                     onPress={() => setExportOrganizationUnitId(unit.id)}
@@ -272,6 +345,7 @@ export function DataGovernanceScreen() {
           </>
         ) : null}
         <PrimaryButton
+          accessibilityLabel={`Record ${formatLabel(exportScope)} data export as ${exportFormat.toUpperCase()}`}
           label={isSaving ? "Saving..." : "Record Export"}
           disabled={isSaving}
           onPress={() => void requestExport()}
@@ -296,6 +370,7 @@ export function DataGovernanceScreen() {
         ) : null}
         <View style={styles.buttonRow}>
           <PrimaryButton
+            accessibilityLabel="Run data retention dry run"
             label={isSaving ? "Running..." : "Dry Run"}
             variant="secondary"
             disabled={isSaving}
@@ -303,6 +378,7 @@ export function DataGovernanceScreen() {
             style={styles.halfButton}
           />
           <PrimaryButton
+            accessibilityLabel="Apply data retention policy"
             label={isSaving ? "Applying..." : "Apply"}
             variant="danger"
             disabled={isSaving}
@@ -320,6 +396,7 @@ export function DataGovernanceScreen() {
             {snapshot.students.map((student) => (
               <SelectChip
                 key={student.id}
+                accessibilityLabel={`Select student ${student.name} for data subject request`}
                 label={student.name}
                 selected={requestStudentId === student.id}
                 onPress={() => setRequestStudentId(student.id)}
@@ -330,6 +407,7 @@ export function DataGovernanceScreen() {
         <View style={styles.field}>
           <Text style={styles.label}>Requester</Text>
           <TextInput
+            accessibilityLabel="Data subject request requester name"
             value={requesterName}
             onChangeText={setRequesterName}
             placeholder="Guardian or school admin"
@@ -343,6 +421,7 @@ export function DataGovernanceScreen() {
             {requestTypes.map((type) => (
               <SelectChip
                 key={type}
+                accessibilityLabel={`Select data subject request type ${formatLabel(type)}`}
                 label={type}
                 selected={requestType === type}
                 onPress={() => setRequestType(type)}
@@ -353,6 +432,7 @@ export function DataGovernanceScreen() {
         <View style={styles.field}>
           <Text style={styles.label}>Reason</Text>
           <TextInput
+            accessibilityLabel="Data subject request reason"
             value={requestReason}
             onChangeText={setRequestReason}
             placeholder="Reason for the request"
@@ -362,6 +442,7 @@ export function DataGovernanceScreen() {
           />
         </View>
         <PrimaryButton
+          accessibilityLabel={`Create ${formatLabel(requestType)} data subject request`}
           label={isSaving ? "Saving..." : "Create Request"}
           disabled={isSaving}
           onPress={() => void createSubjectRequest()}
@@ -426,9 +507,11 @@ export function DataGovernanceScreen() {
                 {requestStatuses.map((status) => (
                   <SelectChip
                     key={status}
+                    accessibilityLabel={`Set ${request.studentName} data request status to ${formatLabel(status)}`}
+                    disabled={isSaving || request.status === status}
                     label={formatLabel(status)}
                     selected={request.status === status}
-                    onPress={() => void updateSubjectStatus(request.id, status)}
+                    onPress={() => void updateSubjectStatus(request, status)}
                   />
                 ))}
               </View>
@@ -472,6 +555,32 @@ const styles = StyleSheet.create({
   },
   title: { ...typography.h1, color: colors.text },
   subtitle: { ...typography.body, color: colors.textMuted },
+  notice: {
+    gap: spacing.sm,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 8,
+    backgroundColor: colors.surface,
+    padding: spacing.md
+  },
+  errorNotice: {
+    borderColor: colors.danger,
+    backgroundColor: colors.dangerSoft
+  },
+  successNotice: {
+    borderColor: colors.success,
+    backgroundColor: "#eaf7ed"
+  },
+  noticeHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: spacing.sm
+  },
+  noticeTitle: { ...typography.label, color: colors.text },
+  noticeText: { ...typography.body, color: colors.text },
+  noticeActions: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
+  noticeButton: { minWidth: 220 },
   metricGrid: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
   panel: {
     gap: spacing.md,
@@ -548,16 +657,5 @@ const styles = StyleSheet.create({
   rowCopy: { flex: 1, gap: 4 },
   rowTitle: { ...typography.label, color: colors.text },
   rowMeta: { ...typography.caption, color: colors.textMuted },
-  body: { ...typography.body, color: colors.text },
-  errorText: { ...typography.label, color: colors.danger },
-  successBox: {
-    gap: 2,
-    borderWidth: 1,
-    borderColor: "#bde5c8",
-    borderRadius: 8,
-    backgroundColor: "#eaf7ed",
-    padding: spacing.md
-  },
-  successTitle: { ...typography.label, color: colors.success },
-  successText: { ...typography.caption, color: colors.textMuted }
+  body: { ...typography.body, color: colors.text }
 });

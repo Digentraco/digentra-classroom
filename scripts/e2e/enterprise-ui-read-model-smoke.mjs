@@ -38,6 +38,10 @@ const expectedAssignmentManagementEndpoints = [
   "/api/enterprise/lms-sync-queue",
   "/api/enterprise/snapshot"
 ];
+const expectedDataGovernanceEndpoints = [
+  "/api/enterprise/audit-log",
+  "/api/enterprise/snapshot"
+];
 const expectedImplementationEndpoints = [
   "/api/enterprise/audit-log",
   "/api/enterprise/implementation-readiness",
@@ -393,6 +397,20 @@ async function main() {
           "Rubric & Standards"
         ],
         url: `${web.origin}/assignments?qa=enterprise-ui-read-model-smoke`,
+        viewport: { width: 1440, height: 1300 }
+      },
+      {
+        expectedEndpoints: expectedDataGovernanceEndpoints,
+        name: "desktop-data-governance",
+        screenshotPath: path.join(artifactDir, "enterprise-ui-read-model-data-governance-desktop.png"),
+        textAssertions: [
+          "Data Governance",
+          "Data Export",
+          "Retention Policy",
+          "Student Data Request",
+          "Governance Audit"
+        ],
+        url: `${web.origin}/data-governance?qa=enterprise-ui-read-model-smoke`,
         viewport: { width: 1440, height: 1300 }
       },
       {
