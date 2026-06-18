@@ -161,6 +161,20 @@ async function main() {
       "AI operations outbox list did not include the seeded pending event."
     );
 
+    const evidence = await request(
+      api.baseUrl,
+      "/api/enterprise/ai/operations-evidence?exportProfile=procurement&limit=10",
+      {
+        requestPrefix: "ai_operations_smoke"
+      }
+    );
+    assert(evidence.status === 200, `AI operations evidence expected 200, got ${evidence.status}.`);
+    assert(Array.isArray(evidence.payload.result?.evidence), "AI operations evidence did not return a list.");
+    assert(
+      evidence.payload.result?.exportBundle?.profile === "procurement",
+      "AI operations evidence did not include the requested procurement export bundle."
+    );
+
     const dispatch = await request(api.baseUrl, "/api/enterprise/ai/outbox-events/dispatch", {
       method: "POST",
       body: {

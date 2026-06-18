@@ -35,6 +35,7 @@ const expectedAiOperationsEndpoints = [
   "/api/enterprise/ai/jobs",
   "/api/enterprise/ai/media-assets",
   "/api/enterprise/ai/model-configs",
+  "/api/enterprise/ai/operations-evidence",
   "/api/enterprise/ai/outbox-events",
   "/api/enterprise/ai/policy-decisions",
   "/api/enterprise/ai/provider-credentials"
@@ -333,6 +334,7 @@ async function main() {
         screenshotPath: path.join(artifactDir, "enterprise-ui-read-model-ai-operations-desktop.png"),
         textAssertions: [
           "AI Operations",
+          "Archived Evidence Exports",
           "AI budget",
           "Outbox Events",
           "Policy Guard",

@@ -83,6 +83,53 @@ const sourceContracts = [
     ]
   },
   {
+    file: "src/screens/AiOperationsScreen.tsx",
+    title: "AI operations console surfaces archived evidence export filters safely",
+    checks: [
+      {
+        name: "ui-ai-ops-evidence-export-filters",
+        tokens: [
+          "Archived Evidence Exports",
+          "listEnterpriseAiOperationsEvidence",
+          "Release gate",
+          "Export profile",
+          "No archived AI evidence matches these export filters",
+          "redactSensitiveText",
+          "redactSecretReference",
+          "accessibilityLiveRegion"
+        ]
+      }
+    ]
+  },
+  {
+    file: "scripts/e2e/enterprise-ui-read-model-smoke.mjs",
+    title: "Enterprise UI read-model smoke observes archived evidence exports",
+    checks: [
+      {
+        name: "e2e-ai-ops-evidence-endpoint-and-copy",
+        tokens: [
+          "/api/enterprise/ai/operations-evidence",
+          "Archived Evidence Exports",
+          "desktop-ai-operations"
+        ]
+      }
+    ]
+  },
+  {
+    file: "scripts/smoke/enterprise-ai-operations-console-smoke.mjs",
+    title: "AI operations backend smoke covers evidence export access",
+    checks: [
+      {
+        name: "smoke-ai-ops-evidence-export-access",
+        tokens: [
+          "/api/enterprise/ai/operations-evidence?exportProfile=procurement&limit=10",
+          "AI operations evidence expected 200",
+          "exportBundle"
+        ]
+      }
+    ]
+  },
+  {
     file: "server/api/enterpriseAiRoutes.test.ts",
     title: "AI operations evidence route wiring is unit tested",
     checks: [
