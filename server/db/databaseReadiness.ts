@@ -23,6 +23,8 @@ export interface RuntimeDatabaseReadinessEvidence {
     pendingCount: number;
   };
   rls: {
+    forceRlsTables: number;
+    missingForceRlsTables: string[];
     missingPolicyTables: string[];
     missingRlsTables: string[];
     policyTables: number;
@@ -106,6 +108,8 @@ export async function buildRuntimeDatabaseReadinessEvidence(
     `
   );
   const rls = await client.query<{
+    forceRlsTables: string;
+    missingForceRlsTables: string[] | null;
     missingPolicyTables: string[] | null;
     missingRlsTables: string[] | null;
     policyTables: string;
@@ -122,6 +126,7 @@ export async function buildRuntimeDatabaseReadinessEvidence(
       table_posture AS (
         SELECT
           t.table_name,
+          COALESCE(c.relforcerowsecurity, false) AS force_rls_enabled,
           COALESCE(c.relrowsecurity, false) AS rls_enabled,
           COUNT(p.policyname) AS policy_count
         FROM tenant_tables t
@@ -129,16 +134,21 @@ export async function buildRuntimeDatabaseReadinessEvidence(
         LEFT JOIN pg_namespace n ON n.oid = c.relnamespace AND n.nspname = 'public'
         LEFT JOIN pg_policies p ON p.schemaname = 'public' AND p.tablename = t.table_name
         WHERE n.nspname = 'public' OR c.oid IS NULL
-        GROUP BY t.table_name, c.relrowsecurity
+        GROUP BY t.table_name, c.relrowsecurity, c.relforcerowsecurity
       )
       SELECT
         COUNT(*)::TEXT AS "tenantScopedTables",
         COUNT(*) FILTER (WHERE rls_enabled)::TEXT AS "rlsEnabledTables",
+        COUNT(*) FILTER (WHERE force_rls_enabled)::TEXT AS "forceRlsTables",
         COUNT(*) FILTER (WHERE policy_count > 0)::TEXT AS "policyTables",
         COALESCE(
           ARRAY_AGG(table_name ORDER BY table_name) FILTER (WHERE NOT rls_enabled),
           ARRAY[]::TEXT[]
         ) AS "missingRlsTables",
+        COALESCE(
+          ARRAY_AGG(table_name ORDER BY table_name) FILTER (WHERE NOT force_rls_enabled),
+          ARRAY[]::TEXT[]
+        ) AS "missingForceRlsTables",
         COALESCE(
           ARRAY_AGG(table_name ORDER BY table_name) FILTER (WHERE policy_count < 1),
           ARRAY[]::TEXT[]
@@ -160,6 +170,8 @@ export async function buildRuntimeDatabaseReadinessEvidence(
       pendingCount: Math.max(0, expectedMigrationCount - appliedCount)
     },
     rls: {
+      forceRlsTables: toNumber(rlsRow?.forceRlsTables),
+      missingForceRlsTables: rlsRow?.missingForceRlsTables ?? [],
       missingPolicyTables: rlsRow?.missingPolicyTables ?? [],
       missingRlsTables: rlsRow?.missingRlsTables ?? [],
       policyTables: toNumber(rlsRow?.policyTables),
@@ -190,6 +202,9 @@ export function evaluateRuntimeDatabaseReadinessEvidence(
     evidence.migrations.dirtyCount === 0 ? undefined : "dirty-migration-history",
     evidence.rls.tenantScopedTables > 0 ? undefined : "missing-tenant-scoped-tables",
     evidence.rls.missingRlsTables.length ? "tenant-table-rls-disabled" : undefined,
+    evidence.rls.missingForceRlsTables.length
+      ? "tenant-table-force-rls-missing"
+      : undefined,
     evidence.rls.missingPolicyTables.length ? "tenant-table-policy-missing" : undefined
   ].filter((failure): failure is string => Boolean(failure));
 }

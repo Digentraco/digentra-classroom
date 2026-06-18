@@ -205,7 +205,8 @@ Production deployments must satisfy `.env.production.example`:
 - `server/db/production-role-bootstrap.sql` is the idempotent PostgreSQL role and
   grant runbook for `DB_OWNER_ROLE`, `DB_MIGRATION_ROLE`, `DB_RUNTIME_ROLE`, and
   `DB_BACKUP_ROLE`, and `DB_RESTORE_ROLE`. It keeps the backup credential
-  `NOBYPASSRLS` and grants full logical-export visibility through the explicit
+  `NOBYPASSRLS`, forces RLS on tenant-scoped tables, and grants full
+  logical-export visibility through the explicit
   `digentra_backup_full_logical_backup_select` RLS policy.
 - AI job submission requires an `Idempotency-Key` header. PostgreSQL stores only
   tenant, operation, key, request hash, response body, and processing lock state

@@ -18,6 +18,7 @@ const requiredFiles = [
   "server/db/migrations/018_ai_operations_evidence_index.sql",
   "server/db/migrations/019_session_policy_exception_record_type.sql",
   "server/db/migrations/020_session_policy_exception_index.sql",
+  "server/db/migrations/021_force_tenant_rls.sql",
   "server/db/production-role-bootstrap.sql",
   "server/db/databaseReadiness.ts",
   "server/db/databaseReadiness.test.ts",
@@ -83,7 +84,9 @@ const sourceContracts = [
           "pending-applied-migrations",
           "dirty-migration-history",
           "tenant-table-rls-disabled",
+          "tenant-table-force-rls-missing",
           "tenant-table-policy-missing",
+          "missingForceRlsTables",
           "statement-timeout-disabled"
         ]
       }
@@ -99,6 +102,7 @@ const sourceContracts = [
           "evaluateRuntimeDatabaseReadinessEvidence",
           "fails closed when runtime evidence shows migration drift",
           "missing-tenant-scoped-tables",
+          "tenant-table-force-rls-missing",
           "tenant-table-policy-missing"
         ]
       }
@@ -142,6 +146,8 @@ const sourceContracts = [
           "sanitizeReadinessCheckForResponse",
           "sanitizeReadinessChecksForResponse",
           "Database readiness details are redacted in production.",
+          "forceRlsTableCount",
+          "missingForceRlsTableCount",
           "missingPolicyTableCount",
           "missingRlsTableCount",
           "statementTimeoutConfigured"
@@ -158,6 +164,7 @@ const sourceContracts = [
         tokens: [
           "redacts database internals from production readiness responses",
           "not.toContain(\"enterprise_assignments\")",
+          "not.toContain(\"enterprise_audit_log\")",
           "not.toContain(\"digentra_classroom_prod\")",
           "Database readiness details are redacted in production."
         ]
@@ -317,6 +324,7 @@ const sourceContracts = [
           "GRANT CREATE ON DATABASE digentra_classroom TO digentra_owner",
           "GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO digentra_app",
           "GRANT SELECT ON ALL TABLES IN SCHEMA public TO digentra_backup",
+          "FORCE ROW LEVEL SECURITY",
           "digentra_backup_full_logical_backup_select"
         ]
       }
@@ -477,7 +485,7 @@ async function main() {
   }
 
   const migrationFiles = await listMigrationFiles();
-  const expectedLatestMigration = "020_session_policy_exception_index.sql";
+  const expectedLatestMigration = "021_force_tenant_rls.sql";
   const migrationNumbers = migrationFiles.map((file) => Number(file.slice(0, 3)));
   const missingMigrationNumbers = Array.from(
     { length: Math.max(...migrationNumbers, 0) },

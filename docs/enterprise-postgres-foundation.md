@@ -34,8 +34,8 @@ in normal PostgreSQL first.
 - Migration status is checked with `npm run db:migrate:status`.
 - Database readiness is checked with `npm run db:verify`.
 - Runtime `/ready` database readiness checks PostgreSQL migration count,
-  dirty migration history, tenant-scoped RLS/policy posture, pool saturation,
-  and statement-timeout posture before reporting the API ready.
+  dirty migration history, tenant-scoped RLS, forced-RLS, policy posture, pool
+  saturation, and statement-timeout posture before reporting the API ready.
 - Production `/ready` and `/metrics` responses redact database names, runtime
   role names, raw database errors, and tenant table names while preserving
   failure codes and posture counts for operations.
@@ -127,7 +127,8 @@ in normal PostgreSQL first.
 - `npm run db:verify` enforces the runtime database readiness contract:
   `server/db/databaseReadiness.ts` must fail closed when `/ready` observes
   pending or dirty migrations, missing tenant-scoped tables, disabled RLS,
-  missing policies, pool saturation, or disabled statement timeout.
+  missing forced RLS, missing policies, pool saturation, or disabled statement
+  timeout.
 - `npm run db:verify` also enforces production readiness response redaction:
   `/ready` and `/metrics` must keep database drift evidence useful without
   exposing database identifiers, runtime role names, tenant table names, or raw
@@ -174,6 +175,9 @@ in normal PostgreSQL first.
 - If `DB_RUNTIME_ROLE` is configured, `npm run db:verify:live` verifies the
   active PostgreSQL role matches it and cannot bypass or own around RLS. In
   production mode this role setting is required.
+- Tenant-scoped tables are forced through row-level security with
+  `021_force_tenant_rls.sql`, and both static and live readiness checks fail if
+  any tenant table can bypass RLS through owner privileges.
 - If all production DB role variables are configured, `npm run db:verify:live`
   runs `live-production-grant-drift` to verify owner/runtime/migration/backup
   and restore role attributes, migration owner membership, application object
@@ -343,15 +347,17 @@ then restored into a disposable database before any production promotion.
 
 ## Tenant Isolation
 
-Tenant-scoped tables have `tenant_id` and row-level security policies. Server
-code should execute tenant work inside `withTenantTransaction`, which sets:
+Tenant-scoped tables have `tenant_id`, row-level security policies, and forced
+RLS so table ownership cannot silently bypass tenant isolation. Server code
+should execute tenant work inside `withTenantTransaction`, which sets:
 
 ```sql
 set_config('app.tenant_id', '<tenant_uuid>', true)
 ```
 
-The app database user should not own the tables in production, so RLS policies
-are enforced for normal API traffic.
+The app database user should not own the tables in production, and forced RLS
+keeps tenant isolation enforced even if future ownership drift appears before a
+release gate catches it.
 
 ## AI Provider Strategy
 

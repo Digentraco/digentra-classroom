@@ -147,6 +147,8 @@ BEGIN
       AND (c.relname LIKE 'enterprise_%' OR c.relname LIKE 'digentra_%')
     ORDER BY c.relname
   LOOP
+    EXECUTE format('ALTER TABLE public.%I FORCE ROW LEVEL SECURITY', object_row.relname);
+
     IF NOT EXISTS (
       SELECT 1
       FROM pg_policy p

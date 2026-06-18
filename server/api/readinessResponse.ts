@@ -50,6 +50,7 @@ function sanitizeDatabaseEvidence(evidence: unknown) {
   const rls = isRecord(evidence.rls) ? evidence.rls : undefined;
   const runtime = isRecord(evidence.runtime) ? evidence.runtime : undefined;
   const missingRlsTables = stringArray(rls?.missingRlsTables) ?? [];
+  const missingForceRlsTables = stringArray(rls?.missingForceRlsTables) ?? [];
   const missingPolicyTables = stringArray(rls?.missingPolicyTables) ?? [];
 
   return {
@@ -63,6 +64,8 @@ function sanitizeDatabaseEvidence(evidence: unknown) {
       : undefined,
     rls: rls
       ? {
+          forceRlsTableCount: numberValue(rls.forceRlsTables),
+          missingForceRlsTableCount: missingForceRlsTables.length,
           missingPolicyTableCount: missingPolicyTables.length,
           missingRlsTableCount: missingRlsTables.length,
           policyTables: numberValue(rls.policyTables),

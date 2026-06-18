@@ -431,6 +431,7 @@ async function checkProductionRoleBootstrapContract(): Promise<ReadinessCheck> {
     "GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO digentra_app",
     "GRANT SELECT ON ALL TABLES IN SCHEMA public TO digentra_backup",
     "GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO digentra_backup",
+    "ALTER TABLE public.%I FORCE ROW LEVEL SECURITY",
     "digentra_backup_full_logical_backup_select",
     "ALTER DEFAULT PRIVILEGES FOR ROLE digentra_owner IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO digentra_app"
   ];
@@ -1169,15 +1170,21 @@ function checkRlsCoverage(
     [...combinedSql.matchAll(/ALTER\s+TABLE\s+([a-zA-Z_][a-zA-Z0-9_]*)\s+ENABLE\s+ROW\s+LEVEL\s+SECURITY/gi)]
       .map((match) => match[1])
   );
+  const forceRlsTables = new Set(
+    [...combinedSql.matchAll(/ALTER\s+TABLE\s+([a-zA-Z_][a-zA-Z0-9_]*)\s+FORCE\s+ROW\s+LEVEL\s+SECURITY/gi)]
+      .map((match) => match[1])
+  );
   const policyTables = new Set(
     [...combinedSql.matchAll(/CREATE\s+POLICY\s+[a-zA-Z_][a-zA-Z0-9_]*\s+ON\s+([a-zA-Z_][a-zA-Z0-9_]*)/gi)]
       .map((match) => match[1])
   );
   const missingRls = tenantScopedTables.filter((table) => !rlsEnabledTables.has(table));
+  const missingForceRls = tenantScopedTables.filter((table) => !forceRlsTables.has(table));
   const missingPolicies = tenantScopedTables.filter((table) => !policyTables.has(table));
 
-  if (missingRls.length || missingPolicies.length) {
+  if (missingRls.length || missingForceRls.length || missingPolicies.length) {
     return failed("migration-rls-coverage", {
+      missingForceRls,
       missingPolicies,
       missingRls,
       tenantScopedTables
@@ -1364,6 +1371,7 @@ async function checkLiveMigrationStatus(applyMigrations: boolean): Promise<Readi
 async function checkLiveRlsCoverage(tenantScopedTables: string[]): Promise<ReadinessCheck> {
   return withPostgresClient(async (client) => {
     const result = await client.query<{
+      force_rls_enabled: boolean;
       policy_count: string;
       rls_enabled: boolean;
       table_name: string;
@@ -1371,6 +1379,7 @@ async function checkLiveRlsCoverage(tenantScopedTables: string[]): Promise<Readi
       `
         SELECT
           c.relname AS table_name,
+          c.relforcerowsecurity AS force_rls_enabled,
           c.relrowsecurity AS rls_enabled,
           COUNT(p.policyname)::TEXT AS policy_count
         FROM pg_class c
@@ -1379,7 +1388,7 @@ async function checkLiveRlsCoverage(tenantScopedTables: string[]): Promise<Readi
         WHERE n.nspname = 'public'
           AND c.relkind = 'r'
           AND c.relname = ANY($1)
-        GROUP BY c.relname, c.relrowsecurity
+        GROUP BY c.relname, c.relrowsecurity, c.relforcerowsecurity
         ORDER BY c.relname
       `,
       [tenantScopedTables]
@@ -1389,12 +1398,21 @@ async function checkLiveRlsCoverage(tenantScopedTables: string[]): Promise<Readi
     const missingRls = result.rows
       .filter((row) => !row.rls_enabled)
       .map((row) => row.table_name);
+    const missingForceRls = result.rows
+      .filter((row) => !row.force_rls_enabled)
+      .map((row) => row.table_name);
     const missingPolicies = result.rows
       .filter((row) => Number(row.policy_count) < 1)
       .map((row) => row.table_name);
 
-    if (missingTables.length || missingRls.length || missingPolicies.length) {
+    if (
+      missingTables.length ||
+      missingRls.length ||
+      missingForceRls.length ||
+      missingPolicies.length
+    ) {
       return failed("live-rls-catalog", {
+        missingForceRls,
         missingPolicies,
         missingRls,
         missingTables
@@ -1402,6 +1420,7 @@ async function checkLiveRlsCoverage(tenantScopedTables: string[]): Promise<Readi
     }
 
     return passed("live-rls-catalog", {
+      forceRlsTables: result.rows.filter((row) => row.force_rls_enabled).length,
       tenantScopedTables: tenantScopedTables.length
     });
   });

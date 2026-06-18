@@ -16,6 +16,8 @@ function healthyEvidence(): RuntimeDatabaseReadinessEvidence {
       pendingCount: 0
     },
     rls: {
+      forceRlsTables: 24,
+      missingForceRlsTables: [],
       missingPolicyTables: [],
       missingRlsTables: [],
       policyTables: 24,
@@ -78,6 +80,7 @@ describe("database readiness", () => {
     evidence.migrations.dirtyCount = 1;
     evidence.migrations.pendingCount = 1;
     evidence.rls.missingRlsTables = ["enterprise_assignments"];
+    evidence.rls.missingForceRlsTables = ["enterprise_audit_log"];
     evidence.rls.missingPolicyTables = ["enterprise_users"];
 
     expect(evaluateRuntimeDatabaseReadinessEvidence(evidence)).toEqual(
@@ -86,6 +89,7 @@ describe("database readiness", () => {
         "pending-applied-migrations",
         "dirty-migration-history",
         "tenant-table-rls-disabled",
+        "tenant-table-force-rls-missing",
         "tenant-table-policy-missing"
       ])
     );
@@ -95,6 +99,7 @@ describe("database readiness", () => {
     const evidence = healthyEvidence();
     evidence.rls.tenantScopedTables = 0;
     evidence.rls.rlsEnabledTables = 0;
+    evidence.rls.forceRlsTables = 0;
     evidence.rls.policyTables = 0;
 
     expect(evaluateRuntimeDatabaseReadinessEvidence(evidence)).toContain(

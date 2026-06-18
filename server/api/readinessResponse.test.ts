@@ -17,6 +17,8 @@ function databaseCheck(): ReadinessCheck {
           pendingCount: 1
         },
         rls: {
+          forceRlsTables: 22,
+          missingForceRlsTables: ["enterprise_audit_log"],
           missingPolicyTables: ["enterprise_assignments"],
           missingRlsTables: ["enterprise_users"],
           policyTables: 23,
@@ -34,6 +36,7 @@ function databaseCheck(): ReadinessCheck {
         "pending-applied-migrations",
         "dirty-migration-history",
         "tenant-table-rls-disabled",
+        "tenant-table-force-rls-missing",
         "tenant-table-policy-missing"
       ],
       latencyMs: 12,
@@ -59,6 +62,7 @@ describe("readiness response sanitization", () => {
     const serialized = JSON.stringify(sanitized);
 
     expect(serialized).not.toContain("enterprise_assignments");
+    expect(serialized).not.toContain("enterprise_audit_log");
     expect(serialized).not.toContain("enterprise_users");
     expect(serialized).not.toContain("digentra_classroom_prod");
     expect(serialized).not.toContain("digentra_app");
@@ -74,7 +78,9 @@ describe("readiness response sanitization", () => {
           },
           rls: {
             missingPolicyTableCount: 1,
+            missingForceRlsTableCount: 1,
             missingRlsTableCount: 1,
+            forceRlsTableCount: 22,
             policyTables: 23,
             rlsEnabledTables: 23,
             tenantScopedTables: 24
@@ -83,7 +89,7 @@ describe("readiness response sanitization", () => {
             statementTimeoutConfigured: false
           }
         },
-        failureCount: 4,
+        failureCount: 5,
         failures: expect.arrayContaining(["dirty-migration-history"]),
         latencyMs: 12,
         message: "Database readiness details are redacted in production.",
