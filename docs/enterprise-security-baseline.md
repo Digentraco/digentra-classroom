@@ -114,7 +114,7 @@ protocol before selecting the next enterprise slice:
 | `4983964` | Web enterprise reports hardening | Added Enterprise Reports retryable report and renewal evidence exports, accessible report type and format controls, read-model refresh recovery, and screenshot-backed E2E evidence. |
 | `7ce673e` | Web billing plan hardening | Added Billing retryable billing plan updates, accessible plan/status/capacity controls, read-model refresh recovery, and screenshot-backed E2E evidence. |
 | `b9b608a` | Web cross-workflow resilience sweep | Added responsive, keyboard, and network failure E2E coverage across Assignment Management, Data Governance, Reports, and Billing enterprise journeys. |
-| `pending` | Web role journey coverage | Added launch owner, teacher, school admin, and district admin E2E journey coverage with route, API, and screenshot-backed evidence. |
+| `75948c9` | Web role journey coverage | Added launch owner, teacher, school admin, and district admin E2E journey coverage with route, API, and screenshot-backed evidence. |
 
 ## Release Gates
 
