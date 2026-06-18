@@ -191,7 +191,10 @@ in normal PostgreSQL first.
 - `npm run db:verify` enforces the logical restore drill contract:
   `pg_restore --single-transaction`, a dedicated restore role, a disposable
   `digentra_restore_drill_*` database, restored migration/RLS evidence, and
-  cleanup after the drill.
+  cleanup after the drill. In production mode, restore drills must use an
+  existing encrypted backup manifest; `--allow-plaintext-backup`,
+  `--create-backup`, and `--keep-database` are local-only escape hatches and
+  fail closed when `APP_ENV` or `NODE_ENV` is `production`.
 - `npm run db:verify` enforces the database operations evidence contract:
   logical backup and restore drill reports must be converted into
   `continuity_backup` and `restore_drill` operational records without raw

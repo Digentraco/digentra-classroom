@@ -63,6 +63,7 @@ const requiredFiles = [
   "server/api/readinessResponse.test.ts",
   "server/db/verifyEnterpriseDatabase.ts",
   "server/db/verifyEnterpriseDatabase.test.ts",
+  "server/db/logicalRestoreDrillSafety.test.mjs",
   "server/enterprise/enterpriseRuntimeBackend.ts",
   "server/enterprise/enterpriseRuntimeBackend.test.ts",
   "server/enterprise/enterprisePostgresReadModels.ts",
@@ -369,6 +370,40 @@ const sourceContracts = [
           "requires explicit tenant authority before writing AI operations evidence",
           "parseAiOperationsEvidenceArchiveArgs",
           "before archiving AI operations evidence to PostgreSQL"
+        ]
+      }
+    ]
+  },
+  {
+    file: "scripts/db/run-logical-restore-drill.mjs",
+    title: "Logical restore drill forbids unsafe production plaintext restores",
+    checks: [
+      {
+        name: "logical-restore-drill-production-safety",
+        tokens: [
+          "assertRestoreDrillSafety",
+          "isProductionRestoreMode",
+          "--allow-plaintext-backup is not allowed in production restore drill mode.",
+          "Production restore drills must use an existing encrypted backup manifest.",
+          "--keep-database is not allowed in production restore drill mode.",
+          "pathToFileURL"
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/db/logicalRestoreDrillSafety.test.mjs",
+    title: "Logical restore drill production safety has unit coverage",
+    checks: [
+      {
+        name: "logical-restore-drill-production-safety-tests",
+        tokens: [
+          "forbids plaintext, local backup creation, and retained databases in production",
+          "parseRestoreDrillArgs",
+          "assertRestoreDrillSafety",
+          "--allow-plaintext-backup is not allowed in production restore drill mode.",
+          "Production restore drills must use an existing encrypted backup manifest.",
+          "--keep-database is not allowed in production restore drill mode."
         ]
       }
     ]

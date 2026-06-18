@@ -150,6 +150,7 @@ describe("enterprise database readiness verifier", () => {
             logicalRestoreDrillCommand: "npm run db:restore-drill",
             logicalRestoreDrillScript: "scripts/db/run-logical-restore-drill.mjs",
             pgRestoreSingleTransaction: true,
+            plaintextBackupForbiddenInProduction: true,
             encryptedRestoreDrillFlag: "--require-encrypted-backup",
             restoreRole: "digentra_restore"
           }),

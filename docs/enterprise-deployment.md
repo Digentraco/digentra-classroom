@@ -361,9 +361,11 @@ Production deployments must satisfy `.env.production.example`:
 - `DATABASE_BACKUP_URL=postgres://... DATABASE_BACKUP_ENCRYPTION_KEY=... npm run db:backup:encrypted`
   creates the encrypted logical backup artifact and manifest expected before a
   production release promotion.
-- `DATABASE_RESTORE_URL=postgres://... npm run db:restore-drill` creates a
-  disposable restore database, runs `pg_restore` in a single transaction,
-  verifies restored migrations/RLS/extensions, and drops the restore database.
+- `DATABASE_RESTORE_URL=postgres://... DATABASE_BACKUP_ENCRYPTION_KEY=<secret> npm run db:restore-drill -- --manifest=work/database-backups/latest.manifest.json --require-encrypted-backup`
+  creates a disposable restore database, runs `pg_restore` in a single
+  transaction, verifies restored migrations/RLS/extensions, and drops the
+  restore database. Production restore drills reject plaintext backup flags,
+  local backup creation, and retained restore databases.
 - `DATABASE_URL=postgres://... DATABASE_OPERATIONS_EVIDENCE_MAX_AGE_MINUTES=60 npm run db:archive-ops-evidence`
   archives the latest backup/restore drill manifests into PostgreSQL
   operational evidence records for trust, continuity, and procurement read

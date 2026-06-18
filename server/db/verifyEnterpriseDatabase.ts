@@ -720,14 +720,21 @@ async function checkLogicalBackupContract(): Promise<ReadinessCheck> {
 }
 
 async function checkLogicalRestoreDrillContract(): Promise<ReadinessCheck> {
-  const [restoreScriptSource, bootstrapSql, productionEnvSource, runbookSource, readinessSource] =
-    await Promise.all([
-      fs.readFile(logicalRestoreDrillScriptPath, "utf8"),
-      fs.readFile(productionRoleBootstrapPath, "utf8"),
-      fs.readFile(productionEnvExamplePath, "utf8"),
-      fs.readFile(enterprisePostgresFoundationPath, "utf8"),
-      fs.readFile(productionReadinessPath, "utf8")
-    ]);
+  const [
+    restoreScriptSource,
+    restoreSafetyTestSource,
+    bootstrapSql,
+    productionEnvSource,
+    runbookSource,
+    readinessSource
+  ] = await Promise.all([
+    fs.readFile(logicalRestoreDrillScriptPath, "utf8"),
+    fs.readFile(path.join(rootDir, "server", "db", "logicalRestoreDrillSafety.test.mjs"), "utf8"),
+    fs.readFile(productionRoleBootstrapPath, "utf8"),
+    fs.readFile(productionEnvExamplePath, "utf8"),
+    fs.readFile(enterprisePostgresFoundationPath, "utf8"),
+    fs.readFile(productionReadinessPath, "utf8")
+  ]);
   const scripts = await readPackageScripts();
   const compactSql = bootstrapSql.replace(/\s+/g, " ").trim();
   const restoreScript = scripts["db:restore-drill"] ?? "";
@@ -746,6 +753,9 @@ async function checkLogicalRestoreDrillContract(): Promise<ReadinessCheck> {
     "walArchiveEnabled",
     "retentionDays",
     "restoreDrillCadenceDays",
+    "assertRestoreDrillSafety",
+    "--allow-plaintext-backup is not allowed in production restore drill mode.",
+    "Production restore drills must use an existing encrypted backup manifest.",
     "--single-transaction",
     "--exit-on-error",
     "enterprise_schema_migrations",
@@ -773,6 +783,14 @@ async function checkLogicalRestoreDrillContract(): Promise<ReadinessCheck> {
     "DATABASE_BACKUP_ENCRYPTION_KEY",
     databaseOperationsRunbook.evidence.encryptedRestoreDrillFlag
   ];
+  const requiredSafetyTestFragments = [
+    "forbids plaintext, local backup creation, and retained databases in production",
+    "parseRestoreDrillArgs",
+    "assertRestoreDrillSafety",
+    "--allow-plaintext-backup is not allowed in production restore drill mode.",
+    "Production restore drills must use an existing encrypted backup manifest.",
+    "--keep-database is not allowed in production restore drill mode."
+  ];
   const missingRestoreScript = restoreScript.trim() ? [] : ["db:restore-drill"];
   const missingRestoreTerms = ["--create-backup"].filter((term) => !restoreScript.includes(term));
   const missingScriptFragments = requiredScriptFragments.filter(
@@ -790,6 +808,9 @@ async function checkLogicalRestoreDrillContract(): Promise<ReadinessCheck> {
   const missingReadinessFragments = requiredReadinessFragments.filter(
     (fragment) => !readinessSource.includes(fragment)
   );
+  const missingSafetyTestFragments = requiredSafetyTestFragments.filter(
+    (fragment) => !restoreSafetyTestSource.includes(fragment)
+  );
 
   if (
     missingRestoreScript.length ||
@@ -798,7 +819,8 @@ async function checkLogicalRestoreDrillContract(): Promise<ReadinessCheck> {
     missingSqlFragments.length ||
     missingEnvFragments.length ||
     missingRunbookFragments.length ||
-    missingReadinessFragments.length
+    missingReadinessFragments.length ||
+    missingSafetyTestFragments.length
   ) {
     return failed("logical-restore-drill-contract", {
       missingEnvFragments,
@@ -806,6 +828,7 @@ async function checkLogicalRestoreDrillContract(): Promise<ReadinessCheck> {
       missingRestoreScript,
       missingRestoreTerms,
       missingRunbookFragments,
+      missingSafetyTestFragments,
       missingScriptFragments,
       missingSqlFragments
     });
@@ -817,6 +840,7 @@ async function checkLogicalRestoreDrillContract(): Promise<ReadinessCheck> {
     logicalRestoreDrillCommand: databaseOperationsRunbook.evidence.logicalRestoreDrillCommand,
     logicalRestoreDrillScript: databaseOperationsRunbook.evidence.logicalRestoreDrillScript,
     pgRestoreSingleTransaction: true,
+    plaintextBackupForbiddenInProduction: true,
     restoreRole: databaseOperationsRunbook.evidence.restoreRole
   });
 }

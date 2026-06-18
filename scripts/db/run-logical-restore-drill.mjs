@@ -5,20 +5,25 @@ import fs from "node:fs/promises";
 import { spawn } from "node:child_process";
 import { pipeline } from "node:stream/promises";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import pg from "pg";
 
 const { Client } = pg;
 
 const rootDir = process.cwd();
 const defaultOutputDir = path.join(rootDir, "work", "database-restore-drills");
-const productionMode = process.env.APP_ENV === "production" || process.env.NODE_ENV === "production";
 
-function parseArgs() {
+export function isProductionRestoreMode(env = process.env) {
+  return env.APP_ENV === "production" || env.NODE_ENV === "production";
+}
+
+export function parseRestoreDrillArgs(argv = process.argv.slice(2), env = process.env) {
+  const productionMode = isProductionRestoreMode(env);
   const args = {
     backupFilePath: undefined,
     backupOutputDir: undefined,
     createBackup: false,
-    driver: process.env.DATABASE_RESTORE_DRIVER || process.env.DATABASE_BACKUP_DRIVER || "auto",
+    driver: env.DATABASE_RESTORE_DRIVER || env.DATABASE_BACKUP_DRIVER || "auto",
     keepDatabase: false,
     manifestPath: undefined,
     outputDir: defaultOutputDir,
@@ -27,7 +32,7 @@ function parseArgs() {
   };
   let backupOutputDirExplicit = false;
 
-  for (const arg of process.argv.slice(2)) {
+  for (const arg of argv) {
     if (arg === "--create-backup") {
       args.createBackup = true;
     } else if (arg === "--keep-database") {
@@ -59,6 +64,24 @@ function parseArgs() {
   return args;
 }
 
+export function assertRestoreDrillSafety(args, env = process.env) {
+  if (!isProductionRestoreMode(env)) {
+    return;
+  }
+
+  if (args.keepDatabase) {
+    throw new Error("--keep-database is not allowed in production restore drill mode.");
+  }
+
+  if (args.createBackup) {
+    throw new Error("Production restore drills must use an existing encrypted backup manifest.");
+  }
+
+  if (!args.requireEncryptedBackup) {
+    throw new Error("--allow-plaintext-backup is not allowed in production restore drill mode.");
+  }
+}
+
 function parseSslConfig() {
   const raw = process.env.DATABASE_SSL?.trim().toLowerCase();
 
@@ -78,7 +101,7 @@ function restoreUrl() {
     process.env.DATABASE_MIGRATION_URL?.trim() ||
     process.env.DATABASE_URL?.trim();
 
-  if (productionMode && !dedicatedUrl) {
+  if (isProductionRestoreMode() && !dedicatedUrl) {
     throw new Error("DATABASE_RESTORE_URL is required for production logical restore drills.");
   }
 
@@ -278,7 +301,7 @@ async function decryptFile(inputPath, outputPath, encryption, secret) {
 }
 
 async function createLocalBackup(args) {
-  if (productionMode) {
+  if (isProductionRestoreMode()) {
     throw new Error("Production restore drills must use an existing encrypted backup manifest.");
   }
 
@@ -585,11 +608,8 @@ function validateEvidence(evidence) {
 }
 
 async function main() {
-  const args = parseArgs();
-
-  if (productionMode && args.keepDatabase) {
-    throw new Error("--keep-database is not allowed in production restore drill mode.");
-  }
+  const args = parseRestoreDrillArgs();
+  assertRestoreDrillSafety(args);
 
   await fs.mkdir(args.outputDir, { recursive: true });
 
@@ -696,7 +716,9 @@ async function main() {
   }
 }
 
-main().catch((error) => {
-  console.error(error.stack ?? error.message);
-  process.exitCode = 1;
-});
+if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+  main().catch((error) => {
+    console.error(error.stack ?? error.message);
+    process.exitCode = 1;
+  });
+}
