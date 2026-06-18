@@ -83,6 +83,12 @@ const baseChecks = [
     title: "Cross-workflow UI responsive, keyboard, and network recovery sweep"
   },
   {
+    command: ["run", "verify:enterprise-role-journey-ui"],
+    name: "enterprise-role-journey-ui",
+    required: true,
+    title: "Role-based enterprise journey E2E coverage"
+  },
+  {
     command: ["run", "verify:enterprise-district-launch-ui"],
     name: "enterprise-district-launch-ui",
     required: true,

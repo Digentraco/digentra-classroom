@@ -38,6 +38,8 @@ const docRequiredTokens = [
   "npm run verify:enterprise-billing-ui",
   "npm run verify:enterprise-cross-workflow-ui",
   "npm run test:e2e:enterprise-ui-cross-workflow",
+  "npm run verify:enterprise-role-journey-ui",
+  "npm run test:e2e:enterprise-role-journey",
   "npm run verify:enterprise-district-launch-ui",
   "npm run verify:enterprise-compliance-policy-ui",
   "npm run verify:enterprise-admin-command-center-ui",
@@ -109,6 +111,8 @@ const docRequiredTokens = [
   "retryable billing plan updates",
   "Web cross-workflow resilience sweep",
   "responsive, keyboard, and network failure",
+  "Web role journey coverage",
+  "launch owner, teacher, school admin, and district admin",
   "Web district launch queue hardening",
   "Web compliance policy remediation queue",
   "Web admin command center hardening",
@@ -190,6 +194,14 @@ const packageRequiredScripts = new Map([
   [
     "verify:enterprise-cross-workflow-ui",
     "node scripts/verify/enterprise-cross-workflow-ui-contract.mjs"
+  ],
+  [
+    "verify:enterprise-role-journey-ui",
+    "node scripts/verify/enterprise-role-journey-ui-contract.mjs"
+  ],
+  [
+    "test:e2e:enterprise-role-journey",
+    "node scripts/e2e/enterprise-role-journey-sweep.mjs"
   ],
   [
     "verify:enterprise-district-launch-ui",
@@ -438,6 +450,19 @@ async function main() {
     Boolean(
       readiness?.includes("verify:enterprise-cross-workflow-ui") &&
         readiness.includes("enterprise-cross-workflow-ui")
+    ),
+    {
+      path: readinessPath
+    }
+  );
+
+  pushResult(
+    results,
+    "production-readiness-requires-role-journey-ui",
+    "Production readiness gate runs the role journey UI contract",
+    Boolean(
+      readiness?.includes("verify:enterprise-role-journey-ui") &&
+        readiness.includes("enterprise-role-journey-ui")
     ),
     {
       path: readinessPath
