@@ -49,6 +49,7 @@ const requiredFiles = [
   "server/db/migrations/049_tenant_relationship_ai_generation_job_reference_index.sql",
   "server/db/migrations/050_tenant_relationship_ai_provider_credential_reference_index.sql",
   "server/db/migrations/051_enforce_tenant_relationship_integrity.sql",
+  "server/db/migrations/052_validate_operational_record_lifecycle_integrity.sql",
   "server/db/production-role-bootstrap.sql",
   "server/db/databaseReadiness.ts",
   "server/db/databaseReadiness.test.ts",
@@ -278,6 +279,10 @@ const sourceContracts = [
           "ai-operations-evidence-contract",
           "data-governance-lifecycle-contract",
           "operational-record-payload-integrity-contract",
+          "operational-record-lifecycle-integrity-contract",
+          "052_validate_operational_record_lifecycle_integrity.sql",
+          "enterprise_operational_records_identity_payload_shape_check",
+          "enterprise_operational_records_lifecycle_timestamp_check",
           "audit-log-append-only-contract",
           "core-foundation-integrity-contract",
           "tenant-relationship-integrity-contract",
@@ -326,6 +331,7 @@ const sourceContracts = [
           "operational-record-payload-digest-coverage-postgres",
           "operational-record-payload-not-null-postgres",
           "operational-record-payload-constraints-postgres",
+          "operational-record-lifecycle-integrity-postgres",
           "api-idempotency-request-hash-postgres",
           "outbox-dispatch-state-postgres",
           "webhook-event-integrity-postgres",
@@ -513,6 +519,10 @@ const sourceContracts = [
           "generated-production-readiness-report-valid",
           "generated-encrypted-backup-manifest-valid",
           "generated-restore-drill-report-valid",
+          "052_validate_operational_record_lifecycle_integrity.sql",
+          "enterprise_operational_records_identity_payload_shape_check",
+          "enterprise_operational_records_lifecycle_timestamp_check",
+          "operational-record-lifecycle-integrity-postgres",
           "migration ordering",
           "row-level-security coverage",
           "logical backup",
@@ -601,7 +611,7 @@ async function main() {
   }
 
   const migrationFiles = await listMigrationFiles();
-  const expectedLatestMigration = "051_enforce_tenant_relationship_integrity.sql";
+  const expectedLatestMigration = "052_validate_operational_record_lifecycle_integrity.sql";
   const migrationNumbers = migrationFiles.map((file) => Number(file.slice(0, 3)));
   const missingMigrationNumbers = Array.from(
     { length: Math.max(...migrationNumbers, 0) },

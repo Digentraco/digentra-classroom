@@ -249,9 +249,9 @@ The completion gate checks migration ordering, reversible migration files,
 checksum and dirty-state failure behavior, row-level-security coverage,
 production role bootstrap, CI production-role profile wiring, logical backup,
 logical restore drill, operations evidence archival, data governance lifecycle
-coverage, core foundation integrity, tenant relationship integrity,
-roster/classroom lifecycle evidence, learning delivery lifecycle evidence,
-transient data retention, critical tenant-query performance,
+coverage, operational record lifecycle integrity, core foundation integrity,
+tenant relationship integrity, roster/classroom lifecycle evidence, learning
+delivery lifecycle evidence, transient data retention, critical tenant-query performance,
 PostgreSQL read-model coverage, runtime database readiness drift coverage,
 production readiness response redaction, CI database operations evidence
 redaction, database operations evidence redaction, CI PostgreSQL service wiring,
@@ -426,8 +426,20 @@ in batches with `FOR UPDATE SKIP LOCKED`. The script reads tenant inventory
 through `DATABASE_BACKUP_URL` and updates records through tenant-scoped
 `DATABASE_URL` sessions, so forced RLS remains part of the proof. The
 `operational-record-payload-digest-coverage-postgres` live gate fails promotion
-when any operational record is still missing `payload_sha256` or has an
-unexpected `payload_integrity_version`.
+when any operational record is missing a digest or has an unexpected integrity
+version.
+
+Migration `052_validate_operational_record_lifecycle_integrity.sql` validates
+the operational evidence ledger's general lifecycle shape with
+`enterprise_operational_records_identity_payload_shape_check` and
+`enterprise_operational_records_lifecycle_timestamp_check`. The checks require
+nonblank external keys and optional text fields, object-shaped payloads,
+bounded lowercase status/severity tokens, nonnegative ordering, monotonic
+created/updated/deleted timestamps, and completed timestamps that cannot predate
+started or occurred timestamps. The
+`operational-record-lifecycle-integrity-postgres` live gate verifies both
+constraints are validated and proves malformed evidence rows are rejected in a
+rollback-only PostgreSQL transaction before promotion.
 
 Migration `026_enforce_operational_record_payload_digest_not_null.sql` is the
 contract step after that backfill proof. It validates a `payload_sha256 IS NOT

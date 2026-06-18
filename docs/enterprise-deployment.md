@@ -383,6 +383,13 @@ Production deployments must satisfy `.env.production.example`:
   `operational-record-payload-not-null-postgres` verifies that catalog state. The
   `operational-record-payload-constraints-postgres` release check requires both
   digest constraints to be PostgreSQL `convalidated=true` before promotion.
+  Migration `052_validate_operational_record_lifecycle_integrity.sql` adds
+  `enterprise_operational_records_identity_payload_shape_check` and
+  `enterprise_operational_records_lifecycle_timestamp_check`; the
+  `operational-record-lifecycle-integrity-postgres` release check proves
+  nonblank evidence identity, object payloads, bounded status/severity tokens,
+  nonnegative ordering, monotonic timestamps, and rollback-only rejection for
+  malformed operational evidence rows.
 - The hash-chain audit log is an append-only audit log in PostgreSQL. The
   `enterprise_audit_log_append_only` trigger rejects changed updates and deletes
   while permitting idempotent no-op import writes, and the

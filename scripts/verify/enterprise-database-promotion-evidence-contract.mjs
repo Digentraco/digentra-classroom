@@ -391,7 +391,8 @@ async function pushGeneratedEvidenceChecks(results) {
     "disposable-production-role-drill",
     "schema-restore-drill",
     "core-foundation-integrity-postgres",
-    "tenant-relationship-integrity-postgres"
+    "tenant-relationship-integrity-postgres",
+    "operational-record-lifecycle-integrity-postgres"
   ];
   const missingReadinessChecks = missingPassedNames(readinessReport.data?.checks, readinessChecks);
 
@@ -406,7 +407,7 @@ async function pushGeneratedEvidenceChecks(results) {
       readinessReport.data.options?.includeRestoreDrill === true &&
       readinessReport.data.options?.includeImportIdempotency === true &&
       readinessReport.data.summary?.failed === 0 &&
-      readinessReport.data.summary?.passed >= 69 &&
+      readinessReport.data.summary?.passed >= 71 &&
       missingReadinessChecks.length === 0,
     {
       missingReadinessChecks,
@@ -423,7 +424,7 @@ async function pushGeneratedEvidenceChecks(results) {
     Boolean(completionReport.data) &&
       completionReport.data.ok === true &&
       completionReport.data.summary?.failed === 0 &&
-      completionReport.data.summary?.passed >= 105,
+      completionReport.data.summary?.passed >= 106,
     {
       path: completionReport.path,
       summary: completionReport.data?.summary

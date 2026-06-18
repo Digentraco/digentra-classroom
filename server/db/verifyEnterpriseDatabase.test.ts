@@ -86,6 +86,7 @@ describe("enterprise database readiness verifier", () => {
               "operational-record-payload-digest-coverage-postgres",
               "operational-record-payload-not-null-postgres",
               "operational-record-payload-constraints-postgres",
+              "operational-record-lifecycle-integrity-postgres",
               "api-idempotency-request-hash-postgres",
               "outbox-dispatch-state-postgres",
               "webhook-event-integrity-postgres",
@@ -215,6 +216,19 @@ describe("enterprise database readiness verifier", () => {
             validatedConstraintLiveGate: "operational-record-payload-constraints-postgres"
           }),
           name: "operational-record-payload-integrity-contract",
+          status: "passed"
+        }),
+        expect.objectContaining({
+          details: expect.objectContaining({
+            constraints: expect.arrayContaining([
+              "enterprise_operational_records_identity_payload_shape_check",
+              "enterprise_operational_records_lifecycle_timestamp_check"
+            ]),
+            liveGate: "operational-record-lifecycle-integrity-postgres",
+            migration: "052_validate_operational_record_lifecycle_integrity.sql",
+            table: "enterprise_operational_records"
+          }),
+          name: "operational-record-lifecycle-integrity-contract",
           status: "passed"
         }),
         expect.objectContaining({

@@ -268,6 +268,7 @@ const databaseOperationsRunbook = {
       "operational-record-payload-digest-coverage-postgres",
       "operational-record-payload-not-null-postgres",
       "operational-record-payload-constraints-postgres",
+      "operational-record-lifecycle-integrity-postgres",
       "api-idempotency-request-hash-postgres",
       "outbox-dispatch-state-postgres",
       "webhook-event-integrity-postgres",
@@ -1156,6 +1157,92 @@ async function checkOperationalRecordPayloadIntegrityContract(
     notNullLiveGate: "operational-record-payload-not-null-postgres",
     rollbackOnlyLiveGate: "operational-record-payload-digest-postgres",
     validatedConstraintLiveGate: "operational-record-payload-constraints-postgres"
+  });
+}
+
+async function checkOperationalRecordLifecycleIntegrityContract(
+  migrations: MigrationFile[]
+): Promise<ReadinessCheck> {
+  const migrationNames = migrations.map((migration) => migration.name);
+  const combinedMigrationSql = migrations.map((migration) => migration.upSql).join("\n");
+  const [operationalRecordsSource, postgresFoundationSource, deploymentRunbookSource] =
+    await Promise.all([
+      fs.readFile(operationalRecordsPath, "utf8"),
+      fs.readFile(enterprisePostgresFoundationPath, "utf8"),
+      fs.readFile(deploymentDocPath, "utf8")
+    ]);
+  const requiredMigrationNames = [
+    "005_operational_records.sql",
+    "052_validate_operational_record_lifecycle_integrity.sql"
+  ];
+  const requiredMigrationFragments = [
+    "enterprise_operational_records_identity_payload_shape_check",
+    "btrim(external_key) <> ''",
+    "jsonb_typeof(payload) = 'object'",
+    "status ~ '^[a-z][a-z0-9_]{0,63}$'",
+    "severity ~ '^[a-z][a-z0-9_]{0,63}$'",
+    "enterprise_operational_records_lifecycle_timestamp_check",
+    "order_index >= 0",
+    "updated_at >= created_at",
+    "deleted_at >= created_at",
+    "completed_at >= started_at",
+    "completed_at >= occurred_at",
+    "VALIDATE CONSTRAINT enterprise_operational_records_identity_payload_shape_check",
+    "VALIDATE CONSTRAINT enterprise_operational_records_lifecycle_timestamp_check"
+  ];
+  const requiredSourceFragments = [
+    "statusForRecord(input.payload)",
+    "severityForRecord(input.payload)",
+    "titleForRecord(input.payload, input.externalKey)",
+    "dueAtForRecord(input.payload)",
+    "startedAtForRecord(input.payload)",
+    "completedAtForRecord(input.payload)",
+    "occurredAtForRecord(input.payload)",
+    "payload_sha256",
+    "payload_integrity_version"
+  ];
+  const requiredDocFragments = [
+    "enterprise_operational_records_identity_payload_shape_check",
+    "enterprise_operational_records_lifecycle_timestamp_check",
+    "operational-record-lifecycle-integrity-postgres",
+    "052_validate_operational_record_lifecycle_integrity.sql"
+  ];
+  const missingMigrationNames = requiredMigrationNames.filter(
+    (name) => !migrationNames.includes(name)
+  );
+  const missingMigrationFragments = requiredMigrationFragments.filter(
+    (fragment) => !combinedMigrationSql.includes(fragment)
+  );
+  const missingSourceFragments = requiredSourceFragments.filter(
+    (fragment) => !operationalRecordsSource.includes(fragment)
+  );
+  const missingDocFragments = requiredDocFragments.filter(
+    (fragment) =>
+      !postgresFoundationSource.includes(fragment) && !deploymentRunbookSource.includes(fragment)
+  );
+
+  if (
+    missingMigrationNames.length ||
+    missingMigrationFragments.length ||
+    missingSourceFragments.length ||
+    missingDocFragments.length
+  ) {
+    return failed("operational-record-lifecycle-integrity-contract", {
+      missingDocFragments,
+      missingMigrationFragments,
+      missingMigrationNames,
+      missingSourceFragments
+    });
+  }
+
+  return passed("operational-record-lifecycle-integrity-contract", {
+    constraints: [
+      "enterprise_operational_records_identity_payload_shape_check",
+      "enterprise_operational_records_lifecycle_timestamp_check"
+    ],
+    liveGate: "operational-record-lifecycle-integrity-postgres",
+    migration: "052_validate_operational_record_lifecycle_integrity.sql",
+    table: "enterprise_operational_records"
   });
 }
 
@@ -3388,6 +3475,7 @@ export async function buildStaticDatabaseReadiness(): Promise<StaticDatabaseRead
       await checkAiOperationsEvidenceContract(migrations),
       await checkDataGovernanceLifecycleContract(migrations),
       await checkOperationalRecordPayloadIntegrityContract(migrations),
+      await checkOperationalRecordLifecycleIntegrityContract(migrations),
       await checkAuditLogAppendOnlyContract(migrations),
       await checkCoreFoundationIntegrityContract(migrations),
       await checkTenantRelationshipIntegrityContract(migrations),
@@ -5466,6 +5554,271 @@ async function checkOperationalRecordPayloadConstraintsPostgres(): Promise<Readi
       convalidated: true,
       table: "enterprise_operational_records"
     });
+  });
+}
+
+const operationalRecordLifecycleIntegrityConstraintNames = [
+  "enterprise_operational_records_identity_payload_shape_check",
+  "enterprise_operational_records_lifecycle_timestamp_check"
+] as const;
+
+async function expectOperationalRecordLifecycleInvalidStateBlocked(input: {
+  client: PoolClient;
+  completedAt?: string | null;
+  createdAt?: string;
+  deletedAt?: string | null;
+  externalKey?: string;
+  name: string;
+  occurredAt?: string | null;
+  orderIndex?: number;
+  payload?: unknown;
+  relatedEntityId?: string | null;
+  relatedEntityType?: string | null;
+  severity?: string | null;
+  startedAt?: string | null;
+  status?: string | null;
+  tenantId: string;
+  title?: string | null;
+  updatedAt?: string;
+}): Promise<{ blocked: boolean; error?: string; name: string }> {
+  const savepoint = `op_lifecycle_invalid_${input.name}`;
+  await input.client.query(`SAVEPOINT ${savepoint}`);
+
+  try {
+    const payload = input.payload ?? {
+      id: input.externalKey ?? `op_lifecycle_${input.name}`,
+      status: input.status ?? "ready"
+    };
+
+    await input.client.query(
+      `
+        INSERT INTO enterprise_operational_records (
+          id, tenant_id, external_key, record_type, status, title, severity,
+          related_entity_type, related_entity_id, order_index, started_at,
+          completed_at, occurred_at, payload, payload_sha256,
+          payload_integrity_version, created_at, updated_at, deleted_at
+        )
+        VALUES (
+          $1, $2, $3, 'tenant_health', $4, $5, $6, $7, $8, $9,
+          $10::TIMESTAMPTZ, $11::TIMESTAMPTZ, $12::TIMESTAMPTZ, $13::JSONB,
+          $14, $15, $16::TIMESTAMPTZ, $17::TIMESTAMPTZ, $18::TIMESTAMPTZ
+        )
+      `,
+      [
+        randomUuid(),
+        input.tenantId,
+        input.externalKey ?? `op_lifecycle_${randomUUID()}`,
+        input.status ?? "ready",
+        input.title === undefined ? "Operational lifecycle verification" : input.title,
+        input.severity ?? "info",
+        input.relatedEntityType ?? "enterprise_verification",
+        input.relatedEntityId ?? `verification_${randomUUID()}`,
+        input.orderIndex ?? 0,
+        input.startedAt ?? null,
+        input.completedAt ?? null,
+        input.occurredAt ?? "2026-06-18T10:00:00.000Z",
+        JSON.stringify(payload),
+        operationalRecordPayloadDigest(payload),
+        operationalRecordPayloadIntegrityVersion,
+        input.createdAt ?? "2026-06-18T10:00:00.000Z",
+        input.updatedAt ?? "2026-06-18T10:00:00.000Z",
+        input.deletedAt ?? null
+      ]
+    );
+    await input.client.query(`ROLLBACK TO SAVEPOINT ${savepoint}`);
+
+    return { blocked: false, name: input.name };
+  } catch (error) {
+    const postgresErrorCode =
+      typeof error === "object" && error !== null && "code" in error
+        ? (error as { code?: string }).code
+        : undefined;
+    await input.client.query(`ROLLBACK TO SAVEPOINT ${savepoint}`);
+
+    return {
+      blocked: postgresErrorCode === "23514",
+      error: error instanceof Error ? error.message : String(error),
+      name: input.name
+    };
+  } finally {
+    await input.client.query(`RELEASE SAVEPOINT ${savepoint}`).catch(() => undefined);
+  }
+}
+
+async function checkOperationalRecordLifecycleIntegrityPostgres(): Promise<ReadinessCheck> {
+  return withPostgresClient(async (client) => {
+    await client.query("BEGIN");
+
+    try {
+      const result = await client.query<{
+        constraint_name: string;
+        constraint_type: string;
+        definition: string;
+        validated: boolean;
+      }>(
+        `
+          SELECT
+            con.conname AS constraint_name,
+            con.contype AS constraint_type,
+            pg_get_constraintdef(con.oid) AS definition,
+            con.convalidated AS validated
+          FROM pg_constraint con
+          JOIN pg_class rel ON rel.oid = con.conrelid
+          JOIN pg_namespace nsp ON nsp.oid = rel.relnamespace
+          WHERE nsp.nspname = 'public'
+            AND rel.relname = 'enterprise_operational_records'
+            AND con.conname = ANY($1::TEXT[])
+          ORDER BY con.conname
+        `,
+        [operationalRecordLifecycleIntegrityConstraintNames]
+      );
+      const rowsByName = new Map(result.rows.map((row) => [row.constraint_name, row]));
+      const missingConstraints = operationalRecordLifecycleIntegrityConstraintNames.filter(
+        (name) => !rowsByName.has(name)
+      );
+      const unvalidatedConstraints = result.rows
+        .filter((row) => row.constraint_type !== "c" || !row.validated)
+        .map((row) => ({
+          constraintName: row.constraint_name,
+          constraintType: row.constraint_type,
+          validated: row.validated
+        }));
+      const missingDefinitionFragments = [
+        {
+          constraintName: "enterprise_operational_records_identity_payload_shape_check",
+          fragment: "btrim(external_key)"
+        },
+        {
+          constraintName: "enterprise_operational_records_identity_payload_shape_check",
+          fragment: "jsonb_typeof(payload)"
+        },
+        {
+          constraintName: "enterprise_operational_records_identity_payload_shape_check",
+          fragment: "status"
+        },
+        {
+          constraintName: "enterprise_operational_records_lifecycle_timestamp_check",
+          fragment: "order_index >= 0"
+        },
+        {
+          constraintName: "enterprise_operational_records_lifecycle_timestamp_check",
+          fragment: "completed_at >= started_at"
+        }
+      ].filter((requirement) => {
+        const row = rowsByName.get(requirement.constraintName);
+
+        return !row?.definition.includes(requirement.fragment);
+      });
+
+      if (
+        missingConstraints.length ||
+        unvalidatedConstraints.length ||
+        missingDefinitionFragments.length
+      ) {
+        return failed("operational-record-lifecycle-integrity-postgres", {
+          missingConstraints,
+          missingDefinitionFragments,
+          unvalidatedConstraints
+        });
+      }
+
+      const tenant = await readVerificationTenant(client);
+
+      if (!tenant) {
+        return failed("operational-record-lifecycle-integrity-postgres", {
+          reason: "No enterprise tenant was available after state import."
+        });
+      }
+
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenant.id]);
+
+      const invalidCases = [
+        await expectOperationalRecordLifecycleInvalidStateBlocked({
+          client,
+          externalKey: "   ",
+          name: "blank_external_key",
+          tenantId: tenant.id
+        }),
+        await expectOperationalRecordLifecycleInvalidStateBlocked({
+          client,
+          name: "blank_title",
+          tenantId: tenant.id,
+          title: "   "
+        }),
+        await expectOperationalRecordLifecycleInvalidStateBlocked({
+          client,
+          name: "payload_not_object",
+          payload: [],
+          tenantId: tenant.id
+        }),
+        await expectOperationalRecordLifecycleInvalidStateBlocked({
+          client,
+          name: "status_free_form",
+          status: "needs review now",
+          tenantId: tenant.id
+        }),
+        await expectOperationalRecordLifecycleInvalidStateBlocked({
+          client,
+          name: "severity_free_form",
+          severity: "sev one",
+          tenantId: tenant.id
+        }),
+        await expectOperationalRecordLifecycleInvalidStateBlocked({
+          client,
+          name: "negative_order_index",
+          orderIndex: -1,
+          tenantId: tenant.id
+        }),
+        await expectOperationalRecordLifecycleInvalidStateBlocked({
+          client,
+          completedAt: "2026-06-18T10:59:59.000Z",
+          name: "completed_before_started",
+          startedAt: "2026-06-18T11:00:00.000Z",
+          tenantId: tenant.id
+        }),
+        await expectOperationalRecordLifecycleInvalidStateBlocked({
+          client,
+          completedAt: "2026-06-18T09:59:59.000Z",
+          name: "completed_before_occurred",
+          occurredAt: "2026-06-18T10:00:00.000Z",
+          tenantId: tenant.id
+        }),
+        await expectOperationalRecordLifecycleInvalidStateBlocked({
+          client,
+          name: "updated_before_created",
+          tenantId: tenant.id,
+          updatedAt: "2026-06-18T09:59:59.000Z"
+        }),
+        await expectOperationalRecordLifecycleInvalidStateBlocked({
+          client,
+          deletedAt: "2026-06-18T09:59:59.000Z",
+          name: "deleted_before_created",
+          tenantId: tenant.id
+        })
+      ];
+      const unblockedInvalidCases = invalidCases.filter((invalidCase) => !invalidCase.blocked);
+
+      if (unblockedInvalidCases.length) {
+        return failed("operational-record-lifecycle-integrity-postgres", {
+          invalidCases
+        });
+      }
+
+      return passed("operational-record-lifecycle-integrity-postgres", {
+        constraints: [...operationalRecordLifecycleIntegrityConstraintNames],
+        convalidated: true,
+        invalidCasesBlocked: invalidCases.map((invalidCase) => invalidCase.name),
+        rollbackOnly: true,
+        table: "enterprise_operational_records",
+        tenantExternalKey: tenant.external_key
+      });
+    } catch (error) {
+      return failed("operational-record-lifecycle-integrity-postgres", {
+        error: error instanceof Error ? error.message : String(error)
+      });
+    } finally {
+      await client.query("ROLLBACK").catch(() => undefined);
+    }
   });
 }
 
@@ -11954,6 +12307,7 @@ async function buildLiveDatabaseReadiness(
       checks.push(await checkOperationalRecordPayloadDigestCoveragePostgres());
       checks.push(await checkOperationalRecordPayloadNotNullPostgres());
       checks.push(await checkOperationalRecordPayloadConstraintsPostgres());
+      checks.push(await checkOperationalRecordLifecycleIntegrityPostgres());
       checks.push(await checkApiIdempotencyRequestHashPostgres());
       checks.push(await checkOutboxDispatchStatePostgres());
       checks.push(await checkWebhookEventIntegrityPostgres());
