@@ -63,6 +63,7 @@ const requiredFiles = [
   "server/api/readinessResponse.test.ts",
   "server/db/verifyEnterpriseDatabase.ts",
   "server/db/verifyEnterpriseDatabase.test.ts",
+  "server/db/logicalBackupSafety.test.ts",
   "server/db/logicalRestoreDrillSafety.test.ts",
   "server/enterprise/enterpriseRuntimeBackend.ts",
   "server/enterprise/enterpriseRuntimeBackend.test.ts",
@@ -112,6 +113,49 @@ const sourceContracts = [
           "\"verify:enterprise-database-promotion-evidence\": \"node scripts/verify/enterprise-database-promotion-evidence-contract.mjs\"",
           "\"verify:enterprise-db\": \"npm run db:verify && npm run verify:enterprise-database-completion\"",
           "\"verify:enterprise:postgres\": \"ENTERPRISE_STATE_BACKEND=file npm run test:unit && ENTERPRISE_STATE_BACKEND=postgres node scripts/verify/enterprise-production-readiness.mjs --include-postgres\""
+        ]
+      }
+    ]
+  },
+  {
+    file: "scripts/db/create-logical-backup.mjs",
+    title: "Logical backup manifest redacts sensitive production evidence",
+    checks: [
+      {
+        name: "logical-backup-manifest-redaction",
+        tokens: [
+          "assertLogicalBackupArtifactSafety",
+          "managedBackupArtifactDirs",
+          "restoreDrillBackupOutputDir",
+          "Production or encrypted logical backups must write artifacts under managed database backup directories.",
+          "redactLogicalBackupText",
+          "logicalBackupEvidencePath",
+          "logicalBackupDatabaseSummary",
+          "postgresUrlPattern",
+          "secretAssignmentPattern",
+          "absolutePathPattern",
+          ".map(redactLogicalBackupText)",
+          "manifestPath: logicalBackupEvidencePath(manifestPath)",
+          "pathToFileURL"
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/db/logicalBackupSafety.test.ts",
+    title: "Logical backup manifest redaction has unit coverage",
+    checks: [
+      {
+        name: "logical-backup-manifest-redaction-tests",
+        tokens: [
+          "forbids plaintext and external artifact paths in production backup mode",
+          "keeps encrypted backup artifacts under managed backup directories outside production",
+          "redacts backup URLs, credentials, and absolute paths before manifest persistence",
+          "DATABASE_BACKUP_URL=[redacted]",
+          "keeps backup evidence paths workspace-relative or external-basename only",
+          "redacts logical backup database summaries before manifest persistence",
+          "assertLogicalBackupArtifactSafety",
+          "logicalBackupDatabaseSummary"
         ]
       }
     ]

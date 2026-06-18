@@ -187,7 +187,13 @@ in normal PostgreSQL first.
 - `npm run db:verify` enforces the logical backup contract: `pg_dump` custom
   format with `--enable-row-security`, backup-role URL separation, encrypted
   AES-256-GCM output, SHA-256 manifest evidence, and a documented restore-drill
-  command.
+  command. Production and encrypted backup artifacts must be written under the
+  managed backup evidence directories (`work/database-backups` or restore-drill
+  backup staging under `work/database-restore-drills/backups`); manifests keep
+  restoreable workspace-relative file paths while redacting PostgreSQL
+  connection strings, credential assignments, local absolute paths,
+  host/user/port details, raw source database names, and `pg_dump` stderr
+  excerpts before evidence persistence.
 - `npm run db:verify` enforces the logical restore drill contract:
   `pg_restore --single-transaction`, a dedicated restore role, a disposable
   `digentra_restore_drill_*` database, restored migration/RLS evidence, and

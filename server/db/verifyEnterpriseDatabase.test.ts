@@ -129,6 +129,8 @@ describe("enterprise database readiness verifier", () => {
         }),
         expect.objectContaining({
           details: expect.objectContaining({
+            backupArtifactPathGuard: true,
+            backupManifestRedacted: true,
             backupRole: "digentra_backup",
             backupRetentionDays: 35,
             encryptedBackupRequired: true,

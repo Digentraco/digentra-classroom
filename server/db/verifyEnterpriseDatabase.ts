@@ -605,9 +605,10 @@ async function checkProductionRoleBootstrapContract(): Promise<ReadinessCheck> {
 }
 
 async function checkLogicalBackupContract(): Promise<ReadinessCheck> {
-  const [backupScriptSource, bootstrapSql, productionEnvSource, runbookSource] =
+  const [backupScriptSource, backupSafetyTestSource, bootstrapSql, productionEnvSource, runbookSource] =
     await Promise.all([
       fs.readFile(logicalBackupScriptPath, "utf8"),
+      fs.readFile(path.join(rootDir, "server", "db", "logicalBackupSafety.test.ts"), "utf8"),
       fs.readFile(productionRoleBootstrapPath, "utf8"),
       fs.readFile(productionEnvExamplePath, "utf8"),
       fs.readFile(enterprisePostgresFoundationPath, "utf8")
@@ -637,7 +638,19 @@ async function checkLogicalBackupContract(): Promise<ReadinessCheck> {
     "DATABASE_PITR_RPO_MINUTES",
     "DATABASE_PITR_RTO_MINUTES",
     "DATABASE_BACKUP_RETENTION_DAYS",
-    "DATABASE_RESTORE_DRILL_CADENCE_DAYS"
+    "DATABASE_RESTORE_DRILL_CADENCE_DAYS",
+    "assertLogicalBackupArtifactSafety",
+    "managedBackupArtifactDirs",
+    "restoreDrillBackupOutputDir",
+    "Production or encrypted logical backups must write artifacts under managed database backup directories.",
+    "redactLogicalBackupText",
+    "logicalBackupEvidencePath",
+    "logicalBackupDatabaseSummary",
+    "postgresUrlPattern",
+    "secretAssignmentPattern",
+    "absolutePathPattern",
+    ".map(redactLogicalBackupText)",
+    "manifestPath: logicalBackupEvidencePath(manifestPath)"
   ];
   const requiredSqlFragments = [
     "CREATE ROLE digentra_backup",
@@ -667,6 +680,16 @@ async function checkLogicalBackupContract(): Promise<ReadinessCheck> {
     "DATABASE_BACKUP_RETENTION_DAYS",
     "digentra_backup"
   ];
+  const requiredSafetyTestFragments = [
+    "forbids plaintext and external artifact paths in production backup mode",
+    "keeps encrypted backup artifacts under managed backup directories outside production",
+    "redacts backup URLs, credentials, and absolute paths before manifest persistence",
+    "DATABASE_BACKUP_URL=[redacted]",
+    "keeps backup evidence paths workspace-relative or external-basename only",
+    "redacts logical backup database summaries before manifest persistence",
+    "assertLogicalBackupArtifactSafety",
+    "logicalBackupDatabaseSummary"
+  ];
   const missingBackupScripts = Object.entries(backupScripts)
     .filter(([, script]) => !script.trim())
     .map(([name]) => name);
@@ -685,6 +708,9 @@ async function checkLogicalBackupContract(): Promise<ReadinessCheck> {
   const missingRunbookFragments = requiredRunbookFragments.filter(
     (fragment) => !runbookSource.includes(fragment)
   );
+  const missingSafetyTestFragments = requiredSafetyTestFragments.filter(
+    (fragment) => !backupSafetyTestSource.includes(fragment)
+  );
 
   if (
     missingBackupScripts.length ||
@@ -692,13 +718,15 @@ async function checkLogicalBackupContract(): Promise<ReadinessCheck> {
     missingScriptFragments.length ||
     missingSqlFragments.length ||
     missingEnvFragments.length ||
-    missingRunbookFragments.length
+    missingRunbookFragments.length ||
+    missingSafetyTestFragments.length
   ) {
     return failed("logical-backup-contract", {
       missingBackupScripts,
       missingEncryptedTerms,
       missingEnvFragments,
       missingRunbookFragments,
+      missingSafetyTestFragments,
       missingScriptFragments,
       missingSqlFragments
     });
@@ -706,6 +734,8 @@ async function checkLogicalBackupContract(): Promise<ReadinessCheck> {
 
   return passed("logical-backup-contract", {
     backupRole: databaseOperationsRunbook.evidence.backupRole,
+    backupArtifactPathGuard: true,
+    backupManifestRedacted: true,
     backupRetentionDays: databaseOperationsRunbook.backupRetentionDays,
     encryptedBackupRequired: true,
     logicalBackupCommand: databaseOperationsRunbook.evidence.logicalBackupCommand,

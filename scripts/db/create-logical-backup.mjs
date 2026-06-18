@@ -4,20 +4,33 @@ import fs from "node:fs/promises";
 import { pipeline } from "node:stream/promises";
 import { spawn } from "node:child_process";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 
 const rootDir = process.cwd();
 const defaultOutputDir = path.join(rootDir, "work", "database-backups");
-const productionMode = process.env.APP_ENV === "production" || process.env.NODE_ENV === "production";
+const restoreDrillBackupOutputDir = path.join(rootDir, "work", "database-restore-drills", "backups");
+const managedBackupArtifactDirs = [defaultOutputDir, restoreDrillBackupOutputDir];
+const redactedValue = "[redacted]";
+const postgresUrlPattern = /\bpostgres(?:ql)?:\/\/[^\s"',)]+/gi;
+const secretAssignmentPattern =
+  /\b((?:DATABASE(?:_[A-Z0-9]+)?_URL|DATABASE_BACKUP_ENCRYPTION_KEY|PGPASSWORD|PASSWORD|SECRET|TOKEN|API_KEY))=([^\s"',)]+)/gi;
+const absolutePathPattern = /(?:[A-Za-z]:\\|\/(?:Users|private|var\/folders|tmp|repo)\/)[^\s"',)]*/g;
+const productionMode = isProductionBackupMode();
 
-function parseArgs() {
+export function isProductionBackupMode(env = process.env) {
+  return env.APP_ENV === "production" || env.NODE_ENV === "production";
+}
+
+export function parseBackupArgs(argv = process.argv.slice(2), env = process.env) {
+  const productionBackupMode = isProductionBackupMode(env);
   const args = {
-    driver: process.env.DATABASE_BACKUP_DRIVER || "auto",
+    driver: env.DATABASE_BACKUP_DRIVER || "auto",
     keepPlaintext: false,
     outputDir: defaultOutputDir,
-    requireEncryption: productionMode
+    requireEncryption: productionBackupMode
   };
 
-  for (const arg of process.argv.slice(2)) {
+  for (const arg of argv) {
     if (arg === "--keep-plaintext") {
       args.keepPlaintext = true;
     } else if (arg === "--require-encryption") {
@@ -32,6 +45,31 @@ function parseArgs() {
   }
 
   return args;
+}
+
+function parseArgs() {
+  return parseBackupArgs();
+}
+
+function isPathInside(parentPath, childPath) {
+  const relativePath = path.relative(parentPath, childPath);
+
+  return Boolean(relativePath === "" || (!relativePath.startsWith("..") && !path.isAbsolute(relativePath)));
+}
+
+export function assertLogicalBackupArtifactSafety(args, env = process.env) {
+  if (isProductionBackupMode(env) && args.keepPlaintext) {
+    throw new Error("--keep-plaintext is not allowed in production backup mode.");
+  }
+
+  if (
+    (isProductionBackupMode(env) || args.requireEncryption) &&
+    !managedBackupArtifactDirs.some((artifactDir) => isPathInside(artifactDir, args.outputDir))
+  ) {
+    throw new Error(
+      "Production or encrypted logical backups must write artifacts under managed database backup directories."
+    );
+  }
 }
 
 function databaseUrl(options = {}) {
@@ -52,14 +90,32 @@ function databaseUrl(options = {}) {
   return value;
 }
 
-function databaseSummary(urlValue) {
+export function redactLogicalBackupText(value) {
+  return String(value ?? "")
+    .replace(secretAssignmentPattern, (_match, key) => `${key}=${redactedValue}`)
+    .replace(postgresUrlPattern, redactedValue)
+    .replace(absolutePathPattern, redactedValue);
+}
+
+export function logicalBackupEvidencePath(filePath) {
+  const resolvedPath = path.resolve(rootDir, filePath);
+  const relativePath = path.relative(rootDir, resolvedPath);
+
+  if (!relativePath || relativePath.startsWith("..") || path.isAbsolute(relativePath)) {
+    return path.join("external", path.basename(filePath)).split(path.sep).join("/");
+  }
+
+  return relativePath.split(path.sep).join("/");
+}
+
+export function logicalBackupDatabaseSummary(urlValue) {
   const parsed = new URL(urlValue);
 
   return {
-    database: parsed.pathname.replace(/^\//, ""),
-    host: parsed.hostname,
-    port: parsed.port || undefined,
-    username: decodeURIComponent(parsed.username || "")
+    database: redactedValue,
+    host: redactedValue,
+    port: parsed.port ? redactedValue : undefined,
+    username: redactedValue
   };
 }
 
@@ -276,13 +332,10 @@ async function encryptFile(inputPath, outputPath, secret) {
 async function main() {
   const args = parseArgs();
   const encryptionKey = process.env.DATABASE_BACKUP_ENCRYPTION_KEY?.trim();
+  assertLogicalBackupArtifactSafety(args);
 
   if (args.requireEncryption && !encryptionKey) {
     throw new Error("DATABASE_BACKUP_ENCRYPTION_KEY is required for encrypted logical backups.");
-  }
-
-  if (productionMode && args.keepPlaintext) {
-    throw new Error("--keep-plaintext is not allowed in production backup mode.");
   }
 
   await fs.mkdir(args.outputDir, { recursive: true });
@@ -315,12 +368,12 @@ async function main() {
     }
   }
 
-  const summary = databaseSummary(urlValue);
+  const summary = logicalBackupDatabaseSummary(urlValue);
   const manifest = {
     backupPolicy: "managed-postgres-pitr-plus-daily-logical-backup",
     command: {
       driver,
-      stderrExcerpt: stderr.split(/\r?\n/).filter(Boolean).slice(-10)
+      stderrExcerpt: stderr.split(/\r?\n/).filter(Boolean).slice(-10).map(redactLogicalBackupText)
     },
     createdAt: new Date().toISOString(),
     database: summary,
@@ -328,7 +381,7 @@ async function main() {
       dump: args.keepPlaintext || !encryptionKey
         ? {
             byteSize: dumpDigest.byteSize,
-            path: path.relative(rootDir, dumpPath),
+            path: logicalBackupEvidencePath(dumpPath),
             sha256: dumpDigest.sha256
           }
         : undefined,
@@ -336,7 +389,7 @@ async function main() {
         ? {
             byteSize: encryptedDigest.byteSize,
             encryption,
-            path: path.relative(rootDir, encryptedPath),
+            path: logicalBackupEvidencePath(encryptedPath),
             sha256: encryptedDigest.sha256
           }
         : undefined
@@ -352,9 +405,9 @@ async function main() {
     JSON.stringify(
       {
         ok: true,
-        manifestPath,
+        manifestPath: logicalBackupEvidencePath(manifestPath),
         encrypted: Boolean(encryptedDigest),
-        dumpPath: args.keepPlaintext || !encryptionKey ? dumpPath : undefined
+        dumpPath: args.keepPlaintext || !encryptionKey ? logicalBackupEvidencePath(dumpPath) : undefined
       },
       null,
       2
@@ -362,7 +415,9 @@ async function main() {
   );
 }
 
-main().catch((error) => {
-  console.error(error);
-  process.exitCode = 1;
-});
+if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+  main().catch((error) => {
+    console.error(error);
+    process.exitCode = 1;
+  });
+}
