@@ -438,6 +438,16 @@ Migration `032_validate_ai_generation_job_integrity.sql` validates
 `enterprise_ai_generation_jobs_completed_after_created_check`; the
 `ai-generation-job-integrity-postgres` live gate proves malformed AI job ledger
 rows are rejected inside a rollback-only PostgreSQL verification transaction.
+Migration `033_backfill_media_asset_checksum_integrity.sql` canonicalizes legacy
+media asset checksum strings before validation. Migration
+`034_validate_media_asset_integrity.sql` validates
+`enterprise_media_assets_identity_present_check`,
+`enterprise_media_assets_byte_size_nonnegative_check`,
+`enterprise_media_assets_checksum_sha256_check`,
+`enterprise_media_assets_metadata_object_check`, and
+`enterprise_media_assets_lifecycle_deleted_at_check`; the
+`media-asset-integrity-postgres` live gate proves malformed media asset rows are
+rejected inside a rollback-only PostgreSQL verification transaction.
 
 FAL production calls should prefer queue submission, status polling, results,
 and webhooks rather than exposing direct model calls to the frontend.

@@ -1,3 +1,4 @@
+import { createHash } from "crypto";
 import { Client } from "pg";
 import {
   assert,
@@ -10,6 +11,10 @@ import { readTenantWithRlsContext } from "./postgres-tenant-context.mjs";
 
 const quarantineReason = "Smoke quarantine before moderation review.";
 const deleteReason = "Smoke delete after retention policy evaluation.";
+
+function sha256(value) {
+  return createHash("sha256").update(String(value)).digest("hex");
+}
 
 function hasPostgresMediaStorageConfig() {
   return process.env.ENTERPRISE_STATE_BACKEND === "postgres" && Boolean(process.env.DATABASE_URL);
@@ -59,7 +64,7 @@ async function seedMediaAsset() {
           tenantId,
           userId,
           `ai/storage-smoke/${marker}.png`,
-          `sha256:${marker}`,
+          sha256(marker),
           {
             marker,
             smoke: "enterprise-ai-media-storage"

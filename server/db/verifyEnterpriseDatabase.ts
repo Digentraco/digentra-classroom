@@ -147,6 +147,12 @@ const enterprisePostgresGovernanceWritesPath = path.join(
   "enterprise",
   "enterprisePostgresGovernanceWrites.ts"
 );
+const enterpriseAiMediaStorageSmokePath = path.join(
+  rootDir,
+  "scripts",
+  "smoke",
+  "enterprise-ai-media-storage-smoke.mjs"
+);
 const aiOutboxDispatcherPath = path.join(rootDir, "server", "ai", "aiOutboxDispatcher.ts");
 const dataRetentionWorkflowPath = path.join(
   rootDir,
@@ -240,6 +246,7 @@ const databaseOperationsRunbook = {
       "ai-provider-credential-integrity-postgres",
       "ai-budget-ledger-integrity-postgres",
       "ai-generation-job-integrity-postgres",
+      "media-asset-integrity-postgres",
       "critical-tenant-query-performance-postgres"
     ],
     requiredProductionPostgresChecks: [
@@ -1937,6 +1944,114 @@ async function checkAiGenerationJobIntegrityContract(
   });
 }
 
+async function checkMediaAssetIntegrityContract(
+  migrations: MigrationFile[]
+): Promise<ReadinessCheck> {
+  const migrationNames = migrations.map((migration) => migration.name);
+  const combinedMigrationSql = migrations.map((migration) => migration.upSql).join("\n");
+  const [repositorySource, mediaStorageSmokeSource, deploymentDocSource, postgresFoundationSource] =
+    await Promise.all([
+      fs.readFile(aiJobRepositoryPath, "utf8"),
+      fs.readFile(enterpriseAiMediaStorageSmokePath, "utf8"),
+      fs.readFile(deploymentDocPath, "utf8"),
+      fs.readFile(enterprisePostgresFoundationPath, "utf8")
+    ]);
+  const requiredMigrationNames = [
+    "001_enterprise_foundation.sql",
+    "033_backfill_media_asset_checksum_integrity.sql",
+    "034_validate_media_asset_integrity.sql"
+  ];
+  const requiredMigrationFragments = [
+    "legacy-media-asset-checksum",
+    "digest(",
+    "ALTER TABLE enterprise_media_assets NO FORCE ROW LEVEL SECURITY",
+    "ALTER TABLE enterprise_media_assets FORCE ROW LEVEL SECURITY",
+    "enterprise_media_assets_identity_present_check",
+    "btrim(storage_key) <> ''",
+    "btrim(content_type) <> ''",
+    "enterprise_media_assets_byte_size_nonnegative_check",
+    "byte_size IS NULL OR byte_size >= 0",
+    "enterprise_media_assets_checksum_sha256_check",
+    "checksum IS NULL OR checksum ~ '^[a-f0-9]{64}$'",
+    "enterprise_media_assets_metadata_object_check",
+    "jsonb_typeof(metadata) = 'object'",
+    "enterprise_media_assets_lifecycle_deleted_at_check",
+    "status = 'deleted'",
+    "deleted_at IS NOT NULL",
+    "status IN ('available', 'quarantined')",
+    "deleted_at IS NULL",
+    "VALIDATE CONSTRAINT enterprise_media_assets_lifecycle_deleted_at_check"
+  ];
+  const requiredRepositoryFragments = [
+    "canonicalSha256Checksum",
+    "explicit?.match(/^[a-f0-9]{64}$/)",
+    "INSERT INTO enterprise_media_assets",
+    "storage_key, content_type, byte_size, checksum, status, metadata",
+    "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'available', $9)",
+    "checksum = EXCLUDED.checksum",
+    "status = 'available'",
+    "deleted_at = NULL",
+    "SET status = 'quarantined'",
+    "SET status = 'deleted'",
+    "deleted_at = now()"
+  ];
+  const requiredSmokeFragments = [
+    "function sha256(value)",
+    "sha256(marker)"
+  ];
+  const requiredDocFragments = [
+    "enterprise_media_assets_lifecycle_deleted_at_check",
+    "media-asset-integrity-postgres",
+    "enterprise_media_assets_checksum_sha256_check"
+  ];
+  const missingMigrationNames = requiredMigrationNames.filter(
+    (name) => !migrationNames.includes(name)
+  );
+  const missingMigrationFragments = requiredMigrationFragments.filter(
+    (fragment) => !combinedMigrationSql.includes(fragment)
+  );
+  const missingRepositoryFragments = requiredRepositoryFragments.filter(
+    (fragment) => !repositorySource.includes(fragment)
+  );
+  const missingSmokeFragments = requiredSmokeFragments.filter(
+    (fragment) => !mediaStorageSmokeSource.includes(fragment)
+  );
+  const missingDocFragments = requiredDocFragments.filter(
+    (fragment) =>
+      !deploymentDocSource.includes(fragment) && !postgresFoundationSource.includes(fragment)
+  );
+
+  if (
+    missingMigrationNames.length ||
+    missingMigrationFragments.length ||
+    missingRepositoryFragments.length ||
+    missingSmokeFragments.length ||
+    missingDocFragments.length
+  ) {
+    return failed("media-asset-integrity-contract", {
+      missingDocFragments,
+      missingMigrationFragments,
+      missingMigrationNames,
+      missingRepositoryFragments,
+      missingSmokeFragments
+    });
+  }
+
+  return passed("media-asset-integrity-contract", {
+    constraints: [
+      "enterprise_media_assets_identity_present_check",
+      "enterprise_media_assets_byte_size_nonnegative_check",
+      "enterprise_media_assets_checksum_sha256_check",
+      "enterprise_media_assets_metadata_object_check",
+      "enterprise_media_assets_lifecycle_deleted_at_check"
+    ],
+    liveGate: "media-asset-integrity-postgres",
+    migration: "034_validate_media_asset_integrity.sql",
+    prerequisiteMigration: "033_backfill_media_asset_checksum_integrity.sql",
+    table: "enterprise_media_assets"
+  });
+}
+
 function checkConcurrentIndexSafety(migrations: MigrationFile[]): ReadinessCheck {
   const concurrentIndexPattern = /\b(?:CREATE|DROP)\s+INDEX\s+CONCURRENTLY\b/gi;
   const concurrentIndexCount = (sql: string | undefined) =>
@@ -2173,6 +2288,7 @@ export async function buildStaticDatabaseReadiness(): Promise<StaticDatabaseRead
       await checkAiProviderCredentialIntegrityContract(migrations),
       await checkAiBudgetLedgerIntegrityContract(migrations),
       await checkAiGenerationJobIntegrityContract(migrations),
+      await checkMediaAssetIntegrityContract(migrations),
       checkCriticalTenantQueryPerformanceContract(migrations),
       checkConcurrentIndexSafety(migrations),
       checkRlsCoverage(migrations, tenantScopedTables),
@@ -5377,6 +5493,253 @@ async function checkAiGenerationJobIntegrityPostgres(): Promise<ReadinessCheck> 
   });
 }
 
+const mediaAssetIntegrityConstraintNames = [
+  "enterprise_media_assets_identity_present_check",
+  "enterprise_media_assets_byte_size_nonnegative_check",
+  "enterprise_media_assets_checksum_sha256_check",
+  "enterprise_media_assets_metadata_object_check",
+  "enterprise_media_assets_lifecycle_deleted_at_check"
+] as const;
+
+async function expectMediaAssetInvalidStateBlocked(input: {
+  byteSize: number | null;
+  checksum: string | null;
+  client: PoolClient;
+  contentType: string;
+  deletedAt: string | null;
+  metadata: unknown;
+  name: string;
+  status: "available" | "deleted" | "quarantined";
+  storageKey: string;
+  tenantId: string;
+}): Promise<{ blocked: boolean; error?: string; name: string }> {
+  const savepoint = `media_asset_invalid_${input.name}`;
+  await input.client.query(`SAVEPOINT ${savepoint}`);
+
+  try {
+    await input.client.query(
+      `
+        INSERT INTO enterprise_media_assets (
+          id, tenant_id, storage_provider, storage_key, content_type,
+          byte_size, checksum, status, metadata, deleted_at
+        )
+        VALUES (
+          $1, $2, 'r2', $3, $4,
+          $5, $6, $7, $8::JSONB, $9::TIMESTAMPTZ
+        )
+      `,
+      [
+        randomUuid(),
+        input.tenantId,
+        input.storageKey,
+        input.contentType,
+        input.byteSize,
+        input.checksum,
+        input.status,
+        JSON.stringify(input.metadata),
+        input.deletedAt
+      ]
+    );
+    await input.client.query(`ROLLBACK TO SAVEPOINT ${savepoint}`);
+
+    return { blocked: false, name: input.name };
+  } catch (error) {
+    const postgresErrorCode =
+      typeof error === "object" && error !== null && "code" in error
+        ? (error as { code?: string }).code
+        : undefined;
+    await input.client.query(`ROLLBACK TO SAVEPOINT ${savepoint}`);
+
+    return {
+      blocked: postgresErrorCode === "23514",
+      error: error instanceof Error ? error.message : String(error),
+      name: input.name
+    };
+  } finally {
+    await input.client.query(`RELEASE SAVEPOINT ${savepoint}`).catch(() => undefined);
+  }
+}
+
+async function checkMediaAssetIntegrityPostgres(): Promise<ReadinessCheck> {
+  return withPostgresClient(async (client) => {
+    await client.query("BEGIN");
+
+    try {
+      const result = await client.query<{
+        constraint_name: string;
+        constraint_type: string;
+        definition: string;
+        validated: boolean;
+      }>(
+        `
+          SELECT
+            con.conname AS constraint_name,
+            con.contype AS constraint_type,
+            pg_get_constraintdef(con.oid) AS definition,
+            con.convalidated AS validated
+          FROM pg_constraint con
+          JOIN pg_class rel ON rel.oid = con.conrelid
+          JOIN pg_namespace nsp ON nsp.oid = rel.relnamespace
+          WHERE nsp.nspname = 'public'
+            AND rel.relname = 'enterprise_media_assets'
+            AND con.conname = ANY($1::TEXT[])
+          ORDER BY con.conname
+        `,
+        [mediaAssetIntegrityConstraintNames]
+      );
+      const rowsByName = new Map(result.rows.map((row) => [row.constraint_name, row]));
+      const missingConstraints = mediaAssetIntegrityConstraintNames.filter(
+        (name) => !rowsByName.has(name)
+      );
+      const unvalidatedConstraints = result.rows
+        .filter((row) => row.constraint_type !== "c" || !row.validated)
+        .map((row) => ({
+          constraintName: row.constraint_name,
+          constraintType: row.constraint_type,
+          validated: row.validated
+        }));
+      const missingDefinitionFragments = [
+        {
+          constraintName: "enterprise_media_assets_identity_present_check",
+          fragment: "btrim(storage_key)"
+        },
+        {
+          constraintName: "enterprise_media_assets_byte_size_nonnegative_check",
+          fragment: "byte_size >= 0"
+        },
+        {
+          constraintName: "enterprise_media_assets_checksum_sha256_check",
+          fragment: "checksum ~"
+        },
+        {
+          constraintName: "enterprise_media_assets_metadata_object_check",
+          fragment: "jsonb_typeof(metadata)"
+        },
+        {
+          constraintName: "enterprise_media_assets_lifecycle_deleted_at_check",
+          fragment: "deleted_at IS NOT NULL"
+        }
+      ].filter((requirement) => {
+        const row = rowsByName.get(requirement.constraintName);
+
+        return !row?.definition.includes(requirement.fragment);
+      });
+
+      if (
+        missingConstraints.length ||
+        unvalidatedConstraints.length ||
+        missingDefinitionFragments.length
+      ) {
+        return failed("media-asset-integrity-postgres", {
+          missingConstraints,
+          missingDefinitionFragments,
+          unvalidatedConstraints
+        });
+      }
+
+      const tenant = await readVerificationTenant(client);
+
+      if (!tenant) {
+        return failed("media-asset-integrity-postgres", {
+          reason: "No enterprise tenant was available after state import."
+        });
+      }
+
+      const deletedAt = "2026-06-01T12:01:00.000Z";
+      const baseInvalidAssetInput = {
+        byteSize: 4096,
+        checksum: "a".repeat(64),
+        contentType: "image/png",
+        deletedAt: null,
+        metadata: {},
+        status: "available" as const,
+        storageKey: `ai/verification/${randomUUID()}.png`
+      };
+      const invalidCaseInputs: Omit<
+        Parameters<typeof expectMediaAssetInvalidStateBlocked>[0],
+        "client" | "tenantId"
+      >[] = [
+        {
+          ...baseInvalidAssetInput,
+          name: "blank_storage_key",
+          storageKey: "   "
+        },
+        {
+          ...baseInvalidAssetInput,
+          contentType: "   ",
+          name: "blank_content_type"
+        },
+        {
+          ...baseInvalidAssetInput,
+          byteSize: -1,
+          name: "negative_byte_size"
+        },
+        {
+          ...baseInvalidAssetInput,
+          checksum: "sha256:not-canonical",
+          name: "invalid_checksum"
+        },
+        {
+          ...baseInvalidAssetInput,
+          metadata: [],
+          name: "metadata_not_object"
+        },
+        {
+          ...baseInvalidAssetInput,
+          name: "deleted_without_deleted_at",
+          status: "deleted"
+        },
+        {
+          ...baseInvalidAssetInput,
+          deletedAt,
+          name: "available_with_deleted_at"
+        },
+        {
+          ...baseInvalidAssetInput,
+          deletedAt,
+          name: "quarantined_with_deleted_at",
+          status: "quarantined"
+        }
+      ];
+      const invalidCases: Awaited<
+        ReturnType<typeof expectMediaAssetInvalidStateBlocked>
+      >[] = [];
+
+      for (const invalidCaseInput of invalidCaseInputs) {
+        invalidCases.push(
+          await expectMediaAssetInvalidStateBlocked({
+            ...invalidCaseInput,
+            client,
+            tenantId: tenant.id
+          })
+        );
+      }
+      const unblockedInvalidCases = invalidCases.filter((invalidCase) => !invalidCase.blocked);
+
+      if (unblockedInvalidCases.length) {
+        return failed("media-asset-integrity-postgres", {
+          invalidCases
+        });
+      }
+
+      return passed("media-asset-integrity-postgres", {
+        constraints: [...mediaAssetIntegrityConstraintNames],
+        convalidated: true,
+        invalidCasesBlocked: invalidCases.map((invalidCase) => invalidCase.name),
+        rollbackOnly: true,
+        table: "enterprise_media_assets",
+        tenantExternalKey: tenant.external_key
+      });
+    } catch (error) {
+      return failed("media-asset-integrity-postgres", {
+        error: error instanceof Error ? error.message : String(error)
+      });
+    } finally {
+      await client.query("ROLLBACK").catch(() => undefined);
+    }
+  });
+}
+
 async function expectAuditMutationBlocked(
   client: PoolClient,
   operationName: string,
@@ -5901,6 +6264,7 @@ async function buildLiveDatabaseReadiness(
       checks.push(await checkAiProviderCredentialIntegrityPostgres());
       checks.push(await checkAiBudgetLedgerIntegrityPostgres());
       checks.push(await checkAiGenerationJobIntegrityPostgres());
+      checks.push(await checkMediaAssetIntegrityPostgres());
       checks.push(await checkCriticalTenantQueryPerformancePostgres());
       checks.push(await checkRuntimeGeneratedResourceMirror());
     }

@@ -51,6 +51,13 @@ PostgreSQL as the authoritative system of record.
   completion timestamps. Migration `032_validate_ai_generation_job_integrity.sql`
   and the `ai-generation-job-integrity-postgres` live gate prove malformed job
   rows are rejected before promotion.
+- AI media asset ledgers must keep valid storage identity, canonical SHA-256
+  checksums, JSON metadata shape, nonnegative byte sizes, and deleted timestamp
+  semantics. Migration `033_backfill_media_asset_checksum_integrity.sql`
+  canonicalizes legacy checksum strings, while
+  `034_validate_media_asset_integrity.sql` and the
+  `media-asset-integrity-postgres` live gate prove malformed media asset rows are
+  rejected before promotion.
 - AI job webhook URLs and AI outbox webhook delivery must pass the backend
   outbound integration allowlist. Production uses DNS-only
   `ENTERPRISE_INTEGRATION_ALLOWED_HOSTS`, rejects local/IP literal/non-HTTPS

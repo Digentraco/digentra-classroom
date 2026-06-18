@@ -451,6 +451,12 @@ function sha256(value: unknown): string {
   return createHash("sha256").update(JSON.stringify(value ?? null)).digest("hex");
 }
 
+function canonicalSha256Checksum(value: unknown, fallback: unknown): string {
+  const explicit = optionalString(value)?.toLowerCase();
+
+  return explicit?.match(/^[a-f0-9]{64}$/) ? explicit : sha256(fallback);
+}
+
 async function resolveTenant(
   client: PoolClient,
   tenantExternalKey: string
@@ -1223,7 +1229,7 @@ async function upsertMediaAssets(input: {
         storageKey,
         contentType,
         optionalNumber(asset.byteSize) ?? optionalNumber(asset.byte_size) ?? null,
-        optionalString(asset.checksum) ?? sha256(sourceUrl ?? asset),
+        canonicalSha256Checksum(asset.checksum, sourceUrl ?? asset),
         {
           ...asset,
           externalRequestId: input.externalRequestId,
