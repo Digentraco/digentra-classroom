@@ -229,6 +229,12 @@ Production deployments must satisfy `.env.production.example`:
   `enterprise_operational_records_payload_sha256_idx` index supports forensic
   lookup, and PostgreSQL read-model hydration rejects digest mismatches before
   returning trust, continuity, procurement, incident, or AI evidence. The
+  `db:backfill-operational-record-payload-digests` command seals existing
+  operational rows in batches before promotion; it reads tenant inventory through
+  `DATABASE_BACKUP_URL` and updates through tenant-scoped `DATABASE_URL`
+  sessions. The
+  `operational-record-payload-digest-coverage-postgres` release check requires
+  zero missing digests. The
   `operational-record-payload-constraints-postgres` release check requires both
   digest constraints to be PostgreSQL `convalidated=true` before promotion.
 - The hash-chain audit log is an append-only audit log in PostgreSQL. The

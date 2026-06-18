@@ -42,6 +42,10 @@ describe("enterprise database readiness verifier", () => {
             logicalBackupScript: "scripts/db/create-logical-backup.mjs",
             logicalRestoreDrillCommand: "npm run db:restore-drill",
             logicalRestoreDrillScript: "scripts/db/run-logical-restore-drill.mjs",
+            operationalRecordPayloadBackfillCommand:
+              "npm run db:backfill-operational-record-payload-digests",
+            operationalRecordPayloadBackfillScript:
+              "scripts/db/backfillOperationalRecordPayloadDigests.ts",
             productionGateCommand: "npm run verify:enterprise:postgres",
             encryptedRestoreDrillFlag: "--require-encrypted-backup",
             pitrEnabledEnv: "DATABASE_PITR_ENABLED",
@@ -77,6 +81,7 @@ describe("enterprise database readiness verifier", () => {
               "audit-log-append-only-postgres",
               "data-governance-lifecycle-postgres",
               "operational-record-payload-digest-postgres",
+              "operational-record-payload-digest-coverage-postgres",
               "operational-record-payload-constraints-postgres",
               "critical-tenant-query-performance-postgres"
             ]),
@@ -179,10 +184,14 @@ describe("enterprise database readiness verifier", () => {
         }),
         expect.objectContaining({
           details: expect.objectContaining({
+            backfillCommand: "npm run db:backfill-operational-record-payload-digests",
+            backfillScript: "scripts/db/backfillOperationalRecordPayloadDigests.ts",
             constraintValidationMigration: "025_validate_operational_record_payload_digest.sql",
             digestColumn: "payload_sha256",
+            failClosedOnMissingDigest: true,
             forensicIndex: "enterprise_operational_records_payload_sha256_idx",
             integrityVersion: "canonical-json-sha256-v1",
+            noMissingDigestLiveGate: "operational-record-payload-digest-coverage-postgres",
             rollbackOnlyLiveGate: "operational-record-payload-digest-postgres",
             validatedConstraintLiveGate: "operational-record-payload-constraints-postgres"
           }),

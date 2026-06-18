@@ -404,10 +404,15 @@ payload digest check constraints after the writer path is sealed. The
 `convalidated=true` before promotion.
 
 The `enterprise_operational_records_payload_sha256_idx` index is a forensic
-lookup path for duplicated or disputed evidence payloads. Existing rows are not
-bulk-backfilled in this expand migration; the release gate proves new writes and
-rollback-only verification records carry the digest without scanning the whole
-table during promotion.
+lookup path for duplicated or disputed evidence payloads. Existing rows are
+sealed with `npm run db:backfill-operational-record-payload-digests -- --apply`,
+which computes the same canonical JSON SHA-256 digest as the application writer
+in batches with `FOR UPDATE SKIP LOCKED`. The script reads tenant inventory
+through `DATABASE_BACKUP_URL` and updates records through tenant-scoped
+`DATABASE_URL` sessions, so forced RLS remains part of the proof. The
+`operational-record-payload-digest-coverage-postgres` live gate fails promotion
+when any operational record is still missing `payload_sha256` or has an
+unexpected `payload_integrity_version`.
 
 ## AI Provider Strategy
 

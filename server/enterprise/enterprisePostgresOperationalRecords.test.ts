@@ -9,6 +9,14 @@ import {
   type OperationalRecordRow
 } from "./enterprisePostgresOperationalRecords";
 
+function sealedOperationalRecord(row: Omit<OperationalRecordRow, "payload_integrity_version" | "payload_sha256">): OperationalRecordRow {
+  return {
+    ...row,
+    payload_integrity_version: operationalRecordPayloadIntegrityVersion,
+    payload_sha256: operationalRecordPayloadDigest(row.payload)
+  };
+}
+
 describe("enterprise operational PostgreSQL records", () => {
   it("counts operational collection and singleton records", () => {
     const snapshot = {
@@ -60,19 +68,17 @@ describe("enterprise operational PostgreSQL records", () => {
   it("rebuilds operational snapshot fields from persisted rows", () => {
     const notificationPayload = { id: "notification_001", status: "unread", title: "Review roster" };
     const rows: OperationalRecordRow[] = [
-      {
+      sealedOperationalRecord({
         external_key: "notification_001",
         payload: notificationPayload,
-        payload_integrity_version: operationalRecordPayloadIntegrityVersion,
-        payload_sha256: operationalRecordPayloadDigest(notificationPayload),
         record_type: "admin_notification"
-      },
-      {
+      }),
+      sealedOperationalRecord({
         external_key: "tenantHealth",
         payload: { status: "healthy", score: 96 },
         record_type: "tenant_health"
-      },
-      {
+      }),
+      sealedOperationalRecord({
         external_key: "analytics",
         payload: {
           activeStudents: 444,
@@ -84,8 +90,8 @@ describe("enterprise operational PostgreSQL records", () => {
           resourcesGeneratedThisMonth: 222
         },
         record_type: "analytics_snapshot"
-      },
-      {
+      }),
+      sealedOperationalRecord({
         external_key: "launchReadiness",
         payload: {
           blockers: 0,
@@ -97,7 +103,7 @@ describe("enterprise operational PostgreSQL records", () => {
           warnings: 1
         },
         record_type: "launch_readiness"
-      }
+      })
     ];
 
     expect(buildEnterpriseOperationalSnapshotPatch(rows)).toMatchObject({
@@ -150,6 +156,23 @@ describe("enterprise operational PostgreSQL records", () => {
     );
     expect(() => buildEnterpriseOperationalSnapshotPatch([tamperedRow])).toThrow(
       /payload digest mismatch/
+    );
+  });
+
+  it("fails closed when persisted operational records are missing payload digests", () => {
+    const unsignedRow: OperationalRecordRow = {
+      external_key: "tenantHealth",
+      payload: { score: 99, status: "healthy" },
+      payload_integrity_version: operationalRecordPayloadIntegrityVersion,
+      payload_sha256: null,
+      record_type: "tenant_health"
+    };
+
+    expect(() => assertOperationalRecordPayloadDigest(unsignedRow)).toThrow(
+      /Missing operational record payload digest/
+    );
+    expect(() => buildEnterpriseOperationalSnapshotPatch([unsignedRow])).toThrow(
+      /Missing operational record payload digest/
     );
   });
 });

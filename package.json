@@ -22,6 +22,7 @@
     "db:restore-drill": "node scripts/db/run-logical-restore-drill.mjs --create-backup",
     "db:archive-ops-evidence": "tsx scripts/db/archiveDatabaseOperationsEvidence.ts",
     "db:archive-ai-ops-evidence": "tsx scripts/db/archiveAiOperationsEvidence.ts",
+    "db:backfill-operational-record-payload-digests": "tsx scripts/db/backfillOperationalRecordPayloadDigests.ts",
     "db:prune-idempotency": "tsx scripts/db/pruneApiIdempotencyKeys.ts",
     "db:verify": "tsx server/db/verifyEnterpriseDatabase.ts",
     "db:verify:live": "tsx server/db/verifyEnterpriseDatabase.ts --require-live --apply-migrations --include-restore-drill --include-import-idempotency",

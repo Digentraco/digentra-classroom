@@ -36,6 +36,7 @@ const requiredFiles = [
   "scripts/db/run-logical-restore-drill.mjs",
   "scripts/db/archiveDatabaseOperationsEvidence.ts",
   "scripts/db/archiveAiOperationsEvidence.ts",
+  "scripts/db/backfillOperationalRecordPayloadDigests.ts",
   "scripts/db/pruneApiIdempotencyKeys.ts",
   "scripts/verify/enterprise-database-promotion-evidence-contract.mjs",
   ".github/workflows/enterprise-readiness.yml",
@@ -60,6 +61,7 @@ const sourceContracts = [
           "\"db:restore-drill\": \"node scripts/db/run-logical-restore-drill.mjs --create-backup\"",
           "\"db:archive-ops-evidence\": \"tsx scripts/db/archiveDatabaseOperationsEvidence.ts\"",
           "\"db:archive-ai-ops-evidence\": \"tsx scripts/db/archiveAiOperationsEvidence.ts\"",
+          "\"db:backfill-operational-record-payload-digests\": \"tsx scripts/db/backfillOperationalRecordPayloadDigests.ts\"",
           "\"db:prune-idempotency\": \"tsx scripts/db/pruneApiIdempotencyKeys.ts\""
         ]
       },
@@ -277,6 +279,7 @@ const sourceContracts = [
           "audit-log-append-only-postgres",
           "data-governance-lifecycle-postgres",
           "operational-record-payload-digest-postgres",
+          "operational-record-payload-digest-coverage-postgres",
           "operational-record-payload-constraints-postgres",
           "critical-tenant-query-performance-postgres"
         ]

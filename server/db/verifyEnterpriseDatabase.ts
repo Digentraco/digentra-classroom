@@ -15,7 +15,8 @@ import {
 } from "./pool";
 import {
   loadDatabaseMigrationConfig,
-  loadDatabaseRoleDrillConfig
+  loadDatabaseRoleDrillConfig,
+  loadDatabaseRuntimeConfig
 } from "./config";
 import {
   buildDatabaseObservabilitySnapshot,
@@ -173,6 +174,10 @@ const databaseOperationsRunbook = {
     apiIdempotencyPruneScript: "scripts/db/pruneApiIdempotencyKeys.ts",
     aiOperationsEvidenceCommand: "npm run db:archive-ai-ops-evidence",
     aiOperationsEvidenceScript: "scripts/db/archiveAiOperationsEvidence.ts",
+    operationalRecordPayloadBackfillCommand:
+      "npm run db:backfill-operational-record-payload-digests",
+    operationalRecordPayloadBackfillScript:
+      "scripts/db/backfillOperationalRecordPayloadDigests.ts",
     liveCommand: "npm run db:verify:live",
     logicalBackupCommand: "npm run db:backup:encrypted",
     logicalBackupScript: "scripts/db/create-logical-backup.mjs",
@@ -212,6 +217,7 @@ const databaseOperationsRunbook = {
       "audit-log-append-only-postgres",
       "data-governance-lifecycle-postgres",
       "operational-record-payload-digest-postgres",
+      "operational-record-payload-digest-coverage-postgres",
       "operational-record-payload-constraints-postgres",
       "critical-tenant-query-performance-postgres"
     ],
@@ -978,9 +984,17 @@ async function checkOperationalRecordPayloadIntegrityContract(
 ): Promise<ReadinessCheck> {
   const migrationNames = migrations.map((migration) => migration.name);
   const combinedMigrationSql = migrations.map((migration) => migration.upSql).join("\n");
-  const [operationalRecordsSource, postgresFoundationSource, deploymentRunbookSource] =
-    await Promise.all([
+  const [
+    operationalRecordsSource,
+    payloadBackfillScriptSource,
+    postgresFoundationSource,
+    deploymentRunbookSource
+  ] = await Promise.all([
       fs.readFile(operationalRecordsPath, "utf8"),
+      fs.readFile(
+        path.join(rootDir, "scripts", "db", "backfillOperationalRecordPayloadDigests.ts"),
+        "utf8"
+      ),
       fs.readFile(enterprisePostgresFoundationPath, "utf8"),
       fs.readFile(path.join(rootDir, "docs", "enterprise-deployment.md"), "utf8")
     ]);
@@ -1003,15 +1017,28 @@ async function checkOperationalRecordPayloadIntegrityContract(
     "operationalRecordPayloadDigest",
     "canonicalOperationalRecordPayload",
     "assertOperationalRecordPayloadDigest",
+    "Missing operational record payload digest",
     "payload_sha256",
     "payload_integrity_version",
     "canonical-json-sha256-v1"
   ];
+  const requiredBackfillScriptFragments = [
+    "backfillOperationalRecordPayloadDigests",
+    "payload_sha256 IS NULL",
+    "FOR UPDATE SKIP LOCKED",
+    "DATABASE_BACKUP_URL",
+    "set_config('app.tenant_id'",
+    "operationalRecordPayloadDigest",
+    "operationalRecordPayloadIntegrityVersion",
+    "--apply"
+  ];
   const requiredDocFragments = [
     "operational record payload digest",
+    "db:backfill-operational-record-payload-digests",
     "payload_sha256",
     "canonical-json-sha256-v1",
     "enterprise_operational_records_payload_sha256_idx",
+    "operational-record-payload-digest-coverage-postgres",
     "operational-record-payload-constraints-postgres"
   ];
   const missingMigrationNames = requiredMigrationNames.filter(
@@ -1023,6 +1050,9 @@ async function checkOperationalRecordPayloadIntegrityContract(
   const missingSourceFragments = requiredSourceFragments.filter(
     (fragment) => !operationalRecordsSource.includes(fragment)
   );
+  const missingBackfillScriptFragments = requiredBackfillScriptFragments.filter(
+    (fragment) => !payloadBackfillScriptSource.includes(fragment)
+  );
   const missingDocFragments = requiredDocFragments.filter(
     (fragment) =>
       !postgresFoundationSource.includes(fragment) && !deploymentRunbookSource.includes(fragment)
@@ -1031,10 +1061,12 @@ async function checkOperationalRecordPayloadIntegrityContract(
   if (
     missingMigrationNames.length ||
     missingMigrationFragments.length ||
+    missingBackfillScriptFragments.length ||
     missingSourceFragments.length ||
     missingDocFragments.length
   ) {
     return failed("operational-record-payload-integrity-contract", {
+      missingBackfillScriptFragments,
       missingDocFragments,
       missingMigrationFragments,
       missingMigrationNames,
@@ -1043,10 +1075,14 @@ async function checkOperationalRecordPayloadIntegrityContract(
   }
 
   return passed("operational-record-payload-integrity-contract", {
+    backfillCommand: databaseOperationsRunbook.evidence.operationalRecordPayloadBackfillCommand,
+    backfillScript: databaseOperationsRunbook.evidence.operationalRecordPayloadBackfillScript,
     constraintValidationMigration: "025_validate_operational_record_payload_digest.sql",
     digestColumn: "payload_sha256",
+    failClosedOnMissingDigest: true,
     forensicIndex: "enterprise_operational_records_payload_sha256_idx",
     integrityVersion: operationalRecordPayloadIntegrityVersion,
+    noMissingDigestLiveGate: "operational-record-payload-digest-coverage-postgres",
     rollbackOnlyLiveGate: "operational-record-payload-digest-postgres",
     validatedConstraintLiveGate: "operational-record-payload-constraints-postgres"
   });
@@ -1184,6 +1220,7 @@ async function checkDatabaseOperationsRunbook(
     databaseOperationsRunbook.evidence.liveCommand,
     databaseOperationsRunbook.evidence.logicalBackupCommand,
     databaseOperationsRunbook.evidence.logicalRestoreDrillCommand,
+    databaseOperationsRunbook.evidence.operationalRecordPayloadBackfillCommand,
     databaseOperationsRunbook.evidence.productionGateCommand
   ].filter((command) => {
     const scriptName = command.replace("npm run ", "");
@@ -1278,6 +1315,10 @@ async function checkDatabaseOperationsRunbook(
       databaseOperationsRunbook.evidence.aiOperationsEvidenceCommand,
     aiOperationsEvidenceScript:
       databaseOperationsRunbook.evidence.aiOperationsEvidenceScript,
+    operationalRecordPayloadBackfillCommand:
+      databaseOperationsRunbook.evidence.operationalRecordPayloadBackfillCommand,
+    operationalRecordPayloadBackfillScript:
+      databaseOperationsRunbook.evidence.operationalRecordPayloadBackfillScript,
     backupPolicy: databaseOperationsRunbook.backupPolicy,
     backupRole: databaseOperationsRunbook.evidence.backupRole,
     backupRetentionDays: databaseOperationsRunbook.backupRetentionDays,
@@ -2079,6 +2120,34 @@ function roleDrillConnectionSource(): "DATABASE_ROLE_DRILL_URL" | "DATABASE_URL"
   return process.env.DATABASE_ROLE_DRILL_URL?.trim()
     ? "DATABASE_ROLE_DRILL_URL"
     : "DATABASE_URL";
+}
+
+function backupConnectionSource(): "DATABASE_BACKUP_URL" | "DATABASE_URL" {
+  return process.env.DATABASE_BACKUP_URL?.trim() ? "DATABASE_BACKUP_URL" : "DATABASE_URL";
+}
+
+async function withBackupPostgresClient<T>(
+  callback: (client: PoolClient) => Promise<T>
+): Promise<T> {
+  if (!process.env.DATABASE_BACKUP_URL?.trim()) {
+    return withPostgresClient(callback);
+  }
+
+  const pool = createPostgresPool(
+    loadDatabaseRuntimeConfig({
+      ...process.env,
+      DATABASE_URL: process.env.DATABASE_BACKUP_URL.trim(),
+      DB_APPLICATION_NAME: process.env.DB_APPLICATION_NAME?.trim()
+        ? `${process.env.DB_APPLICATION_NAME.trim()}-backup-inventory`
+        : "digentra-classroom-api-backup-inventory"
+    })
+  );
+
+  try {
+    return await withPostgresClient(callback, pool);
+  } finally {
+    await pool.end();
+  }
 }
 
 async function withRoleDrillPostgresClient<T>(
@@ -3397,6 +3466,127 @@ async function checkOperationalRecordPayloadDigestPostgres(): Promise<ReadinessC
   });
 }
 
+async function checkOperationalRecordPayloadDigestCoveragePostgres(): Promise<ReadinessCheck> {
+  const tenants = await withBackupPostgresClient(async (client) => {
+    const result = await client.query<{
+      external_key: string;
+      id: string;
+    }>(
+      `
+        SELECT id, external_key
+        FROM enterprise_tenants
+        WHERE deleted_at IS NULL
+        ORDER BY external_key ASC
+      `
+    );
+
+    return result.rows;
+  });
+
+  if (!tenants.length) {
+    return failed("operational-record-payload-digest-coverage-postgres", {
+      connectionSource: backupConnectionSource(),
+      reason: "No tenants were visible to the backup inventory connection."
+    });
+  }
+
+  return withPostgresClient(async (client) => {
+    let badVersionRecords = 0;
+    let missingDigestRecords = 0;
+    let totalRecords = 0;
+    const missingByRecordType = new Map<string, { missingDigest: number; total: number }>();
+
+    try {
+      for (const tenant of tenants) {
+        await client.query("SELECT set_config('app.tenant_id', $1, false)", [tenant.id]);
+        const coverageResult = await client.query<{
+          bad_version_count: string;
+          missing_digest_count: string;
+          total_count: string;
+        }>(
+          `
+            SELECT
+              COUNT(*)::TEXT AS total_count,
+              COUNT(*) FILTER (WHERE payload_sha256 IS NULL)::TEXT AS missing_digest_count,
+              COUNT(*) FILTER (
+                WHERE payload_integrity_version IS DISTINCT FROM $1
+              )::TEXT AS bad_version_count
+            FROM enterprise_operational_records
+            WHERE tenant_id = $2
+          `,
+          [operationalRecordPayloadIntegrityVersion, tenant.id]
+        );
+        const coverage = coverageResult.rows[0];
+
+        badVersionRecords += Number.parseInt(coverage?.bad_version_count ?? "0", 10) || 0;
+        missingDigestRecords += Number.parseInt(coverage?.missing_digest_count ?? "0", 10) || 0;
+        totalRecords += Number.parseInt(coverage?.total_count ?? "0", 10) || 0;
+
+        const tenantMissingRecordTypes = await client.query<{
+          missing_digest_count: string;
+          record_type: string;
+          total_count: string;
+        }>(
+        `
+          SELECT
+            record_type,
+            COUNT(*)::TEXT AS total_count,
+            COUNT(*) FILTER (WHERE payload_sha256 IS NULL)::TEXT AS missing_digest_count
+          FROM enterprise_operational_records
+          WHERE tenant_id = $1
+          GROUP BY record_type
+          HAVING COUNT(*) FILTER (WHERE payload_sha256 IS NULL) > 0
+          ORDER BY COUNT(*) FILTER (WHERE payload_sha256 IS NULL) DESC, record_type ASC
+        `,
+          [tenant.id]
+        );
+
+        for (const row of tenantMissingRecordTypes.rows) {
+          const current = missingByRecordType.get(row.record_type) ?? {
+            missingDigest: 0,
+            total: 0
+          };
+
+          current.missingDigest += Number.parseInt(row.missing_digest_count, 10) || 0;
+          current.total += Number.parseInt(row.total_count, 10) || 0;
+          missingByRecordType.set(row.record_type, current);
+        }
+      }
+
+      if (missingDigestRecords || badVersionRecords) {
+        return failed("operational-record-payload-digest-coverage-postgres", {
+          badVersionRecords,
+          backfillCommand:
+            databaseOperationsRunbook.evidence.operationalRecordPayloadBackfillCommand,
+          connectionSource: backupConnectionSource(),
+          integrityVersion: operationalRecordPayloadIntegrityVersion,
+          missingDigestRecords,
+          tenantCount: tenants.length,
+          topMissingRecordTypes: [...missingByRecordType.entries()]
+            .map(([recordType, coverage]) => ({
+              recordType,
+              ...coverage
+            }))
+            .sort((left, right) => right.missingDigest - left.missingDigest)
+            .slice(0, 10),
+          totalRecords
+        });
+      }
+
+      return passed("operational-record-payload-digest-coverage-postgres", {
+        badVersionRecords,
+        connectionSource: backupConnectionSource(),
+        integrityVersion: operationalRecordPayloadIntegrityVersion,
+        missingDigestRecords,
+        tenantCount: tenants.length,
+        totalRecords
+      });
+    } finally {
+      await client.query("SELECT set_config('app.tenant_id', '', false)").catch(() => undefined);
+    }
+  });
+}
+
 const operationalRecordPayloadConstraintNames = [
   "enterprise_operational_records_payload_sha256_check",
   "enterprise_operational_records_payload_integrity_version_check"
@@ -3959,6 +4149,7 @@ async function buildLiveDatabaseReadiness(
       checks.push(await checkAuditLogAppendOnlyPostgres());
       checks.push(await checkLiveDataGovernanceLifecyclePostgres());
       checks.push(await checkOperationalRecordPayloadDigestPostgres());
+      checks.push(await checkOperationalRecordPayloadDigestCoveragePostgres());
       checks.push(await checkOperationalRecordPayloadConstraintsPostgres());
       checks.push(await checkCriticalTenantQueryPerformancePostgres());
       checks.push(await checkRuntimeGeneratedResourceMirror());

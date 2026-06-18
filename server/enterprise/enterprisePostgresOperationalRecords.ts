@@ -161,8 +161,16 @@ export function assertOperationalRecordPayloadDigest(row: OperationalRecordRow):
     );
   }
 
+  if (!row.payload_integrity_version) {
+    throw new Error(
+      `Missing operational record payload integrity version for ${row.record_type}/${row.external_key}.`
+    );
+  }
+
   if (!row.payload_sha256) {
-    return;
+    throw new Error(
+      `Missing operational record payload digest for ${row.record_type}/${row.external_key}.`
+    );
   }
 
   const actualDigest = operationalRecordPayloadDigest(row.payload);
