@@ -67,6 +67,7 @@ protocol before selecting the next enterprise slice:
 
 | Commit / slice | Area | Enterprise control added |
 | --- | --- | --- |
+| `d224b02` | Database read tenant authority | Moved PostgreSQL read-model tenant selection to server-side `ENTERPRISE_RUNTIME_TENANT_ID` or the authoritative base snapshot, removed trust in public frontend tenant envs for database row selection, added fail-closed tenant-key validation, env contract coverage, and database completion forbidden-token coverage. |
 | `bf8c37d` | Database projection atomicity runbook | Recorded the PostgreSQL projection atomicity runbook guidance so cold-context resumes preserve the single-transaction projection rule alongside the security baseline ledger. |
 | `c641964` | Database projection atomicity | Made nested PostgreSQL transaction helpers reuse the active transaction client and wrapped composite identity, governance, learning, generated-resource, and operational projections as one unit of work so failed downstream writes roll back instead of leaving partial read models; added unit and completion-contract coverage. |
 | `ecceea2` | Database authority completion contract | Extended the database completion gate so PostgreSQL authority is proven end-to-end: runtime production guard coverage, file-state store guard coverage, unit tests for both, and documentation that mirror paths are only transition import/sync bridges rather than a production source of truth. |
