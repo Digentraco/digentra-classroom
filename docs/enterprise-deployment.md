@@ -234,7 +234,10 @@ Production deployments must satisfy `.env.production.example`:
   `DATABASE_BACKUP_URL` and updates through tenant-scoped `DATABASE_URL`
   sessions. The
   `operational-record-payload-digest-coverage-postgres` release check requires
-  zero missing digests. The
+  zero missing digests. Migration
+  `026_enforce_operational_record_payload_digest_not_null.sql` then makes
+  `payload_sha256` a `NOT NULL` column, and
+  `operational-record-payload-not-null-postgres` verifies that catalog state. The
   `operational-record-payload-constraints-postgres` release check requires both
   digest constraints to be PostgreSQL `convalidated=true` before promotion.
 - The hash-chain audit log is an append-only audit log in PostgreSQL. The

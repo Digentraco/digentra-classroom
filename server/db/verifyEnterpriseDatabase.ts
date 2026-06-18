@@ -218,6 +218,7 @@ const databaseOperationsRunbook = {
       "data-governance-lifecycle-postgres",
       "operational-record-payload-digest-postgres",
       "operational-record-payload-digest-coverage-postgres",
+      "operational-record-payload-not-null-postgres",
       "operational-record-payload-constraints-postgres",
       "critical-tenant-query-performance-postgres"
     ],
@@ -1001,16 +1002,20 @@ async function checkOperationalRecordPayloadIntegrityContract(
   const requiredMigrationNames = [
     "022_operational_record_payload_digest.sql",
     "023_operational_record_payload_digest_index.sql",
-    "025_validate_operational_record_payload_digest.sql"
+    "025_validate_operational_record_payload_digest.sql",
+    "026_enforce_operational_record_payload_digest_not_null.sql"
   ];
   const requiredMigrationFragments = [
     "ADD COLUMN IF NOT EXISTS payload_sha256 TEXT",
     "payload_integrity_version TEXT NOT NULL DEFAULT 'canonical-json-sha256-v1'",
     "enterprise_operational_records_payload_sha256_check",
     "enterprise_operational_records_payload_integrity_version_check",
+    "enterprise_operational_records_payload_sha256_not_null",
     "NOT VALID",
     "VALIDATE CONSTRAINT enterprise_operational_records_payload_sha256_check",
     "VALIDATE CONSTRAINT enterprise_operational_records_payload_integrity_version_check",
+    "VALIDATE CONSTRAINT enterprise_operational_records_payload_sha256_not_null",
+    "ALTER COLUMN payload_sha256 SET NOT NULL",
     "CREATE INDEX CONCURRENTLY IF NOT EXISTS enterprise_operational_records_payload_sha256_idx"
   ];
   const requiredSourceFragments = [
@@ -1038,7 +1043,9 @@ async function checkOperationalRecordPayloadIntegrityContract(
     "payload_sha256",
     "canonical-json-sha256-v1",
     "enterprise_operational_records_payload_sha256_idx",
+    "026_enforce_operational_record_payload_digest_not_null.sql",
     "operational-record-payload-digest-coverage-postgres",
+    "operational-record-payload-not-null-postgres",
     "operational-record-payload-constraints-postgres"
   ];
   const missingMigrationNames = requiredMigrationNames.filter(
@@ -1082,7 +1089,9 @@ async function checkOperationalRecordPayloadIntegrityContract(
     failClosedOnMissingDigest: true,
     forensicIndex: "enterprise_operational_records_payload_sha256_idx",
     integrityVersion: operationalRecordPayloadIntegrityVersion,
+    notNullMigration: "026_enforce_operational_record_payload_digest_not_null.sql",
     noMissingDigestLiveGate: "operational-record-payload-digest-coverage-postgres",
+    notNullLiveGate: "operational-record-payload-not-null-postgres",
     rollbackOnlyLiveGate: "operational-record-payload-digest-postgres",
     validatedConstraintLiveGate: "operational-record-payload-constraints-postgres"
   });
@@ -3277,16 +3286,18 @@ async function checkLiveDataGovernanceLifecyclePostgres(): Promise<ReadinessChec
       });
 
       for (const [index, record] of records.entries()) {
+        const payloadSha256 = operationalRecordPayloadDigest(record.payload);
+
         await client.query(
           `
             INSERT INTO enterprise_operational_records (
               id, tenant_id, external_key, record_type, status, title,
-              order_index, completed_at, occurred_at, payload, created_at,
-              updated_at, deleted_at
+              order_index, completed_at, occurred_at, payload, payload_sha256,
+              payload_integrity_version, created_at, updated_at, deleted_at
             )
             VALUES (
               $1, $2, $3, $4, $5, $6, $7, $8::TIMESTAMPTZ, $9::TIMESTAMPTZ,
-              $10::JSONB, now(), now(), NULL
+              $10::JSONB, $11, $12, now(), now(), NULL
             )
           `,
           [
@@ -3299,7 +3310,9 @@ async function checkLiveDataGovernanceLifecyclePostgres(): Promise<ReadinessChec
             index,
             record.completedAt,
             record.occurredAt,
-            JSON.stringify(record.payload)
+            JSON.stringify(record.payload),
+            payloadSha256,
+            operationalRecordPayloadIntegrityVersion
           ]
         );
       }
@@ -3587,9 +3600,55 @@ async function checkOperationalRecordPayloadDigestCoveragePostgres(): Promise<Re
   });
 }
 
+async function checkOperationalRecordPayloadNotNullPostgres(): Promise<ReadinessCheck> {
+  return withPostgresClient(async (client) => {
+    const result = await client.query<{
+      attnotnull: boolean;
+      is_nullable: string;
+    }>(
+      `
+        SELECT
+          attr.attnotnull,
+          col.is_nullable
+        FROM pg_attribute attr
+        JOIN pg_class rel ON rel.oid = attr.attrelid
+        JOIN pg_namespace nsp ON nsp.oid = rel.relnamespace
+        JOIN information_schema.columns col
+          ON col.table_schema = nsp.nspname
+         AND col.table_name = rel.relname
+         AND col.column_name = attr.attname
+        WHERE nsp.nspname = 'public'
+          AND rel.relname = 'enterprise_operational_records'
+          AND attr.attname = 'payload_sha256'
+          AND attr.attnum > 0
+          AND NOT attr.attisdropped
+        LIMIT 1
+      `
+    );
+    const column = result.rows[0];
+
+    if (!column || !column.attnotnull || column.is_nullable !== "NO") {
+      return failed("operational-record-payload-not-null-postgres", {
+        attnotnull: column?.attnotnull ?? false,
+        column: "payload_sha256",
+        isNullable: column?.is_nullable ?? "missing",
+        table: "enterprise_operational_records"
+      });
+    }
+
+    return passed("operational-record-payload-not-null-postgres", {
+      attnotnull: true,
+      column: "payload_sha256",
+      isNullable: "NO",
+      table: "enterprise_operational_records"
+    });
+  });
+}
+
 const operationalRecordPayloadConstraintNames = [
   "enterprise_operational_records_payload_sha256_check",
-  "enterprise_operational_records_payload_integrity_version_check"
+  "enterprise_operational_records_payload_integrity_version_check",
+  "enterprise_operational_records_payload_sha256_not_null"
 ] as const;
 
 async function checkOperationalRecordPayloadConstraintsPostgres(): Promise<ReadinessCheck> {
@@ -3628,6 +3687,10 @@ async function checkOperationalRecordPayloadConstraintsPostgres(): Promise<Readi
         validated: row.validated
       }));
     const missingDefinitionFragments = [
+      {
+        constraintName: "enterprise_operational_records_payload_sha256_not_null",
+        fragment: "payload_sha256 IS NOT NULL"
+      },
       {
         constraintName: "enterprise_operational_records_payload_sha256_check",
         fragment: "payload_sha256"
@@ -3871,38 +3934,67 @@ async function prepareCriticalTenantQueryPerformanceFixtures(
     `,
     [tenant.id, suffix]
   );
+
+  const operationalRecordFixtures = Array.from({ length: 1800 }, (_, index) => {
+    const series = index + 1;
+    const externalKey = `perf_data_governance_record_${suffix}_${series}`;
+    const payload = {
+      createdAt: new Date().toISOString(),
+      id: externalKey,
+      status: "completed",
+      tenantId: tenant.externalKey
+    };
+
+    return {
+      external_key: externalKey,
+      payload,
+      payload_sha256: operationalRecordPayloadDigest(payload),
+      record_type:
+        series % 3 === 0
+          ? "data_export"
+          : series % 3 === 1
+            ? "data_retention_run"
+            : "data_subject_request",
+      series
+    };
+  });
+
   await client.query(
     `
+      WITH fixture_rows AS (
+        SELECT *
+        FROM jsonb_to_recordset($1::JSONB) AS fixture(
+          series INTEGER,
+          external_key TEXT,
+          record_type TEXT,
+          payload JSONB,
+          payload_sha256 TEXT
+        )
+      )
       INSERT INTO enterprise_operational_records (
         id, tenant_id, external_key, record_type, status, title, order_index,
-        completed_at, occurred_at, payload, created_at, updated_at, deleted_at
+        completed_at, occurred_at, payload, payload_sha256,
+        payload_integrity_version, created_at, updated_at, deleted_at
       )
       SELECT
         gen_random_uuid(),
-        $1::UUID,
-        'perf_data_governance_record_' || $2::TEXT || '_' || series::TEXT,
-        CASE (series % 3)
-          WHEN 0 THEN 'data_export'
-          WHEN 1 THEN 'data_retention_run'
-          ELSE 'data_subject_request'
-        END,
+        $2::UUID,
+        fixture.external_key,
+        fixture.record_type,
         'completed',
         'Performance data governance record ' || series::TEXT,
         series,
         now() - (series || ' minutes')::INTERVAL,
         now() - (series || ' minutes')::INTERVAL,
-        jsonb_build_object(
-          'id', 'perf_data_governance_record_' || $2::TEXT || '_' || series::TEXT,
-          'tenantId', $3::TEXT,
-          'status', 'completed',
-          'createdAt', now()::TEXT
-        ),
+        fixture.payload,
+        fixture.payload_sha256,
+        $3,
         now() - (series || ' minutes')::INTERVAL,
         now(),
         CASE WHEN series % 50 = 0 THEN now() ELSE NULL END
-      FROM generate_series(1, 1800) AS series
+      FROM fixture_rows AS fixture
     `,
-    [tenant.id, suffix, tenant.externalKey]
+    [JSON.stringify(operationalRecordFixtures), tenant.id, operationalRecordPayloadIntegrityVersion]
   );
 
   await client.query("ANALYZE enterprise_assignments");
@@ -4150,6 +4242,7 @@ async function buildLiveDatabaseReadiness(
       checks.push(await checkLiveDataGovernanceLifecyclePostgres());
       checks.push(await checkOperationalRecordPayloadDigestPostgres());
       checks.push(await checkOperationalRecordPayloadDigestCoveragePostgres());
+      checks.push(await checkOperationalRecordPayloadNotNullPostgres());
       checks.push(await checkOperationalRecordPayloadConstraintsPostgres());
       checks.push(await checkCriticalTenantQueryPerformancePostgres());
       checks.push(await checkRuntimeGeneratedResourceMirror());

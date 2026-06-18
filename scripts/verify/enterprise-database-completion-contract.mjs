@@ -23,6 +23,7 @@ const requiredFiles = [
   "server/db/migrations/023_operational_record_payload_digest_index.sql",
   "server/db/migrations/024_audit_log_append_only.sql",
   "server/db/migrations/025_validate_operational_record_payload_digest.sql",
+  "server/db/migrations/026_enforce_operational_record_payload_digest_not_null.sql",
   "server/db/production-role-bootstrap.sql",
   "server/db/databaseReadiness.ts",
   "server/db/databaseReadiness.test.ts",
@@ -280,6 +281,7 @@ const sourceContracts = [
           "data-governance-lifecycle-postgres",
           "operational-record-payload-digest-postgres",
           "operational-record-payload-digest-coverage-postgres",
+          "operational-record-payload-not-null-postgres",
           "operational-record-payload-constraints-postgres",
           "critical-tenant-query-performance-postgres"
         ]
@@ -535,7 +537,7 @@ async function main() {
   }
 
   const migrationFiles = await listMigrationFiles();
-  const expectedLatestMigration = "025_validate_operational_record_payload_digest.sql";
+  const expectedLatestMigration = "026_enforce_operational_record_payload_digest_not_null.sql";
   const migrationNumbers = migrationFiles.map((file) => Number(file.slice(0, 3)));
   const missingMigrationNumbers = Array.from(
     { length: Math.max(...migrationNumbers, 0) },
@@ -546,7 +548,7 @@ async function main() {
     results,
     "database-migration-sequence-complete",
     "Database migrations are sequential through the latest enterprise data-plane gate",
-      migrationFiles.length >= 25 &&
+      migrationFiles.length >= 26 &&
       migrationFiles.at(-1) === expectedLatestMigration &&
       missingMigrationNumbers.length === 0,
     {

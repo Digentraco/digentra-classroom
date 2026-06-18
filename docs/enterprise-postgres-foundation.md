@@ -414,6 +414,12 @@ through `DATABASE_BACKUP_URL` and updates records through tenant-scoped
 when any operational record is still missing `payload_sha256` or has an
 unexpected `payload_integrity_version`.
 
+Migration `026_enforce_operational_record_payload_digest_not_null.sql` is the
+contract step after that backfill proof. It validates a `payload_sha256 IS NOT
+NULL` check constraint before setting the column itself to `NOT NULL`, and the
+`operational-record-payload-not-null-postgres` live gate reads PostgreSQL catalog
+metadata to prove `payload_sha256` cannot return to nullable evidence storage.
+
 ## AI Provider Strategy
 
 OpenAI remains the default text provider for structured educational generation.

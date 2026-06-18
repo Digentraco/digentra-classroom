@@ -82,6 +82,7 @@ describe("enterprise database readiness verifier", () => {
               "data-governance-lifecycle-postgres",
               "operational-record-payload-digest-postgres",
               "operational-record-payload-digest-coverage-postgres",
+              "operational-record-payload-not-null-postgres",
               "operational-record-payload-constraints-postgres",
               "critical-tenant-query-performance-postgres"
             ]),
@@ -191,7 +192,9 @@ describe("enterprise database readiness verifier", () => {
             failClosedOnMissingDigest: true,
             forensicIndex: "enterprise_operational_records_payload_sha256_idx",
             integrityVersion: "canonical-json-sha256-v1",
+            notNullMigration: "026_enforce_operational_record_payload_digest_not_null.sql",
             noMissingDigestLiveGate: "operational-record-payload-digest-coverage-postgres",
+            notNullLiveGate: "operational-record-payload-not-null-postgres",
             rollbackOnlyLiveGate: "operational-record-payload-digest-postgres",
             validatedConstraintLiveGate: "operational-record-payload-constraints-postgres"
           }),
