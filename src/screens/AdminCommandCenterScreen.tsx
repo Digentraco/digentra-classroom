@@ -57,6 +57,11 @@ import {
   workOrderTone
 } from "./adminCommandCenterViewModel";
 
+interface FailedAdminAction {
+  label: string;
+  retry: () => void;
+}
+
 export function AdminCommandCenterScreen() {
   const { width } = useWindowDimensions();
   const isCompactLayout = width < 640;
@@ -134,6 +139,7 @@ export function AdminCommandCenterScreen() {
   const [workOrderFilter, setWorkOrderFilter] = useState<WorkOrderFilter>("visible");
   const [exportFormat, setExportFormat] = useState<EnterpriseReportFormat>("json");
   const [localError, setLocalError] = useState<string>();
+  const [failedAction, setFailedAction] = useState<FailedAdminAction>();
   const [successMessage, setSuccessMessage] = useState<string>();
   const [renderNow] = useState(() => Date.now());
   useEnterpriseHydration();
@@ -177,6 +183,60 @@ export function AdminCommandCenterScreen() {
     loadTrustEvidencePacket,
     loadUsageReport
   ]);
+
+  function clearAdminMessageState() {
+    clearError();
+    setFailedAction(undefined);
+    setLocalError(undefined);
+    setSuccessMessage(undefined);
+  }
+
+  function adminActionErrorMessage(error: unknown, fallback: string) {
+    return error instanceof Error ? error.message : fallback;
+  }
+
+  async function runAdminMutation(
+    label: string,
+    fallbackMessage: string,
+    action: () => Promise<string>
+  ) {
+    clearAdminMessageState();
+
+    try {
+      const message = await action();
+      setSuccessMessage(message);
+    } catch (error) {
+      setLocalError(adminActionErrorMessage(error, fallbackMessage));
+      setFailedAction({
+        label,
+        retry: () => {
+          void runAdminMutation(label, fallbackMessage, action);
+        }
+      });
+    }
+  }
+
+  function refreshAdminCommandCenterReadModels() {
+    clearAdminMessageState();
+    void loadAuditLog();
+    void loadAuditIntegrity();
+    void loadUsageReport();
+    void loadRiskRegister();
+    void loadServiceHealth();
+    void loadContinuity();
+    void loadLegalPrivacy();
+    void loadSupportSla();
+    void loadAccessibility();
+    void loadProcurementReadiness();
+    void loadRenewalEvidencePacket();
+    void loadLaunchEvidencePacket();
+    void loadTrustEvidencePacket();
+    void loadIncidentQueue();
+    void loadLaunchWorkOrderQueue();
+    void loadReviewTaskQueue();
+    void loadLmsSyncQueue();
+    void loadAiSafetySummary();
+  }
 
   const activeNotifications = snapshot.adminNotifications.filter(
     (notification) => notification.status !== "resolved"
@@ -561,75 +621,67 @@ export function AdminCommandCenterScreen() {
   }
 
   async function exportRenewalEvidenceReport() {
-    clearError();
-    setLocalError(undefined);
-    setSuccessMessage(undefined);
-
-    try {
+    await runAdminMutation(
+      "Export renewal evidence",
+      "Renewal evidence export failed.",
+      async () => {
       await createReportExport({
         reportType: "renewal_evidence",
         format: exportFormat,
         periodStart: usageReport?.periodStart,
         periodEnd: usageReport?.periodEnd
       });
-      setSuccessMessage("Renewal evidence export was created with enterprise risk evidence.");
-    } catch (error) {
-      setLocalError(error instanceof Error ? error.message : "Renewal evidence export failed.");
-    }
+        return "Renewal evidence export was created with enterprise risk evidence.";
+      }
+    );
   }
 
   async function exportTrustEvidenceReport() {
-    clearError();
-    setLocalError(undefined);
-    setSuccessMessage(undefined);
-
-    try {
+    await runAdminMutation(
+      "Export trust evidence",
+      "Trust evidence export failed.",
+      async () => {
       await createReportExport({
         reportType: "trust_evidence",
         format: exportFormat,
         periodStart: usageReport?.periodStart,
         periodEnd: usageReport?.periodEnd
       });
-      setSuccessMessage("Trust evidence bundle export was created.");
-    } catch (error) {
-      setLocalError(error instanceof Error ? error.message : "Trust evidence export failed.");
-    }
+        return "Trust evidence bundle export was created.";
+      }
+    );
   }
 
   async function exportProcurementReadinessReport() {
-    clearError();
-    setLocalError(undefined);
-    setSuccessMessage(undefined);
-
-    try {
+    await runAdminMutation(
+      "Export procurement packet",
+      "Procurement readiness export failed.",
+      async () => {
       await createReportExport({
         reportType: "procurement_readiness",
         format: exportFormat,
         periodStart: usageReport?.periodStart,
         periodEnd: usageReport?.periodEnd
       });
-      setSuccessMessage("Procurement readiness packet export was created.");
-    } catch (error) {
-      setLocalError(error instanceof Error ? error.message : "Procurement readiness export failed.");
-    }
+        return "Procurement readiness packet export was created.";
+      }
+    );
   }
 
   async function exportEnterpriseEvidenceBundle() {
-    clearError();
-    setLocalError(undefined);
-    setSuccessMessage(undefined);
-
-    try {
+    await runAdminMutation(
+      "Export enterprise evidence bundle",
+      "Enterprise evidence bundle export failed.",
+      async () => {
       await createReportExport({
         reportType: "enterprise_evidence_bundle",
         format: exportFormat,
         periodStart: usageReport?.periodStart,
         periodEnd: usageReport?.periodEnd
       });
-      setSuccessMessage("Enterprise evidence bundle export was created.");
-    } catch (error) {
-      setLocalError(error instanceof Error ? error.message : "Enterprise evidence bundle export failed.");
-    }
+        return "Enterprise evidence bundle export was created.";
+      }
+    );
   }
 
   async function hardenProcurementIdentity() {
@@ -793,44 +845,39 @@ export function AdminCommandCenterScreen() {
   }
 
   async function runLaunchSlaReview() {
-    clearError();
-    setLocalError(undefined);
-    setSuccessMessage(undefined);
-
-    try {
+    await runAdminMutation(
+      "Review launch SLA",
+      "Launch SLA review failed.",
+      async () => {
       await reviewLaunchWorkOrderSla({
         dueSoonHours: launchPolicy.dueSoonHours,
         escalateOverdueHours: launchPolicy.escalateOverdueHours,
         note: "Reviewed from command center."
       });
-      setSuccessMessage("Launch work order SLA review was completed.");
-    } catch (error) {
-      setLocalError(error instanceof Error ? error.message : "Launch SLA review failed.");
-    }
+        return "Launch work order SLA review was completed.";
+      }
+    );
   }
 
   async function runLaunchMonitor() {
-    clearError();
-    setLocalError(undefined);
-    setSuccessMessage(undefined);
-
-    try {
+    await runAdminMutation(
+      "Run launch SLA monitor",
+      "Launch SLA monitor failed.",
+      async () => {
       await runLaunchSlaMonitor({
         trigger: "manual",
         note: "Manual launch SLA monitor run from command center."
       });
-      setSuccessMessage("Launch SLA monitor digest was created.");
-    } catch (error) {
-      setLocalError(error instanceof Error ? error.message : "Launch SLA monitor failed.");
-    }
+        return "Launch SLA monitor digest was created.";
+      }
+    );
   }
 
   async function openDemoIncident() {
-    clearError();
-    setLocalError(undefined);
-    setSuccessMessage(undefined);
-
-    try {
+    await runAdminMutation(
+      "Log enterprise incident",
+      "Incident creation failed.",
+      async () => {
       await createIncident({
         title: "District SSO login disruption",
         description: "Staff login success rate dropped during launch readiness testing.",
@@ -840,39 +887,36 @@ export function AdminCommandCenterScreen() {
         createWorkOrder: true,
         note: "Opened from Admin Command Center operational drill."
       });
-      setSuccessMessage("Enterprise incident was logged with a remediation work order.");
-    } catch (error) {
-      setLocalError(error instanceof Error ? error.message : "Incident creation failed.");
-    }
+        return "Enterprise incident was logged with a remediation work order.";
+      }
+    );
   }
 
   async function triageLatestIncident() {
-    clearError();
-    setLocalError(undefined);
-    setSuccessMessage(undefined);
+    clearAdminMessageState();
 
     if (!latestIncident) {
       setLocalError("No incident is available to triage.");
       return;
     }
 
-    try {
+    await runAdminMutation(
+      "Start incident triage",
+      "Incident update failed.",
+      async () => {
       await updateIncident({
         id: latestIncident.id,
         status: "triaging",
         ownerUserId: snapshot.user.id,
         note: "Triage started from Admin Command Center."
       });
-      setSuccessMessage("Incident triage was started.");
-    } catch (error) {
-      setLocalError(error instanceof Error ? error.message : "Incident update failed.");
-    }
+        return "Incident triage was started.";
+      }
+    );
   }
 
   async function completeIncidentRunbookStep() {
-    clearError();
-    setLocalError(undefined);
-    setSuccessMessage(undefined);
+    clearAdminMessageState();
 
     const step = latestIncident?.runbookSteps.find((item) => item.status !== "completed");
 
@@ -881,7 +925,10 @@ export function AdminCommandCenterScreen() {
       return;
     }
 
-    try {
+    await runAdminMutation(
+      "Complete incident runbook step",
+      "Runbook update failed.",
+      async () => {
       await updateIncident({
         id: latestIncident.id,
         status: latestIncident.status === "open" ? "triaging" : latestIncident.status,
@@ -890,32 +937,31 @@ export function AdminCommandCenterScreen() {
         evidence: "Command center drill evidence captured.",
         note: `Completed runbook step: ${step.title}`
       });
-      setSuccessMessage("Incident runbook evidence was updated.");
-    } catch (error) {
-      setLocalError(error instanceof Error ? error.message : "Runbook update failed.");
-    }
+        return "Incident runbook evidence was updated.";
+      }
+    );
   }
 
   async function resolveLatestIncident() {
-    clearError();
-    setLocalError(undefined);
-    setSuccessMessage(undefined);
+    clearAdminMessageState();
 
     if (!latestIncident) {
       setLocalError("No incident is available to resolve.");
       return;
     }
 
-    try {
+    await runAdminMutation(
+      "Resolve enterprise incident",
+      "Incident resolution failed.",
+      async () => {
       await updateIncident({
         id: latestIncident.id,
         status: "resolved",
         note: "Incident resolved and linked remediation work order closed."
       });
-      setSuccessMessage("Incident was resolved and linked work order was closed.");
-    } catch (error) {
-      setLocalError(error instanceof Error ? error.message : "Incident resolution failed.");
-    }
+        return "Incident was resolved and linked work order was closed.";
+      }
+    );
   }
 
   async function createRiskPlan() {
@@ -988,21 +1034,21 @@ export function AdminCommandCenterScreen() {
   }
 
   async function runLatestSync() {
-    clearError();
-    setLocalError(undefined);
-    setSuccessMessage(undefined);
+    clearAdminMessageState();
 
     if (!latestSyncJob) {
       setLocalError("No roster sync job is configured.");
       return;
     }
 
-    try {
+    await runAdminMutation(
+      "Run roster sync",
+      "Roster sync failed.",
+      async () => {
       await runRosterSyncJob({ jobId: latestSyncJob.id });
-      setSuccessMessage("Roster sync finished.");
-    } catch (error) {
-      setLocalError(error instanceof Error ? error.message : "Roster sync failed.");
-    }
+        return "Roster sync finished.";
+      }
+    );
   }
 
   async function reviewHealth() {
@@ -1130,6 +1176,9 @@ export function AdminCommandCenterScreen() {
     }
   }
 
+  const visibleStatusMessage = localError || error || successMessage;
+  const hasVisibleError = Boolean(localError || error);
+
   return (
     <Screen>
       <View style={[styles.header, isCompactLayout && styles.compactHeader]}>
@@ -1146,9 +1195,39 @@ export function AdminCommandCenterScreen() {
 
       <EnterpriseStatusBanner />
 
-      {(localError || error || successMessage) ? (
-        <View style={styles.notice}>
-          <Text style={styles.noticeText}>{localError || error || successMessage}</Text>
+      {visibleStatusMessage ? (
+        <View
+          accessibilityLiveRegion={hasVisibleError ? "assertive" : "polite"}
+          accessibilityRole={hasVisibleError ? "alert" : "summary"}
+          style={[styles.notice, hasVisibleError ? styles.errorNotice : styles.successNotice]}
+        >
+          <View style={styles.noticeHeader}>
+            <Text style={styles.noticeTitle}>
+              {hasVisibleError ? "Admin command needs attention" : "Admin command completed"}
+            </Text>
+            {failedAction ? <StatusPill label={failedAction.label} tone="warning" /> : null}
+          </View>
+          <Text style={styles.noticeText}>{visibleStatusMessage}</Text>
+          {hasVisibleError ? (
+            <View style={styles.noticeActions}>
+              {failedAction ? (
+                <PrimaryButton
+                  accessibilityLabel={`Retry last admin action: ${failedAction.label}`}
+                  label="Retry Last Admin Action"
+                  onPress={failedAction.retry}
+                  style={styles.noticeButton}
+                  variant="secondary"
+                />
+              ) : null}
+              <PrimaryButton
+                accessibilityLabel="Refresh Admin Command Center read models"
+                label="Refresh Admin Center"
+                onPress={refreshAdminCommandCenterReadModels}
+                style={styles.noticeButton}
+                variant={failedAction ? "ghost" : "secondary"}
+              />
+            </View>
+          ) : null}
         </View>
       ) : null}
 
@@ -2767,6 +2846,8 @@ export function AdminCommandCenterScreen() {
           <StatusPill label={`${filteredAudit.length} shown`} />
         </View>
         <TextInput
+          accessibilityLabel="Admin audit search"
+          accessibilityHint="Searches command center audit entries by action, actor, entity, or request id."
           value={query}
           onChangeText={setQuery}
           placeholder="Search action, actor, entity, request..."
@@ -2777,6 +2858,7 @@ export function AdminCommandCenterScreen() {
           {auditFilters.map((filter) => (
             <SelectChip
               key={filter}
+              accessibilityLabel={`Admin audit filter ${titleCase(filter)}`}
               label={titleCase(filter)}
               selected={auditFilter === filter}
               onPress={() => setAuditFilter(filter)}
@@ -2832,13 +2914,31 @@ const styles = StyleSheet.create({
     lineHeight: 20
   },
   notice: {
+    gap: spacing.sm,
     borderWidth: 1,
     borderColor: colors.border,
     borderRadius: 8,
     backgroundColor: colors.surface,
     padding: spacing.md
   },
+  errorNotice: {
+    borderColor: colors.danger,
+    backgroundColor: colors.dangerSoft
+  },
+  successNotice: {
+    borderColor: colors.success,
+    backgroundColor: "#eef8f1"
+  },
+  noticeHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: spacing.sm
+  },
+  noticeTitle: { ...typography.label, color: colors.text },
   noticeText: { ...typography.body, color: colors.text },
+  noticeActions: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
+  noticeButton: { minWidth: 190 },
   metricGrid: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
   panel: {
     gap: spacing.md,

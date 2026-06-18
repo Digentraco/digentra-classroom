@@ -15,6 +15,7 @@ import { ResourceOption } from "@/features/resource-generation/types";
 
 interface SelectChipProps {
   label: string;
+  accessibilityLabel?: string;
   selected?: boolean;
   disabled?: boolean;
   onPress?: () => void;
@@ -24,6 +25,7 @@ interface SelectChipProps {
 
 export function SelectChip({
   label,
+  accessibilityLabel,
   selected,
   disabled,
   onPress,
@@ -32,6 +34,7 @@ export function SelectChip({
 }: SelectChipProps) {
   return (
     <Pressable
+      accessibilityLabel={accessibilityLabel}
       accessibilityRole="button"
       accessibilityState={{ selected, disabled }}
       disabled={disabled}

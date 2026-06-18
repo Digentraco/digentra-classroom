@@ -32,6 +32,7 @@ const docRequiredTokens = [
   "npm run verify:enterprise-access-control-ui",
   "npm run verify:enterprise-district-launch-ui",
   "npm run verify:enterprise-compliance-policy-ui",
+  "npm run verify:enterprise-admin-command-center-ui",
   "npm run verify:enterprise-object-auth",
   "npm run verify:enterprise-webhook-replay",
   "npm run verify:enterprise-integration-allowlist",
@@ -88,6 +89,8 @@ const docRequiredTokens = [
   "Web access control action review",
   "Web district launch queue hardening",
   "Web compliance policy remediation queue",
+  "Web admin command center hardening",
+  "keyboard/focus recovery",
   "AI evaluation regression",
   "AI operations evidence archival",
   "AI operations evidence access",
@@ -145,6 +148,10 @@ const packageRequiredScripts = new Map([
   [
     "verify:enterprise-compliance-policy-ui",
     "node scripts/verify/enterprise-compliance-policy-ui-contract.mjs"
+  ],
+  [
+    "verify:enterprise-admin-command-center-ui",
+    "node scripts/verify/enterprise-admin-command-center-ui-contract.mjs"
   ],
   [
     "verify:enterprise-object-auth",
@@ -316,6 +323,19 @@ async function main() {
     Boolean(
       readiness?.includes("verify:enterprise-compliance-policy-ui") &&
         readiness.includes("enterprise-compliance-policy-ui")
+    ),
+    {
+      path: readinessPath
+    }
+  );
+
+  pushResult(
+    results,
+    "production-readiness-requires-admin-command-center-ui",
+    "Production readiness gate runs the Admin Command Center UI contract",
+    Boolean(
+      readiness?.includes("verify:enterprise-admin-command-center-ui") &&
+        readiness.includes("enterprise-admin-command-center-ui")
     ),
     {
       path: readinessPath

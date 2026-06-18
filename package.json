@@ -31,6 +31,7 @@
     "verify:enterprise-access-control-ui": "node scripts/verify/enterprise-access-control-ui-contract.mjs",
     "verify:enterprise-district-launch-ui": "node scripts/verify/enterprise-district-launch-ui-contract.mjs",
     "verify:enterprise-compliance-policy-ui": "node scripts/verify/enterprise-compliance-policy-ui-contract.mjs",
+    "verify:enterprise-admin-command-center-ui": "node scripts/verify/enterprise-admin-command-center-ui-contract.mjs",
     "verify:enterprise-object-auth": "node scripts/verify/enterprise-object-authorization-contract.mjs",
     "verify:enterprise-webhook-replay": "node scripts/verify/enterprise-webhook-replay-contract.mjs",
     "verify:enterprise-integration-allowlist": "node scripts/verify/enterprise-integration-allowlist-contract.mjs",

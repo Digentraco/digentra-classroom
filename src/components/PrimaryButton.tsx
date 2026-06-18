@@ -7,6 +7,8 @@ import { typography } from "@/theme/typography";
 interface PrimaryButtonProps {
   label: string;
   onPress: () => void;
+  accessibilityHint?: string;
+  accessibilityLabel?: string;
   disabled?: boolean;
   variant?: "primary" | "secondary" | "ghost" | "danger";
   icon?: ReactNode;
@@ -16,6 +18,8 @@ interface PrimaryButtonProps {
 export function PrimaryButton({
   label,
   onPress,
+  accessibilityHint,
+  accessibilityLabel,
   disabled,
   variant = "primary",
   icon,
@@ -23,6 +27,8 @@ export function PrimaryButton({
 }: PrimaryButtonProps) {
   return (
     <Pressable
+      accessibilityHint={accessibilityHint}
+      accessibilityLabel={accessibilityLabel}
       accessibilityRole="button"
       accessibilityState={{ disabled }}
       disabled={disabled}
@@ -90,4 +96,3 @@ const styles = StyleSheet.create({
     color: colors.danger
   }
 });
-

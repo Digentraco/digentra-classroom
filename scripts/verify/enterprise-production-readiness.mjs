@@ -53,6 +53,12 @@ const baseChecks = [
     title: "Compliance Policy UI remediation queue, retry recovery, and screenshot coverage"
   },
   {
+    command: ["run", "verify:enterprise-admin-command-center-ui"],
+    name: "enterprise-admin-command-center-ui",
+    required: true,
+    title: "Admin Command Center recovery, accessibility, and screenshot coverage"
+  },
+  {
     command: ["run", "verify:enterprise-object-auth"],
     name: "enterprise-object-auth",
     required: true,

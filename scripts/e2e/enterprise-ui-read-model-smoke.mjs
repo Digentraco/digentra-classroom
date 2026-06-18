@@ -42,6 +42,15 @@ const expectedComplianceEndpoints = [
   "/api/enterprise/audit-log",
   "/api/enterprise/snapshot"
 ];
+const expectedAdminCommandCenterEndpoints = [
+  "/api/enterprise/accessibility",
+  "/api/enterprise/audit-log",
+  "/api/enterprise/continuity",
+  "/api/enterprise/incidents",
+  "/api/enterprise/procurement-readiness",
+  "/api/enterprise/reports/trust-evidence",
+  "/api/enterprise/service-health"
+];
 const expectedAiOperationsEndpoints = [
   "/api/enterprise/ai/budget",
   "/api/enterprise/ai/jobs",
@@ -380,6 +389,20 @@ async function main() {
         ],
         url: `${web.origin}/compliance?qa=enterprise-ui-read-model-smoke`,
         viewport: { width: 1440, height: 1100 }
+      },
+      {
+        expectedEndpoints: expectedAdminCommandCenterEndpoints,
+        name: "desktop-admin-command-center",
+        screenshotPath: path.join(artifactDir, "enterprise-ui-read-model-admin-command-center-desktop.png"),
+        textAssertions: [
+          "Admin Command Center",
+          "Enterprise Trust Evidence",
+          "Incident Response Center",
+          "Platform Health & Observability",
+          "Audit Search"
+        ],
+        url: `${web.origin}/admin-center?qa=enterprise-ui-read-model-smoke`,
+        viewport: { width: 1440, height: 1200 }
       }
     ];
 
