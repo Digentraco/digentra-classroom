@@ -119,6 +119,8 @@ const docRequiredTokens = [
   "session recovery, tenant-scoped workspace switching, and long-running admin operation",
   "Web auth denial and operation cancellation hardening",
   "cross-tenant denial UX, expired-session auth handoff, and long-running cancellation",
+  "Web SSO handoff tenant audit timeout tuning",
+  "production SSO provider handoff, tenant switch audit trail, and launch timeout policy tuning",
   "Web district launch queue hardening",
   "Web compliance policy remediation queue",
   "Web admin command center hardening",

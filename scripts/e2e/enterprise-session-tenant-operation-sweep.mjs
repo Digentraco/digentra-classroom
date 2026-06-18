@@ -84,6 +84,7 @@ async function startExpoWeb({ apiBaseUrl, webPort }) {
       CI: "1",
       EXPO_PUBLIC_API_BASE_URL: apiBaseUrl,
       EXPO_PUBLIC_ENTERPRISE_ACTOR_ID: actorId,
+      EXPO_PUBLIC_ENTERPRISE_SSO_HANDOFF_URL: "https://sso.northview.example/start",
       EXPO_PUBLIC_ENTERPRISE_TENANT_ID: tenantId,
       NODE_ENV: "development"
     },
@@ -284,6 +285,89 @@ async function runSessionBootstrapRecovery(browser, origin) {
   }
 }
 
+async function runProductionSsoHandoffScreen(browser, origin) {
+  const page = await browser.newPage({ viewport: { width: 1366, height: 1000 } });
+  const telemetry = attachTelemetry(page);
+  const screenshotPath = path.join(
+    artifactDir,
+    "enterprise-production-sso-handoff.png"
+  );
+
+  await page.route("**/api/enterprise/**", async (route) => {
+    if (route.request().method() === "OPTIONS") {
+      await route.fulfill({
+        status: 204,
+        headers: {
+          "access-control-allow-headers": "*",
+          "access-control-allow-methods": "GET,POST,PATCH,PUT,DELETE,OPTIONS",
+          "access-control-allow-origin": "*"
+        }
+      });
+      return;
+    }
+
+    await route.fulfill({
+      status: 401,
+      headers: {
+        "access-control-allow-origin": "*",
+        "content-type": "application/json"
+      },
+      body: JSON.stringify({
+        success: false,
+        error: "Staff SSO provider requires sign-in before continuing.",
+        requestId: "req_sso_handoff",
+        errorInfo: {
+          code: "unauthorized",
+          message: "Staff SSO provider requires sign-in before continuing.",
+          requestId: "req_sso_handoff",
+          status: 401
+        }
+      })
+    });
+  });
+
+  try {
+    await page.goto(`${origin}/school?qa=${qaTag}&auth=sso-handoff`, {
+      waitUntil: "networkidle",
+      timeout: 45_000
+    });
+    const bodyText = await waitForBodyText(page, [
+      "Production SSO Handoff Required",
+      "Production SSO provider handoff",
+      "Open SSO Handoff",
+      "Google Workspace",
+      "req_sso_handoff"
+    ]);
+    await waitForResponseMatch(
+      telemetry.responses,
+      (response) => response.status === 401 && response.path === "/api/enterprise/snapshot",
+      "production SSO provider handoff snapshot 401"
+    );
+
+    await page.screenshot({ fullPage: true, path: screenshotPath });
+    const consolePartitions = partitionExpectedSessionConsole(telemetry.consoleMessages);
+    const apiResponses = telemetry.responses.filter((response) => response.method !== "OPTIONS");
+
+    return {
+      bodyTextLength: bodyText.length,
+      consoleMessages: consolePartitions.unexpectedConsoleMessages,
+      expectedConsoleMessages: consolePartitions.expectedConsoleMessages,
+      expectedAuthFailures: telemetry.responses.filter((response) => response.status === 401),
+      name: "production-sso-handoff-screen",
+      responseIssues: unexpectedResponseIssues(
+        telemetry.responses,
+        (response) => response.status === 401
+      ),
+      responses: telemetry.responses,
+      screenshotPath,
+      tenantHeaderIssues: tenantHeaderIssues(apiResponses)
+    };
+  } finally {
+    await page.unroute("**/api/enterprise/**").catch(() => undefined);
+    await page.close();
+  }
+}
+
 async function runCrossTenantDenialUx(browser, origin) {
   const page = await browser.newPage({ viewport: { width: 1366, height: 1000 } });
   const telemetry = attachTelemetry(page);
@@ -357,7 +441,8 @@ async function runTenantScopedWorkspaceSwitch(browser, origin) {
       "Enterprise Workspace",
       "Teacher Mode",
       "School / Enterprise",
-      "Creator Mode"
+      "Creator Mode",
+      "Tenant switch audit trail"
     ]);
 
     const schoolButton = page.getByRole("button", { name: /School \/ Enterprise/i }).first();
@@ -394,10 +479,33 @@ async function runTenantScopedWorkspaceSwitch(browser, origin) {
       "tenant-scoped teacher workspace switch"
     );
 
+    await page.goto(`${origin}/workspace?qa=${qaTag}&audit=after-switch`, {
+      waitUntil: "networkidle",
+      timeout: 45_000
+    });
+    const bodyText = await waitForBodyText(page, [
+      "Tenant switch audit trail",
+      "Last switch",
+      "Request",
+      "Audited"
+    ]);
+
+    await waitForResponseMatch(
+      telemetry.responses,
+      (response) =>
+        response.path === "/api/enterprise/audit-log" &&
+        response.method === "GET" &&
+        response.status === 200 &&
+        response.tenantHeader === tenantId &&
+        Boolean(response.sessionHeader),
+      "tenant switch audit trail reload"
+    );
+
     await page.screenshot({ fullPage: true, path: screenshotPath });
     const consolePartitions = partitionExpectedSessionConsole(telemetry.consoleMessages);
 
     return {
+      bodyTextLength: bodyText.length,
       consoleMessages: consolePartitions.unexpectedConsoleMessages,
       expectedConsoleMessages: consolePartitions.expectedConsoleMessages,
       name: "tenant-scoped-workspace-switch",
@@ -411,6 +519,77 @@ async function runTenantScopedWorkspaceSwitch(browser, origin) {
       workspaceModeResponses: telemetry.responses.filter(
         (response) => response.path === "/api/enterprise/workspace-mode"
       )
+    };
+  } finally {
+    await page.close();
+  }
+}
+
+async function runTimeoutPolicyTuning(browser, origin) {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1200 } });
+  const telemetry = attachTelemetry(page);
+  const screenshotPath = path.join(
+    artifactDir,
+    "enterprise-timeout-policy-tuning.png"
+  );
+
+  try {
+    await page.goto(`${origin}/admin-center?qa=${qaTag}&policy=timeout`, {
+      waitUntil: "networkidle",
+      timeout: 45_000
+    });
+    await waitForBodyText(page, [
+      "Admin Command Center",
+      "Launch Work Order Queue",
+      "SLA policy",
+      "6h Timeout Policy"
+    ]);
+
+    const timeoutPolicyButton = page.getByRole("button", { name: /6h Timeout Policy/i }).first();
+    await timeoutPolicyButton.waitFor({ state: "visible", timeout: 15_000 });
+    await timeoutPolicyButton.scrollIntoViewIfNeeded();
+
+    const responsePromise = page.waitForResponse(
+      (response) =>
+        response.url().includes("/api/enterprise/launch-operations-policy") &&
+        response.request().method() === "PATCH" &&
+        response.status() === 200,
+      { timeout: 20_000 }
+    );
+    await timeoutPolicyButton.click();
+    await responsePromise;
+    const bodyText = await waitForBodyText(page, [
+      "Launch timeout policy was tightened to 6 hours with notifications.",
+      "Due soon",
+      "6h",
+      "Escalate after"
+    ]);
+    await waitForResponseMatch(
+      telemetry.responses,
+      (response) =>
+        response.path === "/api/enterprise/launch-operations-policy" &&
+        response.method === "PATCH" &&
+        response.status === 200 &&
+        response.tenantHeader === tenantId &&
+        Boolean(response.sessionHeader),
+      "tenant-scoped launch timeout policy tuning"
+    );
+
+    await page.screenshot({ fullPage: true, path: screenshotPath });
+    const consolePartitions = partitionExpectedSessionConsole(telemetry.consoleMessages);
+
+    return {
+      bodyTextLength: bodyText.length,
+      consoleMessages: consolePartitions.unexpectedConsoleMessages,
+      expectedConsoleMessages: consolePartitions.expectedConsoleMessages,
+      name: "timeout-policy-tuning",
+      responseIssues: unexpectedResponseIssues(
+        telemetry.responses,
+        (response) => response.status === 401 && response.path !== "/api/enterprise/auth/demo-session"
+      ),
+      responses: telemetry.responses,
+      screenshotPath,
+      tenantHeaderIssues: tenantHeaderIssues(telemetry.responses)
     };
   } finally {
     await page.close();
@@ -568,6 +747,7 @@ async function main() {
   const apiWithCors = await startEnterpriseApi({
     env: {
       CORS_ALLOWED_ORIGINS: webOrigin,
+      RATE_LIMIT_MAX: "1000",
       REQUIRE_ENTERPRISE_SESSION: "true"
     },
     label: "enterprise-session-tenant-operation"
@@ -586,8 +766,10 @@ async function main() {
 
     try {
       results.push(await runSessionBootstrapRecovery(browser, web.origin));
+      results.push(await runProductionSsoHandoffScreen(browser, web.origin));
       results.push(await runCrossTenantDenialUx(browser, web.origin));
       results.push(await runTenantScopedWorkspaceSwitch(browser, web.origin));
+      results.push(await runTimeoutPolicyTuning(browser, web.origin));
       results.push(await runLongOperationState(browser, web.origin));
       results.push(await runLongOperationCancellation(browser, web.origin));
     } finally {

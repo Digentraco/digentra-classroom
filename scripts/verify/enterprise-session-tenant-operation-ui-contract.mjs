@@ -22,10 +22,32 @@ const sourceContracts = [
         ]
       },
       {
+        name: "production-sso-handoff-screen",
+        tokens: [
+          "production-sso-handoff-screen",
+          "EXPO_PUBLIC_ENTERPRISE_SSO_HANDOFF_URL",
+          "Production SSO Handoff Required",
+          "Open SSO Handoff",
+          "production SSO provider handoff snapshot 401",
+          "enterprise-production-sso-handoff.png"
+        ]
+      },
+      {
+        name: "expanded-sweep-rate-limit-budget",
+        tokens: [
+          "RATE_LIMIT_MAX",
+          "\"1000\"",
+          "REQUIRE_ENTERPRISE_SESSION"
+        ]
+      },
+      {
         name: "tenant-scoped-workspace-switch",
         tokens: [
           "tenant-scoped-workspace-switch",
           "/api/enterprise/workspace-mode",
+          "/api/enterprise/audit-log",
+          "Tenant switch audit trail",
+          "Last switch",
           "tenantHeaderIssues",
           "x-digentra-tenant-id",
           "enterprise-tenant-scoped-workspace-switch.png"
@@ -39,6 +61,17 @@ const sourceContracts = [
           "Access denied for this tenant workspace",
           "Switch to the authorized tenant",
           "enterprise-cross-tenant-denial-ux.png"
+        ]
+      },
+      {
+        name: "timeout-policy-tuning",
+        tokens: [
+          "timeout-policy-tuning",
+          "/api/enterprise/launch-operations-policy",
+          "6h Timeout Policy",
+          "Launch timeout policy was tightened to 6 hours with notifications.",
+          "tenant-scoped launch timeout policy tuning",
+          "enterprise-timeout-policy-tuning.png"
         ]
       },
       {
@@ -59,6 +92,35 @@ const sourceContracts = [
           "Cancel SLA Monitor Wait",
           "SLA monitor wait was cancelled.",
           "enterprise-long-operation-cancellation.png"
+        ]
+      }
+    ]
+  },
+  {
+    file: "src/config/appConfig.ts",
+    title: "Public enterprise SSO handoff configuration is explicit",
+    checks: [
+      {
+        name: "public-sso-handoff-url-config",
+        tokens: [
+          "ENTERPRISE_SSO_HANDOFF_URL",
+          "EXPO_PUBLIC_ENTERPRISE_SSO_HANDOFF_URL"
+        ]
+      }
+    ]
+  },
+  {
+    file: "src/components/EnterpriseStatusBanner.tsx",
+    title: "Enterprise status banner exposes production SSO provider handoff",
+    checks: [
+      {
+        name: "production-sso-provider-handoff",
+        tokens: [
+          "Production SSO Handoff Required",
+          "Production SSO provider handoff",
+          "Open SSO Handoff",
+          "ENTERPRISE_SSO_HANDOFF_URL",
+          "Linking.openURL"
         ]
       }
     ]
@@ -92,6 +154,55 @@ const sourceContracts = [
     ]
   },
   {
+    file: "src/screens/WorkspaceScreen.tsx",
+    title: "Workspace switcher renders tenant switch audit trail",
+    checks: [
+      {
+        name: "tenant-switch-audit-trail",
+        tokens: [
+          "Tenant switch audit trail",
+          "workspace.mode.updated",
+          "previousMode",
+          "toMode",
+          "Last switch",
+          "Request"
+        ]
+      }
+    ]
+  },
+  {
+    file: "src/features/enterprise/enterpriseLocalSettingsUpdates.ts",
+    title: "Local workspace mode updates write tenant audit metadata",
+    checks: [
+      {
+        name: "local-tenant-switch-audit-metadata",
+        tokens: [
+          "workspace.mode.updated",
+          "previousMode",
+          "toMode",
+          "tenantId",
+          "tenantName"
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/enterprise/enterpriseWorkspaceSettingsMutation.ts",
+    title: "Server workspace mode updates write tenant audit metadata",
+    checks: [
+      {
+        name: "server-tenant-switch-audit-metadata",
+        tokens: [
+          "workspaceModeUpdatedAuditMetadata",
+          "previousMode",
+          "toMode",
+          "tenantId",
+          "tenantName"
+        ]
+      }
+    ]
+  },
+  {
     file: "src/features/enterprise/enterpriseApiOperations.ts",
     title: "Enterprise long-running operations accept abort signals",
     checks: [
@@ -115,7 +226,9 @@ const sourceContracts = [
           "longOperationNotice",
           "Cancel SLA Monitor Wait",
           "SLA monitor wait was cancelled.",
-          "Refresh Admin Center to reconcile"
+          "Refresh Admin Center to reconcile",
+          "6h Timeout Policy",
+          "Launch timeout policy was tightened to 6 hours with notifications."
         ]
       }
     ]
@@ -146,7 +259,9 @@ const sourceContracts = [
           "Web session, tenant, and long-running operation resilience",
           "session recovery, tenant-scoped workspace switching, and long-running admin operation",
           "Web auth denial and operation cancellation hardening",
-          "cross-tenant denial UX, expired-session auth handoff, and long-running cancellation"
+          "cross-tenant denial UX, expired-session auth handoff, and long-running cancellation",
+          "Web SSO handoff tenant audit timeout tuning",
+          "production SSO provider handoff, tenant switch audit trail, and launch timeout policy tuning"
         ]
       }
     ]

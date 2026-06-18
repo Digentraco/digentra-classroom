@@ -1,3 +1,4 @@
+import { useEffect, useMemo } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { router } from "expo-router";
 import {
@@ -11,7 +12,7 @@ import { EnterpriseStatusBanner } from "@/components/EnterpriseStatusBanner";
 import { Screen } from "@/components/Screen";
 import { StatusPill } from "@/components/StatusPill";
 import { useEnterpriseStore } from "@/features/enterprise/enterpriseStore";
-import { WorkspaceMode } from "@/features/enterprise/types";
+import type { AuditLogEntry, WorkspaceMode } from "@/features/enterprise/types";
 import { useEnterpriseHydration } from "@/features/enterprise/useEnterpriseHydration";
 import { colors } from "@/theme/colors";
 import { spacing } from "@/theme/spacing";
@@ -54,9 +55,48 @@ const modes: {
   }
 ];
 
+function modeTitle(mode: string | undefined) {
+  return modes.find((item) => item.mode === mode)?.title ?? mode ?? "Not recorded";
+}
+
+function metadataText(
+  metadata: AuditLogEntry["metadata"] | undefined,
+  key: string
+) {
+  const value = metadata?.[key];
+  return typeof value === "string" ? value : undefined;
+}
+
+function formatAuditTime(createdAt: string | undefined) {
+  if (!createdAt) {
+    return "No switch audit yet";
+  }
+
+  const timestamp = new Date(createdAt);
+  return Number.isNaN(timestamp.getTime()) ? createdAt : timestamp.toLocaleString();
+}
+
 export function WorkspaceScreen() {
-  const { snapshot, mode, setMode } = useEnterpriseStore();
+  const { auditLog, loadAuditLog, snapshot, mode, setMode } = useEnterpriseStore();
   useEnterpriseHydration();
+
+  useEffect(() => {
+    void loadAuditLog();
+  }, [loadAuditLog]);
+
+  const latestModeAudit = useMemo(
+    () => auditLog.find((entry) => entry.action === "workspace.mode.updated"),
+    [auditLog]
+  );
+  const previousMode = metadataText(latestModeAudit?.metadata, "previousMode");
+  const nextMode =
+    metadataText(latestModeAudit?.metadata, "toMode") ||
+    metadataText(latestModeAudit?.metadata, "mode") ||
+    snapshot.user.mode;
+  const tenantLabel =
+    metadataText(latestModeAudit?.metadata, "tenantName") || snapshot.tenant.name;
+  const tenantId =
+    metadataText(latestModeAudit?.metadata, "tenantId") || snapshot.tenant.id;
 
   return (
     <Screen>
@@ -104,6 +144,39 @@ export function WorkspaceScreen() {
             </Pressable>
           );
         })}
+      </View>
+
+      <View style={styles.auditPanel}>
+        <View style={styles.auditHeader}>
+          <Text style={styles.auditTitle}>Tenant switch audit trail</Text>
+          <StatusPill label={latestModeAudit ? "Audited" : "Pending"} tone="success" />
+        </View>
+        <View style={styles.auditGrid}>
+          <View style={styles.auditItem}>
+            <Text style={styles.auditLabel}>Tenant</Text>
+            <Text style={styles.auditValue}>{tenantLabel}</Text>
+            <Text style={styles.auditHint}>{tenantId}</Text>
+          </View>
+          <View style={styles.auditItem}>
+            <Text style={styles.auditLabel}>Active mode</Text>
+            <Text style={styles.auditValue}>{modeTitle(mode)}</Text>
+            <Text style={styles.auditHint}>{snapshot.tenant.primaryDomain}</Text>
+          </View>
+          <View style={styles.auditItem}>
+            <Text style={styles.auditLabel}>Last switch</Text>
+            <Text style={styles.auditValue}>
+              {latestModeAudit
+                ? `${modeTitle(previousMode)} to ${modeTitle(nextMode)}`
+                : "No switch audit yet"}
+            </Text>
+            <Text style={styles.auditHint}>{formatAuditTime(latestModeAudit?.createdAt)}</Text>
+          </View>
+          <View style={styles.auditItem}>
+            <Text style={styles.auditLabel}>Request</Text>
+            <Text style={styles.auditValue}>{latestModeAudit?.requestId || "local"}</Text>
+            <Text style={styles.auditHint}>{latestModeAudit?.entityId || snapshot.user.id}</Text>
+          </View>
+        </View>
       </View>
     </Screen>
   );
@@ -175,5 +248,50 @@ const styles = StyleSheet.create({
   modeDescription: {
     ...typography.caption,
     color: colors.textMuted
+  },
+  auditPanel: {
+    gap: spacing.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 8,
+    backgroundColor: colors.surface,
+    padding: spacing.md
+  },
+  auditHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: spacing.md
+  },
+  auditTitle: {
+    ...typography.h3,
+    color: colors.text
+  },
+  auditGrid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: spacing.sm
+  },
+  auditItem: {
+    width: "48%",
+    minHeight: 86,
+    gap: 2,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 8,
+    backgroundColor: colors.surfaceMuted,
+    padding: spacing.md
+  },
+  auditLabel: {
+    ...typography.caption,
+    color: colors.textMuted
+  },
+  auditValue: {
+    ...typography.label,
+    color: colors.text
+  },
+  auditHint: {
+    ...typography.caption,
+    color: colors.textSoft
   }
 });

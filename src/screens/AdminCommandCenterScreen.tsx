@@ -2082,6 +2082,24 @@ export function AdminCommandCenterScreen() {
               )
             }
           />
+          <PrimaryButton
+            label="6h Timeout Policy"
+            variant="secondary"
+            disabled={isSaving}
+            style={styles.flexButton}
+            onPress={() =>
+              void updateLaunchPolicy(
+                {
+                  dueSoonHours: 6,
+                  escalateOverdueHours: 6,
+                  autoReviewEnabled: true,
+                  notifyOnDueSoon: true,
+                  notifyOnOverdue: true
+                },
+                "Launch timeout policy was tightened to 6 hours with notifications."
+              )
+            }
+          />
         </View>
         <Text style={styles.sectionLabel}>Monitor digest</Text>
         <View style={styles.signalGrid}>

@@ -955,6 +955,7 @@ export function createEnterpriseStoreTenantActions(
           mode: snapshot.user.mode,
           isSaving: false
         });
+        await get().loadAuditLog();
       } catch (error) {
         set({
           snapshot: previousSnapshot,

@@ -124,7 +124,11 @@ describe("enterprise local settings updates", () => {
       entityType: "workspace",
       entityId: baseSnapshot.user.id,
       metadata: {
-        mode: "school"
+        mode: "school",
+        previousMode: baseSnapshot.user.mode,
+        toMode: "school",
+        tenantId: baseSnapshot.tenant.id,
+        tenantName: baseSnapshot.tenant.name
       }
     });
   });

@@ -57,4 +57,7 @@ export const ENTERPRISE_ACTOR_ID =
 export const ENTERPRISE_SESSION_ID =
   process.env.EXPO_PUBLIC_ENTERPRISE_SESSION_ID?.trim() || "";
 
+export const ENTERPRISE_SSO_HANDOFF_URL =
+  process.env.EXPO_PUBLIC_ENTERPRISE_SSO_HANDOFF_URL?.trim() || "";
+
 export const APP_VERSION = "0.1.0";

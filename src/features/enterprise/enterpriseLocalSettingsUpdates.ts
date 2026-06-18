@@ -100,7 +100,11 @@ export function runLocalWorkspaceModeUpdate({
     snapshot: nextSnapshot,
     auditLog: [
       createAuditLogEntry("workspace.mode.updated", "workspace", nextSnapshot.user.id, {
-        mode
+        mode,
+        previousMode: snapshot.user.mode,
+        toMode: mode,
+        tenantId: snapshot.tenant.id,
+        tenantName: snapshot.tenant.name
       }),
       ...auditLog
     ]

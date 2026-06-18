@@ -82,7 +82,11 @@ describe("enterprise workspace settings mutation", () => {
       action: "workspace.mode.updated",
       entityId: "admin_unit",
       metadata: {
-        mode: "school"
+        mode: "school",
+        previousMode: "teacher",
+        toMode: "school",
+        tenantId: "tenant_unit",
+        tenantName: null
       }
     });
   });

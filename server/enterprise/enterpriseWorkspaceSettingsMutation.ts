@@ -80,10 +80,19 @@ export function brandingUpdatedAuditMetadata(
   };
 }
 
-export function workspaceModeUpdatedAuditMetadata(
-  mode: WorkspaceMode
-): AuditLogEntry["metadata"] {
-  return { mode };
+export function workspaceModeUpdatedAuditMetadata(input: {
+  mode: WorkspaceMode;
+  previousMode?: WorkspaceMode;
+  tenantId?: string;
+  tenantName?: string;
+}): AuditLogEntry["metadata"] {
+  return {
+    mode: input.mode,
+    previousMode: input.previousMode ?? null,
+    toMode: input.mode,
+    tenantId: input.tenantId ?? null,
+    tenantName: input.tenantName ?? null
+  };
 }
 
 export async function runWorkspaceModeUpdateWorkflow<
@@ -119,7 +128,12 @@ export async function runWorkspaceModeUpdateWorkflow<
           "workspace.mode.updated",
           "workspace",
           input.actor.id,
-          workspaceModeUpdatedAuditMetadata(input.mode)
+          workspaceModeUpdatedAuditMetadata({
+            mode: input.mode,
+            previousMode: liveSnapshot.user.mode,
+            tenantId: liveSnapshot.tenant.id,
+            tenantName: liveSnapshot.tenant.name
+          })
         ),
         ...stateToUpdate.auditLog
       ]
