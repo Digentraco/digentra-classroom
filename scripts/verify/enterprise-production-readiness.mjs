@@ -65,6 +65,12 @@ const baseChecks = [
     title: "Data Governance UI recovery, privacy controls, and screenshot coverage"
   },
   {
+    command: ["run", "verify:enterprise-reports-ui"],
+    name: "enterprise-reports-ui",
+    required: true,
+    title: "Enterprise Reports UI recovery, export controls, and screenshot coverage"
+  },
+  {
     command: ["run", "verify:enterprise-district-launch-ui"],
     name: "enterprise-district-launch-ui",
     required: true,

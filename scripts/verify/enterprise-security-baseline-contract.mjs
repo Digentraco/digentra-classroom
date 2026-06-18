@@ -34,6 +34,7 @@ const docRequiredTokens = [
   "npm run verify:enterprise-security-settings-ui",
   "npm run verify:enterprise-assignment-management-ui",
   "npm run verify:enterprise-data-governance-ui",
+  "npm run verify:enterprise-reports-ui",
   "npm run verify:enterprise-district-launch-ui",
   "npm run verify:enterprise-compliance-policy-ui",
   "npm run verify:enterprise-admin-command-center-ui",
@@ -99,6 +100,8 @@ const docRequiredTokens = [
   "retryable LMS and delivery actions",
   "Web data governance hardening",
   "retryable export, retention, and DSR actions",
+  "Web enterprise reports hardening",
+  "retryable report and renewal evidence exports",
   "Web district launch queue hardening",
   "Web compliance policy remediation queue",
   "Web admin command center hardening",
@@ -168,6 +171,10 @@ const packageRequiredScripts = new Map([
   [
     "verify:enterprise-data-governance-ui",
     "node scripts/verify/enterprise-data-governance-ui-contract.mjs"
+  ],
+  [
+    "verify:enterprise-reports-ui",
+    "node scripts/verify/enterprise-reports-ui-contract.mjs"
   ],
   [
     "verify:enterprise-district-launch-ui",
@@ -377,6 +384,19 @@ async function main() {
     Boolean(
       readiness?.includes("verify:enterprise-data-governance-ui") &&
         readiness.includes("enterprise-data-governance-ui")
+    ),
+    {
+      path: readinessPath
+    }
+  );
+
+  pushResult(
+    results,
+    "production-readiness-requires-reports-ui",
+    "Production readiness gate runs the Reports UI contract",
+    Boolean(
+      readiness?.includes("verify:enterprise-reports-ui") &&
+        readiness.includes("enterprise-reports-ui")
     ),
     {
       path: readinessPath

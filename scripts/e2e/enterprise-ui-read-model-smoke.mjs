@@ -42,6 +42,12 @@ const expectedDataGovernanceEndpoints = [
   "/api/enterprise/audit-log",
   "/api/enterprise/snapshot"
 ];
+const expectedReportsEndpoints = [
+  "/api/enterprise/audit-log",
+  "/api/enterprise/reports/renewal-evidence",
+  "/api/enterprise/reports/usage",
+  "/api/enterprise/snapshot"
+];
 const expectedImplementationEndpoints = [
   "/api/enterprise/audit-log",
   "/api/enterprise/implementation-readiness",
@@ -411,6 +417,20 @@ async function main() {
           "Governance Audit"
         ],
         url: `${web.origin}/data-governance?qa=enterprise-ui-read-model-smoke`,
+        viewport: { width: 1440, height: 1300 }
+      },
+      {
+        expectedEndpoints: expectedReportsEndpoints,
+        name: "desktop-enterprise-reports",
+        screenshotPath: path.join(artifactDir, "enterprise-ui-read-model-reports-desktop.png"),
+        textAssertions: [
+          "Enterprise Reports",
+          "Renewal Evidence Packet",
+          "Export Report",
+          "Executive Summary",
+          "Recent Report Exports"
+        ],
+        url: `${web.origin}/reports?qa=enterprise-ui-read-model-smoke`,
         viewport: { width: 1440, height: 1300 }
       },
       {

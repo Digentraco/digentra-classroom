@@ -67,6 +67,11 @@ function severityTone(severity: "info" | "warning" | "critical") {
   return severity === "warning" ? "warning" : "neutral";
 }
 
+interface FailedReportsAction {
+  label: string;
+  retry: () => void;
+}
+
 function ActivityRows({
   items,
   emptyLabel
@@ -100,6 +105,7 @@ export function EnterpriseReportsScreen() {
     snapshot,
     usageReport,
     renewalEvidencePacket,
+    hydrate,
     loadUsageReport,
     loadRenewalEvidencePacket,
     loadAuditLog,
@@ -112,6 +118,7 @@ export function EnterpriseReportsScreen() {
   const [format, setFormat] = useState<EnterpriseReportFormat>("json");
   const [localError, setLocalError] = useState<string>();
   const [successMessage, setSuccessMessage] = useState<string>();
+  const [failedAction, setFailedAction] = useState<FailedReportsAction>();
   useEnterpriseHydration();
 
   useEffect(() => {
@@ -130,42 +137,75 @@ export function EnterpriseReportsScreen() {
     return `${shortDate(report.periodStart)} - ${shortDate(report.periodEnd)}`;
   }, [report]);
 
-  async function exportReport() {
+  function clearReportsMessageState() {
     clearError();
+    setFailedAction(undefined);
     setLocalError(undefined);
     setSuccessMessage(undefined);
+  }
+
+  function reportsActionErrorMessage(actionError: unknown, fallback: string) {
+    return actionError instanceof Error ? actionError.message : fallback;
+  }
+
+  async function runReportsMutation(
+    label: string,
+    fallbackMessage: string,
+    action: () => Promise<string>
+  ) {
+    clearReportsMessageState();
 
     try {
+      const message = await action();
+      setSuccessMessage(message);
+    } catch (actionError) {
+      setLocalError(reportsActionErrorMessage(actionError, fallbackMessage));
+      setFailedAction({
+        label,
+        retry: () => {
+          void runReportsMutation(label, fallbackMessage, action);
+        }
+      });
+    }
+  }
+
+  function refreshReportsReadModels() {
+    clearReportsMessageState();
+    void hydrate()
+      .then(() => Promise.all([loadUsageReport(), loadRenewalEvidencePacket(), loadAuditLog()]));
+  }
+
+  async function exportReport() {
+    await runReportsMutation("Create report export", "Report export failed.", async () => {
       await createReportExport({
         reportType,
         format,
         periodStart: report?.periodStart,
         periodEnd: report?.periodEnd
       });
-      setSuccessMessage("Report export was created.");
-    } catch (error) {
-      setLocalError(error instanceof Error ? error.message : "Report export failed.");
-    }
+      return "Report export was created.";
+    });
   }
 
   async function exportRenewalEvidence() {
-    clearError();
-    setLocalError(undefined);
-    setSuccessMessage(undefined);
-
-    try {
-      await createReportExport({
-        reportType: "renewal_evidence",
-        format,
-        periodStart: renewalPacket?.periodStart ?? report?.periodStart,
-        periodEnd: renewalPacket?.periodEnd ?? report?.periodEnd
-      });
-      setReportType("renewal_evidence");
-      setSuccessMessage("Renewal evidence packet export was created.");
-    } catch (error) {
-      setLocalError(error instanceof Error ? error.message : "Renewal evidence export failed.");
-    }
+    await runReportsMutation(
+      "Create renewal evidence export",
+      "Renewal evidence export failed.",
+      async () => {
+        await createReportExport({
+          reportType: "renewal_evidence",
+          format,
+          periodStart: renewalPacket?.periodStart ?? report?.periodStart,
+          periodEnd: renewalPacket?.periodEnd ?? report?.periodEnd
+        });
+        setReportType("renewal_evidence");
+        return "Renewal evidence packet export was created.";
+      }
+    );
   }
+
+  const visibleStatusMessage = localError || error || successMessage;
+  const hasVisibleError = Boolean(localError || error);
 
   return (
     <Screen>
@@ -181,9 +221,39 @@ export function EnterpriseReportsScreen() {
 
       <EnterpriseStatusBanner />
 
-      {(localError || error || successMessage) ? (
-        <View style={styles.notice}>
-          <Text style={styles.noticeText}>{localError || error || successMessage}</Text>
+      {visibleStatusMessage ? (
+        <View
+          accessibilityLiveRegion={hasVisibleError ? "assertive" : "polite"}
+          accessibilityRole={hasVisibleError ? "alert" : "summary"}
+          style={[styles.notice, hasVisibleError ? styles.errorNotice : styles.successNotice]}
+        >
+          <View style={styles.noticeHeader}>
+            <Text style={styles.noticeTitle}>
+              {hasVisibleError ? "Reports action needs attention" : "Reports action completed"}
+            </Text>
+            {failedAction ? <StatusPill label={failedAction.label} tone="warning" /> : null}
+          </View>
+          <Text style={styles.noticeText}>{visibleStatusMessage}</Text>
+          {hasVisibleError ? (
+            <View style={styles.noticeActions}>
+              {failedAction ? (
+                <PrimaryButton
+                  accessibilityLabel={`Retry last reports action: ${failedAction.label}`}
+                  label="Retry Last Reports Action"
+                  onPress={failedAction.retry}
+                  style={styles.noticeButton}
+                  variant="secondary"
+                />
+              ) : null}
+              <PrimaryButton
+                accessibilityLabel="Refresh enterprise reports read models"
+                label="Refresh Enterprise Reports Data"
+                onPress={refreshReportsReadModels}
+                style={styles.noticeButton}
+                variant={failedAction ? "ghost" : "secondary"}
+              />
+            </View>
+          ) : null}
         </View>
       ) : null}
 
@@ -362,6 +432,7 @@ export function EnterpriseReportsScreen() {
               </View>
             </View>
             <PrimaryButton
+              accessibilityLabel={`Create renewal evidence export as ${format.toUpperCase()}`}
               label={isSaving ? "Creating..." : "Create Renewal Evidence Export"}
               variant="secondary"
               icon={<Download size={18} color={colors.primaryDark} />}
@@ -383,6 +454,7 @@ export function EnterpriseReportsScreen() {
           {reportTypes.map((option) => (
             <SelectChip
               key={option.value}
+              accessibilityLabel={`Select report type ${option.label}`}
               label={option.label}
               selected={reportType === option.value}
               onPress={() => setReportType(option.value)}
@@ -393,6 +465,7 @@ export function EnterpriseReportsScreen() {
           {reportFormats.map((option) => (
             <SelectChip
               key={option.value}
+              accessibilityLabel={`Select report export format ${option.label}`}
               label={option.label}
               selected={format === option.value}
               onPress={() => setFormat(option.value)}
@@ -400,6 +473,7 @@ export function EnterpriseReportsScreen() {
           ))}
         </View>
         <PrimaryButton
+          accessibilityLabel={`Create ${titleCase(reportType)} report export as ${format.toUpperCase()}`}
           label={isSaving ? "Creating..." : "Create Export"}
           onPress={exportReport}
           disabled={isSaving}
@@ -570,13 +644,31 @@ const styles = StyleSheet.create({
   title: { ...typography.h1, color: colors.text },
   subtitle: { ...typography.body, color: colors.textMuted },
   notice: {
+    gap: spacing.sm,
     borderWidth: 1,
     borderColor: colors.border,
     borderRadius: 8,
     backgroundColor: colors.surface,
     padding: spacing.md
   },
+  errorNotice: {
+    borderColor: colors.danger,
+    backgroundColor: colors.dangerSoft
+  },
+  successNotice: {
+    borderColor: colors.success,
+    backgroundColor: "#eaf7ed"
+  },
+  noticeHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: spacing.sm
+  },
+  noticeTitle: { ...typography.label, color: colors.text },
   noticeText: { ...typography.body, color: colors.text },
+  noticeActions: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
+  noticeButton: { minWidth: 210 },
   metricGrid: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
   panel: {
     gap: spacing.md,
