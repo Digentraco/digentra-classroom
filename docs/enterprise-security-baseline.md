@@ -120,7 +120,7 @@ protocol before selecting the next enterprise slice:
 | `94fa1d7` | Web SSO handoff tenant audit timeout tuning | Added production SSO provider handoff, tenant switch audit trail, and launch timeout policy tuning coverage. |
 | `495b6b1` | Backend launch SLA monitor timeout enforcement | Added server-side launch SLA monitor timeout, failed digest evidence, and 503 route handling. |
 | `69279dd` | Web SSO callback account persistence | Added production IdP callback and error screens plus multi-tenant account picker persistence. |
-| `pending` | Web SSO step-up access review handoff | Added production IdP step-up/MFA recovery states and account access review handoff coverage. |
+| `1beec7b` | Web SSO step-up access review handoff | Added production IdP step-up/MFA recovery states and account access review handoff coverage. |
 
 ## Release Gates
 
