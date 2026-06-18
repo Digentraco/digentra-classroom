@@ -67,6 +67,7 @@ protocol before selecting the next enterprise slice:
 
 | Commit / slice | Area | Enterprise control added |
 | --- | --- | --- |
+| `ecceea2` | Database authority completion contract | Extended the database completion gate so PostgreSQL authority is proven end-to-end: runtime production guard coverage, file-state store guard coverage, unit tests for both, and documentation that mirror paths are only transition import/sync bridges rather than a production source of truth. |
 | `563a81b` | Database package authority gates | Updated the packaged PostgreSQL enterprise gates so unit tests stay isolated with `ENTERPRISE_STATE_BACKEND=file` while the readiness phase explicitly runs with `ENTERPRISE_STATE_BACKEND=postgres`; completion and promotion evidence contracts now verify the packaged command carries the authority boundary itself. |
 | `d2d117d` | Database file-state authority guard | Added a state-store-level production guard so direct `loadState`/`updateState` calls cannot run as file-backed enterprise authority when production requires PostgreSQL, while still allowing local state as a seed/import bridge under `ENTERPRISE_STATE_BACKEND=postgres`; wired unit and production config contract coverage. |
 | `41c8718` | Database release authority gates | Required `ENTERPRISE_STATE_BACKEND=postgres` in the live PostgreSQL readiness environment, CI enterprise release gate, database completion contract, promotion evidence contract, and PostgreSQL runbook so production promotion cannot pass with file-backed enterprise authority. |
