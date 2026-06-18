@@ -41,6 +41,12 @@ const baseChecks = [
     title: "Access Control UI destructive-action review, recovery, and screenshot coverage"
   },
   {
+    command: ["run", "verify:enterprise-roster-management-ui"],
+    name: "enterprise-roster-management-ui",
+    required: true,
+    title: "Roster Management UI recovery, idempotent import, and screenshot coverage"
+  },
+  {
     command: ["run", "verify:enterprise-district-launch-ui"],
     name: "enterprise-district-launch-ui",
     required: true,

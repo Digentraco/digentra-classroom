@@ -101,26 +101,41 @@ function accountStatusTone(status: "active" | "invited" | "suspended" | "deprovi
   return "warning" as const;
 }
 
+function importIssueLocation(rowIndex: number) {
+  return rowIndex >= 0 ? `row ${rowIndex + 1}` : "summary";
+}
+
 const syncFrequencies: RosterSyncFrequency[] = ["manual", "hourly", "daily", "weekly"];
 const syncModes: RosterImportMode[] = ["dry_run", "apply"];
+
+interface FailedRosterAction {
+  label: string;
+  retry: () => void;
+}
 
 function Field({
   label,
   value,
   onChangeText,
   placeholder,
+  accessibilityHint,
+  accessibilityLabel,
   keyboardType = "default"
 }: {
   label: string;
   value: string;
   onChangeText: (value: string) => void;
   placeholder: string;
+  accessibilityHint?: string;
+  accessibilityLabel?: string;
   keyboardType?: "default" | "email-address" | "numeric";
 }) {
   return (
     <View style={styles.field}>
       <Text style={styles.label}>{label}</Text>
       <TextInput
+        accessibilityHint={accessibilityHint}
+        accessibilityLabel={accessibilityLabel ?? label}
         value={value}
         onChangeText={onChangeText}
         placeholder={placeholder}
@@ -135,15 +150,18 @@ function Field({
 
 function SelectableChip({
   label,
+  accessibilityLabel,
   selected,
   onPress
 }: {
   label: string;
+  accessibilityLabel?: string;
   selected: boolean;
   onPress: () => void;
 }) {
   return (
     <Pressable
+      accessibilityLabel={accessibilityLabel}
       accessibilityRole="button"
       accessibilityState={{ selected }}
       onPress={onPress}
@@ -168,6 +186,8 @@ export function RosterManagementScreen() {
     updateAdminNotification,
     deprovisionUser,
     loadAuditLog,
+    clearError,
+    error,
     isSaving
   } = useEnterpriseStore();
   const [teacherName, setTeacherName] = useState("Nora Patel");
@@ -200,6 +220,7 @@ export function RosterManagementScreen() {
   );
   const [deprovisionReason, setDeprovisionReason] = useState("User left the school roster.");
   const [localError, setLocalError] = useState<string>();
+  const [failedAction, setFailedAction] = useState<FailedRosterAction>();
   const [successMessage, setSuccessMessage] = useState<string>();
 
   useEnterpriseHydration();
@@ -207,6 +228,43 @@ export function RosterManagementScreen() {
   useEffect(() => {
     void loadAuditLog();
   }, [loadAuditLog]);
+
+  function clearRosterMessageState() {
+    clearError();
+    setFailedAction(undefined);
+    setLocalError(undefined);
+    setSuccessMessage(undefined);
+  }
+
+  function rosterActionErrorMessage(actionError: unknown, fallback: string) {
+    return actionError instanceof Error ? actionError.message : fallback;
+  }
+
+  async function runRosterMutation(
+    label: string,
+    fallbackMessage: string,
+    action: () => Promise<string>
+  ) {
+    clearRosterMessageState();
+
+    try {
+      const message = await action();
+      setSuccessMessage(message);
+    } catch (actionError) {
+      setLocalError(rosterActionErrorMessage(actionError, fallbackMessage));
+      setFailedAction({
+        label,
+        retry: () => {
+          void runRosterMutation(label, fallbackMessage, action);
+        }
+      });
+    }
+  }
+
+  function refreshRosterReadModels() {
+    clearRosterMessageState();
+    void loadAuditLog();
+  }
 
   const latestRosterEvents = useMemo(
     () =>
@@ -270,8 +328,7 @@ export function RosterManagementScreen() {
   }
 
   async function submitTeacher() {
-    setLocalError(undefined);
-    setSuccessMessage(undefined);
+    clearRosterMessageState();
 
     if (!teacherName.trim() || !teacherEmail.trim()) {
       setLocalError("Teacher name and email are required.");
@@ -283,52 +340,61 @@ export function RosterManagementScreen() {
       return;
     }
 
-    await createTeacherSeat({
-      name: teacherName,
-      email: teacherEmail,
-      roles: teacherRoles
+    const trimmedName = teacherName.trim();
+
+    await runRosterMutation("Invite staff seat", "Staff invitation failed.", async () => {
+      await createTeacherSeat({
+        name: trimmedName,
+        email: teacherEmail.trim(),
+        roles: teacherRoles
+      });
+      return `${trimmedName} was invited as a staff seat.`;
     });
-    setSuccessMessage(`${teacherName.trim()} was invited as a staff seat.`);
   }
 
   async function submitClassroom() {
-    setLocalError(undefined);
-    setSuccessMessage(undefined);
+    clearRosterMessageState();
 
     if (!classroomName.trim() || !classroomTeacherId || !classroomSubjects.length) {
       setLocalError("Classroom name, teacher, and subject focus are required.");
       return;
     }
 
-    await createClassroom({
-      name: classroomName,
-      gradeLevel: classroomGrade,
-      teacherId: classroomTeacherId,
-      subjectFocus: classroomSubjects
+    const trimmedName = classroomName.trim();
+
+    await runRosterMutation("Create classroom group", "Classroom creation failed.", async () => {
+      await createClassroom({
+        name: trimmedName,
+        gradeLevel: classroomGrade,
+        teacherId: classroomTeacherId,
+        subjectFocus: classroomSubjects
+      });
+      return `${trimmedName} was added to the school roster.`;
     });
-    setSuccessMessage(`${classroomName.trim()} was added to the school roster.`);
   }
 
   async function submitStudent() {
-    setLocalError(undefined);
-    setSuccessMessage(undefined);
+    clearRosterMessageState();
 
     if (!studentName.trim() || !studentClassroomId) {
       setLocalError("Student name and classroom group are required.");
       return;
     }
 
-    await createStudent({
-      name: studentName,
-      gradeLevel: studentGrade,
-      classroomId: studentClassroomId
+    const trimmedName = studentName.trim();
+
+    await runRosterMutation("Add student account", "Student creation failed.", async () => {
+      await createStudent({
+        name: trimmedName,
+        gradeLevel: studentGrade,
+        classroomId: studentClassroomId
+      });
+      return `${trimmedName} was added to the classroom roster.`;
     });
-    setSuccessMessage(`${studentName.trim()} was added to the classroom roster.`);
   }
 
   async function submitDeprovision() {
-    setLocalError(undefined);
-    setSuccessMessage(undefined);
+    clearRosterMessageState();
 
     if (!deprovisionUserId) {
       setLocalError("Choose a user to deprovision.");
@@ -340,49 +406,43 @@ export function RosterManagementScreen() {
       return;
     }
 
-    try {
+    await runRosterMutation("Deprovision roster user", "Deprovisioning failed.", async () => {
       const result = await deprovisionUser({
         userId: deprovisionUserId,
         userType: deprovisionUserType,
-        reason: deprovisionReason
+        reason: deprovisionReason.trim()
       });
-      setSuccessMessage(
-        `${titleCase(result.userType)} was deprovisioned; ${result.revokedSessionIds.length} active session(s) were revoked.`
-      );
       const nextTarget =
         deprovisionUserType === "teacher"
           ? result.snapshot.teachers.find((teacher) => teacher.status !== "deprovisioned")?.id
           : result.snapshot.students.find((student) => student.status !== "deprovisioned")?.id;
       setDeprovisionUserId(nextTarget ?? "");
-    } catch (error) {
-      setLocalError(error instanceof Error ? error.message : "Deprovisioning failed.");
-    }
+      return `${titleCase(result.userType)} was deprovisioned; ${result.revokedSessionIds.length} active session(s) were revoked.`;
+    });
   }
 
   async function submitRosterImport(mode: RunRosterImportInput["mode"]) {
-    setLocalError(undefined);
-    setSuccessMessage(undefined);
+    await runRosterMutation(
+      mode === "apply" ? "Apply roster import" : "Validate roster import",
+      "Roster import failed.",
+      async () => {
+        const parsed = JSON.parse(rosterImportJson) as Omit<RunRosterImportInput, "mode"> & {
+          mode?: RunRosterImportInput["mode"];
+        };
 
-    try {
-      const parsed = JSON.parse(rosterImportJson) as Omit<RunRosterImportInput, "mode"> & {
-        mode?: RunRosterImportInput["mode"];
-      };
-
-      await runRosterImport({
-        source: parsed.source ?? "manual",
-        mode,
-        teachers: parsed.teachers ?? [],
-        classrooms: parsed.classrooms ?? [],
-        students: parsed.students ?? []
-      });
-      setSuccessMessage(
-        mode === "apply"
+        await runRosterImport({
+          source: parsed.source ?? "manual",
+          mode,
+          idempotencyKey: parsed.idempotencyKey,
+          teachers: parsed.teachers ?? [],
+          classrooms: parsed.classrooms ?? [],
+          students: parsed.students ?? []
+        });
+        return mode === "apply"
           ? "Roster import was applied or recorded with validation issues."
-          : "Roster import dry run finished."
-      );
-    } catch (error) {
-      setLocalError(error instanceof Error ? error.message : "Roster import failed.");
-    }
+          : "Roster import dry run finished.";
+      }
+    );
   }
 
   function parseRosterPayload() {
@@ -398,41 +458,81 @@ export function RosterManagementScreen() {
   }
 
   async function saveSyncSchedule() {
-    setLocalError(undefined);
-    setSuccessMessage(undefined);
+    clearRosterMessageState();
 
-    try {
+    if (syncProviderName.trim().length < 2) {
+      setLocalError("Roster sync provider name is required.");
+      return;
+    }
+
+    await runRosterMutation("Save roster sync schedule", "Roster sync schedule failed.", async () => {
       await upsertRosterSyncJob({
         id: latestSyncJob?.id,
         source: "sis",
-        providerName: syncProviderName,
+        providerName: syncProviderName.trim(),
         enabled: true,
         frequency: syncFrequency,
         mode: syncMode,
         samplePayload: parseRosterPayload()
       });
-      setSuccessMessage("Roster sync schedule was saved.");
-    } catch (error) {
-      setLocalError(error instanceof Error ? error.message : "Roster sync schedule failed.");
-    }
+      return "Roster sync schedule was saved.";
+    });
   }
 
   async function runSelectedSyncJob() {
-    setLocalError(undefined);
-    setSuccessMessage(undefined);
+    clearRosterMessageState();
 
     if (!latestSyncJob) {
       setLocalError("Save a roster sync schedule before running it.");
       return;
     }
 
-    try {
+    await runRosterMutation("Run roster sync", "Roster sync run failed.", async () => {
       await runRosterSyncJob({ jobId: latestSyncJob.id });
-      setSuccessMessage("Roster sync run finished.");
-    } catch (error) {
-      setLocalError(error instanceof Error ? error.message : "Roster sync run failed.");
-    }
+      return "Roster sync run finished.";
+    });
   }
+
+  async function resolveRosterImportIssue(issueId: string) {
+    await runRosterMutation("Resolve roster import issue", "Roster import issue update failed.", async () => {
+      await updateRosterImportIssue({
+        id: issueId,
+        status: "resolved",
+        resolutionNote: "Resolved from roster queue."
+      });
+      return "Roster import issue was resolved.";
+    });
+  }
+
+  async function ignoreRosterImportIssue(issueId: string) {
+    await runRosterMutation("Ignore roster import issue", "Roster import issue update failed.", async () => {
+      await updateRosterImportIssue({
+        id: issueId,
+        status: "ignored",
+        resolutionNote: "Ignored by admin."
+      });
+      return "Roster import issue was ignored.";
+    });
+  }
+
+  async function advanceAdminNotification(notificationId: string, nextStatus: "read" | "resolved") {
+    await runRosterMutation(
+      nextStatus === "read" ? "Mark roster notification read" : "Resolve roster notification",
+      "Admin notification update failed.",
+      async () => {
+        await updateAdminNotification({
+          id: notificationId,
+          status: nextStatus
+        });
+        return nextStatus === "read"
+          ? "Admin notification was marked as read."
+          : "Admin notification was resolved.";
+      }
+    );
+  }
+
+  const visibleStatusMessage = localError || error || successMessage;
+  const hasVisibleError = Boolean(localError || error);
 
   return (
     <Screen>
@@ -449,11 +549,39 @@ export function RosterManagementScreen() {
 
       <EnterpriseStatusBanner />
 
-      {localError ? <Text style={styles.errorText}>{localError}</Text> : null}
-      {successMessage ? (
-        <View style={styles.successBox}>
-          <Text style={styles.successTitle}>Saved</Text>
-          <Text style={styles.successText}>{successMessage}</Text>
+      {visibleStatusMessage ? (
+        <View
+          accessibilityLiveRegion={hasVisibleError ? "assertive" : "polite"}
+          accessibilityRole={hasVisibleError ? "alert" : "summary"}
+          style={[styles.notice, hasVisibleError ? styles.errorNotice : styles.successNotice]}
+        >
+          <View style={styles.noticeHeader}>
+            <Text style={styles.noticeTitle}>
+              {hasVisibleError ? "Roster action needs attention" : "Roster action completed"}
+            </Text>
+            {failedAction ? <StatusPill label={failedAction.label} tone="warning" /> : null}
+          </View>
+          <Text style={styles.noticeText}>{visibleStatusMessage}</Text>
+          {hasVisibleError ? (
+            <View style={styles.noticeActions}>
+              {failedAction ? (
+                <PrimaryButton
+                  accessibilityLabel={`Retry last roster action: ${failedAction.label}`}
+                  label="Retry Last Roster Action"
+                  onPress={failedAction.retry}
+                  style={styles.noticeButton}
+                  variant="secondary"
+                />
+              ) : null}
+              <PrimaryButton
+                accessibilityLabel="Refresh roster audit read models"
+                label="Refresh Roster Data"
+                onPress={refreshRosterReadModels}
+                style={styles.noticeButton}
+                variant={failedAction ? "ghost" : "secondary"}
+              />
+            </View>
+          ) : null}
         </View>
       ) : null}
 
@@ -484,6 +612,8 @@ export function RosterManagementScreen() {
           <FileSpreadsheet size={18} color={colors.textMuted} />
         </View>
         <TextInput
+          accessibilityLabel="Roster import payload JSON"
+          accessibilityHint="Paste SIS or CSV-shaped roster JSON before validating or applying the import."
           value={rosterImportJson}
           onChangeText={setRosterImportJson}
           multiline
@@ -492,6 +622,7 @@ export function RosterManagementScreen() {
         />
         <View style={styles.buttonRow}>
           <PrimaryButton
+            accessibilityLabel="Validate roster import dry run"
             label={isSaving ? "Validating..." : "Validate Dry Run"}
             variant="secondary"
             disabled={isSaving}
@@ -500,6 +631,7 @@ export function RosterManagementScreen() {
             onPress={() => void submitRosterImport("dry_run")}
           />
           <PrimaryButton
+            accessibilityLabel="Apply roster import"
             label={isSaving ? "Applying..." : "Apply Import"}
             disabled={isSaving}
             icon={<FileSpreadsheet size={18} color="#ffffff" />}
@@ -571,6 +703,8 @@ export function RosterManagementScreen() {
         </View>
         <Field
           label="Provider"
+          accessibilityLabel="Roster sync provider"
+          accessibilityHint="Names the SIS provider used for scheduled roster sync."
           value={syncProviderName}
           onChangeText={setSyncProviderName}
           placeholder="Northview SIS"
@@ -581,6 +715,7 @@ export function RosterManagementScreen() {
             {syncFrequencies.map((frequency) => (
               <SelectableChip
                 key={frequency}
+                accessibilityLabel={`Roster frequency option ${titleCase(frequency)}`}
                 label={titleCase(frequency)}
                 selected={syncFrequency === frequency}
                 onPress={() => setSyncFrequency(frequency)}
@@ -594,6 +729,7 @@ export function RosterManagementScreen() {
             {syncModes.map((mode) => (
               <SelectableChip
                 key={mode}
+                accessibilityLabel={`Roster sync mode option ${titleCase(mode)}`}
                 label={titleCase(mode)}
                 selected={syncMode === mode}
                 onPress={() => setSyncMode(mode)}
@@ -627,6 +763,7 @@ export function RosterManagementScreen() {
         ) : null}
         <View style={styles.buttonRow}>
           <PrimaryButton
+            accessibilityLabel="Save roster sync schedule"
             label={isSaving ? "Saving..." : "Save Schedule"}
             variant="secondary"
             disabled={isSaving}
@@ -634,6 +771,7 @@ export function RosterManagementScreen() {
             onPress={() => void saveSyncSchedule()}
           />
           <PrimaryButton
+            accessibilityLabel="Run roster sync now"
             label={isSaving ? "Running..." : "Run Sync Now"}
             disabled={isSaving || !latestSyncJob}
             icon={<RefreshCw size={18} color="#ffffff" />}
@@ -663,28 +801,18 @@ export function RosterManagementScreen() {
               </View>
               <View style={styles.rowActions}>
                 <PrimaryButton
+                  accessibilityLabel={`Resolve roster import issue ${titleCase(issue.issue.rowType)} ${importIssueLocation(issue.issue.rowIndex)}`}
                   label="Resolve"
                   variant="secondary"
                   disabled={isSaving}
-                  onPress={() =>
-                    void updateRosterImportIssue({
-                      id: issue.id,
-                      status: "resolved",
-                      resolutionNote: "Resolved from roster queue."
-                    })
-                  }
+                  onPress={() => void resolveRosterImportIssue(issue.id)}
                 />
                 <PrimaryButton
+                  accessibilityLabel={`Ignore roster import issue ${titleCase(issue.issue.rowType)} ${importIssueLocation(issue.issue.rowIndex)}`}
                   label="Ignore"
                   variant="ghost"
                   disabled={isSaving}
-                  onPress={() =>
-                    void updateRosterImportIssue({
-                      id: issue.id,
-                      status: "ignored",
-                      resolutionNote: "Ignored by admin."
-                    })
-                  }
+                  onPress={() => void ignoreRosterImportIssue(issue.id)}
                 />
               </View>
             </View>
@@ -715,14 +843,19 @@ export function RosterManagementScreen() {
                   tone={notificationTone(notification.severity)}
                 />
                 <PrimaryButton
+                  accessibilityLabel={
+                    notification.status === "unread"
+                      ? `Mark roster notification read: ${notification.title}`
+                      : `Resolve roster notification: ${notification.title}`
+                  }
                   label={notification.status === "unread" ? "Read" : "Resolve"}
                   variant="secondary"
                   disabled={isSaving}
                   onPress={() =>
-                    void updateAdminNotification({
-                      id: notification.id,
-                      status: notification.status === "unread" ? "read" : "resolved"
-                    })
+                    void advanceAdminNotification(
+                      notification.id,
+                      notification.status === "unread" ? "read" : "resolved"
+                    )
                   }
                 />
               </View>
@@ -740,12 +873,14 @@ export function RosterManagementScreen() {
         </View>
         <Field
           label="Name"
+          accessibilityLabel="Teacher seat name"
           value={teacherName}
           onChangeText={setTeacherName}
           placeholder="Teacher name"
         />
         <Field
           label="Email"
+          accessibilityLabel="Teacher seat email"
           value={teacherEmail}
           onChangeText={setTeacherEmail}
           placeholder="teacher@school.edu"
@@ -757,6 +892,7 @@ export function RosterManagementScreen() {
             {roleOptions.map((role) => (
               <SelectableChip
                 key={role}
+                accessibilityLabel={`Roster role option ${role.replace(/_/g, " ")}`}
                 label={role.replace(/_/g, " ")}
                 selected={teacherRoles.includes(role)}
                 onPress={() => toggleRole(role)}
@@ -765,6 +901,7 @@ export function RosterManagementScreen() {
           </View>
         </View>
         <PrimaryButton
+          accessibilityLabel="Invite roster staff seat"
           label={isSaving ? "Inviting..." : "Invite Staff"}
           disabled={isSaving}
           onPress={() => void submitTeacher()}
@@ -778,6 +915,7 @@ export function RosterManagementScreen() {
         </View>
         <Field
           label="Classroom Name"
+          accessibilityLabel="Classroom group name"
           value={classroomName}
           onChangeText={setClassroomName}
           placeholder="Grade 6 Geography"
@@ -788,6 +926,7 @@ export function RosterManagementScreen() {
             {gradeLevelOptions.slice(0, 14).map((grade) => (
               <SelectableChip
                 key={grade}
+                accessibilityLabel={`Classroom grade option ${grade}`}
                 label={grade}
                 selected={classroomGrade === grade}
                 onPress={() => setClassroomGrade(grade)}
@@ -801,6 +940,7 @@ export function RosterManagementScreen() {
             {snapshot.teachers.map((teacher) => (
               <Pressable
                 key={teacher.id}
+                accessibilityLabel={`Roster classroom teacher option ${teacher.name}`}
                 accessibilityRole="button"
                 accessibilityState={{ selected: classroomTeacherId === teacher.id }}
                 onPress={() => setClassroomTeacherId(teacher.id)}
@@ -827,6 +967,7 @@ export function RosterManagementScreen() {
             {subjectOptions.map((subject) => (
               <SelectableChip
                 key={subject.value}
+                accessibilityLabel={`Classroom subject option ${subject.label}`}
                 label={subject.label}
                 selected={classroomSubjects.includes(subject.value)}
                 onPress={() => toggleSubject(subject.value)}
@@ -835,6 +976,7 @@ export function RosterManagementScreen() {
           </View>
         </View>
         <PrimaryButton
+          accessibilityLabel="Create roster classroom group"
           label={isSaving ? "Creating..." : "Create Classroom"}
           disabled={isSaving}
           onPress={() => void submitClassroom()}
@@ -848,6 +990,7 @@ export function RosterManagementScreen() {
         </View>
         <Field
           label="Student Name"
+          accessibilityLabel="Student roster name"
           value={studentName}
           onChangeText={setStudentName}
           placeholder="Student name"
@@ -858,6 +1001,7 @@ export function RosterManagementScreen() {
             {gradeLevelOptions.slice(0, 14).map((grade) => (
               <SelectableChip
                 key={grade}
+                accessibilityLabel={`Student grade option ${grade}`}
                 label={grade}
                 selected={studentGrade === grade}
                 onPress={() => setStudentGrade(grade)}
@@ -871,6 +1015,7 @@ export function RosterManagementScreen() {
             {snapshot.classrooms.map((classroom) => (
               <Pressable
                 key={classroom.id}
+                accessibilityLabel={`Student classroom option ${classroom.name}`}
                 accessibilityRole="button"
                 accessibilityState={{ selected: studentClassroomId === classroom.id }}
                 onPress={() => setStudentClassroomId(classroom.id)}
@@ -894,6 +1039,7 @@ export function RosterManagementScreen() {
           </View>
         </View>
         <PrimaryButton
+          accessibilityLabel="Add roster student"
           label={isSaving ? "Adding..." : "Add Student"}
           disabled={isSaving}
           onPress={() => void submitStudent()}
@@ -907,11 +1053,13 @@ export function RosterManagementScreen() {
         </View>
         <View style={styles.chipRow}>
           <SelectableChip
+            accessibilityLabel="Roster deprovision type teacher"
             label="Teacher"
             selected={deprovisionUserType === "teacher"}
             onPress={() => selectDeprovisionType("teacher")}
           />
           <SelectableChip
+            accessibilityLabel="Roster deprovision type student"
             label="Student"
             selected={deprovisionUserType === "student"}
             onPress={() => selectDeprovisionType("student")}
@@ -921,6 +1069,7 @@ export function RosterManagementScreen() {
           {deprovisionTargets.map((target) => (
             <Pressable
               key={target.id}
+              accessibilityLabel={`Roster deprovision target ${target.name}`}
               accessibilityRole="button"
               accessibilityState={{ selected: deprovisionUserId === target.id }}
               onPress={() => setDeprovisionUserId(target.id)}
@@ -954,6 +1103,8 @@ export function RosterManagementScreen() {
         <View style={styles.field}>
           <Text style={styles.label}>Audit Reason</Text>
           <TextInput
+            accessibilityLabel="Roster deprovision audit reason"
+            accessibilityHint="Required audit reason for user offboarding and session revocation."
             value={deprovisionReason}
             onChangeText={setDeprovisionReason}
             placeholder="Reason for offboarding"
@@ -962,6 +1113,8 @@ export function RosterManagementScreen() {
           />
         </View>
         <PrimaryButton
+          accessibilityLabel="Deprovision roster user"
+          accessibilityHint="Revokes access for the selected roster user and writes an audit event."
           label={isSaving ? "Deprovisioning..." : "Deprovision User"}
           disabled={isSaving || !deprovisionUserId}
           variant="secondary"
@@ -1140,15 +1293,30 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surfaceMuted,
     padding: spacing.sm
   },
-  successBox: {
+  notice: {
+    gap: spacing.sm,
     borderWidth: 1,
-    borderColor: "#b9e6c2",
     borderRadius: 8,
-    backgroundColor: "#eaf7ed",
     padding: spacing.md
   },
-  successTitle: { ...typography.label, color: colors.success },
-  successText: { ...typography.caption, color: colors.text, marginTop: 2 },
+  errorNotice: {
+    borderColor: colors.danger,
+    backgroundColor: colors.dangerSoft
+  },
+  successNotice: {
+    borderColor: colors.success,
+    backgroundColor: "#eaf7ed"
+  },
+  noticeHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: spacing.sm
+  },
+  noticeTitle: { ...typography.label, color: colors.text },
+  noticeText: { ...typography.body, color: colors.text },
+  noticeActions: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
+  noticeButton: { minWidth: 190 },
   errorText: { ...typography.caption, color: colors.danger },
   warningText: { ...typography.caption, color: "#8a5a00" },
   body: { ...typography.body, color: colors.text }

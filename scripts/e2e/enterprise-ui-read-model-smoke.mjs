@@ -24,6 +24,10 @@ const expectedSchoolEndpoints = [
   "/api/enterprise/progress-analytics",
   "/api/enterprise/snapshot"
 ];
+const expectedRosterEndpoints = [
+  "/api/enterprise/audit-log",
+  "/api/enterprise/snapshot"
+];
 const expectedImplementationEndpoints = [
   "/api/enterprise/audit-log",
   "/api/enterprise/implementation-readiness",
@@ -337,6 +341,20 @@ async function main() {
         textAssertions: ["School Console", "Resources this month", "Progress & Intervention"],
         url: `${web.origin}/school?qa=enterprise-ui-read-model-smoke`,
         viewport: { width: 1440, height: 1000 }
+      },
+      {
+        expectedEndpoints: expectedRosterEndpoints,
+        name: "desktop-roster-management",
+        screenshotPath: path.join(artifactDir, "enterprise-ui-read-model-roster-management-desktop.png"),
+        textAssertions: [
+          "Roster Management",
+          "Bulk Roster Import",
+          "Scheduled SIS Sync",
+          "Import Issue Queue",
+          "Deprovision Access"
+        ],
+        url: `${web.origin}/roster?qa=enterprise-ui-read-model-smoke`,
+        viewport: { width: 1440, height: 1200 }
       },
       {
         expectedEndpoints: expectedImplementationEndpoints,

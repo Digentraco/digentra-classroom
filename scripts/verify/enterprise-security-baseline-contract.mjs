@@ -30,6 +30,7 @@ const docRequiredTokens = [
   "Release Gates",
   "npm run verify:enterprise-security-baseline",
   "npm run verify:enterprise-access-control-ui",
+  "npm run verify:enterprise-roster-management-ui",
   "npm run verify:enterprise-district-launch-ui",
   "npm run verify:enterprise-compliance-policy-ui",
   "npm run verify:enterprise-admin-command-center-ui",
@@ -87,6 +88,8 @@ const docRequiredTokens = [
   "Backend AI ops evidence archive",
   "Backend AI ops evidence access",
   "Web access control action review",
+  "Web roster management hardening",
+  "idempotency-keyed roster imports",
   "Web district launch queue hardening",
   "Web compliance policy remediation queue",
   "Web admin command center hardening",
@@ -140,6 +143,10 @@ const packageRequiredScripts = new Map([
   [
     "verify:enterprise-access-control-ui",
     "node scripts/verify/enterprise-access-control-ui-contract.mjs"
+  ],
+  [
+    "verify:enterprise-roster-management-ui",
+    "node scripts/verify/enterprise-roster-management-ui-contract.mjs"
   ],
   [
     "verify:enterprise-district-launch-ui",
@@ -297,6 +304,19 @@ async function main() {
     Boolean(
       readiness?.includes("verify:enterprise-access-control-ui") &&
         readiness.includes("enterprise-access-control-ui")
+    ),
+    {
+      path: readinessPath
+    }
+  );
+
+  pushResult(
+    results,
+    "production-readiness-requires-roster-management-ui",
+    "Production readiness gate runs the Roster Management UI contract",
+    Boolean(
+      readiness?.includes("verify:enterprise-roster-management-ui") &&
+        readiness.includes("enterprise-roster-management-ui")
     ),
     {
       path: readinessPath

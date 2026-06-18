@@ -107,6 +107,7 @@ protocol before selecting the next enterprise slice:
 | `ff2b484` | Web district launch queue hardening | Added District Launch work-order queue filters, pagination-safe long queues, retryable network recovery, live status messaging, screenshot-backed E2E coverage, and production-readiness contract wiring. |
 | `f21b84b` | Web compliance policy remediation queue | Added Compliance Policy remediation queue pagination, retryable policy remediation actions, live status messaging, accessibility labels, screenshot-backed E2E coverage, and production-readiness contract wiring. |
 | `38966a5` | Web admin command center hardening | Added Admin Command Center keyboard/focus recovery, retryable network failure states, trust/incident accessibility coverage, and screenshot-backed E2E evidence. |
+| `pending` | Web roster management hardening | Added Roster Management retryable roster operations, idempotency-keyed roster imports, accessible roster controls, deprovision audit labels, and screenshot-backed E2E evidence. |
 
 ## Release Gates
 
@@ -114,6 +115,7 @@ These commands are the current enterprise release gates:
 
 - `npm run verify:enterprise-security-baseline`
 - `npm run verify:enterprise-access-control-ui`
+- `npm run verify:enterprise-roster-management-ui`
 - `npm run verify:enterprise-district-launch-ui`
 - `npm run verify:enterprise-compliance-policy-ui`
 - `npm run verify:enterprise-admin-command-center-ui`
@@ -255,9 +257,9 @@ gate before implementation proceeds.
 
 ## Next Enterprise Backlog
 
-- Web frontend: after Admin Command Center hardening, continue screenshot-backed
-  keyboard/focus and offline/network failure coverage across Roster, Security
-  Settings, Assignment Management, Data Governance, Reports, and Billing
+- Web frontend: after Roster Management hardening, continue screenshot-backed
+  keyboard/focus and offline/network failure coverage across Security Settings,
+  Assignment Management, Data Governance, Reports, and Billing
   production workflows.
 - Mobile: after local hardening, add real App Store Connect and Play Console
   promotion evidence once store accounts, signing owners, and production bundle
