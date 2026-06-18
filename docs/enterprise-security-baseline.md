@@ -119,7 +119,7 @@ protocol before selecting the next enterprise slice:
 | `72ced2e` | Web auth denial and operation cancellation hardening | Added cross-tenant denial UX, expired-session auth handoff, and long-running cancellation affordance coverage. |
 | `94fa1d7` | Web SSO handoff tenant audit timeout tuning | Added production SSO provider handoff, tenant switch audit trail, and launch timeout policy tuning coverage. |
 | `495b6b1` | Backend launch SLA monitor timeout enforcement | Added server-side launch SLA monitor timeout, failed digest evidence, and 503 route handling. |
-| `pending` | Web SSO callback account persistence | Added production IdP callback and error screens plus multi-tenant account picker persistence. |
+| `69279dd` | Web SSO callback account persistence | Added production IdP callback and error screens plus multi-tenant account picker persistence. |
 
 ## Release Gates
 
