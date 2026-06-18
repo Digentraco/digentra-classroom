@@ -6,8 +6,10 @@ const env = {
   API_ORIGIN: "https://api-origin.digentra.example",
   APP_ENV: "production",
   EDGE_ALLOWED_HOSTS: "app.digentra.example,admin.digentra.example",
+  EDGE_DEPLOYMENT_ID: "git_sha_preview",
   EDGE_FRAME_ANCESTORS: "'none'",
   EDGE_HSTS_MAX_AGE: "63072000",
+  EDGE_RELEASE_CHANNEL: "production",
   REQUIRE_TENANT_HEADER: "true",
   WEB_ORIGIN: "https://web-origin.digentra.example"
 };
@@ -129,6 +131,8 @@ describe("Cloudflare edge router", () => {
       "https://app.digentra.example"
     );
     expect(response.headers.get("X-Digentra-Edge")).toBe("cloudflare");
+    expect(response.headers.get("X-Digentra-Edge-Deployment")).toBe("git_sha_preview");
+    expect(response.headers.get("X-Digentra-Edge-Release-Channel")).toBe("production");
     expect(response.headers.get("X-Digentra-Request-Id")).toBe(
       upstreamRequest.headers.get("X-Digentra-Request-Id")
     );
@@ -136,6 +140,8 @@ describe("Cloudflare edge router", () => {
       "https://api-origin.digentra.example/api/enterprise/snapshot?view=full"
     );
     expect(upstreamRequest.headers.get("X-Digentra-Edge")).toBe("cloudflare");
+    expect(upstreamRequest.headers.get("X-Digentra-Edge-Deployment")).toBe("git_sha_preview");
+    expect(upstreamRequest.headers.get("X-Digentra-Edge-Release-Channel")).toBe("production");
     expect(upstreamRequest.headers.get("X-Forwarded-Host")).toBe("app.digentra.example");
     expect(upstreamRequest.headers.get("X-Digentra-Tenant-Id")).toBe("tenant_northview");
   });

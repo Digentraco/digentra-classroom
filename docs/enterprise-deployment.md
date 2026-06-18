@@ -11,6 +11,9 @@ PostgreSQL as the authoritative system of record.
   tracing, and security headers before proxying to the web or API origin.
 - `wrangler.jsonc` is the deploy contract for that edge router. It contains only
   non-secret routing/configuration values.
+- `docs/enterprise-cloudflare-production.md` is the production hardening runbook
+  for WAF policy, rate limits, Worker preview smoke, Hyperdrive decisioning, and
+  deployment provenance.
 - The web/mobile web bundle can be served behind Cloudflare with
   `EXPO_PUBLIC_API_BASE_URL` pointing at the API origin.
 - Native iOS and Android releases are governed by
@@ -142,7 +145,11 @@ Production deployments must satisfy `.env.production.example`:
   reassignment, AI incident runbook steps, production env failover policy,
   shared web/mobile API contracts, and this deployment runbook.
 - `npm run verify:cloudflare-deployment` checks `wrangler.jsonc`,
-  `cloudflare/edge-router.ts`, this deployment runbook, and CI wiring.
+  `cloudflare/edge-router.ts`, `docs/enterprise-cloudflare-production.md`, this
+  deployment runbook, and CI wiring.
+- `npm run smoke:cloudflare-edge-preview` exercises the Cloudflare Worker
+  locally without a Cloudflare account and writes
+  `work/cloudflare-edge-preview-smoke-report.json`.
 - `npm run verify:mobile-release` checks Expo/EAS mobile release identity,
   public runtime config, and secret boundaries.
 - `DATABASE_URL=postgres://... DATABASE_BACKUP_URL=postgres://... DATABASE_RESTORE_URL=postgres://... npm run verify:enterprise:postgres`

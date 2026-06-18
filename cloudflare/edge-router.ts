@@ -3,8 +3,10 @@ type EdgeEnv = {
   API_ORIGIN?: string;
   APP_ENV?: string;
   EDGE_ALLOWED_HOSTS?: string;
+  EDGE_DEPLOYMENT_ID?: string;
   EDGE_FRAME_ANCESTORS?: string;
   EDGE_HSTS_MAX_AGE?: string;
+  EDGE_RELEASE_CHANNEL?: string;
   REQUIRE_TENANT_HEADER?: string;
   WEB_ORIGIN?: string;
 };
@@ -17,9 +19,11 @@ type EdgeConfig = {
   allowedHosts: Set<string>;
   allowedOrigins: Set<string>;
   apiOrigin: URL;
+  deploymentId: string;
   frameAncestors: string;
   hstsMaxAge: string;
   isProduction: boolean;
+  releaseChannel: string;
   requireTenantHeader: boolean;
   webOrigin: URL;
 };
@@ -85,9 +89,11 @@ function loadConfig(env: EdgeEnv): EdgeConfig {
     allowedHosts,
     allowedOrigins,
     apiOrigin,
+    deploymentId: env.EDGE_DEPLOYMENT_ID?.trim() || "local-preview",
     frameAncestors: env.EDGE_FRAME_ANCESTORS?.trim() || "'none'",
     hstsMaxAge: env.EDGE_HSTS_MAX_AGE?.trim() || "63072000",
     isProduction: env.APP_ENV?.trim() === "production",
+    releaseChannel: env.EDGE_RELEASE_CHANNEL?.trim() || "local",
     requireTenantHeader: parseBoolean(env.REQUIRE_TENANT_HEADER, true),
     webOrigin
   };
@@ -179,7 +185,8 @@ function getRequestId(request: Request): string {
 function createUpstreamRequest(
   request: Request,
   targetOrigin: URL,
-  requestId: string
+  requestId: string,
+  config: EdgeConfig
 ): Request {
   const sourceUrl = new URL(request.url);
   const upstreamUrl = new URL(sourceUrl.pathname + sourceUrl.search, targetOrigin);
@@ -190,6 +197,8 @@ function createUpstreamRequest(
   }
 
   headers.set("X-Digentra-Edge", "cloudflare");
+  headers.set("X-Digentra-Edge-Deployment", config.deploymentId);
+  headers.set("X-Digentra-Edge-Release-Channel", config.releaseChannel);
   headers.set("X-Digentra-Request-Id", requestId);
   headers.set("X-Forwarded-Host", sourceUrl.host);
   headers.set("X-Forwarded-Proto", "https");
@@ -219,6 +228,8 @@ function withEdgeHeaders(
   headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
   headers.set("X-Content-Type-Options", "nosniff");
   headers.set("X-Digentra-Edge", "cloudflare");
+  headers.set("X-Digentra-Edge-Deployment", config.deploymentId);
+  headers.set("X-Digentra-Edge-Release-Channel", config.releaseChannel);
   headers.set("X-Digentra-Request-Id", requestId);
   headers.set("X-Frame-Options", "DENY");
 
@@ -309,7 +320,8 @@ async function handleRequest(request: Request, env: EdgeEnv): Promise<Response> 
   const upstreamRequest = createUpstreamRequest(
     request,
     isApiRequest(url) ? config.apiOrigin : config.webOrigin,
-    requestId
+    requestId,
+    config
   );
   const upstreamResponse = await fetch(upstreamRequest);
 

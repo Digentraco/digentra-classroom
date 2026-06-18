@@ -100,6 +100,7 @@
     "smoke:enterprise-ai-media-storage": "node scripts/smoke/enterprise-ai-media-storage-smoke.mjs",
     "smoke:enterprise-ai-outbox-dispatcher": "tsx scripts/smoke/enterprise-ai-outbox-dispatcher-smoke.ts",
     "smoke:enterprise-ai-operations-console": "node scripts/smoke/enterprise-ai-operations-console-smoke.mjs",
+    "smoke:cloudflare-edge-preview": "tsx scripts/smoke/cloudflare-edge-preview-smoke.ts",
     "smoke:enterprise-data": "node scripts/smoke/enterprise-data-governance-smoke.mjs",
     "smoke:enterprise-assignment": "node scripts/smoke/enterprise-assignment-delivery-smoke.mjs",
     "smoke:enterprise": "node scripts/smoke/enterprise-readiness-smoke.mjs",

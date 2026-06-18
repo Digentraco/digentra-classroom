@@ -143,6 +143,12 @@ const baseChecks = [
     title: "Enterprise production configuration contract"
   },
   {
+    command: ["run", "smoke:cloudflare-edge-preview"],
+    name: "cloudflare-edge-preview-smoke",
+    required: true,
+    title: "Cloudflare Worker edge preview smoke"
+  },
+  {
     command: ["run", "verify:cloudflare-deployment"],
     name: "cloudflare-deployment",
     required: true,

@@ -46,6 +46,8 @@ const docRequiredTokens = [
   "npm run verify:enterprise-db",
   "npm run verify:enterprise-secops-provenance",
   "npm run verify:enterprise-continuity-ledger",
+  "npm run smoke:cloudflare-edge-preview",
+  "npm run verify:cloudflare-deployment",
   "npm run verify:enterprise",
   "npm run verify:enterprise:postgres",
   "npm run db:archive-ai-ops-evidence",
@@ -95,6 +97,11 @@ const docRequiredTokens = [
   "Web frontend",
   "Mobile",
   "Cloudflare production",
+  "Cloudflare production hardening",
+  "WAF/rate-limit policy",
+  "Worker preview smoke",
+  "Hyperdrive decision record",
+  "deployment provenance",
   "CI/CD, SecOps, and production",
   "CI/CD SecOps provenance",
   "CI/CD continuity ledger",
@@ -113,6 +120,14 @@ const packageRequiredScripts = new Map([
   [
     "verify:enterprise-continuity-ledger",
     "node scripts/verify/enterprise-continuity-ledger-contract.mjs"
+  ],
+  [
+    "smoke:cloudflare-edge-preview",
+    "tsx scripts/smoke/cloudflare-edge-preview-smoke.ts"
+  ],
+  [
+    "verify:cloudflare-deployment",
+    "node scripts/verify/cloudflare-deployment-contract.mjs"
   ],
   [
     "verify:enterprise-access-control-ui",
@@ -452,6 +467,32 @@ async function main() {
     Boolean(
       readiness?.includes("verify:enterprise-continuity-ledger") &&
         readiness.includes("enterprise-continuity-ledger")
+    ),
+    {
+      path: readinessPath
+    }
+  );
+
+  pushResult(
+    results,
+    "production-readiness-requires-cloudflare-preview-smoke",
+    "Production readiness gate runs the Cloudflare edge preview smoke",
+    Boolean(
+      readiness?.includes("smoke:cloudflare-edge-preview") &&
+        readiness.includes("cloudflare-edge-preview-smoke")
+    ),
+    {
+      path: readinessPath
+    }
+  );
+
+  pushResult(
+    results,
+    "production-readiness-requires-cloudflare-deployment",
+    "Production readiness gate runs the Cloudflare deployment contract",
+    Boolean(
+      readiness?.includes("verify:cloudflare-deployment") &&
+        readiness.includes("cloudflare-deployment")
     ),
     {
       path: readinessPath

@@ -90,6 +90,7 @@ protocol before selecting the next enterprise slice:
 | `a382068` | Database operations evidence redaction | Added backup/restore evidence archival redaction so PostgreSQL operational records keep checksums, counts, and drill status without storing connection strings, credentials, local absolute paths, database endpoint details, raw stdout/stderr, or disposable restore database names. |
 | `1ca1863` | CI/CD SecOps provenance | Added the SecOps provenance gate for high-confidence secret scan, SBOM/dependency evidence, lockfile digest, artifact provenance, CI upload evidence, security review checklist, and incident drill checklist. |
 | `67409cd` | CI/CD continuity ledger | Added the continuity ledger gate that verifies recent material enterprise commits are recorded, documents the cold-context resume protocol, and wires the check into production readiness. |
+| `pending` | Cloudflare production hardening | Added Cloudflare WAF/rate-limit policy, Worker preview smoke, Hyperdrive decision record, deployment provenance requirements, and edge release provenance headers. |
 | `0aa19d7` | Backend authorization | Added the object-level authorization contract gate for critical mutation workflows and wired it into production readiness. |
 | `6814061` | Backend webhooks | Added fal.ai and IdP webhook replay defense plus the production readiness contract gate. |
 | `a3f8884` | Backend credentials | Added AI provider credential rotation lineage, atomic source credential disablement, and the production readiness contract gate. |
@@ -127,6 +128,8 @@ These commands are the current enterprise release gates:
 - `npm run verify:enterprise-db`
 - `npm run verify:enterprise-secops-provenance`
 - `npm run verify:enterprise-continuity-ledger`
+- `npm run smoke:cloudflare-edge-preview`
+- `npm run verify:cloudflare-deployment`
 - `npm run verify:enterprise`
 - `npm run verify:enterprise:audit` when registry access is available
 - `DATABASE_URL=postgres://... DATABASE_BACKUP_URL=postgres://... DATABASE_RESTORE_URL=postgres://... npm run verify:enterprise:postgres`
@@ -255,8 +258,9 @@ gate before implementation proceeds.
   production workflows.
 - Mobile: add mobile-specific secure storage policy, production auth flow tests,
   network failure states, and store release evidence.
-- Cloudflare: add WAF/rate-limit policy documentation, Worker preview smoke,
-  Hyperdrive decision record, and deployment provenance.
+- Cloudflare: after local hardening, add account-scoped zone/ruleset automation,
+  audit-clean Wrangler validation, and protected-environment deploy promotion
+  once the real production zone target is fixed.
 - CI/CD and SecOps: add SAST/SARIF upload when available, signed deployment
   artifact enforcement once the final deploy target is fixed, and a recurring
   tabletop incident drill record tied to operational evidence.

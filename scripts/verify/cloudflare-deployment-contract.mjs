@@ -6,8 +6,16 @@ const reportPath = path.join(rootDir, "work", "cloudflare-deployment-contract-re
 const wranglerConfigPath = path.join(rootDir, "wrangler.jsonc");
 const edgeRouterPath = path.join(rootDir, "cloudflare", "edge-router.ts");
 const deploymentDocPath = path.join(rootDir, "docs", "enterprise-deployment.md");
+const cloudflarePolicyDocPath = path.join(rootDir, "docs", "enterprise-cloudflare-production.md");
 const packageJsonPath = path.join(rootDir, "package.json");
 const workflowPath = path.join(rootDir, ".github", "workflows", "enterprise-readiness.yml");
+const readinessPath = path.join(rootDir, "scripts", "verify", "enterprise-production-readiness.mjs");
+const edgePreviewSmokePath = path.join(
+  rootDir,
+  "scripts",
+  "smoke",
+  "cloudflare-edge-preview-smoke.ts"
+);
 
 const forbiddenSecretKeys = [
   "DATABASE_URL",
@@ -92,6 +100,7 @@ function failed(name, details = {}) {
 function collectVars(config) {
   return {
     root: config.vars ?? {},
+    staging: config.env?.staging?.vars ?? {},
     production: config.env?.production?.vars ?? {}
   };
 }
@@ -117,14 +126,28 @@ function checkWranglerConfig(config) {
     "API_ORIGIN",
     "APP_ENV",
     "EDGE_ALLOWED_HOSTS",
+    "EDGE_DEPLOYMENT_ID",
     "EDGE_FRAME_ANCESTORS",
     "EDGE_HSTS_MAX_AGE",
+    "EDGE_RELEASE_CHANNEL",
     "REQUIRE_TENANT_HEADER",
     "WEB_ORIGIN"
   ].filter((key) => !vars.production[key]);
-  const forbiddenVars = [...Object.keys(vars.root), ...Object.keys(vars.production)].filter((key) =>
-    forbiddenSecretKeys.includes(key)
-  );
+  const missingStagingVars = [
+    "ALLOWED_ORIGINS",
+    "API_ORIGIN",
+    "APP_ENV",
+    "EDGE_ALLOWED_HOSTS",
+    "EDGE_DEPLOYMENT_ID",
+    "EDGE_RELEASE_CHANNEL",
+    "REQUIRE_TENANT_HEADER",
+    "WEB_ORIGIN"
+  ].filter((key) => !vars.staging[key]);
+  const forbiddenVars = [
+    ...Object.keys(vars.root),
+    ...Object.keys(vars.staging),
+    ...Object.keys(vars.production)
+  ].filter((key) => forbiddenSecretKeys.includes(key));
   const compatibilityDate = String(config.compatibility_date ?? "");
   const compatibilityDateOk = /^\d{4}-\d{2}-\d{2}$/.test(compatibilityDate)
     && compatibilityDate >= "2026-06-01";
@@ -141,9 +164,14 @@ function checkWranglerConfig(config) {
     || config.observability?.enabled !== true
     || Number(config.observability?.head_sampling_rate) <= 0
     || Number(config.observability?.head_sampling_rate) > 1
+    || !config.env?.staging
     || missingProductionVars.length
+    || missingStagingVars.length
     || forbiddenVars.length
     || vars.production.APP_ENV !== "production"
+    || vars.staging.APP_ENV !== "staging"
+    || vars.production.EDGE_RELEASE_CHANNEL !== "production"
+    || vars.staging.EDGE_RELEASE_CHANNEL !== "staging"
     || vars.production.REQUIRE_TENANT_HEADER !== "true"
     || !productionOriginsOk
   ) {
@@ -152,9 +180,11 @@ function checkWranglerConfig(config) {
       forbiddenVars,
       main: config.main,
       missingProductionVars,
+      missingStagingVars,
       observability: config.observability,
       productionOriginsOk,
       requiredFlags: [...requiredFlags],
+      stagingConfigured: Boolean(config.env?.staging),
       requireTenantHeader: vars.production.REQUIRE_TENANT_HEADER
     });
   }
@@ -163,7 +193,8 @@ function checkWranglerConfig(config) {
     compatibilityDate,
     main: config.main,
     observability: config.observability,
-    productionHosts: vars.production.EDGE_ALLOWED_HOSTS
+    productionHosts: vars.production.EDGE_ALLOWED_HOSTS,
+    stagingHosts: vars.staging.EDGE_ALLOWED_HOSTS
   });
 }
 
@@ -172,7 +203,11 @@ function checkEdgeRouterSource(source) {
     "Strict-Transport-Security",
     "Content-Security-Policy",
     "X-Digentra-Edge",
+    "X-Digentra-Edge-Deployment",
+    "X-Digentra-Edge-Release-Channel",
     "X-Digentra-Request-Id",
+    "EDGE_DEPLOYMENT_ID",
+    "EDGE_RELEASE_CHANNEL",
     "REQUIRE_TENANT_HEADER",
     "EDGE_ALLOWED_HOSTS",
     "fetch(upstreamRequest)",
@@ -197,18 +232,29 @@ function checkEdgeRouterSource(source) {
     enforcedHeaders: [
       "Strict-Transport-Security",
       "Content-Security-Policy",
+      "X-Digentra-Edge-Deployment",
       "X-Digentra-Request-Id"
     ],
     secretFree: true
   });
 }
 
-function checkDocsAndAutomation(packageJson, workflowSource, deploymentDocSource) {
-  const requiredPackageScripts = ["verify:cloudflare-deployment", "verify:enterprise"];
+function checkDocsAndAutomation(
+  packageJson,
+  workflowSource,
+  deploymentDocSource,
+  readinessSource
+) {
+  const requiredPackageScripts = [
+    "verify:cloudflare-deployment",
+    "verify:enterprise",
+    "smoke:cloudflare-edge-preview"
+  ];
   const missingPackageScripts = requiredPackageScripts.filter(
     (scriptName) => !packageJson.scripts?.[scriptName]
   );
   const requiredWorkflowFragments = [
+    "npm run smoke:cloudflare-edge-preview",
     "DATABASE_MIGRATION_URL",
     "npm run verify:enterprise:postgres"
   ];
@@ -216,19 +262,37 @@ function checkDocsAndAutomation(packageJson, workflowSource, deploymentDocSource
     (fragment) => !workflowSource.includes(fragment)
   );
   const requiredDocFragments = [
+    "docs/enterprise-cloudflare-production.md",
     "cloudflare/edge-router.ts",
     "wrangler.jsonc",
     "No secret belongs in an",
+    "WAF policy",
+    "rate limits",
+    "deployment provenance",
     "Hyperdrive"
   ];
   const missingDocFragments = requiredDocFragments.filter(
     (fragment) => !deploymentDocSource.includes(fragment)
   );
+  const requiredReadinessFragments = [
+    "smoke:cloudflare-edge-preview",
+    "cloudflare-edge-preview-smoke",
+    "verify:cloudflare-deployment"
+  ];
+  const missingReadinessFragments = requiredReadinessFragments.filter(
+    (fragment) => !readinessSource.includes(fragment)
+  );
 
-  if (missingPackageScripts.length || missingWorkflowFragments.length || missingDocFragments.length) {
+  if (
+    missingPackageScripts.length ||
+    missingWorkflowFragments.length ||
+    missingDocFragments.length ||
+    missingReadinessFragments.length
+  ) {
     return failed("cloudflare-docs-and-automation", {
       missingDocFragments,
       missingPackageScripts,
+      missingReadinessFragments,
       missingWorkflowFragments
     });
   }
@@ -239,6 +303,59 @@ function checkDocsAndAutomation(packageJson, workflowSource, deploymentDocSource
   });
 }
 
+function checkCloudflarePolicyDoc(policyDocSource) {
+  const requiredFragments = [
+    "Enterprise Cloudflare Production Hardening",
+    "WAF Policy",
+    "Rate Limit Policy",
+    "Worker Preview Smoke",
+    "Hyperdrive Decision",
+    "Deployment Provenance",
+    "PostgreSQL",
+    "authoritative data plane",
+    "No tenant data moves to D1/KV/R2",
+    "wrangler check",
+    "audit-clean",
+    "Wrangler version",
+    "npm run audit"
+  ];
+  const missingFragments = requiredFragments.filter(
+    (fragment) => !policyDocSource.includes(fragment)
+  );
+
+  if (missingFragments.length) {
+    return failed("cloudflare-policy-doc", {
+      missingFragments
+    });
+  }
+
+  return passed("cloudflare-policy-doc", {
+    path: "docs/enterprise-cloudflare-production.md"
+  });
+}
+
+function checkEdgePreviewSmoke(smokeSource) {
+  const requiredFragments = [
+    "cloudflare-edge-preview-smoke-report.json",
+    "host_not_allowed",
+    "tenant_header_required",
+    "X-Digentra-Edge-Deployment",
+    "X-Digentra-Edge-Release-Channel",
+    "api-origin.digentra.example"
+  ];
+  const missingFragments = requiredFragments.filter((fragment) => !smokeSource.includes(fragment));
+
+  if (missingFragments.length) {
+    return failed("cloudflare-edge-preview-smoke-source", {
+      missingFragments
+    });
+  }
+
+  return passed("cloudflare-edge-preview-smoke-source", {
+    report: "work/cloudflare-edge-preview-smoke-report.json"
+  });
+}
+
 async function main() {
   await fs.mkdir(path.dirname(reportPath), { recursive: true });
 
@@ -246,21 +363,29 @@ async function main() {
     wranglerConfigSource,
     edgeRouterSource,
     deploymentDocSource,
+    cloudflarePolicyDocSource,
     packageJsonSource,
-    workflowSource
+    workflowSource,
+    readinessSource,
+    edgePreviewSmokeSource
   ] = await Promise.all([
     fs.readFile(wranglerConfigPath, "utf8"),
     fs.readFile(edgeRouterPath, "utf8"),
     fs.readFile(deploymentDocPath, "utf8"),
+    fs.readFile(cloudflarePolicyDocPath, "utf8"),
     fs.readFile(packageJsonPath, "utf8"),
-    fs.readFile(workflowPath, "utf8")
+    fs.readFile(workflowPath, "utf8"),
+    fs.readFile(readinessPath, "utf8"),
+    fs.readFile(edgePreviewSmokePath, "utf8")
   ]);
   const wranglerConfig = JSON.parse(stripJsonComments(wranglerConfigSource));
   const packageJson = JSON.parse(packageJsonSource);
   const checks = [
     checkWranglerConfig(wranglerConfig),
     checkEdgeRouterSource(edgeRouterSource),
-    checkDocsAndAutomation(packageJson, workflowSource, deploymentDocSource)
+    checkCloudflarePolicyDoc(cloudflarePolicyDocSource),
+    checkEdgePreviewSmoke(edgePreviewSmokeSource),
+    checkDocsAndAutomation(packageJson, workflowSource, deploymentDocSource, readinessSource)
   ];
   const failedChecks = checks.filter((check) => check.status !== "passed");
   const report = {
