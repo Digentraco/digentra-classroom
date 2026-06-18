@@ -72,7 +72,7 @@ ledger because they are ignored build artifacts.
 | `b6974bf` | Backend idempotency | Added tenant-scoped API `Idempotency-Key` replay, conflict, lock, and production readiness controls for AI job submission. |
 | `8f88fef` | Backend integration allowlist | Added shared outbound integration allowlist enforcement for AI job webhooks and AI outbox webhook delivery, safe route errors, production env checks, and a release gate. |
 | `8c0ae7e` | Backend provider resilience | Added `AI_PROVIDER_TIMEOUT_MS`, provider timeout, circuit-breaker, response redaction, repository error redaction, production env checks, and a release gate for OpenAI/fal.ai adapters. |
-| pending | Backend provider observability | Added provider SLA observability, cost anomaly alerts, model policy rollback controls, shared web/mobile client contracts, and a release gate for AI operations. |
+| `52071ff` | Backend provider observability | Added provider SLA observability, cost anomaly alerts, model policy rollback controls, shared web/mobile client contracts, and a release gate for AI operations. |
 
 ## Release Gates
 
