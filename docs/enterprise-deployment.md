@@ -345,7 +345,10 @@ Production deployments must satisfy `.env.production.example`:
   to local JSON files under `work/`, and the promotion report records
   SHA-256 digests for the generated database readiness, completion, production
   readiness, backup manifest, restore drill, database operations, and AI
-  operations artifacts. Release owners must confirm
+  operations artifacts. Every packet artifact must also remain within
+  `DATABASE_OPERATIONS_EVIDENCE_MAX_AGE_MINUTES`, so stale readiness,
+  backup/restore, or operations evidence cannot approve a later promotion.
+  Release owners must confirm
   `DATABASE_BACKUP_ENCRYPTION_KEY`, `DB_RUNTIME_ROLE`, `DB_MIGRATION_ROLE`,
   `DB_BACKUP_ROLE`, `DB_RESTORE_ROLE`, `DATABASE_ROLE_DRILL_URL`, and
   `REQUIRE_DB_ROLE_DRILL=true` are sourced from the secret manager or managed

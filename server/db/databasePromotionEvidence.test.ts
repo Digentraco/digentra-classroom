@@ -1,6 +1,11 @@
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { resolvePromotionEvidencePath } from "../../scripts/verify/enterprise-database-promotion-evidence-contract.mjs";
+import {
+  buildPromotionEvidenceFreshness,
+  latestPromotionEvidenceTimestamp,
+  promotionEvidenceMaxAgeMinutes,
+  resolvePromotionEvidencePath
+} from "../../scripts/verify/enterprise-database-promotion-evidence-contract.mjs";
 
 const rootDir = process.cwd();
 
@@ -44,5 +49,112 @@ describe("database promotion evidence path guard", () => {
       error: "Promotion evidence path must be a JSON artifact.",
       path: path.join(rootDir, "work", "database-backups", "latest.dump")
     });
+  });
+});
+
+describe("database promotion evidence freshness guard", () => {
+  it("uses the latest nested evidence timestamp for promotion freshness", () => {
+    const latest = latestPromotionEvidenceTimestamp({
+      generatedAt: "2026-06-18T10:00:00.000Z",
+      restoreDrill: {
+        testedAt: "2026-06-18T10:10:00.000Z"
+      },
+      writes: [
+        {
+          completedAt: "2026-06-18T10:05:00.000Z"
+        }
+      ]
+    });
+
+    expect(latest).toEqual({
+      key: "testedAt",
+      timestamp: "2026-06-18T10:10:00.000Z",
+      timestampMs: Date.parse("2026-06-18T10:10:00.000Z")
+    });
+  });
+
+  it("marks promotion evidence artifacts stale when they exceed the max age", () => {
+    const freshness = buildPromotionEvidenceFreshness(
+      [
+        {
+          data: { generatedAt: "2026-06-18T10:00:00.000Z" },
+          relativePath: "work/enterprise-database-readiness-report.json"
+        },
+        {
+          data: { restoreDrill: { testedAt: "2026-06-18T10:59:00.000Z" } },
+          relativePath: "work/database-restore-drills/latest.manifest.json"
+        }
+      ],
+      {
+        maxAgeMinutes: 30,
+        now: "2026-06-18T11:00:00.000Z"
+      }
+    );
+
+    expect(freshness).toEqual({
+      artifacts: [
+        {
+          ageMinutes: 60,
+          path: "work/enterprise-database-readiness-report.json",
+          status: "stale",
+          timestamp: "2026-06-18T10:00:00.000Z",
+          timestampField: "generatedAt"
+        },
+        {
+          ageMinutes: 1,
+          path: "work/database-restore-drills/latest.manifest.json",
+          status: "fresh",
+          timestamp: "2026-06-18T10:59:00.000Z",
+          timestampField: "testedAt"
+        }
+      ],
+      maxAgeMinutes: 30
+    });
+  });
+
+  it("marks missing or timestamp-less promotion evidence as invalid", () => {
+    const freshness = buildPromotionEvidenceFreshness(
+      [
+        {
+          error: "missing",
+          relativePath: "work/missing.json"
+        },
+        {
+          data: { ok: true },
+          relativePath: "work/no-timestamp.json"
+        }
+      ],
+      {
+        maxAgeMinutes: 60,
+        now: "2026-06-18T11:00:00.000Z"
+      }
+    );
+
+    expect(freshness.artifacts).toEqual([
+      {
+        path: "work/missing.json",
+        status: "missing"
+      },
+      {
+        path: "work/no-timestamp.json",
+        status: "missing-timestamp"
+      }
+    ]);
+  });
+
+  it("uses DATABASE_OPERATIONS_EVIDENCE_MAX_AGE_MINUTES for promotion freshness", () => {
+    const explicitMaxAgeEnv: NodeJS.ProcessEnv = {
+      DATABASE_OPERATIONS_EVIDENCE_MAX_AGE_MINUTES: "45",
+      NODE_ENV: "test"
+    };
+    const invalidMaxAgeEnv: NodeJS.ProcessEnv = {
+      DATABASE_OPERATIONS_EVIDENCE_MAX_AGE_MINUTES: "invalid",
+      NODE_ENV: "test"
+    };
+
+    expect(promotionEvidenceMaxAgeMinutes(explicitMaxAgeEnv)).toBe(45);
+    expect(
+      promotionEvidenceMaxAgeMinutes(invalidMaxAgeEnv)
+    ).toBe(60);
   });
 });

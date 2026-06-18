@@ -153,6 +153,9 @@ const sourceContracts = [
           "accepts JSON evidence artifacts under the workspace work directory",
           "rejects promotion evidence paths outside work",
           "rejects non-local or non-JSON promotion evidence paths",
+          "uses the latest nested evidence timestamp for promotion freshness",
+          "marks promotion evidence artifacts stale when they exceed the max age",
+          "uses DATABASE_OPERATIONS_EVIDENCE_MAX_AGE_MINUTES for promotion freshness",
           "Promotion evidence path must stay under work/.",
           "Promotion evidence path must be a JSON artifact.",
           "Promotion evidence path must be a local JSON artifact."
@@ -208,6 +211,8 @@ const sourceContracts = [
           "database endpoint details",
           "disposable restore database names",
           "generated-evidence-artifact-digests-valid",
+          "generated-evidence-artifact-freshness-valid",
+          "DATABASE_OPERATIONS_EVIDENCE_MAX_AGE_MINUTES",
           "under `work/`",
           "digest-pinned"
         ]
@@ -236,7 +241,8 @@ const sourceContracts = [
           "DB_BACKUP_ROLE",
           "DB_RESTORE_ROLE",
           "local JSON files under `work/`",
-          "SHA-256 digests"
+          "SHA-256 digests",
+          "DATABASE_OPERATIONS_EVIDENCE_MAX_AGE_MINUTES"
         ]
       }
     ]
@@ -253,6 +259,7 @@ const sourceContracts = [
           "PostgreSQL backup/restore evidence exists and is redacted",
           "artifact path scoping",
           "SHA-256 digest pinning",
+          "freshness enforcement",
           "actions/upload-artifact@v4",
           "work/*.json"
         ]
@@ -435,6 +442,102 @@ function hasRecordType(writes, recordType) {
 
 function hasSha256(value) {
   return typeof value === "string" && /^sha256:[a-f0-9]{64}$/u.test(value);
+}
+
+function positiveIntegerEnv(name, fallback, env = process.env) {
+  const value = env[name]?.trim();
+
+  if (!value) {
+    return fallback;
+  }
+
+  const parsed = Number(value);
+
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+function collectEvidenceTimestamps(value, timestamps = []) {
+  if (!value || typeof value !== "object") {
+    return timestamps;
+  }
+
+  if (Array.isArray(value)) {
+    value.forEach((item) => collectEvidenceTimestamps(item, timestamps));
+    return timestamps;
+  }
+
+  for (const [key, child] of Object.entries(value)) {
+    if (
+      /(?:generated|created|completed|tested|archived|started)At$/u.test(key) &&
+      typeof child === "string"
+    ) {
+      const timestampMs = Date.parse(child);
+
+      if (Number.isFinite(timestampMs)) {
+        timestamps.push({ key, timestamp: child, timestampMs });
+      }
+    } else if (child && typeof child === "object") {
+      collectEvidenceTimestamps(child, timestamps);
+    }
+  }
+
+  return timestamps;
+}
+
+export function latestPromotionEvidenceTimestamp(data) {
+  const timestamps = collectEvidenceTimestamps(data);
+
+  return timestamps.reduce(
+    (latest, item) => (!latest || item.timestampMs > latest.timestampMs ? item : latest),
+    undefined
+  );
+}
+
+export function promotionEvidenceMaxAgeMinutes(env = process.env) {
+  return positiveIntegerEnv("DATABASE_OPERATIONS_EVIDENCE_MAX_AGE_MINUTES", 60, env);
+}
+
+export function buildPromotionEvidenceFreshness(artifacts, options = {}) {
+  const nowMs = Date.parse(options.now ?? new Date().toISOString());
+  const maxAgeMinutes = options.maxAgeMinutes ?? promotionEvidenceMaxAgeMinutes();
+  const maxAgeMs = maxAgeMinutes * 60 * 1000;
+  const maxFutureSkewMs = 5 * 60 * 1000;
+
+  return {
+    artifacts: artifacts.map((artifact) => {
+      const latest = latestPromotionEvidenceTimestamp(artifact.data);
+      const pathLabel = artifact.relativePath ?? artifact.path;
+
+      if (!artifact.data || artifact.error) {
+        return {
+          path: pathLabel,
+          status: "missing"
+        };
+      }
+
+      if (!latest) {
+        return {
+          path: pathLabel,
+          status: "missing-timestamp"
+        };
+      }
+
+      const ageMinutes = Math.max(0, (nowMs - latest.timestampMs) / 60000);
+      const status =
+        latest.timestampMs - nowMs > maxFutureSkewMs || nowMs - latest.timestampMs > maxAgeMs
+          ? "stale"
+          : "fresh";
+
+      return {
+        ageMinutes: Number(ageMinutes.toFixed(2)),
+        path: pathLabel,
+        status,
+        timestamp: latest.timestamp,
+        timestampField: latest.key
+      };
+    }),
+    maxAgeMinutes
+  };
 }
 
 function artifactDigestDetails(reports) {
@@ -719,6 +822,21 @@ async function pushGeneratedEvidenceChecks(results) {
     ),
     {
       evidenceArtifacts: artifactDigestDetails(evidenceArtifacts)
+    }
+  );
+
+  const freshness = buildPromotionEvidenceFreshness(evidenceArtifacts, {
+    maxAgeMinutes: databaseOperationsArchive.data?.evidenceMaxAgeMinutes
+  });
+
+  pushResult(
+    results,
+    "generated-evidence-artifact-freshness-valid",
+    "Generated evidence artifacts are fresh for promotion approval",
+    freshness.artifacts.every((artifact) => artifact.status === "fresh"),
+    {
+      evidenceArtifacts: freshness.artifacts,
+      maxAgeMinutes: freshness.maxAgeMinutes
     }
   );
 }

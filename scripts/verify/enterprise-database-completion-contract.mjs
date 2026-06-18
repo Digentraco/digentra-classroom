@@ -130,6 +130,9 @@ const sourceContracts = [
           "Promotion evidence path must be a JSON artifact.",
           "fileSha256",
           "generated-evidence-artifact-digests-valid",
+          "buildPromotionEvidenceFreshness",
+          "generated-evidence-artifact-freshness-valid",
+          "DATABASE_OPERATIONS_EVIDENCE_MAX_AGE_MINUTES",
           "evidenceArtifacts",
           "pathToFileURL"
         ]
@@ -146,6 +149,8 @@ const sourceContracts = [
           "accepts JSON evidence artifacts under the workspace work directory",
           "rejects promotion evidence paths outside work",
           "rejects non-local or non-JSON promotion evidence paths",
+          "marks promotion evidence artifacts stale when they exceed the max age",
+          "uses DATABASE_OPERATIONS_EVIDENCE_MAX_AGE_MINUTES for promotion freshness",
           "Promotion evidence path must stay under work/.",
           "Promotion evidence path must be a JSON artifact.",
           "Promotion evidence path must be a local JSON artifact."
