@@ -67,6 +67,7 @@ protocol before selecting the next enterprise slice:
 
 | Commit / slice | Area | Enterprise control added |
 | --- | --- | --- |
+| `257a735` | Database backup/RLS drift | Added live backup RLS full-export policy drift verification for tenant-scoped tables, rollback-only drill coverage, role-profile runbook examples, and completion-gate contract coverage. |
 | `2802c97` | Mobile | Added the mobile release readiness contract for Expo identity, public config, and secret boundaries. |
 | `573045a` | Mobile production hardening | Added mobile native storage policy, production auth flow checks, network failure states, store release evidence, and runtime tests. |
 | `9894c83` | AI providers | Added the OpenAI provider adapter so text generation can run through provider governance instead of a demo-only path. |
