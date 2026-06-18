@@ -192,7 +192,7 @@ function isEnterpriseSessionFailure(
     return false;
   }
 
-  return /active enterprise session|enterprise session is not active|enterprise session is required/i.test(
+  return /active enterprise session|enterprise session is not active|enterprise session is required|high-risk enterprise session|policy exception expired/i.test(
     enterprisePayloadErrorMessage(payload)
   );
 }

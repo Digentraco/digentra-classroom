@@ -47,7 +47,24 @@ describe("enterprise mobile release readiness", () => {
         "offline_or_unreachable_api",
         "enterprise_session_required",
         "tenant_header_required",
-        "invalid_json_or_wrong_origin"
+        "invalid_json_or_wrong_origin",
+        "high_risk_session_recovery",
+        "policy_exception_expired",
+        "privileged_session_anomaly"
+      ])
+    );
+    expect(readiness.sessionRecoveryPolicy).toMatchObject({
+      clearsRejectedRuntimeSessions: true,
+      demoBootstrapDisabledInProduction: true,
+      policyExceptionExpiryReviewRequired: true,
+      privilegedAnomalyOwnerReviewRequired: true
+    });
+    expect(readiness.sessionRecoveryPolicy.highRiskRecoveryStates).toEqual(
+      expect.arrayContaining([
+        "expired_enterprise_session_rejected",
+        "policy_exception_expired",
+        "privileged_session_anomaly_requires_owner_review",
+        "runtime_session_cleared_before_reauth"
       ])
     );
     expect(readiness.releaseEvidence.requiredEvidence).toEqual(
@@ -56,7 +73,9 @@ describe("enterprise mobile release readiness", () => {
         "Git commit SHA",
         "App Store Connect build number",
         "Play Console version code",
-        "signed artifact checksum"
+        "signed artifact checksum",
+        "high-risk session recovery runbook",
+        "policy exception expiry review evidence"
       ])
     );
   });

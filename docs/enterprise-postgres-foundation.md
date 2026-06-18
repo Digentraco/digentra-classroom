@@ -382,6 +382,9 @@ The seventh migration adds AI provider governance persistence:
   the nineteenth migration, and the twentieth migration adds the
   `enterprise_operational_records_session_policy_exception_idx` no-downtime
   partial index for security-owner approval review
+- Policy exception expiry, privileged anomaly routing, and mobile recovery
+  evidence remain in the session policy exception operational payload so the
+  approval workflow can evolve without a table rewrite
 
 The eighth and ninth migrations add no-downtime indexes for policy lifecycle
 operations stored in `enterprise_operational_records`:

@@ -128,6 +128,29 @@ describe("enterprise review tasks", () => {
     expect(reviewNotificationSeverity("normal")).toBe("info");
   });
 
+  it("routes session policy exception reviews to owner security notification", () => {
+    const sessionApproval = approval({
+      id: "approval_session_policy",
+      requestType: "session_policy_exception",
+      title: "Privileged device exception"
+    });
+    const artifacts = createReviewTaskArtifacts(sessionApproval, "tenant_override");
+
+    expect(artifacts.task).toMatchObject({
+      approvalId: "approval_session_policy",
+      assignedRole: "owner",
+      priority: "urgent",
+      slaHours: 4,
+      taskType: "session_policy_exception_approval"
+    });
+    expect(artifacts.task.escalationNote).toContain("mobile recovery");
+    expect(artifacts.notification).toMatchObject({
+      category: "security",
+      severity: "critical",
+      title: "Session policy exception needs owner review"
+    });
+  });
+
   it("normalizes review tasks, backfills pending approvals, and completes non-pending approvals", () => {
     const pending = approval({ id: "approval_pending", submittedAt: "2026-06-14T06:00:00.000Z" });
     const approved = approval({ id: "approval_approved", status: "approved" });

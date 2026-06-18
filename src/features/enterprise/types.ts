@@ -1534,11 +1534,15 @@ export interface SessionPolicyExceptionApproval {
   riskScore: number;
   reasonCodes: string[];
   recommendedAction: string;
+  exceptionTtlHours: number;
+  privilegedSession: boolean;
+  mobileRecoveryRequired: boolean;
   status: SessionPolicyExceptionApprovalStatus;
   requestedById: string;
   requestedByName: string;
   createdAt: string;
   reviewDueAt: string;
+  exceptionExpiresAt?: string;
   reviewedAt?: string;
   reviewedById?: string;
   reviewedByName?: string;

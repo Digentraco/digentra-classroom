@@ -31,6 +31,13 @@ export interface EnterpriseMobileReleaseReadiness {
     localOriginRejected: boolean;
     safeFailureStates: string[];
   };
+  sessionRecoveryPolicy: {
+    clearsRejectedRuntimeSessions: boolean;
+    demoBootstrapDisabledInProduction: boolean;
+    highRiskRecoveryStates: string[];
+    policyExceptionExpiryReviewRequired: boolean;
+    privilegedAnomalyOwnerReviewRequired: boolean;
+  };
   ready: boolean;
   releaseEvidence: {
     androidPackage: string;
@@ -67,7 +74,10 @@ const safeFailureStates = [
   "tenant_header_required",
   "rate_limited",
   "invalid_json_or_wrong_origin",
-  "maintenance_or_retryable_server_error"
+  "maintenance_or_retryable_server_error",
+  "high_risk_session_recovery",
+  "policy_exception_expired",
+  "privileged_session_anomaly"
 ];
 
 const requiredStoreEvidence = [
@@ -80,7 +90,16 @@ const requiredStoreEvidence = [
   "production API origin",
   "privacy manifest review",
   "signed artifact checksum",
-  "rollback target"
+  "rollback target",
+  "high-risk session recovery runbook",
+  "policy exception expiry review evidence"
+];
+
+const highRiskRecoveryStates = [
+  "expired_enterprise_session_rejected",
+  "policy_exception_expired",
+  "privileged_session_anomaly_requires_owner_review",
+  "runtime_session_cleared_before_reauth"
 ];
 
 function isHttpsUrl(value: string) {
@@ -164,6 +183,13 @@ export function buildEnterpriseMobileReleaseReadiness(
       httpsRequired: production,
       localOriginRejected: production,
       safeFailureStates
+    },
+    sessionRecoveryPolicy: {
+      clearsRejectedRuntimeSessions: true,
+      demoBootstrapDisabledInProduction: production,
+      highRiskRecoveryStates,
+      policyExceptionExpiryReviewRequired: true,
+      privilegedAnomalyOwnerReviewRequired: true
     },
     ready: violations.length === 0,
     releaseEvidence: {

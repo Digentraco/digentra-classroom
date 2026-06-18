@@ -64,7 +64,10 @@ describe("enterprise session policy exception approvals", () => {
     });
 
     expect(result.approval).toMatchObject({
+      exceptionTtlHours: 8,
       id: "session_policy_exception_unit_approval",
+      mobileRecoveryRequired: true,
+      privilegedSession: true,
       status: "pending",
       riskLevel: "critical",
       riskScore: 100,
@@ -73,6 +76,7 @@ describe("enterprise session policy exception approvals", () => {
     expect(result.snapshot.sessionPolicyExceptionApprovals).toHaveLength(1);
     expect(result.snapshot.reviewTasks[0]).toMatchObject({
       approvalId: "session_policy_exception_unit_approval",
+      assignedRole: "owner",
       taskType: "session_policy_exception_approval",
       priority: "urgent"
     });
@@ -151,6 +155,7 @@ describe("enterprise session policy exception approvals", () => {
     });
 
     expect(reviewed.approval).toMatchObject({
+      exceptionExpiresAt: "2026-06-13T23:30:00.000Z",
       status: "approved",
       reviewedByName: "Aylin Demir"
     });
@@ -177,5 +182,37 @@ describe("enterprise session policy exception approvals", () => {
       idpPolicyException: false,
       reasonCodes: ["reauth_due", "approved_policy_exception"]
     });
+  });
+
+  it("reopens device risk when an approved policy exception expires", () => {
+    const created = applySessionPolicyExceptionApproval({
+      actor,
+      createAuditLogEntry: auditLogEntry,
+      id: "session_policy_exception_expiry",
+      now,
+      sessionId: "session_policy_exception_unit",
+      snapshot: snapshotWithRiskSession()
+    });
+    const reviewed = applySessionPolicyExceptionApprovalStatus({
+      actor,
+      approvalId: created.approval.id,
+      createAuditLogEntry: auditLogEntry,
+      now: "2026-06-13T15:30:00.000Z",
+      snapshot: created.snapshot,
+      status: "approved"
+    });
+    const queue = buildEnterpriseDeviceRevocationQueue(
+      reviewed.snapshot.sessions,
+      new Date("2026-06-14T00:00:00.000Z").getTime(),
+      reviewed.snapshot.sessionPolicyExceptionApprovals
+    );
+
+    expect(queue[0]).toMatchObject({
+      expiredPolicyExceptionId: "session_policy_exception_expiry",
+      idpPolicyException: true,
+      policyExceptionExpired: true,
+      reasonCodes: ["reauth_due", "untrusted_device", "expired_policy_exception"]
+    });
+    expect(queue[0].recommendedAction).toContain("approved device exception has expired");
   });
 });

@@ -133,6 +133,8 @@ const docRequiredTokens = [
   "production session risk scoring, device revocation queue, and IdP policy exception review coverage",
   "Session policy exception approval workflow",
   "security-owner approval workflow, anomaly notifications, audit evidence, and PostgreSQL operational records for session policy exceptions",
+  "Mobile high-risk session recovery",
+  "mobile high-risk session recovery contract, policy exception expiry fail-closed behavior, privileged anomaly owner routing",
   "Web district launch queue hardening",
   "Web compliance policy remediation queue",
   "Web admin command center hardening",

@@ -62,6 +62,27 @@ describe("enterprise local launch readiness", () => {
     });
   });
 
+  it("routes local session policy exception reviews to owner security notification", () => {
+    const approval = {
+      ...enterpriseSnapshot.approvals[0],
+      id: "approval_local_session_policy",
+      requestType: "session_policy_exception" as const,
+      title: "Privileged mobile session anomaly"
+    };
+    const [task] = normalizeLocalReviewTasks([], [approval], enterpriseSnapshot.tenant.id);
+    const artifacts = createLocalReviewTaskArtifacts(approval, enterpriseSnapshot.tenant.id);
+
+    expect(task).toMatchObject({
+      assignedRole: "owner",
+      priority: "urgent",
+      taskType: "session_policy_exception_approval"
+    });
+    expect(artifacts.notification).toMatchObject({
+      category: "security",
+      title: "Session policy exception needs owner review"
+    });
+  });
+
   it("recomputes local approval queue and plan usage consistently", () => {
     const recomputed = recomputeApprovalQueue(enterpriseSnapshot);
 

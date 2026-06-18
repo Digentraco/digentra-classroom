@@ -74,6 +74,21 @@ function dueHoursForRisk(assessment: EnterpriseSessionRiskAssessment) {
   return 24;
 }
 
+function exceptionTtlHoursForRisk(input: {
+  assessment: EnterpriseSessionRiskAssessment;
+  privileged: boolean;
+}) {
+  if (input.privileged || input.assessment.riskLevel === "critical") {
+    return 8;
+  }
+
+  if (input.assessment.riskLevel === "high") {
+    return 24;
+  }
+
+  return 48;
+}
+
 function priorityForRisk(assessment: EnterpriseSessionRiskAssessment): ReviewTask["priority"] {
   if (assessment.riskLevel === "critical") {
     return "urgent";
@@ -149,6 +164,14 @@ export function buildSessionPolicyExceptionApprovalArtifacts({
   const dueAt = new Date(new Date(now).getTime() + dueHoursForRisk(assessment) * 60 * 60 * 1000).toISOString();
   const priority = priorityForRisk(assessment);
   const privileged = isPrivilegedSession(assessment, snapshot);
+  const exceptionTtlHours = exceptionTtlHoursForRisk({
+    assessment,
+    privileged
+  });
+  const mobileRecoveryRequired =
+    privileged ||
+    assessment.riskLevel === "critical" ||
+    assessment.reasonCodes.includes("reauth_due");
   const approval: SessionPolicyExceptionApproval = {
     id: approvalId,
     tenantId: snapshot.tenant.id,
@@ -161,6 +184,9 @@ export function buildSessionPolicyExceptionApprovalArtifacts({
     riskScore: assessment.riskScore,
     reasonCodes: assessment.reasonCodes,
     recommendedAction: assessment.recommendedAction,
+    exceptionTtlHours,
+    privilegedSession: privileged,
+    mobileRecoveryRequired,
     status: "pending",
     requestedById: actor.id,
     requestedByName: actor.name,
@@ -177,13 +203,15 @@ export function buildSessionPolicyExceptionApprovalArtifacts({
     taskType: "session_policy_exception_approval",
     status: "open",
     priority,
-    assignedRole: "school_admin",
+    assignedRole: privileged ? "owner" : "school_admin",
     dueAt,
     createdAt: now,
     notificationId: `notification_${approvalId}`,
     slaHours: dueHoursForRisk(assessment),
     escalationNote:
-      assessment.riskLevel === "critical"
+      privileged
+        ? "Privileged session anomaly requires owner review, mobile recovery, and short-lived exception expiry."
+        : assessment.riskLevel === "critical"
         ? "Critical session risk requires security owner approval or session revocation."
         : "Review the device trust exception before the next access attestation."
   };
@@ -196,7 +224,9 @@ export function buildSessionPolicyExceptionApprovalArtifacts({
     title: privileged
       ? "Privileged session anomaly requires approval"
       : "Session policy exception requires approval",
-    message: `${session.userName} has ${assessment.reasonCodes.join(", ")} and needs a security owner approval decision.`,
+    message: privileged
+      ? `${session.userName} has a privileged session anomaly; require owner approval, mobile recovery, and an ${exceptionTtlHours}-hour exception expiry review.`
+      : `${session.userName} has ${assessment.reasonCodes.join(", ")} and needs a security owner approval decision before the ${exceptionTtlHours}-hour expiry window.`,
     entityType: "review_task",
     entityId: task.id,
     createdAt: now
@@ -226,10 +256,17 @@ export function applySessionPolicyExceptionApproval({
         approvalId: artifacts.approval.id,
         requestType: "session_policy_exception",
         dueAt: artifacts.task.dueAt,
-        priority: artifacts.task.priority
+        priority: artifacts.task.priority,
+        assignedRole: artifacts.task.assignedRole,
+        exceptionTtlHours: artifacts.approval.exceptionTtlHours,
+        mobileRecoveryRequired: artifacts.approval.mobileRecoveryRequired,
+        privilegedSession: artifacts.approval.privilegedSession
       }),
       createAuditLogEntry("session.policy_exception.requested", "session", artifacts.approval.sessionId, {
         approvalId: artifacts.approval.id,
+        exceptionTtlHours: artifacts.approval.exceptionTtlHours,
+        mobileRecoveryRequired: artifacts.approval.mobileRecoveryRequired,
+        privilegedSession: artifacts.approval.privilegedSession,
         riskLevel: artifacts.approval.riskLevel,
         riskScore: artifacts.approval.riskScore,
         status: artifacts.approval.status
@@ -290,7 +327,17 @@ export function applySessionPolicyExceptionApprovalStatus({
   });
   const nextApproval: SessionPolicyExceptionApproval = {
     ...existingApproval,
+    exceptionTtlHours: existingApproval.exceptionTtlHours ?? 8,
+    mobileRecoveryRequired: existingApproval.mobileRecoveryRequired ?? true,
+    privilegedSession: existingApproval.privilegedSession ?? false,
     status,
+    exceptionExpiresAt:
+      status === "approved"
+        ? new Date(
+            new Date(now).getTime() +
+              (existingApproval.exceptionTtlHours ?? 8) * 60 * 60 * 1000
+          ).toISOString()
+        : existingApproval.exceptionExpiresAt,
     reviewedAt: now,
     reviewedById: actor.id,
     reviewedByName: actor.name,
@@ -303,10 +350,15 @@ export function applySessionPolicyExceptionApprovalStatus({
       createAuditLogEntry("review.task.completed", "review_task", `task_${approvalId}`, {
         approvalId,
         approvalStatus: status,
-        completedAt: now
+        completedAt: now,
+        exceptionExpiresAt: nextApproval.exceptionExpiresAt ?? null,
+        mobileRecoveryRequired: nextApproval.mobileRecoveryRequired
       }),
       createAuditLogEntry("session.policy_exception.reviewed", "session", nextApproval.sessionId, {
         approvalId,
+        exceptionExpiresAt: nextApproval.exceptionExpiresAt ?? null,
+        mobileRecoveryRequired: nextApproval.mobileRecoveryRequired,
+        privilegedSession: nextApproval.privilegedSession,
         riskLevel: nextApproval.riskLevel,
         riskScore: nextApproval.riskScore,
         status

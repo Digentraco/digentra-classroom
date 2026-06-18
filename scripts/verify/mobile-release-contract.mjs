@@ -237,6 +237,7 @@ function checkDocsAndAutomation(packageJson, readinessSource, mobileDocSource) {
     "Do not put server secrets",
     "Native Storage and Offline Data",
     "Production Auth Flow",
+    "High-Risk Session Recovery",
     "Network Failure States",
     "Store Release Evidence",
     "enterpriseMobileReleaseReadiness"
@@ -266,15 +267,21 @@ function checkMobileRuntimeHardening(readinessSource, readinessTestSource, apiRu
     "production_api_base_url_must_not_use_local_or_demo_origin",
     "production_mobile_build_must_not_bundle_public_enterprise_identity",
     "safeFailureStates",
-    "signed artifact checksum"
+    "signed artifact checksum",
+    "sessionRecoveryPolicy",
+    "policyExceptionExpiryReviewRequired: true",
+    "privilegedAnomalyOwnerReviewRequired: true"
   ];
   const requiredReadinessTestFragments = [
     "requires secure storage, enterprise auth, safe network states, and store evidence",
     "rejects production mobile config with localhost",
-    "allows preview builds to use public demo identity only outside production"
+    "allows preview builds to use public demo identity only outside production",
+    "high-risk session recovery runbook",
+    "policy exception expiry review evidence"
   ];
   const requiredApiRuntimeTestFragments = [
     "does not bootstrap demo sessions in production mobile releases",
+    "clears stale mobile sessions when production requires high-risk recovery",
     "keeps runtime sessions in memory when native storage is unavailable"
   ];
   const missing = [

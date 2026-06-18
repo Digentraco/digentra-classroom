@@ -926,7 +926,7 @@ export function AccessControlScreen() {
             />
           </View>
           <Text style={styles.rowMeta}>
-            IdP policy exception review: {sessionSecuritySummary.idpPolicyExceptions} device trust exception(s) require security owner review before attestation. {sessionSecuritySummary.policyExceptionsPending} pending approval(s), {sessionSecuritySummary.policyExceptionsApproved} approved exception(s).
+            IdP policy exception review: {sessionSecuritySummary.idpPolicyExceptions} device trust exception(s) require security owner review before attestation. {sessionSecuritySummary.policyExceptionsPending} pending approval(s), {sessionSecuritySummary.policyExceptionsApproved} approved exception(s), {sessionSecuritySummary.policyExceptionsExpired} expired exception(s).
           </Text>
           <Text style={styles.rowMeta}>
             Policy exception approval workflow creates review tasks, security notifications, audit entries, and PostgreSQL operational evidence before an exception can be approved.
@@ -952,6 +952,9 @@ export function AccessControlScreen() {
                 </View>
                 <View style={styles.sessionRiskActions}>
                   <StatusPill label={item.riskLevel} tone={sessionRiskTone(item.riskLevel)} />
+                  {item.policyExceptionExpired ? (
+                    <StatusPill label="exception expired" tone="danger" />
+                  ) : null}
                   {policyApproval ? (
                     <>
                       <StatusPill label={`exception ${policyApproval.status}`} tone={policyApproval.status === "approved" ? "success" : "warning"} />
@@ -1010,7 +1013,10 @@ export function AccessControlScreen() {
                   Policy exception approval - {approval.userName}
                 </Text>
                 <Text style={styles.rowMeta}>
-                  {approval.status} - risk {approval.riskScore}; due {new Date(approval.reviewDueAt).toLocaleDateString()}.
+                  {approval.status} - risk {approval.riskScore}; due {new Date(approval.reviewDueAt).toLocaleDateString()}{approval.exceptionExpiresAt ? `; expires ${new Date(approval.exceptionExpiresAt).toLocaleDateString()}` : ""}.
+                </Text>
+                <Text style={styles.rowMeta}>
+                  {approval.privilegedSession ? "Privileged anomaly" : "Session anomaly"} - mobile recovery {approval.mobileRecoveryRequired ? "required" : "not required"}; TTL {approval.exceptionTtlHours}h.
                 </Text>
               </View>
               <StatusPill

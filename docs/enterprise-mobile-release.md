@@ -63,6 +63,20 @@ header model as web and Cloudflare:
 
 Preview builds may keep public demo identity only outside production.
 
+## High-Risk Session Recovery
+
+Production mobile builds must recover from high-risk session decisions without
+falling back to demo bootstrap or keeping stale local identity:
+
+- expired or rejected enterprise sessions clear the runtime session and actor
+  before re-authentication
+- expired policy exception approvals reopen the device trust risk queue instead
+  of silently trusting a previous approval
+- privileged session anomalies require owner review, mobile recovery, and a
+  short-lived exception expiry window
+- recovery states are tracked as `high_risk_session_recovery`,
+  `policy_exception_expired`, and `privileged_session_anomaly`
+
 ## Network Failure States
 
 Mobile clients must classify network failures into safe operational states
@@ -74,6 +88,9 @@ instead of leaking raw provider, database, HTML, or origin errors:
 - `rate_limited`
 - `invalid_json_or_wrong_origin`
 - `maintenance_or_retryable_server_error`
+- `high_risk_session_recovery`
+- `policy_exception_expired`
+- `privileged_session_anomaly`
 
 Production mobile builds reject local, demo, or non-HTTPS API origins.
 
@@ -91,6 +108,8 @@ Every App Store or Play promotion must attach release evidence:
 - privacy manifest review
 - signed artifact checksum
 - rollback target
+- high-risk session recovery runbook
+- policy exception expiry review evidence
 
 ## Verification
 

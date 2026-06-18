@@ -240,6 +240,8 @@ const sourceContracts = [
           "Approve session policy exception for",
           "Reject session policy exception for",
           "Policy exception approval",
+          "exception expired",
+          "mobile recovery",
           "Review device revoke for",
           "Export Access Review Evidence",
           "access_review_evidence",
@@ -264,8 +266,11 @@ const sourceContracts = [
           "riskScore",
           "idpPolicyException",
           "approvedPolicyExceptionId",
+          "expiredPolicyExceptionId",
+          "expired_policy_exception",
           "policyExceptionsPending",
           "policyExceptionsApproved",
+          "policyExceptionsExpired",
           "untrustedDevices",
           "reauthDue"
         ]
@@ -284,6 +289,9 @@ const sourceContracts = [
           "session_policy_exception_approval",
           "session.policy_exception.requested",
           "session.policy_exception.reviewed",
+          "exceptionExpiresAt",
+          "mobileRecoveryRequired",
+          "privilegedSession",
           "Privileged session anomaly requires approval"
         ]
       }

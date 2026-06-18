@@ -107,7 +107,7 @@ export function buildReviewTaskForApproval(
           : "resource_approval",
     status: "open",
     priority,
-    assignedRole: "curriculum_lead",
+    assignedRole: approval.requestType === "session_policy_exception" ? "owner" : "curriculum_lead",
     organizationUnitId: approval.organizationUnitId,
     organizationUnitName: approval.organizationUnitName,
     dueAt,
@@ -118,7 +118,9 @@ export function buildReviewTaskForApproval(
     notificationId,
     slaHours: reviewTaskSlaHours(approval),
     escalationNote:
-      priority === "urgent"
+      approval.requestType === "session_policy_exception"
+        ? "Session policy exception requires owner review, mobile recovery, and expiry evidence."
+        : priority === "urgent"
         ? "SLA is under pressure; assign a curriculum reviewer before the due time."
         : undefined
   };
@@ -131,12 +133,14 @@ export function buildReviewNotificationForTask(
   return {
     id: task.notificationId ?? `notification_review_${approval.id}`,
     tenantId: task.tenantId ?? approval.tenantId ?? enterpriseSnapshot.tenant.id,
-    category: "review_queue",
+    category: approval.requestType === "session_policy_exception" ? "security" : "review_queue",
     severity: reviewNotificationSeverity(task.priority),
     status: "unread",
     title:
       task.priority === "urgent"
-        ? "Curriculum review SLA needs attention"
+        ? approval.requestType === "session_policy_exception"
+          ? "Session policy exception needs owner review"
+          : "Curriculum review SLA needs attention"
         : "Curriculum review queued",
     message: `${approval.title} is waiting for ${
       approval.requestType === "template_version"
@@ -200,7 +204,9 @@ export function normalizeReviewTasks(
           : "resource_approval"),
       status: nextStatus,
       priority: task.priority ?? (approval ? reviewTaskPriorityForApproval(approval, dueAt) : "normal"),
-      assignedRole: task.assignedRole ?? "curriculum_lead",
+      assignedRole:
+        task.assignedRole ??
+        (approval?.requestType === "session_policy_exception" ? "owner" : "curriculum_lead"),
       organizationUnitId: task.organizationUnitId ?? approval?.organizationUnitId,
       organizationUnitName: task.organizationUnitName ?? approval?.organizationUnitName,
       dueAt,

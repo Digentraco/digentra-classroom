@@ -273,6 +273,43 @@ describe("enterprise API runtime", () => {
     expect(new Headers(runtime.enterpriseHeaders()).get("x-digentra-session-id")).toBeNull();
   });
 
+  it("clears stale mobile sessions when production requires high-risk recovery", async () => {
+    process.env.NODE_ENV = "production";
+    installWindowStorage();
+    window.localStorage.setItem("digentra.enterprise.sessionId", "session_policy_exception_expired");
+    window.localStorage.setItem("digentra.enterprise.actorId", "teacher_expired");
+    vi.resetModules();
+    const runtime = await import("./enterpriseApiRuntime");
+    const bootstrap = vi.fn(async () => {
+      runtime.persistRuntimeEnterpriseSessionId("session_forbidden");
+      return "session_forbidden";
+    });
+
+    globalThis.fetch = vi.fn(async () =>
+      Response.json(
+        {
+          errorInfo: {
+            message: "High-risk enterprise session recovery required; policy exception expired.",
+            status: 401
+          },
+          success: false
+        },
+        { status: 401 }
+      )
+    ) as typeof globalThis.fetch;
+    runtime.configureEnterpriseSessionBootstrap(bootstrap);
+
+    const response = await runtime.enterpriseFetch("https://api.digentra.example/api/enterprise/snapshot", {
+      headers: runtime.enterpriseHeaders(true)
+    });
+
+    expect(response.status).toBe(401);
+    expect(bootstrap).not.toHaveBeenCalled();
+    expect(window.localStorage.getItem("digentra.enterprise.sessionId")).toBeNull();
+    expect(window.localStorage.getItem("digentra.enterprise.actorId")).toBeNull();
+    expect(new Headers(runtime.enterpriseHeaders()).get("x-digentra-session-id")).toBeNull();
+  });
+
   it("keeps runtime sessions in memory when native storage is unavailable", async () => {
     restoreWindow();
     vi.resetModules();

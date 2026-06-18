@@ -6,11 +6,13 @@ import type {
 export type EnterpriseSessionRiskLevel = "low" | "medium" | "high" | "critical";
 
 export interface EnterpriseSessionRiskAssessment {
+  approvedPolicyExceptionId?: string;
   deviceName: string;
+  expiredPolicyExceptionId?: string;
   idpPolicyException: boolean;
+  policyExceptionExpired: boolean;
   reasonCodes: string[];
   recommendedAction: string;
-  approvedPolicyExceptionId?: string;
   requiresReauth: boolean;
   requiresRevocation: boolean;
   riskLevel: EnterpriseSessionRiskLevel;
@@ -63,12 +65,17 @@ function riskLevelFromScore(score: number): EnterpriseSessionRiskLevel {
 
 function recommendedAction(input: {
   approvedPolicyException: boolean;
+  expiredPolicyException: boolean;
   isExpired: boolean;
   requiresReauth: boolean;
   untrustedDevice: boolean;
 }) {
   if (input.isExpired) {
     return "Revoke expired session and force a fresh IdP sign-in.";
+  }
+
+  if (input.expiredPolicyException) {
+    return "Revoke or re-attest this session; the approved device exception has expired.";
   }
 
   if (input.untrustedDevice && input.requiresReauth) {
@@ -102,31 +109,50 @@ export function buildEnterpriseSessionRiskAssessment(
   const isActive = session.status === "active";
   const isExpired = new Date(session.expiresAt).getTime() <= nowMs;
   const requiresReauth = isActive && !isExpired && enterpriseSessionRequiresReauth(session, nowMs);
-  const approvedPolicyException = policyExceptionApprovals.find(
+  const approvedPolicyExceptions = policyExceptionApprovals.filter(
     (approval) => approval.sessionId === session.id && approval.status === "approved"
   );
+  const approvedPolicyException = approvedPolicyExceptions.find((approval) => {
+    const exceptionExpiresAt = approval.exceptionExpiresAt
+      ? new Date(approval.exceptionExpiresAt).getTime()
+      : Number.POSITIVE_INFINITY;
+
+    return exceptionExpiresAt > nowMs;
+  });
+  const expiredPolicyException = approvedPolicyExceptions.find((approval) => {
+    const exceptionExpiresAt = approval.exceptionExpiresAt
+      ? new Date(approval.exceptionExpiresAt).getTime()
+      : Number.POSITIVE_INFINITY;
+
+    return exceptionExpiresAt <= nowMs;
+  });
   const rawUntrustedDevice = isActive && !isExpired && enterpriseSessionNeedsDeviceTrustReview(session);
   const untrustedDevice = rawUntrustedDevice && !approvedPolicyException;
   const reasonCodes = [
     isExpired ? "expired_session" : undefined,
     requiresReauth ? "reauth_due" : undefined,
     untrustedDevice ? "untrusted_device" : undefined,
-    rawUntrustedDevice && approvedPolicyException ? "approved_policy_exception" : undefined
+    rawUntrustedDevice && approvedPolicyException ? "approved_policy_exception" : undefined,
+    rawUntrustedDevice && expiredPolicyException ? "expired_policy_exception" : undefined
   ].filter((code): code is string => Boolean(code));
   const riskScore =
     (isExpired ? 95 : 0) +
     (untrustedDevice ? 55 : 0) +
     (rawUntrustedDevice && approvedPolicyException ? 10 : 0) +
+    (rawUntrustedDevice && expiredPolicyException ? 15 : 0) +
     (requiresReauth ? 35 : 0) +
     (isActive && session.roles.some((role) => role !== "student") ? 10 : 0);
 
   return {
     approvedPolicyExceptionId: approvedPolicyException?.id,
     deviceName: session.deviceName,
+    expiredPolicyExceptionId: expiredPolicyException?.id,
     idpPolicyException: untrustedDevice,
+    policyExceptionExpired: Boolean(expiredPolicyException),
     reasonCodes,
     recommendedAction: recommendedAction({
       approvedPolicyException: Boolean(approvedPolicyException),
+      expiredPolicyException: Boolean(expiredPolicyException),
       isExpired,
       requiresReauth,
       untrustedDevice
@@ -184,6 +210,12 @@ export function enterpriseSessionSecuritySummary(
     ).length,
     idpPolicyExceptions: revocationQueue.filter((item) => item.idpPolicyException).length,
     policyExceptionsApproved: policyExceptionApprovals.filter((approval) => approval.status === "approved").length,
+    policyExceptionsExpired: policyExceptionApprovals.filter(
+      (approval) =>
+        approval.status === "approved" &&
+        Boolean(approval.exceptionExpiresAt) &&
+        new Date(approval.exceptionExpiresAt as string).getTime() <= nowMs
+    ).length,
     policyExceptionsPending: policyExceptionApprovals.filter((approval) => approval.status === "pending").length,
     reauthDue: reauthDue.length,
     revocationQueue: revocationQueue.length,
