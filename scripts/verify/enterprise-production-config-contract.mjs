@@ -69,6 +69,7 @@ const requiredDocumentedKeys = [
   "ENTERPRISE_STATE_BACKEND",
   "ENTERPRISE_AI_OUTBOX_WEBHOOK_SECRET",
   "ENTERPRISE_AI_OUTBOX_WEBHOOK_URL",
+  "ENTERPRISE_EVIDENCE_TENANT_ID",
   "ENTERPRISE_INTEGRATION_ALLOWED_HOSTS",
   "ENTERPRISE_RUNTIME_TENANT_ID",
   "EXPO_PUBLIC_API_BASE_URL",
@@ -802,6 +803,18 @@ function validateProductionPolicy(results, env, options) {
       : isTenantExternalKey(env.ENTERPRISE_RUNTIME_TENANT_ID ?? ""),
     {
       key: "ENTERPRISE_RUNTIME_TENANT_ID",
+      placeholderAllowed: options.allowPlaceholders
+    }
+  );
+  pushResult(
+    results,
+    `${options.sourceName}-server-evidence-tenant`,
+    `${options.sourceName} uses a server-side tenant authority for database operations evidence and pruning`,
+    options.allowPlaceholders
+      ? isPlaceholder(env.ENTERPRISE_EVIDENCE_TENANT_ID ?? "")
+      : isTenantExternalKey(env.ENTERPRISE_EVIDENCE_TENANT_ID ?? ""),
+    {
+      key: "ENTERPRISE_EVIDENCE_TENANT_ID",
       placeholderAllowed: options.allowPlaceholders
     }
   );

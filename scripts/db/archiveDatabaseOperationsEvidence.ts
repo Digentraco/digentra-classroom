@@ -8,6 +8,7 @@ import type {
   EnterpriseContinuityBackupRun,
   EnterpriseRestoreDrill
 } from "../../src/features/enterprise/types";
+import { resolveEnterpriseEvidenceTenantExternalKey } from "./enterpriseEvidenceTenant";
 
 interface LogicalBackupManifest {
   backupPolicy?: string;
@@ -108,6 +109,7 @@ const secretAssignmentPattern =
 const absolutePathPattern = /(?:[A-Za-z]:\\|\/Users\/|\/private\/|\/var\/folders\/|\/tmp\/|\/repo\/)[^\s"',)]*/g;
 
 function parseArgs(argv = process.argv.slice(2)): ArchiveOptions {
+  let explicitTenantExternalKey: string | undefined;
   const options: ArchiveOptions = {
     dryRun: false,
     maxEvidenceAgeMinutes: positiveIntegerEnv(
@@ -115,10 +117,7 @@ function parseArgs(argv = process.argv.slice(2)): ArchiveOptions {
       defaultMaxEvidenceAgeMinutes
     ),
     outputPath: defaultOutputPath,
-    tenantExternalKey:
-      process.env.ENTERPRISE_EVIDENCE_TENANT_ID?.trim() ||
-      process.env.EXPO_PUBLIC_ENTERPRISE_TENANT_ID?.trim() ||
-      "tenant_northview"
+    tenantExternalKey: ""
   };
 
   for (const arg of argv) {
@@ -136,9 +135,14 @@ function parseArgs(argv = process.argv.slice(2)): ArchiveOptions {
     } else if (arg.startsWith("--restore-report=")) {
       options.restoreReportPath = path.resolve(rootDir, arg.slice("--restore-report=".length));
     } else if (arg.startsWith("--tenant-id=")) {
-      options.tenantExternalKey = arg.slice("--tenant-id=".length);
+      explicitTenantExternalKey = arg.slice("--tenant-id=".length);
     }
   }
+
+  options.tenantExternalKey = resolveEnterpriseEvidenceTenantExternalKey({
+    allowDefaultTenant: true,
+    explicitTenantExternalKey
+  });
 
   return options;
 }

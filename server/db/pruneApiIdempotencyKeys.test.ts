@@ -37,6 +37,35 @@ describe("API idempotency key pruning", () => {
     ).toThrow("Use either --tenant-id or --all-tenants");
   });
 
+  it("uses only server-side tenant authority for scoped pruning", () => {
+    expect(
+      parsePruneApiIdempotencyArgs([], {
+        ENTERPRISE_EVIDENCE_TENANT_ID: " tenant_evidence ",
+        EXPO_PUBLIC_ENTERPRISE_TENANT_ID: "tenant_public_frontend"
+      })
+    ).toMatchObject({
+      allTenants: false,
+      tenantExternalKey: "tenant_evidence"
+    });
+
+    expect(() =>
+      parsePruneApiIdempotencyArgs([], {
+        EXPO_PUBLIC_ENTERPRISE_TENANT_ID: "tenant_public_frontend"
+      })
+    ).toThrow("Provide --tenant-id or --all-tenants");
+  });
+
+  it("keeps all-tenants pruning explicit even when tenant env exists", () => {
+    const options = parsePruneApiIdempotencyArgs(["--all-tenants"], {
+        ENTERPRISE_EVIDENCE_TENANT_ID: "tenant_evidence"
+      });
+
+    expect(options).toMatchObject({
+      allTenants: true
+    });
+    expect(options).not.toHaveProperty("tenantExternalKey");
+  });
+
   it("summarizes deleted rows by terminal status", () => {
     expect(
       summarizeStatusCounts([

@@ -3,6 +3,7 @@ import path from "path";
 import { pathToFileURL } from "url";
 import type { PoolClient } from "pg";
 import { closePostgresPool, getPostgresPool } from "../../server/db/pool";
+import { resolveEnterpriseEvidenceTenantExternalKey } from "./enterpriseEvidenceTenant";
 
 interface TenantRow {
   external_key: string;
@@ -59,15 +60,13 @@ export function parsePruneApiIdempotencyArgs(
   argv = process.argv.slice(2),
   env: Partial<NodeJS.ProcessEnv> = process.env
 ): PruneApiIdempotencyOptions {
+  let explicitTenantExternalKey: string | undefined;
   const options: PruneApiIdempotencyOptions = {
     allTenants: false,
     apply: false,
     batchSize: defaultBatchSize,
     outputPath: defaultOutputPath,
-    retentionDays: defaultRetentionDays,
-    tenantExternalKey:
-      env.ENTERPRISE_EVIDENCE_TENANT_ID?.trim() ||
-      env.EXPO_PUBLIC_ENTERPRISE_TENANT_ID?.trim()
+    retentionDays: defaultRetentionDays
   };
 
   for (const arg of argv) {
@@ -84,16 +83,21 @@ export function parsePruneApiIdempotencyArgs(
     } else if (arg.startsWith("--retention-days=")) {
       options.retentionDays = positiveInteger(arg.slice("--retention-days=".length), "--retention-days");
     } else if (arg.startsWith("--tenant-id=")) {
-      options.tenantExternalKey = arg.slice("--tenant-id=".length).trim();
+      explicitTenantExternalKey = arg.slice("--tenant-id=".length);
     }
   }
 
-  if (!options.allTenants && !options.tenantExternalKey) {
-    throw new Error("Provide --tenant-id or --all-tenants for API idempotency pruning.");
+  if (options.allTenants && explicitTenantExternalKey?.trim()) {
+    throw new Error("Use either --tenant-id or --all-tenants, not both.");
   }
 
-  if (options.allTenants && options.tenantExternalKey) {
-    throw new Error("Use either --tenant-id or --all-tenants, not both.");
+  if (!options.allTenants) {
+    options.tenantExternalKey = resolveEnterpriseEvidenceTenantExternalKey({
+      env,
+      explicitTenantExternalKey,
+      missingMessage:
+        "Provide --tenant-id or --all-tenants for API idempotency pruning. Server-side ENTERPRISE_EVIDENCE_TENANT_ID is also accepted."
+    });
   }
 
   return options;

@@ -114,6 +114,7 @@ const productionRoleBootstrapPath = path.join(rootDir, "server", "db", "producti
 const logicalBackupScriptPath = path.join(rootDir, "scripts", "db", "create-logical-backup.mjs");
 const logicalRestoreDrillScriptPath = path.join(rootDir, "scripts", "db", "run-logical-restore-drill.mjs");
 const apiIdempotencyPruneScriptPath = path.join(rootDir, "scripts", "db", "pruneApiIdempotencyKeys.ts");
+const enterpriseEvidenceTenantPath = path.join(rootDir, "scripts", "db", "enterpriseEvidenceTenant.ts");
 const databaseOperationsEvidenceScriptPath = path.join(
   rootDir,
   "scripts",
@@ -821,13 +822,19 @@ async function checkLogicalRestoreDrillContract(): Promise<ReadinessCheck> {
 }
 
 async function checkDatabaseOperationsEvidenceContract(): Promise<ReadinessCheck> {
-  const [archiveScriptSource, operationalRecordsSource, runbookSource, readinessSource] =
-    await Promise.all([
-      fs.readFile(databaseOperationsEvidenceScriptPath, "utf8"),
-      fs.readFile(operationalRecordsPath, "utf8"),
-      fs.readFile(enterprisePostgresFoundationPath, "utf8"),
-      fs.readFile(productionReadinessPath, "utf8")
-    ]);
+  const [
+    archiveScriptSource,
+    enterpriseEvidenceTenantSource,
+    operationalRecordsSource,
+    runbookSource,
+    readinessSource
+  ] = await Promise.all([
+    fs.readFile(databaseOperationsEvidenceScriptPath, "utf8"),
+    fs.readFile(enterpriseEvidenceTenantPath, "utf8"),
+    fs.readFile(operationalRecordsPath, "utf8"),
+    fs.readFile(enterprisePostgresFoundationPath, "utf8"),
+    fs.readFile(productionReadinessPath, "utf8")
+  ]);
   const scripts = await readPackageScripts();
   const archiveScript = scripts["db:archive-ops-evidence"] ?? "";
   const requiredArchiveFragments = [
@@ -844,8 +851,16 @@ async function checkDatabaseOperationsEvidenceContract(): Promise<ReadinessCheck
     "continuity_backup",
     "restore_drill",
     "upsertEnterpriseOperationalRecordsToPostgres",
-    "ENTERPRISE_EVIDENCE_TENANT_ID",
+    "resolveEnterpriseEvidenceTenantExternalKey",
+    "allowDefaultTenant: true",
     "database-operations-evidence-archive-report.json"
+  ];
+  const requiredTenantAuthorityFragments = [
+    "resolveEnterpriseEvidenceTenantExternalKey",
+    "ENTERPRISE_EVIDENCE_TENANT_ID",
+    "ENTERPRISE_RUNTIME_TENANT_ID",
+    "EXPO_PUBLIC_ENTERPRISE_TENANT_ID cannot select database operations tenants",
+    "tenantExternalKeyPattern"
   ];
   const requiredOperationalFragments = [
     "upsertEnterpriseOperationalRecordToPostgres",
@@ -856,6 +871,7 @@ async function checkDatabaseOperationsEvidenceContract(): Promise<ReadinessCheck
   const requiredRunbookFragments = [
     "npm run db:archive-ops-evidence",
     "DATABASE_OPERATIONS_EVIDENCE_MAX_AGE_MINUTES",
+    "ENTERPRISE_EVIDENCE_TENANT_ID",
     "latest backup/restore drill manifests",
     "enterprise_operational_records",
     "continuityBackups",
@@ -872,6 +888,12 @@ async function checkDatabaseOperationsEvidenceContract(): Promise<ReadinessCheck
   const missingArchiveFragments = requiredArchiveFragments.filter(
     (fragment) => !archiveScriptSource.includes(fragment)
   );
+  const missingTenantAuthorityFragments = requiredTenantAuthorityFragments.filter(
+    (fragment) => !enterpriseEvidenceTenantSource.includes(fragment)
+  );
+  const forbiddenArchiveFragments = ["process.env.EXPO_PUBLIC_ENTERPRISE_TENANT_ID"].filter(
+    (fragment) => archiveScriptSource.includes(fragment)
+  );
   const missingOperationalFragments = requiredOperationalFragments.filter(
     (fragment) => !operationalRecordsSource.includes(fragment)
   );
@@ -886,6 +908,8 @@ async function checkDatabaseOperationsEvidenceContract(): Promise<ReadinessCheck
     missingArchiveScript.length ||
     missingArchiveTerms.length ||
     missingArchiveFragments.length ||
+    missingTenantAuthorityFragments.length ||
+    forbiddenArchiveFragments.length ||
     missingOperationalFragments.length ||
     missingRunbookFragments.length ||
     missingReadinessFragments.length
@@ -894,9 +918,11 @@ async function checkDatabaseOperationsEvidenceContract(): Promise<ReadinessCheck
       missingArchiveFragments,
       missingArchiveScript,
       missingArchiveTerms,
+      forbiddenArchiveFragments,
       missingOperationalFragments,
       missingReadinessFragments,
-      missingRunbookFragments
+      missingRunbookFragments,
+      missingTenantAuthorityFragments
     });
   }
 
@@ -904,6 +930,7 @@ async function checkDatabaseOperationsEvidenceContract(): Promise<ReadinessCheck
     archiveCommand: databaseOperationsRunbook.evidence.databaseOperationsEvidenceCommand,
     archiveScript: databaseOperationsRunbook.evidence.databaseOperationsEvidenceScript,
     evidenceFreshnessEnv: "DATABASE_OPERATIONS_EVIDENCE_MAX_AGE_MINUTES",
+    tenantAuthorityEnv: "ENTERPRISE_EVIDENCE_TENANT_ID",
     encryptedRestoreRequired: true,
     pairedBackupManifestRequired: true,
     recordTypes: ["continuity_backup", "restore_drill"],
@@ -918,11 +945,13 @@ async function checkAiOperationsEvidenceContract(
   const combinedMigrationSql = migrations.map((migration) => migration.upSql).join("\n");
   const [
     archiveScriptSource,
+    enterpriseEvidenceTenantSource,
     postgresFoundationSource,
     productionReadinessSource,
     observabilitySource
   ] = await Promise.all([
     fs.readFile(aiOperationsEvidenceScriptPath, "utf8"),
+    fs.readFile(enterpriseEvidenceTenantPath, "utf8"),
     fs.readFile(enterprisePostgresFoundationPath, "utf8"),
     fs.readFile(productionReadinessPath, "utf8"),
     fs.readFile(path.join(rootDir, "docs", "enterprise-observability.md"), "utf8")
@@ -940,12 +969,21 @@ async function checkAiOperationsEvidenceContract(
     "buildAiOperationalEvidencePayload",
     "upsertEnterpriseOperationalRecordsToPostgres",
     "without raw stdout or local absolute paths",
-    "ENTERPRISE_EVIDENCE_TENANT_ID",
+    "resolveEnterpriseEvidenceTenantExternalKey",
+    "allowDefaultTenant: true",
     "ai-operations-evidence-archive-report.json"
+  ];
+  const requiredTenantAuthorityFragments = [
+    "resolveEnterpriseEvidenceTenantExternalKey",
+    "ENTERPRISE_EVIDENCE_TENANT_ID",
+    "ENTERPRISE_RUNTIME_TENANT_ID",
+    "EXPO_PUBLIC_ENTERPRISE_TENANT_ID cannot select database operations tenants",
+    "tenantExternalKeyPattern"
   ];
   const requiredDocFragments = [
     "AI operations evidence archival",
     "npm run db:archive-ai-ops-evidence",
+    "ENTERPRISE_EVIDENCE_TENANT_ID",
     "ai_evaluation_regression_evidence",
     "ai_provider_failover_evidence",
     "ai_provider_observability_evidence"
@@ -966,6 +1004,12 @@ async function checkAiOperationsEvidenceContract(
   const missingScriptFragments = requiredScriptFragments.filter(
     (fragment) => !archiveScriptSource.includes(fragment)
   );
+  const missingTenantAuthorityFragments = requiredTenantAuthorityFragments.filter(
+    (fragment) => !enterpriseEvidenceTenantSource.includes(fragment)
+  );
+  const forbiddenArchiveFragments = ["process.env.EXPO_PUBLIC_ENTERPRISE_TENANT_ID"].filter(
+    (fragment) => archiveScriptSource.includes(fragment)
+  );
   const missingDocFragments = requiredDocFragments.filter(
     (fragment) =>
       !postgresFoundationSource.includes(fragment) && !observabilitySource.includes(fragment)
@@ -979,22 +1023,27 @@ async function checkAiOperationsEvidenceContract(
     missingArchiveTerms.length ||
     missingMigrationFragments.length ||
     missingScriptFragments.length ||
+    missingTenantAuthorityFragments.length ||
+    forbiddenArchiveFragments.length ||
     missingDocFragments.length ||
     missingReadinessFragments.length
   ) {
     return failed("ai-operations-evidence-contract", {
       missingArchiveScript,
       missingArchiveTerms,
+      forbiddenArchiveFragments,
       missingDocFragments,
       missingMigrationFragments,
       missingReadinessFragments,
-      missingScriptFragments
+      missingScriptFragments,
+      missingTenantAuthorityFragments
     });
   }
 
   return passed("ai-operations-evidence-contract", {
     archiveCommand: databaseOperationsRunbook.evidence.aiOperationsEvidenceCommand,
     archiveScript: databaseOperationsRunbook.evidence.aiOperationsEvidenceScript,
+    tenantAuthorityEnv: "ENTERPRISE_EVIDENCE_TENANT_ID",
     index: "enterprise_operational_records_ai_evidence_idx",
     recordTypes: [
       "ai_evaluation_regression_evidence",
@@ -1674,8 +1723,14 @@ async function checkTransientDataRetentionContract(
 ): Promise<ReadinessCheck> {
   const scripts = await readPackageScripts();
   const combinedMigrationSql = migrations.map((migration) => migration.upSql).join("\n");
-  const [pruneScriptSource, deploymentDocSource, apiContractDocSource] = await Promise.all([
+  const [
+    pruneScriptSource,
+    enterpriseEvidenceTenantSource,
+    deploymentDocSource,
+    apiContractDocSource
+  ] = await Promise.all([
     fs.readFile(apiIdempotencyPruneScriptPath, "utf8"),
+    fs.readFile(enterpriseEvidenceTenantPath, "utf8"),
     fs.readFile(deploymentDocPath, "utf8"),
     fs.readFile(enterpriseApiContractDocPath, "utf8")
   ]);
@@ -1694,11 +1749,21 @@ async function checkTransientDataRetentionContract(
     "FOR UPDATE SKIP LOCKED",
     "DELETE FROM enterprise_api_idempotency_keys",
     "options.apply",
+    "resolveEnterpriseEvidenceTenantExternalKey",
+    "ENTERPRISE_EVIDENCE_TENANT_ID is also accepted",
     "defaultRetentionDays = 30"
+  ];
+  const requiredTenantAuthorityFragments = [
+    "resolveEnterpriseEvidenceTenantExternalKey",
+    "ENTERPRISE_EVIDENCE_TENANT_ID",
+    "ENTERPRISE_RUNTIME_TENANT_ID",
+    "EXPO_PUBLIC_ENTERPRISE_TENANT_ID cannot select database operations tenants",
+    "tenantExternalKeyPattern"
   ];
   const requiredDocFragments = [
     "db:prune-idempotency",
     "Idempotency-Key",
+    "ENTERPRISE_EVIDENCE_TENANT_ID",
     "completed/failed idempotency records"
   ];
   const missingMigrationFragments = requiredMigrationFragments.filter(
@@ -1706,6 +1771,12 @@ async function checkTransientDataRetentionContract(
   );
   const missingScriptFragments = requiredScriptFragments.filter(
     (fragment) => !pruneScriptSource.includes(fragment)
+  );
+  const missingTenantAuthorityFragments = requiredTenantAuthorityFragments.filter(
+    (fragment) => !enterpriseEvidenceTenantSource.includes(fragment)
+  );
+  const forbiddenPruneFragments = ["env.EXPO_PUBLIC_ENTERPRISE_TENANT_ID"].filter((fragment) =>
+    pruneScriptSource.includes(fragment)
   );
   const missingDocFragments = requiredDocFragments.filter(
     (fragment) =>
@@ -1718,6 +1789,8 @@ async function checkTransientDataRetentionContract(
     pruneScript !== "tsx scripts/db/pruneApiIdempotencyKeys.ts" ||
     missingMigrationFragments.length ||
     missingScriptFragments.length ||
+    missingTenantAuthorityFragments.length ||
+    forbiddenPruneFragments.length ||
     missingDocFragments.length
   ) {
     return failed("transient-data-retention-contract", {
@@ -1725,7 +1798,9 @@ async function checkTransientDataRetentionContract(
       expectedPruneScript: "tsx scripts/db/pruneApiIdempotencyKeys.ts",
       missingDocFragments,
       missingMigrationFragments,
-      missingScriptFragments
+      missingScriptFragments,
+      missingTenantAuthorityFragments,
+      forbiddenPruneFragments
     });
   }
 
@@ -1733,6 +1808,7 @@ async function checkTransientDataRetentionContract(
     defaultRetentionDays: 30,
     pruneCommand: databaseOperationsRunbook.evidence.apiIdempotencyPruneCommand,
     pruneScript: databaseOperationsRunbook.evidence.apiIdempotencyPruneScript,
+    tenantAuthorityEnv: "ENTERPRISE_EVIDENCE_TENANT_ID",
     transientTables: ["enterprise_api_idempotency_keys"]
   });
 }

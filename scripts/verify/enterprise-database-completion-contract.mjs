@@ -67,12 +67,14 @@ const requiredFiles = [
   "server/enterprise/enterpriseRuntimeBackend.test.ts",
   "server/enterprise/enterprisePostgresReadModels.ts",
   "server/enterprise/enterprisePostgresReadModels.test.ts",
+  "server/db/enterpriseEvidenceTenant.test.ts",
   "server/enterprise/enterpriseStateStore.ts",
   "server/enterprise/enterpriseStateStore.test.ts",
   "scripts/db/create-logical-backup.mjs",
   "scripts/db/run-logical-restore-drill.mjs",
   "scripts/db/archiveDatabaseOperationsEvidence.ts",
   "scripts/db/archiveAiOperationsEvidence.ts",
+  "scripts/db/enterpriseEvidenceTenant.ts",
   "scripts/db/backfillOperationalRecordPayloadDigests.ts",
   "scripts/db/pruneApiIdempotencyKeys.ts",
   "scripts/verify/enterprise-database-promotion-evidence-contract.mjs",
@@ -258,6 +260,83 @@ const sourceContracts = [
           "DATABASE_URL=[redacted]",
           "not.toContain(\"/Users/operator\")",
           "not.toContain(\"digentra_restore_drill_prod_secret_12345678\")"
+        ]
+      }
+    ]
+  },
+  {
+    file: "scripts/db/enterpriseEvidenceTenant.ts",
+    title: "Database operations tenant authority is server-side",
+    checks: [
+      {
+        name: "database-operations-server-side-tenant-resolver",
+        tokens: [
+          "resolveEnterpriseEvidenceTenantExternalKey",
+          "ENTERPRISE_EVIDENCE_TENANT_ID",
+          "ENTERPRISE_RUNTIME_TENANT_ID",
+          "EXPO_PUBLIC_ENTERPRISE_TENANT_ID cannot select database operations tenants",
+          "tenantExternalKeyPattern",
+          "allowDefaultTenant"
+        ]
+      }
+    ]
+  },
+  {
+    file: "scripts/db/archiveDatabaseOperationsEvidence.ts",
+    title: "Database operations evidence archival uses server-side tenant authority",
+    checks: [
+      {
+        name: "database-operations-evidence-server-tenant-authority",
+        tokens: [
+          "resolveEnterpriseEvidenceTenantExternalKey",
+          "explicitTenantExternalKey",
+          "allowDefaultTenant: true"
+        ],
+        forbiddenTokens: ["process.env.EXPO_PUBLIC_ENTERPRISE_TENANT_ID"]
+      }
+    ]
+  },
+  {
+    file: "scripts/db/archiveAiOperationsEvidence.ts",
+    title: "AI operations evidence archival uses server-side tenant authority",
+    checks: [
+      {
+        name: "ai-operations-evidence-server-tenant-authority",
+        tokens: [
+          "resolveEnterpriseEvidenceTenantExternalKey",
+          "explicitTenantExternalKey",
+          "allowDefaultTenant: true"
+        ],
+        forbiddenTokens: ["process.env.EXPO_PUBLIC_ENTERPRISE_TENANT_ID"]
+      }
+    ]
+  },
+  {
+    file: "scripts/db/pruneApiIdempotencyKeys.ts",
+    title: "API idempotency pruning uses server-side tenant authority",
+    checks: [
+      {
+        name: "api-idempotency-prune-server-tenant-authority",
+        tokens: [
+          "resolveEnterpriseEvidenceTenantExternalKey",
+          "ENTERPRISE_EVIDENCE_TENANT_ID is also accepted",
+          "explicitTenantExternalKey"
+        ],
+        forbiddenTokens: ["env.EXPO_PUBLIC_ENTERPRISE_TENANT_ID"]
+      }
+    ]
+  },
+  {
+    file: "server/db/enterpriseEvidenceTenant.test.ts",
+    title: "Database operations tenant authority has unit coverage",
+    checks: [
+      {
+        name: "database-operations-tenant-authority-tests",
+        tokens: [
+          "uses only server-side tenant authorities for database operations",
+          "does not trust public frontend tenant identifiers for database operations",
+          "fails closed when production has only public frontend tenant authority",
+          "requires an explicit server-side tenant when defaults are disabled"
         ]
       }
     ]

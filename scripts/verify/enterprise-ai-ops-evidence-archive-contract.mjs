@@ -16,7 +16,8 @@ const sourceContracts = [
           "buildAiOperationalEvidencePayload",
           "ai_operations_evidence_archive",
           "ai-operations-evidence-archive-report.json",
-          "ENTERPRISE_EVIDENCE_TENANT_ID"
+          "resolveEnterpriseEvidenceTenantExternalKey",
+          "allowDefaultTenant: true"
         ]
       },
       {
@@ -36,6 +37,22 @@ const sourceContracts = [
           "sha256",
           "incidentUse",
           "recommendations"
+        ]
+      }
+    ]
+  },
+  {
+    file: "scripts/db/enterpriseEvidenceTenant.ts",
+    title: "AI operations evidence archival uses server-side tenant authority",
+    checks: [
+      {
+        name: "ai-ops-archive-server-side-tenant-resolver",
+        tokens: [
+          "resolveEnterpriseEvidenceTenantExternalKey",
+          "ENTERPRISE_EVIDENCE_TENANT_ID",
+          "ENTERPRISE_RUNTIME_TENANT_ID",
+          "EXPO_PUBLIC_ENTERPRISE_TENANT_ID cannot select database operations tenants",
+          "tenantExternalKeyPattern"
         ]
       }
     ]
@@ -80,6 +97,20 @@ const sourceContracts = [
           "builds deterministic PostgreSQL operational evidence from AI readiness reports",
           "marks failed readiness reports critical and keeps a bounded failed-check list",
           "sourceReport.sha256"
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/db/enterpriseEvidenceTenant.test.ts",
+    title: "AI operations evidence tenant authority is unit tested",
+    checks: [
+      {
+        name: "ai-ops-archive-tenant-authority-tests",
+        tokens: [
+          "uses only server-side tenant authorities for database operations",
+          "does not trust public frontend tenant identifiers for database operations",
+          "fails closed when production has only public frontend tenant authority"
         ]
       }
     ]

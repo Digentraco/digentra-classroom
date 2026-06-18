@@ -193,7 +193,10 @@ in normal PostgreSQL first.
   logical backup and restore drill reports must be converted into
   `continuity_backup` and `restore_drill` operational records without raw
   stdout, connection strings, credentials, local absolute paths, database host
-  names, source database names, or disposable restore database names.
+  names, source database names, or disposable restore database names. The
+  archive/prune scripts resolve row scope from `ENTERPRISE_EVIDENCE_TENANT_ID`,
+  `ENTERPRISE_RUNTIME_TENANT_ID`, or explicit `--tenant-id`; public Expo tenant
+  identifiers are never database operations authority.
 - `npm run db:verify` enforces the data governance lifecycle contract: data
   exports, retention runs, and data subject requests must be present in the
   operational-record mirror, allowed by migrations, and backed by workflow audit,

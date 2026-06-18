@@ -163,6 +163,7 @@ describe("enterprise database readiness verifier", () => {
             encryptedRestoreRequired: true,
             evidenceFreshnessEnv: "DATABASE_OPERATIONS_EVIDENCE_MAX_AGE_MINUTES",
             pairedBackupManifestRequired: true,
+            tenantAuthorityEnv: "ENTERPRISE_EVIDENCE_TENANT_ID",
             recordTypes: expect.arrayContaining(["continuity_backup", "restore_drill"]),
             readModelFields: expect.arrayContaining(["continuityBackups", "restoreDrills"])
           }),
@@ -174,6 +175,7 @@ describe("enterprise database readiness verifier", () => {
             archiveCommand: "npm run db:archive-ai-ops-evidence",
             archiveScript: "scripts/db/archiveAiOperationsEvidence.ts",
             index: "enterprise_operational_records_ai_evidence_idx",
+            tenantAuthorityEnv: "ENTERPRISE_EVIDENCE_TENANT_ID",
             recordTypes: expect.arrayContaining([
               "ai_evaluation_regression_evidence",
               "ai_provider_failover_evidence",
@@ -247,6 +249,7 @@ describe("enterprise database readiness verifier", () => {
             defaultRetentionDays: 30,
             pruneCommand: "npm run db:prune-idempotency",
             pruneScript: "scripts/db/pruneApiIdempotencyKeys.ts",
+            tenantAuthorityEnv: "ENTERPRISE_EVIDENCE_TENANT_ID",
             transientTables: expect.arrayContaining(["enterprise_api_idempotency_keys"])
           }),
           name: "transient-data-retention-contract",
