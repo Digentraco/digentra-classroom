@@ -17,6 +17,7 @@ const artifactDir = path.join(rootDir, "work", "e2e");
 const npmCommand = process.platform === "win32" ? "npm.cmd" : "npm";
 const qaTag = "enterprise-session-tenant-operation-sweep";
 const tenantId = "tenant_northview";
+const outsideTenantId = "tenant_cross_boundary";
 const actorId = "user_001";
 
 function loadPlaywright() {
@@ -198,8 +199,8 @@ function unexpectedResponseIssues(responses, expectedIssue) {
   return responses.filter((response) => response.status >= 400 && !expectedIssue(response));
 }
 
-function tenantHeaderIssues(responses) {
-  return responses.filter((response) => response.tenantHeader !== tenantId);
+function tenantHeaderIssues(responses, expectedTenantId = tenantId) {
+  return responses.filter((response) => response.tenantHeader !== expectedTenantId);
 }
 
 function partitionExpectedSessionConsole(messages) {
@@ -207,7 +208,12 @@ function partitionExpectedSessionConsole(messages) {
   const unexpectedConsoleMessages = [];
 
   for (const message of messages) {
-    if (message.includes("status of 401") || message.includes("Unauthorized")) {
+    if (
+      message.includes("status of 401") ||
+      message.includes("status of 403") ||
+      message.includes("Unauthorized") ||
+      message.includes("Forbidden")
+    ) {
       expectedConsoleMessages.push(message);
     } else {
       unexpectedConsoleMessages.push(message);
@@ -274,6 +280,65 @@ async function runSessionBootstrapRecovery(browser, origin) {
       tenantHeaderIssues: tenantHeaderIssues(telemetry.responses)
     };
   } finally {
+    await page.close();
+  }
+}
+
+async function runCrossTenantDenialUx(browser, origin) {
+  const page = await browser.newPage({ viewport: { width: 1366, height: 1000 } });
+  const telemetry = attachTelemetry(page);
+  const screenshotPath = path.join(
+    artifactDir,
+    "enterprise-cross-tenant-denial-ux.png"
+  );
+
+  await page.route("**/api/enterprise/**", async (route) => {
+    await route.continue({
+      headers: {
+        ...route.request().headers(),
+        "x-digentra-tenant-id": outsideTenantId
+      }
+    });
+  });
+
+  try {
+    await page.goto(`${origin}/school?qa=${qaTag}&tenant=denied`, {
+      waitUntil: "networkidle",
+      timeout: 45_000
+    });
+    const bodyText = await waitForBodyText(page, [
+      "Enterprise Sync Issue",
+      "Access denied for this tenant workspace",
+      "Switch to the authorized tenant"
+    ]);
+    await waitForResponseMatch(
+      telemetry.responses,
+      (response) =>
+        response.status === 403 &&
+        response.tenantHeader === outsideTenantId &&
+        response.path === "/api/enterprise/snapshot",
+      "cross-tenant snapshot denial"
+    );
+
+    await page.screenshot({ fullPage: true, path: screenshotPath });
+    const consolePartitions = partitionExpectedSessionConsole(telemetry.consoleMessages);
+
+    return {
+      bodyTextLength: bodyText.length,
+      consoleMessages: consolePartitions.unexpectedConsoleMessages,
+      expectedConsoleMessages: consolePartitions.expectedConsoleMessages,
+      expectedDenials: telemetry.responses.filter((response) => response.status === 403),
+      name: "cross-tenant-denial-ux",
+      responseIssues: unexpectedResponseIssues(
+        telemetry.responses,
+        (response) => response.status === 403
+      ),
+      responses: telemetry.responses,
+      screenshotPath,
+      tenantHeaderIssues: tenantHeaderIssues(telemetry.responses, outsideTenantId)
+    };
+  } finally {
+    await page.unroute("**/api/enterprise/**").catch(() => undefined);
     await page.close();
   }
 }
@@ -348,6 +413,72 @@ async function runTenantScopedWorkspaceSwitch(browser, origin) {
       )
     };
   } finally {
+    await page.close();
+  }
+}
+
+async function runLongOperationCancellation(browser, origin) {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1200 } });
+  const telemetry = attachTelemetry(page);
+  const screenshotPath = path.join(
+    artifactDir,
+    "enterprise-long-operation-cancellation.png"
+  );
+  let interceptedMonitor = false;
+
+  await page.route("**/api/enterprise/launch-work-orders/sla-monitor", async (route) => {
+    interceptedMonitor = true;
+    await new Promise((resolve) => setTimeout(resolve, 4000));
+    await route.continue().catch(() => undefined);
+  });
+
+  try {
+    await page.goto(`${origin}/admin-center?qa=${qaTag}&operation=cancel`, {
+      waitUntil: "networkidle",
+      timeout: 45_000
+    });
+    await waitForBodyText(page, [
+      "Admin Command Center",
+      "Enterprise Trust Evidence",
+      "Incident Response Center"
+    ]);
+
+    const monitorButton = page.getByRole("button", { name: /Run SLA Monitor/i }).first();
+    await monitorButton.waitFor({ state: "visible", timeout: 15_000 });
+    await monitorButton.scrollIntoViewIfNeeded();
+    await monitorButton.click();
+    await waitForBodyText(page, [
+      "Syncing Workspace",
+      "Monitoring...",
+      "Long-running operation",
+      "Cancel SLA Monitor Wait"
+    ], 8_000);
+    await page.getByRole("button", { name: /Cancel SLA Monitor Wait/i }).click();
+    const bodyText = await waitForBodyText(page, [
+      "SLA monitor wait was cancelled.",
+      "Retry Last Admin Action",
+      "Refresh Admin Center"
+    ], 8_000);
+
+    await page.screenshot({ fullPage: true, path: screenshotPath });
+    const consolePartitions = partitionExpectedSessionConsole(telemetry.consoleMessages);
+
+    return {
+      bodyTextLength: bodyText.length,
+      consoleMessages: consolePartitions.unexpectedConsoleMessages,
+      expectedConsoleMessages: consolePartitions.expectedConsoleMessages,
+      interceptedMonitor,
+      name: "long-running-operation-cancellation",
+      responseIssues: unexpectedResponseIssues(
+        telemetry.responses,
+        (response) => response.status === 401 && response.path !== "/api/enterprise/auth/demo-session"
+      ),
+      responses: telemetry.responses,
+      screenshotPath,
+      tenantHeaderIssues: tenantHeaderIssues(telemetry.responses)
+    };
+  } finally {
+    await page.unroute("**/api/enterprise/launch-work-orders/sla-monitor").catch(() => undefined);
     await page.close();
   }
 }
@@ -455,8 +586,10 @@ async function main() {
 
     try {
       results.push(await runSessionBootstrapRecovery(browser, web.origin));
+      results.push(await runCrossTenantDenialUx(browser, web.origin));
       results.push(await runTenantScopedWorkspaceSwitch(browser, web.origin));
       results.push(await runLongOperationState(browser, web.origin));
+      results.push(await runLongOperationCancellation(browser, web.origin));
     } finally {
       await browser.close();
     }

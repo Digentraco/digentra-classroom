@@ -113,11 +113,22 @@ function shouldBootstrapEnterpriseSession(
   status: number,
   payload: { error?: unknown; errorInfo?: unknown }
 ) {
+  if (url.includes("/api/enterprise/auth/demo-session")) {
+    return false;
+  }
+
   if (!canBootstrapEnterpriseDemoSession() || status !== 401) {
     return false;
   }
 
-  if (url.includes("/api/enterprise/auth/demo-session")) {
+  return isEnterpriseSessionFailure(status, payload);
+}
+
+function isEnterpriseSessionFailure(
+  status: number,
+  payload: { error?: unknown; errorInfo?: unknown }
+) {
+  if (status !== 401) {
     return false;
   }
 
@@ -158,12 +169,15 @@ export async function enterpriseFetch(url: string, init?: RequestInit): Promise<
     .clone()
     .json()
     .catch(() => ({} as { error?: unknown; errorInfo?: unknown }));
+  const requestSessionId = sessionHeaderFrom(init?.headers);
 
   if (!shouldBootstrapEnterpriseSession(url, response.status, payload)) {
+    if (requestSessionId && !ENTERPRISE_SESSION_ID && isEnterpriseSessionFailure(response.status, payload)) {
+      clearRuntimeEnterpriseSessionId();
+    }
+
     return response;
   }
-
-  const requestSessionId = sessionHeaderFrom(init?.headers);
 
   if (runtimeEnterpriseSessionId && requestSessionId !== runtimeEnterpriseSessionId) {
     return globalThis.fetch(url, {

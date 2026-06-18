@@ -486,13 +486,13 @@ export function createEnterpriseStoreOperationsActions(
         throw error;
       }
     },
-    runLaunchSlaMonitor: async (input = {}) => {
+    runLaunchSlaMonitor: async (input = {}, options = {}) => {
       const previousSnapshot = get().snapshot;
 
       set({ isSaving: true, error: undefined });
 
       try {
-        const result = await runEnterpriseLaunchSlaMonitor(input);
+        const result = await runEnterpriseLaunchSlaMonitor(input, options);
         set({
           snapshot: result.snapshot,
           launchWorkOrderQueue: result.queue,

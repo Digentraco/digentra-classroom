@@ -238,6 +238,41 @@ describe("enterprise API runtime", () => {
     expect(globalThis.fetch).toHaveBeenCalledTimes(1);
   });
 
+  it("clears stale runtime sessions when production rejects an expired enterprise session", async () => {
+    process.env.NODE_ENV = "production";
+    installWindowStorage();
+    window.localStorage.setItem("digentra.enterprise.sessionId", "session_expired");
+    vi.resetModules();
+    const runtime = await import("./enterpriseApiRuntime");
+    const bootstrap = vi.fn(async () => {
+      runtime.persistRuntimeEnterpriseSessionId("session_forbidden");
+      return "session_forbidden";
+    });
+
+    globalThis.fetch = vi.fn(async () =>
+      Response.json(
+        {
+          errorInfo: {
+            message: "Enterprise session is not active.",
+            status: 401
+          },
+          success: false
+        },
+        { status: 401 }
+      )
+    ) as typeof globalThis.fetch;
+    runtime.configureEnterpriseSessionBootstrap(bootstrap);
+
+    const response = await runtime.enterpriseFetch("https://api.digentra.example/api/enterprise/snapshot", {
+      headers: runtime.enterpriseHeaders(true)
+    });
+
+    expect(response.status).toBe(401);
+    expect(bootstrap).not.toHaveBeenCalled();
+    expect(window.localStorage.getItem("digentra.enterprise.sessionId")).toBeNull();
+    expect(new Headers(runtime.enterpriseHeaders()).get("x-digentra-session-id")).toBeNull();
+  });
+
   it("keeps runtime sessions in memory when native storage is unavailable", async () => {
     restoreWindow();
     vi.resetModules();

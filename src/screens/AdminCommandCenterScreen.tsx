@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
 import {
   Activity,
@@ -17,6 +17,7 @@ import { PrimaryButton } from "@/components/PrimaryButton";
 import { Screen } from "@/components/Screen";
 import { SelectChip } from "@/components/SelectChip";
 import { StatusPill } from "@/components/StatusPill";
+import { errorMessage as enterpriseActionErrorMessage } from "@/features/enterprise/enterpriseStoreActionUtils";
 import { useEnterpriseStore } from "@/features/enterprise/enterpriseStore";
 import { useEnterpriseHydration } from "@/features/enterprise/useEnterpriseHydration";
 import {
@@ -140,8 +141,10 @@ export function AdminCommandCenterScreen() {
   const [exportFormat, setExportFormat] = useState<EnterpriseReportFormat>("json");
   const [localError, setLocalError] = useState<string>();
   const [failedAction, setFailedAction] = useState<FailedAdminAction>();
+  const [longOperationNotice, setLongOperationNotice] = useState<string>();
   const [successMessage, setSuccessMessage] = useState<string>();
   const [renderNow] = useState(() => Date.now());
+  const launchMonitorAbortRef = useRef<AbortController | null>(null);
   useEnterpriseHydration();
 
   useEffect(() => {
@@ -187,12 +190,18 @@ export function AdminCommandCenterScreen() {
   function clearAdminMessageState() {
     clearError();
     setFailedAction(undefined);
+    setLongOperationNotice(undefined);
     setLocalError(undefined);
     setSuccessMessage(undefined);
   }
 
   function adminActionErrorMessage(error: unknown, fallback: string) {
-    return error instanceof Error ? error.message : fallback;
+    const message = enterpriseActionErrorMessage(error);
+    return message === "Enterprise request failed." ? fallback : message;
+  }
+
+  function isAbortError(error: unknown) {
+    return error instanceof Error && error.name === "AbortError";
   }
 
   async function runAdminMutation(
@@ -860,17 +869,47 @@ export function AdminCommandCenterScreen() {
   }
 
   async function runLaunchMonitor() {
+    const controller = new AbortController();
+    const longOperationTimeout = setTimeout(() => {
+      setLongOperationNotice(
+        "SLA monitor is still running. You can keep waiting or cancel this browser wait, then refresh Admin Center to reconcile the audited result."
+      );
+    }, 1200);
+    launchMonitorAbortRef.current = controller;
+
     await runAdminMutation(
       "Run launch SLA monitor",
       "Launch SLA monitor failed.",
       async () => {
-      await runLaunchSlaMonitor({
-        trigger: "manual",
-        note: "Manual launch SLA monitor run from command center."
-      });
+        try {
+          await runLaunchSlaMonitor(
+            {
+              trigger: "manual",
+              note: "Manual launch SLA monitor run from command center."
+            },
+            { signal: controller.signal }
+          );
+        } catch (error) {
+          if (isAbortError(error)) {
+            throw new Error(
+              "SLA monitor wait was cancelled. Refresh Admin Center to reconcile the audited operation state before retrying."
+            );
+          }
+
+          throw error;
+        } finally {
+          clearTimeout(longOperationTimeout);
+          launchMonitorAbortRef.current = null;
+          setLongOperationNotice(undefined);
+        }
+
         return "Launch SLA monitor digest was created.";
       }
     );
+  }
+
+  function cancelLaunchMonitorWait() {
+    launchMonitorAbortRef.current?.abort();
   }
 
   async function openDemoIncident() {
@@ -2074,6 +2113,25 @@ export function AdminCommandCenterScreen() {
         {latestLaunchDigest?.recommendedActions[0] ? (
           <Text style={styles.body}>{latestLaunchDigest.recommendedActions[0]}</Text>
         ) : null}
+        {longOperationNotice ? (
+          <View
+            accessibilityLiveRegion="polite"
+            accessibilityRole="summary"
+            style={styles.operationNotice}
+          >
+            <Text style={styles.noticeTitle}>Long-running operation</Text>
+            <Text style={styles.noticeText}>{longOperationNotice}</Text>
+            <View style={styles.noticeActions}>
+              <PrimaryButton
+                accessibilityLabel="Cancel SLA Monitor Wait"
+                label="Cancel SLA Monitor Wait"
+                onPress={cancelLaunchMonitorWait}
+                style={styles.noticeButton}
+                variant="secondary"
+              />
+            </View>
+          </View>
+        ) : null}
         <View style={styles.buttonRow}>
           <PrimaryButton
             label={isSaving ? "Monitoring..." : "Run SLA Monitor"}
@@ -2928,6 +2986,14 @@ const styles = StyleSheet.create({
   successNotice: {
     borderColor: colors.success,
     backgroundColor: "#eef8f1"
+  },
+  operationNotice: {
+    gap: spacing.sm,
+    borderWidth: 1,
+    borderColor: colors.amber,
+    borderRadius: 8,
+    backgroundColor: "#fff8e8",
+    padding: spacing.md
   },
   noticeHeader: {
     flexDirection: "row",

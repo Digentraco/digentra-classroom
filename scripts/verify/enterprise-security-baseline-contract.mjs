@@ -117,6 +117,8 @@ const docRequiredTokens = [
   "launch owner, teacher, school admin, and district admin",
   "Web session, tenant, and long-running operation resilience",
   "session recovery, tenant-scoped workspace switching, and long-running admin operation",
+  "Web auth denial and operation cancellation hardening",
+  "cross-tenant denial UX, expired-session auth handoff, and long-running cancellation",
   "Web district launch queue hardening",
   "Web compliance policy remediation queue",
   "Web admin command center hardening",

@@ -32,6 +32,16 @@ const sourceContracts = [
         ]
       },
       {
+        name: "cross-tenant-denial-ux",
+        tokens: [
+          "cross-tenant-denial-ux",
+          "outsideTenantId",
+          "Access denied for this tenant workspace",
+          "Switch to the authorized tenant",
+          "enterprise-cross-tenant-denial-ux.png"
+        ]
+      },
+      {
         name: "long-running-operation-state",
         tokens: [
           "long-running-operation-state",
@@ -40,6 +50,72 @@ const sourceContracts = [
           "Monitoring...",
           "Launch SLA monitor digest was created.",
           "enterprise-long-operation-sla-monitor.png"
+        ]
+      },
+      {
+        name: "long-running-operation-cancellation",
+        tokens: [
+          "long-running-operation-cancellation",
+          "Cancel SLA Monitor Wait",
+          "SLA monitor wait was cancelled.",
+          "enterprise-long-operation-cancellation.png"
+        ]
+      }
+    ]
+  },
+  {
+    file: "src/features/enterprise/enterpriseApiRuntime.ts",
+    title: "Enterprise runtime clears expired production sessions",
+    checks: [
+      {
+        name: "runtime-expired-session-handoff",
+        tokens: [
+          "isEnterpriseSessionFailure",
+          "clearRuntimeEnterpriseSessionId",
+          "requestSessionId && !ENTERPRISE_SESSION_ID"
+        ]
+      }
+    ]
+  },
+  {
+    file: "src/features/enterprise/enterpriseStoreActionUtils.ts",
+    title: "Enterprise store maps auth and tenant errors to operator-safe messages",
+    checks: [
+      {
+        name: "operator-safe-auth-denial-messages",
+        tokens: [
+          "Enterprise session expired or is missing",
+          "Access denied for this tenant workspace",
+          "Operation was cancelled before completion"
+        ]
+      }
+    ]
+  },
+  {
+    file: "src/features/enterprise/enterpriseApiOperations.ts",
+    title: "Enterprise long-running operations accept abort signals",
+    checks: [
+      {
+        name: "launch-monitor-abort-signal",
+        tokens: [
+          "options: { signal?: AbortSignal }",
+          "signal: options.signal",
+          "AbortError"
+        ]
+      }
+    ]
+  },
+  {
+    file: "src/screens/AdminCommandCenterScreen.tsx",
+    title: "Admin Command Center exposes long-running operation cancellation",
+    checks: [
+      {
+        name: "admin-long-operation-cancel-affordance",
+        tokens: [
+          "longOperationNotice",
+          "Cancel SLA Monitor Wait",
+          "SLA monitor wait was cancelled.",
+          "Refresh Admin Center to reconcile"
         ]
       }
     ]
@@ -68,7 +144,9 @@ const sourceContracts = [
           "npm run verify:enterprise-session-tenant-operation-ui",
           "npm run test:e2e:enterprise-session-tenant-operation",
           "Web session, tenant, and long-running operation resilience",
-          "session recovery, tenant-scoped workspace switching, and long-running admin operation"
+          "session recovery, tenant-scoped workspace switching, and long-running admin operation",
+          "Web auth denial and operation cancellation hardening",
+          "cross-tenant denial UX, expired-session auth handoff, and long-running cancellation"
         ]
       }
     ]

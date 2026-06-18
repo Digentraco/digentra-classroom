@@ -92,8 +92,15 @@ export async function reviewEnterpriseLaunchWorkOrderSla(
 }
 
 export async function runEnterpriseLaunchSlaMonitor(
-  input: RunLaunchSlaMonitorInput = {}
+  input: RunLaunchSlaMonitorInput = {},
+  options: { signal?: AbortSignal } = {}
 ): Promise<LaunchSlaMonitorRunResult> {
+  if (options.signal?.aborted) {
+    const error = new Error("Launch SLA monitor request was cancelled.");
+    error.name = "AbortError";
+    throw error;
+  }
+
   if (!API_BASE_URL) {
     const result = await runLocalLaunchSlaMonitor({
       input,
@@ -113,6 +120,7 @@ export async function runEnterpriseLaunchSlaMonitor(
   const response = await enterpriseFetch(`${API_BASE_URL}/api/enterprise/launch-work-orders/sla-monitor`, {
     method: "POST",
     headers: enterpriseHeaders(true),
+    signal: options.signal,
     body: JSON.stringify(input)
   });
 

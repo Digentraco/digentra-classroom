@@ -265,7 +265,10 @@ export interface EnterpriseState {
   updateIncident: (input: UpdateEnterpriseIncidentInput) => Promise<EnterpriseIncidentMutationResult>;
   updateLaunchOperationsPolicy: (input: UpdateLaunchOperationsPolicyInput) => Promise<void>;
   reviewLaunchWorkOrderSla: (input?: ReviewLaunchWorkOrderSlaInput) => Promise<void>;
-  runLaunchSlaMonitor: (input?: RunLaunchSlaMonitorInput) => Promise<void>;
+  runLaunchSlaMonitor: (
+    input?: RunLaunchSlaMonitorInput,
+    options?: { signal?: AbortSignal }
+  ) => Promise<void>;
   createOrganizationUnit: (input: CreateOrganizationUnitInput) => Promise<void>;
   updateOrganizationUnit: (input: UpdateOrganizationUnitInput) => Promise<void>;
   updateCompliancePolicyRule: (input: UpdateCompliancePolicyRuleInput) => Promise<void>;
