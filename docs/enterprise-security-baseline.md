@@ -109,7 +109,7 @@ protocol before selecting the next enterprise slice:
 | `38966a5` | Web admin command center hardening | Added Admin Command Center keyboard/focus recovery, retryable network failure states, trust/incident accessibility coverage, and screenshot-backed E2E evidence. |
 | `e9e22ac` | Web roster management hardening | Added Roster Management retryable roster operations, idempotency-keyed roster imports, accessible roster controls, deprovision audit labels, and screenshot-backed E2E evidence. |
 | `e26e0db` | Web security settings hardening | Added Security Settings retryable identity controls, accessible SSO/IdP/security policy inputs, readiness refresh recovery, and screenshot-backed E2E evidence. |
-| `pending` | Web assignment management hardening | Added Assignment Management retryable LMS and delivery actions, accessible submission/rubric/action controls, compliance-gate recovery messaging, and screenshot-backed E2E evidence. |
+| `56d9da3` | Web assignment management hardening | Added Assignment Management retryable LMS and delivery actions, accessible submission/rubric/action controls, compliance-gate recovery messaging, and screenshot-backed E2E evidence. |
 
 ## Release Gates
 
