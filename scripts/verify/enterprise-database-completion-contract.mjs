@@ -61,6 +61,10 @@ const requiredFiles = [
   "server/api/readinessResponse.test.ts",
   "server/db/verifyEnterpriseDatabase.ts",
   "server/db/verifyEnterpriseDatabase.test.ts",
+  "server/enterprise/enterpriseRuntimeBackend.ts",
+  "server/enterprise/enterpriseRuntimeBackend.test.ts",
+  "server/enterprise/enterpriseStateStore.ts",
+  "server/enterprise/enterpriseStateStore.test.ts",
   "scripts/db/create-logical-backup.mjs",
   "scripts/db/run-logical-restore-drill.mjs",
   "scripts/db/archiveDatabaseOperationsEvidence.ts",
@@ -360,6 +364,73 @@ const sourceContracts = [
     ]
   },
   {
+    file: "server/enterprise/enterpriseRuntimeBackend.ts",
+    title: "Enterprise runtime backend fails closed to PostgreSQL in production",
+    checks: [
+      {
+        name: "runtime-postgres-authority-guard",
+        tokens: [
+          "isEnterpriseProductionRuntime",
+          "APP_ENV",
+          "CLOUDFLARE_ENV",
+          "DEPLOYMENT_TARGET",
+          "NODE_ENV",
+          "backend !== \"postgres\"",
+          "ENTERPRISE_STATE_BACKEND must be \\\"postgres\\\" for enterprise production runtime."
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/enterprise/enterpriseRuntimeBackend.test.ts",
+    title: "Enterprise runtime backend authority guard has unit coverage",
+    checks: [
+      {
+        name: "runtime-postgres-authority-guard-test",
+        tokens: [
+          "requires PostgreSQL authority in enterprise production runtime",
+          "APP_ENV: \"production\"",
+          "CLOUDFLARE_ENV: \"production\"",
+          "DEPLOYMENT_TARGET: \"cloudflare\"",
+          "NODE_ENV: \"production\"",
+          "keeps NODE_ENV-only production checks available for local runtime smokes"
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/enterprise/enterpriseStateStore.ts",
+    title: "File state store cannot bypass production PostgreSQL authority",
+    checks: [
+      {
+        name: "state-store-postgres-authority-guard",
+        tokens: [
+          "resolveEnterpriseStateBackend",
+          "EnterpriseRuntimeEnvironment",
+          "environment = process.env",
+          "assertFileStateBackendAllowed",
+          "assertFileStateBackendAllowed();"
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/enterprise/enterpriseStateStore.test.ts",
+    title: "File state store authority boundary has unit coverage",
+    checks: [
+      {
+        name: "state-store-postgres-authority-guard-test",
+        tokens: [
+          "fails closed before using file-backed state as production authority",
+          "allows the local state store as a seed/import bridge under PostgreSQL production authority",
+          "APP_ENV: \"production\"",
+          "ENTERPRISE_STATE_BACKEND: \"file\"",
+          "ENTERPRISE_STATE_BACKEND: \"postgres\""
+        ]
+      }
+    ]
+  },
+  {
     file: "server/db/migrate.ts",
     title: "Migration runner fails closed and preserves production migration integrity",
     checks: [
@@ -549,6 +620,11 @@ const sourceContracts = [
           "ENTERPRISE_STATE_BACKEND=postgres",
           "DATABASE_ROLE_DRILL_URL",
           "REQUIRE_DB_ROLE_DRILL",
+          "file-backed state remains",
+          "not the authoritative runtime",
+          "mirror paths are transition import/sync",
+          "not a production source of truth",
+          "file-backed state store also checks the same backend authority",
           "additive snapshot partition defaults"
         ]
       }
