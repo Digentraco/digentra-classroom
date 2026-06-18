@@ -1,9 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import {
   AlertTriangle,
   Building2,
   ClipboardList,
+  RotateCcw,
   Rocket,
   School,
   ShieldAlert
@@ -12,6 +13,7 @@ import { EnterpriseStatusBanner } from "@/components/EnterpriseStatusBanner";
 import { MetricCard } from "@/components/MetricCard";
 import { PrimaryButton } from "@/components/PrimaryButton";
 import { Screen } from "@/components/Screen";
+import { SelectChip } from "@/components/SelectChip";
 import { StatusPill } from "@/components/StatusPill";
 import { useEnterpriseStore } from "@/features/enterprise/enterpriseStore";
 import { useEnterpriseHydration } from "@/features/enterprise/useEnterpriseHydration";
@@ -24,6 +26,29 @@ import { colors } from "@/theme/colors";
 import { spacing } from "@/theme/spacing";
 import { typography } from "@/theme/typography";
 import { titleCase } from "@/utils/format";
+
+type WorkOrderFilter = LaunchWorkOrderStatus | "active" | "all";
+
+interface FailedLaunchAction {
+  label: string;
+  retry: () => void;
+}
+
+const workOrderPageSize = 6;
+const workOrderFilters: WorkOrderFilter[] = [
+  "active",
+  "all",
+  "open",
+  "in_progress",
+  "blocked",
+  "completed"
+];
+const workOrderStatusRank: Record<LaunchWorkOrderStatus, number> = {
+  blocked: 0,
+  open: 1,
+  in_progress: 2,
+  completed: 3
+};
 
 function statusTone(status: DistrictLaunchUnitStatus) {
   if (status === "blocked") {
@@ -53,6 +78,18 @@ function workOrderTone(status: LaunchWorkOrderStatus) {
   return "success" as const;
 }
 
+function workOrderFilterLabel(filter: WorkOrderFilter) {
+  if (filter === "all") {
+    return "All";
+  }
+
+  if (filter === "active") {
+    return "Active";
+  }
+
+  return titleCase(filter.replace(/_/g, " "));
+}
+
 export function DistrictLaunchConsoleScreen() {
   const {
     snapshot,
@@ -67,6 +104,9 @@ export function DistrictLaunchConsoleScreen() {
   } = useEnterpriseStore();
   const [notice, setNotice] = useState<string>();
   const [localError, setLocalError] = useState<string>();
+  const [failedAction, setFailedAction] = useState<FailedLaunchAction>();
+  const [workOrderFilter, setWorkOrderFilter] = useState<WorkOrderFilter>("active");
+  const [workOrderPage, setWorkOrderPage] = useState(1);
 
   useEnterpriseHydration();
 
@@ -76,38 +116,76 @@ export function DistrictLaunchConsoleScreen() {
 
   const console = districtLaunchConsole;
   const visibleError = localError ?? error;
-  const launchWorkOrders = snapshot.launchWorkOrders
+  const launchWorkOrders = useMemo(() => snapshot.launchWorkOrders
     .slice()
     .sort((a, b) => {
-      const statusRank = { blocked: 0, open: 1, in_progress: 2, completed: 3 };
-      const statusDelta = statusRank[a.status] - statusRank[b.status];
+      const statusDelta = workOrderStatusRank[a.status] - workOrderStatusRank[b.status];
 
       if (statusDelta !== 0) {
         return statusDelta;
       }
 
       return new Date(a.dueAt).getTime() - new Date(b.dueAt).getTime();
+    }), [snapshot.launchWorkOrders]);
+  const filteredWorkOrders = useMemo(
+    () =>
+      workOrderFilter === "all"
+        ? launchWorkOrders
+        : workOrderFilter === "active"
+          ? launchWorkOrders.filter((workOrder) => workOrder.status !== "completed")
+          : launchWorkOrders.filter((workOrder) => workOrder.status === workOrderFilter),
+    [launchWorkOrders, workOrderFilter]
+  );
+  const workOrderTotalPages = Math.max(1, Math.ceil(filteredWorkOrders.length / workOrderPageSize));
+  const safeWorkOrderPage = Math.min(workOrderPage, workOrderTotalPages);
+  const visibleWorkOrders = filteredWorkOrders.slice(
+    (safeWorkOrderPage - 1) * workOrderPageSize,
+    safeWorkOrderPage * workOrderPageSize
+  );
+  const workOrderQueueStatus = `${visibleWorkOrders.length} of ${filteredWorkOrders.length} ${workOrderFilterLabel(
+    workOrderFilter
+  ).toLowerCase()} work order(s), page ${safeWorkOrderPage} of ${workOrderTotalPages}.`;
+
+  async function runLaunchMutation(label: string, action: () => Promise<string>) {
+    clearError();
+    setLocalError(undefined);
+    setNotice(undefined);
+    setFailedAction(undefined);
+
+    try {
+      const message = await action();
+      setNotice(message);
+    } catch (actionError) {
+      setLocalError(
+        actionError instanceof Error
+          ? actionError.message
+          : `${label} could not be completed.`
+      );
+      setFailedAction({
+        label,
+        retry: () => {
+          void runLaunchMutation(label, action);
+        }
+      });
+    }
+  }
+
+  async function refreshConsole() {
+    await runLaunchMutation("Refresh district launch console", async () => {
+      await loadDistrictLaunchConsole();
+      return "District launch console refreshed.";
     });
+  }
 
   async function handleUnitAction(
     organizationUnitId: string,
     action: DistrictLaunchUnitAction,
     label: string
   ) {
-    clearError();
-    setLocalError(undefined);
-    setNotice(undefined);
-
-    try {
+    await runLaunchMutation(label, async () => {
       await runDistrictLaunchUnitAction({ organizationUnitId, action });
-      setNotice(`${label} queued for district rollout.`);
-    } catch (actionError) {
-      setLocalError(
-        actionError instanceof Error
-          ? actionError.message
-          : "District launch action could not be completed."
-      );
-    }
+      return `${label} queued for district rollout.`;
+    });
   }
 
   async function handleWorkOrderStatus(
@@ -115,24 +193,14 @@ export function DistrictLaunchConsoleScreen() {
     status: LaunchWorkOrderStatus,
     label: string
   ) {
-    clearError();
-    setLocalError(undefined);
-    setNotice(undefined);
-
-    try {
+    await runLaunchMutation(label, async () => {
       await updateLaunchWorkOrder({
         id,
         status,
         note: `${label} from district launch console.`
       });
-      setNotice(`${label} recorded for launch work order.`);
-    } catch (actionError) {
-      setLocalError(
-        actionError instanceof Error
-          ? actionError.message
-          : "Launch work order could not be updated."
-      );
-    }
+      return `${label} recorded for launch work order.`;
+    });
   }
 
   return (
@@ -150,10 +218,24 @@ export function DistrictLaunchConsoleScreen() {
       <EnterpriseStatusBanner />
 
       {(visibleError || notice) ? (
-        <View style={[styles.notice, visibleError ? styles.noticeError : styles.noticeSuccess]}>
+        <View
+          accessibilityLiveRegion={visibleError ? "assertive" : "polite"}
+          accessibilityRole={visibleError ? "alert" : "summary"}
+          style={[styles.notice, visibleError ? styles.noticeError : styles.noticeSuccess]}
+        >
           <Text style={[styles.noticeText, visibleError ? styles.noticeErrorText : styles.noticeSuccessText]}>
             {visibleError ?? notice}
           </Text>
+          {visibleError && failedAction ? (
+            <PrimaryButton
+              label={isSaving ? "Retrying..." : "Retry Last Action"}
+              variant="secondary"
+              disabled={isSaving}
+              onPress={failedAction.retry}
+              icon={<RotateCcw size={16} color={colors.text} />}
+              style={styles.retryButton}
+            />
+          ) : null}
         </View>
       ) : null}
 
@@ -166,7 +248,7 @@ export function DistrictLaunchConsoleScreen() {
             label={isSaving ? "Refreshing..." : "Refresh Console"}
             variant="secondary"
             disabled={isSaving}
-            onPress={() => void loadDistrictLaunchConsole()}
+            onPress={() => void refreshConsole()}
           />
         </View>
       ) : (
@@ -236,7 +318,7 @@ export function DistrictLaunchConsoleScreen() {
                 label={isSaving ? "Refreshing..." : "Refresh Console"}
                 variant="secondary"
                 disabled={isSaving}
-                onPress={() => void loadDistrictLaunchConsole()}
+                onPress={() => void refreshConsole()}
                 style={styles.flexButton}
               />
             </View>
@@ -256,62 +338,105 @@ export function DistrictLaunchConsoleScreen() {
               />
             </View>
 
-            {launchWorkOrders.slice(0, 6).map((workOrder) => (
-              <View key={workOrder.id} style={styles.workOrderRow}>
-                <View style={styles.rowHeader}>
-                  <View style={styles.rowCopy}>
-                    <Text style={styles.rowTitle}>{workOrder.title}</Text>
-                    <Text style={styles.rowMeta}>
-                      {workOrder.organizationUnitName} - {titleCase(workOrder.category.replace(/_/g, " "))} - due{" "}
-                      {new Date(workOrder.dueAt).toLocaleDateString()}
-                    </Text>
-                    <Text style={styles.rowMeta}>
-                      Owner: {workOrder.ownerName ?? "Unassigned"} - priority {titleCase(workOrder.priority)}
-                    </Text>
-                  </View>
-                  <StatusPill
-                    label={titleCase(workOrder.status.replace(/_/g, " "))}
-                    tone={workOrderTone(workOrder.status)}
+            <View accessibilityRole="toolbar" style={styles.queueToolbar}>
+              <View style={styles.queueFilterRow}>
+                {workOrderFilters.map((filter) => (
+                  <SelectChip
+                    key={filter}
+                    label={workOrderFilterLabel(filter)}
+                    selected={workOrderFilter === filter}
+                    onPress={() => {
+                      setWorkOrderFilter(filter);
+                      setWorkOrderPage(1);
+                    }}
                   />
-                </View>
-                <Text style={styles.rowMeta}>{workOrder.description}</Text>
-                <View style={styles.unitActions}>
-                  {workOrder.status !== "in_progress" && workOrder.status !== "completed" ? (
-                    <PrimaryButton
-                      label="Start"
-                      variant="secondary"
-                      disabled={isSaving}
-                      onPress={() =>
-                        void handleWorkOrderStatus(workOrder.id, "in_progress", "Start")
-                      }
-                      style={styles.actionButton}
-                    />
-                  ) : null}
-                  {workOrder.status !== "blocked" && workOrder.status !== "completed" ? (
-                    <PrimaryButton
-                      label="Block"
-                      variant="danger"
-                      disabled={isSaving}
-                      onPress={() =>
-                        void handleWorkOrderStatus(workOrder.id, "blocked", "Block")
-                      }
-                      style={styles.actionButton}
-                    />
-                  ) : null}
-                  {workOrder.status !== "completed" ? (
-                    <PrimaryButton
-                      label="Complete"
-                      variant="secondary"
-                      disabled={isSaving}
-                      onPress={() =>
-                        void handleWorkOrderStatus(workOrder.id, "completed", "Complete")
-                      }
-                      style={styles.actionButton}
-                    />
-                  ) : null}
-                </View>
+                ))}
               </View>
-            ))}
+              <View style={styles.queuePager}>
+                <PrimaryButton
+                  label="Previous"
+                  variant="secondary"
+                  disabled={safeWorkOrderPage <= 1}
+                  onPress={() => setWorkOrderPage(Math.max(1, safeWorkOrderPage - 1))}
+                  style={styles.pagerButton}
+                />
+                <Text accessibilityLiveRegion="polite" style={styles.queueStatus}>
+                  {workOrderQueueStatus}
+                </Text>
+                <PrimaryButton
+                  label="Next"
+                  variant="secondary"
+                  disabled={safeWorkOrderPage >= workOrderTotalPages}
+                  onPress={() => setWorkOrderPage(Math.min(workOrderTotalPages, safeWorkOrderPage + 1))}
+                  style={styles.pagerButton}
+                />
+              </View>
+            </View>
+
+            {visibleWorkOrders.length ? (
+              <View accessibilityRole="list" style={styles.queueList}>
+                {visibleWorkOrders.map((workOrder) => (
+                  <View key={workOrder.id} accessibilityRole="summary" style={styles.workOrderRow}>
+                    <View style={styles.rowHeader}>
+                      <View style={styles.rowCopy}>
+                        <Text style={styles.rowTitle}>{workOrder.title}</Text>
+                        <Text style={styles.rowMeta}>
+                          {workOrder.organizationUnitName} - {titleCase(workOrder.category.replace(/_/g, " "))} - due{" "}
+                          {new Date(workOrder.dueAt).toLocaleDateString()}
+                        </Text>
+                        <Text style={styles.rowMeta}>
+                          Owner: {workOrder.ownerName ?? "Unassigned"} - priority {titleCase(workOrder.priority)}
+                        </Text>
+                      </View>
+                      <StatusPill
+                        label={titleCase(workOrder.status.replace(/_/g, " "))}
+                        tone={workOrderTone(workOrder.status)}
+                      />
+                    </View>
+                    <Text style={styles.rowMeta}>{workOrder.description}</Text>
+                    <View style={styles.unitActions}>
+                      {workOrder.status !== "in_progress" && workOrder.status !== "completed" ? (
+                        <PrimaryButton
+                          label="Start"
+                          variant="secondary"
+                          disabled={isSaving}
+                          onPress={() =>
+                            void handleWorkOrderStatus(workOrder.id, "in_progress", "Start")
+                          }
+                          style={styles.actionButton}
+                        />
+                      ) : null}
+                      {workOrder.status !== "blocked" && workOrder.status !== "completed" ? (
+                        <PrimaryButton
+                          label="Block"
+                          variant="danger"
+                          disabled={isSaving}
+                          onPress={() =>
+                            void handleWorkOrderStatus(workOrder.id, "blocked", "Block")
+                          }
+                          style={styles.actionButton}
+                        />
+                      ) : null}
+                      {workOrder.status !== "completed" ? (
+                        <PrimaryButton
+                          label="Complete"
+                          variant="secondary"
+                          disabled={isSaving}
+                          onPress={() =>
+                            void handleWorkOrderStatus(workOrder.id, "completed", "Complete")
+                          }
+                          style={styles.actionButton}
+                        />
+                      ) : null}
+                    </View>
+                  </View>
+                ))}
+              </View>
+            ) : (
+              <View style={styles.emptyPanel}>
+                <Text style={styles.body}>No launch work orders match this queue filter.</Text>
+              </View>
+            )}
           </View>
 
           <View style={styles.panel}>
@@ -434,6 +559,7 @@ const styles = StyleSheet.create({
   subtitle: { ...typography.body, color: colors.textMuted },
   metricGrid: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
   notice: {
+    gap: spacing.sm,
     borderWidth: 1,
     borderRadius: 8,
     padding: spacing.md
@@ -449,6 +575,12 @@ const styles = StyleSheet.create({
   noticeText: { ...typography.caption },
   noticeSuccessText: { color: colors.success },
   noticeErrorText: { color: colors.danger },
+  retryButton: {
+    alignSelf: "flex-start",
+    minHeight: 38,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm
+  },
   panel: {
     gap: spacing.md,
     borderWidth: 1,
@@ -486,6 +618,51 @@ const styles = StyleSheet.create({
   riskText: { ...typography.caption, color: "#8a5a00" },
   buttonRow: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
   flexButton: { flex: 1, minWidth: 150 },
+  queueToolbar: {
+    gap: spacing.sm,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 8,
+    backgroundColor: colors.surfaceMuted,
+    padding: spacing.md
+  },
+  queueFilterRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: spacing.sm
+  },
+  queuePager: {
+    minHeight: 46,
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    gap: spacing.sm
+  },
+  queueStatus: {
+    ...typography.caption,
+    flex: 1,
+    minWidth: 220,
+    color: colors.textMuted,
+    textAlign: "center"
+  },
+  pagerButton: {
+    minWidth: 118,
+    minHeight: 38,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm
+  },
+  queueList: {
+    gap: spacing.sm
+  },
+  emptyPanel: {
+    minHeight: 72,
+    justifyContent: "center",
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 8,
+    backgroundColor: colors.surfaceMuted,
+    padding: spacing.md
+  },
   unitActions: {
     flexDirection: "row",
     flexWrap: "wrap",

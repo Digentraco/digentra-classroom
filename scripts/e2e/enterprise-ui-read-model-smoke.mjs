@@ -34,6 +34,10 @@ const expectedAccessControlEndpoints = [
   "/api/enterprise/audit-log",
   "/api/enterprise/snapshot"
 ];
+const expectedDistrictLaunchEndpoints = [
+  "/api/enterprise/district-launch-console",
+  "/api/enterprise/snapshot"
+];
 const expectedAiOperationsEndpoints = [
   "/api/enterprise/ai/budget",
   "/api/enterprise/ai/jobs",
@@ -341,6 +345,21 @@ async function main() {
           "Active Sessions"
         ],
         url: `${web.origin}/access-control?qa=enterprise-ui-read-model-smoke`,
+        viewport: { width: 1440, height: 1100 }
+      },
+      {
+        expectedEndpoints: expectedDistrictLaunchEndpoints,
+        name: "desktop-district-launch",
+        screenshotPath: path.join(artifactDir, "enterprise-ui-read-model-district-launch-desktop.png"),
+        textAssertions: [
+          "District Launch Console",
+          "Launch Work Orders",
+          "Owner-tracked rollout work",
+          "Active",
+          "Previous",
+          "Next"
+        ],
+        url: `${web.origin}/district-launch?qa=enterprise-ui-read-model-smoke`,
         viewport: { width: 1440, height: 1100 }
       }
     ];

@@ -25,6 +25,7 @@ const docRequiredTokens = [
   "Release Gates",
   "npm run verify:enterprise-security-baseline",
   "npm run verify:enterprise-access-control-ui",
+  "npm run verify:enterprise-district-launch-ui",
   "npm run verify:enterprise-object-auth",
   "npm run verify:enterprise-webhook-replay",
   "npm run verify:enterprise-integration-allowlist",
@@ -73,6 +74,7 @@ const docRequiredTokens = [
   "Backend AI ops evidence archive",
   "Backend AI ops evidence access",
   "Web access control action review",
+  "Web district launch queue hardening",
   "AI evaluation regression",
   "AI operations evidence archival",
   "AI operations evidence access",
@@ -94,6 +96,10 @@ const packageRequiredScripts = new Map([
   [
     "verify:enterprise-access-control-ui",
     "node scripts/verify/enterprise-access-control-ui-contract.mjs"
+  ],
+  [
+    "verify:enterprise-district-launch-ui",
+    "node scripts/verify/enterprise-district-launch-ui-contract.mjs"
   ],
   [
     "verify:enterprise-object-auth",
@@ -235,6 +241,19 @@ async function main() {
     Boolean(
       readiness?.includes("verify:enterprise-access-control-ui") &&
         readiness.includes("enterprise-access-control-ui")
+    ),
+    {
+      path: readinessPath
+    }
+  );
+
+  pushResult(
+    results,
+    "production-readiness-requires-district-launch-ui",
+    "Production readiness gate runs the District Launch UI contract",
+    Boolean(
+      readiness?.includes("verify:enterprise-district-launch-ui") &&
+        readiness.includes("enterprise-district-launch-ui")
     ),
     {
       path: readinessPath

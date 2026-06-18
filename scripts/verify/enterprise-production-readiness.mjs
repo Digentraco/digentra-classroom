@@ -41,6 +41,12 @@ const baseChecks = [
     title: "Access Control UI destructive-action review, recovery, and screenshot coverage"
   },
   {
+    command: ["run", "verify:enterprise-district-launch-ui"],
+    name: "enterprise-district-launch-ui",
+    required: true,
+    title: "District Launch UI pagination, retry recovery, and screenshot coverage"
+  },
+  {
     command: ["run", "verify:enterprise-object-auth"],
     name: "enterprise-object-auth",
     required: true,
