@@ -141,6 +141,18 @@ PostgreSQL as the authoritative system of record.
   `learning-delivery-lifecycle-integrity-postgres` live gate proves malformed
   template, resource, assignment, and submission rows are rejected before
   promotion.
+- Core foundation records must keep tenant, organization unit, user, audit, and
+  AI provider registry evidence non-empty, JSON-shaped, timestamp-monotonic, and
+  audit-hash/provider-key safe without invalidating legacy audit chain genesis
+  markers. Migration `043_validate_core_foundation_integrity.sql` validates
+  `enterprise_tenants_foundation_identity_check`,
+  `enterprise_organization_units_foundation_identity_check`,
+  `enterprise_users_foundation_identity_check`,
+  `enterprise_audit_log_foundation_evidence_check`, and
+  `enterprise_ai_providers_foundation_registry_check`; the
+  `core-foundation-integrity-postgres` live gate proves malformed tenant,
+  organization unit, user, audit, and AI provider rows are rejected before
+  promotion.
 - AI job webhook URLs and AI outbox webhook delivery must pass the backend
   outbound integration allowlist. Production uses DNS-only
   `ENTERPRISE_INTEGRATION_ALLOWED_HOSTS`, rejects local/IP literal/non-HTTPS

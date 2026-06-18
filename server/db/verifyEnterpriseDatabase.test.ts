@@ -79,6 +79,7 @@ describe("enterprise database readiness verifier", () => {
               "disposable-production-role-drill",
               "database-observability-snapshot",
               "audit-log-append-only-postgres",
+              "core-foundation-integrity-postgres",
               "data-governance-lifecycle-postgres",
               "operational-record-payload-digest-postgres",
               "operational-record-payload-digest-coverage-postgres",
@@ -368,6 +369,28 @@ describe("enterprise database readiness verifier", () => {
             ])
           }),
           name: "learning-delivery-lifecycle-integrity-contract",
+          status: "passed"
+        }),
+        expect.objectContaining({
+          details: expect.objectContaining({
+            constraints: expect.arrayContaining([
+              "enterprise_tenants_foundation_identity_check",
+              "enterprise_organization_units_foundation_identity_check",
+              "enterprise_users_foundation_identity_check",
+              "enterprise_audit_log_foundation_evidence_check",
+              "enterprise_ai_providers_foundation_registry_check"
+            ]),
+            liveGate: "core-foundation-integrity-postgres",
+            migration: "043_validate_core_foundation_integrity.sql",
+            tables: expect.arrayContaining([
+              "enterprise_tenants",
+              "enterprise_organization_units",
+              "enterprise_users",
+              "enterprise_audit_log",
+              "enterprise_ai_providers"
+            ])
+          }),
+          name: "core-foundation-integrity-contract",
           status: "passed"
         }),
         expect.objectContaining({

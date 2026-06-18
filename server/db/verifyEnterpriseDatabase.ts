@@ -261,6 +261,7 @@ const databaseOperationsRunbook = {
       "disposable-production-role-drill",
       "database-observability-snapshot",
       "audit-log-append-only-postgres",
+      "core-foundation-integrity-postgres",
       "data-governance-lifecycle-postgres",
       "operational-record-payload-digest-postgres",
       "operational-record-payload-digest-coverage-postgres",
@@ -1238,6 +1239,84 @@ async function checkAuditLogAppendOnlyContract(
     sourceConflictPolicy: "insert-only-do-nothing",
     table: "enterprise_audit_log",
     trigger: "enterprise_audit_log_append_only"
+  });
+}
+
+async function checkCoreFoundationIntegrityContract(
+  migrations: MigrationFile[]
+): Promise<ReadinessCheck> {
+  const migrationNames = migrations.map((migration) => migration.name);
+  const combinedMigrationSql = migrations.map((migration) => migration.upSql).join("\n");
+  const [deploymentDocSource, postgresFoundationSource] = await Promise.all([
+    fs.readFile(deploymentDocPath, "utf8"),
+    fs.readFile(enterprisePostgresFoundationPath, "utf8")
+  ]);
+  const requiredMigrationNames = [
+    "001_enterprise_foundation.sql",
+    "024_audit_log_append_only.sql",
+    "043_validate_core_foundation_integrity.sql"
+  ];
+  const requiredMigrationFragments = [
+    "enterprise_tenants_foundation_identity_check",
+    "jsonb_typeof(settings) = 'object'",
+    "enterprise_organization_units_foundation_identity_check",
+    "parent_id <> id",
+    "enterprise_users_foundation_identity_check",
+    "email::TEXT ~*",
+    "status <> 'deprovisioned'",
+    "enterprise_audit_log_foundation_evidence_check",
+    "hash ~ '^[a-f0-9]{64}$'",
+    "enterprise_ai_providers_foundation_registry_check",
+    "provider_key = lower(provider_key)",
+    "VALIDATE CONSTRAINT enterprise_ai_providers_foundation_registry_check"
+  ];
+  const requiredDocFragments = [
+    "enterprise_tenants_foundation_identity_check",
+    "enterprise_users_foundation_identity_check",
+    "enterprise_audit_log_foundation_evidence_check",
+    "enterprise_ai_providers_foundation_registry_check",
+    "core-foundation-integrity-postgres"
+  ];
+  const missingMigrationNames = requiredMigrationNames.filter(
+    (name) => !migrationNames.includes(name)
+  );
+  const missingMigrationFragments = requiredMigrationFragments.filter(
+    (fragment) => !combinedMigrationSql.includes(fragment)
+  );
+  const missingDocFragments = requiredDocFragments.filter(
+    (fragment) =>
+      !deploymentDocSource.includes(fragment) && !postgresFoundationSource.includes(fragment)
+  );
+
+  if (
+    missingMigrationNames.length ||
+    missingMigrationFragments.length ||
+    missingDocFragments.length
+  ) {
+    return failed("core-foundation-integrity-contract", {
+      missingDocFragments,
+      missingMigrationFragments,
+      missingMigrationNames
+    });
+  }
+
+  return passed("core-foundation-integrity-contract", {
+    constraints: [
+      "enterprise_tenants_foundation_identity_check",
+      "enterprise_organization_units_foundation_identity_check",
+      "enterprise_users_foundation_identity_check",
+      "enterprise_audit_log_foundation_evidence_check",
+      "enterprise_ai_providers_foundation_registry_check"
+    ],
+    liveGate: "core-foundation-integrity-postgres",
+    migration: "043_validate_core_foundation_integrity.sql",
+    tables: [
+      "enterprise_tenants",
+      "enterprise_organization_units",
+      "enterprise_users",
+      "enterprise_audit_log",
+      "enterprise_ai_providers"
+    ]
   });
 }
 
@@ -3239,6 +3318,7 @@ export async function buildStaticDatabaseReadiness(): Promise<StaticDatabaseRead
       await checkDataGovernanceLifecycleContract(migrations),
       await checkOperationalRecordPayloadIntegrityContract(migrations),
       await checkAuditLogAppendOnlyContract(migrations),
+      await checkCoreFoundationIntegrityContract(migrations),
       await checkTransientDataRetentionContract(migrations),
       await checkApiIdempotencyRequestHashContract(migrations),
       await checkOutboxDispatchStateContract(migrations),
@@ -8216,6 +8296,443 @@ async function checkLearningDeliveryLifecycleIntegrityPostgres(): Promise<Readin
   });
 }
 
+const coreFoundationIntegrityConstraintNames = [
+  "enterprise_tenants_foundation_identity_check",
+  "enterprise_organization_units_foundation_identity_check",
+  "enterprise_users_foundation_identity_check",
+  "enterprise_audit_log_foundation_evidence_check",
+  "enterprise_ai_providers_foundation_registry_check"
+] as const;
+
+function canonicalAuditHash(): string {
+  return `${randomUUID().replace(/-/g, "")}${randomUUID().replace(/-/g, "")}`;
+}
+
+async function expectCoreFoundationInvalidStateBlocked(input: {
+  client: PoolClient;
+  name: string;
+  statement: string;
+  tenantContextId?: string;
+  values: unknown[];
+}): Promise<{ blocked: boolean; error?: string; name: string }> {
+  const savepoint = `core_foundation_invalid_${input.name}`;
+  await input.client.query(`SAVEPOINT ${savepoint}`);
+
+  try {
+    if (input.tenantContextId) {
+      await input.client.query("SELECT set_config('app.tenant_id', $1, true)", [
+        input.tenantContextId
+      ]);
+    }
+
+    await input.client.query(input.statement, input.values);
+    await input.client.query(`ROLLBACK TO SAVEPOINT ${savepoint}`);
+
+    return { blocked: false, name: input.name };
+  } catch (error) {
+    const postgresErrorCode =
+      typeof error === "object" && error !== null && "code" in error
+        ? (error as { code?: string }).code
+        : undefined;
+    await input.client.query(`ROLLBACK TO SAVEPOINT ${savepoint}`);
+
+    return {
+      blocked: postgresErrorCode === "23514",
+      error: error instanceof Error ? error.message : String(error),
+      name: input.name
+    };
+  } finally {
+    await input.client.query(`RELEASE SAVEPOINT ${savepoint}`).catch(() => undefined);
+  }
+}
+
+async function checkCoreFoundationIntegrityPostgres(): Promise<ReadinessCheck> {
+  return withPostgresClient(async (client) => {
+    await client.query("BEGIN");
+
+    try {
+      const result = await client.query<{
+        constraint_name: string;
+        constraint_type: string;
+        definition: string;
+        validated: boolean;
+      }>(
+        `
+          SELECT
+            con.conname AS constraint_name,
+            con.contype AS constraint_type,
+            pg_get_constraintdef(con.oid) AS definition,
+            con.convalidated AS validated
+          FROM pg_constraint con
+          JOIN pg_class rel ON rel.oid = con.conrelid
+          JOIN pg_namespace nsp ON nsp.oid = rel.relnamespace
+          WHERE nsp.nspname = 'public'
+            AND con.conname = ANY($1::TEXT[])
+          ORDER BY con.conname
+        `,
+        [coreFoundationIntegrityConstraintNames]
+      );
+      const rowsByName = new Map(result.rows.map((row) => [row.constraint_name, row]));
+      const missingConstraints = coreFoundationIntegrityConstraintNames.filter(
+        (name) => !rowsByName.has(name)
+      );
+      const unvalidatedConstraints = result.rows
+        .filter((row) => row.constraint_type !== "c" || !row.validated)
+        .map((row) => ({
+          constraintName: row.constraint_name,
+          constraintType: row.constraint_type,
+          validated: row.validated
+        }));
+      const missingDefinitionFragments = [
+        {
+          constraintName: "enterprise_tenants_foundation_identity_check",
+          fragment: "jsonb_typeof(settings)"
+        },
+        {
+          constraintName: "enterprise_organization_units_foundation_identity_check",
+          fragment: "parent_id <> id"
+        },
+        {
+          constraintName: "enterprise_users_foundation_identity_check",
+          fragment: "deprovisioned_at IS NOT NULL"
+        },
+        {
+          constraintName: "enterprise_audit_log_foundation_evidence_check",
+          fragment: "hash ~"
+        },
+        {
+          constraintName: "enterprise_ai_providers_foundation_registry_check",
+          fragment: "provider_key = lower(provider_key)"
+        }
+      ].filter((requirement) => {
+        const row = rowsByName.get(requirement.constraintName);
+
+        return !row?.definition.includes(requirement.fragment);
+      });
+
+      if (
+        missingConstraints.length ||
+        unvalidatedConstraints.length ||
+        missingDefinitionFragments.length
+      ) {
+        return failed("core-foundation-integrity-postgres", {
+          missingConstraints,
+          missingDefinitionFragments,
+          unvalidatedConstraints
+        });
+      }
+
+      const tenant = await readVerificationTenant(client);
+
+      if (!tenant) {
+        return failed("core-foundation-integrity-postgres", {
+          reason: "No enterprise tenant was available after state import."
+        });
+      }
+
+      const createdAt = "2026-06-18T10:00:00.000Z";
+      const updatedAt = "2026-06-18T11:00:00.000Z";
+      const invalidTenantIdWithBlankExternalKey = randomUuid();
+      const invalidTenantIdWithBadSettings = randomUuid();
+      const tenantStatement = `
+        INSERT INTO enterprise_tenants (
+          id, external_key, name, status, plan, billing_status, region, settings,
+          created_at, updated_at, deleted_at
+        )
+        VALUES (
+          $1, $2, $3, 'implementation', 'pilot', 'trialing', $4, $5::JSONB,
+          $6::TIMESTAMPTZ, $7::TIMESTAMPTZ, NULL
+        )
+      `;
+      const orgUnitStatement = `
+        INSERT INTO enterprise_organization_units (
+          id, tenant_id, parent_id, external_key, name, type, status, domain,
+          grade_bands, settings, created_at, updated_at, deleted_at
+        )
+        VALUES (
+          $1, $2, $3, $4, $5, 'school', 'active', $6,
+          $7::JSONB, $8::JSONB, $9::TIMESTAMPTZ, $10::TIMESTAMPTZ, NULL
+        )
+      `;
+      const userStatement = `
+        INSERT INTO enterprise_users (
+          id, tenant_id, organization_unit_id, external_key, email, name,
+          user_type, status, metadata, created_at, updated_at,
+          deprovisioned_at, deleted_at
+        )
+        VALUES (
+          $1, $2, NULL, $3, $4, $5, 'staff', $6, $7::JSONB,
+          $8::TIMESTAMPTZ, $9::TIMESTAMPTZ, $10::TIMESTAMPTZ, NULL
+        )
+      `;
+      const auditStatement = `
+        INSERT INTO enterprise_audit_log (
+          id, tenant_id, actor_user_id, request_id, action, entity_type,
+          entity_id, ip_address, user_agent, metadata, previous_hash, hash,
+          created_at
+        )
+        VALUES (
+          $1, $2, NULL, $3, $4, $5, $6, NULL, $7, $8::JSONB, $9, $10,
+          $11::TIMESTAMPTZ
+        )
+      `;
+      const providerStatement = `
+        INSERT INTO enterprise_ai_providers (
+          id, provider_key, display_name, status, base_url, config,
+          created_at, updated_at
+        )
+        VALUES (
+          $1, $2, $3, 'sandbox', $4, $5::JSONB,
+          $6::TIMESTAMPTZ, $7::TIMESTAMPTZ
+        )
+      `;
+      const selfParentOrgId = randomUuid();
+      const invalidCases = [
+        await expectCoreFoundationInvalidStateBlocked({
+          client,
+          name: "tenant_blank_external_key",
+          statement: tenantStatement,
+          tenantContextId: invalidTenantIdWithBlankExternalKey,
+          values: [
+            invalidTenantIdWithBlankExternalKey,
+            "   ",
+            "Core Foundation Invalid Tenant",
+            "global",
+            JSON.stringify({}),
+            createdAt,
+            updatedAt
+          ]
+        }),
+        await expectCoreFoundationInvalidStateBlocked({
+          client,
+          name: "tenant_settings_not_object",
+          statement: tenantStatement,
+          tenantContextId: invalidTenantIdWithBadSettings,
+          values: [
+            invalidTenantIdWithBadSettings,
+            `core_tenant_invalid_${randomUUID()}`,
+            "Core Foundation Invalid Tenant",
+            "global",
+            JSON.stringify([]),
+            createdAt,
+            updatedAt
+          ]
+        }),
+        await expectCoreFoundationInvalidStateBlocked({
+          client,
+          name: "org_unit_grade_bands_not_array",
+          statement: orgUnitStatement,
+          values: [
+            randomUuid(),
+            tenant.id,
+            null,
+            `core_org_invalid_${randomUUID()}`,
+            "Core Foundation Invalid School",
+            "school.example.edu",
+            JSON.stringify({ band: "K-5" }),
+            JSON.stringify({}),
+            createdAt,
+            updatedAt
+          ]
+        }),
+        await expectCoreFoundationInvalidStateBlocked({
+          client,
+          name: "org_unit_self_parent",
+          statement: orgUnitStatement,
+          values: [
+            selfParentOrgId,
+            tenant.id,
+            selfParentOrgId,
+            `core_org_self_parent_${randomUUID()}`,
+            "Core Foundation Self Parent School",
+            "school.example.edu",
+            JSON.stringify([]),
+            JSON.stringify({}),
+            createdAt,
+            updatedAt
+          ]
+        }),
+        await expectCoreFoundationInvalidStateBlocked({
+          client,
+          name: "user_blank_name",
+          statement: userStatement,
+          values: [
+            randomUuid(),
+            tenant.id,
+            `core_user_invalid_${randomUUID()}`,
+            `core.user.${randomUUID()}@example.edu`,
+            "   ",
+            "active",
+            JSON.stringify({}),
+            createdAt,
+            updatedAt,
+            null
+          ]
+        }),
+        await expectCoreFoundationInvalidStateBlocked({
+          client,
+          name: "user_bad_email_shape",
+          statement: userStatement,
+          values: [
+            randomUuid(),
+            tenant.id,
+            `core_user_bad_email_${randomUUID()}`,
+            "not-an-email",
+            "Core Foundation Invalid User",
+            "active",
+            JSON.stringify({}),
+            createdAt,
+            updatedAt,
+            null
+          ]
+        }),
+        await expectCoreFoundationInvalidStateBlocked({
+          client,
+          name: "user_deprovisioned_missing_timestamp",
+          statement: userStatement,
+          values: [
+            randomUuid(),
+            tenant.id,
+            `core_user_deprovisioned_${randomUUID()}`,
+            `core.deprovisioned.${randomUUID()}@example.edu`,
+            "Core Foundation Invalid User",
+            "deprovisioned",
+            JSON.stringify({}),
+            createdAt,
+            updatedAt,
+            null
+          ]
+        }),
+        await expectCoreFoundationInvalidStateBlocked({
+          client,
+          name: "audit_blank_action",
+          statement: auditStatement,
+          values: [
+            randomUuid(),
+            tenant.id,
+            `core_audit_request_${randomUUID()}`,
+            "   ",
+            "tenant",
+            tenant.id,
+            "verification",
+            JSON.stringify({ evidence: "core-foundation" }),
+            "GENESIS",
+            canonicalAuditHash(),
+            createdAt
+          ]
+        }),
+        await expectCoreFoundationInvalidStateBlocked({
+          client,
+          name: "audit_bad_hash",
+          statement: auditStatement,
+          values: [
+            randomUuid(),
+            tenant.id,
+            `core_audit_request_${randomUUID()}`,
+            "core.foundation.verify",
+            "tenant",
+            tenant.id,
+            "verification",
+            JSON.stringify({ evidence: "core-foundation" }),
+            "GENESIS",
+            "bad_hash",
+            createdAt
+          ]
+        }),
+        await expectCoreFoundationInvalidStateBlocked({
+          client,
+          name: "audit_metadata_not_object",
+          statement: auditStatement,
+          values: [
+            randomUuid(),
+            tenant.id,
+            `core_audit_request_${randomUUID()}`,
+            "core.foundation.verify",
+            "tenant",
+            tenant.id,
+            "verification",
+            JSON.stringify([]),
+            "GENESIS",
+            canonicalAuditHash(),
+            createdAt
+          ]
+        }),
+        await expectCoreFoundationInvalidStateBlocked({
+          client,
+          name: "provider_key_not_lowercase",
+          statement: providerStatement,
+          values: [
+            randomUuid(),
+            `CoreProvider_${randomUUID().replace(/-/g, "")}`,
+            "Core Foundation Provider",
+            "https://provider.example.com",
+            JSON.stringify({ mode: "verification" }),
+            createdAt,
+            updatedAt
+          ]
+        }),
+        await expectCoreFoundationInvalidStateBlocked({
+          client,
+          name: "provider_http_base_url",
+          statement: providerStatement,
+          values: [
+            randomUuid(),
+            `core_provider_http_${randomUUID().replace(/-/g, "")}`,
+            "Core Foundation Provider",
+            "http://provider.example.com",
+            JSON.stringify({ mode: "verification" }),
+            createdAt,
+            updatedAt
+          ]
+        }),
+        await expectCoreFoundationInvalidStateBlocked({
+          client,
+          name: "provider_config_not_object",
+          statement: providerStatement,
+          values: [
+            randomUuid(),
+            `core_provider_config_${randomUUID().replace(/-/g, "")}`,
+            "Core Foundation Provider",
+            "https://provider.example.com",
+            JSON.stringify([]),
+            createdAt,
+            updatedAt
+          ]
+        })
+      ];
+      const unblockedInvalidCases = invalidCases.filter((invalidCase) => !invalidCase.blocked);
+
+      if (unblockedInvalidCases.length) {
+        return failed("core-foundation-integrity-postgres", {
+          invalidCases
+        });
+      }
+
+      return passed("core-foundation-integrity-postgres", {
+        constraints: [...coreFoundationIntegrityConstraintNames],
+        convalidated: true,
+        invalidCasesBlocked: invalidCases.map((invalidCase) => invalidCase.name),
+        legacyAuditGenesisPreviousHashAllowed: true,
+        rollbackOnly: true,
+        tables: [
+          "enterprise_tenants",
+          "enterprise_organization_units",
+          "enterprise_users",
+          "enterprise_audit_log",
+          "enterprise_ai_providers"
+        ],
+        tenantExternalKey: tenant.external_key
+      });
+    } catch (error) {
+      return failed("core-foundation-integrity-postgres", {
+        error: error instanceof Error ? error.message : String(error)
+      });
+    } finally {
+      await client.query("ROLLBACK").catch(() => undefined);
+    }
+  });
+}
+
 const sessionLifecycleIntegrityConstraintNames = [
   "enterprise_sessions_identity_present_check",
   "enterprise_sessions_time_order_check",
@@ -10110,7 +10627,7 @@ async function checkAuditLogAppendOnlyPostgres(): Promise<ReadinessCheck> {
 
       const auditId = randomUuid();
       const now = new Date().toISOString();
-      const hash = `audit_append_only_${randomUUID().replace(/-/g, "")}`;
+      const hash = canonicalAuditHash();
 
       await client.query(
         `
@@ -10605,6 +11122,7 @@ async function buildLiveDatabaseReadiness(
     if (options.includeImportIdempotency) {
       checks.push(await checkImportIdempotency());
       checks.push(await checkAuditLogAppendOnlyPostgres());
+      checks.push(await checkCoreFoundationIntegrityPostgres());
       checks.push(await checkLiveDataGovernanceLifecyclePostgres());
       checks.push(await checkOperationalRecordPayloadDigestPostgres());
       checks.push(await checkOperationalRecordPayloadDigestCoveragePostgres());
