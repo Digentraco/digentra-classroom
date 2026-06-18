@@ -36,6 +36,8 @@ const docRequiredTokens = [
   "npm run verify:enterprise-data-governance-ui",
   "npm run verify:enterprise-reports-ui",
   "npm run verify:enterprise-billing-ui",
+  "npm run verify:enterprise-cross-workflow-ui",
+  "npm run test:e2e:enterprise-ui-cross-workflow",
   "npm run verify:enterprise-district-launch-ui",
   "npm run verify:enterprise-compliance-policy-ui",
   "npm run verify:enterprise-admin-command-center-ui",
@@ -105,6 +107,8 @@ const docRequiredTokens = [
   "retryable report and renewal evidence exports",
   "Web billing plan hardening",
   "retryable billing plan updates",
+  "Web cross-workflow resilience sweep",
+  "responsive, keyboard, and network failure",
   "Web district launch queue hardening",
   "Web compliance policy remediation queue",
   "Web admin command center hardening",
@@ -182,6 +186,10 @@ const packageRequiredScripts = new Map([
   [
     "verify:enterprise-billing-ui",
     "node scripts/verify/enterprise-billing-ui-contract.mjs"
+  ],
+  [
+    "verify:enterprise-cross-workflow-ui",
+    "node scripts/verify/enterprise-cross-workflow-ui-contract.mjs"
   ],
   [
     "verify:enterprise-district-launch-ui",
@@ -417,6 +425,19 @@ async function main() {
     Boolean(
       readiness?.includes("verify:enterprise-billing-ui") &&
         readiness.includes("enterprise-billing-ui")
+    ),
+    {
+      path: readinessPath
+    }
+  );
+
+  pushResult(
+    results,
+    "production-readiness-requires-cross-workflow-ui",
+    "Production readiness gate runs the cross-workflow UI contract",
+    Boolean(
+      readiness?.includes("verify:enterprise-cross-workflow-ui") &&
+        readiness.includes("enterprise-cross-workflow-ui")
     ),
     {
       path: readinessPath

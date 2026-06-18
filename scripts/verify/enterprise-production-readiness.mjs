@@ -77,6 +77,12 @@ const baseChecks = [
     title: "Billing UI recovery, plan controls, and screenshot coverage"
   },
   {
+    command: ["run", "verify:enterprise-cross-workflow-ui"],
+    name: "enterprise-cross-workflow-ui",
+    required: true,
+    title: "Cross-workflow UI responsive, keyboard, and network recovery sweep"
+  },
+  {
     command: ["run", "verify:enterprise-district-launch-ui"],
     name: "enterprise-district-launch-ui",
     required: true,
