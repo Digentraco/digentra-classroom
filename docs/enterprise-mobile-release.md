@@ -79,6 +79,9 @@ falling back to demo bootstrap or keeping stale local identity:
 - screenshot-backed policy exception expiry review evidence is captured by
   `npm run test:e2e:enterprise-session-tenant-operation` at
   `work/e2e/enterprise-policy-exception-expiry-review.png`
+- screenshot-backed expired-session mobile auth handoff evidence is captured by
+  `npm run test:e2e:enterprise-session-tenant-operation` at
+  `work/e2e/enterprise-mobile-expired-session-recovery-handoff.png`
 
 ## Network Failure States
 

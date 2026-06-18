@@ -477,6 +477,112 @@ async function runProductionSsoHandoffScreen(browser, origin) {
   }
 }
 
+async function runMobileExpiredSessionRecoveryHandoff(browser, origin) {
+  const page = await browser.newPage({
+    isMobile: true,
+    viewport: { width: 390, height: 844 }
+  });
+  const telemetry = attachTelemetry(page);
+  const screenshotPath = path.join(
+    artifactDir,
+    "enterprise-mobile-expired-session-recovery-handoff.png"
+  );
+
+  await page.route("**/api/enterprise/**", async (route) => {
+    if (route.request().method() === "OPTIONS") {
+      await route.fulfill({
+        status: 204,
+        headers: {
+          "access-control-allow-headers": "*",
+          "access-control-allow-methods": "GET,POST,PATCH,PUT,DELETE,OPTIONS",
+          "access-control-allow-origin": "*"
+        }
+      });
+      return;
+    }
+
+    await route.fulfill({
+      status: 401,
+      headers: {
+        "access-control-allow-origin": "*",
+        "content-type": "application/json"
+      },
+      body: JSON.stringify({
+        success: false,
+        error: "Enterprise session is not active.",
+        requestId: "req_mobile_expired_session",
+        errorInfo: {
+          code: "unauthorized",
+          details: {
+            providerToken: "raw_mobile_token_should_not_render"
+          },
+          message: "Enterprise session is not active.",
+          requestId: "req_mobile_expired_session",
+          status: 401
+        }
+      })
+    });
+  });
+
+  try {
+    await page.goto(`${origin}/workspace?qa=${qaTag}&auth=mobile-expired-session`, {
+      waitUntil: "networkidle",
+      timeout: 45_000
+    });
+    const bodyText = await waitForBodyText(page, [
+      "Production SSO Handoff Required",
+      "Enterprise session expired or is missing. Sign in again through SSO before retrying this workspace action. Request ID: req_mobile_expired_session.",
+      "Mobile auth recovery handoff",
+      "This device must complete Google Workspace again before Northview Learning Group can resume tenant data sync.",
+      "Open SSO Handoff"
+    ]);
+
+    if (bodyText.includes("raw_mobile_token_should_not_render")) {
+      throw new Error("Raw mobile provider token rendered in the expired-session handoff UI.");
+    }
+
+    await waitForResponseMatch(
+      telemetry.responses,
+      (response) =>
+        response.status === 401 &&
+        response.path === "/api/enterprise/snapshot" &&
+        response.tenantHeader === tenantId,
+      "mobile expired-session snapshot 401"
+    );
+    await waitForResponseMatch(
+      telemetry.responses,
+      (response) =>
+        response.status === 401 &&
+        response.path === "/api/enterprise/auth/demo-session" &&
+        response.tenantHeader === tenantId,
+      "mobile expired-session demo bootstrap denied"
+    );
+
+    await page.screenshot({ fullPage: true, path: screenshotPath });
+    const consolePartitions = partitionExpectedSessionConsole(telemetry.consoleMessages);
+    const apiResponses = telemetry.responses.filter((response) => response.method !== "OPTIONS");
+
+    return {
+      bodyTextLength: bodyText.length,
+      consoleMessages: consolePartitions.unexpectedConsoleMessages,
+      expectedConsoleMessages: consolePartitions.expectedConsoleMessages,
+      expectedAuthFailures: telemetry.responses.filter((response) => response.status === 401),
+      name: "mobile-expired-session-recovery-handoff",
+      responseIssues: unexpectedResponseIssues(
+        telemetry.responses,
+        (response) => response.status === 401
+      ),
+      responses: telemetry.responses,
+      screenshotPath,
+      tenantHeaderIssues: tenantHeaderIssues(apiResponses),
+      viewport: "390x844"
+    };
+  } finally {
+    await page.unroute("**/api/enterprise/**").catch(() => undefined);
+    await page.close();
+  }
+}
+
 async function runProductionSsoCallbackAndTenantPersistence(browser, origin, apiBaseUrl) {
   const page = await browser.newPage({ viewport: { width: 1366, height: 1000 } });
   const telemetry = attachTelemetry(page);
@@ -1180,6 +1286,7 @@ async function main() {
     try {
       results.push(await runSessionBootstrapRecovery(browser, web.origin));
       results.push(await runProductionSsoHandoffScreen(browser, web.origin));
+      results.push(await runMobileExpiredSessionRecoveryHandoff(browser, web.origin));
       results.push(await runProductionSsoCallbackAndTenantPersistence(
         browser,
         web.origin,

@@ -33,6 +33,20 @@ const sourceContracts = [
         ]
       },
       {
+        name: "mobile-expired-session-recovery-handoff",
+        tokens: [
+          "mobile-expired-session-recovery-handoff",
+          "viewport: { width: 390, height: 844 }",
+          "raw_mobile_token_should_not_render",
+          "Production SSO Handoff Required",
+          "Mobile auth recovery handoff",
+          "Open SSO Handoff",
+          "mobile expired-session snapshot 401",
+          "mobile expired-session demo bootstrap denied",
+          "enterprise-mobile-expired-session-recovery-handoff.png"
+        ]
+      },
+      {
         name: "production-sso-callback-account-picker-persistence",
         tokens: [
           "production-sso-callback-account-picker-persistence",
@@ -171,6 +185,13 @@ const sourceContracts = [
         tokens: [
           "Production SSO Handoff Required",
           "Production SSO provider handoff",
+          "useWindowDimensions",
+          "isCompactHandoff",
+          "isExpiredSessionHandoff",
+          "Mobile auth recovery handoff",
+          "Open mobile SSO handoff",
+          "compactHandoffPanel",
+          "compactHandoffButton",
           "Open SSO Handoff",
           "ENTERPRISE_SSO_HANDOFF_URL",
           "Linking.openURL"
@@ -649,7 +670,9 @@ const sourceContracts = [
           "Session policy exception approval workflow",
           "security-owner approval workflow, anomaly notifications, audit evidence, and PostgreSQL operational records for session policy exceptions",
           "Web policy exception expiry review E2E",
-          "screenshot-backed SSO access review coverage for expired device trust exceptions, mobile recovery evidence"
+          "screenshot-backed SSO access review coverage for expired device trust exceptions, mobile recovery evidence",
+          "Web mobile auth recovery handoff E2E",
+          "mobile viewport expired-session SSO handoff coverage with compact recovery banner layout"
         ]
       }
     ]

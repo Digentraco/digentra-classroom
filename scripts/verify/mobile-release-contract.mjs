@@ -238,6 +238,7 @@ function checkDocsAndAutomation(packageJson, readinessSource, mobileDocSource) {
     "Native Storage and Offline Data",
     "Production Auth Flow",
     "High-Risk Session Recovery",
+    "expired-session mobile auth handoff evidence",
     "Network Failure States",
     "Store Release Evidence",
     "enterpriseMobileReleaseReadiness"

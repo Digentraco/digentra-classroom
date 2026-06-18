@@ -1,4 +1,4 @@
-import { Linking, Pressable, StyleSheet, Text, View } from "react-native";
+import { Linking, Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { ExternalLink, RefreshCw } from "lucide-react-native";
 import { ENTERPRISE_SSO_HANDOFF_URL } from "@/config/appConfig";
 import { useEnterpriseStore } from "@/features/enterprise/enterpriseStore";
@@ -8,9 +8,16 @@ import { typography } from "@/theme/typography";
 
 export function EnterpriseStatusBanner() {
   const { error, isHydrating, isSaving, hydrate, clearError, snapshot } = useEnterpriseStore();
+  const { width } = useWindowDimensions();
+  const isCompactHandoff = width < 640;
   const isSsoHandoff =
     Boolean(error) &&
     /(sso|single sign-on|session.*expired|session.*missing|session.*required)/i.test(error ?? "");
+  const isExpiredSessionHandoff =
+    Boolean(error) &&
+    /(session.*expired|session.*missing|session.*required|session.*not active|high-risk enterprise session|policy exception expired)/i.test(
+      error ?? ""
+    );
   const title = error
     ? isSsoHandoff
       ? "Production SSO Handoff Required"
@@ -19,6 +26,14 @@ export function EnterpriseStatusBanner() {
   const actionLabel = isSsoHandoff && ENTERPRISE_SSO_HANDOFF_URL
     ? "Open SSO Handoff"
     : "Retry SSO Session Check";
+  const handoffTitle =
+    isCompactHandoff && isExpiredSessionHandoff
+      ? "Mobile auth recovery handoff"
+      : "Production SSO provider handoff";
+  const handoffBody =
+    isCompactHandoff && isExpiredSessionHandoff
+      ? `This device must complete ${snapshot.sso.provider} again before ${snapshot.tenant.name} can resume tenant data sync. Staff SSO remains ${snapshot.sso.enforcedForStaff ? "enforced" : "optional"} for ${snapshot.tenant.primaryDomain}.`
+      : `${snapshot.sso.provider} is ${snapshot.sso.status}. Staff SSO is ${snapshot.sso.enforcedForStaff ? "Enforced" : "Optional"} for ${snapshot.tenant.name} / ${snapshot.tenant.primaryDomain}.`;
 
   if (!error && !isHydrating && !isSaving) {
     return null;
@@ -59,19 +74,20 @@ export function EnterpriseStatusBanner() {
         ) : null}
       </View>
       {isSsoHandoff ? (
-        <View style={styles.handoffPanel}>
+        <View style={[styles.handoffPanel, isCompactHandoff && styles.compactHandoffPanel]}>
           <View style={styles.handoffCopy}>
-            <Text style={styles.handoffTitle}>Production SSO provider handoff</Text>
-            <Text style={styles.handoffBody}>
-              {snapshot.sso.provider} is {snapshot.sso.status}. Staff SSO is{" "}
-              {snapshot.sso.enforcedForStaff ? "Enforced" : "Optional"} for{" "}
-              {snapshot.tenant.name} / {snapshot.tenant.primaryDomain}.
-            </Text>
+            <Text style={styles.handoffTitle}>{handoffTitle}</Text>
+            <Text style={styles.handoffBody}>{handoffBody}</Text>
           </View>
           <Pressable
+            accessibilityLabel={
+              isCompactHandoff && isExpiredSessionHandoff
+                ? "Open mobile SSO handoff"
+                : "Open SSO handoff"
+            }
             accessibilityRole="button"
             onPress={openSsoHandoff}
-            style={styles.handoffButton}
+            style={[styles.handoffButton, isCompactHandoff && styles.compactHandoffButton]}
           >
             <ExternalLink size={16} color={colors.primaryDark} />
             <Text style={styles.handoffButtonText}>{actionLabel}</Text>
@@ -128,6 +144,10 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surface,
     padding: spacing.md
   },
+  compactHandoffPanel: {
+    flexDirection: "column",
+    alignItems: "stretch"
+  },
   handoffCopy: {
     flex: 1,
     gap: 2
@@ -151,6 +171,9 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     backgroundColor: colors.primarySoft,
     paddingHorizontal: spacing.md
+  },
+  compactHandoffButton: {
+    alignSelf: "stretch"
   },
   handoffButtonText: {
     ...typography.label,

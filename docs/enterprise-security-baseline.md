@@ -126,6 +126,7 @@ protocol before selecting the next enterprise slice:
 | `0c9cbac` | Session policy exception approval workflow | Added security-owner approval workflow, anomaly notifications, audit evidence, and PostgreSQL operational records for session policy exceptions. |
 | `41aa9c1` | Mobile high-risk session recovery | Added mobile high-risk session recovery contract, policy exception expiry fail-closed behavior, privileged anomaly owner routing, and expiry evidence in session risk UI. |
 | `031a2fe` | Web policy exception expiry review E2E | Added screenshot-backed SSO access review coverage for expired device trust exceptions, mobile recovery evidence, tenant/session headers, and redacted IdP callback payloads. |
+| `pending` | Web mobile auth recovery handoff E2E | Added mobile viewport expired-session SSO handoff coverage with compact recovery banner layout, tenant/session header checks, denied demo bootstrap, and raw provider token redaction. |
 
 ## Release Gates
 
@@ -286,10 +287,7 @@ gate before implementation proceeds.
 
 ## Next Enterprise Backlog
 
-- Web frontend: after policy exception expiry review E2E, continue screenshot-backed
-  mobile-auth handoff coverage for responsive web/mobile states and expired
-  session recovery banners.
-- Mobile: after local hardening, add real App Store Connect and Play Console
+- Mobile: after mobile-auth handoff E2E, add real App Store Connect and Play Console
   promotion evidence once store accounts, signing owners, and production bundle
   targets are fixed.
 - Cloudflare: after local hardening, add account-scoped zone/ruleset automation,

@@ -137,6 +137,8 @@ const docRequiredTokens = [
   "mobile high-risk session recovery contract, policy exception expiry fail-closed behavior, privileged anomaly owner routing",
   "Web policy exception expiry review E2E",
   "screenshot-backed SSO access review coverage for expired device trust exceptions, mobile recovery evidence",
+  "Web mobile auth recovery handoff E2E",
+  "mobile viewport expired-session SSO handoff coverage with compact recovery banner layout",
   "Web district launch queue hardening",
   "Web compliance policy remediation queue",
   "Web admin command center hardening",
