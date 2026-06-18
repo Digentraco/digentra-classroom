@@ -85,6 +85,7 @@ describe("enterprise database readiness verifier", () => {
               "operational-record-payload-not-null-postgres",
               "operational-record-payload-constraints-postgres",
               "api-idempotency-request-hash-postgres",
+              "outbox-dispatch-state-postgres",
               "critical-tenant-query-performance-postgres"
             ]),
             rollbackStrategy: "forward-only corrective production migrations",
@@ -231,6 +232,21 @@ describe("enterprise database readiness verifier", () => {
             table: "enterprise_api_idempotency_keys"
           }),
           name: "api-idempotency-request-hash-contract",
+          status: "passed"
+        }),
+        expect.objectContaining({
+          details: expect.objectContaining({
+            constraints: expect.arrayContaining([
+              "enterprise_outbox_events_attempts_nonnegative",
+              "enterprise_outbox_events_state_timestamps_check",
+              "enterprise_outbox_events_processing_attempted_check",
+              "enterprise_outbox_events_sent_error_clear_check"
+            ]),
+            liveGate: "outbox-dispatch-state-postgres",
+            migration: "028_validate_outbox_dispatch_state_machine.sql",
+            table: "enterprise_outbox_events"
+          }),
+          name: "outbox-dispatch-state-contract",
           status: "passed"
         }),
         expect.objectContaining({

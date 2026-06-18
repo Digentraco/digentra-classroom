@@ -500,6 +500,15 @@ The sixth migration hardens AI outbox operations with dispatch audit fields:
 - `last_attempted_at` for worker lease recovery and operational timelines
 - `last_error` for retry diagnostics and dead-letter review
 
+Migration `028_validate_outbox_dispatch_state_machine.sql` contracts that
+outbox state machine at the database layer. It validates
+`enterprise_outbox_events_attempts_nonnegative`,
+`enterprise_outbox_events_state_timestamps_check`,
+`enterprise_outbox_events_processing_attempted_check`, and
+`enterprise_outbox_events_sent_error_clear_check`; the
+`outbox-dispatch-state-postgres` live gate proves invalid sent, processing, and
+attempt states are rejected inside a rollback-only verification transaction.
+
 The seventh migration adds AI provider governance persistence:
 
 - tenant-scoped provider credentials and external vault references

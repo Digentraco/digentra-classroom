@@ -139,6 +139,8 @@ const enterpriseApiIdempotencyPath = path.join(
   "enterprise",
   "enterpriseApiIdempotency.ts"
 );
+const aiJobRepositoryPath = path.join(rootDir, "server", "ai", "aiJobRepository.ts");
+const aiOutboxDispatcherPath = path.join(rootDir, "server", "ai", "aiOutboxDispatcher.ts");
 const dataRetentionWorkflowPath = path.join(
   rootDir,
   "server",
@@ -227,6 +229,7 @@ const databaseOperationsRunbook = {
       "operational-record-payload-not-null-postgres",
       "operational-record-payload-constraints-postgres",
       "api-idempotency-request-hash-postgres",
+      "outbox-dispatch-state-postgres",
       "critical-tenant-query-performance-postgres"
     ],
     requiredProductionPostgresChecks: [
@@ -1506,6 +1509,106 @@ async function checkApiIdempotencyRequestHashContract(
   });
 }
 
+async function checkOutboxDispatchStateContract(
+  migrations: MigrationFile[]
+): Promise<ReadinessCheck> {
+  const migrationNames = migrations.map((migration) => migration.name);
+  const combinedMigrationSql = migrations.map((migration) => migration.upSql).join("\n");
+  const [repositorySource, dispatcherSource, deploymentDocSource, postgresFoundationSource] =
+    await Promise.all([
+      fs.readFile(aiJobRepositoryPath, "utf8"),
+      fs.readFile(aiOutboxDispatcherPath, "utf8"),
+      fs.readFile(deploymentDocPath, "utf8"),
+      fs.readFile(enterprisePostgresFoundationPath, "utf8")
+    ]);
+  const requiredMigrationNames = [
+    "006_outbox_dispatch_audit.sql",
+    "028_validate_outbox_dispatch_state_machine.sql"
+  ];
+  const requiredMigrationFragments = [
+    "enterprise_outbox_events_attempts_nonnegative",
+    "CHECK (attempts >= 0) NOT VALID",
+    "enterprise_outbox_events_state_timestamps_check",
+    "status IN ('sent', 'failed')",
+    "processed_at IS NOT NULL",
+    "status IN ('pending', 'processing')",
+    "processed_at IS NULL",
+    "enterprise_outbox_events_processing_attempted_check",
+    "last_attempted_at IS NOT NULL",
+    "enterprise_outbox_events_sent_error_clear_check",
+    "last_error IS NULL",
+    "VALIDATE CONSTRAINT enterprise_outbox_events_state_timestamps_check"
+  ];
+  const requiredRepositoryFragments = [
+    "claimAiOutboxEvents",
+    "FOR UPDATE SKIP LOCKED",
+    "SET status = 'processing'",
+    "attempts = events.attempts + 1",
+    "last_attempted_at = now()",
+    "recordAiOutboxDispatchSuccess",
+    "SET status = 'sent'",
+    "processed_at = now()",
+    "recordAiOutboxDispatchFailure",
+    "SET status = CASE WHEN $3::boolean THEN 'failed' ELSE 'pending' END",
+    "last_error = $5"
+  ];
+  const requiredDispatcherFragments = [
+    "dispatchEnterpriseAiOutboxBatch",
+    "enterpriseAiOutboxRetryDelaySeconds",
+    "maxAttempts",
+    "outcome: exhausted ? \"failed\" : \"retrying\""
+  ];
+  const requiredDocFragments = [
+    "enterprise_outbox_events_state_timestamps_check",
+    "outbox-dispatch-state-postgres",
+    "enterprise_outbox_events_attempts_nonnegative"
+  ];
+  const missingMigrationNames = requiredMigrationNames.filter(
+    (name) => !migrationNames.includes(name)
+  );
+  const missingMigrationFragments = requiredMigrationFragments.filter(
+    (fragment) => !combinedMigrationSql.includes(fragment)
+  );
+  const missingRepositoryFragments = requiredRepositoryFragments.filter(
+    (fragment) => !repositorySource.includes(fragment)
+  );
+  const missingDispatcherFragments = requiredDispatcherFragments.filter(
+    (fragment) => !dispatcherSource.includes(fragment)
+  );
+  const missingDocFragments = requiredDocFragments.filter(
+    (fragment) =>
+      !deploymentDocSource.includes(fragment) && !postgresFoundationSource.includes(fragment)
+  );
+
+  if (
+    missingMigrationNames.length ||
+    missingMigrationFragments.length ||
+    missingRepositoryFragments.length ||
+    missingDispatcherFragments.length ||
+    missingDocFragments.length
+  ) {
+    return failed("outbox-dispatch-state-contract", {
+      missingDispatcherFragments,
+      missingDocFragments,
+      missingMigrationFragments,
+      missingMigrationNames,
+      missingRepositoryFragments
+    });
+  }
+
+  return passed("outbox-dispatch-state-contract", {
+    constraints: [
+      "enterprise_outbox_events_attempts_nonnegative",
+      "enterprise_outbox_events_state_timestamps_check",
+      "enterprise_outbox_events_processing_attempted_check",
+      "enterprise_outbox_events_sent_error_clear_check"
+    ],
+    liveGate: "outbox-dispatch-state-postgres",
+    migration: "028_validate_outbox_dispatch_state_machine.sql",
+    table: "enterprise_outbox_events"
+  });
+}
+
 function checkConcurrentIndexSafety(migrations: MigrationFile[]): ReadinessCheck {
   const concurrentIndexPattern = /\b(?:CREATE|DROP)\s+INDEX\s+CONCURRENTLY\b/gi;
   const concurrentIndexCount = (sql: string | undefined) =>
@@ -1738,6 +1841,7 @@ export async function buildStaticDatabaseReadiness(): Promise<StaticDatabaseRead
       await checkAuditLogAppendOnlyContract(migrations),
       await checkTransientDataRetentionContract(migrations),
       await checkApiIdempotencyRequestHashContract(migrations),
+      await checkOutboxDispatchStateContract(migrations),
       checkCriticalTenantQueryPerformanceContract(migrations),
       checkConcurrentIndexSafety(migrations),
       checkRlsCoverage(migrations, tenantScopedTables),
@@ -3906,6 +4010,223 @@ async function checkApiIdempotencyRequestHashPostgres(): Promise<ReadinessCheck>
   });
 }
 
+const outboxDispatchStateConstraintNames = [
+  "enterprise_outbox_events_attempts_nonnegative",
+  "enterprise_outbox_events_state_timestamps_check",
+  "enterprise_outbox_events_processing_attempted_check",
+  "enterprise_outbox_events_sent_error_clear_check"
+] as const;
+
+async function expectOutboxInvalidStateBlocked(input: {
+  attempts: number;
+  client: PoolClient;
+  lastAttemptedAt: string | null;
+  lastError: string | null;
+  name: string;
+  processedAt: string | null;
+  status: "failed" | "pending" | "processing" | "sent";
+  tenantId: string;
+}): Promise<{ blocked: boolean; error?: string; name: string }> {
+  const savepoint = `outbox_invalid_${input.name}`;
+  await input.client.query(`SAVEPOINT ${savepoint}`);
+
+  try {
+    await input.client.query(
+      `
+        INSERT INTO enterprise_outbox_events (
+          id, tenant_id, aggregate_type, aggregate_id, event_type, payload,
+          status, attempts, available_at, created_at, processed_at,
+          last_attempted_at, last_error
+        )
+        VALUES (
+          $1, $2, 'verification', NULL, 'verify.outbox.invalid_state',
+          '{}'::JSONB, $3, $4, now(), now(), $5::TIMESTAMPTZ,
+          $6::TIMESTAMPTZ, $7
+        )
+      `,
+      [
+        randomUuid(),
+        input.tenantId,
+        input.status,
+        input.attempts,
+        input.processedAt,
+        input.lastAttemptedAt,
+        input.lastError
+      ]
+    );
+    await input.client.query(`ROLLBACK TO SAVEPOINT ${savepoint}`);
+
+    return { blocked: false, name: input.name };
+  } catch (error) {
+    const postgresErrorCode =
+      typeof error === "object" && error !== null && "code" in error
+        ? (error as { code?: string }).code
+        : undefined;
+    await input.client.query(`ROLLBACK TO SAVEPOINT ${savepoint}`);
+
+    return {
+      blocked: postgresErrorCode === "23514",
+      error: error instanceof Error ? error.message : String(error),
+      name: input.name
+    };
+  } finally {
+    await input.client.query(`RELEASE SAVEPOINT ${savepoint}`).catch(() => undefined);
+  }
+}
+
+async function checkOutboxDispatchStatePostgres(): Promise<ReadinessCheck> {
+  return withPostgresClient(async (client) => {
+    await client.query("BEGIN");
+
+    try {
+      const result = await client.query<{
+        constraint_name: string;
+        constraint_type: string;
+        definition: string;
+        validated: boolean;
+      }>(
+        `
+          SELECT
+            con.conname AS constraint_name,
+            con.contype AS constraint_type,
+            pg_get_constraintdef(con.oid) AS definition,
+            con.convalidated AS validated
+          FROM pg_constraint con
+          JOIN pg_class rel ON rel.oid = con.conrelid
+          JOIN pg_namespace nsp ON nsp.oid = rel.relnamespace
+          WHERE nsp.nspname = 'public'
+            AND rel.relname = 'enterprise_outbox_events'
+            AND con.conname = ANY($1::TEXT[])
+          ORDER BY con.conname
+        `,
+        [outboxDispatchStateConstraintNames]
+      );
+      const rowsByName = new Map(result.rows.map((row) => [row.constraint_name, row]));
+      const missingConstraints = outboxDispatchStateConstraintNames.filter(
+        (name) => !rowsByName.has(name)
+      );
+      const unvalidatedConstraints = result.rows
+        .filter((row) => row.constraint_type !== "c" || !row.validated)
+        .map((row) => ({
+          constraintName: row.constraint_name,
+          constraintType: row.constraint_type,
+          validated: row.validated
+        }));
+      const missingDefinitionFragments = [
+        {
+          constraintName: "enterprise_outbox_events_attempts_nonnegative",
+          fragment: "attempts >= 0"
+        },
+        {
+          constraintName: "enterprise_outbox_events_state_timestamps_check",
+          fragment: "processed_at IS NOT NULL"
+        },
+        {
+          constraintName: "enterprise_outbox_events_processing_attempted_check",
+          fragment: "last_attempted_at IS NOT NULL"
+        },
+        {
+          constraintName: "enterprise_outbox_events_sent_error_clear_check",
+          fragment: "last_error IS NULL"
+        }
+      ].filter((requirement) => {
+        const row = rowsByName.get(requirement.constraintName);
+
+        return !row?.definition.includes(requirement.fragment);
+      });
+
+      if (
+        missingConstraints.length ||
+        unvalidatedConstraints.length ||
+        missingDefinitionFragments.length
+      ) {
+        return failed("outbox-dispatch-state-postgres", {
+          missingConstraints,
+          missingDefinitionFragments,
+          unvalidatedConstraints
+        });
+      }
+
+      const tenant = await readVerificationTenant(client);
+
+      if (!tenant) {
+        return failed("outbox-dispatch-state-postgres", {
+          reason: "No enterprise tenant was available after state import."
+        });
+      }
+
+      const now = new Date().toISOString();
+      const invalidCaseInputs: Omit<Parameters<typeof expectOutboxInvalidStateBlocked>[0], "client" | "tenantId">[] = [
+        {
+          attempts: -1,
+          lastAttemptedAt: null,
+          lastError: null,
+          name: "negative_attempts",
+          processedAt: null,
+          status: "pending"
+        },
+        {
+          attempts: 1,
+          lastAttemptedAt: now,
+          lastError: null,
+          name: "sent_without_processed_at",
+          processedAt: null,
+          status: "sent"
+        },
+        {
+          attempts: 1,
+          lastAttemptedAt: null,
+          lastError: null,
+          name: "processing_without_last_attempted_at",
+          processedAt: null,
+          status: "processing"
+        },
+        {
+          attempts: 1,
+          lastAttemptedAt: now,
+          lastError: "sent events must clear dispatch errors",
+          name: "sent_with_last_error",
+          processedAt: now,
+          status: "sent"
+        }
+      ];
+      const invalidCases: Awaited<ReturnType<typeof expectOutboxInvalidStateBlocked>>[] = [];
+
+      for (const invalidCaseInput of invalidCaseInputs) {
+        invalidCases.push(
+          await expectOutboxInvalidStateBlocked({
+            ...invalidCaseInput,
+            client,
+            tenantId: tenant.id
+          })
+        );
+      }
+      const unblockedInvalidCases = invalidCases.filter((invalidCase) => !invalidCase.blocked);
+
+      if (unblockedInvalidCases.length) {
+        return failed("outbox-dispatch-state-postgres", {
+          invalidCases
+        });
+      }
+
+      return passed("outbox-dispatch-state-postgres", {
+        constraints: [...outboxDispatchStateConstraintNames],
+        convalidated: true,
+        invalidCasesBlocked: invalidCases.map((invalidCase) => invalidCase.name),
+        rollbackOnly: true,
+        table: "enterprise_outbox_events",
+        tenantExternalKey: tenant.external_key
+      });
+    } catch (error) {
+      return failed("outbox-dispatch-state-postgres", {
+        error: error instanceof Error ? error.message : String(error)
+      });
+    } finally {
+      await client.query("ROLLBACK").catch(() => undefined);
+    }
+  });
+}
+
 async function expectAuditMutationBlocked(
   client: PoolClient,
   operationName: string,
@@ -4426,6 +4747,7 @@ async function buildLiveDatabaseReadiness(
       checks.push(await checkOperationalRecordPayloadNotNullPostgres());
       checks.push(await checkOperationalRecordPayloadConstraintsPostgres());
       checks.push(await checkApiIdempotencyRequestHashPostgres());
+      checks.push(await checkOutboxDispatchStatePostgres());
       checks.push(await checkCriticalTenantQueryPerformancePostgres());
       checks.push(await checkRuntimeGeneratedResourceMirror());
     }

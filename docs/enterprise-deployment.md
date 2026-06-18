@@ -39,6 +39,11 @@ PostgreSQL as the authoritative system of record.
   outbound integration allowlist. Production uses DNS-only
   `ENTERPRISE_INTEGRATION_ALLOWED_HOSTS`, rejects local/IP literal/non-HTTPS
   destinations, and keeps route errors generic for denied outbound targets.
+  Migration `028_validate_outbox_dispatch_state_machine.sql` validates
+  `enterprise_outbox_events_attempts_nonnegative` and
+  `enterprise_outbox_events_state_timestamps_check`; the
+  `outbox-dispatch-state-postgres` gate proves malformed dispatch states cannot
+  enter the outbox ledger before release.
 - OpenAI and fal.ai adapters must use the provider resilience policy:
   `AI_PROVIDER_TIMEOUT_MS`, `AI_PROVIDER_CIRCUIT_FAILURE_THRESHOLD`,
   `AI_PROVIDER_CIRCUIT_WINDOW_MS`, and `AI_PROVIDER_CIRCUIT_OPEN_MS`.
