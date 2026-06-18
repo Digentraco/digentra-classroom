@@ -67,6 +67,7 @@ protocol before selecting the next enterprise slice:
 
 | Commit / slice | Area | Enterprise control added |
 | --- | --- | --- |
+| `264b4b8` | Database policy decision integrity | Added migration `036` to validate policy decision audit identity, non-empty reason evidence, context object shape, effect/severity mapping, and effect-to-context consistency; wired static/live gates proving malformed authorization decision rows are rejected inside rollback-only PostgreSQL verification. |
 | `d52f48b` | Database webhook event integrity | Added migration `035` to validate webhook replay ledger tenant identity, provider/event identity, object headers and payloads, terminal processing timestamps, processing order, and failed-event error evidence; wired static/live gates proving malformed webhook event rows are rejected inside rollback-only PostgreSQL verification. |
 | `82d6afa` | Database identity import idempotency | Hardened PostgreSQL identity mirroring so current snapshot imports soft-delete stale active staff/student rows before user upserts, preventing tenant email uniqueness collisions after prior smoke/import runs and preserving the live import-idempotency release gate. |
 | `906a54c` | Database media asset integrity | Added migrations `033` and `034` to canonicalize legacy media asset checksums and validate storage identity, SHA-256 checksum shape, JSON metadata, nonnegative byte sizes, and deleted timestamp semantics; wired static/live gates proving malformed media asset rows are rejected inside rollback-only PostgreSQL verification. |
