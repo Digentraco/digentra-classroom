@@ -7,6 +7,27 @@ const easJsonPath = path.join(rootDir, "eas.json");
 const packageJsonPath = path.join(rootDir, "package.json");
 const readinessPath = path.join(rootDir, "scripts", "verify", "enterprise-production-readiness.mjs");
 const mobileDocPath = path.join(rootDir, "docs", "enterprise-mobile-release.md");
+const mobileReadinessPath = path.join(
+  rootDir,
+  "src",
+  "features",
+  "enterprise",
+  "enterpriseMobileReleaseReadiness.ts"
+);
+const mobileReadinessTestPath = path.join(
+  rootDir,
+  "src",
+  "features",
+  "enterprise",
+  "enterpriseMobileReleaseReadiness.test.ts"
+);
+const apiRuntimeTestPath = path.join(
+  rootDir,
+  "src",
+  "features",
+  "enterprise",
+  "enterpriseApiRuntime.test.ts"
+);
 const reportPath = path.join(rootDir, "work", "mobile-release-contract-report.json");
 
 const forbiddenEnvKeys = new Set([
@@ -213,7 +234,12 @@ function checkDocsAndAutomation(packageJson, readinessSource, mobileDocSource) {
     "eas.json",
     "app.json",
     "EXPO_PUBLIC_API_BASE_URL",
-    "Do not put server secrets"
+    "Do not put server secrets",
+    "Native Storage and Offline Data",
+    "Production Auth Flow",
+    "Network Failure States",
+    "Store Release Evidence",
+    "enterpriseMobileReleaseReadiness"
   ]) {
     if (!mobileDocSource.includes(fragment)) {
       missing.push(`docs fragment: ${fragment}`);
@@ -232,16 +258,74 @@ function checkDocsAndAutomation(packageJson, readinessSource, mobileDocSource) {
   });
 }
 
+function checkMobileRuntimeHardening(readinessSource, readinessTestSource, apiRuntimeTestSource) {
+  const requiredReadinessFragments = [
+    "asyncStorageAllowedForSensitiveData: false",
+    "nativeSecureStorageRequiredBeforeOfflineSensitiveData: true",
+    "sensitiveOfflineStorageAllowed: false",
+    "production_api_base_url_must_not_use_local_or_demo_origin",
+    "production_mobile_build_must_not_bundle_public_enterprise_identity",
+    "safeFailureStates",
+    "signed artifact checksum"
+  ];
+  const requiredReadinessTestFragments = [
+    "requires secure storage, enterprise auth, safe network states, and store evidence",
+    "rejects production mobile config with localhost",
+    "allows preview builds to use public demo identity only outside production"
+  ];
+  const requiredApiRuntimeTestFragments = [
+    "does not bootstrap demo sessions in production mobile releases",
+    "keeps runtime sessions in memory when native storage is unavailable"
+  ];
+  const missing = [
+    ...requiredReadinessFragments
+      .filter((fragment) => !readinessSource.includes(fragment))
+      .map((fragment) => `readiness source: ${fragment}`),
+    ...requiredReadinessTestFragments
+      .filter((fragment) => !readinessTestSource.includes(fragment))
+      .map((fragment) => `readiness test: ${fragment}`),
+    ...requiredApiRuntimeTestFragments
+      .filter((fragment) => !apiRuntimeTestSource.includes(fragment))
+      .map((fragment) => `api runtime test: ${fragment}`)
+  ];
+
+  if (missing.length) {
+    return failed("mobile-runtime-hardening", {
+      missing
+    });
+  }
+
+  return passed("mobile-runtime-hardening", {
+    readiness: "src/features/enterprise/enterpriseMobileReleaseReadiness.ts",
+    runtimeTests: [
+      "src/features/enterprise/enterpriseMobileReleaseReadiness.test.ts",
+      "src/features/enterprise/enterpriseApiRuntime.test.ts"
+    ]
+  });
+}
+
 async function main() {
   await fs.mkdir(path.dirname(reportPath), { recursive: true });
 
-  const [appJsonSource, easJsonSource, packageJsonSource, readinessSource, mobileDocSource] =
+  const [
+    appJsonSource,
+    easJsonSource,
+    packageJsonSource,
+    readinessSource,
+    mobileDocSource,
+    mobileReadinessSource,
+    mobileReadinessTestSource,
+    apiRuntimeTestSource
+  ] =
     await Promise.all([
       fs.readFile(appJsonPath, "utf8"),
       fs.readFile(easJsonPath, "utf8"),
       fs.readFile(packageJsonPath, "utf8"),
       fs.readFile(readinessPath, "utf8"),
-      fs.readFile(mobileDocPath, "utf8")
+      fs.readFile(mobileDocPath, "utf8"),
+      fs.readFile(mobileReadinessPath, "utf8"),
+      fs.readFile(mobileReadinessTestPath, "utf8"),
+      fs.readFile(apiRuntimeTestPath, "utf8")
     ]);
   const appConfig = JSON.parse(appJsonSource);
   const easConfig = JSON.parse(easJsonSource);
@@ -249,7 +333,12 @@ async function main() {
   const checks = [
     checkAppConfig(appConfig),
     checkEasConfig(easConfig),
-    checkDocsAndAutomation(packageJson, readinessSource, mobileDocSource)
+    checkDocsAndAutomation(packageJson, readinessSource, mobileDocSource),
+    checkMobileRuntimeHardening(
+      mobileReadinessSource,
+      mobileReadinessTestSource,
+      apiRuntimeTestSource
+    )
   ];
   const failedChecks = checks.filter((check) => check.status !== "passed");
   const report = {

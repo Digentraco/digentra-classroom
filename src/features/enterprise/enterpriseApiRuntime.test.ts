@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 const originalFetch = globalThis.fetch;
 const originalWindowDescriptor = Object.getOwnPropertyDescriptor(globalThis, "window");
+const originalNodeEnv = process.env.NODE_ENV;
 
 function installWindowStorage() {
   const storage = new Map<string, string>();
@@ -38,6 +39,7 @@ function restoreWindow() {
 describe("enterprise API runtime", () => {
   afterEach(() => {
     globalThis.fetch = originalFetch;
+    process.env.NODE_ENV = originalNodeEnv;
     restoreWindow();
     vi.restoreAllMocks();
     vi.resetModules();
@@ -147,5 +149,49 @@ describe("enterprise API runtime", () => {
     expect(response.status).toBe(401);
     expect(bootstrap).not.toHaveBeenCalled();
     expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not bootstrap demo sessions in production mobile releases", async () => {
+    process.env.NODE_ENV = "production";
+    installWindowStorage();
+    vi.resetModules();
+    const runtime = await import("./enterpriseApiRuntime");
+    const bootstrap = vi.fn(async () => {
+      runtime.persistRuntimeEnterpriseSessionId("session_forbidden");
+      return "session_forbidden";
+    });
+
+    globalThis.fetch = vi.fn(async () =>
+      Response.json(
+        {
+          errorInfo: {
+            message: "Enterprise session is required.",
+            status: 401
+          },
+          success: false
+        },
+        { status: 401 }
+      )
+    ) as typeof globalThis.fetch;
+    runtime.configureEnterpriseSessionBootstrap(bootstrap);
+
+    const response = await runtime.enterpriseFetch("https://api.digentra.example/api/enterprise/snapshot", {
+      headers: runtime.enterpriseHeaders(true)
+    });
+
+    expect(response.status).toBe(401);
+    expect(bootstrap).not.toHaveBeenCalled();
+    expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps runtime sessions in memory when native storage is unavailable", async () => {
+    restoreWindow();
+    vi.resetModules();
+    const runtime = await import("./enterpriseApiRuntime");
+
+    expect(() => runtime.persistRuntimeEnterpriseSessionId("session_native_memory")).not.toThrow();
+    expect(new Headers(runtime.enterpriseHeaders()).get("x-digentra-session-id")).toBe(
+      "session_native_memory"
+    );
   });
 });

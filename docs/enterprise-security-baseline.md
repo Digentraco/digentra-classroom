@@ -68,6 +68,7 @@ protocol before selecting the next enterprise slice:
 | Commit / slice | Area | Enterprise control added |
 | --- | --- | --- |
 | `2802c97` | Mobile | Added the mobile release readiness contract for Expo identity, public config, and secret boundaries. |
+| `pending` | Mobile production hardening | Added mobile native storage policy, production auth flow checks, network failure states, store release evidence, and runtime tests. |
 | `9894c83` | AI providers | Added the OpenAI provider adapter so text generation can run through provider governance instead of a demo-only path. |
 | `a792e87` | Database continuity | Added the encrypted logical backup contract with separated backup role, manifest, digest, and AES-256-GCM metadata. |
 | `5d23156` | Database restore | Added the logical restore drill gate for disposable database restore verification. |
@@ -256,8 +257,9 @@ gate before implementation proceeds.
   polish, offline/network failure states beyond Access Control, District Launch,
   and Compliance Policy, and screenshot-backed accessibility checks across more
   production workflows.
-- Mobile: add mobile-specific secure storage policy, production auth flow tests,
-  network failure states, and store release evidence.
+- Mobile: after local hardening, add real App Store Connect and Play Console
+  promotion evidence once store accounts, signing owners, and production bundle
+  targets are fixed.
 - Cloudflare: after local hardening, add account-scoped zone/ruleset automation,
   audit-clean Wrangler validation, and protected-environment deploy promotion
   once the real production zone target is fixed.
