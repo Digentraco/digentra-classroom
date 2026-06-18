@@ -24,12 +24,79 @@ interface MigrationRunResult {
 const migrationLockKey = "digentra_classroom_enterprise_migrations";
 const roleNamePattern = /^[a-z_][a-z0-9_]{2,62}$/;
 
+interface MigrationSessionGuardConfig {
+  idleInTransactionSessionTimeoutMs: number;
+  lockTimeoutMs: number;
+  statementTimeoutMs: number;
+}
+
 function sqlIdentifier(value: string): string {
   if (!roleNamePattern.test(value)) {
     throw new Error("DB_OWNER_ROLE must be a valid PostgreSQL role identifier.");
   }
 
   return `"${value.replace(/"/g, '""')}"`;
+}
+
+function positiveIntegerEnv(name: string, fallback: number): number {
+  const raw = process.env[name]?.trim();
+
+  if (!raw) {
+    return fallback;
+  }
+
+  const value = Number(raw);
+
+  if (!Number.isInteger(value) || value < 1) {
+    throw new Error(`${name} must be a positive integer.`);
+  }
+
+  return value;
+}
+
+function positiveIntegerEnvWithFallback(primaryName: string, fallbackName: string, fallback: number): number {
+  const primary = process.env[primaryName]?.trim();
+
+  if (primary) {
+    return positiveIntegerEnv(primaryName, fallback);
+  }
+
+  return positiveIntegerEnv(fallbackName, fallback);
+}
+
+function migrationSessionGuardConfig(): MigrationSessionGuardConfig {
+  return {
+    idleInTransactionSessionTimeoutMs: positiveIntegerEnvWithFallback(
+      "DB_MIGRATION_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS",
+      "DB_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS",
+      60_000
+    ),
+    lockTimeoutMs: positiveIntegerEnvWithFallback(
+      "DB_MIGRATION_LOCK_TIMEOUT_MS",
+      "DB_LOCK_TIMEOUT_MS",
+      5_000
+    ),
+    statementTimeoutMs: positiveIntegerEnvWithFallback(
+      "DB_MIGRATION_STATEMENT_TIMEOUT_MS",
+      "DB_STATEMENT_TIMEOUT_MS",
+      300_000
+    )
+  };
+}
+
+async function applyMigrationSessionGuards(client: PoolClient): Promise<void> {
+  const guardConfig = migrationSessionGuardConfig();
+
+  await client.query("SELECT set_config('lock_timeout', $1, false)", [
+    `${guardConfig.lockTimeoutMs}ms`
+  ]);
+  await client.query("SELECT set_config('idle_in_transaction_session_timeout', $1, false)", [
+    `${guardConfig.idleInTransactionSessionTimeoutMs}ms`
+  ]);
+  await client.query("SELECT set_config('statement_timeout', $1, false)", [
+    `${guardConfig.statementTimeoutMs}ms`
+  ]);
+  await client.query("SELECT set_config('search_path', $1, false)", ["public"]);
 }
 
 async function maybeSetMigrationOwnerRole(client: PoolClient): Promise<boolean> {
@@ -125,6 +192,7 @@ async function withMigrationLock<T>(
   let ownerRoleSet = false;
 
   try {
+    await applyMigrationSessionGuards(client);
     await client.query("SELECT pg_advisory_lock(hashtext($1))", [migrationLockKey]);
     ownerRoleSet = await maybeSetMigrationOwnerRole(client);
     await ensureMigrationTable(client);

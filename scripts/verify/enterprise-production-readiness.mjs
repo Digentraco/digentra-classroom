@@ -23,6 +23,15 @@ const staticDatabaseContractEnv = {
   DATABASE_SSL: "",
   DATABASE_URL: "",
   DATABASE_WAL_ARCHIVE_ENABLED: "",
+  DB_CONNECTION_TIMEOUT_MS: "",
+  DB_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS: "",
+  DB_IDLE_TIMEOUT_MS: "",
+  DB_LOCK_TIMEOUT_MS: "",
+  DB_MIGRATION_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS: "",
+  DB_MIGRATION_LOCK_TIMEOUT_MS: "",
+  DB_MIGRATION_STATEMENT_TIMEOUT_MS: "",
+  DB_POOL_MAX: "",
+  DB_STATEMENT_TIMEOUT_MS: "",
   REQUIRE_DB_ROLE_DRILL: ""
 };
 
@@ -437,6 +446,21 @@ function createEnvironmentCheckResult() {
   const hasRestoreDrillCadenceDays = Boolean(
     process.env.DATABASE_RESTORE_DRILL_CADENCE_DAYS?.trim()
   );
+  const hasDbConnectionTimeout = Boolean(process.env.DB_CONNECTION_TIMEOUT_MS?.trim());
+  const hasDbIdleTimeout = Boolean(process.env.DB_IDLE_TIMEOUT_MS?.trim());
+  const hasDbStatementTimeout = Boolean(process.env.DB_STATEMENT_TIMEOUT_MS?.trim());
+  const hasDbLockTimeout = Boolean(process.env.DB_LOCK_TIMEOUT_MS?.trim());
+  const hasDbIdleInTransactionTimeout = Boolean(
+    process.env.DB_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS?.trim()
+  );
+  const hasDbMigrationStatementTimeout = Boolean(
+    process.env.DB_MIGRATION_STATEMENT_TIMEOUT_MS?.trim()
+  );
+  const hasDbMigrationLockTimeout = Boolean(process.env.DB_MIGRATION_LOCK_TIMEOUT_MS?.trim());
+  const hasDbMigrationIdleInTransactionTimeout = Boolean(
+    process.env.DB_MIGRATION_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS?.trim()
+  );
+  const hasDbPoolMax = Boolean(process.env.DB_POOL_MAX?.trim());
   const hasRoleDrillUrl = Boolean(process.env.DATABASE_ROLE_DRILL_URL?.trim());
   const requiresRoleDrill = ["1", "true", "yes", "require", "required"].includes(
     process.env.REQUIRE_DB_ROLE_DRILL?.trim().toLowerCase() ?? ""
@@ -453,16 +477,27 @@ function createEnvironmentCheckResult() {
     hasRestoreUrl ? undefined : "DATABASE_RESTORE_URL",
     hasRestoreDrillCadenceDays ? undefined : "DATABASE_RESTORE_DRILL_CADENCE_DAYS",
     hasRoleDrillUrl ? undefined : "DATABASE_ROLE_DRILL_URL",
+    hasDbConnectionTimeout ? undefined : "DB_CONNECTION_TIMEOUT_MS",
+    hasDbIdleTimeout ? undefined : "DB_IDLE_TIMEOUT_MS",
+    hasDbStatementTimeout ? undefined : "DB_STATEMENT_TIMEOUT_MS",
+    hasDbLockTimeout ? undefined : "DB_LOCK_TIMEOUT_MS",
+    hasDbIdleInTransactionTimeout ? undefined : "DB_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS",
+    hasDbMigrationStatementTimeout ? undefined : "DB_MIGRATION_STATEMENT_TIMEOUT_MS",
+    hasDbMigrationLockTimeout ? undefined : "DB_MIGRATION_LOCK_TIMEOUT_MS",
+    hasDbMigrationIdleInTransactionTimeout
+      ? undefined
+      : "DB_MIGRATION_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS",
+    hasDbPoolMax ? undefined : "DB_POOL_MAX",
     requiresRoleDrill ? undefined : "REQUIRE_DB_ROLE_DRILL"
   ].filter(Boolean);
 
   return {
-    command: "DATABASE_URL=<set> DATABASE_BACKUP_URL=<set> DATABASE_BACKUP_ENCRYPTION_KEY=<secret> DATABASE_PITR_ENABLED=true DATABASE_WAL_ARCHIVE_ENABLED=true DATABASE_PITR_RPO_MINUTES=15 DATABASE_PITR_RTO_MINUTES=30 DATABASE_BACKUP_RETENTION_DAYS=35 DATABASE_RESTORE_DRILL_CADENCE_DAYS=30 DATABASE_RESTORE_URL=<set> DATABASE_ROLE_DRILL_URL=<set> REQUIRE_DB_ROLE_DRILL=true npm run verify:enterprise:postgres",
+    command: "DATABASE_URL=<set> DATABASE_BACKUP_URL=<set> DATABASE_BACKUP_ENCRYPTION_KEY=<secret> DATABASE_PITR_ENABLED=true DATABASE_WAL_ARCHIVE_ENABLED=true DATABASE_PITR_RPO_MINUTES=15 DATABASE_PITR_RTO_MINUTES=30 DATABASE_BACKUP_RETENTION_DAYS=35 DATABASE_RESTORE_DRILL_CADENCE_DAYS=30 DATABASE_RESTORE_URL=<set> DATABASE_ROLE_DRILL_URL=<set> DB_CONNECTION_TIMEOUT_MS=5000 DB_IDLE_TIMEOUT_MS=30000 DB_STATEMENT_TIMEOUT_MS=30000 DB_LOCK_TIMEOUT_MS=5000 DB_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS=60000 DB_MIGRATION_STATEMENT_TIMEOUT_MS=300000 DB_MIGRATION_LOCK_TIMEOUT_MS=5000 DB_MIGRATION_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS=60000 DB_POOL_MAX=20 REQUIRE_DB_ROLE_DRILL=true npm run verify:enterprise:postgres",
     durationMs: 0,
     name: "postgres-live-env",
     reason: missing.length
       ? `${missing.join(", ")} required for live PostgreSQL readiness checks.`
-      : "PostgreSQL runtime, PITR/WAL policy, encrypted backup, restore, and role-drill URLs are configured for live readiness checks.",
+      : "PostgreSQL runtime, timeout policy, PITR/WAL policy, encrypted backup, restore, and role-drill URLs are configured for live readiness checks.",
     required: true,
     status: missing.length === 0 ? "passed" : "failed",
     title: "PostgreSQL live readiness environment"

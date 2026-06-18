@@ -92,10 +92,19 @@ jobs:
           DATABASE_SSL: "false"
           DATABASE_WAL_ARCHIVE_ENABLED: "true"
           DB_BACKUP_ROLE: digentra_backup
+          DB_CONNECTION_TIMEOUT_MS: "5000"
+          DB_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS: "60000"
+          DB_IDLE_TIMEOUT_MS: "30000"
+          DB_LOCK_TIMEOUT_MS: "5000"
+          DB_MIGRATION_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS: "60000"
+          DB_MIGRATION_LOCK_TIMEOUT_MS: "5000"
           DB_MIGRATION_ROLE: digentra_migrator
+          DB_MIGRATION_STATEMENT_TIMEOUT_MS: "300000"
           DB_OWNER_ROLE: digentra_owner
+          DB_POOL_MAX: "20"
           DB_RESTORE_ROLE: digentra_restore
           DB_RUNTIME_ROLE: digentra_app
+          DB_STATEMENT_TIMEOUT_MS: "30000"
           REQUIRE_DB_ROLE_DRILL: "true"
         run: |
           DATABASE_URL="postgres://digentra_app:${CI_DB_APP_PASSWORD}@127.0.0.1:5432/digentra_classroom" \

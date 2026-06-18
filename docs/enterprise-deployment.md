@@ -159,7 +159,7 @@ Production deployments must satisfy `.env.production.example`:
   `work/cloudflare-edge-preview-smoke-report.json`.
 - `npm run verify:mobile-release` checks Expo/EAS mobile release identity,
   public runtime config, and secret boundaries.
-- `DATABASE_URL=postgres://digentra_app:<secret>@... DATABASE_MIGRATION_URL=postgres://digentra_migrator:<secret>@... DATABASE_BACKUP_URL=postgres://digentra_backup:<secret>@... DATABASE_BACKUP_ENCRYPTION_KEY=<secret> DATABASE_PITR_ENABLED=true DATABASE_WAL_ARCHIVE_ENABLED=true DATABASE_PITR_RPO_MINUTES=15 DATABASE_PITR_RTO_MINUTES=30 DATABASE_BACKUP_RETENTION_DAYS=35 DATABASE_RESTORE_DRILL_CADENCE_DAYS=30 DATABASE_RESTORE_URL=postgres://digentra_restore:<secret>@... DATABASE_ROLE_DRILL_URL=postgres://digentra_admin:<secret>@... REQUIRE_DB_ROLE_DRILL=true DB_RUNTIME_ROLE=digentra_app DB_MIGRATION_ROLE=digentra_migrator DB_OWNER_ROLE=digentra_owner DB_BACKUP_ROLE=digentra_backup DB_RESTORE_ROLE=digentra_restore npm run verify:enterprise:postgres`
+- `DATABASE_URL=postgres://digentra_app:<secret>@... DATABASE_MIGRATION_URL=postgres://digentra_migrator:<secret>@... DATABASE_BACKUP_URL=postgres://digentra_backup:<secret>@... DATABASE_BACKUP_ENCRYPTION_KEY=<secret> DATABASE_PITR_ENABLED=true DATABASE_WAL_ARCHIVE_ENABLED=true DATABASE_PITR_RPO_MINUTES=15 DATABASE_PITR_RTO_MINUTES=30 DATABASE_BACKUP_RETENTION_DAYS=35 DATABASE_RESTORE_DRILL_CADENCE_DAYS=30 DB_CONNECTION_TIMEOUT_MS=5000 DB_IDLE_TIMEOUT_MS=30000 DB_STATEMENT_TIMEOUT_MS=30000 DB_LOCK_TIMEOUT_MS=5000 DB_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS=60000 DB_MIGRATION_STATEMENT_TIMEOUT_MS=300000 DB_MIGRATION_LOCK_TIMEOUT_MS=5000 DB_MIGRATION_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS=60000 DB_POOL_MAX=20 DATABASE_RESTORE_URL=postgres://digentra_restore:<secret>@... DATABASE_ROLE_DRILL_URL=postgres://digentra_admin:<secret>@... REQUIRE_DB_ROLE_DRILL=true DB_RUNTIME_ROLE=digentra_app DB_MIGRATION_ROLE=digentra_migrator DB_OWNER_ROLE=digentra_owner DB_BACKUP_ROLE=digentra_backup DB_RESTORE_ROLE=digentra_restore npm run verify:enterprise:postgres`
   is the local release gate for PostgreSQL-backed enterprise readiness. In
   production mode, the live database role check requires the connected runtime
   role to match `DB_RUNTIME_ROLE` and to be non-superuser, non-`BYPASSRLS`,
@@ -177,7 +177,11 @@ Production deployments must satisfy `.env.production.example`:
   `DATABASE_RESTORE_DRILL_CADENCE_DAYS` are required because the release gate
   restores from an encrypted logical backup manifest and must prove managed PITR,
   WAL archival, retention, and recovery objectives instead of using a plaintext
-  backup shortcut.
+  backup shortcut. `DB_LOCK_TIMEOUT_MS`,
+  `DB_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS`, `DB_MIGRATION_LOCK_TIMEOUT_MS`,
+  `DB_MIGRATION_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS`, and
+  `DB_MIGRATION_STATEMENT_TIMEOUT_MS` keep runtime and migration sessions from
+  waiting indefinitely on locks or idle transactions during promotion.
 - CI runs that same PostgreSQL profile with dummy CI-only role passwords created
   during the workflow from `server/db/production-role-bootstrap.sql`. Production
   must source equivalent role credentials from the deployment secret manager or

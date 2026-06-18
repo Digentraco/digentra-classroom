@@ -87,7 +87,9 @@ const sourceContracts = [
           "tenant-table-force-rls-missing",
           "tenant-table-policy-missing",
           "missingForceRlsTables",
-          "statement-timeout-disabled"
+          "statement-timeout-disabled",
+          "lock-timeout-disabled",
+          "idle-in-transaction-timeout-disabled"
         ]
       }
     ]
@@ -103,7 +105,9 @@ const sourceContracts = [
           "fails closed when runtime evidence shows migration drift",
           "missing-tenant-scoped-tables",
           "tenant-table-force-rls-missing",
-          "tenant-table-policy-missing"
+          "tenant-table-policy-missing",
+          "lock-timeout-disabled",
+          "idle-in-transaction-timeout-disabled"
         ]
       }
     ]
@@ -226,6 +230,10 @@ const sourceContracts = [
           "migration-down-sql",
           "migration-checksums",
           "migration-runner-failure-safety",
+          "DB_MIGRATION_LOCK_TIMEOUT_MS",
+          "DB_MIGRATION_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS",
+          "DB_MIGRATION_STATEMENT_TIMEOUT_MS",
+          "set_config('search_path'",
           "production-role-bootstrap-contract",
           "logical-backup-contract",
           "logical-restore-drill-contract",
@@ -384,6 +392,15 @@ const sourceContracts = [
           "DATABASE_RESTORE_DRILL_CADENCE_DAYS",
           "DATABASE_MIGRATION_URL",
           "DATABASE_RESTORE_URL",
+          "DB_CONNECTION_TIMEOUT_MS",
+          "DB_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS",
+          "DB_IDLE_TIMEOUT_MS",
+          "DB_LOCK_TIMEOUT_MS",
+          "DB_MIGRATION_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS",
+          "DB_MIGRATION_LOCK_TIMEOUT_MS",
+          "DB_MIGRATION_STATEMENT_TIMEOUT_MS",
+          "DB_POOL_MAX",
+          "DB_STATEMENT_TIMEOUT_MS",
           "DB_RUNTIME_ROLE",
           "DB_MIGRATION_ROLE",
           "DB_OWNER_ROLE",

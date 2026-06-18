@@ -7,6 +7,11 @@ export interface DatabaseRuntimeConfigEnv {
   DB_APPLICATION_NAME?: string;
   DB_CONNECTION_TIMEOUT_MS?: string;
   DB_IDLE_TIMEOUT_MS?: string;
+  DB_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS?: string;
+  DB_LOCK_TIMEOUT_MS?: string;
+  DB_MIGRATION_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS?: string;
+  DB_MIGRATION_LOCK_TIMEOUT_MS?: string;
+  DB_MIGRATION_STATEMENT_TIMEOUT_MS?: string;
   DB_MIGRATION_ROLE?: string;
   DB_OWNER_ROLE?: string;
   DB_POOL_MAX?: string;
@@ -18,7 +23,9 @@ export interface DatabaseRuntimeConfig {
   applicationName: string;
   connectionTimeoutMs: number;
   databaseUrl: string;
+  idleInTransactionSessionTimeoutMs: number;
   idleTimeoutMs: number;
+  lockTimeoutMs: number;
   maxConnections: number;
   ssl: false | { rejectUnauthorized: boolean };
   statementTimeoutMs: number;
@@ -77,7 +84,14 @@ export function loadDatabaseRuntimeConfig(
       errors
     ),
     databaseUrl: databaseUrl || "",
+    idleInTransactionSessionTimeoutMs: parsePositiveIntegerEnv(
+      env,
+      "DB_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS",
+      60_000,
+      errors
+    ),
     idleTimeoutMs: parsePositiveIntegerEnv(env, "DB_IDLE_TIMEOUT_MS", 30_000, errors),
+    lockTimeoutMs: parsePositiveIntegerEnv(env, "DB_LOCK_TIMEOUT_MS", 5_000, errors),
     maxConnections: parsePositiveIntegerEnv(env, "DB_POOL_MAX", 10, errors),
     ssl: parseSslConfig(env),
     statementTimeoutMs: parsePositiveIntegerEnv(
@@ -106,7 +120,13 @@ export function loadDatabaseMigrationConfig(
   return loadDatabaseRuntimeConfig({
     ...env,
     DATABASE_URL: migrationUrl,
-    DB_APPLICATION_NAME: applicationName
+    DB_APPLICATION_NAME: applicationName,
+    DB_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS:
+      env.DB_MIGRATION_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS?.trim() ||
+      env.DB_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS,
+    DB_LOCK_TIMEOUT_MS: env.DB_MIGRATION_LOCK_TIMEOUT_MS?.trim() || env.DB_LOCK_TIMEOUT_MS,
+    DB_STATEMENT_TIMEOUT_MS:
+      env.DB_MIGRATION_STATEMENT_TIMEOUT_MS?.trim() || env.DB_STATEMENT_TIMEOUT_MS
   });
 }
 

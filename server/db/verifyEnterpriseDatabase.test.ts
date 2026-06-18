@@ -16,7 +16,11 @@ describe("enterprise database readiness verifier", () => {
             advisoryLock: true,
             dirtyStateTracking: true,
             failClosedDirtyHistory: true,
-            failClosedUnknownHistory: true
+            failClosedUnknownHistory: true,
+            idleInTransactionTimeout: "DB_MIGRATION_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS",
+            lockTimeout: "DB_MIGRATION_LOCK_TIMEOUT_MS",
+            searchPath: "public",
+            statementTimeout: "DB_MIGRATION_STATEMENT_TIMEOUT_MS"
           }),
           name: "migration-runner-failure-safety",
           status: "passed"

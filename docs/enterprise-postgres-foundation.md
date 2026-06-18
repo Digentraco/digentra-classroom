@@ -67,7 +67,7 @@ in normal PostgreSQL first.
   `backup-rls-policy-drift`, and `disposable-production-role-drill` pass or
   fail in CI instead of remaining skipped.
 - The full enterprise PostgreSQL release gate is
-  `DATABASE_URL=postgres://digentra_app:<secret>@127.0.0.1:5432/digentra_classroom DATABASE_MIGRATION_URL=postgres://digentra_migrator:<secret>@127.0.0.1:5432/digentra_classroom DATABASE_BACKUP_URL=postgres://digentra_backup:<secret>@127.0.0.1:5432/digentra_classroom DATABASE_BACKUP_ENCRYPTION_KEY=<secret> DATABASE_PITR_ENABLED=true DATABASE_WAL_ARCHIVE_ENABLED=true DATABASE_PITR_RPO_MINUTES=15 DATABASE_PITR_RTO_MINUTES=30 DATABASE_BACKUP_RETENTION_DAYS=35 DATABASE_RESTORE_DRILL_CADENCE_DAYS=30 DATABASE_RESTORE_URL=postgres://digentra_restore:<secret>@127.0.0.1:5432/postgres DATABASE_ROLE_DRILL_URL=postgres://digentra:<secret>@127.0.0.1:5432/digentra_classroom REQUIRE_DB_ROLE_DRILL=true DB_RUNTIME_ROLE=digentra_app DB_MIGRATION_ROLE=digentra_migrator DB_OWNER_ROLE=digentra_owner DB_BACKUP_ROLE=digentra_backup DB_RESTORE_ROLE=digentra_restore npm run verify:enterprise:postgres`;
+  `DATABASE_URL=postgres://digentra_app:<secret>@127.0.0.1:5432/digentra_classroom DATABASE_MIGRATION_URL=postgres://digentra_migrator:<secret>@127.0.0.1:5432/digentra_classroom DATABASE_BACKUP_URL=postgres://digentra_backup:<secret>@127.0.0.1:5432/digentra_classroom DATABASE_BACKUP_ENCRYPTION_KEY=<secret> DATABASE_PITR_ENABLED=true DATABASE_WAL_ARCHIVE_ENABLED=true DATABASE_PITR_RPO_MINUTES=15 DATABASE_PITR_RTO_MINUTES=30 DATABASE_BACKUP_RETENTION_DAYS=35 DATABASE_RESTORE_DRILL_CADENCE_DAYS=30 DB_CONNECTION_TIMEOUT_MS=5000 DB_IDLE_TIMEOUT_MS=30000 DB_STATEMENT_TIMEOUT_MS=30000 DB_LOCK_TIMEOUT_MS=5000 DB_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS=60000 DB_MIGRATION_STATEMENT_TIMEOUT_MS=300000 DB_MIGRATION_LOCK_TIMEOUT_MS=5000 DB_MIGRATION_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS=60000 DB_POOL_MAX=20 DATABASE_RESTORE_URL=postgres://digentra_restore:<secret>@127.0.0.1:5432/postgres DATABASE_ROLE_DRILL_URL=postgres://digentra:<secret>@127.0.0.1:5432/digentra_classroom REQUIRE_DB_ROLE_DRILL=true DB_RUNTIME_ROLE=digentra_app DB_MIGRATION_ROLE=digentra_migrator DB_OWNER_ROLE=digentra_owner DB_BACKUP_ROLE=digentra_backup DB_RESTORE_ROLE=digentra_restore npm run verify:enterprise:postgres`;
   it runs unit tests, static enterprise readiness checks, live PostgreSQL
   migration/restore/import verification, encrypted logical backup restore drill,
   Postgres-backed AI provider governance, job ledger, policy preflight, media
@@ -117,6 +117,16 @@ in normal PostgreSQL first.
   migration history remains. A dirty migration means an operator must inspect
   the database state and reconcile it with a new forward corrective migration or
   an explicit migration-record repair before the next deploy proceeds.
+- The migration runner also sets session guardrails before acquiring the
+  advisory lock: `DB_MIGRATION_LOCK_TIMEOUT_MS`,
+  `DB_MIGRATION_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS`,
+  `DB_MIGRATION_STATEMENT_TIMEOUT_MS`, and `search_path=public`. The runtime pool
+  must configure `DB_LOCK_TIMEOUT_MS`,
+  `DB_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS`, and `DB_STATEMENT_TIMEOUT_MS` so
+  API and migration sessions fail closed instead of waiting indefinitely on
+  locks or idle transactions.
+  These are the production lock timeout, idle-in-transaction timeout,
+  migration statement timeout, and search path controls for schema changes.
 - The runner also fails closed when `enterprise_schema_migrations` contains an
   unknown applied migration that is not present in `server/db/migrations`; this
   prevents production schema-history drift from being hidden by a green status
@@ -135,8 +145,8 @@ in normal PostgreSQL first.
 - `npm run db:verify` enforces the runtime database readiness contract:
   `server/db/databaseReadiness.ts` must fail closed when `/ready` observes
   pending or dirty migrations, missing tenant-scoped tables, disabled RLS,
-  missing forced RLS, missing policies, pool saturation, or disabled statement
-  timeout.
+  missing forced RLS, missing policies, pool saturation, disabled statement
+  timeout, disabled lock timeout, or disabled idle-in-transaction timeout.
 - `npm run db:verify` also enforces production readiness response redaction:
   `/ready` and `/metrics` must keep database drift evidence useful without
   exposing database identifiers, runtime role names, tenant table names, or raw
@@ -337,7 +347,7 @@ Every release candidate must produce database evidence before promotion:
   `ai_provider_observability_evidence` rows. The payload stores bounded check
   summaries, source report checksums, release gates, and incident-use guidance
   without persisting raw stdout or local absolute paths.
-- `DATABASE_URL=postgres://digentra_app:<secret>@127.0.0.1:5432/digentra_classroom DATABASE_MIGRATION_URL=postgres://digentra_migrator:<secret>@127.0.0.1:5432/digentra_classroom DATABASE_BACKUP_URL=postgres://digentra_backup:<secret>@127.0.0.1:5432/digentra_classroom DATABASE_BACKUP_ENCRYPTION_KEY=<secret> DATABASE_PITR_ENABLED=true DATABASE_WAL_ARCHIVE_ENABLED=true DATABASE_PITR_RPO_MINUTES=15 DATABASE_PITR_RTO_MINUTES=30 DATABASE_BACKUP_RETENTION_DAYS=35 DATABASE_RESTORE_DRILL_CADENCE_DAYS=30 DATABASE_RESTORE_URL=postgres://digentra_restore:<secret>@127.0.0.1:5432/postgres DATABASE_ROLE_DRILL_URL=postgres://digentra:<secret>@127.0.0.1:5432/digentra_classroom REQUIRE_DB_ROLE_DRILL=true DB_RUNTIME_ROLE=digentra_app DB_MIGRATION_ROLE=digentra_migrator DB_OWNER_ROLE=digentra_owner DB_BACKUP_ROLE=digentra_backup DB_RESTORE_ROLE=digentra_restore npm run verify:enterprise:postgres`
+- `DATABASE_URL=postgres://digentra_app:<secret>@127.0.0.1:5432/digentra_classroom DATABASE_MIGRATION_URL=postgres://digentra_migrator:<secret>@127.0.0.1:5432/digentra_classroom DATABASE_BACKUP_URL=postgres://digentra_backup:<secret>@127.0.0.1:5432/digentra_classroom DATABASE_BACKUP_ENCRYPTION_KEY=<secret> DATABASE_PITR_ENABLED=true DATABASE_WAL_ARCHIVE_ENABLED=true DATABASE_PITR_RPO_MINUTES=15 DATABASE_PITR_RTO_MINUTES=30 DATABASE_BACKUP_RETENTION_DAYS=35 DATABASE_RESTORE_DRILL_CADENCE_DAYS=30 DB_CONNECTION_TIMEOUT_MS=5000 DB_IDLE_TIMEOUT_MS=30000 DB_STATEMENT_TIMEOUT_MS=30000 DB_LOCK_TIMEOUT_MS=5000 DB_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS=60000 DB_MIGRATION_STATEMENT_TIMEOUT_MS=300000 DB_MIGRATION_LOCK_TIMEOUT_MS=5000 DB_MIGRATION_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS=60000 DB_POOL_MAX=20 DATABASE_RESTORE_URL=postgres://digentra_restore:<secret>@127.0.0.1:5432/postgres DATABASE_ROLE_DRILL_URL=postgres://digentra:<secret>@127.0.0.1:5432/digentra_classroom REQUIRE_DB_ROLE_DRILL=true DB_RUNTIME_ROLE=digentra_app DB_MIGRATION_ROLE=digentra_migrator DB_OWNER_ROLE=digentra_owner DB_BACKUP_ROLE=digentra_backup DB_RESTORE_ROLE=digentra_restore npm run verify:enterprise:postgres`
   writes `work/enterprise-production-readiness-report.json` and proves the
   PostgreSQL profile through unit tests, static readiness, live database
   readiness, encrypted logical backup restore, AI provider governance, job

@@ -27,6 +27,8 @@ function healthyEvidence(): RuntimeDatabaseReadinessEvidence {
     runtime: {
       applicationName: "digentra-classroom-api",
       databaseName: "digentra_classroom",
+      idleInTransactionSessionTimeout: "60s",
+      lockTimeout: "5s",
       statementTimeout: "30s",
       userName: "digentra_app"
     }
@@ -73,9 +75,11 @@ describe("database readiness", () => {
     expect(evaluateRuntimeDatabaseReadinessEvidence(healthyEvidence())).toEqual([]);
   });
 
-  it("fails closed when runtime evidence shows migration drift, disabled timeout, or tenant RLS gaps", () => {
+  it("fails closed when runtime evidence shows migration drift, disabled timeouts, or tenant RLS gaps", () => {
     const evidence = healthyEvidence();
     evidence.runtime.statementTimeout = "0";
+    evidence.runtime.lockTimeout = "0";
+    evidence.runtime.idleInTransactionSessionTimeout = "0";
     evidence.migrations.appliedCount = 17;
     evidence.migrations.dirtyCount = 1;
     evidence.migrations.pendingCount = 1;
@@ -86,6 +90,8 @@ describe("database readiness", () => {
     expect(evaluateRuntimeDatabaseReadinessEvidence(evidence)).toEqual(
       expect.arrayContaining([
         "statement-timeout-disabled",
+        "lock-timeout-disabled",
+        "idle-in-transaction-timeout-disabled",
         "pending-applied-migrations",
         "dirty-migration-history",
         "tenant-table-rls-disabled",

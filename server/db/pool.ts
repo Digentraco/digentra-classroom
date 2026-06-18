@@ -20,7 +20,9 @@ export function createPostgresPool(config: DatabaseRuntimeConfig = loadDatabaseR
     application_name: config.applicationName,
     connectionString: config.databaseUrl,
     connectionTimeoutMillis: config.connectionTimeoutMs,
+    idle_in_transaction_session_timeout: config.idleInTransactionSessionTimeoutMs,
     idleTimeoutMillis: config.idleTimeoutMs,
+    lock_timeout: config.lockTimeoutMs,
     max: config.maxConnections,
     ssl: config.ssl,
     statement_timeout: config.statementTimeoutMs

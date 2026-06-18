@@ -40,7 +40,12 @@ const requiredDocumentedKeys = [
   "DB_APPLICATION_NAME",
   "DB_BACKUP_ROLE",
   "DB_CONNECTION_TIMEOUT_MS",
+  "DB_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS",
   "DB_IDLE_TIMEOUT_MS",
+  "DB_LOCK_TIMEOUT_MS",
+  "DB_MIGRATION_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS",
+  "DB_MIGRATION_LOCK_TIMEOUT_MS",
+  "DB_MIGRATION_STATEMENT_TIMEOUT_MS",
   "DB_MIGRATION_ROLE",
   "DB_OWNER_ROLE",
   "DB_POOL_MAX",
@@ -98,10 +103,19 @@ const productionRequiredKeys = [
   "DATABASE_URL",
   "DATABASE_WAL_ARCHIVE_ENABLED",
   "DB_BACKUP_ROLE",
+  "DB_CONNECTION_TIMEOUT_MS",
+  "DB_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS",
+  "DB_IDLE_TIMEOUT_MS",
+  "DB_LOCK_TIMEOUT_MS",
+  "DB_MIGRATION_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS",
+  "DB_MIGRATION_LOCK_TIMEOUT_MS",
   "DB_MIGRATION_ROLE",
+  "DB_MIGRATION_STATEMENT_TIMEOUT_MS",
   "DB_OWNER_ROLE",
+  "DB_POOL_MAX",
   "DB_RUNTIME_ROLE",
   "DB_RESTORE_ROLE",
+  "DB_STATEMENT_TIMEOUT_MS",
   "DEPLOYMENT_TARGET",
   "ENTERPRISE_STATE_BACKEND",
   "ENTERPRISE_AI_OUTBOX_WEBHOOK_SECRET",
@@ -548,6 +562,77 @@ function validateProductionPolicy(results, env, options) {
         "DATABASE_RESTORE_DRILL_CADENCE_DAYS"
       ],
       policy: recoveryPolicy
+    }
+  );
+
+  const databaseTimeoutPolicy = {
+    connectionTimeoutMs: positiveIntegerValue(env.DB_CONNECTION_TIMEOUT_MS ?? ""),
+    idleInTransactionSessionTimeoutMs: positiveIntegerValue(
+      env.DB_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS ?? ""
+    ),
+    idleTimeoutMs: positiveIntegerValue(env.DB_IDLE_TIMEOUT_MS ?? ""),
+    lockTimeoutMs: positiveIntegerValue(env.DB_LOCK_TIMEOUT_MS ?? ""),
+    migrationIdleInTransactionSessionTimeoutMs: positiveIntegerValue(
+      env.DB_MIGRATION_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS ?? ""
+    ),
+    migrationLockTimeoutMs: positiveIntegerValue(env.DB_MIGRATION_LOCK_TIMEOUT_MS ?? ""),
+    migrationStatementTimeoutMs: positiveIntegerValue(env.DB_MIGRATION_STATEMENT_TIMEOUT_MS ?? ""),
+    poolMax: positiveIntegerValue(env.DB_POOL_MAX ?? ""),
+    statementTimeoutMs: positiveIntegerValue(env.DB_STATEMENT_TIMEOUT_MS ?? "")
+  };
+  const invalidDatabaseTimeoutPolicy = [
+    databaseTimeoutPolicy.connectionTimeoutMs && databaseTimeoutPolicy.connectionTimeoutMs <= 10_000
+      ? undefined
+      : "DB_CONNECTION_TIMEOUT_MS",
+    databaseTimeoutPolicy.idleTimeoutMs && databaseTimeoutPolicy.idleTimeoutMs <= 60_000
+      ? undefined
+      : "DB_IDLE_TIMEOUT_MS",
+    databaseTimeoutPolicy.statementTimeoutMs && databaseTimeoutPolicy.statementTimeoutMs <= 30_000
+      ? undefined
+      : "DB_STATEMENT_TIMEOUT_MS",
+    databaseTimeoutPolicy.lockTimeoutMs && databaseTimeoutPolicy.lockTimeoutMs <= 10_000
+      ? undefined
+      : "DB_LOCK_TIMEOUT_MS",
+    databaseTimeoutPolicy.idleInTransactionSessionTimeoutMs &&
+    databaseTimeoutPolicy.idleInTransactionSessionTimeoutMs <= 120_000
+      ? undefined
+      : "DB_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS",
+    databaseTimeoutPolicy.migrationStatementTimeoutMs &&
+    databaseTimeoutPolicy.migrationStatementTimeoutMs <= 600_000
+      ? undefined
+      : "DB_MIGRATION_STATEMENT_TIMEOUT_MS",
+    databaseTimeoutPolicy.migrationLockTimeoutMs &&
+    databaseTimeoutPolicy.migrationLockTimeoutMs <= 10_000
+      ? undefined
+      : "DB_MIGRATION_LOCK_TIMEOUT_MS",
+    databaseTimeoutPolicy.migrationIdleInTransactionSessionTimeoutMs &&
+    databaseTimeoutPolicy.migrationIdleInTransactionSessionTimeoutMs <= 120_000
+      ? undefined
+      : "DB_MIGRATION_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS",
+    databaseTimeoutPolicy.poolMax && databaseTimeoutPolicy.poolMax <= 50
+      ? undefined
+      : "DB_POOL_MAX"
+  ].filter(Boolean);
+
+  pushResult(
+    results,
+    `${options.sourceName}-database-timeout-policy`,
+    `${options.sourceName} bounds runtime and migration database connection, lock, statement, and transaction timeouts`,
+    invalidDatabaseTimeoutPolicy.length === 0,
+    {
+      invalidDatabaseTimeoutPolicy,
+      keys: [
+        "DB_CONNECTION_TIMEOUT_MS",
+        "DB_IDLE_TIMEOUT_MS",
+        "DB_STATEMENT_TIMEOUT_MS",
+        "DB_LOCK_TIMEOUT_MS",
+        "DB_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS",
+        "DB_MIGRATION_STATEMENT_TIMEOUT_MS",
+        "DB_MIGRATION_LOCK_TIMEOUT_MS",
+        "DB_MIGRATION_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS",
+        "DB_POOL_MAX"
+      ],
+      policy: databaseTimeoutPolicy
     }
   );
 

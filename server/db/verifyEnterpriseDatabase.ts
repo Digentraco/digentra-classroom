@@ -362,6 +362,14 @@ async function checkMigrationRunnerFailureSafetyContract(): Promise<ReadinessChe
   const requiredRunnerFragments = [
     "pg_advisory_lock(hashtext($1))",
     "pg_advisory_unlock(hashtext($1))",
+    "applyMigrationSessionGuards",
+    "set_config('lock_timeout'",
+    "set_config('idle_in_transaction_session_timeout'",
+    "set_config('statement_timeout'",
+    "set_config('search_path'",
+    "DB_MIGRATION_LOCK_TIMEOUT_MS",
+    "DB_MIGRATION_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS",
+    "DB_MIGRATION_STATEMENT_TIMEOUT_MS",
     "dirty BOOLEAN NOT NULL DEFAULT false",
     "ADD COLUMN IF NOT EXISTS dirty BOOLEAN NOT NULL DEFAULT false",
     "dirtyMigrationNames",
@@ -375,6 +383,10 @@ async function checkMigrationRunnerFailureSafetyContract(): Promise<ReadinessChe
   ];
   const requiredRunbookFragments = [
     "advisory lock",
+    "lock timeout",
+    "idle-in-transaction timeout",
+    "migration statement timeout",
+    "search path",
     "dirty migration",
     "dirty=true",
     "dirty=false",
@@ -398,7 +410,11 @@ async function checkMigrationRunnerFailureSafetyContract(): Promise<ReadinessChe
     advisoryLock: true,
     dirtyStateTracking: true,
     failClosedDirtyHistory: true,
-    failClosedUnknownHistory: true
+    failClosedUnknownHistory: true,
+    idleInTransactionTimeout: "DB_MIGRATION_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS",
+    lockTimeout: "DB_MIGRATION_LOCK_TIMEOUT_MS",
+    searchPath: "public",
+    statementTimeout: "DB_MIGRATION_STATEMENT_TIMEOUT_MS"
   });
 }
 

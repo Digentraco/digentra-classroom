@@ -34,6 +34,8 @@ export interface RuntimeDatabaseReadinessEvidence {
   runtime: {
     applicationName: string | null;
     databaseName: string;
+    idleInTransactionSessionTimeout: string;
+    lockTimeout: string;
     statementTimeout: string;
     userName: string;
   };
@@ -83,6 +85,8 @@ export async function buildRuntimeDatabaseReadinessEvidence(
   const runtime = await client.query<{
     applicationName: string | null;
     databaseName: string;
+    idleInTransactionSessionTimeout: string;
+    lockTimeout: string;
     statementTimeout: string;
     userName: string;
   }>(
@@ -90,6 +94,8 @@ export async function buildRuntimeDatabaseReadinessEvidence(
       SELECT
         current_database() AS "databaseName",
         current_user AS "userName",
+        current_setting('lock_timeout') AS "lockTimeout",
+        current_setting('idle_in_transaction_session_timeout') AS "idleInTransactionSessionTimeout",
         current_setting('statement_timeout') AS "statementTimeout",
         NULLIF(current_setting('application_name', true), '') AS "applicationName"
     `
@@ -181,6 +187,8 @@ export async function buildRuntimeDatabaseReadinessEvidence(
     runtime: {
       applicationName: runtimeRow?.applicationName ?? null,
       databaseName: runtimeRow?.databaseName ?? "",
+      idleInTransactionSessionTimeout: runtimeRow?.idleInTransactionSessionTimeout ?? "",
+      lockTimeout: runtimeRow?.lockTimeout ?? "",
       statementTimeout: runtimeRow?.statementTimeout ?? "",
       userName: runtimeRow?.userName ?? ""
     }
@@ -195,6 +203,10 @@ export function evaluateRuntimeDatabaseReadinessEvidence(
     evidence.runtime.userName ? undefined : "missing-database-user",
     settingIsDisabled(evidence.runtime.statementTimeout)
       ? "statement-timeout-disabled"
+      : undefined,
+    settingIsDisabled(evidence.runtime.lockTimeout) ? "lock-timeout-disabled" : undefined,
+    settingIsDisabled(evidence.runtime.idleInTransactionSessionTimeout)
+      ? "idle-in-transaction-timeout-disabled"
       : undefined,
     evidence.migrations.appliedCount >= evidence.migrations.expectedCount
       ? undefined
