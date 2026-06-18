@@ -59,6 +59,12 @@ const baseChecks = [
     title: "Enterprise AI provider timeout, circuit-breaker, and redaction"
   },
   {
+    command: ["run", "verify:enterprise-ai-provider-observability"],
+    name: "enterprise-ai-provider-observability",
+    required: true,
+    title: "Enterprise AI provider SLA, cost anomaly, and model rollback controls"
+  },
+  {
     command: ["run", "verify:enterprise-provider-credential-rotation"],
     name: "enterprise-provider-credential-rotation",
     required: true,

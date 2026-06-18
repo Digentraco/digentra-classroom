@@ -65,6 +65,51 @@ export interface EnterpriseAiBudgetSummary {
   periodStart: string;
 }
 
+export type EnterpriseAiProviderSlaStatus = "on_track" | "degraded" | "breached" | "insufficient_data";
+
+export interface EnterpriseAiProviderSlaMetric {
+  averageCostCents: number;
+  averageLatencyMs: number;
+  completedJobs: number;
+  failedJobs: number;
+  failureRate: number;
+  failureRateThreshold: number;
+  jobCount: number;
+  latencySlaMs: number;
+  minimumSampleSize: number;
+  modelId: string;
+  modality: EnterpriseAiJobModality;
+  p95LatencyMs: number;
+  providerKey: EnterpriseAiProviderKey;
+  status: EnterpriseAiProviderSlaStatus;
+  succeededJobs: number;
+  totalCostCents: number;
+  windowHours: number;
+}
+
+export interface EnterpriseAiCostAnomaly {
+  actualCostCents: number;
+  detectedAt: string;
+  expectedCostCents: number;
+  jobId: string;
+  modelId: string;
+  modality: EnterpriseAiJobModality;
+  providerKey: EnterpriseAiProviderKey;
+  ratio: number;
+  recommendedAction: string;
+  severity: "warning" | "critical";
+}
+
+export interface EnterpriseAiProviderObservabilityReport {
+  costAnomalies: EnterpriseAiCostAnomaly[];
+  generatedAt: string;
+  periodEnd: string;
+  periodStart: string;
+  recommendations: string[];
+  slaMetrics: EnterpriseAiProviderSlaMetric[];
+  windowHours: number;
+}
+
 export type EnterpriseMediaAssetStorageProvider = "r2" | "s3" | "local";
 export type EnterpriseMediaAssetStatus = "available" | "quarantined" | "deleted";
 
@@ -139,6 +184,28 @@ export interface UpsertEnterpriseAiModelConfigInput {
   capabilities?: Record<string, unknown>;
   safetyPolicy?: Record<string, unknown>;
   costPolicy?: Record<string, unknown>;
+}
+
+export interface RollbackEnterpriseAiModelPolicyInput {
+  capabilities?: Record<string, unknown>;
+  costPolicy?: Record<string, unknown>;
+  rollbackReason: string;
+  rollbackTicket?: string;
+  safetyPolicy?: Record<string, unknown>;
+  status?: EnterpriseAiModelConfigStatus;
+}
+
+export interface EnterpriseAiModelPolicyRollbackResult {
+  modelConfig: EnterpriseAiModelConfig;
+  rollback: {
+    modelConfigId: string;
+    previousStatus: EnterpriseAiModelConfigStatus;
+    rollbackAt: string;
+    rollbackReason: string;
+    rollbackTicket?: string;
+    rolledBackByExternalKey: string;
+    targetStatus: EnterpriseAiModelConfigStatus;
+  };
 }
 
 export interface UpsertEnterpriseAiProviderCredentialInput {

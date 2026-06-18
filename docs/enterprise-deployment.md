@@ -41,6 +41,13 @@ PostgreSQL as the authoritative system of record.
   `AI_PROVIDER_CIRCUIT_WINDOW_MS`, and `AI_PROVIDER_CIRCUIT_OPEN_MS`.
   Provider raw responses and repository failure messages are redacted before
   they are persisted in AI job metadata.
+- AI provider operations must expose the secured
+  `/api/enterprise/ai/provider-observability` path for tenant-scoped SLA,
+  latency, failure-rate, and cost-anomaly review before production traffic is
+  expanded.
+- AI model policy rollback must go through the secured
+  `/api/enterprise/ai/model-configs/:id/rollback` path so rollback reason,
+  ticket, actor, previous policy, and target policy are persisted for audit.
 
 ## Production Environment Contract
 
@@ -105,6 +112,10 @@ Production deployments must satisfy `.env.production.example`:
   timeout behavior, circuit-breaker policy, raw provider response redaction,
   repository error redaction, production env contract, and this deployment
   runbook.
+- `npm run verify:enterprise-ai-provider-observability` checks provider SLA
+  observability, cost anomaly alerts, model policy rollback controls, shared
+  web/mobile API contracts, production readiness wiring, and this deployment
+  runbook.
 - `npm run verify:cloudflare-deployment` checks `wrangler.jsonc`,
   `cloudflare/edge-router.ts`, this deployment runbook, and CI wiring.
 - `npm run verify:mobile-release` checks Expo/EAS mobile release identity,
@@ -156,3 +167,6 @@ Production deployments must satisfy `.env.production.example`:
   API versions may run at the same time during rollout.
 - Disable risky behavior through server-side policy/config first, then roll back
   code if the policy change does not restore service health.
+- For AI provider incidents, prefer model policy rollback or credential
+  disablement first when the issue is isolated to a model, provider, cost
+  policy, or safety policy.

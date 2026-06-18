@@ -28,6 +28,7 @@ const docRequiredTokens = [
   "npm run verify:enterprise-webhook-replay",
   "npm run verify:enterprise-integration-allowlist",
   "npm run verify:enterprise-ai-provider-resilience",
+  "npm run verify:enterprise-ai-provider-observability",
   "npm run verify:enterprise-provider-credential-rotation",
   "npm run verify:enterprise-idempotency-keys",
   "npm run verify:enterprise-database-completion",
@@ -50,6 +51,9 @@ const docRequiredTokens = [
   "OWASP Top 10 for Large Language Model Applications 2025",
   "LLM01:2025 - Prompt Injection",
   "LLM10:2025 - Unbounded Consumption",
+  "OWASP Top 10 for Agentic Applications 2026",
+  "ASI01:2026 - Agent Goal Hijack",
+  "ASI10:2026 - Rogue Agents",
   "OWASP Top 10 CI/CD Security Risks",
   "CICD-SEC-1 - Insufficient Flow Control Mechanisms",
   "CICD-SEC-10 - Insufficient Logging and Visibility",
@@ -59,6 +63,9 @@ const docRequiredTokens = [
   "Backend and AI operations",
   "Backend integration allowlist",
   "Backend provider resilience",
+  "Backend provider observability",
+  "cost anomaly alerts",
+  "model policy rollback",
   "Web frontend",
   "Mobile",
   "Cloudflare production",
@@ -86,6 +93,10 @@ const packageRequiredScripts = new Map([
   [
     "verify:enterprise-ai-provider-resilience",
     "node scripts/verify/enterprise-ai-provider-resilience-contract.mjs"
+  ],
+  [
+    "verify:enterprise-ai-provider-observability",
+    "node scripts/verify/enterprise-ai-provider-observability-contract.mjs"
   ],
   [
     "verify:enterprise-provider-credential-rotation",
@@ -234,6 +245,19 @@ async function main() {
     Boolean(
       readiness?.includes("verify:enterprise-ai-provider-resilience") &&
         readiness.includes("enterprise-ai-provider-resilience")
+    ),
+    {
+      path: readinessPath
+    }
+  );
+
+  pushResult(
+    results,
+    "production-readiness-requires-provider-observability",
+    "Production readiness gate runs the AI provider observability contract",
+    Boolean(
+      readiness?.includes("verify:enterprise-ai-provider-observability") &&
+        readiness.includes("enterprise-ai-provider-observability")
     ),
     {
       path: readinessPath

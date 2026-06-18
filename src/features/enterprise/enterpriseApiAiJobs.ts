@@ -9,6 +9,8 @@ import type {
   EnterpriseAiJob,
   EnterpriseAiJobModality,
   EnterpriseAiModelConfig,
+  EnterpriseAiModelPolicyRollbackResult,
+  EnterpriseAiProviderObservabilityReport,
   EnterpriseAiProviderCredential,
   EnterpriseAiProviderKey,
   EnterpriseMediaAssetAccess,
@@ -16,6 +18,7 @@ import type {
   EnterpriseMediaAsset,
   EnterpriseOutboxEvent,
   EnterpriseOutboxEventStatus,
+  RollbackEnterpriseAiModelPolicyInput,
   SubmitEnterpriseAiJobInput,
   SubmitEnterpriseAiJobResult,
   UpsertEnterpriseAiModelConfigInput,
@@ -107,6 +110,23 @@ export async function upsertEnterpriseAiModelConfig(
   return parseEnterpriseResponse<EnterpriseAiModelConfig>(response, "modelConfig");
 }
 
+export async function rollbackEnterpriseAiModelPolicy(
+  modelConfigId: string,
+  input: RollbackEnterpriseAiModelPolicyInput
+): Promise<EnterpriseAiModelPolicyRollbackResult> {
+  const baseUrl = assertEnterpriseAiApiBaseUrl();
+  const response = await enterpriseFetch(
+    `${baseUrl}/api/enterprise/ai/model-configs/${encodeURIComponent(modelConfigId)}/rollback`,
+    {
+      method: "POST",
+      headers: enterpriseHeaders(true),
+      body: JSON.stringify(input)
+    }
+  );
+
+  return parseEnterpriseResponse<EnterpriseAiModelPolicyRollbackResult>(response, "result");
+}
+
 export async function listEnterpriseAiProviderCredentials(): Promise<EnterpriseAiProviderCredential[]> {
   const baseUrl = assertEnterpriseAiApiBaseUrl();
   const response = await enterpriseFetch(`${baseUrl}/api/enterprise/ai/provider-credentials`, {
@@ -136,6 +156,21 @@ export async function getEnterpriseAiBudgetSummary(): Promise<EnterpriseAiBudget
   });
 
   return parseEnterpriseResponse<EnterpriseAiBudgetSummary>(response, "budget");
+}
+
+export async function getEnterpriseAiProviderObservability(input: {
+  windowHours?: number;
+} = {}): Promise<EnterpriseAiProviderObservabilityReport> {
+  const baseUrl = assertEnterpriseAiApiBaseUrl();
+  const queryString = buildQueryString({ windowHours: input.windowHours });
+  const response = await enterpriseFetch(
+    `${baseUrl}/api/enterprise/ai/provider-observability${queryString ? `?${queryString}` : ""}`,
+    {
+      headers: enterpriseHeaders()
+    }
+  );
+
+  return parseEnterpriseResponse<EnterpriseAiProviderObservabilityReport>(response, "observability");
 }
 
 export async function listEnterpriseAiPolicyDecisions(input: {

@@ -14,15 +14,19 @@ import type {
   EnterpriseAiBudgetSummary,
   EnterpriseAiJob,
   EnterpriseAiModelConfig,
+  EnterpriseAiModelPolicyRollbackResult,
+  EnterpriseAiProviderObservabilityReport,
   EnterpriseAiProviderCredential,
   EnterpriseMediaAsset,
   EnterpriseOutboxEvent,
   EnterpriseWebhookEvent,
+  RollbackEnterpriseAiModelPolicyInput,
   ProcessEnterpriseAiWebhookResult,
   UpsertEnterpriseAiModelConfigInput,
   UpsertEnterpriseAiProviderCredentialInput,
   SubmitEnterpriseAiJobInput
 } from "../../src/features/enterprise/enterpriseAiJobs";
+import { buildEnterpriseAiProviderObservabilityReport } from "./aiProviderObservability";
 
 type JsonMap = Record<string, unknown>;
 
@@ -229,6 +233,17 @@ export interface RecordAiOutboxDispatchFailureInput {
 
 export interface RetryAiOutboxEventInput {
   outboxEventId: string;
+  tenantExternalKey: string;
+}
+
+export interface GetAiProviderObservabilityReportInput {
+  tenantExternalKey: string;
+  windowHours?: number;
+}
+
+export interface RollbackAiModelPolicyRepositoryInput extends RollbackEnterpriseAiModelPolicyInput {
+  actorExternalKey: string;
+  modelConfigId: string;
   tenantExternalKey: string;
 }
 
@@ -592,6 +607,37 @@ async function readAiModelConfig(
       LIMIT 1
     `,
     [tenantId, input.providerKey, input.modelId, input.modality]
+  );
+  const row = result.rows[0];
+
+  if (!row) {
+    throw new EnterpriseRepositoryError(404, "Enterprise AI model config was not found.");
+  }
+
+  return mapAiModelConfigRow(row);
+}
+
+async function readTenantAiModelConfigById(input: {
+  client: PoolClient;
+  forUpdate?: boolean;
+  modelConfigId: string;
+  tenantExternalKey: string;
+  tenantId: string;
+}): Promise<EnterpriseAiModelConfig> {
+  const result = await input.client.query<AiModelConfigRow>(
+    `
+      SELECT configs.id, $2::text AS tenant_external_key,
+        configs.provider_key, configs.model_id, configs.display_name,
+        configs.modality, configs.status, configs.capabilities,
+        configs.safety_policy, configs.cost_policy,
+        configs.created_at, configs.updated_at
+      FROM enterprise_ai_model_configs configs
+      WHERE configs.tenant_id = $1
+        AND configs.id = $3
+      LIMIT 1
+      ${input.forUpdate ? "FOR UPDATE" : ""}
+    `,
+    [input.tenantId, input.tenantExternalKey, input.modelConfigId]
   );
   const row = result.rows[0];
 
@@ -1511,6 +1557,144 @@ export async function upsertEnterpriseAiModelConfig(
     });
 
     return readAiModelConfig(client, tenant.id, input);
+  }, getPostgresPool());
+}
+
+export async function getAiProviderObservabilityReport(
+  input: GetAiProviderObservabilityReportInput
+): Promise<EnterpriseAiProviderObservabilityReport> {
+  return withPostgresTransaction(async (client) => {
+    const tenant = await resolveTenant(client, input.tenantExternalKey);
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenant.id]);
+    const windowHours = Math.min(Math.max(Math.trunc(input.windowHours ?? 24), 1), 720);
+    const jobsResult = await client.query<AiJobRow>(
+      `
+        SELECT jobs.id, tenants.external_key AS tenant_external_key,
+          requesters.external_key AS requested_by_external_key,
+          jobs.provider_key, jobs.model_id, jobs.status,
+          jobs.external_request_id, jobs.external_gateway_request_id,
+          jobs.prompt_hash, jobs.input, jobs.output, jobs.error_message,
+          jobs.cost_cents, jobs.latency_ms, jobs.metadata,
+          jobs.created_at, jobs.updated_at, jobs.completed_at
+        FROM enterprise_ai_generation_jobs jobs
+        JOIN enterprise_tenants tenants ON tenants.id = jobs.tenant_id
+        LEFT JOIN enterprise_users requesters ON requesters.id = jobs.requested_by_user_id
+        WHERE jobs.tenant_id = $1
+          AND jobs.created_at >= now() - ($2::int * interval '1 hour')
+        ORDER BY jobs.created_at DESC
+        LIMIT 2000
+      `,
+      [tenant.id, windowHours]
+    );
+    const configsResult = await client.query<AiModelConfigRow>(
+      `
+        SELECT configs.id, tenants.external_key AS tenant_external_key,
+          configs.provider_key, configs.model_id, configs.display_name,
+          configs.modality, configs.status, configs.capabilities,
+          configs.safety_policy, configs.cost_policy,
+          configs.created_at, configs.updated_at
+        FROM enterprise_ai_model_configs configs
+        LEFT JOIN enterprise_tenants tenants ON tenants.id = configs.tenant_id
+        WHERE configs.tenant_id = $1 OR configs.tenant_id IS NULL
+      `,
+      [tenant.id]
+    );
+    const now = new Date();
+    const periodEnd = now.toISOString();
+    const periodStart = new Date(now.getTime() - windowHours * 60 * 60 * 1000).toISOString();
+
+    return buildEnterpriseAiProviderObservabilityReport({
+      jobs: jobsResult.rows.map(mapAiJobRow),
+      modelConfigs: configsResult.rows.map(mapAiModelConfigRow),
+      periodEnd,
+      periodStart,
+      windowHours
+    });
+  }, getPostgresPool());
+}
+
+export async function rollbackEnterpriseAiModelConfigPolicy(
+  input: RollbackAiModelPolicyRepositoryInput
+): Promise<EnterpriseAiModelPolicyRollbackResult> {
+  const rollbackReason = input.rollbackReason.trim();
+
+  if (!rollbackReason) {
+    throw new EnterpriseRepositoryError(400, "Enterprise AI model policy rollback reason is required.");
+  }
+
+  return withPostgresTransaction(async (client) => {
+    const tenant = await resolveTenant(client, input.tenantExternalKey);
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenant.id]);
+    const current = await readTenantAiModelConfigById({
+      client,
+      forUpdate: true,
+      modelConfigId: input.modelConfigId,
+      tenantExternalKey: tenant.externalKey,
+      tenantId: tenant.id
+    });
+    const rollbackAt = new Date().toISOString();
+    const targetStatus = input.status ?? current.status;
+    const rollbackMetadata = {
+      modelConfigId: current.id,
+      previousStatus: current.status,
+      rollbackAt,
+      rollbackReason,
+      rollbackTicket: input.rollbackTicket?.trim() || undefined,
+      rolledBackByExternalKey: input.actorExternalKey,
+      targetStatus
+    };
+    const capabilities = {
+      ...(input.capabilities ?? current.capabilities),
+      modelPolicyRollback: {
+        ...rollbackMetadata,
+        previousCapabilities: current.capabilities
+      }
+    };
+    const safetyPolicy = {
+      ...(input.safetyPolicy ?? current.safetyPolicy),
+      modelPolicyRollback: {
+        ...rollbackMetadata,
+        previousSafetyPolicy: current.safetyPolicy
+      }
+    };
+    const costPolicy = {
+      ...(input.costPolicy ?? current.costPolicy),
+      modelPolicyRollback: {
+        ...rollbackMetadata,
+        previousCostPolicy: current.costPolicy
+      }
+    };
+
+    await client.query(
+      `
+        UPDATE enterprise_ai_model_configs
+        SET status = $3,
+          capabilities = $4::jsonb,
+          safety_policy = $5::jsonb,
+          cost_policy = $6::jsonb,
+          updated_at = now()
+        WHERE tenant_id = $1
+          AND id = $2
+      `,
+      [
+        tenant.id,
+        current.id,
+        targetStatus,
+        capabilities,
+        safetyPolicy,
+        costPolicy
+      ]
+    );
+
+    return {
+      modelConfig: await readTenantAiModelConfigById({
+        client,
+        modelConfigId: current.id,
+        tenantExternalKey: tenant.externalKey,
+        tenantId: tenant.id
+      }),
+      rollback: rollbackMetadata
+    };
   }, getPostgresPool());
 }
 

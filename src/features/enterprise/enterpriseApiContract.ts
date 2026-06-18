@@ -148,6 +148,14 @@ export const ENTERPRISE_API_ENDPOINTS = [
   },
   {
     "clientReferenceCount": 1,
+    "method": "POST",
+    "operationId": "postApiEnterpriseAiModelConfigsByIdRollback",
+    "path": "/api/enterprise/ai/model-configs/:id/rollback",
+    "source": "server/api/enterpriseAiRoutes.ts",
+    "tag": "AI Operations"
+  },
+  {
+    "clientReferenceCount": 1,
     "method": "GET",
     "operationId": "getApiEnterpriseAiOutboxEvents",
     "path": "/api/enterprise/ai/outbox-events",
@@ -191,6 +199,14 @@ export const ENTERPRISE_API_ENDPOINTS = [
     "method": "PUT",
     "operationId": "putApiEnterpriseAiProviderCredentials",
     "path": "/api/enterprise/ai/provider-credentials",
+    "source": "server/api/enterpriseAiRoutes.ts",
+    "tag": "AI Operations"
+  },
+  {
+    "clientReferenceCount": 1,
+    "method": "GET",
+    "operationId": "getApiEnterpriseAiProviderObservability",
+    "path": "/api/enterprise/ai/provider-observability",
     "source": "server/api/enterpriseAiRoutes.ts",
     "tag": "AI Operations"
   },

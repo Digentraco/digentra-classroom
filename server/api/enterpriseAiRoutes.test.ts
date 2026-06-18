@@ -1,7 +1,9 @@
 import type { Express, Request, Response } from "express";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  getAiProviderObservabilityReport,
   processFalAiWebhook,
+  rollbackEnterpriseAiModelConfigPolicy,
   upsertEnterpriseAiProviderCredential
 } from "../ai/aiJobRepository";
 import { submitEnterpriseAiGenerationJob } from "../ai/aiJobPipeline";
@@ -12,6 +14,7 @@ import {
   failEnterpriseIdempotencyKey
 } from "../enterprise/enterpriseApiIdempotency";
 import { EnterpriseRepositoryError } from "../enterprise/enterpriseErrors";
+import { getEnterpriseSnapshot } from "../enterprise/enterpriseRepository";
 import { registerEnterpriseAiRoutes } from "./enterpriseAiRoutes";
 import type { EnterpriseRouteErrorPayload } from "./enterpriseRouteUtils";
 
@@ -20,6 +23,7 @@ const aiJobRepositoryMocks = vi.hoisted(() => ({
   getAiBudgetSummary: vi.fn(),
   getAiGenerationJob: vi.fn(),
   getAiMediaAsset: vi.fn(),
+  getAiProviderObservabilityReport: vi.fn(),
   listAiGenerationJobs: vi.fn(),
   listAiMediaAssets: vi.fn(),
   listAiModelConfigs: vi.fn(),
@@ -28,6 +32,7 @@ const aiJobRepositoryMocks = vi.hoisted(() => ({
   processFalAiWebhook: vi.fn(),
   quarantineAiMediaAsset: vi.fn(),
   retryAiOutboxEvent: vi.fn(),
+  rollbackEnterpriseAiModelConfigPolicy: vi.fn(),
   upsertEnterpriseAiModelConfig: vi.fn(),
   upsertEnterpriseAiProviderCredential: vi.fn()
 }));
@@ -113,6 +118,28 @@ function createRegisteredPostHandler(routePath: string): RouteHandler {
   return handler;
 }
 
+function createRegisteredGetHandler(routePath: string): RouteHandler {
+  const handlers = new Map<string, RouteHandler>();
+  const app = {
+    delete: vi.fn(),
+    get: vi.fn((path: string, routeHandler: RouteHandler) => {
+      handlers.set(path, routeHandler);
+    }),
+    post: vi.fn(),
+    put: vi.fn()
+  } as unknown as Express;
+
+  registerEnterpriseAiRoutes(app);
+
+  const handler = handlers.get(routePath);
+
+  if (!handler) {
+    throw new Error(`${routePath} route was not registered.`);
+  }
+
+  return handler;
+}
+
 function createRegisteredPutHandler(routePath: string): RouteHandler {
   const handlers = new Map<string, RouteHandler>();
   const app = {
@@ -138,6 +165,8 @@ function createRegisteredPutHandler(routePath: string): RouteHandler {
 function createMockRequest(input: {
   body?: unknown;
   headers?: Record<string, string | undefined>;
+  params?: Record<string, string>;
+  query?: Record<string, unknown>;
 }) {
   const headers = new Map(
     Object.entries(input.headers ?? {}).map(([key, value]) => [key.toLowerCase(), value])
@@ -148,8 +177,8 @@ function createMockRequest(input: {
     header(name: string) {
       return headers.get(name.toLowerCase());
     },
-    params: {},
-    query: {}
+    params: input.params ?? {},
+    query: input.query ?? {}
   } as unknown as Request;
 }
 
@@ -180,8 +209,43 @@ function errorPayloadFrom(json: ReturnType<typeof vi.fn>): EnterpriseRouteErrorP
 describe("enterprise AI routes", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(getEnterpriseSnapshot).mockResolvedValue({} as never);
     vi.mocked(processFalAiWebhook).mockResolvedValue({
       event: { status: "completed" }
+    } as never);
+    vi.mocked(getAiProviderObservabilityReport).mockResolvedValue({
+      costAnomalies: [],
+      generatedAt: "2026-06-18T12:00:00.000Z",
+      periodEnd: "2026-06-18T12:00:00.000Z",
+      periodStart: "2026-06-17T12:00:00.000Z",
+      recommendations: [],
+      slaMetrics: [],
+      windowHours: 24
+    } as never);
+    vi.mocked(rollbackEnterpriseAiModelConfigPolicy).mockResolvedValue({
+      modelConfig: {
+        capabilities: {},
+        costPolicy: {},
+        createdAt: "2026-06-18T00:00:00.000Z",
+        displayName: "GPT 5.4",
+        id: "model_config_1",
+        modality: "text",
+        modelId: "gpt-5.4",
+        providerKey: "openai",
+        safetyPolicy: {},
+        status: "sandbox",
+        tenantId: "tenant_prod",
+        updatedAt: "2026-06-18T12:00:00.000Z"
+      },
+      rollback: {
+        modelConfigId: "model_config_1",
+        previousStatus: "approved",
+        rollbackAt: "2026-06-18T12:00:00.000Z",
+        rollbackReason: "Cost anomaly rollback.",
+        rollbackTicket: "AI-123",
+        rolledBackByExternalKey: "security_admin",
+        targetStatus: "sandbox"
+      }
     } as never);
     vi.mocked(claimEnterpriseIdempotencyKey).mockResolvedValue({
       recordId: "idem_1",
@@ -259,6 +323,90 @@ describe("enterprise AI routes", () => {
         success: true,
         providerCredential: expect.objectContaining({
           rotatedFromCredentialId: rotateFromCredentialId
+        })
+      })
+    );
+  });
+
+  it("returns provider SLA observability with security scope", async () => {
+    const handler = createRegisteredGetHandler("/api/enterprise/ai/provider-observability");
+    vi.mocked(authMocks.getEnterpriseActorWithPermission).mockReturnValue({
+      id: "security_admin",
+      tenantId: "tenant_prod"
+    } as never);
+    const request = createMockRequest({
+      query: {
+        windowHours: "48"
+      }
+    });
+    const { json, response, status } = createMockResponse(request);
+
+    await handler(request, response);
+
+    expect(status).not.toHaveBeenCalled();
+    expect(authMocks.getEnterpriseActorWithPermission).toHaveBeenCalledWith(
+      expect.anything(),
+      request,
+      "security.manage"
+    );
+    expect(getAiProviderObservabilityReport).toHaveBeenCalledWith({
+      tenantExternalKey: "tenant_prod",
+      windowHours: 48
+    });
+    expect(json).toHaveBeenCalledWith(
+      expect.objectContaining({
+        success: true,
+        observability: expect.objectContaining({
+          windowHours: 24
+        })
+      })
+    );
+  });
+
+  it("passes model policy rollback requests with actor and tenant scope", async () => {
+    const handler = createRegisteredPostHandler("/api/enterprise/ai/model-configs/:id/rollback");
+    vi.mocked(authMocks.getEnterpriseActorWithPermission).mockReturnValue({
+      id: "security_admin",
+      tenantId: "tenant_prod"
+    } as never);
+    const request = createMockRequest({
+      body: {
+        rollbackReason: "Cost anomaly rollback.",
+        rollbackTicket: "AI-123",
+        status: "sandbox",
+        costPolicy: {
+          estimatedCostCents: 100
+        }
+      },
+      params: {
+        id: "model_config_1"
+      }
+    });
+    const { json, response, status } = createMockResponse(request);
+
+    await handler(request, response);
+
+    expect(status).not.toHaveBeenCalled();
+    expect(rollbackEnterpriseAiModelConfigPolicy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        actorExternalKey: "security_admin",
+        costPolicy: {
+          estimatedCostCents: 100
+        },
+        modelConfigId: "model_config_1",
+        rollbackReason: "Cost anomaly rollback.",
+        rollbackTicket: "AI-123",
+        status: "sandbox",
+        tenantExternalKey: "tenant_prod"
+      })
+    );
+    expect(json).toHaveBeenCalledWith(
+      expect.objectContaining({
+        success: true,
+        result: expect.objectContaining({
+          rollback: expect.objectContaining({
+            modelConfigId: "model_config_1"
+          })
         })
       })
     );

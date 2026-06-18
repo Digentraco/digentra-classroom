@@ -1,0 +1,298 @@
+import fs from "node:fs/promises";
+import path from "node:path";
+
+const rootDir = process.cwd();
+const reportPath = path.join(rootDir, "work", "enterprise-ai-provider-observability-report.json");
+
+const sourceContracts = [
+  {
+    file: "server/ai/aiProviderObservability.ts",
+    title: "AI provider SLA and cost observability is computed from ledger data",
+    checks: [
+      {
+        name: "provider-observability-sla-metrics",
+        tokens: [
+          "buildEnterpriseAiProviderObservabilityReport",
+          "providerLatencySlaMs",
+          "providerFailureRateThreshold",
+          "providerMinimumSampleSize",
+          "status: slaStatus"
+        ]
+      },
+      {
+        name: "provider-observability-cost-anomaly-alerts",
+        tokens: [
+          "costAnomalyMultiplier",
+          "expectedCostCentsForJob",
+          "costAnomalyForJob",
+          "recommendedAction",
+          "severity: ratio >= input.policy.costAnomalyMultiplier * 2 ? \"critical\" : \"warning\""
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/ai/aiJobRepository.ts",
+    title: "AI job repository exposes observability and rollback controls",
+    checks: [
+      {
+        name: "repository-provider-observability",
+        tokens: [
+          "getAiProviderObservabilityReport",
+          "buildEnterpriseAiProviderObservabilityReport",
+          "jobs.created_at >= now() - ($2::int * interval '1 hour')",
+          "LIMIT 2000"
+        ]
+      },
+      {
+        name: "repository-model-policy-rollback",
+        tokens: [
+          "rollbackEnterpriseAiModelConfigPolicy",
+          "readTenantAiModelConfigById",
+          "FOR UPDATE",
+          "modelPolicyRollback",
+          "rolledBackByExternalKey"
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/api/enterpriseAiRoutes.ts",
+    title: "Enterprise AI routes expose secured observability and rollback endpoints",
+    checks: [
+      {
+        name: "route-provider-observability",
+        tokens: [
+          "\"/api/enterprise/ai/provider-observability\"",
+          "aiProviderObservabilityQuerySchema",
+          "getEnterpriseActorWithPermission(snapshot, request, \"security.manage\")",
+          "getAiProviderObservabilityReport"
+        ]
+      },
+      {
+        name: "route-model-policy-rollback",
+        tokens: [
+          "\"/api/enterprise/ai/model-configs/:id/rollback\"",
+          "aiModelPolicyRollbackSchema",
+          "rollbackEnterpriseAiModelConfigPolicy",
+          "actorExternalKey: actor.id"
+        ]
+      }
+    ]
+  },
+  {
+    file: "src/features/enterprise/enterpriseAiJobs.ts",
+    title: "Shared enterprise AI types include observability and rollback contracts",
+    checks: [
+      {
+        name: "shared-observability-types",
+        tokens: [
+          "EnterpriseAiProviderObservabilityReport",
+          "EnterpriseAiProviderSlaMetric",
+          "EnterpriseAiCostAnomaly",
+          "EnterpriseAiModelPolicyRollbackResult"
+        ]
+      }
+    ]
+  },
+  {
+    file: "src/features/enterprise/enterpriseApiAiJobs.ts",
+    title: "Web and mobile API client can call observability and rollback endpoints",
+    checks: [
+      {
+        name: "client-observability-and-rollback",
+        tokens: [
+          "getEnterpriseAiProviderObservability",
+          "rollbackEnterpriseAiModelPolicy",
+          "/api/enterprise/ai/provider-observability",
+          "/api/enterprise/ai/model-configs/${encodeURIComponent(modelConfigId)}/rollback"
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/ai/aiProviderObservability.test.ts",
+    title: "Provider observability calculation is unit tested",
+    checks: [
+      {
+        name: "provider-observability-unit-tests",
+        tokens: [
+          "detects provider SLA breaches and cost anomalies from the AI job ledger",
+          "marks small samples as insufficient data without raising SLA breach",
+          "severity: \"critical\""
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/api/enterpriseAiRoutes.test.ts",
+    title: "Provider observability and rollback route wiring is unit tested",
+    checks: [
+      {
+        name: "provider-observability-route-tests",
+        tokens: [
+          "returns provider SLA observability with security scope",
+          "passes model policy rollback requests with actor and tenant scope",
+          "rollbackEnterpriseAiModelConfigPolicy"
+        ]
+      }
+    ]
+  },
+  {
+    file: "docs/enterprise-security-baseline.md",
+    title: "Security baseline records provider observability controls",
+    checks: [
+      {
+        name: "baseline-records-provider-observability",
+        tokens: [
+          "Backend provider observability",
+          "provider SLA observability",
+          "cost anomaly alerts",
+          "model policy rollback"
+        ]
+      }
+    ]
+  },
+  {
+    file: "docs/enterprise-deployment.md",
+    title: "Deployment runbook documents provider observability controls",
+    checks: [
+      {
+        name: "deployment-doc-records-provider-observability",
+        tokens: [
+          "verify:enterprise-ai-provider-observability",
+          "/api/enterprise/ai/provider-observability",
+          "/api/enterprise/ai/model-configs/:id/rollback"
+        ]
+      }
+    ]
+  }
+];
+
+const packageScripts = new Map([
+  [
+    "verify:enterprise-ai-provider-observability",
+    "node scripts/verify/enterprise-ai-provider-observability-contract.mjs"
+  ]
+]);
+
+function missingTokens(contents, tokens) {
+  return tokens.filter((token) => !contents.includes(token));
+}
+
+function pushResult(results, name, title, passed, details = {}) {
+  results.push({
+    details,
+    name,
+    status: passed ? "passed" : "failed",
+    title
+  });
+}
+
+async function readText(filePath) {
+  try {
+    return await fs.readFile(filePath, "utf8");
+  } catch (error) {
+    if (error && error.code === "ENOENT") {
+      return undefined;
+    }
+
+    throw error;
+  }
+}
+
+async function main() {
+  await fs.mkdir(path.dirname(reportPath), { recursive: true });
+
+  const results = [];
+
+  for (const contract of sourceContracts) {
+    const absolutePath = path.join(rootDir, contract.file);
+    const contents = await readText(absolutePath);
+
+    pushResult(results, `${contract.file}:exists`, `${contract.title} file exists`, Boolean(contents), {
+      path: absolutePath
+    });
+
+    if (!contents) {
+      continue;
+    }
+
+    for (const check of contract.checks) {
+      const missing = missingTokens(contents, check.tokens);
+
+      pushResult(results, check.name, `${contract.title}: ${check.name}`, missing.length === 0, {
+        file: contract.file,
+        missing,
+        requiredTokens: check.tokens
+      });
+    }
+  }
+
+  const packageJson = await readText(path.join(rootDir, "package.json"));
+  const parsedPackage = packageJson ? JSON.parse(packageJson) : undefined;
+
+  for (const [scriptName, expectedCommand] of packageScripts) {
+    const actualCommand = parsedPackage?.scripts?.[scriptName];
+
+    pushResult(results, `package-script-${scriptName}`, `package.json exposes ${scriptName}`, actualCommand === expectedCommand, {
+      actualCommand,
+      expectedCommand
+    });
+  }
+
+  const readinessPath = path.join(rootDir, "scripts", "verify", "enterprise-production-readiness.mjs");
+  const readiness = await readText(readinessPath);
+
+  pushResult(
+    results,
+    "production-readiness-requires-provider-observability",
+    "Production readiness gate runs the provider observability contract",
+    Boolean(
+      readiness?.includes("verify:enterprise-ai-provider-observability") &&
+        readiness.includes("enterprise-ai-provider-observability")
+    ),
+    {
+      path: readinessPath
+    }
+  );
+
+  const failed = results.filter((result) => result.status !== "passed");
+  const report = {
+    generatedAt: new Date().toISOString(),
+    ok: failed.length === 0,
+    reportPath,
+    results,
+    summary: {
+      failed: failed.length,
+      passed: results.length - failed.length,
+      total: results.length
+    }
+  };
+
+  await fs.writeFile(reportPath, `${JSON.stringify(report, null, 2)}\n`, "utf8");
+
+  console.log(
+    JSON.stringify(
+      {
+        ok: report.ok,
+        reportPath,
+        checks: results.map((result) => ({
+          name: result.name,
+          status: result.status
+        }))
+      },
+      null,
+      2
+    )
+  );
+
+  if (!report.ok) {
+    process.exitCode = 1;
+  }
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

@@ -25,6 +25,7 @@ import {
 } from "../ai/aiOutboxHttpDelivery";
 import {
   deleteAiMediaAsset,
+  getAiProviderObservabilityReport,
   getAiBudgetSummary,
   getAiMediaAsset,
   getAiGenerationJob,
@@ -36,6 +37,7 @@ import {
   processFalAiWebhook,
   quarantineAiMediaAsset,
   retryAiOutboxEvent,
+  rollbackEnterpriseAiModelConfigPolicy,
   upsertEnterpriseAiProviderCredential,
   upsertEnterpriseAiModelConfig
 } from "../ai/aiJobRepository";
@@ -44,6 +46,7 @@ import { verifyAiWebhookSignature } from "../ai/aiWebhookSecurity";
 import type {
   EnterpriseAiJobModality,
   EnterpriseAiProviderKey,
+  RollbackEnterpriseAiModelPolicyInput,
   SubmitEnterpriseAiJobInput,
   UpsertEnterpriseAiModelConfigInput,
   UpsertEnterpriseAiProviderCredentialInput
@@ -89,6 +92,15 @@ const aiModelConfigSchema = z.object({
   costPolicy: z.record(z.string().trim().min(1).max(120), z.unknown()).optional()
 });
 
+const aiModelPolicyRollbackSchema = z.object({
+  status: z.enum(["sandbox", "approved", "disabled"]).optional(),
+  capabilities: z.record(z.string().trim().min(1).max(120), z.unknown()).optional(),
+  safetyPolicy: z.record(z.string().trim().min(1).max(120), z.unknown()).optional(),
+  costPolicy: z.record(z.string().trim().min(1).max(120), z.unknown()).optional(),
+  rollbackReason: z.string().trim().min(1).max(500),
+  rollbackTicket: z.string().trim().min(1).max(160).optional()
+});
+
 const aiProviderCredentialSchema = z.object({
   providerKey: z.enum(["openai", "fal"]),
   externalKey: z.string().trim().min(1).max(160).optional(),
@@ -120,6 +132,10 @@ const aiMediaAssetAccessQuerySchema = z.object({
 
 const aiMediaAssetLifecycleSchema = z.object({
   reason: z.string().trim().min(1).max(500).optional()
+});
+
+const aiProviderObservabilityQuerySchema = z.object({
+  windowHours: z.coerce.number().int().min(1).max(720).optional()
 });
 
 async function markIdempotencyFailure(input: {
@@ -212,6 +228,30 @@ export function registerEnterpriseAiRoutes(app: Express) {
     }
   });
 
+  app.get("/api/enterprise/ai/provider-observability", async (request: Request, response: Response) => {
+    const parsed = aiProviderObservabilityQuerySchema.safeParse(request.query ?? {});
+
+    if (!parsed.success) {
+      sendValidationError(response, parsed.error);
+      return;
+    }
+
+    try {
+      const snapshot = await getEnterpriseSnapshot();
+      const actor = getEnterpriseActorWithPermission(snapshot, request, "security.manage");
+
+      response.json({
+        success: true,
+        observability: await getAiProviderObservabilityReport({
+          tenantExternalKey: actor.tenantId,
+          windowHours: parsed.data.windowHours
+        })
+      });
+    } catch (error) {
+      sendRouteError(response, error);
+    }
+  });
+
   app.get("/api/enterprise/ai/policy-decisions", async (request: Request, response: Response) => {
     try {
       const snapshot = await getEnterpriseSnapshot();
@@ -269,6 +309,32 @@ export function registerEnterpriseAiRoutes(app: Express) {
         success: true,
         modelConfig: await upsertEnterpriseAiModelConfig({
           ...(parsed.data as UpsertEnterpriseAiModelConfigInput),
+          tenantExternalKey: actor.tenantId
+        })
+      });
+    } catch (error) {
+      sendRouteError(response, error);
+    }
+  });
+
+  app.post("/api/enterprise/ai/model-configs/:id/rollback", async (request: Request, response: Response) => {
+    const parsed = aiModelPolicyRollbackSchema.safeParse(request.body ?? {});
+
+    if (!parsed.success) {
+      sendValidationError(response, parsed.error);
+      return;
+    }
+
+    try {
+      const snapshot = await getEnterpriseSnapshot();
+      const actor = getEnterpriseActorWithPermission(snapshot, request, "security.manage");
+
+      response.json({
+        success: true,
+        result: await rollbackEnterpriseAiModelConfigPolicy({
+          ...(parsed.data as RollbackEnterpriseAiModelPolicyInput),
+          actorExternalKey: actor.id,
+          modelConfigId: routeParam(request.params.id),
           tenantExternalKey: actor.tenantId
         })
       });
