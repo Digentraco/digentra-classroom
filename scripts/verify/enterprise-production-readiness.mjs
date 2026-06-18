@@ -71,6 +71,12 @@ const baseChecks = [
     title: "Enterprise AI evaluation regression, provider failover, and incident playbooks"
   },
   {
+    command: ["run", "verify:enterprise-ai-ops-evidence-archive"],
+    name: "enterprise-ai-ops-evidence-archive",
+    required: true,
+    title: "Enterprise AI operations evidence archive"
+  },
+  {
     command: ["run", "verify:enterprise-provider-credential-rotation"],
     name: "enterprise-provider-credential-rotation",
     required: true,
@@ -152,6 +158,13 @@ const postgresChecks = [
     name: "enterprise-db-operations-evidence-archive",
     required: true,
     title: "PostgreSQL database operations evidence archive"
+  },
+  {
+    command: ["run", "db:archive-ai-ops-evidence"],
+    env: postgresCheckEnv,
+    name: "enterprise-ai-ops-evidence-archive-postgres",
+    required: true,
+    title: "PostgreSQL AI operations evidence archive"
   },
   {
     command: ["run", "smoke:enterprise-ai-provider-governance"],

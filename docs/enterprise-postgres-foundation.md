@@ -224,6 +224,14 @@ Every release candidate must produce database evidence before promotion:
   archives the latest restore drill manifest and paired backup manifest into
   `enterprise_operational_records`, where the Postgres read model exposes them
   as `continuityBackups` and `restoreDrills`.
+- `DATABASE_URL=postgres://digentra:digentra@127.0.0.1:5432/digentra_classroom npm run db:archive-ai-ops-evidence`
+  performs AI operations evidence archival by summarizing the latest AI
+  evaluation regression, provider failover, and provider observability readiness
+  reports into `enterprise_operational_records` as
+  `ai_evaluation_regression_evidence`, `ai_provider_failover_evidence`, and
+  `ai_provider_observability_evidence` rows. The payload stores bounded check
+  summaries, source report checksums, release gates, and incident-use guidance
+  without persisting raw stdout or local absolute paths.
 - `DATABASE_URL=postgres://digentra:digentra@127.0.0.1:5432/digentra_classroom DATABASE_BACKUP_URL=postgres://digentra:digentra@127.0.0.1:5432/digentra_classroom DATABASE_RESTORE_URL=postgres://digentra:digentra@127.0.0.1:5432/postgres npm run verify:enterprise:postgres`
   writes `work/enterprise-production-readiness-report.json` and proves the
   PostgreSQL profile through unit tests, static readiness, live database
@@ -340,6 +348,11 @@ The seventh migration adds AI provider governance persistence:
   fifteenth migration adds `expires_at`, and the sixteenth migration adds the
   `enterprise_api_idempotency_keys_expiry_idx` retention index for completed and
   failed idempotency records
+- AI operations evidence record types are added by the seventeenth migration,
+  and the eighteenth migration adds the
+  `enterprise_operational_records_ai_evidence_idx` no-downtime partial index for
+  procurement and incident review of AI evaluation regression, provider
+  failover, and provider observability evidence
 
 The eighth and ninth migrations add no-downtime indexes for policy lifecycle
 operations stored in `enterprise_operational_records`:

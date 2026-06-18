@@ -107,6 +107,12 @@ const databaseOperationsEvidenceScriptPath = path.join(
   "db",
   "archiveDatabaseOperationsEvidence.ts"
 );
+const aiOperationsEvidenceScriptPath = path.join(
+  rootDir,
+  "scripts",
+  "db",
+  "archiveAiOperationsEvidence.ts"
+);
 const migrationRunnerPath = path.join(rootDir, "server", "db", "migrate.ts");
 const operationalRecordsPath = path.join(
   rootDir,
@@ -152,6 +158,8 @@ const databaseOperationsRunbook = {
     databaseOperationsEvidenceScript: "scripts/db/archiveDatabaseOperationsEvidence.ts",
     apiIdempotencyPruneCommand: "npm run db:prune-idempotency",
     apiIdempotencyPruneScript: "scripts/db/pruneApiIdempotencyKeys.ts",
+    aiOperationsEvidenceCommand: "npm run db:archive-ai-ops-evidence",
+    aiOperationsEvidenceScript: "scripts/db/archiveAiOperationsEvidence.ts",
     liveCommand: "npm run db:verify:live",
     logicalBackupCommand: "npm run db:backup:encrypted",
     logicalBackupScript: "scripts/db/create-logical-backup.mjs",
@@ -159,6 +167,7 @@ const databaseOperationsRunbook = {
     logicalRestoreDrillScript: "scripts/db/run-logical-restore-drill.mjs",
     productionGateCommand: "npm run verify:enterprise:postgres",
     reports: [
+      "work/ai-operations-evidence-archive-report.json",
       "work/enterprise-database-readiness-report.json",
       "work/enterprise-production-readiness-report.json"
     ],
@@ -186,6 +195,7 @@ const databaseOperationsRunbook = {
       "enterprise-db-live",
       "enterprise-db-logical-restore-drill",
       "enterprise-db-operations-evidence-archive",
+      "enterprise-ai-ops-evidence-archive-postgres",
       "enterprise-ai-provider-governance-postgres-smoke",
       "enterprise-ai-ledger-postgres-smoke",
       "enterprise-ai-policy-preflight-postgres-smoke",
@@ -714,6 +724,103 @@ async function checkDatabaseOperationsEvidenceContract(): Promise<ReadinessCheck
   });
 }
 
+async function checkAiOperationsEvidenceContract(
+  migrations: MigrationFile[]
+): Promise<ReadinessCheck> {
+  const scripts = await readPackageScripts();
+  const combinedMigrationSql = migrations.map((migration) => migration.upSql).join("\n");
+  const [
+    archiveScriptSource,
+    postgresFoundationSource,
+    productionReadinessSource,
+    observabilitySource
+  ] = await Promise.all([
+    fs.readFile(aiOperationsEvidenceScriptPath, "utf8"),
+    fs.readFile(enterprisePostgresFoundationPath, "utf8"),
+    fs.readFile(productionReadinessPath, "utf8"),
+    fs.readFile(path.join(rootDir, "docs", "enterprise-observability.md"), "utf8")
+  ]);
+  const archiveScript = scripts["db:archive-ai-ops-evidence"] ?? "";
+  const requiredMigrationFragments = [
+    "enterprise_operational_records_record_type_check",
+    "ai_evaluation_regression_evidence",
+    "ai_provider_failover_evidence",
+    "ai_provider_observability_evidence",
+    "CREATE INDEX CONCURRENTLY IF NOT EXISTS enterprise_operational_records_ai_evidence_idx"
+  ];
+  const requiredScriptFragments = [
+    "buildAiOperationsEvidenceArchive",
+    "buildAiOperationalEvidencePayload",
+    "upsertEnterpriseOperationalRecordsToPostgres",
+    "without raw stdout or local absolute paths",
+    "ENTERPRISE_EVIDENCE_TENANT_ID",
+    "ai-operations-evidence-archive-report.json"
+  ];
+  const requiredDocFragments = [
+    "AI operations evidence archival",
+    "npm run db:archive-ai-ops-evidence",
+    "ai_evaluation_regression_evidence",
+    "ai_provider_failover_evidence",
+    "ai_provider_observability_evidence"
+  ];
+  const requiredReadinessFragments = [
+    "verify:enterprise-ai-ops-evidence-archive",
+    "enterprise-ai-ops-evidence-archive",
+    "enterprise-ai-ops-evidence-archive-postgres",
+    "db:archive-ai-ops-evidence"
+  ];
+  const missingArchiveScript = archiveScript.trim() ? [] : ["db:archive-ai-ops-evidence"];
+  const missingArchiveTerms = ["tsx", "archiveAiOperationsEvidence.ts"].filter(
+    (term) => !archiveScript.includes(term)
+  );
+  const missingMigrationFragments = requiredMigrationFragments.filter(
+    (fragment) => !combinedMigrationSql.includes(fragment)
+  );
+  const missingScriptFragments = requiredScriptFragments.filter(
+    (fragment) => !archiveScriptSource.includes(fragment)
+  );
+  const missingDocFragments = requiredDocFragments.filter(
+    (fragment) =>
+      !postgresFoundationSource.includes(fragment) && !observabilitySource.includes(fragment)
+  );
+  const missingReadinessFragments = requiredReadinessFragments.filter(
+    (fragment) => !productionReadinessSource.includes(fragment)
+  );
+
+  if (
+    missingArchiveScript.length ||
+    missingArchiveTerms.length ||
+    missingMigrationFragments.length ||
+    missingScriptFragments.length ||
+    missingDocFragments.length ||
+    missingReadinessFragments.length
+  ) {
+    return failed("ai-operations-evidence-contract", {
+      missingArchiveScript,
+      missingArchiveTerms,
+      missingDocFragments,
+      missingMigrationFragments,
+      missingReadinessFragments,
+      missingScriptFragments
+    });
+  }
+
+  return passed("ai-operations-evidence-contract", {
+    archiveCommand: databaseOperationsRunbook.evidence.aiOperationsEvidenceCommand,
+    archiveScript: databaseOperationsRunbook.evidence.aiOperationsEvidenceScript,
+    index: "enterprise_operational_records_ai_evidence_idx",
+    recordTypes: [
+      "ai_evaluation_regression_evidence",
+      "ai_provider_failover_evidence",
+      "ai_provider_observability_evidence"
+    ],
+    sourceReports: [
+      "work/enterprise-ai-eval-failover-report.json",
+      "work/enterprise-ai-provider-observability-report.json"
+    ]
+  });
+}
+
 async function checkDataGovernanceLifecycleContract(
   migrations: MigrationFile[]
 ): Promise<ReadinessCheck> {
@@ -797,6 +904,7 @@ async function checkDatabaseOperationsRunbook(
   const productionGateScript = scripts["verify:enterprise:postgres"] ?? "";
   const missingScripts = [
     databaseOperationsRunbook.evidence.apiIdempotencyPruneCommand,
+    databaseOperationsRunbook.evidence.aiOperationsEvidenceCommand,
     databaseOperationsRunbook.evidence.databaseOperationsEvidenceCommand,
     databaseOperationsRunbook.evidence.liveCommand,
     databaseOperationsRunbook.evidence.logicalBackupCommand,
@@ -856,6 +964,10 @@ async function checkDatabaseOperationsRunbook(
       databaseOperationsRunbook.evidence.apiIdempotencyPruneCommand,
     apiIdempotencyPruneScript:
       databaseOperationsRunbook.evidence.apiIdempotencyPruneScript,
+    aiOperationsEvidenceCommand:
+      databaseOperationsRunbook.evidence.aiOperationsEvidenceCommand,
+    aiOperationsEvidenceScript:
+      databaseOperationsRunbook.evidence.aiOperationsEvidenceScript,
     backupPolicy: databaseOperationsRunbook.backupPolicy,
     backupRole: databaseOperationsRunbook.evidence.backupRole,
     databaseOperationsEvidenceCommand:
@@ -1169,6 +1281,7 @@ export async function buildStaticDatabaseReadiness(): Promise<StaticDatabaseRead
       await checkLogicalBackupContract(),
       await checkLogicalRestoreDrillContract(),
       await checkDatabaseOperationsEvidenceContract(),
+      await checkAiOperationsEvidenceContract(migrations),
       await checkDataGovernanceLifecycleContract(migrations),
       await checkTransientDataRetentionContract(migrations),
       checkCriticalTenantQueryPerformanceContract(migrations),

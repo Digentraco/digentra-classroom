@@ -14,12 +14,15 @@ const requiredFiles = [
   "server/db/migrations/014_enterprise_api_idempotency_keys.sql",
   "server/db/migrations/015_api_idempotency_retention.sql",
   "server/db/migrations/016_api_idempotency_retention_index.sql",
+  "server/db/migrations/017_ai_operations_evidence_record_types.sql",
+  "server/db/migrations/018_ai_operations_evidence_index.sql",
   "server/db/production-role-bootstrap.sql",
   "server/db/verifyEnterpriseDatabase.ts",
   "server/db/verifyEnterpriseDatabase.test.ts",
   "scripts/db/create-logical-backup.mjs",
   "scripts/db/run-logical-restore-drill.mjs",
   "scripts/db/archiveDatabaseOperationsEvidence.ts",
+  "scripts/db/archiveAiOperationsEvidence.ts",
   "scripts/db/pruneApiIdempotencyKeys.ts",
   ".github/workflows/enterprise-readiness.yml",
   "docs/enterprise-postgres-foundation.md",
@@ -42,6 +45,7 @@ const sourceContracts = [
           "\"db:backup:encrypted\": \"node scripts/db/create-logical-backup.mjs --require-encryption\"",
           "\"db:restore-drill\": \"node scripts/db/run-logical-restore-drill.mjs --create-backup\"",
           "\"db:archive-ops-evidence\": \"tsx scripts/db/archiveDatabaseOperationsEvidence.ts\"",
+          "\"db:archive-ai-ops-evidence\": \"tsx scripts/db/archiveAiOperationsEvidence.ts\"",
           "\"db:prune-idempotency\": \"tsx scripts/db/pruneApiIdempotencyKeys.ts\""
         ]
       },
@@ -70,6 +74,7 @@ const sourceContracts = [
           "logical-backup-contract",
           "logical-restore-drill-contract",
           "database-operations-evidence-contract",
+          "ai-operations-evidence-contract",
           "data-governance-lifecycle-contract",
           "transient-data-retention-contract",
           "critical-tenant-query-performance-contract",
@@ -147,6 +152,7 @@ const sourceContracts = [
           "enterprise-db-live",
           "enterprise-db-logical-restore-drill",
           "enterprise-db-operations-evidence-archive",
+          "enterprise-ai-ops-evidence-archive-postgres",
           "enterprise-ui-postgres-e2e"
         ]
       }
@@ -185,6 +191,7 @@ const sourceContracts = [
           "row-level-security coverage",
           "logical backup",
           "logical restore drill",
+          "AI operations evidence archival",
           "transient data retention",
           "production role bootstrap"
         ]
@@ -258,7 +265,7 @@ async function main() {
   }
 
   const migrationFiles = await listMigrationFiles();
-  const expectedLatestMigration = "016_api_idempotency_retention_index.sql";
+  const expectedLatestMigration = "018_ai_operations_evidence_index.sql";
   const migrationNumbers = migrationFiles.map((file) => Number(file.slice(0, 3)));
   const missingMigrationNumbers = Array.from(
     { length: Math.max(...migrationNumbers, 0) },
@@ -269,7 +276,7 @@ async function main() {
     results,
     "database-migration-sequence-complete",
     "Database migrations are sequential through the latest enterprise data-plane gate",
-    migrationFiles.length >= 16 &&
+      migrationFiles.length >= 18 &&
       migrationFiles.at(-1) === expectedLatestMigration &&
       missingMigrationNumbers.length === 0,
     {

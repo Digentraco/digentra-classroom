@@ -47,3 +47,9 @@ adds `work/enterprise-production-readiness-report.json`.
 - AI safety incident runbooks must capture provider observability, run the
   evaluation regression harness, and record whether provider failover, model
   rollback, or credential disablement contained the incident.
+- AI operations evidence archival runs with `npm run db:archive-ai-ops-evidence`
+  after the AI readiness gates. It writes bounded summaries into
+  `enterprise_operational_records` as `ai_evaluation_regression_evidence`,
+  `ai_provider_failover_evidence`, and `ai_provider_observability_evidence`
+  records so procurement packets and incident reviews can cite the same
+  PostgreSQL evidence surface.

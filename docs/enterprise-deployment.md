@@ -153,6 +153,14 @@ Production deployments must satisfy `.env.production.example`:
 - `DATABASE_URL=postgres://... npm run db:archive-ops-evidence` archives the
   latest backup/restore drill manifests into PostgreSQL operational evidence
   records for trust, continuity, and procurement read models.
+- `npm run verify:enterprise-ai-ops-evidence-archive` checks that AI operations
+  evidence archival has migration coverage, safe payload construction,
+  production readiness wiring, and documentation.
+- `DATABASE_URL=postgres://... npm run db:archive-ai-ops-evidence` archives AI operations evidence
+  into PostgreSQL operational records for procurement and
+  incident review. It summarizes AI evaluation regression, provider failover,
+  and provider observability reports as bounded `enterprise_operational_records`
+  payloads with source report checksums.
 - `server/db/production-role-bootstrap.sql` is the idempotent PostgreSQL role and
   grant runbook for `DB_OWNER_ROLE`, `DB_MIGRATION_ROLE`, `DB_RUNTIME_ROLE`, and
   `DB_BACKUP_ROLE`, and `DB_RESTORE_ROLE`.

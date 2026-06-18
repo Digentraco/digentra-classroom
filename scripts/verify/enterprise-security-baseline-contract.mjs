@@ -30,12 +30,14 @@ const docRequiredTokens = [
   "npm run verify:enterprise-ai-provider-resilience",
   "npm run verify:enterprise-ai-provider-observability",
   "npm run verify:enterprise-ai-eval-failover",
+  "npm run verify:enterprise-ai-ops-evidence-archive",
   "npm run verify:enterprise-provider-credential-rotation",
   "npm run verify:enterprise-idempotency-keys",
   "npm run verify:enterprise-database-completion",
   "npm run verify:enterprise-db",
   "npm run verify:enterprise",
   "npm run verify:enterprise:postgres",
+  "npm run db:archive-ai-ops-evidence",
   "npm run db:prune-idempotency",
   "OWASP Baseline",
   "OWASP Top 10:2025",
@@ -66,7 +68,9 @@ const docRequiredTokens = [
   "Backend provider resilience",
   "Backend provider observability",
   "Backend AI eval failover",
+  "Backend AI ops evidence archive",
   "AI evaluation regression",
+  "AI operations evidence archival",
   "provider failover policy",
   "cost anomaly alerts",
   "model policy rollback",
@@ -105,6 +109,10 @@ const packageRequiredScripts = new Map([
   [
     "verify:enterprise-ai-eval-failover",
     "node scripts/verify/enterprise-ai-eval-failover-contract.mjs"
+  ],
+  [
+    "verify:enterprise-ai-ops-evidence-archive",
+    "node scripts/verify/enterprise-ai-ops-evidence-archive-contract.mjs"
   ],
   [
     "verify:enterprise-provider-credential-rotation",
@@ -279,6 +287,19 @@ async function main() {
     Boolean(
       readiness?.includes("verify:enterprise-ai-eval-failover") &&
         readiness.includes("enterprise-ai-eval-failover")
+    ),
+    {
+      path: readinessPath
+    }
+  );
+
+  pushResult(
+    results,
+    "production-readiness-requires-ai-ops-evidence-archive",
+    "Production readiness gate runs the AI operations evidence archive contract",
+    Boolean(
+      readiness?.includes("verify:enterprise-ai-ops-evidence-archive") &&
+        readiness.includes("enterprise-ai-ops-evidence-archive")
     ),
     {
       path: readinessPath

@@ -1,0 +1,299 @@
+import fs from "node:fs/promises";
+import path from "node:path";
+
+const rootDir = process.cwd();
+const reportPath = path.join(rootDir, "work", "enterprise-ai-ops-evidence-archive-report.json");
+
+const sourceContracts = [
+  {
+    file: "scripts/db/archiveAiOperationsEvidence.ts",
+    title: "AI operations evidence is archived into PostgreSQL operational records",
+    checks: [
+      {
+        name: "ai-ops-archive-builder",
+        tokens: [
+          "buildAiOperationsEvidenceArchive",
+          "buildAiOperationalEvidencePayload",
+          "ai_operations_evidence_archive",
+          "ai-operations-evidence-archive-report.json",
+          "ENTERPRISE_EVIDENCE_TENANT_ID"
+        ]
+      },
+      {
+        name: "ai-ops-archive-record-types",
+        tokens: [
+          "ai_evaluation_regression_evidence",
+          "ai_provider_failover_evidence",
+          "ai_provider_observability_evidence",
+          "upsertEnterpriseOperationalRecordsToPostgres"
+        ]
+      },
+      {
+        name: "ai-ops-archive-safe-payload",
+        tokens: [
+          "without raw stdout or local absolute paths",
+          "sourceReport",
+          "sha256",
+          "incidentUse",
+          "recommendations"
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/db/migrations/017_ai_operations_evidence_record_types.sql",
+    title: "Operational records accept AI evidence record types",
+    checks: [
+      {
+        name: "migration-ai-ops-record-types",
+        tokens: [
+          "enterprise_operational_records_record_type_check",
+          "ai_evaluation_regression_evidence",
+          "ai_provider_failover_evidence",
+          "ai_provider_observability_evidence"
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/db/migrations/018_ai_operations_evidence_index.sql",
+    title: "AI evidence records have a no-downtime read index",
+    checks: [
+      {
+        name: "migration-ai-ops-evidence-index",
+        tokens: [
+          "-- migrate:no-transaction",
+          "CREATE INDEX CONCURRENTLY IF NOT EXISTS enterprise_operational_records_ai_evidence_idx",
+          "record_type IN",
+          "DROP INDEX CONCURRENTLY IF EXISTS enterprise_operational_records_ai_evidence_idx"
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/db/archiveAiOperationsEvidence.test.ts",
+    title: "AI operations evidence archival is unit tested",
+    checks: [
+      {
+        name: "ai-ops-archive-tests",
+        tokens: [
+          "builds deterministic PostgreSQL operational evidence from AI readiness reports",
+          "marks failed readiness reports critical and keeps a bounded failed-check list",
+          "sourceReport.sha256"
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/db/verifyEnterpriseDatabase.ts",
+    title: "Database readiness includes AI operations evidence archival",
+    checks: [
+      {
+        name: "database-verifier-ai-ops-evidence",
+        tokens: [
+          "checkAiOperationsEvidenceContract",
+          "ai-operations-evidence-contract",
+          "db:archive-ai-ops-evidence",
+          "enterprise-ai-ops-evidence-archive-postgres",
+          "enterprise_operational_records_ai_evidence_idx"
+        ]
+      }
+    ]
+  },
+  {
+    file: "scripts/verify/enterprise-production-readiness.mjs",
+    title: "Production readiness runs static and live AI evidence gates",
+    checks: [
+      {
+        name: "production-readiness-ai-ops-evidence",
+        tokens: [
+          "verify:enterprise-ai-ops-evidence-archive",
+          "enterprise-ai-ops-evidence-archive",
+          "db:archive-ai-ops-evidence",
+          "enterprise-ai-ops-evidence-archive-postgres"
+        ]
+      }
+    ]
+  },
+  {
+    file: "docs/enterprise-postgres-foundation.md",
+    title: "PostgreSQL foundation documents AI operations evidence archival",
+    checks: [
+      {
+        name: "postgres-foundation-ai-ops-evidence-doc",
+        tokens: [
+          "npm run db:archive-ai-ops-evidence",
+          "AI operations evidence archival",
+          "ai_evaluation_regression_evidence",
+          "ai_provider_failover_evidence",
+          "ai_provider_observability_evidence"
+        ]
+      }
+    ]
+  },
+  {
+    file: "docs/enterprise-security-baseline.md",
+    title: "Security baseline records AI operations evidence archival",
+    checks: [
+      {
+        name: "baseline-records-ai-ops-evidence-archive",
+        tokens: [
+          "Backend AI ops evidence archive",
+          "AI operations evidence archival",
+          "npm run verify:enterprise-ai-ops-evidence-archive",
+          "npm run db:archive-ai-ops-evidence"
+        ]
+      }
+    ]
+  },
+  {
+    file: "docs/enterprise-deployment.md",
+    title: "Deployment runbook documents AI operations evidence archival",
+    checks: [
+      {
+        name: "deployment-doc-ai-ops-evidence",
+        tokens: [
+          "verify:enterprise-ai-ops-evidence-archive",
+          "db:archive-ai-ops-evidence",
+          "AI operations evidence"
+        ]
+      }
+    ]
+  },
+  {
+    file: "docs/enterprise-observability.md",
+    title: "Observability runbook documents AI operations evidence archival",
+    checks: [
+      {
+        name: "observability-doc-ai-ops-evidence",
+        tokens: [
+          "AI operations evidence archival",
+          "enterprise_operational_records",
+          "ai_evaluation_regression_evidence",
+          "ai_provider_failover_evidence"
+        ]
+      }
+    ]
+  }
+];
+
+const packageScripts = new Map([
+  [
+    "db:archive-ai-ops-evidence",
+    "tsx scripts/db/archiveAiOperationsEvidence.ts"
+  ],
+  [
+    "verify:enterprise-ai-ops-evidence-archive",
+    "node scripts/verify/enterprise-ai-ops-evidence-archive-contract.mjs"
+  ]
+]);
+
+function missingTokens(contents, tokens) {
+  return tokens.filter((token) => !contents.includes(token));
+}
+
+function pushResult(results, name, title, passed, details = {}) {
+  results.push({
+    details,
+    name,
+    status: passed ? "passed" : "failed",
+    title
+  });
+}
+
+async function readText(filePath) {
+  try {
+    return await fs.readFile(filePath, "utf8");
+  } catch (error) {
+    if (error && error.code === "ENOENT") {
+      return undefined;
+    }
+
+    throw error;
+  }
+}
+
+async function main() {
+  await fs.mkdir(path.dirname(reportPath), { recursive: true });
+
+  const results = [];
+
+  for (const contract of sourceContracts) {
+    const absolutePath = path.join(rootDir, contract.file);
+    const contents = await readText(absolutePath);
+
+    pushResult(results, `${contract.file}:exists`, `${contract.title} file exists`, Boolean(contents), {
+      path: absolutePath
+    });
+
+    if (!contents) {
+      continue;
+    }
+
+    for (const check of contract.checks) {
+      const missing = missingTokens(contents, check.tokens);
+
+      pushResult(results, check.name, `${contract.title}: ${check.name}`, missing.length === 0, {
+        file: contract.file,
+        missing,
+        requiredTokens: check.tokens
+      });
+    }
+  }
+
+  const packageJson = JSON.parse(await fs.readFile(path.join(rootDir, "package.json"), "utf8"));
+
+  for (const [scriptName, expectedCommand] of packageScripts) {
+    const actualCommand = packageJson.scripts?.[scriptName];
+
+    pushResult(
+      results,
+      `package-script-${scriptName}`,
+      `package.json exposes ${scriptName}`,
+      actualCommand === expectedCommand,
+      {
+        actualCommand,
+        expectedCommand
+      }
+    );
+  }
+
+  const failed = results.filter((result) => result.status !== "passed");
+  const report = {
+    generatedAt: new Date().toISOString(),
+    ok: failed.length === 0,
+    reportPath,
+    results,
+    summary: {
+      failed: failed.length,
+      passed: results.length - failed.length,
+      total: results.length
+    }
+  };
+
+  await fs.writeFile(reportPath, `${JSON.stringify(report, null, 2)}\n`, "utf8");
+
+  console.log(
+    JSON.stringify(
+      {
+        checks: results.map((result) => ({
+          name: result.name,
+          status: result.status
+        })),
+        ok: report.ok,
+        reportPath
+      },
+      null,
+      2
+    )
+  );
+
+  if (!report.ok) {
+    process.exitCode = 1;
+  }
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

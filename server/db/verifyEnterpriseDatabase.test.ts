@@ -25,6 +25,8 @@ describe("enterprise database readiness verifier", () => {
           details: expect.objectContaining({
             apiIdempotencyPruneCommand: "npm run db:prune-idempotency",
             apiIdempotencyPruneScript: "scripts/db/pruneApiIdempotencyKeys.ts",
+            aiOperationsEvidenceCommand: "npm run db:archive-ai-ops-evidence",
+            aiOperationsEvidenceScript: "scripts/db/archiveAiOperationsEvidence.ts",
             backupPolicy: "managed-postgres-pitr-plus-daily-logical-backup",
             backupRole: "digentra_backup",
             databaseOperationsEvidenceCommand: "npm run db:archive-ops-evidence",
@@ -40,6 +42,7 @@ describe("enterprise database readiness verifier", () => {
             requiredProductionPostgresChecks: expect.arrayContaining([
               "enterprise-db-logical-restore-drill",
               "enterprise-db-operations-evidence-archive",
+              "enterprise-ai-ops-evidence-archive-postgres",
               "enterprise-ai-provider-governance-postgres-smoke",
               "enterprise-ai-ledger-postgres-smoke",
               "enterprise-ai-policy-preflight-postgres-smoke",
@@ -118,6 +121,24 @@ describe("enterprise database readiness verifier", () => {
         }),
         expect.objectContaining({
           details: expect.objectContaining({
+            archiveCommand: "npm run db:archive-ai-ops-evidence",
+            archiveScript: "scripts/db/archiveAiOperationsEvidence.ts",
+            index: "enterprise_operational_records_ai_evidence_idx",
+            recordTypes: expect.arrayContaining([
+              "ai_evaluation_regression_evidence",
+              "ai_provider_failover_evidence",
+              "ai_provider_observability_evidence"
+            ]),
+            sourceReports: expect.arrayContaining([
+              "work/enterprise-ai-eval-failover-report.json",
+              "work/enterprise-ai-provider-observability-report.json"
+            ])
+          }),
+          name: "ai-operations-evidence-contract",
+          status: "passed"
+        }),
+        expect.objectContaining({
+          details: expect.objectContaining({
             payloadJsonbMirror: true,
             requiredRecordTypes: expect.arrayContaining([
               "data_export",
@@ -165,7 +186,8 @@ describe("enterprise database readiness verifier", () => {
               "009_compliance_policy_payload_gin.sql",
               "010_assignment_due_read_index.sql",
               "011_resource_history_source_index.sql",
-              "012_operational_record_snapshot_order_index.sql"
+              "012_operational_record_snapshot_order_index.sql",
+              "018_ai_operations_evidence_index.sql"
             ])
           }),
           name: "migration-concurrent-index-safety",
