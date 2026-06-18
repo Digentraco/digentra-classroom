@@ -8,7 +8,10 @@ import type {
   EnterpriseContinuityBackupRun,
   EnterpriseRestoreDrill
 } from "../../src/features/enterprise/types";
-import { resolveEnterpriseEvidenceTenantExternalKey } from "./enterpriseEvidenceTenant";
+import {
+  resolveEnterpriseEvidenceTenantExternalKey,
+  type EnterpriseEvidenceTenantEnvironment
+} from "./enterpriseEvidenceTenant";
 
 interface LogicalBackupManifest {
   backupPolicy?: string;
@@ -82,7 +85,7 @@ export interface DatabaseOperationsEvidenceArchive {
   restoreDrill: EnterpriseRestoreDrill;
 }
 
-interface ArchiveOptions {
+export interface ArchiveOptions {
   backupManifestPath?: string;
   dryRun: boolean;
   maxEvidenceAgeMinutes: number;
@@ -108,7 +111,10 @@ const secretAssignmentPattern =
   /\b((?:DATABASE(?:_[A-Z0-9]+)?_URL|DATABASE_BACKUP_ENCRYPTION_KEY|PGPASSWORD|PASSWORD|SECRET|TOKEN|API_KEY))=([^\s"',)]+)/gi;
 const absolutePathPattern = /(?:[A-Za-z]:\\|\/Users\/|\/private\/|\/var\/folders\/|\/tmp\/|\/repo\/)[^\s"',)]*/g;
 
-function parseArgs(argv = process.argv.slice(2)): ArchiveOptions {
+export function parseDatabaseOperationsEvidenceArchiveArgs(
+  argv = process.argv.slice(2),
+  env: EnterpriseEvidenceTenantEnvironment = process.env
+): ArchiveOptions {
   let explicitTenantExternalKey: string | undefined;
   const options: ArchiveOptions = {
     dryRun: false,
@@ -140,8 +146,11 @@ function parseArgs(argv = process.argv.slice(2)): ArchiveOptions {
   }
 
   options.tenantExternalKey = resolveEnterpriseEvidenceTenantExternalKey({
-    allowDefaultTenant: true,
-    explicitTenantExternalKey
+    allowDefaultTenant: options.dryRun,
+    env,
+    explicitTenantExternalKey,
+    missingMessage:
+      "Provide --tenant-id or ENTERPRISE_EVIDENCE_TENANT_ID before archiving database operations evidence to PostgreSQL."
   });
 
   return options;
@@ -554,7 +563,7 @@ export async function buildDatabaseOperationsEvidenceArchive(
 }
 
 async function main() {
-  const options = parseArgs();
+  const options = parseDatabaseOperationsEvidenceArchiveArgs();
   const archive = await buildDatabaseOperationsEvidenceArchive(options);
   const writes = options.dryRun
     ? []

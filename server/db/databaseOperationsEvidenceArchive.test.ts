@@ -6,6 +6,7 @@ import {
   buildDatabaseOperationsEvidenceArchive,
   buildBackupEvidencePayload,
   buildRestoreDrillEvidencePayload,
+  parseDatabaseOperationsEvidenceArchiveArgs,
   redactDatabaseOperationsEvidenceText
 } from "../../scripts/db/archiveDatabaseOperationsEvidence";
 
@@ -19,6 +20,35 @@ async function writeJson(filePath: string, value: unknown): Promise<void> {
 }
 
 describe("database operations evidence archive mapping", () => {
+  it("requires explicit tenant authority before writing database operations evidence", () => {
+    expect(
+      parseDatabaseOperationsEvidenceArchiveArgs(["--dry-run"], {})
+    ).toMatchObject({
+      dryRun: true,
+      tenantExternalKey: "tenant_northview"
+    });
+
+    expect(() => parseDatabaseOperationsEvidenceArchiveArgs([], {})).toThrow(
+      "before archiving database operations evidence to PostgreSQL"
+    );
+
+    expect(
+      parseDatabaseOperationsEvidenceArchiveArgs([], {
+        ENTERPRISE_EVIDENCE_TENANT_ID: " tenant_evidence "
+      })
+    ).toMatchObject({
+      dryRun: false,
+      tenantExternalKey: "tenant_evidence"
+    });
+
+    expect(
+      parseDatabaseOperationsEvidenceArchiveArgs(["--tenant-id=tenant_cli"], {})
+    ).toMatchObject({
+      dryRun: false,
+      tenantExternalKey: "tenant_cli"
+    });
+  });
+
   it("maps a logical backup manifest into an enterprise continuity backup record", () => {
     const backup = buildBackupEvidencePayload({
       manifest: {

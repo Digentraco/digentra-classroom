@@ -852,7 +852,9 @@ async function checkDatabaseOperationsEvidenceContract(): Promise<ReadinessCheck
     "restore_drill",
     "upsertEnterpriseOperationalRecordsToPostgres",
     "resolveEnterpriseEvidenceTenantExternalKey",
-    "allowDefaultTenant: true",
+    "parseDatabaseOperationsEvidenceArchiveArgs",
+    "allowDefaultTenant: options.dryRun",
+    "before archiving database operations evidence to PostgreSQL",
     "database-operations-evidence-archive-report.json"
   ];
   const requiredTenantAuthorityFragments = [
@@ -970,7 +972,9 @@ async function checkAiOperationsEvidenceContract(
     "upsertEnterpriseOperationalRecordsToPostgres",
     "without raw stdout or local absolute paths",
     "resolveEnterpriseEvidenceTenantExternalKey",
-    "allowDefaultTenant: true",
+    "parseAiOperationsEvidenceArchiveArgs",
+    "allowDefaultTenant: options.dryRun",
+    "before archiving AI operations evidence to PostgreSQL",
     "ai-operations-evidence-archive-report.json"
   ];
   const requiredTenantAuthorityFragments = [

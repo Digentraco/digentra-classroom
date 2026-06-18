@@ -124,5 +124,5 @@ Every App Store or Play promotion must attach release evidence:
   policy, production auth flow, network failure states, store release evidence,
   and readiness gate wiring.
 - `npm run verify:enterprise` and
-  `DATABASE_URL=postgres://... npm run verify:enterprise:postgres` include the
-  mobile release contract as a required production readiness check.
+  `ENTERPRISE_RUNTIME_TENANT_ID=tenant_prod ENTERPRISE_EVIDENCE_TENANT_ID=tenant_prod DATABASE_URL=postgres://... npm run verify:enterprise:postgres`
+  include the mobile release contract as a required production readiness check.

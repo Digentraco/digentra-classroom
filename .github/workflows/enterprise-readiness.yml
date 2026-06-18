@@ -92,6 +92,8 @@ jobs:
           DATABASE_RESTORE_DRILL_CADENCE_DAYS: "30"
           DATABASE_SSL: "false"
           DATABASE_WAL_ARCHIVE_ENABLED: "true"
+          ENTERPRISE_EVIDENCE_TENANT_ID: tenant_northview
+          ENTERPRISE_RUNTIME_TENANT_ID: tenant_northview
           ENTERPRISE_STATE_BACKEND: postgres
           DB_BACKUP_ROLE: digentra_backup
           DB_CONNECTION_TIMEOUT_MS: "5000"

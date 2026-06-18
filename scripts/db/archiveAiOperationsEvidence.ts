@@ -4,7 +4,10 @@ import path from "path";
 import { pathToFileURL } from "url";
 import { closePostgresPool } from "../../server/db/pool";
 import { upsertEnterpriseOperationalRecordsToPostgres } from "../../server/enterprise/enterprisePostgresOperationalRecords";
-import { resolveEnterpriseEvidenceTenantExternalKey } from "./enterpriseEvidenceTenant";
+import {
+  resolveEnterpriseEvidenceTenantExternalKey,
+  type EnterpriseEvidenceTenantEnvironment
+} from "./enterpriseEvidenceTenant";
 
 type EvidenceStatus = "failed" | "passed";
 type EvidenceSeverity = "critical" | "info";
@@ -66,7 +69,7 @@ export interface AiOperationsEvidenceArchive {
   providerObservability: AiOperationalEvidencePayload;
 }
 
-interface ArchiveOptions {
+export interface ArchiveOptions {
   dryRun: boolean;
   evalFailoverReportPath: string;
   outputPath: string;
@@ -91,7 +94,10 @@ const defaultOutputPath = path.join(
   "ai-operations-evidence-archive-report.json"
 );
 
-function parseArgs(argv = process.argv.slice(2)): ArchiveOptions {
+export function parseAiOperationsEvidenceArchiveArgs(
+  argv = process.argv.slice(2),
+  env: EnterpriseEvidenceTenantEnvironment = process.env
+): ArchiveOptions {
   let explicitTenantExternalKey: string | undefined;
   const options: ArchiveOptions = {
     dryRun: false,
@@ -122,8 +128,11 @@ function parseArgs(argv = process.argv.slice(2)): ArchiveOptions {
   }
 
   options.tenantExternalKey = resolveEnterpriseEvidenceTenantExternalKey({
-    allowDefaultTenant: true,
-    explicitTenantExternalKey
+    allowDefaultTenant: options.dryRun,
+    env,
+    explicitTenantExternalKey,
+    missingMessage:
+      "Provide --tenant-id or ENTERPRISE_EVIDENCE_TENANT_ID before archiving AI operations evidence to PostgreSQL."
   });
 
   return options;
@@ -352,7 +361,7 @@ export async function buildAiOperationsEvidenceArchive(
 }
 
 async function main() {
-  const options = parseArgs();
+  const options = parseAiOperationsEvidenceArchiveArgs();
   const archive = await buildAiOperationsEvidenceArchive(options);
   const writes = options.dryRun
     ? []

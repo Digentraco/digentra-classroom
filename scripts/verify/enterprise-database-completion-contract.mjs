@@ -290,7 +290,9 @@ const sourceContracts = [
         tokens: [
           "resolveEnterpriseEvidenceTenantExternalKey",
           "explicitTenantExternalKey",
-          "allowDefaultTenant: true"
+          "parseDatabaseOperationsEvidenceArchiveArgs",
+          "allowDefaultTenant: options.dryRun",
+          "before archiving database operations evidence to PostgreSQL"
         ],
         forbiddenTokens: ["process.env.EXPO_PUBLIC_ENTERPRISE_TENANT_ID"]
       }
@@ -305,7 +307,9 @@ const sourceContracts = [
         tokens: [
           "resolveEnterpriseEvidenceTenantExternalKey",
           "explicitTenantExternalKey",
-          "allowDefaultTenant: true"
+          "parseAiOperationsEvidenceArchiveArgs",
+          "allowDefaultTenant: options.dryRun",
+          "before archiving AI operations evidence to PostgreSQL"
         ],
         forbiddenTokens: ["process.env.EXPO_PUBLIC_ENTERPRISE_TENANT_ID"]
       }
@@ -337,6 +341,34 @@ const sourceContracts = [
           "does not trust public frontend tenant identifiers for database operations",
           "fails closed when production has only public frontend tenant authority",
           "requires an explicit server-side tenant when defaults are disabled"
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/db/databaseOperationsEvidenceArchive.test.ts",
+    title: "Database operations evidence write-mode tenant authority has unit coverage",
+    checks: [
+      {
+        name: "database-operations-evidence-write-mode-tenant-authority-tests",
+        tokens: [
+          "requires explicit tenant authority before writing database operations evidence",
+          "parseDatabaseOperationsEvidenceArchiveArgs",
+          "before archiving database operations evidence to PostgreSQL"
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/db/archiveAiOperationsEvidence.test.ts",
+    title: "AI operations evidence write-mode tenant authority has unit coverage",
+    checks: [
+      {
+        name: "ai-operations-evidence-write-mode-tenant-authority-tests",
+        tokens: [
+          "requires explicit tenant authority before writing AI operations evidence",
+          "parseAiOperationsEvidenceArchiveArgs",
+          "before archiving AI operations evidence to PostgreSQL"
         ]
       }
     ]
@@ -760,6 +792,8 @@ const sourceContracts = [
           "DATABASE_BACKUP_URL",
           "DATABASE_BACKUP_ENCRYPTION_KEY",
           "ENTERPRISE_STATE_BACKEND",
+          "ENTERPRISE_RUNTIME_TENANT_ID",
+          "ENTERPRISE_EVIDENCE_TENANT_ID",
           "DATABASE_PITR_ENABLED",
           "DATABASE_WAL_ARCHIVE_ENABLED",
           "DATABASE_PITR_RPO_MINUTES",

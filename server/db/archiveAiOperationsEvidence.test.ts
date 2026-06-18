@@ -4,7 +4,8 @@ import path from "path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   buildAiOperationalEvidencePayload,
-  buildAiOperationsEvidenceArchive
+  buildAiOperationsEvidenceArchive,
+  parseAiOperationsEvidenceArchiveArgs
 } from "../../scripts/db/archiveAiOperationsEvidence";
 
 const tempDirs: string[] = [];
@@ -25,6 +26,31 @@ describe("AI operations evidence archival", () => {
     await Promise.all(
       tempDirs.splice(0).map((dir) => fs.rm(dir, { force: true, recursive: true }))
     );
+  });
+
+  it("requires explicit tenant authority before writing AI operations evidence", () => {
+    expect(parseAiOperationsEvidenceArchiveArgs(["--dry-run"], {})).toMatchObject({
+      dryRun: true,
+      tenantExternalKey: "tenant_northview"
+    });
+
+    expect(() => parseAiOperationsEvidenceArchiveArgs([], {})).toThrow(
+      "before archiving AI operations evidence to PostgreSQL"
+    );
+
+    expect(
+      parseAiOperationsEvidenceArchiveArgs([], {
+        ENTERPRISE_EVIDENCE_TENANT_ID: " tenant_evidence "
+      })
+    ).toMatchObject({
+      dryRun: false,
+      tenantExternalKey: "tenant_evidence"
+    });
+
+    expect(parseAiOperationsEvidenceArchiveArgs(["--tenant-id=tenant_cli"], {})).toMatchObject({
+      dryRun: false,
+      tenantExternalKey: "tenant_cli"
+    });
   });
 
   it("builds deterministic PostgreSQL operational evidence from AI readiness reports", async () => {

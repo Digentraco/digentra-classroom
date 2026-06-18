@@ -17,7 +17,9 @@ const sourceContracts = [
           "ai_operations_evidence_archive",
           "ai-operations-evidence-archive-report.json",
           "resolveEnterpriseEvidenceTenantExternalKey",
-          "allowDefaultTenant: true"
+          "parseAiOperationsEvidenceArchiveArgs",
+          "allowDefaultTenant: options.dryRun",
+          "before archiving AI operations evidence to PostgreSQL"
         ]
       },
       {
@@ -96,7 +98,10 @@ const sourceContracts = [
         tokens: [
           "builds deterministic PostgreSQL operational evidence from AI readiness reports",
           "marks failed readiness reports critical and keeps a bounded failed-check list",
-          "sourceReport.sha256"
+          "sourceReport.sha256",
+          "requires explicit tenant authority before writing AI operations evidence",
+          "parseAiOperationsEvidenceArchiveArgs",
+          "before archiving AI operations evidence to PostgreSQL"
         ]
       }
     ]
