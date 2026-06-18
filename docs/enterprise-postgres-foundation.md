@@ -214,6 +214,36 @@ database operations evidence redaction, CI PostgreSQL service wiring, and the
 live release path behind
 `npm run verify:enterprise:postgres`.
 
+## Database Promotion Evidence Gate
+
+`npm run verify:enterprise-database-promotion-evidence` is the database
+promotion evidence gate. It proves the release candidate has a complete
+database promotion evidence packet before any production promotion decision is
+made.
+
+The packet must be reconstructable from source, CI, and generated evidence. It
+requires these command/report surfaces to be wired and preserved:
+
+- `work/enterprise-production-readiness-report.json`
+- `work/enterprise-database-readiness-report.json`
+- `work/enterprise-database-completion-report.json`
+- `work/enterprise-database-promotion-evidence-report.json`
+- `work/database-backups`
+- `work/database-restore-drills`
+- `work/database-operations-evidence-archive-report.json`
+- `work/ai-operations-evidence-archive-report.json`
+
+The gate also requires release owners to keep production database variables and
+role boundaries explicit: `DATABASE_URL`, `DATABASE_BACKUP_URL`,
+`DATABASE_RESTORE_URL`, `DATABASE_BACKUP_ENCRYPTION_KEY`,
+`DATABASE_MIGRATION_URL`, `DB_RUNTIME_ROLE`, `DB_MIGRATION_ROLE`,
+`DB_BACKUP_ROLE`, and `DB_RESTORE_ROLE`.
+
+Promotion evidence must be shareable with security, procurement, and incident
+review without exposing raw stdout/stderr, connection strings, credentials,
+local absolute paths, database endpoint details, or disposable restore database
+names.
+
 ## Backup, Restore, and Rollback Runbook
 
 Production PostgreSQL must be provisioned with managed point-in-time recovery

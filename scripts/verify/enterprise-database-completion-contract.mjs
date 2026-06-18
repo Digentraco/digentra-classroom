@@ -30,6 +30,7 @@ const requiredFiles = [
   "scripts/db/archiveDatabaseOperationsEvidence.ts",
   "scripts/db/archiveAiOperationsEvidence.ts",
   "scripts/db/pruneApiIdempotencyKeys.ts",
+  "scripts/verify/enterprise-database-promotion-evidence-contract.mjs",
   ".github/workflows/enterprise-readiness.yml",
   "docs/enterprise-postgres-foundation.md",
   "docs/enterprise-deployment.md",
@@ -59,7 +60,8 @@ const sourceContracts = [
         name: "database-completion-gate-command",
         tokens: [
           "\"verify:enterprise-database-completion\": \"node scripts/verify/enterprise-database-completion-contract.mjs\"",
-          "\"verify:enterprise-db\": \"npm run db:verify && npm run verify:enterprise-database-completion\"",
+          "\"verify:enterprise-database-promotion-evidence\": \"node scripts/verify/enterprise-database-promotion-evidence-contract.mjs\"",
+          "\"verify:enterprise-db\": \"npm run db:verify && npm run verify:enterprise-database-completion && npm run verify:enterprise-database-promotion-evidence\"",
           "\"verify:enterprise:postgres\": \"npm run test:unit && node scripts/verify/enterprise-production-readiness.mjs --include-postgres\""
         ]
       }
@@ -265,7 +267,9 @@ const sourceContracts = [
         name: "production-readiness-database-gates",
         tokens: [
           "verify:enterprise-db",
+          "verify:enterprise-database-promotion-evidence",
           "enterprise-db",
+          "enterprise-database-promotion-evidence",
           "enterprise-db-live",
           "enterprise-db-logical-restore-drill",
           "enterprise-db-operations-evidence-archive",
@@ -302,8 +306,11 @@ const sourceContracts = [
         tokens: [
           "Database completion gate",
           "npm run verify:enterprise-database-completion",
+          "npm run verify:enterprise-database-promotion-evidence",
           "npm run verify:enterprise-db",
           "npm run verify:enterprise:postgres",
+          "Database Promotion Evidence Gate",
+          "work/enterprise-database-promotion-evidence-report.json",
           "migration ordering",
           "row-level-security coverage",
           "logical backup",
@@ -326,7 +333,9 @@ const sourceContracts = [
         name: "security-baseline-database-completion",
         tokens: [
           "npm run verify:enterprise-database-completion",
+          "npm run verify:enterprise-database-promotion-evidence",
           "npm run verify:enterprise-db",
+          "Database promotion evidence gate",
           "Database and data plane",
           "Database retention"
         ]

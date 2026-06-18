@@ -397,6 +397,7 @@ async function main() {
   const workflowMissing = missingTokens(workflow, [
     "npm run verify:enterprise-secops-provenance",
     "npm run audit",
+    "npm run verify:enterprise:postgres",
     "actions/upload-artifact@v4",
     "enterprise-readiness-reports",
     "work/*.json"
@@ -474,7 +475,9 @@ async function main() {
     "Artifact Provenance",
     "Security Review Checklist",
     "Incident Drill Checklist",
-    "npm run verify:enterprise-secops-provenance"
+    "npm run verify:enterprise-secops-provenance",
+    "database promotion evidence packet",
+    "work/enterprise-database-promotion-evidence-report.json"
   ]);
 
   pushResult(

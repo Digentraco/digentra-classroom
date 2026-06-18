@@ -56,6 +56,7 @@ const docRequiredTokens = [
   "npm run verify:enterprise-provider-credential-rotation",
   "npm run verify:enterprise-idempotency-keys",
   "npm run verify:enterprise-database-completion",
+  "npm run verify:enterprise-database-promotion-evidence",
   "npm run verify:enterprise-db",
   "npm run verify:enterprise-secops-provenance",
   "npm run verify:enterprise-continuity-ledger",
@@ -89,6 +90,8 @@ const docRequiredTokens = [
   "OWASP Smart Contract Top 10 : 2026",
   "out-of-scope trigger",
   "Database and data plane",
+  "Database promotion evidence gate",
+  "database promotion evidence packet",
   "Database runtime readiness",
   "Database readiness response redaction",
   "Backend and AI operations",
@@ -292,6 +295,10 @@ const packageRequiredScripts = new Map([
   [
     "verify:enterprise-database-completion",
     "node scripts/verify/enterprise-database-completion-contract.mjs"
+  ],
+  [
+    "verify:enterprise-database-promotion-evidence",
+    "node scripts/verify/enterprise-database-promotion-evidence-contract.mjs"
   ],
   [
     "verify:enterprise-secops-provenance",
@@ -679,6 +686,19 @@ async function main() {
     Boolean(
       readiness?.includes("verify:enterprise-idempotency-keys") &&
         readiness.includes("enterprise-idempotency-keys")
+    ),
+    {
+      path: readinessPath
+    }
+  );
+
+  pushResult(
+    results,
+    "production-readiness-requires-database-promotion-evidence",
+    "Production readiness gate runs the database promotion evidence contract",
+    Boolean(
+      readiness?.includes("verify:enterprise-database-promotion-evidence") &&
+        readiness.includes("enterprise-database-promotion-evidence")
     ),
     {
       path: readinessPath

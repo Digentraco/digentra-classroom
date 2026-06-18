@@ -164,6 +164,15 @@ Production deployments must satisfy `.env.production.example`:
   production grant drift across role attributes, migration owner membership,
   application object ownership, runtime DML grants, backup read-only grants, and
   database/schema privileges.
+- `npm run verify:enterprise-database-promotion-evidence` verifies the
+  database promotion evidence packet before production approval. The packet must
+  include the static database readiness report, completion report,
+  `enterprise-database-promotion-evidence-report.json`, production readiness
+  report, encrypted-backup path, restore-drill evidence, and
+  operations-evidence archival. Release owners must confirm
+  `DATABASE_BACKUP_ENCRYPTION_KEY`, `DB_RUNTIME_ROLE`, `DB_MIGRATION_ROLE`,
+  `DB_BACKUP_ROLE`, and `DB_RESTORE_ROLE` are sourced from the secret manager
+  or managed database role configuration, not committed source.
 - `DATABASE_BACKUP_URL=postgres://... DATABASE_BACKUP_ENCRYPTION_KEY=... npm run db:backup:encrypted`
   creates the encrypted logical backup artifact and manifest expected before a
   production release promotion.

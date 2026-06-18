@@ -179,6 +179,12 @@ const baseChecks = [
     title: "Enterprise database readiness"
   },
   {
+    command: ["run", "verify:enterprise-database-promotion-evidence"],
+    name: "enterprise-database-promotion-evidence",
+    required: true,
+    title: "Enterprise database promotion evidence packet"
+  },
+  {
     command: ["run", "verify:enterprise-security-baseline"],
     name: "enterprise-security-baseline",
     required: true,
