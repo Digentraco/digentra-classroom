@@ -67,6 +67,7 @@ protocol before selecting the next enterprise slice:
 
 | Commit / slice | Area | Enterprise control added |
 | --- | --- | --- |
+| `cf54551` | Database AI provider credential integrity | Added migrations `029` and `030` to validate AI provider credential secret references, encrypted-secret hash metadata, disabled timestamps, rotation lineage, and JSON payload shape; wired static/live gates proving malformed credential rows are rejected inside rollback-only PostgreSQL verification. |
 | `169dc48` | Database outbox state machine contract | Added migration `028` to validate AI outbox dispatch state invariants, wired static/live readiness gates, and proved malformed sent, processing, and attempt states are rejected inside rollback-only PostgreSQL verification. |
 | `0ec3cea` | Database API idempotency hash constraint | Added migration `027` to validate `enterprise_api_idempotency_keys.request_hash` as canonical SHA-256 hex, wired static and live readiness gates, and proved malformed replay-ledger hashes are rejected inside a rollback-only PostgreSQL verification transaction. |
 | `d8be112` | Database payload digest NOT NULL contract | Enforced operational record payload digest storage with migration `026`, added live PostgreSQL catalog proof for `payload_sha256 NOT NULL`, and updated verifier fixtures so rollback-only checks respect the same digest seal contract as production writes. |
