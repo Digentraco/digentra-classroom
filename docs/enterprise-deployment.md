@@ -129,6 +129,18 @@ PostgreSQL as the authoritative system of record.
   `roster-classroom-lifecycle-integrity-postgres` live gate proves malformed
   classroom, roster import, roster sync, and roster issue rows are rejected
   before promotion.
+- Learning delivery lifecycle ledgers must keep template/resource payloads
+  shaped, generated resource identity aligned to content, assignment delivery
+  evidence present, and student submission review evidence timestamped and
+  scored consistently. Migration
+  `042_validate_learning_delivery_lifecycle_integrity.sql` validates
+  `enterprise_resource_templates_learning_payload_check`,
+  `enterprise_resources_learning_payload_check`,
+  `enterprise_assignments_delivery_lifecycle_check`, and
+  `enterprise_student_submissions_review_lifecycle_check`; the
+  `learning-delivery-lifecycle-integrity-postgres` live gate proves malformed
+  template, resource, assignment, and submission rows are rejected before
+  promotion.
 - AI job webhook URLs and AI outbox webhook delivery must pass the backend
   outbound integration allowlist. Production uses DNS-only
   `ENTERPRISE_INTEGRATION_ALLOWED_HOSTS`, rejects local/IP literal/non-HTTPS

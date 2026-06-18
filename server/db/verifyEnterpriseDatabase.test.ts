@@ -91,6 +91,7 @@ describe("enterprise database readiness verifier", () => {
               "integration-integrity-postgres",
               "identity-access-lifecycle-integrity-postgres",
               "roster-classroom-lifecycle-integrity-postgres",
+              "learning-delivery-lifecycle-integrity-postgres",
               "session-lifecycle-integrity-postgres",
               "ai-model-config-integrity-postgres",
               "ai-provider-credential-integrity-postgres",
@@ -347,6 +348,26 @@ describe("enterprise database readiness verifier", () => {
             ])
           }),
           name: "roster-classroom-lifecycle-integrity-contract",
+          status: "passed"
+        }),
+        expect.objectContaining({
+          details: expect.objectContaining({
+            constraints: expect.arrayContaining([
+              "enterprise_resource_templates_learning_payload_check",
+              "enterprise_resources_learning_payload_check",
+              "enterprise_assignments_delivery_lifecycle_check",
+              "enterprise_student_submissions_review_lifecycle_check"
+            ]),
+            liveGate: "learning-delivery-lifecycle-integrity-postgres",
+            migration: "042_validate_learning_delivery_lifecycle_integrity.sql",
+            tables: expect.arrayContaining([
+              "enterprise_resource_templates",
+              "enterprise_resources",
+              "enterprise_assignments",
+              "enterprise_student_submissions"
+            ])
+          }),
+          name: "learning-delivery-lifecycle-integrity-contract",
           status: "passed"
         }),
         expect.objectContaining({

@@ -160,6 +160,12 @@ const enterprisePostgresReadModelsPath = path.join(
   "enterprise",
   "enterprisePostgresReadModels.ts"
 );
+const enterprisePostgresLearningWritesPath = path.join(
+  rootDir,
+  "server",
+  "enterprise",
+  "enterprisePostgresLearningWrites.ts"
+);
 const enterprisePolicyDecisionPath = path.join(
   rootDir,
   "server",
@@ -267,6 +273,7 @@ const databaseOperationsRunbook = {
       "integration-integrity-postgres",
       "identity-access-lifecycle-integrity-postgres",
       "roster-classroom-lifecycle-integrity-postgres",
+      "learning-delivery-lifecycle-integrity-postgres",
       "session-lifecycle-integrity-postgres",
       "ai-model-config-integrity-postgres",
       "ai-provider-credential-integrity-postgres",
@@ -2215,6 +2222,124 @@ async function checkRosterClassroomLifecycleIntegrityContract(
   });
 }
 
+async function checkLearningDeliveryLifecycleIntegrityContract(
+  migrations: MigrationFile[]
+): Promise<ReadinessCheck> {
+  const migrationNames = migrations.map((migration) => migration.name);
+  const combinedMigrationSql = migrations.map((migration) => migration.upSql).join("\n");
+  const [learningWritesSource, readModelSource, deploymentDocSource, postgresFoundationSource] =
+    await Promise.all([
+      fs.readFile(enterprisePostgresLearningWritesPath, "utf8"),
+      fs.readFile(enterprisePostgresReadModelsPath, "utf8"),
+      fs.readFile(deploymentDocPath, "utf8"),
+      fs.readFile(enterprisePostgresFoundationPath, "utf8")
+    ]);
+  const requiredMigrationNames = [
+    "001_enterprise_foundation.sql",
+    "003_learning_external_keys.sql",
+    "042_validate_learning_delivery_lifecycle_integrity.sql"
+  ];
+  const requiredMigrationFragments = [
+    "enterprise_resource_templates_learning_payload_check",
+    "current_version >= 1",
+    "jsonb_typeof(template) = 'object'",
+    "enterprise_resources_learning_payload_check",
+    "input->>'resourceType' = resource_type",
+    "external_key = content->>'id'",
+    "content ? 'source'",
+    "enterprise_assignments_delivery_lifecycle_check",
+    "settings ? 'deliveryReadiness'",
+    "jsonb_typeof(settings->'studentVisible') = 'boolean'",
+    "settings->>'studentCompletionRate' ~ '^(0([.][0-9]+)?|1([.]0+)?)$'",
+    "enterprise_student_submissions_review_lifecycle_check",
+    "reviewed_at >= submitted_at",
+    "reviewed_by_user_id IS NOT NULL",
+    "(feedback->>'score')::NUMERIC <= (feedback->>'maxScore')::NUMERIC",
+    "VALIDATE CONSTRAINT enterprise_student_submissions_review_lifecycle_check"
+  ];
+  const requiredLearningWriterFragments = [
+    "async function syncResources",
+    "async function syncTemplates",
+    "async function syncAssignments",
+    "async function syncStudentSubmissions",
+    "INSERT INTO enterprise_resources",
+    "json(resource.input ?? {})",
+    "content->>'source' LIKE",
+    "INSERT INTO enterprise_assignments",
+    "deliveryReadiness: assignment.deliveryReadiness",
+    "studentCompletionRate: assignment.studentCompletionRate",
+    "INSERT INTO enterprise_student_submissions",
+    "responseText: submission.responseText",
+    "reviewedAt"
+  ];
+  const requiredReadModelFragments = [
+    "async function readResources",
+    "async function readTemplates",
+    "async function readAssignments",
+    "async function readStudentSubmissions",
+    "function mapResource",
+    "function mapAssignment",
+    "function mapStudentSubmission",
+    "assignments.settings",
+    "submissions.feedback"
+  ];
+  const requiredDocFragments = [
+    "enterprise_resources_learning_payload_check",
+    "enterprise_assignments_delivery_lifecycle_check",
+    "enterprise_student_submissions_review_lifecycle_check",
+    "learning-delivery-lifecycle-integrity-postgres"
+  ];
+  const missingMigrationNames = requiredMigrationNames.filter(
+    (name) => !migrationNames.includes(name)
+  );
+  const missingMigrationFragments = requiredMigrationFragments.filter(
+    (fragment) => !combinedMigrationSql.includes(fragment)
+  );
+  const missingLearningWriterFragments = requiredLearningWriterFragments.filter(
+    (fragment) => !learningWritesSource.includes(fragment)
+  );
+  const missingReadModelFragments = requiredReadModelFragments.filter(
+    (fragment) => !readModelSource.includes(fragment)
+  );
+  const missingDocFragments = requiredDocFragments.filter(
+    (fragment) =>
+      !deploymentDocSource.includes(fragment) && !postgresFoundationSource.includes(fragment)
+  );
+
+  if (
+    missingMigrationNames.length ||
+    missingMigrationFragments.length ||
+    missingLearningWriterFragments.length ||
+    missingReadModelFragments.length ||
+    missingDocFragments.length
+  ) {
+    return failed("learning-delivery-lifecycle-integrity-contract", {
+      missingDocFragments,
+      missingLearningWriterFragments,
+      missingMigrationFragments,
+      missingMigrationNames,
+      missingReadModelFragments
+    });
+  }
+
+  return passed("learning-delivery-lifecycle-integrity-contract", {
+    constraints: [
+      "enterprise_resource_templates_learning_payload_check",
+      "enterprise_resources_learning_payload_check",
+      "enterprise_assignments_delivery_lifecycle_check",
+      "enterprise_student_submissions_review_lifecycle_check"
+    ],
+    liveGate: "learning-delivery-lifecycle-integrity-postgres",
+    migration: "042_validate_learning_delivery_lifecycle_integrity.sql",
+    tables: [
+      "enterprise_resource_templates",
+      "enterprise_resources",
+      "enterprise_assignments",
+      "enterprise_student_submissions"
+    ]
+  });
+}
+
 async function checkSessionLifecycleIntegrityContract(
   migrations: MigrationFile[]
 ): Promise<ReadinessCheck> {
@@ -3122,6 +3247,7 @@ export async function buildStaticDatabaseReadiness(): Promise<StaticDatabaseRead
       await checkIntegrationIntegrityContract(migrations),
       await checkIdentityAccessLifecycleIntegrityContract(migrations),
       await checkRosterClassroomLifecycleIntegrityContract(migrations),
+      await checkLearningDeliveryLifecycleIntegrityContract(migrations),
       await checkSessionLifecycleIntegrityContract(migrations),
       await checkAiModelConfigIntegrityContract(migrations),
       await checkAiProviderCredentialIntegrityContract(migrations),
@@ -7334,6 +7460,762 @@ async function checkRosterClassroomLifecycleIntegrityPostgres(): Promise<Readine
   });
 }
 
+const learningDeliveryLifecycleIntegrityConstraintNames = [
+  "enterprise_resource_templates_learning_payload_check",
+  "enterprise_resources_learning_payload_check",
+  "enterprise_assignments_delivery_lifecycle_check",
+  "enterprise_student_submissions_review_lifecycle_check"
+] as const;
+
+async function expectLearningTemplateInvalidStateBlocked(input: {
+  client: PoolClient;
+  createdAt: string;
+  currentVersion: number;
+  deletedAt: string | null;
+  externalKey: string | null;
+  governance: unknown;
+  name: string;
+  template: unknown;
+  templateName: string;
+  tenantId: string;
+  updatedAt: string;
+}): Promise<{ blocked: boolean; error?: string; name: string }> {
+  const savepoint = `learning_template_invalid_${input.name}`;
+  await input.client.query(`SAVEPOINT ${savepoint}`);
+
+  try {
+    await input.client.query(
+      `
+        INSERT INTO enterprise_resource_templates (
+          id, tenant_id, external_key, name, visibility, lifecycle_status,
+          current_version, template, governance, created_at, updated_at, deleted_at
+        )
+        VALUES (
+          $1, $2, $3, $4, 'school', 'needs_review', $5,
+          $6::JSONB, $7::JSONB, $8::TIMESTAMPTZ, $9::TIMESTAMPTZ, $10::TIMESTAMPTZ
+        )
+      `,
+      [
+        randomUuid(),
+        input.tenantId,
+        input.externalKey,
+        input.templateName,
+        input.currentVersion,
+        JSON.stringify(input.template),
+        JSON.stringify(input.governance),
+        input.createdAt,
+        input.updatedAt,
+        input.deletedAt
+      ]
+    );
+    await input.client.query(`ROLLBACK TO SAVEPOINT ${savepoint}`);
+
+    return { blocked: false, name: input.name };
+  } catch (error) {
+    const postgresErrorCode =
+      typeof error === "object" && error !== null && "code" in error
+        ? (error as { code?: string }).code
+        : undefined;
+    await input.client.query(`ROLLBACK TO SAVEPOINT ${savepoint}`);
+
+    return {
+      blocked: postgresErrorCode === "23514",
+      error: error instanceof Error ? error.message : String(error),
+      name: input.name
+    };
+  } finally {
+    await input.client.query(`RELEASE SAVEPOINT ${savepoint}`).catch(() => undefined);
+  }
+}
+
+async function expectLearningResourceInvalidStateBlocked(input: {
+  client: PoolClient;
+  content: unknown;
+  createdAt: string;
+  deletedAt: string | null;
+  externalKey: string | null;
+  gradeLevel: string;
+  governance: unknown;
+  input: unknown;
+  name: string;
+  resourceType: string;
+  subject: string;
+  tenantId: string;
+  title: string;
+  updatedAt: string;
+  userId: string;
+}): Promise<{ blocked: boolean; error?: string; name: string }> {
+  const savepoint = `learning_resource_invalid_${input.name}`;
+  await input.client.query(`SAVEPOINT ${savepoint}`);
+
+  try {
+    await input.client.query(
+      `
+        INSERT INTO enterprise_resources (
+          id, tenant_id, external_key, created_by_user_id, title, resource_type,
+          subject, grade_level, status, input, content, governance, created_at,
+          updated_at, deleted_at
+        )
+        VALUES (
+          $1, $2, $3, $4, $5, $6, $7, $8, 'ready',
+          $9::JSONB, $10::JSONB, $11::JSONB,
+          $12::TIMESTAMPTZ, $13::TIMESTAMPTZ, $14::TIMESTAMPTZ
+        )
+      `,
+      [
+        randomUuid(),
+        input.tenantId,
+        input.externalKey,
+        input.userId,
+        input.title,
+        input.resourceType,
+        input.subject,
+        input.gradeLevel,
+        JSON.stringify(input.input),
+        JSON.stringify(input.content),
+        JSON.stringify(input.governance),
+        input.createdAt,
+        input.updatedAt,
+        input.deletedAt
+      ]
+    );
+    await input.client.query(`ROLLBACK TO SAVEPOINT ${savepoint}`);
+
+    return { blocked: false, name: input.name };
+  } catch (error) {
+    const postgresErrorCode =
+      typeof error === "object" && error !== null && "code" in error
+        ? (error as { code?: string }).code
+        : undefined;
+    await input.client.query(`ROLLBACK TO SAVEPOINT ${savepoint}`);
+
+    return {
+      blocked: postgresErrorCode === "23514",
+      error: error instanceof Error ? error.message : String(error),
+      name: input.name
+    };
+  } finally {
+    await input.client.query(`RELEASE SAVEPOINT ${savepoint}`).catch(() => undefined);
+  }
+}
+
+async function expectLearningAssignmentInvalidStateBlocked(input: {
+  client: PoolClient;
+  createdAt: string;
+  deletedAt: string | null;
+  deliveryStatus: string;
+  dueAt: string | null;
+  externalKey: string | null;
+  name: string;
+  resourceId: string;
+  settings: unknown;
+  status: string;
+  tenantId: string;
+  title: string;
+  updatedAt: string;
+  userId: string;
+}): Promise<{ blocked: boolean; error?: string; name: string }> {
+  const savepoint = `learning_assignment_invalid_${input.name}`;
+  await input.client.query(`SAVEPOINT ${savepoint}`);
+
+  try {
+    await input.client.query(
+      `
+        INSERT INTO enterprise_assignments (
+          id, tenant_id, external_key, resource_id, created_by_user_id, title,
+          status, delivery_status, due_at, settings, created_at, updated_at, deleted_at
+        )
+        VALUES (
+          $1, $2, $3, $4, $5, $6, $7, $8, $9::TIMESTAMPTZ,
+          $10::JSONB, $11::TIMESTAMPTZ, $12::TIMESTAMPTZ, $13::TIMESTAMPTZ
+        )
+      `,
+      [
+        randomUuid(),
+        input.tenantId,
+        input.externalKey,
+        input.resourceId,
+        input.userId,
+        input.title,
+        input.status,
+        input.deliveryStatus,
+        input.dueAt,
+        JSON.stringify(input.settings),
+        input.createdAt,
+        input.updatedAt,
+        input.deletedAt
+      ]
+    );
+    await input.client.query(`ROLLBACK TO SAVEPOINT ${savepoint}`);
+
+    return { blocked: false, name: input.name };
+  } catch (error) {
+    const postgresErrorCode =
+      typeof error === "object" && error !== null && "code" in error
+        ? (error as { code?: string }).code
+        : undefined;
+    await input.client.query(`ROLLBACK TO SAVEPOINT ${savepoint}`);
+
+    return {
+      blocked: postgresErrorCode === "23514",
+      error: error instanceof Error ? error.message : String(error),
+      name: input.name
+    };
+  } finally {
+    await input.client.query(`RELEASE SAVEPOINT ${savepoint}`).catch(() => undefined);
+  }
+}
+
+async function expectLearningSubmissionInvalidStateBlocked(input: {
+  assignmentId: string;
+  client: PoolClient;
+  createdAt: string;
+  externalKey: string | null;
+  feedback: unknown;
+  name: string;
+  response: unknown;
+  reviewedAt: string | null;
+  reviewedByUserId: string | null;
+  status: string;
+  studentUserId: string;
+  submittedAt: string | null;
+  tenantId: string;
+  updatedAt: string;
+}): Promise<{ blocked: boolean; error?: string; name: string }> {
+  const savepoint = `learning_submission_invalid_${input.name}`;
+  await input.client.query(`SAVEPOINT ${savepoint}`);
+
+  try {
+    await input.client.query(
+      `
+        INSERT INTO enterprise_student_submissions (
+          id, tenant_id, external_key, assignment_id, student_user_id,
+          reviewed_by_user_id, status, response, feedback, submitted_at,
+          reviewed_at, created_at, updated_at
+        )
+        VALUES (
+          $1, $2, $3, $4, $5, $6, $7, $8::JSONB, $9::JSONB,
+          $10::TIMESTAMPTZ, $11::TIMESTAMPTZ, $12::TIMESTAMPTZ, $13::TIMESTAMPTZ
+        )
+      `,
+      [
+        randomUuid(),
+        input.tenantId,
+        input.externalKey,
+        input.assignmentId,
+        input.studentUserId,
+        input.reviewedByUserId,
+        input.status,
+        JSON.stringify(input.response),
+        JSON.stringify(input.feedback),
+        input.submittedAt,
+        input.reviewedAt,
+        input.createdAt,
+        input.updatedAt
+      ]
+    );
+    await input.client.query(`ROLLBACK TO SAVEPOINT ${savepoint}`);
+
+    return { blocked: false, name: input.name };
+  } catch (error) {
+    const postgresErrorCode =
+      typeof error === "object" && error !== null && "code" in error
+        ? (error as { code?: string }).code
+        : undefined;
+    await input.client.query(`ROLLBACK TO SAVEPOINT ${savepoint}`);
+
+    return {
+      blocked: postgresErrorCode === "23514",
+      error: error instanceof Error ? error.message : String(error),
+      name: input.name
+    };
+  } finally {
+    await input.client.query(`RELEASE SAVEPOINT ${savepoint}`).catch(() => undefined);
+  }
+}
+
+async function seedLearningDeliveryVerificationRows(input: {
+  client: PoolClient;
+  createdAt: string;
+  dueAt: string;
+  tenantId: string;
+  updatedAt: string;
+}): Promise<{
+  assignmentId: string;
+  resourceId: string;
+  reviewerUserId: string;
+  studentUserId: string;
+  userId: string;
+}> {
+  const userId = randomUuid();
+  const studentUserId = randomUuid();
+  const reviewerUserId = randomUuid();
+  const resourceId = randomUuid();
+  const assignmentId = randomUuid();
+  const resourceExternalKey = `learning_resource_verification_${randomUUID()}`;
+  const assignmentExternalKey = `learning_assignment_verification_${randomUUID()}`;
+  const resourceInput = {
+    colorMode: "color",
+    detailLevel: "standard",
+    difficulty: "medium",
+    gradeLevel: "Grade 5",
+    includeAnswerKey: true,
+    questionCount: 5,
+    resourceType: "worksheet",
+    subject: "general",
+    topic: "Verification",
+    visualStyle: "clean"
+  };
+
+  await input.client.query(
+    `
+      INSERT INTO enterprise_users (
+        id, tenant_id, external_key, email, name, user_type, status, metadata,
+        created_at, updated_at
+      )
+      VALUES
+        ($1, $4, $5, $6, 'Learning Verification Teacher', 'staff', 'active', '{}'::JSONB, now(), now()),
+        ($2, $4, $7, $8, 'Learning Verification Student', 'student', 'active', '{}'::JSONB, now(), now()),
+        ($3, $4, $9, $10, 'Learning Verification Reviewer', 'staff', 'active', '{}'::JSONB, now(), now())
+    `,
+    [
+      userId,
+      studentUserId,
+      reviewerUserId,
+      input.tenantId,
+      `learning_teacher_${randomUUID()}`,
+      `learning.teacher.${randomUUID()}@example.edu`,
+      `learning_student_${randomUUID()}`,
+      `learning.student.${randomUUID()}@example.edu`,
+      `learning_reviewer_${randomUUID()}`,
+      `learning.reviewer.${randomUUID()}@example.edu`
+    ]
+  );
+  await input.client.query(
+    `
+      INSERT INTO enterprise_resources (
+        id, tenant_id, external_key, created_by_user_id, title, resource_type,
+        subject, grade_level, status, input, content, governance, created_at, updated_at
+      )
+      VALUES (
+        $1, $2, $3, $4, 'Learning Verification Resource', 'worksheet',
+        'general', 'Grade 5', 'ready', $5::JSONB, $6::JSONB, '{}'::JSONB,
+        $7::TIMESTAMPTZ, $8::TIMESTAMPTZ
+      )
+    `,
+    [
+      resourceId,
+      input.tenantId,
+      resourceExternalKey,
+      userId,
+      JSON.stringify(resourceInput),
+      JSON.stringify({
+        createdAt: input.createdAt,
+        gradeLevel: "Grade 5",
+        id: resourceExternalKey,
+        input: resourceInput,
+        resourceType: "worksheet",
+        sections: [],
+        source: "verification",
+        subject: "general",
+        title: "Learning Verification Resource"
+      }),
+      input.createdAt,
+      input.updatedAt
+    ]
+  );
+  await input.client.query(
+    `
+      INSERT INTO enterprise_assignments (
+        id, tenant_id, external_key, resource_id, created_by_user_id, title,
+        status, delivery_status, due_at, settings, created_at, updated_at
+      )
+      VALUES (
+        $1, $2, $3, $4, $5, 'Learning Verification Assignment',
+        'assigned', 'delivered', $6::TIMESTAMPTZ, $7::JSONB,
+        $8::TIMESTAMPTZ, $9::TIMESTAMPTZ
+      )
+    `,
+    [
+      assignmentId,
+      input.tenantId,
+      assignmentExternalKey,
+      resourceId,
+      userId,
+      input.dueAt,
+      JSON.stringify({
+        classroomId: "learning_classroom_verification",
+        deliveryReadiness: {
+          blockers: [],
+          status: "delivered",
+          warnings: []
+        },
+        studentCompletionRate: 0,
+        studentVisible: true
+      }),
+      input.createdAt,
+      input.updatedAt
+    ]
+  );
+
+  return {
+    assignmentId,
+    resourceId,
+    reviewerUserId,
+    studentUserId,
+    userId
+  };
+}
+
+async function checkLearningDeliveryLifecycleIntegrityPostgres(): Promise<ReadinessCheck> {
+  return withPostgresClient(async (client) => {
+    await client.query("BEGIN");
+
+    try {
+      const result = await client.query<{
+        constraint_name: string;
+        constraint_type: string;
+        definition: string;
+        validated: boolean;
+      }>(
+        `
+          SELECT
+            con.conname AS constraint_name,
+            con.contype AS constraint_type,
+            pg_get_constraintdef(con.oid) AS definition,
+            con.convalidated AS validated
+          FROM pg_constraint con
+          JOIN pg_class rel ON rel.oid = con.conrelid
+          JOIN pg_namespace nsp ON nsp.oid = rel.relnamespace
+          WHERE nsp.nspname = 'public'
+            AND con.conname = ANY($1::TEXT[])
+          ORDER BY con.conname
+        `,
+        [learningDeliveryLifecycleIntegrityConstraintNames]
+      );
+      const rowsByName = new Map(result.rows.map((row) => [row.constraint_name, row]));
+      const missingConstraints = learningDeliveryLifecycleIntegrityConstraintNames.filter(
+        (name) => !rowsByName.has(name)
+      );
+      const unvalidatedConstraints = result.rows
+        .filter((row) => row.constraint_type !== "c" || !row.validated)
+        .map((row) => ({
+          constraintName: row.constraint_name,
+          constraintType: row.constraint_type,
+          validated: row.validated
+        }));
+      const missingDefinitionFragments = [
+        {
+          constraintName: "enterprise_resources_learning_payload_check",
+          fragment: "resource_type"
+        },
+        {
+          constraintName: "enterprise_assignments_delivery_lifecycle_check",
+          fragment: "studentCompletionRate"
+        },
+        {
+          constraintName: "enterprise_student_submissions_review_lifecycle_check",
+          fragment: "reviewed_at >= submitted_at"
+        }
+      ].filter((requirement) => {
+        const row = rowsByName.get(requirement.constraintName);
+
+        return !row?.definition.includes(requirement.fragment);
+      });
+
+      if (
+        missingConstraints.length ||
+        unvalidatedConstraints.length ||
+        missingDefinitionFragments.length
+      ) {
+        return failed("learning-delivery-lifecycle-integrity-postgres", {
+          missingConstraints,
+          missingDefinitionFragments,
+          unvalidatedConstraints
+        });
+      }
+
+      const tenant = await readVerificationTenant(client);
+
+      if (!tenant) {
+        return failed("learning-delivery-lifecycle-integrity-postgres", {
+          reason: "No enterprise tenant was available after state import."
+        });
+      }
+
+      const createdAt = "2026-06-18T10:00:00.000Z";
+      const updatedAt = "2026-06-18T11:00:00.000Z";
+      const dueAt = "2026-06-25T10:00:00.000Z";
+      const seed = await seedLearningDeliveryVerificationRows({
+        client,
+        createdAt,
+        dueAt,
+        tenantId: tenant.id,
+        updatedAt
+      });
+      const templateBase = {
+        client,
+        createdAt,
+        currentVersion: 1,
+        deletedAt: null,
+        externalKey: `learning_template_verification_${randomUUID()}`,
+        governance: {
+          governanceStatus: "needs_review"
+        },
+        template: {
+          id: "learning_template_verification"
+        },
+        templateName: "Learning Verification Template",
+        tenantId: tenant.id,
+        updatedAt
+      };
+      const resourceInput = {
+        colorMode: "color",
+        detailLevel: "standard",
+        difficulty: "medium",
+        gradeLevel: "Grade 5",
+        includeAnswerKey: true,
+        questionCount: 5,
+        resourceType: "worksheet",
+        subject: "general",
+        topic: "Verification",
+        visualStyle: "clean"
+      };
+      const resourceExternalKey = `learning_resource_invalid_${randomUUID()}`;
+      const resourceContent = {
+        createdAt,
+        gradeLevel: "Grade 5",
+        id: resourceExternalKey,
+        input: resourceInput,
+        resourceType: "worksheet",
+        sections: [],
+        source: "verification",
+        subject: "general",
+        title: "Learning Verification Resource"
+      };
+      const resourceBase = {
+        client,
+        content: resourceContent,
+        createdAt,
+        deletedAt: null,
+        externalKey: resourceExternalKey,
+        governance: {},
+        gradeLevel: "Grade 5",
+        input: resourceInput,
+        resourceType: "worksheet",
+        subject: "general",
+        tenantId: tenant.id,
+        title: "Learning Verification Resource",
+        updatedAt,
+        userId: seed.userId
+      };
+      const assignmentBase = {
+        client,
+        createdAt,
+        deletedAt: null,
+        deliveryStatus: "delivered",
+        dueAt,
+        externalKey: `learning_assignment_invalid_${randomUUID()}`,
+        resourceId: seed.resourceId,
+        settings: {
+          classroomId: "learning_classroom_verification",
+          deliveryReadiness: {
+            blockers: [],
+            status: "delivered",
+            warnings: []
+          },
+          studentCompletionRate: 0.5,
+          studentVisible: true
+        },
+        status: "assigned",
+        tenantId: tenant.id,
+        title: "Learning Verification Assignment",
+        updatedAt,
+        userId: seed.userId
+      };
+      const submissionBase = {
+        assignmentId: seed.assignmentId,
+        client,
+        createdAt,
+        externalKey: `learning_submission_invalid_${randomUUID()}`,
+        feedback: {},
+        response: {
+          responseText: "Student response"
+        },
+        reviewedAt: null,
+        reviewedByUserId: null,
+        status: "submitted",
+        studentUserId: seed.studentUserId,
+        submittedAt: updatedAt,
+        tenantId: tenant.id,
+        updatedAt
+      };
+      const invalidCases = [
+        await expectLearningTemplateInvalidStateBlocked({
+          ...templateBase,
+          name: "blank_template_name",
+          templateName: "   "
+        }),
+        await expectLearningTemplateInvalidStateBlocked({
+          ...templateBase,
+          name: "template_version_zero",
+          currentVersion: 0
+        }),
+        await expectLearningTemplateInvalidStateBlocked({
+          ...templateBase,
+          name: "template_payload_not_object",
+          template: []
+        }),
+        await expectLearningTemplateInvalidStateBlocked({
+          ...templateBase,
+          name: "template_updated_before_created",
+          updatedAt: "2026-06-18T09:59:59.000Z"
+        }),
+        await expectLearningResourceInvalidStateBlocked({
+          ...resourceBase,
+          name: "resource_missing_content_source",
+          content: {
+            ...resourceContent,
+            source: undefined
+          }
+        }),
+        await expectLearningResourceInvalidStateBlocked({
+          ...resourceBase,
+          name: "resource_input_type_mismatch",
+          input: {
+            ...resourceInput,
+            resourceType: "quiz"
+          }
+        }),
+        await expectLearningResourceInvalidStateBlocked({
+          ...resourceBase,
+          name: "resource_content_id_mismatch",
+          content: {
+            ...resourceContent,
+            id: "different_resource_id"
+          }
+        }),
+        await expectLearningResourceInvalidStateBlocked({
+          ...resourceBase,
+          name: "resource_blank_grade_level",
+          gradeLevel: "   "
+        }),
+        await expectLearningAssignmentInvalidStateBlocked({
+          ...assignmentBase,
+          name: "assignment_missing_due_at",
+          dueAt: null
+        }),
+        await expectLearningAssignmentInvalidStateBlocked({
+          ...assignmentBase,
+          name: "assignment_missing_classroom_id",
+          settings: {
+            ...assignmentBase.settings,
+            classroomId: "   "
+          }
+        }),
+        await expectLearningAssignmentInvalidStateBlocked({
+          ...assignmentBase,
+          name: "assignment_bad_completion_rate",
+          settings: {
+            ...assignmentBase.settings,
+            studentCompletionRate: 1.4
+          }
+        }),
+        await expectLearningAssignmentInvalidStateBlocked({
+          ...assignmentBase,
+          name: "assignment_delivered_not_visible",
+          settings: {
+            ...assignmentBase.settings,
+            studentVisible: false
+          }
+        }),
+        await expectLearningAssignmentInvalidStateBlocked({
+          ...assignmentBase,
+          name: "assignment_closed_status_mismatch",
+          deliveryStatus: "closed",
+          status: "assigned"
+        }),
+        await expectLearningSubmissionInvalidStateBlocked({
+          ...submissionBase,
+          name: "submission_submitted_missing_timestamp",
+          submittedAt: null
+        }),
+        await expectLearningSubmissionInvalidStateBlocked({
+          ...submissionBase,
+          name: "submission_blank_response",
+          response: {
+            responseText: "   "
+          }
+        }),
+        await expectLearningSubmissionInvalidStateBlocked({
+          ...submissionBase,
+          feedback: {
+            maxScore: 10,
+            score: 8
+          },
+          name: "submission_reviewed_missing_reviewer",
+          reviewedAt: "2026-06-18T12:00:00.000Z",
+          status: "reviewed"
+        }),
+        await expectLearningSubmissionInvalidStateBlocked({
+          ...submissionBase,
+          feedback: {
+            maxScore: 10,
+            score: 12
+          },
+          name: "submission_score_exceeds_max",
+          reviewedAt: "2026-06-18T12:00:00.000Z",
+          reviewedByUserId: seed.reviewerUserId,
+          status: "reviewed"
+        }),
+        await expectLearningSubmissionInvalidStateBlocked({
+          ...submissionBase,
+          feedback: {
+            maxScore: 10,
+            score: 7
+          },
+          name: "submission_returned_missing_feedback",
+          reviewedAt: "2026-06-18T12:00:00.000Z",
+          reviewedByUserId: seed.reviewerUserId,
+          status: "returned"
+        }),
+        await expectLearningSubmissionInvalidStateBlocked({
+          ...submissionBase,
+          name: "submission_not_started_with_submitted_at",
+          status: "not_started"
+        })
+      ];
+      const unblockedInvalidCases = invalidCases.filter((invalidCase) => !invalidCase.blocked);
+
+      if (unblockedInvalidCases.length) {
+        return failed("learning-delivery-lifecycle-integrity-postgres", {
+          invalidCases
+        });
+      }
+
+      return passed("learning-delivery-lifecycle-integrity-postgres", {
+        constraints: [...learningDeliveryLifecycleIntegrityConstraintNames],
+        convalidated: true,
+        invalidCasesBlocked: invalidCases.map((invalidCase) => invalidCase.name),
+        rollbackOnly: true,
+        tables: [
+          "enterprise_resource_templates",
+          "enterprise_resources",
+          "enterprise_assignments",
+          "enterprise_student_submissions"
+        ],
+        tenantExternalKey: tenant.external_key
+      });
+    } catch (error) {
+      return failed("learning-delivery-lifecycle-integrity-postgres", {
+        error: error instanceof Error ? error.message : String(error)
+      });
+    } finally {
+      await client.query("ROLLBACK").catch(() => undefined);
+    }
+  });
+}
+
 const sessionLifecycleIntegrityConstraintNames = [
   "enterprise_sessions_identity_present_check",
   "enterprise_sessions_time_order_check",
@@ -9339,15 +10221,21 @@ async function prepareCriticalTenantQueryPerformanceFixtures(
 
   await client.query(
     `
-      INSERT INTO enterprise_resources (
-        id, tenant_id, external_key, title, resource_type, subject, grade_level,
-        status, input, content, governance, created_at, updated_at, deleted_at
-      )
-      VALUES (
-        $1, $2, $3, 'Performance fixture resource', 'Quiz', 'Science',
-        'Grade 6', 'ready', '{}'::JSONB, '{"source":"runtime:generation"}'::JSONB,
-        '{}'::JSONB, now(), now(), NULL
-      )
+	      INSERT INTO enterprise_resources (
+	        id, tenant_id, external_key, title, resource_type, subject, grade_level,
+	        status, input, content, governance, created_at, updated_at, deleted_at
+	      )
+	      VALUES (
+	        $1, $2, $3, 'Performance fixture resource', 'quiz', 'science',
+	        'Grade 6', 'ready',
+	        '{"resourceType":"quiz","subject":"science"}'::JSONB,
+	        jsonb_build_object(
+	          'id', $3::TEXT,
+	          'source', 'runtime:generation',
+	          'createdAt', now()::TEXT
+	        ),
+	        '{}'::JSONB, now(), now(), NULL
+	      )
     `,
     [resourceId, tenant.id, `perf_resource_anchor_${suffix}`]
   );
@@ -9363,12 +10251,21 @@ async function prepareCriticalTenantQueryPerformanceFixtures(
         $2::UUID,
         'perf_assignment_' || $3::TEXT || '_' || series::TEXT,
         'Performance assignment ' || series::TEXT,
-        'assigned',
-        'ready',
-        now() + (series || ' minutes')::INTERVAL,
-        '{}'::JSONB,
-        now() - (series || ' minutes')::INTERVAL,
-        now(),
+	        'assigned',
+	        'ready',
+	        now() + (series || ' minutes')::INTERVAL,
+	        jsonb_build_object(
+	          'classroomId', 'performance_classroom',
+	          'deliveryReadiness', jsonb_build_object(
+	            'blockers', jsonb_build_array(),
+	            'status', 'ready',
+	            'warnings', jsonb_build_array()
+	          ),
+	          'studentCompletionRate', 0,
+	          'studentVisible', false
+	        ),
+	        now() - (series || ' minutes')::INTERVAL,
+	        now(),
         CASE WHEN series % 25 = 0 THEN now() ELSE NULL END
       FROM generate_series(1, 1600) AS series
     `,
@@ -9383,15 +10280,19 @@ async function prepareCriticalTenantQueryPerformanceFixtures(
       SELECT
         gen_random_uuid(),
         $1::UUID,
-        'perf_generated_resource_' || $2::TEXT || '_' || series::TEXT,
-        'Performance generated resource ' || series::TEXT,
-        'Quiz',
-        'Science',
-        'Grade 6',
-        'ready',
-        '{}'::JSONB,
-        jsonb_build_object('source', CASE WHEN series % 2 = 0 THEN 'runtime:generation' ELSE 'import' END),
-        '{}'::JSONB,
+	        'perf_generated_resource_' || $2::TEXT || '_' || series::TEXT,
+	        'Performance generated resource ' || series::TEXT,
+	        'quiz',
+	        'science',
+	        'Grade 6',
+	        'ready',
+	        '{"resourceType":"quiz","subject":"science"}'::JSONB,
+	        jsonb_build_object(
+	          'id', 'perf_generated_resource_' || $2::TEXT || '_' || series::TEXT,
+	          'source', CASE WHEN series % 2 = 0 THEN 'runtime:generation' ELSE 'import' END,
+	          'createdAt', (now() - (series || ' minutes')::INTERVAL)::TEXT
+	        ),
+	        '{}'::JSONB,
         now() - (series || ' minutes')::INTERVAL,
         now(),
         CASE WHEN series % 40 = 0 THEN now() ELSE NULL END
@@ -9716,6 +10617,7 @@ async function buildLiveDatabaseReadiness(
       checks.push(await checkIntegrationIntegrityPostgres());
       checks.push(await checkIdentityAccessLifecycleIntegrityPostgres());
       checks.push(await checkRosterClassroomLifecycleIntegrityPostgres());
+      checks.push(await checkLearningDeliveryLifecycleIntegrityPostgres());
       checks.push(await checkSessionLifecycleIntegrityPostgres());
       checks.push(await checkAiModelConfigIntegrityPostgres());
       checks.push(await checkAiProviderCredentialIntegrityPostgres());
