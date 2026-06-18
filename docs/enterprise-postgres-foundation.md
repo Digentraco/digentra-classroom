@@ -468,6 +468,16 @@ mapping, and effect-to-context consistency through
 `policy-decision-integrity-postgres` live gate proves malformed authorization
 decision rows are rejected inside a rollback-only PostgreSQL verification
 transaction.
+Migration `037_validate_integration_integrity.sql` validates integration audit
+identity, config object shape, config/status consistency, connected integration
+config evidence, and top-level secret exclusion through
+`enterprise_integrations_identity_present_check`,
+`enterprise_integrations_config_object_check`,
+`enterprise_integrations_config_status_check`,
+`enterprise_integrations_connected_config_check`, and
+`enterprise_integrations_secret_boundary_check`; the
+`integration-integrity-postgres` live gate proves malformed integration rows are
+rejected inside a rollback-only PostgreSQL verification transaction.
 
 FAL production calls should prefer queue submission, status polling, results,
 and webhooks rather than exposing direct model calls to the frontend.

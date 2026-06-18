@@ -147,6 +147,7 @@ const enterprisePostgresGovernanceWritesPath = path.join(
   "enterprise",
   "enterprisePostgresGovernanceWrites.ts"
 );
+const enterpriseStateImportPath = path.join(rootDir, "server", "db", "importEnterpriseState.ts");
 const enterprisePolicyDecisionPath = path.join(
   rootDir,
   "server",
@@ -251,6 +252,7 @@ const databaseOperationsRunbook = {
       "outbox-dispatch-state-postgres",
       "webhook-event-integrity-postgres",
       "policy-decision-integrity-postgres",
+      "integration-integrity-postgres",
       "ai-provider-credential-integrity-postgres",
       "ai-budget-ledger-integrity-postgres",
       "ai-generation-job-integrity-postgres",
@@ -1844,6 +1846,110 @@ async function checkPolicyDecisionIntegrityContract(
   });
 }
 
+async function checkIntegrationIntegrityContract(
+  migrations: MigrationFile[]
+): Promise<ReadinessCheck> {
+  const migrationNames = migrations.map((migration) => migration.name);
+  const combinedMigrationSql = migrations.map((migration) => migration.upSql).join("\n");
+  const [governanceMirrorSource, importSource, deploymentDocSource, postgresFoundationSource] =
+    await Promise.all([
+      fs.readFile(enterprisePostgresGovernanceWritesPath, "utf8"),
+      fs.readFile(enterpriseStateImportPath, "utf8"),
+      fs.readFile(deploymentDocPath, "utf8"),
+      fs.readFile(enterprisePostgresFoundationPath, "utf8")
+    ]);
+  const requiredMigrationNames = [
+    "001_enterprise_foundation.sql",
+    "004_governance_operations_external_keys.sql",
+    "037_validate_integration_integrity.sql"
+  ];
+  const requiredMigrationFragments = [
+    "enterprise_integrations_identity_present_check",
+    "external_key IS NOT NULL",
+    "btrim(external_key) <> ''",
+    "btrim(provider_key) <> ''",
+    "enterprise_integrations_config_object_check",
+    "jsonb_typeof(config) = 'object'",
+    "enterprise_integrations_config_status_check",
+    "NOT (config ? 'status')",
+    "config->>'status' = status",
+    "enterprise_integrations_connected_config_check",
+    "status <> 'connected'",
+    "config <> '{}'::JSONB",
+    "config ? 'id'",
+    "enterprise_integrations_secret_boundary_check",
+    "config ?| ARRAY",
+    "'clientSecret'",
+    "'webhook_secret'",
+    "VALIDATE CONSTRAINT enterprise_integrations_secret_boundary_check"
+  ];
+  const requiredWriterFragments = [
+    "INSERT INTO enterprise_integrations",
+    "id, tenant_id, external_key, integration_type, provider_key, status",
+    "VALUES ($1, $2, $3, 'lms', $4, $5, $6, now(), now())",
+    "ON CONFLICT (tenant_id, integration_type, provider_key) DO UPDATE SET",
+    "external_key = EXCLUDED.external_key",
+    "config = EXCLUDED.config",
+    "json(integration)"
+  ];
+  const requiredImportFragments = [
+    "importIntegrations",
+    "INSERT INTO enterprise_integrations",
+    "external_key = EXCLUDED.external_key",
+    "json(integration)"
+  ];
+  const requiredDocFragments = [
+    "enterprise_integrations_secret_boundary_check",
+    "integration-integrity-postgres",
+    "enterprise_integrations_connected_config_check"
+  ];
+  const missingMigrationNames = requiredMigrationNames.filter(
+    (name) => !migrationNames.includes(name)
+  );
+  const missingMigrationFragments = requiredMigrationFragments.filter(
+    (fragment) => !combinedMigrationSql.includes(fragment)
+  );
+  const missingWriterFragments = requiredWriterFragments.filter(
+    (fragment) => !governanceMirrorSource.includes(fragment)
+  );
+  const missingImportFragments = requiredImportFragments.filter(
+    (fragment) => !importSource.includes(fragment)
+  );
+  const missingDocFragments = requiredDocFragments.filter(
+    (fragment) =>
+      !deploymentDocSource.includes(fragment) && !postgresFoundationSource.includes(fragment)
+  );
+
+  if (
+    missingMigrationNames.length ||
+    missingMigrationFragments.length ||
+    missingWriterFragments.length ||
+    missingImportFragments.length ||
+    missingDocFragments.length
+  ) {
+    return failed("integration-integrity-contract", {
+      missingDocFragments,
+      missingImportFragments,
+      missingMigrationFragments,
+      missingMigrationNames,
+      missingWriterFragments
+    });
+  }
+
+  return passed("integration-integrity-contract", {
+    constraints: [
+      "enterprise_integrations_identity_present_check",
+      "enterprise_integrations_config_object_check",
+      "enterprise_integrations_config_status_check",
+      "enterprise_integrations_connected_config_check",
+      "enterprise_integrations_secret_boundary_check"
+    ],
+    liveGate: "integration-integrity-postgres",
+    migration: "037_validate_integration_integrity.sql",
+    table: "enterprise_integrations"
+  });
+}
+
 async function checkAiProviderCredentialIntegrityContract(
   migrations: MigrationFile[]
 ): Promise<ReadinessCheck> {
@@ -2505,6 +2611,7 @@ export async function buildStaticDatabaseReadiness(): Promise<StaticDatabaseRead
       await checkOutboxDispatchStateContract(migrations),
       await checkWebhookEventIntegrityContract(migrations),
       await checkPolicyDecisionIntegrityContract(migrations),
+      await checkIntegrationIntegrityContract(migrations),
       await checkAiProviderCredentialIntegrityContract(migrations),
       await checkAiBudgetLedgerIntegrityContract(migrations),
       await checkAiGenerationJobIntegrityContract(migrations),
@@ -5464,6 +5571,278 @@ async function checkPolicyDecisionIntegrityPostgres(): Promise<ReadinessCheck> {
   });
 }
 
+const integrationIntegrityConstraintNames = [
+  "enterprise_integrations_identity_present_check",
+  "enterprise_integrations_config_object_check",
+  "enterprise_integrations_config_status_check",
+  "enterprise_integrations_connected_config_check",
+  "enterprise_integrations_secret_boundary_check"
+] as const;
+
+async function expectIntegrationInvalidStateBlocked(input: {
+  client: PoolClient;
+  config: unknown;
+  externalKey: string | null;
+  integrationType: "ai_provider" | "billing" | "lms" | "sis" | "sso" | "storage";
+  name: string;
+  providerKey: string;
+  status: "connected" | "disabled" | "needs_attention" | "not_connected";
+  tenantId: string;
+}): Promise<{ blocked: boolean; error?: string; name: string }> {
+  const savepoint = `integration_invalid_${input.name}`;
+  await input.client.query(`SAVEPOINT ${savepoint}`);
+
+  try {
+    await input.client.query(
+      `
+        INSERT INTO enterprise_integrations (
+          id, tenant_id, external_key, integration_type, provider_key, status,
+          config, created_at, updated_at
+        )
+        VALUES (
+          $1, $2, $3, $4, $5, $6,
+          $7::JSONB, now(), now()
+        )
+      `,
+      [
+        randomUuid(),
+        input.tenantId,
+        input.externalKey,
+        input.integrationType,
+        input.providerKey,
+        input.status,
+        JSON.stringify(input.config)
+      ]
+    );
+    await input.client.query(`ROLLBACK TO SAVEPOINT ${savepoint}`);
+
+    return { blocked: false, name: input.name };
+  } catch (error) {
+    const postgresErrorCode =
+      typeof error === "object" && error !== null && "code" in error
+        ? (error as { code?: string }).code
+        : undefined;
+    await input.client.query(`ROLLBACK TO SAVEPOINT ${savepoint}`);
+
+    return {
+      blocked: postgresErrorCode === "23514",
+      error: error instanceof Error ? error.message : String(error),
+      name: input.name
+    };
+  } finally {
+    await input.client.query(`RELEASE SAVEPOINT ${savepoint}`).catch(() => undefined);
+  }
+}
+
+async function checkIntegrationIntegrityPostgres(): Promise<ReadinessCheck> {
+  return withPostgresClient(async (client) => {
+    await client.query("BEGIN");
+
+    try {
+      const result = await client.query<{
+        constraint_name: string;
+        constraint_type: string;
+        definition: string;
+        validated: boolean;
+      }>(
+        `
+          SELECT
+            con.conname AS constraint_name,
+            con.contype AS constraint_type,
+            pg_get_constraintdef(con.oid) AS definition,
+            con.convalidated AS validated
+          FROM pg_constraint con
+          JOIN pg_class rel ON rel.oid = con.conrelid
+          JOIN pg_namespace nsp ON nsp.oid = rel.relnamespace
+          WHERE nsp.nspname = 'public'
+            AND rel.relname = 'enterprise_integrations'
+            AND con.conname = ANY($1::TEXT[])
+          ORDER BY con.conname
+        `,
+        [integrationIntegrityConstraintNames]
+      );
+      const rowsByName = new Map(result.rows.map((row) => [row.constraint_name, row]));
+      const missingConstraints = integrationIntegrityConstraintNames.filter(
+        (name) => !rowsByName.has(name)
+      );
+      const unvalidatedConstraints = result.rows
+        .filter((row) => row.constraint_type !== "c" || !row.validated)
+        .map((row) => ({
+          constraintName: row.constraint_name,
+          constraintType: row.constraint_type,
+          validated: row.validated
+        }));
+      const missingDefinitionFragments = [
+        {
+          constraintName: "enterprise_integrations_identity_present_check",
+          fragment: "btrim(provider_key)"
+        },
+        {
+          constraintName: "enterprise_integrations_config_object_check",
+          fragment: "jsonb_typeof(config)"
+        },
+        {
+          constraintName: "enterprise_integrations_config_status_check",
+          fragment: "config ? 'status'"
+        },
+        {
+          constraintName: "enterprise_integrations_connected_config_check",
+          fragment: "config <> '{}'::jsonb"
+        },
+        {
+          constraintName: "enterprise_integrations_secret_boundary_check",
+          fragment: "?| ARRAY"
+        }
+      ].filter((requirement) => {
+        const row = rowsByName.get(requirement.constraintName);
+
+        return !row?.definition.includes(requirement.fragment);
+      });
+
+      if (
+        missingConstraints.length ||
+        unvalidatedConstraints.length ||
+        missingDefinitionFragments.length
+      ) {
+        return failed("integration-integrity-postgres", {
+          missingConstraints,
+          missingDefinitionFragments,
+          unvalidatedConstraints
+        });
+      }
+
+      const tenant = await readVerificationTenant(client);
+
+      if (!tenant) {
+        return failed("integration-integrity-postgres", {
+          reason: "No enterprise tenant was available after state import."
+        });
+      }
+
+      const baseExternalKey = `integration_verification_${randomUUID()}`;
+      const baseConfig = {
+        id: baseExternalKey,
+        name: "Verification LMS",
+        status: "connected"
+      };
+      const baseInvalidIntegrationInput = {
+        config: baseConfig,
+        externalKey: baseExternalKey,
+        integrationType: "lms" as const,
+        providerKey: baseExternalKey,
+        status: "connected" as const,
+        tenantId: tenant.id
+      };
+      const invalidCaseInputs: Omit<
+        Parameters<typeof expectIntegrationInvalidStateBlocked>[0],
+        "client"
+      >[] = [
+        {
+          ...baseInvalidIntegrationInput,
+          externalKey: null,
+          name: "missing_external_key"
+        },
+        {
+          ...baseInvalidIntegrationInput,
+          externalKey: "   ",
+          name: "blank_external_key"
+        },
+        {
+          ...baseInvalidIntegrationInput,
+          name: "blank_provider_key",
+          providerKey: "   "
+        },
+        {
+          ...baseInvalidIntegrationInput,
+          config: [],
+          name: "config_not_object"
+        },
+        {
+          ...baseInvalidIntegrationInput,
+          config: {
+            ...baseConfig,
+            status: "connected"
+          },
+          name: "config_status_mismatch",
+          status: "needs_attention"
+        },
+        {
+          ...baseInvalidIntegrationInput,
+          config: {},
+          name: "connected_empty_config"
+        },
+        {
+          ...baseInvalidIntegrationInput,
+          config: {
+            name: "Verification LMS",
+            status: "connected"
+          },
+          name: "connected_missing_id"
+        },
+        {
+          ...baseInvalidIntegrationInput,
+          config: {
+            id: "   ",
+            name: "Verification LMS",
+            status: "connected"
+          },
+          name: "connected_blank_id"
+        },
+        {
+          ...baseInvalidIntegrationInput,
+          config: {
+            ...baseConfig,
+            secret: "must-not-store"
+          },
+          name: "top_level_secret"
+        },
+        {
+          ...baseInvalidIntegrationInput,
+          config: {
+            ...baseConfig,
+            clientSecret: "must-not-store"
+          },
+          name: "top_level_client_secret"
+        }
+      ];
+      const invalidCases: Awaited<
+        ReturnType<typeof expectIntegrationInvalidStateBlocked>
+      >[] = [];
+
+      for (const invalidCaseInput of invalidCaseInputs) {
+        invalidCases.push(
+          await expectIntegrationInvalidStateBlocked({
+            ...invalidCaseInput,
+            client
+          })
+        );
+      }
+      const unblockedInvalidCases = invalidCases.filter((invalidCase) => !invalidCase.blocked);
+
+      if (unblockedInvalidCases.length) {
+        return failed("integration-integrity-postgres", {
+          invalidCases
+        });
+      }
+
+      return passed("integration-integrity-postgres", {
+        constraints: [...integrationIntegrityConstraintNames],
+        convalidated: true,
+        invalidCasesBlocked: invalidCases.map((invalidCase) => invalidCase.name),
+        rollbackOnly: true,
+        table: "enterprise_integrations",
+        tenantExternalKey: tenant.external_key
+      });
+    } catch (error) {
+      return failed("integration-integrity-postgres", {
+        error: error instanceof Error ? error.message : String(error)
+      });
+    } finally {
+      await client.query("ROLLBACK").catch(() => undefined);
+    }
+  });
+}
+
 const aiProviderCredentialIntegrityConstraintNames = [
   "enterprise_ai_provider_credentials_secret_ref_present",
   "enterprise_ai_provider_credentials_encrypted_hash_check",
@@ -7053,6 +7432,7 @@ async function buildLiveDatabaseReadiness(
       checks.push(await checkOutboxDispatchStatePostgres());
       checks.push(await checkWebhookEventIntegrityPostgres());
       checks.push(await checkPolicyDecisionIntegrityPostgres());
+      checks.push(await checkIntegrationIntegrityPostgres());
       checks.push(await checkAiProviderCredentialIntegrityPostgres());
       checks.push(await checkAiBudgetLedgerIntegrityPostgres());
       checks.push(await checkAiGenerationJobIntegrityPostgres());

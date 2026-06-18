@@ -76,6 +76,16 @@ PostgreSQL as the authoritative system of record.
   `enterprise_policy_decisions_effect_context_check`; the
   `policy-decision-integrity-postgres` live gate proves malformed authorization
   decision rows are rejected before promotion.
+- Integration ledgers must keep non-empty external and provider identity, object
+  config, config/status consistency, connected integration evidence, and no
+  top-level secret material in persisted config. Migration
+  `037_validate_integration_integrity.sql` validates
+  `enterprise_integrations_identity_present_check`,
+  `enterprise_integrations_config_status_check`,
+  `enterprise_integrations_connected_config_check`, and
+  `enterprise_integrations_secret_boundary_check`; the
+  `integration-integrity-postgres` live gate proves malformed integration rows
+  are rejected before promotion.
 - AI job webhook URLs and AI outbox webhook delivery must pass the backend
   outbound integration allowlist. Production uses DNS-only
   `ENTERPRISE_INTEGRATION_ALLOWED_HOSTS`, rejects local/IP literal/non-HTTPS
