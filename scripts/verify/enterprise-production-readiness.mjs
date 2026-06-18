@@ -35,6 +35,12 @@ const baseChecks = [
     title: "Enterprise API authorization coverage"
   },
   {
+    command: ["run", "verify:enterprise-access-control-ui"],
+    name: "enterprise-access-control-ui",
+    required: true,
+    title: "Access Control UI destructive-action review, recovery, and screenshot coverage"
+  },
+  {
     command: ["run", "verify:enterprise-object-auth"],
     name: "enterprise-object-auth",
     required: true,

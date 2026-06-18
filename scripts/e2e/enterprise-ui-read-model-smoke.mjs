@@ -30,6 +30,10 @@ const expectedImplementationEndpoints = [
   "/api/enterprise/implementation/launch-evidence",
   "/api/enterprise/snapshot"
 ];
+const expectedAccessControlEndpoints = [
+  "/api/enterprise/audit-log",
+  "/api/enterprise/snapshot"
+];
 const expectedAiOperationsEndpoints = [
   "/api/enterprise/ai/budget",
   "/api/enterprise/ai/jobs",
@@ -324,6 +328,20 @@ async function main() {
         textAssertions: ["Implementation", "Launch gate", "Implementation Audit"],
         url: `${web.origin}/implementation?qa=enterprise-ui-read-model-smoke`,
         viewport: { width: 390, height: 844 }
+      },
+      {
+        expectedEndpoints: expectedAccessControlEndpoints,
+        name: "desktop-access-control",
+        screenshotPath: path.join(artifactDir, "enterprise-ui-read-model-access-control-desktop.png"),
+        textAssertions: [
+          "Access Control",
+          "Security Action Review",
+          "Role Permission Matrix",
+          "Access Review",
+          "Active Sessions"
+        ],
+        url: `${web.origin}/access-control?qa=enterprise-ui-read-model-smoke`,
+        viewport: { width: 1440, height: 1100 }
       }
     ];
 

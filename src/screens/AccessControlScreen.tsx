@@ -1,6 +1,14 @@
 import { useEffect, useMemo, useState } from "react";
 import { StyleSheet, Text, TextInput, View } from "react-native";
-import { ClipboardCheck, KeyRound, MailPlus, ShieldCheck, UserCog } from "lucide-react-native";
+import {
+  AlertTriangle,
+  ClipboardCheck,
+  KeyRound,
+  MailPlus,
+  RotateCcw,
+  ShieldCheck,
+  UserCog
+} from "lucide-react-native";
 import { EnterpriseStatusBanner } from "@/components/EnterpriseStatusBanner";
 import { PrimaryButton } from "@/components/PrimaryButton";
 import { Screen } from "@/components/Screen";
@@ -27,6 +35,24 @@ const staffRoles: EnterpriseRole[] = [
   "teacher",
   "reviewer"
 ];
+
+type AccessOperationType = "complete_access_review" | "revoke_invitation" | "revoke_session";
+
+interface AccessOperationReview {
+  completionNote?: string;
+  confirmLabel: string;
+  details: string[];
+  reviewId?: string;
+  resolvedFindingIds?: string[];
+  targetId?: string;
+  title: string;
+  type: AccessOperationType;
+}
+
+interface FailedAccessAction {
+  label: string;
+  retry: () => void;
+}
 
 const permissionLabels: Record<EnterprisePermission, string> = {
   "enterprise.read": "Read workspace",
@@ -125,7 +151,9 @@ export function AccessControlScreen() {
   const [inviteRoles, setInviteRoles] = useState<EnterpriseRole[]>(["teacher"]);
   const [inviteOrganizationUnitId, setInviteOrganizationUnitId] = useState<string>();
   const [accessReviewNote, setAccessReviewNote] = useState("Reviewed privileged accounts, sessions, and stale access findings.");
+  const [pendingReviewAction, setPendingReviewAction] = useState<AccessOperationReview>();
   const [localError, setLocalError] = useState<string>();
+  const [failedAction, setFailedAction] = useState<FailedAccessAction>();
   const [successMessage, setSuccessMessage] = useState<string>();
 
   useEnterpriseHydration();
@@ -180,6 +208,26 @@ export function AccessControlScreen() {
   const latestAccessReview = snapshot.accessReviews[0];
   const openAccessFindings = latestAccessReview?.findings.filter((finding) => finding.status === "open") ?? [];
   const criticalAccessFindings = openAccessFindings.filter((finding) => finding.severity === "critical");
+  const stagedOperationLabel = pendingReviewAction?.title ?? "No high-impact operation is staged.";
+
+  async function runAccessMutation(label: string, action: () => Promise<string>) {
+    setLocalError(undefined);
+    setSuccessMessage(undefined);
+    setFailedAction(undefined);
+
+    try {
+      const nextSuccessMessage = await action();
+      setSuccessMessage(nextSuccessMessage);
+    } catch (error) {
+      setLocalError(errorText(error));
+      setFailedAction({
+        label,
+        retry: () => {
+          void runAccessMutation(label, action);
+        }
+      });
+    }
+  }
 
   function togglePermission(permission: EnterprisePermission) {
     if (selectedRoleItem.locked) {
@@ -234,12 +282,14 @@ export function AccessControlScreen() {
       return;
     }
 
-    await updateRolePermissions({
-      role: selectedRoleItem.role,
-      permissions: selectedPermissions
+    await runAccessMutation("Save role permissions", async () => {
+      await updateRolePermissions({
+        role: selectedRoleItem.role,
+        permissions: selectedPermissions
+      });
+      setPermissionDraft(undefined);
+      return `${selectedRoleItem.label} permissions were saved.`;
     });
-    setPermissionDraft(undefined);
-    setSuccessMessage(`${selectedRoleItem.label} permissions were saved.`);
   }
 
   async function saveAccountRoles() {
@@ -251,12 +301,14 @@ export function AccessControlScreen() {
       return;
     }
 
-    await updateUserRoles({
-      userId: selectedAccount.id,
-      roles: selectedAccountRoles
+    await runAccessMutation("Save staff roles", async () => {
+      await updateUserRoles({
+        userId: selectedAccount.id,
+        roles: selectedAccountRoles
+      });
+      setRoleDraft(undefined);
+      return `${selectedAccount.name} roles were saved.`;
     });
-    setRoleDraft(undefined);
-    setSuccessMessage(`${selectedAccount.name} roles were saved.`);
   }
 
   async function sendInvitation() {
@@ -273,7 +325,7 @@ export function AccessControlScreen() {
       return;
     }
 
-    try {
+    await runAccessMutation("Create invitation", async () => {
       await createInvitation({
         email: inviteEmail,
         name: inviteName.trim() || undefined,
@@ -282,70 +334,64 @@ export function AccessControlScreen() {
         expiresInDays: 7
       });
       setInviteEmail(`staff.${Date.now()}@northview.edu`);
-      setSuccessMessage("Invitation was created.");
-    } catch (error) {
-      setLocalError(errorText(error));
-    }
+      return "Invitation was created.";
+    });
   }
 
   async function accept(invitation: EnterpriseInvitation) {
     setLocalError(undefined);
     setSuccessMessage(undefined);
 
-    try {
+    await runAccessMutation("Accept invitation", async () => {
       await acceptInvitation({
         invitationId: invitation.id,
         acceptanceCode: invitation.tokenPreview,
         deviceName: "Accepted from Access Control"
       });
-      setSuccessMessage("Invitation was accepted and a session was created.");
-    } catch (error) {
-      setLocalError(errorText(error));
-    }
+      return "Invitation was accepted and a session was created.";
+    });
   }
 
-  async function revokeInvite(invitationId: string) {
+  function requestRevokeInvite(invitation: EnterpriseInvitation) {
     setLocalError(undefined);
     setSuccessMessage(undefined);
-
-    try {
-      await revokeInvitation(invitationId);
-      setSuccessMessage("Invitation was revoked.");
-    } catch (error) {
-      setLocalError(errorText(error));
-    }
+    setPendingReviewAction({
+      confirmLabel: "Confirm revoke",
+      details: [
+        `Recipient: ${invitation.name || invitation.email}`,
+        `Roles: ${invitation.roles.map(formatRole).join(", ")}`,
+        "Pending invitation access will be invalidated and audited."
+      ],
+      targetId: invitation.id,
+      title: "Revoke pending invitation",
+      type: "revoke_invitation"
+    });
   }
 
   async function createSession() {
     setLocalError(undefined);
     setSuccessMessage(undefined);
 
-    try {
+    await runAccessMutation("Create demo session", async () => {
       await createDemoSession({
         userId: selectedAccount.id,
         deviceName: "Access Control demo browser"
       });
-      setSuccessMessage("Demo session was created.");
-    } catch (error) {
-      setLocalError(errorText(error));
-    }
+      return "Demo session was created.";
+    });
   }
 
   async function startAccessReview() {
     setLocalError(undefined);
     setSuccessMessage(undefined);
 
-    try {
+    await runAccessMutation("Create access review", async () => {
       const result = await createAccessReview();
-      setSuccessMessage(
-        `Access review opened with ${result.review.findings.length} finding(s).`
-      );
-    } catch (error) {
-      setLocalError(errorText(error));
-    }
+      return `Access review opened with ${result.review.findings.length} finding(s).`;
+    });
   }
 
-  async function finishAccessReview() {
+  function requestCompleteAccessReview() {
     setLocalError(undefined);
     setSuccessMessage(undefined);
 
@@ -359,26 +405,73 @@ export function AccessControlScreen() {
       return;
     }
 
-    try {
-      const result = await completeAccessReview({
-        id: latestAccessReview.id,
-        completionNote: accessReviewNote,
-        resolvedFindingIds: latestAccessReview.findings.map((finding) => finding.id)
-      });
-      setSuccessMessage(
-        `Access review completed with ${result.review.resolvedFindingCount ?? 0} resolved finding(s).`
-      );
-    } catch (error) {
-      setLocalError(errorText(error));
-    }
+    setPendingReviewAction({
+      completionNote: accessReviewNote,
+      confirmLabel: "Confirm completion",
+      details: [
+        `${openAccessFindings.length} open finding(s) will be marked resolved.`,
+        `${criticalAccessFindings.length} critical finding(s) are included in the attestation.`,
+        "Backend completion still fails closed if critical findings are not resolved."
+      ],
+      resolvedFindingIds: latestAccessReview.findings.map((finding) => finding.id),
+      reviewId: latestAccessReview.id,
+      title: "Complete access review attestation",
+      type: "complete_access_review"
+    });
   }
 
-  async function revoke(sessionId: string) {
+  function requestRevokeSession(session: EnterpriseSession) {
     setLocalError(undefined);
     setSuccessMessage(undefined);
 
-    await revokeSession(sessionId);
-    setSuccessMessage("Session was revoked.");
+    setPendingReviewAction({
+      confirmLabel: "Confirm revoke",
+      details: [
+        `User: ${session.userName}`,
+        `Device: ${session.deviceName}`,
+        `Last seen: ${new Date(session.lastSeenAt).toLocaleString()}`
+      ],
+      targetId: session.id,
+      title: "Revoke active session",
+      type: "revoke_session"
+    });
+  }
+
+  async function confirmPendingReviewAction() {
+    const action = pendingReviewAction;
+
+    if (!action) {
+      return;
+    }
+
+    setPendingReviewAction(undefined);
+
+    if (action.type === "complete_access_review" && action.reviewId && action.completionNote) {
+      await runAccessMutation("Complete access review", async () => {
+        const result = await completeAccessReview({
+          id: action.reviewId as string,
+          completionNote: action.completionNote as string,
+          resolvedFindingIds: action.resolvedFindingIds ?? []
+        });
+        return `Access review completed with ${result.review.resolvedFindingCount ?? 0} resolved finding(s).`;
+      });
+      return;
+    }
+
+    if (action.type === "revoke_invitation" && action.targetId) {
+      await runAccessMutation("Revoke invitation", async () => {
+        await revokeInvitation(action.targetId as string);
+        return "Invitation was revoked.";
+      });
+      return;
+    }
+
+    if (action.type === "revoke_session" && action.targetId) {
+      await runAccessMutation("Revoke session", async () => {
+        await revokeSession(action.targetId as string);
+        return "Session was revoked.";
+      });
+    }
   }
 
   return (
@@ -395,9 +488,59 @@ export function AccessControlScreen() {
 
       <EnterpriseStatusBanner />
 
-      {localError ? <Text style={styles.errorText}>{localError}</Text> : null}
+      <View accessibilityRole="summary" style={styles.reviewGuardPanel}>
+        <View style={styles.panelHeader}>
+          <View style={styles.guardTitleRow}>
+            <AlertTriangle size={18} color={pendingReviewAction ? colors.danger : colors.textMuted} />
+            <Text style={styles.panelTitle}>Security Action Review</Text>
+          </View>
+          <StatusPill label={pendingReviewAction ? "review required" : "clear"} tone={pendingReviewAction ? "danger" : "success"} />
+        </View>
+        <Text style={styles.body}>{stagedOperationLabel}</Text>
+        {pendingReviewAction ? (
+          <View accessibilityLiveRegion="assertive" accessibilityRole="alert" style={styles.pendingActionBox}>
+            {pendingReviewAction.details.map((detail) => (
+              <Text key={detail} style={styles.pendingActionText}>
+                {detail}
+              </Text>
+            ))}
+            <View style={styles.buttonRow}>
+              <PrimaryButton
+                label="Cancel"
+                variant="secondary"
+                disabled={isSaving}
+                onPress={() => setPendingReviewAction(undefined)}
+                style={styles.flexButton}
+              />
+              <PrimaryButton
+                label={isSaving ? "Confirming..." : pendingReviewAction.confirmLabel}
+                variant="danger"
+                disabled={isSaving}
+                onPress={() => void confirmPendingReviewAction()}
+                style={styles.flexButton}
+              />
+            </View>
+          </View>
+        ) : null}
+      </View>
+
+      {localError ? (
+        <View accessibilityLiveRegion="assertive" accessibilityRole="alert" style={styles.errorBox}>
+          <Text style={styles.errorText}>{localError}</Text>
+          {failedAction ? (
+            <PrimaryButton
+              label={isSaving ? "Retrying..." : "Retry Last Action"}
+              variant="secondary"
+              disabled={isSaving}
+              onPress={failedAction.retry}
+              icon={<RotateCcw size={16} color={colors.text} />}
+              style={styles.retryButton}
+            />
+          ) : null}
+        </View>
+      ) : null}
       {successMessage ? (
-        <View style={styles.successBox}>
+        <View accessibilityLiveRegion="polite" accessibilityRole="summary" style={styles.successBox}>
           <Text style={styles.successTitle}>Saved</Text>
           <Text style={styles.successText}>{successMessage}</Text>
         </View>
@@ -516,6 +659,7 @@ export function AccessControlScreen() {
         <View style={styles.field}>
           <Text style={styles.label}>Staff Name</Text>
           <TextInput
+            accessibilityLabel="Invitation staff name"
             value={inviteName}
             onChangeText={setInviteName}
             placeholder="Sam Rivera"
@@ -527,6 +671,7 @@ export function AccessControlScreen() {
         <View style={styles.field}>
           <Text style={styles.label}>Staff Email</Text>
           <TextInput
+            accessibilityLabel="Invitation staff email"
             value={inviteEmail}
             onChangeText={setInviteEmail}
             placeholder="teacher@northview.edu"
@@ -597,10 +742,10 @@ export function AccessControlScreen() {
                 style={styles.compactButton}
               />
               <PrimaryButton
-                label="Revoke"
+                label="Review Revoke"
                 variant="danger"
                 disabled={isSaving || invitation.status !== "pending"}
-                onPress={() => void revokeInvite(invitation.id)}
+                onPress={() => requestRevokeInvite(invitation)}
                 style={styles.compactButton}
               />
             </View>
@@ -661,6 +806,7 @@ export function AccessControlScreen() {
           <View style={styles.field}>
             <Text style={styles.label}>Completion Note</Text>
             <TextInput
+              accessibilityLabel="Access review completion note"
               value={accessReviewNote}
               onChangeText={setAccessReviewNote}
               placeholder="Attestation note"
@@ -678,10 +824,10 @@ export function AccessControlScreen() {
             style={styles.flexButton}
           />
           <PrimaryButton
-            label={isSaving ? "Completing..." : "Complete Review"}
+            label={isSaving ? "Completing..." : "Review Completion"}
             variant="secondary"
             disabled={isSaving || !latestAccessReview || latestAccessReview.status !== "open"}
-            onPress={() => void finishAccessReview()}
+            onPress={requestCompleteAccessReview}
             style={styles.flexButton}
           />
         </View>
@@ -709,10 +855,10 @@ export function AccessControlScreen() {
                   tone={status === "active" ? "success" : "neutral"}
                 />
                 <PrimaryButton
-                  label={status === "active" ? "Revoke" : "Revoked"}
+                  label={status === "active" ? "Review Revoke" : "Revoked"}
                   variant="secondary"
                   disabled={isSaving || status !== "active"}
-                  onPress={() => void revoke(session.id)}
+                  onPress={() => requestRevokeSession(session)}
                   style={styles.revokeButton}
                 />
               </View>
@@ -769,6 +915,33 @@ const styles = StyleSheet.create({
     justifyContent: "space-between"
   },
   panelTitle: { ...typography.h3, color: colors.text },
+  reviewGuardPanel: {
+    gap: spacing.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 8,
+    backgroundColor: colors.surface,
+    padding: spacing.md
+  },
+  guardTitleRow: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.sm
+  },
+  pendingActionBox: {
+    gap: spacing.sm,
+    borderWidth: 1,
+    borderColor: "#ffcbc5",
+    borderRadius: 8,
+    backgroundColor: colors.dangerSoft,
+    padding: spacing.md
+  },
+  pendingActionText: {
+    ...typography.caption,
+    color: colors.text
+  },
   field: { gap: spacing.sm },
   label: { ...typography.label, color: colors.text },
   input: {
@@ -910,6 +1083,20 @@ const styles = StyleSheet.create({
   rowMeta: { ...typography.caption, color: colors.textMuted },
   body: { ...typography.body, color: colors.text },
   errorText: { ...typography.label, color: colors.danger },
+  errorBox: {
+    gap: spacing.sm,
+    borderWidth: 1,
+    borderColor: "#ffcbc5",
+    borderRadius: 8,
+    backgroundColor: colors.dangerSoft,
+    padding: spacing.md
+  },
+  retryButton: {
+    alignSelf: "flex-start",
+    minHeight: 38,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm
+  },
   successBox: {
     gap: 2,
     borderWidth: 1,
