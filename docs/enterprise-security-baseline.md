@@ -71,7 +71,7 @@ ledger because they are ignored build artifacts.
 | `a3f8884` | Backend credentials | Added AI provider credential rotation lineage, atomic source credential disablement, and the production readiness contract gate. |
 | `b6974bf` | Backend idempotency | Added tenant-scoped API `Idempotency-Key` replay, conflict, lock, and production readiness controls for AI job submission. |
 | `8f88fef` | Backend integration allowlist | Added shared outbound integration allowlist enforcement for AI job webhooks and AI outbox webhook delivery, safe route errors, production env checks, and a release gate. |
-| `pending` | Backend provider resilience | Added `AI_PROVIDER_TIMEOUT_MS`, provider timeout, circuit-breaker, response redaction, repository error redaction, production env checks, and a release gate for OpenAI/fal.ai adapters. |
+| `8c0ae7e` | Backend provider resilience | Added `AI_PROVIDER_TIMEOUT_MS`, provider timeout, circuit-breaker, response redaction, repository error redaction, production env checks, and a release gate for OpenAI/fal.ai adapters. |
 
 ## Release Gates
 
