@@ -9,6 +9,14 @@ const includeAudit = process.argv.includes("--include-audit");
 const includePostgres =
   process.argv.includes("--include-postgres") || process.argv.includes("--postgres-live");
 
+const staticDatabaseContractEnv = {
+  DATABASE_BACKUP_URL: "",
+  DATABASE_MIGRATION_URL: "",
+  DATABASE_RESTORE_URL: "",
+  DATABASE_SSL: "",
+  DATABASE_URL: ""
+};
+
 const baseChecks = [
   {
     command: ["run", "typecheck"],
@@ -174,9 +182,10 @@ const baseChecks = [
   },
   {
     command: ["run", "verify:enterprise-db"],
+    env: staticDatabaseContractEnv,
     name: "enterprise-db",
     required: true,
-    title: "Enterprise database readiness"
+    title: "Enterprise database readiness static contract"
   },
   {
     command: ["run", "verify:enterprise-database-promotion-evidence"],

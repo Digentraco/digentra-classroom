@@ -104,6 +104,9 @@ interface PartitionedEnterpriseStateManifest {
 
 const RETAIN_LATEST_STATE_RELEASES = 3;
 const STATE_RELEASE_WRITE_ID_PATTERN = /(?:^|[/\\])releases[/\\](write_[^/\\]+)/;
+const BACKWARD_COMPATIBLE_SNAPSHOT_FIELD_DEFAULTS = {
+  sessionPolicyExceptionApprovals: [] as EnterpriseSnapshot["sessionPolicyExceptionApprovals"]
+} satisfies Partial<EnterpriseSnapshot>;
 
 const SNAPSHOT_PARTITION_FIELD_COUNTS = Object.values(SNAPSHOT_PARTITION_FIELDS)
   .flat()
@@ -436,7 +439,10 @@ async function readSnapshotFromManifest(
     )
   );
 
-  const snapshot = Object.assign({}, ...partitions) as EnterpriseSnapshot;
+  const snapshot = {
+    ...BACKWARD_COMPATIBLE_SNAPSHOT_FIELD_DEFAULTS,
+    ...Object.assign({}, ...partitions)
+  } as EnterpriseSnapshot;
   assertSnapshotPartitionCoverage(snapshot);
   return snapshot;
 }

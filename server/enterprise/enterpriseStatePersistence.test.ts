@@ -88,6 +88,29 @@ describe("enterprise state persistence", () => {
     );
   });
 
+  it("backfills additive snapshot partition fields for older partitioned manifests", async () => {
+    const stateFilePath = await createStateFilePath();
+    await writeEnterpriseStateToDisk(stateFilePath, stateFile());
+
+    const manifest = JSON.parse(await fs.readFile(stateFilePath, "utf8")) as {
+      parts: { snapshot: Record<string, string> };
+    };
+    const learningPath = path.resolve(
+      path.dirname(stateFilePath),
+      manifest.parts.snapshot.learning
+    );
+    const learning = JSON.parse(await fs.readFile(learningPath, "utf8")) as Record<
+      string,
+      unknown
+    >;
+    delete learning.sessionPolicyExceptionApprovals;
+    await fs.writeFile(learningPath, JSON.stringify(learning, null, 2));
+
+    const diskState = await readEnterpriseStateFromDisk(stateFilePath);
+
+    expect(diskState.state.snapshot.sessionPolicyExceptionApprovals).toEqual([]);
+  });
+
   it("identifies full-state and legacy partitioned state as migration candidates", async () => {
     const fullStateFilePath = await createStateFilePath();
     await fs.writeFile(fullStateFilePath, JSON.stringify(stateFile(), null, 2));

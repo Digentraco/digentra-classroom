@@ -239,6 +239,17 @@ role boundaries explicit: `DATABASE_URL`, `DATABASE_BACKUP_URL`,
 `DATABASE_MIGRATION_URL`, `DB_RUNTIME_ROLE`, `DB_MIGRATION_ROLE`,
 `DB_BACKUP_ROLE`, and `DB_RESTORE_ROLE`.
 
+Inside `npm run verify:enterprise:postgres`, the static database contract runs
+with live database environment variables stripped so it cannot fail or pass based
+on an already-migrated local database. Live schema migration, restore drill,
+import idempotency, and PostgreSQL E2E evidence are proven by the dedicated live
+Postgres checks that follow it.
+
+Older partitioned enterprise state manifests use additive snapshot partition defaults,
+including `sessionPolicyExceptionApprovals`, during read/import.
+Required core fields still fail closed, so schema drift is not silently hidden
+while production imports remain compatible with safe additive snapshot fields.
+
 Promotion evidence must be shareable with security, procurement, and incident
 review without exposing raw stdout/stderr, connection strings, credentials,
 local absolute paths, database endpoint details, or disposable restore database

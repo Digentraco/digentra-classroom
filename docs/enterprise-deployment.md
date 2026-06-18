@@ -172,7 +172,10 @@ Production deployments must satisfy `.env.production.example`:
   operations-evidence archival. Release owners must confirm
   `DATABASE_BACKUP_ENCRYPTION_KEY`, `DB_RUNTIME_ROLE`, `DB_MIGRATION_ROLE`,
   `DB_BACKUP_ROLE`, and `DB_RESTORE_ROLE` are sourced from the secret manager
-  or managed database role configuration, not committed source.
+  or managed database role configuration, not committed source. The static
+  database contract in this gate is isolated from live `DATABASE_URL` values;
+  live migration and import evidence is produced by the PostgreSQL checks that
+  run after the static contract.
 - `DATABASE_BACKUP_URL=postgres://... DATABASE_BACKUP_ENCRYPTION_KEY=... npm run db:backup:encrypted`
   creates the encrypted logical backup artifact and manifest expected before a
   production release promotion.

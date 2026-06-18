@@ -21,6 +21,8 @@ const requiredFiles = [
   "server/db/production-role-bootstrap.sql",
   "server/db/databaseReadiness.ts",
   "server/db/databaseReadiness.test.ts",
+  "server/enterprise/enterpriseStatePersistence.ts",
+  "server/enterprise/enterpriseStatePersistence.test.ts",
   "server/api/readinessResponse.ts",
   "server/api/readinessResponse.test.ts",
   "server/db/verifyEnterpriseDatabase.ts",
@@ -98,6 +100,34 @@ const sourceContracts = [
           "fails closed when runtime evidence shows migration drift",
           "missing-tenant-scoped-tables",
           "tenant-table-policy-missing"
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/enterprise/enterpriseStatePersistence.ts",
+    title: "Enterprise state persistence keeps additive snapshot fields backward compatible",
+    checks: [
+      {
+        name: "enterprise-state-additive-partition-defaults",
+        tokens: [
+          "BACKWARD_COMPATIBLE_SNAPSHOT_FIELD_DEFAULTS",
+          "sessionPolicyExceptionApprovals",
+          "assertSnapshotPartitionCoverage(snapshot)"
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/enterprise/enterpriseStatePersistence.test.ts",
+    title: "Enterprise state persistence has backward compatibility coverage",
+    checks: [
+      {
+        name: "enterprise-state-additive-partition-defaults-test",
+        tokens: [
+          "backfills additive snapshot partition fields for older partitioned manifests",
+          "delete learning.sessionPolicyExceptionApprovals",
+          "sessionPolicyExceptionApprovals"
         ]
       }
     ]
@@ -269,6 +299,8 @@ const sourceContracts = [
           "verify:enterprise-db",
           "verify:enterprise-database-promotion-evidence",
           "enterprise-db",
+          "staticDatabaseContractEnv",
+          "Enterprise database readiness static contract",
           "enterprise-database-promotion-evidence",
           "enterprise-db-live",
           "enterprise-db-logical-restore-drill",
@@ -320,7 +352,8 @@ const sourceContracts = [
           "runtime database readiness",
           "production readiness response redaction",
           "database operations evidence redaction",
-          "production role bootstrap"
+          "production role bootstrap",
+          "additive snapshot partition defaults"
         ]
       }
     ]
@@ -336,6 +369,7 @@ const sourceContracts = [
           "npm run verify:enterprise-database-promotion-evidence",
           "npm run verify:enterprise-db",
           "Database promotion evidence gate",
+          "Live PostgreSQL production profile",
           "Database and data plane",
           "Database retention"
         ]
