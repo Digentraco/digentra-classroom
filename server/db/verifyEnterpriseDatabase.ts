@@ -179,6 +179,12 @@ const enterpriseAiMediaStorageSmokePath = path.join(
   "enterprise-ai-media-storage-smoke.mjs"
 );
 const aiOutboxDispatcherPath = path.join(rootDir, "server", "ai", "aiOutboxDispatcher.ts");
+const aiOutboxDispatcherSmokePath = path.join(
+  rootDir,
+  "scripts",
+  "smoke",
+  "enterprise-ai-outbox-dispatcher-smoke.ts"
+);
 const dataRetentionWorkflowPath = path.join(
   rootDir,
   "server",
@@ -271,6 +277,7 @@ const databaseOperationsRunbook = {
       "operational-record-lifecycle-integrity-postgres",
       "api-idempotency-request-hash-postgres",
       "outbox-dispatch-state-postgres",
+      "outbox-smoke-tenant-hygiene-postgres",
       "webhook-event-integrity-postgres",
       "policy-decision-integrity-postgres",
       "integration-integrity-postgres",
@@ -1093,7 +1100,8 @@ async function checkOperationalRecordPayloadIntegrityContract(
   const requiredBackfillScriptFragments = [
     "backfillOperationalRecordPayloadDigests",
     "payload_sha256 IS NULL",
-    "FOR UPDATE SKIP LOCKED",
+    "payload_sha256 IS DISTINCT FROM $2",
+    "digestMismatchBefore",
     "DATABASE_BACKUP_URL",
     "set_config('app.tenant_id'",
     "operationalRecordPayloadDigest",
@@ -1191,13 +1199,14 @@ async function checkOperationalRecordLifecycleIntegrityContract(
     "VALIDATE CONSTRAINT enterprise_operational_records_lifecycle_timestamp_check"
   ];
   const requiredSourceFragments = [
-    "statusForRecord(input.payload)",
-    "severityForRecord(input.payload)",
-    "titleForRecord(input.payload, input.externalKey)",
-    "dueAtForRecord(input.payload)",
-    "startedAtForRecord(input.payload)",
-    "completedAtForRecord(input.payload)",
-    "occurredAtForRecord(input.payload)",
+    "const payload = normalizeJsonPayload(input.payload)",
+    "statusForRecord(payload)",
+    "severityForRecord(payload)",
+    "titleForRecord(payload, input.externalKey)",
+    "dueAtForRecord(payload)",
+    "startedAtForRecord(payload)",
+    "completedAtForRecord(payload)",
+    "occurredAtForRecord(payload)",
     "payload_sha256",
     "payload_integrity_version"
   ];
@@ -1896,6 +1905,80 @@ async function checkOutboxDispatchStateContract(
   });
 }
 
+async function checkOutboxSmokeTenantHygieneContract(
+  migrations: MigrationFile[]
+): Promise<ReadinessCheck> {
+  const migrationNames = migrations.map((migration) => migration.name);
+  const combinedMigrationSql = migrations.map((migration) => migration.upSql).join("\n");
+  const [smokeSource, deploymentDocSource, postgresFoundationSource] = await Promise.all([
+    fs.readFile(aiOutboxDispatcherSmokePath, "utf8"),
+    fs.readFile(deploymentDocPath, "utf8"),
+    fs.readFile(enterprisePostgresFoundationPath, "utf8")
+  ]);
+  const requiredMigrationNames = [
+    "053_prune_outbox_smoke_tenants.sql",
+    "054_force_prune_outbox_smoke_tenants.sql"
+  ];
+  const requiredMigrationFragments = [
+    "ALTER TABLE enterprise_tenants NO FORCE ROW LEVEL SECURITY",
+    "DELETE FROM enterprise_tenants",
+    "external_key LIKE 'tenant_outbox_smoke_%'",
+    "settings->>'smoke' = 'enterprise-ai-outbox-dispatcher'",
+    "ALTER TABLE enterprise_tenants FORCE ROW LEVEL SECURITY"
+  ];
+  const requiredSmokeFragments = [
+    "cleanupSeededOutboxEvents",
+    "DELETE FROM enterprise_tenants",
+    "settings->>'smoke' = 'enterprise-ai-outbox-dispatcher'",
+    "finally"
+  ];
+  const requiredDocFragments = [
+    "outbox-smoke-tenant-hygiene-postgres",
+    "053_prune_outbox_smoke_tenants.sql",
+    "054_force_prune_outbox_smoke_tenants.sql",
+    "tenant_outbox_smoke_%"
+  ];
+  const missingMigrationNames = requiredMigrationNames.filter(
+    (name) => !migrationNames.includes(name)
+  );
+  const missingMigrationFragments = requiredMigrationFragments.filter(
+    (fragment) => !combinedMigrationSql.includes(fragment)
+  );
+  const missingSmokeFragments = requiredSmokeFragments.filter(
+    (fragment) => !smokeSource.includes(fragment)
+  );
+  const missingDocFragments = requiredDocFragments.filter(
+    (fragment) =>
+      !deploymentDocSource.includes(fragment) && !postgresFoundationSource.includes(fragment)
+  );
+
+  if (
+    missingMigrationNames.length ||
+    missingMigrationFragments.length ||
+    missingSmokeFragments.length ||
+    missingDocFragments.length
+  ) {
+    return failed("outbox-smoke-tenant-hygiene-contract", {
+      missingDocFragments,
+      missingMigrationFragments,
+      missingMigrationNames,
+      missingSmokeFragments
+    });
+  }
+
+  return passed("outbox-smoke-tenant-hygiene-contract", {
+    liveGate: "outbox-smoke-tenant-hygiene-postgres",
+    migrations: [
+      "053_prune_outbox_smoke_tenants.sql",
+      "054_force_prune_outbox_smoke_tenants.sql"
+    ],
+    predicate:
+      "external_key LIKE 'tenant_outbox_smoke_%' AND settings->>'smoke' = 'enterprise-ai-outbox-dispatcher'",
+    smokeScript: "scripts/smoke/enterprise-ai-outbox-dispatcher-smoke.ts",
+    table: "enterprise_tenants"
+  });
+}
+
 async function checkWebhookEventIntegrityContract(
   migrations: MigrationFile[]
 ): Promise<ReadinessCheck> {
@@ -2385,8 +2468,8 @@ async function checkRosterClassroomLifecycleIntegrityContract(
     "{ field: \"rosterImportRuns\", recordType: \"roster_import_run\" }",
     "{ field: \"rosterSyncJobs\", recordType: \"roster_sync_job\" }",
     "{ field: \"rosterSyncRuns\", recordType: \"roster_sync_run\" }",
-    "statusForRecord(input.payload)",
-    "operationalRecordPayloadDigest(input.payload)"
+    "statusForRecord(payload)",
+    "operationalRecordPayloadDigest(payload)"
   ];
   const requiredReadModelFragments = [
     "\"enterprise_classrooms\"",
@@ -2647,10 +2730,10 @@ async function checkSessionLifecycleIntegrityContract(
   ];
   const requiredOperationalRecordFragments = [
     "{ field: \"sessionPolicyExceptionApprovals\", recordType: \"session_policy_exception_approval\" }",
-    "statusForRecord(input.payload)",
-    "dueAtForRecord(input.payload)",
-    "occurredAtForRecord(input.payload)",
-    "operationalRecordPayloadDigest(input.payload)"
+    "statusForRecord(payload)",
+    "dueAtForRecord(payload)",
+    "occurredAtForRecord(payload)",
+    "operationalRecordPayloadDigest(payload)"
   ];
   const requiredReadModelFragments = [
     "operationalSnapshotField(\"sessionPolicyExceptionApprovals\")",
@@ -3482,6 +3565,7 @@ export async function buildStaticDatabaseReadiness(): Promise<StaticDatabaseRead
       await checkTransientDataRetentionContract(migrations),
       await checkApiIdempotencyRequestHashContract(migrations),
       await checkOutboxDispatchStateContract(migrations),
+      await checkOutboxSmokeTenantHygieneContract(migrations),
       await checkWebhookEventIntegrityContract(migrations),
       await checkPolicyDecisionIntegrityContract(migrations),
       await checkIntegrationIntegrityContract(migrations),
@@ -5337,8 +5421,10 @@ async function checkOperationalRecordPayloadDigestCoveragePostgres(): Promise<Re
 
   return withPostgresClient(async (client) => {
     let badVersionRecords = 0;
+    let digestMismatchRecords = 0;
     let missingDigestRecords = 0;
     let totalRecords = 0;
+    const mismatchByRecordType = new Map<string, { mismatchedDigest: number; total: number }>();
     const missingByRecordType = new Map<string, { missingDigest: number; total: number }>();
 
     try {
@@ -5396,17 +5482,56 @@ async function checkOperationalRecordPayloadDigestCoveragePostgres(): Promise<Re
           current.total += Number.parseInt(row.total_count, 10) || 0;
           missingByRecordType.set(row.record_type, current);
         }
+
+        const digestRows = await client.query<{
+          external_key: string;
+          payload: unknown;
+          payload_sha256: string | null;
+          record_type: string;
+        }>(
+          `
+            SELECT external_key, record_type, payload, payload_sha256
+            FROM enterprise_operational_records
+            WHERE tenant_id = $1
+              AND deleted_at IS NULL
+          `,
+          [tenant.id]
+        );
+
+        for (const row of digestRows.rows) {
+          if (row.payload_sha256 === operationalRecordPayloadDigest(row.payload)) {
+            continue;
+          }
+
+          digestMismatchRecords += 1;
+          const current = mismatchByRecordType.get(row.record_type) ?? {
+            mismatchedDigest: 0,
+            total: 0
+          };
+
+          current.mismatchedDigest += 1;
+          current.total += 1;
+          mismatchByRecordType.set(row.record_type, current);
+        }
       }
 
-      if (missingDigestRecords || badVersionRecords) {
+      if (missingDigestRecords || badVersionRecords || digestMismatchRecords) {
         return failed("operational-record-payload-digest-coverage-postgres", {
           badVersionRecords,
           backfillCommand:
             databaseOperationsRunbook.evidence.operationalRecordPayloadBackfillCommand,
           connectionSource: backupConnectionSource(),
+          digestMismatchRecords,
           integrityVersion: operationalRecordPayloadIntegrityVersion,
           missingDigestRecords,
           tenantCount: tenants.length,
+          topMismatchedRecordTypes: [...mismatchByRecordType.entries()]
+            .map(([recordType, coverage]) => ({
+              recordType,
+              ...coverage
+            }))
+            .sort((left, right) => right.mismatchedDigest - left.mismatchedDigest)
+            .slice(0, 10),
           topMissingRecordTypes: [...missingByRecordType.entries()]
             .map(([recordType, coverage]) => ({
               recordType,
@@ -5421,6 +5546,7 @@ async function checkOperationalRecordPayloadDigestCoveragePostgres(): Promise<Re
       return passed("operational-record-payload-digest-coverage-postgres", {
         badVersionRecords,
         connectionSource: backupConnectionSource(),
+        digestMismatchRecords,
         integrityVersion: operationalRecordPayloadIntegrityVersion,
         missingDigestRecords,
         tenantCount: tenants.length,
@@ -6140,6 +6266,50 @@ async function checkOutboxDispatchStatePostgres(): Promise<ReadinessCheck> {
       });
     } finally {
       await client.query("ROLLBACK").catch(() => undefined);
+    }
+  });
+}
+
+async function checkOutboxSmokeTenantHygienePostgres(): Promise<ReadinessCheck> {
+  const connectionSource = roleDrillConnectionSource();
+
+  return withRoleDrillPostgresClient(async (client) => {
+    try {
+      const result = await client.query<{
+        created_at: Date | string;
+        external_key: string;
+        smoke_marker: string | null;
+      }>(
+        `
+          SELECT external_key, created_at, settings->>'smoke' AS smoke_marker
+          FROM enterprise_tenants
+          WHERE external_key LIKE 'tenant_outbox_smoke_%'
+            AND settings->>'smoke' = 'enterprise-ai-outbox-dispatcher'
+            AND deleted_at IS NULL
+          ORDER BY created_at DESC
+          LIMIT 20
+        `
+      );
+
+      if (result.rows.length) {
+        return failed("outbox-smoke-tenant-hygiene-postgres", {
+          connectionSource,
+          staleSmokeTenants: result.rows
+        });
+      }
+
+      return passed("outbox-smoke-tenant-hygiene-postgres", {
+        cleanupMigration: "054_force_prune_outbox_smoke_tenants.sql",
+        connectionSource,
+        predicate:
+          "external_key LIKE 'tenant_outbox_smoke_%' AND settings->>'smoke' = 'enterprise-ai-outbox-dispatcher'",
+        staleSmokeTenantCount: 0,
+        table: "enterprise_tenants"
+      });
+    } catch (error) {
+      return failed("outbox-smoke-tenant-hygiene-postgres", {
+        error: error instanceof Error ? error.message : String(error)
+      });
     }
   });
 }
@@ -12310,6 +12480,7 @@ async function buildLiveDatabaseReadiness(
       checks.push(await checkOperationalRecordLifecycleIntegrityPostgres());
       checks.push(await checkApiIdempotencyRequestHashPostgres());
       checks.push(await checkOutboxDispatchStatePostgres());
+      checks.push(await checkOutboxSmokeTenantHygienePostgres());
       checks.push(await checkWebhookEventIntegrityPostgres());
       checks.push(await checkPolicyDecisionIntegrityPostgres());
       checks.push(await checkIntegrationIntegrityPostgres());

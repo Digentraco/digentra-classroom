@@ -251,7 +251,7 @@ production role bootstrap, CI production-role profile wiring, logical backup,
 logical restore drill, operations evidence archival, data governance lifecycle
 coverage, operational record lifecycle integrity, core foundation integrity,
 tenant relationship integrity, roster/classroom lifecycle evidence, learning
-delivery lifecycle evidence, transient data retention, critical tenant-query performance,
+delivery lifecycle evidence, outbox smoke tenant hygiene, transient data retention, critical tenant-query performance,
 PostgreSQL read-model coverage, runtime database readiness drift coverage,
 production readiness response redaction, CI database operations evidence
 redaction, database operations evidence redaction, CI PostgreSQL service wiring,
@@ -297,10 +297,11 @@ role boundaries explicit: `DATABASE_URL`, `DATABASE_BACKUP_URL`,
 `DB_MIGRATION_ROLE`, `DB_BACKUP_ROLE`, `DB_RESTORE_ROLE`, and
 `REQUIRE_DB_ROLE_DRILL`.
 
-Inside `npm run verify:enterprise:postgres`, the static database contract runs
-with live database environment variables stripped so it cannot fail or pass based
-on an already-migrated local database. Live schema migration, restore drill,
-import idempotency, and PostgreSQL E2E evidence are proven by the dedicated live
+Inside `npm run verify:enterprise:postgres`, unit tests run with
+`ENTERPRISE_STATE_BACKEND=file` and the static database contract runs with live
+database environment variables stripped, so neither can fail or pass based on an
+already-migrated local database. Live schema migration, restore drill, import
+idempotency, and PostgreSQL E2E evidence are proven by the dedicated live
 Postgres checks that follow it.
 
 Older partitioned enterprise state manifests use additive snapshot partition defaults,
@@ -440,6 +441,15 @@ started or occurred timestamps. The
 `operational-record-lifecycle-integrity-postgres` live gate verifies both
 constraints are validated and proves malformed evidence rows are rejected in a
 rollback-only PostgreSQL transaction before promotion.
+
+Migrations `053_prune_outbox_smoke_tenants.sql` and
+`054_force_prune_outbox_smoke_tenants.sql` delete synthetic
+`tenant_outbox_smoke_%` tenants marked with
+`settings->>'smoke' = 'enterprise-ai-outbox-dispatcher'`, including catalogs
+protected by forced tenant RLS. The `enterprise-ai-outbox-dispatcher-smoke.ts`
+smoke now runs `cleanupSeededOutboxEvents` in `finally`, and
+`outbox-smoke-tenant-hygiene-postgres` fails promotion if an active synthetic
+outbox smoke tenant remains in `enterprise_tenants`.
 
 Migration `026_enforce_operational_record_payload_digest_not_null.sql` is the
 contract step after that backfill proof. It validates a `payload_sha256 IS NOT

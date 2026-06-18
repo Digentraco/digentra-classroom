@@ -50,6 +50,8 @@ const requiredFiles = [
   "server/db/migrations/050_tenant_relationship_ai_provider_credential_reference_index.sql",
   "server/db/migrations/051_enforce_tenant_relationship_integrity.sql",
   "server/db/migrations/052_validate_operational_record_lifecycle_integrity.sql",
+  "server/db/migrations/053_prune_outbox_smoke_tenants.sql",
+  "server/db/migrations/054_force_prune_outbox_smoke_tenants.sql",
   "server/db/production-role-bootstrap.sql",
   "server/db/databaseReadiness.ts",
   "server/db/databaseReadiness.test.ts",
@@ -98,7 +100,7 @@ const sourceContracts = [
           "\"verify:enterprise-database-completion\": \"node scripts/verify/enterprise-database-completion-contract.mjs\"",
           "\"verify:enterprise-database-promotion-evidence\": \"node scripts/verify/enterprise-database-promotion-evidence-contract.mjs\"",
           "\"verify:enterprise-db\": \"npm run db:verify && npm run verify:enterprise-database-completion\"",
-          "\"verify:enterprise:postgres\": \"npm run test:unit && node scripts/verify/enterprise-production-readiness.mjs --include-postgres\""
+          "\"verify:enterprise:postgres\": \"ENTERPRISE_STATE_BACKEND=file npm run test:unit && node scripts/verify/enterprise-production-readiness.mjs --include-postgres\""
         ]
       }
     ]
@@ -289,6 +291,11 @@ const sourceContracts = [
           "transient-data-retention-contract",
           "api-idempotency-request-hash-contract",
           "outbox-dispatch-state-contract",
+          "outbox-smoke-tenant-hygiene-contract",
+          "053_prune_outbox_smoke_tenants.sql",
+          "054_force_prune_outbox_smoke_tenants.sql",
+          "cleanupSeededOutboxEvents",
+          "tenant_outbox_smoke_%",
           "webhook-event-integrity-contract",
           "policy-decision-integrity-contract",
           "integration-integrity-contract",
@@ -334,6 +341,7 @@ const sourceContracts = [
           "operational-record-lifecycle-integrity-postgres",
           "api-idempotency-request-hash-postgres",
           "outbox-dispatch-state-postgres",
+          "outbox-smoke-tenant-hygiene-postgres",
           "webhook-event-integrity-postgres",
           "policy-decision-integrity-postgres",
           "integration-integrity-postgres",
@@ -520,9 +528,12 @@ const sourceContracts = [
           "generated-encrypted-backup-manifest-valid",
           "generated-restore-drill-report-valid",
           "052_validate_operational_record_lifecycle_integrity.sql",
+          "053_prune_outbox_smoke_tenants.sql",
+          "054_force_prune_outbox_smoke_tenants.sql",
           "enterprise_operational_records_identity_payload_shape_check",
           "enterprise_operational_records_lifecycle_timestamp_check",
           "operational-record-lifecycle-integrity-postgres",
+          "outbox-smoke-tenant-hygiene-postgres",
           "migration ordering",
           "row-level-security coverage",
           "logical backup",
@@ -611,7 +622,7 @@ async function main() {
   }
 
   const migrationFiles = await listMigrationFiles();
-  const expectedLatestMigration = "052_validate_operational_record_lifecycle_integrity.sql";
+  const expectedLatestMigration = "054_force_prune_outbox_smoke_tenants.sql";
   const migrationNumbers = migrationFiles.map((file) => Number(file.slice(0, 3)));
   const missingMigrationNumbers = Array.from(
     { length: Math.max(...migrationNumbers, 0) },

@@ -89,6 +89,7 @@ describe("enterprise database readiness verifier", () => {
               "operational-record-lifecycle-integrity-postgres",
               "api-idempotency-request-hash-postgres",
               "outbox-dispatch-state-postgres",
+              "outbox-smoke-tenant-hygiene-postgres",
               "webhook-event-integrity-postgres",
               "policy-decision-integrity-postgres",
               "integration-integrity-postgres",
@@ -275,6 +276,21 @@ describe("enterprise database readiness verifier", () => {
             table: "enterprise_outbox_events"
           }),
           name: "outbox-dispatch-state-contract",
+          status: "passed"
+        }),
+        expect.objectContaining({
+          details: expect.objectContaining({
+            liveGate: "outbox-smoke-tenant-hygiene-postgres",
+            migrations: expect.arrayContaining([
+              "053_prune_outbox_smoke_tenants.sql",
+              "054_force_prune_outbox_smoke_tenants.sql"
+            ]),
+            predicate:
+              "external_key LIKE 'tenant_outbox_smoke_%' AND settings->>'smoke' = 'enterprise-ai-outbox-dispatcher'",
+            smokeScript: "scripts/smoke/enterprise-ai-outbox-dispatcher-smoke.ts",
+            table: "enterprise_tenants"
+          }),
+          name: "outbox-smoke-tenant-hygiene-contract",
           status: "passed"
         }),
         expect.objectContaining({

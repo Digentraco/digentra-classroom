@@ -250,6 +250,9 @@ const baseChecks = [
   },
   {
     command: ["run", "smoke:enterprise"],
+    env: {
+      ENTERPRISE_STATE_BACKEND: "file"
+    },
     name: "enterprise-smoke",
     required: true,
     title: "Enterprise smoke gates"

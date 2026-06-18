@@ -123,7 +123,7 @@ const sourceContracts = [
         name: "smoke-ai-ops-evidence-export-access",
         tokens: [
           "/api/enterprise/ai/operations-evidence?exportProfile=procurement&limit=10",
-          "AI operations evidence expected 200",
+          "summarizeResponse(\"AI operations evidence\", evidence, api)",
           "exportBundle"
         ]
       }

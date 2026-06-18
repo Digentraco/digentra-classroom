@@ -172,7 +172,12 @@ PostgreSQL as the authoritative system of record.
   `enterprise_outbox_events_attempts_nonnegative` and
   `enterprise_outbox_events_state_timestamps_check`; the
   `outbox-dispatch-state-postgres` gate proves malformed dispatch states cannot
-  enter the outbox ledger before release.
+  enter the outbox ledger before release. Migrations
+  `053_prune_outbox_smoke_tenants.sql` and
+  `054_force_prune_outbox_smoke_tenants.sql` prune synthetic
+  `tenant_outbox_smoke_%` rows even when tenant RLS is forced, and
+  `outbox-smoke-tenant-hygiene-postgres` blocks promotion if the outbox
+  dispatcher smoke leaves active test tenants behind.
 - OpenAI and fal.ai adapters must use the provider resilience policy:
   `AI_PROVIDER_TIMEOUT_MS`, `AI_PROVIDER_CIRCUIT_FAILURE_THRESHOLD`,
   `AI_PROVIDER_CIRCUIT_WINDOW_MS`, and `AI_PROVIDER_CIRCUIT_OPEN_MS`.

@@ -83,7 +83,7 @@ const workflowFragments = {
     "statusForRecord",
     "completedAtForRecord",
     "occurredAtForRecord",
-    "json(input.payload)"
+    "normalizeJsonPayload(input.payload)"
   ],
   retention: [
     "calculateRetentionSummary",

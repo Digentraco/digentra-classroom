@@ -123,7 +123,7 @@ describe("data governance lifecycle contract", () => {
         "statusForRecord",
         "completedAtForRecord",
         "occurredAtForRecord",
-        "json(input.payload)"
+        "normalizeJsonPayload(input.payload)"
       ]),
       retentionWorkflowSource: sourceWithFragments([
         "calculateRetentionSummary",

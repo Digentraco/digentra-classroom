@@ -107,6 +107,21 @@ async function readOutboxStates(input: SeededOutboxEvents): Promise<OutboxEventS
   });
 }
 
+async function cleanupSeededOutboxEvents(input: SeededOutboxEvents): Promise<void> {
+  await withPostgresTransaction(async (client) => {
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [input.tenantId]);
+    await client.query(
+      `
+        DELETE FROM enterprise_tenants
+        WHERE id = $1
+          AND external_key = $2
+          AND settings->>'smoke' = 'enterprise-ai-outbox-dispatcher'
+      `,
+      [input.tenantId, input.tenantExternalKey]
+    );
+  });
+}
+
 async function main() {
   if (!hasPostgresOutboxConfig()) {
     printSmokeResult({
@@ -117,8 +132,10 @@ async function main() {
 
   await migrateToLatest();
 
+  let seeded: SeededOutboxEvents | undefined;
+
   try {
-    const seeded = await seedOutboxEvents();
+    seeded = await seedOutboxEvents();
     const deliveredEventIds: string[] = [];
     const result = await dispatchEnterpriseAiOutboxBatch({
       dispatchEvent: async (event) => {
@@ -175,6 +192,9 @@ async function main() {
       sentEventId: seeded.successEventId
     });
   } finally {
+    if (seeded) {
+      await cleanupSeededOutboxEvents(seeded);
+    }
     await closePostgresPool();
   }
 }

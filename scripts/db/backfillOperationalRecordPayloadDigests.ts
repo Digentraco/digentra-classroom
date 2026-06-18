@@ -26,6 +26,8 @@ interface PendingOperationalRecordRow {
   external_key: string;
   id: string;
   payload: unknown;
+  payload_integrity_version: string | null;
+  payload_sha256: string | null;
   record_type: string;
 }
 
@@ -44,6 +46,8 @@ interface RecordTypeCoverageRow {
 export interface OperationalRecordPayloadDigestBackfillReport {
   apply: boolean;
   batchSize: number;
+  digestMismatchAfter: number;
+  digestMismatchBefore: number;
   generatedAt: string;
   limit?: number;
   missingDigestAfter: number;
@@ -236,18 +240,22 @@ async function readPendingRecords(
 ): Promise<PendingOperationalRecordRow[]> {
   const result = await client.query<PendingOperationalRecordRow>(
     `
-      SELECT id, external_key, record_type, payload
+      SELECT id, external_key, record_type, payload, payload_sha256, payload_integrity_version
       FROM enterprise_operational_records
-      WHERE payload_sha256 IS NULL
-        AND tenant_id = $2
+      WHERE tenant_id = $1
+        AND deleted_at IS NULL
       ORDER BY updated_at ASC, id ASC
-      LIMIT $1
-      FOR UPDATE SKIP LOCKED
     `,
-    [batchSize, tenantId]
+    [tenantId]
   );
 
-  return result.rows;
+  return result.rows
+    .filter(
+      (row) =>
+        row.payload_sha256 !== operationalRecordPayloadDigest(row.payload) ||
+        row.payload_integrity_version !== operationalRecordPayloadIntegrityVersion
+    )
+    .slice(0, batchSize);
 }
 
 async function applyDigestBatch(
@@ -266,7 +274,10 @@ async function applyDigestBatch(
             updated_at = now()
         WHERE id = $1
           AND tenant_id = $4
-          AND payload_sha256 IS NULL
+          AND (
+            payload_sha256 IS DISTINCT FROM $2
+            OR payload_integrity_version IS DISTINCT FROM $3
+          )
       `,
       [
         row.id,
@@ -282,6 +293,31 @@ async function applyDigestBatch(
   return updated;
 }
 
+async function countDigestMismatches(client: PoolClient, tenants: TenantRow[]): Promise<number> {
+  let mismatches = 0;
+
+  for (const tenant of tenants) {
+    await client.query("SELECT set_config('app.tenant_id', $1, false)", [tenant.id]);
+    const result = await client.query<PendingOperationalRecordRow>(
+      `
+        SELECT id, external_key, record_type, payload, payload_sha256, payload_integrity_version
+        FROM enterprise_operational_records
+        WHERE tenant_id = $1
+          AND deleted_at IS NULL
+      `,
+      [tenant.id]
+    );
+
+    mismatches += result.rows.filter(
+      (row) =>
+        row.payload_sha256 !== operationalRecordPayloadDigest(row.payload) ||
+        row.payload_integrity_version !== operationalRecordPayloadIntegrityVersion
+    ).length;
+  }
+
+  return mismatches;
+}
+
 export async function backfillOperationalRecordPayloadDigests(
   options: BackfillOptions
 ): Promise<OperationalRecordPayloadDigestBackfillReport> {
@@ -292,12 +328,15 @@ export async function backfillOperationalRecordPayloadDigests(
   try {
     const tenants = await resolveTenants(backupClient, options.tenantExternalKey);
     const before = await readTenantCoverage(client, tenants);
+    const digestMismatchBefore = await countDigestMismatches(client, tenants);
+    const targetRecordCount =
+      before.coverage.missingDigest + before.coverage.badVersion + digestMismatchBefore;
     let updated = 0;
 
     for (const tenant of tenants) {
       await client.query("SELECT set_config('app.tenant_id', $1, false)", [tenant.id]);
 
-      while (options.apply && updated < before.coverage.missingDigest) {
+      while (options.apply && updated < targetRecordCount) {
         const remainingLimit =
           options.limit === undefined ? options.batchSize : Math.max(options.limit - updated, 0);
 
@@ -330,10 +369,13 @@ export async function backfillOperationalRecordPayloadDigests(
     }
 
     const after = await readTenantCoverage(client, tenants);
+    const digestMismatchAfter = await countDigestMismatches(client, tenants);
 
     return {
       apply: options.apply,
       batchSize: options.batchSize,
+      digestMismatchAfter,
+      digestMismatchBefore,
       generatedAt: new Date().toISOString(),
       limit: options.limit,
       missingDigestAfter: after.coverage.missingDigest,
@@ -343,7 +385,8 @@ export async function backfillOperationalRecordPayloadDigests(
       ok:
         before.coverage.badVersion === 0 &&
         after.coverage.badVersion === 0 &&
-        (!options.apply || after.coverage.missingDigest === 0),
+        (!options.apply ||
+          (after.coverage.missingDigest === 0 && digestMismatchAfter === 0)),
       recordTypesBefore: before.recordTypes,
       tenantCount: tenants.length,
       totalRecords: after.coverage.total,

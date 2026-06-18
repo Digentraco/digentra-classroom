@@ -15,6 +15,25 @@ function hasPostgresOperationsConfig() {
   return process.env.ENTERPRISE_STATE_BACKEND === "postgres" && Boolean(process.env.DATABASE_URL);
 }
 
+function summarizeResponse(label, result, api) {
+  const payload = JSON.stringify(result.payload).slice(0, 1000);
+  const serverOutput = api.output().slice(-1200);
+
+  return `${label} expected success, got ${result.status}. Payload: ${payload}. Server output: ${serverOutput}`;
+}
+
+async function deleteSmokeOutboxEvents(client, tenantId, marker) {
+  await client.query(
+    `
+      DELETE FROM enterprise_outbox_events
+      WHERE tenant_id = $1
+        AND payload->>'smoke' = 'enterprise-ai-operations-console'
+        AND ($2::TEXT IS NULL OR payload->>'marker' = $2)
+    `,
+    [tenantId, marker ?? null]
+  );
+}
+
 async function startOutboxReceiver() {
   const received = [];
   const server = http.createServer((requestMessage, response) => {
@@ -61,6 +80,8 @@ async function seedOutboxEvents() {
     const tenantId = tenant?.id;
     assert(tenantId, "Tenant tenant_northview was not found in PostgreSQL.");
 
+    await deleteSmokeOutboxEvents(client, tenantId);
+
     const marker = `ai_ops_${Date.now()}`;
     const pending = await client.query(
       `
@@ -104,8 +125,29 @@ async function seedOutboxEvents() {
     return {
       failedEventId: failed.rows[0].id,
       marker,
-      pendingEventId: pending.rows[0].id
+      pendingEventId: pending.rows[0].id,
+      tenantId
     };
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw error;
+  } finally {
+    await client.end();
+  }
+}
+
+async function cleanupSeededOutboxEvents(seed) {
+  const client = new Client({
+    connectionString: process.env.DATABASE_URL,
+    ssl: false
+  });
+  await client.connect();
+
+  try {
+    await client.query("BEGIN");
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [seed.tenantId]);
+    await deleteSmokeOutboxEvents(client, seed.tenantId, seed.marker);
+    await client.query("COMMIT");
   } catch (error) {
     await client.query("ROLLBACK").catch(() => {});
     throw error;
@@ -136,23 +178,25 @@ async function main() {
     label: "enterprise-ai-operations-console-smoke"
   });
 
+  let seeded;
+
   try {
-    const seeded = await seedOutboxEvents();
+    seeded = await seedOutboxEvents();
 
     const jobs = await request(api.baseUrl, "/api/enterprise/ai/jobs?limit=10", {
       requestPrefix: "ai_operations_smoke"
     });
-    assert(jobs.status === 200, `AI jobs expected 200, got ${jobs.status}.`);
+    assert(jobs.status === 200, summarizeResponse("AI jobs", jobs, api));
 
     const mediaAssets = await request(api.baseUrl, "/api/enterprise/ai/media-assets?limit=10", {
       requestPrefix: "ai_operations_smoke"
     });
-    assert(mediaAssets.status === 200, `Media assets expected 200, got ${mediaAssets.status}.`);
+    assert(mediaAssets.status === 200, summarizeResponse("Media assets", mediaAssets, api));
 
     const outbox = await request(api.baseUrl, "/api/enterprise/ai/outbox-events?limit=50", {
       requestPrefix: "ai_operations_smoke"
     });
-    assert(outbox.status === 200, `Outbox events expected 200, got ${outbox.status}.`);
+    assert(outbox.status === 200, summarizeResponse("Outbox events", outbox, api));
     assert(
       outbox.payload.outboxEvents.some((event) => event.id === seeded.pendingEventId),
       "AI operations outbox list did not include the seeded pending event."
@@ -165,7 +209,7 @@ async function main() {
         requestPrefix: "ai_operations_smoke"
       }
     );
-    assert(evidence.status === 200, `AI operations evidence expected 200, got ${evidence.status}.`);
+    assert(evidence.status === 200, summarizeResponse("AI operations evidence", evidence, api));
     assert(Array.isArray(evidence.payload.result?.evidence), "AI operations evidence did not return a list.");
     assert(
       evidence.payload.result?.exportBundle?.profile === "procurement",
@@ -175,20 +219,23 @@ async function main() {
     const dispatch = await request(api.baseUrl, "/api/enterprise/ai/outbox-events/dispatch", {
       method: "POST",
       body: {
-        limit: 1,
+        limit: 25,
         maxAttempts: 5
       },
       requestPrefix: "ai_operations_smoke"
     });
-    assert(dispatch.status === 202, `Outbox dispatch expected 202, got ${dispatch.status}.`);
-    assert(dispatch.payload.result?.sent === 1, "Outbox dispatch did not send one event.");
-    assert(receiver.received.length === 1, "Outbox receiver did not receive the dispatched event.");
-    assert(
-      receiver.received[0].body.eventId === seeded.pendingEventId,
-      "Outbox receiver got a different event than the seeded pending event."
+    assert(dispatch.status === 202, summarizeResponse("Outbox dispatch", dispatch, api));
+    assert(dispatch.payload.result?.sent >= 1, "Outbox dispatch did not send any events.");
+    assert(receiver.received.length >= 1, "Outbox receiver did not receive dispatched events.");
+    const seededDelivery = receiver.received.find(
+      (delivery) => delivery.body.eventId === seeded.pendingEventId
     );
     assert(
-      typeof receiver.received[0].headers["x-digentra-outbox-signature"] === "string",
+      Boolean(seededDelivery),
+      "Outbox receiver did not receive the seeded pending event."
+    );
+    assert(
+      typeof seededDelivery.headers["x-digentra-outbox-signature"] === "string",
       "Outbox dispatch did not include a signed delivery header."
     );
 
@@ -216,6 +263,9 @@ async function main() {
       receivedDeliveries: receiver.received.length
     });
   } finally {
+    if (seeded) {
+      await cleanupSeededOutboxEvents(seeded);
+    }
     stopEnterpriseApi(api.serverProcess);
     receiver.close();
   }

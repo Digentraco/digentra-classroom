@@ -25,7 +25,7 @@ const sourceContracts = [
         tokens: [
           "\"verify:enterprise-database-promotion-evidence\": \"node scripts/verify/enterprise-database-promotion-evidence-contract.mjs\"",
           "\"verify:enterprise-db\": \"npm run db:verify && npm run verify:enterprise-database-completion\"",
-          "\"verify:enterprise:postgres\": \"npm run test:unit && node scripts/verify/enterprise-production-readiness.mjs --include-postgres\"",
+          "\"verify:enterprise:postgres\": \"ENTERPRISE_STATE_BACKEND=file npm run test:unit && node scripts/verify/enterprise-production-readiness.mjs --include-postgres\"",
           "\"db:backup:encrypted\": \"node scripts/db/create-logical-backup.mjs --require-encryption\"",
           "\"db:restore-drill\": \"node scripts/db/run-logical-restore-drill.mjs --create-backup\"",
           "\"db:archive-ops-evidence\": \"tsx scripts/db/archiveDatabaseOperationsEvidence.ts\"",
@@ -392,7 +392,8 @@ async function pushGeneratedEvidenceChecks(results) {
     "schema-restore-drill",
     "core-foundation-integrity-postgres",
     "tenant-relationship-integrity-postgres",
-    "operational-record-lifecycle-integrity-postgres"
+    "operational-record-lifecycle-integrity-postgres",
+    "outbox-smoke-tenant-hygiene-postgres"
   ];
   const missingReadinessChecks = missingPassedNames(readinessReport.data?.checks, readinessChecks);
 
@@ -407,7 +408,7 @@ async function pushGeneratedEvidenceChecks(results) {
       readinessReport.data.options?.includeRestoreDrill === true &&
       readinessReport.data.options?.includeImportIdempotency === true &&
       readinessReport.data.summary?.failed === 0 &&
-      readinessReport.data.summary?.passed >= 71 &&
+      readinessReport.data.summary?.passed >= 73 &&
       missingReadinessChecks.length === 0,
     {
       missingReadinessChecks,
@@ -424,7 +425,7 @@ async function pushGeneratedEvidenceChecks(results) {
     Boolean(completionReport.data) &&
       completionReport.data.ok === true &&
       completionReport.data.summary?.failed === 0 &&
-      completionReport.data.summary?.passed >= 106,
+      completionReport.data.summary?.passed >= 108,
     {
       path: completionReport.path,
       summary: completionReport.data?.summary

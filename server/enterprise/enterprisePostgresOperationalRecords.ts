@@ -182,8 +182,12 @@ export function assertOperationalRecordPayloadDigest(row: OperationalRecordRow):
   }
 }
 
+function normalizeJsonPayload(value: unknown): JsonMap {
+  return JSON.parse(JSON.stringify(value ?? {})) as JsonMap;
+}
+
 function json(value: unknown): string {
-  return JSON.stringify(value ?? {});
+  return JSON.stringify(normalizeJsonPayload(value));
 }
 
 function optionalString(value: unknown): string | undefined {
@@ -386,7 +390,8 @@ async function upsertOperationalRecord(
     tenantId: string;
   }
 ): Promise<string> {
-  const organizationUnitId = optionalString(input.payload.organizationUnitId);
+  const payload = normalizeJsonPayload(input.payload);
+  const organizationUnitId = optionalString(payload.organizationUnitId);
 
   await client.query(
     `
@@ -425,19 +430,19 @@ async function upsertOperationalRecord(
       input.tenantId,
       input.externalKey,
       input.recordType,
-      statusForRecord(input.payload) ?? null,
-      titleForRecord(input.payload, input.externalKey) ?? null,
-      severityForRecord(input.payload) ?? null,
+      statusForRecord(payload) ?? null,
+      titleForRecord(payload, input.externalKey) ?? null,
+      severityForRecord(payload) ?? null,
       organizationUnitId ? orgUuid(organizationUnitId) : null,
-      relatedEntityTypeForRecord(input.payload) ?? null,
-      relatedEntityIdForRecord(input.payload) ?? null,
+      relatedEntityTypeForRecord(payload) ?? null,
+      relatedEntityIdForRecord(payload) ?? null,
       input.orderIndex,
-      dueAtForRecord(input.payload),
-      startedAtForRecord(input.payload),
-      completedAtForRecord(input.payload),
-      occurredAtForRecord(input.payload),
-      json(input.payload),
-      operationalRecordPayloadDigest(input.payload),
+      dueAtForRecord(payload),
+      startedAtForRecord(payload),
+      completedAtForRecord(payload),
+      occurredAtForRecord(payload),
+      json(payload),
+      operationalRecordPayloadDigest(payload),
       operationalRecordPayloadIntegrityVersion
     ]
   );
