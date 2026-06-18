@@ -749,6 +749,12 @@ async function checkDatabaseOperationsEvidenceContract(): Promise<ReadinessCheck
   const requiredArchiveFragments = [
     "buildBackupEvidencePayload",
     "buildRestoreDrillEvidencePayload",
+    "assertPairedFreshOperationsEvidence",
+    "assertFreshEvidence",
+    "DATABASE_OPERATIONS_EVIDENCE_MAX_AGE_MINUTES",
+    "--max-age-minutes",
+    "manifest-encrypted-dump",
+    "temporaryPlaintextDeleted",
     "redactDatabaseOperationsEvidenceText",
     "Database operations evidence summarized without raw stdout, connection strings, credentials, or local absolute paths.",
     "continuity_backup",
@@ -765,6 +771,8 @@ async function checkDatabaseOperationsEvidenceContract(): Promise<ReadinessCheck
   ];
   const requiredRunbookFragments = [
     "npm run db:archive-ops-evidence",
+    "DATABASE_OPERATIONS_EVIDENCE_MAX_AGE_MINUTES",
+    "latest backup/restore drill manifests",
     "enterprise_operational_records",
     "continuityBackups",
     "restoreDrills"
@@ -811,6 +819,9 @@ async function checkDatabaseOperationsEvidenceContract(): Promise<ReadinessCheck
   return passed("database-operations-evidence-contract", {
     archiveCommand: databaseOperationsRunbook.evidence.databaseOperationsEvidenceCommand,
     archiveScript: databaseOperationsRunbook.evidence.databaseOperationsEvidenceScript,
+    evidenceFreshnessEnv: "DATABASE_OPERATIONS_EVIDENCE_MAX_AGE_MINUTES",
+    encryptedRestoreRequired: true,
+    pairedBackupManifestRequired: true,
     recordTypes: ["continuity_backup", "restore_drill"],
     readModelFields: ["continuityBackups", "restoreDrills"]
   });

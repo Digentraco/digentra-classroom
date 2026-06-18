@@ -1,9 +1,22 @@
 import { describe, expect, it } from "vitest";
+import fs from "fs/promises";
+import os from "os";
+import path from "path";
 import {
+  buildDatabaseOperationsEvidenceArchive,
   buildBackupEvidencePayload,
   buildRestoreDrillEvidencePayload,
   redactDatabaseOperationsEvidenceText
 } from "../../scripts/db/archiveDatabaseOperationsEvidence";
+
+function recentIsoDate(offsetMs = 0): string {
+  return new Date(Date.now() + offsetMs).toISOString();
+}
+
+async function writeJson(filePath: string, value: unknown): Promise<void> {
+  await fs.mkdir(path.dirname(filePath), { recursive: true });
+  await fs.writeFile(filePath, `${JSON.stringify(value, null, 2)}\n`, "utf8");
+}
 
 describe("database operations evidence archive mapping", () => {
   it("maps a logical backup manifest into an enterprise continuity backup record", () => {
@@ -162,5 +175,126 @@ describe("database operations evidence archive mapping", () => {
     expect(redacted).toContain("DATABASE_URL=[redacted]");
     expect(redacted).not.toContain("secret@");
     expect(redacted).not.toContain("/Users/operator");
+  });
+
+  it("archives only fresh paired encrypted backup and restore drill evidence", async () => {
+    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "digentra-db-evidence-"));
+    const backupManifestPath = path.join(tempDir, "backup.manifest.json");
+    const encryptedPath = path.join(tempDir, "backup.dump.enc");
+    const restoreReportPath = path.join(tempDir, "restore.manifest.json");
+    const createdAt = recentIsoDate(-60_000);
+    const backupManifest = {
+      backupPolicy: "managed-postgres-pitr-plus-daily-logical-backup",
+      command: { driver: "pg_dump" },
+      createdAt,
+      files: {
+        encryptedDump: {
+          byteSize: 128,
+          encryption: { algorithm: "aes-256-gcm" },
+          path: encryptedPath,
+          sha256: "c".repeat(64)
+        }
+      },
+      pitrEnabled: true,
+      retentionDays: 35,
+      restoreDrillCadenceDays: 30,
+      rpoMinutes: 15,
+      rtoMinutes: 30,
+      walArchiveEnabled: true
+    };
+    const restoreReport = {
+      backup: {
+        byteSize: 128,
+        encryptedPath,
+        encryptedSource: true,
+        manifestPath: backupManifestPath,
+        source: "manifest-encrypted-dump",
+        temporaryPlaintextDeleted: true
+      },
+      createdAt: recentIsoDate(-30_000),
+      database: {
+        dropped: true,
+        target: { database: "digentra_restore_drill_test" }
+      },
+      driver: "pg_restore",
+      evidence: {
+        migrationCount: 21,
+        policyCount: 48,
+        rlsEnabledTables: 24,
+        rowCounts: { enterprise_tenants: 1 },
+        tableCount: 26
+      },
+      ok: true,
+      restore: { tocEntries: 289 }
+    };
+
+    await writeJson(backupManifestPath, backupManifest);
+    await writeJson(restoreReportPath, restoreReport);
+
+    const archive = await buildDatabaseOperationsEvidenceArchive({
+      backupManifestPath,
+      dryRun: true,
+      maxEvidenceAgeMinutes: 60,
+      outputPath: path.join(tempDir, "archive.json"),
+      restoreReportPath,
+      tenantExternalKey: "tenant_northview"
+    });
+
+    expect(archive.evidenceMaxAgeMinutes).toBe(60);
+    expect(archive.backup.encrypted).toBe(true);
+    expect(archive.restoreDrill.status).toBe("passed");
+  });
+
+  it("rejects stale or unpaired database operations evidence before archival", async () => {
+    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "digentra-db-evidence-stale-"));
+    const backupManifestPath = path.join(tempDir, "backup.manifest.json");
+    const encryptedPath = path.join(tempDir, "backup.dump.enc");
+    const restoreReportPath = path.join(tempDir, "restore.manifest.json");
+    const staleCreatedAt = recentIsoDate(-2 * 60 * 60 * 1000);
+
+    await writeJson(backupManifestPath, {
+      backupPolicy: "managed-postgres-pitr-plus-daily-logical-backup",
+      command: { driver: "pg_dump" },
+      createdAt: staleCreatedAt,
+      files: {
+        encryptedDump: {
+          byteSize: 128,
+          encryption: { algorithm: "aes-256-gcm" },
+          path: encryptedPath,
+          sha256: "d".repeat(64)
+        }
+      },
+      pitrEnabled: true,
+      retentionDays: 35,
+      restoreDrillCadenceDays: 30,
+      rpoMinutes: 15,
+      rtoMinutes: 30,
+      walArchiveEnabled: true
+    });
+    await writeJson(restoreReportPath, {
+      backup: {
+        byteSize: 128,
+        encryptedPath,
+        encryptedSource: true,
+        manifestPath: path.join(tempDir, "other-backup.manifest.json"),
+        source: "manifest-encrypted-dump",
+        temporaryPlaintextDeleted: true
+      },
+      createdAt: staleCreatedAt,
+      database: { dropped: true },
+      ok: true,
+      restore: { tocEntries: 1 }
+    });
+
+    await expect(
+      buildDatabaseOperationsEvidenceArchive({
+        backupManifestPath,
+        dryRun: true,
+        maxEvidenceAgeMinutes: 60,
+        outputPath: path.join(tempDir, "archive.json"),
+        restoreReportPath,
+        tenantExternalKey: "tenant_northview"
+      })
+    ).rejects.toThrow(/older than 60 minute|does not match/);
   });
 });

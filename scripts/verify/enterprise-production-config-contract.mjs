@@ -26,6 +26,7 @@ const requiredDocumentedKeys = [
   "DATABASE_BACKUP_ENCRYPTION_KEY",
   "DATABASE_BACKUP_RETENTION_DAYS",
   "DATABASE_BACKUP_URL",
+  "DATABASE_OPERATIONS_EVIDENCE_MAX_AGE_MINUTES",
   "DATABASE_PITR_ENABLED",
   "DATABASE_PITR_RPO_MINUTES",
   "DATABASE_PITR_RTO_MINUTES",
@@ -91,6 +92,7 @@ const productionRequiredKeys = [
   "DATABASE_BACKUP_ENCRYPTION_KEY",
   "DATABASE_BACKUP_RETENTION_DAYS",
   "DATABASE_BACKUP_URL",
+  "DATABASE_OPERATIONS_EVIDENCE_MAX_AGE_MINUTES",
   "DATABASE_PITR_ENABLED",
   "DATABASE_PITR_RPO_MINUTES",
   "DATABASE_PITR_RTO_MINUTES",
@@ -523,6 +525,9 @@ function validateProductionPolicy(results, env, options) {
 
   const recoveryPolicy = {
     backupRetentionDays: positiveIntegerValue(env.DATABASE_BACKUP_RETENTION_DAYS ?? ""),
+    operationsEvidenceMaxAgeMinutes: positiveIntegerValue(
+      env.DATABASE_OPERATIONS_EVIDENCE_MAX_AGE_MINUTES ?? ""
+    ),
     restoreDrillCadenceDays: positiveIntegerValue(env.DATABASE_RESTORE_DRILL_CADENCE_DAYS ?? ""),
     rpoMinutes: positiveIntegerValue(env.DATABASE_PITR_RPO_MINUTES ?? ""),
     rtoMinutes: positiveIntegerValue(env.DATABASE_PITR_RTO_MINUTES ?? "")
@@ -541,6 +546,10 @@ function validateProductionPolicy(results, env, options) {
     recoveryPolicy.backupRetentionDays && recoveryPolicy.backupRetentionDays >= 30
       ? undefined
       : "DATABASE_BACKUP_RETENTION_DAYS",
+    recoveryPolicy.operationsEvidenceMaxAgeMinutes &&
+    recoveryPolicy.operationsEvidenceMaxAgeMinutes <= 120
+      ? undefined
+      : "DATABASE_OPERATIONS_EVIDENCE_MAX_AGE_MINUTES",
     recoveryPolicy.restoreDrillCadenceDays && recoveryPolicy.restoreDrillCadenceDays <= 30
       ? undefined
       : "DATABASE_RESTORE_DRILL_CADENCE_DAYS"
@@ -559,6 +568,7 @@ function validateProductionPolicy(results, env, options) {
         "DATABASE_PITR_RPO_MINUTES",
         "DATABASE_PITR_RTO_MINUTES",
         "DATABASE_BACKUP_RETENTION_DAYS",
+        "DATABASE_OPERATIONS_EVIDENCE_MAX_AGE_MINUTES",
         "DATABASE_RESTORE_DRILL_CADENCE_DAYS"
       ],
       policy: recoveryPolicy

@@ -29,8 +29,12 @@ interface LogicalBackupManifest {
       };
     };
   };
+  pitrEnabled?: boolean;
+  retentionDays?: number;
+  restoreDrillCadenceDays?: number;
   rpoMinutes?: number;
   rtoMinutes?: number;
+  walArchiveEnabled?: boolean;
 }
 
 interface BackupFileManifest {
@@ -41,10 +45,13 @@ interface BackupFileManifest {
 
 interface RestoreDrillReport {
   backup?: {
+    byteSize?: number;
+    encryptedPath?: string;
     encryptedSource?: boolean;
     manifestPath?: string;
     sha256?: string;
     source?: string;
+    temporaryPlaintextDeleted?: boolean;
   };
   createdAt?: string;
   database?: {
@@ -77,6 +84,7 @@ export interface DatabaseOperationsEvidenceArchive {
 interface ArchiveOptions {
   backupManifestPath?: string;
   dryRun: boolean;
+  maxEvidenceAgeMinutes: number;
   outputPath: string;
   restoreReportPath?: string;
   tenantExternalKey: string;
@@ -91,6 +99,7 @@ interface DirectoryEntry {
 const rootDir = process.cwd();
 const defaultRestoreReportDir = path.join(rootDir, "work", "database-restore-drills");
 const defaultOutputPath = path.join(rootDir, "work", "database-operations-evidence-archive-report.json");
+const defaultMaxEvidenceAgeMinutes = 60;
 const defaultRetentionDays = 90;
 const redactedValue = "[redacted]";
 const postgresUrlPattern = /\bpostgres(?:ql)?:\/\/[^\s"',)]+/gi;
@@ -101,6 +110,10 @@ const absolutePathPattern = /(?:[A-Za-z]:\\|\/Users\/|\/private\/|\/var\/folders
 function parseArgs(argv = process.argv.slice(2)): ArchiveOptions {
   const options: ArchiveOptions = {
     dryRun: false,
+    maxEvidenceAgeMinutes: positiveIntegerEnv(
+      "DATABASE_OPERATIONS_EVIDENCE_MAX_AGE_MINUTES",
+      defaultMaxEvidenceAgeMinutes
+    ),
     outputPath: defaultOutputPath,
     tenantExternalKey:
       process.env.ENTERPRISE_EVIDENCE_TENANT_ID?.trim() ||
@@ -113,6 +126,11 @@ function parseArgs(argv = process.argv.slice(2)): ArchiveOptions {
       options.dryRun = true;
     } else if (arg.startsWith("--backup-manifest=")) {
       options.backupManifestPath = path.resolve(rootDir, arg.slice("--backup-manifest=".length));
+    } else if (arg.startsWith("--max-age-minutes=")) {
+      options.maxEvidenceAgeMinutes = parsePositiveInteger(
+        arg.slice("--max-age-minutes=".length),
+        "--max-age-minutes"
+      );
     } else if (arg.startsWith("--output=")) {
       options.outputPath = path.resolve(rootDir, arg.slice("--output=".length));
     } else if (arg.startsWith("--restore-report=")) {
@@ -123,6 +141,22 @@ function parseArgs(argv = process.argv.slice(2)): ArchiveOptions {
   }
 
   return options;
+}
+
+function parsePositiveInteger(value: string | undefined, name: string): number {
+  const parsed = Number(value);
+
+  if (!Number.isInteger(parsed) || parsed <= 0) {
+    throw new Error(`${name} must be a positive integer.`);
+  }
+
+  return parsed;
+}
+
+function positiveIntegerEnv(name: string, fallback: number): number {
+  const raw = process.env[name]?.trim();
+
+  return raw ? parsePositiveInteger(raw, name) : fallback;
 }
 
 async function readJsonFile<T>(filePath: string): Promise<T> {
@@ -156,6 +190,31 @@ function addDays(isoDate: string, days: number): string {
   const baseTime = Number.isFinite(startedAt.getTime()) ? startedAt.getTime() : Date.now();
 
   return new Date(baseTime + days * 24 * 60 * 60 * 1000).toISOString();
+}
+
+function dateTimeMs(isoDate: string | undefined, label: string): number {
+  const timestamp = Date.parse(isoDate ?? "");
+
+  if (!Number.isFinite(timestamp)) {
+    throw new Error(`${label} must include a valid createdAt timestamp.`);
+  }
+
+  return timestamp;
+}
+
+function assertFreshEvidence(label: string, isoDate: string | undefined, maxAgeMinutes: number): void {
+  const createdAtMs = dateTimeMs(isoDate, label);
+  const now = Date.now();
+  const maxAgeMs = maxAgeMinutes * 60 * 1000;
+  const maxFutureSkewMs = 5 * 60 * 1000;
+
+  if (createdAtMs - now > maxFutureSkewMs) {
+    throw new Error(`${label} evidence timestamp is too far in the future.`);
+  }
+
+  if (now - createdAtMs > maxAgeMs) {
+    throw new Error(`${label} evidence is older than ${maxAgeMinutes} minute(s).`);
+  }
 }
 
 function shortSha(value: string | undefined): string {
@@ -192,6 +251,117 @@ function backupFileFromManifest(manifest: LogicalBackupManifest): {
   }
 
   return { encrypted: false, file: manifest.files?.dump };
+}
+
+function resolveEvidencePath(filePath: string | undefined): string | undefined {
+  return filePath ? path.resolve(rootDir, filePath) : undefined;
+}
+
+function assertSameEvidencePath(actualPath: string | undefined, expectedPath: string, label: string): void {
+  if (!actualPath) {
+    throw new Error(`${label} is required.`);
+  }
+
+  if (resolveEvidencePath(actualPath) !== path.resolve(expectedPath)) {
+    throw new Error(`${label} does not match the restore drill evidence.`);
+  }
+}
+
+function assertBackupRecoveryPolicy(manifest: LogicalBackupManifest): void {
+  const invalid = [
+    manifest.backupPolicy === "managed-postgres-pitr-plus-daily-logical-backup"
+      ? undefined
+      : "backupPolicy",
+    manifest.pitrEnabled === true ? undefined : "pitrEnabled",
+    manifest.walArchiveEnabled === true ? undefined : "walArchiveEnabled",
+    Number.isInteger(manifest.rpoMinutes) && Number(manifest.rpoMinutes) <= 15
+      ? undefined
+      : "rpoMinutes",
+    Number.isInteger(manifest.rtoMinutes) && Number(manifest.rtoMinutes) <= 30
+      ? undefined
+      : "rtoMinutes",
+    Number.isInteger(manifest.retentionDays) && Number(manifest.retentionDays) >= 30
+      ? undefined
+      : "retentionDays",
+    Number.isInteger(manifest.restoreDrillCadenceDays) &&
+    Number(manifest.restoreDrillCadenceDays) <= 30
+      ? undefined
+      : "restoreDrillCadenceDays"
+  ].filter(Boolean);
+
+  if (invalid.length) {
+    throw new Error(`Backup manifest is missing required recovery policy: ${invalid.join(", ")}.`);
+  }
+}
+
+function assertPairedFreshOperationsEvidence(input: {
+  backupManifest: LogicalBackupManifest;
+  backupManifestPath: string;
+  maxEvidenceAgeMinutes: number;
+  restoreReport: RestoreDrillReport;
+  restoreReportPath: string;
+}): void {
+  const backupFile = backupFileFromManifest(input.backupManifest);
+  const restoreBackup = input.restoreReport.backup;
+
+  assertFreshEvidence("Backup manifest", input.backupManifest.createdAt, input.maxEvidenceAgeMinutes);
+  assertFreshEvidence("Restore drill", input.restoreReport.createdAt, input.maxEvidenceAgeMinutes);
+  assertBackupRecoveryPolicy(input.backupManifest);
+
+  if (!backupFile.encrypted || !backupFile.file?.sha256) {
+    throw new Error("Database operations evidence requires an encrypted backup manifest.");
+  }
+
+  if (backupFile.file.encryption?.algorithm !== "aes-256-gcm") {
+    throw new Error("Database operations evidence requires AES-256-GCM encrypted backups.");
+  }
+
+  if (!input.restoreReport.ok || input.restoreReport.database?.dropped !== true) {
+    throw new Error("Database operations evidence requires a successful disposable restore drill.");
+  }
+
+  if (!restoreBackup) {
+    throw new Error("Database operations evidence requires restore drill backup evidence.");
+  }
+
+  if (
+    restoreBackup.encryptedSource !== true ||
+    restoreBackup.source !== "manifest-encrypted-dump" ||
+    restoreBackup.temporaryPlaintextDeleted !== true
+  ) {
+    throw new Error(
+      "Database operations evidence requires a restore drill from an encrypted manifest with deleted temporary plaintext."
+    );
+  }
+
+  assertSameEvidencePath(
+    restoreBackup.manifestPath,
+    input.backupManifestPath,
+    "Restore drill backup manifest path"
+  );
+  if (!backupFile.file.path) {
+    throw new Error("Encrypted backup manifest path is required.");
+  }
+
+  assertSameEvidencePath(
+    restoreBackup.encryptedPath,
+    path.resolve(rootDir, backupFile.file.path),
+    "Restore drill encrypted backup path"
+  );
+
+  if (
+    Number.isFinite(restoreBackup.byteSize) &&
+    restoreBackup.byteSize !== backupFile.file.byteSize
+  ) {
+    throw new Error("Restore drill encrypted backup byte size does not match the backup manifest.");
+  }
+
+  const backupCreatedAtMs = dateTimeMs(input.backupManifest.createdAt, "Backup manifest");
+  const restoreCreatedAtMs = dateTimeMs(input.restoreReport.createdAt, "Restore drill");
+
+  if (restoreCreatedAtMs + 60_000 < backupCreatedAtMs) {
+    throw new Error("Restore drill evidence predates its backup manifest.");
+  }
 }
 
 export function buildBackupEvidencePayload(input: {
@@ -335,6 +505,7 @@ export async function buildDatabaseOperationsEvidenceArchive(
   options: ArchiveOptions
 ): Promise<DatabaseOperationsEvidenceArchive & {
   backupManifestPath: string;
+  evidenceMaxAgeMinutes: number;
   restoreReportPath: string;
 }> {
   const restoreReportPath = options.restoreReportPath ?? (await latestRestoreReportPath());
@@ -349,6 +520,13 @@ export async function buildDatabaseOperationsEvidenceArchive(
   }
 
   const backupManifest = await readJsonFile<LogicalBackupManifest>(backupManifestPath);
+  assertPairedFreshOperationsEvidence({
+    backupManifest,
+    backupManifestPath,
+    maxEvidenceAgeMinutes: options.maxEvidenceAgeMinutes,
+    restoreReport,
+    restoreReportPath
+  });
   const backup = buildBackupEvidencePayload({
     manifest: backupManifest,
     manifestPath: backupManifestPath,
@@ -365,6 +543,7 @@ export async function buildDatabaseOperationsEvidenceArchive(
   return {
     backup,
     backupManifestPath,
+    evidenceMaxAgeMinutes: options.maxEvidenceAgeMinutes,
     restoreDrill,
     restoreReportPath
   };
@@ -400,6 +579,7 @@ async function main() {
         backup: archive.backup,
         backupManifestPath: archiveEvidencePath(archive.backupManifestPath),
         dryRun: options.dryRun,
+        evidenceMaxAgeMinutes: archive.evidenceMaxAgeMinutes,
         ok: true,
         restoreDrill: archive.restoreDrill,
         restoreReportPath: archiveEvidencePath(archive.restoreReportPath),
@@ -418,6 +598,7 @@ async function main() {
         ok: true,
         backupId: archive.backup.id,
         dryRun: options.dryRun,
+        evidenceMaxAgeMinutes: archive.evidenceMaxAgeMinutes,
         outputPath: archiveEvidencePath(options.outputPath),
         restoreDrillId: archive.restoreDrill.id,
         writes

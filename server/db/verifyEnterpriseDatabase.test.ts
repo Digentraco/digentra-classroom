@@ -133,6 +133,9 @@ describe("enterprise database readiness verifier", () => {
           details: expect.objectContaining({
             archiveCommand: "npm run db:archive-ops-evidence",
             archiveScript: "scripts/db/archiveDatabaseOperationsEvidence.ts",
+            encryptedRestoreRequired: true,
+            evidenceFreshnessEnv: "DATABASE_OPERATIONS_EVIDENCE_MAX_AGE_MINUTES",
+            pairedBackupManifestRequired: true,
             recordTypes: expect.arrayContaining(["continuity_backup", "restore_drill"]),
             readModelFields: expect.arrayContaining(["continuityBackups", "restoreDrills"])
           }),
