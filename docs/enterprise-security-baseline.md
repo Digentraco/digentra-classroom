@@ -115,7 +115,7 @@ protocol before selecting the next enterprise slice:
 | `7ce673e` | Web billing plan hardening | Added Billing retryable billing plan updates, accessible plan/status/capacity controls, read-model refresh recovery, and screenshot-backed E2E evidence. |
 | `b9b608a` | Web cross-workflow resilience sweep | Added responsive, keyboard, and network failure E2E coverage across Assignment Management, Data Governance, Reports, and Billing enterprise journeys. |
 | `75948c9` | Web role journey coverage | Added launch owner, teacher, school admin, and district admin E2E journey coverage with route, API, and screenshot-backed evidence. |
-| `pending` | Web session, tenant, and long-running operation resilience | Added E2E coverage for session recovery, tenant-scoped workspace switching, and long-running admin operation loading/completion states. |
+| `e6e04e5` | Web session, tenant, and long-running operation resilience | Added E2E coverage for session recovery, tenant-scoped workspace switching, and long-running admin operation loading/completion states. |
 
 ## Release Gates
 
