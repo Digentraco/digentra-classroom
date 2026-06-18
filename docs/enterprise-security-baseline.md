@@ -125,7 +125,7 @@ protocol before selecting the next enterprise slice:
 | `d76e8ec` | Web session risk device revocation queue | Added production session risk scoring, device revocation queue, and IdP policy exception review coverage. |
 | `0c9cbac` | Session policy exception approval workflow | Added security-owner approval workflow, anomaly notifications, audit evidence, and PostgreSQL operational records for session policy exceptions. |
 | `41aa9c1` | Mobile high-risk session recovery | Added mobile high-risk session recovery contract, policy exception expiry fail-closed behavior, privileged anomaly owner routing, and expiry evidence in session risk UI. |
-| `pending` | Web policy exception expiry review E2E | Added screenshot-backed SSO access review coverage for expired device trust exceptions, mobile recovery evidence, tenant/session headers, and redacted IdP callback payloads. |
+| `031a2fe` | Web policy exception expiry review E2E | Added screenshot-backed SSO access review coverage for expired device trust exceptions, mobile recovery evidence, tenant/session headers, and redacted IdP callback payloads. |
 
 ## Release Gates
 
