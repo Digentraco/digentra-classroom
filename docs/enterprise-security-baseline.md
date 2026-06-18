@@ -125,6 +125,7 @@ protocol before selecting the next enterprise slice:
 | `d76e8ec` | Web session risk device revocation queue | Added production session risk scoring, device revocation queue, and IdP policy exception review coverage. |
 | `0c9cbac` | Session policy exception approval workflow | Added security-owner approval workflow, anomaly notifications, audit evidence, and PostgreSQL operational records for session policy exceptions. |
 | `41aa9c1` | Mobile high-risk session recovery | Added mobile high-risk session recovery contract, policy exception expiry fail-closed behavior, privileged anomaly owner routing, and expiry evidence in session risk UI. |
+| `pending` | Web policy exception expiry review E2E | Added screenshot-backed SSO access review coverage for expired device trust exceptions, mobile recovery evidence, tenant/session headers, and redacted IdP callback payloads. |
 
 ## Release Gates
 
@@ -285,8 +286,9 @@ gate before implementation proceeds.
 
 ## Next Enterprise Backlog
 
-- Web frontend: after mobile high-risk session recovery, continue screenshot-backed
-  E2E coverage for policy exception expiry review and mobile-auth handoff states.
+- Web frontend: after policy exception expiry review E2E, continue screenshot-backed
+  mobile-auth handoff coverage for responsive web/mobile states and expired
+  session recovery banners.
 - Mobile: after local hardening, add real App Store Connect and Play Console
   promotion evidence once store accounts, signing owners, and production bundle
   targets are fixed.

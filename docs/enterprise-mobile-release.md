@@ -76,6 +76,9 @@ falling back to demo bootstrap or keeping stale local identity:
   short-lived exception expiry window
 - recovery states are tracked as `high_risk_session_recovery`,
   `policy_exception_expired`, and `privileged_session_anomaly`
+- screenshot-backed policy exception expiry review evidence is captured by
+  `npm run test:e2e:enterprise-session-tenant-operation` at
+  `work/e2e/enterprise-policy-exception-expiry-review.png`
 
 ## Network Failure States
 

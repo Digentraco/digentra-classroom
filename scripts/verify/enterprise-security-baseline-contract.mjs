@@ -135,6 +135,8 @@ const docRequiredTokens = [
   "security-owner approval workflow, anomaly notifications, audit evidence, and PostgreSQL operational records for session policy exceptions",
   "Mobile high-risk session recovery",
   "mobile high-risk session recovery contract, policy exception expiry fail-closed behavior, privileged anomaly owner routing",
+  "Web policy exception expiry review E2E",
+  "screenshot-backed SSO access review coverage for expired device trust exceptions, mobile recovery evidence",
   "Web district launch queue hardening",
   "Web compliance policy remediation queue",
   "Web admin command center hardening",

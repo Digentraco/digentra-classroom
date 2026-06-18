@@ -255,6 +255,87 @@ function partitionExpectedSessionConsole(messages) {
   };
 }
 
+function e2eJsonHeaders(headers) {
+  const normalizedHeaders = { ...headers };
+  delete normalizedHeaders["content-length"];
+  normalizedHeaders["access-control-allow-origin"] = "*";
+  normalizedHeaders["content-type"] = "application/json";
+
+  return normalizedHeaders;
+}
+
+function buildExpiredPolicyExceptionSnapshotPayload(payload) {
+  const snapshot = payload.snapshot;
+  const sourceSessions = Array.isArray(snapshot.sessions) ? snapshot.sessions : [];
+  const sourceApprovals = Array.isArray(snapshot.sessionPolicyExceptionApprovals)
+    ? snapshot.sessionPolicyExceptionApprovals
+    : [];
+  const sourceSession = sourceSessions.find((session) => session.id === "session_owner_web");
+  const policyExceptionSession = {
+    ...(sourceSession ?? {}),
+    createdAt: "2026-06-18T08:00:00.000Z",
+    deviceName: "Personal Chrome on iOS",
+    deviceTrustLevel: "untrusted",
+    expiresAt: "2026-06-19T08:00:00.000Z",
+    id: "session_expired_policy_exception_e2e",
+    ipAddress: "192.168.1.77",
+    lastSeenAt: "2026-06-18T11:30:00.000Z",
+    reauthRequiredAt: "2026-06-18T10:00:00.000Z",
+    roles: ["owner", "school_admin", "teacher", "reviewer"],
+    status: "active",
+    tenantId,
+    userEmail: "aylin.demir@northview.edu",
+    userId: actorId,
+    userName: "Aylin Demir"
+  };
+  const expiredPolicyExceptionApproval = {
+    createdAt: "2026-06-18T08:00:00.000Z",
+    deviceName: policyExceptionSession.deviceName,
+    exceptionExpiresAt: "2026-06-18T09:30:00.000Z",
+    exceptionTtlHours: 8,
+    id: "session_policy_exception_expired_e2e",
+    ipAddress: policyExceptionSession.ipAddress,
+    mobileRecoveryRequired: true,
+    privilegedSession: true,
+    reasonCodes: ["reauth_due", "untrusted_device", "expired_policy_exception"],
+    recommendedAction:
+      "Revoke or re-attest this session; the approved device exception has expired.",
+    requestedById: actorId,
+    requestedByName: "Aylin Demir",
+    reviewDueAt: "2026-06-18T12:00:00.000Z",
+    reviewedAt: "2026-06-18T08:30:00.000Z",
+    reviewedById: actorId,
+    reviewedByName: "Aylin Demir",
+    reviewerNote: "Expired mobile recovery exception for E2E.",
+    riskLevel: "critical",
+    riskScore: 100,
+    sessionId: policyExceptionSession.id,
+    status: "approved",
+    tenantId,
+    userId: actorId,
+    userName: "Aylin Demir"
+  };
+
+  return {
+    ...payload,
+    snapshot: {
+      ...snapshot,
+      sessionPolicyExceptionApprovals: [
+        expiredPolicyExceptionApproval,
+        ...sourceApprovals.filter(
+          (approval) =>
+            approval.id !== expiredPolicyExceptionApproval.id &&
+            approval.sessionId !== policyExceptionSession.id
+        )
+      ],
+      sessions: [
+        policyExceptionSession,
+        ...sourceSessions.filter((session) => session.id !== policyExceptionSession.id)
+      ]
+    }
+  };
+}
+
 async function runSessionBootstrapRecovery(browser, origin) {
   const page = await browser.newPage({ viewport: { width: 1366, height: 1000 } });
   const telemetry = attachTelemetry(page);
@@ -588,6 +669,114 @@ async function runProductionSsoStepUpAndAccessReviewHandoff(browser, origin) {
       tenantHeaderIssues: tenantHeaderIssues(telemetry.responses)
     };
   } finally {
+    await page.close();
+  }
+}
+
+async function runPolicyExceptionExpiryReviewHandoff(browser, origin) {
+  const page = await browser.newPage({ viewport: { width: 1366, height: 1100 } });
+  const telemetry = attachTelemetry(page);
+  const screenshotPath = path.join(
+    artifactDir,
+    "enterprise-policy-exception-expiry-review.png"
+  );
+  let policyExceptionSnapshotInjected = false;
+
+  await page.route("**/api/enterprise/snapshot", async (route) => {
+    if (route.request().method() !== "GET") {
+      await route.continue();
+      return;
+    }
+
+    const upstream = await route.fetch();
+    const status = upstream.status();
+    const headers = e2eJsonHeaders(upstream.headers());
+    const body = await upstream.text();
+
+    if (status < 200 || status >= 300) {
+      await route.fulfill({ body, headers, status });
+      return;
+    }
+
+    const payload = JSON.parse(body);
+    const snapshotPayload = buildExpiredPolicyExceptionSnapshotPayload(payload);
+    policyExceptionSnapshotInjected = true;
+
+    await route.fulfill({
+      body: JSON.stringify(snapshotPayload),
+      headers,
+      status
+    });
+  });
+
+  try {
+    await page.goto(
+      `${origin}/sso-callback?error=access_review_required&error_description=raw_exception_payload_should_not_render&request_id=req_policy_exception_expiry&tenant_id=${tenantId}&actor_id=${actorId}`,
+      {
+        waitUntil: "networkidle",
+        timeout: 45_000
+      }
+    );
+    const accessReviewCallbackText = await waitForBodyText(page, [
+      "Production SSO Access Review Required",
+      "Account access review handoff",
+      "Open Access Review",
+      "req_policy_exception_expiry"
+    ]);
+
+    if (accessReviewCallbackText.includes("raw_exception_payload_should_not_render")) {
+      throw new Error("Raw IdP policy exception payload rendered in the SSO callback UI.");
+    }
+
+    const openReviewButton = page.getByRole("button", {
+      name: /Open Access Review|Open SSO account access review/i
+    }).first();
+    await openReviewButton.waitFor({ state: "visible", timeout: 15_000 });
+    await openReviewButton.click();
+
+    const bodyText = await waitForBodyText(page, [
+      "Access Control",
+      "SSO account access review handoff",
+      "Request req_policy_exception_expiry",
+      "Session Risk & Device Revocation Queue",
+      "expired exception(s)",
+      "exception expired",
+      "Policy exception approval - Aylin Demir",
+      "Privileged anomaly - mobile recovery required",
+      "TTL 8h",
+      "approved device exception has expired"
+    ]);
+    await waitForResponseMatch(
+      telemetry.responses,
+      (response) =>
+        response.path === "/api/enterprise/snapshot" &&
+        response.method === "GET" &&
+        response.status === 200 &&
+        response.tenantHeader === tenantId &&
+        Boolean(response.sessionHeader),
+      "policy exception expiry review session-backed snapshot"
+    );
+
+    await page.screenshot({ fullPage: true, path: screenshotPath });
+    const consolePartitions = partitionExpectedSessionConsole(telemetry.consoleMessages);
+
+    return {
+      accessReviewCallbackTextLength: accessReviewCallbackText.length,
+      bodyTextLength: bodyText.length,
+      consoleMessages: consolePartitions.unexpectedConsoleMessages,
+      expectedConsoleMessages: consolePartitions.expectedConsoleMessages,
+      name: "policy-exception-expiry-review-handoff",
+      policyExceptionSnapshotInjected,
+      responseIssues: unexpectedResponseIssues(
+        telemetry.responses,
+        (response) => response.status === 401 && response.path !== "/api/enterprise/auth/demo-session"
+      ),
+      responses: telemetry.responses,
+      screenshotPath,
+      tenantHeaderIssues: tenantHeaderIssues(telemetry.responses)
+    };
+  } finally {
+    await page.unroute("**/api/enterprise/snapshot").catch(() => undefined);
     await page.close();
   }
 }
@@ -997,6 +1186,7 @@ async function main() {
         apiWithCors.baseUrl
       ));
       results.push(await runProductionSsoStepUpAndAccessReviewHandoff(browser, web.origin));
+      results.push(await runPolicyExceptionExpiryReviewHandoff(browser, web.origin));
       results.push(await runCrossTenantDenialUx(browser, web.origin));
       results.push(await runTenantScopedWorkspaceSwitch(browser, web.origin));
       results.push(await runTimeoutPolicyTuning(browser, web.origin));
@@ -1012,7 +1202,9 @@ async function main() {
           !item.responseIssues.length &&
           !item.consoleMessages.length &&
           !item.tenantHeaderIssues.length &&
-          (item.interceptedMonitor === undefined || item.interceptedMonitor)
+          (item.interceptedMonitor === undefined || item.interceptedMonitor) &&
+          (item.policyExceptionSnapshotInjected === undefined ||
+            item.policyExceptionSnapshotInjected)
       ),
       results,
       webOrigin

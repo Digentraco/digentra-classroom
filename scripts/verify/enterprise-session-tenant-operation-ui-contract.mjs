@@ -68,6 +68,24 @@ const sourceContracts = [
         ]
       },
       {
+        name: "policy-exception-expiry-review-handoff",
+        tokens: [
+          "policy-exception-expiry-review-handoff",
+          "buildExpiredPolicyExceptionSnapshotPayload",
+          "session_expired_policy_exception_e2e",
+          "session_policy_exception_expired_e2e",
+          "/sso-callback?error=access_review_required",
+          "req_policy_exception_expiry",
+          "Raw IdP policy exception payload rendered",
+          "policy exception expiry review session-backed snapshot",
+          "Privileged anomaly - mobile recovery required",
+          "TTL 8h",
+          "approved device exception has expired",
+          "policyExceptionSnapshotInjected",
+          "enterprise-policy-exception-expiry-review.png"
+        ]
+      },
+      {
         name: "expanded-sweep-rate-limit-budget",
         tokens: [
           "RATE_LIMIT_MAX",
@@ -629,7 +647,9 @@ const sourceContracts = [
           "Web session risk device revocation queue",
           "production session risk scoring, device revocation queue, and IdP policy exception review coverage",
           "Session policy exception approval workflow",
-          "security-owner approval workflow, anomaly notifications, audit evidence, and PostgreSQL operational records for session policy exceptions"
+          "security-owner approval workflow, anomaly notifications, audit evidence, and PostgreSQL operational records for session policy exceptions",
+          "Web policy exception expiry review E2E",
+          "screenshot-backed SSO access review coverage for expired device trust exceptions, mobile recovery evidence"
         ]
       }
     ]
