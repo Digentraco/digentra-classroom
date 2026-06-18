@@ -67,6 +67,7 @@ protocol before selecting the next enterprise slice:
 
 | Commit / slice | Area | Enterprise control added |
 | --- | --- | --- |
+| `d9785d8` | Database payload digest backfill | Added tenant-aware operational record payload digest backfill, fail-closed read-model hydration for missing digests, and a live coverage gate proving all operational evidence rows carry canonical SHA-256 payload seals. |
 | `b195bc5` | Database payload constraint validation | Validated PostgreSQL operational record payload digest constraints after the writer path was sealed, added live `pg_constraint.convalidated` release-gate proof, and moved the database completion contract to migration `025`. |
 | `5479c2b` | Database audit log immutability | Added a PostgreSQL append-only trigger for `enterprise_audit_log`, kept idempotent imports insert-only, and proved update/delete tamper attempts fail closed in the live database release gate. |
 | `f5ab90b` | Assignment readiness clock hardening | Hardened enterprise assignment and adoption readiness clocks so due dates, preparation readiness, local template assignment pipelines, and delivery workflows use deterministic clock behavior across server and shared web/mobile clients. |
