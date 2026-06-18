@@ -1,5 +1,6 @@
 export interface DatabaseRuntimeConfigEnv {
   DATABASE_MIGRATION_URL?: string;
+  DATABASE_ROLE_DRILL_URL?: string;
   DATABASE_URL?: string;
   DATABASE_SSL?: string;
   DATABASE_SSL_REJECT_UNAUTHORIZED?: string;
@@ -105,6 +106,21 @@ export function loadDatabaseMigrationConfig(
   return loadDatabaseRuntimeConfig({
     ...env,
     DATABASE_URL: migrationUrl,
+    DB_APPLICATION_NAME: applicationName
+  });
+}
+
+export function loadDatabaseRoleDrillConfig(
+  env: NodeJS.ProcessEnv & DatabaseRuntimeConfigEnv = process.env
+): DatabaseRuntimeConfig {
+  const roleDrillUrl = env.DATABASE_ROLE_DRILL_URL?.trim() || env.DATABASE_URL?.trim();
+  const applicationName = env.DB_APPLICATION_NAME?.trim()
+    ? `${env.DB_APPLICATION_NAME.trim()}-role-drill`
+    : "digentra-classroom-api-role-drill";
+
+  return loadDatabaseRuntimeConfig({
+    ...env,
+    DATABASE_URL: roleDrillUrl,
     DB_APPLICATION_NAME: applicationName
   });
 }

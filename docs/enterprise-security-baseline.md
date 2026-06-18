@@ -173,7 +173,7 @@ These commands are the current enterprise release gates:
 - `npm run verify:cloudflare-deployment`
 - `npm run verify:enterprise`
 - `npm run verify:enterprise:audit` when registry access is available
-- `DATABASE_URL=postgres://... DATABASE_BACKUP_URL=postgres://... DATABASE_MIGRATION_URL=postgres://... DATABASE_RESTORE_URL=postgres://... DB_RUNTIME_ROLE=... DB_MIGRATION_ROLE=... DB_OWNER_ROLE=... DB_BACKUP_ROLE=... DB_RESTORE_ROLE=... npm run verify:enterprise:postgres`
+- `DATABASE_URL=postgres://... DATABASE_BACKUP_URL=postgres://... DATABASE_MIGRATION_URL=postgres://... DATABASE_RESTORE_URL=postgres://... DATABASE_ROLE_DRILL_URL=postgres://... REQUIRE_DB_ROLE_DRILL=true DB_RUNTIME_ROLE=... DB_MIGRATION_ROLE=... DB_OWNER_ROLE=... DB_BACKUP_ROLE=... DB_RESTORE_ROLE=... npm run verify:enterprise:postgres`
 - `DATABASE_BACKUP_URL=postgres://... DATABASE_BACKUP_ENCRYPTION_KEY=... npm run db:backup:encrypted`
 - `DATABASE_RESTORE_URL=postgres://... npm run db:restore-drill`
 - `DATABASE_URL=postgres://... npm run db:archive-ops-evidence`

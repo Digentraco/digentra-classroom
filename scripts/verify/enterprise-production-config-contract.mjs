@@ -26,6 +26,7 @@ const requiredDocumentedKeys = [
   "DATABASE_BACKUP_ENCRYPTION_KEY",
   "DATABASE_BACKUP_URL",
   "DATABASE_RESTORE_URL",
+  "DATABASE_ROLE_DRILL_URL",
   "DATABASE_SSL",
   "DATABASE_SSL_REJECT_UNAUTHORIZED",
   "DATABASE_MIGRATION_URL",
@@ -58,6 +59,7 @@ const requiredDocumentedKeys = [
   "RATE_LIMIT_MAX",
   "RATE_LIMIT_WINDOW_MS",
   "REQUIRE_ENTERPRISE_SESSION",
+  "REQUIRE_DB_ROLE_DRILL",
   "REQUIRE_TENANT_HEADER"
 ];
 
@@ -78,6 +80,7 @@ const productionRequiredKeys = [
   "DATABASE_BACKUP_ENCRYPTION_KEY",
   "DATABASE_BACKUP_URL",
   "DATABASE_RESTORE_URL",
+  "DATABASE_ROLE_DRILL_URL",
   "DATABASE_SSL",
   "DATABASE_SSL_REJECT_UNAUTHORIZED",
   "DATABASE_MIGRATION_URL",
@@ -98,6 +101,7 @@ const productionRequiredKeys = [
   "OPENAI_API_KEY",
   "OPENAI_MODEL",
   "REQUIRE_ENTERPRISE_SESSION",
+  "REQUIRE_DB_ROLE_DRILL",
   "REQUIRE_TENANT_HEADER"
 ];
 
@@ -105,6 +109,7 @@ const secretKeys = new Set([
   "DATABASE_BACKUP_ENCRYPTION_KEY",
   "DATABASE_BACKUP_URL",
   "DATABASE_RESTORE_URL",
+  "DATABASE_ROLE_DRILL_URL",
   "DATABASE_MIGRATION_URL",
   "DATABASE_URL",
   "ENTERPRISE_AI_OUTBOX_WEBHOOK_SECRET",
@@ -464,6 +469,18 @@ function validateProductionPolicy(results, env, options) {
   );
   pushResult(
     results,
+    `${options.sourceName}-database-role-drill-url`,
+    `${options.sourceName} uses a production PostgreSQL role-drill URL`,
+    options.allowPlaceholders
+      ? isPlaceholder(env.DATABASE_ROLE_DRILL_URL ?? "")
+      : isPostgresUrl(env.DATABASE_ROLE_DRILL_URL ?? ""),
+    {
+      key: "DATABASE_ROLE_DRILL_URL",
+      placeholderAllowed: options.allowPlaceholders
+    }
+  );
+  pushResult(
+    results,
     `${options.sourceName}-database-ssl`,
     `${options.sourceName} requires TLS database connections`,
     boolIsEnabled(env.DATABASE_SSL ?? "") && boolIsEnabled(env.DATABASE_SSL_REJECT_UNAUTHORIZED ?? ""),
@@ -486,6 +503,7 @@ function validateProductionPolicy(results, env, options) {
   const migrationUrlUsername = postgresUrlUsername(env.DATABASE_MIGRATION_URL ?? "");
   const backupUrlUsername = postgresUrlUsername(env.DATABASE_BACKUP_URL ?? "");
   const restoreUrlUsername = postgresUrlUsername(env.DATABASE_RESTORE_URL ?? "");
+  const roleDrillUrlUsername = postgresUrlUsername(env.DATABASE_ROLE_DRILL_URL ?? "");
   const runtimeUrlMatches =
     options.allowPlaceholders && isPlaceholder(env.DATABASE_URL ?? "")
       ? true
@@ -502,6 +520,10 @@ function validateProductionPolicy(results, env, options) {
     options.allowPlaceholders && isPlaceholder(env.DATABASE_RESTORE_URL ?? "")
       ? true
       : restoreUrlUsername === roleValues.DB_RESTORE_ROLE;
+  const roleDrillUrlIsPrivileged =
+    options.allowPlaceholders && isPlaceholder(env.DATABASE_ROLE_DRILL_URL ?? "")
+      ? true
+      : Boolean(roleDrillUrlUsername) && !Object.values(roleValues).includes(roleDrillUrlUsername);
 
   pushResult(
     results,
@@ -568,6 +590,17 @@ function validateProductionPolicy(results, env, options) {
   );
   pushResult(
     results,
+    `${options.sourceName}-database-role-drill-admin-boundary`,
+    `${options.sourceName} binds DATABASE_ROLE_DRILL_URL to a separate verification-capable database role`,
+    roleDrillUrlIsPrivileged,
+    {
+      keys: ["DATABASE_ROLE_DRILL_URL"],
+      placeholderAllowed: options.allowPlaceholders,
+      roleDrillUrlUsername
+    }
+  );
+  pushResult(
+    results,
     `${options.sourceName}-cors-allowlist`,
     `${options.sourceName} uses explicit HTTPS CORS origins`,
     splitList(env.CORS_ALLOWED_ORIGINS ?? "").length > 0 &&
@@ -601,6 +634,15 @@ function validateProductionPolicy(results, env, options) {
     boolIsEnabled(env.REQUIRE_TENANT_HEADER ?? "") && boolIsEnabled(env.REQUIRE_ENTERPRISE_SESSION ?? ""),
     {
       keys: ["REQUIRE_TENANT_HEADER", "REQUIRE_ENTERPRISE_SESSION"]
+    }
+  );
+  pushResult(
+    results,
+    `${options.sourceName}-database-role-drill-required`,
+    `${options.sourceName} requires the rollback-only database role drill in production release gates`,
+    boolIsEnabled(env.REQUIRE_DB_ROLE_DRILL ?? ""),
+    {
+      key: "REQUIRE_DB_ROLE_DRILL"
     }
   );
 

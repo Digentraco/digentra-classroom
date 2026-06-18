@@ -76,6 +76,10 @@ Production deployments must satisfy `.env.production.example`:
 - `DATABASE_RESTORE_URL` supplied by the deployment secret manager for restore
   drill jobs only; it should point at a maintenance database, not the primary
   application database
+- `DATABASE_ROLE_DRILL_URL` supplied by the deployment secret manager for
+  rollback-only verification jobs that create disposable PostgreSQL roles; it
+  must not be used by runtime application traffic
+- `REQUIRE_DB_ROLE_DRILL=true`
 - `DATABASE_SSL=true` and `DATABASE_SSL_REJECT_UNAUTHORIZED=true`
 - `DB_RUNTIME_ROLE`, `DB_MIGRATION_ROLE`, `DB_OWNER_ROLE`, and
   `DB_BACKUP_ROLE`, and `DB_RESTORE_ROLE` are distinct PostgreSQL roles;
@@ -155,7 +159,7 @@ Production deployments must satisfy `.env.production.example`:
   `work/cloudflare-edge-preview-smoke-report.json`.
 - `npm run verify:mobile-release` checks Expo/EAS mobile release identity,
   public runtime config, and secret boundaries.
-- `DATABASE_URL=postgres://digentra_app:<secret>@... DATABASE_MIGRATION_URL=postgres://digentra_migrator:<secret>@... DATABASE_BACKUP_URL=postgres://digentra_backup:<secret>@... DATABASE_RESTORE_URL=postgres://digentra_restore:<secret>@... DB_RUNTIME_ROLE=digentra_app DB_MIGRATION_ROLE=digentra_migrator DB_OWNER_ROLE=digentra_owner DB_BACKUP_ROLE=digentra_backup DB_RESTORE_ROLE=digentra_restore npm run verify:enterprise:postgres`
+- `DATABASE_URL=postgres://digentra_app:<secret>@... DATABASE_MIGRATION_URL=postgres://digentra_migrator:<secret>@... DATABASE_BACKUP_URL=postgres://digentra_backup:<secret>@... DATABASE_RESTORE_URL=postgres://digentra_restore:<secret>@... DATABASE_ROLE_DRILL_URL=postgres://digentra_admin:<secret>@... REQUIRE_DB_ROLE_DRILL=true DB_RUNTIME_ROLE=digentra_app DB_MIGRATION_ROLE=digentra_migrator DB_OWNER_ROLE=digentra_owner DB_BACKUP_ROLE=digentra_backup DB_RESTORE_ROLE=digentra_restore npm run verify:enterprise:postgres`
   is the local release gate for PostgreSQL-backed enterprise readiness. In
   production mode, the live database role check requires the connected runtime
   role to match `DB_RUNTIME_ROLE` and to be non-superuser, non-`BYPASSRLS`,
@@ -164,7 +168,9 @@ Production deployments must satisfy `.env.production.example`:
   production grant drift across role attributes, migration owner membership,
   application object ownership, runtime DML grants, backup read-only grants, and
   database/schema privileges, plus backup RLS full-export policy drift for every
-  tenant-scoped RLS table.
+  tenant-scoped RLS table. `DATABASE_ROLE_DRILL_URL` is used only for the
+  rollback-only disposable role drill that proves the grant-drift evaluator
+  detects real PostgreSQL catalog drift.
 - CI runs that same PostgreSQL profile with dummy CI-only role passwords created
   during the workflow from `server/db/production-role-bootstrap.sql`. Production
   must source equivalent role credentials from the deployment secret manager or
@@ -177,8 +183,9 @@ Production deployments must satisfy `.env.production.example`:
   report, encrypted-backup path, restore-drill evidence, and
   operations-evidence archival. Release owners must confirm
   `DATABASE_BACKUP_ENCRYPTION_KEY`, `DB_RUNTIME_ROLE`, `DB_MIGRATION_ROLE`,
-  `DB_BACKUP_ROLE`, and `DB_RESTORE_ROLE` are sourced from the secret manager
-  or managed database role configuration, not committed source. The static
+  `DB_BACKUP_ROLE`, `DB_RESTORE_ROLE`, `DATABASE_ROLE_DRILL_URL`, and
+  `REQUIRE_DB_ROLE_DRILL=true` are sourced from the secret manager or managed
+  database role configuration, not committed source. The static
   database contract in this gate is isolated from live `DATABASE_URL` values;
   live migration and import evidence is produced by the PostgreSQL checks that
   run after the static contract.
@@ -223,7 +230,8 @@ Production deployments must satisfy `.env.production.example`:
   blocked in production.
 - `.github/workflows/enterprise-readiness.yml` bootstraps separated PostgreSQL
   runtime, migration, backup, restore, and owner roles against a PostgreSQL
-  service, runs the PostgreSQL release gate with those role URLs and `DB_*_ROLE`
+  service, runs the PostgreSQL release gate with those role URLs,
+  `DATABASE_ROLE_DRILL_URL`, `REQUIRE_DB_ROLE_DRILL=true`, and `DB_*_ROLE`
   variables, and uploads readiness JSON reports.
 
 ## Rollback Rules

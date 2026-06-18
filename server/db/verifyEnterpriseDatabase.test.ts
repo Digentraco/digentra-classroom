@@ -38,6 +38,8 @@ describe("enterprise database readiness verifier", () => {
             logicalRestoreDrillScript: "scripts/db/run-logical-restore-drill.mjs",
             productionGateCommand: "npm run verify:enterprise:postgres",
             roleBootstrapSql: "server/db/production-role-bootstrap.sql",
+            roleDrillRequireEnv: "REQUIRE_DB_ROLE_DRILL",
+            roleDrillUrlEnv: "DATABASE_ROLE_DRILL_URL",
             restoreRole: "digentra_restore",
             requiredProductionPostgresChecks: expect.arrayContaining([
               "enterprise-db-logical-restore-drill",

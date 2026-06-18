@@ -250,6 +250,10 @@ const sourceContracts = [
           "live-database-role-contract",
           "live-production-grant-drift",
           "disposable-production-role-drill",
+          "DATABASE_ROLE_DRILL_URL",
+          "REQUIRE_DB_ROLE_DRILL",
+          "loadDatabaseRoleDrillConfig",
+          "connectionSource",
           "database-observability-snapshot",
           "data-governance-lifecycle-postgres",
           "critical-tenant-query-performance-postgres"
@@ -374,6 +378,8 @@ const sourceContracts = [
           "DB_OWNER_ROLE",
           "DB_BACKUP_ROLE",
           "DB_RESTORE_ROLE",
+          "DATABASE_ROLE_DRILL_URL",
+          "REQUIRE_DB_ROLE_DRILL",
           "digentra_app",
           "digentra_migrator",
           "digentra_backup",
@@ -410,6 +416,8 @@ const sourceContracts = [
           "production readiness response redaction",
           "database operations evidence redaction",
           "production role bootstrap",
+          "DATABASE_ROLE_DRILL_URL",
+          "REQUIRE_DB_ROLE_DRILL",
           "additive snapshot partition defaults"
         ]
       }

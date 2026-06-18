@@ -13,7 +13,10 @@ import {
   createPostgresPool,
   withPostgresClient
 } from "./pool";
-import { loadDatabaseMigrationConfig } from "./config";
+import {
+  loadDatabaseMigrationConfig,
+  loadDatabaseRoleDrillConfig
+} from "./config";
 import {
   buildDatabaseObservabilitySnapshot,
   evaluateDatabaseObservabilitySnapshot
@@ -178,6 +181,8 @@ const databaseOperationsRunbook = {
     ],
     roleBootstrapSql: "server/db/production-role-bootstrap.sql",
     restoreRole: "digentra_restore",
+    roleDrillRequireEnv: "REQUIRE_DB_ROLE_DRILL",
+    roleDrillUrlEnv: "DATABASE_ROLE_DRILL_URL",
     requiredLiveFlags: [
       "--require-live",
       "--apply-migrations",
@@ -960,6 +965,15 @@ async function checkDatabaseOperationsRunbook(
     databaseOperationsRunbook.evidence.requiredProductionPostgresChecks.filter(
       (checkName) => !productionReadinessSource.includes(checkName)
     );
+  const missingRoleDrillFragments = [
+    databaseOperationsRunbook.evidence.roleDrillRequireEnv,
+    databaseOperationsRunbook.evidence.roleDrillUrlEnv,
+    "loadDatabaseRoleDrillConfig"
+  ].filter((fragment) => !databaseVerifierSource.includes(fragment));
+  const missingProductionRoleDrillFragments = [
+    databaseOperationsRunbook.evidence.roleDrillRequireEnv,
+    databaseOperationsRunbook.evidence.roleDrillUrlEnv
+  ].filter((fragment) => !productionReadinessSource.includes(fragment));
   const missingDownMigrations = migrations
     .filter((migration) => !migration.downSql?.trim())
     .map((migration) => migration.name);
@@ -977,6 +991,8 @@ async function checkDatabaseOperationsRunbook(
     missingLiveChecks.length ||
     missingProductionGateTerms.length ||
     missingProductionPostgresChecks.length ||
+    missingProductionRoleDrillFragments.length ||
+    missingRoleDrillFragments.length ||
     missingDownMigrations.length ||
     invalidObjectives.length
   ) {
@@ -987,6 +1003,8 @@ async function checkDatabaseOperationsRunbook(
       missingLiveFlags,
       missingProductionGateTerms,
       missingProductionPostgresChecks,
+      missingProductionRoleDrillFragments,
+      missingRoleDrillFragments,
       missingScripts
     });
   }
@@ -1014,6 +1032,8 @@ async function checkDatabaseOperationsRunbook(
     logicalRestoreDrillScript: databaseOperationsRunbook.evidence.logicalRestoreDrillScript,
     productionGateCommand: databaseOperationsRunbook.evidence.productionGateCommand,
     roleBootstrapSql: databaseOperationsRunbook.evidence.roleBootstrapSql,
+    roleDrillRequireEnv: databaseOperationsRunbook.evidence.roleDrillRequireEnv,
+    roleDrillUrlEnv: databaseOperationsRunbook.evidence.roleDrillUrlEnv,
     restoreRole: databaseOperationsRunbook.evidence.restoreRole,
     requiredProductionPostgresChecks:
       databaseOperationsRunbook.evidence.requiredProductionPostgresChecks,
@@ -1785,6 +1805,28 @@ function envFlagEnabled(name: string): boolean {
   );
 }
 
+function roleDrillConnectionSource(): "DATABASE_ROLE_DRILL_URL" | "DATABASE_URL" {
+  return process.env.DATABASE_ROLE_DRILL_URL?.trim()
+    ? "DATABASE_ROLE_DRILL_URL"
+    : "DATABASE_URL";
+}
+
+async function withRoleDrillPostgresClient<T>(
+  callback: (client: PoolClient) => Promise<T>
+): Promise<T> {
+  if (!process.env.DATABASE_ROLE_DRILL_URL?.trim()) {
+    return withPostgresClient(callback);
+  }
+
+  const pool = createPostgresPool(loadDatabaseRoleDrillConfig());
+
+  try {
+    return await withPostgresClient(callback, pool);
+  } finally {
+    await pool.end();
+  }
+}
+
 async function readDisposableProductionGrantDriftInput(
   client: PoolClient,
   roleNames: ProductionRoleNames,
@@ -1926,8 +1968,9 @@ async function readDisposableProductionGrantDriftInput(
 
 async function checkDisposableProductionRoleDrill(): Promise<ReadinessCheck> {
   const requireDrill = envFlagEnabled("REQUIRE_DB_ROLE_DRILL");
+  const connectionSource = roleDrillConnectionSource();
 
-  return withPostgresClient(async (client) => {
+  return withRoleDrillPostgresClient(async (client) => {
     const sessionRoleResult = await client.query<{
       current_user: string;
       rolcreaterole: boolean;
@@ -1943,6 +1986,7 @@ async function checkDisposableProductionRoleDrill(): Promise<ReadinessCheck> {
 
     if (!sessionRole?.rolsuper && !sessionRole?.rolcreaterole) {
       const details = {
+        connectionSource,
         reason:
           "Current PostgreSQL role cannot create disposable roles for the production grant drill.",
         requireDrill,
@@ -1976,6 +2020,7 @@ async function checkDisposableProductionRoleDrill(): Promise<ReadinessCheck> {
 
     if (!databaseName) {
       return failed("disposable-production-role-drill", {
+        connectionSource,
         reason: "Current database name could not be inspected."
       });
     }
@@ -1992,6 +2037,9 @@ async function checkDisposableProductionRoleDrill(): Promise<ReadinessCheck> {
           NOINHERIT
           NOBYPASSRLS
       `);
+      await client.query(
+        `GRANT ${sqlIdentifier(roleNames.owner)} TO ${sqlIdentifier(sessionRole.current_user)}`
+      );
       await client.query(`
         CREATE ROLE ${sqlIdentifier(roleNames.migration)}
           LOGIN
@@ -2031,6 +2079,11 @@ async function checkDisposableProductionRoleDrill(): Promise<ReadinessCheck> {
       await client.query(
         `GRANT CONNECT ON DATABASE ${sqlIdentifier(databaseName)} TO ${loginRoleIdentifiers.join(
           ", "
+        )}`
+      );
+      await client.query(
+        `GRANT CONNECT, CREATE ON DATABASE ${sqlIdentifier(databaseName)} TO ${sqlIdentifier(
+          roleNames.owner
         )}`
       );
       await client.query(
@@ -2116,6 +2169,7 @@ async function checkDisposableProductionRoleDrill(): Promise<ReadinessCheck> {
 
       return passed("disposable-production-role-drill", {
         checkedRoles: Object.values(roleNames),
+        connectionSource,
         driftFailuresDetected: driftReport.failures,
         intentionalDrift: "runtime-update-revoked",
         rollbackOnly: true,

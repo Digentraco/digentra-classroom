@@ -13,8 +13,10 @@ const staticDatabaseContractEnv = {
   DATABASE_BACKUP_URL: "",
   DATABASE_MIGRATION_URL: "",
   DATABASE_RESTORE_URL: "",
+  DATABASE_ROLE_DRILL_URL: "",
   DATABASE_SSL: "",
-  DATABASE_URL: ""
+  DATABASE_URL: "",
+  REQUIRE_DB_ROLE_DRILL: ""
 };
 
 const baseChecks = [
@@ -415,19 +417,25 @@ function createEnvironmentCheckResult() {
   const hasDatabaseUrl = Boolean(process.env.DATABASE_URL?.trim());
   const hasBackupUrl = Boolean(process.env.DATABASE_BACKUP_URL?.trim());
   const hasRestoreUrl = Boolean(process.env.DATABASE_RESTORE_URL?.trim());
+  const hasRoleDrillUrl = Boolean(process.env.DATABASE_ROLE_DRILL_URL?.trim());
+  const requiresRoleDrill = ["1", "true", "yes", "require", "required"].includes(
+    process.env.REQUIRE_DB_ROLE_DRILL?.trim().toLowerCase() ?? ""
+  );
   const missing = [
     hasDatabaseUrl ? undefined : "DATABASE_URL",
     hasBackupUrl ? undefined : "DATABASE_BACKUP_URL",
-    hasRestoreUrl ? undefined : "DATABASE_RESTORE_URL"
+    hasRestoreUrl ? undefined : "DATABASE_RESTORE_URL",
+    hasRoleDrillUrl ? undefined : "DATABASE_ROLE_DRILL_URL",
+    requiresRoleDrill ? undefined : "REQUIRE_DB_ROLE_DRILL"
   ].filter(Boolean);
 
   return {
-    command: "DATABASE_URL=<set> DATABASE_BACKUP_URL=<set> DATABASE_RESTORE_URL=<set> npm run verify:enterprise:postgres",
+    command: "DATABASE_URL=<set> DATABASE_BACKUP_URL=<set> DATABASE_RESTORE_URL=<set> DATABASE_ROLE_DRILL_URL=<set> REQUIRE_DB_ROLE_DRILL=true npm run verify:enterprise:postgres",
     durationMs: 0,
     name: "postgres-live-env",
     reason: missing.length
       ? `${missing.join(", ")} required for live PostgreSQL readiness checks.`
-      : "PostgreSQL runtime, backup, and restore URLs are configured for live readiness checks.",
+      : "PostgreSQL runtime, backup, restore, and role-drill URLs are configured for live readiness checks.",
     required: true,
     status: missing.length === 0 ? "passed" : "failed",
     title: "PostgreSQL live readiness environment"
