@@ -46,6 +46,22 @@ const sourceContracts = [
         ]
       },
       {
+        name: "production-sso-step-up-access-review-handoff",
+        tokens: [
+          "production-sso-step-up-access-review-handoff",
+          "/sso-callback?error=mfa_required",
+          "Production SSO Step-up Required",
+          "MFA recovery",
+          "Raw provider details are redacted",
+          "/sso-callback?error=access_review_required",
+          "Account access review handoff",
+          "Open Access Review",
+          "SSO account access review handoff",
+          "access review handoff session-backed snapshot",
+          "enterprise-production-sso-step-up-access-review.png"
+        ]
+      },
+      {
         name: "expanded-sweep-rate-limit-budget",
         tokens: [
           "RATE_LIMIT_MAX",
@@ -158,10 +174,14 @@ const sourceContracts = [
         name: "production-sso-callback-screen",
         tokens: [
           "callbackState.title",
+          "callbackState.recoveryKind",
+          "openAccessReviewHandoff",
           "persistRuntimeEnterpriseSessionId",
           "persistRuntimeEnterpriseActorId",
           "persistRuntimeEnterpriseTenantAccountSelection",
           "scrubSsoCallbackUrl",
+          "callbackState.recoveryMessage",
+          "Open Access Review",
           "Opaque session id is never displayed.",
           "Retry SSO Handoff"
         ]
@@ -178,11 +198,33 @@ const sourceContracts = [
           "buildEnterpriseSsoCallbackState",
           "Production SSO Callback Complete",
           "Production SSO Callback Error",
+          "Production SSO Step-up Required",
+          "Production SSO Access Review Required",
+          "access_review_required",
+          "mfa_required",
+          "Account access review handoff",
           "actor_id",
           "invalid_state",
           "The identity provider callback state could not be verified.",
           "session_id",
           "Enterprise session stored for the selected tenant workspace."
+        ]
+      }
+    ]
+  },
+  {
+    file: "src/screens/AccessControlScreen.tsx",
+    title: "Access Control exposes SSO access review handoff evidence",
+    checks: [
+      {
+        name: "sso-account-access-review-handoff",
+        tokens: [
+          "useLocalSearchParams",
+          "safeRouteEvidence",
+          "SSO account access review handoff",
+          "IdP gated",
+          "Review account assignment, privileged roles, active sessions, and open findings",
+          "Request evidence pending"
         ]
       }
     ]

@@ -125,6 +125,8 @@ const docRequiredTokens = [
   "server-side launch SLA monitor timeout, failed digest evidence, and 503 route handling",
   "Web SSO callback account persistence",
   "production IdP callback and error screens plus multi-tenant account picker persistence",
+  "Web SSO step-up access review handoff",
+  "production IdP step-up/MFA recovery states and account access review handoff coverage",
   "Web district launch queue hardening",
   "Web compliance policy remediation queue",
   "Web admin command center hardening",

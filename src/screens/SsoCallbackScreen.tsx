@@ -1,7 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Linking, Pressable, StyleSheet, Text, View } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
-import { AlertTriangle, CheckCircle2, ExternalLink, ShieldCheck } from "lucide-react-native";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  ClipboardCheck,
+  ExternalLink,
+  KeyRound,
+  ShieldCheck
+} from "lucide-react-native";
 import { ENTERPRISE_SSO_HANDOFF_URL } from "@/config/appConfig";
 import { Screen } from "@/components/Screen";
 import { StatusPill } from "@/components/StatusPill";
@@ -48,6 +55,8 @@ export function SsoCallbackScreen() {
     [params, snapshot]
   );
   const Icon = callbackState.status === "failed" ? AlertTriangle : CheckCircle2;
+  const RecoveryIcon =
+    callbackState.recoveryKind === "access_review" ? ClipboardCheck : KeyRound;
 
   useEffect(() => {
     let cancelled = false;
@@ -110,6 +119,12 @@ export function SsoCallbackScreen() {
     }
   }
 
+  function openAccessReviewHandoff() {
+    if (callbackState.accessReviewRoute) {
+      router.replace(callbackState.accessReviewRoute as never);
+    }
+  }
+
   return (
     <Screen>
       <View style={styles.header}>
@@ -160,6 +175,41 @@ export function SsoCallbackScreen() {
         </View>
       </View>
 
+      {callbackState.recoveryKind ? (
+        <View
+          accessibilityRole="summary"
+          style={[
+            styles.recoveryPanel,
+            callbackState.recoveryKind === "access_review"
+              ? styles.accessReviewPanel
+              : styles.stepUpPanel
+          ]}
+        >
+          <View style={styles.panelHeader}>
+            <View style={styles.recoveryTitleRow}>
+              <RecoveryIcon
+                size={18}
+                color={
+                  callbackState.recoveryKind === "access_review"
+                    ? colors.primaryDark
+                    : "#8a5a00"
+                }
+              />
+              <Text style={styles.recoveryTitle}>{callbackState.recoveryTitle}</Text>
+            </View>
+            <StatusPill
+              label={
+                callbackState.recoveryKind === "access_review"
+                  ? "admin review"
+                  : "step-up required"
+              }
+              tone={callbackState.recoveryKind === "access_review" ? "warning" : "danger"}
+            />
+          </View>
+          <Text style={styles.recoveryText}>{callbackState.recoveryMessage}</Text>
+        </View>
+      ) : null}
+
       <View style={styles.actions}>
         <Pressable
           accessibilityLabel="Return to enterprise workspace"
@@ -169,6 +219,21 @@ export function SsoCallbackScreen() {
         >
           <Text style={styles.primaryButtonText}>Continue to Workspace</Text>
         </Pressable>
+        {callbackState.recoveryKind === "access_review" ? (
+          <Pressable
+            accessibilityLabel="Open SSO account access review"
+            accessibilityRole="button"
+            disabled={!callbackState.accessReviewRoute}
+            onPress={openAccessReviewHandoff}
+            style={[
+              styles.secondaryButton,
+              !callbackState.accessReviewRoute && styles.disabledButton
+            ]}
+          >
+            <ClipboardCheck size={16} color={colors.primaryDark} />
+            <Text style={styles.secondaryButtonText}>Open Access Review</Text>
+          </Pressable>
+        ) : null}
         <Pressable
           accessibilityLabel="Retry production SSO handoff"
           accessibilityRole="button"
@@ -220,6 +285,20 @@ const styles = StyleSheet.create({
   errorPanel: {
     borderColor: colors.dangerSoft
   },
+  recoveryPanel: {
+    gap: spacing.sm,
+    borderWidth: 1,
+    borderRadius: 8,
+    padding: spacing.md
+  },
+  accessReviewPanel: {
+    borderColor: colors.borderStrong,
+    backgroundColor: colors.primarySoft
+  },
+  stepUpPanel: {
+    borderColor: "#f0cf8a",
+    backgroundColor: colors.amberSoft
+  },
   panelHeader: {
     flexDirection: "row",
     alignItems: "center",
@@ -252,6 +331,21 @@ const styles = StyleSheet.create({
   detailHint: {
     ...typography.caption,
     color: colors.textSoft
+  },
+  recoveryTitleRow: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.sm
+  },
+  recoveryTitle: {
+    ...typography.label,
+    color: colors.text
+  },
+  recoveryText: {
+    ...typography.body,
+    color: colors.textMuted
   },
   actions: {
     flexDirection: "row",

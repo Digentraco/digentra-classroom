@@ -464,6 +464,101 @@ async function runProductionSsoCallbackAndTenantPersistence(browser, origin, api
   }
 }
 
+async function runProductionSsoStepUpAndAccessReviewHandoff(browser, origin) {
+  const page = await browser.newPage({ viewport: { width: 1366, height: 1100 } });
+  const telemetry = attachTelemetry(page);
+  const screenshotPath = path.join(
+    artifactDir,
+    "enterprise-production-sso-step-up-access-review.png"
+  );
+
+  try {
+    await page.goto(
+      `${origin}/sso-callback?error=mfa_required&error_description=raw_otp_token_should_not_render&request_id=req_mfa_recovery&tenant_id=${tenantId}&actor_id=${actorId}`,
+      {
+        waitUntil: "networkidle",
+        timeout: 45_000
+      }
+    );
+    const stepUpBodyText = await waitForBodyText(page, [
+      "Production SSO Step-up Required",
+      "MFA recovery",
+      "Retry SSO Handoff",
+      "Raw provider details are redacted",
+      "req_mfa_recovery"
+    ]);
+
+    if (stepUpBodyText.includes("raw_otp_token_should_not_render")) {
+      throw new Error("Raw IdP MFA error description rendered in the SSO callback UI.");
+    }
+
+    await page.goto(
+      `${origin}/sso-callback?error=access_review_required&error_description=raw_group_claim_should_not_render&request_id=req_access_review&tenant_id=${tenantId}&actor_id=${actorId}`,
+      {
+        waitUntil: "networkidle",
+        timeout: 45_000
+      }
+    );
+    const accessReviewCallbackText = await waitForBodyText(page, [
+      "Production SSO Access Review Required",
+      "Account access review handoff",
+      "Open Access Review",
+      "req_access_review"
+    ]);
+
+    if (accessReviewCallbackText.includes("raw_group_claim_should_not_render")) {
+      throw new Error("Raw IdP access review error description rendered in the SSO callback UI.");
+    }
+
+    const openReviewButton = page.getByRole("button", {
+      name: /Open Access Review|Open SSO account access review/i
+    }).first();
+    await openReviewButton.waitFor({ state: "visible", timeout: 15_000 });
+    await openReviewButton.click();
+
+    const bodyText = await waitForBodyText(page, [
+      "Access Control",
+      "SSO account access review handoff",
+      "IdP gated",
+      "Request req_access_review",
+      "Access Review",
+      "Create Review",
+      "Review Completion"
+    ]);
+    await waitForResponseMatch(
+      telemetry.responses,
+      (response) =>
+        response.path === "/api/enterprise/snapshot" &&
+        response.method === "GET" &&
+        response.status === 200 &&
+        response.tenantHeader === tenantId &&
+        Boolean(response.sessionHeader),
+      "access review handoff session-backed snapshot"
+    );
+
+    await page.screenshot({ fullPage: true, path: screenshotPath });
+    const consolePartitions = partitionExpectedSessionConsole(telemetry.consoleMessages);
+
+    return {
+      accessReviewCallbackTextLength: accessReviewCallbackText.length,
+      bodyTextLength: bodyText.length,
+      consoleMessages: consolePartitions.unexpectedConsoleMessages,
+      expectedConsoleMessages: consolePartitions.expectedConsoleMessages,
+      name: "production-sso-step-up-access-review-handoff",
+      responseIssues: unexpectedResponseIssues(
+        telemetry.responses,
+        (response) => response.status === 401 && response.path !== "/api/enterprise/auth/demo-session"
+      ),
+      responses: telemetry.responses,
+      screenshotPath,
+      stepUpBodyTextLength: stepUpBodyText.length,
+      tenantHeaderIssues: tenantHeaderIssues(telemetry.responses)
+    };
+  } finally {
+    await page.close();
+  }
+}
+
 async function runCrossTenantDenialUx(browser, origin) {
   const page = await browser.newPage({ viewport: { width: 1366, height: 1000 } });
   const telemetry = attachTelemetry(page);
@@ -868,6 +963,7 @@ async function main() {
         web.origin,
         apiWithCors.baseUrl
       ));
+      results.push(await runProductionSsoStepUpAndAccessReviewHandoff(browser, web.origin));
       results.push(await runCrossTenantDenialUx(browser, web.origin));
       results.push(await runTenantScopedWorkspaceSwitch(browser, web.origin));
       results.push(await runTimeoutPolicyTuning(browser, web.origin));

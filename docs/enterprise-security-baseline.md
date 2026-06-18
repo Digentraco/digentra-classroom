@@ -120,6 +120,7 @@ protocol before selecting the next enterprise slice:
 | `94fa1d7` | Web SSO handoff tenant audit timeout tuning | Added production SSO provider handoff, tenant switch audit trail, and launch timeout policy tuning coverage. |
 | `495b6b1` | Backend launch SLA monitor timeout enforcement | Added server-side launch SLA monitor timeout, failed digest evidence, and 503 route handling. |
 | `69279dd` | Web SSO callback account persistence | Added production IdP callback and error screens plus multi-tenant account picker persistence. |
+| `pending` | Web SSO step-up access review handoff | Added production IdP step-up/MFA recovery states and account access review handoff coverage. |
 
 ## Release Gates
 
@@ -280,9 +281,9 @@ gate before implementation proceeds.
 
 ## Next Enterprise Backlog
 
-- Web frontend: after SSO handoff, tenant audit, timeout tuning, backend timeout
-  enforcement, and callback account persistence, continue production IdP
-  step-up/MFA recovery states and account access review handoff.
+- Web frontend: after production IdP step-up/MFA recovery and account access
+  review handoff, continue IdP device-trust/session re-auth policy and access
+  review evidence export handoff.
 - Mobile: after local hardening, add real App Store Connect and Play Console
   promotion evidence once store accounts, signing owners, and production bundle
   targets are fixed.

@@ -53,4 +53,57 @@ describe("enterprise SSO callback state", () => {
     expect(state.message).not.toContain("authorization_code_should_not_render");
     expect(state.message).not.toContain("token abc");
   });
+
+  it("maps IdP MFA and step-up errors to a redacted recovery state", () => {
+    const state = buildEnterpriseSsoCallbackState(
+      {
+        error: "mfa_required",
+        error_description: "provider says send otp token 123456",
+        request_id: "req_mfa_recovery",
+        tenant_id: "tenant_northview"
+      },
+      enterpriseSnapshot
+    );
+
+    expect(state).toMatchObject({
+      status: "failed",
+      title: "Production SSO Step-up Required",
+      recoveryActionLabel: "Retry SSO Handoff",
+      recoveryKind: "step_up_mfa",
+      recoveryTitle: "MFA recovery",
+      requestId: "req_mfa_recovery",
+      tenantId: "tenant_northview"
+    });
+    expect(state.message).toContain("requires MFA");
+    expect(state.recoveryMessage).toContain("Raw provider details are redacted");
+    expect(state.message).not.toContain("123456");
+    expect(state.recoveryMessage).not.toContain("provider says");
+  });
+
+  it("maps IdP account assignment failures to the access review handoff route", () => {
+    const state = buildEnterpriseSsoCallbackState(
+      {
+        error: "access_review_required",
+        error_description: "raw provider group claim should not render",
+        request_id: "req_access_review",
+        tenant_id: "tenant_northview",
+        actor_id: "teacher_001"
+      },
+      enterpriseSnapshot
+    );
+
+    expect(state).toMatchObject({
+      accessReviewRoute: "/access-control?focus=access-review&request_id=req_access_review",
+      recoveryActionLabel: "Open Access Review",
+      recoveryKind: "access_review",
+      recoveryTitle: "Account access review handoff",
+      status: "failed",
+      title: "Production SSO Access Review Required"
+    });
+    expect(state.message).toBe(
+      "This account needs an administrator access review before a tenant session can continue."
+    );
+    expect(state.message).not.toContain("group claim");
+    expect(state.recoveryMessage).not.toContain("raw provider");
+  });
 });

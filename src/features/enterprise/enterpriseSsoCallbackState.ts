@@ -7,11 +7,17 @@ import {
 type CallbackParamValue = string | string[] | undefined;
 
 export type EnterpriseSsoCallbackStatus = "complete" | "failed" | "pending";
+export type EnterpriseSsoCallbackRecoveryKind = "access_review" | "step_up_mfa";
 
 export interface EnterpriseSsoCallbackState {
+  accessReviewRoute?: string;
   status: EnterpriseSsoCallbackStatus;
   title: string;
   message: string;
+  recoveryActionLabel?: string;
+  recoveryKind?: EnterpriseSsoCallbackRecoveryKind;
+  recoveryMessage?: string;
+  recoveryTitle?: string;
   requestId?: string;
   tenantId?: string;
   actorId?: string;
@@ -39,6 +45,16 @@ function safeId(value: string, maxLength = 96) {
 
 function callbackErrorMessage(errorCode: string) {
   switch (errorCode.toLowerCase()) {
+    case "mfa_required":
+    case "step_up_required":
+    case "acr_values_required":
+    case "insufficient_authentication_context":
+      return "The identity provider requires MFA or a stronger authentication context before this tenant session can continue.";
+    case "access_review_required":
+    case "account_review_required":
+    case "account_not_assigned":
+    case "user_not_assigned":
+      return "This account needs an administrator access review before a tenant session can continue.";
     case "access_denied":
       return "The identity provider denied access for this tenant workspace.";
     case "interaction_required":
@@ -49,6 +65,58 @@ function callbackErrorMessage(errorCode: string) {
       return "The identity provider callback state could not be verified.";
     default:
       return "The identity provider could not complete staff sign-in.";
+  }
+}
+
+function callbackRecoveryState(errorCode: string, requestId?: string) {
+  switch (errorCode.toLowerCase()) {
+    case "mfa_required":
+    case "step_up_required":
+    case "acr_values_required":
+    case "insufficient_authentication_context":
+    case "interaction_required":
+    case "login_required":
+      return {
+        recoveryActionLabel: "Retry SSO Handoff",
+        recoveryKind: "step_up_mfa" as const,
+        recoveryMessage:
+          "Retry the IdP handoff after completing MFA. Raw provider details are redacted; request evidence is retained for audit review.",
+        recoveryTitle: "MFA recovery"
+      };
+    case "access_review_required":
+    case "account_review_required":
+    case "account_not_assigned":
+    case "user_not_assigned": {
+      const requestQuery = requestId ? `&request_id=${encodeURIComponent(requestId)}` : "";
+
+      return {
+        accessReviewRoute: `/access-control?focus=access-review${requestQuery}`,
+        recoveryActionLabel: "Open Access Review",
+        recoveryKind: "access_review" as const,
+        recoveryMessage:
+          "Open the administrator access review queue before issuing a tenant session for this account.",
+        recoveryTitle: "Account access review handoff"
+      };
+    }
+    default:
+      return {};
+  }
+}
+
+function callbackErrorTitle(errorCode: string) {
+  switch (errorCode.toLowerCase()) {
+    case "mfa_required":
+    case "step_up_required":
+    case "acr_values_required":
+    case "insufficient_authentication_context":
+      return "Production SSO Step-up Required";
+    case "access_review_required":
+    case "account_review_required":
+    case "account_not_assigned":
+    case "user_not_assigned":
+      return "Production SSO Access Review Required";
+    default:
+      return "Production SSO Callback Error";
   }
 }
 
@@ -74,8 +142,9 @@ export function buildEnterpriseSsoCallbackState(
 
   if (errorCode) {
     return {
+      ...callbackRecoveryState(errorCode, requestId),
       status: "failed",
-      title: "Production SSO Callback Error",
+      title: callbackErrorTitle(errorCode),
       message: callbackErrorMessage(errorCode),
       requestId,
       tenantId,

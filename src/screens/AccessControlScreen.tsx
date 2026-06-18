@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { StyleSheet, Text, TextInput, View } from "react-native";
+import { useLocalSearchParams } from "expo-router";
 import {
   AlertTriangle,
   ClipboardCheck,
@@ -37,6 +38,7 @@ const staffRoles: EnterpriseRole[] = [
 ];
 
 type AccessOperationType = "complete_access_review" | "revoke_invitation" | "revoke_session";
+type RouteParamValue = string | string[] | undefined;
 
 interface AccessOperationReview {
   completionNote?: string;
@@ -126,7 +128,18 @@ function errorText(error: unknown) {
   return error instanceof Error ? error.message : "Access request failed.";
 }
 
+function firstRouteParam(value: RouteParamValue) {
+  const candidate = Array.isArray(value) ? value[0] : value;
+  return typeof candidate === "string" ? candidate.trim() : "";
+}
+
+function safeRouteEvidence(value: RouteParamValue) {
+  const trimmed = firstRouteParam(value).slice(0, 80);
+  return /^[A-Za-z0-9_.:-]+$/.test(trimmed) ? trimmed : "";
+}
+
 export function AccessControlScreen() {
+  const params = useLocalSearchParams();
   const {
     snapshot,
     auditLog,
@@ -155,6 +168,9 @@ export function AccessControlScreen() {
   const [localError, setLocalError] = useState<string>();
   const [failedAction, setFailedAction] = useState<FailedAccessAction>();
   const [successMessage, setSuccessMessage] = useState<string>();
+  const focusParam = firstRouteParam(params.focus);
+  const ssoAccessReviewRequestId = safeRouteEvidence(params.request_id ?? params.requestId);
+  const isSsoAccessReviewHandoff = focusParam === "access-review";
 
   useEnterpriseHydration();
 
@@ -487,6 +503,24 @@ export function AccessControlScreen() {
       </View>
 
       <EnterpriseStatusBanner />
+
+      {isSsoAccessReviewHandoff ? (
+        <View accessibilityRole="summary" style={styles.ssoHandoffPanel}>
+          <View style={styles.panelHeader}>
+            <View style={styles.guardTitleRow}>
+              <ClipboardCheck size={18} color={colors.primaryDark} />
+              <Text style={styles.panelTitle}>SSO account access review handoff</Text>
+            </View>
+            <StatusPill label="IdP gated" tone="warning" />
+          </View>
+          <Text style={styles.body}>
+            Review account assignment, privileged roles, active sessions, and open findings before issuing a production tenant session.
+          </Text>
+          <Text style={styles.handoffEvidence}>
+            {ssoAccessReviewRequestId ? `Request ${ssoAccessReviewRequestId}` : "Request evidence pending"}
+          </Text>
+        </View>
+      ) : null}
 
       <View accessibilityRole="summary" style={styles.reviewGuardPanel}>
         <View style={styles.panelHeader}>
@@ -922,6 +956,18 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     backgroundColor: colors.surface,
     padding: spacing.md
+  },
+  ssoHandoffPanel: {
+    gap: spacing.sm,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    borderRadius: 8,
+    backgroundColor: colors.primarySoft,
+    padding: spacing.md
+  },
+  handoffEvidence: {
+    ...typography.caption,
+    color: colors.primaryDark
   },
   guardTitleRow: {
     flex: 1,
