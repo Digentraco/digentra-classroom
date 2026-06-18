@@ -265,6 +265,7 @@ const sourceContracts = [
           "uses DATABASE_OPERATIONS_EVIDENCE_MAX_AGE_MINUTES for promotion freshness",
           "requires every promotion artifact to carry matching release provenance",
           "rejects promotion evidence artifacts from a different git head",
+          "rejects promotion evidence artifacts that do not match the current git head",
           "Promotion evidence path must stay under work/.",
           "Promotion evidence path must be a JSON artifact.",
           "Promotion evidence path must be a local JSON artifact."
@@ -691,9 +692,12 @@ export function promotionEvidenceProvenanceFingerprint(provenance) {
   return JSON.stringify(releaseProvenanceIdentity(provenance));
 }
 
-export function buildPromotionEvidenceProvenance(artifacts) {
-  let expectedFingerprint;
-  let expectedIdentity;
+export function buildPromotionEvidenceProvenance(artifacts, options = {}) {
+  const currentFingerprint = promotionEvidenceProvenanceFingerprint(options.currentProvenance);
+  let expectedFingerprint = currentFingerprint;
+  let expectedIdentity = currentFingerprint
+    ? releaseProvenanceIdentity(options.currentProvenance)
+    : undefined;
 
   return {
     artifacts: artifacts.map((artifact) => {
@@ -734,6 +738,14 @@ export function buildPromotionEvidenceProvenance(artifacts) {
         status: fingerprint === expectedFingerprint ? "matched" : "mismatched"
       };
     }),
+    currentIdentity: options.currentProvenance
+      ? releaseProvenanceIdentity(options.currentProvenance)
+      : undefined,
+    currentStatus: options.currentProvenance
+      ? currentFingerprint
+        ? "valid"
+        : "invalid-current-provenance"
+      : "not-enforced",
     expectedIdentity
   };
 }
@@ -1038,14 +1050,22 @@ async function pushGeneratedEvidenceChecks(results) {
     }
   );
 
-  const provenance = buildPromotionEvidenceProvenance(evidenceArtifacts);
+  const provenance = buildPromotionEvidenceProvenance(evidenceArtifacts, {
+    currentProvenance: buildReleaseProvenance({
+      rootDir,
+      tool: "scripts/verify/enterprise-database-promotion-evidence-contract.mjs"
+    })
+  });
 
   pushResult(
     results,
     "generated-evidence-artifact-provenance-valid",
     "Generated evidence artifacts share the same release provenance",
-    provenance.artifacts.every((artifact) => artifact.status === "matched"),
+    provenance.currentStatus === "valid" &&
+      provenance.artifacts.every((artifact) => artifact.status === "matched"),
     {
+      currentIdentity: provenance.currentIdentity,
+      currentStatus: provenance.currentStatus,
       evidenceArtifacts: provenance.artifacts,
       expectedIdentity: provenance.expectedIdentity
     }

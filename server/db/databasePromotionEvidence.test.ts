@@ -235,4 +235,29 @@ describe("database promotion evidence release provenance guard", () => {
       "missing-provenance"
     ]);
   });
+
+  it("rejects promotion evidence artifacts that do not match the current git head", () => {
+    const provenance = buildPromotionEvidenceProvenance(
+      [
+        {
+          data: { releaseProvenance: baseReleaseProvenance },
+          relativePath: "work/enterprise-database-readiness-report.json"
+        }
+      ],
+      {
+        currentProvenance: {
+          ...baseReleaseProvenance,
+          source: {
+            ...baseReleaseProvenance.source,
+            gitHead: "dddddddddddddddddddddddddddddddddddddddd"
+          }
+        }
+      }
+    );
+
+    expect(provenance.currentStatus).toBe("valid");
+    expect(provenance.artifacts.map((artifact: { status: string }) => artifact.status)).toEqual([
+      "mismatched"
+    ]);
+  });
 });

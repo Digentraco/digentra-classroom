@@ -136,6 +136,8 @@ const sourceContracts = [
           "buildPromotionEvidenceProvenance",
           "generated-evidence-artifact-provenance-valid",
           "releaseProvenance",
+          "currentProvenance",
+          "currentStatus",
           "DATABASE_OPERATIONS_EVIDENCE_MAX_AGE_MINUTES",
           "evidenceArtifacts",
           "pathToFileURL"
@@ -157,6 +159,7 @@ const sourceContracts = [
           "uses DATABASE_OPERATIONS_EVIDENCE_MAX_AGE_MINUTES for promotion freshness",
           "requires every promotion artifact to carry matching release provenance",
           "rejects promotion evidence artifacts from a different git head",
+          "rejects promotion evidence artifacts that do not match the current git head",
           "Promotion evidence path must stay under work/.",
           "Promotion evidence path must be a JSON artifact.",
           "Promotion evidence path must be a local JSON artifact."
