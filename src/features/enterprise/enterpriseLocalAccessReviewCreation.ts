@@ -46,7 +46,7 @@ export function runLocalAccessReviewCreation({
 }: RunLocalAccessReviewCreationInput): RunLocalAccessReviewCreationResult {
   const periodEnd = input.periodEnd ?? now;
   const periodStart = input.periodStart ?? defaultPeriodStart(now);
-  const findings = buildLocalAccessReviewFindings(snapshot);
+  const findings = buildLocalAccessReviewFindings(snapshot, new Date(now).getTime());
   const privilegedRoles = privilegedRolesForSnapshot(snapshot);
   const privilegedAccounts =
     (snapshot.user.roles.some((role) => privilegedRoles.has(role)) ? 1 : 0) +

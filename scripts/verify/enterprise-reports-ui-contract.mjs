@@ -28,7 +28,8 @@ const sourceContracts = [
           "Select report type",
           "Select report export format",
           "Create renewal evidence export as",
-          "Create ${titleCase(reportType)} report export as"
+          "Create ${titleCase(reportType)} report export as",
+          "Access Review"
         ]
       },
       {

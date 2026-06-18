@@ -24,6 +24,11 @@ import {
   selectCompletedAccessReview,
   selectOpenAccessReview
 } from "../../src/features/enterprise/enterpriseAccessReviewReadiness";
+import {
+  enterpriseSessionDeviceTrustLevel,
+  enterpriseSessionNeedsDeviceTrustReview,
+  enterpriseSessionRequiresReauth
+} from "../../src/features/enterprise/enterpriseSessionSecurityPolicy";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
 import { EnterpriseRepositoryError } from "./enterpriseErrors";
 
@@ -116,7 +121,10 @@ function accessReviewFinding(input: Omit<AccessReviewFinding, "id" | "status">):
   };
 }
 
-export function buildAccessReviewFindings(snapshot: EnterpriseSnapshot): AccessReviewFinding[] {
+export function buildAccessReviewFindings(
+  snapshot: EnterpriseSnapshot,
+  nowMs = Date.now()
+): AccessReviewFinding[] {
   const findings: AccessReviewFinding[] = [];
   const privilegedRoles = privilegedRolesForSnapshot(snapshot);
   const activeSessions = snapshot.sessions.filter((session) => session.status === "active");
@@ -125,7 +133,9 @@ export function buildAccessReviewFindings(snapshot: EnterpriseSnapshot): AccessR
   activeSessions.forEach((session) => {
     sessionsByUserId.set(session.userId, [...(sessionsByUserId.get(session.userId) ?? []), session]);
 
-    if (new Date(session.expiresAt).getTime() <= Date.now()) {
+    const isExpired = new Date(session.expiresAt).getTime() <= nowMs;
+
+    if (isExpired) {
       findings.push(
         accessReviewFinding({
           severity: "warning",
@@ -134,6 +144,32 @@ export function buildAccessReviewFindings(snapshot: EnterpriseSnapshot): AccessR
           userType: "session",
           issue: "Active session has passed its expiration time.",
           recommendedAction: "Revoke or expire the stale session before completing access review."
+        })
+      );
+    }
+
+    if (!isExpired && enterpriseSessionRequiresReauth(session, nowMs)) {
+      findings.push(
+        accessReviewFinding({
+          severity: "warning",
+          userId: session.userId,
+          userName: session.userName,
+          userType: "session",
+          issue: "Active session is due for enterprise re-authentication.",
+          recommendedAction: "Force IdP re-authentication before completing access review."
+        })
+      );
+    }
+
+    if (!isExpired && enterpriseSessionNeedsDeviceTrustReview(session)) {
+      findings.push(
+        accessReviewFinding({
+          severity: session.roles.some((role) => role !== "student") ? "critical" : "warning",
+          userId: session.userId,
+          userName: session.userName,
+          userType: "session",
+          issue: `Active session is on an ${enterpriseSessionDeviceTrustLevel(session)} device.`,
+          recommendedAction: "Require device trust attestation or revoke the session before access review attestation."
         })
       );
     }
@@ -248,7 +284,7 @@ export function buildAccessReviewCreationArtifacts(input: {
   const periodStart =
     input.request.periodStart ??
     new Date(new Date(input.now).getTime() - 90 * 24 * 60 * 60 * 1000).toISOString();
-  const findings = buildAccessReviewFindings(input.snapshot);
+  const findings = buildAccessReviewFindings(input.snapshot, new Date(input.now).getTime());
   const activeSessions = input.snapshot.sessions.filter((session) => session.status === "active");
   const deprovisionedAccounts =
     input.snapshot.teachers.filter((teacher) => teacher.status === "deprovisioned").length +

@@ -672,10 +672,13 @@ function mapSession(row: SessionRow, tenantExternalKey: string): EnterpriseSessi
     userEmail: row.user_email ?? optionalString(metadata.userEmail),
     roles: rolesFrom(row.roles, rolesFrom(metadata.roles)),
     deviceName: row.device_name,
+    deviceTrustAttestedAt: optionalString(metadata.deviceTrustAttestedAt),
+    deviceTrustLevel: optionalString(metadata.deviceTrustLevel) as EnterpriseSession["deviceTrustLevel"],
     ipAddress: row.ip_address ?? "",
     status: row.status as UserSessionStatus,
     createdAt: isoFrom(row.created_at),
     lastSeenAt: isoFrom(row.last_seen_at),
+    reauthRequiredAt: optionalString(metadata.reauthRequiredAt),
     expiresAt: isoFrom(row.expires_at),
     revokedAt: row.revoked_at ? isoFrom(row.revoked_at) : undefined
   };

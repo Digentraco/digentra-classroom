@@ -3,6 +3,7 @@ import {
   EnterpriseSession,
   EnterpriseSnapshot
 } from "./types";
+import { enterpriseDeviceTrustLevelFromDeviceName } from "./enterpriseSessionSecurityPolicy";
 
 export interface LocalSessionSubject {
   id: string;
@@ -65,6 +66,7 @@ export function createLocalSession({
   sessionId = `local_session_${Date.now()}`
 }: CreateLocalSessionInput): EnterpriseSession {
   const nowMs = new Date(now).getTime();
+  const normalizedDeviceName = deviceName.trim() || "Unknown device";
 
   return {
     id: sessionId,
@@ -73,11 +75,13 @@ export function createLocalSession({
     userName: subject.name,
     userEmail: subject.email,
     roles: subject.roles,
-    deviceName,
+    deviceName: normalizedDeviceName,
+    deviceTrustLevel: enterpriseDeviceTrustLevelFromDeviceName(normalizedDeviceName),
     ipAddress: "127.0.0.1",
     status: "active",
     createdAt: now,
     lastSeenAt: now,
+    reauthRequiredAt: new Date(nowMs + 12 * 60 * 60 * 1000).toISOString(),
     expiresAt: new Date(nowMs + 24 * 60 * 60 * 1000).toISOString()
   };
 }

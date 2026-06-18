@@ -31,6 +31,7 @@ const reportTypes: { label: string; value: EnterpriseReportType }[] = [
   { label: "Usage", value: "usage_summary" },
   { label: "Audit", value: "audit_activity" },
   { label: "Capacity", value: "capacity_planning" },
+  { label: "Access Review", value: "access_review_evidence" },
   { label: "Renewal", value: "renewal_evidence" },
   { label: "Procurement", value: "procurement_readiness" }
 ];

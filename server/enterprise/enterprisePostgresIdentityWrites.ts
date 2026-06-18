@@ -466,7 +466,10 @@ async function syncSessions(
         timestamp(session.expiresAt),
         session.revokedAt ?? null,
         json({
+          deviceTrustAttestedAt: session.deviceTrustAttestedAt,
+          deviceTrustLevel: session.deviceTrustLevel,
           legacyId: session.id,
+          reauthRequiredAt: session.reauthRequiredAt,
           roles: session.roles,
           userEmail: session.userEmail,
           userName: session.userName

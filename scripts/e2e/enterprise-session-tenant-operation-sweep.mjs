@@ -467,6 +467,7 @@ async function runProductionSsoCallbackAndTenantPersistence(browser, origin, api
 async function runProductionSsoStepUpAndAccessReviewHandoff(browser, origin) {
   const page = await browser.newPage({ viewport: { width: 1366, height: 1100 } });
   const telemetry = attachTelemetry(page);
+  const accessReviewEvidenceReportType = "access_review_evidence";
   const screenshotPath = path.join(
     artifactDir,
     "enterprise-production-sso-step-up-access-review.png"
@@ -521,6 +522,8 @@ async function runProductionSsoStepUpAndAccessReviewHandoff(browser, origin) {
       "SSO account access review handoff",
       "IdP gated",
       "Request req_access_review",
+      "Device Trust & Re-auth Policy",
+      "Export Access Review Evidence",
       "Access Review",
       "Create Review",
       "Review Completion"
@@ -534,6 +537,33 @@ async function runProductionSsoStepUpAndAccessReviewHandoff(browser, origin) {
         response.tenantHeader === tenantId &&
         Boolean(response.sessionHeader),
       "access review handoff session-backed snapshot"
+    );
+
+    const exportButton = page.getByRole("button", { name: /Export Access Review Evidence/i }).first();
+    await exportButton.waitFor({ state: "visible", timeout: 15_000 });
+    await exportButton.scrollIntoViewIfNeeded();
+    const exportResponsePromise = page.waitForResponse(
+      (response) =>
+        response.url().includes("/api/enterprise/reports/exports") &&
+        response.request().method() === "POST" &&
+        response.request().postData()?.includes(accessReviewEvidenceReportType) &&
+        response.status() === 201,
+      { timeout: 20_000 }
+    );
+    await exportButton.click();
+    await exportResponsePromise;
+    await waitForBodyText(page, [
+      "Access review evidence export was created with device trust and re-auth policy evidence."
+    ]);
+    await waitForResponseMatch(
+      telemetry.responses,
+      (response) =>
+        response.path === "/api/enterprise/reports/exports" &&
+        response.method === "POST" &&
+        response.status === 201 &&
+        response.tenantHeader === tenantId &&
+        Boolean(response.sessionHeader),
+      "access review evidence export handoff"
     );
 
     await page.screenshot({ fullPage: true, path: screenshotPath });

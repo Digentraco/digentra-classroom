@@ -17,6 +17,7 @@ import { SelectChip } from "@/components/SelectChip";
 import { StatusPill } from "@/components/StatusPill";
 import { useEnterpriseStore } from "@/features/enterprise/enterpriseStore";
 import { useEnterpriseHydration } from "@/features/enterprise/useEnterpriseHydration";
+import { enterpriseSessionSecuritySummary } from "@/features/enterprise/enterpriseSessionSecurityPolicy";
 import {
   EnterprisePermission,
   AccessReviewFinding,
@@ -149,6 +150,7 @@ export function AccessControlScreen() {
     createDemoSession,
     createAccessReview,
     completeAccessReview,
+    createReportExport,
     updateRolePermissions,
     updateUserRoles,
     revokeSession,
@@ -224,6 +226,10 @@ export function AccessControlScreen() {
   const latestAccessReview = snapshot.accessReviews[0];
   const openAccessFindings = latestAccessReview?.findings.filter((finding) => finding.status === "open") ?? [];
   const criticalAccessFindings = openAccessFindings.filter((finding) => finding.severity === "critical");
+  const sessionSecuritySummary = useMemo(
+    () => enterpriseSessionSecuritySummary(snapshot.sessions),
+    [snapshot.sessions]
+  );
   const stagedOperationLabel = pendingReviewAction?.title ?? "No high-impact operation is staged.";
 
   async function runAccessMutation(label: string, action: () => Promise<string>) {
@@ -404,6 +410,19 @@ export function AccessControlScreen() {
     await runAccessMutation("Create access review", async () => {
       const result = await createAccessReview();
       return `Access review opened with ${result.review.findings.length} finding(s).`;
+    });
+  }
+
+  async function exportAccessReviewEvidence() {
+    setLocalError(undefined);
+    setSuccessMessage(undefined);
+
+    await runAccessMutation("Export access review evidence", async () => {
+      await createReportExport({
+        reportType: "access_review_evidence",
+        format: "json"
+      });
+      return "Access review evidence export was created with device trust and re-auth policy evidence.";
     });
   }
 
@@ -811,6 +830,22 @@ export function AccessControlScreen() {
           </View>
         </View>
 
+        <View style={styles.sessionPolicyPanel}>
+          <View style={styles.panelHeader}>
+            <Text style={styles.rowTitle}>Device Trust & Re-auth Policy</Text>
+            <StatusPill
+              label={sessionSecuritySummary.untrustedDevices || sessionSecuritySummary.reauthDue ? "review required" : "attested"}
+              tone={sessionSecuritySummary.untrustedDevices || sessionSecuritySummary.reauthDue ? "warning" : "success"}
+            />
+          </View>
+          <Text style={styles.rowMeta}>
+            {sessionSecuritySummary.deviceTrustAttested} of {sessionSecuritySummary.active} active session(s) have device trust evidence; {sessionSecuritySummary.reauthDue} session(s) are due for IdP re-authentication.
+          </Text>
+          <Text style={styles.rowMeta}>
+            Access review evidence export includes privileged accounts, findings, device trust posture, re-auth policy posture, and related report export handoff records.
+          </Text>
+        </View>
+
         {latestAccessReview ? (
           <View style={styles.reviewSummary}>
             <Text style={styles.rowTitle}>
@@ -862,6 +897,13 @@ export function AccessControlScreen() {
             variant="secondary"
             disabled={isSaving || !latestAccessReview || latestAccessReview.status !== "open"}
             onPress={requestCompleteAccessReview}
+            style={styles.flexButton}
+          />
+          <PrimaryButton
+            label={isSaving ? "Exporting..." : "Export Access Review Evidence"}
+            variant="secondary"
+            disabled={isSaving}
+            onPress={() => void exportAccessReviewEvidence()}
             style={styles.flexButton}
           />
         </View>
@@ -1046,6 +1088,14 @@ const styles = StyleSheet.create({
   proofLabel: { ...typography.caption, color: colors.textMuted },
   reviewSummary: {
     gap: 2,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 8,
+    backgroundColor: colors.surfaceMuted,
+    padding: spacing.md
+  },
+  sessionPolicyPanel: {
+    gap: spacing.sm,
     borderWidth: 1,
     borderColor: colors.border,
     borderRadius: 8,

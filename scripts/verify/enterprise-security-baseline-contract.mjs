@@ -127,6 +127,8 @@ const docRequiredTokens = [
   "production IdP callback and error screens plus multi-tenant account picker persistence",
   "Web SSO step-up access review handoff",
   "production IdP step-up/MFA recovery states and account access review handoff coverage",
+  "Web IdP device trust access review evidence",
+  "IdP device-trust and session re-auth policy evidence plus access review evidence export handoff coverage",
   "Web district launch queue hardening",
   "Web compliance policy remediation queue",
   "Web admin command center hardening",

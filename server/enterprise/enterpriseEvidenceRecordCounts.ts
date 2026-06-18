@@ -133,3 +133,18 @@ export function recordCountForLaunchOperations(snapshot: EnterpriseSnapshot): nu
     )
   );
 }
+
+export function recordCountForAccessReviewEvidence(snapshot: EnterpriseSnapshot): number {
+  return (
+    1 +
+    snapshot.accessReviews.reduce(
+      (total, review) => total + 1 + review.findings.length,
+      0
+    ) +
+    snapshot.reportExports.filter((reportExport) =>
+      ["access_review_evidence", "trust_evidence", "renewal_evidence", "enterprise_evidence_bundle"].includes(
+        reportExport.reportType
+      )
+    ).length
+  );
+}

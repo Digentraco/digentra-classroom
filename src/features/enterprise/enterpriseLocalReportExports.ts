@@ -49,6 +49,7 @@ export interface RunLocalReportExportResult {
 function isEvidenceReport(input: CreateEnterpriseReportExportInput): boolean {
   return (
     input.reportType === "renewal_evidence" ||
+    input.reportType === "access_review_evidence" ||
     input.reportType === "launch_evidence" ||
     input.reportType === "trust_evidence" ||
     input.reportType === "procurement_readiness" ||
@@ -126,6 +127,18 @@ function countLaunchOperationsRecords(snapshot: EnterpriseSnapshot): number {
         (workOrder.slaEvents?.length ?? 0),
       0
     )
+  );
+}
+
+function countAccessReviewEvidenceRecords(snapshot: EnterpriseSnapshot): number {
+  return (
+    1 +
+    snapshot.accessReviews.reduce((total, review) => total + 1 + review.findings.length, 0) +
+    snapshot.reportExports.filter((reportExport) =>
+      ["access_review_evidence", "trust_evidence", "renewal_evidence", "enterprise_evidence_bundle"].includes(
+        reportExport.reportType
+      )
+    ).length
   );
 }
 
@@ -214,8 +227,8 @@ export function runLocalReportExport({
     status: "completed",
     requestedById: snapshot.user.id,
     requestedByName: snapshot.user.name,
-    periodStart: renewalEvidence?.periodStart ?? report?.periodStart ?? now,
-    periodEnd: renewalEvidence?.periodEnd ?? report?.periodEnd ?? now,
+    periodStart: renewalEvidence?.periodStart ?? report?.periodStart ?? input.periodStart ?? now,
+    periodEnd: renewalEvidence?.periodEnd ?? report?.periodEnd ?? input.periodEnd ?? now,
     recordCount:
       enterpriseEvidenceBundleRecordCount ??
       (trustEvidence
@@ -228,6 +241,8 @@ export function runLocalReportExport({
               ? countRenewalEvidenceRecords(renewalEvidence)
               : input.reportType === "launch_operations"
                 ? countLaunchOperationsRecords(snapshot)
+                : input.reportType === "access_review_evidence"
+                  ? countAccessReviewEvidenceRecords(snapshot)
                 : countUsageReportRecords(report)),
     riskCount: riskRegister.total,
     criticalRiskCount: riskRegister.critical,

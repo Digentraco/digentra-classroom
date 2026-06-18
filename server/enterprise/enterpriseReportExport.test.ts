@@ -14,7 +14,10 @@ import type {
   PlanUsageSnapshot
 } from "../../src/features/enterprise/types";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
-import { recordCountForEnterpriseEvidenceBundle } from "./enterpriseEvidenceRecordCounts";
+import {
+  recordCountForAccessReviewEvidence,
+  recordCountForEnterpriseEvidenceBundle
+} from "./enterpriseEvidenceRecordCounts";
 import {
   applyEnterpriseReportExportSnapshotPatch,
   buildEnterpriseReportExportArtifacts,
@@ -293,6 +296,50 @@ describe("enterprise report export artifacts", () => {
     expect(patched.reportExports[0]).toBe(reportExport);
     expect(patched.reportExports.slice(1)).toEqual(enterpriseSnapshot.reportExports);
     expect(enterpriseSnapshot.reportExports[0]).not.toBe(reportExport);
+  });
+
+  it("builds access review evidence exports without invoking heavy packet builders", () => {
+    const deps = dependencies();
+    const snapshot = {
+      ...enterpriseSnapshot,
+      accessReviews: [
+        {
+          id: "access_review_export",
+          findings: [
+            { id: "finding_device_trust" },
+            { id: "finding_reauth" }
+          ]
+        }
+      ],
+      reportExports: [
+        { id: "report_trust", reportType: "trust_evidence" },
+        { id: "report_usage", reportType: "usage_summary" }
+      ]
+    } as unknown as typeof enterpriseSnapshot;
+    const artifacts = buildEnterpriseReportExportArtifacts(
+      snapshot,
+      [],
+      {
+        format: "json",
+        periodEnd: "2026-06-30T23:59:59.000Z",
+        periodStart: "2026-06-01T00:00:00.000Z",
+        reportType: "access_review_evidence"
+      },
+      actor,
+      deps
+    );
+
+    expect(deps.buildUsageReport).not.toHaveBeenCalled();
+    expect(deps.buildRenewalEvidencePacket).not.toHaveBeenCalled();
+    expect(deps.buildLaunchEvidencePacket).not.toHaveBeenCalled();
+    expect(deps.buildTrustEvidencePacket).not.toHaveBeenCalled();
+    expect(artifacts.reportExport).toMatchObject({
+      format: "json",
+      periodEnd: "2026-06-30T23:59:59.000Z",
+      periodStart: "2026-06-01T00:00:00.000Z",
+      recordCount: recordCountForAccessReviewEvidence(snapshot),
+      reportType: "access_review_evidence"
+    });
   });
 
   it("runs report export workflow against the live persisted snapshot", async () => {

@@ -58,6 +58,10 @@ const sourceContracts = [
           "Open Access Review",
           "SSO account access review handoff",
           "access review handoff session-backed snapshot",
+          "Device Trust & Re-auth Policy",
+          "Export Access Review Evidence",
+          "access_review_evidence",
+          "access review evidence export handoff",
           "enterprise-production-sso-step-up-access-review.png"
         ]
       },
@@ -224,7 +228,72 @@ const sourceContracts = [
           "SSO account access review handoff",
           "IdP gated",
           "Review account assignment, privileged roles, active sessions, and open findings",
-          "Request evidence pending"
+          "Request evidence pending",
+          "enterpriseSessionSecuritySummary",
+          "Device Trust & Re-auth Policy",
+          "Export Access Review Evidence",
+          "access_review_evidence",
+          "Access review evidence export was created with device trust and re-auth policy evidence."
+        ]
+      }
+    ]
+  },
+  {
+    file: "src/features/enterprise/enterpriseSessionSecurityPolicy.ts",
+    title: "Shared enterprise session security policy normalizes device trust and re-auth evidence",
+    checks: [
+      {
+        name: "session-device-trust-reauth-policy",
+        tokens: [
+          "enterpriseDeviceTrustLevelFromDeviceName",
+          "enterpriseSessionRequiresReauth",
+          "enterpriseSessionNeedsDeviceTrustReview",
+          "enterpriseSessionSecuritySummary",
+          "untrustedDevices",
+          "reauthDue"
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/enterprise/enterpriseAccessReview.ts",
+    title: "Backend access review generates device trust and re-auth policy findings",
+    checks: [
+      {
+        name: "backend-access-review-device-trust-findings",
+        tokens: [
+          "Active session is due for enterprise re-authentication.",
+          "Active session is on an",
+          "Require device trust attestation or revoke the session before access review attestation.",
+          "enterpriseSessionRequiresReauth",
+          "enterpriseSessionNeedsDeviceTrustReview"
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/enterprise/enterpriseReportExport.ts",
+    title: "Backend report export supports access review evidence handoff",
+    checks: [
+      {
+        name: "backend-access-review-evidence-export",
+        tokens: [
+          "access_review_evidence",
+          "recordCountForAccessReviewEvidence",
+          "input.periodStart",
+          "input.periodEnd"
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/api/enterpriseApiSchemas.ts",
+    title: "Report export API accepts access review evidence exports",
+    checks: [
+      {
+        name: "api-schema-access-review-evidence-export",
+        tokens: [
+          "access_review_evidence"
         ]
       }
     ]
@@ -450,7 +519,11 @@ const sourceContracts = [
           "Backend launch SLA monitor timeout enforcement",
           "server-side launch SLA monitor timeout, failed digest evidence, and 503 route handling",
           "Web SSO callback account persistence",
-          "production IdP callback and error screens plus multi-tenant account picker persistence"
+          "production IdP callback and error screens plus multi-tenant account picker persistence",
+          "Web SSO step-up access review handoff",
+          "production IdP step-up/MFA recovery states and account access review handoff coverage",
+          "Web IdP device trust access review evidence",
+          "IdP device-trust and session re-auth policy evidence plus access review evidence export handoff coverage"
         ]
       }
     ]

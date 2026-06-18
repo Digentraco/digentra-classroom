@@ -4,6 +4,11 @@ import {
   EnterpriseSession,
   EnterpriseSnapshot
 } from "./types";
+import {
+  enterpriseSessionDeviceTrustLevel,
+  enterpriseSessionNeedsDeviceTrustReview,
+  enterpriseSessionRequiresReauth
+} from "./enterpriseSessionSecurityPolicy";
 
 const privilegedReviewPermissions = new Set([
   "security.manage",
@@ -31,7 +36,10 @@ function createLocalAccessReviewFinding(
   };
 }
 
-export function buildLocalAccessReviewFindings(snapshot: EnterpriseSnapshot): AccessReviewFinding[] {
+export function buildLocalAccessReviewFindings(
+  snapshot: EnterpriseSnapshot,
+  nowMs = Date.now()
+): AccessReviewFinding[] {
   const findings: AccessReviewFinding[] = [];
   const privilegedRoles = privilegedRolesForSnapshot(snapshot);
   const activeSessions = snapshot.sessions.filter((session) => session.status === "active");
@@ -40,7 +48,9 @@ export function buildLocalAccessReviewFindings(snapshot: EnterpriseSnapshot): Ac
   activeSessions.forEach((session) => {
     sessionsByUserId.set(session.userId, [...(sessionsByUserId.get(session.userId) ?? []), session]);
 
-    if (new Date(session.expiresAt).getTime() <= Date.now()) {
+    const isExpired = new Date(session.expiresAt).getTime() <= nowMs;
+
+    if (isExpired) {
       findings.push(
         createLocalAccessReviewFinding({
           severity: "warning",
@@ -49,6 +59,32 @@ export function buildLocalAccessReviewFindings(snapshot: EnterpriseSnapshot): Ac
           userType: "session",
           issue: "Active session has passed its expiration time.",
           recommendedAction: "Revoke or expire the stale session before completing access review."
+        })
+      );
+    }
+
+    if (!isExpired && enterpriseSessionRequiresReauth(session, nowMs)) {
+      findings.push(
+        createLocalAccessReviewFinding({
+          severity: "warning",
+          userId: session.userId,
+          userName: session.userName,
+          userType: "session",
+          issue: "Active session is due for enterprise re-authentication.",
+          recommendedAction: "Force IdP re-authentication before completing access review."
+        })
+      );
+    }
+
+    if (!isExpired && enterpriseSessionNeedsDeviceTrustReview(session)) {
+      findings.push(
+        createLocalAccessReviewFinding({
+          severity: session.roles.some((role) => role !== "student") ? "critical" : "warning",
+          userId: session.userId,
+          userName: session.userName,
+          userType: "session",
+          issue: `Active session is on an ${enterpriseSessionDeviceTrustLevel(session)} device.`,
+          recommendedAction: "Require device trust attestation or revoke the session before access review attestation."
         })
       );
     }

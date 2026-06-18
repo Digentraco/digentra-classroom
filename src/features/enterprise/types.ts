@@ -276,6 +276,7 @@ export type EnterpriseReportType =
   | "audit_activity"
   | "capacity_planning"
   | "launch_operations"
+  | "access_review_evidence"
   | "launch_evidence"
   | "renewal_evidence"
   | "trust_evidence"
@@ -1504,10 +1505,13 @@ export interface EnterpriseSession {
   userEmail?: string;
   roles: EnterpriseRole[];
   deviceName: string;
+  deviceTrustLevel?: "managed" | "trusted" | "untrusted";
+  deviceTrustAttestedAt?: string;
   ipAddress: string;
   status: UserSessionStatus;
   createdAt: string;
   lastSeenAt: string;
+  reauthRequiredAt?: string;
   expiresAt: string;
   revokedAt?: string;
 }

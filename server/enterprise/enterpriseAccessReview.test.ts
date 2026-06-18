@@ -234,6 +234,12 @@ describe("enterprise access review", () => {
         }),
         expect.objectContaining({
           severity: "critical",
+          userType: "session",
+          issue: "Active session is on an untrusted device.",
+          recommendedAction: "Require device trust attestation or revoke the session before access review attestation."
+        }),
+        expect.objectContaining({
+          severity: "critical",
           userId: "teacher_inactive",
           userType: "teacher",
           issue: "Inactive staff account still has active sessions."
@@ -260,6 +266,33 @@ describe("enterprise access review", () => {
           userName: "Expired Invite",
           userType: "teacher",
           issue: "Pending staff invitation is expired but still open."
+        })
+      ])
+    );
+  });
+
+  it("adds re-authentication findings for non-expired sessions past the re-auth deadline", () => {
+    const snapshot = testSnapshot();
+    snapshot.sessions = [
+      session({
+        deviceTrustLevel: "managed",
+        expiresAt: "2026-06-21T00:00:00.000Z",
+        id: "session_reauth_due",
+        reauthRequiredAt: "2026-06-01T00:00:00.000Z"
+      })
+    ];
+    snapshot.teachers = [];
+    snapshot.students = [];
+    snapshot.invitations = [];
+    snapshot.rolePermissions = [];
+
+    expect(buildAccessReviewFindings(snapshot, new Date("2026-06-18T12:00:00.000Z").getTime())).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          severity: "warning",
+          userType: "session",
+          issue: "Active session is due for enterprise re-authentication.",
+          recommendedAction: "Force IdP re-authentication before completing access review."
         })
       ])
     );

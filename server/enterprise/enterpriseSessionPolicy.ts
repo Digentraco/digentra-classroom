@@ -10,6 +10,7 @@ import {
   blockedSessionAuditMetadata,
   buildBlockedSessionNotification
 } from "./enterpriseBlockedSessionAttempt";
+import { enterpriseDeviceTrustLevelFromDeviceName } from "../../src/features/enterprise/enterpriseSessionSecurityPolicy";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
 
 export interface EnterpriseSessionRequestContext {
@@ -62,6 +63,8 @@ export function createSessionRecord(
   deviceName: string
 ): EnterpriseSession {
   const now = new Date().toISOString();
+  const nowMs = Date.now();
+  const normalizedDeviceName = deviceName.trim() || "Unknown device";
 
   return {
     id: `session_${Date.now()}_${randomUUID().slice(0, 8)}`,
@@ -70,12 +73,14 @@ export function createSessionRecord(
     userName: subject.name,
     userEmail: subject.email,
     roles: subject.roles,
-    deviceName: deviceName.trim() || "Unknown device",
+    deviceName: normalizedDeviceName,
+    deviceTrustLevel: enterpriseDeviceTrustLevelFromDeviceName(normalizedDeviceName),
     ipAddress: context.ipAddress || "0.0.0.0",
     status: "active",
     createdAt: now,
     lastSeenAt: now,
-    expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString()
+    reauthRequiredAt: new Date(nowMs + 12 * 60 * 60 * 1000).toISOString(),
+    expiresAt: new Date(nowMs + 24 * 60 * 60 * 1000).toISOString()
   };
 }
 

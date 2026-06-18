@@ -15,6 +15,7 @@ import type {
 } from "../../src/features/enterprise/types";
 import {
   recordCountForEnterpriseEvidenceBundle,
+  recordCountForAccessReviewEvidence,
   recordCountForLaunchEvidence,
   recordCountForLaunchOperations,
   recordCountForProcurementReadiness,
@@ -93,6 +94,7 @@ export interface EnterpriseReportExportArtifacts {
 function isEvidenceReport(input: CreateEnterpriseReportExportInput): boolean {
   return [
     "renewal_evidence",
+    "access_review_evidence",
     "launch_evidence",
     "trust_evidence",
     "procurement_readiness",
@@ -153,8 +155,8 @@ export function buildEnterpriseReportExportArtifacts(
   const riskRemediationPlan =
     renewalEvidence?.riskRemediationPlan ??
     dependencies.buildRiskRemediationPlanFromAudit(snapshot, riskRegister, auditLog);
-  const periodStart = renewalEvidence?.periodStart ?? usageReport?.periodStart;
-  const periodEnd = renewalEvidence?.periodEnd ?? usageReport?.periodEnd;
+  const periodStart = renewalEvidence?.periodStart ?? usageReport?.periodStart ?? input.periodStart;
+  const periodEnd = renewalEvidence?.periodEnd ?? usageReport?.periodEnd ?? input.periodEnd;
   const now = dependencies.now?.() ?? new Date().toISOString();
   const idSeed = dependencies.idSeed?.() ?? `${Date.now()}_${randomUUID().slice(0, 8)}`;
   const reportExport: EnterpriseReportExport = {
@@ -232,6 +234,10 @@ function reportExportRecordCount(input: ReportExportRecordCountInput): number {
 
   if (input.input.reportType === "launch_operations") {
     return recordCountForLaunchOperations(input.snapshot);
+  }
+
+  if (input.input.reportType === "access_review_evidence") {
+    return recordCountForAccessReviewEvidence(input.snapshot);
   }
 
   return recordCountForReport(input.usageReport as EnterpriseUsageReport);

@@ -211,4 +211,87 @@ describe("enterprise local report exports", () => {
     expect(result.reportExport.downloadUrl).toMatch(/^digentra:\/\/reports\/local_\d+\.csv$/);
     expect(result.snapshot.reportExports).toHaveLength(1);
   });
+
+  it("creates access review evidence exports from reviews, findings, and handoff records", () => {
+    const initialSnapshot = snapshot();
+    initialSnapshot.accessReviews = [
+      {
+        id: "access_review_export",
+        tenantId: enterpriseSnapshot.tenant.id,
+        status: "open",
+        periodStart: "2026-06-01T00:00:00.000Z",
+        periodEnd: "2026-06-30T23:59:59.000Z",
+        reviewerId: enterpriseSnapshot.user.id,
+        reviewerName: enterpriseSnapshot.user.name,
+        reviewerRoles: enterpriseSnapshot.user.roles,
+        createdAt: now,
+        totalStaffAccounts: 2,
+        totalStudentAccounts: 12,
+        activeSessions: 3,
+        privilegedAccounts: 1,
+        deprovisionedAccounts: 0,
+        findings: [
+          {
+            id: "finding_device_trust",
+            issue: "Active session is on an untrusted device.",
+            recommendedAction: "Require device trust attestation.",
+            severity: "critical",
+            status: "open",
+            userType: "session"
+          },
+          {
+            id: "finding_reauth",
+            issue: "Active session is due for enterprise re-authentication.",
+            recommendedAction: "Force IdP re-authentication.",
+            severity: "warning",
+            status: "open",
+            userType: "session"
+          }
+        ]
+      }
+    ];
+    initialSnapshot.reportExports = [
+      {
+        id: "report_existing_trust",
+        tenantId: enterpriseSnapshot.tenant.id,
+        reportType: "trust_evidence",
+        format: "json",
+        status: "completed",
+        requestedById: enterpriseSnapshot.user.id,
+        requestedByName: enterpriseSnapshot.user.name,
+        periodStart: now,
+        periodEnd: now,
+        recordCount: 10,
+        createdAt: now,
+        completedAt: now
+      }
+    ];
+    const expectedRecordCount = 1 + 1 + 2 + 1;
+
+    const result = runLocalReportExport({
+      input: {
+        reportType: "access_review_evidence",
+        format: "json",
+        periodStart: "2026-06-01T00:00:00.000Z",
+        periodEnd: "2026-06-30T23:59:59.000Z"
+      },
+      snapshot: initialSnapshot,
+      auditLog: [],
+      now,
+      builders: builders(initialSnapshot, []),
+      createAuditLogEntry: auditEntry
+    });
+
+    expect(result.reportExport).toMatchObject({
+      reportType: "access_review_evidence",
+      format: "json",
+      periodStart: "2026-06-01T00:00:00.000Z",
+      periodEnd: "2026-06-30T23:59:59.000Z",
+      recordCount: expectedRecordCount
+    });
+    expect(result.auditLog.map((entry) => entry.action).slice(0, 2)).toEqual([
+      "report.export.completed",
+      "report.export.requested"
+    ]);
+  });
 });
