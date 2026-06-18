@@ -194,7 +194,11 @@ in normal PostgreSQL first.
   cleanup after the drill. In production mode, restore drills must use an
   existing encrypted backup manifest; `--allow-plaintext-backup`,
   `--create-backup`, and `--keep-database` are local-only escape hatches and
-  fail closed when `APP_ENV` or `NODE_ENV` is `production`.
+  fail closed when `APP_ENV` or `NODE_ENV` is `production`. Restore drill
+  reports also redact PostgreSQL connection strings, credential assignments,
+  local absolute paths, host/user/port details, raw source database names,
+  disposable target database suffixes, and `pg_restore` stderr excerpts before
+  writing evidence artifacts.
 - `npm run db:verify` enforces the database operations evidence contract:
   logical backup and restore drill reports must be converted into
   `continuity_backup` and `restore_drill` operational records without raw

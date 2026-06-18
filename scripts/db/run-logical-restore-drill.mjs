@@ -12,6 +12,11 @@ const { Client } = pg;
 
 const rootDir = process.cwd();
 const defaultOutputDir = path.join(rootDir, "work", "database-restore-drills");
+const redactedValue = "[redacted]";
+const postgresUrlPattern = /\bpostgres(?:ql)?:\/\/[^\s"',)]+/gi;
+const secretAssignmentPattern =
+  /\b((?:DATABASE(?:_[A-Z0-9]+)?_URL|DATABASE_BACKUP_ENCRYPTION_KEY|PGPASSWORD|PASSWORD|SECRET|TOKEN|API_KEY))=([^\s"',)]+)/gi;
+const absolutePathPattern = /(?:[A-Za-z]:\\|\/(?:Users|private|var\/folders|tmp|repo)\/)[^\s"',)]*/g;
 
 export function isProductionRestoreMode(env = process.env) {
   return env.APP_ENV === "production" || env.NODE_ENV === "production";
@@ -112,14 +117,35 @@ function restoreUrl() {
   return value;
 }
 
-function databaseSummary(urlValue) {
+export function redactRestoreDrillText(value) {
+  return String(value ?? "")
+    .replace(secretAssignmentPattern, (_match, key) => `${key}=${redactedValue}`)
+    .replace(postgresUrlPattern, redactedValue)
+    .replace(absolutePathPattern, redactedValue);
+}
+
+export function restoreDrillEvidencePath(filePath) {
+  const resolvedPath = path.resolve(rootDir, filePath);
+  const relativePath = path.relative(rootDir, resolvedPath);
+
+  if (!relativePath || relativePath.startsWith("..") || path.isAbsolute(relativePath)) {
+    return path.join("external", path.basename(filePath)).split(path.sep).join("/");
+  }
+
+  return relativePath.split(path.sep).join("/");
+}
+
+export function restoreDrillDatabaseSummary(urlValue) {
   const parsed = new URL(urlValue);
+  const databaseName = parsed.pathname.replace(/^\//, "");
 
   return {
-    database: parsed.pathname.replace(/^\//, ""),
-    host: parsed.hostname,
-    port: parsed.port || undefined,
-    username: decodeURIComponent(parsed.username || "")
+    database: databaseName.startsWith("digentra_restore_drill_")
+      ? "digentra_restore_drill_[redacted]"
+      : redactedValue,
+    host: redactedValue,
+    port: parsed.port ? redactedValue : undefined,
+    username: redactedValue
   };
 }
 
@@ -659,35 +685,39 @@ async function main() {
       backup: {
         byteSize: backupDigest.byteSize,
         encryptedPath: backupSource.encryptedBackupFilePath
-          ? path.relative(rootDir, backupSource.encryptedBackupFilePath)
+          ? restoreDrillEvidencePath(backupSource.encryptedBackupFilePath)
           : undefined,
         encryptedSource: backupSource.encryptedSource,
         manifestPath: backupSource.manifestPath
-          ? path.relative(rootDir, backupSource.manifestPath)
+          ? restoreDrillEvidencePath(backupSource.manifestPath)
           : undefined,
         path: backupSource.encryptedSource
           ? undefined
-          : path.relative(rootDir, backupSource.backupFilePath),
+          : restoreDrillEvidencePath(backupSource.backupFilePath),
         sha256: backupDigest.sha256,
         source: backupSource.source,
         temporaryPlaintextPath: backupSource.temporaryPlaintextPath
-          ? path.relative(rootDir, backupSource.temporaryPlaintextPath)
+          ? restoreDrillEvidencePath(backupSource.temporaryPlaintextPath)
           : undefined,
         temporaryPlaintextDeleted
       },
       createdAt: new Date().toISOString(),
       database: {
-        admin: databaseSummary(adminUrl),
+        admin: restoreDrillDatabaseSummary(adminUrl),
         created: databaseCreated,
         dropped: databaseDropped,
-        target: databaseSummary(targetUrl)
+        target: restoreDrillDatabaseSummary(targetUrl)
       },
       driver,
       evidence,
       failures,
       ok: true,
       restore: {
-        stderrExcerpt: restore.stderr.split(/\r?\n/).filter(Boolean).slice(-10),
+        stderrExcerpt: restore.stderr
+          .split(/\r?\n/)
+          .filter(Boolean)
+          .slice(-10)
+          .map(redactRestoreDrillText),
         tocEntries
       }
     };
@@ -700,7 +730,7 @@ async function main() {
           ok: true,
           databaseDropped,
           evidence,
-          reportPath
+          reportPath: restoreDrillEvidencePath(reportPath)
         },
         null,
         2

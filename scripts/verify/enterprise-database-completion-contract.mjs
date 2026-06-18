@@ -63,7 +63,7 @@ const requiredFiles = [
   "server/api/readinessResponse.test.ts",
   "server/db/verifyEnterpriseDatabase.ts",
   "server/db/verifyEnterpriseDatabase.test.ts",
-  "server/db/logicalRestoreDrillSafety.test.mjs",
+  "server/db/logicalRestoreDrillSafety.test.ts",
   "server/enterprise/enterpriseRuntimeBackend.ts",
   "server/enterprise/enterpriseRuntimeBackend.test.ts",
   "server/enterprise/enterprisePostgresReadModels.ts",
@@ -386,13 +386,22 @@ const sourceContracts = [
           "--allow-plaintext-backup is not allowed in production restore drill mode.",
           "Production restore drills must use an existing encrypted backup manifest.",
           "--keep-database is not allowed in production restore drill mode.",
-          "pathToFileURL"
+          "pathToFileURL",
+          "redactRestoreDrillText",
+          "restoreDrillEvidencePath",
+          "restoreDrillDatabaseSummary",
+          "postgresUrlPattern",
+          "secretAssignmentPattern",
+          "absolutePathPattern",
+          "digentra_restore_drill_[redacted]",
+          ".map(redactRestoreDrillText)",
+          "reportPath: restoreDrillEvidencePath(reportPath)"
         ]
       }
     ]
   },
   {
-    file: "server/db/logicalRestoreDrillSafety.test.mjs",
+    file: "server/db/logicalRestoreDrillSafety.test.ts",
     title: "Logical restore drill production safety has unit coverage",
     checks: [
       {
@@ -403,7 +412,12 @@ const sourceContracts = [
           "assertRestoreDrillSafety",
           "--allow-plaintext-backup is not allowed in production restore drill mode.",
           "Production restore drills must use an existing encrypted backup manifest.",
-          "--keep-database is not allowed in production restore drill mode."
+          "--keep-database is not allowed in production restore drill mode.",
+          "redacts restore drill URLs, credentials, and absolute paths before report persistence",
+          "DATABASE_URL=[redacted]",
+          "keeps restore drill evidence paths workspace-relative or external-basename only",
+          "redacts restore drill database summaries before report persistence",
+          "digentra_restore_drill_[redacted]"
         ]
       }
     ]

@@ -365,7 +365,10 @@ Production deployments must satisfy `.env.production.example`:
   creates a disposable restore database, runs `pg_restore` in a single
   transaction, verifies restored migrations/RLS/extensions, and drops the
   restore database. Production restore drills reject plaintext backup flags,
-  local backup creation, and retained restore databases.
+  local backup creation, and retained restore databases. The generated restore
+  report is redacted at source so connection strings, credentials, absolute
+  paths, database endpoint details, disposable restore database suffixes, and
+  `pg_restore` stderr secrets are not persisted as release evidence.
 - `DATABASE_URL=postgres://... DATABASE_OPERATIONS_EVIDENCE_MAX_AGE_MINUTES=60 npm run db:archive-ops-evidence`
   archives the latest backup/restore drill manifests into PostgreSQL
   operational evidence records for trust, continuity, and procurement read

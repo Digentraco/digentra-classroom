@@ -729,7 +729,7 @@ async function checkLogicalRestoreDrillContract(): Promise<ReadinessCheck> {
     readinessSource
   ] = await Promise.all([
     fs.readFile(logicalRestoreDrillScriptPath, "utf8"),
-    fs.readFile(path.join(rootDir, "server", "db", "logicalRestoreDrillSafety.test.mjs"), "utf8"),
+    fs.readFile(path.join(rootDir, "server", "db", "logicalRestoreDrillSafety.test.ts"), "utf8"),
     fs.readFile(productionRoleBootstrapPath, "utf8"),
     fs.readFile(productionEnvExamplePath, "utf8"),
     fs.readFile(enterprisePostgresFoundationPath, "utf8"),
@@ -754,6 +754,15 @@ async function checkLogicalRestoreDrillContract(): Promise<ReadinessCheck> {
     "retentionDays",
     "restoreDrillCadenceDays",
     "assertRestoreDrillSafety",
+    "redactRestoreDrillText",
+    "restoreDrillEvidencePath",
+    "restoreDrillDatabaseSummary",
+    "postgresUrlPattern",
+    "secretAssignmentPattern",
+    "absolutePathPattern",
+    "digentra_restore_drill_[redacted]",
+    ".map(redactRestoreDrillText)",
+    "reportPath: restoreDrillEvidencePath(reportPath)",
     "--allow-plaintext-backup is not allowed in production restore drill mode.",
     "Production restore drills must use an existing encrypted backup manifest.",
     "--single-transaction",
@@ -789,7 +798,12 @@ async function checkLogicalRestoreDrillContract(): Promise<ReadinessCheck> {
     "assertRestoreDrillSafety",
     "--allow-plaintext-backup is not allowed in production restore drill mode.",
     "Production restore drills must use an existing encrypted backup manifest.",
-    "--keep-database is not allowed in production restore drill mode."
+    "--keep-database is not allowed in production restore drill mode.",
+    "redacts restore drill URLs, credentials, and absolute paths before report persistence",
+    "DATABASE_URL=[redacted]",
+    "keeps restore drill evidence paths workspace-relative or external-basename only",
+    "redacts restore drill database summaries before report persistence",
+    "digentra_restore_drill_[redacted]"
   ];
   const missingRestoreScript = restoreScript.trim() ? [] : ["db:restore-drill"];
   const missingRestoreTerms = ["--create-backup"].filter((term) => !restoreScript.includes(term));
@@ -841,6 +855,7 @@ async function checkLogicalRestoreDrillContract(): Promise<ReadinessCheck> {
     logicalRestoreDrillScript: databaseOperationsRunbook.evidence.logicalRestoreDrillScript,
     pgRestoreSingleTransaction: true,
     plaintextBackupForbiddenInProduction: true,
+    restoreReportRedacted: true,
     restoreRole: databaseOperationsRunbook.evidence.restoreRole
   });
 }
