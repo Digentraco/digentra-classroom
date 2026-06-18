@@ -87,6 +87,7 @@ describe("enterprise database readiness verifier", () => {
               "api-idempotency-request-hash-postgres",
               "outbox-dispatch-state-postgres",
               "ai-provider-credential-integrity-postgres",
+              "ai-budget-ledger-integrity-postgres",
               "critical-tenant-query-performance-postgres"
             ]),
             rollbackStrategy: "forward-only corrective production migrations",
@@ -265,6 +266,21 @@ describe("enterprise database readiness verifier", () => {
             table: "enterprise_ai_provider_credentials"
           }),
           name: "ai-provider-credential-integrity-contract",
+          status: "passed"
+        }),
+        expect.objectContaining({
+          details: expect.objectContaining({
+            constraints: expect.arrayContaining([
+              "enterprise_ai_budget_ledger_period_order_check",
+              "enterprise_ai_budget_ledger_identity_present_check",
+              "enterprise_ai_budget_ledger_metadata_object_check",
+              "enterprise_ai_budget_ledger_released_amount_check"
+            ]),
+            liveGate: "ai-budget-ledger-integrity-postgres",
+            migration: "031_validate_ai_budget_ledger_integrity.sql",
+            table: "enterprise_ai_budget_ledger"
+          }),
+          name: "ai-budget-ledger-integrity-contract",
           status: "passed"
         }),
         expect.objectContaining({

@@ -28,6 +28,7 @@ const requiredFiles = [
   "server/db/migrations/028_validate_outbox_dispatch_state_machine.sql",
   "server/db/migrations/029_validate_ai_provider_credential_integrity.sql",
   "server/db/migrations/030_harden_ai_provider_credential_hash_integrity.sql",
+  "server/db/migrations/031_validate_ai_budget_ledger_integrity.sql",
   "server/db/production-role-bootstrap.sql",
   "server/db/databaseReadiness.ts",
   "server/db/databaseReadiness.test.ts",
@@ -262,6 +263,7 @@ const sourceContracts = [
           "api-idempotency-request-hash-contract",
           "outbox-dispatch-state-contract",
           "ai-provider-credential-integrity-contract",
+          "ai-budget-ledger-integrity-contract",
           "critical-tenant-query-performance-contract",
           "migration-concurrent-index-safety",
           "migration-rls-coverage",
@@ -293,6 +295,7 @@ const sourceContracts = [
           "api-idempotency-request-hash-postgres",
           "outbox-dispatch-state-postgres",
           "ai-provider-credential-integrity-postgres",
+          "ai-budget-ledger-integrity-postgres",
           "critical-tenant-query-performance-postgres"
         ]
       }
@@ -547,7 +550,7 @@ async function main() {
   }
 
   const migrationFiles = await listMigrationFiles();
-  const expectedLatestMigration = "030_harden_ai_provider_credential_hash_integrity.sql";
+  const expectedLatestMigration = "031_validate_ai_budget_ledger_integrity.sql";
   const migrationNumbers = migrationFiles.map((file) => Number(file.slice(0, 3)));
   const missingMigrationNumbers = Array.from(
     { length: Math.max(...migrationNumbers, 0) },
@@ -558,7 +561,7 @@ async function main() {
     results,
     "database-migration-sequence-complete",
     "Database migrations are sequential through the latest enterprise data-plane gate",
-      migrationFiles.length >= 30 &&
+      migrationFiles.length >= 31 &&
       migrationFiles.at(-1) === expectedLatestMigration &&
       missingMigrationNumbers.length === 0,
     {

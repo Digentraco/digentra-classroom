@@ -513,6 +513,14 @@ The seventh migration adds AI provider governance persistence:
 
 - tenant-scoped provider credentials and external vault references
 - AI budget ledger rows for reservation, commitment, and release accounting
+- the thirty-first migration validates
+  `enterprise_ai_budget_ledger_period_order_check`,
+  `enterprise_ai_budget_ledger_identity_present_check`,
+  `enterprise_ai_budget_ledger_metadata_object_check`, and
+  `enterprise_ai_budget_ledger_released_amount_check`; the
+  `ai-budget-ledger-integrity-postgres` live gate proves malformed budget
+  periods, model identity, metadata shape, and released nonzero amounts cannot
+  enter PostgreSQL before release
 - provider credential rotation lineage and source credential disablement are
   added by the thirteenth migration
 - the twenty-ninth migration validates

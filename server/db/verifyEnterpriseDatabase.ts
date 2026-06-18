@@ -231,6 +231,7 @@ const databaseOperationsRunbook = {
       "api-idempotency-request-hash-postgres",
       "outbox-dispatch-state-postgres",
       "ai-provider-credential-integrity-postgres",
+      "ai-budget-ledger-integrity-postgres",
       "critical-tenant-query-performance-postgres"
     ],
     requiredProductionPostgresChecks: [
@@ -1707,6 +1708,95 @@ async function checkAiProviderCredentialIntegrityContract(
   });
 }
 
+async function checkAiBudgetLedgerIntegrityContract(
+  migrations: MigrationFile[]
+): Promise<ReadinessCheck> {
+  const migrationNames = migrations.map((migration) => migration.name);
+  const combinedMigrationSql = migrations.map((migration) => migration.upSql).join("\n");
+  const [repositorySource, deploymentDocSource, postgresFoundationSource] = await Promise.all([
+    fs.readFile(aiJobRepositoryPath, "utf8"),
+    fs.readFile(deploymentDocPath, "utf8"),
+    fs.readFile(enterprisePostgresFoundationPath, "utf8")
+  ]);
+  const requiredMigrationNames = [
+    "007_ai_provider_governance.sql",
+    "031_validate_ai_budget_ledger_integrity.sql"
+  ];
+  const requiredMigrationFragments = [
+    "enterprise_ai_budget_ledger_period_order_check",
+    "period_start <= period_end",
+    "enterprise_ai_budget_ledger_identity_present_check",
+    "btrim(provider_key) <> ''",
+    "btrim(model_id) <> ''",
+    "enterprise_ai_budget_ledger_metadata_object_check",
+    "jsonb_typeof(metadata) = 'object'",
+    "enterprise_ai_budget_ledger_released_amount_check",
+    "status <> 'released'",
+    "amount_cents = 0",
+    "VALIDATE CONSTRAINT enterprise_ai_budget_ledger_released_amount_check"
+  ];
+  const requiredRepositoryFragments = [
+    "reserveAiBudget",
+    "INSERT INTO enterprise_ai_budget_ledger",
+    "status = 'reserved'",
+    "period_start = EXCLUDED.period_start",
+    "period_end = EXCLUDED.period_end",
+    "commitAiBudget",
+    "SET status = 'committed'",
+    "amount_cents = COALESCE($2, amount_cents)",
+    "releaseAiBudget",
+    "SET status = 'released'",
+    "amount_cents = 0",
+    "readAiBudgetUsage",
+    "COALESCE(SUM(amount_cents) FILTER (WHERE status = 'committed'), 0)",
+    "COALESCE(SUM(amount_cents) FILTER (WHERE status = 'reserved'), 0)"
+  ];
+  const requiredDocFragments = [
+    "enterprise_ai_budget_ledger_period_order_check",
+    "ai-budget-ledger-integrity-postgres",
+    "enterprise_ai_budget_ledger_released_amount_check"
+  ];
+  const missingMigrationNames = requiredMigrationNames.filter(
+    (name) => !migrationNames.includes(name)
+  );
+  const missingMigrationFragments = requiredMigrationFragments.filter(
+    (fragment) => !combinedMigrationSql.includes(fragment)
+  );
+  const missingRepositoryFragments = requiredRepositoryFragments.filter(
+    (fragment) => !repositorySource.includes(fragment)
+  );
+  const missingDocFragments = requiredDocFragments.filter(
+    (fragment) =>
+      !deploymentDocSource.includes(fragment) && !postgresFoundationSource.includes(fragment)
+  );
+
+  if (
+    missingMigrationNames.length ||
+    missingMigrationFragments.length ||
+    missingRepositoryFragments.length ||
+    missingDocFragments.length
+  ) {
+    return failed("ai-budget-ledger-integrity-contract", {
+      missingDocFragments,
+      missingMigrationFragments,
+      missingMigrationNames,
+      missingRepositoryFragments
+    });
+  }
+
+  return passed("ai-budget-ledger-integrity-contract", {
+    constraints: [
+      "enterprise_ai_budget_ledger_period_order_check",
+      "enterprise_ai_budget_ledger_identity_present_check",
+      "enterprise_ai_budget_ledger_metadata_object_check",
+      "enterprise_ai_budget_ledger_released_amount_check"
+    ],
+    liveGate: "ai-budget-ledger-integrity-postgres",
+    migration: "031_validate_ai_budget_ledger_integrity.sql",
+    table: "enterprise_ai_budget_ledger"
+  });
+}
+
 function checkConcurrentIndexSafety(migrations: MigrationFile[]): ReadinessCheck {
   const concurrentIndexPattern = /\b(?:CREATE|DROP)\s+INDEX\s+CONCURRENTLY\b/gi;
   const concurrentIndexCount = (sql: string | undefined) =>
@@ -1941,6 +2031,7 @@ export async function buildStaticDatabaseReadiness(): Promise<StaticDatabaseRead
       await checkApiIdempotencyRequestHashContract(migrations),
       await checkOutboxDispatchStateContract(migrations),
       await checkAiProviderCredentialIntegrityContract(migrations),
+      await checkAiBudgetLedgerIntegrityContract(migrations),
       checkCriticalTenantQueryPerformanceContract(migrations),
       checkConcurrentIndexSafety(migrations),
       checkRlsCoverage(migrations, tenantScopedTables),
@@ -4628,6 +4719,244 @@ async function checkAiProviderCredentialIntegrityPostgres(): Promise<ReadinessCh
   });
 }
 
+const aiBudgetLedgerIntegrityConstraintNames = [
+  "enterprise_ai_budget_ledger_period_order_check",
+  "enterprise_ai_budget_ledger_identity_present_check",
+  "enterprise_ai_budget_ledger_metadata_object_check",
+  "enterprise_ai_budget_ledger_released_amount_check"
+] as const;
+
+async function expectAiBudgetLedgerInvalidStateBlocked(input: {
+  amountCents: number;
+  client: PoolClient;
+  metadata: unknown;
+  modelId: string;
+  name: string;
+  periodEnd: string;
+  periodStart: string;
+  providerKey: string;
+  status: "committed" | "released" | "reserved";
+  tenantId: string;
+}): Promise<{ blocked: boolean; error?: string; name: string }> {
+  const savepoint = `ai_budget_ledger_invalid_${input.name}`;
+  await input.client.query(`SAVEPOINT ${savepoint}`);
+
+  try {
+    await input.client.query(
+      `
+        INSERT INTO enterprise_ai_budget_ledger (
+          id, tenant_id, provider_key, model_id, modality, amount_cents,
+          status, period_start, period_end, metadata
+        )
+        VALUES (
+          $1, $2, $3, $4, 'text', $5, $6, $7::DATE, $8::DATE, $9::JSONB
+        )
+      `,
+      [
+        randomUuid(),
+        input.tenantId,
+        input.providerKey,
+        input.modelId,
+        input.amountCents,
+        input.status,
+        input.periodStart,
+        input.periodEnd,
+        JSON.stringify(input.metadata)
+      ]
+    );
+    await input.client.query(`ROLLBACK TO SAVEPOINT ${savepoint}`);
+
+    return { blocked: false, name: input.name };
+  } catch (error) {
+    const postgresErrorCode =
+      typeof error === "object" && error !== null && "code" in error
+        ? (error as { code?: string }).code
+        : undefined;
+    await input.client.query(`ROLLBACK TO SAVEPOINT ${savepoint}`);
+
+    return {
+      blocked: postgresErrorCode === "23514",
+      error: error instanceof Error ? error.message : String(error),
+      name: input.name
+    };
+  } finally {
+    await input.client.query(`RELEASE SAVEPOINT ${savepoint}`).catch(() => undefined);
+  }
+}
+
+async function checkAiBudgetLedgerIntegrityPostgres(): Promise<ReadinessCheck> {
+  return withPostgresClient(async (client) => {
+    await client.query("BEGIN");
+
+    try {
+      const result = await client.query<{
+        constraint_name: string;
+        constraint_type: string;
+        definition: string;
+        validated: boolean;
+      }>(
+        `
+          SELECT
+            con.conname AS constraint_name,
+            con.contype AS constraint_type,
+            pg_get_constraintdef(con.oid) AS definition,
+            con.convalidated AS validated
+          FROM pg_constraint con
+          JOIN pg_class rel ON rel.oid = con.conrelid
+          JOIN pg_namespace nsp ON nsp.oid = rel.relnamespace
+          WHERE nsp.nspname = 'public'
+            AND rel.relname = 'enterprise_ai_budget_ledger'
+            AND con.conname = ANY($1::TEXT[])
+          ORDER BY con.conname
+        `,
+        [aiBudgetLedgerIntegrityConstraintNames]
+      );
+      const rowsByName = new Map(result.rows.map((row) => [row.constraint_name, row]));
+      const missingConstraints = aiBudgetLedgerIntegrityConstraintNames.filter(
+        (name) => !rowsByName.has(name)
+      );
+      const unvalidatedConstraints = result.rows
+        .filter((row) => row.constraint_type !== "c" || !row.validated)
+        .map((row) => ({
+          constraintName: row.constraint_name,
+          constraintType: row.constraint_type,
+          validated: row.validated
+        }));
+      const missingDefinitionFragments = [
+        {
+          constraintName: "enterprise_ai_budget_ledger_period_order_check",
+          fragment: "period_start <= period_end"
+        },
+        {
+          constraintName: "enterprise_ai_budget_ledger_identity_present_check",
+          fragment: "btrim(model_id)"
+        },
+        {
+          constraintName: "enterprise_ai_budget_ledger_metadata_object_check",
+          fragment: "jsonb_typeof(metadata)"
+        },
+        {
+          constraintName: "enterprise_ai_budget_ledger_released_amount_check",
+          fragment: "amount_cents = (0)::numeric"
+        }
+      ].filter((requirement) => {
+        const row = rowsByName.get(requirement.constraintName);
+
+        return !row?.definition.includes(requirement.fragment);
+      });
+
+      if (
+        missingConstraints.length ||
+        unvalidatedConstraints.length ||
+        missingDefinitionFragments.length
+      ) {
+        return failed("ai-budget-ledger-integrity-postgres", {
+          missingConstraints,
+          missingDefinitionFragments,
+          unvalidatedConstraints
+        });
+      }
+
+      const tenant = await readVerificationTenant(client);
+
+      if (!tenant) {
+        return failed("ai-budget-ledger-integrity-postgres", {
+          reason: "No enterprise tenant was available after state import."
+        });
+      }
+
+      const providerResult = await client.query<{ provider_key: string }>(
+        `
+          SELECT provider_key
+          FROM enterprise_ai_providers
+          WHERE provider_key IN ('openai', 'fal')
+          ORDER BY provider_key
+          LIMIT 1
+        `
+      );
+      const providerKey = providerResult.rows[0]?.provider_key;
+
+      if (!providerKey) {
+        return failed("ai-budget-ledger-integrity-postgres", {
+          reason: "No enterprise AI provider was available after state import."
+        });
+      }
+
+      const baseInvalidLedgerInput = {
+        amountCents: 1,
+        metadata: {},
+        modelId: "verification-model",
+        periodEnd: "2026-06-30",
+        periodStart: "2026-06-01",
+        status: "reserved" as const
+      };
+      const invalidCaseInputs: Omit<
+        Parameters<typeof expectAiBudgetLedgerInvalidStateBlocked>[0],
+        "client" | "providerKey" | "tenantId"
+      >[] = [
+        {
+          ...baseInvalidLedgerInput,
+          name: "period_start_after_period_end",
+          periodEnd: "2026-06-01",
+          periodStart: "2026-06-30"
+        },
+        {
+          ...baseInvalidLedgerInput,
+          modelId: "   ",
+          name: "blank_model_id"
+        },
+        {
+          ...baseInvalidLedgerInput,
+          metadata: [],
+          name: "metadata_not_object"
+        },
+        {
+          ...baseInvalidLedgerInput,
+          amountCents: 1,
+          name: "released_with_nonzero_amount",
+          status: "released"
+        }
+      ];
+      const invalidCases: Awaited<
+        ReturnType<typeof expectAiBudgetLedgerInvalidStateBlocked>
+      >[] = [];
+
+      for (const invalidCaseInput of invalidCaseInputs) {
+        invalidCases.push(
+          await expectAiBudgetLedgerInvalidStateBlocked({
+            ...invalidCaseInput,
+            client,
+            providerKey,
+            tenantId: tenant.id
+          })
+        );
+      }
+      const unblockedInvalidCases = invalidCases.filter((invalidCase) => !invalidCase.blocked);
+
+      if (unblockedInvalidCases.length) {
+        return failed("ai-budget-ledger-integrity-postgres", {
+          invalidCases
+        });
+      }
+
+      return passed("ai-budget-ledger-integrity-postgres", {
+        constraints: [...aiBudgetLedgerIntegrityConstraintNames],
+        convalidated: true,
+        invalidCasesBlocked: invalidCases.map((invalidCase) => invalidCase.name),
+        rollbackOnly: true,
+        table: "enterprise_ai_budget_ledger",
+        tenantExternalKey: tenant.external_key
+      });
+    } catch (error) {
+      return failed("ai-budget-ledger-integrity-postgres", {
+        error: error instanceof Error ? error.message : String(error)
+      });
+    } finally {
+      await client.query("ROLLBACK").catch(() => undefined);
+    }
+  });
+}
+
 async function expectAuditMutationBlocked(
   client: PoolClient,
   operationName: string,
@@ -5150,6 +5479,7 @@ async function buildLiveDatabaseReadiness(
       checks.push(await checkApiIdempotencyRequestHashPostgres());
       checks.push(await checkOutboxDispatchStatePostgres());
       checks.push(await checkAiProviderCredentialIntegrityPostgres());
+      checks.push(await checkAiBudgetLedgerIntegrityPostgres());
       checks.push(await checkCriticalTenantQueryPerformancePostgres());
       checks.push(await checkRuntimeGeneratedResourceMirror());
     }

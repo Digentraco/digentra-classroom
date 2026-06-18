@@ -41,6 +41,11 @@ PostgreSQL as the authoritative system of record.
   credential timestamps, rotation lineage, and JSON payload shape; the
   `ai-provider-credential-integrity-postgres` live gate proves malformed
   provider credential rows are rejected inside PostgreSQL before release.
+- AI budget accounting must persist only valid reservation, commitment, and
+  release rows. Migration `031_validate_ai_budget_ledger_integrity.sql`
+  validates budget period order, provider/model identity, metadata shape, and
+  released zero-amount accounting; the `ai-budget-ledger-integrity-postgres`
+  live gate proves malformed ledger rows are rejected before promotion.
 - AI job webhook URLs and AI outbox webhook delivery must pass the backend
   outbound integration allowlist. Production uses DNS-only
   `ENTERPRISE_INTEGRATION_ALLOWED_HOSTS`, rejects local/IP literal/non-HTTPS
