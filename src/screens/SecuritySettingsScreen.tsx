@@ -47,6 +47,11 @@ const ssoMappingRoles: EnterpriseRole[] = [
 ];
 const templateVisibilityOptions: TemplateVisibility[] = ["private", "school", "district"];
 
+interface FailedSecurityAction {
+  label: string;
+  retry: () => void;
+}
+
 function formatLabel(value: string) {
   return value.replace(/_/g, " ");
 }
@@ -93,6 +98,8 @@ export function SecuritySettingsScreen() {
     loadSsoReadiness,
     loadIdpDirectoryReadiness,
     lastSsoClaimsEvaluation,
+    clearError,
+    error,
     isSaving
   } = useEnterpriseStore();
   const [ssoDraft, setSsoDraft] = useState<Partial<UpdateSsoInput>>({});
@@ -106,6 +113,7 @@ export function SecuritySettingsScreen() {
   const [domainTextDraft, setDomainTextDraft] = useState<string>();
   const [retentionDraft, setRetentionDraft] = useState<string>();
   const [localError, setLocalError] = useState<string>();
+  const [failedAction, setFailedAction] = useState<FailedSecurityAction>();
   const [successMessage, setSuccessMessage] = useState<string>();
 
   useEnterpriseHydration();
@@ -115,6 +123,45 @@ export function SecuritySettingsScreen() {
     void loadSsoReadiness();
     void loadIdpDirectoryReadiness();
   }, [loadAuditLog, loadIdpDirectoryReadiness, loadSsoReadiness]);
+
+  function clearSecurityMessageState() {
+    clearError();
+    setFailedAction(undefined);
+    setLocalError(undefined);
+    setSuccessMessage(undefined);
+  }
+
+  function securityActionErrorMessage(actionError: unknown, fallback: string) {
+    return actionError instanceof Error ? actionError.message : fallback;
+  }
+
+  async function runSecurityMutation(
+    label: string,
+    fallbackMessage: string,
+    action: () => Promise<string>
+  ) {
+    clearSecurityMessageState();
+
+    try {
+      const message = await action();
+      setSuccessMessage(message);
+    } catch (actionError) {
+      setLocalError(securityActionErrorMessage(actionError, fallbackMessage));
+      setFailedAction({
+        label,
+        retry: () => {
+          void runSecurityMutation(label, fallbackMessage, action);
+        }
+      });
+    }
+  }
+
+  function refreshSecurityReadModels() {
+    clearSecurityMessageState();
+    void loadAuditLog();
+    void loadSsoReadiness();
+    void loadIdpDirectoryReadiness();
+  }
 
   const ssoForm: UpdateSsoInput = {
     ...snapshot.sso,
@@ -262,32 +309,36 @@ export function SecuritySettingsScreen() {
   }
 
   async function saveSso() {
-    setLocalError(undefined);
-    setSuccessMessage(undefined);
-
-    await updateSso(ssoForm);
-    setSsoDraft({});
-    setSuccessMessage("SSO settings were saved.");
+    await runSecurityMutation("Save SSO settings", "SSO settings failed to save.", async () => {
+      await updateSso(ssoForm);
+      setSsoDraft({});
+      return "SSO settings were saved.";
+    });
   }
 
   async function hardenStaffSso() {
-    setLocalError(undefined);
-    setSuccessMessage(undefined);
+    clearSecurityMessageState();
 
-    await hardenSsoReadiness({
-      provider: ssoForm.provider,
-      staffEmailDomain: securityForm.allowedEmailDomains[0],
-      adminGroup: "northview-admins",
-      organizationUnitId: defaultOrganizationUnitId
+    if (!securityForm.allowedEmailDomains[0]) {
+      setLocalError("Add an allowed email domain before hardening staff SSO.");
+      return;
+    }
+
+    await runSecurityMutation("Harden staff SSO", "Staff SSO hardening failed.", async () => {
+      await hardenSsoReadiness({
+        provider: ssoForm.provider,
+        staffEmailDomain: securityForm.allowedEmailDomains[0],
+        adminGroup: "northview-admins",
+        organizationUnitId: defaultOrganizationUnitId
+      });
+      setSsoDraft({});
+      setSsoMappingDraft({});
+      return "Staff SSO was hardened for procurement readiness.";
     });
-    setSsoDraft({});
-    setSsoMappingDraft({});
-    setSuccessMessage("Staff SSO was hardened for procurement readiness.");
   }
 
   async function saveSsoMapping() {
-    setLocalError(undefined);
-    setSuccessMessage(undefined);
+    clearSecurityMessageState();
 
     if (!ssoMappingForm.matchValue.trim()) {
       setLocalError("Add a match value for the SSO mapping.");
@@ -304,14 +355,15 @@ export function SecuritySettingsScreen() {
       return;
     }
 
-    await upsertSsoClaimMapping(ssoMappingForm);
-    setSsoMappingDraft({});
-    setSuccessMessage("SSO claim mapping was saved.");
+    await runSecurityMutation("Save SSO claim mapping", "SSO claim mapping failed to save.", async () => {
+      await upsertSsoClaimMapping(ssoMappingForm);
+      setSsoMappingDraft({});
+      return "SSO claim mapping was saved.";
+    });
   }
 
   async function evaluateSsoMapping() {
-    setLocalError(undefined);
-    setSuccessMessage(undefined);
+    clearSecurityMessageState();
 
     if (!evaluationEmailDraft.trim()) {
       setLocalError("Add an email address to evaluate.");
@@ -325,18 +377,21 @@ export function SecuritySettingsScreen() {
       return;
     }
 
+    const email = evaluationEmailDraft.trim();
     const claimValue =
       claimKey === "groups"
         ? splitClaimList(evaluationClaimValueDraft)
         : evaluationClaimValueDraft.trim();
 
-    await evaluateSsoClaims({
-      email: evaluationEmailDraft,
-      claims: {
-        [claimKey]: claimValue
-      }
+    await runSecurityMutation("Evaluate SSO claims", "SSO claim evaluation failed.", async () => {
+      await evaluateSsoClaims({
+        email,
+        claims: {
+          [claimKey]: claimValue
+        }
+      });
+      return "SSO claims were evaluated.";
     });
-    setSuccessMessage("SSO claims were evaluated.");
   }
 
   function sampleDirectorySyncInput(
@@ -371,90 +426,111 @@ export function SecuritySettingsScreen() {
   }
 
   async function runSampleDirectorySync(mode: RunIdentityProviderDirectorySyncInput["mode"]) {
-    setLocalError(undefined);
-    setSuccessMessage(undefined);
-
-    await runIdentityProviderDirectorySync(sampleDirectorySyncInput(mode));
-    setSuccessMessage(
-      mode === "apply" ? "Directory sync was applied." : "Directory sync dry run finished."
+    await runSecurityMutation(
+      mode === "apply" ? "Apply IdP directory sync" : "Dry run IdP directory sync",
+      "IdP directory sync failed.",
+      async () => {
+        await runIdentityProviderDirectorySync(sampleDirectorySyncInput(mode));
+        return mode === "apply"
+          ? "Directory sync was applied."
+          : "Directory sync dry run finished.";
+      }
     );
   }
 
   async function hardenDirectoryReconciliation() {
-    setLocalError(undefined);
-    setSuccessMessage(undefined);
+    clearSecurityMessageState();
 
-    await hardenIdpDirectoryReadiness({
-      providerName: `${ssoForm.provider} SCIM`,
-      staffEmailDomain: securityForm.allowedEmailDomains[0],
-      adminGroup: "northview-admins",
-      organizationUnitId:
-        snapshot.organizationUnits.find((unit) => unit.type === "district" && unit.status === "active")?.id ??
-        defaultOrganizationUnitId
-    });
-    setSuccessMessage("IdP directory reconciliation was hardened for procurement readiness.");
+    if (!securityForm.allowedEmailDomains[0]) {
+      setLocalError("Add an allowed email domain before hardening IdP directory reconciliation.");
+      return;
+    }
+
+    await runSecurityMutation(
+      "Harden IdP directory reconciliation",
+      "IdP directory hardening failed.",
+      async () => {
+        await hardenIdpDirectoryReadiness({
+          providerName: `${ssoForm.provider} SCIM`,
+          staffEmailDomain: securityForm.allowedEmailDomains[0],
+          adminGroup: "northview-admins",
+          organizationUnitId:
+            snapshot.organizationUnits.find((unit) => unit.type === "district" && unit.status === "active")?.id ??
+            defaultOrganizationUnitId
+        });
+        return "IdP directory reconciliation was hardened for procurement readiness.";
+      }
+    );
   }
 
   async function saveDirectorySyncJob() {
-    setLocalError(undefined);
-    setSuccessMessage(undefined);
+    await runSecurityMutation(
+      "Save IdP directory schedule",
+      "IdP directory schedule failed to save.",
+      async () => {
+        const sampleInput = sampleDirectorySyncInput("dry_run");
+        const webhookSecret = idpWebhookSecretDraft.trim();
+        const input: UpsertIdentityProviderDirectorySyncJobInput = {
+          id: latestDirectoryJob?.id,
+          providerName: sampleInput.providerName,
+          adapter: sampleInput.adapter,
+          enabled: true,
+          frequency: "daily",
+          mode: "dry_run",
+          deprovisionMissingUsers: false,
+          webhookEnabled: Boolean(webhookSecret || latestDirectoryJob?.webhookSecretConfigured),
+          webhookSecret: webhookSecret || undefined,
+          sampleUsers: sampleInput.users
+        };
 
-    const sampleInput = sampleDirectorySyncInput("dry_run");
-    const webhookSecret = idpWebhookSecretDraft.trim();
-    const input: UpsertIdentityProviderDirectorySyncJobInput = {
-      id: latestDirectoryJob?.id,
-      providerName: sampleInput.providerName,
-      adapter: sampleInput.adapter,
-      enabled: true,
-      frequency: "daily",
-      mode: "dry_run",
-      deprovisionMissingUsers: false,
-      webhookEnabled: Boolean(webhookSecret || latestDirectoryJob?.webhookSecretConfigured),
-      webhookSecret: webhookSecret || undefined,
-      sampleUsers: sampleInput.users
-    };
-
-    await upsertIdentityProviderDirectorySyncJob(input);
-    setIdpWebhookSecretDraft("");
-    setSuccessMessage("IdP directory schedule was saved.");
+        await upsertIdentityProviderDirectorySyncJob(input);
+        setIdpWebhookSecretDraft("");
+        return "IdP directory schedule was saved.";
+      }
+    );
   }
 
   async function runDirectorySyncJob(trigger: NonNullable<RunIdentityProviderDirectorySyncJobInput["trigger"]>) {
-    setLocalError(undefined);
-    setSuccessMessage(undefined);
+    clearSecurityMessageState();
 
     if (!latestDirectoryJob) {
       setLocalError("Save an IdP directory schedule before running it.");
       return;
     }
 
-    await runIdentityProviderDirectorySyncJob({
-      jobId: latestDirectoryJob.id,
-      trigger
-    });
-    setSuccessMessage(
-      trigger === "scheduled" ? "Scheduled IdP sync was simulated." : "IdP sync job was run."
+    await runSecurityMutation(
+      trigger === "scheduled" ? "Run scheduled IdP sync" : "Run manual IdP sync",
+      "IdP directory sync job failed.",
+      async () => {
+        await runIdentityProviderDirectorySyncJob({
+          jobId: latestDirectoryJob.id,
+          trigger
+        });
+        return trigger === "scheduled"
+          ? "Scheduled IdP sync was simulated."
+          : "IdP sync job was run.";
+      }
     );
   }
 
   async function retryDirectoryEvent() {
-    setLocalError(undefined);
-    setSuccessMessage(undefined);
+    clearSecurityMessageState();
 
     if (!latestRetryableDirectoryEvent) {
       setLocalError("No retryable IdP directory event is waiting.");
       return;
     }
 
-    const result = await retryIdentityProviderDirectoryEvent({
-      eventId: latestRetryableDirectoryEvent.id
+    await runSecurityMutation("Retry IdP directory event", "IdP directory event retry failed.", async () => {
+      const result = await retryIdentityProviderDirectoryEvent({
+        eventId: latestRetryableDirectoryEvent.id
+      });
+      return `IdP event retry finished with status ${formatLabel(result.event.status)}.`;
     });
-    setSuccessMessage(`IdP event retry finished with status ${formatLabel(result.event.status)}.`);
   }
 
   async function saveSecurityPolicy() {
-    setLocalError(undefined);
-    setSuccessMessage(undefined);
+    clearSecurityMessageState();
 
     if (!securityForm.allowedEmailDomains.length) {
       setLocalError("Add at least one allowed email domain.");
@@ -476,12 +552,21 @@ export function SecuritySettingsScreen() {
       return;
     }
 
-    await updateSecurityPolicy(securityForm);
-    setSecurityDraft({});
-    setDomainTextDraft(undefined);
-    setRetentionDraft(undefined);
-    setSuccessMessage("Tenant security policy was saved.");
+    await runSecurityMutation(
+      "Save tenant security policy",
+      "Tenant security policy failed to save.",
+      async () => {
+        await updateSecurityPolicy(securityForm);
+        setSecurityDraft({});
+        setDomainTextDraft(undefined);
+        setRetentionDraft(undefined);
+        return "Tenant security policy was saved.";
+      }
+    );
   }
+
+  const visibleStatusMessage = localError || error || successMessage;
+  const hasVisibleError = Boolean(localError || error);
 
   return (
     <Screen>
@@ -497,11 +582,39 @@ export function SecuritySettingsScreen() {
 
       <EnterpriseStatusBanner />
 
-      {localError ? <Text style={styles.errorText}>{localError}</Text> : null}
-      {successMessage ? (
-        <View style={styles.successBox}>
-          <Text style={styles.successTitle}>Saved</Text>
-          <Text style={styles.successText}>{successMessage}</Text>
+      {visibleStatusMessage ? (
+        <View
+          accessibilityLiveRegion={hasVisibleError ? "assertive" : "polite"}
+          accessibilityRole={hasVisibleError ? "alert" : "summary"}
+          style={[styles.notice, hasVisibleError ? styles.errorNotice : styles.successNotice]}
+        >
+          <View style={styles.noticeHeader}>
+            <Text style={styles.noticeTitle}>
+              {hasVisibleError ? "Security action needs attention" : "Security action completed"}
+            </Text>
+            {failedAction ? <StatusPill label={failedAction.label} tone="warning" /> : null}
+          </View>
+          <Text style={styles.noticeText}>{visibleStatusMessage}</Text>
+          {hasVisibleError ? (
+            <View style={styles.noticeActions}>
+              {failedAction ? (
+                <PrimaryButton
+                  accessibilityLabel={`Retry last security action: ${failedAction.label}`}
+                  label="Retry Last Security Action"
+                  onPress={failedAction.retry}
+                  style={styles.noticeButton}
+                  variant="secondary"
+                />
+              ) : null}
+              <PrimaryButton
+                accessibilityLabel="Refresh security readiness read models"
+                label="Refresh Security Data"
+                onPress={refreshSecurityReadModels}
+                style={styles.noticeButton}
+                variant={failedAction ? "ghost" : "secondary"}
+              />
+            </View>
+          ) : null}
         </View>
       ) : null}
 
@@ -568,6 +681,7 @@ export function SecuritySettingsScreen() {
           </View>
         ))}
         <PrimaryButton
+          accessibilityLabel="Harden staff SSO readiness"
           label={isSaving ? "Hardening..." : "Harden Staff SSO"}
           variant="secondary"
           disabled={isSaving}
@@ -592,6 +706,7 @@ export function SecuritySettingsScreen() {
             {ssoProviders.map((provider) => (
               <SelectChip
                 key={provider}
+                accessibilityLabel={`Security SSO provider option ${provider}`}
                 label={provider}
                 selected={ssoForm.provider === provider}
                 onPress={() => setSsoDraft((draft) => ({ ...draft, provider }))}
@@ -606,6 +721,7 @@ export function SecuritySettingsScreen() {
             {integrationStatuses.map((status) => (
               <SelectChip
                 key={status}
+                accessibilityLabel={`Security SSO status option ${formatLabel(status)}`}
                 label={formatLabel(status)}
                 selected={ssoForm.status === status}
                 onPress={() => setSsoDraft((draft) => ({ ...draft, status }))}
@@ -620,6 +736,7 @@ export function SecuritySettingsScreen() {
             <Text style={styles.rowMeta}>Applies to owners, admins, leads, and teachers.</Text>
           </View>
           <Switch
+            accessibilityLabel="Require SSO for staff"
             value={ssoForm.enforcedForStaff}
             onValueChange={(enforcedForStaff) =>
               setSsoDraft((draft) => ({ ...draft, enforcedForStaff }))
@@ -635,6 +752,7 @@ export function SecuritySettingsScreen() {
             <Text style={styles.rowMeta}>Can stay off during staged classroom rollout.</Text>
           </View>
           <Switch
+            accessibilityLabel="Require SSO for students"
             value={ssoForm.enforcedForStudents}
             onValueChange={(enforcedForStudents) =>
               setSsoDraft((draft) => ({ ...draft, enforcedForStudents }))
@@ -645,6 +763,7 @@ export function SecuritySettingsScreen() {
         </View>
 
         <PrimaryButton
+          accessibilityLabel="Save SSO settings"
           label={isSaving ? "Saving..." : "Save SSO"}
           disabled={isSaving}
           onPress={() => void saveSso()}
@@ -679,6 +798,7 @@ export function SecuritySettingsScreen() {
             {ssoMatchTypes.map((matchType) => (
               <SelectChip
                 key={matchType}
+                accessibilityLabel={`SSO claim match type option ${formatLabel(matchType)}`}
                 label={formatLabel(matchType)}
                 selected={ssoMappingForm.matchType === matchType}
                 onPress={() =>
@@ -698,6 +818,7 @@ export function SecuritySettingsScreen() {
           <View style={styles.field}>
             <Text style={styles.label}>Claim Key</Text>
             <TextInput
+              accessibilityLabel="SSO claim mapping key"
               value={ssoMappingForm.claimKey ?? ""}
               onChangeText={(claimKey) =>
                 setSsoMappingDraft((draft) => ({ ...draft, claimKey }))
@@ -713,6 +834,7 @@ export function SecuritySettingsScreen() {
         <View style={styles.field}>
           <Text style={styles.label}>Match Value</Text>
           <TextInput
+            accessibilityLabel="SSO claim mapping match value"
             value={ssoMappingForm.matchValue}
             onChangeText={(matchValue) =>
               setSsoMappingDraft((draft) => ({ ...draft, matchValue }))
@@ -730,6 +852,7 @@ export function SecuritySettingsScreen() {
             {ssoMappingRoles.map((role) => (
               <SelectChip
                 key={role}
+                accessibilityLabel={`SSO claim role option ${formatLabel(role)}`}
                 label={formatLabel(role)}
                 selected={ssoMappingForm.assignedRoles.includes(role)}
                 onPress={() => toggleSsoMappingRole(role)}
@@ -744,6 +867,7 @@ export function SecuritySettingsScreen() {
             {snapshot.organizationUnits.slice(0, 4).map((unit) => (
               <SelectChip
                 key={unit.id}
+                accessibilityLabel={`SSO claim organization unit option ${unit.name}`}
                 label={unit.name}
                 selected={ssoMappingForm.organizationUnitId === unit.id}
                 onPress={() =>
@@ -763,6 +887,7 @@ export function SecuritySettingsScreen() {
             <Text style={styles.rowMeta}>Required before any SSO mapping can assign Student.</Text>
           </View>
           <Switch
+            accessibilityLabel="Allow student role mapping"
             value={Boolean(ssoMappingForm.allowStudentAccess)}
             onValueChange={(allowStudentAccess) =>
               setSsoMappingDraft((draft) => ({ ...draft, allowStudentAccess }))
@@ -773,6 +898,7 @@ export function SecuritySettingsScreen() {
         </View>
 
         <PrimaryButton
+          accessibilityLabel="Save SSO claim mapping"
           label={isSaving ? "Saving..." : "Save Mapping"}
           disabled={isSaving}
           onPress={() => void saveSsoMapping()}
@@ -783,6 +909,7 @@ export function SecuritySettingsScreen() {
         <View style={styles.field}>
           <Text style={styles.label}>Evaluate Sample Claims</Text>
           <TextInput
+            accessibilityLabel="SSO evaluation email"
             value={evaluationEmailDraft}
             onChangeText={setEvaluationEmailDraft}
             placeholder="teacher@northview.edu"
@@ -793,6 +920,7 @@ export function SecuritySettingsScreen() {
           />
           <View style={styles.inlineFields}>
             <TextInput
+              accessibilityLabel="SSO evaluation claim key"
               value={evaluationClaimKeyDraft}
               onChangeText={setEvaluationClaimKeyDraft}
               placeholder="groups"
@@ -801,6 +929,7 @@ export function SecuritySettingsScreen() {
               style={[styles.input, styles.inlineInput]}
             />
             <TextInput
+              accessibilityLabel="SSO evaluation claim value"
               value={evaluationClaimValueDraft}
               onChangeText={setEvaluationClaimValueDraft}
               placeholder="northview-admins"
@@ -810,6 +939,7 @@ export function SecuritySettingsScreen() {
             />
           </View>
           <PrimaryButton
+            accessibilityLabel="Evaluate SSO claims"
             label={isSaving ? "Evaluating..." : "Evaluate Claims"}
             disabled={isSaving}
             onPress={() => void evaluateSsoMapping()}
@@ -918,6 +1048,7 @@ export function SecuritySettingsScreen() {
           </View>
         ))}
         <PrimaryButton
+          accessibilityLabel="Harden IdP directory reconciliation"
           label={isSaving ? "Reconciling..." : "Harden IdP Directory"}
           variant="secondary"
           disabled={isSaving}
@@ -1042,6 +1173,8 @@ export function SecuritySettingsScreen() {
         <View style={styles.field}>
           <Text style={styles.label}>Webhook Signing Secret</Text>
           <TextInput
+            accessibilityLabel="IdP webhook signing secret"
+            accessibilityHint="Leave blank to keep the existing configured webhook secret."
             value={idpWebhookSecretDraft}
             onChangeText={setIdpWebhookSecretDraft}
             placeholder={
@@ -1058,12 +1191,14 @@ export function SecuritySettingsScreen() {
 
         <View style={styles.buttonRow}>
           <PrimaryButton
+            accessibilityLabel="Save IdP directory schedule"
             label={isSaving ? "Saving..." : "Save Schedule"}
             disabled={isSaving}
             onPress={() => void saveDirectorySyncJob()}
             style={styles.flexButton}
           />
           <PrimaryButton
+            accessibilityLabel="Run scheduled IdP directory sync"
             label={isSaving ? "Running..." : "Run Scheduled"}
             variant="secondary"
             disabled={isSaving || !latestDirectoryJob}
@@ -1073,6 +1208,7 @@ export function SecuritySettingsScreen() {
         </View>
 
         <PrimaryButton
+          accessibilityLabel="Retry latest IdP directory event"
           label={isSaving ? "Retrying..." : "Retry Latest Event"}
           variant="secondary"
           disabled={isSaving || !latestRetryableDirectoryEvent}
@@ -1081,12 +1217,14 @@ export function SecuritySettingsScreen() {
 
         <View style={styles.buttonRow}>
           <PrimaryButton
+            accessibilityLabel="Dry run IdP directory sync"
             label={isSaving ? "Running..." : "Dry Run"}
             disabled={isSaving}
             onPress={() => void runSampleDirectorySync("dry_run")}
             style={styles.flexButton}
           />
           <PrimaryButton
+            accessibilityLabel="Apply IdP directory sync"
             label={isSaving ? "Applying..." : "Apply Sync"}
             disabled={isSaving}
             onPress={() => void runSampleDirectorySync("apply")}
@@ -1101,6 +1239,8 @@ export function SecuritySettingsScreen() {
         <View style={styles.field}>
           <Text style={styles.label}>Allowed Email Domains</Text>
           <TextInput
+            accessibilityLabel="Security allowed email domains"
+            accessibilityHint="Comma or newline separated domains allowed to access this tenant."
             value={domainText}
             onChangeText={setDomainTextDraft}
             placeholder="northview.edu, district.edu"
@@ -1117,6 +1257,7 @@ export function SecuritySettingsScreen() {
             <Text style={styles.rowMeta}>School-wide templates require curriculum review.</Text>
           </View>
           <Switch
+            accessibilityLabel="Require approval before sharing"
             value={securityForm.requireApprovalBeforeSharing}
             onValueChange={(requireApprovalBeforeSharing) =>
               setSecurityDraft((draft) => ({
@@ -1137,6 +1278,7 @@ export function SecuritySettingsScreen() {
             <Text style={styles.rowMeta}>Students can open assigned resources in Student Mode.</Text>
           </View>
           <Switch
+            accessibilityLabel="Allow student self access"
             value={securityForm.allowStudentSelfAccess}
             onValueChange={(allowStudentSelfAccess) =>
               setSecurityDraft((draft) => ({ ...draft, allowStudentSelfAccess }))
@@ -1152,6 +1294,7 @@ export function SecuritySettingsScreen() {
             {templateVisibilityOptions.map((visibility) => (
               <SelectChip
                 key={visibility}
+                accessibilityLabel={`Default template visibility option ${visibility}`}
                 label={visibility}
                 selected={securityForm.defaultTemplateVisibility === visibility}
                 onPress={() =>
@@ -1168,6 +1311,7 @@ export function SecuritySettingsScreen() {
         <View style={styles.field}>
           <Text style={styles.label}>Data Retention Days</Text>
           <TextInput
+            accessibilityLabel="Security data retention days"
             value={retentionText}
             onChangeText={setRetentionDraft}
             placeholder="365"
@@ -1183,6 +1327,7 @@ export function SecuritySettingsScreen() {
             <Text style={styles.rowMeta}>Retention apply runs preserve governance evidence.</Text>
           </View>
           <Switch
+            accessibilityLabel="Enable legal hold"
             value={securityForm.legalHoldEnabled}
             onValueChange={(legalHoldEnabled) =>
               setSecurityDraft((draft) => ({ ...draft, legalHoldEnabled }))
@@ -1195,6 +1340,7 @@ export function SecuritySettingsScreen() {
         <View style={styles.field}>
           <Text style={styles.label}>Legal Hold Reason</Text>
           <TextInput
+            accessibilityLabel="Security legal hold reason"
             value={securityForm.legalHoldReason ?? ""}
             onChangeText={(legalHoldReason) =>
               setSecurityDraft((draft) => ({ ...draft, legalHoldReason }))
@@ -1207,6 +1353,7 @@ export function SecuritySettingsScreen() {
         </View>
 
         <PrimaryButton
+          accessibilityLabel="Save tenant security policy"
           label={isSaving ? "Saving..." : "Save Security Policy"}
           disabled={isSaving}
           onPress={() => void saveSecurityPolicy()}
@@ -1403,14 +1550,28 @@ const styles = StyleSheet.create({
   },
   body: { ...typography.body, color: colors.text },
   errorText: { ...typography.label, color: colors.danger },
-  successBox: {
-    gap: 2,
+  notice: {
+    gap: spacing.sm,
     borderWidth: 1,
-    borderColor: "#bde5c8",
     borderRadius: 8,
-    backgroundColor: "#eaf7ed",
     padding: spacing.md
   },
-  successTitle: { ...typography.label, color: colors.success },
-  successText: { ...typography.caption, color: colors.textMuted }
+  errorNotice: {
+    borderColor: colors.danger,
+    backgroundColor: colors.dangerSoft
+  },
+  successNotice: {
+    borderColor: colors.success,
+    backgroundColor: "#eaf7ed"
+  },
+  noticeHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: spacing.sm
+  },
+  noticeTitle: { ...typography.label, color: colors.text },
+  noticeText: { ...typography.body, color: colors.text },
+  noticeActions: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
+  noticeButton: { minWidth: 200 }
 });

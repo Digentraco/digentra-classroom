@@ -28,6 +28,12 @@ const expectedRosterEndpoints = [
   "/api/enterprise/audit-log",
   "/api/enterprise/snapshot"
 ];
+const expectedSecuritySettingsEndpoints = [
+  "/api/enterprise/audit-log",
+  "/api/enterprise/security/idp-directory-readiness",
+  "/api/enterprise/security/sso-readiness",
+  "/api/enterprise/snapshot"
+];
 const expectedImplementationEndpoints = [
   "/api/enterprise/audit-log",
   "/api/enterprise/implementation-readiness",
@@ -355,6 +361,21 @@ async function main() {
         ],
         url: `${web.origin}/roster?qa=enterprise-ui-read-model-smoke`,
         viewport: { width: 1440, height: 1200 }
+      },
+      {
+        expectedEndpoints: expectedSecuritySettingsEndpoints,
+        name: "desktop-security-settings",
+        screenshotPath: path.join(artifactDir, "enterprise-ui-read-model-security-settings-desktop.png"),
+        textAssertions: [
+          "Security Settings",
+          "Security Enforcement Readiness",
+          "Single Sign-On",
+          "SSO Claim Mapping",
+          "IdP Directory Sync",
+          "Tenant Security Policy"
+        ],
+        url: `${web.origin}/security?qa=enterprise-ui-read-model-smoke`,
+        viewport: { width: 1440, height: 1300 }
       },
       {
         expectedEndpoints: expectedImplementationEndpoints,

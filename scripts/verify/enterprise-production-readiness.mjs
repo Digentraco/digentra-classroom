@@ -47,6 +47,12 @@ const baseChecks = [
     title: "Roster Management UI recovery, idempotent import, and screenshot coverage"
   },
   {
+    command: ["run", "verify:enterprise-security-settings-ui"],
+    name: "enterprise-security-settings-ui",
+    required: true,
+    title: "Security Settings UI recovery, identity controls, and screenshot coverage"
+  },
+  {
     command: ["run", "verify:enterprise-district-launch-ui"],
     name: "enterprise-district-launch-ui",
     required: true,
