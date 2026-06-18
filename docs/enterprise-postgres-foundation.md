@@ -458,6 +458,16 @@ order, and failed-event error evidence through
 `enterprise_webhook_events_failed_error_check`; the
 `webhook-event-integrity-postgres` live gate proves malformed webhook rows are
 rejected inside a rollback-only PostgreSQL verification transaction.
+Migration `036_validate_policy_decision_integrity.sql` validates policy decision
+audit identity, non-empty reason evidence, context object shape, effect/severity
+mapping, and effect-to-context consistency through
+`enterprise_policy_decisions_identity_present_check`,
+`enterprise_policy_decisions_json_evidence_check`,
+`enterprise_policy_decisions_effect_severity_check`, and
+`enterprise_policy_decisions_effect_context_check`; the
+`policy-decision-integrity-postgres` live gate proves malformed authorization
+decision rows are rejected inside a rollback-only PostgreSQL verification
+transaction.
 
 FAL production calls should prefer queue submission, status polling, results,
 and webhooks rather than exposing direct model calls to the frontend.

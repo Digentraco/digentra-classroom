@@ -33,6 +33,7 @@ const requiredFiles = [
   "server/db/migrations/033_backfill_media_asset_checksum_integrity.sql",
   "server/db/migrations/034_validate_media_asset_integrity.sql",
   "server/db/migrations/035_validate_webhook_event_integrity.sql",
+  "server/db/migrations/036_validate_policy_decision_integrity.sql",
   "server/db/production-role-bootstrap.sql",
   "server/db/databaseReadiness.ts",
   "server/db/databaseReadiness.test.ts",
@@ -267,6 +268,7 @@ const sourceContracts = [
           "api-idempotency-request-hash-contract",
           "outbox-dispatch-state-contract",
           "webhook-event-integrity-contract",
+          "policy-decision-integrity-contract",
           "ai-provider-credential-integrity-contract",
           "ai-budget-ledger-integrity-contract",
           "ai-generation-job-integrity-contract",
@@ -302,6 +304,7 @@ const sourceContracts = [
           "api-idempotency-request-hash-postgres",
           "outbox-dispatch-state-postgres",
           "webhook-event-integrity-postgres",
+          "policy-decision-integrity-postgres",
           "ai-provider-credential-integrity-postgres",
           "ai-budget-ledger-integrity-postgres",
           "ai-generation-job-integrity-postgres",
@@ -560,7 +563,7 @@ async function main() {
   }
 
   const migrationFiles = await listMigrationFiles();
-  const expectedLatestMigration = "035_validate_webhook_event_integrity.sql";
+  const expectedLatestMigration = "036_validate_policy_decision_integrity.sql";
   const migrationNumbers = migrationFiles.map((file) => Number(file.slice(0, 3)));
   const missingMigrationNumbers = Array.from(
     { length: Math.max(...migrationNumbers, 0) },
@@ -571,7 +574,7 @@ async function main() {
     results,
     "database-migration-sequence-complete",
     "Database migrations are sequential through the latest enterprise data-plane gate",
-      migrationFiles.length >= 35 &&
+      migrationFiles.length >= 36 &&
       migrationFiles.at(-1) === expectedLatestMigration &&
       missingMigrationNumbers.length === 0,
     {

@@ -147,6 +147,12 @@ const enterprisePostgresGovernanceWritesPath = path.join(
   "enterprise",
   "enterprisePostgresGovernanceWrites.ts"
 );
+const enterprisePolicyDecisionPath = path.join(
+  rootDir,
+  "server",
+  "enterprise",
+  "enterprisePolicyDecision.ts"
+);
 const enterpriseAiMediaStorageSmokePath = path.join(
   rootDir,
   "scripts",
@@ -244,6 +250,7 @@ const databaseOperationsRunbook = {
       "api-idempotency-request-hash-postgres",
       "outbox-dispatch-state-postgres",
       "webhook-event-integrity-postgres",
+      "policy-decision-integrity-postgres",
       "ai-provider-credential-integrity-postgres",
       "ai-budget-ledger-integrity-postgres",
       "ai-generation-job-integrity-postgres",
@@ -1723,6 +1730,120 @@ async function checkWebhookEventIntegrityContract(
   });
 }
 
+async function checkPolicyDecisionIntegrityContract(
+  migrations: MigrationFile[]
+): Promise<ReadinessCheck> {
+  const migrationNames = migrations.map((migration) => migration.name);
+  const combinedMigrationSql = migrations.map((migration) => migration.upSql).join("\n");
+  const [
+    policyDecisionSource,
+    governanceMirrorSource,
+    deploymentDocSource,
+    postgresFoundationSource
+  ] =
+    await Promise.all([
+      fs.readFile(enterprisePolicyDecisionPath, "utf8"),
+      fs.readFile(enterprisePostgresGovernanceWritesPath, "utf8"),
+      fs.readFile(deploymentDocPath, "utf8"),
+      fs.readFile(enterprisePostgresFoundationPath, "utf8")
+    ]);
+  const requiredMigrationNames = [
+    "001_enterprise_foundation.sql",
+    "004_governance_operations_external_keys.sql",
+    "036_validate_policy_decision_integrity.sql"
+  ];
+  const requiredMigrationFragments = [
+    "enterprise_policy_decisions_identity_present_check",
+    "external_key IS NOT NULL",
+    "btrim(external_key) <> ''",
+    "btrim(action) <> ''",
+    "enterprise_policy_decisions_json_evidence_check",
+    "jsonb_typeof(reasons) = 'array'",
+    "jsonb_array_length(reasons) > 0",
+    "jsonb_typeof(context) = 'object'",
+    "context ? 'allowed'",
+    "context ? 'requiresApproval'",
+    "context ? 'legacyId'",
+    "enterprise_policy_decisions_effect_severity_check",
+    "effect = 'allow'",
+    "severity = 'info'",
+    "effect = 'require_approval'",
+    "severity = 'warning'",
+    "effect = 'block'",
+    "severity = 'critical'",
+    "enterprise_policy_decisions_effect_context_check",
+    "context->>'allowed' = 'true'",
+    "context->>'requiresApproval' = 'true'",
+    "VALIDATE CONSTRAINT enterprise_policy_decisions_effect_context_check"
+  ];
+  const requiredPolicyDecisionFragments = [
+    "allowed: effect === \"allow\"",
+    "requiresApproval: effect === \"require_approval\"",
+    "reasons: effects.length",
+    "\"Policy check passed.\""
+  ];
+  const requiredGovernanceMirrorFragments = [
+    "INSERT INTO enterprise_policy_decisions",
+    "id, tenant_id, external_key, actor_user_id, action, effect, severity",
+    "policyDecisionSeverity",
+    "decision.effect === \"block\"",
+    "decision.requiresApproval",
+    "json(decision.reasons ?? [])",
+    "allowed: decision.allowed",
+    "requiresApproval: decision.requiresApproval",
+    "legacyId: decision.id"
+  ];
+  const requiredDocFragments = [
+    "enterprise_policy_decisions_effect_context_check",
+    "policy-decision-integrity-postgres",
+    "enterprise_policy_decisions_json_evidence_check"
+  ];
+  const missingMigrationNames = requiredMigrationNames.filter(
+    (name) => !migrationNames.includes(name)
+  );
+  const missingMigrationFragments = requiredMigrationFragments.filter(
+    (fragment) => !combinedMigrationSql.includes(fragment)
+  );
+  const missingPolicyDecisionFragments = requiredPolicyDecisionFragments.filter(
+    (fragment) => !policyDecisionSource.includes(fragment)
+  );
+  const missingGovernanceMirrorFragments = requiredGovernanceMirrorFragments.filter(
+    (fragment) => !governanceMirrorSource.includes(fragment)
+  );
+  const missingDocFragments = requiredDocFragments.filter(
+    (fragment) =>
+      !deploymentDocSource.includes(fragment) && !postgresFoundationSource.includes(fragment)
+  );
+
+  if (
+    missingMigrationNames.length ||
+    missingMigrationFragments.length ||
+    missingPolicyDecisionFragments.length ||
+    missingGovernanceMirrorFragments.length ||
+    missingDocFragments.length
+  ) {
+    return failed("policy-decision-integrity-contract", {
+      missingDocFragments,
+      missingGovernanceMirrorFragments,
+      missingMigrationFragments,
+      missingMigrationNames,
+      missingPolicyDecisionFragments
+    });
+  }
+
+  return passed("policy-decision-integrity-contract", {
+    constraints: [
+      "enterprise_policy_decisions_identity_present_check",
+      "enterprise_policy_decisions_json_evidence_check",
+      "enterprise_policy_decisions_effect_severity_check",
+      "enterprise_policy_decisions_effect_context_check"
+    ],
+    liveGate: "policy-decision-integrity-postgres",
+    migration: "036_validate_policy_decision_integrity.sql",
+    table: "enterprise_policy_decisions"
+  });
+}
+
 async function checkAiProviderCredentialIntegrityContract(
   migrations: MigrationFile[]
 ): Promise<ReadinessCheck> {
@@ -2383,6 +2504,7 @@ export async function buildStaticDatabaseReadiness(): Promise<StaticDatabaseRead
       await checkApiIdempotencyRequestHashContract(migrations),
       await checkOutboxDispatchStateContract(migrations),
       await checkWebhookEventIntegrityContract(migrations),
+      await checkPolicyDecisionIntegrityContract(migrations),
       await checkAiProviderCredentialIntegrityContract(migrations),
       await checkAiBudgetLedgerIntegrityContract(migrations),
       await checkAiGenerationJobIntegrityContract(migrations),
@@ -5044,6 +5166,304 @@ async function checkWebhookEventIntegrityPostgres(): Promise<ReadinessCheck> {
   });
 }
 
+const policyDecisionIntegrityConstraintNames = [
+  "enterprise_policy_decisions_identity_present_check",
+  "enterprise_policy_decisions_json_evidence_check",
+  "enterprise_policy_decisions_effect_severity_check",
+  "enterprise_policy_decisions_effect_context_check"
+] as const;
+
+async function expectPolicyDecisionInvalidStateBlocked(input: {
+  action: string;
+  client: PoolClient;
+  context: unknown;
+  effect: "allow" | "block" | "require_approval";
+  externalKey: string | null;
+  name: string;
+  reasons: unknown;
+  severity: "critical" | "info" | "warning";
+  tenantId: string;
+}): Promise<{ blocked: boolean; error?: string; name: string }> {
+  const savepoint = `policy_decision_invalid_${input.name}`;
+  await input.client.query(`SAVEPOINT ${savepoint}`);
+
+  try {
+    await input.client.query(
+      `
+        INSERT INTO enterprise_policy_decisions (
+          id, tenant_id, external_key, action, effect, severity, reasons,
+          context, created_at
+        )
+        VALUES (
+          $1, $2, $3, $4, $5, $6, $7::JSONB,
+          $8::JSONB, now()
+        )
+      `,
+      [
+        randomUuid(),
+        input.tenantId,
+        input.externalKey,
+        input.action,
+        input.effect,
+        input.severity,
+        JSON.stringify(input.reasons),
+        JSON.stringify(input.context)
+      ]
+    );
+    await input.client.query(`ROLLBACK TO SAVEPOINT ${savepoint}`);
+
+    return { blocked: false, name: input.name };
+  } catch (error) {
+    const postgresErrorCode =
+      typeof error === "object" && error !== null && "code" in error
+        ? (error as { code?: string }).code
+        : undefined;
+    await input.client.query(`ROLLBACK TO SAVEPOINT ${savepoint}`);
+
+    return {
+      blocked: postgresErrorCode === "23514",
+      error: error instanceof Error ? error.message : String(error),
+      name: input.name
+    };
+  } finally {
+    await input.client.query(`RELEASE SAVEPOINT ${savepoint}`).catch(() => undefined);
+  }
+}
+
+async function checkPolicyDecisionIntegrityPostgres(): Promise<ReadinessCheck> {
+  return withPostgresClient(async (client) => {
+    await client.query("BEGIN");
+
+    try {
+      const result = await client.query<{
+        constraint_name: string;
+        constraint_type: string;
+        definition: string;
+        validated: boolean;
+      }>(
+        `
+          SELECT
+            con.conname AS constraint_name,
+            con.contype AS constraint_type,
+            pg_get_constraintdef(con.oid) AS definition,
+            con.convalidated AS validated
+          FROM pg_constraint con
+          JOIN pg_class rel ON rel.oid = con.conrelid
+          JOIN pg_namespace nsp ON nsp.oid = rel.relnamespace
+          WHERE nsp.nspname = 'public'
+            AND rel.relname = 'enterprise_policy_decisions'
+            AND con.conname = ANY($1::TEXT[])
+          ORDER BY con.conname
+        `,
+        [policyDecisionIntegrityConstraintNames]
+      );
+      const rowsByName = new Map(result.rows.map((row) => [row.constraint_name, row]));
+      const missingConstraints = policyDecisionIntegrityConstraintNames.filter(
+        (name) => !rowsByName.has(name)
+      );
+      const unvalidatedConstraints = result.rows
+        .filter((row) => row.constraint_type !== "c" || !row.validated)
+        .map((row) => ({
+          constraintName: row.constraint_name,
+          constraintType: row.constraint_type,
+          validated: row.validated
+        }));
+      const missingDefinitionFragments = [
+        {
+          constraintName: "enterprise_policy_decisions_identity_present_check",
+          fragment: "btrim(action)"
+        },
+        {
+          constraintName: "enterprise_policy_decisions_json_evidence_check",
+          fragment: "jsonb_array_length(reasons) > 0"
+        },
+        {
+          constraintName: "enterprise_policy_decisions_effect_severity_check",
+          fragment: "severity = 'critical'"
+        },
+        {
+          constraintName: "enterprise_policy_decisions_effect_context_check",
+          fragment: "(context ->> 'requiresApproval'::text) = 'true'::text"
+        }
+      ].filter((requirement) => {
+        const row = rowsByName.get(requirement.constraintName);
+
+        return !row?.definition.includes(requirement.fragment);
+      });
+
+      if (
+        missingConstraints.length ||
+        unvalidatedConstraints.length ||
+        missingDefinitionFragments.length
+      ) {
+        return failed("policy-decision-integrity-postgres", {
+          missingConstraints,
+          missingDefinitionFragments,
+          unvalidatedConstraints
+        });
+      }
+
+      const tenant = await readVerificationTenant(client);
+
+      if (!tenant) {
+        return failed("policy-decision-integrity-postgres", {
+          reason: "No enterprise tenant was available after state import."
+        });
+      }
+
+      const validContext = (legacyId: string) => ({
+        allowed: true,
+        entityType: "resource",
+        legacyId,
+        requiresApproval: false,
+        ruleIds: []
+      });
+      const baseExternalKey = `policy_decision_verification_${randomUUID()}`;
+      const baseInvalidDecisionInput = {
+        action: "assignment.create",
+        context: validContext(baseExternalKey),
+        effect: "allow" as const,
+        externalKey: baseExternalKey,
+        reasons: ["Policy check passed."],
+        severity: "info" as const,
+        tenantId: tenant.id
+      };
+      const invalidCaseInputs: Omit<
+        Parameters<typeof expectPolicyDecisionInvalidStateBlocked>[0],
+        "client"
+      >[] = [
+        {
+          ...baseInvalidDecisionInput,
+          externalKey: null,
+          name: "missing_external_key"
+        },
+        {
+          ...baseInvalidDecisionInput,
+          externalKey: "   ",
+          name: "blank_external_key"
+        },
+        {
+          ...baseInvalidDecisionInput,
+          action: "   ",
+          name: "blank_action"
+        },
+        {
+          ...baseInvalidDecisionInput,
+          name: "reasons_not_array",
+          reasons: {}
+        },
+        {
+          ...baseInvalidDecisionInput,
+          name: "empty_reasons",
+          reasons: []
+        },
+        {
+          ...baseInvalidDecisionInput,
+          context: [],
+          name: "context_not_object"
+        },
+        {
+          ...baseInvalidDecisionInput,
+          context: {
+            allowed: true,
+            legacyId: baseExternalKey,
+            ruleIds: []
+          },
+          name: "context_missing_requires_approval"
+        },
+        {
+          ...baseInvalidDecisionInput,
+          name: "allow_warning_severity",
+          severity: "warning"
+        },
+        {
+          ...baseInvalidDecisionInput,
+          effect: "require_approval",
+          name: "approval_non_warning_severity",
+          severity: "critical"
+        },
+        {
+          ...baseInvalidDecisionInput,
+          effect: "block",
+          name: "block_info_severity",
+          severity: "info"
+        },
+        {
+          ...baseInvalidDecisionInput,
+          context: {
+            allowed: false,
+            entityType: "resource",
+            legacyId: baseExternalKey,
+            requiresApproval: false,
+            ruleIds: []
+          },
+          name: "allow_context_denied"
+        },
+        {
+          ...baseInvalidDecisionInput,
+          context: {
+            allowed: false,
+            entityType: "resource",
+            legacyId: baseExternalKey,
+            requiresApproval: false,
+            ruleIds: []
+          },
+          effect: "require_approval",
+          name: "approval_context_not_requires",
+          severity: "warning"
+        },
+        {
+          ...baseInvalidDecisionInput,
+          context: {
+            allowed: true,
+            entityType: "resource",
+            legacyId: baseExternalKey,
+            requiresApproval: false,
+            ruleIds: []
+          },
+          effect: "block",
+          name: "block_context_allowed",
+          severity: "critical"
+        }
+      ];
+      const invalidCases: Awaited<
+        ReturnType<typeof expectPolicyDecisionInvalidStateBlocked>
+      >[] = [];
+
+      for (const invalidCaseInput of invalidCaseInputs) {
+        invalidCases.push(
+          await expectPolicyDecisionInvalidStateBlocked({
+            ...invalidCaseInput,
+            client
+          })
+        );
+      }
+      const unblockedInvalidCases = invalidCases.filter((invalidCase) => !invalidCase.blocked);
+
+      if (unblockedInvalidCases.length) {
+        return failed("policy-decision-integrity-postgres", {
+          invalidCases
+        });
+      }
+
+      return passed("policy-decision-integrity-postgres", {
+        constraints: [...policyDecisionIntegrityConstraintNames],
+        convalidated: true,
+        invalidCasesBlocked: invalidCases.map((invalidCase) => invalidCase.name),
+        rollbackOnly: true,
+        table: "enterprise_policy_decisions",
+        tenantExternalKey: tenant.external_key
+      });
+    } catch (error) {
+      return failed("policy-decision-integrity-postgres", {
+        error: error instanceof Error ? error.message : String(error)
+      });
+    } finally {
+      await client.query("ROLLBACK").catch(() => undefined);
+    }
+  });
+}
+
 const aiProviderCredentialIntegrityConstraintNames = [
   "enterprise_ai_provider_credentials_secret_ref_present",
   "enterprise_ai_provider_credentials_encrypted_hash_check",
@@ -6632,6 +7052,7 @@ async function buildLiveDatabaseReadiness(
       checks.push(await checkApiIdempotencyRequestHashPostgres());
       checks.push(await checkOutboxDispatchStatePostgres());
       checks.push(await checkWebhookEventIntegrityPostgres());
+      checks.push(await checkPolicyDecisionIntegrityPostgres());
       checks.push(await checkAiProviderCredentialIntegrityPostgres());
       checks.push(await checkAiBudgetLedgerIntegrityPostgres());
       checks.push(await checkAiGenerationJobIntegrityPostgres());

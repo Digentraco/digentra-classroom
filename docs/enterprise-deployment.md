@@ -67,6 +67,15 @@ PostgreSQL as the authoritative system of record.
   `enterprise_webhook_events_failed_error_check`; the
   `webhook-event-integrity-postgres` live gate proves malformed webhook replay
   ledger rows are rejected before promotion.
+- Policy decision ledgers must keep non-empty action and external audit identity,
+  non-empty reason evidence, object context, and consistent effect/severity and
+  allow/approval context semantics. Migration
+  `036_validate_policy_decision_integrity.sql` validates
+  `enterprise_policy_decisions_identity_present_check`,
+  `enterprise_policy_decisions_json_evidence_check`, and
+  `enterprise_policy_decisions_effect_context_check`; the
+  `policy-decision-integrity-postgres` live gate proves malformed authorization
+  decision rows are rejected before promotion.
 - AI job webhook URLs and AI outbox webhook delivery must pass the backend
   outbound integration allowlist. Production uses DNS-only
   `ENTERPRISE_INTEGRATION_ALLOWED_HOSTS`, rejects local/IP literal/non-HTTPS
