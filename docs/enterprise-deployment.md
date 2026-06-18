@@ -92,6 +92,9 @@ Production deployments must satisfy `.env.production.example`:
 - `AI_PROVIDER_FAILOVER_ENABLED=true`
 - `AI_PROVIDER_FAILOVER_MAX_ATTEMPTS` is a positive integer and should stay low
   enough to avoid cascading provider spend during incidents
+- `LAUNCH_SLA_MONITOR_TIMEOUT_MS` is a positive integer that caps the
+  server-side launch SLA monitor before it writes a failed digest and returns
+  service unavailable
 - `ENTERPRISE_INTEGRATION_ALLOWED_HOSTS` contains only approved DNS hostnames or
   wildcard DNS suffixes for outbound webhook integrations
 - `ENTERPRISE_AI_OUTBOX_WEBHOOK_URL` is an HTTPS URL whose host is included in

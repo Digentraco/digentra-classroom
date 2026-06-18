@@ -2888,7 +2888,7 @@ export interface LaunchWorkOrderSlaReviewResult {
 
 export type LaunchSlaMonitorTrigger = "manual" | "scheduled";
 
-export type LaunchSlaMonitorStatus = "completed" | "skipped";
+export type LaunchSlaMonitorStatus = "completed" | "skipped" | "failed";
 
 export interface LaunchSlaMonitorDigest {
   id: string;
@@ -2907,6 +2907,9 @@ export interface LaunchSlaMonitorDigest {
   workOrderIds: string[];
   note?: string;
   recommendedActions: string[];
+  runtimeMs?: number;
+  timeoutMs?: number;
+  failureReason?: string;
   createdAt: string;
 }
 

@@ -121,6 +121,8 @@ const docRequiredTokens = [
   "cross-tenant denial UX, expired-session auth handoff, and long-running cancellation",
   "Web SSO handoff tenant audit timeout tuning",
   "production SSO provider handoff, tenant switch audit trail, and launch timeout policy tuning",
+  "Backend launch SLA monitor timeout enforcement",
+  "server-side launch SLA monitor timeout, failed digest evidence, and 503 route handling",
   "Web district launch queue hardening",
   "Web compliance policy remediation queue",
   "Web admin command center hardening",

@@ -9,6 +9,7 @@ import {
   updateEnterpriseIncident,
   updateCustomerSuccessMilestone
 } from "../enterprise/enterpriseRepository";
+import { EnterpriseRepositoryError } from "../enterprise/enterpriseErrors";
 import { getEnterpriseActorWithPermission } from "../enterprise/authorization";
 import { registerEnterpriseLaunchOperationsRoutes } from "./enterpriseLaunchOperationsRoutes";
 
@@ -30,7 +31,10 @@ const authMocks = vi.hoisted(() => ({
 }));
 
 vi.mock("../enterprise/enterpriseRepository", () => repositoryMocks);
-vi.mock("../enterprise/authorization", () => authMocks);
+vi.mock("../enterprise/authorization", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../enterprise/authorization")>()),
+  ...authMocks
+}));
 
 type RouteHandler = (request: Request, response: Response) => Promise<void>;
 
@@ -89,15 +93,17 @@ function createMockRequest(body: unknown = {}, params: Request["params"] = {}) {
 function createMockResponse(request: Request) {
   let response: Response;
   const json = vi.fn((_payload: unknown) => response);
+  const setHeader = vi.fn();
   const status = vi.fn((_statusCode: number) => response);
 
   response = {
     json,
     req: request,
+    setHeader,
     status
   } as unknown as Response;
 
-  return { json, response, status };
+  return { json, response, setHeader, status };
 }
 
 describe("enterprise launch operations routes", () => {
@@ -203,6 +209,47 @@ describe("enterprise launch operations routes", () => {
       actor,
       snapshot
     );
+  });
+
+  it("returns service unavailable when the launch SLA monitor times out server-side", async () => {
+    vi.mocked(runLaunchSlaMonitor).mockRejectedValue(
+      new EnterpriseRepositoryError(
+        503,
+        "Launch SLA monitor exceeded server-side timeout after 100ms. Review the failed digest before retrying."
+      )
+    );
+    const monitorHandler = createRegisteredPostHandler(
+      "/api/enterprise/launch-work-orders/sla-monitor"
+    );
+    const request = createMockRequest({
+      note: "Run launch monitor.",
+      trigger: "manual"
+    });
+    const { json, response, setHeader, status } = createMockResponse(request);
+
+    await monitorHandler(request, response);
+
+    expect(runLaunchSlaMonitor).toHaveBeenCalledWith(
+      {
+        note: "Run launch monitor.",
+        trigger: "manual"
+      },
+      actor,
+      snapshot
+    );
+    expect(setHeader).toHaveBeenCalledWith("x-digentra-request-id", "req_launch_ops");
+    expect(status).toHaveBeenCalledWith(503);
+    expect(json).toHaveBeenCalledWith({
+      success: false,
+      error: "Launch SLA monitor exceeded server-side timeout after 100ms. Review the failed digest before retrying.",
+      requestId: "req_launch_ops",
+      errorInfo: {
+        code: "service_unavailable",
+        message: "Launch SLA monitor exceeded server-side timeout after 100ms. Review the failed digest before retrying.",
+        requestId: "req_launch_ops",
+        status: 503
+      }
+    });
   });
 
   it("passes the authoritative route snapshot into incident mutations", async () => {

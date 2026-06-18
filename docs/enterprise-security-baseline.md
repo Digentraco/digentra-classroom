@@ -118,6 +118,7 @@ protocol before selecting the next enterprise slice:
 | `e6e04e5` | Web session, tenant, and long-running operation resilience | Added E2E coverage for session recovery, tenant-scoped workspace switching, and long-running admin operation loading/completion states. |
 | `72ced2e` | Web auth denial and operation cancellation hardening | Added cross-tenant denial UX, expired-session auth handoff, and long-running cancellation affordance coverage. |
 | `94fa1d7` | Web SSO handoff tenant audit timeout tuning | Added production SSO provider handoff, tenant switch audit trail, and launch timeout policy tuning coverage. |
+| `pending` | Backend launch SLA monitor timeout enforcement | Added server-side launch SLA monitor timeout, failed digest evidence, and 503 route handling. |
 
 ## Release Gates
 
@@ -278,10 +279,9 @@ gate before implementation proceeds.
 
 ## Next Enterprise Backlog
 
-- Web frontend: after SSO handoff, tenant audit, and timeout tuning, continue
-  production identity provider callback/error screens, multi-tenant account
-  picker persistence, and server-side long-running operation timeout
-  enforcement.
+- Web frontend: after SSO handoff, tenant audit, timeout tuning, and backend
+  timeout enforcement, continue production identity provider callback/error
+  screens and multi-tenant account picker persistence.
 - Mobile: after local hardening, add real App Store Connect and Play Console
   promotion evidence once store accounts, signing owners, and production bundle
   targets are fixed.

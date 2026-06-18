@@ -15,6 +15,8 @@ import {
 } from "./enterpriseUsageReports";
 import { hardenEnterpriseDataGovernanceReadiness } from "./enterpriseRepositoryDataGovernance";
 import {
+  LaunchSlaMonitorTimeoutError,
+  resolveLaunchSlaMonitorTimeoutMs,
   runLaunchOperationsPolicyUpdateWorkflow,
   runLaunchSlaMonitorWorkflow,
   runLaunchWorkOrderSlaReviewWorkflow
@@ -451,18 +453,29 @@ export async function runLaunchSlaMonitor(
   actor: EnterpriseActor,
   baseSnapshot?: EnterpriseSnapshot
 ): Promise<LaunchSlaMonitorRunResult> {
-  const result = await runLaunchSlaMonitorWorkflow({
-    actor,
-    baseSnapshot,
-    dependencies: {
-      assertTenantScoped,
-      createAuditLogEntry,
-      loadState,
-      reviewLaunchWorkOrderSla,
-      updateState
-    },
-    request: input
-  });
+  let result: LaunchSlaMonitorRunResult;
+
+  try {
+    result = await runLaunchSlaMonitorWorkflow({
+      actor,
+      baseSnapshot,
+      dependencies: {
+        assertTenantScoped,
+        createAuditLogEntry,
+        loadState,
+        maxRuntimeMs: resolveLaunchSlaMonitorTimeoutMs(),
+        reviewLaunchWorkOrderSla,
+        updateState
+      },
+      request: input
+    });
+  } catch (error) {
+    if (error instanceof LaunchSlaMonitorTimeoutError) {
+      await maybeMirrorEnterpriseOperationalResultToPostgres(error.result);
+    }
+
+    throw error;
+  }
 
   return maybeMirrorEnterpriseOperationalResultToPostgres(result);
 }

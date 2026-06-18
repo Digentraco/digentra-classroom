@@ -203,6 +203,51 @@ const sourceContracts = [
     ]
   },
   {
+    file: "server/enterprise/enterpriseLaunchOperations.ts",
+    title: "Launch SLA monitor enforces server-side timeout with failed digest evidence",
+    checks: [
+      {
+        name: "server-side-launch-sla-monitor-timeout",
+        tokens: [
+          "LaunchSlaMonitorTimeoutError",
+          "resolveLaunchSlaMonitorTimeoutMs",
+          "LAUNCH_SLA_MONITOR_TIMEOUT_MS",
+          "withLaunchSlaMonitorTimeout",
+          "status: \"failed\"",
+          "failureReason: \"server_timeout\""
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/enterprise/enterpriseRepository.ts",
+    title: "Repository mirrors failed launch SLA monitor digest before timeout response",
+    checks: [
+      {
+        name: "timeout-digest-postgres-mirror",
+        tokens: [
+          "LaunchSlaMonitorTimeoutError",
+          "maybeMirrorEnterpriseOperationalResultToPostgres(error.result)",
+          "resolveLaunchSlaMonitorTimeoutMs"
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/api/enterpriseLaunchOperationsRoutes.test.ts",
+    title: "Launch operations route returns service unavailable for monitor timeout",
+    checks: [
+      {
+        name: "route-launch-monitor-timeout-503",
+        tokens: [
+          "returns service unavailable when the launch SLA monitor times out server-side",
+          "service_unavailable",
+          "Launch SLA monitor exceeded server-side timeout"
+        ]
+      }
+    ]
+  },
+  {
     file: "src/features/enterprise/enterpriseApiOperations.ts",
     title: "Enterprise long-running operations accept abort signals",
     checks: [
@@ -261,7 +306,9 @@ const sourceContracts = [
           "Web auth denial and operation cancellation hardening",
           "cross-tenant denial UX, expired-session auth handoff, and long-running cancellation",
           "Web SSO handoff tenant audit timeout tuning",
-          "production SSO provider handoff, tenant switch audit trail, and launch timeout policy tuning"
+          "production SSO provider handoff, tenant switch audit trail, and launch timeout policy tuning",
+          "Backend launch SLA monitor timeout enforcement",
+          "server-side launch SLA monitor timeout, failed digest evidence, and 503 route handling"
         ]
       }
     ]

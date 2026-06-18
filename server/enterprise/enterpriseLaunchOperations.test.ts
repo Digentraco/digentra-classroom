@@ -11,10 +11,12 @@ import {
   applyLaunchSlaMonitorDigestSnapshotPatch,
   buildLaunchSlaMonitorDigest,
   buildLaunchWorkOrderQueueSummary,
+  LaunchSlaMonitorTimeoutError,
   launchOperationsPolicyUpdatedAuditMetadata,
   launchSlaMonitorRunAuditMetadata,
   launchSlaMonitorRecommendedActions,
   normalizeLaunchOperationsPolicy,
+  resolveLaunchSlaMonitorTimeoutMs,
   runLaunchOperationsPolicyUpdateWorkflow,
   runLaunchSlaMonitorWorkflow,
   runLaunchWorkOrderSlaReviewWorkflow,
@@ -135,6 +137,9 @@ describe("enterprise launch operations", () => {
     expect(policy.autoReviewEnabled).toBe(false);
     expect(policy.notifyOnDueSoon).toBe(false);
     expect(policy.notifyOnOverdue).toBe(false);
+    expect(resolveLaunchSlaMonitorTimeoutMs({ LAUNCH_SLA_MONITOR_TIMEOUT_MS: "250" })).toBe(45_000);
+    expect(resolveLaunchSlaMonitorTimeoutMs({ LAUNCH_SLA_MONITOR_TIMEOUT_MS: "9000000" })).toBe(900_000);
+    expect(resolveLaunchSlaMonitorTimeoutMs({ LAUNCH_SLA_MONITOR_TIMEOUT_MS: "60000" })).toBe(60_000);
   });
 
   it("updates launch operations policy with bounded audit metadata", async () => {
@@ -393,8 +398,12 @@ describe("enterprise launch operations", () => {
       "Confirm owners for due-soon launch work orders.",
       "Assign every open launch work order to an accountable owner."
     ]);
-    expect(launchSlaMonitorRecommendedActions(queue, true)).toEqual([
+    expect(launchSlaMonitorRecommendedActions(queue, "skipped")).toEqual([
       "Enable launch SLA auto review before scheduled monitoring can run."
+    ]);
+    expect(launchSlaMonitorRecommendedActions(queue, "failed")).toEqual([
+      "Review the failed server-side launch SLA monitor digest before retrying.",
+      "Reduce monitor scope or raise LAUNCH_SLA_MONITOR_TIMEOUT_MS through controlled backend configuration."
     ]);
     expect(
       launchSlaMonitorRunAuditMetadata(digest)
@@ -582,6 +591,105 @@ describe("enterprise launch operations", () => {
     expect(result.snapshot.tenant.id).toBe("tenant_unit");
     expect(state.snapshot.launchWorkOrders).toHaveLength(baseSnapshot.launchWorkOrders.length);
     expect(state.snapshot.launchSlaDigests[0]).toBe(result.digest);
+  });
+
+  it("persists failed digest evidence and throws when the launch SLA monitor exceeds server-side timeout", async () => {
+    const workflowActor: LaunchOperationsActor = {
+      id: "owner",
+      name: "Owner",
+      organizationUnitId: undefined,
+      roles: ["owner"],
+      tenantId: "tenant_unit"
+    };
+    let state: EnterpriseStateFile = {
+      auditLog: [],
+      schemaVersion: 1,
+      snapshot: {
+        ...snapshotFixture(),
+        launchSlaDigests: []
+      } as EnterpriseSnapshot,
+      updatedAt: now.toISOString()
+    };
+    const reviewLaunchWorkOrderSla = vi.fn(
+      () => new Promise<LaunchWorkOrderSlaReviewResult>(() => undefined)
+    );
+
+    const runPromise = runLaunchSlaMonitorWorkflow({
+      actor: workflowActor,
+      dependencies: {
+        assertTenantScoped: (actor, tenantId) => {
+          expect(actor).toBe(workflowActor);
+          expect(tenantId).toBe("tenant_unit");
+        },
+        createAuditLogEntry: (actor, action, entityType, entityId, metadata): AuditLogEntry => ({
+          action,
+          actorId: actor.id,
+          actorName: actor.name,
+          actorRoles: actor.roles,
+          createdAt: new Date(Date.now()).toISOString(),
+          entityId,
+          entityType,
+          id: "audit_launch_monitor_timeout",
+          metadata,
+          tenantId: actor.tenantId
+        }),
+        loadState: async () => state,
+        maxRuntimeMs: 100,
+        nowMs: () => Date.now(),
+        reviewLaunchWorkOrderSla,
+        updateState: async (mutator) => {
+          state = mutator(state);
+          return state;
+        }
+      },
+      request: { trigger: "manual" }
+    }).catch((caughtError) => caughtError);
+
+    await vi.advanceTimersByTimeAsync(100);
+
+    const error = await runPromise;
+
+    expect(error).toBeInstanceOf(LaunchSlaMonitorTimeoutError);
+    expect(error).toMatchObject({
+      status: 503,
+      timeoutMs: 100
+    });
+    expect(reviewLaunchWorkOrderSla).toHaveBeenCalledWith(
+      {
+        dueSoonHours: 12,
+        escalateOverdueHours: 48,
+        note: "Launch SLA monitor reviewed work orders."
+      },
+      workflowActor,
+      expect.objectContaining({
+        tenant: expect.objectContaining({ id: "tenant_unit" })
+      })
+    );
+    expect(error.result.digest).toMatchObject({
+      status: "failed",
+      trigger: "manual",
+      failureReason: "server_timeout",
+      runtimeMs: 100,
+      timeoutMs: 100,
+      workOrderIds: [],
+      note: "Launch SLA monitor timed out after 100ms before completion."
+    });
+    expect(error.result.digest.recommendedActions).toEqual([
+      "Review the failed server-side launch SLA monitor digest before retrying.",
+      "Reduce monitor scope or raise LAUNCH_SLA_MONITOR_TIMEOUT_MS through controlled backend configuration."
+    ]);
+    expect(state.snapshot.launchSlaDigests[0]).toBe(error.result.digest);
+    expect(state.auditLog[0]).toMatchObject({
+      action: "launch.sla_monitor.run",
+      metadata: {
+        status: "failed",
+        trigger: "manual",
+        failureReason: "server_timeout",
+        runtimeMs: 100,
+        timeoutMs: 100,
+        workOrderCount: 0
+      }
+    });
   });
 
   it("runs launch work-order SLA review workflow with audit and scoped visibility", async () => {

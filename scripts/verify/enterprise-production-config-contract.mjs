@@ -17,6 +17,7 @@ const requiredDocumentedKeys = [
   "AI_PROVIDER_FAILOVER_MAX_ATTEMPTS",
   "AI_PROVIDER_ORDER",
   "AI_PROVIDER_TIMEOUT_MS",
+  "LAUNCH_SLA_MONITOR_TIMEOUT_MS",
   "ALLOW_DEMO_GENERATION",
   "ALLOW_ROLE_OVERRIDE",
   "APP_ENV",
@@ -70,6 +71,7 @@ const productionRequiredKeys = [
   "AI_PROVIDER_FAILOVER_MAX_ATTEMPTS",
   "AI_PROVIDER_ORDER",
   "AI_PROVIDER_TIMEOUT_MS",
+  "LAUNCH_SLA_MONITOR_TIMEOUT_MS",
   "APP_ENV",
   "CLOUDFLARE_ENV",
   "CORS_ALLOWED_ORIGINS",
@@ -654,6 +656,16 @@ function validateProductionPolicy(results, env, options) {
       isPositiveInteger(env.AI_PROVIDER_FAILOVER_MAX_ATTEMPTS ?? ""),
     {
       keys: ["AI_PROVIDER_FAILOVER_ENABLED", "AI_PROVIDER_FAILOVER_MAX_ATTEMPTS"]
+    }
+  );
+
+  pushResult(
+    results,
+    `${options.sourceName}-launch-sla-monitor-timeout-policy`,
+    `${options.sourceName} sets a positive server-side launch SLA monitor timeout`,
+    isPositiveInteger(env.LAUNCH_SLA_MONITOR_TIMEOUT_MS ?? ""),
+    {
+      key: "LAUNCH_SLA_MONITOR_TIMEOUT_MS"
     }
   );
 

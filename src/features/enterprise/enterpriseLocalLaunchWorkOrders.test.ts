@@ -128,6 +128,16 @@ describe("enterprise local launch work orders", () => {
       escalated: 0,
       createdAt: "2026-06-15T12:00:00.000Z"
     });
+    const failedDigest = buildLocalLaunchSlaMonitorDigest(snapshot, {
+      trigger: "scheduled",
+      status: "failed",
+      policy: snapshot.launchOperationsPolicy,
+      queue,
+      eventsCreated: 0,
+      notificationsCreated: 0,
+      escalated: 0,
+      createdAt: "2026-06-15T12:00:00.000Z"
+    });
 
     expect(localLaunchWorkOrderSlaState(snapshot.launchWorkOrders[0], now, 2, 24).eventType).toBe(
       "due_soon"
@@ -166,6 +176,11 @@ describe("enterprise local launch work orders", () => {
     expect(skippedDigest.workOrderIds).toEqual([]);
     expect(skippedDigest.recommendedActions).toEqual([
       "Enable launch SLA auto review before scheduled monitoring can run."
+    ]);
+    expect(failedDigest.workOrderIds).toEqual([]);
+    expect(failedDigest.recommendedActions).toEqual([
+      "Review the failed server-side launch SLA monitor digest before retrying.",
+      "Reduce monitor scope or raise the backend timeout budget through controlled configuration."
     ]);
   });
 

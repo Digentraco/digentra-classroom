@@ -805,10 +805,17 @@ export function hasLocalLaunchWorkOrderSlaEventForDueAt(
 
 export function localLaunchSlaMonitorRecommendedActions(
   queue: LaunchWorkOrderQueueSummary,
-  skipped: boolean
+  status: LaunchSlaMonitorStatus
 ): string[] {
-  if (skipped) {
+  if (status === "skipped") {
     return ["Enable launch SLA auto review before scheduled monitoring can run."];
+  }
+
+  if (status === "failed") {
+    return [
+      "Review the failed server-side launch SLA monitor digest before retrying.",
+      "Reduce monitor scope or raise the backend timeout budget through controlled configuration."
+    ];
   }
 
   const actions: string[] = [];
@@ -847,7 +854,7 @@ export function buildLocalLaunchSlaMonitorDigest(
   snapshot: EnterpriseSnapshot,
   input: {
     trigger: "manual" | "scheduled";
-    status: "completed" | "skipped";
+    status: LaunchSlaMonitorStatus;
     policy: LaunchOperationsPolicy;
     queue: LaunchWorkOrderQueueSummary;
     eventsCreated: number;
@@ -857,7 +864,7 @@ export function buildLocalLaunchSlaMonitorDigest(
     createdAt: string;
   }
 ): LaunchSlaMonitorDigest {
-  const skipped = input.status === "skipped";
+  const skipped = input.status === "skipped" || input.status === "failed";
 
   return {
     id: `local_launch_sla_digest_${Date.now()}`,
@@ -875,7 +882,7 @@ export function buildLocalLaunchSlaMonitorDigest(
     escalated: input.escalated,
     workOrderIds: skipped ? [] : localLaunchSlaMonitorWorkOrderIds(input.queue),
     note: input.note,
-    recommendedActions: localLaunchSlaMonitorRecommendedActions(input.queue, skipped),
+    recommendedActions: localLaunchSlaMonitorRecommendedActions(input.queue, input.status),
     createdAt: input.createdAt
   };
 }

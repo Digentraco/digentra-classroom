@@ -26,6 +26,44 @@ import {
   launchWorkOrderSlaReviewAuditMetadata,
   launchWorkOrderSlaState
 } from "./enterpriseLaunchWorkOrderSla";
+import { EnterpriseRepositoryError } from "./enterpriseErrors";
+
+const DEFAULT_LAUNCH_SLA_MONITOR_TIMEOUT_MS = 45_000;
+const MIN_LAUNCH_SLA_MONITOR_TIMEOUT_MS = 1_000;
+const MAX_LAUNCH_SLA_MONITOR_TIMEOUT_MS = 15 * 60_000;
+
+export function resolveLaunchSlaMonitorTimeoutMs(
+  env: { [key: string]: string | undefined } = process.env as {
+    [key: string]: string | undefined;
+  }
+): number {
+  const raw = env["LAUNCH_SLA_MONITOR_TIMEOUT_MS"]?.trim();
+
+  if (!raw) {
+    return DEFAULT_LAUNCH_SLA_MONITOR_TIMEOUT_MS;
+  }
+
+  const parsed = Number(raw);
+
+  if (!Number.isInteger(parsed) || parsed < MIN_LAUNCH_SLA_MONITOR_TIMEOUT_MS) {
+    return DEFAULT_LAUNCH_SLA_MONITOR_TIMEOUT_MS;
+  }
+
+  return Math.min(parsed, MAX_LAUNCH_SLA_MONITOR_TIMEOUT_MS);
+}
+
+export class LaunchSlaMonitorTimeoutError extends EnterpriseRepositoryError {
+  constructor(
+    public readonly result: LaunchSlaMonitorRunResult,
+    public readonly timeoutMs: number
+  ) {
+    super(
+      503,
+      `Launch SLA monitor exceeded server-side timeout after ${timeoutMs}ms. Review the failed digest before retrying.`
+    );
+    this.name = "LaunchSlaMonitorTimeoutError";
+  }
+}
 
 export interface LaunchOperationsActor extends LaunchWorkOrderScopeActor {
   tenantId: string;
@@ -207,10 +245,17 @@ export function buildLaunchWorkOrderQueueSummary(
 
 export function launchSlaMonitorRecommendedActions(
   queue: LaunchWorkOrderQueueSummary,
-  skipped: boolean
+  status: LaunchSlaMonitorStatus
 ): string[] {
-  if (skipped) {
+  if (status === "skipped") {
     return ["Enable launch SLA auto review before scheduled monitoring can run."];
+  }
+
+  if (status === "failed") {
+    return [
+      "Review the failed server-side launch SLA monitor digest before retrying.",
+      "Reduce monitor scope or raise LAUNCH_SLA_MONITOR_TIMEOUT_MS through controlled backend configuration."
+    ];
   }
 
   const actions: string[] = [];
@@ -352,9 +397,12 @@ export function buildLaunchSlaMonitorDigest(input: {
   notificationsCreated: number;
   escalated: number;
   note?: string;
+  runtimeMs?: number;
+  timeoutMs?: number;
+  failureReason?: string;
   createdAt: string;
 }): LaunchSlaMonitorDigest {
-  const skipped = input.status === "skipped";
+  const skipped = input.status === "skipped" || input.status === "failed";
 
   return {
     id: `launch_sla_digest_${Date.now()}_${randomUUID().slice(0, 8)}`,
@@ -372,7 +420,10 @@ export function buildLaunchSlaMonitorDigest(input: {
     escalated: input.escalated,
     workOrderIds: skipped ? [] : launchSlaMonitorWorkOrderIds(input.queue),
     note: input.note,
-    recommendedActions: launchSlaMonitorRecommendedActions(input.queue, skipped),
+    recommendedActions: launchSlaMonitorRecommendedActions(input.queue, input.status),
+    runtimeMs: input.runtimeMs,
+    timeoutMs: input.timeoutMs,
+    failureReason: input.failureReason,
     createdAt: input.createdAt
   };
 }
@@ -399,6 +450,9 @@ export function launchSlaMonitorRunAuditMetadata(
     overdue: digest.overdue,
     status: digest.status,
     trigger: digest.trigger,
+    ...(digest.runtimeMs === undefined ? {} : { runtimeMs: digest.runtimeMs }),
+    ...(digest.timeoutMs === undefined ? {} : { timeoutMs: digest.timeoutMs }),
+    ...(digest.failureReason ? { failureReason: digest.failureReason } : {}),
     workOrderCount: digest.workOrderIds.length
   };
 }
@@ -420,6 +474,8 @@ export interface LaunchSlaMonitorWorkflowDependencies<
     actor: Actor,
     baseSnapshot?: EnterpriseSnapshot
   ) => Promise<LaunchWorkOrderSlaReviewResult>;
+  maxRuntimeMs?: number;
+  nowMs?: () => number;
   updateState: (
     mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
   ) => Promise<EnterpriseStateFile>;
@@ -444,9 +500,17 @@ export async function runLaunchSlaMonitorWorkflow<Actor extends LaunchOperations
   const trigger = input.request.trigger ?? "manual";
   const policy = normalizeLaunchOperationsPolicy(baselineSnapshot.launchOperationsPolicy);
   const note = input.request.note?.trim() || undefined;
-  const createdAt = new Date().toISOString();
+  const nowMs = input.dependencies.nowMs ?? Date.now;
+  const startedAtMs = nowMs();
+  const timeoutMs = input.dependencies.maxRuntimeMs;
+  const createdAt = new Date(startedAtMs).toISOString();
   let digest: LaunchSlaMonitorDigest;
   let digestSnapshot = baselineSnapshot;
+  let timedOut = false;
+
+  function runtimeMs() {
+    return Math.max(Math.round(nowMs() - startedAtMs), 0);
+  }
 
   if (trigger === "scheduled" && !policy.autoReviewEnabled) {
     const queue = buildLaunchWorkOrderQueueSummary(baselineSnapshot, input.actor);
@@ -460,31 +524,64 @@ export async function runLaunchSlaMonitorWorkflow<Actor extends LaunchOperations
       notificationsCreated: 0,
       escalated: 0,
       note: note ?? "Launch SLA auto review is paused.",
+      runtimeMs: runtimeMs(),
+      timeoutMs,
       createdAt
     });
   } else {
-    const reviewResult = await input.dependencies.reviewLaunchWorkOrderSla(
-      {
-        dueSoonHours: policy.dueSoonHours,
-        escalateOverdueHours: policy.escalateOverdueHours,
-        note: note ?? "Launch SLA monitor reviewed work orders."
-      },
-      input.actor,
-      baselineSnapshot
-    );
-    digestSnapshot = reviewResult.snapshot;
-    digest = buildLaunchSlaMonitorDigest({
-      actor: input.actor,
-      trigger,
-      status: "completed",
-      policy,
-      queue: reviewResult.queue,
-      eventsCreated: reviewResult.eventsCreated,
-      notificationsCreated: reviewResult.notificationsCreated,
-      escalated: reviewResult.escalated,
-      note,
-      createdAt: reviewResult.reviewedAt
-    });
+    try {
+      const reviewPromise = input.dependencies.reviewLaunchWorkOrderSla(
+        {
+          dueSoonHours: policy.dueSoonHours,
+          escalateOverdueHours: policy.escalateOverdueHours,
+          note: note ?? "Launch SLA monitor reviewed work orders."
+        },
+        input.actor,
+        baselineSnapshot
+      );
+      const reviewResult = timeoutMs
+        ? await withLaunchSlaMonitorTimeout(reviewPromise, timeoutMs)
+        : await reviewPromise;
+      digestSnapshot = reviewResult.snapshot;
+      digest = buildLaunchSlaMonitorDigest({
+        actor: input.actor,
+        trigger,
+        status: "completed",
+        policy,
+        queue: reviewResult.queue,
+        eventsCreated: reviewResult.eventsCreated,
+        notificationsCreated: reviewResult.notificationsCreated,
+        escalated: reviewResult.escalated,
+        note,
+        runtimeMs: runtimeMs(),
+        timeoutMs,
+        createdAt: reviewResult.reviewedAt
+      });
+    } catch (error) {
+      if (!(error instanceof LaunchSlaMonitorDeadlineExceededError)) {
+        throw error;
+      }
+
+      timedOut = true;
+      const queue = buildLaunchWorkOrderQueueSummary(baselineSnapshot, input.actor);
+      digest = buildLaunchSlaMonitorDigest({
+        actor: input.actor,
+        trigger,
+        status: "failed",
+        policy,
+        queue,
+        eventsCreated: 0,
+        notificationsCreated: 0,
+        escalated: 0,
+        note:
+          note ??
+          `Launch SLA monitor timed out after ${error.timeoutMs}ms before completion.`,
+        runtimeMs: runtimeMs(),
+        timeoutMs: error.timeoutMs,
+        failureReason: "server_timeout",
+        createdAt: new Date(nowMs()).toISOString()
+      });
+    }
   }
 
   const state = await input.dependencies.updateState((stateToUpdate) => {
@@ -506,9 +603,44 @@ export async function runLaunchSlaMonitorWorkflow<Actor extends LaunchOperations
     };
   });
 
-  return {
+  const result = {
     snapshot: state.snapshot,
     queue: buildLaunchWorkOrderQueueSummary(state.snapshot, input.actor),
     digest
   };
+
+  if (timedOut && timeoutMs) {
+    throw new LaunchSlaMonitorTimeoutError(result, timeoutMs);
+  }
+
+  return result;
+}
+
+class LaunchSlaMonitorDeadlineExceededError extends Error {
+  constructor(public readonly timeoutMs: number) {
+    super(`Launch SLA monitor deadline exceeded after ${timeoutMs}ms.`);
+    this.name = "LaunchSlaMonitorDeadlineExceededError";
+  }
+}
+
+async function withLaunchSlaMonitorTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number
+): Promise<T> {
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_resolve, reject) => {
+        timeout = setTimeout(() => {
+          reject(new LaunchSlaMonitorDeadlineExceededError(timeoutMs));
+        }, timeoutMs);
+      })
+    ]);
+  } finally {
+    if (timeout) {
+      clearTimeout(timeout);
+    }
+  }
 }
