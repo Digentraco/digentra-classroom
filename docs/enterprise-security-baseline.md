@@ -134,6 +134,7 @@ protocol before selecting the next enterprise slice:
 | `91534f8` | Live PostgreSQL production profile | Fixed live Postgres release gating so static DB contracts are isolated from live env values, older additive snapshot partitions backfill `sessionPolicyExceptionApprovals`, and `npm run verify:enterprise:postgres` passes with migration, restore, import, archive, smoke, and UI E2E evidence. |
 | `6b2718d` | Database production role CI profile | Proves the PostgreSQL release gate under separated runtime, migration, backup, restore, and owner roles in CI; keeps live role contract and production grant drift checks passing instead of skipped; hardens runtime RLS tenant context and schema restore ownership routing. |
 | `2d35ab3` | Database encrypted restore drill | Requires `DATABASE_BACKUP_ENCRYPTION_KEY` for the PostgreSQL release profile, makes the full release gate restore from an encrypted logical backup manifest, and decrypts temporary backups only inside the disposable restore workflow. |
+| `09be7ca` | Database recovery policy evidence | Requires managed PITR, WAL archival, 15-minute RPO, 30-minute RTO, 35-day backup retention, and 30-day restore-drill cadence across production env contracts, encrypted backup manifests, restore drills, CI, and PostgreSQL release gates. |
 
 ## Release Gates
 
