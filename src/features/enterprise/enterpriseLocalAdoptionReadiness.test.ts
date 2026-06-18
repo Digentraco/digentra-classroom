@@ -80,9 +80,20 @@ describe("enterprise local adoption readiness", () => {
       "assignment_adoption_unit",
       "assignment_ready"
     ]);
-    expect(selectLocalAdoptionAssignmentsToPrepare(assignmentsToPublish).map((item) => item.id)).toEqual([
+    expect(
+      selectLocalAdoptionAssignmentsToPrepare(
+        assignmentsToPublish,
+        new Date("2026-06-14T00:00:00.000Z").getTime()
+      ).map((item) => item.id)
+    ).toEqual([
       "assignment_adoption_unit"
     ]);
+    expect(
+      selectLocalAdoptionAssignmentsToPrepare(
+        [approvedWithResource],
+        new Date("2026-06-19T00:00:00.000Z").getTime()
+      ).map((item) => item.id)
+    ).toEqual(["assignment_ready"]);
   });
 
   it("selects the LMS integration and builds hardening input only when requested", () => {

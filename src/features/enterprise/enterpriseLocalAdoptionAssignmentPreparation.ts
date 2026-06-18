@@ -28,6 +28,18 @@ export interface RunLocalAdoptionAssignmentPreparationResult {
   auditLog: AuditLogEntry[];
 }
 
+const LOCAL_ADOPTION_ASSIGNMENT_DUE_EXTENSION_MS = 7 * 24 * 60 * 60 * 1000;
+
+function localAdoptionDueAt(input: { assignment: Pick<Assignment, "dueAt">; nowMs: number }): string {
+  const dueAtMs = new Date(input.assignment.dueAt).getTime();
+
+  if (Number.isFinite(dueAtMs) && dueAtMs >= input.nowMs) {
+    return input.assignment.dueAt;
+  }
+
+  return new Date(input.nowMs + LOCAL_ADOPTION_ASSIGNMENT_DUE_EXTENSION_MS).toISOString();
+}
+
 export function runLocalAdoptionAssignmentPreparation({
   assignmentsToPrepare,
   snapshot,
@@ -54,6 +66,7 @@ export function runLocalAdoptionAssignmentPreparation({
 
       const nextAssignment = {
         ...assignment,
+        dueAt: localAdoptionDueAt({ assignment, nowMs }),
         resource: assignment.resource ?? buildLocalAdoptionAssignmentResource(snapshot, assignment, now),
         approvalStatus: "approved" as const,
         deliveryStatus: assignment.deliveryStatus === "not_ready" ? "ready" as const : assignment.deliveryStatus
@@ -75,6 +88,7 @@ export function runLocalAdoptionAssignmentPreparation({
       ...assignmentsToPrepare.map((assignment) =>
         createAuditLogEntry("assignment.adoption_prepared", "assignment", assignment.id, {
           approvalStatus: "approved",
+          dueAt: localAdoptionDueAt({ assignment, nowMs }),
           resourceId: assignment.resource?.id ?? `${assignment.id}_adoption_resource`,
           note
         })

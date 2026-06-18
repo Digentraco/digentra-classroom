@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { enterpriseSnapshot } from "../../src/features/enterprise/mockEnterpriseData";
 import type { Assignment } from "../../src/features/enterprise/types";
 import {
+  adoptionAssignmentDueAt,
   adoptionAssignmentPreparationAuditPayloads,
   adoptionAssignmentsToPrepare,
   adoptionAssignmentsToPublish,
@@ -66,9 +67,20 @@ describe("enterprise adoption readiness hardening", () => {
       "assignment_adoption_unit",
       "assignment_ready"
     ]);
-    expect(adoptionAssignmentsToPrepare([publishable, approvedWithResource]).map((item) => item.id)).toEqual([
+    expect(
+      adoptionAssignmentsToPrepare(
+        [publishable, approvedWithResource],
+        "2026-06-14T00:00:00.000Z"
+      ).map((item) => item.id)
+    ).toEqual([
       "assignment_adoption_unit"
     ]);
+    expect(
+      adoptionAssignmentsToPrepare(
+        [approvedWithResource],
+        "2026-06-19T00:00:00.000Z"
+      ).map((item) => item.id)
+    ).toEqual(["assignment_ready"]);
   });
 
   it("prepares an adoption assignment with a safe resource and readiness state", () => {
@@ -87,6 +99,21 @@ describe("enterprise adoption readiness hardening", () => {
     });
     expect(prepared.deliveryStatus).not.toBe("not_ready");
     expect(prepared.deliveryReadiness.resourceReady).toBe(true);
+  });
+
+  it("extends stale adoption assignment due dates during preparation", () => {
+    const prepared = prepareAdoptionAssignment({
+      assignment: assignment({ dueAt: "2026-06-01T00:00:00.000Z" }),
+      now: "2026-06-14T00:00:00.000Z",
+      snapshot: clone(enterpriseSnapshot)
+    });
+
+    expect(adoptionAssignmentDueAt({
+      assignment: assignment({ dueAt: "2026-06-01T00:00:00.000Z" }),
+      now: "2026-06-14T00:00:00.000Z"
+    })).toBe("2026-06-21T00:00:00.000Z");
+    expect(prepared.dueAt).toBe("2026-06-21T00:00:00.000Z");
+    expect(prepared.deliveryReadiness.dueDateReady).toBe(true);
   });
 
   it("applies adoption assignment preparation and exposes audit payloads", () => {
@@ -121,13 +148,15 @@ describe("enterprise adoption readiness hardening", () => {
     expect(
       adoptionAssignmentPreparationAuditPayloads({
         assignments: [needsPreparation],
-        note: "Ready"
+        note: "Ready",
+        now: "2026-06-14T00:00:00.000Z"
       })
     ).toEqual([
       {
         assignmentId: "assignment_adoption_unit",
         metadata: {
           approvalStatus: "approved",
+          dueAt: "2026-06-18T15:00:00.000Z",
           note: "Ready",
           resourceId: "assignment_adoption_unit_adoption_resource"
         }

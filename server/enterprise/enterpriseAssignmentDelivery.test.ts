@@ -227,6 +227,27 @@ describe("enterprise assignment delivery", () => {
     });
   });
 
+  it("keeps delivered assignments visible after the due date has passed", () => {
+    const readiness = computeAssignmentDeliveryReadiness(
+      snapshot(),
+      assignment({
+        approvalStatus: "approved",
+        deliveredAt: "2026-06-13T12:00:00.000Z",
+        deliveryStatus: "delivered",
+        dueAt: "2026-06-01T00:00:00.000Z",
+        lmsSyncStatus: "synced",
+        studentVisible: true
+      })
+    );
+
+    expect(readiness).toMatchObject({
+      blockers: [],
+      dueDateReady: false,
+      status: "delivered",
+      studentVisible: true
+    });
+  });
+
   it("blocks unsafe or incomplete delivery readiness and deduplicates actions", () => {
     const readiness = computeAssignmentDeliveryReadiness(
       snapshot({

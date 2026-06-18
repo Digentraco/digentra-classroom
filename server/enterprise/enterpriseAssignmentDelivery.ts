@@ -167,7 +167,8 @@ export function resourceSafetyGateForDelivery(
 
 export function computeAssignmentDeliveryReadiness(
   snapshot: EnterpriseSnapshot,
-  assignment: Assignment
+  assignment: Assignment,
+  currentTimeMs = Date.now()
 ): AssignmentDeliveryReadiness {
   const blockers: string[] = [];
   const warnings: string[] = [];
@@ -186,7 +187,16 @@ export function computeAssignmentDeliveryReadiness(
   );
   const lmsReady = assignment.lmsSyncStatus === "synced" || Boolean(connectedIntegration);
   const dueTime = new Date(assignment.dueAt).getTime();
-  const dueDateReady = Number.isFinite(dueTime) && dueTime >= Date.now();
+  const dueDateReady = Number.isFinite(dueTime) && dueTime >= currentTimeMs;
+  const deliveredAtMs = assignment.deliveredAt ? new Date(assignment.deliveredAt).getTime() : NaN;
+  const studentDeliveryRequested = Boolean(
+    assignment.studentVisible || assignment.deliveryStatus === "delivered"
+  );
+  const persistedStudentDelivery = Boolean(
+    (assignment.studentVisible || assignment.deliveryStatus === "delivered") &&
+      Number.isFinite(deliveredAtMs) &&
+      deliveredAtMs < currentTimeMs
+  );
 
   if (!classroom) {
     blockers.push("Classroom is missing.");
@@ -211,7 +221,7 @@ export function computeAssignmentDeliveryReadiness(
     recommendedActions.push("Enable student access in tenant security policy or deliver through LMS only.");
   }
 
-  if (!dueDateReady) {
+  if (!persistedStudentDelivery && !dueDateReady) {
     blockers.push("Due date must be in the future before publishing.");
     recommendedActions.push("Set a future due date.");
   }
@@ -223,8 +233,7 @@ export function computeAssignmentDeliveryReadiness(
 
   const studentVisible = Boolean(
     !blockers.length &&
-      (assignment.studentVisible ||
-        assignment.deliveryStatus === "delivered")
+      studentDeliveryRequested
   );
   const status =
     assignment.status === "closed" || assignment.deliveryStatus === "closed"

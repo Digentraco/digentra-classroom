@@ -61,8 +61,31 @@ export function selectLocalAdoptionAssignmentsToPublish(assignments: Assignment[
   );
 }
 
-export function selectLocalAdoptionAssignmentsToPrepare(assignments: Assignment[]): Assignment[] {
-  return assignments.filter((assignment) => !assignment.resource || assignment.approvalStatus !== "approved");
+const LOCAL_ADOPTION_ASSIGNMENT_DUE_EXTENSION_MS = 7 * 24 * 60 * 60 * 1000;
+
+function localAdoptionAssignmentDueAt(input: {
+  assignment: Pick<Assignment, "dueAt">;
+  currentTimeMs: number;
+}): string {
+  const dueAtMs = new Date(input.assignment.dueAt).getTime();
+
+  if (Number.isFinite(dueAtMs) && dueAtMs >= input.currentTimeMs) {
+    return input.assignment.dueAt;
+  }
+
+  return new Date(input.currentTimeMs + LOCAL_ADOPTION_ASSIGNMENT_DUE_EXTENSION_MS).toISOString();
+}
+
+export function selectLocalAdoptionAssignmentsToPrepare(
+  assignments: Assignment[],
+  currentTimeMs = Date.now()
+): Assignment[] {
+  return assignments.filter(
+    (assignment) =>
+      !assignment.resource ||
+      assignment.approvalStatus !== "approved" ||
+      localAdoptionAssignmentDueAt({ assignment, currentTimeMs }) !== assignment.dueAt
+  );
 }
 
 export function selectLocalAdoptionLmsIntegration(input: {

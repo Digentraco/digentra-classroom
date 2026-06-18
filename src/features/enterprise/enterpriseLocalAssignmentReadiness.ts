@@ -22,6 +22,15 @@ export function buildLocalAssignmentReadiness(
     snapshot.integrations.some((integration) => integration.status === "connected");
   const dueTime = new Date(assignment.dueAt).getTime();
   const dueDateReady = Number.isFinite(dueTime) && dueTime >= currentTimeMs;
+  const deliveredAtMs = assignment.deliveredAt ? new Date(assignment.deliveredAt).getTime() : NaN;
+  const studentDeliveryRequested = Boolean(
+    assignment.studentVisible || assignment.deliveryStatus === "delivered"
+  );
+  const persistedStudentDelivery = Boolean(
+    (assignment.studentVisible || assignment.deliveryStatus === "delivered") &&
+      Number.isFinite(deliveredAtMs) &&
+      deliveredAtMs < currentTimeMs
+  );
 
   if (!classroom) {
     blockers.push("Classroom is missing.");
@@ -38,7 +47,7 @@ export function buildLocalAssignmentReadiness(
     blockers.push("Student self-access is disabled for this tenant.");
     recommendedActions.push("Enable student access in tenant security policy or deliver through LMS only.");
   }
-  if (!dueDateReady) {
+  if (!persistedStudentDelivery && !dueDateReady) {
     blockers.push("Due date must be in the future before publishing.");
     recommendedActions.push("Set a future due date.");
   }
@@ -49,8 +58,7 @@ export function buildLocalAssignmentReadiness(
 
   const studentVisible = Boolean(
     !blockers.length &&
-      (assignment.studentVisible ||
-        assignment.deliveryStatus === "delivered")
+      studentDeliveryRequested
   );
   const status =
     assignment.status === "closed" || assignment.deliveryStatus === "closed"

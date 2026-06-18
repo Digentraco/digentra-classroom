@@ -206,13 +206,14 @@ export async function publishAdoptionReadinessAssignments<Actor extends Adoption
   }
 
   const assignmentsToPublish = adoptionAssignmentsToPublish(workflowSnapshot.assignments);
-  const assignmentsToPrepare = adoptionAssignmentsToPrepare(assignmentsToPublish);
+  const now = new Date().toISOString();
+  const assignmentsToPrepare = adoptionAssignmentsToPrepare(assignmentsToPublish, now);
 
   if (assignmentsToPrepare.length) {
-    const now = new Date().toISOString();
     const assignmentPreparationAuditPayloads = adoptionAssignmentPreparationAuditPayloads({
       assignments: assignmentsToPrepare,
-      note: input.note
+      note: input.note,
+      now
     });
 
     const preparedState = await input.dependencies.updateState((stateToUpdate) => {

@@ -76,6 +76,25 @@ describe("enterprise local assignment readiness", () => {
     );
   });
 
+  it("keeps delivered assignments visible after the due date has passed", () => {
+    const readiness = buildLocalAssignmentReadiness(
+      enterpriseSnapshot,
+      assignment({
+        deliveryStatus: "delivered",
+        dueAt: "2026-06-15T15:00:00.000Z",
+        studentVisible: true
+      }),
+      nowMs
+    );
+
+    expect(readiness).toMatchObject({
+      blockers: [],
+      dueDateReady: false,
+      status: "delivered",
+      studentVisible: true
+    });
+  });
+
   it("builds adoption handoff resources from classroom metadata", () => {
     const resource = buildLocalAdoptionAssignmentResource(
       enterpriseSnapshot,

@@ -165,7 +165,11 @@ export function runLocalTemplateAssignmentPipeline({
     lmsSyncedAt: lmsIntegration ? now : undefined,
     lmsExternalUrl
   };
-  const deliveryReadiness = buildLocalAssignmentReadiness(snapshot, assignment);
+  const deliveryReadiness = buildLocalAssignmentReadiness(
+    snapshot,
+    assignment,
+    new Date(now).getTime()
+  );
   const canPublishNow = Boolean(input.publishImmediately && !deliveryReadiness.blockers.length);
 
   if (input.publishImmediately && !canPublishNow) {

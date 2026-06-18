@@ -81,9 +81,40 @@ describe("enterprise local adoption assignment preparation", () => {
       entityId: "assign_002",
       metadata: {
         approvalStatus: "approved",
+        dueAt: "2026-06-20T15:00:00.000Z",
         resourceId: "assign_002_adoption_resource",
         note
       }
+    });
+  });
+
+  it("extends stale due dates before publishing adoption assignments", () => {
+    const baseSnapshot = snapshot();
+    const assignment = {
+      ...baseSnapshot.assignments[1],
+      dueAt: "2026-06-01T15:00:00.000Z"
+    };
+
+    const result = runLocalAdoptionAssignmentPreparation({
+      assignmentsToPrepare: [assignment],
+      snapshot: {
+        ...baseSnapshot,
+        assignments: [assignment]
+      },
+      auditLog: [],
+      note,
+      now,
+      createAuditLogEntry: auditEntry
+    });
+
+    expect(result.snapshot.assignments[0]).toMatchObject({
+      dueAt: "2026-06-25T13:00:00.000Z",
+      deliveryReadiness: {
+        dueDateReady: true
+      }
+    });
+    expect(result.auditLog[0].metadata).toMatchObject({
+      dueAt: "2026-06-25T13:00:00.000Z"
     });
   });
 
