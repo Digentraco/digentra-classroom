@@ -473,6 +473,7 @@ const sourceContracts = [
           "DATABASE_URL",
           "DATABASE_BACKUP_URL",
           "DATABASE_BACKUP_ENCRYPTION_KEY",
+          "ENTERPRISE_STATE_BACKEND",
           "DATABASE_PITR_ENABLED",
           "DATABASE_WAL_ARCHIVE_ENABLED",
           "DATABASE_PITR_RPO_MINUTES",
@@ -545,6 +546,7 @@ const sourceContracts = [
           "production readiness response redaction",
           "database operations evidence redaction",
           "production role bootstrap",
+          "ENTERPRISE_STATE_BACKEND=postgres",
           "DATABASE_ROLE_DRILL_URL",
           "REQUIRE_DB_ROLE_DRILL",
           "additive snapshot partition defaults"
