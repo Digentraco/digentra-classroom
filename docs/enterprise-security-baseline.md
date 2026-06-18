@@ -133,6 +133,7 @@ protocol before selecting the next enterprise slice:
 | `8a676ed` | Database promotion evidence gate | Added the database promotion evidence packet contract for PostgreSQL live readiness, backup/restore drills, operations evidence archival, artifact provenance, role/env boundaries, and redaction requirements. |
 | `91534f8` | Live PostgreSQL production profile | Fixed live Postgres release gating so static DB contracts are isolated from live env values, older additive snapshot partitions backfill `sessionPolicyExceptionApprovals`, and `npm run verify:enterprise:postgres` passes with migration, restore, import, archive, smoke, and UI E2E evidence. |
 | `6b2718d` | Database production role CI profile | Proves the PostgreSQL release gate under separated runtime, migration, backup, restore, and owner roles in CI; keeps live role contract and production grant drift checks passing instead of skipped; hardens runtime RLS tenant context and schema restore ownership routing. |
+| `2d35ab3` | Database encrypted restore drill | Requires `DATABASE_BACKUP_ENCRYPTION_KEY` for the PostgreSQL release profile, makes the full release gate restore from an encrypted logical backup manifest, and decrypts temporary backups only inside the disposable restore workflow. |
 
 ## Release Gates
 
