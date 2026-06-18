@@ -5,6 +5,12 @@ const rootDir = process.cwd();
 const localExamplePath = path.join(rootDir, ".env.example");
 const productionExamplePath = path.join(rootDir, ".env.production.example");
 const reportPath = path.join(rootDir, "work", "enterprise-production-config-contract-report.json");
+const runtimeBackendPath = path.join(
+  rootDir,
+  "server",
+  "enterprise",
+  "enterpriseRuntimeBackend.ts"
+);
 const checkCurrentEnv = process.argv.includes("--current-env");
 
 const requiredDocumentedKeys = [
@@ -945,6 +951,31 @@ async function readEnvFile(filePath) {
   return parseDotEnv(await fs.readFile(filePath, "utf8"));
 }
 
+async function validateRuntimeBackendGuard(results) {
+  const source = await fs.readFile(runtimeBackendPath, "utf8");
+  const requiredTokens = [
+    "isEnterpriseProductionRuntime",
+    "APP_ENV",
+    "CLOUDFLARE_ENV",
+    "DEPLOYMENT_TARGET",
+    "NODE_ENV",
+    "backend !== \"postgres\"",
+    "enterprise production runtime"
+  ];
+  const missingTokens = requiredTokens.filter((token) => !source.includes(token));
+
+  pushResult(
+    results,
+    "runtime-postgres-authority-guard",
+    "Runtime fails closed if enterprise production uses file-backed state",
+    missingTokens.length === 0,
+    {
+      file: "server/enterprise/enterpriseRuntimeBackend.ts",
+      missingTokens
+    }
+  );
+}
+
 async function main() {
   const results = [];
   const localExample = await readEnvFile(localExamplePath);
@@ -952,6 +983,7 @@ async function main() {
   validateDocumentedKeys(results, localExample, "local-example");
   validateLocalExample(results, localExample);
   validateNoPublicSecrets(results, localExample, "local-example");
+  await validateRuntimeBackendGuard(results);
 
   if (checkCurrentEnv) {
     validateProductionPolicy(results, process.env, {

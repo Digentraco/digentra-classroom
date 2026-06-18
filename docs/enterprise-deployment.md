@@ -26,6 +26,9 @@ PostgreSQL as the authoritative system of record.
   of opening raw database connections from arbitrary edge locations.
 - PostgreSQL remains the primary data plane for tenants, audit trails, AI jobs,
   media metadata, assignments, governance, and operational records.
+- Production app/Cloudflare environments must run with
+  `ENTERPRISE_STATE_BACKEND=postgres`; runtime startup fails closed instead of
+  serving enterprise traffic from the local file backend.
 - Do not move tenant state to D1/KV/R2 as a shortcut. Use Cloudflare storage only
   for edge/cache/object concerns after the Postgres source-of-truth path is
   preserved.

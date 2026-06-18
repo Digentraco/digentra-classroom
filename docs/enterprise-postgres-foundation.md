@@ -79,6 +79,10 @@ in normal PostgreSQL first.
   PostgreSQL tables and operational-record rows. The file-backed state remains
   the local seed/import source and rollback path, not the authoritative runtime
   read model.
+- Production runtime fails closed if `APP_ENV=production`,
+  `CLOUDFLARE_ENV=production`, or a Cloudflare production deploy attempts to use
+  `ENTERPRISE_STATE_BACKEND=file`; mirror paths are transition import/sync
+  bridges, not a production source of truth.
 - Tenant admin mutations for workspace mode, plan, branding, export policy, and
   security policy mirror their resulting snapshot into PostgreSQL when the
   Postgres backend is enabled.
