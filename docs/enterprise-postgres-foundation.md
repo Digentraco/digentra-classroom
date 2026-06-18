@@ -86,6 +86,10 @@ in normal PostgreSQL first.
 - The file-backed state store also checks the same backend authority before
   `loadState` or `updateState`, so direct local-state access cannot bypass the
   production PostgreSQL requirement.
+- Composite identity, governance, learning, generated-resource, and operational
+  projections run as one PostgreSQL unit of work. Nested projection helpers reuse
+  the active transaction client, so a failed downstream projection rolls back the
+  full snapshot projection instead of leaving partially updated read models.
 - Tenant admin mutations for workspace mode, plan, branding, export policy, and
   security policy mirror their resulting snapshot into PostgreSQL when the
   Postgres backend is enabled.
