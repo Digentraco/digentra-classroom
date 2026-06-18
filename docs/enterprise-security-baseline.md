@@ -90,7 +90,7 @@ protocol before selecting the next enterprise slice:
 | `a382068` | Database operations evidence redaction | Added backup/restore evidence archival redaction so PostgreSQL operational records keep checksums, counts, and drill status without storing connection strings, credentials, local absolute paths, database endpoint details, raw stdout/stderr, or disposable restore database names. |
 | `1ca1863` | CI/CD SecOps provenance | Added the SecOps provenance gate for high-confidence secret scan, SBOM/dependency evidence, lockfile digest, artifact provenance, CI upload evidence, security review checklist, and incident drill checklist. |
 | `67409cd` | CI/CD continuity ledger | Added the continuity ledger gate that verifies recent material enterprise commits are recorded, documents the cold-context resume protocol, and wires the check into production readiness. |
-| `pending` | Cloudflare production hardening | Added Cloudflare WAF/rate-limit policy, Worker preview smoke, Hyperdrive decision record, deployment provenance requirements, and edge release provenance headers. |
+| `e4d3eb8` | Cloudflare production hardening | Added Cloudflare WAF/rate-limit policy, Worker preview smoke, Hyperdrive decision record, deployment provenance requirements, and edge release provenance headers. |
 | `0aa19d7` | Backend authorization | Added the object-level authorization contract gate for critical mutation workflows and wired it into production readiness. |
 | `6814061` | Backend webhooks | Added fal.ai and IdP webhook replay defense plus the production readiness contract gate. |
 | `a3f8884` | Backend credentials | Added AI provider credential rotation lineage, atomic source credential disablement, and the production readiness contract gate. |
