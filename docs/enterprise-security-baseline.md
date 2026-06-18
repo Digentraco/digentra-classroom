@@ -67,7 +67,7 @@ ledger because they are ignored build artifacts.
 | `0025187` | Database retention | Added API idempotency record expiry, concurrent retention index, batch pruning command, and DB readiness contract coverage. |
 | `bb83774` | Database completion | Added the database completion gate that audits migrations, roles, backup/restore, RLS, CI, docs, and release wiring. |
 | `db8b03d` | Database runtime readiness | Added runtime `/ready` database drift checks for pending/dirty migrations, tenant-scoped RLS and policy posture, pool saturation, and statement-timeout posture. |
-| `pending` | Database readiness response redaction | Added production `/ready` and `/metrics` database readiness redaction so drift evidence keeps failure codes and counts without exposing database names, runtime roles, raw DB errors, or tenant table names. |
+| `e0ec856` | Database readiness response redaction | Added production `/ready` and `/metrics` database readiness redaction so drift evidence keeps failure codes and counts without exposing database names, runtime roles, raw DB errors, or tenant table names. |
 | `0aa19d7` | Backend authorization | Added the object-level authorization contract gate for critical mutation workflows and wired it into production readiness. |
 | `6814061` | Backend webhooks | Added fal.ai and IdP webhook replay defense plus the production readiness contract gate. |
 | `a3f8884` | Backend credentials | Added AI provider credential rotation lineage, atomic source credential disablement, and the production readiness contract gate. |
