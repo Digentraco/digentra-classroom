@@ -34,6 +34,7 @@
     "verify:enterprise-assignment-management-ui": "node scripts/verify/enterprise-assignment-management-ui-contract.mjs",
     "verify:enterprise-data-governance-ui": "node scripts/verify/enterprise-data-governance-ui-contract.mjs",
     "verify:enterprise-reports-ui": "node scripts/verify/enterprise-reports-ui-contract.mjs",
+    "verify:enterprise-billing-ui": "node scripts/verify/enterprise-billing-ui-contract.mjs",
     "verify:enterprise-district-launch-ui": "node scripts/verify/enterprise-district-launch-ui-contract.mjs",
     "verify:enterprise-compliance-policy-ui": "node scripts/verify/enterprise-compliance-policy-ui-contract.mjs",
     "verify:enterprise-admin-command-center-ui": "node scripts/verify/enterprise-admin-command-center-ui-contract.mjs",

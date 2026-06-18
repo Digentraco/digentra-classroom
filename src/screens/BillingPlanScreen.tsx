@@ -93,6 +93,11 @@ function numberDraft(value: number) {
   return Number.isFinite(value) ? String(value) : "";
 }
 
+interface FailedBillingAction {
+  label: string;
+  retry: () => void;
+}
+
 interface BillingDraft {
   plan?: TenantPlan;
   billingStatus?: BillingStatus;
@@ -103,11 +108,12 @@ interface BillingDraft {
 }
 
 export function BillingPlanScreen() {
-  const { snapshot, updateTenantPlan, isSaving, error, clearError } = useEnterpriseStore();
+  const { snapshot, hydrate, updateTenantPlan, isSaving, error, clearError } = useEnterpriseStore();
   const { tenant, planUsage } = snapshot;
   const [draft, setDraft] = useState<BillingDraft>({});
   const [localError, setLocalError] = useState<string>();
   const [successMessage, setSuccessMessage] = useState<string>();
+  const [failedAction, setFailedAction] = useState<FailedBillingAction>();
 
   useEnterpriseHydration();
 
@@ -123,10 +129,45 @@ export function BillingPlanScreen() {
     [snapshot.planLimitEvents]
   );
 
-  async function savePlan() {
+  function clearBillingMessageState() {
     clearError();
+    setFailedAction(undefined);
     setLocalError(undefined);
     setSuccessMessage(undefined);
+  }
+
+  function billingActionErrorMessage(actionError: unknown, fallback: string) {
+    return actionError instanceof Error ? actionError.message : fallback;
+  }
+
+  async function runBillingMutation(
+    label: string,
+    fallbackMessage: string,
+    action: () => Promise<string>
+  ) {
+    clearBillingMessageState();
+
+    try {
+      const message = await action();
+      setSuccessMessage(message);
+    } catch (actionError) {
+      setLocalError(billingActionErrorMessage(actionError, fallbackMessage));
+      setFailedAction({
+        label,
+        retry: () => {
+          void runBillingMutation(label, fallbackMessage, action);
+        }
+      });
+    }
+  }
+
+  function refreshBillingReadModels() {
+    clearBillingMessageState();
+    void hydrate();
+  }
+
+  async function savePlan() {
+    clearBillingMessageState();
 
     const parsedSeatLimit = Number.parseInt(seatLimit, 10);
     const parsedStudentLimit = Number.parseInt(studentLimit, 10);
@@ -146,17 +187,22 @@ export function BillingPlanScreen() {
       return;
     }
 
-    await updateTenantPlan({
-      plan,
-      billingStatus,
-      billingEmail,
-      seatLimit: parsedSeatLimit,
-      studentLimit: parsedStudentLimit,
-      renewalAt
+    await runBillingMutation("Save billing plan", "Billing plan update failed.", async () => {
+      await updateTenantPlan({
+        plan,
+        billingStatus,
+        billingEmail,
+        seatLimit: parsedSeatLimit,
+        studentLimit: parsedStudentLimit,
+        renewalAt
+      });
+      setDraft({});
+      return "Plan and capacity limits were saved.";
     });
-    setDraft({});
-    setSuccessMessage("Plan and capacity limits were saved.");
   }
+
+  const visibleStatusMessage = localError || error || successMessage;
+  const hasVisibleError = Boolean(localError || error);
 
   return (
     <Screen>
@@ -172,9 +218,39 @@ export function BillingPlanScreen() {
 
       <EnterpriseStatusBanner />
 
-      {(localError || error || successMessage) ? (
-        <View style={styles.notice}>
-          <Text style={styles.noticeText}>{localError || error || successMessage}</Text>
+      {visibleStatusMessage ? (
+        <View
+          accessibilityLiveRegion={hasVisibleError ? "assertive" : "polite"}
+          accessibilityRole={hasVisibleError ? "alert" : "summary"}
+          style={[styles.notice, hasVisibleError ? styles.errorNotice : styles.successNotice]}
+        >
+          <View style={styles.noticeHeader}>
+            <Text style={styles.noticeTitle}>
+              {hasVisibleError ? "Billing action needs attention" : "Billing action completed"}
+            </Text>
+            {failedAction ? <StatusPill label={failedAction.label} tone="warning" /> : null}
+          </View>
+          <Text style={styles.noticeText}>{visibleStatusMessage}</Text>
+          {hasVisibleError ? (
+            <View style={styles.noticeActions}>
+              {failedAction ? (
+                <PrimaryButton
+                  accessibilityLabel={`Retry last billing action: ${failedAction.label}`}
+                  label="Retry Last Billing Action"
+                  onPress={failedAction.retry}
+                  style={styles.noticeButton}
+                  variant="secondary"
+                />
+              ) : null}
+              <PrimaryButton
+                accessibilityLabel="Refresh billing plan read models"
+                label="Refresh Billing Data"
+                onPress={refreshBillingReadModels}
+                style={styles.noticeButton}
+                variant={failedAction ? "ghost" : "secondary"}
+              />
+            </View>
+          ) : null}
         </View>
       ) : null}
 
@@ -206,6 +282,7 @@ export function BillingPlanScreen() {
           {planOptions.map((option) => (
             <SelectChip
               key={option.value}
+              accessibilityLabel={`Select tenant plan ${option.label}`}
               label={option.label}
               selected={plan === option.value}
               onPress={() => setDraft((current) => ({ ...current, plan: option.value }))}
@@ -217,6 +294,7 @@ export function BillingPlanScreen() {
           {billingStatusOptions.map((option) => (
             <SelectChip
               key={option.value}
+              accessibilityLabel={`Select billing status ${option.label}`}
               label={option.label}
               selected={billingStatus === option.value}
               onPress={() =>
@@ -230,6 +308,7 @@ export function BillingPlanScreen() {
           <View style={styles.inputGroup}>
             <Text style={styles.inputLabel}>Billing email</Text>
             <TextInput
+              accessibilityLabel="Billing owner email"
               autoCapitalize="none"
               keyboardType="email-address"
               value={billingEmail}
@@ -242,6 +321,7 @@ export function BillingPlanScreen() {
           <View style={styles.inputGroup}>
             <Text style={styles.inputLabel}>Renewal ISO date</Text>
             <TextInput
+              accessibilityLabel="Billing renewal ISO date"
               value={renewalAt}
               onChangeText={(value) =>
                 setDraft((current) => ({ ...current, renewalAt: value }))
@@ -252,6 +332,7 @@ export function BillingPlanScreen() {
           <View style={styles.inputGroup}>
             <Text style={styles.inputLabel}>Teacher seat limit</Text>
             <TextInput
+              accessibilityLabel="Teacher seat limit"
               keyboardType="number-pad"
               value={seatLimit}
               onChangeText={(value) =>
@@ -263,6 +344,7 @@ export function BillingPlanScreen() {
           <View style={styles.inputGroup}>
             <Text style={styles.inputLabel}>Student limit</Text>
             <TextInput
+              accessibilityLabel="Student seat limit"
               keyboardType="number-pad"
               value={studentLimit}
               onChangeText={(value) =>
@@ -274,6 +356,8 @@ export function BillingPlanScreen() {
         </View>
 
         <PrimaryButton
+          accessibilityHint="Saves tenant plan, billing status, renewal date, and capacity limits."
+          accessibilityLabel={`Save billing plan ${plan} with ${formatStatus(billingStatus)} status`}
           label={isSaving ? "Saving..." : "Save Plan"}
           onPress={savePlan}
           disabled={isSaving}
@@ -353,13 +437,31 @@ const styles = StyleSheet.create({
   title: { ...typography.h1, color: colors.text },
   subtitle: { ...typography.body, color: colors.textMuted },
   notice: {
+    gap: spacing.sm,
     borderWidth: 1,
     borderColor: colors.border,
     borderRadius: 8,
     backgroundColor: colors.surface,
     padding: spacing.md
   },
+  errorNotice: {
+    borderColor: colors.danger,
+    backgroundColor: colors.dangerSoft
+  },
+  successNotice: {
+    borderColor: colors.success,
+    backgroundColor: "#eaf7ed"
+  },
+  noticeHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: spacing.sm
+  },
+  noticeTitle: { ...typography.label, color: colors.text },
   noticeText: { ...typography.body, color: colors.text },
+  noticeActions: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
+  noticeButton: { minWidth: 210 },
   metricGrid: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
   panel: {
     gap: spacing.md,

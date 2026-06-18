@@ -112,6 +112,7 @@ protocol before selecting the next enterprise slice:
 | `56d9da3` | Web assignment management hardening | Added Assignment Management retryable LMS and delivery actions, accessible submission/rubric/action controls, compliance-gate recovery messaging, and screenshot-backed E2E evidence. |
 | `5b2dd16` | Web data governance hardening | Added Data Governance retryable export, retention, and DSR actions, accessible privacy controls, read-model refresh recovery, and screenshot-backed E2E evidence. |
 | `4983964` | Web enterprise reports hardening | Added Enterprise Reports retryable report and renewal evidence exports, accessible report type and format controls, read-model refresh recovery, and screenshot-backed E2E evidence. |
+| `pending` | Web billing plan hardening | Added Billing retryable billing plan updates, accessible plan/status/capacity controls, read-model refresh recovery, and screenshot-backed E2E evidence. |
 
 ## Release Gates
 
@@ -124,6 +125,7 @@ These commands are the current enterprise release gates:
 - `npm run verify:enterprise-assignment-management-ui`
 - `npm run verify:enterprise-data-governance-ui`
 - `npm run verify:enterprise-reports-ui`
+- `npm run verify:enterprise-billing-ui`
 - `npm run verify:enterprise-district-launch-ui`
 - `npm run verify:enterprise-compliance-policy-ui`
 - `npm run verify:enterprise-admin-command-center-ui`
@@ -265,9 +267,8 @@ gate before implementation proceeds.
 
 ## Next Enterprise Backlog
 
-- Web frontend: after Reports hardening, continue screenshot-backed
-  keyboard/focus and offline/network failure coverage across Billing
-  production workflows.
+- Web frontend: after Billing hardening, continue broad responsive, keyboard,
+  and network failure sweeps across cross-workflow enterprise journeys.
 - Mobile: after local hardening, add real App Store Connect and Play Console
   promotion evidence once store accounts, signing owners, and production bundle
   targets are fixed.

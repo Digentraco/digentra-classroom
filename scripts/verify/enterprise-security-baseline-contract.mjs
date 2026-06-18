@@ -35,6 +35,7 @@ const docRequiredTokens = [
   "npm run verify:enterprise-assignment-management-ui",
   "npm run verify:enterprise-data-governance-ui",
   "npm run verify:enterprise-reports-ui",
+  "npm run verify:enterprise-billing-ui",
   "npm run verify:enterprise-district-launch-ui",
   "npm run verify:enterprise-compliance-policy-ui",
   "npm run verify:enterprise-admin-command-center-ui",
@@ -102,6 +103,8 @@ const docRequiredTokens = [
   "retryable export, retention, and DSR actions",
   "Web enterprise reports hardening",
   "retryable report and renewal evidence exports",
+  "Web billing plan hardening",
+  "retryable billing plan updates",
   "Web district launch queue hardening",
   "Web compliance policy remediation queue",
   "Web admin command center hardening",
@@ -175,6 +178,10 @@ const packageRequiredScripts = new Map([
   [
     "verify:enterprise-reports-ui",
     "node scripts/verify/enterprise-reports-ui-contract.mjs"
+  ],
+  [
+    "verify:enterprise-billing-ui",
+    "node scripts/verify/enterprise-billing-ui-contract.mjs"
   ],
   [
     "verify:enterprise-district-launch-ui",
@@ -397,6 +404,19 @@ async function main() {
     Boolean(
       readiness?.includes("verify:enterprise-reports-ui") &&
         readiness.includes("enterprise-reports-ui")
+    ),
+    {
+      path: readinessPath
+    }
+  );
+
+  pushResult(
+    results,
+    "production-readiness-requires-billing-ui",
+    "Production readiness gate runs the Billing UI contract",
+    Boolean(
+      readiness?.includes("verify:enterprise-billing-ui") &&
+        readiness.includes("enterprise-billing-ui")
     ),
     {
       path: readinessPath

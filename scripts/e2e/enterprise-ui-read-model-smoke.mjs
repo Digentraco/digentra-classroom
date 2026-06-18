@@ -48,6 +48,9 @@ const expectedReportsEndpoints = [
   "/api/enterprise/reports/usage",
   "/api/enterprise/snapshot"
 ];
+const expectedBillingEndpoints = [
+  "/api/enterprise/snapshot"
+];
 const expectedImplementationEndpoints = [
   "/api/enterprise/audit-log",
   "/api/enterprise/implementation-readiness",
@@ -432,6 +435,20 @@ async function main() {
         ],
         url: `${web.origin}/reports?qa=enterprise-ui-read-model-smoke`,
         viewport: { width: 1440, height: 1300 }
+      },
+      {
+        expectedEndpoints: expectedBillingEndpoints,
+        name: "desktop-billing-plan",
+        screenshotPath: path.join(artifactDir, "enterprise-ui-read-model-billing-desktop.png"),
+        textAssertions: [
+          "Billing & Plan",
+          "Tenant Contract",
+          "Capacity Usage",
+          "Organization Capacity",
+          "Limit Events"
+        ],
+        url: `${web.origin}/billing?qa=enterprise-ui-read-model-smoke`,
+        viewport: { width: 1440, height: 1200 }
       },
       {
         expectedEndpoints: expectedImplementationEndpoints,

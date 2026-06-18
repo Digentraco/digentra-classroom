@@ -71,6 +71,12 @@ const baseChecks = [
     title: "Enterprise Reports UI recovery, export controls, and screenshot coverage"
   },
   {
+    command: ["run", "verify:enterprise-billing-ui"],
+    name: "enterprise-billing-ui",
+    required: true,
+    title: "Billing UI recovery, plan controls, and screenshot coverage"
+  },
+  {
     command: ["run", "verify:enterprise-district-launch-ui"],
     name: "enterprise-district-launch-ui",
     required: true,
