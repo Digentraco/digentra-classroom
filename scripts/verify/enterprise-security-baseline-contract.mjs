@@ -40,6 +40,8 @@ const docRequiredTokens = [
   "npm run test:e2e:enterprise-ui-cross-workflow",
   "npm run verify:enterprise-role-journey-ui",
   "npm run test:e2e:enterprise-role-journey",
+  "npm run verify:enterprise-session-tenant-operation-ui",
+  "npm run test:e2e:enterprise-session-tenant-operation",
   "npm run verify:enterprise-district-launch-ui",
   "npm run verify:enterprise-compliance-policy-ui",
   "npm run verify:enterprise-admin-command-center-ui",
@@ -113,6 +115,8 @@ const docRequiredTokens = [
   "responsive, keyboard, and network failure",
   "Web role journey coverage",
   "launch owner, teacher, school admin, and district admin",
+  "Web session, tenant, and long-running operation resilience",
+  "session recovery, tenant-scoped workspace switching, and long-running admin operation",
   "Web district launch queue hardening",
   "Web compliance policy remediation queue",
   "Web admin command center hardening",
@@ -202,6 +206,14 @@ const packageRequiredScripts = new Map([
   [
     "test:e2e:enterprise-role-journey",
     "node scripts/e2e/enterprise-role-journey-sweep.mjs"
+  ],
+  [
+    "verify:enterprise-session-tenant-operation-ui",
+    "node scripts/verify/enterprise-session-tenant-operation-ui-contract.mjs"
+  ],
+  [
+    "test:e2e:enterprise-session-tenant-operation",
+    "node scripts/e2e/enterprise-session-tenant-operation-sweep.mjs"
   ],
   [
     "verify:enterprise-district-launch-ui",
@@ -463,6 +475,19 @@ async function main() {
     Boolean(
       readiness?.includes("verify:enterprise-role-journey-ui") &&
         readiness.includes("enterprise-role-journey-ui")
+    ),
+    {
+      path: readinessPath
+    }
+  );
+
+  pushResult(
+    results,
+    "production-readiness-requires-session-tenant-operation-ui",
+    "Production readiness gate runs the session, tenant, and operation UI contract",
+    Boolean(
+      readiness?.includes("verify:enterprise-session-tenant-operation-ui") &&
+        readiness.includes("enterprise-session-tenant-operation-ui")
     ),
     {
       path: readinessPath

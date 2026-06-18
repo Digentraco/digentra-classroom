@@ -136,6 +136,10 @@ function headersWithRuntimeSession(headers?: HeadersInit) {
   return nextHeaders;
 }
 
+function sessionHeaderFrom(headers?: HeadersInit) {
+  return new Headers(headers).get("x-digentra-session-id")?.trim() || "";
+}
+
 async function bootstrapEnterpriseDemoSession() {
   if (!canBootstrapEnterpriseDemoSession() || !enterpriseSessionBootstrap) {
     return undefined;
@@ -159,7 +163,16 @@ export async function enterpriseFetch(url: string, init?: RequestInit): Promise<
     return response;
   }
 
-  if (runtimeEnterpriseSessionId && !ENTERPRISE_SESSION_ID) {
+  const requestSessionId = sessionHeaderFrom(init?.headers);
+
+  if (runtimeEnterpriseSessionId && requestSessionId !== runtimeEnterpriseSessionId) {
+    return globalThis.fetch(url, {
+      ...init,
+      headers: headersWithRuntimeSession(init?.headers)
+    });
+  }
+
+  if (runtimeEnterpriseSessionId && requestSessionId && !ENTERPRISE_SESSION_ID) {
     clearRuntimeEnterpriseSessionId();
   }
 

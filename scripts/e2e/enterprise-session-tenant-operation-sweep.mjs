@@ -1,0 +1,490 @@
+#!/usr/bin/env node
+
+import { spawn } from "node:child_process";
+import { createRequire } from "node:module";
+import fs from "node:fs/promises";
+import net from "node:net";
+import path from "node:path";
+import process from "node:process";
+import {
+  startEnterpriseApi,
+  stopEnterpriseApi
+} from "../smoke/enterprise-smoke-utils.mjs";
+
+const require = createRequire(import.meta.url);
+const rootDir = process.cwd();
+const artifactDir = path.join(rootDir, "work", "e2e");
+const npmCommand = process.platform === "win32" ? "npm.cmd" : "npm";
+const qaTag = "enterprise-session-tenant-operation-sweep";
+const tenantId = "tenant_northview";
+const actorId = "user_001";
+
+function loadPlaywright() {
+  try {
+    return require("playwright");
+  } catch {
+    return require(path.join(rootDir, "work/pw-runner/node_modules/playwright"));
+  }
+}
+
+async function getFreePort() {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.on("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      const port = typeof address === "object" && address ? address.port : undefined;
+      server.close(() => {
+        if (!port) {
+          reject(new Error("Could not allocate an E2E web port."));
+          return;
+        }
+
+        resolve(port);
+      });
+    });
+  });
+}
+
+async function waitForUrl(url, child, timeoutMs = 90_000) {
+  const startedAt = Date.now();
+  let lastError;
+
+  while (Date.now() - startedAt < timeoutMs) {
+    if (child.exitCode !== null) {
+      throw new Error(`Web server exited early with code ${child.exitCode}.`);
+    }
+
+    try {
+      const response = await fetch(url);
+      if (response.ok) {
+        return;
+      }
+
+      lastError = new Error(`HTTP ${response.status}`);
+    } catch (error) {
+      lastError = error;
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+
+  throw new Error(`Web server did not become ready at ${url}: ${lastError?.message ?? "timeout"}`);
+}
+
+async function startExpoWeb({ apiBaseUrl, webPort }) {
+  const logPath = path.join(artifactDir, `enterprise-session-tenant-operation-web-${webPort}.log`);
+  const logFile = await fs.open(logPath, "a");
+  const origin = `http://127.0.0.1:${webPort}`;
+  const child = spawn(npmCommand, ["run", "web", "--", "--port", String(webPort)], {
+    cwd: rootDir,
+    env: {
+      ...process.env,
+      CI: "1",
+      EXPO_PUBLIC_API_BASE_URL: apiBaseUrl,
+      EXPO_PUBLIC_ENTERPRISE_ACTOR_ID: actorId,
+      EXPO_PUBLIC_ENTERPRISE_TENANT_ID: tenantId,
+      NODE_ENV: "development"
+    },
+    stdio: ["ignore", logFile.fd, logFile.fd]
+  });
+
+  try {
+    await waitForUrl(`${origin}/school?qa=${qaTag}`, child);
+  } catch (error) {
+    child.kill("SIGINT");
+    throw new Error(`${error.message}\nWeb log: ${logPath}`);
+  } finally {
+    await logFile.close();
+  }
+
+  return {
+    logPath,
+    origin,
+    process: child
+  };
+}
+
+function stopProcess(child) {
+  if (!child || child.exitCode !== null || child.killed) {
+    return;
+  }
+
+  child.kill("SIGINT");
+  setTimeout(() => {
+    if (child.exitCode === null && !child.killed) {
+      child.kill("SIGKILL");
+    }
+  }, 1500).unref();
+}
+
+function enterprisePathFromUrl(responseUrl) {
+  const parsed = new URL(responseUrl);
+  return parsed.pathname;
+}
+
+function attachTelemetry(page) {
+  const responses = [];
+  const consoleMessages = [];
+
+  page.on("response", (response) => {
+    const responseUrl = response.url();
+
+    if (responseUrl.includes("/api/enterprise")) {
+      const headers = response.request().headers();
+      responses.push({
+        actorHeader: headers["x-digentra-user-id"],
+        method: response.request().method(),
+        path: enterprisePathFromUrl(responseUrl),
+        sessionHeader: headers["x-digentra-session-id"],
+        status: response.status(),
+        tenantHeader: headers["x-digentra-tenant-id"],
+        url: responseUrl
+      });
+    }
+  });
+  page.on("console", (message) => {
+    if (message.type() === "error") {
+      consoleMessages.push(`${message.type()}: ${message.text()}`);
+    }
+  });
+
+  return { consoleMessages, responses };
+}
+
+async function waitForBodyText(page, assertions, timeoutMs = 15_000) {
+  const startedAt = Date.now();
+  let bodyText = "";
+
+  while (Date.now() - startedAt < timeoutMs) {
+    bodyText = await page.locator("body").innerText().catch(() => "");
+
+    if (assertions.every((assertion) => bodyText.includes(assertion))) {
+      return bodyText;
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+
+  const missing = assertions.filter((assertion) => !bodyText.includes(assertion));
+  throw new Error(
+    `Expected page text was not observed: ${missing.join(", ")}\nBody text preview:\n${bodyText.slice(0, 2000)}`
+  );
+}
+
+async function waitForResponseMatch(responses, predicate, description, timeoutMs = 15_000) {
+  const startedAt = Date.now();
+
+  while (Date.now() - startedAt < timeoutMs) {
+    const match = responses.find(predicate);
+
+    if (match) {
+      return match;
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+
+  const recentResponses = responses.slice(-10);
+  throw new Error(
+    [
+      `Expected enterprise response was not observed: ${description}`,
+      `Recent enterprise responses: ${JSON.stringify(recentResponses, null, 2)}`
+    ].join("\n")
+  );
+}
+
+function unexpectedResponseIssues(responses, expectedIssue) {
+  return responses.filter((response) => response.status >= 400 && !expectedIssue(response));
+}
+
+function tenantHeaderIssues(responses) {
+  return responses.filter((response) => response.tenantHeader !== tenantId);
+}
+
+function partitionExpectedSessionConsole(messages) {
+  const expectedConsoleMessages = [];
+  const unexpectedConsoleMessages = [];
+
+  for (const message of messages) {
+    if (message.includes("status of 401") || message.includes("Unauthorized")) {
+      expectedConsoleMessages.push(message);
+    } else {
+      unexpectedConsoleMessages.push(message);
+    }
+  }
+
+  return {
+    expectedConsoleMessages,
+    unexpectedConsoleMessages
+  };
+}
+
+async function runSessionBootstrapRecovery(browser, origin) {
+  const page = await browser.newPage({ viewport: { width: 1366, height: 1000 } });
+  const telemetry = attachTelemetry(page);
+  const screenshotPath = path.join(
+    artifactDir,
+    "enterprise-session-bootstrap-recovery-school.png"
+  );
+
+  try {
+    await page.goto(`${origin}/school?qa=${qaTag}`, { waitUntil: "networkidle", timeout: 45_000 });
+    const bodyText = await waitForBodyText(page, [
+      "School Console",
+      "Progress & Intervention",
+      "Tenant & Organizations"
+    ]);
+
+    await waitForResponseMatch(
+      telemetry.responses,
+      (response) => response.path === "/api/enterprise/snapshot" && response.status === 401,
+      "initial session-required snapshot 401"
+    );
+    const bootstrap = await waitForResponseMatch(
+      telemetry.responses,
+      (response) => response.path === "/api/enterprise/auth/demo-session" && response.status === 201,
+      "development demo-session bootstrap"
+    );
+    await waitForResponseMatch(
+      telemetry.responses,
+      (response) =>
+        response.path === "/api/enterprise/snapshot" &&
+        response.status === 200 &&
+        Boolean(response.sessionHeader),
+      "session-backed snapshot retry"
+    );
+
+    await page.screenshot({ fullPage: true, path: screenshotPath });
+    const consolePartitions = partitionExpectedSessionConsole(telemetry.consoleMessages);
+
+    return {
+      bodyTextLength: bodyText.length,
+      bootstrapSessionHeader: bootstrap.sessionHeader ?? null,
+      consoleMessages: consolePartitions.unexpectedConsoleMessages,
+      expectedConsoleMessages: consolePartitions.expectedConsoleMessages,
+      expectedAuthFailures: telemetry.responses.filter((response) => response.status === 401),
+      name: "session-bootstrap-recovery",
+      responseIssues: unexpectedResponseIssues(
+        telemetry.responses,
+        (response) => response.status === 401 && response.path !== "/api/enterprise/auth/demo-session"
+      ),
+      responses: telemetry.responses,
+      screenshotPath,
+      tenantHeaderIssues: tenantHeaderIssues(telemetry.responses)
+    };
+  } finally {
+    await page.close();
+  }
+}
+
+async function runTenantScopedWorkspaceSwitch(browser, origin) {
+  const page = await browser.newPage({ viewport: { width: 1366, height: 1000 } });
+  const telemetry = attachTelemetry(page);
+  const screenshotPath = path.join(
+    artifactDir,
+    "enterprise-tenant-scoped-workspace-switch.png"
+  );
+
+  try {
+    await page.goto(`${origin}/workspace?qa=${qaTag}`, { waitUntil: "networkidle", timeout: 45_000 });
+    await waitForBodyText(page, [
+      "Enterprise Workspace",
+      "Teacher Mode",
+      "School / Enterprise",
+      "Creator Mode"
+    ]);
+
+    const schoolButton = page.getByRole("button", { name: /School \/ Enterprise/i }).first();
+    await schoolButton.waitFor({ state: "visible", timeout: 15_000 });
+    await schoolButton.click();
+    await waitForBodyText(page, ["School Console", "Tenant & Organizations"]);
+    await waitForResponseMatch(
+      telemetry.responses,
+      (response) =>
+        response.path === "/api/enterprise/workspace-mode" &&
+        response.method === "POST" &&
+        response.status === 200 &&
+        response.tenantHeader === tenantId &&
+        Boolean(response.sessionHeader),
+      "tenant-scoped school workspace switch"
+    );
+
+    await page.goto(`${origin}/workspace?qa=${qaTag}&return=teacher`, {
+      waitUntil: "networkidle",
+      timeout: 45_000
+    });
+    const teacherButton = page.getByRole("button", { name: /Teacher Mode/i }).first();
+    await teacherButton.waitFor({ state: "visible", timeout: 15_000 });
+    await teacherButton.click();
+    await waitForBodyText(page, ["Teacher Mode", "Output Type", "Topic / Instruction"]);
+    await waitForResponseMatch(
+      telemetry.responses,
+      (response) =>
+        response.path === "/api/enterprise/workspace-mode" &&
+        response.method === "POST" &&
+        response.status === 200 &&
+        response.tenantHeader === tenantId &&
+        Boolean(response.sessionHeader),
+      "tenant-scoped teacher workspace switch"
+    );
+
+    await page.screenshot({ fullPage: true, path: screenshotPath });
+    const consolePartitions = partitionExpectedSessionConsole(telemetry.consoleMessages);
+
+    return {
+      consoleMessages: consolePartitions.unexpectedConsoleMessages,
+      expectedConsoleMessages: consolePartitions.expectedConsoleMessages,
+      name: "tenant-scoped-workspace-switch",
+      responseIssues: unexpectedResponseIssues(
+        telemetry.responses,
+        (response) => response.status === 401 && response.path !== "/api/enterprise/auth/demo-session"
+      ),
+      responses: telemetry.responses,
+      screenshotPath,
+      tenantHeaderIssues: tenantHeaderIssues(telemetry.responses),
+      workspaceModeResponses: telemetry.responses.filter(
+        (response) => response.path === "/api/enterprise/workspace-mode"
+      )
+    };
+  } finally {
+    await page.close();
+  }
+}
+
+async function runLongOperationState(browser, origin) {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1200 } });
+  const telemetry = attachTelemetry(page);
+  const screenshotPath = path.join(
+    artifactDir,
+    "enterprise-long-operation-sla-monitor.png"
+  );
+  let interceptedMonitor = false;
+
+  await page.route("**/api/enterprise/launch-work-orders/sla-monitor", async (route) => {
+    interceptedMonitor = true;
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    await route.continue();
+  });
+
+  try {
+    await page.goto(`${origin}/admin-center?qa=${qaTag}`, {
+      waitUntil: "networkidle",
+      timeout: 45_000
+    });
+    await waitForBodyText(page, [
+      "Admin Command Center",
+      "Enterprise Trust Evidence",
+      "Incident Response Center"
+    ]);
+
+    const monitorButton = page.getByRole("button", { name: /Run SLA Monitor/i }).first();
+    await monitorButton.waitFor({ state: "visible", timeout: 15_000 });
+    await monitorButton.scrollIntoViewIfNeeded();
+
+    const responsePromise = page.waitForResponse(
+      (response) =>
+        response.url().includes("/api/enterprise/launch-work-orders/sla-monitor") &&
+        response.status() === 200,
+      { timeout: 20_000 }
+    );
+    await monitorButton.click();
+    await waitForBodyText(page, ["Syncing Workspace", "Monitoring..."], 5_000);
+    await responsePromise;
+    const bodyText = await waitForBodyText(page, [
+      "Admin command completed",
+      "Launch SLA monitor digest was created."
+    ]);
+    await waitForResponseMatch(
+      telemetry.responses,
+      (response) =>
+        response.path === "/api/enterprise/launch-work-orders/sla-monitor" &&
+        response.method === "POST" &&
+        response.status === 200 &&
+        response.tenantHeader === tenantId &&
+        Boolean(response.sessionHeader),
+      "tenant-scoped long-running launch SLA monitor"
+    );
+
+    await page.screenshot({ fullPage: true, path: screenshotPath });
+    const consolePartitions = partitionExpectedSessionConsole(telemetry.consoleMessages);
+
+    return {
+      bodyTextLength: bodyText.length,
+      consoleMessages: consolePartitions.unexpectedConsoleMessages,
+      expectedConsoleMessages: consolePartitions.expectedConsoleMessages,
+      interceptedMonitor,
+      name: "long-running-operation-state",
+      responseIssues: unexpectedResponseIssues(
+        telemetry.responses,
+        (response) => response.status === 401 && response.path !== "/api/enterprise/auth/demo-session"
+      ),
+      responses: telemetry.responses,
+      screenshotPath,
+      tenantHeaderIssues: tenantHeaderIssues(telemetry.responses)
+    };
+  } finally {
+    await page.unroute("**/api/enterprise/launch-work-orders/sla-monitor").catch(() => undefined);
+    await page.close();
+  }
+}
+
+async function main() {
+  await fs.mkdir(artifactDir, { recursive: true });
+
+  const webPort = Number(process.env.E2E_WEB_PORT ?? await getFreePort());
+  const webOrigin = `http://127.0.0.1:${webPort}`;
+  const apiWithCors = await startEnterpriseApi({
+    env: {
+      CORS_ALLOWED_ORIGINS: webOrigin,
+      REQUIRE_ENTERPRISE_SESSION: "true"
+    },
+    label: "enterprise-session-tenant-operation"
+  });
+  let web;
+
+  try {
+    web = await startExpoWeb({
+      apiBaseUrl: apiWithCors.baseUrl,
+      webPort
+    });
+
+    const { chromium } = loadPlaywright();
+    const browser = await chromium.launch({ headless: true });
+    const results = [];
+
+    try {
+      results.push(await runSessionBootstrapRecovery(browser, web.origin));
+      results.push(await runTenantScopedWorkspaceSwitch(browser, web.origin));
+      results.push(await runLongOperationState(browser, web.origin));
+    } finally {
+      await browser.close();
+    }
+
+    const result = {
+      ok: results.every(
+        (item) =>
+          !item.responseIssues.length &&
+          !item.consoleMessages.length &&
+          !item.tenantHeaderIssues.length &&
+          (item.interceptedMonitor === undefined || item.interceptedMonitor)
+      ),
+      results,
+      webOrigin
+    };
+
+    console.log(JSON.stringify(result, null, 2));
+
+    if (!result.ok) {
+      process.exitCode = 1;
+    }
+  } finally {
+    stopProcess(web?.process);
+    stopEnterpriseApi(apiWithCors.serverProcess);
+  }
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});

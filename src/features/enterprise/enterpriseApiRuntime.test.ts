@@ -86,6 +86,60 @@ describe("enterprise API runtime", () => {
     expect(window.localStorage.getItem("digentra.enterprise.sessionId")).toBe("session_bootstrap");
   });
 
+  it("coalesces parallel session-required retries onto one bootstrapped session", async () => {
+    installWindowStorage();
+    vi.resetModules();
+    const runtime = await import("./enterpriseApiRuntime");
+    const requests: { headers: Headers; url: string }[] = [];
+    const bootstrap = vi.fn(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      runtime.persistRuntimeEnterpriseSessionId("session_parallel_bootstrap");
+      return "session_parallel_bootstrap";
+    });
+
+    globalThis.fetch = vi.fn(async (url, init) => {
+      const headers = new Headers(init?.headers);
+      requests.push({
+        headers,
+        url: String(url)
+      });
+
+      if (!headers.get("x-digentra-session-id")) {
+        return Response.json(
+          {
+            error: "Enterprise session is required.",
+            success: false
+          },
+          { status: 401 }
+        );
+      }
+
+      return Response.json({ success: true }, { status: 200 });
+    }) as typeof globalThis.fetch;
+    runtime.configureEnterpriseSessionBootstrap(bootstrap);
+
+    const responses = await Promise.all([
+      runtime.enterpriseFetch("http://127.0.0.1:8787/api/enterprise/snapshot", {
+        headers: runtime.enterpriseHeaders(true)
+      }),
+      runtime.enterpriseFetch("http://127.0.0.1:8787/api/enterprise/analytics", {
+        headers: runtime.enterpriseHeaders(true)
+      })
+    ]);
+
+    expect(responses.map((response) => response.status)).toEqual([200, 200]);
+    expect(bootstrap).toHaveBeenCalledTimes(1);
+    expect(requests).toHaveLength(4);
+    expect(requests.slice(0, 2).every((request) => !request.headers.get("x-digentra-session-id"))).toBe(
+      true
+    );
+    expect(
+      requests
+        .slice(2)
+        .every((request) => request.headers.get("x-digentra-session-id") === "session_parallel_bootstrap")
+    ).toBe(true);
+  });
+
   it("bootstraps from structured session-required API errors", async () => {
     installWindowStorage();
     vi.resetModules();

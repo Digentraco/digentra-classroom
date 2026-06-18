@@ -115,6 +115,7 @@ protocol before selecting the next enterprise slice:
 | `7ce673e` | Web billing plan hardening | Added Billing retryable billing plan updates, accessible plan/status/capacity controls, read-model refresh recovery, and screenshot-backed E2E evidence. |
 | `b9b608a` | Web cross-workflow resilience sweep | Added responsive, keyboard, and network failure E2E coverage across Assignment Management, Data Governance, Reports, and Billing enterprise journeys. |
 | `75948c9` | Web role journey coverage | Added launch owner, teacher, school admin, and district admin E2E journey coverage with route, API, and screenshot-backed evidence. |
+| `pending` | Web session, tenant, and long-running operation resilience | Added E2E coverage for session recovery, tenant-scoped workspace switching, and long-running admin operation loading/completion states. |
 
 ## Release Gates
 
@@ -132,6 +133,8 @@ These commands are the current enterprise release gates:
 - `npm run test:e2e:enterprise-ui-cross-workflow`
 - `npm run verify:enterprise-role-journey-ui`
 - `npm run test:e2e:enterprise-role-journey`
+- `npm run verify:enterprise-session-tenant-operation-ui`
+- `npm run test:e2e:enterprise-session-tenant-operation`
 - `npm run verify:enterprise-district-launch-ui`
 - `npm run verify:enterprise-compliance-policy-ui`
 - `npm run verify:enterprise-admin-command-center-ui`
@@ -273,9 +276,9 @@ gate before implementation proceeds.
 
 ## Next Enterprise Backlog
 
-- Web frontend: after role journey coverage, continue degraded auth/session,
-  tenant-switching, and long-running operation journeys across production
-  roles.
+- Web frontend: after session, tenant, and long-running operation resilience,
+  continue negative cross-tenant denial UX, expired-session production auth
+  handoff, and long-running cancellation/timeout affordances.
 - Mobile: after local hardening, add real App Store Connect and Play Console
   promotion evidence once store accounts, signing owners, and production bundle
   targets are fixed.

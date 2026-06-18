@@ -89,6 +89,12 @@ const baseChecks = [
     title: "Role-based enterprise journey E2E coverage"
   },
   {
+    command: ["run", "verify:enterprise-session-tenant-operation-ui"],
+    name: "enterprise-session-tenant-operation-ui",
+    required: true,
+    title: "Session, tenant, and long-running operation UI resilience"
+  },
+  {
     command: ["run", "verify:enterprise-district-launch-ui"],
     name: "enterprise-district-launch-ui",
     required: true,
