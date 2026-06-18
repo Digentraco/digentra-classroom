@@ -113,7 +113,7 @@ protocol before selecting the next enterprise slice:
 | `5b2dd16` | Web data governance hardening | Added Data Governance retryable export, retention, and DSR actions, accessible privacy controls, read-model refresh recovery, and screenshot-backed E2E evidence. |
 | `4983964` | Web enterprise reports hardening | Added Enterprise Reports retryable report and renewal evidence exports, accessible report type and format controls, read-model refresh recovery, and screenshot-backed E2E evidence. |
 | `7ce673e` | Web billing plan hardening | Added Billing retryable billing plan updates, accessible plan/status/capacity controls, read-model refresh recovery, and screenshot-backed E2E evidence. |
-| `pending` | Web cross-workflow resilience sweep | Added responsive, keyboard, and network failure E2E coverage across Assignment Management, Data Governance, Reports, and Billing enterprise journeys. |
+| `b9b608a` | Web cross-workflow resilience sweep | Added responsive, keyboard, and network failure E2E coverage across Assignment Management, Data Governance, Reports, and Billing enterprise journeys. |
 
 ## Release Gates
 
