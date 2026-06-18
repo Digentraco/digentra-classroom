@@ -243,6 +243,7 @@ const databaseOperationsRunbook = {
       "operational-record-payload-constraints-postgres",
       "api-idempotency-request-hash-postgres",
       "outbox-dispatch-state-postgres",
+      "webhook-event-integrity-postgres",
       "ai-provider-credential-integrity-postgres",
       "ai-budget-ledger-integrity-postgres",
       "ai-generation-job-integrity-postgres",
@@ -1626,6 +1627,102 @@ async function checkOutboxDispatchStateContract(
   });
 }
 
+async function checkWebhookEventIntegrityContract(
+  migrations: MigrationFile[]
+): Promise<ReadinessCheck> {
+  const migrationNames = migrations.map((migration) => migration.name);
+  const combinedMigrationSql = migrations.map((migration) => migration.upSql).join("\n");
+  const [repositorySource, deploymentDocSource, postgresFoundationSource] = await Promise.all([
+    fs.readFile(aiJobRepositoryPath, "utf8"),
+    fs.readFile(deploymentDocPath, "utf8"),
+    fs.readFile(enterprisePostgresFoundationPath, "utf8")
+  ]);
+  const requiredMigrationNames = [
+    "001_enterprise_foundation.sql",
+    "035_validate_webhook_event_integrity.sql"
+  ];
+  const requiredMigrationFragments = [
+    "enterprise_webhook_events_identity_present_check",
+    "tenant_id IS NOT NULL",
+    "btrim(provider_key) <> ''",
+    "btrim(event_type) <> ''",
+    "external_event_id IS NULL",
+    "btrim(external_event_id) <> ''",
+    "enterprise_webhook_events_json_shape_check",
+    "jsonb_typeof(headers) = 'object'",
+    "jsonb_typeof(payload) = 'object'",
+    "enterprise_webhook_events_status_timestamp_check",
+    "status = 'received'",
+    "processed_at IS NULL",
+    "status IN ('processed', 'failed', 'ignored')",
+    "processed_at IS NOT NULL",
+    "enterprise_webhook_events_processed_order_check",
+    "processed_at >= received_at",
+    "enterprise_webhook_events_failed_error_check",
+    "status <> 'failed'",
+    "error_message IS NOT NULL",
+    "VALIDATE CONSTRAINT enterprise_webhook_events_failed_error_check"
+  ];
+  const requiredRepositoryFragments = [
+    "interface WebhookEventRegistration",
+    "INSERT INTO enterprise_webhook_events",
+    "VALUES ($1, $2, $3, $4, 'received'",
+    "ON CONFLICT DO NOTHING",
+    "existingEvent.status === \"processed\" || existingEvent.status === \"ignored\"",
+    "existingEvent.tenantId && existingEvent.tenantId !== input.tenantExternalKey",
+    "Enterprise webhook replay does not belong to this tenant.",
+    "status = 'received'",
+    "processed_at = NULL",
+    "processed_at = CASE WHEN $2 IN ('processed', 'failed', 'ignored') THEN now() ELSE processed_at END",
+    "error_message = $3"
+  ];
+  const requiredDocFragments = [
+    "enterprise_webhook_events_status_timestamp_check",
+    "webhook-event-integrity-postgres",
+    "enterprise_webhook_events_failed_error_check"
+  ];
+  const missingMigrationNames = requiredMigrationNames.filter(
+    (name) => !migrationNames.includes(name)
+  );
+  const missingMigrationFragments = requiredMigrationFragments.filter(
+    (fragment) => !combinedMigrationSql.includes(fragment)
+  );
+  const missingRepositoryFragments = requiredRepositoryFragments.filter(
+    (fragment) => !repositorySource.includes(fragment)
+  );
+  const missingDocFragments = requiredDocFragments.filter(
+    (fragment) =>
+      !deploymentDocSource.includes(fragment) && !postgresFoundationSource.includes(fragment)
+  );
+
+  if (
+    missingMigrationNames.length ||
+    missingMigrationFragments.length ||
+    missingRepositoryFragments.length ||
+    missingDocFragments.length
+  ) {
+    return failed("webhook-event-integrity-contract", {
+      missingDocFragments,
+      missingMigrationFragments,
+      missingMigrationNames,
+      missingRepositoryFragments
+    });
+  }
+
+  return passed("webhook-event-integrity-contract", {
+    constraints: [
+      "enterprise_webhook_events_identity_present_check",
+      "enterprise_webhook_events_json_shape_check",
+      "enterprise_webhook_events_status_timestamp_check",
+      "enterprise_webhook_events_processed_order_check",
+      "enterprise_webhook_events_failed_error_check"
+    ],
+    liveGate: "webhook-event-integrity-postgres",
+    migration: "035_validate_webhook_event_integrity.sql",
+    table: "enterprise_webhook_events"
+  });
+}
+
 async function checkAiProviderCredentialIntegrityContract(
   migrations: MigrationFile[]
 ): Promise<ReadinessCheck> {
@@ -2285,6 +2382,7 @@ export async function buildStaticDatabaseReadiness(): Promise<StaticDatabaseRead
       await checkTransientDataRetentionContract(migrations),
       await checkApiIdempotencyRequestHashContract(migrations),
       await checkOutboxDispatchStateContract(migrations),
+      await checkWebhookEventIntegrityContract(migrations),
       await checkAiProviderCredentialIntegrityContract(migrations),
       await checkAiBudgetLedgerIntegrityContract(migrations),
       await checkAiGenerationJobIntegrityContract(migrations),
@@ -4674,6 +4772,278 @@ async function checkOutboxDispatchStatePostgres(): Promise<ReadinessCheck> {
   });
 }
 
+const webhookEventIntegrityConstraintNames = [
+  "enterprise_webhook_events_identity_present_check",
+  "enterprise_webhook_events_json_shape_check",
+  "enterprise_webhook_events_status_timestamp_check",
+  "enterprise_webhook_events_processed_order_check",
+  "enterprise_webhook_events_failed_error_check"
+] as const;
+
+async function expectWebhookEventInvalidStateBlocked(input: {
+  client: PoolClient;
+  errorMessage: string | null;
+  eventType: string;
+  externalEventId: string | null;
+  headers: unknown;
+  name: string;
+  payload: unknown;
+  processedAt: string | null;
+  providerKey: string;
+  receivedAt: string;
+  status: "failed" | "ignored" | "processed" | "received";
+  tenantId: string | null;
+}): Promise<{ blocked: boolean; error?: string; name: string }> {
+  const savepoint = `webhook_event_invalid_${input.name}`;
+  await input.client.query(`SAVEPOINT ${savepoint}`);
+
+  try {
+    await input.client.query(
+      `
+        INSERT INTO enterprise_webhook_events (
+          id, tenant_id, provider_key, event_type, external_event_id, status,
+          headers, payload, error_message, received_at, processed_at
+        )
+        VALUES (
+          $1, $2, $3, $4, $5, $6,
+          $7::JSONB, $8::JSONB, $9, $10::TIMESTAMPTZ, $11::TIMESTAMPTZ
+        )
+      `,
+      [
+        randomUuid(),
+        input.tenantId,
+        input.providerKey,
+        input.eventType,
+        input.externalEventId,
+        input.status,
+        JSON.stringify(input.headers),
+        JSON.stringify(input.payload),
+        input.errorMessage,
+        input.receivedAt,
+        input.processedAt
+      ]
+    );
+    await input.client.query(`ROLLBACK TO SAVEPOINT ${savepoint}`);
+
+    return { blocked: false, name: input.name };
+  } catch (error) {
+    const postgresErrorCode =
+      typeof error === "object" && error !== null && "code" in error
+        ? (error as { code?: string }).code
+        : undefined;
+    await input.client.query(`ROLLBACK TO SAVEPOINT ${savepoint}`);
+
+    return {
+      blocked: postgresErrorCode === "23514",
+      error: error instanceof Error ? error.message : String(error),
+      name: input.name
+    };
+  } finally {
+    await input.client.query(`RELEASE SAVEPOINT ${savepoint}`).catch(() => undefined);
+  }
+}
+
+async function checkWebhookEventIntegrityPostgres(): Promise<ReadinessCheck> {
+  return withPostgresClient(async (client) => {
+    await client.query("BEGIN");
+
+    try {
+      const result = await client.query<{
+        constraint_name: string;
+        constraint_type: string;
+        definition: string;
+        validated: boolean;
+      }>(
+        `
+          SELECT
+            con.conname AS constraint_name,
+            con.contype AS constraint_type,
+            pg_get_constraintdef(con.oid) AS definition,
+            con.convalidated AS validated
+          FROM pg_constraint con
+          JOIN pg_class rel ON rel.oid = con.conrelid
+          JOIN pg_namespace nsp ON nsp.oid = rel.relnamespace
+          WHERE nsp.nspname = 'public'
+            AND rel.relname = 'enterprise_webhook_events'
+            AND con.conname = ANY($1::TEXT[])
+          ORDER BY con.conname
+        `,
+        [webhookEventIntegrityConstraintNames]
+      );
+      const rowsByName = new Map(result.rows.map((row) => [row.constraint_name, row]));
+      const missingConstraints = webhookEventIntegrityConstraintNames.filter(
+        (name) => !rowsByName.has(name)
+      );
+      const unvalidatedConstraints = result.rows
+        .filter((row) => row.constraint_type !== "c" || !row.validated)
+        .map((row) => ({
+          constraintName: row.constraint_name,
+          constraintType: row.constraint_type,
+          validated: row.validated
+        }));
+      const missingDefinitionFragments = [
+        {
+          constraintName: "enterprise_webhook_events_identity_present_check",
+          fragment: "btrim(provider_key)"
+        },
+        {
+          constraintName: "enterprise_webhook_events_json_shape_check",
+          fragment: "jsonb_typeof(headers)"
+        },
+        {
+          constraintName: "enterprise_webhook_events_status_timestamp_check",
+          fragment: "processed_at IS NOT NULL"
+        },
+        {
+          constraintName: "enterprise_webhook_events_processed_order_check",
+          fragment: "processed_at >= received_at"
+        },
+        {
+          constraintName: "enterprise_webhook_events_failed_error_check",
+          fragment: "error_message IS NOT NULL"
+        }
+      ].filter((requirement) => {
+        const row = rowsByName.get(requirement.constraintName);
+
+        return !row?.definition.includes(requirement.fragment);
+      });
+
+      if (
+        missingConstraints.length ||
+        unvalidatedConstraints.length ||
+        missingDefinitionFragments.length
+      ) {
+        return failed("webhook-event-integrity-postgres", {
+          missingConstraints,
+          missingDefinitionFragments,
+          unvalidatedConstraints
+        });
+      }
+
+      const tenant = await readVerificationTenant(client);
+
+      if (!tenant) {
+        return failed("webhook-event-integrity-postgres", {
+          reason: "No enterprise tenant was available after state import."
+        });
+      }
+
+      const receivedAt = "2026-06-01T12:00:00.000Z";
+      const processedAt = "2026-06-01T12:01:00.000Z";
+      const baseInvalidWebhookInput = {
+        errorMessage: null,
+        eventType: "fal.queue.result",
+        externalEventId: `verification-${randomUUID()}`,
+        headers: {},
+        payload: { event: "verification" },
+        processedAt: null,
+        providerKey: "fal",
+        receivedAt,
+        status: "received" as const,
+        tenantId: tenant.id
+      };
+      const invalidCaseInputs: Omit<
+        Parameters<typeof expectWebhookEventInvalidStateBlocked>[0],
+        "client"
+      >[] = [
+        {
+          ...baseInvalidWebhookInput,
+          name: "missing_tenant",
+          tenantId: null
+        },
+        {
+          ...baseInvalidWebhookInput,
+          name: "blank_provider_key",
+          providerKey: "   "
+        },
+        {
+          ...baseInvalidWebhookInput,
+          eventType: "   ",
+          name: "blank_event_type"
+        },
+        {
+          ...baseInvalidWebhookInput,
+          externalEventId: "   ",
+          name: "blank_external_event_id"
+        },
+        {
+          ...baseInvalidWebhookInput,
+          headers: [],
+          name: "headers_not_object"
+        },
+        {
+          ...baseInvalidWebhookInput,
+          name: "payload_not_object",
+          payload: []
+        },
+        {
+          ...baseInvalidWebhookInput,
+          name: "processed_without_processed_at",
+          status: "processed"
+        },
+        {
+          ...baseInvalidWebhookInput,
+          name: "received_with_processed_at",
+          processedAt
+        },
+        {
+          ...baseInvalidWebhookInput,
+          name: "processed_before_received",
+          processedAt: "2026-06-01T11:59:00.000Z",
+          status: "processed"
+        },
+        {
+          ...baseInvalidWebhookInput,
+          name: "failed_without_error",
+          processedAt,
+          status: "failed"
+        },
+        {
+          ...baseInvalidWebhookInput,
+          errorMessage: "   ",
+          name: "failed_blank_error",
+          processedAt,
+          status: "failed"
+        }
+      ];
+      const invalidCases: Awaited<
+        ReturnType<typeof expectWebhookEventInvalidStateBlocked>
+      >[] = [];
+
+      for (const invalidCaseInput of invalidCaseInputs) {
+        invalidCases.push(
+          await expectWebhookEventInvalidStateBlocked({
+            ...invalidCaseInput,
+            client
+          })
+        );
+      }
+      const unblockedInvalidCases = invalidCases.filter((invalidCase) => !invalidCase.blocked);
+
+      if (unblockedInvalidCases.length) {
+        return failed("webhook-event-integrity-postgres", {
+          invalidCases
+        });
+      }
+
+      return passed("webhook-event-integrity-postgres", {
+        constraints: [...webhookEventIntegrityConstraintNames],
+        convalidated: true,
+        invalidCasesBlocked: invalidCases.map((invalidCase) => invalidCase.name),
+        rollbackOnly: true,
+        table: "enterprise_webhook_events",
+        tenantExternalKey: tenant.external_key
+      });
+    } catch (error) {
+      return failed("webhook-event-integrity-postgres", {
+        error: error instanceof Error ? error.message : String(error)
+      });
+    } finally {
+      await client.query("ROLLBACK").catch(() => undefined);
+    }
+  });
+}
+
 const aiProviderCredentialIntegrityConstraintNames = [
   "enterprise_ai_provider_credentials_secret_ref_present",
   "enterprise_ai_provider_credentials_encrypted_hash_check",
@@ -6261,6 +6631,7 @@ async function buildLiveDatabaseReadiness(
       checks.push(await checkOperationalRecordPayloadConstraintsPostgres());
       checks.push(await checkApiIdempotencyRequestHashPostgres());
       checks.push(await checkOutboxDispatchStatePostgres());
+      checks.push(await checkWebhookEventIntegrityPostgres());
       checks.push(await checkAiProviderCredentialIntegrityPostgres());
       checks.push(await checkAiBudgetLedgerIntegrityPostgres());
       checks.push(await checkAiGenerationJobIntegrityPostgres());

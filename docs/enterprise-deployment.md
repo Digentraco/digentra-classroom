@@ -58,6 +58,15 @@ PostgreSQL as the authoritative system of record.
   `034_validate_media_asset_integrity.sql` and the
   `media-asset-integrity-postgres` live gate prove malformed media asset rows are
   rejected before promotion.
+- AI webhook event ledgers must keep tenant-scoped provider identity, object
+  headers and payloads, terminal processing timestamps, and failed-event error
+  evidence. Migration `035_validate_webhook_event_integrity.sql` validates
+  `enterprise_webhook_events_identity_present_check`,
+  `enterprise_webhook_events_json_shape_check`,
+  `enterprise_webhook_events_status_timestamp_check`, and
+  `enterprise_webhook_events_failed_error_check`; the
+  `webhook-event-integrity-postgres` live gate proves malformed webhook replay
+  ledger rows are rejected before promotion.
 - AI job webhook URLs and AI outbox webhook delivery must pass the backend
   outbound integration allowlist. Production uses DNS-only
   `ENTERPRISE_INTEGRATION_ALLOWED_HOSTS`, rejects local/IP literal/non-HTTPS

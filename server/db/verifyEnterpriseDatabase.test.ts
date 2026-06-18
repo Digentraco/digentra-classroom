@@ -86,6 +86,7 @@ describe("enterprise database readiness verifier", () => {
               "operational-record-payload-constraints-postgres",
               "api-idempotency-request-hash-postgres",
               "outbox-dispatch-state-postgres",
+              "webhook-event-integrity-postgres",
               "ai-provider-credential-integrity-postgres",
               "ai-budget-ledger-integrity-postgres",
               "ai-generation-job-integrity-postgres",
@@ -251,6 +252,22 @@ describe("enterprise database readiness verifier", () => {
             table: "enterprise_outbox_events"
           }),
           name: "outbox-dispatch-state-contract",
+          status: "passed"
+        }),
+        expect.objectContaining({
+          details: expect.objectContaining({
+            constraints: expect.arrayContaining([
+              "enterprise_webhook_events_identity_present_check",
+              "enterprise_webhook_events_json_shape_check",
+              "enterprise_webhook_events_status_timestamp_check",
+              "enterprise_webhook_events_processed_order_check",
+              "enterprise_webhook_events_failed_error_check"
+            ]),
+            liveGate: "webhook-event-integrity-postgres",
+            migration: "035_validate_webhook_event_integrity.sql",
+            table: "enterprise_webhook_events"
+          }),
+          name: "webhook-event-integrity-contract",
           status: "passed"
         }),
         expect.objectContaining({

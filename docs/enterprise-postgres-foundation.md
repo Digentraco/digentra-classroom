@@ -448,6 +448,16 @@ media asset checksum strings before validation. Migration
 `enterprise_media_assets_lifecycle_deleted_at_check`; the
 `media-asset-integrity-postgres` live gate proves malformed media asset rows are
 rejected inside a rollback-only PostgreSQL verification transaction.
+Migration `035_validate_webhook_event_integrity.sql` validates webhook replay
+ledger identity, JSON shape, status timestamp semantics, processing timestamp
+order, and failed-event error evidence through
+`enterprise_webhook_events_identity_present_check`,
+`enterprise_webhook_events_json_shape_check`,
+`enterprise_webhook_events_status_timestamp_check`,
+`enterprise_webhook_events_processed_order_check`, and
+`enterprise_webhook_events_failed_error_check`; the
+`webhook-event-integrity-postgres` live gate proves malformed webhook rows are
+rejected inside a rollback-only PostgreSQL verification transaction.
 
 FAL production calls should prefer queue submission, status polling, results,
 and webhooks rather than exposing direct model calls to the frontend.
