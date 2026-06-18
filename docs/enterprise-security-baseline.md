@@ -71,6 +71,7 @@ ledger because they are ignored build artifacts.
 | `a3f8884` | Backend credentials | Added AI provider credential rotation lineage, atomic source credential disablement, and the production readiness contract gate. |
 | `b6974bf` | Backend idempotency | Added tenant-scoped API `Idempotency-Key` replay, conflict, lock, and production readiness controls for AI job submission. |
 | `8f88fef` | Backend integration allowlist | Added shared outbound integration allowlist enforcement for AI job webhooks and AI outbox webhook delivery, safe route errors, production env checks, and a release gate. |
+| `pending` | Backend provider resilience | Added `AI_PROVIDER_TIMEOUT_MS`, provider timeout, circuit-breaker, response redaction, repository error redaction, production env checks, and a release gate for OpenAI/fal.ai adapters. |
 
 ## Release Gates
 
@@ -80,6 +81,7 @@ These commands are the current enterprise release gates:
 - `npm run verify:enterprise-object-auth`
 - `npm run verify:enterprise-webhook-replay`
 - `npm run verify:enterprise-integration-allowlist`
+- `npm run verify:enterprise-ai-provider-resilience`
 - `npm run verify:enterprise-provider-credential-rotation`
 - `npm run verify:enterprise-idempotency-keys`
 - `npm run verify:enterprise-database-completion`
@@ -113,7 +115,7 @@ Digentra Classroom currently has no Web3 or smart contract surface.
 | A07:2025 - Authentication Failures | Keep enterprise session enforcement, SSO readiness, invitation acceptance controls, directory sync checks, and demo-session production deny rules. |
 | A08:2025 - Software or Data Integrity Failures | Keep immutable migration checksums, `Idempotency-Key` replay ledgers, outbox idempotency, backup manifests, artifact evidence, and restore drills. |
 | A09:2025 - Security Logging and Alerting Failures | Keep request ids, structured logs, audit integrity, readiness reports, service health, incident and trust evidence workflows. |
-| A10:2025 - Mishandling of Exceptional Conditions | Keep fail-closed verifier behavior, dirty migration detection, unknown migration drift detection, safe error output, and restore-drill cleanup. |
+| A10:2025 - Mishandling of Exceptional Conditions | Keep fail-closed verifier behavior, dirty migration detection, unknown migration drift detection, safe error output, provider timeout controls, and restore-drill cleanup. |
 
 ### OWASP API Security Top 10 2023
 
@@ -128,7 +130,7 @@ Digentra Classroom currently has no Web3 or smart contract surface.
 | API7:2023 - Server Side Request Forgery | Keep outbound integrations allowlisted through `ENTERPRISE_INTEGRATION_ALLOWED_HOSTS`, reject local/IP literal/non-HTTPS/userinfo destinations, and never proxy arbitrary URLs through privileged server paths. |
 | API8:2023 - Security Misconfiguration | Keep production config, Cloudflare, CORS, header, and runtime env contracts enforced. |
 | API9:2023 - Improper Inventory Management | Keep generated API coverage and server-only endpoint notes current. |
-| API10:2023 - Unsafe Consumption of APIs | Keep OpenAI, fal.ai, IdP, LMS, and webhook integrations schema-validated, signed where applicable, replay-protected, allowlisted, and isolated from client secrets. |
+| API10:2023 - Unsafe Consumption of APIs | Keep OpenAI, fal.ai, IdP, LMS, and webhook integrations schema-validated, signed where applicable, replay-protected, allowlisted, timeout-bound, circuit-breaker protected, response redaction enforced, and isolated from client secrets. |
 
 ### OWASP Mobile Top 10 2024
 
@@ -158,7 +160,7 @@ Digentra Classroom currently has no Web3 or smart contract surface.
 | LLM07:2025 - System Prompt Leakage | Do not expose system prompts, provider secrets, policy internals, or private runbook data to clients. |
 | LLM08:2025 - Vector and Embedding Weaknesses | If RAG/vector search is added, require tenant partitioning, provenance, poisoning checks, and retrieval authorization. |
 | LLM09:2025 - Misinformation | Keep teacher review, standards alignment, safety evaluations, and traceable generation metadata. |
-| LLM10:2025 - Unbounded Consumption | Keep rate limits, AI budgets, provider order controls, timeout behavior, and outbox throttling. |
+| LLM10:2025 - Unbounded Consumption | Keep rate limits, AI budgets, provider order controls, provider timeout behavior, circuit-breaker policy, and outbox throttling. |
 
 ### OWASP Top 10 CI/CD Security Risks
 
@@ -186,7 +188,7 @@ gate before implementation proceeds.
 
 ## Next Enterprise Backlog
 
-- Backend: add provider API timeout/circuit-breaker policy and response redaction for OpenAI/fal.ai adapters.
+- Backend: add provider SLA observability, cost anomaly alerts, and model policy rollback controls.
 - Web frontend: harden enterprise operations screens for loading/error/empty
   states, accessibility, sensitive-data redaction, and admin workflow review.
 - Mobile: add mobile-specific secure storage policy, production auth flow tests,

@@ -53,6 +53,12 @@ const baseChecks = [
     title: "Enterprise outbound integration allowlist"
   },
   {
+    command: ["run", "verify:enterprise-ai-provider-resilience"],
+    name: "enterprise-ai-provider-resilience",
+    required: true,
+    title: "Enterprise AI provider timeout, circuit-breaker, and redaction"
+  },
+  {
     command: ["run", "verify:enterprise-provider-credential-rotation"],
     name: "enterprise-provider-credential-rotation",
     required: true,

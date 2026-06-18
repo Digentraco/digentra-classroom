@@ -27,6 +27,7 @@ const docRequiredTokens = [
   "npm run verify:enterprise-object-auth",
   "npm run verify:enterprise-webhook-replay",
   "npm run verify:enterprise-integration-allowlist",
+  "npm run verify:enterprise-ai-provider-resilience",
   "npm run verify:enterprise-provider-credential-rotation",
   "npm run verify:enterprise-idempotency-keys",
   "npm run verify:enterprise-database-completion",
@@ -42,6 +43,7 @@ const docRequiredTokens = [
   "API1:2023 - Broken Object Level Authorization",
   "API10:2023 - Unsafe Consumption of APIs",
   "ENTERPRISE_INTEGRATION_ALLOWED_HOSTS",
+  "AI_PROVIDER_TIMEOUT_MS",
   "OWASP Mobile Top 10 2024",
   "M1:2024 - Improper Credential Usage",
   "M10:2024 - Insufficient Cryptography",
@@ -56,6 +58,7 @@ const docRequiredTokens = [
   "Database and data plane",
   "Backend and AI operations",
   "Backend integration allowlist",
+  "Backend provider resilience",
   "Web frontend",
   "Mobile",
   "Cloudflare production",
@@ -79,6 +82,10 @@ const packageRequiredScripts = new Map([
   [
     "verify:enterprise-integration-allowlist",
     "node scripts/verify/enterprise-integration-allowlist-contract.mjs"
+  ],
+  [
+    "verify:enterprise-ai-provider-resilience",
+    "node scripts/verify/enterprise-ai-provider-resilience-contract.mjs"
   ],
   [
     "verify:enterprise-provider-credential-rotation",
@@ -214,6 +221,19 @@ async function main() {
     Boolean(
       readiness?.includes("verify:enterprise-integration-allowlist") &&
         readiness.includes("enterprise-integration-allowlist")
+    ),
+    {
+      path: readinessPath
+    }
+  );
+
+  pushResult(
+    results,
+    "production-readiness-requires-provider-resilience",
+    "Production readiness gate runs the AI provider resilience contract",
+    Boolean(
+      readiness?.includes("verify:enterprise-ai-provider-resilience") &&
+        readiness.includes("enterprise-ai-provider-resilience")
     ),
     {
       path: readinessPath

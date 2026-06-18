@@ -4,8 +4,11 @@ import { createOpenAiProviderAdapter, OpenAiProviderError } from "./openaiProvid
 type MockOpenAiResponse = {
   error?: { message?: string } | null;
   id: string;
+  input?: unknown;
+  metadata?: unknown;
   output_text?: string;
   status: "cancelled" | "completed" | "failed";
+  [key: string]: unknown;
 };
 
 function createMockClient() {
@@ -73,6 +76,41 @@ describe("OpenAI provider adapter", () => {
     );
   });
 
+  it("redacts raw OpenAI response payload before returning provider metadata", async () => {
+    const client = createMockClient();
+    client.responses.create.mockResolvedValueOnce({
+      authorization: "Bearer sk-proj-openai-secret",
+      id: "resp_secret",
+      input: [{ role: "user", content: "student private note" }],
+      metadata: {
+        workflow: "resource.generate"
+      },
+      output_text: "Generated private content",
+      status: "completed"
+    });
+    const adapter = createOpenAiProviderAdapter({ client });
+
+    const submission = await adapter.submit({
+      input: {
+        prompt: "student private note"
+      },
+      modelId: "gpt-5.4"
+    });
+
+    expect(submission.raw).toMatchObject({
+      authorization: "[redacted]",
+      id: "resp_secret",
+      input: "[redacted]",
+      metadata: {
+        workflow: "resource.generate"
+      },
+      output_text: "[redacted]"
+    });
+    expect(submission.result?.raw).toMatchObject({
+      output_text: "[redacted]"
+    });
+  });
+
   it("retrieves provider status and results by OpenAI response id", async () => {
     const client = createMockClient();
     const adapter = createOpenAiProviderAdapter({ client });
@@ -100,7 +138,7 @@ describe("OpenAI provider adapter", () => {
     const client = createMockClient();
     client.responses.create.mockResolvedValueOnce({
       error: {
-        message: "model rejected the request"
+        message: "model rejected the request with api_key=sk-proj-openai-secret"
       },
       id: "resp_failed",
       status: "failed"
@@ -114,6 +152,9 @@ describe("OpenAI provider adapter", () => {
         },
         modelId: "gpt-5.4"
       })
-    ).rejects.toBeInstanceOf(OpenAiProviderError);
+    ).rejects.toMatchObject({
+      message: "model rejected the request with api_key=[redacted]",
+      name: "OpenAiProviderError"
+    } satisfies Partial<OpenAiProviderError>);
   });
 });

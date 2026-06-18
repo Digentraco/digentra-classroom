@@ -1,0 +1,310 @@
+import fs from "node:fs/promises";
+import path from "node:path";
+
+const rootDir = process.cwd();
+const reportPath = path.join(rootDir, "work", "enterprise-ai-provider-resilience-report.json");
+
+const sourceContracts = [
+  {
+    file: "server/ai/providers/providerResilience.ts",
+    title: "AI provider resilience core exists",
+    checks: [
+      {
+        name: "provider-resilience-policy-env",
+        tokens: [
+          "AI_PROVIDER_TIMEOUT_MS",
+          "AI_PROVIDER_CIRCUIT_FAILURE_THRESHOLD",
+          "AI_PROVIDER_CIRCUIT_WINDOW_MS",
+          "AI_PROVIDER_CIRCUIT_OPEN_MS",
+          "aiProviderResiliencePolicy"
+        ]
+      },
+      {
+        name: "provider-resilience-timeout-and-circuit",
+        tokens: [
+          "AiProviderTimeoutError",
+          "AiProviderCircuitOpenError",
+          "withAiProviderResilience",
+          "recordProviderFailure",
+          "assertCircuitClosed"
+        ]
+      },
+      {
+        name: "provider-resilience-redaction",
+        tokens: [
+          "redactAiProviderPayload",
+          "redactAiProviderErrorMessage",
+          "shouldRedactKey",
+          "sk-(?:proj-)?"
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/ai/providers/openaiProvider.ts",
+    title: "OpenAI adapter uses provider resilience and redaction",
+    checks: [
+      {
+        name: "openai-provider-resilience",
+        tokens: [
+          "withAiProviderResilience",
+          "operation: \"submit\"",
+          "operation: \"status\"",
+          "operation: \"result\"",
+          "operation: \"cancel\"",
+          "redactAiProviderPayload",
+          "redactAiProviderErrorMessage"
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/ai/providers/falProvider.ts",
+    title: "fal.ai adapter uses provider resilience and redaction",
+    checks: [
+      {
+        name: "fal-provider-resilience",
+        tokens: [
+          "withAiProviderResilience",
+          "operation: \"submit\"",
+          "operation: \"status\"",
+          "operation: \"result\"",
+          "operation: \"cancel\"",
+          "redactAiProviderPayload",
+          "redactAiProviderErrorMessage"
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/ai/aiJobRepository.ts",
+    title: "AI job repository redacts provider failure messages before persistence",
+    checks: [
+      {
+        name: "repository-provider-error-redaction",
+        tokens: [
+          "redactAiProviderErrorMessage",
+          "markAiGenerationJobFailed",
+          "error_message = $2"
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/ai/providers/providerResilience.test.ts",
+    title: "Provider resilience core behavior is unit tested",
+    checks: [
+      {
+        name: "provider-resilience-unit-tests",
+        tokens: [
+          "times out provider operations with a safe operational error",
+          "opens the provider circuit after repeated failures in the policy window",
+          "redacts prompts, content, tokens, secrets, and raw provider data recursively"
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/ai/providers/openaiProvider.test.ts",
+    title: "OpenAI raw response redaction is unit tested",
+    checks: [
+      {
+        name: "openai-redaction-unit-test",
+        tokens: [
+          "redacts raw OpenAI response payload before returning provider metadata",
+          "api_key=[redacted]",
+          "output_text: \"[redacted]\""
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/ai/providers/falProvider.test.ts",
+    title: "fal.ai raw response redaction is unit tested",
+    checks: [
+      {
+        name: "fal-redaction-unit-test",
+        tokens: [
+          "redacts raw queue response payload before returning provider metadata",
+          "redacts fal status logs before returning provider status",
+          "webhookUrl: \"[redacted]\"",
+          "logs: \"[redacted]\""
+        ]
+      }
+    ]
+  },
+  {
+    file: "scripts/verify/enterprise-production-config-contract.mjs",
+    title: "Production config requires provider resilience policy",
+    checks: [
+      {
+        name: "production-config-provider-resilience",
+        tokens: [
+          "AI_PROVIDER_TIMEOUT_MS",
+          "AI_PROVIDER_CIRCUIT_FAILURE_THRESHOLD",
+          "AI_PROVIDER_CIRCUIT_WINDOW_MS",
+          "AI_PROVIDER_CIRCUIT_OPEN_MS",
+          "ai-provider-resilience-policy"
+        ]
+      }
+    ]
+  },
+  {
+    file: "docs/enterprise-security-baseline.md",
+    title: "Security baseline records provider resilience controls",
+    checks: [
+      {
+        name: "baseline-records-provider-resilience",
+        tokens: [
+          "Backend provider resilience",
+          "AI_PROVIDER_TIMEOUT_MS",
+          "provider timeout",
+          "circuit-breaker",
+          "response redaction"
+        ]
+      }
+    ]
+  },
+  {
+    file: "docs/enterprise-deployment.md",
+    title: "Deployment runbook documents provider resilience controls",
+    checks: [
+      {
+        name: "deployment-doc-records-provider-resilience",
+        tokens: [
+          "AI_PROVIDER_TIMEOUT_MS",
+          "AI_PROVIDER_CIRCUIT_FAILURE_THRESHOLD",
+          "verify:enterprise-ai-provider-resilience"
+        ]
+      }
+    ]
+  }
+];
+
+const packageScripts = new Map([
+  [
+    "verify:enterprise-ai-provider-resilience",
+    "node scripts/verify/enterprise-ai-provider-resilience-contract.mjs"
+  ]
+]);
+
+function missingTokens(contents, tokens) {
+  return tokens.filter((token) => !contents.includes(token));
+}
+
+function pushResult(results, name, title, passed, details = {}) {
+  results.push({
+    details,
+    name,
+    status: passed ? "passed" : "failed",
+    title
+  });
+}
+
+async function readText(filePath) {
+  try {
+    return await fs.readFile(filePath, "utf8");
+  } catch (error) {
+    if (error && error.code === "ENOENT") {
+      return undefined;
+    }
+
+    throw error;
+  }
+}
+
+async function main() {
+  await fs.mkdir(path.dirname(reportPath), { recursive: true });
+
+  const results = [];
+
+  for (const contract of sourceContracts) {
+    const absolutePath = path.join(rootDir, contract.file);
+    const contents = await readText(absolutePath);
+
+    pushResult(results, `${contract.file}:exists`, `${contract.title} file exists`, Boolean(contents), {
+      path: absolutePath
+    });
+
+    if (!contents) {
+      continue;
+    }
+
+    for (const check of contract.checks) {
+      const missing = missingTokens(contents, check.tokens);
+
+      pushResult(results, check.name, `${contract.title}: ${check.name}`, missing.length === 0, {
+        file: contract.file,
+        missing,
+        requiredTokens: check.tokens
+      });
+    }
+  }
+
+  const packageJson = await readText(path.join(rootDir, "package.json"));
+  const parsedPackage = packageJson ? JSON.parse(packageJson) : undefined;
+
+  for (const [scriptName, expectedCommand] of packageScripts) {
+    const actualCommand = parsedPackage?.scripts?.[scriptName];
+
+    pushResult(results, `package-script-${scriptName}`, `package.json exposes ${scriptName}`, actualCommand === expectedCommand, {
+      actualCommand,
+      expectedCommand
+    });
+  }
+
+  const readinessPath = path.join(rootDir, "scripts", "verify", "enterprise-production-readiness.mjs");
+  const readiness = await readText(readinessPath);
+
+  pushResult(
+    results,
+    "production-readiness-requires-provider-resilience",
+    "Production readiness gate runs the provider resilience contract",
+    Boolean(
+      readiness?.includes("verify:enterprise-ai-provider-resilience") &&
+        readiness.includes("enterprise-ai-provider-resilience")
+    ),
+    {
+      path: readinessPath
+    }
+  );
+
+  const failed = results.filter((result) => result.status !== "passed");
+  const report = {
+    generatedAt: new Date().toISOString(),
+    ok: failed.length === 0,
+    reportPath,
+    results,
+    summary: {
+      failed: failed.length,
+      passed: results.length - failed.length,
+      total: results.length
+    }
+  };
+
+  await fs.writeFile(reportPath, `${JSON.stringify(report, null, 2)}\n`, "utf8");
+
+  console.log(
+    JSON.stringify(
+      {
+        ok: report.ok,
+        reportPath,
+        checks: results.map((result) => ({
+          name: result.name,
+          status: result.status
+        }))
+      },
+      null,
+      2
+    )
+  );
+
+  if (!report.ok) {
+    process.exitCode = 1;
+  }
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

@@ -7,12 +7,18 @@ import type {
   AiProviderStatus,
   AiProviderSubmission
 } from "./types";
+import {
+  redactAiProviderErrorMessage,
+  redactAiProviderPayload,
+  withAiProviderResilience
+} from "./providerResilience";
 
 interface OpenAiResponse {
   error?: { message?: string } | null;
   id: string;
   output_text?: string;
   status?: "completed" | "failed" | "in_progress" | "cancelled" | "queued" | "incomplete";
+  [key: string]: unknown;
 }
 
 interface OpenAiResponsesClient {
@@ -54,7 +60,11 @@ function mapOpenAiStatus(status: OpenAiResponse["status"]): AiJobStatus {
 
 function responseError(response: OpenAiResponse): OpenAiProviderError | undefined {
   if (response.error?.message) {
-    return new OpenAiProviderError(response.error.message, mapOpenAiStatus(response.status), response.id);
+    return new OpenAiProviderError(
+      redactAiProviderErrorMessage(response.error.message),
+      mapOpenAiStatus(response.status),
+      response.id
+    );
   }
 
   if (response.status === "failed" || response.status === "incomplete") {
@@ -104,7 +114,7 @@ function toResult(response: OpenAiResponse): AiProviderResult {
     },
     externalRequestId: response.id,
     providerKey: "openai",
-    raw: response,
+    raw: redactAiProviderPayload(response),
     status: mapOpenAiStatus(response.status)
   };
 }
@@ -129,20 +139,25 @@ export function createOpenAiProviderAdapter(options: {
   return {
     providerKey: "openai",
     async submit(request: AiProviderRequest): Promise<AiProviderSubmission> {
-      const response = await getClient().responses.create({
-        input: [
-          {
-            role: "system",
-            content:
-              "You are an enterprise AI provider for Digentra Classroom. Return concise, policy-safe output for the requested workflow."
-          },
-          {
-            role: "user",
-            content: buildPrompt(request)
-          }
-        ],
-        metadata: normalizeMetadata(request.metadata),
-        model: request.modelId
+      const response = await withAiProviderResilience({
+        execute: () =>
+          getClient().responses.create({
+            input: [
+              {
+                role: "system",
+                content:
+                  "You are an enterprise AI provider for Digentra Classroom. Return concise, policy-safe output for the requested workflow."
+              },
+              {
+                role: "user",
+                content: buildPrompt(request)
+              }
+            ],
+            metadata: normalizeMetadata(request.metadata),
+            model: request.modelId
+          }),
+        operation: "submit",
+        providerKey: "openai"
       });
       const error = responseError(response);
 
@@ -155,24 +170,32 @@ export function createOpenAiProviderAdapter(options: {
       return {
         externalRequestId: response.id,
         providerKey: "openai",
-        raw: response,
+        raw: redactAiProviderPayload(response),
         result: result.status === "succeeded" ? result : undefined,
         status: result.status
       };
     },
     async status(_modelId: string, externalRequestId: string): Promise<AiProviderStatus> {
-      const response = await getClient().responses.retrieve(externalRequestId);
+      const response = await withAiProviderResilience({
+        execute: () => getClient().responses.retrieve(externalRequestId),
+        operation: "status",
+        providerKey: "openai"
+      });
       const status = mapOpenAiStatus(response.status);
 
       return {
         externalRequestId: response.id,
         providerKey: "openai",
-        raw: response,
+        raw: redactAiProviderPayload(response),
         status
       };
     },
     async result(_modelId: string, externalRequestId: string): Promise<AiProviderResult> {
-      const response = await getClient().responses.retrieve(externalRequestId);
+      const response = await withAiProviderResilience({
+        execute: () => getClient().responses.retrieve(externalRequestId),
+        operation: "result",
+        providerKey: "openai"
+      });
       const error = responseError(response);
 
       if (error) {
@@ -182,7 +205,11 @@ export function createOpenAiProviderAdapter(options: {
       return toResult(response);
     },
     async cancel(_modelId: string, externalRequestId: string): Promise<void> {
-      await getClient().responses.cancel(externalRequestId);
+      await withAiProviderResilience({
+        execute: () => getClient().responses.cancel(externalRequestId),
+        operation: "cancel",
+        providerKey: "openai"
+      });
     }
   };
 }

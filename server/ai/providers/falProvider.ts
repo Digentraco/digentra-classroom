@@ -12,6 +12,13 @@ import type {
   AiProviderStatus,
   AiProviderSubmission
 } from "./types";
+import {
+  AiProviderCircuitOpenError,
+  AiProviderTimeoutError,
+  redactAiProviderErrorMessage,
+  redactAiProviderPayload,
+  withAiProviderResilience
+} from "./providerResilience";
 
 export class AiProviderError extends Error {
   constructor(
@@ -38,13 +45,24 @@ function mapFalStatus(status: QueueStatus["status"]): AiJobStatus {
   }
 }
 
-function asProviderError(error: unknown): AiProviderError {
+function asProviderError(error: unknown): Error {
+  if (error instanceof AiProviderTimeoutError || error instanceof AiProviderCircuitOpenError) {
+    return error;
+  }
+
   if (error instanceof ApiError) {
-    return new AiProviderError(error.message, "fal", error.status, error.requestId);
+    return new AiProviderError(
+      redactAiProviderErrorMessage(error.message),
+      "fal",
+      error.status,
+      error.requestId
+    );
   }
 
   return new AiProviderError(
-    error instanceof Error ? error.message : "fal.ai request failed.",
+    error instanceof Error
+      ? redactAiProviderErrorMessage(error.message)
+      : "fal.ai request failed.",
     "fal"
   );
 }
@@ -75,17 +93,22 @@ export function createFalProviderAdapter(options: {
     providerKey: "fal",
     async submit(request: AiProviderRequest): Promise<AiProviderSubmission> {
       try {
-        const response = await client.queue.submit(request.modelId, {
-          input: request.input,
-          priority: request.priority,
-          startTimeout: request.startTimeoutSeconds,
-          webhookUrl: request.webhookUrl
+        const response = await withAiProviderResilience({
+          execute: () =>
+            client.queue.submit(request.modelId, {
+              input: request.input,
+              priority: request.priority,
+              startTimeout: request.startTimeoutSeconds,
+              webhookUrl: request.webhookUrl
+            }),
+          operation: "submit",
+          providerKey: "fal"
         });
 
         return {
           externalRequestId: response.request_id,
           providerKey: "fal",
-          raw: response,
+          raw: redactAiProviderPayload(response),
           status: mapFalStatus(response.status)
         };
       } catch (error) {
@@ -94,16 +117,24 @@ export function createFalProviderAdapter(options: {
     },
     async status(modelId: string, externalRequestId: string): Promise<AiProviderStatus> {
       try {
-        const response = await client.queue.status(modelId, {
-          logs: true,
-          requestId: externalRequestId
+        const response = await withAiProviderResilience({
+          execute: () =>
+            client.queue.status(modelId, {
+              logs: true,
+              requestId: externalRequestId
+            }),
+          operation: "status",
+          providerKey: "fal"
         });
+        const logs = "logs" in response
+          ? [{ message: "[redacted]", redacted: true }]
+          : undefined;
 
         return {
           externalRequestId: response.request_id,
-          logs: "logs" in response ? response.logs : undefined,
+          logs: Array.isArray(logs) ? logs : undefined,
           providerKey: "fal",
-          raw: response,
+          raw: redactAiProviderPayload(response),
           status: mapFalStatus(response.status)
         };
       } catch (error) {
@@ -112,15 +143,20 @@ export function createFalProviderAdapter(options: {
     },
     async result(modelId: string, externalRequestId: string): Promise<AiProviderResult> {
       try {
-        const response = await client.queue.result(modelId, {
-          requestId: externalRequestId
+        const response = await withAiProviderResilience({
+          execute: () =>
+            client.queue.result(modelId, {
+              requestId: externalRequestId
+            }),
+          operation: "result",
+          providerKey: "fal"
         });
 
         return {
           data: response.data,
           externalRequestId: response.requestId,
           providerKey: "fal",
-          raw: response,
+          raw: redactAiProviderPayload(response),
           status: "succeeded"
         };
       } catch (error) {
@@ -129,8 +165,13 @@ export function createFalProviderAdapter(options: {
     },
     async cancel(modelId: string, externalRequestId: string): Promise<void> {
       try {
-        await client.queue.cancel(modelId, {
-          requestId: externalRequestId
+        await withAiProviderResilience({
+          execute: () =>
+            client.queue.cancel(modelId, {
+              requestId: externalRequestId
+            }),
+          operation: "cancel",
+          providerKey: "fal"
         });
       } catch (error) {
         throw asProviderError(error);

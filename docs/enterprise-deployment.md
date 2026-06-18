@@ -36,6 +36,11 @@ PostgreSQL as the authoritative system of record.
   outbound integration allowlist. Production uses DNS-only
   `ENTERPRISE_INTEGRATION_ALLOWED_HOSTS`, rejects local/IP literal/non-HTTPS
   destinations, and keeps route errors generic for denied outbound targets.
+- OpenAI and fal.ai adapters must use the provider resilience policy:
+  `AI_PROVIDER_TIMEOUT_MS`, `AI_PROVIDER_CIRCUIT_FAILURE_THRESHOLD`,
+  `AI_PROVIDER_CIRCUIT_WINDOW_MS`, and `AI_PROVIDER_CIRCUIT_OPEN_MS`.
+  Provider raw responses and repository failure messages are redacted before
+  they are persisted in AI job metadata.
 
 ## Production Environment Contract
 
@@ -63,6 +68,9 @@ Production deployments must satisfy `.env.production.example`:
 - `AI_PROVIDER_ORDER=openai,fal`
 - `AI_DEFAULT_TEXT_PROVIDER=openai`
 - `AI_DEFAULT_MEDIA_PROVIDER=fal`
+- `AI_PROVIDER_TIMEOUT_MS`, `AI_PROVIDER_CIRCUIT_FAILURE_THRESHOLD`,
+  `AI_PROVIDER_CIRCUIT_WINDOW_MS`, and `AI_PROVIDER_CIRCUIT_OPEN_MS` are
+  positive integers tuned for the production provider SLA
 - `ENTERPRISE_INTEGRATION_ALLOWED_HOSTS` contains only approved DNS hostnames or
   wildcard DNS suffixes for outbound webhook integrations
 - `ENTERPRISE_AI_OUTBOX_WEBHOOK_URL` is an HTTPS URL whose host is included in
@@ -93,6 +101,10 @@ Production deployments must satisfy `.env.production.example`:
   integration URL validator, AI job webhook submission, AI outbox webhook
   delivery, safe route error behavior, production env contract, and this
   deployment runbook.
+- `npm run verify:enterprise-ai-provider-resilience` checks OpenAI/fal.ai
+  timeout behavior, circuit-breaker policy, raw provider response redaction,
+  repository error redaction, production env contract, and this deployment
+  runbook.
 - `npm run verify:cloudflare-deployment` checks `wrangler.jsonc`,
   `cloudflare/edge-router.ts`, this deployment runbook, and CI wiring.
 - `npm run verify:mobile-release` checks Expo/EAS mobile release identity,

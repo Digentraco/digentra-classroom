@@ -9,6 +9,7 @@ import type {
   AiProviderResult,
   AiProviderSubmission
 } from "./providers/types";
+import { redactAiProviderErrorMessage } from "./providers/providerResilience";
 import type {
   EnterpriseAiBudgetSummary,
   EnterpriseAiJob,
@@ -1791,7 +1792,9 @@ export async function markAiGenerationJobFailed(
   jobId: string,
   error: unknown
 ): Promise<EnterpriseAiJob> {
-  const message = error instanceof Error ? error.message : "AI provider request failed.";
+  const message = redactAiProviderErrorMessage(
+    error instanceof Error ? error.message : "AI provider request failed."
+  );
 
   return withPostgresTransaction(async (client) => {
 	    await client.query(

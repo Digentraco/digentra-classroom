@@ -10,7 +10,11 @@ const checkCurrentEnv = process.argv.includes("--current-env");
 const requiredDocumentedKeys = [
   "AI_DEFAULT_MEDIA_PROVIDER",
   "AI_DEFAULT_TEXT_PROVIDER",
+  "AI_PROVIDER_CIRCUIT_FAILURE_THRESHOLD",
+  "AI_PROVIDER_CIRCUIT_OPEN_MS",
+  "AI_PROVIDER_CIRCUIT_WINDOW_MS",
   "AI_PROVIDER_ORDER",
+  "AI_PROVIDER_TIMEOUT_MS",
   "ALLOW_DEMO_GENERATION",
   "ALLOW_ROLE_OVERRIDE",
   "APP_ENV",
@@ -57,7 +61,11 @@ const requiredDocumentedKeys = [
 const productionRequiredKeys = [
   "AI_DEFAULT_MEDIA_PROVIDER",
   "AI_DEFAULT_TEXT_PROVIDER",
+  "AI_PROVIDER_CIRCUIT_FAILURE_THRESHOLD",
+  "AI_PROVIDER_CIRCUIT_OPEN_MS",
+  "AI_PROVIDER_CIRCUIT_WINDOW_MS",
   "AI_PROVIDER_ORDER",
+  "AI_PROVIDER_TIMEOUT_MS",
   "APP_ENV",
   "CLOUDFLARE_ENV",
   "CORS_ALLOWED_ORIGINS",
@@ -269,6 +277,12 @@ function splitList(value) {
     .split(",")
     .map((item) => item.trim())
     .filter(Boolean);
+}
+
+function isPositiveInteger(value) {
+  const parsed = Number(value);
+
+  return Number.isInteger(parsed) && parsed > 0;
 }
 
 function pushResult(results, name, title, passed, details = {}) {
@@ -604,6 +618,27 @@ function validateProductionPolicy(results, env, options) {
     env.AI_DEFAULT_TEXT_PROVIDER === "openai" && env.AI_DEFAULT_MEDIA_PROVIDER === "fal",
     {
       keys: ["AI_DEFAULT_TEXT_PROVIDER", "AI_DEFAULT_MEDIA_PROVIDER"]
+    }
+  );
+
+  const aiProviderResilienceKeys = [
+    "AI_PROVIDER_TIMEOUT_MS",
+    "AI_PROVIDER_CIRCUIT_FAILURE_THRESHOLD",
+    "AI_PROVIDER_CIRCUIT_WINDOW_MS",
+    "AI_PROVIDER_CIRCUIT_OPEN_MS"
+  ];
+  const invalidAiProviderResilienceKeys = aiProviderResilienceKeys.filter(
+    (key) => !isPositiveInteger(env[key] ?? "")
+  );
+
+  pushResult(
+    results,
+    `${options.sourceName}-ai-provider-resilience-policy`,
+    `${options.sourceName} sets positive timeout and circuit-breaker policy for AI providers`,
+    invalidAiProviderResilienceKeys.length === 0,
+    {
+      invalidAiProviderResilienceKeys,
+      keys: aiProviderResilienceKeys
     }
   );
 
