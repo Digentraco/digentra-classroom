@@ -77,6 +77,7 @@ describe("enterprise database readiness verifier", () => {
               "audit-log-append-only-postgres",
               "data-governance-lifecycle-postgres",
               "operational-record-payload-digest-postgres",
+              "operational-record-payload-constraints-postgres",
               "critical-tenant-query-performance-postgres"
             ]),
             rollbackStrategy: "forward-only corrective production migrations",
@@ -178,10 +179,12 @@ describe("enterprise database readiness verifier", () => {
         }),
         expect.objectContaining({
           details: expect.objectContaining({
+            constraintValidationMigration: "025_validate_operational_record_payload_digest.sql",
             digestColumn: "payload_sha256",
             forensicIndex: "enterprise_operational_records_payload_sha256_idx",
             integrityVersion: "canonical-json-sha256-v1",
-            rollbackOnlyLiveGate: "operational-record-payload-digest-postgres"
+            rollbackOnlyLiveGate: "operational-record-payload-digest-postgres",
+            validatedConstraintLiveGate: "operational-record-payload-constraints-postgres"
           }),
           name: "operational-record-payload-integrity-contract",
           status: "passed"

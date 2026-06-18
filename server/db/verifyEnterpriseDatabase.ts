@@ -212,6 +212,7 @@ const databaseOperationsRunbook = {
       "audit-log-append-only-postgres",
       "data-governance-lifecycle-postgres",
       "operational-record-payload-digest-postgres",
+      "operational-record-payload-constraints-postgres",
       "critical-tenant-query-performance-postgres"
     ],
     requiredProductionPostgresChecks: [
@@ -985,7 +986,8 @@ async function checkOperationalRecordPayloadIntegrityContract(
     ]);
   const requiredMigrationNames = [
     "022_operational_record_payload_digest.sql",
-    "023_operational_record_payload_digest_index.sql"
+    "023_operational_record_payload_digest_index.sql",
+    "025_validate_operational_record_payload_digest.sql"
   ];
   const requiredMigrationFragments = [
     "ADD COLUMN IF NOT EXISTS payload_sha256 TEXT",
@@ -993,6 +995,8 @@ async function checkOperationalRecordPayloadIntegrityContract(
     "enterprise_operational_records_payload_sha256_check",
     "enterprise_operational_records_payload_integrity_version_check",
     "NOT VALID",
+    "VALIDATE CONSTRAINT enterprise_operational_records_payload_sha256_check",
+    "VALIDATE CONSTRAINT enterprise_operational_records_payload_integrity_version_check",
     "CREATE INDEX CONCURRENTLY IF NOT EXISTS enterprise_operational_records_payload_sha256_idx"
   ];
   const requiredSourceFragments = [
@@ -1007,7 +1011,8 @@ async function checkOperationalRecordPayloadIntegrityContract(
     "operational record payload digest",
     "payload_sha256",
     "canonical-json-sha256-v1",
-    "enterprise_operational_records_payload_sha256_idx"
+    "enterprise_operational_records_payload_sha256_idx",
+    "operational-record-payload-constraints-postgres"
   ];
   const missingMigrationNames = requiredMigrationNames.filter(
     (name) => !migrationNames.includes(name)
@@ -1038,10 +1043,12 @@ async function checkOperationalRecordPayloadIntegrityContract(
   }
 
   return passed("operational-record-payload-integrity-contract", {
+    constraintValidationMigration: "025_validate_operational_record_payload_digest.sql",
     digestColumn: "payload_sha256",
     forensicIndex: "enterprise_operational_records_payload_sha256_idx",
     integrityVersion: operationalRecordPayloadIntegrityVersion,
-    rollbackOnlyLiveGate: "operational-record-payload-digest-postgres"
+    rollbackOnlyLiveGate: "operational-record-payload-digest-postgres",
+    validatedConstraintLiveGate: "operational-record-payload-constraints-postgres"
   });
 }
 
@@ -3390,6 +3397,81 @@ async function checkOperationalRecordPayloadDigestPostgres(): Promise<ReadinessC
   });
 }
 
+const operationalRecordPayloadConstraintNames = [
+  "enterprise_operational_records_payload_sha256_check",
+  "enterprise_operational_records_payload_integrity_version_check"
+] as const;
+
+async function checkOperationalRecordPayloadConstraintsPostgres(): Promise<ReadinessCheck> {
+  return withPostgresClient(async (client) => {
+    const result = await client.query<{
+      constraint_name: string;
+      constraint_type: string;
+      definition: string;
+      validated: boolean;
+    }>(
+      `
+        SELECT
+          con.conname AS constraint_name,
+          con.contype AS constraint_type,
+          pg_get_constraintdef(con.oid) AS definition,
+          con.convalidated AS validated
+        FROM pg_constraint con
+        JOIN pg_class rel ON rel.oid = con.conrelid
+        JOIN pg_namespace nsp ON nsp.oid = rel.relnamespace
+        WHERE nsp.nspname = 'public'
+          AND rel.relname = 'enterprise_operational_records'
+          AND con.conname = ANY($1::TEXT[])
+        ORDER BY con.conname
+      `,
+      [operationalRecordPayloadConstraintNames]
+    );
+    const rowsByName = new Map(result.rows.map((row) => [row.constraint_name, row]));
+    const missingConstraints = operationalRecordPayloadConstraintNames.filter(
+      (name) => !rowsByName.has(name)
+    );
+    const unvalidatedConstraints = result.rows
+      .filter((row) => row.constraint_type !== "c" || !row.validated)
+      .map((row) => ({
+        constraintName: row.constraint_name,
+        constraintType: row.constraint_type,
+        validated: row.validated
+      }));
+    const missingDefinitionFragments = [
+      {
+        constraintName: "enterprise_operational_records_payload_sha256_check",
+        fragment: "payload_sha256"
+      },
+      {
+        constraintName: "enterprise_operational_records_payload_integrity_version_check",
+        fragment: "payload_integrity_version"
+      }
+    ].filter((requirement) => {
+      const row = rowsByName.get(requirement.constraintName);
+
+      return !row?.definition.includes(requirement.fragment);
+    });
+
+    if (
+      missingConstraints.length ||
+      unvalidatedConstraints.length ||
+      missingDefinitionFragments.length
+    ) {
+      return failed("operational-record-payload-constraints-postgres", {
+        missingConstraints,
+        missingDefinitionFragments,
+        unvalidatedConstraints
+      });
+    }
+
+    return passed("operational-record-payload-constraints-postgres", {
+      constraints: [...operationalRecordPayloadConstraintNames],
+      convalidated: true,
+      table: "enterprise_operational_records"
+    });
+  });
+}
+
 async function expectAuditMutationBlocked(
   client: PoolClient,
   operationName: string,
@@ -3877,6 +3959,7 @@ async function buildLiveDatabaseReadiness(
       checks.push(await checkAuditLogAppendOnlyPostgres());
       checks.push(await checkLiveDataGovernanceLifecyclePostgres());
       checks.push(await checkOperationalRecordPayloadDigestPostgres());
+      checks.push(await checkOperationalRecordPayloadConstraintsPostgres());
       checks.push(await checkCriticalTenantQueryPerformancePostgres());
       checks.push(await checkRuntimeGeneratedResourceMirror());
     }

@@ -228,7 +228,9 @@ Production deployments must satisfy `.env.production.example`:
   `payload_integrity_version=canonical-json-sha256-v1`. The
   `enterprise_operational_records_payload_sha256_idx` index supports forensic
   lookup, and PostgreSQL read-model hydration rejects digest mismatches before
-  returning trust, continuity, procurement, incident, or AI evidence.
+  returning trust, continuity, procurement, incident, or AI evidence. The
+  `operational-record-payload-constraints-postgres` release check requires both
+  digest constraints to be PostgreSQL `convalidated=true` before promotion.
 - The hash-chain audit log is an append-only audit log in PostgreSQL. The
   `enterprise_audit_log_append_only` trigger rejects changed updates and deletes
   while permitting idempotent no-op import writes, and the

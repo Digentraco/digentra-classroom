@@ -68,6 +68,7 @@ protocol before selecting the next enterprise slice:
 | Commit / slice | Area | Enterprise control added |
 | --- | --- | --- |
 | `5479c2b` | Database audit log immutability | Added a PostgreSQL append-only trigger for `enterprise_audit_log`, kept idempotent imports insert-only, and proved update/delete tamper attempts fail closed in the live database release gate. |
+| `f5ab90b` | Assignment readiness clock hardening | Hardened enterprise assignment and adoption readiness clocks so due dates, preparation readiness, local template assignment pipelines, and delivery workflows use deterministic clock behavior across server and shared web/mobile clients. |
 | `172afb7` | Database tenant isolation | Added `021_force_tenant_rls.sql`, forced RLS enforcement for tenant-scoped tables, runtime `/ready` forced-RLS drift detection, redacted posture counts, and static/live completion gate coverage. |
 | `5c0d1b6` | Database role drill gate | Added `DATABASE_ROLE_DRILL_URL`, required `REQUIRE_DB_ROLE_DRILL=true` for the PostgreSQL release profile, moved the rollback-only production role drill onto a dedicated verification connection, and made CI fail instead of skip when disposable role drift proof cannot run. |
 | `257a735` | Database backup/RLS drift | Added live backup RLS full-export policy drift verification for tenant-scoped tables, rollback-only drill coverage, role-profile runbook examples, and completion-gate contract coverage. |

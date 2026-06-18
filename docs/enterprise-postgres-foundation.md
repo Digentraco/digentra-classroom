@@ -397,6 +397,12 @@ concurrently. New writer paths compute the digest from canonical JSON before
 persistence, and read-model hydration fails closed when a stored digest no
 longer matches the payload.
 
+Migration `025_validate_operational_record_payload_digest.sql` validates the
+payload digest check constraints after the writer path is sealed. The
+`operational-record-payload-constraints-postgres` live gate reads
+`pg_constraint` and requires both payload digest constraints to be PostgreSQL
+`convalidated=true` before promotion.
+
 The `enterprise_operational_records_payload_sha256_idx` index is a forensic
 lookup path for duplicated or disputed evidence payloads. Existing rows are not
 bulk-backfilled in this expand migration; the release gate proves new writes and
