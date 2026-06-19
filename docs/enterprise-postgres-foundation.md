@@ -329,7 +329,7 @@ evidence paths unless they resolve to local JSON artifacts under `work/`, and
 requires the packet to stay within
 `DATABASE_OPERATIONS_EVIDENCE_MAX_AGE_MINUTES`. Generated readiness,
 completion, and production reports must have every check item passed with
-summary counts matching the item list; fixed numeric `summary.passed`
+summary counts present and matching the item list; fixed numeric `summary.passed`
 thresholds are not sufficient for promotion approval. The restore drill archive must
 also carry `restoreDrill.nextDueAt`, derived from
 `DATABASE_RESTORE_DRILL_CADENCE_DAYS`; missing, mismatched, or overdue restore

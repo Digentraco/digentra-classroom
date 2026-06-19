@@ -80,7 +80,7 @@ Archive-referenced database evidence must stay under `work/` as local JSON
 artifacts; external paths, parent traversal, non-JSON evidence, and artifacts
 older than `DATABASE_OPERATIONS_EVIDENCE_MAX_AGE_MINUTES` are rejected before
 promotion evidence is approved. Generated readiness, completion, and production
-reports must have every check item passed with summary counts matching the item list,
+reports must have every check item passed with summary counts present and matching the item list,
 so fixed numeric `summary.passed` thresholds cannot hide newly failed
 database checks. Restore drill evidence must carry
 `restoreDrill.nextDueAt` from `DATABASE_RESTORE_DRILL_CADENCE_DAYS`; missing,

@@ -249,6 +249,49 @@ describe("database promotion generated report gate guard", () => {
       ]
     });
   });
+
+  it("rejects generated reports with missing summary counts", () => {
+    expect(
+      buildGeneratedReportGateEvidence({
+        ok: true,
+        results: [
+          { name: "postgres-live-env", status: "passed" },
+          { name: "enterprise-db-live", status: "passed" }
+        ]
+      })
+    ).toMatchObject({
+      missingSummaryFields: ["failed", "passed", "total"],
+      status: "missing-summary-counts",
+      totalItems: 2
+    });
+  });
+
+  it("accepts generated reports with an explicit production summary shape", () => {
+    expect(
+      buildGeneratedReportGateEvidence(
+        {
+          ok: true,
+          results: [
+            { name: "postgres-live-env", status: "passed" },
+            { name: "enterprise-db-live", status: "passed" }
+          ],
+          summary: {
+            failedRequired: 0,
+            passed: 2,
+            skipped: 0,
+            total: 2
+          }
+        },
+        {
+          requiredPassedNames: ["postgres-live-env", "enterprise-db-live"],
+          requiredSummaryFields: ["failedRequired", "passed", "skipped", "total"]
+        }
+      )
+    ).toMatchObject({
+      status: "valid",
+      totalItems: 2
+    });
+  });
 });
 
 describe("database promotion restore drill cadence guard", () => {
