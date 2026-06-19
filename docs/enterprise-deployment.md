@@ -349,7 +349,7 @@ Production deployments must satisfy `.env.production.example`:
   `DATABASE_OPERATIONS_EVIDENCE_MAX_AGE_MINUTES`, so stale readiness,
   backup/restore, or operations evidence cannot approve a later promotion.
   Generated readiness, completion, and production reports must have every check
-  item passed with summary counts present and matching the item list; fixed numeric `summary.passed`
+  item passed with unique check names plus summary counts present and matching the item list; fixed numeric `summary.passed`
   thresholds are not enough for production approval.
   Restore drill evidence must also include `restoreDrill.nextDueAt`, derived
   from `DATABASE_RESTORE_DRILL_CADENCE_DAYS`; the gate rejects missing,

@@ -1141,13 +1141,21 @@ async function main() {
     }
   );
 
-  for (const contract of sourceContracts) {
+  for (const [contractIndex, contract] of sourceContracts.entries()) {
     const absolutePath = path.join(rootDir, contract.file);
     const contents = await readText(absolutePath);
+    const sourceContractExistsName =
+      `${contract.file}:source-contract-${contract.checks[0]?.name ?? contractIndex}-exists`;
 
-    pushResult(results, `${contract.file}:exists`, `${contract.title} file exists`, Boolean(contents), {
-      path: absolutePath
-    });
+    pushResult(
+      results,
+      sourceContractExistsName,
+      `${contract.title} file exists`,
+      Boolean(contents),
+      {
+        path: absolutePath
+      }
+    );
 
     if (!contents) {
       continue;

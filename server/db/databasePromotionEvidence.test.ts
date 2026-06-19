@@ -266,6 +266,29 @@ describe("database promotion generated report gate guard", () => {
     });
   });
 
+  it("rejects generated reports with missing or duplicate item names", () => {
+    expect(
+      buildGeneratedReportGateEvidence({
+        ok: true,
+        results: [
+          { name: "postgres-live-env", status: "passed" },
+          { name: "postgres-live-env", status: "passed" },
+          { name: " ", status: "passed" }
+        ],
+        summary: {
+          failed: 0,
+          passed: 3,
+          total: 3
+        }
+      })
+    ).toMatchObject({
+      duplicateItemNames: ["postgres-live-env"],
+      missingItemNameIndexes: [2],
+      status: "invalid-report-item-names",
+      totalItems: 3
+    });
+  });
+
   it("accepts generated reports with an explicit production summary shape", () => {
     expect(
       buildGeneratedReportGateEvidence(

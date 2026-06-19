@@ -276,6 +276,7 @@ const sourceContracts = [
           "rejects generated report threshold bypasses with failed items",
           "rejects generated report summary count mismatches",
           "rejects generated reports with missing summary counts",
+          "rejects generated reports with missing or duplicate item names",
           "buildGeneratedReportGateEvidence",
           "marks restore drill cadence evidence valid before the next due date",
           "marks restore drill cadence evidence overdue after the next due date",
@@ -347,7 +348,7 @@ const sourceContracts = [
           "DATABASE_RESTORE_DRILL_CADENCE_DAYS",
           "generated-restore-drill-cadence-valid",
           "restoreDrill.nextDueAt",
-          "summary counts present and matching the item list",
+          "unique check names plus summary counts present and matching the item list",
           "fixed numeric `summary.passed`",
           "under `work/`",
           "digest-pinned"
@@ -384,7 +385,7 @@ const sourceContracts = [
           "DATABASE_RESTORE_DRILL_CADENCE_DAYS",
           "generated-restore-drill-cadence-valid",
           "restoreDrill.nextDueAt",
-          "summary counts present and matching the item list",
+          "unique check names plus summary counts present and matching the item list",
           "fixed numeric `summary.passed`"
         ]
       }
@@ -404,7 +405,7 @@ const sourceContracts = [
           "SHA-256 digest pinning",
           "freshness enforcement",
           "restore drill cadence enforcement",
-          "summary counts present and matching the item list",
+          "unique check names plus summary counts present and matching the item list",
           "fixed numeric `summary.passed`",
           "same source revision",
           "database-promotion-evidence-history",
@@ -599,6 +600,25 @@ export function buildGeneratedReportGateEvidence(report, options = {}) {
   const requiredPassedNames = options.requiredPassedNames ?? [];
   const requiredSummaryFields = options.requiredSummaryFields ?? ["failed", "passed", "total"];
   const missingRequiredPassedNames = missingPassedNames(items, requiredPassedNames);
+  const missingItemNameIndexes = items
+    .map((item, index) => ({
+      index,
+      name: item?.name
+    }))
+    .filter((item) => typeof item.name !== "string" || !item.name.trim())
+    .map((item) => item.index);
+  const itemNameCounts = items.reduce((counts, item) => {
+    const name = typeof item?.name === "string" ? item.name.trim() : "";
+
+    if (name) {
+      counts.set(name, (counts.get(name) ?? 0) + 1);
+    }
+
+    return counts;
+  }, new Map());
+  const duplicateItemNames = Array.from(itemNameCounts.entries())
+    .filter(([, count]) => count > 1)
+    .map(([name]) => name);
   const failedItems = items
     .filter((item) => item?.status !== "passed")
     .map((item) => ({
@@ -634,6 +654,17 @@ export function buildGeneratedReportGateEvidence(report, options = {}) {
       missingRequiredPassedNames,
       status: "missing-report-items",
       summary
+    };
+  }
+
+  if (missingItemNameIndexes.length || duplicateItemNames.length) {
+    return {
+      duplicateItemNames,
+      missingItemNameIndexes,
+      missingRequiredPassedNames,
+      status: "invalid-report-item-names",
+      summary,
+      totalItems: items.length
     };
   }
 
