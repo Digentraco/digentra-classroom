@@ -245,7 +245,8 @@ const sourceContracts = [
           "npm run verify:enterprise:postgres",
           "npm run verify:enterprise-secops-provenance",
           "actions/upload-artifact@v4",
-          "work/*.json"
+          "work/*.json",
+          "work/**/*.json"
         ]
       }
     ]
@@ -266,6 +267,8 @@ const sourceContracts = [
           "requires every promotion artifact to carry matching release provenance",
           "rejects promotion evidence artifacts from a different git head",
           "rejects promotion evidence artifacts that do not match the current git head",
+          "writes immutable promotion evidence history snapshots",
+          "rejects duplicate promotion evidence history snapshots",
           "Promotion evidence path must stay under work/.",
           "Promotion evidence path must be a JSON artifact.",
           "Promotion evidence path must be a local JSON artifact."
@@ -323,6 +326,8 @@ const sourceContracts = [
           "generated-evidence-artifact-digests-valid",
           "generated-evidence-artifact-freshness-valid",
           "generated-evidence-artifact-provenance-valid",
+          "generated-promotion-evidence-history-valid",
+          "database-promotion-evidence-history",
           "releaseProvenance",
           "DATABASE_OPERATIONS_EVIDENCE_MAX_AGE_MINUTES",
           "under `work/`",
@@ -354,6 +359,7 @@ const sourceContracts = [
           "DB_RESTORE_ROLE",
           "local JSON files under `work/`",
           "SHA-256 digests",
+          "database-promotion-evidence-history",
           "releaseProvenance",
           "DATABASE_OPERATIONS_EVIDENCE_MAX_AGE_MINUTES"
         ]
@@ -374,9 +380,11 @@ const sourceContracts = [
           "SHA-256 digest pinning",
           "freshness enforcement",
           "same source revision",
+          "database-promotion-evidence-history",
           "releaseProvenance",
           "actions/upload-artifact@v4",
-          "work/*.json"
+          "work/*.json",
+          "work/**/*.json"
         ]
       }
     ]
@@ -757,6 +765,99 @@ function artifactDigestDetails(reports) {
   }));
 }
 
+function safeEvidenceSegment(value) {
+  return String(value ?? "")
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/gu, "-")
+    .replace(/^-+|-+$/gu, "")
+    .slice(0, 96);
+}
+
+export function buildPromotionEvidenceHistoryArtifact(report, options = {}) {
+  const generatedAt = report?.generatedAt;
+  const gitHead = report?.releaseProvenance?.source?.gitHead;
+
+  if (typeof generatedAt !== "string" || !Number.isFinite(Date.parse(generatedAt))) {
+    return {
+      error: "Promotion evidence history requires a valid generatedAt timestamp.",
+      status: "invalid"
+    };
+  }
+
+  if (typeof gitHead !== "string" || !/^[a-f0-9]{40}$/u.test(gitHead)) {
+    return {
+      error: "Promotion evidence history requires releaseProvenance.source.gitHead.",
+      status: "invalid"
+    };
+  }
+
+  const timestampSegment = safeEvidenceSegment(generatedAt.replace(/[:.]/gu, "-"));
+  const relativePath =
+    options.relativePath ??
+    `work/database-promotion-evidence-history/${gitHead.slice(0, 12)}-${timestampSegment}.json`;
+  const snapshot = {
+    archivedAt: options.archivedAt ?? new Date().toISOString(),
+    immutable: {
+      overwritePolicy: "fail-if-exists",
+      writeMode: "create-only"
+    },
+    promotionReport: report,
+    releaseProvenance: report.releaseProvenance,
+    schema: "digentra-promotion-evidence-history-v1"
+  };
+  const contents = `${JSON.stringify(snapshot, null, 2)}\n`;
+
+  return {
+    contents,
+    relativePath,
+    schema: snapshot.schema,
+    sha256: fileSha256(contents),
+    snapshot,
+    status: "ready"
+  };
+}
+
+export async function writePromotionEvidenceHistory(report, options = {}) {
+  const baseRoot = options.rootDir ?? rootDir;
+  const historyRoot =
+    options.historyRoot ?? path.join(baseRoot, "work", "database-promotion-evidence-history");
+  const artifact = buildPromotionEvidenceHistoryArtifact(report, options);
+
+  if (artifact.status !== "ready") {
+    return artifact;
+  }
+
+  const absolutePath = path.resolve(baseRoot, artifact.relativePath);
+
+  if (!isPathInside(historyRoot, absolutePath)) {
+    return {
+      error: "Promotion evidence history path must stay under work/database-promotion-evidence-history/.",
+      relativePath: artifact.relativePath,
+      status: "invalid"
+    };
+  }
+
+  try {
+    await fs.mkdir(path.dirname(absolutePath), { recursive: true });
+    await fs.writeFile(absolutePath, artifact.contents, { flag: "wx" });
+  } catch (error) {
+    return {
+      error: error instanceof Error ? error.message : String(error),
+      relativePath: artifact.relativePath,
+      sha256: artifact.sha256,
+      status: "write-failed"
+    };
+  }
+
+  return {
+    immutable: artifact.snapshot.immutable,
+    relativePath: artifact.relativePath,
+    schema: artifact.schema,
+    sha256: artifact.sha256,
+    status: "written"
+  };
+}
+
 function pushJsonExists(results, name, title, report) {
   pushResult(results, name, title, Boolean(report.data) && !report.error, {
     error: report.error,
@@ -1109,15 +1210,44 @@ async function main() {
 
   await pushGeneratedEvidenceChecks(results);
 
-  const failed = results.filter((result) => result.status !== "passed");
-  const report = {
+  const failedBeforeHistory = results.filter((result) => result.status !== "passed");
+  const baseReport = {
     generatedAt: new Date().toISOString(),
-    ok: failed.length === 0,
+    ok: failedBeforeHistory.length === 0,
     releaseProvenance: buildReleaseProvenance({
       rootDir,
       tool: "scripts/verify/enterprise-database-promotion-evidence-contract.mjs"
     }),
     reportPath,
+    results,
+    summary: {
+      failed: failedBeforeHistory.length,
+      passed: results.length - failedBeforeHistory.length,
+      total: results.length
+    }
+  };
+
+  const historyArtifact = await writePromotionEvidenceHistory(baseReport);
+
+  pushResult(
+    results,
+    "generated-promotion-evidence-history-valid",
+    "Generated promotion evidence report has an immutable history snapshot",
+    historyArtifact.status === "written" &&
+      hasSha256(historyArtifact.sha256) &&
+      historyArtifact.relativePath?.startsWith("work/database-promotion-evidence-history/") &&
+      historyArtifact.immutable?.writeMode === "create-only" &&
+      historyArtifact.immutable?.overwritePolicy === "fail-if-exists",
+    {
+      historyArtifact
+    }
+  );
+
+  const failed = results.filter((result) => result.status !== "passed");
+  const report = {
+    ...baseReport,
+    historyArtifact,
+    ok: failed.length === 0,
     results,
     summary: {
       failed: failed.length,

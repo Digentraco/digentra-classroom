@@ -350,7 +350,10 @@ Production deployments must satisfy `.env.production.example`:
   backup/restore, or operations evidence cannot approve a later promotion.
   Every packet artifact must also carry matching `releaseProvenance` for the
   same source revision, package-lock digest, dirty-worktree state, and CI run
-  identity before production approval.
+  identity before production approval. The promotion report must also create a
+  `work/database-promotion-evidence-history/` snapshot with create-only
+  overwrite protection so prior promotion decisions are not overwritten by
+  later reruns.
   Release owners must confirm
   `DATABASE_BACKUP_ENCRYPTION_KEY`, `DB_RUNTIME_ROLE`, `DB_MIGRATION_ROLE`,
   `DB_BACKUP_ROLE`, `DB_RESTORE_ROLE`, `DATABASE_ROLE_DRILL_URL`, and

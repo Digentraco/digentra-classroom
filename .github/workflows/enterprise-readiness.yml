@@ -126,7 +126,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: enterprise-readiness-reports
-          path: work/*.json
+          path: |
+            work/*.json
+            work/**/*.json
           if-no-files-found: ignore
 
   dependency-audit:

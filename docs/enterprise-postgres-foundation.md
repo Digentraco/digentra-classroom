@@ -308,6 +308,7 @@ requires these command/report surfaces to be wired and preserved:
 - `work/enterprise-database-readiness-report.json`
 - `work/enterprise-database-completion-report.json`
 - `work/enterprise-database-promotion-evidence-report.json`
+- `work/database-promotion-evidence-history`
 - `work/database-backups`
 - `work/database-restore-drills`
 - `work/database-operations-evidence-archive-report.json`
@@ -329,13 +330,18 @@ requires the packet to stay within
 matching `releaseProvenance` for the same source revision, package-lock digest,
 dirty-worktree state, and CI run identity so promotion review cannot be tricked
 into reading arbitrary local files, unchecked external evidence, stale evidence,
-or artifacts copied from another run. These checks prove the live PostgreSQL
+or artifacts copied from another run. The gate also emits
+`generated-promotion-evidence-history-valid` and writes a create-only immutable
+history snapshot under `work/database-promotion-evidence-history/`; duplicate
+history paths fail instead of overwriting a prior promotion decision. These
+checks prove the live PostgreSQL
 readiness report passed with migrations/import/restore enabled, the production
 readiness pre-promotion report passed required PostgreSQL checks, the backup
 manifest is encrypted with the expected PITR/WAL/retention policy, the
 disposable restore drill deleted temporary plaintext and dropped the restore
 database, all packet artifacts are digest-pinned, fresh, and provenance-bound,
-and database plus AI operations evidence was persisted.
+database plus AI operations evidence was persisted, and the promotion decision
+is preserved in append-only release evidence.
 
 The gate also requires release owners to keep production database variables and
 role boundaries explicit: `DATABASE_URL`, `DATABASE_BACKUP_URL`,

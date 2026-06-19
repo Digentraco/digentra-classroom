@@ -1,12 +1,16 @@
+import fs from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  buildPromotionEvidenceHistoryArtifact,
   buildPromotionEvidenceProvenance,
   buildPromotionEvidenceFreshness,
   latestPromotionEvidenceTimestamp,
   promotionEvidenceProvenanceFingerprint,
   promotionEvidenceMaxAgeMinutes,
-  resolvePromotionEvidencePath
+  resolvePromotionEvidencePath,
+  writePromotionEvidenceHistory
 } from "../../scripts/verify/enterprise-database-promotion-evidence-contract.mjs";
 
 const rootDir = process.cwd();
@@ -259,5 +263,76 @@ describe("database promotion evidence release provenance guard", () => {
     expect(provenance.artifacts.map((artifact: { status: string }) => artifact.status)).toEqual([
       "mismatched"
     ]);
+  });
+});
+
+function promotionReportFixture() {
+  return {
+    generatedAt: "2026-06-18T12:00:00.000Z",
+    ok: true,
+    releaseProvenance: baseReleaseProvenance,
+    reportPath: "work/enterprise-database-promotion-evidence-report.json",
+    results: [],
+    summary: {
+      failed: 0,
+      passed: 1,
+      total: 1
+    }
+  };
+}
+
+describe("database promotion evidence immutable history", () => {
+  it("writes immutable promotion evidence history snapshots", () => {
+    const artifact = buildPromotionEvidenceHistoryArtifact(promotionReportFixture(), {
+      archivedAt: "2026-06-18T12:01:00.000Z"
+    });
+
+    expect(artifact).toMatchObject({
+      relativePath:
+        "work/database-promotion-evidence-history/aaaaaaaaaaaa-2026-06-18t12-00-00-000z.json",
+      schema: "digentra-promotion-evidence-history-v1",
+      status: "ready"
+    });
+    expect(artifact.sha256).toMatch(/^sha256:[a-f0-9]{64}$/u);
+    expect(artifact.snapshot).toMatchObject({
+      archivedAt: "2026-06-18T12:01:00.000Z",
+      immutable: {
+        overwritePolicy: "fail-if-exists",
+        writeMode: "create-only"
+      },
+      promotionReport: {
+        reportPath: "work/enterprise-database-promotion-evidence-report.json"
+      }
+    });
+  });
+
+  it("rejects duplicate promotion evidence history snapshots", async () => {
+    const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "promotion-history-"));
+
+    try {
+      const first = await writePromotionEvidenceHistory(promotionReportFixture(), {
+        archivedAt: "2026-06-18T12:01:00.000Z",
+        rootDir: tempRoot
+      });
+      const second = await writePromotionEvidenceHistory(promotionReportFixture(), {
+        archivedAt: "2026-06-18T12:01:00.000Z",
+        rootDir: tempRoot
+      });
+
+      expect(first).toMatchObject({
+        immutable: {
+          overwritePolicy: "fail-if-exists",
+          writeMode: "create-only"
+        },
+        status: "written"
+      });
+      expect(second).toMatchObject({
+        relativePath: first.relativePath,
+        status: "write-failed"
+      });
+      expect(second.error).toContain("EEXIST");
+    } finally {
+      await fs.rm(tempRoot, { force: true, recursive: true });
+    }
   });
 });
