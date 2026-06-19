@@ -9,6 +9,7 @@ import {
 
 const rootDir = process.cwd();
 const reportPath = path.join(rootDir, "work", "enterprise-database-promotion-evidence-report.json");
+const msPerDay = 24 * 60 * 60 * 1000;
 
 const requiredFiles = [
   "scripts/lib/releaseProvenance.mjs",
@@ -121,7 +122,11 @@ const sourceContracts = [
         tokens: [
           "buildReleaseProvenance",
           "releaseProvenance",
-          "scripts/db/archiveDatabaseOperationsEvidence.ts"
+          "scripts/db/archiveDatabaseOperationsEvidence.ts",
+          "restoreDrillNextDueAt",
+          "restoreDrillCadenceDaysFromManifest",
+          "restoreDrillCadenceDays",
+          "nextDueAt"
         ]
       }
     ]
@@ -267,6 +272,10 @@ const sourceContracts = [
           "requires every promotion artifact to carry matching release provenance",
           "rejects promotion evidence artifacts from a different git head",
           "rejects promotion evidence artifacts that do not match the current git head",
+          "marks restore drill cadence evidence valid before the next due date",
+          "marks restore drill cadence evidence overdue after the next due date",
+          "rejects mismatched restore drill next due evidence",
+          "buildRestoreDrillCadenceEvidence",
           "writes immutable promotion evidence history snapshots",
           "rejects duplicate promotion evidence history snapshots",
           "Promotion evidence path must stay under work/.",
@@ -330,6 +339,9 @@ const sourceContracts = [
           "database-promotion-evidence-history",
           "releaseProvenance",
           "DATABASE_OPERATIONS_EVIDENCE_MAX_AGE_MINUTES",
+          "DATABASE_RESTORE_DRILL_CADENCE_DAYS",
+          "generated-restore-drill-cadence-valid",
+          "restoreDrill.nextDueAt",
           "under `work/`",
           "digest-pinned"
         ]
@@ -361,7 +373,10 @@ const sourceContracts = [
           "SHA-256 digests",
           "database-promotion-evidence-history",
           "releaseProvenance",
-          "DATABASE_OPERATIONS_EVIDENCE_MAX_AGE_MINUTES"
+          "DATABASE_OPERATIONS_EVIDENCE_MAX_AGE_MINUTES",
+          "DATABASE_RESTORE_DRILL_CADENCE_DAYS",
+          "generated-restore-drill-cadence-valid",
+          "restoreDrill.nextDueAt"
         ]
       }
     ]
@@ -379,6 +394,7 @@ const sourceContracts = [
           "artifact path scoping",
           "SHA-256 digest pinning",
           "freshness enforcement",
+          "restore drill cadence enforcement",
           "same source revision",
           "database-promotion-evidence-history",
           "releaseProvenance",
@@ -660,6 +676,91 @@ export function buildPromotionEvidenceFreshness(artifacts, options = {}) {
       };
     }),
     maxAgeMinutes
+  };
+}
+
+export function buildRestoreDrillCadenceEvidence(input = {}, options = {}) {
+  const backupManifest = input.backupManifest ?? {};
+  const databaseOperationsArchive = input.databaseOperationsArchive ?? {};
+  const restoreReport = input.restoreReport ?? {};
+  const cadenceDays = Number(backupManifest.restoreDrillCadenceDays);
+  const testedAt =
+    databaseOperationsArchive.restoreDrill?.testedAt ??
+    restoreReport.createdAt;
+  const testedAtMs = Date.parse(testedAt ?? "");
+  const now = options.now ?? new Date().toISOString();
+  const nowMs = Date.parse(now);
+  const recordedNextDueAt = databaseOperationsArchive.restoreDrill?.nextDueAt;
+  const recordedCadenceDays = Number(
+    databaseOperationsArchive.restoreDrill?.restoreDrillCadenceDays ??
+      databaseOperationsArchive.restoreDrillCadenceDays
+  );
+
+  if (!Number.isInteger(cadenceDays) || cadenceDays <= 0 || cadenceDays > 30) {
+    return {
+      cadenceDays: backupManifest.restoreDrillCadenceDays,
+      status: "invalid-cadence-days"
+    };
+  }
+
+  if (!Number.isFinite(testedAtMs)) {
+    return {
+      cadenceDays,
+      status: "missing-tested-at",
+      testedAt
+    };
+  }
+
+  if (!Number.isFinite(nowMs)) {
+    return {
+      cadenceDays,
+      now,
+      status: "invalid-now",
+      testedAt
+    };
+  }
+
+  const expectedNextDueAt = new Date(testedAtMs + cadenceDays * msPerDay).toISOString();
+
+  if (recordedNextDueAt !== expectedNextDueAt) {
+    return {
+      cadenceDays,
+      expectedNextDueAt,
+      recordedNextDueAt,
+      status: recordedNextDueAt ? "mismatched-next-due-at" : "missing-next-due-at",
+      testedAt
+    };
+  }
+
+  if (recordedCadenceDays !== cadenceDays) {
+    return {
+      cadenceDays,
+      expectedCadenceDays: cadenceDays,
+      recordedCadenceDays,
+      recordedNextDueAt,
+      status: "mismatched-cadence-days",
+      testedAt
+    };
+  }
+
+  if (nowMs > Date.parse(expectedNextDueAt)) {
+    return {
+      cadenceDays,
+      expectedNextDueAt,
+      now: new Date(nowMs).toISOString(),
+      recordedNextDueAt,
+      status: "overdue",
+      testedAt
+    };
+  }
+
+  return {
+    cadenceDays,
+    expectedNextDueAt,
+    now: new Date(nowMs).toISOString(),
+    recordedNextDueAt,
+    status: "valid",
+    testedAt
   };
 }
 
@@ -1025,6 +1126,8 @@ async function pushGeneratedEvidenceChecks(results) {
       backupManifest.data.retentionDays >= 35 &&
       backupManifest.data.rpoMinutes <= 15 &&
       backupManifest.data.rtoMinutes <= 30 &&
+      backupManifest.data.restoreDrillCadenceDays > 0 &&
+      backupManifest.data.restoreDrillCadenceDays <= 30 &&
       backupManifest.data.files?.encryptedDump?.byteSize > 0 &&
       backupManifest.data.files?.encryptedDump?.encryption?.algorithm === "aes-256-gcm" &&
       hasSha256(`sha256:${backupManifest.data.files?.encryptedDump?.sha256 ?? ""}`) &&
@@ -1034,6 +1137,7 @@ async function pushGeneratedEvidenceChecks(results) {
       encryptionAlgorithm: backupManifest.data?.files?.encryptedDump?.encryption?.algorithm,
       path: backupManifest.path,
       retentionDays: backupManifest.data?.retentionDays,
+      restoreDrillCadenceDays: backupManifest.data?.restoreDrillCadenceDays,
       rpoMinutes: backupManifest.data?.rpoMinutes,
       rtoMinutes: backupManifest.data?.rtoMinutes
     }
@@ -1078,6 +1182,20 @@ async function pushGeneratedEvidenceChecks(results) {
       path: restoreReport.path,
       temporaryPlaintextDeleted: restoreReport.data?.backup?.temporaryPlaintextDeleted
     }
+  );
+
+  const restoreDrillCadence = buildRestoreDrillCadenceEvidence({
+    backupManifest: backupManifest.data,
+    databaseOperationsArchive: databaseOperationsArchive.data,
+    restoreReport: restoreReport.data
+  });
+
+  pushResult(
+    results,
+    "generated-restore-drill-cadence-valid",
+    "Generated restore drill evidence is inside the configured cadence window",
+    restoreDrillCadence.status === "valid",
+    restoreDrillCadence
   );
 
   const requiredAiEvidence = [

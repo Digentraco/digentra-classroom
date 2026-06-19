@@ -73,11 +73,15 @@ The database promotion evidence packet is the database-specific subset of this
 artifact set. It ties static DB readiness, live PostgreSQL readiness,
 backup/restore drill evidence, operations evidence archival, redaction
 requirements, artifact path scoping, SHA-256 digest pinning, freshness enforcement,
+restore drill cadence enforcement,
 `releaseProvenance`, and production role/env separation to the same source revision,
 package-lock digest, dirty-worktree state, and CI run identity.
 Archive-referenced database evidence must stay under `work/` as local JSON
 artifacts; external paths, parent traversal, non-JSON evidence, and artifacts
 older than `DATABASE_OPERATIONS_EVIDENCE_MAX_AGE_MINUTES` are rejected before
+promotion evidence is approved. Restore drill evidence must carry
+`restoreDrill.nextDueAt` from `DATABASE_RESTORE_DRILL_CADENCE_DAYS`; missing,
+mismatched, or overdue restore drill cadence evidence is rejected before
 promotion evidence is approved. Artifacts from another source revision or CI run
 identity are rejected even when their timestamps and SHA-256 digests are valid.
 Every database promotion evidence report also creates an immutable history

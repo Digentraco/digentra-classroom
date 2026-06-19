@@ -2035,7 +2035,9 @@ export interface EnterpriseRestoreDrill {
   status: EnterpriseRestoreDrillStatus;
   testedAt?: string;
   scheduledAt?: string;
+  nextDueAt?: string;
   testedByName?: string;
+  restoreDrillCadenceDays?: number;
   rtoMinutes?: number;
   recoveredRecords: number;
   validationSummary: string;

@@ -348,6 +348,10 @@ Production deployments must satisfy `.env.production.example`:
   operations artifacts. Every packet artifact must also remain within
   `DATABASE_OPERATIONS_EVIDENCE_MAX_AGE_MINUTES`, so stale readiness,
   backup/restore, or operations evidence cannot approve a later promotion.
+  Restore drill evidence must also include `restoreDrill.nextDueAt`, derived
+  from `DATABASE_RESTORE_DRILL_CADENCE_DAYS`; the gate rejects missing,
+  mismatched, or overdue restore drill cadence evidence before production
+  approval.
   Every packet artifact must also carry matching `releaseProvenance` for the
   same source revision, package-lock digest, dirty-worktree state, and CI run
   identity before production approval. The promotion report must also create a
@@ -368,7 +372,8 @@ Production deployments must satisfy `.env.production.example`:
   release gate. That gate validates `generated-database-readiness-report-valid`,
   `generated-production-readiness-report-valid`,
   `generated-encrypted-backup-manifest-valid`,
-  `generated-restore-drill-report-valid`, and
+  `generated-restore-drill-report-valid`,
+  `generated-restore-drill-cadence-valid`, and
   `generated-ai-operations-archive-valid` before the final production readiness
   report is written.
 - `DATABASE_BACKUP_URL=postgres://... DATABASE_BACKUP_ENCRYPTION_KEY=... npm run db:backup:encrypted`

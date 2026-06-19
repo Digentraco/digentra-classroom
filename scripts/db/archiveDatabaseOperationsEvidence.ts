@@ -84,6 +84,7 @@ interface RestoreDrillReport {
 export interface DatabaseOperationsEvidenceArchive {
   backup: EnterpriseContinuityBackupRun;
   restoreDrill: EnterpriseRestoreDrill;
+  restoreDrillCadenceDays: number;
 }
 
 export interface ArchiveOptions {
@@ -106,6 +107,7 @@ const defaultRestoreReportDir = path.join(rootDir, "work", "database-restore-dri
 const defaultOutputPath = path.join(rootDir, "work", "database-operations-evidence-archive-report.json");
 const defaultMaxEvidenceAgeMinutes = 60;
 const defaultRetentionDays = 90;
+const msPerDay = 24 * 60 * 60 * 1000;
 const redactedValue = "[redacted]";
 const postgresUrlPattern = /\bpostgres(?:ql)?:\/\/[^\s"',)]+/gi;
 const secretAssignmentPattern =
@@ -203,7 +205,24 @@ function addDays(isoDate: string, days: number): string {
   const startedAt = new Date(isoDate);
   const baseTime = Number.isFinite(startedAt.getTime()) ? startedAt.getTime() : Date.now();
 
-  return new Date(baseTime + days * 24 * 60 * 60 * 1000).toISOString();
+  return new Date(baseTime + days * msPerDay).toISOString();
+}
+
+export function restoreDrillNextDueAt(
+  testedAt: string | undefined,
+  restoreDrillCadenceDays: number | undefined
+): string | undefined {
+  const testedAtMs = Date.parse(testedAt ?? "");
+
+  if (
+    !Number.isFinite(testedAtMs) ||
+    !Number.isInteger(restoreDrillCadenceDays) ||
+    Number(restoreDrillCadenceDays) <= 0
+  ) {
+    return undefined;
+  }
+
+  return new Date(testedAtMs + Number(restoreDrillCadenceDays) * msPerDay).toISOString();
 }
 
 function dateTimeMs(isoDate: string | undefined, label: string): number {
@@ -298,6 +317,7 @@ function assertBackupRecoveryPolicy(manifest: LogicalBackupManifest): void {
       ? undefined
       : "retentionDays",
     Number.isInteger(manifest.restoreDrillCadenceDays) &&
+    Number(manifest.restoreDrillCadenceDays) > 0 &&
     Number(manifest.restoreDrillCadenceDays) <= 30
       ? undefined
       : "restoreDrillCadenceDays"
@@ -306,6 +326,20 @@ function assertBackupRecoveryPolicy(manifest: LogicalBackupManifest): void {
   if (invalid.length) {
     throw new Error(`Backup manifest is missing required recovery policy: ${invalid.join(", ")}.`);
   }
+}
+
+export function restoreDrillCadenceDaysFromManifest(manifest: LogicalBackupManifest): number {
+  const restoreDrillCadenceDays = manifest.restoreDrillCadenceDays;
+
+  if (
+    !Number.isInteger(restoreDrillCadenceDays) ||
+    Number(restoreDrillCadenceDays) <= 0 ||
+    Number(restoreDrillCadenceDays) > 30
+  ) {
+    throw new Error("Backup manifest restoreDrillCadenceDays must be between 1 and 30 days.");
+  }
+
+  return Number(restoreDrillCadenceDays);
 }
 
 function assertPairedFreshOperationsEvidence(input: {
@@ -419,6 +453,7 @@ export function buildRestoreDrillEvidencePayload(input: {
   backupRunId: string;
   report: RestoreDrillReport;
   reportPath: string;
+  restoreDrillCadenceDays?: number;
   tenantExternalKey: string;
 }): EnterpriseRestoreDrill {
   const rowCount = restoredRecordCount(input.report);
@@ -428,6 +463,8 @@ export function buildRestoreDrillEvidencePayload(input: {
   const policyCount = input.report.evidence?.policyCount ?? 0;
   const targetDatabase = input.report.database?.target?.database ?? stableHash(input.report).slice(0, 12);
   const passed = Boolean(input.report.ok && input.report.database?.dropped);
+  const testedAt = input.report.createdAt || new Date().toISOString();
+  const nextDueAt = restoreDrillNextDueAt(testedAt, input.restoreDrillCadenceDays);
   const restoreDrillId = shortSha(
     stableHash({
       createdAt: input.report.createdAt,
@@ -442,7 +479,7 @@ export function buildRestoreDrillEvidencePayload(input: {
     tenantId: input.tenantExternalKey,
     backupRunId: input.backupRunId,
     status: passed ? "passed" : "failed",
-    testedAt: input.report.createdAt || new Date().toISOString(),
+    testedAt,
     testedByName: "Digentra enterprise database gate",
     rtoMinutes: 30,
     recoveredRecords: rowCount,
@@ -455,8 +492,17 @@ export function buildRestoreDrillEvidencePayload(input: {
       `pg_restore driver: ${input.report.driver ?? "unknown"}.`,
       `TOC entries validated: ${input.report.restore?.tocEntries ?? 0}.`,
       `Recovered row count: ${rowCount}.`,
+      nextDueAt
+        ? `Next restore drill due by ${nextDueAt} on a ${input.restoreDrillCadenceDays}-day cadence.`
+        : undefined,
       "Database operations evidence summarized without raw stdout, connection strings, credentials, or local absolute paths."
-    ].map(redactDatabaseOperationsEvidenceText),
+    ]
+      .filter(Boolean)
+      .map(redactDatabaseOperationsEvidenceText),
+    ...(nextDueAt ? { nextDueAt } : {}),
+    ...(input.restoreDrillCadenceDays
+      ? { restoreDrillCadenceDays: input.restoreDrillCadenceDays }
+      : {}),
     ...(passed
       ? {}
       : {
@@ -541,6 +587,7 @@ export async function buildDatabaseOperationsEvidenceArchive(
     restoreReport,
     restoreReportPath
   });
+  const restoreDrillCadenceDays = restoreDrillCadenceDaysFromManifest(backupManifest);
   const backup = buildBackupEvidencePayload({
     manifest: backupManifest,
     manifestPath: backupManifestPath,
@@ -551,6 +598,7 @@ export async function buildDatabaseOperationsEvidenceArchive(
     backupRunId: backup.id,
     report: restoreReport,
     reportPath: restoreReportPath,
+    restoreDrillCadenceDays,
     tenantExternalKey: options.tenantExternalKey
   });
 
@@ -559,6 +607,7 @@ export async function buildDatabaseOperationsEvidenceArchive(
     backupManifestPath,
     evidenceMaxAgeMinutes: options.maxEvidenceAgeMinutes,
     restoreDrill,
+    restoreDrillCadenceDays,
     restoreReportPath
   };
 }
@@ -600,6 +649,7 @@ async function main() {
           tool: "scripts/db/archiveDatabaseOperationsEvidence.ts"
         }),
         restoreDrill: archive.restoreDrill,
+        restoreDrillCadenceDays: archive.restoreDrillCadenceDays,
         restoreReportPath: archiveEvidencePath(archive.restoreReportPath),
         tenantExternalKey: options.tenantExternalKey,
         writes
@@ -619,6 +669,7 @@ async function main() {
         evidenceMaxAgeMinutes: archive.evidenceMaxAgeMinutes,
         outputPath: archiveEvidencePath(options.outputPath),
         restoreDrillId: archive.restoreDrill.id,
+        restoreDrillNextDueAt: archive.restoreDrill.nextDueAt,
         writes
       },
       null,

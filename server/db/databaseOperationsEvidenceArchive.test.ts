@@ -7,7 +7,8 @@ import {
   buildBackupEvidencePayload,
   buildRestoreDrillEvidencePayload,
   parseDatabaseOperationsEvidenceArchiveArgs,
-  redactDatabaseOperationsEvidenceText
+  redactDatabaseOperationsEvidenceText,
+  restoreDrillNextDueAt
 } from "../../scripts/db/archiveDatabaseOperationsEvidence";
 
 function recentIsoDate(offsetMs = 0): string {
@@ -121,12 +122,15 @@ describe("database operations evidence archive mapping", () => {
         restore: { tocEntries: 250 }
       },
       reportPath: "/repo/work/database-restore-drills/drill.manifest.json",
+      restoreDrillCadenceDays: 30,
       tenantExternalKey: "tenant_northview"
     });
 
     expect(restoreDrill).toMatchObject({
       backupRunId: "db_backup_aaaaaaaaaaaaaaaa",
       recoveredRecords: 859,
+      restoreDrillCadenceDays: 30,
+      nextDueAt: "2026-07-17T21:05:00.000Z",
       status: "passed",
       tenantId: "tenant_northview",
       testedByName: "Digentra enterprise database gate"
@@ -138,9 +142,18 @@ describe("database operations evidence archive mapping", () => {
         "Disposable restore database dropped: true.",
         "pg_restore driver: docker.",
         "TOC entries validated: 250.",
-        "Recovered row count: 859."
+        "Recovered row count: 859.",
+        "Next restore drill due by 2026-07-17T21:05:00.000Z on a 30-day cadence."
       ])
     );
+  });
+
+  it("computes restore drill cadence due dates from tested evidence", () => {
+    expect(restoreDrillNextDueAt("2026-06-18T10:10:00.000Z", 30)).toBe(
+      "2026-07-18T10:10:00.000Z"
+    );
+    expect(restoreDrillNextDueAt("invalid", 30)).toBeUndefined();
+    expect(restoreDrillNextDueAt("2026-06-18T10:10:00.000Z", 0)).toBeUndefined();
   });
 
   it("redacts database operation paths, connection strings, and target names before archival", () => {
@@ -272,7 +285,11 @@ describe("database operations evidence archive mapping", () => {
 
     expect(archive.evidenceMaxAgeMinutes).toBe(60);
     expect(archive.backup.encrypted).toBe(true);
+    expect(archive.restoreDrillCadenceDays).toBe(30);
     expect(archive.restoreDrill.status).toBe("passed");
+    expect(archive.restoreDrill.nextDueAt).toBe(
+      restoreDrillNextDueAt(restoreReport.createdAt, 30)
+    );
   });
 
   it("rejects stale or unpaired database operations evidence before archival", async () => {
@@ -326,5 +343,58 @@ describe("database operations evidence archive mapping", () => {
         tenantExternalKey: "tenant_northview"
       })
     ).rejects.toThrow(/older than 60 minute|does not match/);
+  });
+
+  it("rejects backup manifests with non-positive restore drill cadence", async () => {
+    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "digentra-db-evidence-cadence-"));
+    const backupManifestPath = path.join(tempDir, "backup.manifest.json");
+    const encryptedPath = path.join(tempDir, "backup.dump.enc");
+    const restoreReportPath = path.join(tempDir, "restore.manifest.json");
+    const createdAt = recentIsoDate(-30_000);
+
+    await writeJson(backupManifestPath, {
+      backupPolicy: "managed-postgres-pitr-plus-daily-logical-backup",
+      command: { driver: "pg_dump" },
+      createdAt,
+      files: {
+        encryptedDump: {
+          byteSize: 128,
+          encryption: { algorithm: "aes-256-gcm" },
+          path: encryptedPath,
+          sha256: "e".repeat(64)
+        }
+      },
+      pitrEnabled: true,
+      retentionDays: 35,
+      restoreDrillCadenceDays: 0,
+      rpoMinutes: 15,
+      rtoMinutes: 30,
+      walArchiveEnabled: true
+    });
+    await writeJson(restoreReportPath, {
+      backup: {
+        byteSize: 128,
+        encryptedPath,
+        encryptedSource: true,
+        manifestPath: backupManifestPath,
+        source: "manifest-encrypted-dump",
+        temporaryPlaintextDeleted: true
+      },
+      createdAt,
+      database: { dropped: true },
+      ok: true,
+      restore: { tocEntries: 1 }
+    });
+
+    await expect(
+      buildDatabaseOperationsEvidenceArchive({
+        backupManifestPath,
+        dryRun: true,
+        maxEvidenceAgeMinutes: 60,
+        outputPath: path.join(tempDir, "archive.json"),
+        restoreReportPath,
+        tenantExternalKey: "tenant_northview"
+      })
+    ).rejects.toThrow("restoreDrillCadenceDays");
   });
 });

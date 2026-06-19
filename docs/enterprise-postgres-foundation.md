@@ -319,14 +319,19 @@ token wiring. The generated checks include
 `generated-database-readiness-report-valid`,
 `generated-production-readiness-report-valid`,
 `generated-encrypted-backup-manifest-valid`,
-`generated-restore-drill-report-valid`, and
+`generated-restore-drill-report-valid`,
+`generated-restore-drill-cadence-valid`, and
 `generated-ai-operations-archive-valid`. The gate also emits
 `generated-evidence-artifact-digests-valid` and
 `generated-evidence-artifact-freshness-valid`, and
 `generated-evidence-artifact-provenance-valid`, refuses archive-referenced
 evidence paths unless they resolve to local JSON artifacts under `work/`, and
 requires the packet to stay within
-`DATABASE_OPERATIONS_EVIDENCE_MAX_AGE_MINUTES`. Each packet artifact must carry
+`DATABASE_OPERATIONS_EVIDENCE_MAX_AGE_MINUTES`. The restore drill archive must
+also carry `restoreDrill.nextDueAt`, derived from
+`DATABASE_RESTORE_DRILL_CADENCE_DAYS`; missing, mismatched, or overdue restore
+drill cadence evidence fails closed before production promotion. Each packet
+artifact must carry
 matching `releaseProvenance` for the same source revision, package-lock digest,
 dirty-worktree state, and CI run identity so promotion review cannot be tricked
 into reading arbitrary local files, unchecked external evidence, stale evidence,
@@ -409,7 +414,9 @@ Every release candidate must produce database evidence before promotion:
   local absolute paths, database endpoint details, or disposable restore
   database names. Archival fails closed when evidence is stale, unpaired,
   plaintext, missing temporary plaintext cleanup, or missing the PITR/WAL
-  recovery policy.
+  recovery policy. The archive also records `restoreDrill.nextDueAt` from
+  `DATABASE_RESTORE_DRILL_CADENCE_DAYS`, and the promotion gate rejects missing,
+  mismatched, or overdue restore drill cadence evidence.
 - `DATABASE_URL=postgres://digentra_app:<secret>@127.0.0.1:5432/digentra_classroom npm run db:archive-ai-ops-evidence`
   performs AI operations evidence archival by summarizing the latest AI
   evaluation regression, provider failover, and provider observability readiness

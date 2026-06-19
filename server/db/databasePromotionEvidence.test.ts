@@ -6,6 +6,7 @@ import {
   buildPromotionEvidenceHistoryArtifact,
   buildPromotionEvidenceProvenance,
   buildPromotionEvidenceFreshness,
+  buildRestoreDrillCadenceEvidence,
   latestPromotionEvidenceTimestamp,
   promotionEvidenceProvenanceFingerprint,
   promotionEvidenceMaxAgeMinutes,
@@ -162,6 +163,71 @@ describe("database promotion evidence freshness guard", () => {
     expect(
       promotionEvidenceMaxAgeMinutes(invalidMaxAgeEnv)
     ).toBe(60);
+  });
+});
+
+describe("database promotion restore drill cadence guard", () => {
+  const cadenceFixture = {
+    backupManifest: {
+      restoreDrillCadenceDays: 30
+    },
+    databaseOperationsArchive: {
+      restoreDrill: {
+        nextDueAt: "2026-07-18T10:10:00.000Z",
+        restoreDrillCadenceDays: 30,
+        testedAt: "2026-06-18T10:10:00.000Z"
+      }
+    },
+    restoreReport: {
+      createdAt: "2026-06-18T10:10:00.000Z"
+    }
+  };
+
+  it("marks restore drill cadence evidence valid before the next due date", () => {
+    expect(
+      buildRestoreDrillCadenceEvidence(cadenceFixture, {
+        now: "2026-07-18T10:09:59.000Z"
+      })
+    ).toMatchObject({
+      cadenceDays: 30,
+      expectedNextDueAt: "2026-07-18T10:10:00.000Z",
+      status: "valid",
+      testedAt: "2026-06-18T10:10:00.000Z"
+    });
+  });
+
+  it("marks restore drill cadence evidence overdue after the next due date", () => {
+    expect(
+      buildRestoreDrillCadenceEvidence(cadenceFixture, {
+        now: "2026-07-18T10:10:01.000Z"
+      })
+    ).toMatchObject({
+      expectedNextDueAt: "2026-07-18T10:10:00.000Z",
+      status: "overdue"
+    });
+  });
+
+  it("rejects mismatched restore drill next due evidence", () => {
+    expect(
+      buildRestoreDrillCadenceEvidence(
+        {
+          ...cadenceFixture,
+          databaseOperationsArchive: {
+            restoreDrill: {
+              ...cadenceFixture.databaseOperationsArchive.restoreDrill,
+              nextDueAt: "2026-07-20T10:10:00.000Z"
+            }
+          }
+        },
+        {
+          now: "2026-07-01T10:10:00.000Z"
+        }
+      )
+    ).toMatchObject({
+      expectedNextDueAt: "2026-07-18T10:10:00.000Z",
+      recordedNextDueAt: "2026-07-20T10:10:00.000Z",
+      status: "mismatched-next-due-at"
+    });
   });
 });
 
