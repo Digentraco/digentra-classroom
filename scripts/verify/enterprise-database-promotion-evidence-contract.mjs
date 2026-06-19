@@ -272,6 +272,10 @@ const sourceContracts = [
           "requires every promotion artifact to carry matching release provenance",
           "rejects promotion evidence artifacts from a different git head",
           "rejects promotion evidence artifacts that do not match the current git head",
+          "marks generated report gate evidence valid when every item passes",
+          "rejects generated report threshold bypasses with failed items",
+          "rejects generated report summary count mismatches",
+          "buildGeneratedReportGateEvidence",
           "marks restore drill cadence evidence valid before the next due date",
           "marks restore drill cadence evidence overdue after the next due date",
           "rejects mismatched restore drill next due evidence",
@@ -342,6 +346,8 @@ const sourceContracts = [
           "DATABASE_RESTORE_DRILL_CADENCE_DAYS",
           "generated-restore-drill-cadence-valid",
           "restoreDrill.nextDueAt",
+          "summary counts matching the item list",
+          "fixed numeric `summary.passed`",
           "under `work/`",
           "digest-pinned"
         ]
@@ -376,7 +382,9 @@ const sourceContracts = [
           "DATABASE_OPERATIONS_EVIDENCE_MAX_AGE_MINUTES",
           "DATABASE_RESTORE_DRILL_CADENCE_DAYS",
           "generated-restore-drill-cadence-valid",
-          "restoreDrill.nextDueAt"
+          "restoreDrill.nextDueAt",
+          "summary counts matching the item list",
+          "fixed numeric `summary.passed`"
         ]
       }
     ]
@@ -395,6 +403,8 @@ const sourceContracts = [
           "SHA-256 digest pinning",
           "freshness enforcement",
           "restore drill cadence enforcement",
+          "summary counts matching the item list",
+          "fixed numeric `summary.passed`",
           "same source revision",
           "database-promotion-evidence-history",
           "releaseProvenance",
@@ -573,6 +583,126 @@ function namedStatusPassed(items, name) {
 
 function missingPassedNames(items, names) {
   return names.filter((name) => !namedStatusPassed(items, name));
+}
+
+function generatedReportItems(report) {
+  if (Array.isArray(report?.checks)) {
+    return report.checks;
+  }
+
+  return asArray(report?.results);
+}
+
+export function buildGeneratedReportGateEvidence(report, options = {}) {
+  const items = generatedReportItems(report);
+  const requiredPassedNames = options.requiredPassedNames ?? [];
+  const missingRequiredPassedNames = missingPassedNames(items, requiredPassedNames);
+  const failedItems = items
+    .filter((item) => item?.status !== "passed")
+    .map((item) => ({
+      name: item?.name,
+      status: item?.status
+    }));
+  const passedItems = items.filter((item) => item?.status === "passed");
+  const summary = report?.summary ?? {};
+  const summaryMismatches = [];
+
+  if (!report) {
+    return {
+      missingRequiredPassedNames,
+      status: "missing-report"
+    };
+  }
+
+  if (report.ok !== true) {
+    return {
+      failedItems,
+      missingRequiredPassedNames,
+      reportOk: report.ok,
+      status: "report-not-ok",
+      summary
+    };
+  }
+
+  if (!items.length) {
+    return {
+      missingRequiredPassedNames,
+      status: "missing-report-items",
+      summary
+    };
+  }
+
+  if (Number.isInteger(summary.total) && summary.total !== items.length) {
+    summaryMismatches.push({
+      actual: items.length,
+      expected: summary.total,
+      field: "summary.total"
+    });
+  }
+
+  if (Number.isInteger(summary.passed) && summary.passed !== passedItems.length) {
+    summaryMismatches.push({
+      actual: passedItems.length,
+      expected: summary.passed,
+      field: "summary.passed"
+    });
+  }
+
+  if (Number.isInteger(summary.failed) && summary.failed !== failedItems.length) {
+    summaryMismatches.push({
+      actual: failedItems.length,
+      expected: summary.failed,
+      field: "summary.failed"
+    });
+  }
+
+  if (
+    Number.isInteger(summary.failedRequired) &&
+    failedItems.length > 0 &&
+    summary.failedRequired === 0
+  ) {
+    summaryMismatches.push({
+      actual: failedItems.length,
+      expected: summary.failedRequired,
+      field: "summary.failedRequired"
+    });
+  }
+
+  if (failedItems.length) {
+    return {
+      failedItems,
+      missingRequiredPassedNames,
+      status: "failed-report-items",
+      summary,
+      summaryMismatches
+    };
+  }
+
+  if (missingRequiredPassedNames.length) {
+    return {
+      missingRequiredPassedNames,
+      status: "missing-required-passed-items",
+      summary,
+      totalItems: items.length
+    };
+  }
+
+  if (summaryMismatches.length) {
+    return {
+      missingRequiredPassedNames,
+      status: "summary-count-mismatch",
+      summary,
+      summaryMismatches,
+      totalItems: items.length
+    };
+  }
+
+  return {
+    missingRequiredPassedNames,
+    status: "valid",
+    summary,
+    totalItems: items.length
+  };
 }
 
 function hasRecordType(writes, recordType) {
@@ -1017,7 +1147,9 @@ async function pushGeneratedEvidenceChecks(results) {
     "operational-record-lifecycle-integrity-postgres",
     "outbox-smoke-tenant-hygiene-postgres"
   ];
-  const missingReadinessChecks = missingPassedNames(readinessReport.data?.checks, readinessChecks);
+  const readinessGateEvidence = buildGeneratedReportGateEvidence(readinessReport.data, {
+    requiredPassedNames: readinessChecks
+  });
 
   pushResult(
     results,
@@ -1029,16 +1161,16 @@ async function pushGeneratedEvidenceChecks(results) {
       readinessReport.data.options?.applyMigrations === true &&
       readinessReport.data.options?.includeRestoreDrill === true &&
       readinessReport.data.options?.includeImportIdempotency === true &&
-      readinessReport.data.summary?.failed === 0 &&
-      readinessReport.data.summary?.passed >= 73 &&
-      missingReadinessChecks.length === 0,
+      readinessGateEvidence.status === "valid",
     {
-      missingReadinessChecks,
+      gateEvidence: readinessGateEvidence,
       options: readinessReport.data?.options,
       path: readinessReport.path,
       summary: readinessReport.data?.summary
     }
   );
+
+  const completionGateEvidence = buildGeneratedReportGateEvidence(completionReport.data);
 
   pushResult(
     results,
@@ -1046,9 +1178,9 @@ async function pushGeneratedEvidenceChecks(results) {
     "Generated database completion report proves the database contract is complete",
     Boolean(completionReport.data) &&
       completionReport.data.ok === true &&
-      completionReport.data.summary?.failed === 0 &&
-      completionReport.data.summary?.passed >= 108,
+      completionGateEvidence.status === "valid",
     {
+      gateEvidence: completionGateEvidence,
       path: completionReport.path,
       summary: completionReport.data?.summary
     }
@@ -1066,6 +1198,9 @@ async function pushGeneratedEvidenceChecks(results) {
     productionReport.data?.results,
     requiredProductionChecks
   );
+  const productionGateEvidence = buildGeneratedReportGateEvidence(productionReport.data, {
+    requiredPassedNames: requiredProductionChecks
+  });
 
   pushResult(
     results,
@@ -1075,8 +1210,9 @@ async function pushGeneratedEvidenceChecks(results) {
       productionReport.data.ok === true &&
       productionReport.data.includePostgres === true &&
       productionReport.data.summary?.failedRequired === 0 &&
-      missingProductionChecks.length === 0,
+      productionGateEvidence.status === "valid",
     {
+      gateEvidence: productionGateEvidence,
       missingProductionChecks,
       path: productionReport.path,
       summary: productionReport.data?.summary

@@ -79,7 +79,10 @@ package-lock digest, dirty-worktree state, and CI run identity.
 Archive-referenced database evidence must stay under `work/` as local JSON
 artifacts; external paths, parent traversal, non-JSON evidence, and artifacts
 older than `DATABASE_OPERATIONS_EVIDENCE_MAX_AGE_MINUTES` are rejected before
-promotion evidence is approved. Restore drill evidence must carry
+promotion evidence is approved. Generated readiness, completion, and production
+reports must have every check item passed with summary counts matching the item list,
+so fixed numeric `summary.passed` thresholds cannot hide newly failed
+database checks. Restore drill evidence must carry
 `restoreDrill.nextDueAt` from `DATABASE_RESTORE_DRILL_CADENCE_DAYS`; missing,
 mismatched, or overdue restore drill cadence evidence is rejected before
 promotion evidence is approved. Artifacts from another source revision or CI run

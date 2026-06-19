@@ -348,6 +348,9 @@ Production deployments must satisfy `.env.production.example`:
   operations artifacts. Every packet artifact must also remain within
   `DATABASE_OPERATIONS_EVIDENCE_MAX_AGE_MINUTES`, so stale readiness,
   backup/restore, or operations evidence cannot approve a later promotion.
+  Generated readiness, completion, and production reports must have every check
+  item passed with summary counts matching the item list; fixed numeric `summary.passed`
+  thresholds are not enough for production approval.
   Restore drill evidence must also include `restoreDrill.nextDueAt`, derived
   from `DATABASE_RESTORE_DRILL_CADENCE_DAYS`; the gate rejects missing,
   mismatched, or overdue restore drill cadence evidence before production

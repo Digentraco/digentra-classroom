@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  buildGeneratedReportGateEvidence,
   buildPromotionEvidenceHistoryArtifact,
   buildPromotionEvidenceProvenance,
   buildPromotionEvidenceFreshness,
@@ -163,6 +164,90 @@ describe("database promotion evidence freshness guard", () => {
     expect(
       promotionEvidenceMaxAgeMinutes(invalidMaxAgeEnv)
     ).toBe(60);
+  });
+});
+
+describe("database promotion generated report gate guard", () => {
+  it("marks generated report gate evidence valid when every item passes", () => {
+    expect(
+      buildGeneratedReportGateEvidence(
+        {
+          ok: true,
+          results: [
+            { name: "postgres-live-env", status: "passed" },
+            { name: "enterprise-db-live", status: "passed" }
+          ],
+          summary: {
+            failed: 0,
+            passed: 2,
+            total: 2
+          }
+        },
+        {
+          requiredPassedNames: ["postgres-live-env", "enterprise-db-live"]
+        }
+      )
+    ).toMatchObject({
+      status: "valid",
+      totalItems: 2
+    });
+  });
+
+  it("rejects generated report threshold bypasses with failed items", () => {
+    const report = {
+      ok: true,
+      checks: [
+        ...Array.from({ length: 73 }, (_, index) => ({
+          name: `legacy-passed-${index}`,
+          status: "passed"
+        })),
+        {
+          name: "new-required-database-proof",
+          status: "failed"
+        }
+      ],
+      summary: {
+        failed: 1,
+        passed: 73,
+        total: 74
+      }
+    };
+
+    expect(buildGeneratedReportGateEvidence(report)).toMatchObject({
+      failedItems: [
+        {
+          name: "new-required-database-proof",
+          status: "failed"
+        }
+      ],
+      status: "failed-report-items"
+    });
+  });
+
+  it("rejects generated report summary count mismatches", () => {
+    expect(
+      buildGeneratedReportGateEvidence({
+        ok: true,
+        results: [
+          { name: "postgres-live-env", status: "passed" },
+          { name: "enterprise-db-live", status: "passed" }
+        ],
+        summary: {
+          failed: 0,
+          passed: 3,
+          total: 2
+        }
+      })
+    ).toMatchObject({
+      status: "summary-count-mismatch",
+      summaryMismatches: [
+        {
+          actual: 2,
+          expected: 3,
+          field: "summary.passed"
+        }
+      ]
+    });
   });
 });
 
