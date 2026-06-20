@@ -67,6 +67,7 @@ protocol before selecting the next enterprise slice:
 
 | Commit / slice | Area | Enterprise control added |
 | --- | --- | --- |
+| `c9fbb5a` | Risk remediation tenant authority | Validates risk remediation actor id/name/tenant context and rejects cross-tenant base, live, or persisted PostgreSQL snapshots before risk-register/audit success can be recorded. |
 | `46eed2c` | Session policy boundary authority | Validates session request context, subject identity, device names, blocked-session reasons, and blocked-session sources before session records or blocked-attempt audit/notification writes; cross-tenant blocked-attempt snapshots and live state now fail closed. |
 | `12daa26` | Policy decision boundary authority | Validates policy decision actors, actions, contexts, and decision records before state access or mutation; malformed and cross-tenant policy decisions now fail closed before audit/policy writes. |
 | `4494971` | PostgreSQL read-model join-scope gate | Adds parser-backed database-completion enforcement so every current relationship `LEFT JOIN` in PostgreSQL read models must be tenant-scoped and lifecycle-scoped, with only same-tenant historical policy/audit actor label exceptions allowed. |
