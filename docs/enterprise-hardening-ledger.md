@@ -127,6 +127,7 @@ context compaction.
 | M44 | Closed | Compliance policy rule updates could trust malformed actors or cross-tenant snapshots before audit writes | Compliance policy rule updates now validate actor id/name/tenant context before state access, reject cross-tenant base/baseline snapshots before rule lookup or persistence work, reject cross-tenant live snapshots before audit mutation, and reject cross-tenant persisted PostgreSQL snapshots before returning success. Focused negative tests plus object-authorization and database-completion gates pin the compliance policy actor and tenant-authority invariant. |
 | M45 | Closed | Operational status updates could trust malformed actors or cross-tenant snapshots before audit writes | Roster import issue and admin notification status updates now validate actor id/name/tenant context before state access, reject cross-tenant base/baseline snapshots before record lookup or persistence work, reject cross-tenant live snapshots before audit mutation, and reject cross-tenant persisted PostgreSQL snapshots before returning success. Focused negative tests plus object-authorization and database-completion gates pin the operational status actor and tenant-authority invariant. |
 | M46 | Closed | Policy violation status updates could trust malformed actors or cross-tenant snapshots before audit writes | Policy violation status updates now validate actor id/name/tenant context before state access, reject cross-tenant base/baseline snapshots before violation lookup or persistence work, reject cross-tenant live snapshots before policy audit mutation, and reject cross-tenant persisted PostgreSQL snapshots before returning success. Policy readiness hardening also validates the actor before state or child workflow access. Focused negative tests plus object-authorization and database-completion gates pin the policy violation actor and tenant-authority invariant. |
+| M47 | Closed | Launch work-order updates could trust malformed actors or cross-tenant snapshots before audit writes | Launch work-order updates now validate actor id/name/tenant context before state access, reject cross-tenant base/baseline snapshots before work-order lookup or persistence work, reject cross-tenant live snapshots before launch audit or policy-remediation mutation, and reject cross-tenant persisted PostgreSQL snapshots before returning success. Focused negative tests plus object-authorization and database-completion gates pin the launch work-order actor and tenant-authority invariant. |
 
 ## Work Log
 
@@ -5320,6 +5321,37 @@ context compaction.
   50/50; `npm run verify:enterprise-database-completion` passed 772/772; `npm
   run test:unit -- --reporter=dot` passed 332 files and 1969 tests; `npm run
   verify:enterprise-security-baseline` passed 96/96; `npm run
+  verify:enterprise-continuity-ledger` passed 6/6; `npm run smoke:enterprise`
+  passed 45/45; `npm run verify:enterprise` exited 0 with 48/50
+  production-readiness gates passed, 0 required failures, and database
+  promotion correctly not approved without live PostgreSQL/restore/UI evidence;
+  `npm run typecheck`; `npm run lint`; `npm audit --audit-level=high` found 0
+  vulnerabilities; and `git diff --check` passed.
+
+- 2026-06-21: Extended H2 fail-closed validation into launch work-order update
+  actor and tenant authority. `runLaunchWorkOrderUpdateWorkflow` now validates
+  the actor before state access, rejects cross-tenant base and baseline
+  snapshots before work-order lookup or PostgreSQL persistence work, rejects
+  cross-tenant live snapshots before launch audit or policy-remediation
+  mutation, and rejects cross-tenant persisted PostgreSQL snapshots before
+  returning success. Negative coverage proves malformed launch work-order
+  update actors fail before `loadState`, cross-tenant base snapshots fail
+  before state access, cross-tenant live snapshots fail before audit writes,
+  and cross-tenant production persistence results fail after the adapter
+  returns. Object authorization and database completion gates pin the launch
+  work-order update actor, snapshot tenant authority, persisted snapshot
+  rejection, and regression tests. Verification: `npm test -- --run
+  server/enterprise/enterpriseLaunchWorkOrderMutation.test.ts` passed 13/13;
+  `npm exec -- vitest run
+  server/enterprise/enterpriseLaunchWorkOrderMutation.test.ts
+  server/enterprise/enterpriseLaunchWorkOrderSla.test.ts
+  server/enterprise/enterpriseLaunchOperations.test.ts
+  server/enterprise/enterprisePolicyViolationWorkflow.test.ts
+  server/enterprise/enterpriseOperationalStatusMutation.test.ts --reporter=dot`
+  passed 5 files and 83 tests; `npm run test:unit -- --reporter=dot` passed
+  332 files and 1973 tests; `npm run verify:enterprise-database-completion`
+  passed 772/772; `npm run verify:enterprise-object-auth` passed 52/52; `npm
+  run verify:enterprise-security-baseline` passed 96/96; `npm run
   verify:enterprise-continuity-ledger` passed 6/6; `npm run smoke:enterprise`
   passed 45/45; `npm run verify:enterprise` exited 0 with 48/50
   production-readiness gates passed, 0 required failures, and database

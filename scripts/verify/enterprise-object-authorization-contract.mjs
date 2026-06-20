@@ -302,6 +302,24 @@ export const objectAuthorizationSurfaces = [
     ]
   },
   {
+    file: "server/enterprise/enterpriseLaunchWorkOrderMutation.ts",
+    title: "Launch work-order update mutations re-authorize root snapshots and records",
+    checks: [
+      {
+        name: "launch-work-order-update-actor-baseline-live-final-check",
+        tokens: [
+          "runLaunchWorkOrderUpdateWorkflow",
+          "const actor = validateLaunchWorkOrderMutationActor(input.actor);",
+          "Launch work-order update baseline snapshot",
+          "input.dependencies.assertTenantScoped(actor, workOrder.tenantId);",
+          "Launch work-order update live snapshot",
+          "input.dependencies.assertTenantScoped(actor, liveWorkOrder.tenantId);",
+          "Persisted launch work-order update snapshot"
+        ]
+      }
+    ]
+  },
+  {
     file: "server/enterprise/enterpriseInvitationAcceptance.ts",
     title: "Invitation workflows re-authorize tenant, invitation, subject, and session ownership",
     checks: [

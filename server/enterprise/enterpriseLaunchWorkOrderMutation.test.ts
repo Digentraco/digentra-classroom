@@ -555,6 +555,72 @@ describe("enterprise launch work order mutation", () => {
     expect(dependencies.updateState).not.toHaveBeenCalled();
   });
 
+  it("rejects malformed launch work order update actors before state access", async () => {
+    const order = workOrder();
+    const stateRef = {
+      state: stateFile({
+        launchWorkOrders: [order]
+      })
+    };
+    const dependencies = workflowDependencies(stateRef);
+
+    await expect(
+      runLaunchWorkOrderUpdateWorkflow({
+        actor: {
+          ...ownerActor,
+          tenantId: "tenant\nnorthview"
+        } as typeof ownerActor,
+        dependencies,
+        request: {
+          id: order.id,
+          status: "blocked"
+        }
+      })
+    ).rejects.toMatchObject({
+      message: expect.stringContaining("Enterprise launch work-order update actor is invalid"),
+      status: 400
+    });
+
+    expect(dependencies.loadState).not.toHaveBeenCalled();
+    expect(dependencies.updateState).not.toHaveBeenCalled();
+    expect(dependencies.createAuditLogEntry).not.toHaveBeenCalled();
+  });
+
+  it("rejects cross-tenant launch work order update base snapshots before state access", async () => {
+    const order = workOrder();
+    const stateRef = {
+      state: stateFile({
+        launchWorkOrders: [order]
+      })
+    };
+    const dependencies = workflowDependencies(stateRef);
+
+    await expect(
+      runLaunchWorkOrderUpdateWorkflow({
+        actor: ownerActor,
+        baseSnapshot: snapshot({
+          launchWorkOrders: [order],
+          tenant: {
+            ...enterpriseSnapshot.tenant,
+            id: "tenant_other"
+          }
+        }),
+        dependencies,
+        request: {
+          id: order.id,
+          status: "blocked"
+        }
+      })
+    ).rejects.toMatchObject({
+      message: "Launch work-order update base snapshot is not scoped to the acting tenant.",
+      status: 403
+    });
+
+    expect(dependencies.loadState).not.toHaveBeenCalled();
+    expect(dependencies.updateState).not.toHaveBeenCalled();
+    expect(dependencies.createAuditLogEntry).not.toHaveBeenCalled();
+  });
+
   it("rechecks live work order existence before writing update audits", async () => {
     const order = workOrder();
     const stateRef = {
@@ -593,6 +659,99 @@ describe("enterprise launch work order mutation", () => {
       })
     ).rejects.toThrow("Launch work order was not found.");
     expect(dependencies.createAuditLogEntry).not.toHaveBeenCalled();
+  });
+
+  it("rejects cross-tenant launch work order update live state before audit writes", async () => {
+    const order = workOrder();
+    const stateRef = {
+      state: {
+        ...stateFile({
+          launchWorkOrders: []
+        }),
+        snapshot: snapshot({
+          launchWorkOrders: [],
+          tenant: {
+            ...enterpriseSnapshot.tenant,
+            id: "tenant_other"
+          }
+        })
+      }
+    };
+    const dependencies = workflowDependencies(stateRef);
+
+    await expect(
+      runLaunchWorkOrderUpdateWorkflow({
+        actor: ownerActor,
+        baseSnapshot: snapshot({
+          launchWorkOrders: [order]
+        }),
+        dependencies,
+        request: {
+          id: order.id,
+          status: "blocked"
+        }
+      })
+    ).rejects.toMatchObject({
+      message: "Launch work-order update live snapshot is not scoped to the acting tenant.",
+      status: 403
+    });
+
+    expect(dependencies.updateState).toHaveBeenCalledTimes(1);
+    expect(dependencies.createAuditLogEntry).not.toHaveBeenCalled();
+  });
+
+  it("rejects cross-tenant persisted production launch work order update snapshots", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const order = workOrder();
+    const stateRef = {
+      state: stateFile({
+        launchWorkOrders: []
+      })
+    };
+    const dependencies = workflowDependencies(stateRef);
+    dependencies.loadState = vi.fn(async () => {
+      throw new Error("Production launch work order update must not load JSON state.");
+    });
+    dependencies.updateState = vi.fn(async () => {
+      throw new Error("Production launch work order update must not update JSON state.");
+    });
+    const persistLaunchWorkOrderUpdateToPostgres = vi.fn(
+      async (input: {
+        auditLog: AuditLogEntry[];
+        snapshot: EnterpriseSnapshot;
+      }): Promise<EnterpriseSnapshot> => ({
+        ...input.snapshot,
+        tenant: {
+          ...input.snapshot.tenant,
+          id: "tenant_other"
+        }
+      })
+    );
+    dependencies.persistLaunchWorkOrderUpdateToPostgres =
+      persistLaunchWorkOrderUpdateToPostgres;
+
+    await expect(
+      runLaunchWorkOrderUpdateWorkflow({
+        actor: ownerActor,
+        baseSnapshot: snapshot({
+          launchWorkOrders: [order]
+        }),
+        dependencies,
+        request: {
+          id: order.id,
+          status: "blocked"
+        }
+      })
+    ).rejects.toMatchObject({
+      message: "Persisted launch work-order update snapshot is not scoped to the acting tenant.",
+      status: 403
+    });
+
+    expect(persistLaunchWorkOrderUpdateToPostgres).toHaveBeenCalledTimes(1);
+    expect(dependencies.loadState).not.toHaveBeenCalled();
+    expect(dependencies.updateState).not.toHaveBeenCalled();
   });
 
   it("rejects malformed launch work order update input before state access", async () => {

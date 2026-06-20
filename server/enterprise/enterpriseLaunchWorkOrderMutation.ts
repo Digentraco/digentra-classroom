@@ -23,6 +23,7 @@ import {
   isEnterpriseProductionRuntime,
   shouldUsePostgresEnterpriseState
 } from "./enterpriseRuntimeBackend";
+import { validateTenantAdminActor } from "./enterpriseTenantAdminValidation";
 
 export interface LaunchWorkOrderMutationActor extends LaunchWorkOrderScopeActor {
   name: string;
@@ -120,6 +121,35 @@ function assertLaunchWorkOrderUpdatePersistenceAuthority(input: {
   }
 
   return true;
+}
+
+function validateLaunchWorkOrderMutationActor<
+  Actor extends LaunchWorkOrderMutationActor
+>(actor: Actor): Actor {
+  const validatedActor = validateTenantAdminActor(
+    actor,
+    "Enterprise launch work-order update actor is invalid"
+  );
+
+  return {
+    ...actor,
+    id: validatedActor.id,
+    name: validatedActor.name,
+    tenantId: validatedActor.tenantId
+  };
+}
+
+function assertLaunchWorkOrderUpdateSnapshotTenantScoped(input: {
+  actor: LaunchWorkOrderMutationActor;
+  label: string;
+  snapshot: EnterpriseSnapshot;
+}): void {
+  if (input.snapshot.tenant.id !== input.actor.tenantId) {
+    throw new EnterpriseRepositoryError(
+      403,
+      `${input.label} is not scoped to the acting tenant.`
+    );
+  }
 }
 
 export function prepareLaunchWorkOrderMutation(input: {
@@ -327,6 +357,15 @@ export async function runLaunchWorkOrderUpdateWorkflow<
   request: UpdateLaunchWorkOrderInput;
 }): Promise<EnterpriseSnapshot> {
   const request = validateUpdateLaunchWorkOrderInput(input.request);
+  const actor = validateLaunchWorkOrderMutationActor(input.actor);
+  if (input.baseSnapshot) {
+    assertLaunchWorkOrderUpdateSnapshotTenantScoped({
+      actor,
+      label: "Launch work-order update base snapshot",
+      snapshot: input.baseSnapshot
+    });
+    input.dependencies.assertTenantScoped(actor, input.baseSnapshot.tenant.id);
+  }
   const usePostgresAuthoritativePersistence =
     assertLaunchWorkOrderUpdatePersistenceAuthority({
       baseSnapshot: input.baseSnapshot,
@@ -337,6 +376,12 @@ export async function runLaunchWorkOrderUpdateWorkflow<
     ? undefined
     : await input.dependencies.loadState();
   const baselineSnapshot = input.baseSnapshot ?? currentState!.snapshot;
+  assertLaunchWorkOrderUpdateSnapshotTenantScoped({
+    actor,
+    label: "Launch work-order update baseline snapshot",
+    snapshot: baselineSnapshot
+  });
+  input.dependencies.assertTenantScoped(actor, baselineSnapshot.tenant.id);
   const workOrder = baselineSnapshot.launchWorkOrders.find(
     (item) => item.id === request.id
   );
@@ -345,12 +390,12 @@ export async function runLaunchWorkOrderUpdateWorkflow<
     throw new EnterpriseRepositoryError(404, "Launch work order was not found.");
   }
 
-  input.dependencies.assertTenantScoped(input.actor, workOrder.tenantId);
+  input.dependencies.assertTenantScoped(actor, workOrder.tenantId);
 
   if (
     !input.dependencies.isLaunchWorkOrderVisibleToActor(
       baselineSnapshot,
-      input.actor,
+      actor,
       workOrder
     )
   ) {
@@ -359,14 +404,14 @@ export async function runLaunchWorkOrderUpdateWorkflow<
 
   if (usePostgresAuthoritativePersistence) {
     const mutationPreparation = prepareLaunchWorkOrderMutation({
-      actor: input.actor,
+      actor,
       mutation: request,
       snapshot: baselineSnapshot,
       workOrder
     });
     const auditEntries = [
       input.dependencies.createAuditLogEntry(
-        input.actor,
+        actor,
         "launch.work_order.updated",
         "launch_work_order",
         request.id,
@@ -380,7 +425,7 @@ export async function runLaunchWorkOrderUpdateWorkflow<
       mutationPreparation.linkedPolicyViolation
         ? [
             input.dependencies.createAuditLogEntry(
-              input.actor,
+              actor,
               "policy.violation.resolved",
               "policy_violation",
               mutationPreparation.linkedPolicyViolation.id,
@@ -393,17 +438,30 @@ export async function runLaunchWorkOrderUpdateWorkflow<
         : [])
     ];
     const snapshot = applyLaunchWorkOrderMutationSnapshotPatch({
-      actorName: input.actor.name,
+      actorName: actor.name,
       mutation: request,
       preparation: mutationPreparation,
       snapshot: baselineSnapshot,
       workOrder
     });
+    assertLaunchWorkOrderUpdateSnapshotTenantScoped({
+      actor,
+      label: "Launch work-order update persistence snapshot",
+      snapshot
+    });
+    input.dependencies.assertTenantScoped(actor, snapshot.tenant.id);
 
-    return input.dependencies.persistLaunchWorkOrderUpdateToPostgres!({
+    const persistedSnapshot = await input.dependencies.persistLaunchWorkOrderUpdateToPostgres!({
       auditLog: auditEntries,
       snapshot
     });
+    assertLaunchWorkOrderUpdateSnapshotTenantScoped({
+      actor,
+      label: "Persisted launch work-order update snapshot",
+      snapshot: persistedSnapshot
+    });
+    input.dependencies.assertTenantScoped(actor, persistedSnapshot.tenant.id);
+    return persistedSnapshot;
   }
 
   const state = await input.dependencies.updateState((stateToUpdate) => {
@@ -416,6 +474,12 @@ export async function runLaunchWorkOrderUpdateWorkflow<
           teachers: input.baseSnapshot.teachers
         }
       : stateToUpdate.snapshot;
+    assertLaunchWorkOrderUpdateSnapshotTenantScoped({
+      actor,
+      label: "Launch work-order update live snapshot",
+      snapshot: liveSnapshot
+    });
+    input.dependencies.assertTenantScoped(actor, liveSnapshot.tenant.id);
     const liveWorkOrder = liveSnapshot.launchWorkOrders.find(
       (item) => item.id === request.id
     );
@@ -424,12 +488,12 @@ export async function runLaunchWorkOrderUpdateWorkflow<
       throw new EnterpriseRepositoryError(404, "Launch work order was not found.");
     }
 
-    input.dependencies.assertTenantScoped(input.actor, liveWorkOrder.tenantId);
+    input.dependencies.assertTenantScoped(actor, liveWorkOrder.tenantId);
 
     if (
       !input.dependencies.isLaunchWorkOrderVisibleToActor(
         liveSnapshot,
-        input.actor,
+        actor,
         liveWorkOrder
       )
     ) {
@@ -437,14 +501,14 @@ export async function runLaunchWorkOrderUpdateWorkflow<
     }
 
     const mutationPreparation = prepareLaunchWorkOrderMutation({
-      actor: input.actor,
+      actor,
       mutation: request,
       snapshot: liveSnapshot,
       workOrder: liveWorkOrder
     });
     const auditEntries = [
       input.dependencies.createAuditLogEntry(
-        input.actor,
+        actor,
         "launch.work_order.updated",
         "launch_work_order",
         request.id,
@@ -458,7 +522,7 @@ export async function runLaunchWorkOrderUpdateWorkflow<
       mutationPreparation.linkedPolicyViolation
         ? [
             input.dependencies.createAuditLogEntry(
-              input.actor,
+              actor,
               "policy.violation.resolved",
               "policy_violation",
               mutationPreparation.linkedPolicyViolation.id,
@@ -472,7 +536,7 @@ export async function runLaunchWorkOrderUpdateWorkflow<
     ];
 
     return applyLaunchWorkOrderMutationStatePatch({
-      actorName: input.actor.name,
+      actorName: actor.name,
       auditEntries,
       mutation: request,
       preparation: mutationPreparation,
