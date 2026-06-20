@@ -67,6 +67,7 @@ protocol before selecting the next enterprise slice:
 
 | Commit / slice | Area | Enterprise control added |
 | --- | --- | --- |
+| `0b80a2e` | PostgreSQL read-model cross-tenant fixture proof | Replaced relationship fail-close source-string assertions with runtime cross-tenant fixtures for assignment resources/org units, session users, classroom teachers, submission assignment/student/reviewer authority, and template owners; the database-completion contract now pins those fixture tests while the parser-backed SQL join-scope gate remains as static coverage. |
 | `3aadd7c` | Signed artifact verification ledger evidence | Recorded the signed artifact attestation verification gate in the hardening ledger, SecOps provenance runbook, deployment guide, and security baseline so cold-context continuity can trace `30edee7` and M55. |
 | `30edee7` | Signed artifact attestation verification | Hardened the signed-artifacts CI gate so `actions/attest@v4` is followed by real `gh attestation verify` against `work/enterprise-signed-artifacts-report.json`, bound to `$GITHUB_REPOSITORY`, GitHub OIDC issuer, and SLSA provenance, with the JSON verification result uploaded and contract-tested so a boolean/action-only attestation path no longer passes. |
 | `9ce1520` | Live database CI gate ledger evidence | Recorded the daily live PostgreSQL CI gate in the hardening ledger and security baseline so cold-context continuity can trace `a09c518` and the verification evidence that closed M54. |

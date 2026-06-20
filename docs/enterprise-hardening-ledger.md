@@ -5514,3 +5514,16 @@ context compaction.
   promotion correctly not approved without live PostgreSQL/restore/UI evidence;
   `npm run typecheck`; `npm run lint`; `npm audit --audit-level=high` found 0
   vulnerabilities; and `git diff --check` passed.
+
+- 2026-06-21: Replaced PostgreSQL read-model relationship source-string
+  fail-close theater with cross-tenant fixture proof. Commit `0b80a2e`
+  converts the deleted/cross-tenant assignment resource and organization-unit,
+  session user, classroom teacher, submission assignment/student/reviewer, and
+  template-owner assertions from source `toContain(...)` checks into runtime
+  fixture assertions against the PostgreSQL authority resolvers. The
+  parser-backed database-completion join-scope gate remains in place for SQL
+  structure, but launch confidence no longer depends on string presence alone
+  for those fail-closed relationships. Verification: `npm exec -- vitest run
+  server/enterprise/enterprisePostgresReadModels.test.ts --reporter=dot`
+  passed 174/174; `npm run verify:enterprise-database-completion` passed
+  772/772; `npm run typecheck` passed; and `git diff --check` passed.
