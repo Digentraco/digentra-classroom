@@ -6,6 +6,12 @@ const docPath = path.join(rootDir, "docs", "enterprise-security-baseline.md");
 const packagePath = path.join(rootDir, "package.json");
 const readinessPath = path.join(rootDir, "scripts", "verify", "enterprise-production-readiness.mjs");
 const deploymentDocPath = path.join(rootDir, "docs", "enterprise-deployment.md");
+const enterpriseReadinessWorkflowPath = path.join(
+  rootDir,
+  ".github",
+  "workflows",
+  "enterprise-readiness.yml"
+);
 const reportPath = path.join(rootDir, "work", "enterprise-security-baseline-contract-report.json");
 
 const docRequiredTokens = [
@@ -452,12 +458,14 @@ async function readText(filePath) {
 async function main() {
   await fs.mkdir(path.dirname(reportPath), { recursive: true });
 
-  const [doc, packageJson, readiness, deploymentDoc] = await Promise.all([
-    readText(docPath),
-    readText(packagePath),
-    readText(readinessPath),
-    readText(deploymentDocPath)
-  ]);
+  const [doc, packageJson, readiness, deploymentDoc, enterpriseReadinessWorkflow] =
+    await Promise.all([
+      readText(docPath),
+      readText(packagePath),
+      readText(readinessPath),
+      readText(deploymentDocPath),
+      readText(enterpriseReadinessWorkflowPath)
+    ]);
 
   const results = [];
 
@@ -538,6 +546,55 @@ async function main() {
       path: readinessPath
     }
   );
+
+  pushResult(
+    results,
+    "enterprise-readiness-workflow-has-daily-live-db-schedule",
+    "Enterprise readiness workflow runs the live PostgreSQL gate on a daily schedule",
+    Boolean(
+      enterpriseReadinessWorkflow?.includes("schedule:") &&
+        enterpriseReadinessWorkflow.includes('cron: "17 3 * * *"')
+    ),
+    {
+      path: enterpriseReadinessWorkflowPath
+    }
+  );
+
+  pushResult(
+    results,
+    "enterprise-readiness-workflow-runs-live-db-verifier",
+    "Enterprise readiness workflow runs db:verify:live as a visible CI gate",
+    Boolean(
+      enterpriseReadinessWorkflow?.includes("Run live PostgreSQL verifier") &&
+        enterpriseReadinessWorkflow.includes("npm run db:verify:live") &&
+        enterpriseReadinessWorkflow.includes("DATABASE_MIGRATION_URL=") &&
+        enterpriseReadinessWorkflow.includes("DATABASE_RESTORE_URL=") &&
+        enterpriseReadinessWorkflow.includes("DATABASE_ROLE_DRILL_URL=") &&
+        enterpriseReadinessWorkflow.includes('REQUIRE_DB_ROLE_DRILL: "true"') &&
+        enterpriseReadinessWorkflow.includes("ENTERPRISE_STATE_BACKEND: postgres")
+    ),
+    {
+      path: enterpriseReadinessWorkflowPath
+    }
+  );
+
+  {
+    const liveVerifierIndex = enterpriseReadinessWorkflow?.indexOf("npm run db:verify:live") ?? -1;
+    const postgresReleaseGateIndex =
+      enterpriseReadinessWorkflow?.indexOf("npm run verify:enterprise:postgres") ?? -1;
+
+    pushResult(
+      results,
+      "enterprise-readiness-workflow-orders-live-db-before-release-gate",
+      "Enterprise readiness workflow runs live PostgreSQL verification before release promotion checks",
+      liveVerifierIndex >= 0 && postgresReleaseGateIndex >= 0 && liveVerifierIndex < postgresReleaseGateIndex,
+      {
+        liveVerifierIndex,
+        path: enterpriseReadinessWorkflowPath,
+        postgresReleaseGateIndex
+      }
+    );
+  }
 
   pushResult(
     results,
