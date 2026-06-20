@@ -13,7 +13,10 @@ import type {
 } from "../../src/features/enterprise/types";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
 import { EnterpriseRepositoryError } from "./enterpriseErrors";
-import { validateCreateRiskRemediationPlanInput } from "./enterpriseOperationsValidation";
+import {
+  validateCreateRiskRemediationPlanInput,
+  validateEnterpriseOperationsActor
+} from "./enterpriseOperationsValidation";
 import {
   isEnterpriseProductionRuntime,
   shouldUsePostgresEnterpriseState
@@ -58,14 +61,31 @@ function shouldUsePostgresAuthoritativeRiskRemediationPlanPersistence(): boolean
 
 function assertRiskRemediationSnapshotTenantScoped(
   actor: EnterpriseRiskRemediationActor,
-  snapshot: EnterpriseSnapshot
+  snapshot: EnterpriseSnapshot,
+  label = "Risk remediation snapshot"
 ): void {
   if (actor.tenantId !== snapshot.tenant.id) {
     throw new EnterpriseRepositoryError(
       403,
-      "Risk remediation snapshot is not scoped to the acting tenant."
+      `${label} is not scoped to the acting tenant.`
     );
   }
+}
+
+function validateRiskRemediationActor<Actor extends EnterpriseRiskRemediationActor>(
+  actor: Actor
+): Actor {
+  const validatedActor = validateEnterpriseOperationsActor(
+    actor,
+    "Enterprise risk remediation actor is invalid"
+  );
+
+  return {
+    ...actor,
+    id: validatedActor.id,
+    name: validatedActor.name,
+    tenantId: validatedActor.tenantId
+  };
 }
 
 function assertPostgresRiskRemediationPersistenceAuthority<
@@ -360,14 +380,19 @@ export async function runRiskRemediationPlanCreationWorkflow<
   request: CreateRiskRemediationPlanInput;
 }): Promise<CreateRiskRemediationPlanResult> {
   const request = validateCreateRiskRemediationPlanInput(input.request);
+  const actor = validateRiskRemediationActor(input.actor);
   const usePostgresAuthoritativePersistence = assertPostgresRiskRemediationPersistenceAuthority(input);
 
   if (usePostgresAuthoritativePersistence) {
-    assertRiskRemediationSnapshotTenantScoped(input.actor, input.baseSnapshot);
+    assertRiskRemediationSnapshotTenantScoped(
+      actor,
+      input.baseSnapshot,
+      "Risk remediation base snapshot"
+    );
     const register = input.dependencies.buildEnterpriseRiskRegister(input.baseSnapshot);
     const artifacts = buildRiskRemediationPlanCreationArtifacts({
       snapshot: input.baseSnapshot,
-      actor: input.actor,
+      actor,
       planInput: request,
       register
     });
@@ -377,7 +402,7 @@ export async function runRiskRemediationPlanCreationWorkflow<
     });
     const auditLog = [
       input.dependencies.createAuditLogEntry(
-        input.actor,
+        actor,
         "risk.remediation_plan.created",
         "enterprise",
         input.baseSnapshot.tenant.id,
@@ -393,7 +418,11 @@ export async function runRiskRemediationPlanCreationWorkflow<
       auditLog,
       snapshot: patchedSnapshot
     });
-    assertRiskRemediationSnapshotTenantScoped(input.actor, persistedSnapshot);
+    assertRiskRemediationSnapshotTenantScoped(
+      actor,
+      persistedSnapshot,
+      "Persisted risk remediation snapshot"
+    );
 
     return {
       snapshot: persistedSnapshot,
@@ -404,12 +433,27 @@ export async function runRiskRemediationPlanCreationWorkflow<
 
   let plan: CreateRiskRemediationPlanResult["plan"] | undefined;
 
+  if (input.baseSnapshot) {
+    assertRiskRemediationSnapshotTenantScoped(
+      actor,
+      input.baseSnapshot,
+      "Risk remediation base snapshot"
+    );
+  }
+
   const state = await input.dependencies.updateState((stateToUpdate) => {
     const liveSnapshot = input.baseSnapshot ?? stateToUpdate.snapshot;
+
+    assertRiskRemediationSnapshotTenantScoped(
+      actor,
+      liveSnapshot,
+      "Risk remediation live snapshot"
+    );
+
     const register = input.dependencies.buildEnterpriseRiskRegister(liveSnapshot);
     const artifacts = buildRiskRemediationPlanCreationArtifacts({
       snapshot: liveSnapshot,
-      actor: input.actor,
+      actor,
       planInput: request,
       register
     });
@@ -423,7 +467,7 @@ export async function runRiskRemediationPlanCreationWorkflow<
       }),
       auditLog: [
         input.dependencies.createAuditLogEntry(
-          input.actor,
+          actor,
           "risk.remediation_plan.created",
           "enterprise",
           liveSnapshot.tenant.id,
@@ -448,7 +492,7 @@ export async function runRiskRemediationPlanCreationWorkflow<
       plan ??
       buildRiskRemediationPlan({
         snapshot: state.snapshot,
-        actor: input.actor,
+        actor,
         selectedRisks: [],
         notifications: [],
         existingNotifications: state.snapshot.adminNotifications,

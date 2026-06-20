@@ -13,6 +13,12 @@ import { EnterpriseRepositoryError } from "./enterpriseErrors";
 const operationsObject = <Shape extends z.ZodRawShape>(shape: Shape) =>
   z.object(shape).strict();
 
+export interface EnterpriseOperationsActorContext {
+  id: string;
+  name: string;
+  tenantId: string;
+}
+
 const operationsIdSchema = z
   .string()
   .trim()
@@ -55,6 +61,12 @@ const implementationStepStatusSchema = z.enum([
 const rosterImportIssueStatusSchema = z.enum(["resolved", "ignored"]);
 
 const adminNotificationStatusSchema = z.enum(["read", "resolved"]);
+
+const enterpriseOperationsActorBoundarySchema = z.object({
+  id: operationsIdSchema,
+  name: operationsTextSchema.min(1).max(160),
+  tenantId: operationsIdSchema
+}).passthrough();
 
 const createCurriculumStandardBoundarySchema = operationsObject({
   code: operationsIdSchema.max(80),
@@ -125,6 +137,17 @@ function parseOperationsInput<Output>(
   }
 
   return result.data;
+}
+
+export function validateEnterpriseOperationsActor(
+  value: unknown,
+  errorPrefix = "Enterprise operations actor is invalid"
+): EnterpriseOperationsActorContext {
+  return parseOperationsInput(
+    enterpriseOperationsActorBoundarySchema,
+    value,
+    errorPrefix
+  );
 }
 
 export function validateCreateCurriculumStandardInput(

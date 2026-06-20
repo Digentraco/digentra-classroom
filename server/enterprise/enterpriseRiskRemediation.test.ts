@@ -165,6 +165,161 @@ describe("enterprise risk remediation", () => {
     expect(createAuditLogEntry).not.toHaveBeenCalled();
   });
 
+  it("rejects malformed risk remediation actors before mutation state access", async () => {
+    const actor = {
+      id: "user_owner",
+      name: "Owner\u0000",
+      tenantId: "tenant_unit"
+    };
+    const updateState = vi.fn(
+      async (
+        mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
+      ): Promise<EnterpriseStateFile> => mutator(createStateFile())
+    );
+    const buildEnterpriseRiskRegister = vi.fn(() => register([risk()]));
+    const createAuditLogEntry = vi.fn((
+      auditActor: typeof actor,
+      action: AuditAction,
+      entityType: AuditLogEntry["entityType"],
+      entityId?: string,
+      metadata?: AuditLogEntry["metadata"]
+    ): AuditLogEntry =>
+      auditEntry({
+        action,
+        actor: {
+          id: auditActor.id,
+          name: auditActor.name,
+          tenantId: auditActor.tenantId
+        },
+        entityId,
+        entityType,
+        metadata
+      })
+    );
+
+    await expect(
+      runRiskRemediationPlanCreationWorkflow({
+        actor,
+        dependencies: {
+          buildEnterpriseRiskRegister,
+          createAuditLogEntry,
+          updateState
+        },
+        request: { notifyOwners: true }
+      })
+    ).rejects.toMatchObject({
+      message: expect.stringContaining("Enterprise risk remediation actor is invalid"),
+      status: 400
+    });
+
+    expect(updateState).not.toHaveBeenCalled();
+    expect(buildEnterpriseRiskRegister).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
+  });
+
+  it("rejects cross-tenant base snapshots before risk remediation state mutation", async () => {
+    const actor = { id: "user_owner", name: "Owner", tenantId: "tenant_unit" };
+    const baseSnapshot = {
+      ...createStateFile().snapshot,
+      tenant: {
+        ...createStateFile().snapshot.tenant,
+        id: "tenant_other"
+      }
+    };
+    const updateState = vi.fn(async () => {
+      throw new Error("Cross-tenant base snapshots must not reach JSON mutation.");
+    });
+    const buildEnterpriseRiskRegister = vi.fn(() => register([risk()]));
+    const createAuditLogEntry = vi.fn((
+      auditActor: typeof actor,
+      action: AuditAction,
+      entityType: AuditLogEntry["entityType"],
+      entityId?: string,
+      metadata?: AuditLogEntry["metadata"]
+    ): AuditLogEntry =>
+      auditEntry({
+        action,
+        actor: auditActor,
+        entityId,
+        entityType,
+        metadata
+      })
+    );
+
+    await expect(
+      runRiskRemediationPlanCreationWorkflow({
+        actor,
+        baseSnapshot,
+        dependencies: {
+          buildEnterpriseRiskRegister,
+          createAuditLogEntry,
+          updateState
+        },
+        request: { notifyOwners: true }
+      })
+    ).rejects.toMatchObject({
+      message: "Risk remediation base snapshot is not scoped to the acting tenant.",
+      status: 403
+    });
+
+    expect(updateState).not.toHaveBeenCalled();
+    expect(buildEnterpriseRiskRegister).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
+  });
+
+  it("rejects cross-tenant live snapshots before risk remediation audit persistence", async () => {
+    const actor = { id: "user_owner", name: "Owner", tenantId: "tenant_unit" };
+    const crossTenantState = createStateFile({
+      snapshot: {
+        ...createStateFile().snapshot,
+        tenant: {
+          ...createStateFile().snapshot.tenant,
+          id: "tenant_other"
+        }
+      }
+    });
+    const updateState = vi.fn(
+      async (
+        mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
+      ): Promise<EnterpriseStateFile> => mutator(crossTenantState)
+    );
+    const buildEnterpriseRiskRegister = vi.fn(() => register([risk()]));
+    const createAuditLogEntry = vi.fn((
+      auditActor: typeof actor,
+      action: AuditAction,
+      entityType: AuditLogEntry["entityType"],
+      entityId?: string,
+      metadata?: AuditLogEntry["metadata"]
+    ): AuditLogEntry =>
+      auditEntry({
+        action,
+        actor: auditActor,
+        entityId,
+        entityType,
+        metadata
+      })
+    );
+
+    await expect(
+      runRiskRemediationPlanCreationWorkflow({
+        actor,
+        dependencies: {
+          buildEnterpriseRiskRegister,
+          createAuditLogEntry,
+          updateState
+        },
+        request: { notifyOwners: true }
+      })
+    ).rejects.toMatchObject({
+      message: "Risk remediation live snapshot is not scoped to the acting tenant.",
+      status: 403
+    });
+
+    expect(updateState).toHaveBeenCalledTimes(1);
+    expect(buildEnterpriseRiskRegister).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
+  });
+
   it("maps risk categories and entity types into notification metadata", () => {
     expect(riskNotificationCategory("launch")).toBe("launch_readiness");
     expect(riskNotificationCategory("capacity")).toBe("billing");
@@ -530,6 +685,64 @@ describe("enterprise risk remediation", () => {
       tenantId: "tenant_unit"
     });
     expect(result.snapshot).toBe(persisted.snapshot);
+  });
+
+  it("rejects cross-tenant persisted production risk remediation snapshots", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+    const actor = { id: "user_owner", name: "Owner", tenantId: "tenant_unit" };
+    const baseSnapshot = createStateFile().snapshot;
+    const updateState = vi.fn(async () => {
+      throw new Error("Production risk remediation must not update JSON state.");
+    });
+    const buildEnterpriseRiskRegister = vi.fn(() => register([risk({ id: "risk_production" })]));
+    const createAuditLogEntry = vi.fn((
+      auditActor: typeof actor,
+      action: AuditAction,
+      entityType: AuditLogEntry["entityType"],
+      entityId?: string,
+      metadata?: AuditLogEntry["metadata"]
+    ): AuditLogEntry =>
+      auditEntry({
+        action,
+        actor: auditActor,
+        entityId,
+        entityType,
+        metadata
+      })
+    );
+    const persistRiskRemediationPlanToPostgres = vi.fn(async (input: {
+      auditLog: AuditLogEntry[];
+      snapshot: EnterpriseSnapshot;
+    }): Promise<EnterpriseSnapshot> => ({
+      ...input.snapshot,
+      tenant: {
+        ...input.snapshot.tenant,
+        id: "tenant_other"
+      }
+    }));
+
+    await expect(
+      runRiskRemediationPlanCreationWorkflow({
+        actor,
+        baseSnapshot,
+        dependencies: {
+          buildEnterpriseRiskRegister,
+          createAuditLogEntry,
+          persistRiskRemediationPlanToPostgres,
+          updateState
+        },
+        request: { notifyOwners: true, note: "Production remediation." }
+      })
+    ).rejects.toMatchObject({
+      message: "Persisted risk remediation snapshot is not scoped to the acting tenant.",
+      status: 403
+    });
+
+    expect(updateState).not.toHaveBeenCalled();
+    expect(persistRiskRemediationPlanToPostgres).toHaveBeenCalledTimes(1);
+    expect(buildEnterpriseRiskRegister).toHaveBeenCalledTimes(1);
+    expect(createAuditLogEntry).toHaveBeenCalledTimes(1);
   });
 
   it("requires PostgreSQL authority before production risk remediation state access", async () => {
