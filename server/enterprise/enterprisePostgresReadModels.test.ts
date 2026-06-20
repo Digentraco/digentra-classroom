@@ -1289,6 +1289,31 @@ describe("PostgreSQL roster hydration source authority", () => {
     expect(source).toContain("classroomId: resolvePostgresTextAuthority(metadata.classroomId");
     expect(source).toContain("users.metadata, users.deprovisioned_at");
   });
+
+  it("tenant-scopes organization and actor relationship authority", () => {
+    const source = readFileSync(
+      new URL("./enterprisePostgresReadModels.ts", import.meta.url),
+      "utf8"
+    );
+
+    expect(source).toContain("AND parent.tenant_id = unit.tenant_id");
+    expect(source).toContain("AND parent.deleted_at IS NULL");
+    expect(source).toContain("AND org.tenant_id = users.tenant_id");
+    expect(source).toContain("AND org.deleted_at IS NULL");
+    expect(source).toContain("AND org.tenant_id = classrooms.tenant_id");
+    expect(source).toContain("AND org.tenant_id = invitations.tenant_id");
+    expect(source).toContain("AND invited_by.tenant_id = invitations.tenant_id");
+    expect(source).toContain("AND invited_by.deleted_at IS NULL");
+    expect(source).toContain("AND accepted_by.tenant_id = invitations.tenant_id");
+    expect(source).toContain("AND accepted_by.deleted_at IS NULL");
+    expect(source).toContain("AND reviewers.tenant_id = reviews.tenant_id");
+    expect(source).toContain("AND reviewers.deleted_at IS NULL");
+    expect(source).toContain("AND requesters.tenant_id = jobs.tenant_id");
+    expect(source).toContain("AND requesters.deleted_at IS NULL");
+    expect(source).toContain("AND actors.tenant_id = decisions.tenant_id");
+    expect(source).toContain("AND tenants.deleted_at IS NULL");
+    expect(source).toContain("AND users.tenant_id = audit.tenant_id");
+  });
 });
 
 describe("PostgreSQL session hydration source authority", () => {

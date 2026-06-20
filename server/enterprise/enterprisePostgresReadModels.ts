@@ -2597,7 +2597,10 @@ async function readOrganizationUnits(
         unit.name, unit.type, unit.status, unit.domain::text AS domain,
         unit.grade_bands, unit.settings, unit.created_at, unit.updated_at
       FROM enterprise_organization_units unit
-      LEFT JOIN enterprise_organization_units parent ON parent.id = unit.parent_id
+      LEFT JOIN enterprise_organization_units parent
+        ON parent.id = unit.parent_id
+        AND parent.tenant_id = unit.tenant_id
+        AND parent.deleted_at IS NULL
       WHERE unit.tenant_id = $1 AND unit.deleted_at IS NULL
       ORDER BY unit.type, unit.name
     `,
@@ -2617,7 +2620,10 @@ async function readUsers(client: PoolClient, tenantId: string): Promise<UserRow[
         users.metadata, users.deprovisioned_at, users.created_at, users.updated_at,
         COALESCE(array_agg(roles.role ORDER BY roles.role) FILTER (WHERE roles.role IS NOT NULL), '{}') AS roles
       FROM enterprise_users users
-      LEFT JOIN enterprise_organization_units org ON org.id = users.organization_unit_id
+      LEFT JOIN enterprise_organization_units org
+        ON org.id = users.organization_unit_id
+        AND org.tenant_id = users.tenant_id
+        AND org.deleted_at IS NULL
       LEFT JOIN enterprise_users duplicate_email_owner
         ON duplicate_email_owner.tenant_id = users.tenant_id
         AND duplicate_email_owner.external_key = NULLIF(btrim(users.metadata->>'duplicateEmailOwnerId'), '')
@@ -2669,7 +2675,10 @@ async function readClassrooms(client: PoolClient, tenantId: string): Promise<Cla
         classrooms.name, classrooms.grade_level, classrooms.student_count,
         classrooms.subject_focus
       FROM enterprise_classrooms classrooms
-      LEFT JOIN enterprise_organization_units org ON org.id = classrooms.organization_unit_id
+      LEFT JOIN enterprise_organization_units org
+        ON org.id = classrooms.organization_unit_id
+        AND org.tenant_id = classrooms.tenant_id
+        AND org.deleted_at IS NULL
       LEFT JOIN enterprise_users teachers
         ON teachers.id = classrooms.teacher_user_id
         AND teachers.tenant_id = classrooms.tenant_id
@@ -2697,9 +2706,18 @@ async function readInvitations(client: PoolClient, tenantId: string): Promise<In
         invitations.accepted_at, invitations.revoked_at, invitations.metadata,
         invitations.created_at
       FROM enterprise_invitations invitations
-      LEFT JOIN enterprise_organization_units org ON org.id = invitations.organization_unit_id
-      LEFT JOIN enterprise_users invited_by ON invited_by.id = invitations.invited_by_user_id
-      LEFT JOIN enterprise_users accepted_by ON accepted_by.id = invitations.accepted_by_user_id
+      LEFT JOIN enterprise_organization_units org
+        ON org.id = invitations.organization_unit_id
+        AND org.tenant_id = invitations.tenant_id
+        AND org.deleted_at IS NULL
+      LEFT JOIN enterprise_users invited_by
+        ON invited_by.id = invitations.invited_by_user_id
+        AND invited_by.tenant_id = invitations.tenant_id
+        AND invited_by.deleted_at IS NULL
+      LEFT JOIN enterprise_users accepted_by
+        ON accepted_by.id = invitations.accepted_by_user_id
+        AND accepted_by.tenant_id = invitations.tenant_id
+        AND accepted_by.deleted_at IS NULL
       WHERE invitations.tenant_id = $1 AND invitations.deleted_at IS NULL
       ORDER BY invitations.created_at DESC
     `,
@@ -2726,7 +2744,10 @@ async function readAccessReviews(
         reviews.resolved_finding_count, reviews.completion_note,
         reviews.completed_at, reviews.created_at
       FROM enterprise_access_reviews reviews
-      LEFT JOIN enterprise_users reviewers ON reviewers.id = reviews.reviewer_user_id
+      LEFT JOIN enterprise_users reviewers
+        ON reviewers.id = reviews.reviewer_user_id
+        AND reviewers.tenant_id = reviews.tenant_id
+        AND reviewers.deleted_at IS NULL
       WHERE reviews.tenant_id = $1 AND reviews.deleted_at IS NULL
       ORDER BY reviews.period_end DESC, reviews.created_at DESC
     `,
@@ -2904,7 +2925,10 @@ async function readAiSafetyEvaluations(
         jobs.prompt_hash, jobs.input, jobs.output, jobs.metadata,
         jobs.created_at, jobs.completed_at
       FROM enterprise_ai_generation_jobs jobs
-      LEFT JOIN enterprise_users requesters ON requesters.id = jobs.requested_by_user_id
+      LEFT JOIN enterprise_users requesters
+        ON requesters.id = jobs.requested_by_user_id
+        AND requesters.tenant_id = jobs.tenant_id
+        AND requesters.deleted_at IS NULL
       WHERE jobs.tenant_id = $1
         AND jobs.metadata ? 'aiSafetyEvaluationId'
       ORDER BY jobs.completed_at DESC NULLS LAST, jobs.created_at DESC
@@ -2928,7 +2952,9 @@ async function readPolicyDecisions(
         decisions.action, decisions.effect, decisions.reasons,
         decisions.context, decisions.created_at
       FROM enterprise_policy_decisions decisions
-      LEFT JOIN enterprise_users actors ON actors.id = decisions.actor_user_id
+      LEFT JOIN enterprise_users actors
+        ON actors.id = decisions.actor_user_id
+        AND actors.tenant_id = decisions.tenant_id
       WHERE decisions.tenant_id = $1
       ORDER BY decisions.created_at DESC
     `,
@@ -2949,8 +2975,12 @@ async function readAuditLog(client: PoolClient, tenantId: string): Promise<Audit
         audit.ip_address::text AS ip_address, audit.user_agent, audit.metadata,
         audit.previous_hash, audit.hash, audit.created_at
       FROM enterprise_audit_log audit
-      LEFT JOIN enterprise_tenants tenants ON tenants.id = audit.tenant_id
-      LEFT JOIN enterprise_users users ON users.id = audit.actor_user_id
+      LEFT JOIN enterprise_tenants tenants
+        ON tenants.id = audit.tenant_id
+        AND tenants.deleted_at IS NULL
+      LEFT JOIN enterprise_users users
+        ON users.id = audit.actor_user_id
+        AND users.tenant_id = audit.tenant_id
       LEFT JOIN enterprise_user_roles roles ON roles.user_id = users.id AND roles.tenant_id = audit.tenant_id
       WHERE audit.tenant_id = $1
       GROUP BY audit.id, audit.external_key, tenants.external_key, audit.actor_user_id, users.external_key, users.name
