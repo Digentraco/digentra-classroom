@@ -263,7 +263,7 @@ describe("enterprise tenant security policy mutation", () => {
       baseSnapshot,
       dependencies: {
         assertTenantScoped: (scopedActor, tenantId) => {
-          expect(scopedActor).toBe(actor);
+          expect(scopedActor).toMatchObject(actor);
           expect(tenantId).toBe(actor.tenantId);
         },
         createAuditLogEntry,
@@ -388,6 +388,52 @@ describe("enterprise tenant security policy mutation", () => {
     expect(createAuditLogEntry).not.toHaveBeenCalled();
   });
 
+  it("rejects malformed tenant security policy actors before state access", async () => {
+    const actor = { id: "user_security", name: "Security\u0000Admin", tenantId: "tenant_unit" };
+    const assertTenantScoped = vi.fn();
+    const loadState = vi.fn(async () => stateFile(snapshotFixture()));
+    const updateState = vi.fn(async () => {
+      throw new Error("updateState should not run for invalid tenant security actor");
+    });
+    const createAuditLogEntry = vi.fn(
+      (
+        auditActor: typeof actor,
+        action: AuditAction,
+        entityType: AuditLogEntry["entityType"],
+        entityId?: string,
+        metadata?: AuditLogEntry["metadata"]
+      ) =>
+        auditEntry({
+          action,
+          actor: auditActor,
+          entityId,
+          entityType,
+          metadata
+        })
+    );
+
+    await expect(
+      runTenantSecurityPolicyUpdateWorkflow({
+        actor,
+        dependencies: {
+          assertTenantScoped,
+          createAuditLogEntry,
+          loadState,
+          updateState
+        },
+        request: request()
+      })
+    ).rejects.toMatchObject({
+      message: expect.stringContaining("Enterprise tenant security policy actor is invalid"),
+      status: 400
+    });
+
+    expect(assertTenantScoped).not.toHaveBeenCalled();
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
+  });
+
   it("rejects cross-tenant tenant security policy base snapshots before state access", async () => {
     const actor = { id: "user_security", name: "Security Admin", tenantId: "tenant_unit" };
     const stateRef = { state: stateFile(snapshotFixture()) };
@@ -398,9 +444,6 @@ describe("enterprise tenant security policy mutation", () => {
         id: "tenant_escape"
       }
     });
-    deps.assertTenantScoped.mockImplementationOnce(() => {
-      throw new Error("cross-tenant tenant security baseline rejected");
-    });
 
     await expect(
       runTenantSecurityPolicyUpdateWorkflow({
@@ -409,12 +452,87 @@ describe("enterprise tenant security policy mutation", () => {
         dependencies: deps,
         request: request()
       })
-    ).rejects.toThrow("cross-tenant tenant security baseline rejected");
+    ).rejects.toMatchObject({
+      message: "Tenant security policy base snapshot is not scoped to the acting tenant.",
+      status: 403
+    });
 
-    expect(deps.assertTenantScoped).toHaveBeenCalledWith(actor, "tenant_escape");
+    expect(deps.assertTenantScoped).not.toHaveBeenCalled();
     expect(deps.loadState).not.toHaveBeenCalled();
     expect(deps.updateState).not.toHaveBeenCalled();
     expect(deps.createAuditLogEntry).not.toHaveBeenCalled();
+  });
+
+  it("rejects cross-tenant persisted production tenant security policy snapshots", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const actor = { id: "user_security", name: "Security Admin", tenantId: "tenant_unit" };
+    const baseSnapshot = snapshotFixture({
+      securityPolicy: {
+        ...enterpriseSnapshot.securityPolicy,
+        legalHoldEnabled: false
+      }
+    });
+    const loadState = vi.fn(async () => {
+      throw new Error("Production tenant security policy update must not load JSON state.");
+    });
+    const updateState = vi.fn(async () => {
+      throw new Error("Production tenant security policy update must not update JSON state.");
+    });
+    const createAuditLogEntry = vi.fn(
+      (
+        auditActor: typeof actor,
+        action: AuditAction,
+        entityType: AuditLogEntry["entityType"],
+        entityId?: string,
+        metadata?: AuditLogEntry["metadata"]
+      ) =>
+        auditEntry({
+          action,
+          actor: auditActor,
+          entityId,
+          entityType,
+          metadata
+        })
+    );
+    const persistTenantSecurityPolicyUpdateToPostgres = vi.fn(async (input: {
+      auditLog: AuditLogEntry[];
+      snapshot: EnterpriseSnapshot;
+    }): Promise<EnterpriseSnapshot> => ({
+      ...input.snapshot,
+      tenant: {
+        ...input.snapshot.tenant,
+        id: "tenant_escape"
+      }
+    }));
+
+    await expect(
+      runTenantSecurityPolicyUpdateWorkflow({
+        actor,
+        baseSnapshot,
+        dependencies: {
+          assertTenantScoped: vi.fn(),
+          createAuditLogEntry,
+          loadState,
+          now: () => "2026-06-15T12:00:00.000Z",
+          persistTenantSecurityPolicyUpdateToPostgres,
+          updateState
+        },
+        request: request({
+          legalHoldEnabled: true,
+          legalHoldReason: " District matter "
+        })
+      })
+    ).rejects.toMatchObject({
+      message: "Persisted tenant security policy snapshot is not scoped to the acting tenant.",
+      status: 403
+    });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).toHaveBeenCalledTimes(1);
+    expect(persistTenantSecurityPolicyUpdateToPostgres).toHaveBeenCalledTimes(1);
   });
 
   it("rejects cross-tenant tenant security policy live state before audit or persistence", async () => {
@@ -432,11 +550,6 @@ describe("enterprise tenant security policy mutation", () => {
     }));
     const stateRef = { state: baselineState };
     const deps = workflowDependencies(stateRef);
-    deps.assertTenantScoped.mockImplementation((_scopedActor, tenantId) => {
-      if (tenantId === "tenant_escape") {
-        throw new Error("cross-tenant tenant security live state rejected");
-      }
-    });
     deps.updateState.mockImplementationOnce(async (mutator) => {
       stateRef.state = mutator(liveState);
       return stateRef.state;
@@ -451,10 +564,13 @@ describe("enterprise tenant security policy mutation", () => {
           legalHoldReason: "New hold"
         })
       })
-    ).rejects.toThrow("cross-tenant tenant security live state rejected");
+    ).rejects.toMatchObject({
+      message: "Tenant security policy live snapshot is not scoped to the acting tenant.",
+      status: 403
+    });
 
-    expect(deps.assertTenantScoped).toHaveBeenNthCalledWith(1, actor, "tenant_unit");
-    expect(deps.assertTenantScoped).toHaveBeenNthCalledWith(2, actor, "tenant_escape");
+    expect(deps.assertTenantScoped).toHaveBeenCalledTimes(1);
+    expect(deps.assertTenantScoped).toHaveBeenNthCalledWith(1, expect.objectContaining(actor), "tenant_unit");
     expect(deps.createAuditLogEntry).not.toHaveBeenCalled();
     expect(liveState.snapshot.securityPolicy.legalHoldEnabled).toBe(false);
     expect(liveState.auditLog).toEqual([]);

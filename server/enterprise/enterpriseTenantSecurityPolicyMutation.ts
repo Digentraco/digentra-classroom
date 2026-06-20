@@ -11,6 +11,7 @@ import {
   shouldUsePostgresEnterpriseState
 } from "./enterpriseRuntimeBackend";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
+import { validateTenantAdminActor } from "./enterpriseTenantAdminValidation";
 import { validateUpdateTenantSecurityInput } from "./enterpriseTenantSettingsValidation";
 
 export interface TenantSecurityPolicyMutationActor {
@@ -75,6 +76,35 @@ function assertTenantSecurityPolicyPersistenceAuthority(input: {
   }
 
   return true;
+}
+
+function validateTenantSecurityPolicyWorkflowActor<
+  Actor extends TenantSecurityPolicyWorkflowActor
+>(actor: Actor): Actor {
+  const validatedActor = validateTenantAdminActor(
+    actor,
+    "Enterprise tenant security policy actor is invalid"
+  );
+
+  return {
+    ...actor,
+    id: validatedActor.id,
+    name: validatedActor.name,
+    tenantId: validatedActor.tenantId
+  };
+}
+
+function assertTenantSecurityPolicySnapshotTenantScoped(input: {
+  actor: TenantSecurityPolicyWorkflowActor;
+  label: string;
+  snapshot: EnterpriseSnapshot;
+}): void {
+  if (input.snapshot.tenant.id !== input.actor.tenantId) {
+    throw new EnterpriseRepositoryError(
+      403,
+      `${input.label} is not scoped to the acting tenant.`
+    );
+  }
 }
 
 export function normalizeAllowedEmailDomains(domains: string[]): string[] {
@@ -152,8 +182,14 @@ export async function runTenantSecurityPolicyUpdateWorkflow<
   request: UpdateTenantSecurityInput;
 }): Promise<EnterpriseSnapshot> {
   const request = validateUpdateTenantSecurityInput(input.request);
+  const actor = validateTenantSecurityPolicyWorkflowActor(input.actor);
   if (input.baseSnapshot) {
-    input.dependencies.assertTenantScoped(input.actor, input.baseSnapshot.tenant.id);
+    assertTenantSecurityPolicySnapshotTenantScoped({
+      actor,
+      label: "Tenant security policy base snapshot",
+      snapshot: input.baseSnapshot
+    });
+    input.dependencies.assertTenantScoped(actor, input.baseSnapshot.tenant.id);
   }
   const usePostgresAuthoritativePersistence =
     assertTenantSecurityPolicyPersistenceAuthority({
@@ -165,12 +201,17 @@ export async function runTenantSecurityPolicyUpdateWorkflow<
     ? undefined
     : await input.dependencies.loadState();
   const baselineSnapshot = input.baseSnapshot ?? currentState!.snapshot;
-  input.dependencies.assertTenantScoped(input.actor, baselineSnapshot.tenant.id);
+  assertTenantSecurityPolicySnapshotTenantScoped({
+    actor,
+    label: "Tenant security policy baseline snapshot",
+    snapshot: baselineSnapshot
+  });
+  input.dependencies.assertTenantScoped(actor, baselineSnapshot.tenant.id);
 
   if (usePostgresAuthoritativePersistence) {
     const now = input.dependencies.now?.() ?? new Date().toISOString();
     const nextPolicy = buildTenantSecurityPolicyUpdate({
-      actor: input.actor,
+      actor,
       now,
       request,
       snapshot: baselineSnapshot
@@ -179,13 +220,18 @@ export async function runTenantSecurityPolicyUpdateWorkflow<
       ...baselineSnapshot,
       securityPolicy: nextPolicy
     };
-    input.dependencies.assertTenantScoped(input.actor, snapshot.tenant.id);
+    assertTenantSecurityPolicySnapshotTenantScoped({
+      actor,
+      label: "Tenant security policy persistence snapshot",
+      snapshot
+    });
+    input.dependencies.assertTenantScoped(actor, snapshot.tenant.id);
 
     const persistedSnapshot =
       await input.dependencies.persistTenantSecurityPolicyUpdateToPostgres!({
         auditLog: [
           input.dependencies.createAuditLogEntry(
-            input.actor,
+            actor,
             "tenant.security.updated",
             "enterprise",
             "security-policy",
@@ -194,7 +240,12 @@ export async function runTenantSecurityPolicyUpdateWorkflow<
         ],
         snapshot
       });
-    input.dependencies.assertTenantScoped(input.actor, persistedSnapshot.tenant.id);
+    assertTenantSecurityPolicySnapshotTenantScoped({
+      actor,
+      label: "Persisted tenant security policy snapshot",
+      snapshot: persistedSnapshot
+    });
+    input.dependencies.assertTenantScoped(actor, persistedSnapshot.tenant.id);
 
     return persistedSnapshot;
   }
@@ -207,11 +258,16 @@ export async function runTenantSecurityPolicyUpdateWorkflow<
           securityPolicy: input.baseSnapshot.securityPolicy
         }
       : stateToUpdate.snapshot;
-    input.dependencies.assertTenantScoped(input.actor, liveSnapshot.tenant.id);
+    assertTenantSecurityPolicySnapshotTenantScoped({
+      actor,
+      label: "Tenant security policy live snapshot",
+      snapshot: liveSnapshot
+    });
+    input.dependencies.assertTenantScoped(actor, liveSnapshot.tenant.id);
 
     const now = input.dependencies.now?.() ?? new Date().toISOString();
     const nextPolicy = buildTenantSecurityPolicyUpdate({
-      actor: input.actor,
+      actor,
       now,
       request,
       snapshot: liveSnapshot
@@ -225,7 +281,7 @@ export async function runTenantSecurityPolicyUpdateWorkflow<
       },
       auditLog: [
         input.dependencies.createAuditLogEntry(
-          input.actor,
+          actor,
           "tenant.security.updated",
           "enterprise",
           "security-policy",

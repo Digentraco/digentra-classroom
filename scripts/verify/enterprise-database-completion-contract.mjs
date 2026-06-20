@@ -7163,12 +7163,20 @@ const sourceContracts = [
   },
   {
     file: "server/enterprise/enterpriseTenantSecurityPolicyMutation.ts",
-    title: "Tenant security policy workflow uses validated tenant-settings request input",
+    title: "Tenant security policy workflow uses validated tenant-settings actor/request input and tenant authority",
     checks: [
       {
         name: "tenant-security-policy-validation-before-state-access",
         tokens: [
           "const request = validateUpdateTenantSecurityInput(input.request);",
+          "const actor = validateTenantSecurityPolicyWorkflowActor(input.actor);",
+          "function validateTenantSecurityPolicyWorkflowActor",
+          "Enterprise tenant security policy actor is invalid",
+          "function assertTenantSecurityPolicySnapshotTenantScoped",
+          "Tenant security policy base snapshot",
+          "Tenant security policy baseline snapshot",
+          "Tenant security policy live snapshot",
+          "Persisted tenant security policy snapshot",
           "assertTenantScoped: (actor: Actor, tenantId?: string) => void;",
           "loadState: () => Promise<EnterpriseStateFile>;",
           "persistTenantSecurityPolicyUpdateToPostgres",
@@ -7179,9 +7187,10 @@ const sourceContracts = [
           "const usePostgresAuthoritativePersistence =",
           ": await input.dependencies.loadState();",
           "await input.dependencies.persistTenantSecurityPolicyUpdateToPostgres!",
-          "input.dependencies.assertTenantScoped(input.actor, baselineSnapshot.tenant.id);",
+          "assertTenantSecurityPolicySnapshotTenantScoped({",
+          "input.dependencies.assertTenantScoped(actor, baselineSnapshot.tenant.id);",
           "const state = await input.dependencies.updateState((stateToUpdate) =>",
-          "input.dependencies.assertTenantScoped(input.actor, liveSnapshot.tenant.id);",
+          "input.dependencies.assertTenantScoped(actor, liveSnapshot.tenant.id);",
           "request,",
           "tenantSecurityPolicyUpdatedAuditMetadata(nextPolicy)"
         ]
@@ -7316,15 +7325,18 @@ const sourceContracts = [
         name: "tenant-security-policy-validation-tests",
         tokens: [
           "rejects malformed security policy input before mutation state access",
+          "rejects malformed tenant security policy actors before state access",
           "persists production tenant security policy through PostgreSQL authority without file mutation",
           "requires a PostgreSQL-backed base snapshot for production tenant security policy updates",
           "Production tenant security policy update must not load JSON state.",
           "Production tenant security policy update must not update JSON state.",
           "PostgreSQL-authoritative tenant security policy update requires a PostgreSQL-backed base snapshot.",
           "persistTenantSecurityPolicyUpdateToPostgres",
+          "Enterprise tenant security policy actor is invalid",
           "expect(assertTenantScoped).not.toHaveBeenCalled()",
           "expect(loadState).not.toHaveBeenCalled()",
           "updateState should not run for invalid tenant security input",
+          "updateState should not run for invalid tenant security actor",
           "expect(updateState).not.toHaveBeenCalled()",
           "expect(createAuditLogEntry).not.toHaveBeenCalled()"
         ]
@@ -7333,13 +7345,14 @@ const sourceContracts = [
         name: "tenant-security-policy-tenant-authorization-tests",
         tokens: [
           "rejects cross-tenant tenant security policy base snapshots before state access",
-          "cross-tenant tenant security baseline rejected",
-          "expect(deps.assertTenantScoped).toHaveBeenCalledWith(actor, \"tenant_escape\")",
+          "Tenant security policy base snapshot is not scoped to the acting tenant.",
           "expect(deps.loadState).not.toHaveBeenCalled()",
           "expect(deps.updateState).not.toHaveBeenCalled()",
+          "rejects cross-tenant persisted production tenant security policy snapshots",
+          "Persisted tenant security policy snapshot is not scoped to the acting tenant.",
           "rejects cross-tenant tenant security policy live state before audit or persistence",
-          "cross-tenant tenant security live state rejected",
-          "expect(deps.assertTenantScoped).toHaveBeenNthCalledWith(2, actor, \"tenant_escape\")",
+          "Tenant security policy live snapshot is not scoped to the acting tenant.",
+          "expect(deps.assertTenantScoped).toHaveBeenCalledTimes(1)",
           "expect(deps.createAuditLogEntry).not.toHaveBeenCalled()",
           "expect(liveState.snapshot.securityPolicy.legalHoldEnabled).toBe(false)"
         ]
