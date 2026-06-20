@@ -1349,10 +1349,28 @@ describe("PostgreSQL classroom hydration source authority", () => {
 
     expect(source).not.toContain("teacherId: row.teacher_external_key ?? \"\"");
     expect(source).toContain("teachers.id::text AS teacher_user_id");
+    expect(source).toContain("LEFT JOIN enterprise_users teachers");
+    expect(source).toContain("AND teachers.tenant_id = classrooms.tenant_id");
+    expect(source).toContain("AND teachers.deleted_at IS NULL");
     expect(source).toContain(
       "const classroomTeacherAuthority = resolvePostgresClassroomTeacherAuthority(row)"
     );
     expect(source).toContain("teacherId: classroomTeacherAuthority");
+  });
+
+  it("fails closed instead of hydrating deleted-user classroom teacher authority", () => {
+    const source = readFileSync(
+      new URL("./enterprisePostgresReadModels.ts", import.meta.url),
+      "utf8"
+    );
+
+    expect(source).toContain("LEFT JOIN enterprise_users teachers");
+    expect(source).toContain("AND teachers.tenant_id = classrooms.tenant_id");
+    expect(source).toContain("AND teachers.deleted_at IS NULL");
+    expect(source).toContain("resolvePostgresClassroomTeacherAuthority(row)");
+    expect(source).toContain(
+      "PostgreSQL enterprise classroom teacher authority is required for snapshot hydration."
+    );
   });
 });
 

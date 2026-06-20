@@ -2670,7 +2670,10 @@ async function readClassrooms(client: PoolClient, tenantId: string): Promise<Cla
         classrooms.subject_focus
       FROM enterprise_classrooms classrooms
       LEFT JOIN enterprise_organization_units org ON org.id = classrooms.organization_unit_id
-      LEFT JOIN enterprise_users teachers ON teachers.id = classrooms.teacher_user_id
+      LEFT JOIN enterprise_users teachers
+        ON teachers.id = classrooms.teacher_user_id
+        AND teachers.tenant_id = classrooms.tenant_id
+        AND teachers.deleted_at IS NULL
       WHERE classrooms.tenant_id = $1 AND classrooms.deleted_at IS NULL
       ORDER BY classrooms.name
     `,

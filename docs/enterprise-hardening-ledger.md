@@ -108,6 +108,7 @@ context compaction.
 | M25 | Closed | Cloudflare production could pass with deploy evidence but no live edge observation | Added static/current-env Cloudflare live edge evidence gates. Production, Cloudflare production, and explicit cutover profiles now require `verify:cloudflare-live-edge-evidence:env` plus a secret-free `digentra-cloudflare-live-edge-evidence-v1` manifest under `work/` covering authoritative proxied DNS, TLS/HSTS/certificate freshness, WAF/rate-limit/bot/API Shield posture, required security/provenance response headers, active Worker version, rollback version, source reports, reviewer approval, and no raw response bodies or full headers. |
 | M26 | Closed | Web/mobile runtime sign-off could pass on static contracts without real runtime E2E evidence | Added static/current-env runtime E2E evidence gates so production, Cloudflare production, mobile production release, and explicit cutover profiles require a secret-free `digentra-enterprise-runtime-e2e-evidence-v1` manifest under `work/` covering desktop web admin, mobile viewport web, native iOS, native Android, role journey, cross-workflow, session/tenant operation, and PostgreSQL read-model authority with artifact paths and SHA-256 digests instead of raw screenshots, videos, browser storage, cookies, headers, or API responses. |
 | M27 | Closed | PostgreSQL session hydration could preserve deleted-user session authority | Tightened `enterprise_sessions` read-model hydration so session authority joins only same-tenant, non-deleted users. A session linked to a deleted, missing, or cross-tenant user now lacks joined user authority and fails closed through `resolvePostgresSessionUserIdAuthority`/role authority instead of hydrating stale session identity from PostgreSQL or metadata fallback. |
+| M28 | Closed | PostgreSQL classroom hydration could preserve deleted-user teacher authority | Tightened classroom read-model hydration so `enterprise_classrooms.teacher_user_id` joins only same-tenant, non-deleted users. A classroom linked to a deleted, missing, or cross-tenant teacher now lacks joined teacher authority and fails closed through `resolvePostgresClassroomTeacherAuthority` instead of hydrating stale teacher identity. |
 
 ## Work Log
 
@@ -4797,6 +4798,24 @@ context compaction.
   server/enterprise/enterprisePostgresReadModels.test.ts --reporter=dot` passed
   168/168; `npm run verify:enterprise-database-completion` passed 758/758 and
   includes the deleted-user session authority invariant; `npm run
+  verify:enterprise-security-baseline` passed 96/96; `npm run
+  verify:enterprise-continuity-ledger` passed 6/6; `npm run typecheck`,
+  `npm run lint`, and `git diff --check` passed; `npm run smoke:enterprise`
+  passed 45/45; and the helper-backed PostgreSQL production readiness gate with
+  audit passed 62/62, zero skipped checks, and database promotion eligibility
+  approved.
+
+- 2026-06-20: Closed PostgreSQL deleted-user classroom teacher authority
+  hardening. Classroom read-model hydration now joins `enterprise_users
+  teachers` only when the teacher belongs to the same tenant and
+  `teachers.deleted_at IS NULL`, so classrooms linked to deleted, missing, or
+  cross-tenant teachers cannot hydrate stale teacher identity. The existing
+  `resolvePostgresClassroomTeacherAuthority` fail-closed resolver remains the
+  boundary when that joined authority is absent. Verification for this slice:
+  `npm exec -- vitest run server/enterprise/enterprisePostgresReadModels.test.ts
+  --reporter=dot` passed 169/169; `npm run
+  verify:enterprise-database-completion` passed 758/758 and includes the
+  deleted-user classroom teacher authority invariant; `npm run
   verify:enterprise-security-baseline` passed 96/96; `npm run
   verify:enterprise-continuity-ledger` passed 6/6; `npm run typecheck`,
   `npm run lint`, and `git diff --check` passed; `npm run smoke:enterprise`
