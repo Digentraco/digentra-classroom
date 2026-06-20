@@ -17,6 +17,7 @@ import {
   shouldUsePostgresEnterpriseState
 } from "./enterpriseRuntimeBackend";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
+import { validateTenantAdminActor } from "./enterpriseTenantAdminValidation";
 
 export interface OperationalStatusMutationActor {
   id: string;
@@ -182,6 +183,35 @@ function assertAdminNotificationStatusUpdateAuthority(input: {
   return true;
 }
 
+function validateOperationalStatusMutationActor<
+  Actor extends OperationalStatusMutationActor
+>(actor: Actor): Actor {
+  const validatedActor = validateTenantAdminActor(
+    actor,
+    "Enterprise operational status actor is invalid"
+  );
+
+  return {
+    ...actor,
+    id: validatedActor.id,
+    name: validatedActor.name,
+    tenantId: validatedActor.tenantId
+  };
+}
+
+function assertOperationalStatusSnapshotTenantScoped(input: {
+  actor: OperationalStatusMutationActor;
+  label: string;
+  snapshot: EnterpriseSnapshot;
+}): void {
+  if (input.snapshot.tenant.id !== input.actor.tenantId) {
+    throw new EnterpriseRepositoryError(
+      403,
+      `${input.label} is not scoped to the acting tenant.`
+    );
+  }
+}
+
 export async function runRosterImportIssueStatusUpdateWorkflow<
   Actor extends OperationalStatusMutationActor
 >(input: {
@@ -191,6 +221,15 @@ export async function runRosterImportIssueStatusUpdateWorkflow<
   request: UpdateRosterImportIssueInput;
 }): Promise<EnterpriseSnapshot> {
   const request = validateUpdateRosterImportIssueInput(input.request);
+  const actor = validateOperationalStatusMutationActor(input.actor);
+  if (input.baseSnapshot) {
+    assertOperationalStatusSnapshotTenantScoped({
+      actor,
+      label: "Roster import issue base snapshot",
+      snapshot: input.baseSnapshot
+    });
+    input.dependencies.assertTenantScoped(actor, input.baseSnapshot.tenant.id);
+  }
   const usePostgresAuthoritativePersistence =
     assertRosterImportIssueStatusUpdateAuthority({
       baseSnapshot: input.baseSnapshot,
@@ -201,14 +240,20 @@ export async function runRosterImportIssueStatusUpdateWorkflow<
     ? undefined
     : await input.dependencies.loadState();
   const baselineSnapshot = input.baseSnapshot ?? currentState!.snapshot;
+  assertOperationalStatusSnapshotTenantScoped({
+    actor,
+    label: "Roster import issue baseline snapshot",
+    snapshot: baselineSnapshot
+  });
+  input.dependencies.assertTenantScoped(actor, baselineSnapshot.tenant.id);
   const issue = findRosterImportIssueOrThrow(baselineSnapshot, request.id);
 
-  input.dependencies.assertTenantScoped(input.actor, issue.tenantId);
+  input.dependencies.assertTenantScoped(actor, issue.tenantId);
 
   if (usePostgresAuthoritativePersistence) {
     const now = new Date().toISOString();
     const updatedIssue = applyRosterImportIssueStatusUpdate({
-      actorName: input.actor.name,
+      actorName: actor.name,
       issue,
       now,
       request
@@ -219,11 +264,17 @@ export async function runRosterImportIssueStatusUpdateWorkflow<
         item.id === request.id ? updatedIssue : item
       )
     };
+    assertOperationalStatusSnapshotTenantScoped({
+      actor,
+      label: "Roster import issue persistence snapshot",
+      snapshot: nextSnapshot
+    });
+    input.dependencies.assertTenantScoped(actor, nextSnapshot.tenant.id);
     const persistedSnapshot =
       await input.dependencies.persistRosterImportIssueStatusUpdateToPostgres!({
         auditLog: [
           input.dependencies.createAuditLogEntry(
-            input.actor,
+            actor,
             "roster.import_issue.updated",
             "roster_import",
             request.id,
@@ -232,7 +283,12 @@ export async function runRosterImportIssueStatusUpdateWorkflow<
         ],
         snapshot: nextSnapshot
       });
-    input.dependencies.assertTenantScoped(input.actor, persistedSnapshot.tenant.id);
+    assertOperationalStatusSnapshotTenantScoped({
+      actor,
+      label: "Persisted roster import issue snapshot",
+      snapshot: persistedSnapshot
+    });
+    input.dependencies.assertTenantScoped(actor, persistedSnapshot.tenant.id);
     return persistedSnapshot;
   }
 
@@ -243,16 +299,22 @@ export async function runRosterImportIssueStatusUpdateWorkflow<
           rosterImportIssueQueue: input.baseSnapshot.rosterImportIssueQueue
         }
       : stateToUpdate.snapshot;
+    assertOperationalStatusSnapshotTenantScoped({
+      actor,
+      label: "Roster import issue live snapshot",
+      snapshot: liveSnapshot
+    });
+    input.dependencies.assertTenantScoped(actor, liveSnapshot.tenant.id);
     const liveIssue = findRosterImportIssueOrThrow(
       liveSnapshot,
       request.id
     );
 
-    input.dependencies.assertTenantScoped(input.actor, liveIssue.tenantId);
+    input.dependencies.assertTenantScoped(actor, liveIssue.tenantId);
 
     const now = new Date().toISOString();
     const updatedIssue = applyRosterImportIssueStatusUpdate({
-      actorName: input.actor.name,
+      actorName: actor.name,
       issue: liveIssue,
       now,
       request
@@ -268,7 +330,7 @@ export async function runRosterImportIssueStatusUpdateWorkflow<
       },
       auditLog: [
         input.dependencies.createAuditLogEntry(
-          input.actor,
+          actor,
           "roster.import_issue.updated",
           "roster_import",
           request.id,
@@ -291,6 +353,15 @@ export async function runAdminNotificationStatusUpdateWorkflow<
   request: UpdateAdminNotificationInput;
 }): Promise<EnterpriseSnapshot> {
   const request = validateUpdateAdminNotificationInput(input.request);
+  const actor = validateOperationalStatusMutationActor(input.actor);
+  if (input.baseSnapshot) {
+    assertOperationalStatusSnapshotTenantScoped({
+      actor,
+      label: "Admin notification base snapshot",
+      snapshot: input.baseSnapshot
+    });
+    input.dependencies.assertTenantScoped(actor, input.baseSnapshot.tenant.id);
+  }
   const usePostgresAuthoritativePersistence = assertAdminNotificationStatusUpdateAuthority({
     baseSnapshot: input.baseSnapshot,
     persistAdminNotificationStatusUpdateToPostgres:
@@ -300,12 +371,18 @@ export async function runAdminNotificationStatusUpdateWorkflow<
     ? undefined
     : await input.dependencies.loadState();
   const baselineSnapshot = input.baseSnapshot ?? currentState!.snapshot;
+  assertOperationalStatusSnapshotTenantScoped({
+    actor,
+    label: "Admin notification baseline snapshot",
+    snapshot: baselineSnapshot
+  });
+  input.dependencies.assertTenantScoped(actor, baselineSnapshot.tenant.id);
   const notification = findAdminNotificationOrThrow(
     baselineSnapshot,
     request.id
   );
 
-  input.dependencies.assertTenantScoped(input.actor, notification.tenantId);
+  input.dependencies.assertTenantScoped(actor, notification.tenantId);
 
   if (usePostgresAuthoritativePersistence) {
     const now = new Date().toISOString();
@@ -320,9 +397,15 @@ export async function runAdminNotificationStatusUpdateWorkflow<
         item.id === request.id ? updatedNotification : item
       )
     };
+    assertOperationalStatusSnapshotTenantScoped({
+      actor,
+      label: "Admin notification persistence snapshot",
+      snapshot: nextSnapshot
+    });
+    input.dependencies.assertTenantScoped(actor, nextSnapshot.tenant.id);
     const auditLog = [
       input.dependencies.createAuditLogEntry(
-        input.actor,
+        actor,
         "admin.notification.updated",
         "notification",
         request.id,
@@ -334,7 +417,12 @@ export async function runAdminNotificationStatusUpdateWorkflow<
         auditLog,
         snapshot: nextSnapshot
       });
-    input.dependencies.assertTenantScoped(input.actor, persistedSnapshot.tenant.id);
+    assertOperationalStatusSnapshotTenantScoped({
+      actor,
+      label: "Persisted admin notification snapshot",
+      snapshot: persistedSnapshot
+    });
+    input.dependencies.assertTenantScoped(actor, persistedSnapshot.tenant.id);
     return persistedSnapshot;
   }
 
@@ -345,12 +433,18 @@ export async function runAdminNotificationStatusUpdateWorkflow<
           adminNotifications: input.baseSnapshot.adminNotifications
         }
       : stateToUpdate.snapshot;
+    assertOperationalStatusSnapshotTenantScoped({
+      actor,
+      label: "Admin notification live snapshot",
+      snapshot: liveSnapshot
+    });
+    input.dependencies.assertTenantScoped(actor, liveSnapshot.tenant.id);
     const liveNotification = findAdminNotificationOrThrow(
       liveSnapshot,
       request.id
     );
 
-    input.dependencies.assertTenantScoped(input.actor, liveNotification.tenantId);
+    input.dependencies.assertTenantScoped(actor, liveNotification.tenantId);
 
     const now = new Date().toISOString();
     const updatedNotification = applyAdminNotificationStatusUpdate({
@@ -369,7 +463,7 @@ export async function runAdminNotificationStatusUpdateWorkflow<
       },
       auditLog: [
         input.dependencies.createAuditLogEntry(
-          input.actor,
+          actor,
           "admin.notification.updated",
           "notification",
           request.id,

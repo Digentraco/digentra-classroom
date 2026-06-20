@@ -2795,13 +2795,25 @@ const sourceContracts = [
   },
   {
     file: "server/enterprise/enterpriseOperationalStatusMutation.ts",
-    title: "Operational status workflows use validated request input and PostgreSQL-authoritative admin notification persistence",
+    title: "Operational status workflows use validated actor/request input, tenant authority, and PostgreSQL-authoritative admin notification persistence",
     checks: [
       {
         name: "operational-status-validation-before-state-access",
         tokens: [
           "const request = validateUpdateRosterImportIssueInput(input.request);",
           "const request = validateUpdateAdminNotificationInput(input.request);",
+          "const actor = validateOperationalStatusMutationActor(input.actor);",
+          "function validateOperationalStatusMutationActor",
+          "Enterprise operational status actor is invalid",
+          "function assertOperationalStatusSnapshotTenantScoped",
+          "Roster import issue base snapshot",
+          "Roster import issue baseline snapshot",
+          "Roster import issue live snapshot",
+          "Persisted roster import issue snapshot",
+          "Admin notification base snapshot",
+          "Admin notification baseline snapshot",
+          "Admin notification live snapshot",
+          "Persisted admin notification snapshot",
           "persistRosterImportIssueStatusUpdateToPostgres?: (input: {",
           "persistAdminNotificationStatusUpdateToPostgres?: (input: {",
           "function shouldUsePostgresAuthoritativeRosterImportIssueStatusUpdate",
@@ -2817,6 +2829,10 @@ const sourceContracts = [
           "await input.dependencies.persistAdminNotificationStatusUpdateToPostgres!({",
           "findRosterImportIssueOrThrow(baselineSnapshot, request.id)",
           "findAdminNotificationOrThrow(",
+          "input.dependencies.assertTenantScoped(actor, issue.tenantId);",
+          "input.dependencies.assertTenantScoped(actor, liveIssue.tenantId);",
+          "input.dependencies.assertTenantScoped(actor, notification.tenantId);",
+          "input.dependencies.assertTenantScoped(actor, liveNotification.tenantId);",
           "item.id === request.id ? updatedIssue : item",
           "item.id === request.id ? updatedNotification : item"
         ]
@@ -3021,6 +3037,26 @@ const sourceContracts = [
           "loadState should not run for invalid admin notification input",
           "expect(loadState).not.toHaveBeenCalled()",
           "expect(updateState).not.toHaveBeenCalled()"
+        ]
+      },
+      {
+        name: "operational-status-actor-and-tenant-authority-tests",
+        tokens: [
+          "rejects malformed operational status actors before roster issue state access",
+          "Enterprise operational status actor is invalid",
+          "rejects cross-tenant roster import issue base snapshots before state access",
+          "Roster import issue base snapshot is not scoped to the acting tenant.",
+          "rejects cross-tenant persisted production roster import issue snapshots",
+          "Persisted roster import issue snapshot is not scoped to the acting tenant.",
+          "rejects cross-tenant roster import issue live state before audit or persistence",
+          "Roster import issue live snapshot is not scoped to the acting tenant.",
+          "rejects malformed operational status actors before admin notification state access",
+          "rejects cross-tenant admin notification base snapshots before state access",
+          "Admin notification base snapshot is not scoped to the acting tenant.",
+          "rejects cross-tenant persisted production admin notification snapshots",
+          "Persisted admin notification snapshot is not scoped to the acting tenant.",
+          "rejects cross-tenant admin notification live state before audit or persistence",
+          "Admin notification live snapshot is not scoped to the acting tenant."
         ]
       }
     ]

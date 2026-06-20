@@ -242,6 +242,36 @@ export const objectAuthorizationSurfaces = [
     ]
   },
   {
+    file: "server/enterprise/enterpriseOperationalStatusMutation.ts",
+    title: "Operational status mutations re-authorize root snapshots and records",
+    checks: [
+      {
+        name: "roster-import-issue-baseline-live-final-check",
+        tokens: [
+          "runRosterImportIssueStatusUpdateWorkflow",
+          "const actor = validateOperationalStatusMutationActor(input.actor);",
+          "Roster import issue baseline snapshot",
+          "input.dependencies.assertTenantScoped(actor, issue.tenantId);",
+          "Roster import issue live snapshot",
+          "input.dependencies.assertTenantScoped(actor, liveIssue.tenantId);",
+          "Persisted roster import issue snapshot"
+        ]
+      },
+      {
+        name: "admin-notification-baseline-live-final-check",
+        tokens: [
+          "runAdminNotificationStatusUpdateWorkflow",
+          "const actor = validateOperationalStatusMutationActor(input.actor);",
+          "Admin notification baseline snapshot",
+          "input.dependencies.assertTenantScoped(actor, notification.tenantId);",
+          "Admin notification live snapshot",
+          "input.dependencies.assertTenantScoped(actor, liveNotification.tenantId);",
+          "Persisted admin notification snapshot"
+        ]
+      }
+    ]
+  },
+  {
     file: "server/enterprise/enterpriseInvitationAcceptance.ts",
     title: "Invitation workflows re-authorize tenant, invitation, subject, and session ownership",
     checks: [

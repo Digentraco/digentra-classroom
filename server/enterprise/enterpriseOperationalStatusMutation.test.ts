@@ -101,6 +101,15 @@ function auditEntry(
   };
 }
 
+function stateFile(snapshotOverrides: Partial<EnterpriseSnapshot> = {}): EnterpriseStateFile {
+  return {
+    auditLog: [],
+    schemaVersion: 1,
+    snapshot: snapshot(snapshotOverrides),
+    updatedAt: now
+  };
+}
+
 describe("enterprise operational status mutation", () => {
   beforeEach(() => {
     vi.useFakeTimers();
@@ -391,6 +400,183 @@ describe("enterprise operational status mutation", () => {
     expect(updateState).not.toHaveBeenCalled();
   });
 
+  it("rejects malformed operational status actors before roster issue state access", async () => {
+    const loadState = vi.fn(async (): Promise<EnterpriseStateFile> => {
+      throw new Error("loadState should not run for invalid operational status actor.");
+    });
+    const updateState = vi.fn(async (): Promise<EnterpriseStateFile> => {
+      throw new Error("updateState should not run for invalid operational status actor.");
+    });
+    const createAuditLogEntry = vi.fn(() => {
+      throw new Error("createAuditLogEntry should not run for invalid operational status actor.");
+    });
+
+    await expect(
+      runRosterImportIssueStatusUpdateWorkflow({
+        actor: {
+          id: "../admin_unit",
+          name: "",
+          tenantId: "tenant_unit"
+        } as OperationalStatusMutationActor,
+        dependencies: {
+          assertTenantScoped: () => undefined,
+          createAuditLogEntry,
+          loadState,
+          updateState
+        },
+        request: {
+          id: "issue_unit",
+          status: "resolved"
+        }
+      })
+    ).rejects.toMatchObject({
+      message: expect.stringContaining("Enterprise operational status actor is invalid"),
+      status: 400
+    });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
+  });
+
+  it("rejects cross-tenant roster import issue base snapshots before state access", async () => {
+    const baseSnapshot = snapshot({
+      tenant: {
+        ...enterpriseSnapshot.tenant,
+        id: "tenant_escape"
+      }
+    });
+    const assertTenantScoped = vi.fn();
+    const loadState = vi.fn(async (): Promise<EnterpriseStateFile> => {
+      throw new Error("loadState should not run for cross-tenant roster issue base.");
+    });
+    const updateState = vi.fn(async (): Promise<EnterpriseStateFile> => {
+      throw new Error("updateState should not run for cross-tenant roster issue base.");
+    });
+    const createAuditLogEntry = vi.fn(() => {
+      throw new Error("createAuditLogEntry should not run for cross-tenant roster issue base.");
+    });
+
+    await expect(
+      runRosterImportIssueStatusUpdateWorkflow({
+        actor: actor(),
+        baseSnapshot,
+        dependencies: {
+          assertTenantScoped,
+          createAuditLogEntry,
+          loadState,
+          updateState
+        },
+        request: {
+          id: "issue_unit",
+          status: "resolved"
+        }
+      })
+    ).rejects.toMatchObject({
+      message: "Roster import issue base snapshot is not scoped to the acting tenant.",
+      status: 403
+    });
+
+    expect(assertTenantScoped).not.toHaveBeenCalled();
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
+  });
+
+  it("rejects cross-tenant persisted production roster import issue snapshots", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const baseSnapshot = snapshot({
+      rosterImportIssueQueue: [rosterIssue({ id: "issue_base" })]
+    });
+    const loadState = vi.fn(async (): Promise<EnterpriseStateFile> => {
+      throw new Error("production roster import issue update must not load JSON state");
+    });
+    const updateState = vi.fn(async (): Promise<EnterpriseStateFile> => {
+      throw new Error("production roster import issue update must not write JSON state");
+    });
+    const persistRosterImportIssueStatusUpdateToPostgres = vi.fn(
+      async ({ snapshot }: { auditLog: AuditLogEntry[]; snapshot: EnterpriseSnapshot }) => ({
+        ...snapshot,
+        tenant: {
+          ...snapshot.tenant,
+          id: "tenant_escape"
+        }
+      })
+    );
+
+    await expect(
+      runRosterImportIssueStatusUpdateWorkflow({
+        actor: actor(),
+        baseSnapshot,
+        dependencies: {
+          assertTenantScoped: (scopedActor, tenantId) => {
+            expect(tenantId).toBe(scopedActor.tenantId);
+          },
+          createAuditLogEntry: auditEntry,
+          loadState,
+          persistRosterImportIssueStatusUpdateToPostgres,
+          updateState
+        },
+        request: {
+          id: "issue_base",
+          resolutionNote: "Resolved through production queue.",
+          status: "resolved"
+        }
+      })
+    ).rejects.toMatchObject({
+      message: "Persisted roster import issue snapshot is not scoped to the acting tenant.",
+      status: 403
+    });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(persistRosterImportIssueStatusUpdateToPostgres).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects cross-tenant roster import issue live state before audit or persistence", async () => {
+    let state = stateFile();
+    const createAuditLogEntry = vi.fn(() => {
+      throw new Error("createAuditLogEntry should not run for cross-tenant roster issue live state.");
+    });
+
+    await expect(
+      runRosterImportIssueStatusUpdateWorkflow({
+        actor: actor(),
+        dependencies: {
+          assertTenantScoped: () => undefined,
+          createAuditLogEntry,
+          loadState: async () => state,
+          updateState: async (mutator) => {
+            state = {
+              ...state,
+              snapshot: {
+                ...state.snapshot,
+                tenant: {
+                  ...state.snapshot.tenant,
+                  id: "tenant_escape"
+                }
+              }
+            };
+            state = mutator(state);
+            return state;
+          }
+        },
+        request: {
+          id: "issue_unit",
+          resolutionNote: "Resolved duplicate.",
+          status: "resolved"
+        }
+      })
+    ).rejects.toMatchObject({
+      message: "Roster import issue live snapshot is not scoped to the acting tenant.",
+      status: 403
+    });
+
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
+  });
+
   it("audits live admin notification metadata during status writes", async () => {
     let state: EnterpriseStateFile = {
       auditLog: [],
@@ -628,5 +814,180 @@ describe("enterprise operational status mutation", () => {
 
     expect(loadState).not.toHaveBeenCalled();
     expect(updateState).not.toHaveBeenCalled();
+  });
+
+  it("rejects malformed operational status actors before admin notification state access", async () => {
+    const loadState = vi.fn(async (): Promise<EnterpriseStateFile> => {
+      throw new Error("loadState should not run for invalid admin notification actor.");
+    });
+    const updateState = vi.fn(async (): Promise<EnterpriseStateFile> => {
+      throw new Error("updateState should not run for invalid admin notification actor.");
+    });
+    const createAuditLogEntry = vi.fn(() => {
+      throw new Error("createAuditLogEntry should not run for invalid admin notification actor.");
+    });
+
+    await expect(
+      runAdminNotificationStatusUpdateWorkflow({
+        actor: {
+          id: "../admin_unit",
+          name: "",
+          tenantId: "tenant_unit"
+        } as OperationalStatusMutationActor,
+        dependencies: {
+          assertTenantScoped: () => undefined,
+          createAuditLogEntry,
+          loadState,
+          updateState
+        },
+        request: {
+          id: "notification_unit",
+          status: "read"
+        }
+      })
+    ).rejects.toMatchObject({
+      message: expect.stringContaining("Enterprise operational status actor is invalid"),
+      status: 400
+    });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
+  });
+
+  it("rejects cross-tenant admin notification base snapshots before state access", async () => {
+    const baseSnapshot = snapshot({
+      tenant: {
+        ...enterpriseSnapshot.tenant,
+        id: "tenant_escape"
+      }
+    });
+    const assertTenantScoped = vi.fn();
+    const loadState = vi.fn(async (): Promise<EnterpriseStateFile> => {
+      throw new Error("loadState should not run for cross-tenant admin notification base.");
+    });
+    const updateState = vi.fn(async (): Promise<EnterpriseStateFile> => {
+      throw new Error("updateState should not run for cross-tenant admin notification base.");
+    });
+    const createAuditLogEntry = vi.fn(() => {
+      throw new Error("createAuditLogEntry should not run for cross-tenant admin notification base.");
+    });
+
+    await expect(
+      runAdminNotificationStatusUpdateWorkflow({
+        actor: actor(),
+        baseSnapshot,
+        dependencies: {
+          assertTenantScoped,
+          createAuditLogEntry,
+          loadState,
+          updateState
+        },
+        request: {
+          id: "notification_unit",
+          status: "read"
+        }
+      })
+    ).rejects.toMatchObject({
+      message: "Admin notification base snapshot is not scoped to the acting tenant.",
+      status: 403
+    });
+
+    expect(assertTenantScoped).not.toHaveBeenCalled();
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
+  });
+
+  it("rejects cross-tenant persisted production admin notification snapshots", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const baseSnapshot = snapshot({
+      adminNotifications: [notification({ id: "notification_base" })]
+    });
+    const loadState = vi.fn(async (): Promise<EnterpriseStateFile> => {
+      throw new Error("production admin notification update must not load JSON state");
+    });
+    const updateState = vi.fn(async (): Promise<EnterpriseStateFile> => {
+      throw new Error("production admin notification update must not write JSON state");
+    });
+    const persistAdminNotificationStatusUpdateToPostgres = vi.fn(
+      async ({ snapshot }: { auditLog: AuditLogEntry[]; snapshot: EnterpriseSnapshot }) => ({
+        ...snapshot,
+        tenant: {
+          ...snapshot.tenant,
+          id: "tenant_escape"
+        }
+      })
+    );
+
+    await expect(
+      runAdminNotificationStatusUpdateWorkflow({
+        actor: actor(),
+        baseSnapshot,
+        dependencies: {
+          assertTenantScoped: (scopedActor, tenantId) => {
+            expect(tenantId).toBe(scopedActor.tenantId);
+          },
+          createAuditLogEntry: auditEntry,
+          loadState,
+          persistAdminNotificationStatusUpdateToPostgres,
+          updateState
+        },
+        request: {
+          id: "notification_base",
+          status: "read"
+        }
+      })
+    ).rejects.toMatchObject({
+      message: "Persisted admin notification snapshot is not scoped to the acting tenant.",
+      status: 403
+    });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(persistAdminNotificationStatusUpdateToPostgres).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects cross-tenant admin notification live state before audit or persistence", async () => {
+    let state = stateFile();
+    const createAuditLogEntry = vi.fn(() => {
+      throw new Error("createAuditLogEntry should not run for cross-tenant admin notification live state.");
+    });
+
+    await expect(
+      runAdminNotificationStatusUpdateWorkflow({
+        actor: actor(),
+        dependencies: {
+          assertTenantScoped: () => undefined,
+          createAuditLogEntry,
+          loadState: async () => state,
+          updateState: async (mutator) => {
+            state = {
+              ...state,
+              snapshot: {
+                ...state.snapshot,
+                tenant: {
+                  ...state.snapshot.tenant,
+                  id: "tenant_escape"
+                }
+              }
+            };
+            state = mutator(state);
+            return state;
+          }
+        },
+        request: {
+          id: "notification_unit",
+          status: "read"
+        }
+      })
+    ).rejects.toMatchObject({
+      message: "Admin notification live snapshot is not scoped to the acting tenant.",
+      status: 403
+    });
+
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
   });
 });
