@@ -36,7 +36,12 @@ const staticDatabaseContractEnv = {
   DB_MIGRATION_STATEMENT_TIMEOUT_MS: "",
   DB_POOL_MAX: "",
   DB_STATEMENT_TIMEOUT_MS: "",
+  ENTERPRISE_STATE_BACKEND: "file",
   REQUIRE_DB_ROLE_DRILL: ""
+};
+
+const staticRuntimeContractEnv = {
+  ENTERPRISE_STATE_BACKEND: "file"
 };
 
 const baseChecks = [
@@ -296,6 +301,7 @@ const baseChecks = [
   },
   {
     command: ["run", "verify:enterprise-production-config"],
+    env: staticRuntimeContractEnv,
     name: "enterprise-production-config",
     required: true,
     title: "Enterprise production configuration contract"

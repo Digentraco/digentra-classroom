@@ -8197,6 +8197,8 @@ const sourceContracts = [
           "verify:enterprise-database-promotion-evidence",
           "enterprise-db",
           "staticDatabaseContractEnv",
+          "ENTERPRISE_STATE_BACKEND: \"file\"",
+          "staticRuntimeContractEnv",
           "Enterprise database readiness static contract",
           "const promotionEvidenceCheck",
           "buildDatabasePromotionEligibility",
