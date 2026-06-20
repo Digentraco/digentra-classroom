@@ -11,6 +11,12 @@ import { EnterpriseRepositoryError } from "./enterpriseErrors";
 const tenantAdminObject = <Shape extends z.ZodRawShape>(shape: Shape) =>
   z.object(shape).strict();
 
+export interface TenantAdminActorContext {
+  id: string;
+  name: string;
+  tenantId: string;
+}
+
 const tenantAdminIdSchema = z
   .string()
   .trim()
@@ -47,6 +53,12 @@ const subjectSchema = z.enum([
 
 const organizationUnitTypeSchema = z.enum(["district", "school", "department"]);
 const organizationUnitStatusSchema = z.enum(["implementation", "active", "paused", "archived"]);
+
+const tenantAdminActorBoundarySchema = z.object({
+  id: tenantAdminIdSchema,
+  name: tenantAdminTextSchema.min(1).max(160),
+  tenantId: tenantAdminIdSchema
+}).passthrough();
 
 const emailDomainSchema = z
   .string()
@@ -113,6 +125,17 @@ function parseTenantAdminInput<Output>(
   }
 
   return result.data;
+}
+
+export function validateTenantAdminActor(
+  value: unknown,
+  errorPrefix = "Enterprise tenant admin actor is invalid"
+): TenantAdminActorContext {
+  return parseTenantAdminInput(
+    tenantAdminActorBoundarySchema,
+    value,
+    errorPrefix
+  );
 }
 
 export function validateCreateTeacherSeatInput(value: unknown): CreateTeacherSeatInput {

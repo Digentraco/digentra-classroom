@@ -15,7 +15,10 @@ import {
 } from "./enterpriseRuntimeBackend";
 import { normalizeStaffRoles } from "./enterpriseStaffRoleNormalization";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
-import { validateCreateTeacherSeatInput } from "./enterpriseTenantAdminValidation";
+import {
+  validateCreateTeacherSeatInput,
+  validateTenantAdminActor
+} from "./enterpriseTenantAdminValidation";
 
 export interface TeacherSeatMutationActor {
   id: string;
@@ -155,6 +158,49 @@ function assertTeacherSeatPersistenceAuthority(input: {
   return true;
 }
 
+function validateTeacherSeatMutationActor<Actor extends TeacherSeatMutationActor>(
+  actor: Actor
+): Actor {
+  const validatedActor = validateTenantAdminActor(
+    actor,
+    "Enterprise teacher seat actor is invalid"
+  );
+
+  return {
+    ...actor,
+    id: validatedActor.id,
+    name: validatedActor.name,
+    tenantId: validatedActor.tenantId
+  };
+}
+
+function assertTeacherSeatSnapshotTenantScoped(input: {
+  actor: TeacherSeatMutationActor;
+  label: string;
+  snapshot: EnterpriseSnapshot;
+}): void {
+  if (input.snapshot.tenant.id !== input.actor.tenantId) {
+    throw new EnterpriseRepositoryError(
+      403,
+      `${input.label} is not scoped to the acting tenant.`
+    );
+  }
+}
+
+function assertTeacherSeatRecordTenantScoped(input: {
+  actor: TeacherSeatMutationActor;
+  label: string;
+  teacher: TeacherSeat;
+  tenantId: string;
+}): void {
+  if ((input.teacher.tenantId ?? input.tenantId) !== input.actor.tenantId) {
+    throw new EnterpriseRepositoryError(
+      403,
+      `${input.label} is not scoped to the acting tenant.`
+    );
+  }
+}
+
 export async function runTeacherSeatInvitationWorkflow<
   Actor extends TeacherSeatMutationActor
 >(input: {
@@ -164,15 +210,32 @@ export async function runTeacherSeatInvitationWorkflow<
   request: CreateTeacherSeatInput;
 }): Promise<EnterpriseSnapshot> {
   const request = validateCreateTeacherSeatInput(input.request);
+  const actor = validateTeacherSeatMutationActor(input.actor);
   const usePostgresAuthoritativePersistence = assertTeacherSeatPersistenceAuthority({
     baseSnapshot: input.baseSnapshot,
     persistTeacherSeatInvitationToPostgres:
       input.dependencies.persistTeacherSeatInvitationToPostgres
   });
+
+  if (input.baseSnapshot) {
+    assertTeacherSeatSnapshotTenantScoped({
+      actor,
+      label: "Teacher seat base snapshot",
+      snapshot: input.baseSnapshot
+    });
+  }
+
   const currentState = usePostgresAuthoritativePersistence
     ? undefined
     : await input.dependencies.loadState();
   const baselineSnapshot = input.baseSnapshot ?? currentState!.snapshot;
+
+  assertTeacherSeatSnapshotTenantScoped({
+    actor,
+    label: "Teacher seat baseline snapshot",
+    snapshot: baselineSnapshot
+  });
+
   assertTeacherEmailAvailable(baselineSnapshot, request.email);
 
   const organizationUnitId = input.dependencies.resolveOrganizationUnitId(
@@ -182,7 +245,7 @@ export async function runTeacherSeatInvitationWorkflow<
 
   await input.dependencies.assertStaffSeatCapacity(
     baselineSnapshot,
-    input.actor,
+    actor,
     1,
     organizationUnitId
   );
@@ -196,11 +259,11 @@ export async function runTeacherSeatInvitationWorkflow<
       id: input.dependencies.teacherSeatIdFactory?.() ?? defaultTeacherSeatId(),
       organizationUnitId,
       request,
-      tenantId: input.actor.tenantId
+      tenantId: actor.tenantId
     });
     const auditLog = [
       input.dependencies.createAuditLogEntry(
-        input.actor,
+        actor,
         "teacher.invited",
         "teacher",
         teacher.id,
@@ -227,6 +290,18 @@ export async function runTeacherSeatInvitationWorkflow<
       throw new EnterpriseRepositoryError(500, "Teacher seat invitation was not persisted.");
     }
 
+    assertTeacherSeatSnapshotTenantScoped({
+      actor,
+      label: "Persisted teacher seat snapshot",
+      snapshot: persistedSnapshot
+    });
+    assertTeacherSeatRecordTenantScoped({
+      actor,
+      label: "Persisted teacher seat invitation",
+      teacher: persistedTeacher,
+      tenantId: persistedSnapshot.tenant.id
+    });
+
     return persistedSnapshot;
   }
 
@@ -242,6 +317,12 @@ export async function runTeacherSeatInvitationWorkflow<
           user: input.baseSnapshot.user
         }
       : stateToUpdate.snapshot;
+
+    assertTeacherSeatSnapshotTenantScoped({
+      actor,
+      label: "Teacher seat live snapshot",
+      snapshot: liveSnapshot
+    });
 
     assertTeacherEmailAvailable(liveSnapshot, request.email);
 
@@ -259,7 +340,7 @@ export async function runTeacherSeatInvitationWorkflow<
       id: input.dependencies.teacherSeatIdFactory?.() ?? defaultTeacherSeatId(),
       organizationUnitId: liveOrganizationUnitId,
       request,
-      tenantId: input.actor.tenantId
+      tenantId: actor.tenantId
     });
 
     return {
@@ -270,7 +351,7 @@ export async function runTeacherSeatInvitationWorkflow<
       },
       auditLog: [
         input.dependencies.createAuditLogEntry(
-          input.actor,
+          actor,
           "teacher.invited",
           "teacher",
           teacher.id,

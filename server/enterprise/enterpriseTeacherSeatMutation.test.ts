@@ -121,6 +121,7 @@ describe("enterprise teacher seat mutation", () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    vi.unstubAllEnvs();
   });
 
   it("builds normalized invited teacher seats and audit metadata", () => {
@@ -247,6 +248,94 @@ describe("enterprise teacher seat mutation", () => {
     expect(createAuditLogEntry).not.toHaveBeenCalled();
   });
 
+  it("rejects malformed teacher invite actors before state access", async () => {
+    const state: EnterpriseStateFile = {
+      auditLog: [],
+      schemaVersion: 1,
+      snapshot: snapshot(),
+      updatedAt: now
+    };
+    const loadState = vi.fn(async () => state);
+    const updateState = vi.fn(async (mutator: (stateToUpdate: EnterpriseStateFile) => EnterpriseStateFile) =>
+      mutator(state)
+    );
+    const assertStaffSeatCapacity = vi.fn(async () => undefined);
+    const createAuditLogEntry = vi.fn();
+
+    await expect(
+      runTeacherSeatInvitationWorkflow({
+        actor: {
+          id: "admin_unit",
+          name: "Admin\u0000Unit",
+          tenantId: "tenant_unit"
+        },
+        dependencies: {
+          assertStaffSeatCapacity,
+          createAuditLogEntry,
+          loadState,
+          resolveOrganizationUnitId,
+          teacherSeatIdFactory: () => "teacher_invalid_actor",
+          updateState
+        },
+        request: request()
+      })
+    ).rejects.toMatchObject({
+      message: expect.stringContaining("Enterprise teacher seat actor is invalid"),
+      status: 400
+    });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(assertStaffSeatCapacity).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
+  });
+
+  it("rejects cross-tenant base snapshots before teacher invite state access", async () => {
+    const state: EnterpriseStateFile = {
+      auditLog: [],
+      schemaVersion: 1,
+      snapshot: snapshot(),
+      updatedAt: now
+    };
+    const loadState = vi.fn(async () => state);
+    const updateState = vi.fn(async (mutator: (stateToUpdate: EnterpriseStateFile) => EnterpriseStateFile) =>
+      mutator(state)
+    );
+    const assertStaffSeatCapacity = vi.fn(async () => undefined);
+    const createAuditLogEntry = vi.fn();
+
+    await expect(
+      runTeacherSeatInvitationWorkflow({
+        actor: actor(),
+        baseSnapshot: snapshot({
+          tenant: {
+            ...enterpriseSnapshot.tenant,
+            id: "tenant_other",
+            name: "Other Tenant",
+            seatLimit: 10
+          }
+        }),
+        dependencies: {
+          assertStaffSeatCapacity,
+          createAuditLogEntry,
+          loadState,
+          resolveOrganizationUnitId,
+          teacherSeatIdFactory: () => "teacher_cross_tenant",
+          updateState
+        },
+        request: request()
+      })
+    ).rejects.toMatchObject({
+      message: "Teacher seat base snapshot is not scoped to the acting tenant.",
+      status: 403
+    });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(assertStaffSeatCapacity).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
+  });
+
   it("uses authoritative base snapshot when file state is stale during teacher invites", async () => {
     let state: EnterpriseStateFile = {
       auditLog: [],
@@ -286,6 +375,108 @@ describe("enterprise teacher seat mutation", () => {
       action: "teacher.invited",
       entityId: "teacher_authoritative"
     });
+  });
+
+  it("rejects cross-tenant live snapshots before teacher invite audit persistence", async () => {
+    let state: EnterpriseStateFile = {
+      auditLog: [],
+      schemaVersion: 1,
+      snapshot: snapshot(),
+      updatedAt: now
+    };
+    let firstWrite = true;
+    const assertStaffSeatCapacity = vi.fn(async () => undefined);
+    const createAuditLogEntry = vi.fn(auditEntry);
+
+    await expect(
+      runTeacherSeatInvitationWorkflow({
+        actor: actor(),
+        dependencies: {
+          assertStaffSeatCapacity,
+          createAuditLogEntry,
+          loadState: async () => state,
+          resolveOrganizationUnitId,
+          teacherSeatIdFactory: () => "teacher_cross_live",
+          updateState: async (mutator) => {
+            if (firstWrite) {
+              firstWrite = false;
+              state = {
+                ...state,
+                snapshot: snapshot({
+                  tenant: {
+                    ...enterpriseSnapshot.tenant,
+                    id: "tenant_other",
+                    name: "Other Tenant",
+                    seatLimit: 10
+                  }
+                })
+              };
+            }
+
+            state = mutator(state);
+            return state;
+          }
+        },
+        request: request()
+      })
+    ).rejects.toMatchObject({
+      message: "Teacher seat live snapshot is not scoped to the acting tenant.",
+      status: 403
+    });
+
+    expect(assertStaffSeatCapacity).toHaveBeenCalledTimes(1);
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
+    expect(state.auditLog).toHaveLength(0);
+  });
+
+  it("rejects cross-tenant persisted production teacher invite snapshots", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+    const baseSnapshot = snapshot();
+    const loadState = vi.fn(async () => {
+      throw new Error("Production teacher invites must not load JSON state.");
+    });
+    const updateState = vi.fn(async () => {
+      throw new Error("Production teacher invites must not mutate JSON state.");
+    });
+    const assertStaffSeatCapacity = vi.fn(async () => undefined);
+    const createAuditLogEntry = vi.fn(auditEntry);
+    const persistTeacherSeatInvitationToPostgres = vi.fn(async (input: {
+      auditLog: AuditLogEntry[];
+      snapshot: EnterpriseSnapshot;
+    }): Promise<EnterpriseSnapshot> => ({
+      ...input.snapshot,
+      tenant: {
+        ...input.snapshot.tenant,
+        id: "tenant_other"
+      }
+    }));
+
+    await expect(
+      runTeacherSeatInvitationWorkflow({
+        actor: actor(),
+        baseSnapshot,
+        dependencies: {
+          assertStaffSeatCapacity,
+          createAuditLogEntry,
+          loadState,
+          persistTeacherSeatInvitationToPostgres,
+          resolveOrganizationUnitId,
+          teacherSeatIdFactory: () => "teacher_cross_persisted",
+          updateState
+        },
+        request: request()
+      })
+    ).rejects.toMatchObject({
+      message: "Persisted teacher seat snapshot is not scoped to the acting tenant.",
+      status: 403
+    });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(assertStaffSeatCapacity).toHaveBeenCalledTimes(1);
+    expect(createAuditLogEntry).toHaveBeenCalledTimes(1);
+    expect(persistTeacherSeatInvitationToPostgres).toHaveBeenCalledTimes(1);
   });
 
   it("rejects invite writes when a duplicate teacher appears in live state", async () => {

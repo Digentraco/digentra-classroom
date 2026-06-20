@@ -3319,6 +3319,8 @@ const sourceContracts = [
           "validateCreateStudentInput",
           "validateCreateOrganizationUnitInput",
           "validateUpdateOrganizationUnitInput",
+          "validateTenantAdminActor",
+          "Enterprise tenant admin actor is invalid",
           "Enterprise teacher seat creation input is invalid",
           "Enterprise classroom creation input is invalid",
           "Enterprise student account creation input is invalid",
@@ -3331,12 +3333,22 @@ const sourceContracts = [
   },
   {
     file: "server/enterprise/enterpriseTeacherSeatMutation.ts",
-    title: "Teacher seat workflow uses validated tenant-admin request input",
+    title: "Teacher seat workflow uses validated tenant-admin actor/request input and tenant authority",
     checks: [
       {
         name: "teacher-seat-validation-before-state-access",
         tokens: [
           "const request = validateCreateTeacherSeatInput(input.request);",
+          "const actor = validateTeacherSeatMutationActor(input.actor);",
+          "function validateTeacherSeatMutationActor",
+          "Enterprise teacher seat actor is invalid",
+          "function assertTeacherSeatSnapshotTenantScoped",
+          "function assertTeacherSeatRecordTenantScoped",
+          "Teacher seat base snapshot",
+          "Teacher seat baseline snapshot",
+          "Teacher seat live snapshot",
+          "Persisted teacher seat snapshot",
+          "Persisted teacher seat invitation",
           "persistTeacherSeatInvitationToPostgres?: (input: {",
           "function shouldUsePostgresAuthoritativeTeacherSeatPersistence",
           "function assertTeacherSeatPersistenceAuthority",
@@ -3345,6 +3357,8 @@ const sourceContracts = [
           "const currentState = usePostgresAuthoritativePersistence",
           "assertTeacherEmailAvailable(baselineSnapshot, request.email);",
           "await input.dependencies.persistTeacherSeatInvitationToPostgres!({",
+          "assertTeacherSeatSnapshotTenantScoped({",
+          "assertTeacherSeatRecordTenantScoped({",
           "teacherInvitedAuditMetadata({",
           "request,"
         ]
@@ -3426,7 +3440,15 @@ const sourceContracts = [
         name: "teacher-seat-validation-tests",
         tokens: [
           "rejects malformed teacher invite input before state access",
+          "rejects malformed teacher invite actors before state access",
+          "rejects cross-tenant base snapshots before teacher invite state access",
+          "rejects cross-tenant live snapshots before teacher invite audit persistence",
+          "rejects cross-tenant persisted production teacher invite snapshots",
           "loadState should not run for invalid teacher invite input",
+          "Enterprise teacher seat actor is invalid",
+          "Teacher seat base snapshot is not scoped to the acting tenant.",
+          "Teacher seat live snapshot is not scoped to the acting tenant.",
+          "Persisted teacher seat snapshot is not scoped to the acting tenant.",
           "expect(loadState).not.toHaveBeenCalled()",
           "expect(updateState).not.toHaveBeenCalled()"
         ]
