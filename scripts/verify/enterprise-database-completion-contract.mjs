@@ -7897,6 +7897,101 @@ function missingTokens(contents, tokens) {
   return tokens.filter((token) => !contents.includes(token));
 }
 
+function findUnscopedPostgresReadModelRelationshipJoins(contents) {
+  const lines = contents.split("\n");
+  const currentRelationshipTables = new Set([
+    "enterprise_assignments",
+    "enterprise_organization_units",
+    "enterprise_resources",
+    "enterprise_users"
+  ]);
+  const violations = [];
+
+  for (let index = 0; index < lines.length; index += 1) {
+    const match = lines[index].match(/^\s*LEFT JOIN\s+(enterprise_[a-z_]+)\s+([a-z_]+)?/u);
+
+    if (!match || !currentRelationshipTables.has(match[1])) {
+      continue;
+    }
+
+    const snippetLines = [];
+
+    for (let scan = index; scan < Math.min(lines.length, index + 10); scan += 1) {
+      if (
+        scan > index &&
+        /^\s*(LEFT JOIN|WHERE|GROUP BY|ORDER BY|LIMIT|`,|`)/u.test(lines[scan])
+      ) {
+        break;
+      }
+
+      snippetLines.push(lines[scan]);
+    }
+
+    const snippet = snippetLines.join("\n");
+    const historicalActorJoin =
+      match[1] === "enterprise_users" &&
+      (
+        snippet.includes("decisions.actor_user_id") ||
+        snippet.includes("audit.actor_user_id")
+      );
+    const hasTenantScope = /\.tenant_id\s*=|tenant_id\s*=/u.test(snippet);
+    const hasSoftDeleteScope = /deleted_at\s+IS\s+NULL/iu.test(snippet);
+
+    if (!hasTenantScope || (!historicalActorJoin && !hasSoftDeleteScope)) {
+      violations.push({
+        alias: match[2] ?? match[1],
+        hasSoftDeleteScope,
+        hasTenantScope,
+        historicalActorJoin,
+        line: index + 1,
+        snippet: snippet.trim().replace(/\s+/gu, " "),
+        table: match[1]
+      });
+    }
+  }
+
+  return violations;
+}
+
+function findUnscopedPostgresReadModelTenantJoins(contents) {
+  const lines = contents.split("\n");
+  const violations = [];
+
+  for (let index = 0; index < lines.length; index += 1) {
+    const match = lines[index].match(/^\s*LEFT JOIN\s+enterprise_tenants\s+([a-z_]+)?/u);
+
+    if (!match) {
+      continue;
+    }
+
+    const snippetLines = [];
+
+    for (let scan = index; scan < Math.min(lines.length, index + 8); scan += 1) {
+      if (
+        scan > index &&
+        /^\s*(LEFT JOIN|WHERE|GROUP BY|ORDER BY|LIMIT|`,|`)/u.test(lines[scan])
+      ) {
+        break;
+      }
+
+      snippetLines.push(lines[scan]);
+    }
+
+    const snippet = snippetLines.join("\n");
+
+    if (!/deleted_at\s+IS\s+NULL/iu.test(snippet)) {
+      violations.push({
+        alias: match[1] ?? "enterprise_tenants",
+        line: index + 1,
+        snippet: snippet.trim().replace(/\s+/gu, " "),
+        table: "enterprise_tenants"
+      });
+    }
+  }
+
+  return violations;
+}
+
 function pushResult(results, name, title, passed, details = {}) {
   results.push({
     details,
@@ -7996,6 +8091,32 @@ async function main() {
         forbiddenTokens: check.forbiddenTokens ?? [],
         requiredTokens: check.tokens
       });
+    }
+
+    if (contract.file === "server/enterprise/enterprisePostgresReadModels.ts") {
+      const relationshipJoinViolations = findUnscopedPostgresReadModelRelationshipJoins(contents);
+      const tenantJoinViolations = findUnscopedPostgresReadModelTenantJoins(contents);
+
+      pushResult(
+        results,
+        "postgres-read-model-current-relationship-joins-scoped",
+        `${contract.title}: current relationship joins are tenant and lifecycle scoped`,
+        relationshipJoinViolations.length === 0,
+        {
+          allowedHistoricalActorJoinException:
+            "policy-decision and audit actor joins must stay tenant-scoped historical evidence; current relationship joins must also require deleted_at IS NULL.",
+          violations: relationshipJoinViolations
+        }
+      );
+      pushResult(
+        results,
+        "postgres-read-model-tenant-joins-lifecycle-scoped",
+        `${contract.title}: tenant joins are lifecycle scoped`,
+        tenantJoinViolations.length === 0,
+        {
+          violations: tenantJoinViolations
+        }
+      );
     }
   }
 

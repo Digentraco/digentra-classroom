@@ -113,6 +113,7 @@ context compaction.
 | M30 | Closed | PostgreSQL submission hydration could preserve deleted relationship authority | Tightened student-submission read-model hydration so assignment, student, and reviewer joins require same-tenant, non-deleted current rows. Submissions linked to deleted, missing, or cross-tenant assignments/users now lack joined relationship authority and fail closed through existing submission assignment/student/reviewer authority checks. |
 | M31 | Closed | PostgreSQL assignment hydration could preserve deleted relationship authority | Tightened assignment read-model hydration so resource, creator, and organization-unit joins require same-tenant, non-deleted current rows. Assignments linked to deleted, missing, or cross-tenant resources/users/org units now lack joined relationship authority and fail closed through existing assignment resource and organization-unit authority checks. |
 | M32 | Closed | PostgreSQL organization and actor hydration could preserve cross-tenant or deleted relationship authority | Tightened remaining read-model organization and actor joins so current organization/lifecycle relationships require same-tenant, non-deleted rows, while append-only policy/audit actor labels stay same-tenant historical evidence and cannot cross tenant boundaries. |
+| M33 | Closed | PostgreSQL read-model relationship join scope could regress silently | Added parser-backed database-completion and focused unit coverage so new current relationship `LEFT JOIN`s in PostgreSQL read models fail release verification unless they are tenant-scoped and lifecycle-scoped; same-tenant policy/audit actor joins remain the only historical evidence exception. |
 
 ## Work Log
 
@@ -4894,6 +4895,25 @@ context compaction.
   server/enterprise/enterprisePostgresReadModels.test.ts --reporter=dot`
   passed 173/173; `npm run verify:enterprise-database-completion` passed
   758/758 and includes the organization/actor relationship authority invariant;
+  `npm run verify:enterprise-security-baseline` passed 96/96; `npm run
+  verify:enterprise-continuity-ledger` passed 6/6; `npm run typecheck`,
+  `npm run lint`, and `git diff --check` passed; `npm run smoke:enterprise`
+  passed 45/45; and the helper-backed PostgreSQL production readiness gate with
+  audit passed 62/62, zero skipped checks, and database promotion eligibility
+  approved.
+
+- 2026-06-20: Added parser-backed PostgreSQL read-model join-scope gate.
+  `verify:enterprise-database-completion` now parses
+  `enterprisePostgresReadModels.ts` and fails release verification when a new
+  current relationship `LEFT JOIN` against users, resources, assignments, or
+  organization units lacks tenant scoping or lifecycle scoping. The only
+  allowed soft-delete exception is same-tenant policy/audit actor historical
+  evidence, preserving append-only audit readability after deprovisioning while
+  still blocking cross-tenant actor labels. Focused unit coverage now runs the
+  same invariant over the read model source. Verification: `npm exec -- vitest
+  run server/enterprise/enterprisePostgresReadModels.test.ts --reporter=dot`
+  passed 174/174; `npm run verify:enterprise-database-completion` passed
+  760/760 and includes parser-backed join-scope checks with zero violations;
   `npm run verify:enterprise-security-baseline` passed 96/96; `npm run
   verify:enterprise-continuity-ledger` passed 6/6; `npm run typecheck`,
   `npm run lint`, and `git diff --check` passed; `npm run smoke:enterprise`

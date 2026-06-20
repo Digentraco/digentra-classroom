@@ -1314,6 +1314,57 @@ describe("PostgreSQL roster hydration source authority", () => {
     expect(source).toContain("AND tenants.deleted_at IS NULL");
     expect(source).toContain("AND users.tenant_id = audit.tenant_id");
   });
+
+  it("keeps every current PostgreSQL relationship join tenant and lifecycle scoped", () => {
+    const source = readFileSync(
+      new URL("./enterprisePostgresReadModels.ts", import.meta.url),
+      "utf8"
+    );
+    const currentRelationshipTables = new Set([
+      "enterprise_assignments",
+      "enterprise_organization_units",
+      "enterprise_resources",
+      "enterprise_users"
+    ]);
+    const violations: string[] = [];
+    const lines = source.split("\n");
+
+    for (let index = 0; index < lines.length; index += 1) {
+      const match = lines[index].match(/^\s*LEFT JOIN\s+(enterprise_[a-z_]+)\s+([a-z_]+)?/u);
+
+      if (!match || !currentRelationshipTables.has(match[1])) {
+        continue;
+      }
+
+      const snippetLines: string[] = [];
+
+      for (let scan = index; scan < Math.min(lines.length, index + 10); scan += 1) {
+        if (
+          scan > index &&
+          /^\s*(LEFT JOIN|WHERE|GROUP BY|ORDER BY|LIMIT|`,|`)/u.test(lines[scan])
+        ) {
+          break;
+        }
+
+        snippetLines.push(lines[scan]);
+      }
+
+      const snippet = snippetLines.join("\n");
+      const historicalActorJoin = match[1] === "enterprise_users" &&
+        (
+          snippet.includes("decisions.actor_user_id") ||
+          snippet.includes("audit.actor_user_id")
+        );
+      const hasTenantScope = /\.tenant_id\s*=|tenant_id\s*=/u.test(snippet);
+      const hasSoftDeleteScope = /deleted_at\s+IS\s+NULL/iu.test(snippet);
+
+      if (!hasTenantScope || (!historicalActorJoin && !hasSoftDeleteScope)) {
+        violations.push(`${match[1]} ${match[2] ?? match[1]} at line ${index + 1}`);
+      }
+    }
+
+    expect(violations).toEqual([]);
+  });
 });
 
 describe("PostgreSQL session hydration source authority", () => {
