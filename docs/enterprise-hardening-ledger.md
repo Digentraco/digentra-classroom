@@ -5569,3 +5569,17 @@ context compaction.
   the existing 200/200 critical behavior tests plus 6 privacy test files with
   43/43 behavior tests passed; `npm run typecheck` passed; and `git diff --check`
   passed.
+
+- 2026-06-21: Moved production runtime configuration from static contract
+  evidence toward executable frontend, mobile, API, and backend behavior proof.
+  Commit `f783b2b` adds `production-config-runtime-behavior-tests` to `npm run
+  verify:enterprise-production-config`, so production config cannot pass unless
+  app runtime URL normalization, enterprise API HTTPS fail-closed transport,
+  backend runtime environment policy, process rate-limit spoofing defense,
+  PostgreSQL-authoritative state-store behavior, and signed-session
+  authorization regressions execute successfully. The generated
+  `work/enterprise-production-config-contract-report.json` records the Vitest
+  command, exit code, duration, selected test files, and output tail. Verification:
+  `npm run verify:enterprise-production-config` passed 73/73 and recorded 6
+  behavior test files with 65/65 tests passed; `npm run typecheck` passed; and
+  `git diff --check` passed.
