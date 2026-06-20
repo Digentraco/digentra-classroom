@@ -67,6 +67,7 @@ protocol before selecting the next enterprise slice:
 
 | Commit / slice | Area | Enterprise control added |
 | --- | --- | --- |
+| `1380f54` | Policy violation tenant authority | Validates policy violation status and policy readiness actors before state or child workflow access and rejects cross-tenant base, baseline, live, or persisted PostgreSQL status snapshots before violation lookup, policy persistence, audit writes, or success returns. |
 | `ab086d4` | Operational status tenant authority | Validates roster import issue and admin notification status actor id/name/tenant context and rejects cross-tenant base, baseline, live, or persisted PostgreSQL snapshots before record lookup, operational persistence, audit writes, or success returns. |
 | `72db952` | Compliance policy rule tenant authority | Validates compliance policy rule update actor id/name/tenant context and rejects cross-tenant base, baseline, live, or persisted PostgreSQL snapshots before rule lookup, policy persistence, audit writes, or success returns. |
 | `109da03` | Launch operations policy tenant authority | Validates launch operations policy actor id/name/tenant context and rejects cross-tenant base, baseline, live, or persisted PostgreSQL snapshots before policy persistence, audit writes, or success returns. |
