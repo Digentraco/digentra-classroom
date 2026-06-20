@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const localDefaults = {
@@ -13,7 +13,7 @@ const localDefaults = {
   LOCAL_POSTGRES_RESTORE_PASSWORD: "digentra_restore_local_password"
 };
 
-function parseEnvFile(filePath) {
+export function parseEnvFile(filePath) {
   const env = {};
   const contents = fs.readFileSync(filePath, "utf8");
 
@@ -58,12 +58,16 @@ function withPassword(value, key, password) {
   return parsed.toString();
 }
 
-function buildLocalPostgresEnv() {
-  const fileEnv = parseEnvFile(path.join(rootDir, ".env"));
+export function buildLocalPostgresEnv(inputEnv) {
+  const fileEnv = inputEnv ?? parseEnvFile(path.join(rootDir, ".env"));
   const env = {
     ...fileEnv,
-    ...process.env
+    ...(inputEnv ? {} : process.env)
   };
+
+  for (const key of Object.keys(localDefaults)) {
+    env[key] = env[key]?.trim() || localDefaults[key];
+  }
 
   env.ENTERPRISE_STATE_BACKEND = "postgres";
   env.DATABASE_URL = withPassword(
@@ -97,10 +101,6 @@ function buildLocalPostgresEnv() {
     requireValue(env, "LOCAL_POSTGRES_ADMIN_PASSWORD")
   );
 
-  env.DATABASE_BACKUP_ENCRYPTION_KEY =
-    env.DATABASE_BACKUP_ENCRYPTION_KEY?.trim() ||
-    localDefaults.DATABASE_BACKUP_ENCRYPTION_KEY;
-
   return env;
 }
 
@@ -117,18 +117,24 @@ function parseCommand(argv) {
   };
 }
 
-const { command, args } = parseCommand(process.argv.slice(2));
-const child = spawn(command, args, {
-  cwd: rootDir,
-  env: buildLocalPostgresEnv(),
-  stdio: "inherit"
-});
+function main() {
+  const { command, args } = parseCommand(process.argv.slice(2));
+  const child = spawn(command, args, {
+    cwd: rootDir,
+    env: buildLocalPostgresEnv(),
+    stdio: "inherit"
+  });
 
-child.on("exit", (code, signal) => {
-  if (signal) {
-    process.kill(process.pid, signal);
-    return;
-  }
+  child.on("exit", (code, signal) => {
+    if (signal) {
+      process.kill(process.pid, signal);
+      return;
+    }
 
-  process.exit(code ?? 1);
-});
+    process.exit(code ?? 1);
+  });
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+  main();
+}
