@@ -7,7 +7,12 @@ import type {
   UpdateTemplateGovernanceInput
 } from "../../src/features/enterprise/types";
 import { EnterpriseRepositoryError } from "./enterpriseErrors";
+import {
+  isEnterpriseProductionRuntime,
+  shouldUsePostgresEnterpriseState
+} from "./enterpriseRuntimeBackend";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
+import { validateUpdateTemplateGovernanceInput } from "./enterpriseTemplateValidation";
 
 export interface TemplateGovernanceActor {
   name: string;
@@ -49,6 +54,10 @@ export interface TemplateGovernanceWorkflowDependencies<
     metadata?: AuditLogEntry["metadata"]
   ) => AuditLogEntry;
   loadState: () => Promise<EnterpriseStateFile>;
+  persistTemplateGovernanceUpdateToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
   updateState: (
     mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
   ) => Promise<EnterpriseStateFile>;
@@ -174,6 +183,31 @@ export function applyTemplateGovernanceStatePatch(input: {
   };
 }
 
+function shouldUsePostgresAuthoritativeTemplateGovernancePersistence(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+function assertTemplateGovernancePersistenceAuthority(input: {
+  baseSnapshot?: EnterpriseSnapshot;
+  persistTemplateGovernanceUpdateToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
+}): boolean {
+  if (!shouldUsePostgresAuthoritativeTemplateGovernancePersistence()) {
+    return false;
+  }
+
+  if (!input.baseSnapshot || !input.persistTemplateGovernanceUpdateToPostgres) {
+    throw new EnterpriseRepositoryError(
+      503,
+      "PostgreSQL-authoritative template governance update requires a PostgreSQL-backed base snapshot and persistence dependency."
+    );
+  }
+
+  return true;
+}
+
 export async function runTemplateGovernanceUpdateWorkflow<
   Actor extends TemplateGovernanceWorkflowActor
 >(input: {
@@ -182,19 +216,64 @@ export async function runTemplateGovernanceUpdateWorkflow<
   dependencies: TemplateGovernanceWorkflowDependencies<Actor>;
   request: UpdateTemplateGovernanceInput;
 }): Promise<EnterpriseSnapshot> {
-  const currentState = await input.dependencies.loadState();
-  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
-  const template = findTemplateOrThrow(baselineSnapshot, input.request.id);
+  const request = validateUpdateTemplateGovernanceInput(input.request);
+  const usePostgresAuthoritativePersistence = assertTemplateGovernancePersistenceAuthority({
+    baseSnapshot: input.baseSnapshot,
+    persistTemplateGovernanceUpdateToPostgres:
+      input.dependencies.persistTemplateGovernanceUpdateToPostgres
+  });
+  const currentState = usePostgresAuthoritativePersistence
+    ? undefined
+    : await input.dependencies.loadState();
+  const baselineSnapshot = input.baseSnapshot ?? currentState!.snapshot;
+  const template = findTemplateOrThrow(baselineSnapshot, request.id);
 
   input.dependencies.assertTenantScoped(input.actor, template.tenantId);
-  buildTemplateGovernanceUpdatePlan({
+  const baselinePlan = buildTemplateGovernanceUpdatePlan({
     actor: input.actor,
     dependencies: input.dependencies,
     now: new Date().toISOString(),
-    request: input.request,
+    request,
     snapshot: baselineSnapshot,
     template
   });
+
+  if (usePostgresAuthoritativePersistence) {
+    const auditEntry = input.dependencies.createAuditLogEntry(
+      input.actor,
+      "template.governance.updated",
+      "template",
+      request.id,
+      baselinePlan.auditMetadata
+    );
+    const patchedState = applyTemplateGovernanceStatePatch({
+      auditEntry,
+      plan: baselinePlan,
+      request,
+      state: {
+        auditLog: [],
+        schemaVersion: 1,
+        snapshot: baselineSnapshot,
+        updatedAt: new Date().toISOString()
+      }
+    });
+    const persistedSnapshot =
+      await input.dependencies.persistTemplateGovernanceUpdateToPostgres!({
+        auditLog: [auditEntry],
+        snapshot: patchedState.snapshot
+      });
+    const persistedTemplate = persistedSnapshot.templates.find(
+      (item) => item.id === request.id
+    );
+
+    if (!persistedTemplate) {
+      throw new EnterpriseRepositoryError(500, "Template governance update was not persisted.");
+    }
+
+    input.dependencies.assertTenantScoped(input.actor, persistedTemplate.tenantId);
+
+    return persistedSnapshot;
+  }
 
   const state = await input.dependencies.updateState((stateToUpdate) => {
     const liveSnapshot = input.baseSnapshot
@@ -204,7 +283,7 @@ export async function runTemplateGovernanceUpdateWorkflow<
           templates: input.baseSnapshot.templates
         }
       : stateToUpdate.snapshot;
-    const liveTemplate = findTemplateOrThrow(liveSnapshot, input.request.id);
+    const liveTemplate = findTemplateOrThrow(liveSnapshot, request.id);
 
     input.dependencies.assertTenantScoped(input.actor, liveTemplate.tenantId);
 
@@ -212,7 +291,7 @@ export async function runTemplateGovernanceUpdateWorkflow<
       actor: input.actor,
       dependencies: input.dependencies,
       now: new Date().toISOString(),
-      request: input.request,
+      request,
       snapshot: liveSnapshot,
       template: liveTemplate
     });
@@ -222,11 +301,11 @@ export async function runTemplateGovernanceUpdateWorkflow<
         input.actor,
         "template.governance.updated",
         "template",
-        input.request.id,
+        request.id,
         plan.auditMetadata
       ),
       plan,
-      request: input.request,
+      request,
       state: {
         ...stateToUpdate,
         snapshot: liveSnapshot

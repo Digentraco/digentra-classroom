@@ -16,51 +16,290 @@ export {
 } from "./enterpriseTenantAccountPersistence";
 
 const runtimeEnterpriseSessionStorageKey = "digentra.enterprise.sessionId";
+const runtimeEnterpriseSessionTokenStorageKey = "digentra.enterprise.sessionToken";
 const runtimeEnterpriseActorStorageKey = "digentra.enterprise.actorId";
+const enterpriseSecureSessionKeychainService = "digentra.enterprise.session.v1";
+const enterpriseHeaderValuePattern = /^[A-Za-z0-9._~+:/=-]+$/;
+
+type EnterpriseSecureSessionStorageOptions = {
+  keychainAccessible?: string | number;
+  keychainService?: string;
+};
+
+type EnterpriseSecureSessionStorage = {
+  WHEN_UNLOCKED?: string | number;
+  WHEN_UNLOCKED_THIS_DEVICE_ONLY?: string | number;
+  deleteItemAsync: (key: string, options?: EnterpriseSecureSessionStorageOptions) => Promise<void>;
+  getItemAsync: (key: string, options?: EnterpriseSecureSessionStorageOptions) => Promise<string | null>;
+  isAvailableAsync?: () => Promise<boolean>;
+  setItemAsync: (
+    key: string,
+    value: string,
+    options?: EnterpriseSecureSessionStorageOptions
+  ) => Promise<void>;
+};
 
 type EnterpriseSessionBootstrap = () => Promise<string | undefined>;
 
 let runtimeEnterpriseSessionId = ENTERPRISE_SESSION_ID || readStoredEnterpriseSessionId();
+let runtimeEnterpriseSessionToken = readStoredEnterpriseSessionToken();
 let runtimeEnterpriseActorId = readStoredEnterpriseActorId();
 let enterpriseSessionBootstrap: EnterpriseSessionBootstrap | undefined;
 let enterpriseSessionBootstrapPromise: Promise<string | undefined> | undefined;
+let secureSessionStorageOverride: EnterpriseSecureSessionStorage | undefined;
+let secureSessionStorageAvailability: Promise<EnterpriseSecureSessionStorage | undefined> | undefined;
+const pendingSecureSessionWrites = new Set<Promise<void>>();
+
+function browserLocalStorage(): Storage | undefined {
+  if (
+    typeof window === "undefined" ||
+    typeof document === "undefined" ||
+    !window.localStorage
+  ) {
+    return undefined;
+  }
+
+  return window.localStorage;
+}
+
+function isBrowserRuntime(): boolean {
+  return typeof window !== "undefined" && typeof document !== "undefined";
+}
+
+function shouldSendSessionTokenHeader(): boolean {
+  return !isBrowserRuntime();
+}
+
+function withEnterpriseCookieCredentials(init?: RequestInit): RequestInit | undefined {
+  if (!isBrowserRuntime()) {
+    return init;
+  }
+
+  return {
+    ...init,
+    credentials: init?.credentials ?? "include"
+  };
+}
 
 function readStoredEnterpriseSessionId() {
-  if (typeof window === "undefined" || !window.localStorage) {
+  const storage = browserLocalStorage();
+
+  if (!storage) {
     return "";
   }
 
   try {
-    return window.localStorage.getItem(runtimeEnterpriseSessionStorageKey) ?? "";
+    const storedSessionId = storage.getItem(runtimeEnterpriseSessionStorageKey) ?? "";
+    const safeSessionId = safeEnterpriseHeaderValue(storedSessionId);
+
+    if (storedSessionId && !safeSessionId) {
+      storage.removeItem(runtimeEnterpriseSessionStorageKey);
+    }
+
+    return safeSessionId;
   } catch {
     return "";
   }
+}
+
+function readStoredEnterpriseSessionToken() {
+  return "";
 }
 
 function readStoredEnterpriseActorId() {
-  if (typeof window === "undefined" || !window.localStorage) {
+  const storage = browserLocalStorage();
+
+  if (!storage) {
     return "";
   }
 
   try {
-    return window.localStorage.getItem(runtimeEnterpriseActorStorageKey) ?? "";
+    return storage.getItem(runtimeEnterpriseActorStorageKey) ?? "";
   } catch {
     return "";
   }
 }
 
-export function persistRuntimeEnterpriseSessionId(sessionId: string) {
-  runtimeEnterpriseSessionId = sessionId;
+function isSafeHeaderValue(value: string): boolean {
+  return (
+    value.length > 0 &&
+    value.length <= 4096 &&
+    enterpriseHeaderValuePattern.test(value)
+  );
+}
 
-  if (ENTERPRISE_SESSION_ID || typeof window === "undefined" || !window.localStorage) {
+function safeEnterpriseHeaderValue(value: string): string {
+  const trimmedValue = value.trim();
+
+  return isSafeHeaderValue(trimmedValue) ? trimmedValue : "";
+}
+
+async function loadEnterpriseSecureSessionStorage() {
+  if (secureSessionStorageOverride) {
+    return secureSessionStorageOverride;
+  }
+
+  try {
+    return (await import("expo-secure-store")) as EnterpriseSecureSessionStorage;
+  } catch {
+    return undefined;
+  }
+}
+
+function enterpriseSecureSessionStorageOptions(
+  storage: EnterpriseSecureSessionStorage
+): EnterpriseSecureSessionStorageOptions {
+  return {
+    keychainAccessible: storage.WHEN_UNLOCKED_THIS_DEVICE_ONLY ?? storage.WHEN_UNLOCKED,
+    keychainService: enterpriseSecureSessionKeychainService
+  };
+}
+
+async function resolveEnterpriseSecureSessionStorage() {
+  secureSessionStorageAvailability ??= (async () => {
+    const storage = await loadEnterpriseSecureSessionStorage();
+
+    if (!storage) {
+      return undefined;
+    }
+
+    try {
+      if (storage.isAvailableAsync && !(await storage.isAvailableAsync())) {
+        return undefined;
+      }
+    } catch {
+      return undefined;
+    }
+
+    return storage;
+  })();
+
+  return secureSessionStorageAvailability;
+}
+
+function enqueueSecureSessionWrite(operation: () => Promise<void>) {
+  const pending = operation()
+    .catch(() => undefined)
+    .finally(() => {
+      pendingSecureSessionWrites.delete(pending);
+    });
+  pendingSecureSessionWrites.add(pending);
+}
+
+function persistSecureEnterpriseSessionValue(key: string, value: string) {
+  enqueueSecureSessionWrite(async () => {
+    const storage = await resolveEnterpriseSecureSessionStorage();
+
+    if (!storage) {
+      return;
+    }
+
+    await storage.setItemAsync(key, value, enterpriseSecureSessionStorageOptions(storage));
+  });
+}
+
+function deleteSecureEnterpriseSessionValue(key: string) {
+  enqueueSecureSessionWrite(async () => {
+    const storage = await resolveEnterpriseSecureSessionStorage();
+
+    if (!storage) {
+      return;
+    }
+
+    await storage.deleteItemAsync(key, enterpriseSecureSessionStorageOptions(storage));
+  });
+}
+
+export function configureRuntimeEnterpriseSecureSessionStorageForTests(
+  storage?: EnterpriseSecureSessionStorage
+) {
+  secureSessionStorageOverride = storage;
+  secureSessionStorageAvailability = undefined;
+}
+
+export async function flushRuntimeEnterpriseSecureSessionStorageWrites() {
+  await Promise.allSettled([...pendingSecureSessionWrites]);
+}
+
+export async function restoreRuntimeEnterpriseSecureSessionStorage() {
+  if (ENTERPRISE_SESSION_ID) {
+    return {
+      restoredSessionId: Boolean(runtimeEnterpriseSessionId),
+      restoredSessionToken: Boolean(runtimeEnterpriseSessionToken),
+      storage: "configured-session"
+    };
+  }
+
+  const storage = await resolveEnterpriseSecureSessionStorage();
+
+  if (!storage) {
+    return {
+      restoredSessionId: false,
+      restoredSessionToken: false,
+      storage: "unavailable"
+    };
+  }
+
+  const options = enterpriseSecureSessionStorageOptions(storage);
+  const [sessionId, sessionToken] = await Promise.all([
+    storage.getItemAsync(runtimeEnterpriseSessionStorageKey, options).catch(() => null),
+    storage.getItemAsync(runtimeEnterpriseSessionTokenStorageKey, options).catch(() => null)
+  ]);
+  const safeSessionId = safeEnterpriseHeaderValue(sessionId ?? "");
+  const safeSessionToken = safeEnterpriseHeaderValue(sessionToken ?? "");
+
+  if (isSafeHeaderValue(safeSessionId)) {
+    runtimeEnterpriseSessionId = safeSessionId;
+  } else if (sessionId) {
+    deleteSecureEnterpriseSessionValue(runtimeEnterpriseSessionStorageKey);
+  }
+
+  if (isSafeHeaderValue(safeSessionToken)) {
+    runtimeEnterpriseSessionToken = safeSessionToken;
+  } else if (sessionToken) {
+    deleteSecureEnterpriseSessionValue(runtimeEnterpriseSessionTokenStorageKey);
+  }
+
+  return {
+    restoredSessionId: isSafeHeaderValue(safeSessionId),
+    restoredSessionToken: isSafeHeaderValue(safeSessionToken),
+    storage: "expo-secure-store"
+  };
+}
+
+export function persistRuntimeEnterpriseSessionId(sessionId: string) {
+  const trimmedSessionId = safeEnterpriseHeaderValue(sessionId);
+
+  if (!trimmedSessionId) {
+    clearRuntimeEnterpriseSessionId();
+    return;
+  }
+
+  runtimeEnterpriseSessionId = trimmedSessionId;
+  persistSecureEnterpriseSessionValue(runtimeEnterpriseSessionStorageKey, trimmedSessionId);
+  const storage = browserLocalStorage();
+
+  if (ENTERPRISE_SESSION_ID || !storage) {
     return;
   }
 
   try {
-    window.localStorage.setItem(runtimeEnterpriseSessionStorageKey, sessionId);
+    storage.setItem(runtimeEnterpriseSessionStorageKey, trimmedSessionId);
   } catch {
-    // Storage can be unavailable in private or native runtimes; in-memory session still works.
+    // Storage can be unavailable in private browser runtimes; in-memory session still works.
   }
+}
+
+export function persistRuntimeEnterpriseSessionToken(sessionToken?: string) {
+  const trimmedSessionToken = safeEnterpriseHeaderValue(sessionToken ?? "");
+
+  if (!trimmedSessionToken) {
+    clearRuntimeEnterpriseSessionToken();
+    return;
+  }
+
+  runtimeEnterpriseSessionToken = trimmedSessionToken;
+  persistSecureEnterpriseSessionValue(runtimeEnterpriseSessionTokenStorageKey, trimmedSessionToken);
 }
 
 export function persistRuntimeEnterpriseActorId(actorId: string) {
@@ -71,27 +310,47 @@ export function persistRuntimeEnterpriseActorId(actorId: string) {
   }
 
   runtimeEnterpriseActorId = trimmedActorId;
+  const storage = browserLocalStorage();
 
-  if (typeof window === "undefined" || !window.localStorage) {
+  if (!storage) {
     return;
   }
 
   try {
-    window.localStorage.setItem(runtimeEnterpriseActorStorageKey, trimmedActorId);
+    storage.setItem(runtimeEnterpriseActorStorageKey, trimmedActorId);
   } catch {
-    // Storage can be unavailable in private or native runtimes; in-memory actor still works.
+    // Storage can be unavailable in private browser runtimes; in-memory actor still works.
   }
 }
 
 function clearRuntimeEnterpriseSessionId() {
   runtimeEnterpriseSessionId = "";
+  clearRuntimeEnterpriseSessionToken();
+  deleteSecureEnterpriseSessionValue(runtimeEnterpriseSessionStorageKey);
+  const storage = browserLocalStorage();
 
-  if (ENTERPRISE_SESSION_ID || typeof window === "undefined" || !window.localStorage) {
+  if (ENTERPRISE_SESSION_ID || !storage) {
     return;
   }
 
   try {
-    window.localStorage.removeItem(runtimeEnterpriseSessionStorageKey);
+    storage.removeItem(runtimeEnterpriseSessionStorageKey);
+  } catch {
+    // Best-effort cleanup only.
+  }
+}
+
+function clearRuntimeEnterpriseSessionToken() {
+  runtimeEnterpriseSessionToken = "";
+  deleteSecureEnterpriseSessionValue(runtimeEnterpriseSessionTokenStorageKey);
+  const storage = browserLocalStorage();
+
+  if (!storage) {
+    return;
+  }
+
+  try {
+    storage.removeItem(runtimeEnterpriseSessionTokenStorageKey);
   } catch {
     // Best-effort cleanup only.
   }
@@ -99,13 +358,14 @@ function clearRuntimeEnterpriseSessionId() {
 
 function clearRuntimeEnterpriseActorId() {
   runtimeEnterpriseActorId = "";
+  const storage = browserLocalStorage();
 
-  if (typeof window === "undefined" || !window.localStorage) {
+  if (!storage) {
     return;
   }
 
   try {
-    window.localStorage.removeItem(runtimeEnterpriseActorStorageKey);
+    storage.removeItem(runtimeEnterpriseActorStorageKey);
   } catch {
     // Best-effort cleanup only.
   }
@@ -125,8 +385,15 @@ export function enterpriseHeaders(
     headers["Content-Type"] = "application/json";
   }
 
-  if (options.includeSession !== false && runtimeEnterpriseSessionId) {
-    headers["x-digentra-session-id"] = runtimeEnterpriseSessionId;
+  const sessionIdHeader = safeEnterpriseHeaderValue(runtimeEnterpriseSessionId);
+  const sessionTokenHeader = safeEnterpriseHeaderValue(runtimeEnterpriseSessionToken);
+
+  if (options.includeSession !== false && sessionIdHeader) {
+    headers["x-digentra-session-id"] = sessionIdHeader;
+
+    if (sessionTokenHeader && shouldSendSessionTokenHeader()) {
+      headers["x-digentra-session-token"] = sessionTokenHeader;
+    }
   }
 
   return headers;
@@ -198,12 +465,20 @@ function isEnterpriseSessionFailure(
 }
 
 function headersWithRuntimeSession(headers?: HeadersInit) {
-  if (!runtimeEnterpriseSessionId) {
+  const sessionIdHeader = safeEnterpriseHeaderValue(runtimeEnterpriseSessionId);
+
+  if (!sessionIdHeader) {
     return headers;
   }
 
+  const sessionTokenHeader = safeEnterpriseHeaderValue(runtimeEnterpriseSessionToken);
   const nextHeaders = new Headers(headers);
-  nextHeaders.set("x-digentra-session-id", runtimeEnterpriseSessionId);
+  nextHeaders.set("x-digentra-session-id", sessionIdHeader);
+
+  if (sessionTokenHeader && shouldSendSessionTokenHeader()) {
+    nextHeaders.set("x-digentra-session-token", sessionTokenHeader);
+  }
+
   return nextHeaders;
 }
 
@@ -224,7 +499,7 @@ async function bootstrapEnterpriseDemoSession() {
 }
 
 export async function enterpriseFetch(url: string, init?: RequestInit): Promise<Response> {
-  const response = await globalThis.fetch(url, init);
+  const response = await globalThis.fetch(url, withEnterpriseCookieCredentials(init));
   const payload = await response
     .clone()
     .json()
@@ -242,7 +517,7 @@ export async function enterpriseFetch(url: string, init?: RequestInit): Promise<
 
   if (runtimeEnterpriseSessionId && requestSessionId !== runtimeEnterpriseSessionId) {
     return globalThis.fetch(url, {
-      ...init,
+      ...withEnterpriseCookieCredentials(init),
       headers: headersWithRuntimeSession(init?.headers)
     });
   }
@@ -258,7 +533,7 @@ export async function enterpriseFetch(url: string, init?: RequestInit): Promise<
   }
 
   return globalThis.fetch(url, {
-    ...init,
+    ...withEnterpriseCookieCredentials(init),
     headers: headersWithRuntimeSession(init?.headers)
   });
 }

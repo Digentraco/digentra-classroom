@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { enterpriseSnapshot } from "../../src/features/enterprise/mockEnterpriseData";
 import type {
   AccessReview,
@@ -10,6 +10,7 @@ import type {
   EnterpriseSession,
   EnterpriseSnapshot,
   EnterpriseTrustEvidencePacket,
+  HardenEnterpriseAccessReviewInput,
   RolePermissionMatrixItem
 } from "../../src/features/enterprise/types";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
@@ -210,7 +211,42 @@ function testSnapshot(): EnterpriseSnapshot {
   };
 }
 
+function snapshotWithTenant(
+  snapshot: EnterpriseSnapshot,
+  tenantId: string
+): EnterpriseSnapshot {
+  return {
+    ...clone(snapshot),
+    tenant: {
+      ...snapshot.tenant,
+      id: tenantId
+    }
+  };
+}
+
+function stateFile(snapshot: EnterpriseSnapshot): EnterpriseStateFile {
+  return {
+    auditLog: [],
+    schemaVersion: 1,
+    snapshot,
+    updatedAt: "2026-06-15T00:00:00.000Z"
+  };
+}
+
+function assertTenantScoped(
+  scopedActor: { tenantId: string },
+  tenantId?: string
+): void {
+  if (tenantId !== scopedActor.tenantId) {
+    throw new Error("Tenant mismatch");
+  }
+}
+
 describe("enterprise access review", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   it("derives privileged roles from the role permission matrix", () => {
     expect(Array.from(privilegedRolesForSnapshot(testSnapshot())).sort()).toEqual([
       "owner",
@@ -385,6 +421,43 @@ describe("enterprise access review", () => {
     });
   });
 
+  it("rejects malformed access review creation input before state access", async () => {
+    const actor = {
+      id: "reviewer_unit",
+      name: "Reviewer Unit",
+      roles: ["owner" as const],
+      tenantId: "tenant_unit"
+    };
+    const loadState = vi.fn(async () => {
+      throw new Error("Invalid access review creation input must not load state.");
+    });
+    const updateState = vi.fn(async () => {
+      throw new Error("Invalid access review creation input must not update state.");
+    });
+    const createAuditLogEntry = vi.fn();
+
+    await expect(
+      runAccessReviewCreationWorkflow({
+        actor,
+        dependencies: {
+          assertTenantScoped: vi.fn(),
+          createAuditLogEntry,
+          loadState,
+          updateState
+        },
+        request: {
+          periodEnd: "2026-03-15T00:00:00.000Z",
+          periodStart: "2026-06-15T00:00:00.000Z",
+          tenantId: "attacker_tenant"
+        } as unknown as CreateAccessReviewInput
+      })
+    ).rejects.toThrow("Enterprise access review creation input is invalid");
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
+  });
+
   it("creates access reviews from the authoritative base snapshot when file state is stale", async () => {
     const actor = {
       id: "reviewer_unit",
@@ -471,6 +544,190 @@ describe("enterprise access review", () => {
       action: "access.review.created",
       entityId: "access_review_base"
     });
+  });
+
+  it("persists production access review creation through PostgreSQL authority without file mutation", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const actor = {
+      id: "reviewer_unit",
+      name: "Reviewer Unit",
+      roles: ["owner" as const],
+      tenantId: "tenant_unit"
+    };
+    const baseSnapshot = {
+      ...testSnapshot(),
+      accessReviews: [],
+      adminNotifications: []
+    };
+    const loadState = vi.fn(async () => {
+      throw new Error("Production access review creation must not load JSON state.");
+    });
+    const updateState = vi.fn(async () => {
+      throw new Error("Production access review creation must not mutate JSON state.");
+    });
+    const persistAccessReviewMutationToPostgres = vi.fn(
+      async ({ snapshot }: { auditLog: AuditLogEntry[]; snapshot: EnterpriseSnapshot }) => snapshot
+    );
+
+    const result = await runAccessReviewCreationWorkflow({
+      actor,
+      baseSnapshot,
+      dependencies: {
+        assertTenantScoped: (scopedActor, tenantId) => {
+          expect(tenantId).toBe(scopedActor.tenantId);
+        },
+        createAuditLogEntry: (
+          auditActor,
+          action,
+          entityType,
+          entityId,
+          metadata
+        ): AuditLogEntry => ({
+          action,
+          actorId: auditActor.id,
+          actorName: auditActor.name,
+          actorRoles: auditActor.roles,
+          createdAt: "2026-06-15T00:00:00.000Z",
+          entityId,
+          entityType,
+          id: "audit_pg_access_review_created",
+          metadata,
+          tenantId: auditActor.tenantId
+        }),
+        loadState,
+        notificationIdFactory: () => "notification_pg_access_review",
+        persistAccessReviewMutationToPostgres,
+        reviewIdFactory: () => "access_review_pg_created",
+        updateState
+      },
+      request: {
+        periodEnd: "2026-06-15T00:00:00.000Z",
+        periodStart: "2026-03-15T00:00:00.000Z"
+      }
+    });
+
+    expect(result.review).toMatchObject({
+      id: "access_review_pg_created",
+      status: "open"
+    });
+    expect(persistAccessReviewMutationToPostgres).toHaveBeenCalledWith({
+      auditLog: [
+        expect.objectContaining({
+          action: "access.review.created",
+          entityId: "access_review_pg_created"
+        })
+      ],
+      snapshot: expect.objectContaining({
+        accessReviews: expect.arrayContaining([
+          expect.objectContaining({ id: "access_review_pg_created" })
+        ]),
+        tenant: expect.objectContaining({ id: "tenant_unit" })
+      })
+    });
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+  });
+
+  it("requires PostgreSQL authority before production access review creation state access", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const loadState = vi.fn(async () => {
+      throw new Error("Production access review creation must not load JSON state.");
+    });
+    const updateState = vi.fn(async () => {
+      throw new Error("Production access review creation must not mutate JSON state.");
+    });
+
+    await expect(
+      runAccessReviewCreationWorkflow({
+        actor: {
+          id: "reviewer_unit",
+          name: "Reviewer Unit",
+          roles: ["owner" as const],
+          tenantId: "tenant_unit"
+        },
+        dependencies: {
+          assertTenantScoped: vi.fn(),
+          createAuditLogEntry: vi.fn(),
+          loadState,
+          updateState
+        },
+        request: {
+          periodEnd: "2026-06-15T00:00:00.000Z",
+          periodStart: "2026-03-15T00:00:00.000Z"
+        }
+      })
+    ).rejects.toMatchObject({
+      status: 503,
+      message:
+        "PostgreSQL-authoritative access review creation requires a PostgreSQL-backed base snapshot and persistence dependency."
+    });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+  });
+
+  it("rejects cross-tenant access review creation final state before returning review", async () => {
+    const actor = {
+      id: "reviewer_unit",
+      name: "Reviewer Unit",
+      roles: ["owner" as const],
+      tenantId: "tenant_unit"
+    };
+    let state = stateFile({
+      ...testSnapshot(),
+      accessReviews: [],
+      adminNotifications: []
+    });
+    const createAuditLogEntry = vi.fn(
+      (
+        auditActor,
+        action,
+        entityType,
+        entityId,
+        metadata
+      ): AuditLogEntry => ({
+        action,
+        actorId: auditActor.id,
+        actorName: auditActor.name,
+        actorRoles: auditActor.roles,
+        createdAt: "2026-06-15T00:00:00.000Z",
+        entityId,
+        entityType,
+        id: "audit_cross_tenant_creation",
+        metadata,
+        tenantId: auditActor.tenantId
+      })
+    );
+
+    await expect(
+      runAccessReviewCreationWorkflow({
+        actor,
+        dependencies: {
+          assertTenantScoped,
+          createAuditLogEntry,
+          loadState: async () => state,
+          reviewIdFactory: () => "access_review_cross_final",
+          updateState: async (mutator) => {
+            const nextState = mutator(state);
+            state = {
+              ...nextState,
+              snapshot: snapshotWithTenant(nextState.snapshot, "tenant_escape")
+            };
+            return state;
+          }
+        },
+        request: {
+          periodEnd: "2026-06-15T00:00:00.000Z",
+          periodStart: "2026-03-15T00:00:00.000Z"
+        }
+      })
+    ).rejects.toThrow("Tenant mismatch");
+
+    expect(createAuditLogEntry).toHaveBeenCalledTimes(1);
   });
 
   it("prepares access review completion findings and metadata", () => {
@@ -617,6 +874,43 @@ describe("enterprise access review", () => {
     });
   });
 
+  it("rejects malformed access review completion input before state access", async () => {
+    const actor = {
+      id: "reviewer_unit",
+      name: "Reviewer Unit",
+      tenantId: enterpriseSnapshot.tenant.id
+    };
+    const loadState = vi.fn(async () => {
+      throw new Error("Invalid access review completion input must not load state.");
+    });
+    const updateState = vi.fn(async () => {
+      throw new Error("Invalid access review completion input must not update state.");
+    });
+    const createAuditLogEntry = vi.fn();
+
+    await expect(
+      runAccessReviewCompletionWorkflow({
+        actor,
+        dependencies: {
+          assertTenantScoped: vi.fn(),
+          createAuditLogEntry,
+          loadState,
+          updateState
+        },
+        request: {
+          completionNote: "x",
+          id: "../review",
+          resolvedFindingIds: Array.from({ length: 201 }, (_item, index) => `finding_${index}`),
+          tenantId: "attacker_tenant"
+        } as unknown as CompleteAccessReviewInput
+      })
+    ).rejects.toThrow("Enterprise access review completion input is invalid");
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
+  });
+
   it("completes access reviews from the authoritative base snapshot when file state is stale", async () => {
     const review = accessReview({
       findings: [
@@ -693,10 +987,162 @@ describe("enterprise access review", () => {
     });
   });
 
+  it("persists production access review completion through PostgreSQL authority without file mutation", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const review = accessReview({
+      findings: [finding({ id: "finding_warning" })],
+      tenantId: "tenant_unit"
+    });
+    const actor = {
+      id: "reviewer_unit",
+      name: "Reviewer Unit",
+      tenantId: "tenant_unit"
+    };
+    const baseSnapshot = {
+      ...testSnapshot(),
+      accessReviews: [review]
+    };
+    const loadState = vi.fn(async () => {
+      throw new Error("Production access review completion must not load JSON state.");
+    });
+    const updateState = vi.fn(async () => {
+      throw new Error("Production access review completion must not mutate JSON state.");
+    });
+    const persistAccessReviewMutationToPostgres = vi.fn(
+      async ({ snapshot }: { auditLog: AuditLogEntry[]; snapshot: EnterpriseSnapshot }) => snapshot
+    );
+
+    const result = await runAccessReviewCompletionWorkflow({
+      actor,
+      baseSnapshot,
+      dependencies: {
+        assertTenantScoped: (scopedActor, tenantId) => {
+          expect(tenantId).toBe(scopedActor.tenantId);
+        },
+        createAuditLogEntry: (
+          auditActor,
+          action,
+          entityType,
+          entityId,
+          metadata
+        ): AuditLogEntry => ({
+          action,
+          actorId: auditActor.id,
+          actorName: auditActor.name,
+          actorRoles: ["owner"],
+          createdAt: "2026-06-15T00:00:00.000Z",
+          entityId,
+          entityType,
+          id: "audit_pg_access_review_completed",
+          metadata,
+          tenantId: auditActor.tenantId
+        }),
+        loadState,
+        persistAccessReviewMutationToPostgres,
+        updateState
+      },
+      request: {
+        completionNote: "Reviewed privileged access.",
+        id: review.id,
+        resolvedFindingIds: []
+      }
+    });
+
+    expect(result.review).toMatchObject({
+      completionNote: "Reviewed privileged access.",
+      id: review.id,
+      status: "completed"
+    });
+    expect(persistAccessReviewMutationToPostgres).toHaveBeenCalledWith({
+      auditLog: [
+        expect.objectContaining({
+          action: "access.review.completed",
+          entityId: review.id
+        })
+      ],
+      snapshot: expect.objectContaining({
+        accessReviews: expect.arrayContaining([
+          expect.objectContaining({
+            id: review.id,
+            status: "completed"
+          })
+        ]),
+        tenant: expect.objectContaining({ id: "tenant_unit" })
+      })
+    });
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+  });
+
+  it("rejects cross-tenant access review completion final state before returning review", async () => {
+    const review = accessReview({
+      findings: [finding({ id: "finding_warning" })],
+      tenantId: "tenant_unit"
+    });
+    const actor = {
+      id: "reviewer_unit",
+      name: "Reviewer Unit",
+      tenantId: "tenant_unit"
+    };
+    let state = stateFile({
+      ...testSnapshot(),
+      accessReviews: [review]
+    });
+    const createAuditLogEntry = vi.fn(
+      (
+        auditActor,
+        action,
+        entityType,
+        entityId,
+        metadata
+      ): AuditLogEntry => ({
+        action,
+        actorId: auditActor.id,
+        actorName: auditActor.name,
+        actorRoles: ["owner"],
+        createdAt: "2026-06-15T00:00:00.000Z",
+        entityId,
+        entityType,
+        id: "audit_cross_tenant_completion",
+        metadata,
+        tenantId: auditActor.tenantId
+      })
+    );
+
+    await expect(
+      runAccessReviewCompletionWorkflow({
+        actor,
+        dependencies: {
+          assertTenantScoped,
+          createAuditLogEntry,
+          loadState: async () => state,
+          updateState: async (mutator) => {
+            const nextState = mutator(state);
+            state = {
+              ...nextState,
+              snapshot: snapshotWithTenant(nextState.snapshot, "tenant_escape")
+            };
+            return state;
+          }
+        },
+        request: {
+          completionNote: "Reviewed privileged access.",
+          id: review.id,
+          resolvedFindingIds: []
+        }
+      })
+    ).rejects.toThrow("Tenant mismatch");
+
+    expect(createAuditLogEntry).toHaveBeenCalledTimes(1);
+  });
+
   it("returns existing completed access reviews without creating duplicate evidence", async () => {
     const completedReview = accessReview({
       id: "access_review_completed",
-      status: "completed"
+      status: "completed",
+      tenantId: "tenant_unit"
     });
     const actor = {
       id: "reviewer_unit",
@@ -753,7 +1199,8 @@ describe("enterprise access review", () => {
   it("reads completed access review readiness from the authoritative base snapshot", async () => {
     const completedReview = accessReview({
       id: "access_review_base_completed",
-      status: "completed"
+      status: "completed",
+      tenantId: "tenant_unit"
     });
     const actor = {
       id: "reviewer_unit",
@@ -822,7 +1269,8 @@ describe("enterprise access review", () => {
       findings: [
         finding({ id: "finding_one" }),
         finding({ id: "finding_two", severity: "info" })
-      ]
+      ],
+      tenantId: "tenant_unit"
     });
     const actor = {
       id: "reviewer_unit",
@@ -912,5 +1360,391 @@ describe("enterprise access review", () => {
     });
     expect(result.procurementReadiness).toEqual(procurementPacket("created"));
     expect(result.trustEvidence).toEqual(trustPacket("created"));
+  });
+
+  it("hardens production access review readiness through PostgreSQL child snapshots without file reloads", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const openReview = accessReview({
+      id: "access_review_pg_open",
+      findings: [
+        finding({ id: "finding_pg_one" }),
+        finding({ id: "finding_pg_two", severity: "info" })
+      ],
+      tenantId: "tenant_unit"
+    });
+    const completedReview = {
+      ...openReview,
+      completedAt: "2026-06-15T00:00:00.000Z",
+      completionNote: "Reviewed privileged access.",
+      status: "completed" as const
+    };
+    const actor = {
+      id: "reviewer_unit",
+      name: "Reviewer Unit",
+      roles: ["owner" as const],
+      tenantId: "tenant_unit"
+    };
+    const baseAuditLog = [
+      {
+        action: "access.review.created",
+        actorId: "reviewer_unit",
+        actorName: "Reviewer Unit",
+        actorRoles: ["owner"],
+        createdAt: "2026-06-15T00:00:00.000Z",
+        entityId: "access_review_existing",
+        entityType: "enterprise",
+        id: "audit_access_review_existing",
+        tenantId: "tenant_unit"
+      }
+    ] as AuditLogEntry[];
+    const baseSnapshot = {
+      ...testSnapshot(),
+      accessReviews: []
+    };
+    const loadState = vi.fn(async () => {
+      throw new Error("Production access review readiness must not load JSON state.");
+    });
+    const createAccessReview = vi.fn(async () => ({
+      review: openReview,
+      snapshot: {
+        ...baseSnapshot,
+        accessReviews: [openReview]
+      }
+    }));
+    const completeAccessReview = vi.fn(async () => ({
+      review: completedReview,
+      snapshot: {
+        ...baseSnapshot,
+        accessReviews: [completedReview]
+      }
+    }));
+    const buildEnterpriseProcurementReadinessPacket = vi.fn((snapshot, auditLog) => {
+      expect(snapshot.accessReviews[0]).toMatchObject({
+        id: "access_review_pg_open",
+        status: "completed"
+      });
+      expect(auditLog).toBe(baseAuditLog);
+      return procurementPacket("pg-readiness");
+    });
+    const buildEnterpriseTrustEvidencePacket = vi.fn((snapshot, auditLog) => {
+      expect(snapshot.accessReviews[0]).toMatchObject({
+        id: "access_review_pg_open",
+        status: "completed"
+      });
+      expect(auditLog).toBe(baseAuditLog);
+      return trustPacket("pg-readiness");
+    });
+
+    const result = await runAccessReviewReadinessHardeningWorkflow({
+      actor,
+      baseAuditLog,
+      baseSnapshot,
+      dependencies: {
+        assertTenantScoped,
+        buildEnterpriseProcurementReadinessPacket,
+        buildEnterpriseTrustEvidencePacket,
+        completeAccessReview,
+        createAccessReview,
+        loadState
+      },
+      request: {
+        periodEnd: "2026-06-15T00:00:00.000Z",
+        periodStart: "2026-03-15T00:00:00.000Z"
+      }
+    });
+
+    expect(createAccessReview).toHaveBeenCalledTimes(1);
+    expect(completeAccessReview).toHaveBeenCalledTimes(1);
+    expect(result).toMatchObject({
+      createdReview: true,
+      completedReview: true,
+      review: {
+        id: "access_review_pg_open",
+        status: "completed"
+      }
+    });
+    expect(result.procurementReadiness).toEqual(procurementPacket("pg-readiness"));
+    expect(result.trustEvidence).toEqual(trustPacket("pg-readiness"));
+    expect(loadState).not.toHaveBeenCalled();
+  });
+
+  it("requires PostgreSQL authority before production access review readiness state access", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const loadState = vi.fn(async () => {
+      throw new Error("Production access review readiness must not load JSON state.");
+    });
+    const createAccessReview = vi.fn();
+    const completeAccessReview = vi.fn();
+
+    await expect(
+      runAccessReviewReadinessHardeningWorkflow({
+        actor: {
+          id: "reviewer_unit",
+          name: "Reviewer Unit",
+          roles: ["owner" as const],
+          tenantId: "tenant_unit"
+        },
+        dependencies: {
+          assertTenantScoped,
+          buildEnterpriseProcurementReadinessPacket: vi.fn(),
+          buildEnterpriseTrustEvidencePacket: vi.fn(),
+          completeAccessReview,
+          createAccessReview,
+          loadState
+        },
+        request: {}
+      })
+    ).rejects.toMatchObject({
+      status: 503,
+      message:
+        "PostgreSQL-authoritative access review readiness hardening requires a PostgreSQL-backed base snapshot."
+    });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(createAccessReview).not.toHaveBeenCalled();
+    expect(completeAccessReview).not.toHaveBeenCalled();
+  });
+
+  it("rejects malformed access review readiness hardening input before state access", async () => {
+    const actor = {
+      id: "reviewer_unit",
+      name: "Reviewer Unit",
+      roles: ["owner" as const],
+      tenantId: "tenant_unit"
+    };
+    const loadState = vi.fn(async () => {
+      throw new Error("Invalid access review readiness input must not load state.");
+    });
+    const createAccessReview = vi.fn(async () => {
+      throw new Error("Invalid access review readiness input must not create a review.");
+    });
+    const completeAccessReview = vi.fn(async () => {
+      throw new Error("Invalid access review readiness input must not complete a review.");
+    });
+
+    await expect(
+      runAccessReviewReadinessHardeningWorkflow({
+        actor,
+        dependencies: {
+          assertTenantScoped: vi.fn(),
+          buildEnterpriseProcurementReadinessPacket: vi.fn(),
+          buildEnterpriseTrustEvidencePacket: vi.fn(),
+          completeAccessReview,
+          createAccessReview,
+          loadState
+        },
+        request: {
+          completionNote: "No\u0000pe",
+          periodEnd: "2026-03-15T00:00:00.000Z",
+          periodStart: "2026-06-15T00:00:00.000Z",
+          tenantId: "attacker_tenant"
+        } as unknown as HardenEnterpriseAccessReviewInput
+      })
+    ).rejects.toThrow("Enterprise access review readiness input is invalid");
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(createAccessReview).not.toHaveBeenCalled();
+    expect(completeAccessReview).not.toHaveBeenCalled();
+  });
+
+  it("rejects cross-tenant access review readiness base snapshots before child workflows or evidence", async () => {
+    const actor = {
+      id: "reviewer_unit",
+      name: "Reviewer Unit",
+      roles: ["owner" as const],
+      tenantId: "tenant_unit"
+    };
+    const createAccessReview = vi.fn();
+    const completeAccessReview = vi.fn();
+    const buildEnterpriseProcurementReadinessPacket = vi.fn();
+    const buildEnterpriseTrustEvidencePacket = vi.fn();
+    const state = stateFile(snapshotWithTenant(testSnapshot(), "tenant_escape"));
+
+    await expect(
+      runAccessReviewReadinessHardeningWorkflow({
+        actor,
+        dependencies: {
+          assertTenantScoped,
+          buildEnterpriseProcurementReadinessPacket,
+          buildEnterpriseTrustEvidencePacket,
+          completeAccessReview,
+          createAccessReview,
+          loadState: async () => state
+        },
+        request: {}
+      })
+    ).rejects.toThrow("Tenant mismatch");
+
+    expect(createAccessReview).not.toHaveBeenCalled();
+    expect(completeAccessReview).not.toHaveBeenCalled();
+    expect(buildEnterpriseProcurementReadinessPacket).not.toHaveBeenCalled();
+    expect(buildEnterpriseTrustEvidencePacket).not.toHaveBeenCalled();
+  });
+
+  it("rejects cross-tenant access review readiness creation snapshots before completion", async () => {
+    const actor = {
+      id: "reviewer_unit",
+      name: "Reviewer Unit",
+      roles: ["owner" as const],
+      tenantId: "tenant_unit"
+    };
+    const openReview = accessReview({
+      id: "access_review_cross_creation",
+      tenantId: "tenant_unit"
+    });
+    const completeAccessReview = vi.fn();
+    const buildEnterpriseProcurementReadinessPacket = vi.fn();
+    const buildEnterpriseTrustEvidencePacket = vi.fn();
+    const state = stateFile({
+      ...testSnapshot(),
+      accessReviews: []
+    });
+    const createAccessReview = vi.fn(async () => ({
+      review: openReview,
+      snapshot: snapshotWithTenant(
+        {
+          ...state.snapshot,
+          accessReviews: [openReview]
+        },
+        "tenant_escape"
+      )
+    }));
+
+    await expect(
+      runAccessReviewReadinessHardeningWorkflow({
+        actor,
+        dependencies: {
+          assertTenantScoped,
+          buildEnterpriseProcurementReadinessPacket,
+          buildEnterpriseTrustEvidencePacket,
+          completeAccessReview,
+          createAccessReview,
+          loadState: async () => state
+        },
+        request: {}
+      })
+    ).rejects.toThrow("Tenant mismatch");
+
+    expect(createAccessReview).toHaveBeenCalledTimes(1);
+    expect(completeAccessReview).not.toHaveBeenCalled();
+    expect(buildEnterpriseProcurementReadinessPacket).not.toHaveBeenCalled();
+    expect(buildEnterpriseTrustEvidencePacket).not.toHaveBeenCalled();
+  });
+
+  it("rejects cross-tenant access review readiness completion snapshots before final evidence state", async () => {
+    const openReview = accessReview({
+      id: "access_review_cross_completion",
+      tenantId: "tenant_unit"
+    });
+    const actor = {
+      id: "reviewer_unit",
+      name: "Reviewer Unit",
+      roles: ["owner" as const],
+      tenantId: "tenant_unit"
+    };
+    const buildEnterpriseProcurementReadinessPacket = vi.fn();
+    const buildEnterpriseTrustEvidencePacket = vi.fn();
+    const state = stateFile({
+      ...testSnapshot(),
+      accessReviews: [openReview]
+    });
+    const completeAccessReview = vi.fn(async () => {
+      const completedReview = {
+        ...openReview,
+        status: "completed" as const
+      };
+
+      return {
+        review: completedReview,
+        snapshot: snapshotWithTenant(
+          {
+            ...state.snapshot,
+            accessReviews: [completedReview]
+          },
+          "tenant_escape"
+        )
+      };
+    });
+
+    await expect(
+      runAccessReviewReadinessHardeningWorkflow({
+        actor,
+        dependencies: {
+          assertTenantScoped,
+          buildEnterpriseProcurementReadinessPacket,
+          buildEnterpriseTrustEvidencePacket,
+          completeAccessReview,
+          createAccessReview: vi.fn(),
+          loadState: async () => state
+        },
+        request: {}
+      })
+    ).rejects.toThrow("Tenant mismatch");
+
+    expect(completeAccessReview).toHaveBeenCalledTimes(1);
+    expect(buildEnterpriseProcurementReadinessPacket).not.toHaveBeenCalled();
+    expect(buildEnterpriseTrustEvidencePacket).not.toHaveBeenCalled();
+  });
+
+  it("rejects cross-tenant access review readiness final state before evidence packets", async () => {
+    const openReview = accessReview({
+      id: "access_review_cross_final",
+      tenantId: "tenant_unit"
+    });
+    const actor = {
+      id: "reviewer_unit",
+      name: "Reviewer Unit",
+      roles: ["owner" as const],
+      tenantId: "tenant_unit"
+    };
+    const buildEnterpriseProcurementReadinessPacket = vi.fn();
+    const buildEnterpriseTrustEvidencePacket = vi.fn();
+    const initialState = stateFile({
+      ...testSnapshot(),
+      accessReviews: [openReview]
+    });
+    let loadCount = 0;
+    const completeAccessReview = vi.fn(async () => {
+      const completedReview = {
+        ...openReview,
+        status: "completed" as const
+      };
+
+      return {
+        review: completedReview,
+        snapshot: {
+          ...initialState.snapshot,
+          accessReviews: [completedReview]
+        }
+      };
+    });
+
+    await expect(
+      runAccessReviewReadinessHardeningWorkflow({
+        actor,
+        dependencies: {
+          assertTenantScoped,
+          buildEnterpriseProcurementReadinessPacket,
+          buildEnterpriseTrustEvidencePacket,
+          completeAccessReview,
+          createAccessReview: vi.fn(),
+          loadState: async () => {
+            loadCount += 1;
+            return loadCount === 1
+              ? initialState
+              : stateFile(snapshotWithTenant(initialState.snapshot, "tenant_escape"));
+          }
+        },
+        request: {}
+      })
+    ).rejects.toThrow("Tenant mismatch");
+
+    expect(completeAccessReview).toHaveBeenCalledTimes(1);
+    expect(buildEnterpriseProcurementReadinessPacket).not.toHaveBeenCalled();
+    expect(buildEnterpriseTrustEvidencePacket).not.toHaveBeenCalled();
   });
 });

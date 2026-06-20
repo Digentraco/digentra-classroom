@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { enterpriseSnapshot } from "../../src/features/enterprise/mockEnterpriseData";
 import type {
   ApprovalRequest,
@@ -367,6 +367,62 @@ describe("enterprise template publication", () => {
         visibility: "school"
       }
     });
+  });
+
+  it("rejects malformed template publication input before state access", async () => {
+    const actor = {
+      id: "admin_workflow",
+      name: "Aylin Demir",
+      organizationUnitId: "school_unit",
+      roles: ["school_admin" as const],
+      tenantId: enterpriseSnapshot.tenant.id
+    };
+    const loadState = vi.fn(async () => {
+      throw new Error("loadState should not run for invalid template publication input");
+    });
+    const updateState = vi.fn(async () => {
+      throw new Error("updateState should not run for invalid template publication input");
+    });
+    const applyPolicyDecision = vi.fn(async () => {
+      throw new Error("policy should not run for invalid template publication input");
+    });
+
+    await expect(
+      runTemplateApprovalPublicationWorkflow({
+        actor,
+        dependencies: {
+          applyPolicyDecision,
+          assertOperationalPolicyGateClear: () => {
+            throw new Error("policy gate should not run for invalid template publication input");
+          },
+          assertPolicyAllowed: () => undefined,
+          assertTenantScoped: () => undefined,
+          createAuditLogEntry: () => {
+            throw new Error("audit should not run for invalid template publication input");
+          },
+          isTenantWideTemplateRole: () => true,
+          loadState,
+          organizationUnitNameFor: () => undefined,
+          resolveOrganizationUnitId: () => undefined,
+          resolveScopedOrganizationUnitId: () => undefined,
+          resourceSafetyRiskForPolicy: () => "low",
+          resourceSafetyStatusForPolicy: () => "cleared",
+          templateVersionIdFactory: (templateId, version) => `${templateId}_v${version}`,
+          updateState
+        },
+        request: {
+          approvalId: "approval with spaces",
+          gradeBand: "Grade 4",
+          title: "Water Cycle Pack",
+          visibility: "public",
+          unexpectedClientField: true
+        } as never
+      })
+    ).rejects.toThrow("Enterprise template publication input is invalid");
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(applyPolicyDecision).not.toHaveBeenCalled();
   });
 
   it("publishes templates from the authoritative snapshot when file state is stale", async () => {

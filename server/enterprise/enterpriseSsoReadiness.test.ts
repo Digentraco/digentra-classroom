@@ -1,8 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { enterpriseSnapshot } from "../../src/features/enterprise/mockEnterpriseData";
 import type {
   AuditLogEntry,
   EnterpriseSnapshot,
+  HardenEnterpriseSsoInput,
   SsoClaimMapping
 } from "../../src/features/enterprise/types";
 import {
@@ -64,6 +65,10 @@ function mapping(overrides: Partial<SsoClaimMapping> = {}): SsoClaimMapping {
 }
 
 describe("enterprise SSO readiness", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   it("blocks readiness when staff SSO is enforced without a connected provider", () => {
     const summary = buildEnterpriseSsoReadinessSummary(
       snapshotFixture({
@@ -237,6 +242,9 @@ describe("enterprise SSO readiness", () => {
         tenantId: enterpriseSnapshot.tenant.id
       },
       dependencies: {
+        assertTenantScoped: (actor, tenantId) => {
+          expect(actor.tenantId).toBe(tenantId);
+        },
         buildEnterpriseProcurementReadinessPacket,
         createAuditLogEntry: (actor, action, entityType, entityId, metadata) =>
           auditEntry(`audit_${action}_${entityId}`, {
@@ -249,6 +257,7 @@ describe("enterprise SSO readiness", () => {
             metadata,
             requestId: actor.requestId
           }),
+        loadState: async () => state,
         updateState: async (mutator) => {
           state = mutator(state);
           return state;
@@ -317,6 +326,9 @@ describe("enterprise SSO readiness", () => {
       },
       baseSnapshot,
       dependencies: {
+        assertTenantScoped: (actor, tenantId) => {
+          expect(actor.tenantId).toBe(tenantId);
+        },
         buildEnterpriseProcurementReadinessPacket,
         createAuditLogEntry: (actor, action, entityType, entityId, metadata) =>
           auditEntry(`audit_${action}_${entityId}`, {
@@ -330,6 +342,7 @@ describe("enterprise SSO readiness", () => {
             requestId: actor.requestId,
             tenantId: actor.tenantId
           }),
+        loadState: vi.fn(async () => state),
         updateState: async (mutator) => {
           state = mutator(state);
           return state;
@@ -350,5 +363,342 @@ describe("enterprise SSO readiness", () => {
     )).toBe(true);
     expect(state.snapshot.tenant.id).toBe("tenant_authoritative_postgres");
     expect(result.procurementReadiness.tenantId).toBe("tenant_authoritative_postgres");
+  });
+
+  it("persists production SSO readiness through PostgreSQL authority without file mutation", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const baseAuditLog = [
+      auditEntry("existing_sso_smoke", {
+        action: "session.created",
+        metadata: {
+          source: "sso"
+        }
+      })
+    ];
+    const baseSnapshot = snapshotFixture({
+      sso: {
+        ...enterpriseSnapshot.sso,
+        enforcedForStudents: true,
+        status: "not_connected"
+      },
+      ssoClaimMappings: []
+    });
+    const loadState = vi.fn(async () => {
+      throw new Error("Production SSO readiness must not load JSON state.");
+    });
+    const updateState = vi.fn(async () => {
+      throw new Error("Production SSO readiness must not mutate JSON state.");
+    });
+    const persistEnterpriseSsoReadinessToPostgres = vi.fn(async ({ snapshot }) => snapshot);
+    const buildProcurementReadinessPacket = vi.fn((snapshot, auditLog) => {
+      expect(snapshot.tenant.id).toBe(baseSnapshot.tenant.id);
+      expect(auditLog.map((entry: AuditLogEntry) => entry.action)).toEqual([
+        "sso.updated",
+        "sso.claim_mapping.upserted",
+        "sso.claim_mapping.upserted",
+        "session.created"
+      ]);
+      return buildEnterpriseProcurementReadinessPacket(snapshot, auditLog);
+    });
+
+    const result = await runEnterpriseSsoReadinessHardeningWorkflow({
+      actor: {
+        id: "user_001",
+        name: "Unit Test Admin",
+        requestId: "request_sso_pg",
+        roles: ["owner"],
+        tenantId: baseSnapshot.tenant.id
+      },
+      baseAuditLog,
+      baseSnapshot,
+      dependencies: {
+        assertTenantScoped: (actor, tenantId) => {
+          expect(actor.tenantId).toBe(tenantId);
+        },
+        buildEnterpriseProcurementReadinessPacket: buildProcurementReadinessPacket,
+        createAuditLogEntry: (actor, action, entityType, entityId, metadata) =>
+          auditEntry(`audit_${action}_${entityId}`, {
+            action,
+            actorId: actor.id,
+            actorName: actor.name,
+            actorRoles: actor.roles,
+            entityId,
+            entityType,
+            metadata,
+            requestId: actor.requestId,
+            tenantId: actor.tenantId
+          }),
+        loadState,
+        persistEnterpriseSsoReadinessToPostgres,
+        updateState
+      },
+      now: () => "2026-06-15T12:00:00.000Z",
+      request: {
+        adminGroup: "district-admins",
+        provider: "SAML",
+        staffEmailDomain: "school.example"
+      }
+    });
+
+    expect(result.snapshot.sso).toMatchObject({
+      enforcedForStaff: true,
+      provider: "SAML",
+      status: "connected"
+    });
+    expect(result.ssoReadiness.status).toBe("ready");
+    expect(persistEnterpriseSsoReadinessToPostgres).toHaveBeenCalledWith({
+      auditLog: expect.arrayContaining([
+        expect.objectContaining({ action: "sso.updated" }),
+        expect.objectContaining({ action: "sso.claim_mapping.upserted" })
+      ]),
+      snapshot: expect.objectContaining({
+        tenant: expect.objectContaining({ id: baseSnapshot.tenant.id })
+      })
+    });
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+  });
+
+  it("requires PostgreSQL authority before production SSO readiness state access", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const loadState = vi.fn(async () => {
+      throw new Error("Production SSO readiness must not load JSON state.");
+    });
+    const updateState = vi.fn(async () => {
+      throw new Error("Production SSO readiness must not mutate JSON state.");
+    });
+
+    await expect(
+      runEnterpriseSsoReadinessHardeningWorkflow({
+        actor: {
+          id: "user_001",
+          name: "Unit Test Admin",
+          requestId: "request_sso_pg_missing_authority",
+          roles: ["owner"],
+          tenantId: enterpriseSnapshot.tenant.id
+        },
+        dependencies: {
+          assertTenantScoped: vi.fn(),
+          buildEnterpriseProcurementReadinessPacket,
+          createAuditLogEntry: vi.fn(),
+          loadState,
+          updateState
+        },
+        now: () => "2026-06-15T12:00:00.000Z",
+        request: {
+          adminGroup: "district-admins",
+          provider: "SAML",
+          staffEmailDomain: "school.example"
+        }
+      })
+    ).rejects.toMatchObject({
+      status: 503,
+      message:
+        "PostgreSQL-authoritative SSO readiness hardening requires a PostgreSQL-backed base snapshot and persistence dependency."
+    });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+  });
+
+  it("rejects malformed SSO readiness hardening input before mutation state access", async () => {
+    const assertTenantScoped = vi.fn();
+    const loadState = vi.fn(async (): Promise<EnterpriseStateFile> => ({
+      schemaVersion: 1,
+      updatedAt: "2026-06-15T12:00:00.000Z",
+      snapshot: snapshotFixture(),
+      auditLog: []
+    }));
+    const updateState = vi.fn(async () => {
+      throw new Error("updateState should not run for invalid SSO readiness input");
+    });
+    const createAuditLogEntry = vi.fn(
+      (
+        actor: {
+          id: string;
+          name: string;
+          roles: AuditLogEntry["actorRoles"];
+          tenantId: string;
+          requestId?: string;
+        },
+        action: AuditLogEntry["action"],
+        entityType: AuditLogEntry["entityType"],
+        entityId?: string,
+        metadata?: AuditLogEntry["metadata"]
+      ): AuditLogEntry =>
+        auditEntry(`audit_invalid_${action}_${entityId ?? "none"}`, {
+          action,
+          actorId: actor.id,
+          actorName: actor.name,
+          actorRoles: actor.roles,
+          entityId,
+          entityType,
+          metadata,
+          requestId: actor.requestId,
+          tenantId: actor.tenantId
+        })
+    );
+
+    await expect(
+      runEnterpriseSsoReadinessHardeningWorkflow({
+        actor: {
+          id: "user_001",
+          name: "Unit Test Admin",
+          requestId: "request_sso_invalid",
+          roles: ["owner"],
+          tenantId: enterpriseSnapshot.tenant.id
+        },
+        dependencies: {
+          assertTenantScoped,
+          buildEnterpriseProcurementReadinessPacket,
+          createAuditLogEntry,
+          loadState,
+          updateState
+        },
+        request: {
+          adminGroup: "district-admins",
+          provider: "SAML",
+          staffEmailDomain: "not a domain",
+          privilegeEscalation: true
+        } as unknown as HardenEnterpriseSsoInput
+      })
+    ).rejects.toThrow("Enterprise SSO readiness hardening input is invalid");
+
+    expect(assertTenantScoped).not.toHaveBeenCalled();
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
+  });
+
+  it("rejects cross-tenant SSO readiness hardening base snapshots before state access", async () => {
+    let state: EnterpriseStateFile = {
+      schemaVersion: 1,
+      updatedAt: "2026-06-15T12:00:00.000Z",
+      snapshot: snapshotFixture(),
+      auditLog: []
+    };
+    const actor = {
+      id: "user_001",
+      name: "Unit Test Admin",
+      requestId: "request_sso_cross_tenant_base",
+      roles: ["owner"] as const,
+      tenantId: enterpriseSnapshot.tenant.id
+    };
+    const assertTenantScoped = vi.fn(() => {
+      throw new Error("cross-tenant SSO readiness baseline rejected");
+    });
+    const loadState = vi.fn(async () => state);
+    const updateState = vi.fn(async (mutator: (state: EnterpriseStateFile) => EnterpriseStateFile) => {
+      state = mutator(state);
+      return state;
+    });
+    const createAuditLogEntry = vi.fn();
+    const baseSnapshot = snapshotFixture({
+      tenant: {
+        ...enterpriseSnapshot.tenant,
+        id: "tenant_escape"
+      }
+    });
+
+    await expect(
+      runEnterpriseSsoReadinessHardeningWorkflow({
+        actor,
+        baseSnapshot,
+        dependencies: {
+          assertTenantScoped,
+          buildEnterpriseProcurementReadinessPacket,
+          createAuditLogEntry,
+          loadState,
+          updateState
+        },
+        now: () => "2026-06-15T12:00:00.000Z",
+        request: {
+          adminGroup: "district-admins",
+          provider: "SAML",
+          staffEmailDomain: "school.example"
+        }
+      })
+    ).rejects.toThrow("cross-tenant SSO readiness baseline rejected");
+
+    expect(assertTenantScoped).toHaveBeenCalledWith(actor, "tenant_escape");
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
+  });
+
+  it("rejects cross-tenant SSO readiness hardening live state before audit or persistence", async () => {
+    const baselineState: EnterpriseStateFile = {
+      schemaVersion: 1,
+      updatedAt: "2026-06-15T12:00:00.000Z",
+      snapshot: snapshotFixture({
+        sso: {
+          ...enterpriseSnapshot.sso,
+          status: "not_connected"
+        },
+        ssoClaimMappings: []
+      }),
+      auditLog: []
+    };
+    const liveState: EnterpriseStateFile = {
+      ...baselineState,
+      snapshot: snapshotFixture({
+        sso: {
+          ...enterpriseSnapshot.sso,
+          status: "not_connected"
+        },
+        ssoClaimMappings: [],
+        tenant: {
+          ...enterpriseSnapshot.tenant,
+          id: "tenant_escape"
+        }
+      })
+    };
+    let state = baselineState;
+    const actor = {
+      id: "user_001",
+      name: "Unit Test Admin",
+      requestId: "request_sso_cross_tenant_live",
+      roles: ["owner"] as const,
+      tenantId: enterpriseSnapshot.tenant.id
+    };
+    const assertTenantScoped = vi.fn((_actor, tenantId) => {
+      if (tenantId === "tenant_escape") {
+        throw new Error("cross-tenant SSO readiness live state rejected");
+      }
+    });
+    const createAuditLogEntry = vi.fn();
+
+    await expect(
+      runEnterpriseSsoReadinessHardeningWorkflow({
+        actor,
+        dependencies: {
+          assertTenantScoped,
+          buildEnterpriseProcurementReadinessPacket,
+          createAuditLogEntry,
+          loadState: async () => state,
+          updateState: async (mutator) => {
+            state = mutator(liveState);
+            return state;
+          }
+        },
+        now: () => "2026-06-15T12:00:00.000Z",
+        request: {
+          adminGroup: "district-admins",
+          provider: "SAML",
+          staffEmailDomain: "school.example"
+        }
+      })
+    ).rejects.toThrow("cross-tenant SSO readiness live state rejected");
+
+    expect(assertTenantScoped).toHaveBeenNthCalledWith(1, actor, enterpriseSnapshot.tenant.id);
+    expect(assertTenantScoped).toHaveBeenNthCalledWith(2, actor, "tenant_escape");
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
+    expect(liveState.snapshot.sso.status).toBe("not_connected");
+    expect(liveState.snapshot.ssoClaimMappings).toEqual([]);
+    expect(liveState.auditLog).toEqual([]);
   });
 });

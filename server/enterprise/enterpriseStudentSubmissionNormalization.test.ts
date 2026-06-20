@@ -158,6 +158,7 @@ describe("enterprise student submission normalization", () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    vi.unstubAllEnvs();
   });
 
   it("derives mastery bands from finite score ratios", () => {
@@ -390,6 +391,49 @@ describe("enterprise student submission normalization", () => {
         submissionId: "submission_existing"
       }
     );
+  });
+
+  it("rejects malformed student submission creation input before state access", async () => {
+    const actor = {
+      id: "student_unit",
+      name: "Student Unit",
+      roles: ["student" as const],
+      tenantId: "tenant_unit"
+    };
+    const loadState = vi.fn(async () => {
+      throw new Error("loadState should not run for invalid submission input");
+    });
+    const updateState = vi.fn(async (mutator: (state: EnterpriseStateFile) => EnterpriseStateFile) =>
+      mutator(workflowState())
+    );
+    const applyPolicyDecision = vi.fn(async () => allowedPolicyDecision());
+    const createAuditLogEntry = vi.fn();
+
+    await expect(
+      runStudentSubmissionCreationWorkflow({
+        actor,
+        dependencies: {
+          applyPolicyDecision,
+          assertPolicyAllowed: vi.fn(),
+          assertTenantScoped: vi.fn(),
+          createAuditLogEntry,
+          loadState,
+          submissionIdFactory: vi.fn(() => "submission_invalid"),
+          updateState
+        },
+        request: {
+          assignmentId: "assignment_unit",
+          responseText: "",
+          studentId: "student_unit",
+          tenantId: "tenant_spoof"
+        } as never
+      })
+    ).rejects.toMatchObject({ status: 400 });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(applyPolicyDecision).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
   });
 
   it("uses authoritative base snapshot when file state is stale during submission creation", async () => {
@@ -640,6 +684,45 @@ describe("enterprise student submission normalization", () => {
     );
   });
 
+  it("rejects malformed student submission review input before state access", async () => {
+    const actor = {
+      id: "teacher_unit",
+      name: "Teacher Unit",
+      roles: ["teacher" as const],
+      tenantId: "tenant_unit"
+    };
+    const loadState = vi.fn(async () => {
+      throw new Error("loadState should not run for invalid submission review input");
+    });
+    const updateState = vi.fn(async (mutator: (state: EnterpriseStateFile) => EnterpriseStateFile) =>
+      mutator(workflowState())
+    );
+    const createAuditLogEntry = vi.fn();
+
+    await expect(
+      runStudentSubmissionReviewWorkflow({
+        actor,
+        dependencies: {
+          assertTenantScoped: vi.fn(),
+          createAuditLogEntry,
+          loadState,
+          updateState
+        },
+        request: {
+          feedback: "Reviewed",
+          maxScore: 10,
+          resolvedByName: "spoofed",
+          score: 11,
+          submissionId: "submission_unit"
+        } as never
+      })
+    ).rejects.toMatchObject({ status: 400 });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
+  });
+
   it("uses authoritative base snapshot when file state is stale during submission review", async () => {
     const actor = {
       id: "teacher_unit",
@@ -712,5 +795,185 @@ describe("enterprise student submission normalization", () => {
       id: "assignment_unit",
       studentCompletionRate: 0.04
     });
+  });
+
+  it("persists production student submission mutations through PostgreSQL authority without file state access", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const studentActor = {
+      id: "student_unit",
+      name: "Student Unit",
+      roles: ["student" as const],
+      tenantId: "tenant_unit"
+    };
+    const teacherActor = {
+      id: "teacher_unit",
+      name: "Teacher Unit",
+      roles: ["teacher" as const],
+      tenantId: "tenant_unit"
+    };
+    const baseSnapshot = workflowState({
+      studentSubmissions: [
+        submission({
+          classroomId: "classroom_unit",
+          responseText: "Student response",
+          status: "submitted",
+          studentName: "Student Unit",
+          submittedAt: "2026-06-14T10:00:00.000Z",
+          tenantId: "tenant_unit"
+        })
+      ]
+    }).snapshot;
+    const loadState = vi.fn(async (): Promise<EnterpriseStateFile> => {
+      throw new Error("Production student submission must not load JSON state.");
+    });
+    const updateState = vi.fn(
+      async (
+        _mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
+      ): Promise<EnterpriseStateFile> => {
+        throw new Error("Production student submission must not mutate JSON state.");
+      }
+    );
+    const persistStudentSubmissionMutationToPostgres = vi.fn(
+      async ({
+        auditLog,
+        snapshot
+      }: {
+        auditLog: AuditLogEntry[];
+        snapshot: EnterpriseSnapshot;
+      }): Promise<EnterpriseSnapshot> => {
+        expect(auditLog).toHaveLength(1);
+        expect(auditLog[0].action).toMatch(/^assignment\.submission\./);
+        expect(snapshot.studentSubmissions.length).toBeGreaterThan(0);
+        return snapshot;
+      }
+    );
+    const createAuditLogEntry = vi.fn(
+      (
+        auditActor: typeof studentActor | typeof teacherActor,
+        action: AuditAction,
+        entityType: AuditLogEntry["entityType"],
+        entityId?: string,
+        metadata?: AuditLogEntry["metadata"]
+      ): AuditLogEntry => ({
+        action,
+        actorId: auditActor.id,
+        actorName: auditActor.name,
+        actorRoles: auditActor.roles,
+        createdAt: now.toISOString(),
+        entityId,
+        entityType,
+        id: `audit_${action}`,
+        metadata,
+        tenantId: auditActor.tenantId
+      })
+    );
+
+    const created = await runStudentSubmissionCreationWorkflow({
+      actor: studentActor,
+      baseSnapshot,
+      dependencies: {
+        applyPolicyDecision: vi.fn(async () => allowedPolicyDecision()),
+        assertPolicyAllowed: vi.fn(),
+        assertTenantScoped: vi.fn(),
+        createAuditLogEntry,
+        loadState,
+        persistStudentSubmissionMutationToPostgres,
+        submissionIdFactory: () => "submission_created_prod",
+        updateState
+      },
+      request: {
+        assignmentId: "assignment_unit",
+        responseText: "  Production answer  ",
+        studentId: "student_unit"
+      }
+    });
+
+    expect(created.studentSubmissions[0]).toMatchObject({
+      id: "submission_unit",
+      responseText: "Production answer"
+    });
+
+    const reviewed = await runStudentSubmissionReviewWorkflow({
+      actor: teacherActor,
+      baseSnapshot: created,
+      dependencies: {
+        assertTenantScoped: vi.fn(),
+        createAuditLogEntry,
+        loadState,
+        persistStudentSubmissionMutationToPostgres,
+        updateState
+      },
+      request: {
+        feedback: " Great ",
+        maxScore: 10,
+        returnToStudent: true,
+        score: 9,
+        submissionId: "submission_unit"
+      }
+    });
+
+    expect(reviewed.studentSubmissions[0]).toMatchObject({
+      feedback: "Great",
+      score: 9,
+      status: "returned"
+    });
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(persistStudentSubmissionMutationToPostgres).toHaveBeenCalledTimes(2);
+  });
+
+  it("requires PostgreSQL authority before production student submission state access", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const actor = {
+      id: "student_unit",
+      name: "Student Unit",
+      roles: ["student" as const],
+      tenantId: "tenant_unit"
+    };
+    const loadState = vi.fn(async (): Promise<EnterpriseStateFile> => {
+      throw new Error("Production student submission must not load JSON state.");
+    });
+    const updateState = vi.fn(
+      async (
+        _mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
+      ): Promise<EnterpriseStateFile> => {
+        throw new Error("Production student submission must not mutate JSON state.");
+      }
+    );
+    const applyPolicyDecision = vi.fn();
+    const createAuditLogEntry = vi.fn();
+
+    await expect(
+      runStudentSubmissionCreationWorkflow({
+        actor,
+        dependencies: {
+          applyPolicyDecision,
+          assertPolicyAllowed: vi.fn(),
+          assertTenantScoped: vi.fn(),
+          createAuditLogEntry,
+          loadState,
+          submissionIdFactory: () => "submission_prod",
+          updateState
+        },
+        request: {
+          assignmentId: "assignment_unit",
+          responseText: "Production answer",
+          studentId: "student_unit"
+        }
+      })
+    ).rejects.toMatchObject({
+      message:
+        "PostgreSQL-authoritative student submission creation requires a PostgreSQL-backed base snapshot and persistence dependency.",
+      status: 503
+    });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(applyPolicyDecision).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
   });
 });

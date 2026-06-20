@@ -9,7 +9,8 @@ import {
   configureEnterpriseSessionBootstrap,
   enterpriseFetch,
   enterpriseHeaders,
-  persistRuntimeEnterpriseSessionId
+  persistRuntimeEnterpriseSessionId,
+  persistRuntimeEnterpriseSessionToken
 } from "./enterpriseApiRuntime";
 import {
   parseEnterpriseResponse,
@@ -57,6 +58,7 @@ import type {
 
 configureEnterpriseSessionBootstrap(async () => {
   const response = await globalThis.fetch(`${API_BASE_URL}/api/enterprise/auth/demo-session`, {
+    credentials: "include",
     method: "POST",
     headers: enterpriseHeaders(true, { includeSession: false }),
     body: JSON.stringify(buildEnterpriseDemoSessionRequestBody({
@@ -66,9 +68,16 @@ configureEnterpriseSessionBootstrap(async () => {
   });
   const auth = await parseEnterpriseResponse<EnterpriseAuthResult>(response, "auth");
   persistRuntimeEnterpriseSessionId(auth.session.id);
+  persistRuntimeEnterpriseSessionToken(auth.sessionToken);
   commitLocalEnterpriseSnapshot(withEnterpriseSnapshotDefaults(auth.snapshot));
   return auth.session.id;
 });
+
+function persistEnterpriseAuthRuntime(auth: EnterpriseAuthResult): EnterpriseAuthResult {
+  persistRuntimeEnterpriseSessionId(auth.session.id);
+  persistRuntimeEnterpriseSessionToken(auth.sessionToken);
+  return auth;
+}
 
 export async function fetchEnterpriseSsoReadiness(): Promise<EnterpriseSsoReadinessSummary> {
   if (!API_BASE_URL) {
@@ -240,7 +249,9 @@ export async function acceptEnterpriseInvitation(
     body: JSON.stringify(input)
   });
 
-  return parseEnterpriseResponse<EnterpriseAuthResult>(response, "auth");
+  return persistEnterpriseAuthRuntime(
+    await parseEnterpriseResponse<EnterpriseAuthResult>(response, "auth")
+  );
 }
 
 export async function createEnterpriseDemoSession(
@@ -278,7 +289,9 @@ export async function createEnterpriseDemoSession(
     body: JSON.stringify(input)
   });
 
-  return parseEnterpriseResponse<EnterpriseAuthResult>(response, "auth");
+  return persistEnterpriseAuthRuntime(
+    await parseEnterpriseResponse<EnterpriseAuthResult>(response, "auth")
+  );
 }
 
 export async function createEnterpriseSsoSession(
@@ -318,7 +331,7 @@ export async function createEnterpriseSsoSession(
   });
 
   const auth = await parseEnterpriseResponse<EnterpriseAuthResult>(response, "auth");
-  persistRuntimeEnterpriseSessionId(auth.session.id);
+  persistEnterpriseAuthRuntime(auth);
   commitLocalEnterpriseSnapshot(withEnterpriseSnapshotDefaults(auth.snapshot));
   return auth;
 }

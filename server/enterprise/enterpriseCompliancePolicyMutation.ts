@@ -11,6 +11,11 @@ import {
   findCompliancePolicyRollbackVersion
 } from "../../src/features/enterprise/enterpriseCompliancePolicyLifecycle";
 import { EnterpriseRepositoryError } from "./enterpriseErrors";
+import { validateUpdateCompliancePolicyRuleInput } from "./enterprisePolicyValidation";
+import {
+  isEnterpriseProductionRuntime,
+  shouldUsePostgresEnterpriseState
+} from "./enterpriseRuntimeBackend";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
 
 export interface CompliancePolicyMutationActor {
@@ -32,6 +37,10 @@ export interface CompliancePolicyRuleUpdateWorkflowDependencies<
   ) => AuditLogEntry;
   loadState: () => Promise<EnterpriseStateFile>;
   now?: () => string;
+  persistCompliancePolicyRuleUpdateToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
   updateState: (
     mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
   ) => Promise<EnterpriseStateFile>;
@@ -104,6 +113,31 @@ function compliancePolicyRuleUpdatedAuditMetadata(input: {
   };
 }
 
+function shouldUsePostgresAuthoritativeCompliancePolicyRuleUpdate(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+function assertCompliancePolicyRuleUpdateAuthority(input: {
+  baseSnapshot?: EnterpriseSnapshot;
+  persistCompliancePolicyRuleUpdateToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
+}): boolean {
+  if (!shouldUsePostgresAuthoritativeCompliancePolicyRuleUpdate()) {
+    return false;
+  }
+
+  if (!input.baseSnapshot || !input.persistCompliancePolicyRuleUpdateToPostgres) {
+    throw new EnterpriseRepositoryError(
+      503,
+      "PostgreSQL-authoritative compliance policy rule update requires a PostgreSQL-backed base snapshot and persistence dependency."
+    );
+  }
+
+  return true;
+}
+
 export async function runCompliancePolicyRuleUpdateWorkflow<
   Actor extends CompliancePolicyMutationActor
 >(input: {
@@ -112,10 +146,18 @@ export async function runCompliancePolicyRuleUpdateWorkflow<
   dependencies: CompliancePolicyRuleUpdateWorkflowDependencies<Actor>;
   request: UpdateCompliancePolicyRuleInput;
 }): Promise<EnterpriseSnapshot> {
-  const currentState = await input.dependencies.loadState();
-  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  const request = validateUpdateCompliancePolicyRuleInput(input.request);
+  const usePostgresAuthoritativePersistence = assertCompliancePolicyRuleUpdateAuthority({
+    baseSnapshot: input.baseSnapshot,
+    persistCompliancePolicyRuleUpdateToPostgres:
+      input.dependencies.persistCompliancePolicyRuleUpdateToPostgres
+  });
+  const currentState = usePostgresAuthoritativePersistence
+    ? undefined
+    : await input.dependencies.loadState();
+  const baselineSnapshot = input.baseSnapshot ?? currentState!.snapshot;
   const existingRule = baselineSnapshot.compliancePolicies.find(
-    (rule) => rule.id === input.request.id
+    (rule) => rule.id === request.id
   );
 
   if (!existingRule) {
@@ -123,17 +165,55 @@ export async function runCompliancePolicyRuleUpdateWorkflow<
   }
 
   input.dependencies.assertTenantScoped(input.actor, existingRule.tenantId);
-  const organizationUnitIds = normalizedOrganizationUnitIds(input.request);
+  const organizationUnitIds = normalizedOrganizationUnitIds(request);
   const updatedAt = input.dependencies.now?.() ?? new Date().toISOString();
   const rollbackTarget = rollbackTargetOrThrow({
     existingRule,
-    request: input.request,
+    request,
     updatedAt
   });
   assertKnownOrganizationUnits({
     organizationUnitIds: rollbackTarget?.organizationUnitIds ?? organizationUnitIds,
     snapshot: baselineSnapshot
   });
+
+  if (usePostgresAuthoritativePersistence) {
+    const updatedRule = applyCompliancePolicyRuleLifecycleUpdate({
+      actorName: input.actor.name,
+      existingRule,
+      organizationUnitIds,
+      request,
+      rollbackTarget,
+      updatedAt
+    });
+    const nextSnapshot = {
+      ...baselineSnapshot,
+      compliancePolicies: baselineSnapshot.compliancePolicies.map((rule) =>
+        rule.id === request.id ? updatedRule : rule
+      )
+    };
+    const auditLog = [
+      input.dependencies.createAuditLogEntry(
+        input.actor,
+        "policy.rule.updated",
+        "policy",
+        request.id,
+        compliancePolicyRuleUpdatedAuditMetadata({
+          organizationUnitIds,
+          request,
+          rollbackTarget,
+          updatedRule
+        })
+      )
+    ];
+    const persistedSnapshot =
+      await input.dependencies.persistCompliancePolicyRuleUpdateToPostgres!({
+        auditLog,
+        snapshot: nextSnapshot
+      });
+    input.dependencies.assertTenantScoped(input.actor, persistedSnapshot.tenant.id);
+    return persistedSnapshot;
+  }
 
   const state = await input.dependencies.updateState((stateToUpdate) => {
     const liveSnapshot = input.baseSnapshot
@@ -144,7 +224,7 @@ export async function runCompliancePolicyRuleUpdateWorkflow<
         }
       : stateToUpdate.snapshot;
     const liveRule = liveSnapshot.compliancePolicies.find(
-      (rule) => rule.id === input.request.id
+      (rule) => rule.id === request.id
     );
 
     if (!liveRule) {
@@ -154,7 +234,7 @@ export async function runCompliancePolicyRuleUpdateWorkflow<
     input.dependencies.assertTenantScoped(input.actor, liveRule.tenantId);
     const liveRollbackTarget = rollbackTargetOrThrow({
       existingRule: liveRule,
-      request: input.request,
+      request,
       updatedAt
     });
     assertKnownOrganizationUnits({
@@ -165,7 +245,7 @@ export async function runCompliancePolicyRuleUpdateWorkflow<
       actorName: input.actor.name,
       existingRule: liveRule,
       organizationUnitIds,
-      request: input.request,
+      request,
       rollbackTarget: liveRollbackTarget,
       updatedAt
     });
@@ -175,7 +255,7 @@ export async function runCompliancePolicyRuleUpdateWorkflow<
       snapshot: {
         ...stateToUpdate.snapshot,
         compliancePolicies: liveSnapshot.compliancePolicies.map((rule) =>
-          rule.id === input.request.id ? updatedRule : rule
+          rule.id === request.id ? updatedRule : rule
         )
       },
       auditLog: [
@@ -183,10 +263,10 @@ export async function runCompliancePolicyRuleUpdateWorkflow<
           input.actor,
           "policy.rule.updated",
           "policy",
-          input.request.id,
+          request.id,
           compliancePolicyRuleUpdatedAuditMetadata({
             organizationUnitIds,
-            request: input.request,
+            request,
             rollbackTarget: liveRollbackTarget,
             updatedRule
           })

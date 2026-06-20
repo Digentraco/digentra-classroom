@@ -15,7 +15,7 @@ describe("critical tenant query performance contract", () => {
         upSql: `
           CREATE INDEX CONCURRENTLY IF NOT EXISTS ${contract.indexName}
           ON ${contract.tableName} (tenant_id, created_at DESC)
-          WHERE deleted_at IS NULL;
+          ${contract.requiredWhereFragment};
         `
       }))
     });
@@ -43,12 +43,16 @@ describe("critical tenant query performance contract", () => {
     );
     expect(evaluation.missingMigrationFiles).toEqual([
       "011_resource_history_source_index.sql",
-      "012_operational_record_snapshot_order_index.sql"
+      "012_operational_record_snapshot_order_index.sql",
+      "056_outbox_events_tenant_status_index.sql",
+      "057_webhook_events_tenant_status_index.sql"
     ]);
     expect(evaluation.missingIndexContracts).toEqual([
       "enterprise_assignments_due_read_idx",
       "enterprise_resources_history_source_idx",
-      "enterprise_operational_records_snapshot_order_idx"
+      "enterprise_operational_records_snapshot_order_idx",
+      "enterprise_outbox_events_tenant_status_available_idx",
+      "enterprise_webhook_events_tenant_status_received_idx"
     ]);
   });
 

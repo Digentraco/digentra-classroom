@@ -40,6 +40,11 @@ import {
 } from "../enterprise/enterpriseRepository";
 import { getEnterpriseActorWithPermission } from "../enterprise/authorization";
 import {
+  sanitizeEnterpriseSnapshotReferences,
+  sanitizeEnterpriseSnapshotSecrets,
+  sanitizeSsoClaimsEvaluationSecrets
+} from "../enterprise/enterpriseSnapshotScope";
+import {
   CreateOrganizationUnitInput,
   CreatePolicyViolationWorkOrdersInput,
   EvaluateSsoClaimsInput,
@@ -57,6 +62,10 @@ import {
   UpsertSsoClaimMappingInput
 } from "../../src/features/enterprise/types";
 
+function sanitizeSnapshotResult<T>(result: T): T {
+  return sanitizeEnterpriseSnapshotReferences(result);
+}
+
 export function registerEnterpriseGovernanceRoutes(app: Express) {
   app.post("/api/enterprise/workspace-mode", async (request: Request, response: Response) => {
     const parsed = workspaceModeSchema.safeParse(request.body);
@@ -72,7 +81,9 @@ export function registerEnterpriseGovernanceRoutes(app: Express) {
   
       response.json({
         success: true,
-        snapshot: await updateWorkspaceMode(parsed.data.mode, actor, snapshot)
+        snapshot: sanitizeEnterpriseSnapshotSecrets(
+          await updateWorkspaceMode(parsed.data.mode, actor, snapshot)
+        )
       });
     } catch (error) {
       sendRouteError(response, error);
@@ -93,7 +104,9 @@ export function registerEnterpriseGovernanceRoutes(app: Express) {
   
       response.json({
         success: true,
-        snapshot: await updateSsoConfiguration(parsed.data as UpdateSsoInput, actor, snapshot)
+        snapshot: sanitizeEnterpriseSnapshotSecrets(
+          await updateSsoConfiguration(parsed.data as UpdateSsoInput, actor, snapshot)
+        )
       });
     } catch (error) {
       sendRouteError(response, error);
@@ -128,7 +141,7 @@ export function registerEnterpriseGovernanceRoutes(app: Express) {
   
       response.json({
         success: true,
-        result: await hardenEnterpriseSsoReadiness(
+        result: sanitizeSnapshotResult(await hardenEnterpriseSsoReadiness(
           {
             ...parsed.data,
             staffEmailDomain: parsed.data.staffEmailDomain || undefined,
@@ -137,7 +150,7 @@ export function registerEnterpriseGovernanceRoutes(app: Express) {
           } as HardenEnterpriseSsoInput,
           actor,
           snapshot
-        )
+        ))
       });
     } catch (error) {
       sendRouteError(response, error);
@@ -158,7 +171,7 @@ export function registerEnterpriseGovernanceRoutes(app: Express) {
   
       response.json({
         success: true,
-        snapshot: await upsertSsoClaimMapping(
+        snapshot: sanitizeEnterpriseSnapshotSecrets(await upsertSsoClaimMapping(
           {
             ...parsed.data,
             claimKey: parsed.data.claimKey || undefined,
@@ -167,7 +180,7 @@ export function registerEnterpriseGovernanceRoutes(app: Express) {
           } as UpsertSsoClaimMappingInput,
           actor,
           snapshot
-        )
+        ))
       });
     } catch (error) {
       sendRouteError(response, error);
@@ -186,13 +199,15 @@ export function registerEnterpriseGovernanceRoutes(app: Express) {
       const snapshot = await getEnterpriseSnapshot();
       const actor = getEnterpriseActorWithPermission(snapshot, request, "security.manage");
   
+      const evaluation = await evaluateSsoClaims(
+        parsed.data as EvaluateSsoClaimsInput,
+        actor,
+        snapshot
+      );
+
       response.json({
         success: true,
-        evaluation: await evaluateSsoClaims(
-          parsed.data as EvaluateSsoClaimsInput,
-          actor,
-          snapshot
-        )
+        evaluation: sanitizeSsoClaimsEvaluationSecrets(evaluation)
       });
     } catch (error) {
       sendRouteError(response, error);
@@ -213,11 +228,11 @@ export function registerEnterpriseGovernanceRoutes(app: Express) {
   
       response.json({
         success: true,
-        snapshot: await updateTenantSecurityPolicy(
+        snapshot: sanitizeEnterpriseSnapshotSecrets(await updateTenantSecurityPolicy(
           parsed.data as UpdateTenantSecurityInput,
           actor,
           snapshot
-        )
+        ))
       });
     } catch (error) {
       sendRouteError(response, error);
@@ -238,11 +253,11 @@ export function registerEnterpriseGovernanceRoutes(app: Express) {
   
       response.json({
         success: true,
-        snapshot: await updateSchoolBranding(
+        snapshot: sanitizeEnterpriseSnapshotSecrets(await updateSchoolBranding(
           parsed.data as UpdateSchoolBrandingInput,
           actor,
           snapshot
-        )
+        ))
       });
     } catch (error) {
       sendRouteError(response, error);
@@ -263,11 +278,11 @@ export function registerEnterpriseGovernanceRoutes(app: Express) {
   
       response.json({
         success: true,
-        snapshot: await updateTenantExportPolicy(
+        snapshot: sanitizeEnterpriseSnapshotSecrets(await updateTenantExportPolicy(
           parsed.data as UpdateTenantExportPolicyInput,
           actor,
           snapshot
-        )
+        ))
       });
     } catch (error) {
       sendRouteError(response, error);
@@ -288,11 +303,11 @@ export function registerEnterpriseGovernanceRoutes(app: Express) {
   
       response.json({
         success: true,
-        snapshot: await updateLaunchOperationsPolicy(
+        snapshot: sanitizeEnterpriseSnapshotSecrets(await updateLaunchOperationsPolicy(
           parsed.data as UpdateLaunchOperationsPolicyInput,
           actor,
           snapshot
-        )
+        ))
       });
     } catch (error) {
       sendRouteError(response, error);
@@ -313,7 +328,9 @@ export function registerEnterpriseGovernanceRoutes(app: Express) {
   
       response.json({
         success: true,
-        snapshot: await updateTenantPlan(parsed.data as UpdateTenantPlanInput, actor, snapshot)
+        snapshot: sanitizeEnterpriseSnapshotSecrets(
+          await updateTenantPlan(parsed.data as UpdateTenantPlanInput, actor, snapshot)
+        )
       });
     } catch (error) {
       sendRouteError(response, error);
@@ -334,14 +351,14 @@ export function registerEnterpriseGovernanceRoutes(app: Express) {
   
       response.json({
         success: true,
-        snapshot: await updateCompliancePolicyRule(
+        snapshot: sanitizeEnterpriseSnapshotSecrets(await updateCompliancePolicyRule(
           {
             id: routeParam(request.params.id),
             ...parsed.data
           } as UpdateCompliancePolicyRuleInput,
           actor,
           snapshot
-        )
+        ))
       });
     } catch (error) {
       sendRouteError(response, error);
@@ -357,7 +374,9 @@ export function registerEnterpriseGovernanceRoutes(app: Express) {
   
         response.json({
           success: true,
-          snapshot: await acknowledgePolicyViolation(routeParam(request.params.id), actor, snapshot)
+          snapshot: sanitizeEnterpriseSnapshotSecrets(
+            await acknowledgePolicyViolation(routeParam(request.params.id), actor, snapshot)
+          )
         });
       } catch (error) {
         sendRouteError(response, error);
@@ -381,11 +400,11 @@ export function registerEnterpriseGovernanceRoutes(app: Express) {
   
         response.status(201).json({
           success: true,
-          result: await createPolicyViolationWorkOrders(
+          result: sanitizeSnapshotResult(await createPolicyViolationWorkOrders(
             parsed.data as CreatePolicyViolationWorkOrdersInput,
             actor,
             snapshot
-          )
+          ))
         });
       } catch (error) {
         sendRouteError(response, error);
@@ -407,11 +426,11 @@ export function registerEnterpriseGovernanceRoutes(app: Express) {
   
       response.json({
         success: true,
-        result: await hardenEnterprisePolicyReadiness(
+        result: sanitizeSnapshotResult(await hardenEnterprisePolicyReadiness(
           parsed.data as HardenEnterprisePolicyReadinessInput,
           actor,
           snapshot
-        )
+        ))
       });
     } catch (error) {
       sendRouteError(response, error);
@@ -434,12 +453,12 @@ export function registerEnterpriseGovernanceRoutes(app: Express) {
   
         response.json({
           success: true,
-          snapshot: await updatePolicyViolationStatus(
+          snapshot: sanitizeEnterpriseSnapshotSecrets(await updatePolicyViolationStatus(
             routeParam(request.params.id),
             parsed.data as UpdatePolicyViolationStatusInput,
             actor,
             snapshot
-          )
+          ))
         });
       } catch (error) {
         sendRouteError(response, error);
@@ -461,11 +480,11 @@ export function registerEnterpriseGovernanceRoutes(app: Express) {
   
       response.status(201).json({
         success: true,
-        snapshot: await createOrganizationUnit(
+        snapshot: sanitizeEnterpriseSnapshotSecrets(await createOrganizationUnit(
           parsed.data as CreateOrganizationUnitInput,
           actor,
           snapshot
-        )
+        ))
       });
     } catch (error) {
       sendRouteError(response, error);
@@ -486,14 +505,14 @@ export function registerEnterpriseGovernanceRoutes(app: Express) {
   
       response.json({
         success: true,
-        snapshot: await updateOrganizationUnit(
+        snapshot: sanitizeEnterpriseSnapshotSecrets(await updateOrganizationUnit(
           {
             id: routeParam(request.params.id),
             ...parsed.data
           } as UpdateOrganizationUnitInput,
           actor,
           snapshot
-        )
+        ))
       });
     } catch (error) {
       sendRouteError(response, error);

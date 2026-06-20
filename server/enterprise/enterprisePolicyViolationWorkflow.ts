@@ -23,7 +23,16 @@ import {
   selectUnresolvedPolicyViolations
 } from "../../src/features/enterprise/enterprisePolicyReadiness";
 import { EnterpriseRepositoryError } from "./enterpriseErrors";
+import {
+  validateHardenEnterprisePolicyReadinessInput,
+  validatePolicyViolationId,
+  validateUpdatePolicyViolationStatusInput
+} from "./enterprisePolicyValidation";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
+import {
+  isEnterpriseProductionRuntime,
+  shouldUsePostgresEnterpriseState
+} from "./enterpriseRuntimeBackend";
 
 export interface PolicyViolationWorkflowActor {
   id: string;
@@ -43,9 +52,45 @@ export interface PolicyViolationStatusWorkflowDependencies<
     metadata?: AuditLogEntry["metadata"]
   ) => AuditLogEntry;
   loadState: () => Promise<EnterpriseStateFile>;
+  persistPolicyViolationStatusUpdateToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
   updateState: (
     mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
   ) => Promise<EnterpriseStateFile>;
+}
+
+function shouldUsePostgresAuthoritativePolicyViolationStatusPersistence(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+function assertPolicyViolationStatusPersistenceAuthority(input: {
+  baseSnapshot?: EnterpriseSnapshot;
+  persistPolicyViolationStatusUpdateToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
+}): boolean {
+  if (!shouldUsePostgresAuthoritativePolicyViolationStatusPersistence()) {
+    return false;
+  }
+
+  if (!input.baseSnapshot) {
+    throw new EnterpriseRepositoryError(
+      503,
+      "PostgreSQL-authoritative policy violation status update requires a PostgreSQL-backed base snapshot."
+    );
+  }
+
+  if (!input.persistPolicyViolationStatusUpdateToPostgres) {
+    throw new EnterpriseRepositoryError(
+      503,
+      "PostgreSQL-authoritative policy violation status update persistence is required in production."
+    );
+  }
+
+  return true;
 }
 
 export interface PolicyReadinessHardeningWorkflowDependencies<
@@ -77,6 +122,27 @@ export interface PolicyReadinessHardeningWorkflowDependencies<
     actor: Actor,
     baseSnapshot?: EnterpriseSnapshot
   ) => Promise<EnterpriseSnapshot>;
+}
+
+function shouldUsePostgresAuthoritativePolicyReadinessHardening(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+function assertPolicyReadinessHardeningAuthority(input: {
+  baseSnapshot?: EnterpriseSnapshot;
+}): boolean {
+  if (!shouldUsePostgresAuthoritativePolicyReadinessHardening()) {
+    return false;
+  }
+
+  if (!input.baseSnapshot) {
+    throw new EnterpriseRepositoryError(
+      503,
+      "PostgreSQL-authoritative policy readiness hardening requires a PostgreSQL-backed base snapshot."
+    );
+  }
+
+  return true;
 }
 
 function assertPolicyViolationStatusUpdateAllowed(
@@ -129,10 +195,20 @@ export async function runPolicyViolationStatusUpdateWorkflow<
   request: UpdatePolicyViolationStatusInput;
   violationId: string;
 }): Promise<EnterpriseSnapshot> {
-  const currentState = await input.dependencies.loadState();
-  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  const violationId = validatePolicyViolationId(input.violationId);
+  const request = validateUpdatePolicyViolationStatusInput(input.request);
+  const usePostgresAuthoritativePersistence =
+    assertPolicyViolationStatusPersistenceAuthority({
+      baseSnapshot: input.baseSnapshot,
+      persistPolicyViolationStatusUpdateToPostgres:
+        input.dependencies.persistPolicyViolationStatusUpdateToPostgres
+    });
+  const currentState = usePostgresAuthoritativePersistence
+    ? undefined
+    : await input.dependencies.loadState();
+  const baselineSnapshot = input.baseSnapshot ?? currentState!.snapshot;
   const violation = baselineSnapshot.policyViolations.find(
-    (item) => item.id === input.violationId
+    (item) => item.id === violationId
   );
 
   if (!violation) {
@@ -140,10 +216,41 @@ export async function runPolicyViolationStatusUpdateWorkflow<
   }
 
   input.dependencies.assertTenantScoped(input.actor, violation.tenantId);
-  assertPolicyViolationStatusUpdateAllowed(violation, input.request);
+  assertPolicyViolationStatusUpdateAllowed(violation, request);
 
   const updatedAt = new Date().toISOString();
-  const action = policyViolationStatusAuditAction(input.request);
+  const action = policyViolationStatusAuditAction(request);
+
+  if (usePostgresAuthoritativePersistence) {
+    const snapshot = {
+      ...baselineSnapshot,
+      policyViolations: baselineSnapshot.policyViolations.map((item) =>
+        item.id === violationId
+          ? updatedPolicyViolation(item, request, input.actor, updatedAt)
+          : item
+      )
+    };
+    const auditLog = [
+      input.dependencies.createAuditLogEntry(
+        input.actor,
+        action,
+        "policy_violation",
+        violationId,
+        {
+          action: violation.action,
+          severity: violation.severity,
+          status: request.status,
+          resolutionNote: request.resolutionNote?.trim() || null
+        }
+      )
+    ];
+
+    return input.dependencies.persistPolicyViolationStatusUpdateToPostgres!({
+      auditLog,
+      snapshot
+    });
+  }
+
   const state = await input.dependencies.updateState((stateToUpdate) => {
     const liveSnapshot = input.baseSnapshot
       ? {
@@ -152,7 +259,7 @@ export async function runPolicyViolationStatusUpdateWorkflow<
         }
       : stateToUpdate.snapshot;
     const liveViolation = liveSnapshot.policyViolations.find(
-      (item) => item.id === input.violationId
+      (item) => item.id === violationId
     );
 
     if (!liveViolation) {
@@ -160,15 +267,15 @@ export async function runPolicyViolationStatusUpdateWorkflow<
     }
 
     input.dependencies.assertTenantScoped(input.actor, liveViolation.tenantId);
-    assertPolicyViolationStatusUpdateAllowed(liveViolation, input.request);
+    assertPolicyViolationStatusUpdateAllowed(liveViolation, request);
 
     return {
       ...stateToUpdate,
       snapshot: {
         ...stateToUpdate.snapshot,
         policyViolations: liveSnapshot.policyViolations.map((item) =>
-          item.id === input.violationId
-            ? updatedPolicyViolation(item, input.request, input.actor, updatedAt)
+          item.id === violationId
+            ? updatedPolicyViolation(item, request, input.actor, updatedAt)
             : item
         )
       },
@@ -177,12 +284,12 @@ export async function runPolicyViolationStatusUpdateWorkflow<
           input.actor,
           action,
           "policy_violation",
-          input.violationId,
+          violationId,
           {
             action: liveViolation.action,
             severity: liveViolation.severity,
-            status: input.request.status,
-            resolutionNote: input.request.resolutionNote?.trim() || null
+            status: request.status,
+            resolutionNote: request.resolutionNote?.trim() || null
           }
         ),
         ...stateToUpdate.auditLog
@@ -197,26 +304,135 @@ export function defaultPolicyReadinessNote(actor: PolicyViolationWorkflowActor):
   return defaultEnterprisePolicyReadinessNote(actor.name);
 }
 
+function assertPolicyReadinessSnapshotTenantScoped<
+  Actor extends PolicyViolationWorkflowActor
+>(
+  dependencies: Pick<PolicyReadinessHardeningWorkflowDependencies<Actor>, "assertTenantScoped">,
+  actor: Actor,
+  snapshot: EnterpriseSnapshot
+): void {
+  dependencies.assertTenantScoped(actor, snapshot.tenant.id);
+}
+
 export async function runPolicyReadinessHardeningWorkflow<
   Actor extends PolicyViolationWorkflowActor
 >(input: {
   actor: Actor;
+  baseAuditLog?: AuditLogEntry[];
   baseSnapshot?: EnterpriseSnapshot;
   dependencies: PolicyReadinessHardeningWorkflowDependencies<Actor>;
   request: HardenEnterprisePolicyReadinessInput;
 }): Promise<HardenEnterprisePolicyReadinessResult> {
-  const note = input.request.note?.trim() || defaultPolicyReadinessNote(input.actor);
+  const request = validateHardenEnterprisePolicyReadinessInput(input.request);
+  const note = request.note?.trim() || defaultPolicyReadinessNote(input.actor);
+  const usePostgresAuthoritativePersistence =
+    assertPolicyReadinessHardeningAuthority({
+      baseSnapshot: input.baseSnapshot
+    });
+  const baselineSnapshot =
+    input.baseSnapshot ?? (await input.dependencies.loadState()).snapshot;
+  assertPolicyReadinessSnapshotTenantScoped(
+    input.dependencies,
+    input.actor,
+    baselineSnapshot
+  );
   const createdResult = await input.dependencies.createPolicyViolationWorkOrders(
     { note },
     input.actor,
-    input.baseSnapshot
+    usePostgresAuthoritativePersistence ? baselineSnapshot : input.baseSnapshot
   );
+  const createdSnapshot = createdResult.snapshot ?? baselineSnapshot;
+  assertPolicyReadinessSnapshotTenantScoped(
+    input.dependencies,
+    input.actor,
+    createdSnapshot
+  );
+
+  if (usePostgresAuthoritativePersistence) {
+    let currentSnapshot = createdSnapshot;
+    const completedWorkOrderIds: string[] = [];
+    const directlyResolvedViolationIds: string[] = [];
+    const activePolicyWorkOrders = selectActivePolicyWorkOrders(
+      currentSnapshot.launchWorkOrders
+    );
+
+    for (const workOrder of activePolicyWorkOrders) {
+      const updatedSnapshot = await input.dependencies.updateLaunchWorkOrder(
+        buildPolicyReadinessWorkOrderCompletionInput(workOrder, note),
+        input.actor,
+        currentSnapshot
+      );
+      assertPolicyReadinessSnapshotTenantScoped(
+        input.dependencies,
+        input.actor,
+        updatedSnapshot
+      );
+      completedWorkOrderIds.push(workOrder.id);
+      currentSnapshot = updatedSnapshot;
+    }
+
+    const remainingViolations = selectUnresolvedPolicyViolations(
+      currentSnapshot.policyViolations
+    );
+
+    for (const violation of remainingViolations) {
+      const updatedSnapshot = await input.dependencies.updatePolicyViolationStatus(
+        violation.id,
+        buildPolicyViolationResolutionInput(note),
+        input.actor,
+        currentSnapshot
+      );
+      assertPolicyReadinessSnapshotTenantScoped(
+        input.dependencies,
+        input.actor,
+        updatedSnapshot
+      );
+      directlyResolvedViolationIds.push(violation.id);
+      currentSnapshot = updatedSnapshot;
+    }
+
+    assertPolicyReadinessSnapshotTenantScoped(
+      input.dependencies,
+      input.actor,
+      currentSnapshot
+    );
+    const evidenceAuditLog = input.baseAuditLog ?? [];
+    const resolvedViolationIds = resolvedPolicyReadinessViolationIds({
+      directlyResolvedViolationIds,
+      snapshot: currentSnapshot,
+      workOrders: activePolicyWorkOrders
+    });
+    const openPolicyViolations = countOpenPolicyViolations(
+      currentSnapshot.policyViolations
+    );
+
+    return {
+      snapshot: currentSnapshot,
+      createdWorkOrderIds: policyReadinessCreatedWorkOrderIds(createdResult),
+      completedWorkOrderIds,
+      resolvedViolationIds,
+      openPolicyViolations,
+      procurementReadiness: input.dependencies.buildEnterpriseProcurementReadinessPacket(
+        currentSnapshot,
+        evidenceAuditLog
+      ),
+      trustEvidence: input.dependencies.buildEnterpriseTrustEvidencePacket(
+        currentSnapshot,
+        evidenceAuditLog
+      )
+    };
+  }
+
   let currentState = await input.dependencies.loadState();
   currentState = {
     ...currentState,
-    snapshot: createdResult.snapshot ?? input.baseSnapshot ?? currentState.snapshot
+    snapshot: createdSnapshot
   };
-  input.dependencies.assertTenantScoped(input.actor, currentState.snapshot.tenant.id);
+  assertPolicyReadinessSnapshotTenantScoped(
+    input.dependencies,
+    input.actor,
+    currentState.snapshot
+  );
 
   const activePolicyWorkOrders = selectActivePolicyWorkOrders(
     currentState.snapshot.launchWorkOrders
@@ -229,18 +445,32 @@ export async function runPolicyReadinessHardeningWorkflow<
       input.actor,
       currentState.snapshot
     );
+    assertPolicyReadinessSnapshotTenantScoped(
+      input.dependencies,
+      input.actor,
+      updatedSnapshot
+    );
     completedWorkOrderIds.push(workOrder.id);
     currentState = {
       ...(await input.dependencies.loadState()),
       snapshot: updatedSnapshot
     };
+    assertPolicyReadinessSnapshotTenantScoped(
+      input.dependencies,
+      input.actor,
+      currentState.snapshot
+    );
   }
 
   currentState = {
     ...(await input.dependencies.loadState()),
     snapshot: currentState.snapshot
   };
-  input.dependencies.assertTenantScoped(input.actor, currentState.snapshot.tenant.id);
+  assertPolicyReadinessSnapshotTenantScoped(
+    input.dependencies,
+    input.actor,
+    currentState.snapshot
+  );
 
   const remainingViolations = selectUnresolvedPolicyViolations(
     currentState.snapshot.policyViolations
@@ -254,18 +484,32 @@ export async function runPolicyReadinessHardeningWorkflow<
       input.actor,
       currentState.snapshot
     );
+    assertPolicyReadinessSnapshotTenantScoped(
+      input.dependencies,
+      input.actor,
+      updatedSnapshot
+    );
     directlyResolvedViolationIds.push(violation.id);
     currentState = {
       ...(await input.dependencies.loadState()),
       snapshot: updatedSnapshot
     };
+    assertPolicyReadinessSnapshotTenantScoped(
+      input.dependencies,
+      input.actor,
+      currentState.snapshot
+    );
   }
 
   const finalState = {
     ...(await input.dependencies.loadState()),
     snapshot: currentState.snapshot
   };
-  input.dependencies.assertTenantScoped(input.actor, finalState.snapshot.tenant.id);
+  assertPolicyReadinessSnapshotTenantScoped(
+    input.dependencies,
+    input.actor,
+    finalState.snapshot
+  );
   const resolvedViolationIds = resolvedPolicyReadinessViolationIds({
     directlyResolvedViolationIds,
     snapshot: finalState.snapshot,

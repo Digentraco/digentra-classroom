@@ -12,7 +12,12 @@ import type {
   PolicyDecision
 } from "../../src/features/enterprise/types";
 import { EnterpriseRepositoryError } from "./enterpriseErrors";
+import { validateCreateAssignmentInput } from "./enterpriseLearningValidation";
 import type { PolicyContext } from "./enterprisePolicyDecision";
+import {
+  isEnterpriseProductionRuntime,
+  shouldUsePostgresEnterpriseState
+} from "./enterpriseRuntimeBackend";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
 
 export interface DirectAssignmentCreationActor {
@@ -42,6 +47,10 @@ export interface DirectAssignmentCreationWorkflowDependencies<
     metadata?: AuditLogEntry["metadata"]
   ) => AuditLogEntry;
   loadState: () => Promise<EnterpriseStateFile>;
+  persistAssignmentCreationToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
   resourceSafetyRiskForPolicy: (
     resource: CreateAssignmentInput["resource"]
   ) => PolicyContext["resourceSafetyRiskLevel"];
@@ -134,6 +143,31 @@ export function directAssignmentCreatedAuditMetadata(input: {
   };
 }
 
+function shouldUsePostgresAuthoritativeAssignmentCreationPersistence(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+function assertAssignmentCreationPersistenceAuthority(input: {
+  baseSnapshot?: EnterpriseSnapshot;
+  persistAssignmentCreationToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
+}): boolean {
+  if (!shouldUsePostgresAuthoritativeAssignmentCreationPersistence()) {
+    return false;
+  }
+
+  if (!input.baseSnapshot || !input.persistAssignmentCreationToPostgres) {
+    throw new EnterpriseRepositoryError(
+      503,
+      "PostgreSQL-authoritative assignment creation requires a PostgreSQL-backed base snapshot and persistence dependency."
+    );
+  }
+
+  return true;
+}
+
 export async function runDirectAssignmentCreationWorkflow<
   Actor extends DirectAssignmentCreationActor
 >(input: {
@@ -142,10 +176,17 @@ export async function runDirectAssignmentCreationWorkflow<
   dependencies: DirectAssignmentCreationWorkflowDependencies<Actor>;
   request: CreateAssignmentInput;
 }): Promise<EnterpriseSnapshot> {
-  const currentState = await input.dependencies.loadState();
-  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  const request = validateCreateAssignmentInput(input.request);
+  const usePostgresAuthoritativePersistence = assertAssignmentCreationPersistenceAuthority({
+    baseSnapshot: input.baseSnapshot,
+    persistAssignmentCreationToPostgres: input.dependencies.persistAssignmentCreationToPostgres
+  });
+  const currentState = usePostgresAuthoritativePersistence
+    ? undefined
+    : await input.dependencies.loadState();
+  const baselineSnapshot = input.baseSnapshot ?? currentState!.snapshot;
   const classroom = baselineSnapshot.classrooms.find(
-    (item) => item.id === input.request.classroomId
+    (item) => item.id === request.classroomId
   );
 
   if (!classroom) {
@@ -153,13 +194,13 @@ export async function runDirectAssignmentCreationWorkflow<
   }
 
   input.dependencies.assertTenantScoped(input.actor, classroom.tenantId);
-  const approval = input.request.approvalId
-    ? baselineSnapshot.approvals.find((item) => item.id === input.request.approvalId)
+  const approval = request.approvalId
+    ? baselineSnapshot.approvals.find((item) => item.id === request.approvalId)
     : baselineSnapshot.approvals.find(
-        (item) => item.resource?.id === input.request.resource.id && item.status === "approved"
+        (item) => item.resource?.id === request.resource.id && item.status === "approved"
       );
 
-  if (input.request.approvalId && !approval) {
+  if (request.approvalId && !approval) {
     throw new EnterpriseRepositoryError(404, "Assignment approval request was not found.");
   }
 
@@ -172,12 +213,60 @@ export async function runDirectAssignmentCreationWorkflow<
     entityId: classroom.id,
     organizationUnitId: classroom.organizationUnitId,
     classroomId: classroom.id,
-    resourceId: input.request.resource.id,
-    resourceSafetyStatus: input.dependencies.resourceSafetyStatusForPolicy(input.request.resource),
-    resourceSafetyRiskLevel: input.dependencies.resourceSafetyRiskForPolicy(input.request.resource),
+    resourceId: request.resource.id,
+    resourceSafetyStatus: input.dependencies.resourceSafetyStatusForPolicy(request.resource),
+    resourceSafetyRiskLevel: input.dependencies.resourceSafetyRiskForPolicy(request.resource),
     approvalStatus: approval?.status
   });
   input.dependencies.assertPolicyAllowed(decision);
+
+  if (usePostgresAuthoritativePersistence) {
+    const { assignment } = buildDirectAssignmentCreationArtifacts({
+      actor: input.actor,
+      approval,
+      assignmentIdFactory: input.dependencies.assignmentIdFactory,
+      classroom,
+      deliveryReadinessFactory: (pendingAssignment) =>
+        input.dependencies.computeAssignmentDeliveryReadiness(
+          baselineSnapshot,
+          pendingAssignment
+        ),
+      policyDecisionId: decision.id,
+      request
+    });
+    const auditLog = [
+      input.dependencies.createAuditLogEntry(
+        input.actor,
+        "assignment.created",
+        "assignment",
+        assignment.id,
+        directAssignmentCreatedAuditMetadata({
+          approval,
+          assignment,
+          request
+        })
+      )
+    ];
+    const persistedSnapshot =
+      await input.dependencies.persistAssignmentCreationToPostgres!({
+        auditLog,
+        snapshot: applyDirectAssignmentCreationSnapshotPatch(
+          baselineSnapshot,
+          assignment
+        )
+      });
+    const persistedAssignment = persistedSnapshot.assignments.find(
+      (item) => item.id === assignment.id
+    );
+
+    if (!persistedAssignment) {
+      throw new EnterpriseRepositoryError(500, "Assignment creation was not persisted.");
+    }
+
+    input.dependencies.assertTenantScoped(input.actor, persistedAssignment.tenantId);
+
+    return persistedSnapshot;
+  }
 
   const state = await input.dependencies.updateState((stateToUpdate) => {
     const liveSnapshot = input.baseSnapshot
@@ -189,9 +278,9 @@ export async function runDirectAssignmentCreationWorkflow<
           integrations: input.baseSnapshot.integrations,
           securityPolicy: input.baseSnapshot.securityPolicy
         }
-      : stateToUpdate.snapshot;
+        : stateToUpdate.snapshot;
     const latestClassroom = liveSnapshot.classrooms.find(
-      (item) => item.id === input.request.classroomId
+      (item) => item.id === request.classroomId
     );
 
     if (!latestClassroom) {
@@ -200,14 +289,14 @@ export async function runDirectAssignmentCreationWorkflow<
 
     input.dependencies.assertTenantScoped(input.actor, latestClassroom.tenantId);
 
-    const latestApproval = input.request.approvalId
-      ? liveSnapshot.approvals.find((item) => item.id === input.request.approvalId)
+    const latestApproval = request.approvalId
+      ? liveSnapshot.approvals.find((item) => item.id === request.approvalId)
       : liveSnapshot.approvals.find(
           (item) =>
-            item.resource?.id === input.request.resource.id && item.status === "approved"
+            item.resource?.id === request.resource.id && item.status === "approved"
         );
 
-    if (input.request.approvalId && !latestApproval) {
+    if (request.approvalId && !latestApproval) {
       throw new EnterpriseRepositoryError(404, "Assignment approval request was not found.");
     }
 
@@ -226,7 +315,7 @@ export async function runDirectAssignmentCreationWorkflow<
           pendingAssignment
         ),
       policyDecisionId: decision.id,
-      request: input.request
+      request
     });
 
     return {
@@ -244,7 +333,7 @@ export async function runDirectAssignmentCreationWorkflow<
           directAssignmentCreatedAuditMetadata({
             approval: latestApproval,
             assignment,
-            request: input.request
+            request
           })
         ),
         ...stateToUpdate.auditLog

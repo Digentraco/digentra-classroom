@@ -10,6 +10,12 @@ import type {
   RunIdentityProviderDirectorySyncInput
 } from "../../src/features/enterprise/types";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
+import { EnterpriseRepositoryError } from "./enterpriseErrors";
+import { validateHardenEnterpriseIdpDirectoryInput } from "./enterpriseIdentityAccessValidation";
+import {
+  isEnterpriseProductionRuntime,
+  shouldUsePostgresEnterpriseState
+} from "./enterpriseRuntimeBackend";
 
 export interface IdpDirectoryReadinessActor {
   id: string;
@@ -20,6 +26,7 @@ export interface IdpDirectoryReadinessActor {
 export interface IdpDirectoryReadinessDependencies<
   Actor extends IdpDirectoryReadinessActor
 > {
+  assertTenantScoped: (actor: Actor, tenantId?: string) => void;
   buildEnterpriseIdpDirectoryReadinessSummary: (
     snapshot: EnterpriseSnapshot
   ) => EnterpriseIdpDirectoryReadinessSummary;
@@ -42,24 +49,55 @@ export interface IdpDirectoryReadinessDependencies<
   ) => Promise<IdentityProviderDirectorySyncResult>;
 }
 
+function shouldUsePostgresAuthoritativeIdpDirectoryReadinessHardening(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+function assertIdpDirectoryReadinessHardeningAuthority(input: {
+  baseSnapshot?: EnterpriseSnapshot;
+}): boolean {
+  if (!shouldUsePostgresAuthoritativeIdpDirectoryReadinessHardening()) {
+    return false;
+  }
+
+  if (!input.baseSnapshot) {
+    throw new EnterpriseRepositoryError(
+      503,
+      "PostgreSQL-authoritative IdP directory readiness hardening requires a PostgreSQL-backed base snapshot."
+    );
+  }
+
+  return true;
+}
+
 export async function runIdpDirectoryReadinessHardeningWorkflow<
   Actor extends IdpDirectoryReadinessActor
 >(input: {
   actor: Actor;
+  baseAuditLog?: EnterpriseStateFile["auditLog"];
   baseSnapshot?: EnterpriseSnapshot;
   dependencies: IdpDirectoryReadinessDependencies<Actor>;
   request: HardenEnterpriseIdpDirectoryInput;
 }): Promise<HardenEnterpriseIdpDirectoryResult> {
-  const currentState = await input.dependencies.loadState();
-  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  const request = validateHardenEnterpriseIdpDirectoryInput(input.request);
+  const usePostgresAuthoritativePersistence =
+    assertIdpDirectoryReadinessHardeningAuthority({
+      baseSnapshot: input.baseSnapshot
+    });
+  const currentState = usePostgresAuthoritativePersistence || input.baseSnapshot
+    ? undefined
+    : await input.dependencies.loadState();
+  const baselineSnapshot =
+    input.baseSnapshot ?? currentState!.snapshot;
+  input.dependencies.assertTenantScoped(input.actor, baselineSnapshot.tenant.id);
   const providerName =
-    input.request.providerName?.trim() || `${baselineSnapshot.sso.provider} SCIM`;
+    request.providerName?.trim() || `${baselineSnapshot.sso.provider} SCIM`;
   const adapter =
-    input.request.adapter ??
+    request.adapter ??
     input.dependencies.identityProviderDirectoryAdapterFromName(providerName);
   const users = input.dependencies.defaultIdpDirectoryHardeningUsers(
     baselineSnapshot,
-    input.request
+    request
   );
   const dryRun = await input.dependencies.runIdentityProviderDirectorySync(
     {
@@ -73,6 +111,7 @@ export async function runIdpDirectoryReadinessHardeningWorkflow<
     input.actor,
     baselineSnapshot
   );
+  input.dependencies.assertTenantScoped(input.actor, dryRun.snapshot.tenant.id);
   const apply =
     dryRun.syncRun.status === "completed"
       ? await input.dependencies.runIdentityProviderDirectorySync(
@@ -89,7 +128,14 @@ export async function runIdpDirectoryReadinessHardeningWorkflow<
         )
       : undefined;
   const snapshot = apply?.snapshot ?? dryRun.snapshot;
-  const latestState = await input.dependencies.loadState();
+  input.dependencies.assertTenantScoped(input.actor, snapshot.tenant.id);
+  const evidenceAuditLog = input.baseAuditLog ?? currentState?.auditLog ?? [];
+
+  if (!usePostgresAuthoritativePersistence) {
+    const latestState = await input.dependencies.loadState();
+    input.dependencies.assertTenantScoped(input.actor, latestState.snapshot.tenant.id);
+    evidenceAuditLog.splice(0, evidenceAuditLog.length, ...latestState.auditLog);
+  }
 
   return {
     snapshot,
@@ -98,7 +144,7 @@ export async function runIdpDirectoryReadinessHardeningWorkflow<
     ),
     procurementReadiness: input.dependencies.buildEnterpriseProcurementReadinessPacket(
       snapshot,
-      latestState.auditLog
+      evidenceAuditLog
     ),
     dryRun: dryRun.syncRun,
     applyRun: apply?.syncRun

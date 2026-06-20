@@ -24,9 +24,18 @@ import {
 import { resolveOrganizationUnitId } from "./enterpriseSnapshotScope";
 import { normalizeStaffRoles } from "./enterpriseStaffRoleNormalization";
 import {
+  mirrorEnterpriseOperationalStateToPostgres,
   maybeMirrorEnterpriseOperationalResultToPostgres,
   maybeMirrorEnterpriseOperationalSnapshotToPostgres
 } from "./enterprisePostgresOperationalRecords";
+import {
+  isEnterpriseProductionRuntime,
+  shouldUsePostgresEnterpriseState
+} from "./enterpriseRuntimeBackend";
+
+function shouldUsePostgresAuthoritativeRosterWrites(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
 
 export async function runRosterImport(
   input: RunRosterImportInput,
@@ -42,11 +51,19 @@ export async function runRosterImport(
       createAuditLogEntry,
       loadState,
       normalizeStaffRoles,
+      persistRosterImportToPostgres: async ({ auditLog, snapshot }) => {
+        await mirrorEnterpriseOperationalStateToPostgres(snapshot, auditLog);
+        return snapshot;
+      },
       resolveOrganizationUnitId,
       updateState
     },
     request: input
   });
+
+  if (shouldUsePostgresAuthoritativeRosterWrites()) {
+    return result;
+  }
 
   return maybeMirrorEnterpriseOperationalResultToPostgres(result);
 }
@@ -63,10 +80,18 @@ export async function upsertRosterSyncJob(
       assertTenantScoped,
       createAuditLogEntry,
       loadState,
+      persistRosterSyncJobUpsertToPostgres: async ({ auditLog, snapshot }) => {
+        await mirrorEnterpriseOperationalStateToPostgres(snapshot, auditLog);
+        return snapshot;
+      },
       updateState
     },
     request: input
   });
+
+  if (shouldUsePostgresAuthoritativeRosterWrites()) {
+    return snapshot;
+  }
 
   return maybeMirrorEnterpriseOperationalSnapshotToPostgres(snapshot);
 }
@@ -85,11 +110,19 @@ export async function runRosterSyncJob(
       createAuditLogEntry,
       loadState,
       normalizeStaffRoles,
+      persistRosterSyncJobRunToPostgres: async ({ auditLog, snapshot }) => {
+        await mirrorEnterpriseOperationalStateToPostgres(snapshot, auditLog);
+        return snapshot;
+      },
       resolveOrganizationUnitId,
       updateState
     },
     request: input
   });
+
+  if (shouldUsePostgresAuthoritativeRosterWrites()) {
+    return result;
+  }
 
   return maybeMirrorEnterpriseOperationalResultToPostgres(result);
 }
@@ -106,10 +139,18 @@ export async function updateRosterImportIssueStatus(
       assertTenantScoped,
       createAuditLogEntry,
       loadState,
+      persistRosterImportIssueStatusUpdateToPostgres: async ({ auditLog, snapshot }) => {
+        await mirrorEnterpriseOperationalStateToPostgres(snapshot, auditLog);
+        return snapshot;
+      },
       updateState
     },
     request: input
   });
+
+  if (shouldUsePostgresAuthoritativeRosterWrites()) {
+    return snapshot;
+  }
 
   return maybeMirrorEnterpriseOperationalSnapshotToPostgres(snapshot);
 }

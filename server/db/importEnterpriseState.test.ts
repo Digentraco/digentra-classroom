@@ -1,0 +1,153 @@
+import { describe, expect, it } from "vitest";
+import { readFileSync } from "fs";
+import type { PoolClient } from "pg";
+import { createInitialEnterpriseRepositoryState } from "../enterprise/enterpriseRepositoryStateNormalization";
+import type { EnterpriseStateFile } from "../enterprise/enterpriseStateTypes";
+import {
+  collectSnapshotImportActiveDatabaseIds,
+  pruneRowsMissingFromFullSnapshotImport,
+  validateEnterpriseStateImportInput
+} from "./importEnterpriseState";
+
+function clone<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T;
+}
+
+function stateForImport(): EnterpriseStateFile {
+  return clone(createInitialEnterpriseRepositoryState());
+}
+
+function createCapturingClient() {
+  const queries: { sql: string; values: unknown[] }[] = [];
+  const client = {
+    query: async (sql: string, values: unknown[] = []) => {
+      queries.push({ sql, values });
+      return { rowCount: 0, rows: [] };
+    }
+  } as unknown as PoolClient;
+
+  return { client, queries };
+}
+
+describe("enterprise state import validation", () => {
+  it("accepts the normalized enterprise state shape used by imports", () => {
+    const state = stateForImport();
+
+    expect(validateEnterpriseStateImportInput(state)).toBe(state);
+  });
+
+  it("rejects unexpected root import fields before database work", () => {
+    expect(() =>
+      validateEnterpriseStateImportInput({
+        ...stateForImport(),
+        plaintextDumpPath: "/tmp/dump.sql"
+      } as never)
+    ).toThrow("Enterprise state import input is invalid");
+  });
+
+  it("rejects unexpected nested identity fields before projection writes", () => {
+    const state = stateForImport();
+    state.snapshot.teachers = [
+      {
+        email: "teacher@school.example",
+        id: "teacher_import",
+        lastActiveAt: "2026-06-01T00:00:00.000Z",
+        name: "Import Teacher",
+        resourcesCreated: 0,
+        roles: ["teacher"],
+        status: "active",
+        systemRole: "owner",
+        tenantId: state.snapshot.tenant.id
+      } as never
+    ];
+
+    expect(() => validateEnterpriseStateImportInput(state)).toThrow(
+      "Enterprise state import input is invalid"
+    );
+  });
+
+  it("rejects cross-tenant scoped rows before import migration or transaction work", () => {
+    const state = stateForImport();
+    state.snapshot.teachers = [
+      {
+        email: "teacher@school.example",
+        id: "teacher_import",
+        lastActiveAt: "2026-06-01T00:00:00.000Z",
+        name: "Import Teacher",
+        resourcesCreated: 0,
+        roles: ["teacher"],
+        status: "active",
+        tenantId: "tenant_other"
+      }
+    ];
+
+    expect(() => validateEnterpriseStateImportInput(state)).toThrow(
+      "Enterprise state import tenant scope is invalid"
+    );
+  });
+
+  it("collects active database ids for full-snapshot import reconciliation", () => {
+    const state = stateForImport();
+    const activeIds = collectSnapshotImportActiveDatabaseIds(state.snapshot);
+
+    expect(activeIds.assignments).toHaveLength(state.snapshot.assignments.length);
+    expect(activeIds.integrations).toHaveLength(state.snapshot.integrations.length);
+    expect(activeIds.studentSubmissions).toHaveLength(state.snapshot.studentSubmissions.length);
+    expect(activeIds.templates).toHaveLength(state.snapshot.templates.length);
+    expect(activeIds.resources.length).toBeGreaterThanOrEqual(state.snapshot.assignments.length);
+  });
+
+  it("soft-deletes current-state rows missing from a full snapshot import", async () => {
+    const state = stateForImport();
+    const tenantId = "00000000-0000-4000-8000-000000000001";
+    const { client, queries } = createCapturingClient();
+
+    state.snapshot.assignments = [];
+    state.snapshot.approvals = [];
+    state.snapshot.integrations = [];
+    state.snapshot.studentSubmissions = [];
+    state.snapshot.templates = [];
+
+    await pruneRowsMissingFromFullSnapshotImport(client, state.snapshot, tenantId);
+
+    const sql = queries.map((query) => query.sql).join("\n");
+    expect(sql).toContain("UPDATE enterprise_assignments");
+    expect(sql).toContain("UPDATE enterprise_student_submissions");
+    expect(sql).toContain("UPDATE enterprise_resource_templates");
+    expect(sql).toContain("UPDATE enterprise_resources");
+    expect(sql).toContain("UPDATE enterprise_integrations");
+    expect(sql).toContain("SET deleted_at = now(), updated_at = now()");
+    expect(sql).toContain("AND deleted_at IS NULL");
+    expect(sql).not.toContain("enterprise_audit_log");
+    expect(sql).not.toContain("enterprise_policy_decisions");
+    expect(sql).not.toContain("enterprise_ai_generation_jobs");
+    expect(queries).toHaveLength(5);
+    expect(queries.every((query) => query.values.length === 1)).toBe(true);
+    expect(queries.every((query) => query.values[0] === tenantId)).toBe(true);
+  });
+
+  it("passes the active transaction client explicitly to nested import projections", () => {
+    const source = readFileSync(new URL("./importEnterpriseState.ts", import.meta.url), "utf8");
+
+    expect(source).toContain(
+      "await mirrorEnterpriseIdentityStateToPostgres(state.snapshot, state.auditLog, client)"
+    );
+    expect(source).toContain(
+      "await syncEnterpriseOperationalRecordsSnapshotToPostgres(state.snapshot, client)"
+    );
+    expect(source).not.toContain(
+      "await mirrorEnterpriseIdentityStateToPostgres(state.snapshot, state.auditLog);"
+    );
+    expect(source).not.toContain(
+      "await syncEnterpriseOperationalRecordsSnapshotToPostgres(state.snapshot);"
+    );
+  });
+
+  it("does not use assignment due dates as placeholder resource creation timestamps", () => {
+    const source = readFileSync(new URL("./importEnterpriseState.ts", import.meta.url), "utf8");
+
+    expect(source).toContain("function placeholderResourceCreatedAt");
+    expect(source).toContain("snapshot.tenant.contractStartAt");
+    expect(source).not.toContain("createdAt: assignment.dueAt");
+  });
+});

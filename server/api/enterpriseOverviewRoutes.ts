@@ -46,6 +46,10 @@ import {
   getEnterpriseActorWithPermission
 } from "../enterprise/authorization";
 import {
+  sanitizeEnterpriseSnapshotReferences,
+  sanitizeEnterpriseSnapshotSecrets
+} from "../enterprise/enterpriseSnapshotScope";
+import {
   CreateCurriculumStandardInput,
   CreateEnterpriseReportExportInput,
   CreateLaunchApprovalWorkOrdersInput,
@@ -68,7 +72,7 @@ export function registerEnterpriseOverviewRoutes(app: Express) {
   
       response.json({
         success: true,
-        snapshot: scopeEnterpriseSnapshotForActor(snapshot, actor)
+        snapshot: sanitizeEnterpriseSnapshotSecrets(scopeEnterpriseSnapshotForActor(snapshot, actor))
       });
     } catch (error) {
       sendRouteError(response, error);
@@ -135,10 +139,12 @@ export function registerEnterpriseOverviewRoutes(app: Express) {
   
       response.status(201).json({
         success: true,
-        result: await createRiskRemediationPlan(
-          parsed.data as CreateRiskRemediationPlanInput,
-          actor,
-          snapshot
+        result: sanitizeEnterpriseSnapshotReferences(
+          await createRiskRemediationPlan(
+            parsed.data as CreateRiskRemediationPlanInput,
+            actor,
+            snapshot
+          )
         )
       });
     } catch (error) {
@@ -188,10 +194,12 @@ export function registerEnterpriseOverviewRoutes(app: Express) {
   
       response.status(201).json({
         success: true,
-        snapshot: await createCurriculumStandard(
-          parsed.data as CreateCurriculumStandardInput,
-          actor,
-          snapshot
+        snapshot: sanitizeEnterpriseSnapshotSecrets(
+          await createCurriculumStandard(
+            parsed.data as CreateCurriculumStandardInput,
+            actor,
+            snapshot
+          )
         )
       });
     } catch (error) {
@@ -213,13 +221,15 @@ export function registerEnterpriseOverviewRoutes(app: Express) {
   
       response.json({
         success: true,
-        snapshot: await updateCurriculumStandard(
-          {
-            id: routeParam(request.params.id),
-            ...parsed.data
-          } as UpdateCurriculumStandardInput,
-          actor,
-          snapshot
+        snapshot: sanitizeEnterpriseSnapshotSecrets(
+          await updateCurriculumStandard(
+            {
+              id: routeParam(request.params.id),
+              ...parsed.data
+            } as UpdateCurriculumStandardInput,
+            actor,
+            snapshot
+          )
         )
       });
     } catch (error) {
@@ -283,10 +293,12 @@ export function registerEnterpriseOverviewRoutes(app: Express) {
   
       response.json({
         success: true,
-        result: await hardenEnterpriseLaunchReadiness(
-          parsed.data as HardenEnterpriseLaunchReadinessInput,
-          actor,
-          snapshot
+        result: sanitizeEnterpriseSnapshotReferences(
+          await hardenEnterpriseLaunchReadiness(
+            parsed.data as HardenEnterpriseLaunchReadinessInput,
+            actor,
+            snapshot
+          )
         )
       });
     } catch (error) {
@@ -308,10 +320,12 @@ export function registerEnterpriseOverviewRoutes(app: Express) {
   
       response.json({
         success: true,
-        result: await hardenEnterpriseLaunchApproval(
-          parsed.data as HardenEnterpriseLaunchApprovalInput,
-          actor,
-          snapshot
+        result: sanitizeEnterpriseSnapshotReferences(
+          await hardenEnterpriseLaunchApproval(
+            parsed.data as HardenEnterpriseLaunchApprovalInput,
+            actor,
+            snapshot
+          )
         )
       });
     } catch (error) {
@@ -333,10 +347,12 @@ export function registerEnterpriseOverviewRoutes(app: Express) {
   
       response.json({
         success: true,
-        result: await hardenEnterpriseAdoptionReadiness(
-          parsed.data as HardenEnterpriseAdoptionReadinessInput,
-          actor,
-          snapshot
+        result: sanitizeEnterpriseSnapshotReferences(
+          await hardenEnterpriseAdoptionReadiness(
+            parsed.data as HardenEnterpriseAdoptionReadinessInput,
+            actor,
+            snapshot
+          )
         )
       });
     } catch (error) {
@@ -358,10 +374,12 @@ export function registerEnterpriseOverviewRoutes(app: Express) {
   
       response.json({
         success: true,
-        result: await hardenEnterpriseRenewalReadiness(
-          parsed.data as HardenEnterpriseRenewalReadinessInput,
-          actor,
-          snapshot
+        result: sanitizeEnterpriseSnapshotReferences(
+          await hardenEnterpriseRenewalReadiness(
+            parsed.data as HardenEnterpriseRenewalReadinessInput,
+            actor,
+            snapshot
+          )
         )
       });
     } catch (error) {
@@ -383,10 +401,12 @@ export function registerEnterpriseOverviewRoutes(app: Express) {
   
       response.json({
         success: true,
-        result: await applyDistrictLaunchUnitAction(
-          parsed.data as DistrictLaunchUnitActionInput,
-          actor,
-          snapshot
+        result: sanitizeEnterpriseSnapshotReferences(
+          await applyDistrictLaunchUnitAction(
+            parsed.data as DistrictLaunchUnitActionInput,
+            actor,
+            snapshot
+          )
         )
       });
     } catch (error) {
@@ -408,10 +428,12 @@ export function registerEnterpriseOverviewRoutes(app: Express) {
   
       response.json({
         success: true,
-        packet: await signOffTenantLaunch(
-          parsed.data as SignOffTenantLaunchInput,
-          actor,
-          snapshot
+        packet: sanitizeEnterpriseSnapshotReferences(
+          await signOffTenantLaunch(
+            parsed.data as SignOffTenantLaunchInput,
+            actor,
+            snapshot
+          )
         )
       });
     } catch (error) {
@@ -433,10 +455,12 @@ export function registerEnterpriseOverviewRoutes(app: Express) {
   
       response.status(201).json({
         success: true,
-        result: await createLaunchApprovalWorkOrders(
-          parsed.data as CreateLaunchApprovalWorkOrdersInput,
-          actor,
-          snapshot
+        result: sanitizeEnterpriseSnapshotReferences(
+          await createLaunchApprovalWorkOrders(
+            parsed.data as CreateLaunchApprovalWorkOrdersInput,
+            actor,
+            snapshot
+          )
         )
       });
     } catch (error) {
@@ -548,10 +572,12 @@ export function registerEnterpriseOverviewRoutes(app: Express) {
   
       response.status(201).json({
         success: true,
-        snapshot: await createEnterpriseReportExport(
-          parsed.data as CreateEnterpriseReportExportInput,
-          actor,
-          snapshot
+        snapshot: sanitizeEnterpriseSnapshotSecrets(
+          await createEnterpriseReportExport(
+            parsed.data as CreateEnterpriseReportExportInput,
+            actor,
+            snapshot
+          )
         )
       });
     } catch (error) {

@@ -1,6 +1,14 @@
 import { z } from "zod";
 import { ResourceInput } from "./types";
 
+const safeResourceInputTextSchema = z
+  .string()
+  .trim()
+  .regex(
+    /^[^\u0000-\u001F\u007F]*$/,
+    "Resource input text cannot contain unsafe control characters."
+  );
+
 export const resourceInputSchema = z.object({
   resourceType: z.enum([
     "worksheet",
@@ -19,7 +27,7 @@ export const resourceInputSchema = z.object({
     "esl",
     "general"
   ]),
-  gradeLevel: z.string().min(1, "Choose a grade level."),
+  gradeLevel: safeResourceInputTextSchema.min(1, "Choose a grade level.").max(80),
   difficulty: z.enum(["easy", "medium", "hard"]),
   detailLevel: z.enum(["short", "standard", "detailed"]),
   questionCount: z.number().int().min(1).max(30),
@@ -32,8 +40,8 @@ export const resourceInputSchema = z.object({
     "low_ink"
   ]),
   colorMode: z.enum(["color", "black_white", "low_ink"]),
-  topic: z.string().trim().min(3, "Add a topic or instruction.")
-});
+  topic: safeResourceInputTextSchema.min(3, "Add a topic or instruction.").max(1000)
+}).strict();
 
 export function validateResourceInput(input: ResourceInput): string[] {
   const result = resourceInputSchema.safeParse(input);
@@ -44,4 +52,3 @@ export function validateResourceInput(input: ResourceInput): string[] {
 
   return result.error.issues.map((issue) => issue.message);
 }
-

@@ -21,6 +21,11 @@ import type { EnterpriseStateFile } from "./enterpriseStateTypes";
 import { normalizeAssignmentRubric } from "./enterpriseAssignmentRubricNormalization";
 import { EnterpriseRepositoryError } from "./enterpriseErrors";
 import type { PolicyContext } from "./enterprisePolicyDecision";
+import {
+  isEnterpriseProductionRuntime,
+  shouldUsePostgresEnterpriseState
+} from "./enterpriseRuntimeBackend";
+import { validateTemplateAssignmentPipelineInput } from "./enterpriseTemplateValidation";
 
 export interface TemplateAssignmentActorContext {
   tenantId: string;
@@ -176,6 +181,10 @@ export interface TemplateAssignmentCreationWorkflowDependencies<
   resourceSafetyStatusForPolicy: (
     resource: GeneratedResource
   ) => PolicyContext["resourceSafetyStatus"];
+  persistTemplateAssignmentCreationToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
   templateVersionIdFactory: (templateId: string, version: number) => string;
   updateState: (
     mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
@@ -184,6 +193,31 @@ export interface TemplateAssignmentCreationWorkflowDependencies<
 
 export function templateAssignmentStandardIds(template: TemplateLibraryItem): string[] {
   return Array.from(new Set(template.standardIds ?? template.rubric?.standardIds ?? []));
+}
+
+function shouldUsePostgresAuthoritativeTemplateAssignmentPersistence(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+function assertTemplateAssignmentPersistenceAuthority(input: {
+  baseSnapshot?: EnterpriseSnapshot;
+  persistTemplateAssignmentCreationToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
+}): boolean {
+  if (!shouldUsePostgresAuthoritativeTemplateAssignmentPersistence()) {
+    return false;
+  }
+
+  if (!input.baseSnapshot || !input.persistTemplateAssignmentCreationToPostgres) {
+    throw new EnterpriseRepositoryError(
+      503,
+      "PostgreSQL-authoritative template assignment creation requires a PostgreSQL-backed base snapshot and persistence dependency."
+    );
+  }
+
+  return true;
 }
 
 export function templateAssignmentApprovalStatus(
@@ -610,13 +644,21 @@ export async function runTemplateAssignmentCreationWorkflow<
   dependencies: TemplateAssignmentCreationWorkflowDependencies<Actor>;
   request: TemplateAssignmentPipelineInput;
 }): Promise<TemplateAssignmentPipelineResult> {
-  const currentState = await input.dependencies.loadState();
-  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  const request = validateTemplateAssignmentPipelineInput(input.request);
+  const usePostgresAuthoritativePersistence = assertTemplateAssignmentPersistenceAuthority({
+    baseSnapshot: input.baseSnapshot,
+    persistTemplateAssignmentCreationToPostgres:
+      input.dependencies.persistTemplateAssignmentCreationToPostgres
+  });
+  const currentState = usePostgresAuthoritativePersistence
+    ? undefined
+    : await input.dependencies.loadState();
+  const baselineSnapshot = input.baseSnapshot ?? currentState!.snapshot;
   const candidateTemplate = baselineSnapshot.templates.find(
-    (item) => item.id === input.request.templateId
+    (item) => item.id === request.templateId
   );
   const candidateClassroom = baselineSnapshot.classrooms.find(
-    (item) => item.id === input.request.classroomId
+    (item) => item.id === request.classroomId
   );
 
   if (candidateTemplate) {
@@ -644,7 +686,7 @@ export async function runTemplateAssignmentCreationWorkflow<
   } = prepareTemplateAssignmentPipeline({
     curriculumStandards: baselineSnapshot.curriculumStandards,
     integrations: baselineSnapshot.integrations,
-    request: input.request,
+    request,
     template
   });
   const decision = await input.dependencies.applyPolicyDecision(
@@ -681,12 +723,64 @@ export async function runTemplateAssignmentCreationWorkflow<
     now,
     pipelineWarnings,
     policyDecisionId: decision.id,
-    request: input.request,
+    request,
     standardIds,
     template,
     templateApprovalStatus,
     templateVersionIdFactory: input.dependencies.templateVersionIdFactory
   });
+  const auditEntries = templateAssignmentAuditDescriptors({
+    assignmentId: assignmentPlan.assignmentId,
+    artifacts: assignmentPlan.artifacts,
+    templateId: template.id
+  }).map((descriptor) =>
+    input.dependencies.createAuditLogEntry(
+      input.actor,
+      descriptor.action,
+      descriptor.entityType,
+      descriptor.entityId,
+      descriptor.metadata
+    )
+  );
+
+  if (usePostgresAuthoritativePersistence) {
+    const persistedSnapshot =
+      await input.dependencies.persistTemplateAssignmentCreationToPostgres!({
+        auditLog: auditEntries,
+        snapshot: applyTemplateAssignmentSnapshotPatch({
+          actorName: input.actor.name,
+          assignment: assignmentPlan.artifacts.assignmentWithReadiness,
+          classroomId: classroom.id,
+          now,
+          snapshot: baselineSnapshot,
+          templateId: template.id
+        })
+      });
+    const persistedAssignment = persistedSnapshot.assignments.find(
+      (item) => item.id === assignmentPlan.assignmentId
+    );
+    const persistedTemplate = persistedSnapshot.templates.find(
+      (item) => item.id === template.id
+    );
+
+    if (!persistedAssignment || !persistedTemplate) {
+      throw new EnterpriseRepositoryError(500, "Template assignment creation was not persisted.");
+    }
+
+    input.dependencies.assertTenantScoped(input.actor, persistedAssignment.tenantId);
+    input.dependencies.assertTenantScoped(input.actor, persistedTemplate.tenantId);
+
+    return buildTemplateAssignmentPipelineResultFromState({
+      plan: assignmentPlan,
+      state: {
+        auditLog: auditEntries,
+        schemaVersion: 1,
+        snapshot: persistedSnapshot,
+        updatedAt: new Date().toISOString()
+      },
+      template
+    });
+  }
 
   const state = await input.dependencies.updateState((stateToUpdate) => {
     const liveSnapshot = input.baseSnapshot
@@ -704,19 +798,7 @@ export async function runTemplateAssignmentCreationWorkflow<
     return applyTemplateAssignmentStatePatch({
       actorName: input.actor.name,
       assignment: assignmentPlan.artifacts.assignmentWithReadiness,
-      auditEntries: templateAssignmentAuditDescriptors({
-        assignmentId: assignmentPlan.assignmentId,
-        artifacts: assignmentPlan.artifacts,
-        templateId: template.id
-      }).map((descriptor) =>
-        input.dependencies.createAuditLogEntry(
-          input.actor,
-          descriptor.action,
-          descriptor.entityType,
-          descriptor.entityId,
-          descriptor.metadata
-        )
-      ),
+      auditEntries,
       classroomId: classroom.id,
       now,
       state: {

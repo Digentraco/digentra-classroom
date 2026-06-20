@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { defaultResourceInput } from "../../src/features/resource-generation/options";
 import type {
   AuditAction,
@@ -8,6 +8,7 @@ import type {
   EnterpriseSnapshot
 } from "../../src/features/enterprise/types";
 import { enterpriseSnapshot } from "../../src/features/enterprise/mockEnterpriseData";
+import type { ResourceInput } from "../../src/features/resource-generation/types";
 import {
   buildAiGenerationPolicyPreflightDecision,
   runAiGenerationPolicyPreflightWorkflow
@@ -46,6 +47,10 @@ function auditEntry(input: {
 }
 
 describe("enterprise AI policy preflight", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   it("allows normal resource generation with an auditable policy decision", () => {
     const result = buildAiGenerationPolicyPreflightDecision(defaultResourceInput, actor);
 
@@ -173,10 +178,12 @@ describe("enterprise AI policy preflight", () => {
       state = mutator(state);
       return state;
     });
+    const assertTenantScoped = vi.fn();
 
     const result = await runAiGenerationPolicyPreflightWorkflow({
       actor,
       dependencies: {
+        assertTenantScoped,
         createAuditLogEntry: (entryActor, action, entityType, entityId, metadata) =>
           auditEntry({
             action,
@@ -193,6 +200,7 @@ describe("enterprise AI policy preflight", () => {
       }
     });
 
+    expect(assertTenantScoped).toHaveBeenCalledWith(actor, "tenant_northview");
     expect(result.decision.effect).toBe("block");
     expect(result.snapshot.policyDecisions[0]?.id).toBe(result.decision.id);
     expect(result.snapshot.policyViolations[0]).toMatchObject({
@@ -210,6 +218,120 @@ describe("enterprise AI policy preflight", () => {
         workflow: "ai.generation.preflight"
       }
     });
+  });
+
+  it("rejects malformed resource input before policy decision state access", async () => {
+    const updateState = vi.fn(async () => {
+      throw new Error("updateState should not run for invalid AI preflight input");
+    });
+    const createAuditLogEntry = vi.fn();
+    const assertTenantScoped = vi.fn();
+
+    await expect(
+      runAiGenerationPolicyPreflightWorkflow({
+        actor,
+        dependencies: {
+          assertTenantScoped,
+          createAuditLogEntry,
+          updateState
+        },
+        resourceInput: {
+          ...defaultResourceInput,
+          resourceType: "lesson",
+          topic: "Unsafe\u0000topic",
+          tenantId: "tenant_escape"
+        } as unknown as ResourceInput
+      })
+    ).rejects.toMatchObject({
+      message: expect.stringContaining(
+        "Enterprise AI generation policy preflight input is invalid"
+      ),
+      status: 400
+    });
+
+    expect(assertTenantScoped).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
+  });
+
+  it("rejects cross-tenant decision snapshots before policy decision state access", async () => {
+    const decisionSnapshot = {
+      ...(enterpriseSnapshot as EnterpriseSnapshot),
+      tenant: {
+        ...(enterpriseSnapshot as EnterpriseSnapshot).tenant,
+        id: "tenant_escape"
+      }
+    };
+    const assertTenantScoped = vi.fn(() => {
+      throw new Error("cross-tenant AI preflight decision snapshot rejected");
+    });
+    const updateState = vi.fn(async () => {
+      throw new Error("updateState should not run for cross-tenant AI preflight snapshots.");
+    });
+    const createAuditLogEntry = vi.fn();
+
+    await expect(
+      runAiGenerationPolicyPreflightWorkflow({
+        actor,
+        decisionSnapshot,
+        dependencies: {
+          assertTenantScoped,
+          createAuditLogEntry,
+          updateState
+        },
+        resourceInput: {
+          ...defaultResourceInput,
+          topic: "Map"
+        }
+      })
+    ).rejects.toThrow("cross-tenant AI preflight decision snapshot rejected");
+
+    expect(assertTenantScoped).toHaveBeenCalledWith(actor, "tenant_escape");
+    expect(updateState).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
+  });
+
+  it("rejects cross-tenant live state before AI policy decision or audit writes", async () => {
+    const state: EnterpriseStateFile = {
+      auditLog: [],
+      schemaVersion: 1,
+      snapshot: {
+        ...(enterpriseSnapshot as EnterpriseSnapshot),
+        tenant: {
+          ...(enterpriseSnapshot as EnterpriseSnapshot).tenant,
+          id: "tenant_escape"
+        },
+        policyDecisions: [],
+        policyViolations: []
+      },
+      updatedAt: new Date().toISOString()
+    };
+    const assertTenantScoped = vi.fn(() => {
+      throw new Error("cross-tenant AI preflight live state rejected");
+    });
+    const createAuditLogEntry = vi.fn(() => {
+      throw new Error("createAuditLogEntry should not run for cross-tenant AI preflight live state.");
+    });
+
+    await expect(
+      runAiGenerationPolicyPreflightWorkflow({
+        actor,
+        dependencies: {
+          assertTenantScoped,
+          createAuditLogEntry,
+          updateState: async (mutator) => mutator(state)
+        },
+        resourceInput: {
+          ...defaultResourceInput,
+          topic: "Medical advice dosage worksheet"
+        }
+      })
+    ).rejects.toThrow("cross-tenant AI preflight live state rejected");
+
+    expect(assertTenantScoped).toHaveBeenCalledWith(actor, "tenant_escape");
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
+    expect(state.snapshot.policyDecisions).toEqual([]);
+    expect(state.snapshot.policyViolations).toEqual([]);
   });
 
   it("uses the authoritative decision snapshot when repository state is stale", async () => {
@@ -257,11 +379,13 @@ describe("enterprise AI policy preflight", () => {
       state = mutator(state);
       return state;
     });
+    const assertTenantScoped = vi.fn();
 
     const result = await runAiGenerationPolicyPreflightWorkflow({
       actor,
       decisionSnapshot,
       dependencies: {
+        assertTenantScoped,
         createAuditLogEntry: (entryActor, action, entityType, entityId, metadata) =>
           auditEntry({
             action,
@@ -278,6 +402,8 @@ describe("enterprise AI policy preflight", () => {
       }
     });
 
+    expect(assertTenantScoped).toHaveBeenNthCalledWith(1, actor, "tenant_northview");
+    expect(assertTenantScoped).toHaveBeenNthCalledWith(2, actor, "tenant_northview");
     expect(result.decision).toMatchObject({
       allowed: true,
       effect: "allow",
@@ -288,5 +414,104 @@ describe("enterprise AI policy preflight", () => {
       ruleIds: expect.arrayContaining(["policy_ai_generation_preflight"])
     });
     expect(state.snapshot.policyViolations).toEqual([]);
+  });
+
+  it("persists production AI policy preflight decisions through PostgreSQL authority without JSON state access", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+    const decisionSnapshot = {
+      ...(enterpriseSnapshot as EnterpriseSnapshot),
+      policyDecisions: [],
+      policyViolations: []
+    };
+    const updateState = vi.fn(async () => {
+      throw new Error("Production AI policy preflight must not update JSON state.");
+    });
+    const assertTenantScoped = vi.fn((scopeActor: typeof actor, tenantId?: string) => {
+      expect(tenantId).toBe(scopeActor.tenantId);
+    });
+    const createAuditLogEntry = vi.fn((entryActor, action, entityType, entityId, metadata) =>
+      auditEntry({
+        action,
+        actor: entryActor,
+        entityId,
+        entityType,
+        metadata
+      })
+    );
+    const persistAiGenerationPolicyPreflightToPostgres = vi.fn(async (input: {
+      auditLog: AuditLogEntry[];
+      snapshot: EnterpriseSnapshot;
+    }) => input.snapshot);
+
+    const result = await runAiGenerationPolicyPreflightWorkflow({
+      actor,
+      decisionSnapshot,
+      dependencies: {
+        assertTenantScoped,
+        createAuditLogEntry,
+        persistAiGenerationPolicyPreflightToPostgres,
+        updateState
+      },
+      resourceInput: {
+        ...defaultResourceInput,
+        topic: "Medical advice dosage worksheet"
+      }
+    });
+
+    expect(updateState).not.toHaveBeenCalled();
+    expect(persistAiGenerationPolicyPreflightToPostgres).toHaveBeenCalledTimes(1);
+    const persisted = persistAiGenerationPolicyPreflightToPostgres.mock.calls[0][0];
+    expect(persisted.auditLog).toEqual([
+      expect.objectContaining({
+        action: "policy.decision.recorded",
+        entityId: result.decision.id,
+        entityType: "policy",
+        metadata: expect.objectContaining({
+          action: "resource.generate",
+          effect: "block",
+          workflow: "ai.generation.preflight"
+        })
+      })
+    ]);
+    expect(persisted.snapshot.policyDecisions[0]).toBe(result.decision);
+    expect(persisted.snapshot.policyViolations[0]).toMatchObject({
+      decisionId: result.decision.id,
+      severity: "critical",
+      status: "open"
+    });
+    expect(result.snapshot).toBe(persisted.snapshot);
+  });
+
+  it("requires PostgreSQL authority before production AI policy preflight state access", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+    const updateState = vi.fn(async () => {
+      throw new Error("Production AI policy preflight must not update JSON state.");
+    });
+    const createAuditLogEntry = vi.fn();
+    const assertTenantScoped = vi.fn();
+
+    await expect(
+      runAiGenerationPolicyPreflightWorkflow({
+        actor,
+        dependencies: {
+          assertTenantScoped,
+          createAuditLogEntry,
+          updateState
+        },
+        resourceInput: {
+          ...defaultResourceInput,
+          topic: "Medical advice dosage worksheet"
+        }
+      })
+    ).rejects.toMatchObject({
+      message: "PostgreSQL-authoritative AI generation policy preflight requires a PostgreSQL-backed decision snapshot.",
+      status: 503
+    });
+
+    expect(assertTenantScoped).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
   });
 });

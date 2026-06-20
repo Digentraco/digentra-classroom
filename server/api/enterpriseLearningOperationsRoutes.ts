@@ -48,6 +48,10 @@ import {
   getEnterpriseActorWithPermission
 } from "../enterprise/authorization";
 import {
+  sanitizeEnterpriseSnapshotReferences,
+  sanitizeEnterpriseSnapshotSecrets
+} from "../enterprise/enterpriseSnapshotScope";
+import {
   ActivateTenantLaunchInput,
   CreateApprovalRequestInput,
   CreateAssignmentInput,
@@ -75,13 +79,15 @@ export function registerEnterpriseLearningOperationsRoutes(app: Express) {
   
       response.json({
         success: true,
-        snapshot: await updateImplementationChecklistItem(
-          {
-            id: routeParam(request.params.id),
-            ...parsed.data
-          } as UpdateImplementationChecklistItemInput,
-          actor,
-          snapshot
+        snapshot: sanitizeEnterpriseSnapshotSecrets(
+          await updateImplementationChecklistItem(
+            {
+              id: routeParam(request.params.id),
+              ...parsed.data
+            } as UpdateImplementationChecklistItemInput,
+            actor,
+            snapshot
+          )
         )
       });
     } catch (error) {
@@ -103,10 +109,12 @@ export function registerEnterpriseLearningOperationsRoutes(app: Express) {
   
       response.json({
         success: true,
-        snapshot: await activateTenantLaunch(
-          actor,
-          parsed.data as ActivateTenantLaunchInput,
-          snapshot
+        snapshot: sanitizeEnterpriseSnapshotSecrets(
+          await activateTenantLaunch(
+            actor,
+            parsed.data as ActivateTenantLaunchInput,
+            snapshot
+          )
         )
       });
     } catch (error) {
@@ -121,7 +129,9 @@ export function registerEnterpriseLearningOperationsRoutes(app: Express) {
   
       response.json({
         success: true,
-        snapshot: await revokeEnterpriseSession(routeParam(request.params.id), actor, snapshot)
+        snapshot: sanitizeEnterpriseSnapshotSecrets(
+          await revokeEnterpriseSession(routeParam(request.params.id), actor, snapshot)
+        )
       });
     } catch (error) {
       sendRouteError(response, error);
@@ -142,13 +152,15 @@ export function registerEnterpriseLearningOperationsRoutes(app: Express) {
 
       response.status(201).json({
         success: true,
-        result: await createSessionPolicyExceptionApproval(
-          {
-            sessionId: routeParam(request.params.id),
-            ...parsed.data
-          },
-          actor,
-          snapshot
+        result: sanitizeEnterpriseSnapshotReferences(
+          await createSessionPolicyExceptionApproval(
+            {
+              sessionId: routeParam(request.params.id),
+              ...parsed.data
+            },
+            actor,
+            snapshot
+          )
         )
       });
     } catch (error) {
@@ -170,13 +182,15 @@ export function registerEnterpriseLearningOperationsRoutes(app: Express) {
 
       response.json({
         success: true,
-        result: await updateSessionPolicyExceptionApproval(
-          {
-            id: routeParam(request.params.id),
-            ...parsed.data
-          },
-          actor,
-          snapshot
+        result: sanitizeEnterpriseSnapshotReferences(
+          await updateSessionPolicyExceptionApproval(
+            {
+              id: routeParam(request.params.id),
+              ...parsed.data
+            },
+            actor,
+            snapshot
+          )
         )
       });
     } catch (error) {
@@ -216,7 +230,9 @@ export function registerEnterpriseLearningOperationsRoutes(app: Express) {
   
       response.status(201).json({
         success: true,
-        snapshot: await createAssignment(parsed.data as CreateAssignmentInput, actor, snapshot)
+        snapshot: sanitizeEnterpriseSnapshotSecrets(
+          await createAssignment(parsed.data as CreateAssignmentInput, actor, snapshot)
+        )
       });
     } catch (error) {
       sendRouteError(response, error);
@@ -251,10 +267,12 @@ export function registerEnterpriseLearningOperationsRoutes(app: Express) {
   
       response.json({
         success: true,
-        result: await hardenEnterpriseLmsReadiness(
-          parsed.data as HardenEnterpriseLmsReadinessInput,
-          actor,
-          snapshot
+        result: sanitizeEnterpriseSnapshotReferences(
+          await hardenEnterpriseLmsReadiness(
+            parsed.data as HardenEnterpriseLmsReadinessInput,
+            actor,
+            snapshot
+          )
         )
       });
     } catch (error) {
@@ -290,10 +308,12 @@ export function registerEnterpriseLearningOperationsRoutes(app: Express) {
   
       response.json({
         success: true,
-        result: await hardenEnterpriseAiSafetyReadiness(
-          parsed.data as HardenEnterpriseAiSafetyInput,
-          actor,
-          snapshot
+        result: sanitizeEnterpriseSnapshotReferences(
+          await hardenEnterpriseAiSafetyReadiness(
+            parsed.data as HardenEnterpriseAiSafetyInput,
+            actor,
+            snapshot
+          )
         )
       });
     } catch (error) {
@@ -419,10 +439,12 @@ export function registerEnterpriseLearningOperationsRoutes(app: Express) {
   
       response.json({
         success: true,
-        snapshot: await syncAssignmentToLms(
-          { assignmentId, integrationId: parsed.data.integrationId },
-          actor,
-          snapshot
+        snapshot: sanitizeEnterpriseSnapshotSecrets(
+          await syncAssignmentToLms(
+            { assignmentId, integrationId: parsed.data.integrationId },
+            actor,
+            snapshot
+          )
         )
       });
     } catch (error) {
@@ -444,13 +466,15 @@ export function registerEnterpriseLearningOperationsRoutes(app: Express) {
   
       response.json({
         success: true,
-        snapshot: await retryLmsSyncRun(
-          {
-            runId: routeParam(request.params.id),
-            integrationId: parsed.data.integrationId
-          },
-          actor,
-          snapshot
+        snapshot: sanitizeEnterpriseSnapshotSecrets(
+          await retryLmsSyncRun(
+            {
+              runId: routeParam(request.params.id),
+              integrationId: parsed.data.integrationId
+            },
+            actor,
+            snapshot
+          )
         )
       });
     } catch (error) {
@@ -492,13 +516,15 @@ export function registerEnterpriseLearningOperationsRoutes(app: Express) {
   
       response.json({
         success: true,
-        snapshot: await updateAssignmentDelivery(
-          {
-            assignmentId,
-            ...parsed.data
-          } as UpdateAssignmentDeliveryInput,
-          actor,
-          snapshot
+        snapshot: sanitizeEnterpriseSnapshotSecrets(
+          await updateAssignmentDelivery(
+            {
+              assignmentId,
+              ...parsed.data
+            } as UpdateAssignmentDeliveryInput,
+            actor,
+            snapshot
+          )
         )
       });
     } catch (error) {
@@ -540,13 +566,15 @@ export function registerEnterpriseLearningOperationsRoutes(app: Express) {
   
       response.json({
         success: true,
-        snapshot: await upsertAssignmentRubric(
-          {
-            assignmentId,
-            ...parsed.data
-          } as UpsertAssignmentRubricInput,
-          actor,
-          snapshot
+        snapshot: sanitizeEnterpriseSnapshotSecrets(
+          await upsertAssignmentRubric(
+            {
+              assignmentId,
+              ...parsed.data
+            } as UpsertAssignmentRubricInput,
+            actor,
+            snapshot
+          )
         )
       });
     } catch (error) {
@@ -573,13 +601,15 @@ export function registerEnterpriseLearningOperationsRoutes(app: Express) {
   
       response.status(201).json({
         success: true,
-        snapshot: await createStudentSubmission(
-          {
-            assignmentId,
-            ...parsed.data
-          } as CreateStudentSubmissionInput,
-          actor,
-          snapshot
+        snapshot: sanitizeEnterpriseSnapshotSecrets(
+          await createStudentSubmission(
+            {
+              assignmentId,
+              ...parsed.data
+            } as CreateStudentSubmissionInput,
+            actor,
+            snapshot
+          )
         )
       });
     } catch (error) {
@@ -622,13 +652,15 @@ export function registerEnterpriseLearningOperationsRoutes(app: Express) {
   
       response.json({
         success: true,
-        snapshot: await reviewStudentSubmission(
-          {
-            submissionId,
-            ...parsed.data
-          } as ReviewStudentSubmissionInput,
-          actor,
-          snapshot
+        snapshot: sanitizeEnterpriseSnapshotSecrets(
+          await reviewStudentSubmission(
+            {
+              submissionId,
+              ...parsed.data
+            } as ReviewStudentSubmissionInput,
+            actor,
+            snapshot
+          )
         )
       });
     } catch (error) {
@@ -650,10 +682,12 @@ export function registerEnterpriseLearningOperationsRoutes(app: Express) {
   
       response.status(201).json({
         success: true,
-        snapshot: await submitApprovalRequest(
-          parsed.data as CreateApprovalRequestInput,
-          actor,
-          snapshot
+        snapshot: sanitizeEnterpriseSnapshotSecrets(
+          await submitApprovalRequest(
+            parsed.data as CreateApprovalRequestInput,
+            actor,
+            snapshot
+          )
         )
       });
     } catch (error) {

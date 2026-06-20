@@ -11,11 +11,53 @@ import {
   type PlanLimitActor
 } from "./enterprisePlanLimitWorkflow";
 import { computePlanUsage } from "./enterprisePlanUsage";
+import {
+  isEnterpriseProductionRuntime,
+  shouldUsePostgresEnterpriseState
+} from "./enterpriseRuntimeBackend";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
+import { validateUpdateTenantPlanInput } from "./enterpriseTenantSettingsValidation";
 
 export interface TenantPlanUpdateWorkflowDependencies<Actor extends PlanLimitActor>
   extends EnterprisePlanLimitWorkflowDependencies<Actor> {
+  assertTenantScoped: (actor: Actor, tenantId?: string) => void;
   loadState: () => Promise<EnterpriseStateFile>;
+  persistTenantPlanUpdateToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
+}
+
+function shouldUsePostgresAuthoritativeTenantPlanPersistence(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+function assertTenantPlanPersistenceAuthority(input: {
+  baseSnapshot?: EnterpriseSnapshot;
+  persistTenantPlanUpdateToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
+}): boolean {
+  if (!shouldUsePostgresAuthoritativeTenantPlanPersistence()) {
+    return false;
+  }
+
+  if (!input.baseSnapshot) {
+    throw new EnterpriseRepositoryError(
+      503,
+      "PostgreSQL-authoritative tenant plan update requires a PostgreSQL-backed base snapshot."
+    );
+  }
+
+  if (!input.persistTenantPlanUpdateToPostgres) {
+    throw new EnterpriseRepositoryError(
+      503,
+      "PostgreSQL-authoritative tenant plan persistence is required before updating tenant plans in production."
+    );
+  }
+
+  return true;
 }
 
 export function normalizedTenantPlanBillingEmail(
@@ -55,16 +97,65 @@ export async function runTenantPlanUpdateWorkflow<Actor extends PlanLimitActor>(
   dependencies: TenantPlanUpdateWorkflowDependencies<Actor>;
   request: UpdateTenantPlanInput;
 }): Promise<EnterpriseSnapshot> {
-  const currentState = await input.dependencies.loadState();
-  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  const request = validateUpdateTenantPlanInput(input.request);
+  if (input.baseSnapshot) {
+    input.dependencies.assertTenantScoped(input.actor, input.baseSnapshot.tenant.id);
+  }
+  const usePostgresAuthoritativePersistence =
+    assertTenantPlanPersistenceAuthority({
+      baseSnapshot: input.baseSnapshot,
+      persistTenantPlanUpdateToPostgres:
+        input.dependencies.persistTenantPlanUpdateToPostgres
+    });
+  const currentState = usePostgresAuthoritativePersistence || input.baseSnapshot
+    ? undefined
+    : await input.dependencies.loadState();
+  const baselineSnapshot = input.baseSnapshot ?? currentState!.snapshot;
+  input.dependencies.assertTenantScoped(input.actor, baselineSnapshot.tenant.id);
+
+  if (usePostgresAuthoritativePersistence) {
+    assertLiveTenantPlanCapacity(baselineSnapshot, request);
+    const billingEmail = normalizedTenantPlanBillingEmail(request);
+    const snapshot = {
+      ...baselineSnapshot,
+      tenant: {
+        ...baselineSnapshot.tenant,
+        plan: request.plan,
+        billingStatus: request.billingStatus,
+        billingEmail,
+        seatLimit: request.seatLimit,
+        studentLimit: request.studentLimit,
+        renewalAt: request.renewalAt
+      }
+    };
+    input.dependencies.assertTenantScoped(input.actor, snapshot.tenant.id);
+
+    const persistedSnapshot =
+      await input.dependencies.persistTenantPlanUpdateToPostgres!({
+        auditLog: [
+          input.dependencies.createAuditLogEntry(
+            input.actor,
+            "billing.plan.updated",
+            "billing",
+            "tenant-plan",
+            tenantPlanUpdatedAuditMetadata(request, billingEmail)
+          )
+        ],
+        snapshot
+      });
+    input.dependencies.assertTenantScoped(input.actor, persistedSnapshot.tenant.id);
+
+    return persistedSnapshot;
+  }
+
   await assertEnterpriseTenantPlanCapacity({
     actor: input.actor,
     dependencies: input.dependencies,
-    request: input.request,
+    request,
     snapshot: baselineSnapshot
   });
 
-  const billingEmail = normalizedTenantPlanBillingEmail(input.request);
+  const billingEmail = normalizedTenantPlanBillingEmail(request);
   const state = await input.dependencies.updateState((stateToUpdate) => {
     const liveSnapshot = input.baseSnapshot
       ? {
@@ -74,7 +165,8 @@ export async function runTenantPlanUpdateWorkflow<Actor extends PlanLimitActor>(
           students: input.baseSnapshot.students
         }
       : stateToUpdate.snapshot;
-    assertLiveTenantPlanCapacity(liveSnapshot, input.request);
+    input.dependencies.assertTenantScoped(input.actor, liveSnapshot.tenant.id);
+    assertLiveTenantPlanCapacity(liveSnapshot, request);
 
     return {
       ...stateToUpdate,
@@ -82,12 +174,12 @@ export async function runTenantPlanUpdateWorkflow<Actor extends PlanLimitActor>(
         ...liveSnapshot,
         tenant: {
           ...liveSnapshot.tenant,
-          plan: input.request.plan,
-          billingStatus: input.request.billingStatus,
+          plan: request.plan,
+          billingStatus: request.billingStatus,
           billingEmail,
-          seatLimit: input.request.seatLimit,
-          studentLimit: input.request.studentLimit,
-          renewalAt: input.request.renewalAt
+          seatLimit: request.seatLimit,
+          studentLimit: request.studentLimit,
+          renewalAt: request.renewalAt
         }
       },
       auditLog: [
@@ -96,7 +188,7 @@ export async function runTenantPlanUpdateWorkflow<Actor extends PlanLimitActor>(
           "billing.plan.updated",
           "billing",
           "tenant-plan",
-          tenantPlanUpdatedAuditMetadata(input.request, billingEmail)
+          tenantPlanUpdatedAuditMetadata(request, billingEmail)
         ),
         ...stateToUpdate.auditLog
       ]

@@ -24,6 +24,12 @@ import {
   recordCountForTrustEvidence
 } from "./enterpriseEvidenceRecordCounts";
 import { recordCountForReport } from "./enterpriseUsageReports";
+import { EnterpriseRepositoryError } from "./enterpriseErrors";
+import { validateCreateEnterpriseReportExportInput } from "./enterpriseReportValidation";
+import {
+  isEnterpriseProductionRuntime,
+  shouldUsePostgresEnterpriseState
+} from "./enterpriseRuntimeBackend";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
 
 export interface EnterpriseReportExportActor {
@@ -71,6 +77,7 @@ export interface EnterpriseReportExportDependencies {
 export interface EnterpriseReportExportWorkflowDependencies<
   Actor extends EnterpriseReportExportActor
 > extends EnterpriseReportExportDependencies {
+  assertTenantScoped: (actor: Actor, tenantId?: string) => void;
   createAuditLogEntry: (
     actor: Actor,
     action: AuditAction,
@@ -81,6 +88,10 @@ export interface EnterpriseReportExportWorkflowDependencies<
   updateState: (
     mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
   ) => Promise<EnterpriseStateFile>;
+  persistEnterpriseReportExportToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
 }
 
 export interface EnterpriseReportExportArtifacts {
@@ -285,45 +296,123 @@ export function reportExportRequestedAuditMetadata(
   };
 }
 
+function shouldUsePostgresAuthoritativeReportExport(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+function assertEnterpriseReportExportAuthority(input: {
+  baseSnapshot?: EnterpriseSnapshot;
+  persistEnterpriseReportExportToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
+}): boolean {
+  if (!shouldUsePostgresAuthoritativeReportExport()) {
+    return false;
+  }
+
+  if (!input.baseSnapshot || !input.persistEnterpriseReportExportToPostgres) {
+    throw new EnterpriseRepositoryError(
+      503,
+      "PostgreSQL-authoritative enterprise report export requires a PostgreSQL-backed base snapshot and persistence dependency."
+    );
+  }
+
+  return true;
+}
+
+function buildEnterpriseReportExportSnapshotMutation<
+  Actor extends EnterpriseReportExportActor
+>(input: {
+  actor: Actor;
+  auditLog: AuditLogEntry[];
+  dependencies: EnterpriseReportExportWorkflowDependencies<Actor>;
+  request: CreateEnterpriseReportExportInput;
+  snapshot: EnterpriseSnapshot;
+}): { auditLog: AuditLogEntry[]; snapshot: EnterpriseSnapshot } {
+  input.dependencies.assertTenantScoped(input.actor, input.snapshot.tenant.id);
+  const { reportExport } = buildEnterpriseReportExportArtifacts(
+    input.snapshot,
+    input.auditLog,
+    input.request,
+    input.actor,
+    input.dependencies
+  );
+
+  return {
+    snapshot: applyEnterpriseReportExportSnapshotPatch(input.snapshot, reportExport),
+    auditLog: [
+      input.dependencies.createAuditLogEntry(
+        input.actor,
+        "report.export.completed",
+        "report_export",
+        reportExport.id,
+        reportExportCompletedAuditMetadata(reportExport)
+      ),
+      input.dependencies.createAuditLogEntry(
+        input.actor,
+        "report.export.requested",
+        "report_export",
+        reportExport.id,
+        reportExportRequestedAuditMetadata(reportExport)
+      )
+    ]
+  };
+}
+
 export async function runEnterpriseReportExportWorkflow<
   Actor extends EnterpriseReportExportActor
 >(input: {
   actor: Actor;
+  baseAuditLog?: AuditLogEntry[];
   baseSnapshot?: EnterpriseSnapshot;
   dependencies: EnterpriseReportExportWorkflowDependencies<Actor>;
   request: CreateEnterpriseReportExportInput;
 }): Promise<EnterpriseSnapshot> {
+  const request = validateCreateEnterpriseReportExportInput(input.request);
+
+  if (input.baseSnapshot) {
+    input.dependencies.assertTenantScoped(input.actor, input.baseSnapshot.tenant.id);
+  }
+
+  const usePostgresAuthoritativePersistence = assertEnterpriseReportExportAuthority({
+    baseSnapshot: input.baseSnapshot,
+    persistEnterpriseReportExportToPostgres:
+      input.dependencies.persistEnterpriseReportExportToPostgres
+  });
+
+  if (usePostgresAuthoritativePersistence) {
+    const mutation = buildEnterpriseReportExportSnapshotMutation({
+      actor: input.actor,
+      auditLog: input.baseAuditLog ?? [],
+      dependencies: input.dependencies,
+      request,
+      snapshot: input.baseSnapshot!
+    });
+    const persistedSnapshot =
+      await input.dependencies.persistEnterpriseReportExportToPostgres!({
+        auditLog: mutation.auditLog,
+        snapshot: mutation.snapshot
+      });
+    input.dependencies.assertTenantScoped(input.actor, persistedSnapshot.tenant.id);
+    return persistedSnapshot;
+  }
+
   const state = await input.dependencies.updateState((stateToUpdate) => {
     const liveSnapshot = input.baseSnapshot ?? stateToUpdate.snapshot;
-    const { reportExport } = buildEnterpriseReportExportArtifacts(
-      liveSnapshot,
-      stateToUpdate.auditLog,
-      input.request,
-      input.actor,
-      input.dependencies
-    );
+    const mutation = buildEnterpriseReportExportSnapshotMutation({
+      actor: input.actor,
+      auditLog: stateToUpdate.auditLog,
+      dependencies: input.dependencies,
+      request,
+      snapshot: liveSnapshot
+    });
 
     return {
       ...stateToUpdate,
-      snapshot: applyEnterpriseReportExportSnapshotPatch(
-        liveSnapshot,
-        reportExport
-      ),
+      snapshot: mutation.snapshot,
       auditLog: [
-        input.dependencies.createAuditLogEntry(
-          input.actor,
-          "report.export.completed",
-          "report_export",
-          reportExport.id,
-          reportExportCompletedAuditMetadata(reportExport)
-        ),
-        input.dependencies.createAuditLogEntry(
-          input.actor,
-          "report.export.requested",
-          "report_export",
-          reportExport.id,
-          reportExportRequestedAuditMetadata(reportExport)
-        ),
+        ...mutation.auditLog,
         ...stateToUpdate.auditLog
       ]
     };

@@ -12,7 +12,12 @@ import type {
   UpdateAssignmentDeliveryInput
 } from "../../src/features/enterprise/types";
 import { EnterpriseRepositoryError } from "./enterpriseErrors";
+import { validateUpdateAssignmentDeliveryInput } from "./enterpriseLearningValidation";
 import type { PolicyContext } from "./enterprisePolicyDecision";
+import {
+  isEnterpriseProductionRuntime,
+  shouldUsePostgresEnterpriseState
+} from "./enterpriseRuntimeBackend";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
 
 type ResourceGovernance = NonNullable<GeneratedResource["governance"]>;
@@ -73,6 +78,10 @@ export interface AssignmentDeliveryWorkflowDependencies<
     metadata?: AuditLogEntry["metadata"]
   ) => AuditLogEntry;
   loadState: () => Promise<EnterpriseStateFile>;
+  persistAssignmentDeliveryMutationToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
   updateState: (
     mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
   ) => Promise<EnterpriseStateFile>;
@@ -411,6 +420,31 @@ export function assignmentDeliveryAuditMetadata(input: {
   };
 }
 
+function shouldUsePostgresAuthoritativeAssignmentDeliveryPersistence(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+function assertAssignmentDeliveryPersistenceAuthority(input: {
+  baseSnapshot?: EnterpriseSnapshot;
+  persistAssignmentDeliveryMutationToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
+}): boolean {
+  if (!shouldUsePostgresAuthoritativeAssignmentDeliveryPersistence()) {
+    return false;
+  }
+
+  if (!input.baseSnapshot || !input.persistAssignmentDeliveryMutationToPostgres) {
+    throw new EnterpriseRepositoryError(
+      503,
+      "PostgreSQL-authoritative assignment delivery update requires a PostgreSQL-backed base snapshot and persistence dependency."
+    );
+  }
+
+  return true;
+}
+
 export async function runAssignmentDeliveryUpdateWorkflow<
   Actor extends AssignmentDeliveryWorkflowActor
 >(input: {
@@ -419,17 +453,25 @@ export async function runAssignmentDeliveryUpdateWorkflow<
   dependencies: AssignmentDeliveryWorkflowDependencies<Actor>;
   request: UpdateAssignmentDeliveryInput;
 }): Promise<EnterpriseSnapshot> {
-  const currentState = await input.dependencies.loadState();
-  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  const request = validateUpdateAssignmentDeliveryInput(input.request);
+  const usePostgresAuthoritativePersistence = assertAssignmentDeliveryPersistenceAuthority({
+    baseSnapshot: input.baseSnapshot,
+    persistAssignmentDeliveryMutationToPostgres:
+      input.dependencies.persistAssignmentDeliveryMutationToPostgres
+  });
+  const currentState = usePostgresAuthoritativePersistence
+    ? undefined
+    : await input.dependencies.loadState();
+  const baselineSnapshot = input.baseSnapshot ?? currentState!.snapshot;
   const source = resolveAssignmentDeliverySource({
     actor: input.actor,
     assertTenantScoped: input.dependencies.assertTenantScoped,
-    request: input.request,
+    request,
     snapshot: baselineSnapshot
   });
   const { policyDecision, policyGateViolations } =
     await runAssignmentDeliveryPolicyPreflight({
-      action: input.request.action,
+      action: request.action,
       actor: input.actor,
       assignment: source.assignment,
       dependencies: input.dependencies,
@@ -437,12 +479,53 @@ export async function runAssignmentDeliveryUpdateWorkflow<
     });
 
   assertAssignmentDeliveryActionAllowed({
-    action: input.request.action,
+    action: request.action,
     assignment: source.assignment,
     readiness: source.readiness
   });
 
   const now = new Date().toISOString();
+  if (usePostgresAuthoritativePersistence) {
+    const deliveryAction = applyAssignmentDeliveryAction({
+      assignment: source.assignment,
+      input: request,
+      now,
+      snapshot: baselineSnapshot
+    });
+    const auditLog = [
+      input.dependencies.createAuditLogEntry(
+        input.actor,
+        deliveryAction.auditAction,
+        "assignment",
+        request.assignmentId,
+        assignmentDeliveryAuditMetadata({
+          action: request.action,
+          complianceGateViolationIds: policyGateViolations.map((violation) => violation.id),
+          deliveryStatus: deliveryAction.deliveryStatus,
+          note: request.note,
+          policyDecisionId: policyDecision?.id,
+          studentVisible: deliveryAction.studentVisible
+        })
+      )
+    ];
+    const persistedSnapshot =
+      await input.dependencies.persistAssignmentDeliveryMutationToPostgres!({
+        auditLog,
+        snapshot: deliveryAction.snapshot
+      });
+    const persistedAssignment = persistedSnapshot.assignments.find(
+      (item) => item.id === request.assignmentId
+    );
+
+    if (!persistedAssignment) {
+      throw new EnterpriseRepositoryError(500, "Assignment delivery update was not persisted.");
+    }
+
+    input.dependencies.assertTenantScoped(input.actor, persistedAssignment.tenantId);
+
+    return persistedSnapshot;
+  }
+
   const state = await input.dependencies.updateState((stateToUpdate) => {
     const liveSnapshot = input.baseSnapshot
       ? {
@@ -456,11 +539,11 @@ export async function runAssignmentDeliveryUpdateWorkflow<
     const liveSource = resolveAssignmentDeliverySource({
       actor: input.actor,
       assertTenantScoped: input.dependencies.assertTenantScoped,
-      request: input.request,
+      request,
       snapshot: liveSnapshot
     });
     const livePolicyGateViolations =
-      input.request.action === "publish"
+      request.action === "publish"
         ? input.dependencies.assertOperationalPolicyGateClear(liveSnapshot, {
             label: "assignment delivery",
             actions: ["assignment.deliver"],
@@ -470,14 +553,14 @@ export async function runAssignmentDeliveryUpdateWorkflow<
         : policyGateViolations;
 
     assertAssignmentDeliveryActionAllowed({
-      action: input.request.action,
+      action: request.action,
       assignment: liveSource.assignment,
       readiness: liveSource.readiness
     });
 
     const deliveryAction = applyAssignmentDeliveryAction({
       assignment: liveSource.assignment,
-      input: input.request,
+      input: request,
       now,
       snapshot: liveSnapshot
     });
@@ -490,12 +573,12 @@ export async function runAssignmentDeliveryUpdateWorkflow<
           input.actor,
           deliveryAction.auditAction,
           "assignment",
-          input.request.assignmentId,
+          request.assignmentId,
           assignmentDeliveryAuditMetadata({
-            action: input.request.action,
+            action: request.action,
             complianceGateViolationIds: livePolicyGateViolations.map((violation) => violation.id),
             deliveryStatus: deliveryAction.deliveryStatus,
-            note: input.request.note,
+            note: request.note,
             policyDecisionId: policyDecision?.id,
             studentVisible: deliveryAction.studentVisible
           })

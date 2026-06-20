@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { enterpriseSnapshot } from "../../src/features/enterprise/mockEnterpriseData";
 import type {
   ApprovalRequest,
@@ -122,6 +122,10 @@ function reviewTask(overrides: Partial<ReviewTask> = {}): ReviewTask {
 }
 
 describe("enterprise approval workflow", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   it("builds approval submission artifacts and applies state patches", () => {
     const artifacts = buildApprovalSubmissionArtifacts({
       actor: {
@@ -331,6 +335,58 @@ describe("enterprise approval workflow", () => {
     ]);
   });
 
+  it("rejects malformed approval submission input before state access", async () => {
+    const actor = {
+      id: "teacher_unit",
+      name: "Teacher Unit",
+      roles: ["teacher" as const],
+      tenantId: enterpriseSnapshot.tenant.id
+    };
+    const loadState = vi.fn(async () => {
+      throw new Error("loadState should not run for invalid approval submission input");
+    });
+    const updateState = vi.fn(async () => {
+      throw new Error("updateState should not run for invalid approval submission input");
+    });
+    const applyPolicyDecision = vi.fn(async () => {
+      throw new Error("policy should not run for invalid approval submission input");
+    });
+
+    await expect(
+      runApprovalSubmissionWorkflow({
+        actor,
+        dependencies: {
+          applyPolicyDecision,
+          approvalIdFactory: () => "approval_invalid",
+          createAuditLogEntry: () => {
+            throw new Error("audit should not run for invalid approval submission input");
+          },
+          loadState,
+          organizationUnitNameFor: () => "Unit School",
+          resolveScopedOrganizationUnitId: () => "org_unit",
+          resourceSafetyReviewFlags: () => [],
+          resourceSafetyRiskForPolicy: () => "low",
+          resourceSafetyStatusForPolicy: () => "cleared",
+          updateState
+        },
+        request: {
+          organizationUnitId: "org_unit",
+          requestType: "resource",
+          resource: resource({ id: "resource with spaces" }),
+          resourceType: "worksheet",
+          riskFlags: [],
+          subject: "science",
+          title: "Invalid Approval Review",
+          untrustedClientField: true
+        } as never
+      })
+    ).rejects.toThrow("Enterprise approval submission input is invalid");
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(applyPolicyDecision).not.toHaveBeenCalled();
+  });
+
   it("submits approvals onto the authoritative snapshot when file state is stale", async () => {
     const actor = {
       id: "teacher_unit",
@@ -387,7 +443,7 @@ describe("enterprise approval workflow", () => {
         }
       ],
       reviewTasks: [existingTask]
-    } as EnterpriseSnapshot;
+    } as unknown as EnterpriseSnapshot;
 
     const result = await runApprovalSubmissionWorkflow({
       actor,
@@ -470,6 +526,177 @@ describe("enterprise approval workflow", () => {
       organizationUnitName: "Northview Unit School"
     });
     expect(state.snapshot.approvals.some((item) => item.id === "approval_stale_file")).toBe(false);
+  });
+
+  it("persists production approval submissions through PostgreSQL authority without file state access", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const actor = {
+      id: "teacher_unit",
+      name: "Teacher Unit",
+      organizationUnitId: "school_unit",
+      roles: ["teacher" as const],
+      tenantId: enterpriseSnapshot.tenant.id
+    };
+    const baseSnapshot = {
+      ...clone(enterpriseSnapshot),
+      adminNotifications: [],
+      approvals: [],
+      organizationUnits: [
+        {
+          id: "school_unit",
+          name: "Northview Unit School",
+          tenantId: enterpriseSnapshot.tenant.id
+        }
+      ],
+      reviewTasks: []
+    } as unknown as EnterpriseSnapshot;
+    const loadState = vi.fn(async (): Promise<EnterpriseStateFile> => {
+      throw new Error("Production approval submission must not load JSON state.");
+    });
+    const updateState = vi.fn(
+      async (
+        _mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
+      ): Promise<EnterpriseStateFile> => {
+        throw new Error("Production approval submission must not mutate JSON state.");
+      }
+    );
+    const persistApprovalSubmissionToPostgres = vi.fn(
+      async ({
+        auditLog,
+        snapshot
+      }: {
+        auditLog: AuditLogEntry[];
+        snapshot: EnterpriseSnapshot;
+      }): Promise<EnterpriseSnapshot> => {
+        expect(auditLog.map((entry) => entry.action)).toEqual([
+          "review.task.created",
+          "approval.submitted"
+        ]);
+        expect(snapshot.approvals[0]).toMatchObject({
+          id: "approval_submission_prod",
+          organizationUnitId: "school_unit",
+          status: "pending"
+        });
+        expect(snapshot.reviewTasks[0]).toMatchObject({
+          approvalId: "approval_submission_prod",
+          status: "open"
+        });
+        expect(snapshot.adminNotifications[0]).toMatchObject({
+          entityType: "review_task",
+          status: "unread"
+        });
+        return snapshot;
+      }
+    );
+
+    const result = await runApprovalSubmissionWorkflow({
+      actor,
+      baseSnapshot,
+      dependencies: {
+        applyPolicyDecision: vi.fn(async () => ({ allowed: true } as PolicyDecision)),
+        approvalIdFactory: () => "approval_submission_prod",
+        createAuditLogEntry: (auditActor, action, entityType, entityId, metadata): AuditLogEntry => ({
+          action,
+          actorId: auditActor.id,
+          actorName: auditActor.name,
+          actorRoles: auditActor.roles,
+          createdAt: "2026-06-15T12:00:00.000Z",
+          entityId,
+          entityType,
+          id: `audit_${action}`,
+          metadata,
+          tenantId: auditActor.tenantId
+        }),
+        loadState,
+        organizationUnitNameFor: (snapshotToSearch, organizationUnitId) =>
+          snapshotToSearch.organizationUnits.find((unit) => unit.id === organizationUnitId)?.name,
+        persistApprovalSubmissionToPostgres,
+        resolveScopedOrganizationUnitId: () => "school_unit",
+        resourceSafetyReviewFlags: () => [ "AI safety cleared with teacher review." ],
+        resourceSafetyRiskForPolicy: () => "low",
+        resourceSafetyStatusForPolicy: () => "cleared",
+        updateState
+      },
+      request: {
+        organizationUnitId: "school_unit",
+        requestType: "resource",
+        resource: resource({ governance: governance() }),
+        resourceType: "worksheet",
+        riskFlags: [],
+        subject: "science",
+        title: "Production Approval Review"
+      }
+    });
+
+    expect(result.approvals[0]).toMatchObject({
+      id: "approval_submission_prod",
+      organizationUnitName: "Northview Unit School"
+    });
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(persistApprovalSubmissionToPostgres).toHaveBeenCalledTimes(1);
+  });
+
+  it("requires PostgreSQL authority before production approval submission state access", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const actor = {
+      id: "teacher_unit",
+      name: "Teacher Unit",
+      roles: ["teacher" as const],
+      tenantId: enterpriseSnapshot.tenant.id
+    };
+    const loadState = vi.fn(async (): Promise<EnterpriseStateFile> => {
+      throw new Error("Production approval submission must not load JSON state.");
+    });
+    const updateState = vi.fn(
+      async (
+        _mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
+      ): Promise<EnterpriseStateFile> => {
+        throw new Error("Production approval submission must not mutate JSON state.");
+      }
+    );
+    const applyPolicyDecision = vi.fn();
+    const createAuditLogEntry = vi.fn();
+
+    await expect(
+      runApprovalSubmissionWorkflow({
+        actor,
+        dependencies: {
+          applyPolicyDecision,
+          approvalIdFactory: () => "approval_submission_prod",
+          createAuditLogEntry,
+          loadState,
+          organizationUnitNameFor: () => "Unit School",
+          resolveScopedOrganizationUnitId: () => "school_unit",
+          resourceSafetyReviewFlags: () => [],
+          resourceSafetyRiskForPolicy: () => "low",
+          resourceSafetyStatusForPolicy: () => "cleared",
+          updateState
+        },
+        request: {
+          organizationUnitId: "school_unit",
+          requestType: "resource",
+          resource: resource({ governance: governance() }),
+          resourceType: "worksheet",
+          riskFlags: [],
+          subject: "science",
+          title: "Production Approval Review"
+        }
+      })
+    ).rejects.toMatchObject({
+      message:
+        "PostgreSQL-authoritative approval submission requires a PostgreSQL-backed base snapshot and persistence dependency.",
+      status: 503
+    });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(applyPolicyDecision).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
   });
 
   it("blocks approval when AI safety governance blocked the resource", () => {
@@ -633,6 +860,42 @@ describe("enterprise approval workflow", () => {
     });
   });
 
+  it("rejects malformed approval status input before state access", async () => {
+    const actor = {
+      id: "reviewer_unit",
+      name: "Reviewer Unit",
+      roles: ["curriculum_lead" as const],
+      tenantId: enterpriseSnapshot.tenant.id
+    };
+    const loadState = vi.fn(async () => {
+      throw new Error("loadState should not run for invalid approval status input");
+    });
+    const updateState = vi.fn(async () => {
+      throw new Error("updateState should not run for invalid approval status input");
+    });
+    const assertTenantScoped = vi.fn();
+
+    await expect(
+      runApprovalStatusUpdateWorkflow({
+        actor,
+        approvalId: "approval with spaces",
+        dependencies: {
+          assertTenantScoped,
+          createAuditLogEntry: () => {
+            throw new Error("audit should not run for invalid approval status input");
+          },
+          loadState,
+          updateState
+        },
+        status: "owner_approved" as never
+      })
+    ).rejects.toThrow("Enterprise approval status input is invalid");
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(assertTenantScoped).not.toHaveBeenCalled();
+  });
+
   it("updates approval status from the authoritative snapshot when file state is stale", async () => {
     const actor = {
       id: "reviewer_unit",
@@ -744,6 +1007,142 @@ describe("enterprise approval workflow", () => {
       "review.task.completed",
       "approval.status.updated"
     ]);
+  });
+
+  it("persists production approval status updates through PostgreSQL authority without file mutation", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const actor = {
+      id: "reviewer_unit",
+      name: "Reviewer Unit",
+      roles: ["curriculum_lead" as const],
+      tenantId: enterpriseSnapshot.tenant.id
+    };
+    const pendingApproval = approval({
+      resource: resource({ governance: governance({ status: "cleared" }) })
+    });
+    const baseSnapshot = {
+      ...clone(enterpriseSnapshot),
+      approvals: [pendingApproval],
+      reviewTasks: [reviewTask({ approvalId: pendingApproval.id, status: "open" })]
+    } as EnterpriseSnapshot;
+    const loadState = vi.fn(async (): Promise<EnterpriseStateFile> => {
+      throw new Error("Production approval status update must not load JSON state.");
+    });
+    const updateState = vi.fn(
+      async (
+        _mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
+      ): Promise<EnterpriseStateFile> => {
+        throw new Error("Production approval status update must not mutate JSON state.");
+      }
+    );
+    const persistApprovalStatusUpdateToPostgres = vi.fn(
+      async ({
+        auditLog,
+        snapshot
+      }: {
+        auditLog: AuditLogEntry[];
+        snapshot: EnterpriseSnapshot;
+      }): Promise<EnterpriseSnapshot> => {
+        expect(auditLog.map((entry) => entry.action)).toEqual([
+          "review.task.completed",
+          "approval.status.updated"
+        ]);
+        expect(snapshot.approvals[0]).toMatchObject({
+          id: pendingApproval.id,
+          status: "approved"
+        });
+        expect(snapshot.reviewTasks[0]).toMatchObject({
+          approvalId: pendingApproval.id,
+          status: "completed"
+        });
+        return snapshot;
+      }
+    );
+
+    const result = await runApprovalStatusUpdateWorkflow({
+      actor,
+      approvalId: pendingApproval.id,
+      baseSnapshot,
+      dependencies: {
+        assertTenantScoped: vi.fn((scopedActor, tenantId) => {
+          expect(scopedActor).toBe(actor);
+          expect(tenantId).toBe(enterpriseSnapshot.tenant.id);
+        }),
+        createAuditLogEntry: (auditActor, action, entityType, entityId, metadata): AuditLogEntry => ({
+          action,
+          actorId: auditActor.id,
+          actorName: auditActor.name,
+          actorRoles: auditActor.roles,
+          createdAt: "2026-06-15T12:00:00.000Z",
+          entityId,
+          entityType,
+          id: `audit_${action}`,
+          metadata,
+          tenantId: auditActor.tenantId
+        }),
+        loadState,
+        persistApprovalStatusUpdateToPostgres,
+        updateState
+      },
+      status: "approved"
+    });
+
+    expect(result.approvals[0]).toMatchObject({
+      id: pendingApproval.id,
+      status: "approved"
+    });
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(persistApprovalStatusUpdateToPostgres).toHaveBeenCalledTimes(1);
+  });
+
+  it("requires PostgreSQL authority before production approval status state access", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const actor = {
+      id: "reviewer_unit",
+      name: "Reviewer Unit",
+      roles: ["curriculum_lead" as const],
+      tenantId: enterpriseSnapshot.tenant.id
+    };
+    const loadState = vi.fn(async (): Promise<EnterpriseStateFile> => {
+      throw new Error("Production approval status update must not load JSON state.");
+    });
+    const updateState = vi.fn(
+      async (
+        _mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
+      ): Promise<EnterpriseStateFile> => {
+        throw new Error("Production approval status update must not mutate JSON state.");
+      }
+    );
+    const assertTenantScoped = vi.fn();
+    const createAuditLogEntry = vi.fn();
+
+    await expect(
+      runApprovalStatusUpdateWorkflow({
+        actor,
+        approvalId: "approval_unit",
+        dependencies: {
+          assertTenantScoped,
+          createAuditLogEntry,
+          loadState,
+          updateState
+        },
+        status: "approved"
+      })
+    ).rejects.toMatchObject({
+      message:
+        "PostgreSQL-authoritative approval status update requires a PostgreSQL-backed base snapshot and persistence dependency.",
+      status: 503
+    });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(assertTenantScoped).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
   });
 
   it("rechecks live approval state during status updates before writing", async () => {

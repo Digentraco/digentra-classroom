@@ -2,6 +2,7 @@ import type { Express, Request, Response } from "express";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   getAiProviderObservabilityReport,
+  listAiProviderCredentials,
   processFalAiWebhook,
   rollbackEnterpriseAiModelConfigPolicy,
   upsertEnterpriseAiProviderCredential
@@ -34,6 +35,18 @@ const aiJobRepositoryMocks = vi.hoisted(() => ({
   quarantineAiMediaAsset: vi.fn(),
   retryAiOutboxEvent: vi.fn(),
   rollbackEnterpriseAiModelConfigPolicy: vi.fn(),
+  sanitizeAiProviderCredentialForResponse: vi.fn((credential: Record<string, unknown>) => {
+    const {
+      secretHash: _secretHash,
+      ...safeCredential
+    } = credential;
+
+    return {
+      ...safeCredential,
+      metadata: {},
+      secretRef: "external_vault:configured:route-safe-preview"
+    };
+  }),
   upsertEnterpriseAiModelConfig: vi.fn(),
   upsertEnterpriseAiProviderCredential: vi.fn()
 }));
@@ -295,6 +308,63 @@ describe("enterprise AI routes", () => {
     } as never);
   });
 
+  it("rejects unknown provider credential secret fields before repository mutation", async () => {
+    const handler = createRegisteredPutHandler("/api/enterprise/ai/provider-credentials");
+    const request = createMockRequest({
+      body: {
+        apiKey: "sk-prod-raw-secret",
+        displayName: "OpenAI Vault Credential",
+        providerKey: "openai",
+        secretRef: "vault://openai/current"
+      }
+    });
+    const { json, response, status } = createMockResponse(request);
+
+    await handler(request, response);
+
+    expect(status).toHaveBeenCalledWith(400);
+    expect(upsertEnterpriseAiProviderCredential).not.toHaveBeenCalled();
+    expect(authMocks.getEnterpriseActorWithPermission).not.toHaveBeenCalled();
+    expect(errorPayloadFrom(json)).toMatchObject({
+      success: false,
+      errorInfo: {
+        code: "validation_error",
+        status: 400
+      }
+    });
+  });
+
+  it("rejects unknown AI job submission fields before idempotency claims", async () => {
+    const handler = createRegisteredPostHandler("/api/enterprise/ai/jobs");
+    const request = createMockRequest({
+      body: {
+        input: {
+          prompt: "Create a formative assessment."
+        },
+        modality: "text",
+        modelId: "gpt-5.4",
+        tenantId: "tenant_other"
+      },
+      headers: {
+        "Idempotency-Key": "ai-job:unit:strict-boundary"
+      }
+    });
+    const { json, response, status } = createMockResponse(request);
+
+    await handler(request, response);
+
+    expect(status).toHaveBeenCalledWith(400);
+    expect(claimEnterpriseIdempotencyKey).not.toHaveBeenCalled();
+    expect(submitEnterpriseAiGenerationJob).not.toHaveBeenCalled();
+    expect(errorPayloadFrom(json)).toMatchObject({
+      success: false,
+      errorInfo: {
+        code: "validation_error",
+        status: 400
+      }
+    });
+  });
+
   it("passes provider credential rotation metadata into the repository", async () => {
     const rotateFromCredentialId = "00000000-0000-4000-8000-000000000001";
     const rotationDueAt = "2026-09-01T00:00:00.000Z";
@@ -361,6 +431,109 @@ describe("enterprise AI routes", () => {
         })
       })
     );
+  });
+
+  it("redacts provider credential secret material from list responses at the route boundary", async () => {
+    const handler = createRegisteredGetHandler("/api/enterprise/ai/provider-credentials");
+    vi.mocked(authMocks.getEnterpriseActorWithPermission).mockReturnValue({
+      tenantId: "tenant_prod"
+    } as never);
+    vi.mocked(listAiProviderCredentials).mockResolvedValue([
+      {
+        allowedModalities: ["text"],
+        createdAt: "2026-06-18T00:00:00.000Z",
+        credentialType: "external_vault",
+        displayName: "OpenAI Vault Credential",
+        externalKey: "openai-current",
+        id: "credential_secret",
+        metadata: {
+          operatorSecretNote: "raw-list-secret-note"
+        },
+        providerKey: "openai",
+        secretHash: "sha256:raw-list-secret-hash",
+        secretRef: "vault://openai/raw-list-secret-ref",
+        status: "active",
+        tenantId: "tenant_prod",
+        updatedAt: "2026-06-18T00:00:00.000Z"
+      }
+    ] as never);
+    const request = createMockRequest({});
+    const { json, response } = createMockResponse(request);
+
+    await handler(request, response);
+
+    const payload = json.mock.calls[0]?.[0] as {
+      providerCredentials: Record<string, unknown>[];
+    };
+
+    expect(listAiProviderCredentials).toHaveBeenCalledWith({
+      tenantExternalKey: "tenant_prod"
+    });
+    expect(payload.providerCredentials[0]).toMatchObject({
+      id: "credential_secret",
+      secretRef: "external_vault:configured:route-safe-preview"
+    });
+    expect(payload.providerCredentials[0]).not.toHaveProperty("secretHash");
+    expect(JSON.stringify(payload)).not.toContain("raw-list-secret-ref");
+    expect(JSON.stringify(payload)).not.toContain("raw-list-secret-hash");
+    expect(JSON.stringify(payload)).not.toContain("raw-list-secret-note");
+  });
+
+  it("redacts provider credential secret material from upsert responses at the route boundary", async () => {
+    const handler = createRegisteredPutHandler("/api/enterprise/ai/provider-credentials");
+    vi.mocked(authMocks.getEnterpriseActorWithPermission).mockReturnValue({
+      tenantId: "tenant_prod"
+    } as never);
+    vi.mocked(upsertEnterpriseAiProviderCredential).mockResolvedValue({
+      allowedModalities: ["text"],
+      createdAt: "2026-06-18T00:00:00.000Z",
+      credentialType: "external_vault",
+      displayName: "OpenAI Vault Credential",
+      externalKey: "openai-current",
+      id: "credential_secret",
+      metadata: {
+        operatorSecretNote: "raw-upsert-secret-note"
+      },
+      providerKey: "openai",
+      secretHash: "sha256:raw-upsert-secret-hash",
+      secretRef: "vault://openai/raw-upsert-secret-ref",
+      status: "active",
+      tenantId: "tenant_prod",
+      updatedAt: "2026-06-18T00:00:00.000Z"
+    } as never);
+    const request = createMockRequest({
+      body: {
+        credentialType: "external_vault",
+        displayName: "OpenAI Vault Credential",
+        providerKey: "openai",
+        secretHash: "sha256:raw-request-secret-hash",
+        secretRef: "vault://openai/raw-request-secret-ref",
+        status: "active"
+      }
+    });
+    const { json, response } = createMockResponse(request);
+
+    await handler(request, response);
+
+    const payload = json.mock.calls[0]?.[0] as {
+      providerCredential: Record<string, unknown>;
+    };
+
+    expect(upsertEnterpriseAiProviderCredential).toHaveBeenCalledWith(
+      expect.objectContaining({
+        secretHash: "sha256:raw-request-secret-hash",
+        secretRef: "vault://openai/raw-request-secret-ref",
+        tenantExternalKey: "tenant_prod"
+      })
+    );
+    expect(payload.providerCredential).toMatchObject({
+      id: "credential_secret",
+      secretRef: "external_vault:configured:route-safe-preview"
+    });
+    expect(payload.providerCredential).not.toHaveProperty("secretHash");
+    expect(JSON.stringify(payload)).not.toContain("raw-upsert-secret-ref");
+    expect(JSON.stringify(payload)).not.toContain("raw-upsert-secret-hash");
+    expect(JSON.stringify(payload)).not.toContain("raw-upsert-secret-note");
   });
 
   it("returns provider SLA observability with security scope", async () => {

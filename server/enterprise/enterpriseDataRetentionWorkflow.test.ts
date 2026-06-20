@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
   AuditLogEntry,
   EnterpriseSnapshot
@@ -40,6 +40,9 @@ function stateWithRetentionPolicy(input: {
       auditEntry({ id: "audit_fresh", createdAt: FRESH, action: "policy.decision.recorded" })
     ],
     snapshot: {
+      tenant: {
+        id: "tenant_unit"
+      },
       securityPolicy: {
         dataRetentionDays: 30,
         legalHoldEnabled: input.legalHoldEnabled,
@@ -69,6 +72,10 @@ function stateWithRetentionPolicy(input: {
 }
 
 describe("enterprise data retention workflow", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   it("builds an apply plan and removes only expired records before the cutoff", () => {
     const state = stateWithRetentionPolicy();
     const plan = buildDataRetentionRunPlan({
@@ -165,6 +172,7 @@ describe("enterprise data retention workflow", () => {
 
   it("runs retention workflow and writes audit from live state", async () => {
     let state = stateWithRetentionPolicy();
+    const assertTenantScoped = vi.fn();
 
     const result = await runDataRetentionWorkflow({
       actor: {
@@ -173,6 +181,7 @@ describe("enterprise data retention workflow", () => {
         name: "Admin Unit"
       },
       dependencies: {
+        assertTenantScoped,
         createAuditLogEntry: (
           actor,
           action,
@@ -203,6 +212,10 @@ describe("enterprise data retention workflow", () => {
       }
     });
 
+    expect(assertTenantScoped).toHaveBeenCalledWith(
+      expect.objectContaining({ tenantId: "tenant_unit" }),
+      "tenant_unit"
+    );
     expect(result.retentionRuns[0]).toMatchObject({
       id: "retention_workflow_unit",
       removed: {
@@ -224,9 +237,149 @@ describe("enterprise data retention workflow", () => {
     });
   });
 
+  it("rejects malformed retention requests before mutation state access", async () => {
+    const assertTenantScoped = vi.fn();
+    const updateState = vi.fn(async (mutator: (state: EnterpriseStateFile) => EnterpriseStateFile) =>
+      mutator(stateWithRetentionPolicy())
+    );
+
+    await expect(runDataRetentionWorkflow({
+      actor: {
+        id: "admin_unit",
+        tenantId: "tenant_unit",
+        name: "Admin Unit"
+      },
+      dependencies: {
+        assertTenantScoped,
+        createAuditLogEntry: (
+          actor,
+          action,
+          entityType,
+          entityId,
+          metadata
+        ): AuditLogEntry => ({
+          action,
+          actorId: actor.id,
+          actorName: actor.name,
+          actorRoles: ["school_admin"],
+          createdAt: NOW,
+          entityId,
+          entityType,
+          id: "audit_retention_invalid",
+          metadata,
+          tenantId: actor.tenantId
+        }),
+        updateState
+      },
+      request: {
+        mode: "destroy",
+        tenantId: "tenant_evil"
+      } as never
+    })).rejects.toMatchObject({
+      status: 400
+    });
+
+    expect(assertTenantScoped).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+  });
+
+  it("rejects cross-tenant base-snapshot retention runs before mutation state access", async () => {
+    const crossTenantSnapshot = {
+      ...stateWithRetentionPolicy().snapshot,
+      tenant: {
+        id: "tenant_escape"
+      }
+    } as EnterpriseSnapshot;
+    const assertTenantScoped = vi.fn(() => {
+      throw new Error("cross-tenant retention base snapshot rejected");
+    });
+    const createAuditLogEntry = vi.fn(() => {
+      throw new Error("createAuditLogEntry should not run for cross-tenant retention.");
+    });
+    const updateState = vi.fn(async (mutator: (state: EnterpriseStateFile) => EnterpriseStateFile) =>
+      mutator(stateWithRetentionPolicy())
+    );
+
+    await expect(runDataRetentionWorkflow({
+      actor: {
+        id: "admin_unit",
+        tenantId: "tenant_unit",
+        name: "Admin Unit"
+      },
+      baseSnapshot: crossTenantSnapshot,
+      dependencies: {
+        assertTenantScoped,
+        createAuditLogEntry,
+        updateState
+      },
+      request: {
+        mode: "apply"
+      }
+    })).rejects.toThrow("cross-tenant retention base snapshot rejected");
+
+    expect(assertTenantScoped).toHaveBeenCalledWith(
+      expect.objectContaining({ tenantId: "tenant_unit" }),
+      "tenant_escape"
+    );
+    expect(updateState).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
+  });
+
+  it("rejects cross-tenant live-state retention runs before audit or patch creation", async () => {
+    let state = stateWithRetentionPolicy();
+    state = {
+      ...state,
+      snapshot: {
+        ...state.snapshot,
+        tenant: {
+          id: "tenant_escape"
+        }
+      } as EnterpriseSnapshot
+    };
+    const assertTenantScoped = vi.fn(() => {
+      throw new Error("cross-tenant retention live state rejected");
+    });
+    const createAuditLogEntry = vi.fn(() => {
+      throw new Error("createAuditLogEntry should not run for cross-tenant retention live state.");
+    });
+    const updateState = vi.fn(async (mutator: (state: EnterpriseStateFile) => EnterpriseStateFile) => {
+      state = mutator(state);
+      return state;
+    });
+
+    await expect(runDataRetentionWorkflow({
+      actor: {
+        id: "admin_unit",
+        tenantId: "tenant_unit",
+        name: "Admin Unit"
+      },
+      dependencies: {
+        assertTenantScoped,
+        createAuditLogEntry,
+        updateState
+      },
+      request: {
+        mode: "apply"
+      }
+    })).rejects.toThrow("cross-tenant retention live state rejected");
+
+    expect(updateState).toHaveBeenCalledTimes(1);
+    expect(assertTenantScoped).toHaveBeenCalledWith(
+      expect.objectContaining({ tenantId: "tenant_unit" }),
+      "tenant_escape"
+    );
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
+    expect(state.snapshot.retentionRuns).toHaveLength(0);
+    expect(state.auditLog.map((entry) => entry.id)).toEqual([
+      "audit_old",
+      "audit_fresh"
+    ]);
+  });
+
   it("runs retention from the authoritative base snapshot when file state is stale", async () => {
     let state = stateWithRetentionPolicy();
     const baseSnapshot = stateWithRetentionPolicy({ legalHoldEnabled: true }).snapshot;
+    const assertTenantScoped = vi.fn();
 
     const result = await runDataRetentionWorkflow({
       actor: {
@@ -236,6 +389,7 @@ describe("enterprise data retention workflow", () => {
       },
       baseSnapshot,
       dependencies: {
+        assertTenantScoped,
         createAuditLogEntry: (
           actor,
           action,
@@ -266,6 +420,10 @@ describe("enterprise data retention workflow", () => {
       }
     });
 
+    expect(assertTenantScoped).toHaveBeenCalledWith(
+      expect.objectContaining({ tenantId: "tenant_unit" }),
+      "tenant_unit"
+    );
     expect(result.retentionRuns[0]).toMatchObject({
       id: "retention_base_snapshot",
       legalHoldEnabled: true,
@@ -280,5 +438,110 @@ describe("enterprise data retention workflow", () => {
     });
     expect(state.snapshot.policyDecisions).toHaveLength(2);
     expect(state.auditLog).toHaveLength(3);
+  });
+
+  it("persists production PostgreSQL-authoritative retention runs without JSON state access", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const baseState = stateWithRetentionPolicy();
+    const updateState = vi.fn(async () => {
+      throw new Error("Production retention must not update JSON state.");
+    });
+    const persistDataRetentionRunToPostgres = vi.fn(async ({ snapshot }) => snapshot);
+
+    const result = await runDataRetentionWorkflow({
+      actor: {
+        id: "admin_unit",
+        tenantId: "tenant_unit",
+        name: "Admin Unit"
+      },
+      baseAuditLog: baseState.auditLog,
+      baseSnapshot: baseState.snapshot,
+      dependencies: {
+        assertTenantScoped: vi.fn(),
+        createAuditLogEntry: (
+          actor,
+          action,
+          entityType,
+          entityId,
+          metadata
+        ): AuditLogEntry => ({
+          action,
+          actorId: actor.id,
+          actorName: actor.name,
+          actorRoles: ["school_admin"],
+          createdAt: NOW,
+          entityId,
+          entityType,
+          id: "audit_retention_pg",
+          metadata,
+          tenantId: actor.tenantId
+        }),
+        createRetentionRunId: () => "retention_postgres_authority",
+        now: () => NOW,
+        persistDataRetentionRunToPostgres,
+        updateState
+      },
+      request: {
+        mode: "apply"
+      }
+    });
+
+    expect(result.retentionRuns[0]).toMatchObject({
+      id: "retention_postgres_authority",
+      removed: {
+        auditLog: 1,
+        expiredInvitations: 1,
+        expiredSessions: 1,
+        policyDecisions: 1,
+        policyViolations: 1
+      }
+    });
+    expect(persistDataRetentionRunToPostgres).toHaveBeenCalledWith({
+      auditLog: [
+        expect.objectContaining({
+          action: "data.retention.run",
+          entityId: "retention_postgres_authority"
+        })
+      ],
+      snapshot: expect.objectContaining({
+        retentionRuns: [
+          expect.objectContaining({ id: "retention_postgres_authority" })
+        ]
+      })
+    });
+    expect(updateState).not.toHaveBeenCalled();
+  });
+
+  it("requires a PostgreSQL base snapshot and persistence hook in production retention mode", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const updateState = vi.fn(async (mutator: (state: EnterpriseStateFile) => EnterpriseStateFile) =>
+      mutator(stateWithRetentionPolicy())
+    );
+
+    await expect(runDataRetentionWorkflow({
+      actor: {
+        id: "admin_unit",
+        tenantId: "tenant_unit",
+        name: "Admin Unit"
+      },
+      dependencies: {
+        assertTenantScoped: vi.fn(),
+        createAuditLogEntry: vi.fn(),
+        updateState
+      },
+      request: {
+        mode: "apply"
+      }
+    })).rejects.toMatchObject({
+      message:
+        "PostgreSQL-authoritative data retention persistence requires a PostgreSQL-backed base snapshot and persistence dependency.",
+      status: 503
+    });
+
+    expect(updateState).not.toHaveBeenCalled();
   });
 });

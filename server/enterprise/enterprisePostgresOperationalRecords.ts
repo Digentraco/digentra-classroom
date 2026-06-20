@@ -13,6 +13,7 @@ import type {
 } from "../../src/features/enterprise/enterpriseAiJobs";
 import { loadState } from "./enterpriseRepositoryKernel";
 import { mirrorEnterpriseGovernanceStateToPostgres } from "./enterprisePostgresGovernanceWrites";
+import { withEnterprisePostgresMirrorDivergenceGuard } from "./enterprisePostgresMirrorDivergence";
 import { shouldUsePostgresEnterpriseState } from "./enterpriseRuntimeBackend";
 
 type JsonMap = Record<string, unknown>;
@@ -40,6 +41,7 @@ export const OPERATIONAL_COLLECTION_DEFINITIONS = [
   { field: "reportExports", recordType: "report_export" },
   { field: "restoreDrills", recordType: "restore_drill" },
   { field: "reviewTasks", recordType: "review_task" },
+  { field: "rolePermissions", recordType: "role_permission" },
   { field: "rosterImportIssueQueue", recordType: "roster_import_issue" },
   { field: "rosterImportRuns", recordType: "roster_import_run" },
   { field: "rosterSyncJobs", recordType: "roster_sync_job" },
@@ -71,11 +73,20 @@ const operationalRecordTypes = [
   ...OPERATIONAL_SINGLETON_DEFINITIONS.map((definition) => definition.recordType)
 ];
 
+const operationalCollectionRecordTypes = new Set<string>(
+  OPERATIONAL_COLLECTION_DEFINITIONS.map((definition) => definition.recordType)
+);
+
 const aiOperationsEvidenceRecordTypes = [
   "ai_evaluation_regression_evidence",
   "ai_provider_failover_evidence",
   "ai_provider_observability_evidence"
 ] as const;
+
+const allowedOperationalUpsertRecordTypes = new Set<string>([
+  ...operationalRecordTypes,
+  ...aiOperationsEvidenceRecordTypes
+]);
 
 const aiOperationsEvidenceRecordTypeByCategory = {
   ai_evaluation_regression: "ai_evaluation_regression_evidence",
@@ -122,12 +133,23 @@ export interface AiOperationsEvidenceReadInput {
   tenantExternalKey: string;
 }
 
-function asRecord(value: unknown): JsonMap {
+function isJsonObject(value: unknown): value is JsonMap {
   if (value && typeof value === "object" && !Array.isArray(value)) {
-    return value as JsonMap;
+    return true;
   }
 
-  return {};
+  return false;
+}
+
+export function assertOperationalRecordPayloadObject(
+  value: unknown,
+  context: string
+): JsonMap {
+  if (!isJsonObject(value)) {
+    throw new Error(`Operational record payload for ${context} must be a JSON object.`);
+  }
+
+  return value;
 }
 
 export function canonicalOperationalRecordPayload(value: unknown): string {
@@ -194,6 +216,16 @@ function optionalString(value: unknown): string | undefined {
   return typeof value === "string" && value ? value : undefined;
 }
 
+function requireNonEmptyString(value: unknown, context: string): string {
+  const normalized = optionalString(value);
+
+  if (!normalized) {
+    throw new Error(`${context} must be a non-empty string.`);
+  }
+
+  return normalized;
+}
+
 function optionalNumber(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }
@@ -228,6 +260,163 @@ function timestampOrNull(value: unknown): string | null {
 
 function operationalRecordUuid(recordType: string, externalKey: string): string {
   return legacyIdToUuid("enterprise_operational_record", `${recordType}:${externalKey}`);
+}
+
+function stableExternalKeyForOperationalPayload(
+  payload: JsonMap,
+  context: string
+): string {
+  const externalKey = optionalString(payload.id) ?? optionalString(payload.role);
+
+  if (!externalKey) {
+    throw new Error(
+      `Operational collection record ${context} must provide a stable external key in id or role.`
+    );
+  }
+
+  return externalKey;
+}
+
+function assertOperationalPayloadTenantScope(
+  payload: JsonMap,
+  tenantExternalKey: string,
+  context: string
+): void {
+  const payloadTenantId = optionalString(payload.tenantId);
+
+  if (payloadTenantId && payloadTenantId !== tenantExternalKey) {
+    throw new Error(
+      `Operational record payload for ${context} is scoped to tenant ${payloadTenantId}, expected ${tenantExternalKey}.`
+    );
+  }
+}
+
+export function assertOperationalSnapshotMirrorPayloads(
+  snapshot: EnterpriseSnapshot
+): void {
+  const tenant = assertOperationalRecordPayloadObject(snapshot.tenant, "tenant");
+  const tenantExternalKey = requireNonEmptyString(
+    tenant.id,
+    "Operational mirror snapshot tenant id"
+  );
+
+  for (const definition of OPERATIONAL_COLLECTION_DEFINITIONS) {
+    const value = snapshot[definition.field];
+
+    if (!Array.isArray(value)) {
+      throw new Error(
+        `Operational collection ${String(definition.field)} must be an array before mirror writes.`
+      );
+    }
+
+    const seenExternalKeys = new Set<string>();
+
+    for (const [index, record] of value.entries()) {
+      const context = `${definition.recordType}[${index}]`;
+      const payload = assertOperationalRecordPayloadObject(record, context);
+      const externalKey = stableExternalKeyForOperationalPayload(payload, context);
+
+      if (seenExternalKeys.has(externalKey)) {
+        throw new Error(
+          `Operational collection ${String(definition.field)} contains duplicate stable external key ${externalKey}.`
+        );
+      }
+
+      seenExternalKeys.add(externalKey);
+      assertOperationalPayloadTenantScope(payload, tenantExternalKey, context);
+    }
+  }
+
+  for (const definition of OPERATIONAL_SINGLETON_DEFINITIONS) {
+    const context = `${definition.recordType}/${String(definition.field)}`;
+    const payload = assertOperationalRecordPayloadObject(
+      snapshot[definition.field],
+      context
+    );
+
+    assertOperationalPayloadTenantScope(payload, tenantExternalKey, context);
+  }
+}
+
+function assertOperationalRecordType(recordType: unknown, context: string): string {
+  const normalized = requireNonEmptyString(recordType, context);
+
+  if (!allowedOperationalUpsertRecordTypes.has(normalized)) {
+    throw new Error(`Unsupported operational record type ${normalized}.`);
+  }
+
+  return normalized;
+}
+
+export function assertOperationalRecordsUpsertInput(input: {
+  records: OperationalRecordUpsertInput[];
+  tenantExternalKey: string;
+}): void {
+  const tenantExternalKey = requireNonEmptyString(
+    input.tenantExternalKey,
+    "Operational records upsert tenantExternalKey"
+  );
+
+  if (!Array.isArray(input.records) || input.records.length === 0) {
+    throw new Error("Operational records upsert requires at least one record.");
+  }
+
+  const seenRecordKeys = new Set<string>();
+
+  for (const [index, record] of input.records.entries()) {
+    const recordType = assertOperationalRecordType(
+      record.recordType,
+      `Operational records upsert record ${index} recordType`
+    );
+    const externalKey = requireNonEmptyString(
+      record.externalKey,
+      `Operational records upsert record ${index} externalKey`
+    );
+
+    if (
+      record.orderIndex !== undefined &&
+      (!Number.isInteger(record.orderIndex) || record.orderIndex < 0)
+    ) {
+      throw new Error(
+        `Operational records upsert record ${index} orderIndex must be a non-negative integer.`
+      );
+    }
+
+    const payload = assertOperationalRecordPayloadObject(
+      record.payload,
+      `${recordType}/${externalKey}`
+    );
+
+    assertOperationalPayloadTenantScope(payload, tenantExternalKey, `${recordType}/${externalKey}`);
+
+    if (operationalCollectionRecordTypes.has(recordType)) {
+      const stableExternalKey = stableExternalKeyForOperationalPayload(
+        payload,
+        `${recordType}/${index}`
+      );
+
+      if (stableExternalKey !== externalKey) {
+        throw new Error(
+          `Operational record ${recordType}/${externalKey} external key does not match payload stable external key ${stableExternalKey}.`
+        );
+      }
+    }
+
+    if (aiOperationsEvidenceRecordTypes.includes(recordType as AiOperationsEvidenceRecordType)) {
+      assertAiOperationsEvidenceRecord({
+        payload,
+        recordType
+      });
+    }
+
+    const recordKey = `${recordType}:${externalKey}`;
+
+    if (seenRecordKeys.has(recordKey)) {
+      throw new Error(`Operational records upsert contains duplicate record ${recordKey}.`);
+    }
+
+    seenRecordKeys.add(recordKey);
+  }
 }
 
 function orgUuid(legacyId: string | undefined): string {
@@ -473,6 +662,8 @@ export async function upsertEnterpriseOperationalRecordsToPostgres(input: {
   records: OperationalRecordUpsertInput[];
   tenantExternalKey: string;
 }): Promise<OperationalRecordUpsertResult[]> {
+  assertOperationalRecordsUpsertInput(input);
+
   return withPostgresTransaction(async (client) => {
     const tenantId = await resolveTenantId(client, input.tenantExternalKey);
     await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
@@ -507,8 +698,14 @@ async function syncOperationalCollection(
   const databaseIds: string[] = [];
 
   for (const [orderIndex, record] of records.entries()) {
-    const payload = asRecord(record);
-    const externalKey = optionalString(payload.id) ?? `${recordType}_${orderIndex}`;
+    const payload = assertOperationalRecordPayloadObject(
+      record,
+      `${recordType}[${orderIndex}]`
+    );
+    const externalKey = stableExternalKeyForOperationalPayload(
+      payload,
+      `${recordType}[${orderIndex}]`
+    );
     const databaseId = await upsertOperationalRecord(client, {
       externalKey,
       orderIndex,
@@ -541,7 +738,10 @@ async function syncOperationalSingleton(
   field: keyof EnterpriseSnapshot,
   value: unknown
 ): Promise<number> {
-  const payload = asRecord(value);
+  const payload = assertOperationalRecordPayloadObject(
+    value,
+    `${recordType}/${String(field)}`
+  );
 
   await upsertOperationalRecord(client, {
     externalKey: String(field),
@@ -567,39 +767,56 @@ export function countOperationalRecords(snapshot: EnterpriseSnapshot): Operation
   };
 }
 
-export async function syncEnterpriseOperationalRecordsSnapshotToPostgres(
+async function syncEnterpriseOperationalRecordsSnapshotToPostgresWithClient(
+  client: PoolClient,
   snapshot: EnterpriseSnapshot
 ): Promise<OperationalRecordSummary> {
-  return withPostgresTransaction(async (client) => {
-    const tenantId = await resolveTenantId(client, snapshot.tenant.id);
-    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
-    let records = 0;
+  assertOperationalSnapshotMirrorPayloads(snapshot);
 
-    for (const definition of OPERATIONAL_COLLECTION_DEFINITIONS) {
-      const value = snapshot[definition.field];
-      records += await syncOperationalCollection(
-        client,
-        tenantId,
-        definition.recordType,
-        Array.isArray(value) ? value : []
-      );
-    }
+  const tenantId = await resolveTenantId(client, snapshot.tenant.id);
+  await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
+  let records = 0;
 
-    for (const definition of OPERATIONAL_SINGLETON_DEFINITIONS) {
-      records += await syncOperationalSingleton(
-        client,
-        tenantId,
-        definition.recordType,
-        definition.field,
-        snapshot[definition.field]
-      );
-    }
+  for (const definition of OPERATIONAL_COLLECTION_DEFINITIONS) {
+    const value = snapshot[definition.field];
+    records += await syncOperationalCollection(
+      client,
+      tenantId,
+      definition.recordType,
+      value as unknown[]
+    );
+  }
 
-    return {
-      collections: records - OPERATIONAL_SINGLETON_DEFINITIONS.length,
-      records,
-      singletons: OPERATIONAL_SINGLETON_DEFINITIONS.length
-    };
+  for (const definition of OPERATIONAL_SINGLETON_DEFINITIONS) {
+    records += await syncOperationalSingleton(
+      client,
+      tenantId,
+      definition.recordType,
+      definition.field,
+      snapshot[definition.field]
+    );
+  }
+
+  return {
+    collections: records - OPERATIONAL_SINGLETON_DEFINITIONS.length,
+    records,
+    singletons: OPERATIONAL_SINGLETON_DEFINITIONS.length
+  };
+}
+
+export async function syncEnterpriseOperationalRecordsSnapshotToPostgres(
+  snapshot: EnterpriseSnapshot,
+  client?: PoolClient
+): Promise<OperationalRecordSummary> {
+  if (client) {
+    return syncEnterpriseOperationalRecordsSnapshotToPostgresWithClient(client, snapshot);
+  }
+
+  return withPostgresTransaction(async (transactionClient) => {
+    return syncEnterpriseOperationalRecordsSnapshotToPostgresWithClient(
+      transactionClient,
+      snapshot
+    );
   }, getPostgresPool());
 }
 
@@ -674,6 +891,24 @@ export function buildEnterpriseOperationalSnapshotPatch(
 
   for (const row of rows) {
     assertOperationalRecordPayloadDigest(row);
+    const payload = assertOperationalRecordPayloadObject(
+      row.payload,
+      `${row.record_type}/${row.external_key}`
+    );
+
+    if (operationalCollectionRecordTypes.has(row.record_type)) {
+      const stableExternalKey = stableExternalKeyForOperationalPayload(
+        payload,
+        `${row.record_type}/${row.external_key}`
+      );
+
+      if (stableExternalKey !== row.external_key) {
+        throw new Error(
+          `Operational persisted record ${row.record_type}/${row.external_key} external key does not match payload stable external key ${stableExternalKey}.`
+        );
+      }
+    }
+
     rowsByType.set(row.record_type, [
       ...(rowsByType.get(row.record_type) ?? []),
       row
@@ -702,9 +937,9 @@ export async function mirrorEnterpriseOperationalStateToPostgres(
   snapshot: EnterpriseSnapshot,
   auditLog: AuditLogEntry[]
 ): Promise<OperationalRecordSummary> {
-  return withPostgresTransaction(async () => {
-    await mirrorEnterpriseGovernanceStateToPostgres(snapshot, auditLog);
-    return syncEnterpriseOperationalRecordsSnapshotToPostgres(snapshot);
+  return withPostgresTransaction(async (client) => {
+    await mirrorEnterpriseGovernanceStateToPostgres(snapshot, auditLog, client);
+    return syncEnterpriseOperationalRecordsSnapshotToPostgres(snapshot, client);
   }, getPostgresPool());
 }
 
@@ -715,9 +950,15 @@ export async function maybeMirrorEnterpriseOperationalSnapshotToPostgres(
     return snapshot;
   }
 
-  const state = await loadState({ bypassCache: true });
-  await mirrorEnterpriseOperationalStateToPostgres(snapshot, state.auditLog);
-  return snapshot;
+  return withEnterprisePostgresMirrorDivergenceGuard({
+    scope: "operational",
+    snapshot,
+    operation: async () => {
+      const state = await loadState({ bypassCache: true });
+      await mirrorEnterpriseOperationalStateToPostgres(snapshot, state.auditLog);
+      return snapshot;
+    }
+  });
 }
 
 export async function maybeMirrorEnterpriseOperationalResultToPostgres<

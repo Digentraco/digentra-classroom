@@ -1132,7 +1132,7 @@ export function SecuritySettingsScreen() {
               Next run {latestDirectoryJob.nextRunAt ? new Date(latestDirectoryJob.nextRunAt).toLocaleString() : "manual only"}
             </Text>
             <Text style={styles.rowMeta}>
-              Webhook secret {latestDirectoryJob.webhookSecretPreview ?? "not configured"}
+              Webhook secret {latestDirectoryJob.webhookSecretConfigured ? "set" : "not configured"}
             </Text>
           </View>
         ) : null}

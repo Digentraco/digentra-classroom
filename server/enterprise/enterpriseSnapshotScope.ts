@@ -1,9 +1,11 @@
 import { enterpriseSnapshot } from "../../src/features/enterprise/mockEnterpriseData";
 import type {
+  EnterpriseAuthResult,
   EnterpriseSnapshot,
   EnterpriseRole,
   IdentityProviderDirectorySyncJob,
   OrganizationUnit,
+  SsoClaimsEvaluation,
   TemplateLibraryItem
 } from "../../src/features/enterprise/types";
 import { EnterpriseRepositoryError } from "./enterpriseErrors";
@@ -52,17 +54,283 @@ export function defaultOrganizationUnitId(
 export function sanitizeIdentityProviderDirectorySyncJob(
   job: IdentityProviderDirectorySyncJob
 ): IdentityProviderDirectorySyncJob {
-  const { webhookSecret: _webhookSecret, ...safeJob } = job;
-  return safeJob;
+  return {
+    id: job.id,
+    tenantId: job.tenantId,
+    providerName: job.providerName,
+    adapter: job.adapter,
+    enabled: job.enabled,
+    frequency: job.frequency,
+    mode: job.mode,
+    status: job.status,
+    nextRunAt: job.nextRunAt,
+    lastRunAt: job.lastRunAt,
+    lastRunStatus: job.lastRunStatus,
+    deprovisionMissingUsers: job.deprovisionMissingUsers,
+    webhookEnabled: job.webhookEnabled,
+    webhookSecretConfigured: job.webhookSecretConfigured,
+    sampleUsers: sanitizeEnterpriseSensitiveValue(
+      job.sampleUsers,
+      new WeakMap<object, unknown>()
+    ) as IdentityProviderDirectorySyncJob["sampleUsers"],
+    updatedAt: job.updatedAt
+  };
+}
+
+const sensitiveResponseKeyNames = new Set([
+  "accesstoken",
+  "apikey",
+  "authorization",
+  "authorizationcode",
+  "authorizationheader",
+  "bearer",
+  "bearertoken",
+  "clientsecret",
+  "cookie",
+  "cookieheader",
+  "credential",
+  "credentialhash",
+  "credentialref",
+  "credentials",
+  "csrf",
+  "csrftoken",
+  "idcookie",
+  "idtoken",
+  "jwt",
+  "jwtassertion",
+  "oauthcode",
+  "password",
+  "privatekey",
+  "providercredentials",
+  "rawsecret",
+  "refreshtoken",
+  "samlassertion",
+  "samlresponse",
+  "secret",
+  "secretarn",
+  "secrethash",
+  "secretpreview",
+  "secretref",
+  "secretsource",
+  "sessioncookie",
+  "sessionid",
+  "sessiontoken",
+  "setcookie",
+  "token",
+  "tokenhash",
+  "tokenpreview",
+  "tokenref",
+  "webhooksecret",
+  "webhooksecrethash",
+  "webhooksecretpreview",
+  "xsrf",
+  "xsrftoken"
+]);
+
+const sensitiveClaimsKeyNames = new Set([
+  "normalizedclaims",
+  "rawclaims"
+]);
+
+const safeSensitiveIndicatorKeyNames = new Set([
+  "apikeyconfigured",
+  "credentialconfigured",
+  "credentialexpiresat",
+  "credentiallastrotatedat",
+  "credentialrotationstatus",
+  "credentialstatus",
+  "credentialtype",
+  "secretconfigured",
+  "secretexpiresat",
+  "secretlastrotatedat",
+  "secretrotationstatus",
+  "secretstatus",
+  "tokenconfigured",
+  "tokenexpiresat",
+  "tokenlastrotatedat",
+  "tokenstatus",
+  "webhooksecretconfigured"
+]);
+
+function normalizeResponseKeyName(key: string): string {
+  return key.replace(/[^a-zA-Z0-9]/g, "").toLowerCase();
+}
+
+function isSafeSensitiveIndicatorKey(normalizedKey: string): boolean {
+  if (safeSensitiveIndicatorKeyNames.has(normalizedKey)) {
+    return true;
+  }
+
+  return /(secret|token|credential|apikey)(configured|enabled|required|status|type|expiresat|lastrotatedat|rotationstatus)$/.test(
+    normalizedKey
+  );
+}
+
+function isSensitiveContainerKey(normalizedKey: string): boolean {
+  return normalizedKey === "credentials" || normalizedKey.endsWith("providercredentials");
+}
+
+function isSensitiveResponseKey(key: string): boolean {
+  const normalizedKey = normalizeResponseKeyName(key);
+
+  if (!normalizedKey || isSafeSensitiveIndicatorKey(normalizedKey)) {
+    return false;
+  }
+
+  if (isSensitiveContainerKey(normalizedKey)) {
+    return true;
+  }
+
+  if (sensitiveResponseKeyNames.has(normalizedKey)) {
+    return true;
+  }
+
+  return (
+    /(secret|token|password|privatekey|apikey|credential)(hash|ref|source|preview|value|material)?$/.test(
+      normalizedKey
+    ) ||
+    /(authorization|cookie|jwt|saml|oauthcode|authorizationcode|csrf|xsrf)(header|assertion|response|token|cookie|value|material|secret|code)?$/.test(
+      normalizedKey
+    )
+  );
+}
+
+function sanitizeEnterpriseSensitiveValue(
+  value: unknown,
+  seen: WeakMap<object, unknown>
+): unknown {
+  if (Array.isArray(value)) {
+    const existing = seen.get(value);
+    if (existing) {
+      return existing;
+    }
+
+    const sanitizedArray: unknown[] = [];
+    seen.set(value, sanitizedArray);
+    sanitizedArray.push(
+      ...value.map((item) => sanitizeEnterpriseSensitiveValue(item, seen))
+    );
+    return sanitizedArray;
+  }
+
+  if (value instanceof Date || !isRecord(value)) {
+    return value;
+  }
+
+  const existing = seen.get(value);
+  if (existing) {
+    return existing;
+  }
+
+  const sanitizedRecord: Record<string, unknown> = {};
+  seen.set(value, sanitizedRecord);
+
+  for (const [key, entryValue] of Object.entries(value)) {
+    const normalizedKey = normalizeResponseKeyName(key);
+
+    if (sensitiveClaimsKeyNames.has(normalizedKey)) {
+      sanitizedRecord[key] = {};
+      continue;
+    }
+
+    if (isSensitiveResponseKey(key)) {
+      if (isSensitiveContainerKey(normalizedKey) && isRecord(entryValue)) {
+        sanitizedRecord[key] = sanitizeEnterpriseSensitiveValue(entryValue, seen);
+      }
+      continue;
+    }
+
+    sanitizedRecord[key] = sanitizeEnterpriseSensitiveValue(entryValue, seen);
+  }
+
+  return sanitizedRecord;
 }
 
 export function sanitizeEnterpriseSnapshotSecrets(
   snapshot: EnterpriseSnapshot
 ): EnterpriseSnapshot {
-  return {
-    ...snapshot,
-    idpDirectorySyncJobs: snapshot.idpDirectorySyncJobs.map(sanitizeIdentityProviderDirectorySyncJob)
+  const snapshotWithOptionalJobs = snapshot as EnterpriseSnapshot & {
+    idpDirectorySyncJobs?: IdentityProviderDirectorySyncJob[];
   };
+  const sanitizedSnapshot = sanitizeEnterpriseSensitiveValue(
+    snapshot,
+    new WeakMap<object, unknown>()
+  ) as EnterpriseSnapshot & {
+    idpDirectorySyncJobs?: IdentityProviderDirectorySyncJob[];
+  };
+
+  if (!Array.isArray(snapshotWithOptionalJobs.idpDirectorySyncJobs)) {
+    return sanitizedSnapshot;
+  }
+
+  return {
+    ...sanitizedSnapshot,
+    idpDirectorySyncJobs: snapshotWithOptionalJobs.idpDirectorySyncJobs.map(
+      sanitizeIdentityProviderDirectorySyncJob
+    )
+  };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object";
+}
+
+function sanitizeEnterpriseSnapshotReferencesValue(
+  value: unknown,
+  seen: WeakMap<object, unknown>
+): unknown {
+  if (Array.isArray(value)) {
+    const existing = seen.get(value);
+    if (existing) {
+      return existing;
+    }
+
+    const sanitizedArray: unknown[] = [];
+    seen.set(value, sanitizedArray);
+    sanitizedArray.push(
+      ...value.map((item) => sanitizeEnterpriseSnapshotReferencesValue(item, seen))
+    );
+    return sanitizedArray;
+  }
+
+  if (!isRecord(value)) {
+    return value;
+  }
+
+  const existing = seen.get(value);
+  if (existing) {
+    return existing;
+  }
+
+  const sanitizedRecord: Record<string, unknown> = {};
+  seen.set(value, sanitizedRecord);
+
+  for (const [key, entryValue] of Object.entries(value)) {
+    const normalizedKey = normalizeResponseKeyName(key);
+
+    if (sensitiveClaimsKeyNames.has(normalizedKey)) {
+      sanitizedRecord[key] = {};
+      continue;
+    }
+
+    if (isSensitiveResponseKey(key)) {
+      if (isSensitiveContainerKey(normalizedKey) && isRecord(entryValue)) {
+        sanitizedRecord[key] = sanitizeEnterpriseSnapshotReferencesValue(entryValue, seen);
+      }
+      continue;
+    }
+
+    sanitizedRecord[key] =
+      key === "snapshot" && isRecord(entryValue)
+        ? sanitizeEnterpriseSnapshotSecrets(entryValue as unknown as EnterpriseSnapshot)
+        : sanitizeEnterpriseSnapshotReferencesValue(entryValue, seen);
+  }
+
+  return sanitizedRecord;
+}
+
+export function sanitizeEnterpriseSnapshotReferences<T>(value: T): T {
+  return sanitizeEnterpriseSnapshotReferencesValue(value, new WeakMap<object, unknown>()) as T;
 }
 
 export function sanitizeEnterpriseStateSecrets(
@@ -71,6 +339,27 @@ export function sanitizeEnterpriseStateSecrets(
   return {
     ...state,
     snapshot: sanitizeEnterpriseSnapshotSecrets(state.snapshot)
+  };
+}
+
+export function sanitizeSsoClaimsEvaluationSecrets(
+  evaluation: SsoClaimsEvaluation | undefined
+): SsoClaimsEvaluation | undefined {
+  return evaluation
+    ? {
+        ...evaluation,
+        normalizedClaims: {}
+      }
+    : undefined;
+}
+
+export function sanitizeEnterpriseAuthResultSecrets(
+  authResult: EnterpriseAuthResult
+): EnterpriseAuthResult {
+  return {
+    ...authResult,
+    snapshot: sanitizeEnterpriseSnapshotSecrets(authResult.snapshot),
+    ssoEvaluation: sanitizeSsoClaimsEvaluationSecrets(authResult.ssoEvaluation)
   };
 }
 

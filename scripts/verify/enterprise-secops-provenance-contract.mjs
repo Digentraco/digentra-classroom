@@ -2,6 +2,11 @@ import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
+import { validateTabletopIncidentDrillManifest } from "./enterprise-tabletop-incident-drill-contract.mjs";
+import { validateSastSarifWorkflow } from "./enterprise-sast-sarif-contract.mjs";
+import { validateSignedArtifactWorkflow } from "./enterprise-signed-artifacts-contract.mjs";
+import { validateCloudflareProtectedDeploymentWorkflow } from "./cloudflare-protected-deployment-contract.mjs";
 
 const rootDir = process.cwd();
 const reportPath = path.join(rootDir, "work", "enterprise-secops-provenance-report.json");
@@ -13,6 +18,20 @@ const readinessPath = path.join(rootDir, "scripts", "verify", "enterprise-produc
 const baselinePath = path.join(rootDir, "docs", "enterprise-security-baseline.md");
 const deploymentPath = path.join(rootDir, "docs", "enterprise-deployment.md");
 const secopsDocPath = path.join(rootDir, "docs", "enterprise-secops-provenance.md");
+const tabletopDrillPath = path.join(rootDir, "docs", "enterprise-tabletop-incident-drill.json");
+const sastSarifVerifierPath = path.join(rootDir, "scripts", "verify", "enterprise-sast-sarif-contract.mjs");
+const signedArtifactsVerifierPath = path.join(
+  rootDir,
+  "scripts",
+  "verify",
+  "enterprise-signed-artifacts-contract.mjs"
+);
+const cloudflareProtectedDeploymentVerifierPath = path.join(
+  rootDir,
+  "scripts",
+  "verify",
+  "cloudflare-protected-deployment-contract.mjs"
+);
 
 const ignoredDirs = new Set([
   ".expo",
@@ -72,8 +91,42 @@ const secretPatterns = [
     name: "secret-assignment",
     pattern:
       /\b(?:OPENAI_API_KEY|FAL_KEY|ENTERPRISE_AI_OUTBOX_WEBHOOK_SECRET|DATABASE_BACKUP_ENCRYPTION_KEY|PGPASSWORD)=["']?([^"'\s]+)["']?/g
+  },
+  {
+    name: "sensitive-env-assignment",
+    pattern: /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=["']?([^"'\s#]+)["']?/g
   }
 ];
+const allowedInstallScriptPackages = new Map([
+  [
+    "node_modules/esbuild",
+    {
+      reason: "platform binary installer pinned by package-lock SRI",
+      version: "0.28.1"
+    }
+  ],
+  [
+    "node_modules/fsevents",
+    {
+      reason: "optional macOS file watcher native package pinned by package-lock SRI",
+      version: "2.3.3"
+    }
+  ],
+  [
+    "node_modules/playwright/node_modules/fsevents",
+    {
+      reason: "Playwright optional macOS watcher native package pinned by package-lock SRI",
+      version: "2.3.2"
+    }
+  ],
+  [
+    "node_modules/unrs-resolver",
+    {
+      reason: "native resolver package pinned by package-lock SRI",
+      version: "1.12.2"
+    }
+  ]
+]);
 
 function sha256(contents) {
   return createHash("sha256").update(contents).digest("hex");
@@ -159,7 +212,27 @@ async function listScannableFiles(dirPath = rootDir) {
   return files;
 }
 
-function isAllowedSecretFinding({ file, line, patternName }) {
+function isSensitiveEnvName(name) {
+  const normalized = String(name ?? "").trim().toUpperCase();
+
+  if (!normalized || normalized.endsWith("_PUBLIC_KEY")) {
+    return false;
+  }
+
+  return (
+    normalized === "FAL_KEY" ||
+    normalized.endsWith("_API_KEY") ||
+    normalized.endsWith("_ACCESS_KEY") ||
+    normalized.endsWith("_PRIVATE_KEY") ||
+    normalized.endsWith("_ENCRYPTION_KEY") ||
+    normalized.includes("PASSWORD") ||
+    normalized.includes("SECRET") ||
+    normalized.includes("TOKEN") ||
+    normalized.includes("CREDENTIAL")
+  );
+}
+
+export function isAllowedSecretFinding({ file, line, patternName }) {
   const normalizedFile = file.split(path.sep).join("/");
   const normalizedLine = line.trim();
 
@@ -206,6 +279,48 @@ function isAllowedSecretFinding({ file, line, patternName }) {
   return false;
 }
 
+export function findSecretFindingsInText(contents, relativePath) {
+  const findings = [];
+  const ignoredFindings = [];
+  const lines = contents.split(/\r?\n/);
+
+  lines.forEach((line, lineIndex) => {
+    for (const { name, pattern } of secretPatterns) {
+      pattern.lastIndex = 0;
+
+      for (const match of line.matchAll(pattern)) {
+        if (
+          name === "sensitive-env-assignment" &&
+          !isSensitiveEnvName(match[1])
+        ) {
+          continue;
+        }
+
+        const finding = {
+          file: relativePath,
+          line: lineIndex + 1,
+          match: match[0].slice(0, 96),
+          pattern: name
+        };
+
+        if (isAllowedSecretFinding({ file: relativePath, line, patternName: name })) {
+          ignoredFindings.push({
+            ...finding,
+            reason: "documented-example-or-test-fixture"
+          });
+        } else {
+          findings.push(finding);
+        }
+      }
+    }
+  });
+
+  return {
+    findings,
+    ignoredFindings
+  };
+}
+
 async function scanForSecrets() {
   const files = await listScannableFiles();
   const findings = [];
@@ -214,31 +329,10 @@ async function scanForSecrets() {
   for (const filePath of files) {
     const relativePath = path.relative(rootDir, filePath);
     const contents = await fs.readFile(filePath, "utf8");
-    const lines = contents.split(/\r?\n/);
+    const fileFindings = findSecretFindingsInText(contents, relativePath);
 
-    lines.forEach((line, lineIndex) => {
-      for (const { name, pattern } of secretPatterns) {
-        pattern.lastIndex = 0;
-
-        for (const match of line.matchAll(pattern)) {
-          const finding = {
-            file: relativePath,
-            line: lineIndex + 1,
-            match: match[0].slice(0, 96),
-            pattern: name
-          };
-
-          if (isAllowedSecretFinding({ file: relativePath, line, patternName: name })) {
-            ignoredFindings.push({
-              ...finding,
-              reason: "documented-example-or-test-fixture"
-            });
-          } else {
-            findings.push(finding);
-          }
-        }
-      }
-    });
+    findings.push(...fileFindings.findings);
+    ignoredFindings.push(...fileFindings.ignoredFindings);
   }
 
   return {
@@ -266,6 +360,76 @@ function dependencyInventory(packageJson, packageLock) {
     packageName: rootPackage.name ?? packageJson.name,
     packageVersion: rootPackage.version ?? packageJson.version,
     transitiveComponentCount: components.length
+  };
+}
+
+function lockfilePolicyEvidence(packageJson, packageLock) {
+  const packageEntries = Object.entries(packageLock.packages ?? {}).filter(([name]) => name);
+  const missingIntegrity = [];
+  const missingResolved = [];
+  const nonRegistryResolved = [];
+  const unexpectedInstallScripts = [];
+  const allowedInstallScripts = [];
+  const bundledPackages = [];
+  const externalDirectSpecs = [];
+  const allowedRegistryPrefix = "https://registry.npmjs.org/";
+  const directSpecs = {
+    ...packageJson.dependencies,
+    ...packageJson.devDependencies
+  };
+
+  for (const [name, spec] of Object.entries(directSpecs)) {
+    if (/^(?:file:|link:|git\+|github:|https?:)/i.test(String(spec))) {
+      externalDirectSpecs.push(`${name}@${spec}`);
+    }
+  }
+
+  for (const [packagePathKey, details] of packageEntries) {
+    if (!details.integrity && !details.link) {
+      missingIntegrity.push(packagePathKey);
+    }
+
+    if (!details.resolved && !details.link) {
+      missingResolved.push(packagePathKey);
+    }
+
+    if (
+      details.resolved &&
+      !String(details.resolved).startsWith(allowedRegistryPrefix)
+    ) {
+      nonRegistryResolved.push(`${packagePathKey}:${details.resolved}`);
+    }
+
+    if (details.inBundle) {
+      bundledPackages.push(packagePathKey);
+    }
+
+    if (details.hasInstallScript) {
+      const allowed = allowedInstallScriptPackages.get(packagePathKey);
+
+      if (!allowed || allowed.version !== details.version) {
+        unexpectedInstallScripts.push(`${packagePathKey}@${details.version ?? "unknown"}`);
+      } else {
+        allowedInstallScripts.push({
+          package: packagePathKey,
+          reason: allowed.reason,
+          version: details.version
+        });
+      }
+    }
+  }
+
+  return {
+    allowedInstallScripts,
+    blocked: {
+      bundledPackages,
+      externalDirectSpecs,
+      missingIntegrity,
+      missingResolved,
+      nonRegistryResolved,
+      unexpectedInstallScripts
+    },
+    packageCount: packageEntries.length
   };
 }
 
@@ -301,7 +465,8 @@ async function main() {
     readiness,
     baseline,
     deployment,
-    secopsDoc
+    secopsDoc,
+    tabletopDrill
   ] = await Promise.all([
     readText(packagePath),
     readText(packageLockPath),
@@ -309,7 +474,8 @@ async function main() {
     readText(readinessPath),
     readText(baselinePath),
     readText(deploymentPath),
-    readText(secopsDocPath)
+    readText(secopsDocPath),
+    readText(tabletopDrillPath)
   ]);
   const results = [];
 
@@ -320,7 +486,14 @@ async function main() {
     ["scripts/verify/enterprise-production-readiness.mjs", readiness],
     ["docs/enterprise-security-baseline.md", baseline],
     ["docs/enterprise-deployment.md", deployment],
-    ["docs/enterprise-secops-provenance.md", secopsDoc]
+    ["docs/enterprise-secops-provenance.md", secopsDoc],
+    ["docs/enterprise-tabletop-incident-drill.json", tabletopDrill],
+    ["scripts/verify/enterprise-sast-sarif-contract.mjs", await readText(sastSarifVerifierPath)],
+    ["scripts/verify/enterprise-signed-artifacts-contract.mjs", await readText(signedArtifactsVerifierPath)],
+    [
+      "scripts/verify/cloudflare-protected-deployment-contract.mjs",
+      await readText(cloudflareProtectedDeploymentVerifierPath)
+    ]
   ];
 
   for (const [file, contents] of requiredFiles) {
@@ -362,6 +535,68 @@ async function main() {
     }
   );
 
+  const lockfilePolicy = packageJson && packageLock
+    ? lockfilePolicyEvidence(packageJson, packageLock)
+    : undefined;
+  const lockfileBlocked = lockfilePolicy?.blocked;
+
+  pushResult(
+    results,
+    "dependency-lockfile-integrity-policy",
+    "Package lockfile uses registry tarballs with SRI integrity and reviewed install scripts",
+    Boolean(
+      lockfilePolicy &&
+        lockfileBlocked?.missingIntegrity.length === 0 &&
+        lockfileBlocked?.missingResolved.length === 0 &&
+        lockfileBlocked?.nonRegistryResolved.length === 0 &&
+        lockfileBlocked?.externalDirectSpecs.length === 0 &&
+        lockfileBlocked?.bundledPackages.length === 0 &&
+        lockfileBlocked?.unexpectedInstallScripts.length === 0
+    ),
+    {
+      allowedInstallScripts: lockfilePolicy?.allowedInstallScripts ?? [],
+      blocked: lockfileBlocked,
+      packageCount: lockfilePolicy?.packageCount ?? 0
+    }
+  );
+
+  pushResult(
+    results,
+    "sast-sarif-package-wiring",
+    "Package scripts and dev dependencies generate enterprise SAST SARIF",
+    Boolean(
+      packageJson?.scripts?.["verify:enterprise-sast-sarif"] ===
+        "node scripts/verify/enterprise-sast-sarif-contract.mjs" &&
+        packageJson?.devDependencies?.["@microsoft/eslint-formatter-sarif"]
+    ),
+    {
+      formatterVersion: packageJson?.devDependencies?.["@microsoft/eslint-formatter-sarif"],
+      script: packageJson?.scripts?.["verify:enterprise-sast-sarif"]
+    }
+  );
+
+  pushResult(
+    results,
+    "signed-artifact-package-wiring",
+    "Package scripts expose enterprise signed deployment artifact enforcement",
+    packageJson?.scripts?.["verify:enterprise-signed-artifacts"] ===
+      "node scripts/verify/enterprise-signed-artifacts-contract.mjs",
+    {
+      script: packageJson?.scripts?.["verify:enterprise-signed-artifacts"]
+    }
+  );
+
+  pushResult(
+    results,
+    "cloudflare-protected-deployment-package-wiring",
+    "Package scripts expose protected Cloudflare deployment evidence enforcement",
+    packageJson?.scripts?.["verify:cloudflare-protected-deployment"] ===
+      "node scripts/verify/cloudflare-protected-deployment-contract.mjs",
+    {
+      script: packageJson?.scripts?.["verify:cloudflare-protected-deployment"]
+    }
+  );
+
   const secretScan = await scanForSecrets();
 
   pushResult(
@@ -397,10 +632,30 @@ async function main() {
 
   const workflowMissing = missingTokens(workflow, [
     "npm run verify:enterprise-secops-provenance",
+    "npm run verify:enterprise-sast-sarif",
+    "npm run verify:cloudflare-protected-deployment",
+    "npm run verify:enterprise-tabletop-incident-drill",
     "npm run audit",
     "npm run verify:enterprise:postgres",
     "actions/upload-artifact@v4",
+    "github/codeql-action/upload-sarif@v4",
+    "actions/attest@v4",
+    "security-events: write",
+    "id-token: write",
+    "attestations: write",
+    "sarif_file: work/enterprise-sast-eslint.sarif",
+    "category: digentra-enterprise-eslint-sast",
+    "subject-path: work/enterprise-signed-artifacts-report.json",
+    "environment: cloudflare-production",
+    "npx wrangler@latest check --env production",
+    "npx wrangler@latest versions upload cloudflare/edge-router.ts --env production --dry-run --outdir work/cloudflare-worker-dry-run",
+    "npx wrangler@latest deployments status --env production --json",
+    "enterprise-sast-sarif-reports",
+    "enterprise-signed-artifact-reports",
+    "cloudflare-protected-deployment-evidence",
     "enterprise-readiness-reports",
+    "work/enterprise-signed-artifacts-report.json",
+    "work/cloudflare-protected-deployment-report.json",
     "work/*.json"
   ]);
 
@@ -415,9 +670,60 @@ async function main() {
     }
   );
 
+  const sastSarifWorkflow = validateSastSarifWorkflow(workflow);
+
+  pushResult(
+    results,
+    "sast-sarif-code-scanning-upload",
+    "CI uploads enterprise SAST SARIF to GitHub code scanning with scoped permissions",
+    sastSarifWorkflow.valid,
+    {
+      missing: sastSarifWorkflow.missing,
+      path: path.relative(rootDir, workflowPath)
+    }
+  );
+
+  const signedArtifactWorkflow = validateSignedArtifactWorkflow(workflow);
+
+  pushResult(
+    results,
+    "signed-artifact-attestation-wiring",
+    "CI signs enterprise deployment artifact evidence with GitHub artifact attestations",
+    signedArtifactWorkflow.valid,
+    {
+      missing: signedArtifactWorkflow.missing,
+      path: path.relative(rootDir, workflowPath)
+    }
+  );
+
+  const cloudflareProtectedDeploymentWorkflow =
+    validateCloudflareProtectedDeploymentWorkflow(workflow);
+
+  pushResult(
+    results,
+    "cloudflare-protected-deployment-wiring",
+    "CI exposes protected Cloudflare production deployment evidence workflow",
+    cloudflareProtectedDeploymentWorkflow.valid,
+    {
+      missing: cloudflareProtectedDeploymentWorkflow.missing,
+      path: path.relative(rootDir, workflowPath)
+    }
+  );
+
   const readinessMissing = missingTokens(readiness, [
+    "verify:enterprise-sast-sarif",
+    "enterprise-sast-sarif",
+    "verify:enterprise-signed-artifacts",
+    "enterprise-signed-artifacts",
     "verify:enterprise-secops-provenance",
     "enterprise-secops-provenance",
+    "verify:cloudflare-protected-deployment",
+    "cloudflare-protected-deployment",
+    "verify:enterprise-tabletop-incident-drill",
+    "enterprise-tabletop-incident-drill",
+    "Enterprise SAST SARIF generation and code scanning upload evidence",
+    "Enterprise signed deployment artifact evidence and attestation policy",
+    "Cloudflare protected production deployment evidence",
     "Enterprise SecOps provenance, secret hygiene, SBOM, and release artifact evidence"
   ]);
 
@@ -432,9 +738,49 @@ async function main() {
     }
   );
 
+  let tabletopDrillValidation = {
+    secretFindings: [],
+    valid: false,
+    violations: ["tabletop_incident_drill_manifest_unreadable"]
+  };
+  if (tabletopDrill) {
+    try {
+      tabletopDrillValidation = validateTabletopIncidentDrillManifest(
+        JSON.parse(tabletopDrill)
+      );
+    } catch (error) {
+      tabletopDrillValidation = {
+        secretFindings: [],
+        valid: false,
+        violations: [`tabletop_incident_drill_manifest_parse_failed:${error.message}`]
+      };
+    }
+  }
+
+  pushResult(
+    results,
+    "tabletop-incident-drill-operational-evidence",
+    "Quarterly tabletop incident drill is current and tied to operational evidence",
+    tabletopDrillValidation.valid,
+    {
+      cadenceDays: tabletopDrillValidation.cadenceDays,
+      conductedAt: tabletopDrillValidation.conductedAt,
+      evidencePath: path.relative(rootDir, tabletopDrillPath),
+      nextDueAt: tabletopDrillValidation.nextDueAt,
+      secretFindings: tabletopDrillValidation.secretFindings,
+      violations: tabletopDrillValidation.violations
+    }
+  );
+
   const baselineMissing = missingTokens(baseline, [
     "npm run verify:enterprise-secops-provenance",
+    "npm run verify:enterprise-sast-sarif",
+    "npm run verify:enterprise-signed-artifacts",
+    "npm run verify:cloudflare-protected-deployment",
     "CI/CD SecOps provenance",
+    "SAST/SARIF code scanning",
+    "signed deployment artifact enforcement",
+    "Cloudflare protected production deployment evidence",
     "SBOM/dependency evidence",
     "secret scan",
     "artifact provenance"
@@ -453,8 +799,19 @@ async function main() {
 
   const deploymentMissing = missingTokens(deployment, [
     "npm run verify:enterprise-secops-provenance",
+    "npm run verify:enterprise-sast-sarif",
+    "npm run verify:enterprise-signed-artifacts",
+    "npm run verify:cloudflare-protected-deployment",
+    "npm run verify:enterprise-tabletop-incident-drill",
     "enterprise-secops-provenance-report.json",
+    "enterprise-sast-sarif-report.json",
+    "enterprise-sast-eslint.sarif",
+    "enterprise-signed-artifacts-report.json",
+    "cloudflare-protected-deployment-report.json",
+    "CLOUDFLARE_PROTECTED_DEPLOYMENT_EVIDENCE_PATH",
+    "ENTERPRISE_SIGNED_ARTIFACT_EVIDENCE_PATH",
     "enterprise-secops-sbom.json",
+    "enterprise-tabletop-incident-drill-report.json",
     "artifact provenance"
   ]);
 
@@ -473,11 +830,30 @@ async function main() {
     "Enterprise SecOps Provenance",
     "Secret Hygiene",
     "Dependency Evidence",
+    "Lockfile Integrity Policy",
     "Artifact Provenance",
+    "SAST/SARIF Code Scanning",
+    "Signed Deployment Artifact Enforcement",
+    "Cloudflare Protected Deployment Evidence",
     "Security Review Checklist",
     "Incident Drill Checklist",
     "npm run verify:enterprise-secops-provenance",
+    "npm run verify:enterprise-sast-sarif",
+    "npm run verify:enterprise-signed-artifacts",
+    "npm run verify:cloudflare-protected-deployment",
+    "npm run verify:enterprise-tabletop-incident-drill",
+    "github/codeql-action/upload-sarif@v4",
+    "actions/attest@v4",
+    "ENTERPRISE_SIGNED_ARTIFACT_EVIDENCE_PATH",
+    "CLOUDFLARE_PROTECTED_DEPLOYMENT_EVIDENCE_PATH",
+    "work/enterprise-sast-eslint.sarif",
+    "work/enterprise-sast-sarif-report.json",
+    "work/enterprise-signed-artifacts-report.json",
+    "work/cloudflare-protected-deployment-report.json",
+    "docs/enterprise-tabletop-incident-drill.json",
+    "enterprise_incident",
     "database promotion evidence packet",
+    "lockfile integrity policy has no blocked findings",
     "work/enterprise-database-promotion-evidence-report.json"
   ]);
 
@@ -511,6 +887,12 @@ async function main() {
       ignoredFixtureFindings: secretScan.ignoredFindings.length,
       scannedFileCount: secretScan.scannedFiles.length
     },
+    tabletopIncidentDrill: {
+      cadenceDays: tabletopDrillValidation.cadenceDays,
+      conductedAt: tabletopDrillValidation.conductedAt,
+      nextDueAt: tabletopDrillValidation.nextDueAt,
+      valid: tabletopDrillValidation.valid
+    },
     summary: {
       failed: failed.length,
       passed: results.length - failed.length,
@@ -541,7 +923,9 @@ async function main() {
   }
 }
 
-main().catch((error) => {
-  console.error(error);
-  process.exitCode = 1;
-});
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main().catch((error) => {
+    console.error(error);
+    process.exitCode = 1;
+  });
+}

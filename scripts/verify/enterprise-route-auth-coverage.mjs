@@ -113,6 +113,17 @@ function routeCoverage(route) {
 }
 
 function routeViolations(routes) {
+  if (routes.length === 0) {
+    return [
+      {
+        file: "server/api",
+        line: 0,
+        message: "No protected enterprise API routes were discovered.",
+        route: "DISCOVERY"
+      }
+    ];
+  }
+
   return routes.flatMap((route) => {
     if (route.coverage === "missing") {
       return [

@@ -10,7 +10,7 @@ const reportPath = path.join(rootDir, "work", "enterprise-security-baseline-cont
 
 const docRequiredTokens = [
   "Enterprise Delivery Ledger and Security Baseline",
-  "Last reviewed: 2026-06-18.",
+  "Last reviewed: 2026-06-20.",
   "Update Rule",
   "Active Resume Protocol",
   "`git status --short`",
@@ -29,6 +29,13 @@ const docRequiredTokens = [
   "`d905662`",
   "Release Gates",
   "npm run verify:enterprise-security-baseline",
+  "npm run smoke:enterprise",
+  "npm run verify:enterprise-route-auth",
+  "npm run verify:enterprise-http-security-headers",
+  "npm run verify:enterprise-observability-privacy",
+  "npm run smoke:enterprise-route-auth-boundary",
+  "npm run verify:enterprise-sso-live-evidence",
+  "npm run verify:enterprise-sso-live-evidence:env",
   "npm run verify:enterprise-access-control-ui",
   "npm run verify:enterprise-roster-management-ui",
   "npm run verify:enterprise-security-settings-ui",
@@ -59,9 +66,13 @@ const docRequiredTokens = [
   "npm run verify:enterprise-database-promotion-evidence",
   "npm run verify:enterprise-db",
   "npm run verify:enterprise-secops-provenance",
+  "npm run verify:enterprise-sast-sarif",
+  "npm run verify:enterprise-signed-artifacts",
+  "npm run verify:enterprise-tabletop-incident-drill",
   "npm run verify:enterprise-continuity-ledger",
   "npm run smoke:cloudflare-edge-preview",
   "npm run verify:cloudflare-deployment",
+  "npm run verify:cloudflare-protected-deployment",
   "npm run verify:enterprise",
   "npm run verify:enterprise:postgres",
   "npm run db:archive-ai-ops-evidence",
@@ -94,7 +105,16 @@ const docRequiredTokens = [
   "database promotion evidence packet",
   "Database runtime readiness",
   "Database readiness response redaction",
+  "Enterprise smoke evidence gate",
   "Backend and AI operations",
+  "Backend route auth boundary smoke",
+  "Backend HTTP security headers",
+  "Backend observability privacy",
+  "spoofable identity headers",
+  "Content-Security-Policy",
+  "Cache-Control: no-store",
+  "strict signed-session denial",
+  "Backend SSO live IdP/JWKS evidence",
   "Backend integration allowlist",
   "Backend provider resilience",
   "Backend provider observability",
@@ -153,20 +173,37 @@ const docRequiredTokens = [
   "cost anomaly alerts",
   "model policy rollback",
   "Web frontend",
+  "Web HttpOnly session cookie boundary",
+  "__Host-digentra-enterprise-session-token",
+  "SameSite=Strict",
+  "verify:enterprise-web-session-cookie",
   "Mobile",
-  "Mobile production hardening",
-  "native storage policy",
-  "production auth flow",
-  "network failure states",
-  "store release evidence",
-  "Cloudflare production",
+	  "Mobile production hardening",
+	  "Mobile native secure session storage",
+	  "Mobile native network transport",
+	  "native storage policy",
+	  "nativeSecureSessionStorageReview",
+	  "SecureStore Android backup exclusion",
+	  "production auth flow",
+	  "network failure states",
+	  "networkTransportReview",
+	  "store release evidence",
+	  "verify:mobile-release",
+	  "MOBILE_STORE_RELEASE_EVIDENCE_PATH",
+	  "digentra-mobile-store-release-evidence-v1",
+	  "machine-readable store release evidence manifest",
+	  "Cloudflare production",
   "Cloudflare production hardening",
+  "Cloudflare protected production deployment evidence",
   "WAF/rate-limit policy",
   "Worker preview smoke",
   "Hyperdrive decision record",
   "deployment provenance",
+  "CLOUDFLARE_PROTECTED_DEPLOYMENT_EVIDENCE_PATH",
   "CI/CD, SecOps, and production",
   "CI/CD SecOps provenance",
+  "SAST/SARIF code scanning",
+  "signed deployment artifact enforcement",
   "CI/CD continuity ledger",
   "cold-context resume protocol",
   "SBOM/dependency evidence",
@@ -177,6 +214,34 @@ const docRequiredTokens = [
 
 const packageRequiredScripts = new Map([
   [
+    "smoke:enterprise",
+    "node scripts/smoke/enterprise-readiness-smoke.mjs"
+  ],
+  [
+    "verify:enterprise-route-auth",
+    "node scripts/verify/enterprise-route-auth-coverage.mjs"
+  ],
+  [
+    "verify:enterprise-http-security-headers",
+    "node scripts/verify/enterprise-http-security-headers-contract.mjs"
+  ],
+  [
+    "verify:enterprise-observability-privacy",
+    "node scripts/verify/enterprise-observability-privacy-contract.mjs"
+  ],
+  [
+    "smoke:enterprise-route-auth-boundary",
+    "node --import tsx scripts/smoke/enterprise-route-auth-boundary-smoke.mjs"
+  ],
+  [
+    "verify:enterprise-sso-live-evidence",
+    "node --import tsx scripts/verify/enterprise-sso-live-evidence-contract.mjs"
+  ],
+  [
+    "verify:enterprise-sso-live-evidence:env",
+    "node --import tsx scripts/verify/enterprise-sso-live-evidence-contract.mjs --current-env"
+  ],
+  [
     "verify:enterprise-security-baseline",
     "node scripts/verify/enterprise-security-baseline-contract.mjs"
   ],
@@ -186,11 +251,15 @@ const packageRequiredScripts = new Map([
   ],
   [
     "smoke:cloudflare-edge-preview",
-    "tsx scripts/smoke/cloudflare-edge-preview-smoke.ts"
+    "node --import tsx scripts/smoke/cloudflare-edge-preview-smoke.ts"
   ],
   [
     "verify:cloudflare-deployment",
     "node scripts/verify/cloudflare-deployment-contract.mjs"
+  ],
+  [
+    "verify:cloudflare-protected-deployment",
+    "node scripts/verify/cloudflare-protected-deployment-contract.mjs"
   ],
   [
     "verify:enterprise-access-control-ui",
@@ -296,13 +365,29 @@ const packageRequiredScripts = new Map([
     "verify:enterprise-database-completion",
     "node scripts/verify/enterprise-database-completion-contract.mjs"
   ],
-  [
-    "verify:enterprise-database-promotion-evidence",
-    "node scripts/verify/enterprise-database-promotion-evidence-contract.mjs"
-  ],
+	  [
+	    "verify:enterprise-database-promotion-evidence",
+	    "node scripts/verify/enterprise-database-promotion-evidence-contract.mjs"
+	  ],
+	  [
+	    "verify:mobile-release",
+	    "node scripts/verify/mobile-release-contract.mjs"
+	  ],
   [
     "verify:enterprise-secops-provenance",
     "node scripts/verify/enterprise-secops-provenance-contract.mjs"
+  ],
+  [
+    "verify:enterprise-sast-sarif",
+    "node scripts/verify/enterprise-sast-sarif-contract.mjs"
+  ],
+  [
+    "verify:enterprise-signed-artifacts",
+    "node scripts/verify/enterprise-signed-artifacts-contract.mjs"
+  ],
+  [
+    "verify:enterprise-tabletop-incident-drill",
+    "node scripts/verify/enterprise-tabletop-incident-drill-contract.mjs"
   ]
 ]);
 
@@ -387,6 +472,116 @@ async function main() {
     Boolean(
       readiness?.includes("verify:enterprise-security-baseline") &&
         readiness.includes("enterprise-security-baseline")
+    ),
+    {
+      path: readinessPath
+    }
+  );
+
+  pushResult(
+    results,
+    "production-readiness-requires-sast-sarif",
+    "Production readiness gate runs the enterprise SAST SARIF code scanning contract",
+    Boolean(
+      readiness?.includes("verify:enterprise-sast-sarif") &&
+        readiness?.includes("enterprise-sast-sarif") &&
+        readiness?.includes("Enterprise SAST SARIF generation and code scanning upload evidence")
+    ),
+    {
+      path: readinessPath
+    }
+  );
+
+  pushResult(
+    results,
+    "production-readiness-requires-signed-artifacts",
+    "Production readiness gate runs the signed deployment artifact evidence contract",
+    Boolean(
+      readiness?.includes("verify:enterprise-signed-artifacts") &&
+        readiness?.includes("enterprise-signed-artifacts") &&
+        readiness?.includes("Enterprise signed deployment artifact evidence and attestation policy")
+    ),
+    {
+      path: readinessPath
+    }
+  );
+
+  pushResult(
+    results,
+    "production-readiness-requires-route-auth",
+    "Production readiness gate runs the enterprise route auth static contract",
+    Boolean(
+      readiness?.includes("verify:enterprise-route-auth") &&
+        readiness.includes("enterprise-route-auth")
+    ),
+    {
+      path: readinessPath
+    }
+  );
+
+  pushResult(
+    results,
+    "production-readiness-requires-http-security-headers",
+    "Production readiness gate runs the enterprise HTTP security headers contract",
+    Boolean(
+      readiness?.includes("verify:enterprise-http-security-headers") &&
+        readiness.includes("enterprise-http-security-headers") &&
+        readiness.includes("Enterprise HTTP security headers and cache policy")
+    ),
+    {
+      path: readinessPath
+    }
+  );
+
+  pushResult(
+    results,
+    "production-readiness-requires-observability-privacy",
+    "Production readiness gate runs the enterprise observability privacy contract",
+    Boolean(
+      readiness?.includes("verify:enterprise-observability-privacy") &&
+        readiness.includes("enterprise-observability-privacy") &&
+        readiness.includes("Enterprise observability privacy and spoofed identity log hygiene")
+    ),
+    {
+      path: readinessPath
+    }
+  );
+
+  pushResult(
+    results,
+    "production-readiness-requires-route-auth-boundary-smoke",
+    "Production readiness gate runs the signed-session route auth boundary smoke",
+    Boolean(
+      readiness?.includes("smoke:enterprise-route-auth-boundary") &&
+        readiness.includes("enterprise-route-auth-boundary-smoke")
+    ),
+    {
+      path: readinessPath
+    }
+  );
+
+  pushResult(
+    results,
+    "production-readiness-requires-enterprise-smoke-evidence",
+    "Production readiness gate validates fresh enterprise smoke evidence",
+    Boolean(
+      readiness?.includes("enterprise-readiness-report.json") &&
+        readiness.includes("Run npm run smoke:enterprise before production readiness")
+    ),
+    {
+      path: readinessPath
+    }
+  );
+
+  pushResult(
+    results,
+    "production-readiness-requires-sso-live-evidence",
+    "Production readiness gate runs static and current-env enterprise SSO live IdP/JWKS evidence contracts",
+    Boolean(
+      readiness?.includes("verify:enterprise-sso-live-evidence") &&
+        readiness.includes("verify:enterprise-sso-live-evidence:env") &&
+        readiness.includes("enterprise-sso-live-evidence") &&
+        readiness.includes("enterprise-sso-live-evidence-env")
     ),
     {
       path: readinessPath
@@ -720,6 +915,19 @@ async function main() {
 
   pushResult(
     results,
+    "production-readiness-requires-tabletop-incident-drill",
+    "Production readiness gate runs the tabletop incident drill evidence contract",
+    Boolean(
+      readiness?.includes("verify:enterprise-tabletop-incident-drill") &&
+        readiness.includes("enterprise-tabletop-incident-drill")
+    ),
+    {
+      path: readinessPath
+    }
+  );
+
+  pushResult(
+    results,
     "production-readiness-requires-continuity-ledger",
     "Production readiness gate runs the enterprise continuity ledger contract",
     Boolean(
@@ -751,6 +959,20 @@ async function main() {
     Boolean(
       readiness?.includes("verify:cloudflare-deployment") &&
         readiness.includes("cloudflare-deployment")
+    ),
+    {
+      path: readinessPath
+    }
+  );
+
+  pushResult(
+    results,
+    "production-readiness-requires-cloudflare-protected-deployment",
+    "Production readiness gate runs the protected Cloudflare deployment evidence contract",
+    Boolean(
+      readiness?.includes("verify:cloudflare-protected-deployment") &&
+        readiness.includes("cloudflare-protected-deployment") &&
+        readiness.includes("Cloudflare protected production deployment evidence")
     ),
     {
       path: readinessPath

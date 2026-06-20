@@ -22,6 +22,18 @@ export interface HttpMetricsSnapshot {
   uptimeSeconds: number;
 }
 
+export interface HttpRequestLogEntry {
+  durationMs: number;
+  identityContext: "enterprise_audit_log";
+  level: "error" | "info" | "warn";
+  message: "HTTP request completed";
+  method: string;
+  path: string;
+  requestId: string;
+  statusCode: number;
+  timestamp: string;
+}
+
 const requestIdHeader = "x-digentra-request-id";
 const maxLatencySamples = 500;
 const metricsState = {
@@ -130,34 +142,42 @@ export function resetHttpMetricsForTests(): void {
   metricsState.totalRequests = 0;
 }
 
-function logRequestFinished(input: {
+export function buildHttpRequestLogEntry(input: {
   durationMs: number;
   method: string;
   path: string;
   requestId: string;
   statusCode: number;
-  tenantId?: string;
-  userId?: string;
-}): void {
-  if (process.env.NODE_ENV === "test" || process.env.SUPPRESS_REQUEST_LOGS === "true") {
-    return;
-  }
-
+}): HttpRequestLogEntry {
   const level = input.statusCode >= 500 ? "error" : input.statusCode >= 400 ? "warn" : "info";
-  const entry = {
+
+  return {
     durationMs: rounded(input.durationMs),
+    identityContext: "enterprise_audit_log",
     level,
     message: "HTTP request completed",
     method: input.method,
     path: input.path,
     requestId: input.requestId,
     statusCode: input.statusCode,
-    tenantId: input.tenantId,
-    timestamp: new Date().toISOString(),
-    userId: input.userId
+    timestamp: new Date().toISOString()
   };
+}
 
-  console[level === "error" ? "error" : "log"](JSON.stringify(entry));
+function logRequestFinished(input: {
+  durationMs: number;
+  method: string;
+  path: string;
+  requestId: string;
+  statusCode: number;
+}): void {
+  if (process.env.NODE_ENV === "test" || process.env.SUPPRESS_REQUEST_LOGS === "true") {
+    return;
+  }
+
+  const entry = buildHttpRequestLogEntry(input);
+
+  console[entry.level === "error" ? "error" : "log"](JSON.stringify(entry));
 }
 
 export function createRequestObservabilityMiddleware() {
@@ -191,9 +211,7 @@ export function createRequestObservabilityMiddleware() {
         method: request.method,
         path,
         requestId,
-        statusCode: response.statusCode,
-        tenantId: request.header("x-digentra-tenant-id")?.trim(),
-        userId: request.header("x-digentra-user-id")?.trim()
+        statusCode: response.statusCode
       });
     });
 

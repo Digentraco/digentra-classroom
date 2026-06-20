@@ -63,12 +63,21 @@ async function main() {
       "Retention dry run should not remove records."
     );
 
+    const securityPolicy = snapshotResponse.payload.snapshot.securityPolicy ?? {};
     const legalHoldPolicy = await request(api.baseUrl, "/api/enterprise/security-policy", {
       method: "PATCH",
       body: {
-        ...snapshotResponse.payload.snapshot.securityPolicy,
+        allowedEmailDomains: Array.isArray(securityPolicy.allowedEmailDomains) && securityPolicy.allowedEmailDomains.length
+          ? securityPolicy.allowedEmailDomains
+          : ["northview.example"],
+        allowStudentSelfAccess: Boolean(securityPolicy.allowStudentSelfAccess),
+        dataRetentionDays: Number.isInteger(securityPolicy.dataRetentionDays)
+          ? securityPolicy.dataRetentionDays
+          : 365,
+        defaultTemplateVisibility: securityPolicy.defaultTemplateVisibility ?? "school",
         legalHoldEnabled: true,
-        legalHoldReason: "Enterprise data governance smoke legal hold."
+        legalHoldReason: "Enterprise data governance smoke legal hold.",
+        requireApprovalBeforeSharing: Boolean(securityPolicy.requireApprovalBeforeSharing)
       },
       requestPrefix: "data_governance_smoke"
     });

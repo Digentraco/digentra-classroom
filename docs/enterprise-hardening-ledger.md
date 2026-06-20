@@ -1,0 +1,4716 @@
+# Digentra Enterprise Hardening Ledger
+
+Updated: 2026-06-20
+
+This file is the durable work ledger for moving Digentra Classroom from pilot/demo
+state toward enterprise production readiness. Keep it current after every material
+code, schema, test, or operations change so the work can resume safely after
+context compaction.
+
+## Operating Rules
+
+- No pilot shortcut is considered production-ready unless it has a fail-closed
+  control, tests, and deployment evidence.
+- PostgreSQL must become the runtime authority for identity, sessions, tenancy,
+  and production state. File/JSON state may remain only as seed, import, export,
+  fixture, or local-dev support.
+- Every schema change is a migration. Existing production migrations are treated
+  as immutable; fixes are forward migrations.
+- Every security fix needs negative tests, not only happy-path checks.
+- Generated reports are evidence only when backed by a live command, manifest,
+  catalog query, or deterministic test.
+- API responses must be allow-listed. UI masking is not a security boundary.
+- Every release gate must be mapped to OWASP Web Top 10:2025, OWASP API Security
+  Top 10:2023, OWASP LLM/GenAI Top 10 2025 where applicable, and prior OWASP Top
+  10 families.
+
+## Current Source Baseline
+
+- Last known clean commit before this ledger: `b12bf85 docs: record promotion evidence name guard`
+- Current launch-blocker focus: C1-C4 from the enterprise security review.
+- Current production status: not approved beyond pilot until C1-C4 are closed.
+
+## OWASP Coverage Baseline
+
+- Web Top 10:2025: Broken Access Control, Security Misconfiguration, Software
+  Supply Chain Failures, Cryptographic Failures, Injection, Insecure Design,
+  Authentication Failures, Software or Data Integrity Failures, Security Logging
+  and Alerting Failures, Mishandling of Exceptional Conditions.
+- API Security Top 10:2023: BOLA, Broken Authentication, Broken Object Property
+  Level Authorization, Unrestricted Resource Consumption, Broken Function Level
+  Authorization, Unrestricted Access to Sensitive Business Flows, SSRF, Security
+  Misconfiguration, Improper Inventory Management, Unsafe Consumption of APIs.
+- LLM/GenAI Top 10 2025 scope for Digentra AI paths: prompt injection, insecure
+  output handling, sensitive information disclosure, supply chain, excessive
+  agency, model/resource denial of service, and tool/plugin access boundaries.
+
+## Phase Ledger
+
+| Phase | Status | Scope | Exit Criteria |
+| --- | --- | --- | --- |
+| 0 | In progress | Durable ledger, risk order, evidence discipline | Ledger committed and updated after each material step |
+| 1 | In progress | C1/C2 auth and runtime session authority | No header-trust auth in production; sessions validated via PostgreSQL token hash or signed credential; spoof/expired/revoked/cross-tenant tests pass |
+| 2 | In progress | C3 dual-write and H1 cutover | Runtime writes are PostgreSQL-authoritative or protected by transactional outbox/reconciliation; reads fail closed instead of JSON fallback masking |
+| 3 | In progress | C4 temporal and input validation | Canonical timestamp parser, future bounds, temporal DB constraints, import/mirror negative tests |
+| 4 | Pending | H2/H4/H5/H7 hardening | Boundary schemas, response allow-lists, catalog index audit, auth regression suite |
+| 5 | In progress | Backend/frontend/mobile/security gates | OWASP mapped security scan, E2E coverage, mobile/web release gates, Cloudflare deployment checks; mobile store promotion now requires signed-session/PostgreSQL-session EAS flags plus machine-readable store release evidence in production |
+| 6 | In progress | Production operations | Backup/restore execution proof, role isolation, observability, incident response, runbooks |
+
+## Launch Blockers
+
+| ID | Status | Risk | Required Closure |
+| --- | --- | --- | --- |
+| C1 | Partial | Header-trusted authentication | Production/strict SSO session creation now requires verified IdP JWT issuer/audience/signature/expiry/tenant claims, protected routes now derive actors from the signed session subject while rejecting conflicting identity headers, protected-route static/runtime boundary coverage is gated, self-service demo session mint now fails closed across enterprise production runtime signals before state access, and SSO live IdP/JWKS evidence is now a fail-closed production readiness gate for production/Cloudflare/explicit cutover profiles; remaining closure is executing that gate against the actual production IdP/JWKS secret set and completing real credential cutover |
+| C2 | Partial | `enterprise_sessions` not runtime auth authority | PostgreSQL read models now attach non-enumerable session authority and runtime auth requires matching token hashes in production/Postgres mode; remaining closure is live migration/backfill evidence and real credential cutover |
+| C3 | Partial | JSON to PostgreSQL dual-write is not atomic | PostgreSQL mirror failures write a durable divergence marker, PG read models fail closed while pending, production/Postgres mode now blocks file-backed mutations, production demo-session mint fails closed before JSON state or mirror fallback, and production invitation creation/revocation/acceptance, SSO session creation/blocked-attempt, SSO readiness hardening, IdP directory sync/readiness hardening, IdP directory sync job upsert/run, IdP directory webhook processing, IdP directory event retry, access-review creation/completion/readiness hardening, data-governance readiness hardening, data export request creation, data retention run creation, data subject request creation/status updates, AI-safety readiness hardening, AI generation policy preflight decision/violation persistence, implementation checklist updates, approval status updates, student submission creation/review, assignment rubric upsert, direct assignment creation, assignment delivery updates, approval submission, template assignment creation, template version creation/rollback, template publication, template usage, template governance update, launch readiness hardening, launch approval hardening, LMS sync/retry, LMS readiness hardening, adoption readiness hardening with LMS sync, roster import/sync job upsert/sync job run/import-issue status updates, tenant health review, customer success milestone updates, report export creation, user deprovisioning, workspace mode updates, school branding updates, tenant security policy updates, tenant plan updates, tenant export policy updates, SSO configuration updates, SSO claim mapping upserts/evaluations, organization unit creation/update, RBAC role permission/user role updates, teacher seat invitations, classroom group creation, student account creation, launch operations policy updates, compliance policy rule updates, admin notification status updates, launch SLA review/monitor runs, district launch unit actions, tenant launch activation/sign-off, launch approval/policy violation work-order creation, launch work-order updates, policy violation status updates, parent policy readiness hardening, curriculum standard creation/update, session policy exception approval/review, enterprise incident creation/update, risk remediation plan creation, renewal readiness hardening, and session revocation persistence now write through PostgreSQL authority without JSON mutation; remaining closure is implementing PostgreSQL-authoritative write paths for all live mutations and proving them against live PostgreSQL credentials |
+| C4 | Partial | Garbage/future timestamps can enter learning resource rows | Code and migration hardening added for learning resource timestamps; remaining closure is live PostgreSQL migration/restore verification |
+
+## High Priority
+
+| ID | Status | Risk | Required Closure |
+| --- | --- | --- | --- |
+| H1 | Partial | PostgreSQL read model fallback closure is not yet live-proven | PG read models refuse to serve after known mirror divergence, production mutations cannot advance JSON ahead of PG, and snapshot hydration no longer spreads the JSON base snapshot. Hydration now fails closed when PostgreSQL tenant/root-user core, tenant settings, compliance-policy operational records, role-permission operational records, operational singleton records, operational collection records, staff roster/email, student roster, session external-key/user identity/role, classroom teacher identity, invitation inviter identity, access-review reviewer identity, audit identity/actor/full audit-entry authority/tenant-only scope, template-owner, template metadata/resource, generated-resource identity/structured subject/type/timestamp, assignment core metadata, assignment-resource, assignment resource-type, assignment lifecycle/settings, assignment optional-settings, assignment organization-unit, submission relationship/classroom/name, submission lifecycle, LMS integration, AI safety evaluation/requester/resource evidence, and policy-decision authority/actor/context evidence is missing; remaining closure is live PostgreSQL E2E/prod evidence across all read surfaces |
+| H2 | Partial | Validation is uneven across API/domain/import/mirror boundaries | Enterprise API payload schemas, AI route body/query schemas, high-risk non-route IdP/roster workflows, roster import/upsert/run workflows, plan-limit event workflows, IdP directory sync job/event/webhook/readiness workflows, RBAC role/permission workflows, tenant-admin roster workflows, tenant settings policy workflows, tenant plan authorization, identity-access invitation/review/session-policy-exception/session creation-revocation/user-deprovisioning workflows, SSO configuration/claim/readiness workflows, data-governance privacy/readiness workflows, data export tenant authorization, data retention tenant authorization, report export validation/tenant authorization workflows, learning assignment/submission/read workflows, LMS sync/retry/readiness workflows, approval submission/status workflows, template publication/version/governance/usage/assignment workflows, curriculum standard workflows, customer-success milestone workflows, implementation checklist workflows, operational status/risk-remediation workflows, launch prerequisite helper validation/tenant authorization, launch approval/billing helper tenant authorization, adoption helper validation/tenant authorization, renewal helper tenant authorization, and launch/adoption/renewal readiness sign-off/activation/hardening workflows, launch work-order creation/update workflows, compliance policy rule update workflows, policy violation status/readiness workflows, incident create/update workflows, AI safety readiness hardening, AI safety evaluation recording, AI generation policy preflight validation/tenant authorization, enterprise state import, and operational PostgreSQL mirror payloads now fail closed before mutation/database work; remaining closure is centralized validation coverage across the rest of the domain mutation surface |
+| H3 | Partial | Backup role has full-export RLS policy | Runtime/migration/role-drill configs now fail closed on managed-role reuse; remaining closure is live production credential isolation evidence |
+| H4 | Partial | Secret redaction is deny-list/UI-dependent | AI provider credential responses, IdP directory sync snapshots, SSO auth responses, SSO claim-evaluation responses, enterprise snapshot-bearing API responses, nested route result DTOs, route error and validation responses/logs, shared frontend/mobile API client exceptions, and frontend credential/security settings surfaces now use redaction/allow-list DTOs; raw webhook secret/hash/preview material, raw SSO normalized/raw claims, provider credential refs/hashes/API keys, OAuth token/client secret material, private/encryption/signing keys, PEM private-key blocks, token material, auth transport material (`Authorization`, cookies, `Set-Cookie`, session ids, JWT/SAML assertions, OAuth codes, CSRF/XSRF tokens), URL-encoded nested callback/query credential material, structured diagnostic secret key/value pairs and array/object containers, validation issue paths/messages, unsafe request-id values, and common secret-bearing error details are stripped at the API boundary or client exception boundary while preserving configured/status metadata. Remaining closure is final live response review against deployed credentials |
+| H5 | Partial | Missing tenant/FK indexes | Tenant-first outbox/webhook event indexes and child-side tenant relationship FK indexes are now added with concurrent migrations, and static/live catalog coverage now fails closed when a tenant relationship FK lacks a valid leading-prefix index. Remaining closure is applying and observing the catalog audit against real production credentials |
+| H6 | Partial | Promotion evidence validates artifacts more than execution | Promotion gate now cross-checks backup manifest, restore report, operations archive links, the encrypted backup artifact's on-disk byte size/SHA-256, restore-drill cadence, release provenance, and the production readiness report's parsed promotion evidence check list before `databasePromotionApproved`; local file-backed runs and syntactically valid but semantically incomplete evidence cannot be mistaken for database promotion approval. Remaining closure is a live production backup/restore evidence packet from real credentials |
+| H7 | Partial | Auth core has insufficient negative tests | Added signed-proof, spoof, production-mode, missing-hash, mismatched-hash, expired, revoked, cross-tenant, strict session-subject, conflicting actor-header, role-override, malformed actor-header, IdP JWT SSO tests, static protected-route coverage fixtures, strict signed-session route-auth boundary smoke, and SSO live IdP/JWKS evidence contract coverage; production readiness now fails closed for production/Cloudflare/explicit cutover profiles until `verify:enterprise-sso-live-evidence:env` validates the current environment. Remaining closure is production-environment live IdP/JWKS execution evidence |
+
+## Medium / Operational Tracking
+
+| ID | Status | Risk | Required Closure |
+| --- | --- | --- | --- |
+| M1 | Closed | App rate-limit key used attacker-controlled tenant/user/session headers | Runtime rate-limit buckets now key from raw network peer plus API scope, ignoring spoofable enterprise identity and forwarded-for headers. Negative unit coverage proves changing `x-digentra-tenant-id`, `x-digentra-user-id`, `x-digentra-session-id`, and `x-forwarded-for` cannot mint a fresh bucket; production config gate pins the source/test invariant. Cloudflare WAF/rate-limit remains the primary multi-instance production edge control. |
+| M2 | Closed | `db:verify` used TSX without a TypeScript compiler gate | `db:verify` and `db:verify:live` now run `npm run typecheck` before executing the verifier through `node --import tsx`. Database completion and promotion-evidence contracts pin the typecheck-first command surface so static DB verification cannot approve broken TypeScript. |
+| M3 | Closed | File-backed enterprise state could bootstrap or recover automatically in production | Production/PostgreSQL mode now fails closed when the local state file is missing or corrupt instead of creating a fresh JSON state or restoring a backup automatically. Existing file reads remain available only for explicit seed/import bridge use; tests cover missing-file and corrupt-file production failures, and the production config gate pins the source/test invariant. |
+| M4 | Closed | Full-snapshot import left stale current-state rows active | Import and PostgreSQL mirror reconciliation now soft-delete snapshot-missing assignments, submissions, resources, templates, and integrations while preserving append-only audit, AI job, and policy-decision ledgers. Migrations 087-089 add submission/integration lifecycle columns, timestamp checks, and one-index-per-migration active partial indexes; import/read-model tests and database completion gates pin the behavior. |
+| M5 | Closed | Composite PostgreSQL projections relied on implicit transaction reuse | Identity, governance, learning, operational, generated-resource, and full-snapshot import projections now pass the active `PoolClient` explicitly into nested projection helpers, so mirror/import rollback behavior does not depend on ambient transaction context. Focused source tests and the database completion gate pin the explicit-client invariant. |
+| M6 | Closed | Process-local rate limiting could be mistaken for production multi-instance protection | Cloudflare production now requires a checked-in WAF/API Shield/bot/rate-limit policy contract, matching Worker `EDGE_SECURITY_POLICY_ID`, edge response/origin provenance header, runtime `REQUIRE_CLOUDFLARE_WAF_RATE_LIMITS=true`, Worker preview smoke coverage, and Cloudflare deployment/production-config gates. The Express in-memory limiter remains defense in depth only. |
+| M7 | Closed | Local supply-chain evidence depended on live `npm audit` availability | SecOps provenance now adds an offline lockfile integrity policy that fails closed on missing SRI integrity, missing resolved tarballs, non-registry tarballs, direct file/link/Git/HTTP specs, bundled package payloads, or unreviewed install scripts. `npm audit` remains required live vulnerability evidence, but lockfile tamper/provenance drift is now checked without network access. |
+| M8 | Closed | Auth/audit IP context trusted attacker-controlled forwarded-for headers | Enterprise auth context and actor enrichment now derive IP evidence from the raw network peer (`request.socket?.remoteAddress || request.ip`) and normalize IPv4-mapped peers, while ignoring `x-forwarded-for`. Focused authorization tests cover spoofed forwarded-for headers for both request context and authorized actor enrichment, plus the legitimate Express `request.ip` fallback; production config verification pins the source/test invariant. |
+| M9 | Closed | Route error request IDs echoed attacker-controlled header values | Enterprise route error responses now accept only bounded safe request IDs before echoing them in JSON or response headers; unsafe request IDs containing control characters or secret-bearing header fragments are replaced with generated `api_` IDs. Focused route utility tests prove raw request-id secrets do not leave error payloads or headers, and the database completion contract pins the source/test invariant. |
+| M10 | Closed | Validation errors exposed secret-bearing field names and messages | Enterprise route validation responses now redact Zod issue paths, Zod issue messages, and custom validation messages before JSON payload construction. Focused route utility tests prove `clientSecret`/`accessToken` field names and raw values do not leave validation payloads, and the database completion contract pins the source/test invariant. |
+| M11 | Closed | Structured route diagnostics could leave raw secret values after key redaction | Enterprise route redaction now handles quoted JSON-style secret key/value pairs before generic field-name redaction, replacing both the key and value for `clientSecret`, OAuth tokens, private keys, vault refs, and related secret-bearing fields. Focused route utility tests prove raw structured diagnostic values do not leave route diagnostics, and the database completion contract pins the source/test invariant. |
+| M12 | Closed | Structured route diagnostics could leave raw array/object secret containers | Enterprise route redaction now handles quoted JSON array/object values for secret-bearing keys before generic field-name redaction, replacing the entire container for client secrets, OAuth tokens, private keys, vault refs, and related fields. Focused route utility tests prove raw array/object diagnostic values do not leave route diagnostics, and the database completion contract pins the source/test invariant. |
+| M13 | Closed | Nested structured route diagnostics could leave late raw secret values | Enterprise route redaction now uses a bounded structured-value scanner for quoted secret keys, replacing the whole nested value even when safe child objects appear before the raw credential. Focused route utility tests prove late nested client secrets, access tokens, private keys, and vault refs do not leave route diagnostics, and the database completion contract pins the source/test invariant. |
+| M14 | Closed | Unquoted structured route diagnostics could leave raw secret values | Enterprise route redaction now recognizes JavaScript/GraphQL-style unquoted secret fields and replaces the whole scalar, array, or object value for client secrets, OAuth tokens, vault refs, and related fields. Focused route utility tests prove raw unquoted diagnostic values do not leave route diagnostics, and the database completion contract pins the source/test invariant. |
+| M15 | Closed | Snapshot DTOs could expose auth transport/session proof material | Enterprise snapshot and nested route-result sanitizers now treat `Authorization`, authorization codes, cookies, `Set-Cookie`, session ids, JWT/SAML assertions, OAuth codes, and CSRF/XSRF tokens as credential material while preserving safe operational status metadata. Focused snapshot tests prove raw transport values and field names do not leave API-bound DTOs, and the database completion contract pins the source/test invariant. |
+| M16 | Closed | Route diagnostics could expose auth transport/session proof material | Enterprise route error/log redaction now treats `authorizationHeader`, authorization codes, `Cookie`, `Set-Cookie`, `sessionId`, JWT/SAML assertions, OAuth codes, and CSRF/XSRF tokens as sensitive diagnostic fields, with bounded full-line redaction for cookie headers so multi-value cookie material cannot leak after the first semicolon. Focused route utility tests and the database completion contract pin the invariant. |
+| M17 | Closed | Frontend/mobile API client exceptions could expose server-supplied secret material | The shared enterprise API response parser now redacts server-supplied error messages, validation details, unsafe request ids, cookie/header diagnostics, OAuth/JWT/SAML/session/CSRF material, vault refs, hashes, credential URLs, and private-key blocks before constructing `EnterpriseApiError` for UI or mobile callers. Focused client parser tests and the database completion contract pin the invariant. |
+| M18 | Closed | Native runtime session values accepted malformed header material | Mobile/native runtime session ids and bearer session tokens now pass through a bounded header-safe allow-list before direct persistence, SecureStore restore, or `x-digentra-session-*` header emission. Malformed whitespace/control-bearing SecureStore material is deleted before headers can be built, and mobile release contract coverage pins both the source invariant and negative runtime tests. |
+| M19 | Closed | SSO callback browser history could retain OAuth/session proof fragments | Production SSO callback cleanup now uses a shared URL sanitizer that removes OAuth authorization codes, access/refresh/id tokens, client secrets, SAML responses, session proof parameters, state/nonce values, and hash fragments before browser history replacement. Focused parser tests and the session-tenant-operation UI contract pin the cleanup invariant. |
+| M20 | Closed | SSO callback URL could mint client runtime session authority | Production SSO callback parsing no longer turns URL `session_id`/`sessionId` parameters into runtime session ids or a completed auth state. The callback remains pending until backend exchange/authorized session proof succeeds, and e2e coverage fails if a URL-provided session id is reused as `x-digentra-session-id`. |
+| M21 | Closed | SSO callback URL could mint client runtime actor authority | Production SSO callback parsing no longer turns URL `actor_id`/`actorId`/`user_id`/`userId` parameters into runtime actor ids. The callback display falls back to the current backend/session subject, callback identity params are scrubbed from browser history, and e2e coverage fails if a URL-provided actor id is reused as `x-digentra-user-id`. |
+| M22 | Closed | SSO callback URL cleanup depended on secret deny-list coverage | Production SSO callback browser-history cleanup now keeps only canonical `request_id` and `tenant_id`, normalizes camelCase aliases, drops unknown provider/redirect/login/error parameters and all fragments, and fails closed to `/sso-callback` for non-HTTP callback URLs. Focused parser tests and the session-tenant-operation UI contract pin the allow-list invariant. |
+| M23 | Closed | URL-encoded callback/query secrets could bypass response redaction | Backend route diagnostics and shared web/mobile API exception parsing now redact URL-encoded nested secret assignments such as `%3Faccess_token%3D...`, `%26clientSecret%3D...`, `%3FsessionId%3D...`, and `%26setCookie%3D...`, replacing both the encoded secret-bearing field and its value. Focused backend/client tests and the database completion contract pin the invariant. |
+
+## Work Log
+
+- 2026-06-19: Created enterprise hardening ledger and set C1-C4 as first closure
+  sequence before broader backend/frontend/mobile hardening.
+- 2026-06-19: Added HMAC-signed enterprise session proof (`dst1`) and wired it
+  into server authorization plus shared web/mobile API runtime headers. Focused
+  tests now cover token signing, missing proof, valid proof, spoofed actor reuse,
+  production session requirement, retry header propagation, and stale token
+  cleanup. Verification: `npm exec vitest run server/enterprise/enterpriseSessionTokens.test.ts server/enterprise/authorization.test.ts src/features/enterprise/enterpriseApiRuntime.test.ts`; `npm run typecheck`.
+- 2026-06-19: Added PostgreSQL mirror divergence marker and wired identity,
+  governance, operational, learning, generated-resource, tenant-admin, and
+  read-audit mirror wrappers through it. PG read models now call the marker gate
+  before serving snapshots, audit logs, or generated-resource history. Focused
+  tests cover pending marker fail-closed behavior and per-scope clearing.
+  Verification: `npm exec vitest run server/enterprise/enterprisePostgresMirrorDivergence.test.ts server/enterprise/enterpriseSessionTokens.test.ts server/enterprise/authorization.test.ts src/features/enterprise/enterpriseApiRuntime.test.ts`; `npm run typecheck`.
+- 2026-06-19: Added canonical enterprise timestamp parsing for import/runtime
+  learning resource writes, rejecting non-ISO garbage and future `created_at`
+  beyond five minutes of clock skew. Added migration
+  `055_harden_learning_resource_temporal_integrity.sql` with existing-row
+  remediation evidence, `updated_at >= created_at` / `deleted_at >= created_at`
+  resource constraint coverage, and a future-created-at trigger. Verification
+  now requires migration 055 and trigger presence. Focused tests cover parser
+  behavior, DB verification contract, and migration sequence completion.
+  Verification: `npm exec vitest run server/enterprise/enterpriseTemporalValidation.test.ts server/enterprise/enterprisePostgresMirrorDivergence.test.ts server/enterprise/enterpriseSessionTokens.test.ts server/enterprise/authorization.test.ts src/features/enterprise/enterpriseApiRuntime.test.ts server/db/verifyEnterpriseDatabase.test.ts`; `npm run verify:enterprise-database-completion` (172 passed, 0 failed, latest migration 055); `npm run typecheck`.
+- 2026-06-19: Added server-side AI provider credential response sanitization.
+  Repository list/upsert responses now return a deterministic configured-secret
+  preview and omit `secretHash`; arbitrary credential metadata is collapsed to an
+  allow-listed rotation block. Focused tests verify raw vault refs, hashes, and
+  operator secret notes do not leave the response DTO. Verification:
+  `npm exec vitest run server/ai/aiJobRepository.test.ts server/enterprise/enterpriseTemporalValidation.test.ts server/enterprise/enterprisePostgresMirrorDivergence.test.ts server/enterprise/enterpriseSessionTokens.test.ts server/enterprise/authorization.test.ts src/features/enterprise/enterpriseApiRuntime.test.ts server/db/verifyEnterpriseDatabase.test.ts`; `npm run typecheck`.
+- 2026-06-19: Added concurrent tenant-first indexes for
+  `enterprise_outbox_events` and `enterprise_webhook_events` via migrations 056
+  and 057. Updated critical tenant query performance contracts to support
+  per-index predicates and require the new event indexes. Verification:
+  `npm exec vitest run server/db/criticalTenantQueryPerformance.test.ts server/db/verifyEnterpriseDatabase.test.ts server/ai/aiJobRepository.test.ts server/enterprise/enterpriseTemporalValidation.test.ts server/enterprise/enterprisePostgresMirrorDivergence.test.ts server/enterprise/enterpriseSessionTokens.test.ts server/enterprise/authorization.test.ts src/features/enterprise/enterpriseApiRuntime.test.ts`; `npm run verify:enterprise-database-completion` (174 passed, 0 failed, latest migration 057); `npm run typecheck`.
+- 2026-06-19: Tightened auth/session API validation with strict payload schemas,
+  safe enterprise identifiers, control-character-free device names, and bounded
+  SSO claim maps. Route tests now prove unknown demo-session fields and oversized
+  SSO claim payloads fail before repository mutation. Verification:
+  `npm exec vitest run server/api/enterpriseIdentityAccessRoutes.test.ts server/db/criticalTenantQueryPerformance.test.ts server/db/verifyEnterpriseDatabase.test.ts server/ai/aiJobRepository.test.ts server/enterprise/enterpriseTemporalValidation.test.ts server/enterprise/enterprisePostgresMirrorDivergence.test.ts server/enterprise/enterpriseSessionTokens.test.ts server/enterprise/authorization.test.ts src/features/enterprise/enterpriseApiRuntime.test.ts`; `npm run typecheck`.
+- 2026-06-19: Added database role-isolation guards before PostgreSQL pool
+  configuration is accepted. Runtime connections cannot authenticate as backup,
+  migrator, owner, or restore roles; migration connections cannot reuse runtime,
+  backup, owner, or restore roles; disposable role-drill connections cannot use
+  any managed application role; duplicate DB role env assignments fail closed.
+  Static database readiness and the enterprise database completion gate now
+  require these guards and their negative tests. Verification:
+  `npm exec vitest run server/db/config.test.ts server/db/pool.test.ts server/db/verifyEnterpriseDatabase.test.ts`; `npm run verify:enterprise-database-completion` (176 passed, 0 failed, latest migration 057).
+- 2026-06-19: Post-H3 verification snapshot: `npm run typecheck`,
+  `npm run test:unit` (295 passed files, 1191 passed tests), `npm run lint`, and
+  `git diff --check` all passed. `npm audit --audit-level=moderate` was attempted
+  but could not reach `registry.npmjs.org` from the sandboxed network.
+- 2026-06-19: Hardened database promotion evidence against manipulated JSON
+  packets by adding a backup/restore artifact-link guard. The promotion gate now
+  cross-checks that the operations archive, encrypted backup manifest, and
+  restore drill report reference the same manifest path, encrypted artifact path,
+  backup checksum, backup run ID, restore record, and write record types; it also
+  rejects plaintext dump exposure in restore reports. PostgreSQL foundation,
+  deployment, and SecOps provenance docs now document the same release evidence
+  requirement. Verification:
+  `npm exec vitest run server/db/databasePromotionEvidence.test.ts` (23 passed
+  tests); `npm run verify:enterprise-database-completion` (176 passed, 0 failed,
+  latest migration 057); `npm run typecheck`; `npm run lint`; `npm run test:unit`
+  (295 passed files, 1193 passed tests).
+- 2026-06-19: Made PostgreSQL session rows a runtime authorization authority.
+  Migration `058_enterprise_session_token_hash_authority.sql` adds validated
+  `sha256:` token hashes and a tenant-first active-session lookup index.
+  Import/mirror writes now derive token hashes from server-signed session tokens;
+  PostgreSQL read models attach the DB authority map as non-enumerable snapshot
+  state so API DTOs still avoid raw token/hash exposure. Runtime authorization in
+  production/Postgres/strict mode now fails closed when DB authority is missing,
+  expired, revoked, cross-tenant, cross-user, missing a token hash, or hash
+  mismatched. Production env examples and config gates now require signed session
+  proof, PostgreSQL session authority, and a server-side session token secret.
+  Verification: `npm exec vitest run server/enterprise/authorization.test.ts server/enterprise/enterpriseSessionTokens.test.ts`
+  (16 passed tests); `npm run verify:enterprise-production-config` (57 passed,
+  0 failed); `npm run verify:enterprise-database-completion` (191 passed,
+  0 failed, latest migration 058); `npm run typecheck`; `npm run lint`;
+  `git diff --check`; `npm run test:unit` (295 passed files, 1198 passed tests).
+  `npm audit --audit-level=moderate` was attempted but could not resolve
+  `registry.npmjs.org` from the sandboxed network.
+- 2026-06-19: Added the C3/H1 production write-authority guard. In enterprise
+  production with `ENTERPRISE_STATE_BACKEND=postgres`, `loadState` remains
+  available only as a local seed/import/read-model bootstrap bridge, while
+  `updateState` now fails closed before writing JSON. This prevents production
+  mutations from advancing file state ahead of PostgreSQL until each domain has
+  PostgreSQL-authoritative write paths. The production config contract and
+  database completion gate now require the state-store mutation guard and unit
+  coverage. Verification: `npm exec vitest run server/enterprise/enterpriseStateStore.test.ts`
+  (8 passed tests); `npm run verify:enterprise-production-config` (57 passed,
+  0 failed); `npm run verify:enterprise-database-completion` (191 passed,
+  0 failed, latest migration 058); `npm run typecheck`; `npm run lint`;
+  `git diff --check`; `npm run test:unit` (295 passed files, 1198 passed tests).
+  `npm audit --audit-level=moderate` was attempted but could not resolve
+  `registry.npmjs.org` from the sandboxed network.
+- 2026-06-19: Added strict SSO JWT authority for C1. The SSO session route now
+  resolves session creation input from a verified IdP JWT supplied via
+  `Authorization: Bearer`, `x-digentra-sso-jwt`, or `idToken`; production/strict
+  mode rejects missing proof, invalid signatures, disallowed algorithms, wrong
+  issuer/audience, expired tokens, and cross-tenant claims before repository
+  mutation. Body-provided `email`, `name`, and `claims` remain available only for
+  non-strict local/dev compatibility and are ignored when a valid JWT is present.
+  Production env/config gates now require `REQUIRE_ENTERPRISE_SSO_JWT=true`,
+  tenant-claim enforcement, HTTPS issuer, expected audience, asymmetric
+  algorithm allow-list, and configured public key/JWKS authority. Verification:
+  `npm exec vitest run server/enterprise/enterpriseSsoJwt.test.ts server/api/enterpriseIdentityAccessRoutes.test.ts`
+  (12 passed tests); `npm run verify:enterprise-production-config` (58 passed,
+  0 failed); `npm run verify:enterprise-database-completion` (199 passed,
+  0 failed, latest migration 058); `npm run typecheck`; `npm run lint`;
+  `git diff --check`; `npm run test:unit` (296 passed files, 1206 passed tests).
+  `npm audit --audit-level=moderate` was attempted but could not resolve
+  `registry.npmjs.org` from the sandboxed network.
+- 2026-06-19: Removed protected-route actor authority from spoofable identity
+  headers in strict session mode. Runtime auth environment gates are evaluated at
+  request time, strict/prod session routes can derive the actor from the verified
+  session subject without `x-digentra-user-id`, and conflicting actor headers now
+  fail closed before permission resolution. The database completion gate now
+  requires this behavior and its negative tests. Verification:
+  `npm exec vitest run server/enterprise/authorization.test.ts` (13 passed
+  tests); `npm run verify:enterprise-database-completion` (199 passed, 0 failed,
+  latest migration 058); `npm run verify:enterprise-production-config`
+  (58 passed, 0 failed); `npm run typecheck`; `npm run lint`;
+  `git diff --check`; `npm run test:unit` (296 passed files, 1208 passed tests).
+  `npm audit --audit-level=moderate` was attempted but could not resolve
+  `registry.npmjs.org` from the sandboxed network.
+- 2026-06-19: Expanded H7 auth negative coverage for role override and malformed
+  identity headers. Unit tests now prove role override headers are rejected by
+  default and in production even when the env flag is enabled, dev-only override
+  cannot accept unrecognized roles or privilege-escalate to roles the actor does
+  not already hold, and malformed actor identifiers are not normalized into a
+  privileged user. The database completion gate pins these tests as required
+  auth coverage. Focused verification:
+  `npm exec vitest run server/enterprise/authorization.test.ts` (16 passed
+  tests); `npm run verify:enterprise-database-completion` (199 passed, 0 failed,
+  latest migration 058). Full verification: `npm run verify:enterprise-production-config`
+  (58 passed, 0 failed); `npm run typecheck`; `npm run lint`;
+  `git diff --check`; `npm run test:unit` (296 passed files, 1211 passed tests).
+  `npm audit --audit-level=moderate` was attempted but could not resolve
+  `registry.npmjs.org` from the sandboxed network.
+- 2026-06-19: Tightened H1 PostgreSQL read-model authority for the root actor.
+  Snapshot hydration now requires a PostgreSQL user row matching the base root
+  user or an owner-role row and requires valid PostgreSQL role assignments before
+  building the root actor; it no longer falls back to `baseSnapshot.user` when
+  root/owner authority is missing. The database completion gate pins the helper
+  and negative tests so JSON fallback masking cannot return silently. Focused
+  verification: `npm exec vitest run server/enterprise/enterprisePostgresReadModels.test.ts`
+  (8 passed tests); `npm run verify:enterprise-database-completion` (199 passed,
+  0 failed, latest migration 058). Full verification:
+  `npm run verify:enterprise-production-config` (58 passed, 0 failed);
+  `npm run typecheck`; `npm run lint`; `git diff --check`;
+  `npm run test:unit` (296 passed files, 1215 passed tests).
+  `npm audit --audit-level=moderate` was attempted but could not resolve
+  `registry.npmjs.org` from the sandboxed network.
+- 2026-06-19: Extended H1 PostgreSQL read-model authority from the root actor to
+  staff and session role hydration. Staff users and active sessions now derive
+  roles only from PostgreSQL role joins and fail closed when those joins are
+  missing or invalid; the read model no longer falls back to JSON teacher roles,
+  default staff roles, or session metadata roles for authorization-sensitive
+  role data. The database completion gate pins the helper and negative tests.
+  Focused verification:
+  `npm exec vitest run server/enterprise/enterprisePostgresReadModels.test.ts`
+  (11 passed tests); `npm run verify:enterprise-database-completion` (199
+  passed, 0 failed, latest migration 058). Full verification:
+  `npm run verify:enterprise-production-config` (58 passed, 0 failed);
+  `npm run typecheck`; `npm run lint`; `git diff --check`;
+  `npm run test:unit` (296 passed files, 1218 passed tests).
+  `npm audit --audit-level=moderate` was attempted but could not resolve
+  `registry.npmjs.org` from the sandboxed network.
+- 2026-06-19: Tightened H1 PostgreSQL template-owner authority. Template read
+  hydration now requires the PostgreSQL owner join to provide `createdById` and
+  fails closed when `owner_user_id` has been nulled or the owner row is missing;
+  it no longer reconstructs template ownership from stored JSON template payloads
+  or the base snapshot. The database completion gate pins the helper, mapper
+  usage, and negative test. Focused verification:
+  `npm exec vitest run server/enterprise/enterprisePostgresReadModels.test.ts`
+  (13 passed tests); `npm run verify:enterprise-database-completion` (199
+  passed, 0 failed, latest migration 058). Full verification:
+  `npm run verify:enterprise-production-config` (58 passed, 0 failed);
+  `npm run typecheck`; `npm run lint`; `git diff --check`;
+  `npm run test:unit` (296 passed files, 1220 passed tests).
+  `npm audit --audit-level=moderate` was attempted but could not resolve
+  `registry.npmjs.org` from the sandboxed network.
+- 2026-06-19: Tightened H1 PostgreSQL assignment-resource authority. Assignment
+  hydration now requires the PostgreSQL `resource_id` relationship to resolve to
+  a live resource row and fails closed when the resource row is missing or
+  deleted; it no longer reconstructs assignment `resource` content from stored
+  JSON assignment payloads or the base snapshot. The database completion gate
+  pins the helper, mapper usage, and negative test. Focused verification:
+  `npm exec vitest run server/enterprise/enterprisePostgresReadModels.test.ts`
+  (15 passed tests); `npm run verify:enterprise-database-completion` (199
+  passed, 0 failed, latest migration 058). Full verification:
+  `npm run verify:enterprise-production-config` (58 passed, 0 failed);
+  `npm run typecheck`; `npm run lint`; `git diff --check`;
+  `npm run test:unit` (296 passed files, 1222 passed tests).
+  `npm audit --audit-level=moderate` was attempted but could not resolve
+  `registry.npmjs.org` from the sandboxed network.
+- 2026-06-19: Tightened H1 PostgreSQL submission relationship authority.
+  Submission hydration now requires PostgreSQL assignment and student joins and
+  requires reviewer authority for reviewed/returned submissions or rows with a
+  PostgreSQL `reviewed_at`; it no longer reconstructs `assignmentId`,
+  `studentId`, or `reviewedById` from stored JSON submission payloads or the
+  base snapshot when those database relationships are missing. The database
+  completion gate pins the helper, mapper usage, and negative tests. Focused
+  verification:
+  `npm exec vitest run server/enterprise/enterprisePostgresReadModels.test.ts`
+  (20 passed tests); `npm run verify:enterprise-database-completion` (199
+  passed, 0 failed, latest migration 058). Full verification:
+  `npm run verify:enterprise-production-config` (58 passed, 0 failed);
+  `npm run typecheck`; `npm run lint`; `git diff --check`;
+  `npm run test:unit` (296 passed files, 1227 passed tests).
+  `npm audit --audit-level=moderate` was attempted but could not resolve
+  `registry.npmjs.org` from the sandboxed network.
+- 2026-06-19: Tightened H1 PostgreSQL assignment organization-unit authority.
+  Assignment hydration now checks whether `organization_unit_id` exists in
+  PostgreSQL and fails closed when that database relationship cannot resolve to
+  an organization-unit external key; optional assignments without an org-unit
+  relationship remain optional, but `organizationUnitId` is no longer
+  reconstructed from stored JSON assignment payloads or the base snapshot. The
+  database completion gate pins the query guard, mapper usage, and negative
+  test. Focused verification:
+  `npm exec vitest run server/enterprise/enterprisePostgresReadModels.test.ts`
+  (22 passed tests); `npm run verify:enterprise-database-completion` (199
+  passed, 0 failed, latest migration 058). Full verification:
+  `npm run verify:enterprise-production-config` (58 passed, 0 failed);
+  `npm run typecheck`; `npm run lint`; `git diff --check`;
+  `npm run test:unit` (296 passed files, 1229 passed tests).
+  `npm audit --audit-level=moderate` was attempted but could not resolve
+  `registry.npmjs.org` from the sandboxed network.
+- 2026-06-19: Tightened H1 PostgreSQL assignment resource-type authority.
+  Assignment hydration now derives `resourceType` from the linked PostgreSQL
+  resource projection input and rejects missing or invalid resource-type
+  authority; it no longer trusts `legacyAssignment.resourceType` or the base
+  snapshot when rendering assignments from PostgreSQL. The database completion
+  gate pins the helper, mapper usage, and negative test. Focused verification:
+  `npm exec vitest run server/enterprise/enterprisePostgresReadModels.test.ts`
+  (24 passed tests); `npm run verify:enterprise-database-completion` (199
+  passed, 0 failed, latest migration 058). Full verification:
+  `npm run verify:enterprise-production-config` (58 passed, 0 failed);
+  `npm run typecheck`; `npm run lint`; `git diff --check`;
+  `npm run test:unit` (296 passed files, 1231 passed tests).
+  `npm audit --audit-level=moderate` was attempted but could not resolve
+  `registry.npmjs.org` from the sandboxed network.
+- 2026-06-19: Tightened H1 PostgreSQL assignment lifecycle authority.
+  Assignment hydration now derives `dueAt` from PostgreSQL `due_at` and
+  `classroomId` from PostgreSQL assignment settings, matching the
+  `enterprise_assignments_delivery_lifecycle_check` invariant; submission
+  hydration also derives `classroomId` from joined assignment settings. These
+  fields no longer fall back to stored JSON assignment/submission payloads or
+  the base snapshot when PostgreSQL authority is missing. The database
+  completion gate pins the helpers, mapper usage, and negative tests. Focused
+  verification:
+  `npm exec vitest run server/enterprise/enterprisePostgresReadModels.test.ts`
+  (29 passed tests); `npm run verify:enterprise-database-completion` (199
+  passed, 0 failed, latest migration 058). Full verification:
+  `npm run verify:enterprise-production-config` (58 passed, 0 failed);
+  `npm run typecheck`; `npm run lint`; `git diff --check`;
+  `npm run test:unit` (296 passed files, 1236 passed tests).
+  `npm audit --audit-level=moderate` was attempted but could not resolve
+  `registry.npmjs.org` from the sandboxed network.
+- 2026-06-19: Tightened H1 PostgreSQL assignment delivery-settings authority.
+  Assignment hydration now derives `studentVisible`, `deliveryReadiness`, and
+  `studentCompletionRate` from PostgreSQL assignment settings, matching the
+  `enterprise_assignments_delivery_lifecycle_check` settings requirements. These
+  fields no longer fall back to stored JSON assignment payloads or the base
+  snapshot when PostgreSQL settings authority is missing or malformed. The
+  database completion gate pins the helpers, mapper usage, and negative tests.
+  Focused verification:
+  `npm exec vitest run server/enterprise/enterprisePostgresReadModels.test.ts`
+  (35 passed tests); `npm run verify:enterprise-database-completion` (199
+  passed, 0 failed, latest migration 058). Full verification:
+  `npm run verify:enterprise-production-config` (58 passed, 0 failed);
+  `npm run typecheck`; `npm run lint`; `git diff --check`;
+  `npm run test:unit` (296 passed files, 1242 passed tests).
+  `npm audit --audit-level=moderate` was attempted but could not resolve
+  `registry.npmjs.org` from the sandboxed network.
+- 2026-06-19: Tightened H1 PostgreSQL assignment optional-settings authority.
+  Assignment hydration now derives approval, policy-decision, standards, rubric,
+  and LMS metadata only from PostgreSQL assignment settings. Missing optional
+  settings remain absent, while malformed settings fail closed; these fields no
+  longer fall back to stored JSON assignment payloads or the base snapshot. The
+  database completion gate pins the optional-setting helpers, mapper usage, and
+  negative tests. Focused verification:
+  `npm exec vitest run server/enterprise/enterprisePostgresReadModels.test.ts`
+  (44 passed tests); `npm run verify:enterprise-database-completion` (199
+  passed, 0 failed, latest migration 058). Full verification:
+  `npm run verify:enterprise-production-config` (58 passed, 0 failed);
+  `npm run typecheck`; `npm run lint`; `git diff --check`;
+  `npm run test:unit` (296 passed files, 1251 passed tests).
+  `npm audit --audit-level=moderate` was attempted but could not resolve
+  `registry.npmjs.org` from the sandboxed network.
+- 2026-06-19: Tightened H1 PostgreSQL submission lifecycle authority. Submission
+  hydration now derives response text, submitted/reviewed timestamps, review
+  score, max score, returned feedback, rubric scores, reviewed-by display name,
+  and returned-at from PostgreSQL submission response/feedback/timestamps and
+  joined reviewer data. Submitted, reviewed, and returned submissions require
+  the lifecycle fields implied by `enterprise_student_submissions_review_lifecycle_check`;
+  missing or malformed PostgreSQL authority fails closed instead of restoring
+  lifecycle data from stored JSON submission payloads or the base snapshot. The
+  database completion gate pins the conditional authority helpers, mapper usage,
+  and negative tests. Focused verification:
+  `npm exec vitest run server/enterprise/enterprisePostgresReadModels.test.ts`
+  (55 passed tests); `npm run verify:enterprise-database-completion` (199
+  passed, 0 failed, latest migration 058). Full verification:
+  `npm run verify:enterprise-production-config` (58 passed, 0 failed);
+  `npm run typecheck`; `npm run lint`; `git diff --check`;
+  `npm run test:unit` (296 passed files, 1262 passed tests).
+  `npm audit --audit-level=moderate` was attempted but could not resolve
+  `registry.npmjs.org` from the sandboxed network.
+- 2026-06-19: Tightened H1 PostgreSQL template metadata/resource authority.
+  Template hydration no longer spreads the base snapshot or uses base template
+  fallback data. Template title, version, resource, resource type, subject,
+  grade band, governance status, approved flag, usage count, tags, created-at,
+  owner id, and owner display name now come from PostgreSQL columns or the
+  PostgreSQL template/governance payload. Missing or malformed template
+  authority fails closed instead of restoring values from JSON seed snapshots.
+  The database completion gate pins the helper validators, mapper usage, and
+  negative tests. Focused verification:
+  `npm exec vitest run server/enterprise/enterprisePostgresReadModels.test.ts`
+  (72 passed tests); `npm run typecheck`;
+  `npm run verify:enterprise-database-completion` (199 passed, 0 failed,
+  latest migration 058). Full verification:
+  `npm run verify:enterprise-production-config` (58 passed, 0 failed);
+  `npm run lint`; `git diff --check`; `npm run test:unit` (296 passed files,
+  1279 passed tests). `npm audit --audit-level=moderate` was attempted but
+  could not resolve `registry.npmjs.org` from the sandboxed network.
+- 2026-06-19: Tightened H1 PostgreSQL assignment core metadata authority.
+  Assignment hydration no longer spreads `baseAssignment` or `legacyAssignment`
+  into PostgreSQL read models, so stale JSON seed fields such as delivery
+  telemetry, score summaries, source-template metadata, and other unprojected
+  optional fields cannot leak through a PG-mode snapshot. Assignment id, title,
+  status, delivery status, classroom, due date, visibility, readiness,
+  completion rate, resource, organization unit, approval/policy/rubric, and LMS
+  fields are now explicit PostgreSQL column/settings/resource authority only.
+  The database completion gate forbids reintroducing the assignment fallback
+  spreads and pins status/title validators plus a static regression test.
+  Focused verification:
+  `npm exec vitest run server/enterprise/enterprisePostgresReadModels.test.ts`
+  (77 passed tests); `npm run typecheck`;
+  `npm run verify:enterprise-database-completion` (199 passed, 0 failed,
+  latest migration 058). Full verification:
+  `npm run verify:enterprise-production-config` (58 passed, 0 failed);
+  `npm run lint`; `git diff --check`; `npm run test:unit` (296 passed files,
+  1284 passed tests). `npm audit --audit-level=moderate` was attempted but
+  could not resolve `registry.npmjs.org` from the sandboxed network.
+- 2026-06-19: Tightened H1 PostgreSQL roster authority. Teacher and student
+  hydration no longer accepts `baseTeacher` or `baseStudent` fallback payloads
+  from the JSON seed snapshot. Staff email, staff/student status, student grade
+  level, student classroom, activity counters, organization unit, deprovisioned
+  timestamp, and deprovision metadata now come from PostgreSQL user columns or
+  PostgreSQL user metadata only. The read model also selects
+  `enterprise_users.deprovisioned_at`, requires it for deprovisioned roster
+  records, and the database completion gate forbids reintroducing teacher or
+  student base fallback maps. Focused verification:
+  `npm exec vitest run server/enterprise/enterprisePostgresReadModels.test.ts`
+  (82 passed tests); `npm run typecheck`;
+  `npm run verify:enterprise-database-completion` (199 passed, 0 failed,
+  latest migration 058). Full verification:
+  `npm run verify:enterprise-production-config` (58 passed, 0 failed);
+  `npm run lint`; `git diff --check`; `npm run test:unit` (296 passed files,
+  1289 passed tests). `npm audit --audit-level=moderate` was attempted but
+  could not resolve `registry.npmjs.org` from the sandboxed network.
+- 2026-06-19: Tightened H1 PostgreSQL tenant/root-user core authority. Tenant
+  hydration no longer spreads `baseSnapshot.tenant` or falls back to base tenant
+  fields for legal name, billing fields, primary domain, data region, limits, or
+  contract dates. Tenant plan, status, billing status, primary domain, data
+  region, seat/student limits, contract start, and renewal now come from
+  PostgreSQL tenant columns/settings and fail closed when missing or malformed.
+  Root user hydration no longer falls back to the JSON root user email or
+  workspace mode; both come from PostgreSQL user columns/metadata. The database
+  completion gate forbids reintroducing `...base.tenant`, `base.tenant.*`,
+  `base.email`, and `base.mode` in the read model. Focused verification:
+  `npm exec vitest run server/enterprise/enterprisePostgresReadModels.test.ts`
+  (93 passed tests); `npm run typecheck`;
+  `npm run verify:enterprise-database-completion` (199 passed, 0 failed,
+  latest migration 058). Full verification:
+  `npm run verify:enterprise-production-config` (58 passed, 0 failed);
+  `npm run lint`; `git diff --check`; `npm run test:unit` (296 passed files,
+  1300 passed tests). `npm audit --audit-level=moderate` was attempted but
+  could not resolve `registry.npmjs.org` from the sandboxed network.
+- 2026-06-19: Tightened H1 PostgreSQL AI safety and policy-decision hydration
+  authority. AI safety evaluation read models no longer spread `output` or use
+  `baseEvaluation` fallback payloads; required resource, status, risk, flags,
+  teacher-review, model-provider, prompt-policy, fingerprint, and source-topic
+  fields now come from PostgreSQL job columns, output, input, or metadata and
+  fail closed when malformed. Policy-decision hydration no longer spreads
+  `legacyDecision` or uses `baseDecision` fallback payloads; action, effect,
+  allowed, approval, actor, entity, rule, reason, and creation-time authority is
+  resolved from PostgreSQL columns/context with explicit consistency checks
+  between effect and boolean decision flags. The database completion gate now
+  forbids reintroducing `baseEvaluation`, `baseDecision`, governance base maps,
+  `...output`, or `...legacyDecision` into the read model. Focused verification:
+  `npm exec vitest run server/enterprise/enterprisePostgresReadModels.test.ts`
+  (105 passed tests); `npm run typecheck`;
+  `npm run verify:enterprise-database-completion` (199 passed, 0 failed,
+  latest migration 058). Full verification:
+  `npm run verify:enterprise-production-config` (58 passed, 0 failed);
+  `npm run lint`; `git diff --check`; `npm run test:unit` (296 passed files,
+  1312 passed tests). `npm audit --audit-level=moderate` was attempted but
+  could not resolve `registry.npmjs.org` from the sandboxed network.
+- 2026-06-19: Tightened H1 PostgreSQL LMS integration hydration authority.
+  Integration read models no longer spread `config` or use `baseIntegration`
+  fallback payloads from `baseSnapshot.integrations`. Integration id, name,
+  status, and description now resolve from PostgreSQL integration rows/config;
+  status values are whitelisted and config status conflicts fail closed instead
+  of silently merging stale JSON. The database completion gate forbids
+  reintroducing integration base maps or config spreading into the read model.
+  Focused verification:
+  `npm exec vitest run server/enterprise/enterprisePostgresReadModels.test.ts`
+  (109 passed tests); `npm run typecheck`;
+  `npm run verify:enterprise-database-completion` (199 passed, 0 failed,
+  latest migration 058). Full verification:
+  `npm run verify:enterprise-production-config` (58 passed, 0 failed);
+  `npm run lint`; `git diff --check`; `npm run test:unit` (296 passed files,
+  1316 passed tests). `npm audit --audit-level=moderate` was attempted but
+  could not resolve `registry.npmjs.org` from the sandboxed network.
+- 2026-06-19: Tightened H1 PostgreSQL tenant-settings authority. Tenant
+  settings-backed snapshot fields no longer use `objectSetting` with
+  `baseSnapshot` fallbacks for branding, export policy, launch operations
+  policy, security policy, or SSO configuration. These fields now resolve from
+  `enterprise_tenants.settings` through required object authority checks and
+  fail closed when missing or malformed. The database completion gate forbids
+  reintroducing `objectSetting`, `baseSnapshot.branding`,
+  `baseSnapshot.exportPolicy`, `baseSnapshot.launchOperationsPolicy`,
+  `baseSnapshot.securityPolicy`, or `baseSnapshot.sso` in the read model.
+  Focused verification:
+  `npm exec vitest run server/enterprise/enterprisePostgresReadModels.test.ts`
+  (111 passed tests); `npm run typecheck`;
+  `npm run verify:enterprise-database-completion` (199 passed, 0 failed,
+  latest migration 058). Full verification:
+  `npm run verify:enterprise-production-config` (58 passed, 0 failed);
+  `npm run lint`; `git diff --check`; `npm run test:unit` (296 passed files,
+  1318 passed tests). `npm audit --audit-level=moderate` was attempted but
+  could not resolve `registry.npmjs.org` from the sandboxed network.
+- 2026-06-19: Tightened H1 PostgreSQL compliance-policy operational-record
+  authority. Policy hydration no longer falls back to
+  `baseSnapshot.compliancePolicies` when operational records are absent or
+  malformed, and `normalizeCompliancePolicies` is invoked with an empty fallback
+  set in the PostgreSQL read model. Compliance policy operational records must
+  contain at least one valid rule with id, name, description, action, effect,
+  status, severity, and well-formed organization-unit references; otherwise
+  hydration fails closed. The database completion gate forbids reintroducing
+  `baseSnapshot.compliancePolicies` or `fallbackPolicies: baseSnapshot` into the
+  read model. Focused verification:
+  `npm exec vitest run server/enterprise/enterprisePostgresReadModels.test.ts`
+  (115 passed tests); `npm run typecheck`;
+  `npm run verify:enterprise-database-completion` (199 passed, 0 failed,
+  latest migration 058). Full verification:
+  `npm run verify:enterprise-production-config` (58 passed, 0 failed);
+  `npm run lint`; `git diff --check`; `npm run test:unit` (296 passed files,
+  1322 passed tests). `npm audit --audit-level=moderate` was attempted but
+  could not resolve `registry.npmjs.org` from the sandboxed network.
+- 2026-06-19: Tightened H1 PostgreSQL operational singleton authority.
+  Analytics, customer success plan, implementation summary, launch readiness,
+  plan usage, and tenant health now resolve from signed/digested
+  operational-record patch fields and fail closed when missing or malformed
+  instead of falling back through the top-level `baseSnapshot` spread. The
+  database completion gate now forbids `baseSnapshot.analytics`,
+  `baseSnapshot.customerSuccessPlan`, `baseSnapshot.implementationSummary`,
+  `baseSnapshot.launchReadiness`, `baseSnapshot.planUsage`, and
+  `baseSnapshot.tenantHealth` fallback tokens in the PostgreSQL read model.
+  Focused verification:
+  `npm exec vitest run server/enterprise/enterprisePostgresReadModels.test.ts`
+  (119 passed tests); `npm run typecheck`;
+  `npm run verify:enterprise-database-completion` (199 passed, 0 failed,
+  latest migration 058). Full verification:
+  `npm run verify:enterprise-production-config` (58 passed, 0 failed);
+  `npm run lint`; `git diff --check`; `npm run test:unit` (296 passed files,
+  1326 passed tests); final
+  `npm run verify:enterprise-database-completion` (199 passed, 0 failed).
+  `npm audit --audit-level=moderate` was attempted but could not resolve
+  `registry.npmjs.org` from the sandboxed network.
+- 2026-06-19: Removed the H1 top-level JSON base-snapshot spread from
+  PostgreSQL snapshot hydration. The read model now hydrates operational
+  collections through `resolvePostgresOperationalCollectionAuthorities` and
+  singleton records through explicit operational-record helpers. This slice
+  temporarily named `rolePermissions` as application-policy authority with a
+  helper that rejects empty, incomplete, unlocked-owner, duplicated, or unknown
+  permission matrices before the follow-up role-permission operational-record
+  migration. The database completion gate now forbids
+  `...baseSnapshot` and `...operationalSnapshotPatch` in the PostgreSQL read
+  model, and requires the explicit collection/application-policy authority
+  helpers. Focused verification:
+  `npm exec vitest run server/enterprise/enterprisePostgresReadModels.test.ts`
+  (127 passed tests); `npm run typecheck`;
+  `npm run verify:enterprise-database-completion` (199 passed, 0 failed,
+  latest migration 058). Full verification:
+  `npm run verify:enterprise-production-config` (58 passed, 0 failed);
+  `npm run lint`; `git diff --check`; `npm run test:unit` (296 passed files,
+  1334 passed tests); final
+  `npm run verify:enterprise-database-completion` (199 passed, 0 failed).
+  `npm audit --audit-level=moderate` was attempted but could not resolve
+  `registry.npmjs.org` from the sandboxed network.
+- 2026-06-19: Migrated H1 role-permission authority from explicit
+  application-policy fallback to PostgreSQL operational records. Migration
+  `059_role_permission_operational_record_type.sql` adds the `role_permission`
+  operational record type plus `enterprise_role_permission_payload_check` for
+  role, label, description, owner-lock, and known-permission payload shape.
+  Operational mirroring now writes `rolePermissions` with stable role-based
+  external keys, PostgreSQL read-model coverage treats `rolePermissions` as an
+  operational-record field, and hydration uses `resolvePostgresRolePermissionsAuthority`
+  from `operationalCollections.rolePermissions` instead of
+  `baseSnapshot.rolePermissions`. Focused verification:
+  `npm exec vitest run server/enterprise/enterprisePostgresReadModels.test.ts server/enterprise/enterprisePostgresOperationalRecords.test.ts server/db/verifyEnterpriseDatabase.test.ts`
+  (133 passed tests); `npm run typecheck`;
+  `npm run verify:enterprise-database-completion` (200 passed, 0 failed,
+  latest migration 059). Full verification:
+  `npm run verify:enterprise-production-config` (58 passed, 0 failed);
+  `npm run lint`; `git diff --check`; `npm run test:unit` (296 passed files,
+  1334 passed tests); `node --import tsx server/db/verifyEnterpriseDatabase.ts`
+  (38 passed, 1 skipped live DB, 0 failed; static migration count 59); final
+  `npm run verify:enterprise-database-completion` (200 passed, 0 failed).
+  `npm run db:verify` was attempted but the TSX CLI could not open its local IPC
+  pipe in the sandbox (`listen EPERM`); the same verifier passed through the
+  Node TSX loader. `npm audit --audit-level=moderate` was attempted but could
+  not resolve `registry.npmjs.org` from the sandboxed network.
+- 2026-06-19: Tightened H2 API boundary validation beyond auth/session routes.
+  `server/api/enterpriseApiSchemas.ts` now creates every object schema through a
+  strict enterprise factory, including nested IdP directory users, roster import
+  rows, rubric scores, and governance/learning/data payloads. AI route-local
+  body/query schemas now use the same fail-closed pattern for provider
+  credentials, model policy rollback, media lifecycle, outbox dispatch,
+  observability filters, operations-evidence filters, and AI job submission.
+  Regression tests prove unknown top-level and nested fields are rejected before
+  repository mutation or idempotency claims, while valid IdP sync payloads remain
+  accepted; a source contract also forbids raw route `z.object` usage outside
+  the strict factories. Focused verification:
+  `npm exec vitest run server/api/enterpriseApiSchemas.test.ts server/api/enterpriseAiRoutes.test.ts server/api/enterpriseIdentityAccessRoutes.test.ts`
+  (25 passed tests); `npm run typecheck`. Broader verification:
+  `npm exec vitest run server/api` (11 passed files, 59 passed tests);
+  `npm run verify:enterprise-production-config` (58 passed, 0 failed);
+  `npm run verify:enterprise-database-completion` (200 passed, 0 failed,
+  latest migration 059); `npm run lint`; `git diff --check`;
+  `npm run test:unit` (297 passed files, 1342 passed tests);
+  `node --import tsx server/db/verifyEnterpriseDatabase.ts` (38 passed,
+  1 skipped live DB, 0 failed). `npm audit --audit-level=moderate` was
+  attempted but could not resolve `registry.npmjs.org` from the sandboxed
+  network.
+- 2026-06-19: Extended H2 fail-closed validation into high-risk non-route
+  mutation workflows. IdP directory sync now validates provider, mode, trigger,
+  bounded claims, and nested user rows before `loadState` or `updateState`.
+  Roster import and roster sync job upsert now validate source/mode,
+  idempotency keys, bounded row counts, nested teacher/classroom/student rows,
+  and scheduled sync `samplePayload` before state access; scheduled roster job
+  execution also revalidates persisted sample payloads before applying them.
+  Regression tests prove unknown top-level tenant fields and nested privilege
+  fields are rejected before state access, while valid payloads are trimmed and
+  preserved. Focused verification:
+  `npm exec vitest run server/enterprise/enterpriseRosterImport.test.ts server/enterprise/enterpriseIdpDirectorySyncPreparation.test.ts`
+  (29 passed tests); `npm run typecheck`; `npm run lint`. Broader
+  verification: `npm run test:unit` (297 passed files, 1348 passed tests);
+  `npm run verify:enterprise-production-config` (58 passed, 0 failed);
+  `npm run verify:enterprise-database-completion` (200 passed, 0 failed,
+  latest migration 059); `git diff --check`;
+  `node --import tsx server/db/verifyEnterpriseDatabase.ts` (38 passed,
+  1 skipped live DB, 0 failed). `npm audit --audit-level=moderate` was
+  attempted but could not resolve `registry.npmjs.org` from the sandboxed
+  network.
+- 2026-06-19: Added H2 import-boundary validation before database work.
+  `importEnterpriseStateFile` now reads and validates enterprise state before
+  running migrations or opening the import transaction. The validator rejects
+  unexpected root import fields, unexpected nested identity fields, invalid
+  identity/session enum values, missing/unexpected snapshot partitions, and
+  cross-tenant scoped rows in users, organization units, teachers, students,
+  sessions, and audit log entries. The database completion gate now requires the
+  import validator and its negative tests. Focused verification:
+  `npm exec vitest run server/db/importEnterpriseState.test.ts` (4 passed
+  tests); `npm run verify:enterprise-database-completion` (202 passed,
+  0 failed, latest migration 059); `npm run typecheck`; `npm run lint`.
+  Broader verification: `npm run test:unit` (298 passed files, 1352 passed
+  tests); `npm run verify:enterprise-production-config` (58 passed, 0 failed);
+  `git diff --check`; `node --import tsx server/db/verifyEnterpriseDatabase.ts`
+  (38 passed, 1 skipped live DB, 0 failed).
+- 2026-06-19: Added H2 operational PostgreSQL mirror payload validation before
+  database work. Snapshot mirroring now rejects non-array operational
+  collections, primitive collection records, collection rows without a stable
+  `id`/`role` external key, duplicate collection keys, tenant-scope mismatches,
+  and primitive singleton payloads before opening the mirror transaction. Public
+  operational evidence upserts now reject empty batches, unsupported record
+  types, invalid external keys, invalid order indexes, primitive payloads,
+  tenant-scope mismatches, duplicate records, collection external-key mismatch,
+  and malformed AI operations evidence payloads. Read-model patch rebuilds now
+  reject primitive payloads or mismatched collection external keys even when the
+  payload digest itself is valid. The database completion gate pins these guards
+  and regression tests. Focused verification:
+  `npm exec vitest run server/enterprise/enterprisePostgresOperationalRecords.test.ts`
+  (13 passed tests); `npm run verify:enterprise-database-completion` (204
+  passed, 0 failed, latest migration 059); `npm run typecheck`; `npm run lint`.
+  Broader verification: `npm run test:unit` (298 passed files, 1360 passed
+  tests); `npm run verify:enterprise-production-config` (58 passed, 0 failed);
+  `git diff --check`; `node --import tsx server/db/verifyEnterpriseDatabase.ts`
+  (38 passed, 1 skipped live DB, 0 failed).
+- 2026-06-19: Extended H2 fail-closed validation into privacy/data-governance
+  mutation workflows. Data exports, data retention runs, data subject request
+  creation, and data subject request status updates now parse strict domain
+  boundary schemas before `loadState` or `updateState`; invalid request fields,
+  unknown tenant/property injection, unsupported retention modes, invalid DSR
+  statuses, control-character text, unsafe identifiers, ignored export selector
+  combinations, and conflicting student/org-unit export selectors fail with a
+  400 before state access. The data governance lifecycle contract and enterprise
+  database completion gate now require those validation hooks and negative
+  tests. Focused verification:
+  `npm exec vitest run server/enterprise/enterpriseDataExportWorkflow.test.ts server/enterprise/enterpriseDataRetentionWorkflow.test.ts server/enterprise/enterpriseDataSubjectRequestMutation.test.ts server/db/dataGovernanceLifecycleContract.test.ts`
+  (22 passed tests); `npm run verify:enterprise-database-completion` (218
+  passed, 0 failed, latest migration 059); `npm run typecheck`; `npm run lint`.
+  Broader verification: `npm run test:unit` (298 passed files, 1364 passed
+  tests); `npm run verify:enterprise-production-config` (58 passed, 0 failed);
+  `git diff --check`; `node --import tsx server/db/verifyEnterpriseDatabase.ts`
+  (38 passed, 1 skipped live DB, 0 failed).
+- 2026-06-19: Extended H2 fail-closed validation into learning assignment and
+  submission mutation workflows. Direct assignment creation, assignment delivery,
+  rubric upsert, student submission creation, and student submission review now
+  parse strict learning-domain boundary schemas before `loadState`, policy
+  checks, audit creation, or mutation work. Regression tests prove malformed
+  timestamps, unsafe control characters, unknown tenant/property injection,
+  invalid rubric scores, empty submissions, and review scores above max fail
+  with a 400 before state access. The enterprise database completion gate now
+  requires the learning validator, the workflow hooks, and the negative tests.
+  Focused verification:
+  `npm exec vitest run server/enterprise/enterpriseAssignmentCreation.test.ts server/enterprise/enterpriseAssignmentDelivery.test.ts server/enterprise/enterpriseAssignmentRubricNormalization.test.ts server/enterprise/enterpriseStudentSubmissionNormalization.test.ts`
+  (4 passed files, 34 passed tests); `npm run verify:enterprise-database-completion`
+  (241 passed, 0 failed, latest migration 059). Broader verification:
+  `npm run typecheck`; `npm run lint`; `npm run test:unit` (298 passed files,
+  1369 passed tests); `npm run verify:enterprise-production-config` (58 passed,
+  0 failed); `node --import tsx server/db/verifyEnterpriseDatabase.ts` (38
+  passed, 1 skipped live DB, 0 failed); `git diff --check`. `npm audit
+  --audit-level=moderate` was attempted but could not resolve
+  `registry.npmjs.org` from the sandboxed network.
+- 2026-06-19: Extended H2 fail-closed validation into RBAC role and permission
+  mutation workflows. User role updates and role-permission matrix updates now
+  parse strict role/permission boundary schemas before `loadState` or
+  `updateState`, reject unknown tenant/property injection, reject unsupported
+  roles/permissions, bound permission arrays, and preserve the owner/empty
+  permission guards. The enterprise database completion gate now requires the
+  RBAC validator, workflow hooks, and negative tests. Focused verification:
+  `npm exec vitest run server/enterprise/enterpriseRbacMutation.test.ts` (1
+  passed file, 11 passed tests); `npm run verify:enterprise-database-completion`
+  (248 passed, 0 failed, latest migration 059). Broader verification:
+  `npm run typecheck`; `npm run lint`; `npm run test:unit` (298 passed files,
+  1371 passed tests); `npm run verify:enterprise-production-config` (58 passed,
+  0 failed); `node --import tsx server/db/verifyEnterpriseDatabase.ts` (38
+  passed, 1 skipped live DB, 0 failed); `git diff --check`.
+- 2026-06-19: Extended H2 fail-closed validation into tenant-admin roster
+  mutation workflows. Teacher seat invitations, classroom creation, student
+  account creation, organization unit creation, and organization unit updates
+  now parse strict tenant-admin boundary schemas before state access or mutation
+  work; malformed emails/domains, invalid subjects/statuses, unsafe control
+  characters, unsafe identifiers, and unknown tenant/property injection fail
+  with a 400 before `loadState` or `updateState`. Existing business-capacity
+  checks still own valid zero-limit update semantics. The enterprise database
+  completion gate now requires the tenant-admin validator, workflow hooks, and
+  negative tests. Focused verification:
+  `npm exec vitest run server/enterprise/enterpriseTeacherSeatMutation.test.ts server/enterprise/enterpriseClassroomGroupMutation.test.ts server/enterprise/enterpriseStudentAccountMutation.test.ts server/enterprise/enterpriseOrganizationUnitMutation.test.ts`
+  (4 passed files, 26 passed tests); `npm run verify:enterprise-database-completion`
+  (267 passed, 0 failed, latest migration 059). Broader verification:
+  `npm run typecheck`; `npm run lint`; `npm run test:unit` (298 passed files,
+  1376 passed tests); `npm run verify:enterprise-production-config` (58 passed,
+  0 failed); `node --import tsx server/db/verifyEnterpriseDatabase.ts` (38
+  passed, 1 skipped live DB, 0 failed); `git diff --check`. `npm audit
+  --audit-level=moderate` was attempted but could not resolve
+  `registry.npmjs.org` from the sandboxed network.
+- 2026-06-19: Extended H2 fail-closed validation into SSO identity-provider
+  mutation workflows. SSO configuration updates, SSO claim mapping upserts, SSO
+  claim evaluations, and SSO readiness hardening now parse strict domain
+  boundary schemas before `loadState` or `updateState`; invalid providers,
+  invalid email-domain mappings, unsafe identifiers/control characters,
+  oversized claim payloads, unknown tenant/property injection, student-role
+  mapping without `allowStudentAccess`, and owner-role SSO assignment fail with
+  a 400 before mutation/audit work. The enterprise database completion gate now
+  requires the SSO validator, workflow hooks, and negative tests. Focused
+  verification:
+  `npm exec vitest run server/enterprise/enterpriseSsoConfigurationMutation.test.ts server/enterprise/enterpriseSsoClaimMappingMutation.test.ts server/enterprise/enterpriseSsoReadiness.test.ts`
+  (3 passed files, 22 passed tests); `npm run verify:enterprise-database-completion`
+  (282 passed, 0 failed, latest migration 059). Broader verification:
+  `npm run typecheck`; `npm run lint`; `npm run test:unit` (298 passed files,
+  1380 passed tests); `npm run verify:enterprise-production-config` (58 passed,
+  0 failed); `node --import tsx server/db/verifyEnterpriseDatabase.ts` (38
+  passed, 1 skipped live DB, 0 failed); `git diff --check`. `npm audit
+  --audit-level=moderate` was attempted but could not resolve
+  `registry.npmjs.org` from the sandboxed network.
+- 2026-06-19: Extended H2 fail-closed validation into tenant settings policy
+  mutation workflows. Tenant security policy updates, tenant plan/capacity
+  updates, workspace mode updates, school branding updates, tenant export policy
+  updates, and launch operations policy updates now parse strict domain boundary
+  schemas before `loadState` or `updateState`; invalid domains/emails/datetimes,
+  missing legal-hold reasons, unsafe control characters, unsafe logo URLs,
+  invalid workspace modes, invalid export/theme tokens, out-of-range launch SLA
+  thresholds, and unknown tenant/property injection fail with a 400 before
+  mutation/audit work. Launch policy mutation no longer silently clamps invalid
+  SLA thresholds; clamping remains only in normalization/read paths. The
+  enterprise database completion gate now requires the tenant-settings
+  validator, workflow hooks, and negative tests. Focused verification:
+  `npm exec vitest run server/enterprise/enterpriseTenantSecurityPolicyMutation.test.ts server/enterprise/enterpriseTenantPlanMutation.test.ts server/enterprise/enterpriseWorkspaceSettingsMutation.test.ts server/enterprise/enterpriseTenantExportPolicyMutation.test.ts server/enterprise/enterpriseLaunchOperations.test.ts`
+  (5 passed files, 36 passed tests); `npm run verify:enterprise-database-completion`
+  (305 passed, 0 failed, latest migration 059). Broader verification:
+  `npm run typecheck`; `npm run lint`; `npm run test:unit` (298 passed files,
+  1386 passed tests); `npm run verify:enterprise-production-config` (58 passed,
+  0 failed); `node --import tsx server/db/verifyEnterpriseDatabase.ts` (38
+  passed, 1 skipped live DB, 0 failed); `git diff --check`. `npm audit
+  --audit-level=moderate` was attempted but could not resolve
+  `registry.npmjs.org` from the sandboxed network.
+- 2026-06-19: Extended H2 fail-closed validation into identity-access
+  invitation, access-review, and session policy exception workflows. Enterprise
+  invitation creation, invitation acceptance, invitation revocation, access
+  review creation, access review completion, access review readiness hardening,
+  session policy exception approval creation, and session policy exception
+  approval review now parse strict domain boundary schemas before state file
+  access, mutation, audit, capacity, or session-policy work; malformed
+  identifiers, unsafe control characters, invalid emails/roles/codes/statuses,
+  reversed access-review periods, oversized resolved-finding lists, and unknown
+  tenant/property injection fail closed with 400-class repository errors. The
+  enterprise database completion gate now requires the identity-access
+  validator, workflow hooks, repository hooks, and negative fail-closed tests.
+  Focused verification:
+  `npm exec vitest run server/enterprise/enterpriseInvitationAcceptance.test.ts server/enterprise/enterpriseAccessReview.test.ts server/enterprise/enterpriseRepository.test.ts`
+  (3 passed files, 36 passed tests); `npm run verify:enterprise-database-completion`
+  (320 passed, 0 failed, latest migration 059). Broader verification:
+  `npm run typecheck`; `npm run lint`; `npm run test:unit` (298 passed files,
+  1394 passed tests); `npm run verify:enterprise-production-config` (58 passed,
+  0 failed); `node --import tsx server/db/verifyEnterpriseDatabase.ts` (38
+  passed, 1 skipped live DB, 0 failed); `git diff --check`. `npm audit
+  --audit-level=moderate` was attempted but could not resolve
+  `registry.npmjs.org` from the sandboxed network.
+- 2026-06-19: Extended H4 secret redaction from AI credential DTOs into IdP
+  directory sync snapshots, SSO auth responses, and SSO claim-evaluation
+  responses. IdP sync jobs now serialize through an explicit allow-list that
+  keeps operational fields but drops raw `webhookSecret`, `webhookSecretHash`,
+  and `webhookSecretPreview` material; SSO auth and claim-evaluation responses
+  now redact raw `normalizedClaims` before leaving the route boundary. The
+  enterprise database completion gate now requires the sanitizer hooks and
+  negative route tests. Focused verification:
+  `npm exec vitest run server/api/enterpriseGovernanceRoutes.test.ts server/api/enterpriseIdentityAccessRoutes.test.ts server/enterprise/enterpriseSnapshotScope.test.ts`
+  (3 passed files, 18 passed tests); `npm run verify:enterprise-database-completion`
+  (332 passed, 0 failed, latest migration 059). Broader verification:
+  `npm run typecheck`; `npm run lint`; `npm run test:unit` (298 passed files,
+  1398 passed tests); `npm run verify:enterprise-production-config` (58 passed,
+  0 failed); `node --import tsx server/db/verifyEnterpriseDatabase.ts` (38
+  passed, 1 skipped live DB, 0 failed); `git diff --check`. `npm audit
+  --audit-level=moderate` was attempted but could not resolve
+  `registry.npmjs.org` from the sandboxed network.
+- 2026-06-19: Extended H5 from the two event queue tenant indexes into full
+  child-side tenant relationship FK index coverage. Migrations `060` through
+  `083` add one production-safe concurrent index per missing FK child-column
+  pair, preserving the local one-concurrent-index-per-migration safety rule.
+  `foreignKeyIndexCoverage` now statically verifies the migration set and the
+  live database verifier reads `pg_constraint` plus `pg_index` to fail closed
+  when any of the 29 tenant relationship FKs lacks a valid, ready leading-prefix
+  covering index. Focused verification:
+  `npm exec vitest run server/db/foreignKeyIndexCoverage.test.ts server/db/verifyEnterpriseDatabase.test.ts server/db/migrationFiles.test.ts server/db/criticalTenantQueryPerformance.test.ts`
+  (4 passed files, 14 passed tests); `npm run verify:enterprise-database-completion`
+  (362 passed, 0 failed, latest migration 083). Additional verification:
+  `npm run typecheck`; `npm run lint`; `npm run test:unit` (299 passed files,
+  1403 passed tests); `npm run verify:enterprise-production-config` (58
+  passed, 0 failed); `node --import tsx server/db/verifyEnterpriseDatabase.ts`
+  (39 passed, 1 skipped live DB, 0 failed); `git diff --check`. `npm audit
+  --audit-level=moderate` was attempted but could not resolve
+  `registry.npmjs.org` from the sandboxed network.
+- 2026-06-19: Extended H6 promotion evidence from JSON packet consistency into
+  encrypted backup artifact byte integrity. The promotion gate now computes the
+  on-disk SHA-256 and byte size for the encrypted `.enc` artifact referenced by
+  the backup manifest, requires that artifact to live under the managed backup
+  evidence directories, and fails closed when the artifact is missing,
+  unreadable, outside the managed path, size-mismatched, or SHA-mismatched. The
+  enterprise database completion gate now requires the artifact-integrity gate
+  token and the negative tests for missing/tampered encrypted backup bytes.
+  Focused verification:
+  `npm exec vitest run server/db/databasePromotionEvidence.test.ts` (1 passed
+  file, 26 passed tests); `npm run verify:enterprise-database-completion` (362
+  passed, 0 failed, latest migration 083). Broader verification:
+  `npm run typecheck`; `npm run lint`; `npm run test:unit` (299 passed files,
+  1406 passed tests); `npm run verify:enterprise-production-config` (58
+  passed, 0 failed); `node --import tsx server/db/verifyEnterpriseDatabase.ts`
+  (39 passed, 1 skipped live DB, 0 failed); `git diff --check`. `npm audit
+  --audit-level=moderate` was attempted but could not resolve
+  `registry.npmjs.org` from the sandboxed network.
+- 2026-06-19: Extended H4 response redaction from selected IdP/SSO responses
+  into identity-access and governance mutation snapshot responses. RBAC,
+  invitation, access-review, deprovisioning, tenant/security settings, SSO
+  mapping, branding/export, billing, compliance, policy-readiness, and
+  organization-unit route responses now pass returned snapshots through the
+  server-side snapshot sanitizer before leaving the API boundary; nested
+  `result.snapshot` payloads are sanitized too. The snapshot sanitizer now
+  tolerates partial snapshot DTOs with missing IdP job arrays while still
+  allow-listing IdP sync job fields. The enterprise database completion gate
+  now requires these route sanitizer hooks and negative regression tests for
+  raw webhook secret/hash/preview leakage. Focused verification:
+  `npm exec vitest run server/api/enterpriseIdentityAccessRoutes.test.ts server/api/enterpriseGovernanceRoutes.test.ts server/enterprise/enterpriseSnapshotScope.test.ts`
+  (3 passed files, 18 passed tests); `npm run typecheck`;
+  `npm run verify:enterprise-database-completion` (362 passed, 0 failed, latest
+  migration 083). Broader verification: `npm run lint`; `npm run test:unit`
+  (299 passed files, 1406 passed tests);
+  `npm run verify:enterprise-production-config` (58 passed, 0 failed);
+  `node --import tsx server/db/verifyEnterpriseDatabase.ts` (39 passed, 1
+  skipped live DB, 0 failed); `git diff --check`. `npm audit
+  --audit-level=moderate` was attempted but could not resolve
+  `registry.npmjs.org` from the sandboxed network.
+- 2026-06-19: Extended H4 snapshot response redaction across the remaining
+  enterprise route families: roster, data-governance, template,
+  launch-operations, overview, and learning-operations. All direct mutation
+  `snapshot` responses now pass through the server-side snapshot allow-list, and
+  nested result/packet payloads now pass through a recursive snapshot-reference
+  sanitizer so readiness result trees such as adoption -> launch approval -> LMS
+  readiness cannot leak raw IdP webhook secret/hash/preview material. Added
+  route-level regression coverage for each route family plus completion-gate
+  source contracts that pin the sanitizer hooks and negative leakage tests.
+  Focused verification:
+  `npm exec vitest run server/api/enterpriseOverviewRoutes.test.ts server/api/enterpriseLearningOperationsRoutes.test.ts server/api/enterpriseRosterRoutes.test.ts server/api/enterpriseDataGovernanceRoutes.test.ts server/api/enterpriseLaunchOperationsRoutes.test.ts server/api/enterpriseTemplateRoutes.test.ts server/api/enterpriseGovernanceRoutes.test.ts server/api/enterpriseIdentityAccessRoutes.test.ts server/enterprise/enterpriseSnapshotScope.test.ts`
+  (9 passed files, 46 passed tests); `npm run verify:enterprise-database-completion`
+  (386 passed, 0 failed, latest migration 083). Broader verification:
+  `npm run typecheck`; `npm run lint`; `npm run test:unit` (301 passed files,
+  1417 passed tests); `npm run verify:enterprise-production-config` (58 passed,
+  0 failed); `node --import tsx server/db/verifyEnterpriseDatabase.ts` (39
+  passed, 1 skipped live DB, 0 failed); `git diff --check`. `npm audit
+  --audit-level=moderate` was attempted but could not resolve
+  `registry.npmjs.org` from the sandboxed network.
+- 2026-06-19: Extended H4 non-snapshot response redaction into AI credential
+  route DTOs and enterprise route error handling. AI provider credential list
+  and upsert route responses now sanitize repository results again at the API
+  boundary, so raw vault refs, `secretHash`, and arbitrary secret-bearing
+  metadata cannot leave the route even if a repository mock or future adapter
+  returns them. `sendRouteError` now redacts known route error messages,
+  unexpected non-production error responses, and structured unexpected error
+  logs before console output, covering common Bearer/JWT/OpenAI key/vault
+  reference/hash/database URL/assignment patterns while keeping request IDs and
+  coarse diagnostics. The enterprise database completion gate now pins these
+  hooks and negative leakage tests. Focused verification:
+  `npm exec vitest run server/api/enterpriseRouteUtils.test.ts server/api/enterpriseAiRoutes.test.ts server/ai/aiJobRepository.test.ts`
+  (3 passed files, 26 passed tests).
+- 2026-06-19: Extended H4 response redaction into frontend contracts. Shared
+  AI credential response DTOs now distinguish safe credential responses from
+  internal/upsert credential records that may carry `secretHash`, the AI
+  Operations screen stores provider credentials as the safe response DTO, and
+  Security Settings no longer renders IdP webhook secret previews, only
+  configured/not-configured state. The Security Settings UI contract now has a
+  forbidden-token check for `latestDirectoryJob.webhookSecretPreview`, and the
+  enterprise database completion gate pins the safe DTO/client/UI contracts.
+  Verification: `npm run typecheck`; `npm run verify:enterprise-security-settings-ui`
+  (12 passed, 0 failed); `npm run verify:enterprise-database-completion`
+  (408 passed, 0 failed, latest migration 083); `npm exec vitest run
+  server/api/enterpriseRouteUtils.test.ts server/api/enterpriseAiRoutes.test.ts
+  server/ai/aiJobRepository.test.ts` (3 passed files, 26 passed tests);
+  `npm run lint`; `npm run test:unit` (301 passed files, 1423 passed tests);
+  `npm run verify:enterprise-production-config` (58 passed, 0 failed);
+  `node --import tsx server/db/verifyEnterpriseDatabase.ts` (39 passed, 1
+  skipped live DB, 0 failed); `git diff --check`. `npm audit
+  --audit-level=moderate` was attempted but could not resolve
+  `registry.npmjs.org` from the sandboxed network.
+- 2026-06-20: Closed the remaining in-process H4 response-redaction gap for
+  snapshot-bearing helpers by replacing snapshot-only redaction with recursive
+  sensitive response sanitization. `sanitizeEnterpriseSnapshotSecrets` now
+  strips generic secret/token/password/private-key/API-key/credential fields
+  across the full snapshot object while preserving configured/status/type
+  indicators, blanks normalized/raw SSO claim maps, and keeps IdP directory sync
+  jobs on their explicit allow-list. `sanitizeEnterpriseSnapshotReferences`
+  now applies the same policy to nested route result DTOs outside `snapshot`
+  keys, including provider credential containers and cyclic payload references.
+  The database completion contract now pins sanitized `sampleUsers` handling and
+  forbids the previous raw passthrough token.
+  Focused verification through Context Mode: `npm test --
+  server/enterprise/enterpriseSnapshotScope.test.ts
+  server/api/enterpriseRouteUtils.test.ts` (2 passed files, 17 passed tests);
+  `npm run typecheck`; `npm run verify:enterprise-security-baseline`;
+  `npm run verify:enterprise-secops-provenance`;
+  `npm run verify:enterprise-continuity-ledger`; `npm run verify:enterprise-db`;
+  `npm run verify:enterprise` (320 passed files, 1828 passed tests,
+  production readiness `ok:true`, database promotion `not-eligible` pending live
+  PostgreSQL evidence); `git diff --check`.
+- 2026-06-19: Tightened H1 generated-resource PostgreSQL read authority.
+  Generated resource hydration now derives top-level `title`, `gradeLevel`,
+  `subject`, `resourceType`, `createdAt`, and the matching structured input
+  `gradeLevel`/`subject`/`resourceType` fields from PostgreSQL columns and
+  timestamp authority instead of letting the row's JSON content payload override
+  them. Added resource subject/type authority helpers that fail closed on
+  malformed or legacy JSON values, plus static regression coverage proving the
+  old content/input fallback strings do not return. The enterprise database
+  completion gate now pins these helper hooks, authority error messages, and
+  negative tests. Focused verification: `npm exec vitest run
+  server/enterprise/enterprisePostgresReadModels.test.ts
+  server/db/verifyEnterpriseDatabase.test.ts` (2 passed files, 132 passed
+  tests); `npm run typecheck`; `npm run verify:enterprise-database-completion`
+  (408 passed, 0 failed, latest migration 083). Broader verification:
+  `npm run lint`; `npm run test:unit` (301 passed files, 1427 passed tests);
+  `npm run verify:enterprise-production-config` (58 passed, 0 failed);
+  `node --import tsx server/db/verifyEnterpriseDatabase.ts` (39 passed, 1
+  skipped live DB, 0 failed); `git diff --check`. `npm audit
+  --audit-level=moderate` was attempted but could not resolve
+  `registry.npmjs.org` from the sandboxed network.
+- 2026-06-19: Tightened H1 PostgreSQL session user identity authority.
+  Session hydration and the attached non-enumerable runtime session authority
+  now derive `userId` from the joined PostgreSQL user external key or user UUID,
+  require PostgreSQL `user_name`, and never fall back to session metadata for
+  user id/name/email. Broken or missing session-user joins now fail closed
+  instead of rendering as `Unknown user` or silently reusing stale JSON metadata.
+  The enterprise database completion gate pins the helper, SQL projection,
+  mapper usage, authority errors, and negative static test. The security
+  baseline verifier review-date contract was also advanced to the current
+  ledger date so the continuity gate tracks the updated baseline. Verification:
+  `npm exec vitest run server/enterprise/enterprisePostgresReadModels.test.ts`
+  (1 passed file, 135 passed tests); `npm run typecheck`;
+  `npm run verify:enterprise-database-completion` (408 passed, 0 failed);
+  `npm run verify:enterprise-security-baseline` (65 passed, 0 failed);
+  `npm run verify:enterprise-continuity-ledger` (6 passed, 0 failed);
+  `npm run lint`; `npm run test:unit` (301 passed files, 1431 passed tests);
+  `npm run verify:enterprise-production-config` (58 passed, 0 failed);
+  `node --import tsx server/db/verifyEnterpriseDatabase.ts` (39 passed, 1
+  skipped live DB, 0 failed); `git diff --check`. `npm audit
+  --audit-level=moderate` was attempted but could not resolve
+  `registry.npmjs.org` from the sandboxed network.
+- 2026-06-19: Tightened H1 PostgreSQL invitation inviter identity authority.
+  Invitation hydration now derives `invitedById` from the joined PostgreSQL
+  inviter external key or user UUID, derives `invitedByName` from the joined
+  PostgreSQL user name, and never falls back to invitation metadata or `Unknown
+  user`. Missing inviter joins now fail closed so access-control/audit screens
+  cannot hide broken actor provenance. The enterprise database completion gate
+  pins the helper, SQL projection, mapper usage, authority errors, and negative
+  static test. Verification: `npm exec vitest run
+  server/enterprise/enterprisePostgresReadModels.test.ts` (1 passed file, 140
+  passed tests); `npm run typecheck`; `npm run verify:enterprise-database-completion`
+  (408 passed, 0 failed). Broader verification: `npm run lint`;
+  `npm run test:unit` (301 passed files, 1436 passed tests);
+  `npm run verify:enterprise-production-config` (58 passed, 0 failed);
+  `npm run verify:enterprise-security-baseline` (65 passed, 0 failed);
+  `npm run verify:enterprise-continuity-ledger` (6 passed, 0 failed);
+  `node --import tsx server/db/verifyEnterpriseDatabase.ts` (39 passed, 1
+  skipped live DB, 0 failed); `git diff --check`. `npm audit
+  --audit-level=moderate` was attempted but could not resolve
+  `registry.npmjs.org` from the sandboxed network.
+- 2026-06-19: Tightened H1 PostgreSQL classroom teacher identity authority.
+  Classroom hydration now derives `teacherId` from the joined PostgreSQL teacher
+  external key or user UUID and no longer renders classrooms with an empty
+  teacher id when `teacher_user_id` is missing or the join cannot resolve. This
+  makes roster/learning analytics fail closed instead of hiding broken
+  teacher-classroom provenance. The enterprise database completion gate pins the
+  helper, SQL projection, mapper usage, authority error, and negative static
+  test. Verification: `npm exec vitest run
+  server/enterprise/enterprisePostgresReadModels.test.ts` (1 passed file, 144
+  passed tests); `npm run typecheck`; `npm run verify:enterprise-database-completion`
+  (408 passed, 0 failed). Broader verification: `npm run lint`;
+  `npm run test:unit` (301 passed files, 1440 passed tests);
+  `npm run verify:enterprise-production-config` (58 passed, 0 failed);
+  `npm run verify:enterprise-security-baseline` (65 passed, 0 failed);
+  `npm run verify:enterprise-continuity-ledger` (6 passed, 0 failed);
+  `node --import tsx server/db/verifyEnterpriseDatabase.ts` (39 passed, 1
+  skipped live DB, 0 failed); `git diff --check`. `npm audit
+  --audit-level=moderate` was attempted but could not resolve
+  `registry.npmjs.org` from the sandboxed network.
+- 2026-06-19: Tightened H1 PostgreSQL access-review reviewer identity
+  authority. Access-review hydration now derives `reviewerId` from the joined
+  PostgreSQL reviewer external key or user UUID and no longer renders reviews
+  with an empty reviewer id when `reviewer_user_id` is missing or the join
+  cannot resolve. This preserves reviewer provenance for access-control and
+  audit workflows. The enterprise database completion gate pins the helper, SQL
+  projection, mapper usage, authority error, and negative static test.
+  Verification: `npm exec vitest run
+  server/enterprise/enterprisePostgresReadModels.test.ts` (1 passed file, 148
+  passed tests); `npm run typecheck`; `npm run verify:enterprise-database-completion`
+  (408 passed, 0 failed). Broader verification: `npm run lint`;
+  `npm run test:unit` (301 passed files, 1444 passed tests);
+  `npm run verify:enterprise-production-config` (58 passed, 0 failed);
+  `npm run verify:enterprise-security-baseline` (65 passed, 0 failed);
+  `npm run verify:enterprise-continuity-ledger` (6 passed, 0 failed);
+  `node --import tsx server/db/verifyEnterpriseDatabase.ts` (39 passed, 1
+  skipped live DB, 0 failed); `git diff --check`. `npm audit
+  --audit-level=moderate` was attempted but could not resolve
+  `registry.npmjs.org` from the sandboxed network.
+- 2026-06-19: Tightened H1 generated-resource PostgreSQL identity authority.
+  Generated-resource hydration now derives `id` from the PostgreSQL
+  `external_key` or database UUID and no longer falls back to `content.id` from
+  the stored JSON payload. This prevents stale resource content JSON from
+  changing the read-model identity when PostgreSQL is the source of record. The
+  enterprise database completion gate pins the source contract and negative
+  static test. Verification: `npm exec vitest run
+  server/enterprise/enterprisePostgresReadModels.test.ts` (1 passed file, 148
+  passed tests); `npm run typecheck`; `npm run verify:enterprise-database-completion`
+  (408 passed, 0 failed). Broader verification: `npm run lint`; `npm run
+  test:unit` (301 passed files, 1444 passed tests); `npm run
+  verify:enterprise-production-config` (58 passed, 0 failed); `npm run
+  verify:enterprise-security-baseline` (65 passed, 0 failed); `npm run
+  verify:enterprise-continuity-ledger` (6 passed, 0 failed); `node --import tsx
+  server/db/verifyEnterpriseDatabase.ts` (39 passed, 1 skipped live DB, 0
+  failed); `git diff --check`. `npm audit --audit-level=moderate` was attempted
+  but could not resolve `registry.npmjs.org` from the sandboxed network.
+- 2026-06-19: Tightened H1 PostgreSQL audit actor identity authority. Audit-log
+  hydration now selects `audit.actor_user_id`, derives actor id/name from the
+  joined PostgreSQL user when an actor FK exists, and preserves only explicit
+  system audit rows as `system`/`System` when no actor FK exists. Normal audit
+  mapping no longer falls back to metadata `legacyActorId` or silently labels a
+  broken actor join as `System`; a later H1 slice fully removed legacy audit DTO
+  hydration from PostgreSQL read models. The enterprise database completion gate
+  pins the helper, SQL projection, mapper usage, authority errors, and negative
+  static test. Verification: `npm exec vitest run
+  server/enterprise/enterprisePostgresReadModels.test.ts` (1 passed file, 153
+  passed tests); `npm run typecheck`; `npm run verify:enterprise-database-completion`
+  (408 passed, 0 failed). Broader verification: `npm run lint`; `npm run
+  test:unit` (301 passed files, 1449 passed tests); `npm run
+  verify:enterprise-production-config` (58 passed, 0 failed); `npm run
+  verify:enterprise-security-baseline` (65 passed, 0 failed); `npm run
+  verify:enterprise-continuity-ledger` (6 passed, 0 failed); `node --import tsx
+  server/db/verifyEnterpriseDatabase.ts` (39 passed, 1 skipped live DB, 0
+  failed); `git diff --check`. `npm audit --audit-level=moderate` was attempted
+  but could not resolve `registry.npmjs.org` from the sandboxed network.
+- 2026-06-19: Tightened H1 PostgreSQL policy-decision actor identity authority.
+  Policy decision hydration now selects `decisions.actor_user_id`, derives actor
+  id/name only from the joined PostgreSQL user external key or UUID plus user
+  name, and no longer falls back to `legacyDecision.actorId`,
+  `context.actorName`, or `legacyDecision.actorName`. Policy decision IDs also
+  use PostgreSQL `external_key` or database UUID instead of legacy JSON context.
+  This keeps approval/security policy evidence from being backfilled by stale
+  JSON actor payloads when PostgreSQL is the source of record. The enterprise
+  database completion gate pins the helper, SQL projection, mapper usage,
+  authority errors, and negative static tests. Verification: `npm exec vitest
+  run server/enterprise/enterprisePostgresReadModels.test.ts` (1 passed file,
+  157 passed tests); `npm run typecheck`; `npm run
+  verify:enterprise-database-completion` (408 passed, 0 failed). Broader
+  verification: `npm run lint`; `npm run test:unit` (301 passed files, 1453
+  passed tests); `npm run verify:enterprise-production-config` (58 passed, 0
+  failed); `npm run verify:enterprise-security-baseline` (65 passed, 0 failed);
+  `npm run verify:enterprise-continuity-ledger` (6 passed, 0 failed); `node
+  --import tsx server/db/verifyEnterpriseDatabase.ts` (39 passed, 1 skipped live
+  DB, 0 failed); `git diff --check`. `npm audit --audit-level=moderate` was
+  attempted but could not resolve `registry.npmjs.org` from the sandboxed
+  network.
+- 2026-06-19: Tightened H1 PostgreSQL AI safety requester authority. AI safety
+  evaluation hydration now selects `jobs.requested_by_user_id`, derives optional
+  `generatedById`/`generatedByName` only from the joined PostgreSQL requester
+  external key or UUID plus user name, and no longer falls back to
+  `output.generatedById`/`output.generatedByName`. AI safety evaluation IDs now
+  use PostgreSQL `external_key` or database UUID instead of metadata/external
+  request fallback. This prevents stale AI output JSON from rewriting requester
+  provenance when PostgreSQL is the source of record while still allowing
+  requester-less system jobs to omit the optional generated-by fields. The
+  enterprise database completion gate pins the helper, SQL projection, mapper
+  usage, authority errors, and negative static tests. Verification: `npm exec
+  vitest run server/enterprise/enterprisePostgresReadModels.test.ts` (1 passed
+  file, 161 passed tests); `npm run typecheck`; `npm run
+  verify:enterprise-database-completion` (408 passed, 0 failed). Broader
+  verification: `npm run lint`; `npm run test:unit` (301 passed files, 1457
+  passed tests after the SSO JWT flaky tamper-test fix below); `npm run
+  verify:enterprise-production-config` (58 passed, 0 failed); `npm run
+  verify:enterprise-security-baseline` (65 passed, 0 failed); `npm run
+  verify:enterprise-continuity-ledger` (6 passed, 0 failed); `node --import tsx
+  server/db/verifyEnterpriseDatabase.ts` (39 passed, 1 skipped live DB, 0
+  failed); `git diff --check`. `npm audit --audit-level=moderate` was attempted
+  but could not resolve `registry.npmjs.org` from the sandboxed network.
+- 2026-06-19: Stabilized the SSO JWT invalid-signature regression. The test now
+  tampers a signed token by decoding the signature, flipping a real signature
+  byte, and re-encoding it instead of changing only a base64url suffix, which
+  could leave decoded bytes unchanged because of padding bits. This keeps the
+  invalid-signature guard deterministic in full-suite runs. Verification:
+  `npm exec vitest run server/enterprise/enterpriseSsoJwt.test.ts` (1 passed
+  file, 6 passed tests); `npm run typecheck`; `npm run test:unit` (301 passed
+  files, 1460 passed tests).
+- 2026-06-19: Tightened H1 PostgreSQL submission student/reviewer name
+  authority. Submission hydration now requires the joined PostgreSQL student
+  name and, when a reviewer exists, the joined PostgreSQL reviewer name; it no
+  longer renders missing students as `Unknown student` or backfills reviewer
+  names from submission feedback JSON. The enterprise database completion gate
+  pins the authority errors, mapper usage, forbidden fallback strings, and
+  negative tests. Verification: `npm exec vitest run
+  server/enterprise/enterprisePostgresReadModels.test.ts` (1 passed file, 164
+  passed tests); `npm run typecheck`; `npm run
+  verify:enterprise-database-completion` (408 passed, 0 failed). Broader
+  verification: `npm run lint`; `npm run test:unit` (301 passed files, 1460
+  passed tests after the SSO JWT byte-level tamper fix); `npm run
+  verify:enterprise-production-config` (58 passed, 0 failed); `npm run
+  verify:enterprise-security-baseline` (65 passed, 0 failed); `npm run
+  verify:enterprise-continuity-ledger` (6 passed, 0 failed); `node --import tsx
+  server/db/verifyEnterpriseDatabase.ts` (39 passed, 1 skipped live DB, 0
+  failed); `git diff --check`. `npm audit --audit-level=moderate` was attempted
+  but could not resolve `registry.npmjs.org` from the sandboxed network.
+- 2026-06-19: Tightened H1 PostgreSQL AI safety resource evidence authority. AI
+  safety evaluation hydration now requires `output.resourceId` and
+  `output.resourceTitle` from the PostgreSQL job output and no longer falls back
+  to job metadata `resourceId`/`resourceTitle`. This keeps stale metadata from
+  masking broken AI evaluation evidence when PostgreSQL is the source of record.
+  The enterprise database completion gate pins the resource authority errors,
+  mapper source tokens, forbidden metadata fallback strings, and negative
+  helper tests. Verification: `npm exec vitest run
+  server/enterprise/enterprisePostgresReadModels.test.ts` (1 passed file, 166
+  passed tests); `npm run typecheck`; `npm run
+  verify:enterprise-database-completion` (408 passed, 0 failed). Broader
+  verification: `npm run lint`; `npm run test:unit` (301 passed files, 1462
+  passed tests); `npm run verify:enterprise-production-config` (58 passed, 0
+  failed); `npm run verify:enterprise-security-baseline` (65 passed, 0 failed);
+  `npm run verify:enterprise-continuity-ledger` (6 passed, 0 failed); `node --import tsx
+  server/db/verifyEnterpriseDatabase.ts` (39 passed, 1 skipped live DB, 0
+  failed); `git diff --check`. `npm audit --audit-level=moderate` was attempted
+  but could not resolve `registry.npmjs.org` from the sandboxed network.
+- 2026-06-19: Tightened H1 PostgreSQL audit-log DTO authority. Audit-log
+  hydration no longer returns `metadata.legacyAuditEntry` as a full
+  `AuditLogEntry`; action, entity, actor, timestamps, metadata, and hash evidence
+  now come through the PostgreSQL audit row mapper. This prevents legacy JSON
+  metadata from bypassing the PostgreSQL actor authority and rewriting audit-log
+  display evidence in Postgres mode. The enterprise database completion gate pins
+  forbidden `legacyAuditEntry` helper/spread/return tokens alongside the existing
+  audit actor authority checks. Verification: `npm exec vitest run
+  server/enterprise/enterprisePostgresReadModels.test.ts` (1 passed file, 166
+  passed tests); `npm run typecheck`; `npm run
+  verify:enterprise-database-completion` (408 passed, 0 failed). Broader
+  verification: `npm run lint`; `npm run test:unit` (301 passed files, 1462
+  passed tests); `npm run verify:enterprise-production-config` (58 passed, 0
+  failed); `npm run verify:enterprise-security-baseline` (65 passed, 0 failed);
+  `npm run verify:enterprise-continuity-ledger` (6 passed, 0 failed); `node --import tsx
+  server/db/verifyEnterpriseDatabase.ts` (39 passed, 1 skipped live DB, 0
+  failed); `git diff --check`. `npm audit --audit-level=moderate` was attempted
+  but could not resolve `registry.npmjs.org` from the sandboxed network.
+- 2026-06-19: Tightened H1 PostgreSQL policy-decision context authority. Policy
+  decision hydration no longer reads `context.legacyDecision` to backfill
+  `requestId`, `entityType`, or `entityId`; request/entity identifiers now come
+  only from PostgreSQL decision context, and `entityType` fails closed when that
+  context authority is missing. The enterprise database completion gate pins the
+  context-only mapper tokens and forbids the legacy decision object/fallback
+  strings. Verification: `npm exec vitest run
+  server/enterprise/enterprisePostgresReadModels.test.ts` (1 passed file, 166
+  passed tests); `npm run typecheck`; `npm run
+  verify:enterprise-database-completion` (408 passed, 0 failed). Broader
+  verification: `npm run lint`; `npm run test:unit` (301 passed files, 1462
+  passed tests); `npm run verify:enterprise-production-config` (58 passed, 0
+  failed); `npm run verify:enterprise-security-baseline` (65 passed, 0 failed);
+  `npm run verify:enterprise-continuity-ledger` (6 passed, 0 failed); `node --import tsx
+  server/db/verifyEnterpriseDatabase.ts` (39 passed, 1 skipped live DB, 0
+  failed); `git diff --check`. `npm audit --audit-level=moderate` was attempted
+  but could not resolve `registry.npmjs.org` from the sandboxed network.
+- 2026-06-19: Tightened H1 PostgreSQL staff email authority. Teacher/staff seat
+  hydration now requires `enterprise_users.email` and no longer falls back to
+  `metadata.originalEmail`; missing staff email authority fails closed instead of
+  showing stale metadata after PostgreSQL cutover. The enterprise database
+  completion gate pins the row-email mapper token and forbids the metadata email
+  fallback. Verification: `npm exec vitest run
+  server/enterprise/enterprisePostgresReadModels.test.ts` (1 passed file, 166
+  passed tests); `npm run typecheck`; `npm run
+  verify:enterprise-database-completion` (408 passed, 0 failed). Broader
+  verification: `npm run lint`; `npm run test:unit` (301 passed files, 1462
+  passed tests); `npm run verify:enterprise-production-config` (58 passed, 0
+  failed); `npm run verify:enterprise-security-baseline` (65 passed, 0 failed);
+  `npm run verify:enterprise-continuity-ledger` (6 passed, 0 failed);
+  `node --import tsx server/db/verifyEnterpriseDatabase.ts` (39 passed, 1
+  skipped live DB, 0 failed); `git diff --check`. `npm audit
+  --audit-level=moderate` was attempted but could not resolve
+  `registry.npmjs.org` from the sandboxed network.
+- 2026-06-19: Added H1 PostgreSQL session external-key authority. Migration
+  `084_enterprise_sessions_external_key_authority.sql` adds a structured
+  `enterprise_sessions.external_key`, backfills it from the legacy metadata only
+  as a one-time migration bridge, and enforces non-empty tenant-unique session
+  external keys. Session import and mirror writes now persist the external key
+  as a column, while session hydration and runtime session authority attachment
+  use `sessions.external_key` instead of `metadata.legacyId`. Verification:
+  `npm exec vitest run server/enterprise/enterprisePostgresReadModels.test.ts
+  server/db/verifyEnterpriseDatabase.test.ts server/db/importEnterpriseState.test.ts`
+  (3 passed files, 171 passed tests); `npm run typecheck`; `npm run
+  verify:enterprise-database-completion` (409 passed, 0 failed). Broader
+  verification: `npm run lint`; `npm run test:unit` (301 passed files, 1462
+  passed tests); `npm run verify:enterprise-production-config` (58 passed, 0
+  failed); `npm run verify:enterprise-security-baseline` (65 passed, 0 failed);
+  `npm run verify:enterprise-continuity-ledger` (6 passed, 0 failed);
+  `node --import tsx server/db/verifyEnterpriseDatabase.ts` (39 passed, 1
+  skipped live DB, 0 failed, latest migration 084); `git diff --check`. `npm
+  audit --audit-level=moderate` was attempted but could not resolve
+  `registry.npmjs.org` from the sandboxed network.
+- 2026-06-19: Added H1 PostgreSQL audit-log external-key authority without
+  mutating historical append-only audit evidence. Migration
+  `085_enterprise_audit_log_external_key_authority.sql` adds nullable structured
+  `enterprise_audit_log.external_key` authority plus a nonblank check and
+  tenant-scoped partial unique index for new audit writes. Audit import and
+  mirror writes now persist the external key as a column, audit hydration uses
+  `audit.external_key` or immutable database UUID, and `metadata.legacyId` can no
+  longer rewrite audit read-model identity. Verification: `npm exec vitest run
+  server/enterprise/enterprisePostgresReadModels.test.ts
+  server/db/verifyEnterpriseDatabase.test.ts server/db/importEnterpriseState.test.ts`
+  (3 passed files, 171 passed tests); `npm run typecheck`; `npm run
+  verify:enterprise-database-completion` (410 passed, 0 failed). Broader
+  verification: `npm run lint`; `npm run test:unit` (301 passed files, 1462
+  passed tests); `npm run verify:enterprise-production-config` (58 passed, 0
+  failed); `npm run verify:enterprise-security-baseline` (65 passed, 0 failed);
+  `npm run verify:enterprise-continuity-ledger` (6 passed, 0 failed);
+  `node --import tsx server/db/verifyEnterpriseDatabase.ts` (39 passed, 1
+  skipped live DB, 0 failed, latest migration 085); `git diff --check`. `npm
+  audit --audit-level=moderate` was attempted but could not resolve
+  `registry.npmjs.org` from the sandboxed network.
+- 2026-06-19: Closed the null-tenant audit visibility gap for H1/M tenant
+  isolation without rewriting historical append-only evidence. Migration
+  `086_tenant_only_audit_log_rls.sql` replaces the old
+  `tenant_id IS NULL OR tenant_id = digentra_current_tenant_id()` audit RLS
+  policy with tenant-only `USING` and `WITH CHECK` predicates. Audit read models
+  now query only `audit.tenant_id = $1`, and import/mirror writes persist audit
+  rows under the active tenant authority instead of trusting optional audit-entry
+  tenant fields. Verification: `npm exec -- vitest run
+  server/enterprise/enterprisePostgresReadModels.test.ts --reporter=dot` (1
+  passed file, 166 passed tests); `npm exec -- vitest run
+  server/db/verifyEnterpriseDatabase.test.ts --reporter=dot` (1 passed file, 1
+  passed test); `npm exec -- vitest run server/db/importEnterpriseState.test.ts
+  --reporter=dot` (1 passed file, 4 passed tests); `npm run typecheck`; `npm run
+  verify:enterprise-database-completion` (411 passed, 0 failed, latest migration
+  086). Broader verification: `npm run lint`; `npm run test:unit` (301 passed
+  files, 1462 passed tests); `npm run verify:enterprise-production-config` (58
+  passed, 0 failed); `npm run verify:enterprise-security-baseline` (65 passed,
+  0 failed); `npm run verify:enterprise-continuity-ledger` (6 passed, 0 failed);
+  `node --import tsx server/db/verifyEnterpriseDatabase.ts` (39 passed, 1
+  skipped live DB, 0 failed, latest migration 086); `git diff --check`. `npm
+  audit --audit-level=moderate` was attempted but could not resolve
+  `registry.npmjs.org` from the sandboxed network.
+- 2026-06-19: Closed M1 app-level rate-limit header spoofing. The Express
+  rate-limit middleware no longer keys buckets from `x-digentra-tenant-id`,
+  `x-digentra-user-id`, `x-digentra-session-id`, or `x-forwarded-for`; it uses
+  the raw network peer plus route scope instead, so identity-header rotation
+  cannot bypass the process-local limiter. Added negative middleware tests for
+  spoofed tenant/user/session/forwarded headers and IPv4-mapped address
+  normalization, strengthened the rate-limit smoke source to send a spoofed
+  third request, and pinned the source/test invariant in the production config
+  contract. Verification: `npm exec -- vitest run
+  server/middleware/rateLimit.test.ts --reporter=dot` (1 passed file, 3 passed
+  tests); `npm exec -- vitest run server/middleware/rateLimit.test.ts
+  server/config/runtimeConfig.test.ts --reporter=dot` (2 passed files, 6 passed
+  tests); `npm run typecheck`; `npm run verify:enterprise-production-config`
+  (59 passed, 0 failed). Broader verification: `npm run
+  verify:enterprise-security-baseline` (65 passed, 0 failed); `npm run
+  verify:enterprise-continuity-ledger` (6 passed, 0 failed); `npm run lint`;
+  `npm run test:unit` (302 passed files, 1465 passed tests); `git diff
+  --check`. `npm run smoke:enterprise-rate-limit` was attempted but the sandbox
+  denied binding `127.0.0.1` with `EPERM`; this needs a non-sandboxed local/CI
+  run for live HTTP evidence. `npm audit --audit-level=moderate` was attempted
+  but could not resolve `registry.npmjs.org` from the sandboxed network.
+- 2026-06-19: Closed M2 DB verification typecheck gap. `db:verify` and
+  `db:verify:live` now run `npm run typecheck` before invoking the database
+  verifier through `node --import tsx`, so migration/readiness checks cannot
+  pass with TypeScript compiler errors hidden by transpile-only execution or the
+  TSX CLI IPC issue previously observed in this workspace. Database completion
+  and promotion evidence contracts now pin the typecheck-first package scripts,
+  and the PostgreSQL foundation doc records the rule. Verification: `npm run
+  db:verify` (typecheck plus 39 passed, 1 skipped live DB, 0 failed); `npm run
+  verify:enterprise-database-completion` (411 passed, 0 failed); `npm run
+  verify:enterprise-db` (readiness 39 passed, 1 skipped live DB, 0 failed;
+  completion 411 passed, 0 failed). `npm run
+  verify:enterprise-database-promotion-evidence` was attempted after the source
+  contract adjustment; source checks pass, but the generated promotion packet
+  remains blocked by missing live DB readiness and stale/provenance-mismatched
+  historical evidence artifacts.
+- 2026-06-19: Closed M3 production file-state fail-open recovery. The
+  file-backed enterprise state store no longer bootstraps a missing JSON state
+  file or restores a backup automatically when running in production with
+  PostgreSQL authority; those paths now fail closed and direct operators toward
+  PostgreSQL authority, explicit import, or reviewed restore workflows. Existing
+  file reads remain supported only when an explicit state file exists for
+  seed/import bridge use. Focused tests cover the missing-file and corrupt-file
+  production failure paths plus the allowed existing-file seed/import bridge.
+  Verification: `npm exec -- vitest run
+  server/enterprise/enterpriseStateStore.test.ts --reporter=dot` (1 passed
+  file, 10 passed tests); `npm run typecheck`; `npm run
+  verify:enterprise-production-config` (production contract pins the
+  source/test invariant).
+- 2026-06-19: Closed M4 full-snapshot import orphan reconciliation. The import
+  pipeline now collects active database IDs from the imported snapshot, revives
+  current-state rows with `deleted_at = NULL`, and soft-deletes
+  snapshot-missing assignments, student submissions, generated resources,
+  templates, and integrations in the same PostgreSQL transaction. Audit logs,
+  AI generation jobs, and policy decisions remain history-preserving ledger
+  streams and are not pruned by snapshot import. Runtime learning and governance
+  mirrors now use the same soft-delete lifecycle instead of hard-deleting
+  submissions/integrations. Migrations `087_import_snapshot_orphan_lifecycle.sql`,
+  `088_import_snapshot_orphan_active_indexes.sql`, and
+  `089_import_snapshot_integration_active_index.sql` add submission/integration
+  `deleted_at` lifecycle authority, timestamp checks, and active partial indexes
+  with one concurrent index per migration. Verification: `npm exec -- vitest run
+  server/db/importEnterpriseState.test.ts --reporter=dot` (1 passed file, 6
+  passed tests); `npm exec -- vitest run
+  server/enterprise/enterprisePostgresReadModels.test.ts --reporter=dot` (1
+  passed file, 166 passed tests); `npm exec -- vitest run
+  server/db/verifyEnterpriseDatabase.test.ts --reporter=dot` (1 passed file, 1
+  passed test); `npm run verify:enterprise-database-completion` (414 passed, 0
+  failed, latest migration 089); `npm run typecheck`.
+  Additional verification: `npm exec -- vitest run
+  server/enterprise/enterprisePostgresLearningWrites.test.ts --reporter=dot` (1
+  passed file, 3 passed tests); `npm exec -- vitest run
+  server/enterprise/enterprisePostgresGovernanceWrites.test.ts --reporter=dot`
+  (1 passed file, 2 passed tests); `npm run db:verify` (typecheck plus 39
+  passed, 1 skipped live DB, 0 failed, latest migration 089). Broader
+  verification: `npm run lint`; `npm run test:unit` (302 passed files, 1471
+  passed tests); `npm run verify:enterprise-security-baseline` (65 passed, 0
+  failed); `npm run verify:enterprise-continuity-ledger` (6 passed, 0 failed);
+  `git diff --check`. `npm audit --audit-level=moderate` was attempted but
+  could not resolve `registry.npmjs.org` from the sandboxed network.
+- 2026-06-19: Closed M5 explicit PostgreSQL projection client authority. Nested
+  identity, governance, learning, operational, generated-resource, and
+  full-snapshot import projection helpers now accept and use the active
+  PostgreSQL `PoolClient` instead of relying on implicit transaction reuse. The
+  full-snapshot import keeps identity and operational projections inside the
+  same import transaction, governance and operational mirrors pass their active
+  client through nested projections, and learning mirrors pass the same client
+  through identity, learning, governance, and operational syncs. Policy
+  decisions remain history-preserving ledger rows rather than snapshot-pruned
+  current-state records. Focused verification: `npm exec -- vitest run
+  server/db/importEnterpriseState.test.ts
+  server/enterprise/enterprisePostgresGovernanceWrites.test.ts
+  server/enterprise/enterprisePostgresLearningWrites.test.ts
+  server/enterprise/enterprisePostgresOperationalRecords.test.ts
+  --reporter=dot` (4 passed files, 28 passed tests); `npm exec -- vitest run
+  server/db/verifyEnterpriseDatabase.test.ts --reporter=dot` (1 passed file, 1
+  passed test); `npm run verify:enterprise-database-completion` (415 passed, 0
+  failed, latest migration 089). Broader verification: `npm run typecheck`;
+  `npm run lint`; `npm run test:unit` (302 passed files, 1475 passed tests);
+  `npm run db:verify` (typecheck plus 39 passed, 1 skipped live DB, 0 failed,
+  latest migration 089); `npm run verify:enterprise-security-baseline` (65
+  passed, 0 failed); `npm run verify:enterprise-continuity-ledger` (6 passed, 0
+  failed); `git diff --check`. `npm audit --audit-level=moderate` was attempted
+  but could not resolve `registry.npmjs.org` from the sandboxed network, and npm
+  also could not write logs under `/home/developer/.npm/_logs`.
+- 2026-06-19: Closed M6 Cloudflare edge rate-limit/WAF production contract. Added
+  `cloudflare/enterprise-security-policy.json` as the machine-readable
+  Cloudflare WAF, API Shield, bot protection, and edge rate-limit policy with
+  required route classes for health, static web, enterprise reads, enterprise
+  mutations, AI/media, webhooks, and admin/export flows. Worker production
+  routing now requires `EDGE_SECURITY_POLICY_ID` and emits
+  `X-Digentra-Edge-Security-Policy` to both client responses and origin
+  requests. Runtime production config now fails closed for
+  `DEPLOYMENT_TARGET=cloudflare` unless `REQUIRE_CLOUDFLARE_WAF_RATE_LIMITS=true`
+  is set, so the process-local Express limiter cannot be mistaken for the
+  primary multi-instance control. Focused verification: `npm exec -- vitest run
+  cloudflare/edge-router.test.ts server/config/runtimeConfig.test.ts
+  server/middleware/rateLimit.test.ts --reporter=dot` (3 passed files, 13 passed
+  tests); `npm run smoke:cloudflare-edge-preview` (5 passed, 0 failed);
+  `npm run verify:cloudflare-deployment` (6 passed, 0 failed);
+  `npm run verify:enterprise-production-config` (61 passed, 0 failed);
+  `npm run verify:enterprise-security-baseline` (65 passed, 0 failed). The
+  smoke command was also moved from the `tsx` CLI to `node --import tsx` to avoid
+  sandbox/CI IPC pipe failures. Broader verification: `npm run typecheck`;
+  `npm run lint`; `npm run test:unit` (302 passed files, 1477 passed tests);
+  `npm run verify:enterprise-database-completion` (415 passed, 0 failed, latest
+  migration 089); `npm run verify:enterprise-continuity-ledger` (6 passed, 0
+  failed); `git diff --check`. `npm audit --audit-level=moderate` was attempted
+  but could not resolve `registry.npmjs.org` from the sandboxed network, and npm
+  also could not write logs under `/home/developer/.npm/_logs`.
+- 2026-06-19: Closed M7 offline supply-chain lockfile integrity policy. The
+  SecOps provenance gate now inspects `package-lock.json` locally and fails
+  closed when any package lacks SRI integrity, lacks a resolved registry tarball,
+  uses a non-registry tarball, is bundled, or when direct dependencies use
+  `file:`, `link:`, Git, GitHub, or HTTP(S) specs. Install scripts are allowed
+  only for reviewed native/tooling packages pinned by package path and version:
+  `esbuild@0.28.1`, `fsevents@2.3.3`,
+  `playwright/node_modules/fsevents@2.3.2`, and
+  `unrs-resolver@1.12.2`. `npm audit` remains the live vulnerability gate, but
+  dependency tamper/provenance drift now has a network-free control. Focused
+  verification: `npm run verify:enterprise-secops-provenance` (16 passed, 0
+  failed). Broader verification: `npm run typecheck`; `npm run lint`;
+  `npm run test:unit` (302 passed files, 1477 passed tests);
+  `npm run verify:enterprise-security-baseline` (65 passed, 0 failed);
+  `npm run verify:enterprise-continuity-ledger` (6 passed, 0 failed);
+  `git diff --check`. `npm audit --audit-level=moderate` was attempted but
+  could not resolve `registry.npmjs.org` from the sandboxed network, and npm
+  also could not write logs under `/home/developer/.npm/_logs`.
+- 2026-06-19: Advanced H7 protected-route coverage from static-only evidence to
+  static plus runtime boundary proof. `verify:enterprise-route-auth` now fails
+  closed if no protected routes are discovered, and
+  `server/api/enterpriseRouteAuthCoverage.test.ts` covers checked-in route
+  counts plus negative fixtures for missing gates, role-only gates, seed
+  fallbacks, and webhook tenant scope. Added
+  `smoke:enterprise-route-auth-boundary`, which starts the API with strict
+  tenant/session/signed-proof requirements and proves protected snapshot,
+  mutation, and resource-generation routes reject missing credentials before
+  business work, fal.ai webhooks require tenant scope, valid signed proofs pass,
+  and conflicting actor headers fail closed. Production readiness and security
+  baseline gates now require both the static verifier and runtime smoke.
+  Focused verification: `npm run verify:enterprise-route-auth` (138 protected
+  routes; 133 permission, 3 auth-context, 2 signed-webhook); `npm exec -- vitest
+  run server/api/enterpriseRouteAuthCoverage.test.ts --reporter=dot` (1 passed
+  file, 4 passed tests); `npm run smoke:enterprise-route-auth-boundary`
+  (expected 401/400 denials and 200 signed-proof success). Broader verification:
+  `npm run verify:enterprise-security-baseline` (67 passed, 0 failed);
+  `npm run typecheck`; `npm run lint`; `npm run test:unit` (303 passed files,
+  1481 passed tests); `npm run verify:enterprise-continuity-ledger` (6 passed,
+  0 failed); `npm run verify:enterprise-production-config` (61 passed, 0
+  failed); `npm run verify:enterprise-database-completion` (415 passed, 0
+  failed, latest migration 089); `git diff --check`. Requested Supertest
+  installation was attempted with
+  `npm install --save-dev supertest --cache /private/tmp/digentra-npm-install-cache`,
+  but npm could not resolve `registry.npmjs.org`; no package or lockfile entry
+  was added because the dependency's SRI/resolved tarball evidence could not be
+  verified. `npm audit --audit-level=moderate --cache
+  /private/tmp/digentra-npm-audit-cache` was also attempted but could not
+  resolve `registry.npmjs.org` from the sandboxed network.
+- 2026-06-19: Advanced C1/H7 SSO live IdP/JWKS evidence from documentation-only
+  cutover intent to a release-gated contract. Added
+  `verify:enterprise-sso-live-evidence` for static package/readiness/config/docs
+  coverage and `verify:enterprise-sso-live-evidence:env` for current production
+  environments with a short-lived live IdP JWT. The current-env verifier checks
+  issuer, audience, algorithm, signature, expiry, tenant claim, ordered
+  `iat`/`exp`, and max evidence-token lifetime against the configured JWKS or
+  PEM authority, then writes only issuer/audience/expiry/tenant/subject-hash
+  evidence so the raw token is never written. Production config now requires
+  `REQUIRE_ENTERPRISE_SSO_LIVE_EVIDENCE`, live evidence tenant id, and the
+  short-lived token secret in production examples/current-env checks; production
+  readiness and security baseline gates require the new evidence contract.
+  Focused verification: `npm run verify:enterprise-sso-live-evidence` (7
+  passed, 0 failed); `npm exec -- vitest run
+  server/enterprise/enterpriseSsoLiveEvidenceContract.test.ts
+  server/enterprise/enterpriseSsoJwt.test.ts --reporter=dot` (2 passed files,
+  10 passed tests); `npm run verify:enterprise-production-config` (63 passed, 0
+  failed); `npm run verify:enterprise-security-baseline` (70 passed, 0 failed).
+  Broader verification so far: `npm run typecheck`; `npm run lint`;
+  `npm run test:unit` (304 passed files, 1485 passed tests). Requested
+  Supertest installation was retried with
+  `npm install --save-dev supertest @types/supertest --cache
+  /private/tmp/digentra-npm-install-cache`, but npm could not resolve
+  `registry.npmjs.org`; no package, lockfile, or `node_modules` entry was added
+  because the dependency's SRI/resolved tarball evidence could not be verified.
+- 2026-06-19: Stabilized local enterprise readiness evidence after adding the
+  SSO live-evidence gate. Generated the enterprise API contract so
+  `docs/openapi/enterprise-api.openapi.json`, `docs/enterprise-api-coverage.md`,
+  and the checked-in client contract match the current 141 enterprise endpoints.
+  Updated object-authorization static checks to track the current
+  validation-first variable names while preserving the baseline/live tenant
+  reauthorization invariant. Updated the data-governance smoke legal-hold
+  request to send an explicit allow-listed tenant security-policy payload that
+  satisfies the stricter `allowStudentSelfAccess` schema. Because the local
+  sandbox rejects socket smoke when `smoke:enterprise` is nested inside another
+  npm script, `npm run smoke:enterprise` now remains the top-level runtime
+  evidence producer and production readiness validates the fresh
+  `work/enterprise-readiness-report.json` report for `ok: true`, at least 45
+  gates, zero failed gates, and a 15-minute freshness window. Local
+  `verify:enterprise` remains required for unit/static/readiness gates and
+  skips live database promotion evidence; `verify:enterprise:postgres` remains
+  the release-promotion path for real PostgreSQL evidence. Verification:
+  `npm run verify:enterprise-api-contract` (141 endpoints, 137 client
+  references, 0 missing/unknown); `npm run verify:enterprise-object-auth` (31
+  passed, 0 failed); `npm run smoke:enterprise-data`; `npm run
+  smoke:enterprise` (45 passed, 0 failed); `npm run verify:enterprise`
+  (304 unit files, 1485 tests, production readiness ok with fresh smoke evidence,
+  audit and database promotion evidence skipped for local/no-registry/no-live-DB
+  mode); `npm run verify:enterprise-security-baseline`; `node
+  scripts/verify/enterprise-production-readiness.mjs`; `git diff --check`.
+  `npm audit --audit-level=moderate --cache /private/tmp/digentra-npm-audit-cache`
+  was attempted but could not resolve `registry.npmjs.org`.
+- 2026-06-19: Extended H2 fail-closed validation into approval submission and
+  status mutation workflows. Added `enterpriseApprovalValidation.ts` with strict
+  approval request/status schemas, safe identifier/text checks, bounded
+  risk/template fields, strict generated-resource top-level parsing, datetime
+  resource creation validation, and template-version approval requirements.
+  `runApprovalSubmissionWorkflow` and `runApprovalStatusUpdateWorkflow` now
+  validate before `loadState`, policy, audit, tenant reauthorization, or state
+  mutation work. Negative unit tests prove malformed submission/status payloads
+  fail before state access, and `verify:enterprise-database-completion` now pins
+  the validator, workflow ordering, and regression tests.
+- 2026-06-19: Extended H2 fail-closed validation into template domain
+  mutations. Added `enterpriseTemplateValidation.ts` with strict schemas for
+  template publication, version creation, rollback, governance updates, usage,
+  and template-to-assignment creation. Unsafe identifiers/control characters,
+  unknown client fields, invalid visibility/lifecycle/governance/use-context
+  values, malformed due/review datetimes, invalid LMS sync combinations, and
+  oversized text/tag payloads now fail before state access, policy, tenant
+  checks, audit, LMS readiness, or persistence work. Focused tests prove each
+  workflow rejects malformed input before `loadState`; the database completion
+  gate now pins the validator, workflow ordering, and negative coverage.
+- 2026-06-19: Extended H2 fail-closed validation into curriculum standards,
+  customer-success milestones, and implementation checklist mutations. Added
+  `enterpriseOperationsValidation.ts` with strict safe identifier, subject,
+  status, text/control-character, size, and unknown-field boundaries.
+  `runCurriculumStandardCreationWorkflow`,
+  `runCurriculumStandardUpdateWorkflow`,
+  `runCustomerSuccessMilestoneUpdateWorkflow`, and
+  `runImplementationChecklistItemUpdateWorkflow` now validate before `loadState`,
+  tenant checks, audit/notification work, or persistence. Negative tests prove
+  malformed payloads fail before state access, and the database completion gate
+  pins the validator, workflow ordering, and coverage. Verification:
+  `npm exec -- vitest run server/enterprise/enterpriseCurriculumStandardMutation.test.ts server/enterprise/enterpriseCustomerSuccessMutation.test.ts server/enterprise/enterpriseImplementationChecklistMutation.test.ts --reporter=dot`
+  (3 passed files, 19 passed tests);
+  `npm run verify:enterprise-database-completion` (`ok: true`);
+  `npm run typecheck`; `npm run verify:enterprise-security-baseline` (`ok:
+  true`); `npm run test:unit` (304 passed files, 1497 passed tests); `npm run
+  smoke:enterprise` (45 passed, 0 failed); `npm run verify:enterprise` (304
+  passed unit files, 1497 passed tests, production readiness `ok: true`, local
+  `npm-audit` and database promotion evidence skipped without registry/live DB);
+  `git diff --check`.
+- 2026-06-19: Confirmed user-installed Supertest dependencies
+  (`supertest@7.2.2`, `@types/supertest@7.2.0`) are present in
+  `package.json`, `package-lock.json`, and `node_modules`. Added
+  `enterpriseIdentityAccessRoutes.supertest.test.ts` as the first HTTP-level
+  enterprise route boundary harness for identity/auth routes. It exercises real
+  Express JSON parsing and Supertest request/response assertions for malformed
+  demo-session rejection before repository access and SSO normalized-claims
+  redaction when local socket binding is available. Current Codex sandbox blocks
+  even `127.0.0.1` ephemeral `listen(0)` with `EPERM`, so the test
+  self-detects that condition and skips the HTTP assertions in sandboxed unit
+  runs instead of failing the suite. When the command is approved to run outside
+  the sandbox, the same Supertest assertions execute against a real localhost
+  listener. Verification:
+  `npm ls supertest @types/supertest --depth=0`;
+  `node -e "..."` package resolution check;
+  `npm exec -- vitest run server/api/enterpriseIdentityAccessRoutes.supertest.test.ts --reporter=dot`
+  in sandbox mode (1 passed file, 2 socket-sandbox-skipped test bodies);
+  sandbox-external localhost bind check (`LISTEN_OK`); sandbox-external
+  `npm exec -- vitest run server/api/enterpriseIdentityAccessRoutes.supertest.test.ts --reporter=dot`
+  (1 passed file, 2 passed tests).
+- 2026-06-19: Extended H2 fail-closed validation into operational status
+  mutations. `enterpriseOperationsValidation.ts` now validates roster import
+  issue status updates and admin notification status updates with safe
+  identifiers, allowed terminal statuses, bounded text, control-character
+  rejection, and strict unknown-field rejection. `runRosterImportIssueStatusUpdateWorkflow`
+  and `runAdminNotificationStatusUpdateWorkflow` validate before `loadState`,
+  tenant checks, audit metadata, or persistence. Negative tests prove malformed
+  issue and notification payloads fail before state access, and the database
+  completion gate pins the validator, workflow ordering, and coverage.
+  Verification: `npm exec -- vitest run server/enterprise/enterpriseOperationalStatusMutation.test.ts --reporter=dot`
+  (1 passed file, 8 passed tests); `npm run verify:enterprise-database-completion`
+  (`ok: true`).
+- 2026-06-19: Extended H2 fail-closed validation into IdP directory sync
+  job/event/webhook workflows. `enterpriseIdentityAccessValidation.ts` now
+  validates sync job upserts, manual/scheduled job run requests, retry event
+  identifiers, and signed webhook envelopes with safe identifiers, bounded IdP
+  users/claims, control-character rejection, strict unknown-field rejection,
+  ISO webhook timestamps, and sha256 signature format checks.
+  `runIdentityProviderDirectorySyncJobUpsertWorkflow`,
+  `runIdentityProviderDirectoryEventRetryWorkflow`,
+  `runIdentityProviderDirectorySyncJobWorkflow`, and
+  `runIdentityProviderDirectoryWebhookWorkflow` validate before `loadState`,
+  tenant checks, signature verification, event queue writes, audit metadata, or
+  persistence. Negative tests prove malformed upsert/retry/run/webhook payloads
+  fail before state access, and the database completion gate pins the
+  validators, workflow ordering, and coverage. Verification:
+  `npm exec -- vitest run server/enterprise/enterpriseIdpDirectoryEventLifecycle.test.ts --reporter=dot`
+  (1 passed file, 20 passed tests); `npm run verify:enterprise-database-completion`
+  (`ok: true`); `npm run typecheck`; `npm run verify:enterprise-security-baseline`
+  (`ok: true`); `npm run test:unit` (305 passed files, 1505 passed tests);
+  `npm run verify:enterprise-continuity-ledger` (`ok: true`);
+  `npm run verify:enterprise-webhook-replay` (`ok: true` after updating the
+  replay contract to the validated `request.timestamp` flow);
+  `npm run verify:enterprise` (305 passed unit files, 1505 passed tests,
+  production readiness `ok: true`; `npm-audit` and database promotion evidence
+  remain skipped inside the aggregate local gate); `npm audit --audit-level=high`
+  (sandbox DNS `ENOTFOUND`, then sandbox-external approval returned `found 0
+  vulnerabilities`); `git diff --check`.
+- 2026-06-19: Extended H2 fail-closed validation into launch work-order
+  creation workflows. `enterpriseLaunchWorkOrderValidation.ts` now validates
+  district launch unit actions, launch approval work-order creation, and policy
+  violation work-order creation with safe identifiers, allowed action tokens,
+  bounded notes, control-character rejection, strict unknown-field rejection,
+  and capped violation batches. `runDistrictLaunchUnitActionWorkflow`,
+  `runLaunchApprovalWorkOrderCreationWorkflow`, and
+  `runPolicyViolationWorkOrderCreationWorkflow` validate before `loadState`,
+  tenant checks, audit metadata, notification creation, work-order creation, or
+  persistence. Negative tests prove malformed action, approval, and violation
+  payloads fail before state access, and the database completion gate pins the
+  validators, workflow ordering, and coverage. Verification:
+  `npm exec -- vitest run server/enterprise/enterpriseLaunchWorkOrderFactory.test.ts --reporter=dot`
+  (1 passed file, 17 passed tests); `npm run verify:enterprise-database-completion`
+  (`ok: true`); `npm run typecheck`.
+- 2026-06-19: Extended H2 fail-closed validation into launch work-order update
+  mutations. `enterpriseLaunchWorkOrderValidation.ts` now validates update
+  payloads with safe work-order/user identifiers, allowed status/priority
+  tokens, ISO due dates, bounded notes/owner names, control-character rejection,
+  and strict unknown-field rejection. `runLaunchWorkOrderUpdateWorkflow`
+  validates before `loadState`, tenant checks, scope visibility checks, policy
+  violation resolution, notification/escalation evidence, audit metadata, or
+  persistence. Negative tests prove malformed update payloads fail before state
+  access, and the database completion gate pins the validator, workflow
+  ordering, and coverage. Verification:
+  `npm exec -- vitest run server/enterprise/enterpriseLaunchWorkOrderMutation.test.ts --reporter=dot`
+  (1 passed file, 7 passed tests); `npm run verify:enterprise-database-completion`
+  (`ok: true`); `npm run typecheck`.
+- 2026-06-19: Tightened IdP automation smoke evidence to distinguish malformed
+  webhook signatures from valid-format bad HMAC signatures. The smoke now sends
+  a full-length `sha256=` hex digest with an invalid MAC for the 401
+  authentication rejection path, while malformed signature shapes remain 400
+  validation failures. Verification:
+  `npm run smoke:enterprise-idp-automation` (`ok: true`,
+  `invalidWebhookStatus: 401`); `npm run smoke:enterprise` (`ok: true`, all 45
+  gates passed); `npm run verify:enterprise` (`ok: true`, production readiness
+  passed with `npm-audit` and database promotion evidence still skipped inside
+  the aggregate local gate).
+- 2026-06-19: Extended H2 fail-closed validation into policy violation
+  status/readiness workflows. `enterprisePolicyValidation.ts` now validates
+  policy violation identifiers, status update payloads, and policy readiness
+  hardening payloads with safe identifiers, allowed status transitions, bounded
+  notes, control-character rejection, and strict unknown-field rejection.
+  `runPolicyViolationStatusUpdateWorkflow` and
+  `runPolicyReadinessHardeningWorkflow` validate before `loadState`, tenant
+  checks, policy status mutation rules, work-order creation, child workflow
+  mutation calls, audit metadata, or persistence. Negative tests prove malformed
+  status/readiness payloads fail before state access or child mutations, and the
+  database completion gate pins the validator, workflow ordering, and coverage.
+  Verification:
+  `npm exec -- vitest run server/enterprise/enterprisePolicyViolationWorkflow.test.ts --reporter=dot`
+  (1 passed file, 9 passed tests); `npm run verify:enterprise-database-completion`
+  (`ok: true`); `npm run typecheck`.
+- 2026-06-19: Extended H2 fail-closed validation into enterprise incident
+  create/update workflows. `enterpriseIncidentValidation.ts` now validates
+  incident creation and update payloads with allowed categories, severities,
+  statuses, runbook step statuses, safe identifiers, bounded title/description/
+  impact/evidence/note text, control-character rejection, and strict
+  unknown-field rejection. `runEnterpriseIncidentCreationWorkflow` and
+  `runEnterpriseIncidentUpdateWorkflow` validate before `loadState`, tenant
+  checks, owner resolution, incident/work-order/notification construction,
+  runbook mutation, audit metadata, or persistence. Negative tests prove
+  malformed incident create/update payloads fail before state access or audit
+  writes, and the database completion gate pins the validator, workflow
+  ordering, and coverage. Verification:
+  `npm exec -- vitest run server/enterprise/enterpriseIncidentMutation.test.ts --reporter=dot`
+  (1 passed file, 8 passed tests); `npm run verify:enterprise-database-completion`
+  (`ok: true`); `npm run typecheck`.
+- 2026-06-19: Extended H2 fail-closed validation into auth/session domain
+  workflows. `enterpriseIdentityAccessValidation.ts` now validates demo-session
+  creation, SSO-session creation, and session revocation identifiers with safe
+  identifiers, bounded device names, bounded SSO claim payloads, compact-JWT
+  token shape checks, control-character rejection, and strict unknown-field
+  rejection. `runEnterpriseDemoSessionCreationWorkflow`,
+  `runSsoSessionCreationWorkflow`, and
+  `runEnterpriseSessionRevocationWorkflow` validate before `loadState`, tenant
+  checks, staff-capacity checks, session creation, audit metadata, or
+  persistence. Negative tests prove malformed demo session, SSO session, and
+  session revocation inputs fail before state access, and the database
+  completion gate pins the validators, workflow ordering, and coverage.
+  Verification:
+  `npm exec -- vitest run server/enterprise/enterpriseDemoSession.test.ts server/enterprise/enterpriseSessionRevocation.test.ts server/enterprise/enterpriseSsoSessionPipeline.test.ts --reporter=dot`
+  (3 passed files, 23 passed tests); `npm run verify:enterprise-database-completion`
+  (`ok: true`); `npm run typecheck`; `npm run verify:enterprise-security-baseline`
+  (`ok: true`); `npm run verify:enterprise-continuity-ledger` (`ok: true`);
+  `npm run verify:enterprise` (305 passed unit files, 1516 passed tests,
+  production readiness `ok: true`; `npm-audit` and database promotion evidence
+  remain skipped inside the aggregate local gate); `npm audit --audit-level=high`
+  (`found 0 vulnerabilities`); `git diff --check`.
+- 2026-06-19: Extended H2 fail-closed validation into tenant launch readiness
+  sign-off and activation workflows. `enterpriseLaunchReadinessValidation.ts`
+  now validates owner sign-off and activation payloads with strict unknown-field
+  rejection, boolean acknowledgement enforcement, bounded sign-off notes, and
+  control-character rejection. `runTenantLaunchSignOffWorkflow` and
+  `runTenantLaunchActivationWorkflow` validate before `loadState`, tenant
+  checks, launch evidence packet generation, risk-register evaluation, audit
+  metadata, or persistence. Negative tests prove malformed sign-off and
+  activation inputs fail before state access, and the database completion gate
+  pins the validator, workflow ordering, and coverage. Verification:
+  `npm exec -- vitest run server/enterprise/enterpriseLaunchReadiness.test.ts --reporter=dot`
+  (1 passed file, 9 passed tests); `npm run verify:enterprise-database-completion`
+  (`ok: true`); `npm run typecheck`; `npm run verify:enterprise-security-baseline`
+  (`ok: true`); `npm run verify:enterprise-continuity-ledger` (`ok: true`);
+  `npm run smoke:enterprise` (`ok: true`, all 45 gates passed);
+  `npm run verify:enterprise` (305 passed unit files, 1518 passed tests,
+  production readiness `ok: true`; `npm-audit` and database promotion evidence
+  remain skipped inside the aggregate local gate); `npm audit --audit-level=high`
+  (`found 0 vulnerabilities`); `git diff --check`.
+- 2026-06-19: Extended H2 fail-closed validation into launch readiness
+  hardening orchestration workflows. `enterpriseLaunchReadinessValidation.ts`
+  now validates launch readiness and launch approval hardening payloads with
+  strict unknown-field rejection, boolean flag enforcement, bounded notes, and
+  control-character rejection. `runEnterpriseLaunchReadinessHardening`,
+  `activateLaunchBillingIfNeeded`, and
+  `runEnterpriseLaunchApprovalHardeningWorkflow` validate before `loadState`,
+  prerequisite hardening calls, checklist/approval/billing mutations, tenant
+  activation, owner sign-off, audit evidence reads, or persistence. Negative
+  tests prove malformed readiness and approval hardening inputs fail before
+  state access or child workflow calls. Adoption hardening now passes an
+  allow-listed launch approval DTO instead of spreading adoption-only fields
+  into the strict child boundary, and regression coverage prevents
+  `publishAssignments`, `completeTeacherEnablement`, or `syncAssignmentsToLms`
+  from leaking into launch approval. The database completion gate pins the
+  validator, workflow ordering, child DTO allow-list, and coverage.
+  Verification:
+  `npm exec -- vitest run server/enterprise/enterpriseLaunchReadinessWorkflow.test.ts server/enterprise/enterpriseAdoptionReadinessWorkflow.test.ts --reporter=dot`
+  (2 passed files, 10 passed tests);
+  `npm run verify:enterprise-database-completion` (`ok: true`);
+  `npm run typecheck`; `npm run verify:enterprise-security-baseline`
+  (`ok: true`); `npm run verify:enterprise-continuity-ledger` (`ok: true`);
+  `npm run verify:enterprise` (305 passed unit files, 1520 passed tests,
+  production readiness `ok: true`; local aggregate skipped npm audit and
+  database promotion evidence); `npm audit --audit-level=high`
+  (`found 0 vulnerabilities`); `git diff --check`.
+- 2026-06-19: Tightened H6 production readiness reporting so local file-backed
+  readiness cannot be misread as database promotion approval.
+  `enterprise-production-readiness.mjs` now emits
+  `databasePromotionEligibility`: local/file-backed runs are `not-eligible`,
+  live PostgreSQL prerequisite reports are only `evidence-pending` until the
+  database promotion evidence packet runs, and final approval requires both
+  live PostgreSQL prerequisites and a passed
+  `enterprise-database-promotion-evidence` check. The promotion evidence
+  contract now requires the pre-promotion production report to show live
+  PostgreSQL prerequisites passed and database promotion not yet approved, so a
+  stale or local `ok: true` report cannot enter the promotion packet. Focused
+  regression coverage proves local skip, pending, approved, and failed-packet
+  states, and the database completion gate pins the report invariant and test.
+  Verification:
+  `npm exec -- vitest run server/db/enterpriseProductionReadinessReport.test.ts --reporter=dot`
+  (1 passed file, 4 passed tests);
+  `npm run verify:enterprise-database-completion` (`ok: true`).
+- 2026-06-19: Extended H2 fail-closed validation into compliance policy rule
+  lifecycle updates. `enterprisePolicyValidation.ts` now validates compliance
+  policy rule update payloads with strict unknown-field rejection, safe
+  identifiers, enum-constrained status/effect/severity/approval status, bounded
+  control-character-free change summaries, ISO `effectiveAt` validation, and
+  positive rollback versions. `runCompliancePolicyRuleUpdateWorkflow` validates
+  before `loadState`, tenant checks, organization-unit scope checks, rollback
+  lookup, lifecycle mutation, audit metadata, or persistence. Negative coverage
+  proves malformed policy ids, invalid effects, unsafe timestamps, control
+  characters, unknown tenant injection, and invalid rollback versions fail
+  before state access. The database completion gate pins the validator,
+  workflow ordering, and regression test.
+  Verification:
+  `npm exec -- vitest run server/enterprise/enterpriseCompliancePolicyMutation.test.ts --reporter=dot`
+  (1 passed file, 5 passed tests);
+  `npm run verify:enterprise-database-completion` (`ok: true`);
+  `npm run typecheck`; `npm run verify:enterprise-security-baseline`
+  (`ok: true`); `npm run verify:enterprise-continuity-ledger` (`ok: true`);
+  `npm run smoke:enterprise` (`ok: true`, all 45 gates passed);
+  `npm run verify:enterprise` (306 passed unit files, 1525 passed tests,
+  production readiness `ok: true`; local aggregate skipped npm audit and
+  database promotion evidence); `npm audit --audit-level=high`
+  (`found 0 vulnerabilities`); `git diff --check`.
+- 2026-06-19: Extended H2 fail-closed validation into user deprovisioning.
+  `enterpriseIdentityAccessValidation.ts` now validates deprovision requests
+  with strict unknown-field rejection, safe user identifiers, enum-constrained
+  teacher/student user types, bounded reasons, and control-character rejection.
+  `runEnterpriseUserDeprovisioningWorkflow` validates before `loadState`,
+  tenant checks, live-state reconciliation, session revocation, notification
+  creation, audit metadata, or persistence. Negative coverage proves malformed
+  user ids, invalid user types, unsafe reason text, and unknown tenant injection
+  fail before any state/audit dependency is called. The database completion gate
+  pins the validator, workflow ordering, and regression test.
+  Verification:
+  `npm exec -- vitest run server/enterprise/enterpriseUserDeprovisioning.test.ts --reporter=dot`
+  (1 passed file, 6 passed tests);
+  `npm run verify:enterprise-database-completion` (`ok: true`);
+  `npm run typecheck`; `npm run verify:enterprise-security-baseline`
+  (`ok: true`); `npm run verify:enterprise-continuity-ledger` (`ok: true`);
+  `npm run verify:enterprise` (306 passed unit files, 1526 passed tests,
+  production readiness `ok: true`; local aggregate skipped npm audit and
+  database promotion evidence); `npm audit --audit-level=high`
+  (`found 0 vulnerabilities`).
+- 2026-06-19: Extended H2 fail-closed validation into AI safety readiness
+  hardening. `enterpriseAiSafetyValidation.ts` now validates hardening payloads
+  with strict unknown-field rejection, bounded review notes, and control
+  character rejection. `runEnterpriseAiSafetyReadinessHardeningWorkflow`
+  validates before `loadState`, tenant checks, flagged-evaluation mutation,
+  procurement/trust evidence packet generation, audit metadata, or persistence.
+  Negative coverage proves unsafe review notes and unknown tenant injection fail
+  before state, tenant, audit, or evidence dependencies are called. The database
+  completion gate pins the validator, workflow ordering, and regression test.
+  Verification:
+  `npm exec -- vitest run server/enterprise/enterpriseAiSafety.test.ts --reporter=dot`
+  (1 passed file, 10 passed tests);
+  `npm run verify:enterprise-database-completion` (`ok: true`);
+  `npm run typecheck`; `npm run verify:enterprise-security-baseline`
+  (`ok: true`); `npm run verify:enterprise-continuity-ledger` (`ok: true`);
+  `npm run verify:enterprise` (306 passed unit files, 1527 passed tests,
+  production readiness `ok: true`; local aggregate skipped npm audit and
+  database promotion evidence); `npm audit --audit-level=high`
+  (`found 0 vulnerabilities`).
+- 2026-06-19: Extended H2 fail-closed validation into enterprise report
+  exports. `enterpriseReportValidation.ts` now validates report export payloads
+  with strict unknown-field rejection, allow-listed report types and formats,
+  ISO report periods, and `periodStart <= periodEnd` ordering. The report
+  export workflow validates before state mutation, usage reports, renewal,
+  launch, trust, procurement, risk-remediation evidence builders, audit
+  metadata, or persistence. Negative coverage proves invalid report types,
+  invalid formats, reversed periods, and unknown tenant injection fail before
+  state, audit, or evidence dependencies are called. The database completion
+  gate pins the validator, workflow ordering, and regression test.
+  Verification:
+  `npm exec -- vitest run server/enterprise/enterpriseReportExport.test.ts --reporter=dot`
+  (1 passed file, 6 passed tests);
+  `npm run verify:enterprise-database-completion` (`ok: true`);
+  `npm run typecheck`; `npm run verify:enterprise-security-baseline`
+  (`ok: true`); `npm run verify:enterprise-continuity-ledger` (`ok: true`);
+  `npm run verify:enterprise` (306 passed unit files, 1528 passed tests,
+  production readiness `ok: true`; local aggregate skipped npm audit and
+  database promotion evidence); `npm audit --audit-level=high`
+  (`found 0 vulnerabilities`).
+- 2026-06-19: Extended H2 fail-closed validation into direct assignment LMS
+  sync and LMS sync retry workflows. `enterpriseLearningValidation.ts` now
+  validates LMS sync payloads with strict unknown-field rejection and safe
+  assignment, integration, and run identifiers. `runAssignmentLmsSyncWorkflow`
+  and `runLmsSyncRetryWorkflow` validate before `loadState`, tenant checks,
+  live LMS integration checks, assignment mutation, retry mutation, audit
+  metadata, or persistence. Negative coverage proves unsafe assignment/run and
+  integration ids plus unknown tenant injection fail before state, tenant, or
+  audit dependencies are called. The database completion gate pins the
+  validators, workflow ordering, and regression tests.
+  Verification:
+  `npm exec -- vitest run server/enterprise/enterpriseLmsSync.test.ts --reporter=dot`
+  (1 passed file, 14 passed tests);
+  `npm run verify:enterprise-database-completion` (`ok: true`);
+  `npm run typecheck`; `npm run verify:enterprise-security-baseline`
+  (`ok: true`); `npm run verify:enterprise-continuity-ledger` (`ok: true`);
+  `npm run verify:enterprise` (306 passed unit files, 1530 passed tests,
+  production readiness `ok: true`; local aggregate skipped npm audit and
+  database promotion evidence); `npm audit --audit-level=high`
+  (`found 0 vulnerabilities`).
+- 2026-06-19: Extended H2 fail-closed validation into LMS readiness hardening.
+  `enterpriseLearningValidation.ts` now validates LMS readiness payloads with
+  strict unknown-field rejection, safe integration identifiers, boolean
+  hardening flags, bounded notes, and control-character rejection. Both
+  `runLmsReadinessWorkflow` and
+  `runEnterpriseLmsReadinessHardeningWorkflow` validate before `loadState`,
+  tenant checks, child LMS retry/sync/checklist mutations, readiness audit
+  metadata, trust/procurement evidence generation, or persistence. Negative
+  coverage proves unsafe integration ids, invalid boolean flags, unsafe notes,
+  and unknown tenant injection fail before state, tenant, child workflow, audit,
+  or evidence dependencies are called. The database completion gate pins the
+  validator, workflow ordering, and regression tests.
+  Verification:
+  `npm exec -- vitest run server/enterprise/enterpriseLmsReadinessWorkflow.test.ts --reporter=dot`
+  (1 passed file, 7 passed tests);
+  `npm run verify:enterprise-database-completion` (`ok: true`);
+  `npm run typecheck`; `npm run verify:enterprise-security-baseline`
+  (`ok: true`); `npm run verify:enterprise-continuity-ledger` (`ok: true`);
+  `npm run smoke:enterprise` (`ok: true`, all 45 gates passed);
+  `npm run verify:enterprise` (306 passed unit files, 1532 passed tests,
+  production readiness `ok: true`; local aggregate skipped npm audit and
+  database promotion evidence); `npm audit --audit-level=high`
+  (`found 0 vulnerabilities`).
+- 2026-06-19: Extended H2 fail-closed validation into data governance readiness
+  hardening. `enterpriseDataGovernanceValidation.ts` now validates readiness
+  payloads with strict unknown-field rejection and allow-listed DSR terminal
+  statuses before state access. `runDataGovernanceReadinessHardeningWorkflow`
+  validates before `loadState`, tenant checks, DSR mutation, audit metadata,
+  trust/procurement evidence generation, or persistence. Negative coverage
+  proves invalid terminal status and unknown tenant injection fail before state,
+  tenant, audit, or evidence dependencies are called. The database completion
+  gate pins the validator, workflow ordering, and regression test.
+  Verification:
+  `npm exec -- vitest run server/enterprise/enterpriseDataGovernanceReadiness.test.ts --reporter=dot`
+  (1 passed file, 4 passed tests);
+  `npm run verify:enterprise-database-completion` (`ok: true`);
+  `npm run typecheck`; `npm run verify:enterprise-security-baseline`
+  (`ok: true`); `npm run verify:enterprise-continuity-ledger` (`ok: true`);
+  `npm run verify:enterprise` (306 passed unit files, 1533 passed tests,
+  production readiness `ok: true`; local aggregate skipped npm audit and
+  database promotion evidence); `npm audit --audit-level=high`
+  (`found 0 vulnerabilities`).
+- 2026-06-19: Extended H2 fail-closed validation into IdP directory readiness
+  hardening. `enterpriseIdentityAccessValidation.ts` now validates IdP
+  readiness payloads with strict unknown-field rejection, allow-listed directory
+  adapters, safe provider/group/org-unit text, and DNS-shaped staff email
+  domains before state access. `runIdpDirectoryReadinessHardeningWorkflow`
+  validates before `loadState`, default hardening user generation, adapter
+  resolution, dry-run/apply sync execution, readiness summaries, procurement
+  evidence, or persistence-adjacent sync work. Negative coverage proves unsafe
+  provider names, invalid adapters, malformed domains, and unknown tenant
+  injection fail before state, adapter, sync, or evidence dependencies are
+  called. The database completion gate pins the validator, workflow ordering,
+  and regression test.
+  Verification:
+  `npm exec -- vitest run server/enterprise/enterpriseIdpDirectoryReadinessWorkflow.test.ts --reporter=dot`
+  (1 passed file, 4 passed tests);
+  `npm run verify:enterprise-database-completion` (`ok: true`);
+  `npm run typecheck`; `npm run verify:enterprise-security-baseline`
+  (`ok: true`); `npm run verify:enterprise-continuity-ledger` (`ok: true`);
+  `npm run verify:enterprise` (306 passed unit files, 1534 passed tests,
+  production readiness `ok: true`; local aggregate skipped npm audit and
+  database promotion evidence); `npm audit --audit-level=high`
+  (`found 0 vulnerabilities`).
+- 2026-06-19: Extended H2 fail-closed validation into risk remediation plan
+  creation. `enterpriseOperationsValidation.ts` now validates remediation
+  payloads with strict unknown-field rejection, safe unique risk identifiers,
+  boolean owner/watch flags, and bounded safe notes before mutation state
+  access. `runRiskRemediationPlanCreationWorkflow` validates before
+  `updateState`, risk-register construction, notification creation, audit
+  metadata, or persistence. Negative coverage proves unsafe risk identifiers,
+  duplicate risk IDs, invalid boolean flags, unsafe notes, and unknown tenant
+  injection fail before state, risk-register, or audit dependencies are called.
+  The database completion gate pins the validator, workflow ordering, and
+  regression test.
+  Verification:
+  `npm exec -- vitest run server/enterprise/enterpriseRiskRemediation.test.ts --reporter=dot`
+  (1 passed file, 9 passed tests);
+  `npm run verify:enterprise-database-completion` (`ok: true`);
+  `npm run typecheck`; `npm run verify:enterprise-security-baseline`
+  (`ok: true`); `npm run verify:enterprise-continuity-ledger` (`ok: true`);
+  `npm run verify:enterprise` (306 passed unit files, 1535 passed tests,
+  production readiness `ok: true`; local aggregate skipped npm audit and
+  database promotion evidence); `npm audit --audit-level=high`
+  (`found 0 vulnerabilities`).
+- 2026-06-19: Extended H2 fail-closed validation into renewal readiness
+  hardening. `enterpriseLaunchReadinessValidation.ts` now validates renewal
+  readiness payloads with strict unknown-field rejection, allow-listed report
+  export formats, safe LMS integration identifiers, boolean hardening flags, and
+  bounded safe notes. `runRenewalReadinessWorkflow` validates the request and
+  direct workflow note before `loadState`, work-order closure,
+  customer-success milestone completion, tenant-health review, report export,
+  child adoption hardening, evidence generation, or persistence-adjacent work.
+  Top-level renewal hardening now passes an explicit allow-listed adoption DTO
+  into the child workflow, preventing renewal-only fields such as report export
+  format and work-order completion flags from crossing the adoption boundary.
+  Negative coverage proves invalid report formats, unsafe LMS integration
+  identifiers, non-boolean flags, unsafe notes, and unknown tenant injection
+  fail before state, child workflow, report, health, update, or evidence
+  dependencies are called; coverage also proves renewal-only fields are not
+  passed to adoption hardening. The database completion gate pins the validator,
+  workflow ordering, child DTO allow-list, and regression tests.
+  Verification:
+  `npm exec -- vitest run server/enterprise/enterpriseRenewalReadinessWorkflow.test.ts --reporter=dot`
+  (1 passed file, 8 passed tests);
+  `npm run verify:enterprise-database-completion` (`ok: true`);
+  `npm run typecheck`; `npm run verify:enterprise-security-baseline`
+  (`ok: true`); `npm run verify:enterprise-continuity-ledger` (`ok: true`);
+  `npm run smoke:enterprise` (`ok: true`, all 45 gates passed);
+  `npm run verify:enterprise` (306 passed unit files, 1538 passed tests,
+  production readiness `ok: true`; local aggregate skipped npm audit and
+  database promotion evidence while reporting file-backed database promotion
+  as `not-eligible`); `npm audit --audit-level=high`
+  (`found 0 vulnerabilities`).
+- 2026-06-19: Extended H2 fail-closed validation into adoption readiness
+  hardening. `enterpriseLaunchReadinessValidation.ts` now validates adoption
+  readiness payloads with strict unknown-field rejection, safe LMS integration
+  identifiers, boolean assignment/LMS/teacher-enablement flags, and bounded safe
+  notes. `runAdoptionReadinessWorkflow` validates the request and direct
+  workflow note before `loadState`, milestone completion, tenant-security
+  updates, assignment preparation/publishing, LMS readiness hardening, or
+  persistence-adjacent work; `runEnterpriseAdoptionReadinessHardeningWorkflow`
+  validates before launch approval, child workflow execution, evidence
+  generation, or final audit-state reads. Negative coverage proves unsafe LMS
+  integration identifiers, non-boolean flags, unsafe notes, and unknown tenant
+  injection fail before state, launch approval, milestone, tenant-security,
+  assignment, LMS, audit, or evidence dependencies are called. The database
+  completion gate pins the validator, workflow ordering, and regression tests.
+  Verification:
+  `npm exec -- vitest run server/enterprise/enterpriseAdoptionReadinessWorkflow.test.ts --reporter=dot`
+  (1 passed file, 6 passed tests);
+  `npm run verify:enterprise-database-completion` (`ok: true`);
+  `npm run typecheck`; `npm run verify:enterprise-security-baseline`
+  (`ok: true`); `npm run verify:enterprise-continuity-ledger` (`ok: true`);
+  `npm run smoke:enterprise` (`ok: true`, all 45 gates passed);
+  `npm run verify:enterprise` (306 passed unit files, 1541 passed tests,
+  production readiness `ok: true`; local aggregate skipped npm audit and
+  database promotion evidence while reporting file-backed database promotion
+  as `not-eligible`); `npm audit --audit-level=high`
+  (`found 0 vulnerabilities`).
+- 2026-06-19: Extended H2 fail-closed validation into launch SLA review and
+  monitor workflows. `enterpriseLaunchWorkOrderValidation.ts` now validates
+  SLA review and monitor payloads with strict unknown-field rejection,
+  bounded SLA thresholds, allow-listed monitor triggers, and bounded safe
+  notes. `runLaunchWorkOrderSlaReviewWorkflow` validates before `loadState`,
+  tenant checks, queue review, audit creation, or state mutation;
+  `runLaunchSlaMonitorWorkflow` validates before `loadState`, tenant checks,
+  child SLA review, digest persistence, audit creation, or state mutation.
+  Negative coverage proves invalid SLA thresholds, unsafe review/monitor notes,
+  invalid monitor triggers, and unknown tenant injection fail before state,
+  tenant, review, audit, or persistence dependencies are called. The database
+  completion gate pins the validators, workflow ordering, and regression tests.
+  Verification:
+  `npm exec -- vitest run server/enterprise/enterpriseLaunchOperations.test.ts --reporter=dot`
+  (1 passed file, 15 passed tests);
+  `npm run verify:enterprise-database-completion` (`ok: true`);
+  `npm run typecheck`; `npm run verify:enterprise-security-baseline`
+  (`ok: true`); `npm run verify:enterprise-continuity-ledger` (`ok: true`);
+  `npm run smoke:enterprise` (`ok: true`, all 45 gates passed);
+  `npm run verify:enterprise` (306 passed unit files, 1543 passed tests,
+  production readiness `ok: true`; local aggregate skipped npm audit and
+  database promotion evidence while reporting file-backed database promotion
+  as `not-eligible`); `npm audit --audit-level=high`
+  (`found 0 vulnerabilities`); `git diff --check`.
+- 2026-06-19: Extended H2 fail-closed validation into AI generation policy
+  preflight. Shared `ResourceInput` validation now rejects unknown fields,
+  unsafe control characters, unsupported enum values, oversized grade/topic
+  text, and out-of-range question counts. `runAiGenerationPolicyPreflightWorkflow`
+  validates resource input before policy decision construction, policy violation
+  creation, audit metadata construction, or `updateState`; the resource
+  generation API route also rejects unsafe input before enterprise snapshot
+  lookup, actor resolution, policy preflight, model calls, or AI safety
+  evaluation. Negative coverage proves unsupported resource types, unsafe
+  topics, and unknown tenant/property injection fail before state or audit work.
+  The database completion gate pins the shared schema, domain validator,
+  workflow ordering, route boundary, and regression tests. Verification:
+  `npm exec -- vitest run server/enterprise/enterpriseAiPolicyPreflight.test.ts server/api/resourceGenerationRoutes.test.ts src/features/resource-generation/validateResourceInput.test.ts --reporter=dot`
+  (3 passed files, 15 passed tests);
+  `npm run verify:enterprise-database-completion` (`ok: true`);
+  `npm run typecheck`; `npm run verify:enterprise-security-baseline`
+  (`ok: true`); `npm run verify:enterprise-continuity-ledger` (`ok: true`);
+  `npm run smoke:enterprise` (`ok: true`, all 45 gates passed);
+  `npm run verify:enterprise` (306 passed unit files, 1546 passed tests,
+  production readiness `ok: true`; local aggregate skipped npm audit and
+  database promotion evidence while reporting file-backed database promotion
+  as `not-eligible`); `npm audit --audit-level=high`
+  (`found 0 vulnerabilities`); `git diff --check`.
+- 2026-06-19: Extended H2 fail-closed validation into AI safety evaluation
+  recording. `enterpriseAiSafetyValidation.ts` now validates generated
+  resources before they can be converted into AI safety evaluation records,
+  including strict unknown-field rejection, safe identifiers, bounded generated
+  text/arrays, valid governance status/risk/model enums, ISO governance and
+  resource timestamps, and shared strict `ResourceInput` validation for the
+  source topic. `createAiSafetyEvaluation` uses the validated resource before
+  evaluation creation, audit metadata construction, or `updateState`. Negative
+  coverage proves unsafe resource titles/topics, path-like evaluation IDs, and
+  unknown tenant/property injection fail before state or audit dependencies are
+  called. The database completion gate pins the validator, workflow ordering,
+  and regression tests. Verification:
+  `npm exec -- vitest run server/enterprise/enterpriseAiSafety.test.ts --reporter=dot`
+  (1 passed file, 11 passed tests);
+  `npm run verify:enterprise-database-completion` (`ok: true`);
+  `npm run typecheck`; `npm run verify:enterprise-security-baseline`
+  (`ok: true`); `npm run verify:enterprise-continuity-ledger` (`ok: true`);
+  `npm run smoke:enterprise` (`ok: true`, all 45 gates passed);
+  `npm run verify:enterprise` (306 passed unit files, 1547 passed tests,
+  production readiness `ok: true`; local aggregate skipped npm audit and
+  database promotion evidence while reporting file-backed database promotion
+  as `not-eligible`); `npm audit --audit-level=high`
+  (`found 0 vulnerabilities`); `git diff --check`.
+- 2026-06-19: Extended H2 fail-closed validation into student assignment read
+  auditing. `enterpriseLearningValidation.ts` now validates student assignment
+  read requests with strict unknown-field rejection and stable safe student
+  identifiers. `runStudentAssignmentsReadWorkflow` validates before `loadState`,
+  tenant checks, policy decision creation, policy authorization, audit creation,
+  or read-audit state mutation. Negative coverage proves path-like and
+  control-character student IDs fail before state, policy, tenant, audit, or
+  persistence dependencies are called. The database completion gate pins the
+  validator, workflow ordering, and regression tests. Verification:
+  `npm exec -- vitest run server/enterprise/enterpriseStudentAssignments.test.ts --reporter=dot`
+  (1 passed file, 5 passed tests);
+  `npm run verify:enterprise-database-completion` (`ok: true`);
+  `npm run typecheck`; `npm run verify:enterprise-security-baseline`
+  (`ok: true`); `npm run verify:enterprise-continuity-ledger` (`ok: true`);
+  `npm run smoke:enterprise` (`ok: true`, all 45 gates passed);
+  `npm run verify:enterprise` (306 passed unit files, 1548 passed tests,
+  production readiness `ok: true`; local aggregate skipped npm audit and
+  database promotion evidence while reporting file-backed database promotion
+  as `not-eligible`); `npm audit --audit-level=high`
+  (`found 0 vulnerabilities`); `git diff --check`.
+- 2026-06-19: Extended H2 fail-closed validation into roster sync job run
+  execution. `enterpriseRosterImport.ts` now validates sync job run requests
+  with strict unknown-field rejection and stable safe job identifiers before
+  `loadState`, tenant checks, import run construction, audit creation, or roster
+  sync persistence. Negative coverage proves path-like and control-character
+  job IDs fail before state, tenant, audit, or persistence dependencies are
+  called. The database completion gate pins the validator, workflow ordering,
+  and regression tests. Verification:
+  `npm exec -- vitest run server/enterprise/enterpriseRosterImport.test.ts --reporter=dot`
+  (1 passed file, 21 passed tests);
+  `npm run verify:enterprise-database-completion` (`ok: true`);
+  `npm run typecheck`; `npm run verify:enterprise-security-baseline`
+  (`ok: true`); `npm run verify:enterprise-continuity-ledger` (`ok: true`);
+  `npm run smoke:enterprise` (`ok: true`, all 45 gates passed);
+  `npm run verify:enterprise` (306 passed unit files, 1549 passed tests,
+  production readiness `ok: true`; local aggregate skipped npm audit and
+  database promotion evidence while reporting file-backed database promotion
+  as `not-eligible`); `npm audit --audit-level=high`
+  (`found 0 vulnerabilities`); `git diff --check`.
+- 2026-06-19: Extended H2 fail-closed validation into plan-limit event
+  recording. `enterprisePlanLimitWorkflow.ts` now validates plan-limit event
+  requests with strict unknown-field rejection, allow-listed capacity metrics
+  and event statuses, bounded safe audit text, bounded integer capacity values,
+  safe organization identifiers, and required organization ids for
+  organization-scoped metrics before state mutation or audit creation. Negative
+  coverage proves unsafe control-character text and path-like organization ids
+  fail before `updateState`, audit creation, or plan-limit persistence, while
+  positive coverage proves valid plan-limit events still write audit evidence.
+  The database completion gate pins the validator, mutation ordering, and
+  regression tests. Verification:
+  `npm exec -- vitest run server/enterprise/enterprisePlanLimitWorkflow.test.ts server/enterprise/enterpriseTenantPlanMutation.test.ts --reporter=dot`
+  (2 passed files, 8 passed tests);
+  `npm run verify:enterprise-database-completion` (`ok: true`);
+  `npm run typecheck`; `npm run verify:enterprise-security-baseline`
+  (`ok: true`); `npm run verify:enterprise-continuity-ledger` (`ok: true`);
+  `npm run smoke:enterprise` (`ok: true`, all 45 gates passed);
+  `npm run verify:enterprise` (307 passed unit files, 1551 passed tests,
+  production readiness `ok: true`; local aggregate skipped npm audit and
+  database promotion evidence while reporting file-backed database promotion
+  as `not-eligible`); `npm audit --audit-level=high`
+  (`found 0 vulnerabilities`); `git diff --check`.
+- 2026-06-19: Extended H2 fail-closed validation into the exported adoption
+  assignment publishing helper. `publishAdoptionReadinessAssignments` now
+  validates adoption readiness request payloads and adoption notes at its own
+  boundary before tenant security policy updates, assignment preparation state
+  writes, adoption audit creation, assignment delivery publishing, or LMS child
+  workflow reachability. This closes the helper-level bypass where top-level
+  adoption readiness validation was present but a direct helper caller could
+  still pass malformed publish payloads into mutation paths. Negative coverage
+  proves unknown tenant/property injection and invalid publish flags fail before
+  state, tenant-policy, audit, or assignment-delivery dependencies are called.
+  The database completion gate pins the helper validation, workflow ordering,
+  and regression tests. Verification:
+  `npm exec -- vitest run server/enterprise/enterpriseAdoptionReadinessWorkflow.test.ts --reporter=dot`
+  (1 passed file, 7 passed tests);
+  `npm run verify:enterprise-database-completion` (`ok: true`);
+  `npm run typecheck`; `npm run verify:enterprise-security-baseline`
+  (`ok: true`); `npm run verify:enterprise-continuity-ledger` (`ok: true`);
+  `npm run smoke:enterprise` (`ok: true`, all 45 gates passed);
+  `npm run verify:enterprise` (307 passed unit files, 1552 passed tests,
+  production readiness `ok: true`; local aggregate skipped npm audit and
+  database promotion evidence while reporting file-backed database promotion
+  as `not-eligible`); `npm audit --audit-level=high`
+  (`found 0 vulnerabilities`); `git diff --check`.
+- 2026-06-19: Extended H2 fail-closed validation into the exported launch
+  prerequisite helper. `hardenLaunchReadinessPrerequisites` now validates and
+  normalizes launch prerequisite notes at its own boundary before SSO, IdP
+  directory, access-review, data-governance, policy, or AI-safety child
+  hardening calls can start. This closes the helper-level bypass where
+  top-level launch readiness validation was present but a direct helper caller
+  could trigger prerequisite side effects before a malformed note was rejected
+  by a downstream child workflow. Negative coverage proves unsafe
+  control-character notes fail before any child hardening dependency is called.
+  The database completion gate pins helper validation, normalized note
+  propagation, and regression tests. Verification:
+  `npm exec -- vitest run server/enterprise/enterpriseLaunchReadinessWorkflow.test.ts --reporter=dot`
+  (1 passed file, 8 passed tests);
+  `npm run verify:enterprise-database-completion` (`ok: true`);
+  `npm run typecheck`; `npm run verify:enterprise-security-baseline`
+  (`ok: true`); `npm run verify:enterprise-continuity-ledger` (`ok: true`);
+  `npm run smoke:enterprise` (`ok: true`, all 45 gates passed);
+  `npm run verify:enterprise` (307 passed unit files, 1553 passed tests,
+  production readiness `ok: true`; local aggregate skipped npm audit and
+  database promotion evidence while reporting file-backed database promotion
+  as `not-eligible`); `npm audit --audit-level=high`
+  (`found 0 vulnerabilities`); `git diff --check`.
+- 2026-06-19: Extended helper-level tenant authorization across launch
+  readiness approval and billing mutations. `approvePendingLaunchApprovals` and
+  `activateLaunchBillingIfNeeded` now assert the actor against the helper
+  snapshot tenant before approval status changes or tenant-plan/billing updates
+  can start. This closes the direct-helper BOLA gap where top-level launch
+  readiness orchestration could provide tenant coverage indirectly but exported
+  helper callers could reach mutation dependencies without proving tenant
+  authority. Negative coverage proves cross-tenant helper calls fail before
+  `setApprovalStatus` or `updateTenantPlan` is called. The database completion
+  gate pins helper dependency contracts, tenant assertions, and regression
+  tests. Verification:
+  `npm exec -- vitest run server/enterprise/enterpriseLaunchReadinessWorkflow.test.ts --reporter=dot`
+  (1 passed file, 10 passed tests);
+  `npm run verify:enterprise-database-completion` (`ok: true`);
+  `npm run typecheck`; `npm run verify:enterprise-security-baseline`
+  (`ok: true`); `npm run verify:enterprise-continuity-ledger` (`ok: true`);
+  `npm run smoke:enterprise` (`ok: true`, all 45 gates passed);
+  `npm run verify:enterprise` (307 passed unit files, 1555 passed tests,
+  production readiness `ok: true`; local aggregate skipped npm audit and
+  database promotion evidence while reporting file-backed database promotion
+  as `not-eligible`); `npm audit --audit-level=high`
+  (`found 0 vulnerabilities`); `git diff --check`.
+- 2026-06-19: Extended helper-level tenant authorization into launch
+  prerequisite hardening. `hardenLaunchReadinessPrerequisites` now validates
+  the helper note, then asserts the actor against the helper snapshot tenant
+  before SSO, IdP directory, access-review, data-governance, policy, or
+  AI-safety child hardening can start. This closes the direct-helper BOLA gap
+  where a caller could pass an out-of-tenant base snapshot into the exported
+  prerequisite helper and rely on downstream child workflows to catch scope
+  drift after orchestration had already begun. Negative coverage proves
+  cross-tenant prerequisite calls fail before any child hardening dependency is
+  called, while malformed notes still fail before tenant assertions or child
+  calls. The database completion gate pins the prerequisite dependency
+  contract, tenant assertion, child-call ordering, and regression tests.
+  Verification:
+  `npm exec -- vitest run server/enterprise/enterpriseLaunchReadinessWorkflow.test.ts --reporter=dot`
+  (1 passed file, 11 passed tests);
+  `npm run verify:enterprise-database-completion` (`ok: true`);
+  `npm run typecheck`; `npm run verify:enterprise-security-baseline`
+  (`ok: true`); `npm run verify:enterprise-continuity-ledger` (`ok: true`);
+  `npm run smoke:enterprise` (`ok: true`, all 45 gates passed);
+  `npm run verify:enterprise` (307 passed unit files, 1556 passed tests,
+  production readiness `ok: true`; local aggregate skipped npm audit and
+  database promotion evidence while reporting file-backed database promotion
+  as `not-eligible`); `npm audit --audit-level=high`
+  (`found 0 vulnerabilities`); `git diff --check`.
+- 2026-06-19: Extended helper-level validation and tenant authorization across
+  adoption readiness helper boundaries. `completeAdoptionReadinessMilestones`,
+  `publishAdoptionReadinessAssignments`, and `hardenAdoptionReadinessLms` now
+  validate helper request/note payloads and assert the actor against the helper
+  snapshot tenant before customer-success milestone mutations,
+  tenant-security updates, assignment preparation state writes, adoption audit
+  creation, assignment delivery publishing, or LMS child hardening can start.
+  This closes the direct-helper BOLA/input-boundary gap where top-level
+  adoption readiness orchestration validated payloads but exported helpers
+  could still be called with out-of-tenant base snapshots or unvalidated direct
+  inputs. Negative coverage proves cross-tenant milestone, publishing, and LMS
+  helper calls fail before their child mutation dependencies are called, while
+  malformed request/note payloads still fail before tenant assertions or child
+  work. The database completion gate pins the helper dependency contracts,
+  validation hooks, tenant assertions, and regression tests. Verification:
+  `npm exec -- vitest run server/enterprise/enterpriseAdoptionReadinessWorkflow.test.ts --reporter=dot`
+  (1 passed file, 10 passed tests);
+  `npm run verify:enterprise-database-completion` (`ok: true`);
+  `npm run typecheck`; `npm run verify:enterprise-security-baseline`
+  (`ok: true`); `npm run verify:enterprise-continuity-ledger` (`ok: true`);
+  `npm run smoke:enterprise` (`ok: true`, all 45 gates passed);
+  `npm run verify:enterprise` (307 passed unit files, 1559 passed tests,
+  production readiness `ok: true`; local aggregate skipped npm audit and
+  database promotion evidence while reporting file-backed database promotion
+  as `not-eligible`); `npm audit --audit-level=high`
+  (`found 0 vulnerabilities`); `git diff --check`.
+- 2026-06-19: Extended helper-level tenant authorization into renewal readiness
+  orchestration. `runRenewalReadinessWorkflow` now validates renewal request
+  and note payloads, resolves the authoritative workflow snapshot, and asserts
+  the actor against that snapshot tenant before work-order closure,
+  customer-success milestone completion, tenant-health review, report export,
+  or report ID discovery can start. `runEnterpriseRenewalReadinessHardeningWorkflow`
+  now asserts the actor against the base/current authorization snapshot before
+  adoption hardening is called, then passes that authorized snapshot into the
+  child adoption workflow. This closes the direct-helper BOLA gap where a
+  caller could pass or load an out-of-tenant renewal snapshot and reach
+  adoption, launch work-order, customer-success, health, report, or evidence
+  dependencies before tenant scope was proven. Negative coverage proves
+  cross-tenant workflow and top-level renewal hardening calls fail before those
+  child dependencies are called, while malformed request/note payloads still
+  fail before tenant assertions or child work. The database completion gate pins
+  the renewal dependency contract, authorization snapshot handoff, tenant
+  assertions, and regression tests. Verification:
+  `npm exec -- vitest run server/enterprise/enterpriseRenewalReadinessWorkflow.test.ts --reporter=dot`
+  (1 passed file, 10 passed tests);
+  `npm run verify:enterprise-database-completion` (`ok: true`);
+  `npm run typecheck`; `npm run verify:enterprise-security-baseline`
+  (`ok: true`); `npm run verify:enterprise-continuity-ledger` (`ok: true`);
+  `npm run smoke:enterprise` (`ok: true`, all 45 gates passed);
+  `npm run verify:enterprise` (307 passed unit files, 1561 passed tests,
+  production readiness `ok: true`; local aggregate skipped npm audit and
+  database promotion evidence while reporting file-backed database promotion
+  as `not-eligible`); `npm audit --audit-level=high`
+  (`found 0 vulnerabilities`); `git diff --check`.
+- 2026-06-19: Added tenant authorization to data retention runs. The retention
+  workflow already rejected malformed retention requests before state mutation;
+  it now also asserts the actor against an authoritative base snapshot tenant
+  before `updateState` starts, and asserts the actor against the live mutation
+  snapshot before retention plan construction, audit creation, or retention
+  patching can occur. This closes the BOLA/data-loss gap where a direct caller
+  could pass or load a cross-tenant snapshot and apply retention cleanup against
+  another tenant's audit log, policy decisions, policy violations, sessions, or
+  invitations while stamping the run with the caller tenant. Negative coverage
+  proves cross-tenant base snapshots fail before mutation state access and
+  cross-tenant live state fails before audit or patch creation; malformed
+  requests still fail before tenant assertions or mutation access. The database
+  completion gate pins the dependency contract, tenant assertions, and
+  regression tests. Verification:
+  `npm exec -- vitest run server/enterprise/enterpriseDataRetentionWorkflow.test.ts --reporter=dot`
+  (1 passed file, 7 passed tests);
+  `npm run verify:enterprise-database-completion` (`ok: true`);
+  `npm run typecheck`; `npm run verify:enterprise-security-baseline`
+  (`ok: true`); `npm run verify:enterprise-continuity-ledger` (`ok: true`);
+  `npm run smoke:enterprise` (`ok: true`, all 45 gates passed);
+  `npm run verify:enterprise` (307 passed unit files, 1563 passed tests,
+  production readiness `ok: true`; local aggregate skipped npm audit and
+  database promotion evidence while reporting file-backed database promotion
+  as `not-eligible`); `npm audit --audit-level=high`
+  (`found 0 vulnerabilities`); `git diff --check`.
+- 2026-06-19: Added tenant authorization to data export runs. The data export
+  workflow already validated request shapes and selector-specific student/org
+  unit scopes; it now also asserts the actor against the authoritative baseline
+  tenant and the live mutation tenant before record counting, audit creation,
+  or export persistence can occur. This closes the tenant-wide BOLA/export
+  leakage gap where a direct caller could provide or load a cross-tenant
+  snapshot for selector-less exports and persist an export/audit record using
+  the caller tenant while counting data from another tenant. Negative coverage
+  proves cross-tenant base snapshots fail before mutation state access and
+  cross-tenant live state fails before record counting, audit creation, or
+  export patching; malformed requests still fail before tenant assertions or
+  state access. The database completion gate pins the baseline/live tenant
+  assertions and regression tests. Verification:
+  `npm exec -- vitest run server/enterprise/enterpriseDataExportWorkflow.test.ts --reporter=dot`
+  (1 passed file, 7 passed tests);
+  `npm run verify:enterprise-database-completion` (`ok: true`);
+  `npm run typecheck`; `npm run verify:enterprise-security-baseline`
+  (`ok: true`); `npm run verify:enterprise-continuity-ledger` (`ok: true`);
+  `npm run smoke:enterprise` (`ok: true`, all 45 gates passed);
+  `npm run verify:enterprise` (307 passed unit files, 1565 passed tests,
+  production readiness `ok: true`; local aggregate skipped npm audit and
+  database promotion evidence while reporting file-backed database promotion
+  as `not-eligible`); `npm audit --audit-level=high`
+  (`found 0 vulnerabilities`); `git diff --check`.
+- 2026-06-19: Added tenant authorization to report export workflows. The
+  report export workflow already rejected malformed report type/format/period
+  payloads before state work; it now also asserts the actor against an
+  authoritative base snapshot tenant before mutation state access and asserts
+  the actor against the live mutation tenant before usage report generation,
+  renewal/launch/trust/procurement evidence packet building, risk remediation
+  calculation, audit metadata creation, or report-export persistence can occur.
+  This closes the tenant-wide BOLA/report-leakage gap where a direct caller
+  could provide or load a cross-tenant snapshot and generate compliance,
+  renewal, procurement, trust, or usage evidence stamped with the caller tenant.
+  Negative coverage proves cross-tenant base snapshots fail before `updateState`
+  and cross-tenant live state fails before evidence builders or audit work;
+  malformed requests still fail before tenant assertions or mutation access.
+  The database completion gate pins the dependency contract, baseline/live
+  tenant assertions, and regression tests. Verification:
+  `npm exec -- vitest run server/enterprise/enterpriseReportExport.test.ts --reporter=dot`
+  (1 passed file, 8 passed tests);
+  `npm run verify:enterprise-database-completion` (`ok: true`);
+  `npm run typecheck`; `npm run verify:enterprise-security-baseline`
+  (`ok: true`); `npm run verify:enterprise-continuity-ledger` (`ok: true`);
+  `npm run smoke:enterprise` (`ok: true`, all 45 gates passed);
+  `npm run verify:enterprise` (307 passed unit files, 1567 passed tests,
+  production readiness `ok: true`; local aggregate skipped npm audit and
+  database promotion evidence while reporting file-backed database promotion
+  as `not-eligible`); `npm audit --audit-level=high`
+  (`found 0 vulnerabilities`); `git diff --check`.
+- 2026-06-19: Added tenant authorization to AI generation policy preflight.
+  The preflight workflow already rejected malformed `ResourceInput` payloads
+  before state work; it now also asserts the actor against an authoritative
+  decision snapshot tenant before mutation state access and asserts the actor
+  against the live mutation tenant before policy decision creation, policy
+  violation persistence, governance metadata use, audit metadata creation, or
+  PostgreSQL governance mirror work can occur. This closes the AI-governance
+  BOLA gap where a direct caller could pass or load a cross-tenant policy
+  snapshot and generate allow/block decisions or violations stamped with the
+  caller tenant while evaluating another tenant's policy posture. Negative
+  coverage proves cross-tenant decision snapshots fail before `updateState` and
+  cross-tenant live state fails before policy/audit writes; malformed resource
+  inputs still fail before tenant assertions or mutation access. The database
+  completion gate pins the dependency contract, authoritative/live tenant
+  assertions, and regression tests. Verification:
+  `npm exec -- vitest run server/enterprise/enterpriseAiPolicyPreflight.test.ts server/api/resourceGenerationRoutes.test.ts src/features/resource-generation/validateResourceInput.test.ts --reporter=dot`
+  (3 passed files, 17 passed tests);
+  `npm run verify:enterprise-database-completion` (`ok: true`);
+  `npm run typecheck`; `npm run verify:enterprise-security-baseline`
+  (`ok: true`); `npm run verify:enterprise-continuity-ledger` (`ok: true`);
+  `npm run smoke:enterprise` (`ok: true`, all 45 gates passed);
+  `npm run verify:enterprise` (307 passed unit files, 1569 passed tests,
+  production readiness `ok: true`; local aggregate skipped npm audit and
+  database promotion evidence while reporting file-backed database promotion
+  as `not-eligible`); `npm audit --audit-level=high`
+  (`found 0 vulnerabilities`); `git diff --check`.
+- 2026-06-19: Added tenant authorization to tenant plan and billing mutations.
+  The tenant plan workflow already rejected malformed billing, plan, capacity,
+  and renewal payloads before state access; it now also asserts the actor
+  against an authoritative base snapshot tenant before state access, capacity
+  checks, or plan-limit event creation, and asserts the actor against the live
+  mutation tenant before live capacity checks, billing audit creation, or tenant
+  plan persistence can occur. This closes the billing BOLA gap where a direct
+  caller could provide or load a cross-tenant tenant snapshot and mutate plan,
+  billing status, billing email, limits, or renewal evidence stamped with the
+  caller tenant. Negative coverage proves cross-tenant base snapshots fail
+  before `loadState`/`updateState`, cross-tenant live state fails before audit
+  or persistence, and malformed requests still fail before tenant assertions.
+  The database completion gate pins the dependency contract, baseline/live
+  tenant assertions, and regression tests. Verification:
+  `npm exec -- vitest run server/enterprise/enterpriseTenantPlanMutation.test.ts --reporter=dot`
+  (1 passed file, 8 passed tests);
+  `npm run verify:enterprise-database-completion` (`ok: true`);
+  `npm run typecheck`; `npm run verify:enterprise-security-baseline`
+  (`ok: true`); `npm run verify:enterprise-continuity-ledger` (`ok: true`);
+  `npm run smoke:enterprise` (`ok: true`, all 45 gates passed);
+  `npm run verify:enterprise` (307 passed unit files, 1571 passed tests,
+  production readiness `ok: true`; local aggregate skipped npm audit and
+  database promotion evidence while reporting file-backed database promotion
+  as `not-eligible`); `npm audit --audit-level=high`
+  (`found 0 vulnerabilities`); `git diff --check`.
+- 2026-06-19: Added tenant authorization to tenant security policy mutations.
+  The tenant security policy workflow already rejected malformed security
+  policy, legal-hold, retention, sharing, and default-visibility payloads before
+  state access; it now also asserts the actor against an authoritative base
+  snapshot tenant before mutation state access and asserts the actor against the
+  live mutation tenant before legal-hold ownership calculation, audit metadata
+  creation, or security policy persistence can occur. This closes the tenant
+  settings BOLA gap where a direct caller could provide or load a cross-tenant
+  tenant snapshot and mutate another tenant's legal hold, retention, sharing, or
+  visibility controls stamped with the caller tenant. Negative coverage proves
+  cross-tenant base snapshots fail before `loadState`/`updateState`,
+  cross-tenant live state fails before audit or persistence, and malformed
+  requests still fail before tenant assertions. The database completion gate
+  pins the dependency contract, baseline/live tenant assertions, and regression
+  tests. Verification:
+  `npm exec -- vitest run server/enterprise/enterpriseTenantSecurityPolicyMutation.test.ts --reporter=dot`
+  (1 passed file, 6 passed tests);
+  `npm run verify:enterprise-database-completion` (`ok: true`);
+  `npm run typecheck`; `npm run verify:enterprise-security-baseline`
+  (`ok: true`); `npm run verify:enterprise-continuity-ledger` (`ok: true`);
+  `npm run smoke:enterprise` (`ok: true`, all 45 gates passed);
+  `npm run verify:enterprise` (307 passed unit files, 1573 passed tests,
+  production readiness `ok: true`; local aggregate skipped npm audit and
+  database promotion evidence while reporting file-backed database promotion
+  as `not-eligible`); `npm audit --audit-level=high`
+  (`found 0 vulnerabilities`); `git diff --check`.
+- 2026-06-19: Added baseline tenant authorization to tenant-wide settings and
+  SSO configuration mutations. Workspace mode, school branding, tenant export
+  policy, SSO configuration, and launch operations policy workflows already
+  rejected malformed domain payloads before mutation state access and already
+  checked live mutation tenant scope; they now also assert the actor against the
+  authoritative baseline snapshot tenant before `updateState` can run. This
+  closes the remaining top-level tenant-settings BOLA gap where a direct caller
+  could provide a cross-tenant authoritative snapshot and enter mutation state
+  before the live assertion fired. Negative coverage proves cross-tenant base
+  snapshots fail before `loadState`/`updateState`, cross-tenant live state fails
+  before audit or persistence, and malformed requests still fail before tenant
+  assertions. The database completion gate pins the dependency contract,
+  baseline/live tenant assertions, and regression tests for SSO configuration,
+  workspace settings, tenant export policy, and launch operations policy.
+  Verification:
+  `npm exec -- vitest run server/enterprise/enterpriseSsoConfigurationMutation.test.ts server/enterprise/enterpriseWorkspaceSettingsMutation.test.ts server/enterprise/enterpriseTenantExportPolicyMutation.test.ts server/enterprise/enterpriseLaunchOperations.test.ts --reporter=dot`
+  (4 passed files, 43 passed tests);
+  `npm run typecheck`; `npm run verify:enterprise-database-completion`
+  (`ok: true`); `npm run verify:enterprise-security-baseline` (`ok: true`);
+  `npm run verify:enterprise-continuity-ledger` (`ok: true`);
+  `npm run smoke:enterprise` (`ok: true`, all 45 gates passed);
+  `npm run verify:enterprise` (307 passed unit files, 1583 passed tests,
+  production readiness `ok: true`; local aggregate skipped npm audit and
+  database promotion evidence while reporting file-backed database promotion
+  as `not-eligible`); `npm audit --audit-level=high`
+  (`found 0 vulnerabilities`); `git diff --check`.
+- 2026-06-19: Added tenant authorization to RBAC role permission matrix
+  mutations. Role permission updates already rejected malformed roles,
+  permission values, owner-role changes, and empty permission sets before
+  mutation state access; they now also assert the actor against the
+  authoritative baseline snapshot tenant before `updateState` can run and
+  assert the actor against the live mutation tenant before permission audit
+  creation or role permission persistence can occur. This closes the RBAC BOLA
+  gap where a direct caller could provide or load a cross-tenant permission
+  matrix and grant sensitive capabilities such as `security.manage` while
+  stamping the audit with the caller tenant. Negative coverage proves
+  cross-tenant base snapshots fail before `loadState`/`updateState`,
+  cross-tenant live state fails before audit or persistence, and malformed
+  permission requests still fail before tenant assertions. The database
+  completion gate pins the dependency contract, baseline/live tenant
+  assertions, and regression tests. Verification:
+  `npm exec -- vitest run server/enterprise/enterpriseRbacMutation.test.ts --reporter=dot`
+  (1 passed file, 13 passed tests);
+  `npm run verify:enterprise-database-completion` (`ok: true`);
+  `npm run typecheck`; `npm run verify:enterprise-security-baseline`
+  (`ok: true`); `npm run verify:enterprise-continuity-ledger` (`ok: true`);
+  `npm run smoke:enterprise` (`ok: true`, all 45 gates passed);
+  `npm run verify:enterprise` (307 passed unit files, 1585 passed tests,
+  production readiness `ok: true`; local aggregate skipped npm audit and
+  database promotion evidence while reporting file-backed database promotion
+  as `not-eligible`); `npm audit --audit-level=high`
+  (`found 0 vulnerabilities`); `git diff --check`.
+- 2026-06-19: Added tenant authorization to SSO readiness hardening. The SSO
+  readiness workflow already rejected malformed provider, domain, admin-group,
+  and unknown-property payloads before mutation state access; it now also
+  asserts the actor against the authoritative baseline snapshot tenant before
+  `updateState` can run and asserts the actor against the live mutation tenant
+  before staff SSO enforcement, claim-mapping audit creation, procurement
+  readiness packet generation, or persistence can occur. This closes the SSO
+  readiness BOLA gap where a direct caller could provide or load a cross-tenant
+  tenant snapshot and harden another tenant's SSO enforcement/mapping posture
+  while stamping audit evidence with the caller tenant. Negative coverage proves
+  cross-tenant base snapshots fail before `loadState`/`updateState`,
+  cross-tenant live state fails before audit or persistence, and malformed
+  readiness requests still fail before tenant assertions. The database
+  completion gate pins the dependency contract, baseline/live tenant
+  assertions, and regression tests. Verification:
+  `npm exec -- vitest run server/enterprise/enterpriseSsoReadiness.test.ts --reporter=dot`
+  (1 passed file, 10 passed tests);
+  `npm run typecheck`; `npm run verify:enterprise-database-completion`
+  (`ok: true`); `npm run verify:enterprise-security-baseline` (`ok: true`);
+  `npm run verify:enterprise-continuity-ledger` (`ok: true`);
+  `npm run smoke:enterprise` (`ok: true`, all 45 gates passed);
+  `npm run verify:enterprise` (307 passed unit files, 1587 passed tests,
+  production readiness `ok: true`; local aggregate skipped npm audit and
+  database promotion evidence while reporting file-backed database promotion
+  as `not-eligible`); `npm audit --audit-level=high`
+  (`found 0 vulnerabilities`); `git diff --check`.
+- 2026-06-19: Added tenant authorization to IdP directory readiness hardening.
+  The IdP directory readiness workflow already rejected malformed provider,
+  adapter, staff-domain, group, org-unit, and unknown-property payloads before
+  state access; it now also asserts the actor against the authoritative
+  baseline snapshot tenant before state access can run when a base snapshot is
+  provided. It also asserts the actor against the dry-run/apply sync snapshot
+  before the next sync or readiness evidence can run, and against the latest
+  state snapshot before procurement evidence generation. This closes the IdP
+  readiness BOLA gap where a direct caller could provide a cross-tenant
+  authoritative snapshot or receive a cross-tenant child-sync/latest-state
+  snapshot and continue into apply/evidence work under the caller's audit
+  context. Negative coverage proves cross-tenant base snapshots fail before
+  `loadState`, cross-tenant dry-run snapshots fail before apply or evidence,
+  cross-tenant latest state fails before readiness/procurement evidence, and
+  malformed requests still fail before tenant assertions. The database
+  completion gate pins the dependency contract, baseline/sync/latest tenant
+  assertions, and regression tests. Verification:
+  `npm exec -- vitest run server/enterprise/enterpriseIdpDirectoryReadinessWorkflow.test.ts --reporter=dot`
+  (1 passed file, 7 passed tests);
+  `npm run typecheck`; `npm run verify:enterprise-database-completion`
+  (`ok: true`); `npm run verify:enterprise-security-baseline` (`ok: true`);
+  `npm run smoke:enterprise` (`ok: true`, all 45 gates passed);
+  `npm run verify:enterprise` (307 passed unit files, 1590 passed tests,
+  production readiness `ok: true`; local aggregate skipped npm audit and
+  database promotion evidence while reporting file-backed database promotion
+  as `not-eligible`); `npm audit --audit-level=high`
+  (`found 0 vulnerabilities`); `git diff --check`.
+- 2026-06-19: Added top-level tenant authorization to launch readiness and
+  launch approval hardening. Helper-level prerequisite, checklist, approval,
+  and billing calls already asserted tenant scope, and malformed launch
+  hardening payloads already failed before state access; the top-level
+  launch-readiness boundary now asserts a provided authoritative snapshot
+  before `loadState` can run and asserts the latest state before launch
+  procurement/trust evidence is generated. Launch-approval hardening now uses
+  the same boundary assertion before launch readiness child hardening, checks
+  the readiness result snapshot before activation/evidence, and verifies every
+  latest-state read before launch evidence, sign-off refresh, procurement, or
+  trust evidence generation. This closes the launch BOLA/audit-context gap
+  where a direct caller could provide a cross-tenant launch snapshot or receive
+  a cross-tenant latest state and still enter child hardening or evidence
+  construction. Negative coverage proves cross-tenant launch readiness base
+  snapshots fail before state access, cross-tenant launch readiness latest
+  state fails before evidence builders, cross-tenant launch approval base
+  snapshots fail before state access or child readiness hardening, and
+  cross-tenant launch approval evidence state fails before launch/procurement/
+  trust evidence builders. The database completion gate pins the dependency
+  contract, baseline/latest tenant assertions, and regression tests.
+  Verification:
+  `npm exec -- vitest run server/enterprise/enterpriseLaunchReadinessWorkflow.test.ts --reporter=dot`
+  (1 passed file, 15 passed tests);
+  `npm run typecheck`; `npm run verify:enterprise-database-completion`
+  (`ok: true`); `npm run verify:enterprise-security-baseline` (`ok: true`);
+  `npm run smoke:enterprise` (`ok: true`, all 45 gates passed);
+  `npm run verify:enterprise` (307 passed unit files, 1594 passed tests,
+  production readiness `ok: true`; local aggregate skipped npm audit and
+  database promotion evidence while reporting file-backed database promotion
+  as `not-eligible`); `npm audit --audit-level=high`
+  (`found 0 vulnerabilities`); `git diff --check`.
+- 2026-06-19: Added top-level tenant authorization to adoption readiness and
+  adoption hardening. Helper-level milestone, assignment publishing, and LMS
+  calls already asserted tenant scope, and malformed adoption payloads already
+  failed before state or child workflow access; the adoption workflow boundary
+  now asserts a provided authoritative snapshot before `loadState` can run and
+  reasserts the workflow result before returning. Top-level adoption hardening
+  now asserts the authoritative snapshot before launch approval hardening,
+  asserts the launch approval result before adoption child work, asserts the
+  adoption workflow result, and validates the latest state snapshot before
+  launch/procurement/trust evidence builders can read audit evidence. This
+  closes the adoption BOLA/audit-context gap where a direct caller could
+  provide a cross-tenant adoption snapshot, receive a cross-tenant launch
+  approval snapshot, or load cross-tenant latest state and still enter child
+  mutations or evidence generation. Negative coverage proves cross-tenant
+  adoption workflow base snapshots fail before state access, top-level
+  adoption base snapshots fail before launch approval, cross-tenant launch
+  approval snapshots fail before adoption child workflow mutations, and
+  cross-tenant latest state fails before evidence packets. The database
+  completion gate pins the boundary assertions and regression tests.
+  Verification:
+  `npm exec -- vitest run server/enterprise/enterpriseAdoptionReadinessWorkflow.test.ts --reporter=dot`
+  (1 passed file, 14 passed tests);
+  `npm run typecheck`; `npm run verify:enterprise-database-completion`
+  (`ok: true`); `npm run verify:enterprise-security-baseline` (`ok: true`);
+  `npm run smoke:enterprise` (`ok: true`, all 45 gates passed);
+  `npm run verify:enterprise` (307 passed unit files, 1598 passed tests,
+  production readiness `ok: true`; local aggregate skipped npm audit and
+  database promotion evidence while reporting file-backed database promotion
+  as `not-eligible`); `npm audit --audit-level=high`
+  (`found 0 vulnerabilities`); `git diff --check`.
+- 2026-06-19: Added top-level and child-result tenant authorization to renewal
+  readiness hardening. The renewal workflow already rejected malformed payloads
+  before state access and asserted the initial workflow tenant; it now asserts
+  provided authoritative snapshots before `loadState`, asserts every returned
+  work-order, customer-success, tenant-health, and report-export child snapshot
+  before merging or report id collection, and rejects cross-tenant report
+  export snapshots before they can contaminate renewal evidence state.
+  Top-level renewal hardening now asserts the adoption readiness result before
+  the renewal child workflow, asserts the renewal workflow result, and verifies
+  latest state before renewal/procurement/trust evidence builders can read
+  audit evidence. This closes the renewal BOLA/audit-context gap where a direct
+  caller or child dependency could provide a cross-tenant snapshot while the
+  workflow continued under the caller's tenant. Negative coverage proves
+  cross-tenant renewal workflow base snapshots fail before state access,
+  cross-tenant report export snapshots fail before report merging, cross-tenant
+  adoption readiness snapshots fail before renewal child workflow mutation, and
+  cross-tenant latest state fails before evidence packets. The database
+  completion gate pins the helper assertion, child-result assertions, top-level
+  latest-state assertion, and regression tests.
+  Verification:
+  `npm exec -- vitest run server/enterprise/enterpriseRenewalReadinessWorkflow.test.ts --reporter=dot`
+  (1 passed file, 14 passed tests);
+  `npm run typecheck`; `npm run verify:enterprise-database-completion`
+  (`ok: true`); `npm run verify:enterprise-security-baseline` (`ok: true`);
+  `npm run smoke:enterprise` (`ok: true`, all 45 gates passed);
+  `npm run verify:enterprise` (307 passed unit files, 1602 passed tests,
+  production readiness `ok: true`; local aggregate skipped npm audit and
+  database promotion evidence while reporting file-backed database promotion
+  as `not-eligible`); `npm audit --audit-level=high`
+  (`found 0 vulnerabilities`); `git diff --check`.
+
+- 2026-06-19: Added baseline and child-result tenant authorization to policy
+  readiness hardening. Policy readiness already rejected malformed
+  status/readiness payloads before state access; it now asserts authoritative
+  base snapshots before work-order creation, asserts the work-order creation
+  snapshot before state merge, asserts launch work-order update snapshots
+  before readiness merge, asserts policy violation resolution snapshots before
+  continuing, and verifies final state before open-violation counts,
+  procurement evidence, or trust evidence generation. This closes the policy
+  readiness BOLA/audit-context gap where a direct caller or child dependency
+  could return a cross-tenant snapshot while readiness/evidence continued under
+  the caller tenant. Negative coverage proves cross-tenant base snapshots fail
+  before state access/work-order creation, cross-tenant work-order creation
+  snapshots fail before child updates, cross-tenant work-order update snapshots
+  fail before merge, and cross-tenant violation-resolution snapshots fail
+  before evidence. The database completion gate pins the helper assertion,
+  child-result assertions, final-state assertion, and regression tests.
+  Verification:
+  `npm exec -- vitest run server/enterprise/enterprisePolicyViolationWorkflow.test.ts --reporter=dot`
+  (1 passed file, 13 passed tests);
+  `npm run typecheck`; `npm run verify:enterprise-database-completion`
+  (`ok: true`); `npm run verify:enterprise-security-baseline` (`ok: true`);
+  `npm run smoke:enterprise` (`ok: true`, all 45 gates passed);
+  `npm run verify:enterprise` (307 passed unit files, 1606 passed tests,
+  production readiness `ok: true`; local aggregate skipped database promotion
+  evidence while reporting file-backed database promotion as `not-eligible`);
+  `npm audit --audit-level=high` (`found 0 vulnerabilities`);
+  `git diff --check`.
+
+- 2026-06-19: Added helper-level and enterprise boundary tenant
+  authorization to LMS readiness hardening. LMS readiness already rejected
+  malformed integration, step-toggle, and note payloads before state access; it
+  now asserts the authoritative baseline snapshot before child LMS work,
+  asserts retry, assignment-sync, and checklist child snapshots before the next
+  phase can continue, asserts the workflow result before audit persistence, and
+  asserts the final persisted snapshot before LMS queue summaries, procurement
+  readiness, or trust evidence generation. This closes the LMS readiness
+  BOLA/audit-context gap where a direct caller or child dependency could return
+  a cross-tenant snapshot while LMS readiness/evidence continued under the
+  caller tenant. Negative coverage proves cross-tenant base snapshots fail
+  before child mutations, retry snapshots fail before assignment sync,
+  assignment-sync snapshots fail before checklist completion, checklist
+  snapshots fail before workflow completion, and cross-tenant final state fails
+  before evidence packets. The database completion gate pins the helper
+  assertion, child-result assertions, final-state assertion, and regression
+  tests.
+  Verification:
+  `npm exec -- vitest run server/enterprise/enterpriseLmsReadinessWorkflow.test.ts --reporter=dot`
+  (1 passed file, 12 passed tests);
+  `npm run typecheck`; `npm run verify:enterprise-database-completion`
+  (`ok: true`); `npm run verify:enterprise-security-baseline` (`ok: true`);
+  `npm run smoke:enterprise` (`ok: true`, all 45 gates passed);
+  `npm run verify:enterprise` (307 passed unit files, 1611 passed tests,
+  production readiness `ok: true`; local aggregate skipped database promotion
+  evidence while reporting file-backed database promotion as `not-eligible`);
+  `npm audit --audit-level=high` (`found 0 vulnerabilities`);
+  `git diff --check`.
+
+- 2026-06-19: Added baseline, live mutation-state, and final-state tenant
+  authorization to data governance readiness hardening. Data governance
+  readiness already rejected malformed terminal status payloads before state
+  access; it now asserts the authoritative baseline snapshot before DSR
+  mutation decisions, asserts the live mutation snapshot inside `updateState`
+  before audit creation, and asserts the returned persisted snapshot before
+  open-DSR counts, procurement readiness, or trust evidence generation. This
+  closes the data-governance readiness BOLA/audit-context gap where a direct
+  caller or concurrent state change could provide a cross-tenant DSR readiness
+  snapshot while audit/evidence continued under the caller tenant. Negative
+  coverage proves cross-tenant base snapshots fail before mutation/evidence,
+  cross-tenant live state fails before audit creation, and cross-tenant final
+  state fails before evidence packets. The database completion gate pins the
+  helper assertion, live-state assertion, final-state assertion, and regression
+  tests.
+  Verification:
+  `npm exec -- vitest run server/enterprise/enterpriseDataGovernanceReadiness.test.ts --reporter=dot`
+  (1 passed file, 7 passed tests);
+  `npm run typecheck`; `npm run verify:enterprise-database-completion`
+  (`ok: true`); `npm run verify:enterprise-security-baseline` (`ok: true`);
+  `npm run smoke:enterprise` (`ok: true`, all 45 gates passed);
+  `npm run verify:enterprise` (307 passed unit files, 1614 passed tests,
+  production readiness `ok: true`; local aggregate skipped database promotion
+  evidence while reporting file-backed database promotion as `not-eligible`);
+  `npm audit --audit-level=high` (`found 0 vulnerabilities`);
+  `git diff --check`.
+
+- 2026-06-19: Added baseline, live mutation-state, and final-state tenant
+  authorization to AI safety readiness hardening. AI safety readiness already
+  rejected malformed review payloads before state access and already checked
+  baseline/live state; it now routes baseline, live, and final persisted
+  snapshots through a shared tenant-scope helper before review mutation, audit
+  continuation, AI safety summaries, procurement readiness, or trust evidence
+  generation. This closes the AI safety readiness BOLA/audit-context gap where
+  a direct caller or concurrent state dependency could return a cross-tenant AI
+  safety snapshot while evidence continued under the caller tenant. Negative
+  coverage proves cross-tenant base snapshots fail before review
+  mutation/evidence, cross-tenant live state fails before audit creation, and
+  cross-tenant final state fails before evidence packets. The database
+  completion gate pins the helper assertion, live-state assertion,
+  final-state assertion, and regression tests.
+  Verification:
+  `npm exec -- vitest run server/enterprise/enterpriseAiSafety.test.ts --reporter=dot`
+  (1 passed file, 14 passed tests);
+  `npm run typecheck`; `npm run verify:enterprise-database-completion`
+  (`ok: true`); `npm run verify:enterprise-security-baseline` (`ok: true`);
+  `npm run smoke:enterprise` (`ok: true`, all 45 gates passed);
+  `npm run verify:enterprise` (307 passed unit files, 1617 passed tests,
+  production readiness `ok: true`; local aggregate skipped database promotion
+  evidence while reporting file-backed database promotion as `not-eligible`);
+  `npm audit --audit-level=high` (`found 0 vulnerabilities`);
+  `git diff --check`.
+
+- 2026-06-19: Added shared tenant authorization to access review creation,
+  completion, and readiness hardening. Access review payloads already failed
+  closed before state access; the workflows now assert tenant scope through a
+  shared snapshot helper and a shared review-record helper for baseline,
+  live-mutation, final persisted, child creation, child completion, and final
+  readiness evidence states. This closes the access-review BOLA/audit-context
+  gap where an injected dependency, stale authoritative snapshot, or concurrent
+  state return could move a cross-tenant access-review snapshot into returned
+  reviews, child continuation, procurement readiness, or trust evidence.
+  Negative coverage proves cross-tenant creation and completion final states
+  fail before returning reviews; readiness base snapshots fail before child
+  workflows/evidence; child creation snapshots fail before completion; child
+  completion snapshots fail before final evidence state; and final readiness
+  state fails before evidence packets. The database completion gate pins the
+  helper assertions and regression tests, while the object-authorization gate
+  now accepts the helper-based tenant assertion pattern instead of brittle
+  direct-call tokens.
+  Verification:
+  `npm exec -- vitest run server/enterprise/enterpriseAccessReview.test.ts --reporter=dot`
+  (1 passed file, 21 passed tests);
+  `npm run typecheck`; `npm run verify:enterprise-database-completion`
+  (`ok: true`); `npm run verify:enterprise-security-baseline` (`ok: true`);
+  `npm run verify:enterprise-object-auth` (`ok: true`, 31 checks passed);
+  `npm run smoke:enterprise` (`ok: true`, all 45 gates passed);
+  `npm run verify:enterprise` (307 passed unit files, 1623 passed tests,
+  production readiness `ok: true`; local aggregate skipped database promotion
+  evidence while reporting file-backed database promotion as `not-eligible`);
+  `npm audit --audit-level=high` (`found 0 vulnerabilities`);
+  `git diff --check`.
+
+- 2026-06-19: Added shared tenant authorization to session policy exception
+  approval creation and review. Session policy exception payloads already
+  failed closed before state-file access; the repository boundary now asserts
+  tenant scope for provided baselines, live mutation snapshots, target sessions,
+  final persisted snapshots, and final approval records before returned
+  approval evidence or PostgreSQL operational mirroring can run. This closes
+  the session-policy-exception BOLA/audit-context gap where a direct caller,
+  stale authoritative snapshot, or tampered persistence return could move a
+  cross-tenant session exception into review persistence or operational mirror
+  evidence. Negative coverage proves cross-tenant approval/review base
+  snapshots fail before state access, cross-tenant approval final state fails
+  before mirroring, and cross-tenant review final approval records fail before
+  mirroring. The database completion gate pins the helper assertions and
+  regression tests, and the object-authorization gate now treats session policy
+  exception approval/review as a first-class object authorization surface.
+  Verification:
+  `npm exec -- vitest run server/enterprise/enterpriseRepository.test.ts --reporter=dot`
+  (1 passed file, 10 passed tests);
+  `npm run typecheck`; `npm run verify:enterprise-database-completion`
+  (`ok: true`); `npm run verify:enterprise-object-auth` (`ok: true`, 34 checks
+  passed);
+  `npm run verify:enterprise-security-baseline` (`ok: true`);
+  `npm run smoke:enterprise` (`ok: true`, all 45 gates passed);
+  `npm run verify:enterprise` (307 passed unit files, 1627 passed tests,
+  production readiness `ok: true`; local aggregate skipped database promotion
+  evidence while reporting file-backed database promotion as `not-eligible`);
+  `npm audit --audit-level=high` (`found 0 vulnerabilities`);
+  `git diff --check`.
+
+- 2026-06-19: Added tenant authorization to invitation creation, acceptance,
+  and revocation. Invitation payloads already failed closed before state access;
+  the workflows now assert tenant scope for provided base snapshots, baseline
+  snapshots, live mutation snapshots, and final returned snapshots before
+  creation or revocation can continue. Invitation acceptance now also rejects a
+  cross-tenant invited teacher subject, cross-tenant session record, or
+  cross-tenant session actor before teacher/session persistence or audit
+  creation can run. This closes the invitation BOLA/audit-context gap where a
+  stale authoritative snapshot, tampered live state, or dependency-produced
+  session could move an invitation acceptance across tenant boundaries or
+  silently convert a foreign teacher seat into the caller tenant. Negative
+  coverage proves cross-tenant creation/revocation base snapshots fail before
+  state access, cross-tenant creation/acceptance live snapshots fail before
+  audit persistence, cross-tenant acceptance subjects fail before session
+  creation, and cross-tenant acceptance sessions fail before persistence. The
+  database completion gate pins the helper assertions and regression tests, and
+  the object-authorization gate now treats invitation create/accept/revoke as a
+  first-class object authorization surface.
+  Verification:
+  `npm exec -- vitest run server/enterprise/enterpriseInvitationAcceptance.test.ts --reporter=dot`
+  (1 passed file, 22 passed tests);
+  `npm run verify:enterprise-object-auth` (`ok: true`, 38 checks passed);
+  `npm run verify:enterprise-database-completion` (`ok: true`);
+  `npm run typecheck`; `npm run verify:enterprise-security-baseline`
+  (`ok: true`); `npm audit --audit-level=high` (`found 0 vulnerabilities`);
+  `npm run smoke:enterprise` (`ok: true`, all 45 gates passed);
+  `npm run verify:enterprise` (307 passed unit files, 1634 passed tests,
+  production readiness `ok: true`; local aggregate skipped database promotion
+  evidence while reporting file-backed database promotion as `not-eligible`).
+
+- 2026-06-19: Added tenant authorization to demo session creation. Demo
+  session payloads already failed closed before state access and production
+  mode already denies self-service minting; the workflow now additionally
+  asserts tenant scope for provided base snapshots, loaded baseline snapshots,
+  live mutation snapshots, generated session records, generated session actors,
+  and final returned snapshots. This closes the demo-session
+  BOLA/audit-context gap where a direct caller, stale authoritative snapshot,
+  tampered live state, or dependency-produced session/actor could mint or
+  return a demo session across tenant boundaries in non-production execution.
+  Negative coverage proves cross-tenant base snapshots fail before state
+  access, cross-tenant loaded state fails before session creation,
+  cross-tenant live state fails before session creation, and cross-tenant
+  session or actor records fail before audit persistence. The database
+  completion gate pins the helper assertions and regression tests, and the
+  object-authorization gate now treats demo session creation as a first-class
+  object authorization surface.
+  Verification:
+  `npm exec -- vitest run server/enterprise/enterpriseDemoSession.test.ts --reporter=dot`
+  (1 passed file, 12 passed tests);
+  `npm run verify:enterprise-object-auth` (`ok: true`, 40 checks passed);
+  `npm run verify:enterprise-database-completion` (`ok: true`).
+
+- 2026-06-19: Added tenant authorization to SSO session creation. SSO session
+  payloads already failed closed before state access and production SSO token
+  validation is separately gated; the SSO workflow now asserts tenant scope for
+  provided base snapshots, loaded baseline snapshots, claim-evaluation
+  candidates, capacity-check actors, generated session records, generated
+  session actors, live mutation snapshots, and final returned snapshots. The
+  workflow also re-prepares the SSO provisioning plan against the live mutation
+  snapshot before creating a session or audit evidence, then fails closed when
+  the live provider disconnects, live claims no longer authorize staff access,
+  or live state would require an unchecked seat-capacity reservation. This
+  closes the SSO-session BOLA/audit-context and stale-plan gap where a direct
+  caller, stale authoritative snapshot, cross-tenant existing staff record,
+  dependency-produced actor/session, or tampered live state could pass into
+  capacity checks, audit creation, persistence, or returned auth evidence under
+  the caller tenant. Negative coverage proves cross-tenant base snapshots fail
+  before state access, cross-tenant existing staff subjects fail before capacity
+  or session creation, cross-tenant capacity actors fail before seat-capacity
+  checks, cross-tenant sessions fail before audit persistence, cross-tenant
+  live snapshots fail before audit persistence, stale live provider disconnects
+  fail before session creation, and stale live capacity drift fails before
+  persistence. The database completion gate pins the helper assertions,
+  live re-prepare path, and regression tests, and the object-authorization gate
+  treats SSO session creation as a first-class object authorization surface.
+  Verification:
+  `npm exec -- vitest run server/enterprise/enterpriseSsoSessionPipeline.test.ts --reporter=dot`
+  (1 passed file, 18 passed tests);
+  `npm run verify:enterprise-object-auth` (`ok: true`, 42 checks passed);
+  `npm run verify:enterprise-database-completion` (`ok: true`).
+
+- 2026-06-19: Added tenant authorization to session revocation root snapshot
+  boundaries. Session revocation payloads already failed closed before state
+  access; the workflow now additionally asserts tenant scope for provided base
+  snapshots before `loadState`, loaded baseline snapshots before session
+  lookup, live mutation snapshots before audit persistence, mutator output
+  before `updateState` receives it, and final returned snapshots before
+  revocation evidence leaves the workflow. This closes the revocation
+  BOLA/audit-context gap where a direct caller, stale authoritative snapshot,
+  tampered live state, or dependency-returned state could revoke a session while
+  carrying a cross-tenant root snapshot. Negative coverage proves cross-tenant
+  base/current/live/final revocation snapshots fail closed, and the
+  object-authorization plus database-completion gates pin the invariant.
+  Verification:
+  `npm exec -- vitest run server/enterprise/enterpriseSessionRevocation.test.ts --reporter=dot`
+  (1 passed file, 9 passed tests);
+  `npm run verify:enterprise-object-auth` (`ok: true`, 44 checks passed);
+  `npm run verify:enterprise-database-completion` (`ok: true`);
+  `npm run typecheck`; `npm run verify:enterprise-security-baseline`
+  (`ok: true`); `npm run verify:enterprise-continuity-ledger` (`ok: true`);
+  `npm audit --audit-level=high` (`found 0 vulnerabilities`);
+  `npm run smoke:enterprise` (`ok: true`, all 45 gates passed);
+  `npm run verify:enterprise` (307 passed unit files, 1650 passed tests,
+  production readiness `ok: true`; local database promotion eligibility remains
+  `not-eligible` on the file-backed local profile).
+
+- 2026-06-19: Added live PostgreSQL mirror SQL evidence and post-migration role
+  reconciliation. A local ignored `.env` profile now keeps non-secret
+  enterprise defaults and local Postgres host/role metadata, while disposable
+  runtime, migration, backup, restore, and role-drill credentials are supplied
+  through the shell environment instead of being persisted in the workspace. The
+  migration runner and restore drill execute `noTransaction` migrations
+  statement-by-statement so concurrent
+  indexes run outside implicit multi-statement transaction blocks. The live
+  verifier now replays `server/db/production-role-bootstrap.sql` through
+  `DATABASE_ROLE_DRILL_URL` after migrations, verifies backup policy count
+  equals RLS table count, then runs grant drift and backup inventory checks.
+  The tenant relationship FK index evaluator now normalizes PostgreSQL text
+  array catalog values, and the session cross-tenant integrity fixture includes
+  `external_key` so the invalid case proves the composite FK rather than a
+  masking CHECK constraint. Runtime-generated resource mirroring is now proven
+  against actual PostgreSQL `INSERT ... ON CONFLICT` behavior instead of only a
+  source-string contract.
+  Verification:
+  `npm exec -- vitest run server/db/foreignKeyIndexCoverage.test.ts server/db/verifyEnterpriseDatabase.test.ts server/db/config.test.ts server/db/migrate.test.ts server/db/importEnterpriseState.test.ts server/enterprise/enterprisePostgresLearningWrites.test.ts --reporter=dot`
+  (6 passed files, 30 passed tests);
+  `npm run verify:enterprise-database-completion` (`ok: true`);
+  `npm run db:verify:live` against the disposable Postgres profile with
+  shell-supplied local credentials (`ok: true`, 77 passed, 0 failed, 0 skipped;
+  `runtime-generated-resource-mirror` passed with
+  `source: runtime:generation`); `npm run verify:enterprise-secops-provenance`
+  (`ok: true`, high-confidence secret scan passed after `.env` credential
+  redaction).
+
+- 2026-06-20: Made production SSO live IdP/JWKS evidence fail closed inside
+  production readiness. `verify:enterprise` now adds
+  `enterprise-sso-live-evidence-env` automatically for production, Cloudflare
+  production, or `REQUIRE_ENTERPRISE_SSO_LIVE_EVIDENCE=true` profiles, while
+  local development keeps the static wiring contract only. This closes the
+  false-comfort gap where production readiness could pass with only
+  source-level SSO evidence wiring and no current-environment IdP token
+  validation. Unit coverage proves local profiles omit the env gate and
+  production/Cloudflare/explicit cutover profiles include both static and
+  current-env SSO evidence gates. Negative runtime evidence proves
+  `verify:enterprise-sso-live-evidence:env` fails without a loaded live evidence
+  tenant/JWT.
+  Verification:
+  `npm exec -- vitest run server/db/enterpriseProductionReadinessReport.test.ts server/enterprise/enterpriseSsoLiveEvidenceContract.test.ts --reporter=dot`
+  (2 passed files, 10 passed tests);
+  `APP_ENV=production npm run verify:enterprise-sso-live-evidence:env`
+  (expected failure without live tenant/JWT);
+  `node --import tsx -e "import { buildProductionReadinessChecks } from './scripts/verify/enterprise-production-readiness.mjs'; console.log(buildProductionReadinessChecks({ APP_ENV: 'production' }).map((check) => check.name).includes('enterprise-sso-live-evidence-env'))"`
+  (`true`);
+  `npm run verify:enterprise-sso-live-evidence` (`ok: true`);
+  `npm run verify:enterprise-security-baseline` (`ok: true`);
+  `npm run verify:enterprise-continuity-ledger` (`ok: true`).
+
+- 2026-06-20: Tightened the C3 production SSO session boundary. The SSO session
+  workflow now validates request and cross-tenant base-snapshot input first,
+  then fails closed in enterprise production with
+  `ENTERPRISE_STATE_BACKEND=postgres` before loading or mutating file-backed
+  state unless a PostgreSQL-authoritative SSO session persistence path is
+  available. This prevents the production login path from touching local seed
+  state or accidentally relying on JSON mutation while the remaining
+  PostgreSQL-authoritative SSO writer is implemented. Negative unit coverage
+  proves `loadState`, `updateState`, capacity checks, session creation, and
+  audit creation are not called in that production/Postgres mode. The database
+  completion contract now pins the guard and regression test tokens.
+  Verification:
+  `npm exec -- vitest run server/enterprise/enterpriseSsoSessionPipeline.test.ts --reporter=dot`
+  (1 passed file, 19 passed tests);
+  `npm run verify:enterprise-database-completion` (`ok: true`);
+  `npm run typecheck`; `npm run verify:enterprise-security-baseline`
+  (`ok: true`); `npm run verify:enterprise-continuity-ledger` (`ok: true`);
+  `npm audit --audit-level=high` (`found 0 vulnerabilities`);
+  `npm run smoke:enterprise` (`ok: true`, all 45 gates passed);
+  `npm run verify:enterprise` (307 passed unit files, 1657 passed tests,
+  production readiness `ok: true`; local database promotion eligibility remains
+  `not-eligible` on the file-backed local profile).
+
+- 2026-06-20: Added the PostgreSQL-authoritative production SSO session writer
+  port. In enterprise production with `ENTERPRISE_STATE_BACKEND=postgres`, the
+  identity-access repository now injects a persistence dependency that writes
+  allowed SSO session creation and blocked SSO attempt evidence through
+  `mirrorEnterpriseOperationalStateToPostgres` instead of mutating local JSON
+  state or falling back to the JSON mirror wrapper. The SSO workflow still
+  validates request shape, tenant scope, live capacity drift, policy blocks,
+  generated session tenant scope, generated actor tenant scope, and persisted
+  snapshot tenant scope before returning auth evidence. Negative coverage proves
+  allowed production SSO sessions and blocked production SSO attempts call the
+  PostgreSQL authority while `loadState`, `updateState`,
+  `recordBlockedSessionAttempt`, and JSON mirror fallback paths are not used.
+  The database completion gate pins both workflow-level and repository-level
+  regression tests. This moves C3 from "SSO fails closed until a writer exists"
+  to "SSO uses a PostgreSQL-authoritative writer"; remaining C3 closure is the
+  rest of the live mutation surface plus live PostgreSQL credential evidence.
+  Verification:
+  `npm exec -- vitest run server/enterprise/enterpriseSsoSessionPipeline.test.ts server/enterprise/enterpriseRepositoryIdentityAccess.test.ts --reporter=dot`
+  (2 passed files, 22 passed tests);
+  `npm run verify:enterprise-database-completion` (`ok: true`);
+  `npm run typecheck`; `npm run verify:enterprise-security-baseline`
+  (`ok: true`); `npm run verify:enterprise-continuity-ledger`
+  (`ok: true`); `npm audit --audit-level=high`
+  (`found 0 vulnerabilities`); `npm run smoke:enterprise` (`ok: true`,
+  45 passed checks); `npm run verify:enterprise` (308 passed unit files,
+  1660 passed tests, production readiness `ok: true`; local database promotion
+  eligibility remains `not-eligible` on the file-backed local profile).
+
+- 2026-06-20: Reconciled the ignored local `.env` profile with SecOps secret
+  hygiene. The local file now keeps role-aware PostgreSQL usernames and
+  passwordless connection URLs so operators can see the intended runtime,
+  migration, backup, restore, and role-drill separation without persisting
+  database passwords or backup-encryption material in the workspace. Disposable
+  local role passwords, backup encryption keys, live IdP JWTs, and provider
+  keys must be supplied through shell environment or a secret manager for live
+  verification. Verification:
+  passwordless URL structure check (`passwordsPersisted: []`,
+  `roleSeparation: true`);
+  `npm run verify:enterprise-secops-provenance` (`ok: true`,
+  high-confidence secret scan passed);
+  `npm run verify:enterprise` (308 passed unit files, 1660 passed tests,
+  production readiness `ok: true`).
+
+- 2026-06-20: Switched the heavy local verification loop to context-mode
+  execution for context preservation. Focused SSO/PostgreSQL writer tests and
+  `verify:enterprise` now have a verified context-mode run that writes raw logs
+  to `/tmp` and returns only a compact status summary to the conversation.
+  Verification:
+  context-mode `ctx_execute` summary reported focused SSO/PostgreSQL writer
+  tests at 2 passed files / 22 passed tests and `verify:enterprise` at
+  308 passed unit files / 1660 passed tests with production readiness `ok: true`.
+
+- 2026-06-20: Added the PostgreSQL-authoritative production session revocation
+  writer port. In enterprise production with `ENTERPRISE_STATE_BACKEND=postgres`,
+  the revocation workflow now requires a PostgreSQL-backed base snapshot and a
+  persistence dependency before revoking a session, builds the revoked session
+  snapshot plus `session.revoked` audit evidence without loading or updating
+  JSON state, and persists through `mirrorEnterpriseIdentityStateToPostgres`.
+  The repository bypasses the JSON mirror fallback in this mode. Negative
+  coverage proves production session revocation fails closed without a
+  PostgreSQL-backed base snapshot, and successful production revocation avoids
+  `loadState`, `updateState`, and JSON mirror fallback while passing the
+  revocation audit log into PostgreSQL identity authority. Verification was run
+  through context-mode with raw logs in `/tmp`:
+  focused tests for `enterpriseSessionRevocation` and
+  `enterpriseRepositoryIdentityAccess` passed 2 files / 13 tests;
+  `npm run verify:enterprise-database-completion` returned `ok: true`;
+  `npm run typecheck` passed; `npm run verify:enterprise-security-baseline`
+  returned `ok: true`; `npm audit --audit-level=high` found 0 vulnerabilities.
+
+- 2026-06-20: Added the PostgreSQL-authoritative production invitation
+  creation and revocation writer port. In enterprise production with
+  `ENTERPRISE_STATE_BACKEND=postgres`, invitation mutations now require a
+  PostgreSQL-backed base snapshot and persistence dependency before mutation,
+  build `invitation.created` / `invitation.revoked` audit evidence without
+  loading or updating JSON state, and persist through
+  `mirrorEnterpriseIdentityStateToPostgres`. The repository bypasses the JSON
+  mirror fallback in this mode. Negative coverage proves production invitation
+  mutation fails closed without a PostgreSQL-backed base snapshot, and
+  successful production creation/revocation avoids `loadState`, `updateState`,
+  and JSON mirror fallback while passing invitation audit evidence into
+  PostgreSQL identity authority. Verification was run through context-mode with
+  raw logs in `/tmp/digentra-enterprise-test-logs`: focused invitation and
+  identity repository tests passed 2 files / 28 tests; `npm run typecheck`
+  passed; `npm run verify:enterprise-database-completion` returned `ok: true`;
+  `npm run verify:enterprise-security-baseline` returned `ok: true`;
+  `npm audit --audit-level=high` found 0 vulnerabilities; rerun
+  `npm run smoke:enterprise` passed 45 checks; rerun `npm run
+  verify:enterprise` passed 38 checks with 2 expected skips.
+
+- 2026-06-20: Extended the PostgreSQL-authoritative production invitation
+  writer to acceptance. In enterprise production with
+  `ENTERPRISE_STATE_BACKEND=postgres`, invitation acceptance now requires a
+  PostgreSQL-backed base snapshot and persistence dependency before reading or
+  mutating state, persists successful acceptance snapshots plus
+  `session.created` / `invitation.accepted` audit evidence through
+  `mirrorEnterpriseIdentityStateToPostgres`, and persists expired invitation
+  status changes through the same authority before rejecting the request. The
+  repository bypasses the JSON mirror fallback in this mode and returns the
+  signed session token from the authoritative result. Negative coverage proves
+  production acceptance fails closed without a PostgreSQL-backed base snapshot,
+  and successful/expired production acceptance avoids `loadState`,
+  `updateState`, and JSON mirror fallback. Verification was run through
+  context-mode with raw logs in `/tmp/digentra-enterprise-test-logs`: focused
+  invitation and identity repository tests passed 2 files / 32 tests; `npm run
+  typecheck` passed; `npm run verify:enterprise-database-completion` returned
+  `ok: true`.
+
+- 2026-06-20: Closed the production self-service demo-session mint gap across
+  enterprise runtime signals. Demo session creation now uses the shared
+  enterprise production runtime detector in addition to the existing
+  `NODE_ENV=production` and `ALLOW_DEMO_GENERATION=false` guards, so
+  `APP_ENV=production`, Cloudflare production, and explicit production cutover
+  profiles fail closed before JSON state access, session creation, audit
+  creation, blocked-session recording, or PostgreSQL mirror fallback. Repository
+  coverage proves public `createEnterpriseDemoSession` returns the fail-closed
+  error without calling `loadState`, `updateState`, or
+  `maybeMirrorEnterpriseIdentityResultToPostgres`. Verification was run through
+  context-mode with raw logs in `/tmp/digentra-enterprise-test-logs`: focused
+  demo-session and identity repository tests passed 2 files / 18 tests; `npm
+  run typecheck` passed; `npm run verify:enterprise-database-completion`
+  returned `ok: true`.
+
+- 2026-06-20: Added PostgreSQL-authoritative production user deprovisioning.
+  In enterprise production with `ENTERPRISE_STATE_BACKEND=postgres`, user
+  deprovisioning now requires a PostgreSQL-backed base snapshot and persistence
+  dependency before mutation, refuses cross-tenant snapshots before write work,
+  and persists the deprovisioned user, revoked sessions, admin notification, and
+  `teacher.deprovisioned` / `student.deprovisioned` plus `session.revoked`
+  audit evidence without loading or updating JSON state. Repository wiring
+  persists identity and operational records in one PostgreSQL transaction by
+  calling `mirrorEnterpriseIdentityStateToPostgres` with the active transaction
+  client and `mirrorEnterpriseOperationalStateToPostgres` under the same
+  transaction scope, then bypasses operational mirror fallback in production.
+  Tenant checks now fall back to the authoritative snapshot tenant when legacy
+  user rows omit `tenantId`, closing an implicit tenant-check skip. Verification
+  was run through context-mode with raw logs in
+  `/tmp/digentra-enterprise-test-logs`: focused deprovisioning and identity
+  repository tests passed 2 files / 14 tests; `npm run typecheck` passed;
+  `npm run verify:enterprise-database-completion` returned `ok: true`.
+
+- 2026-06-20: Added PostgreSQL-authoritative production workspace mode updates.
+  In enterprise production with `ENTERPRISE_STATE_BACKEND=postgres`, workspace
+  mode mutation now requires a PostgreSQL-backed base snapshot and persistence
+  dependency before mutation, avoids JSON `loadState`/`updateState`, and
+  persists the updated root-user mode plus `workspace.mode.updated` audit
+  evidence through PostgreSQL authority. Repository wiring persists the
+  tenant-admin patch and identity/audit rows in one PostgreSQL transaction by
+  calling `mirrorTenantAdminSnapshotToPostgres` and
+  `mirrorEnterpriseIdentityStateToPostgres` with the active transaction client,
+  then bypasses the tenant-admin mirror fallback in production. Verification was
+  run through context-mode with raw logs in
+  `/tmp/digentra-enterprise-test-logs`: focused workspace settings and
+  tenant-admin repository tests passed 2 files / 15 tests; `npm run typecheck`
+  passed; `npm run verify:enterprise-database-completion` returned `ok: true`.
+
+- 2026-06-20: Added PostgreSQL-authoritative production school branding
+  updates. In enterprise production with `ENTERPRISE_STATE_BACKEND=postgres`,
+  school branding mutation now requires a PostgreSQL-backed base snapshot and
+  persistence dependency before mutation, avoids JSON `loadState`/`updateState`,
+  and persists normalized branding plus `branding.updated` audit evidence
+  through PostgreSQL authority. Repository wiring persists the tenant-admin
+  settings patch and identity/audit rows in one PostgreSQL transaction by
+  calling `mirrorTenantAdminSnapshotToPostgres` and
+  `mirrorEnterpriseIdentityStateToPostgres` with the active transaction client,
+  then bypasses the tenant-admin mirror fallback in production. Verification was
+  run through context-mode with raw logs in
+  `/tmp/digentra-enterprise-test-logs`: focused workspace settings and
+  tenant-admin repository tests passed 2 files / 18 tests; `npm run typecheck`
+  passed; `npm run verify:enterprise-database-completion` passed; continuity
+  ledger, security baseline, `npm audit --audit-level=high`, `git diff
+  --check`, `npm run smoke:enterprise`, and `npm run verify:enterprise` all
+  returned exit 0. `npm run verify:enterprise` passed 309 test files / 1682
+  tests while still reporting promotion `not-eligible` until live PostgreSQL,
+  logical restore, evidence archive, AI Postgres evidence, and UI Postgres E2E
+  checks are executed against real production credentials. Next C3/H1 closure
+  candidates from the repository fallback scan are policy readiness hardening and
+  district launch unit actions, because both still return through the
+  operational mirror fallback instead of a production PostgreSQL-authoritative
+  writer.
+
+- 2026-06-20: Added PostgreSQL-authoritative production tenant-admin policy,
+  security, and plan settings updates. In enterprise production with
+  `ENTERPRISE_STATE_BACKEND=postgres`, tenant export policy, tenant security
+  policy, and tenant plan mutations now require a PostgreSQL-backed base
+  snapshot and persistence dependency before mutation, avoid JSON
+  `loadState`/`updateState`, and persist their settings plus
+  `export.policy.updated`, `tenant.security.updated`, and `billing.plan.updated`
+  audit evidence through PostgreSQL authority. Repository wiring persists the
+  tenant-admin settings patch and identity/audit rows in one PostgreSQL
+  transaction for each mutation by calling `mirrorTenantAdminSnapshotToPostgres`
+  and `mirrorEnterpriseIdentityStateToPostgres` with the active transaction
+  client, then bypasses tenant-admin mirror fallback in production. Tenant plan
+  capacity violations now fail closed in production/Postgres mode before
+  persistence and without writing JSON plan-limit events. Verification was run
+  through context-mode with raw logs in `/tmp/digentra-enterprise-test-logs`:
+  focused tenant-admin workflow/repository tests passed 4 files / 31 tests;
+  `npm run typecheck` passed; `npm run verify:enterprise-database-completion`
+  passed; continuity ledger, security baseline, `npm audit --audit-level=high`,
+  `git diff --check`, `npm run smoke:enterprise`, and `npm run
+  verify:enterprise` all returned exit 0. `npm run verify:enterprise` passed
+  309 test files / 1690 tests while still reporting promotion `not-eligible`
+  until live PostgreSQL, logical restore, evidence archive, AI Postgres
+  evidence, and UI Postgres E2E checks are executed against real production
+  credentials.
+
+- 2026-06-20: Added PostgreSQL-authoritative production launch operations
+  policy updates. In enterprise production with
+  `ENTERPRISE_STATE_BACKEND=postgres`, the launch operations policy workflow
+  now requires a PostgreSQL-backed base snapshot and persistence dependency
+  before mutation, avoids JSON `loadState`/`updateState`, and persists the
+  tenant settings patch plus `launch.operations_policy.updated` audit evidence
+  through PostgreSQL authority. Repository wiring moved this tenant setting out
+  of the operational mirror path and into the tenant-admin writer, persisting
+  `mirrorTenantAdminSnapshotToPostgres` and
+  `mirrorEnterpriseIdentityStateToPostgres` in one PostgreSQL transaction with
+  the active transaction client, then bypassing the operational mirror fallback
+  in production. Verification was run through context-mode with raw logs in
+  `/tmp/digentra-enterprise-test-logs`: focused launch operations workflow and
+  repository tests passed 2 files / 20 tests; `npm run typecheck` passed; `npm
+  run verify:enterprise-database-completion` passed; continuity ledger,
+  security baseline, `npm audit --audit-level=high`, `git diff --check`, `npm
+  run smoke:enterprise`, and `npm run verify:enterprise` all returned exit 0.
+  `npm run verify:enterprise` passed 310 test files / 1693 tests while still
+  reporting promotion `not-eligible` until live PostgreSQL, logical restore,
+  evidence archive, AI Postgres evidence, and UI Postgres E2E checks are
+  executed against real production credentials.
+
+- 2026-06-20: Added PostgreSQL-authoritative production curriculum standard
+  creation and updates. In enterprise production with
+  `ENTERPRISE_STATE_BACKEND=postgres`, curriculum standard creation/update now
+  require a PostgreSQL-backed base snapshot and persistence dependency before
+  mutation, avoid JSON `loadState`/`updateState`, and persist normalized
+  standard rows plus `curriculum.standard.created` and
+  `curriculum.standard.updated` audit evidence through PostgreSQL authority.
+  Repository wiring sends both mutations through
+  `mirrorEnterpriseOperationalStateToPostgres`, then bypasses the operational
+  mirror fallback in production so JSON cannot advance ahead of the database.
+  Verification was run through context-mode with raw logs in
+  `/tmp/digentra-enterprise-test-logs`: focused curriculum workflow/repository
+  tests passed 2 files / 13 tests; `npm run typecheck` passed; `npm run
+  verify:enterprise-database-completion` passed; continuity ledger, security
+  baseline, `npm audit --audit-level=high`, `git diff --check`, `npm run
+  smoke:enterprise`, and `npm run verify:enterprise` all returned exit 0. `npm
+  run verify:enterprise` passed 311 test files / 1698 tests while still
+  reporting promotion `not-eligible` until live PostgreSQL, logical restore,
+  evidence archive, AI Postgres evidence, and UI Postgres E2E checks are
+  executed against real production credentials.
+
+- 2026-06-20: Added PostgreSQL-authoritative production session policy
+  exception approval and review. In enterprise production with
+  `ENTERPRISE_STATE_BACKEND=postgres`, session policy exception approval/review
+  now require a PostgreSQL-backed base snapshot before mutation, avoid JSON
+  `updateState`, and persist the approval snapshot plus
+  `session.policy_exception.requested` / `session.policy_exception.reviewed`
+  audit evidence through `mirrorEnterpriseOperationalStateToPostgres`.
+  Repository wiring bypasses the operational mirror fallback in production so a
+  failed PostgreSQL write cannot leave JSON ahead of PostgreSQL. Verification is
+  run through context-mode with raw logs in
+  `/tmp/digentra-enterprise-test-logs`: focused repository tests passed 1 file /
+  13 tests; `npm run typecheck` passed; `npm run
+  verify:enterprise-database-completion` passed; continuity ledger, security
+  baseline, `npm audit --audit-level=high`, `git diff --check`, `npm run
+  smoke:enterprise`, and `npm run verify:enterprise` all returned exit 0. `npm
+  run verify:enterprise` passed 311 test files / 1701 tests while still
+  reporting promotion `not-eligible` until live PostgreSQL, logical restore,
+  evidence archive, AI Postgres evidence, and UI Postgres E2E checks are
+  executed against real production credentials.
+
+- 2026-06-20: Added PostgreSQL-authoritative production enterprise incident
+  creation and updates. In enterprise production with
+  `ENTERPRISE_STATE_BACKEND=postgres`, incident create/update workflows now
+  require a PostgreSQL-backed base snapshot and persistence dependency before
+  mutation, avoid JSON `loadState`/`updateState`, and persist incident,
+  notification, work-order, queue, and `incident.created` /
+  `incident.updated` audit evidence through `mirrorEnterpriseOperationalStateToPostgres`.
+  Repository wiring bypasses the operational mirror fallback in production so a
+  failed PostgreSQL write cannot leave JSON ahead of PostgreSQL. Verification is
+  run through context-mode with raw logs in
+  `/tmp/digentra-enterprise-test-logs`: focused incident workflow/repository
+  tests passed 2 files / 12 tests; `npm run typecheck` passed; `npm run
+  verify:enterprise-database-completion` passed; continuity ledger, security
+  baseline, `npm audit --audit-level=high`, `git diff --check`, `npm run
+  smoke:enterprise`, and `npm run verify:enterprise` all returned exit 0. `npm
+  run verify:enterprise` passed 312 test files / 1705 tests while still
+  reporting promotion `not-eligible` until live PostgreSQL, logical restore,
+  evidence archive, AI Postgres evidence, and UI Postgres E2E checks are
+  executed against real production credentials.
+
+- 2026-06-20: Added PostgreSQL-authoritative production launch SLA review and
+  monitor runs. In enterprise production with `ENTERPRISE_STATE_BACKEND=postgres`,
+  launch work-order SLA review and launch SLA monitor workflows now require a
+  PostgreSQL-backed base snapshot and persistence dependency before mutation,
+  avoid JSON `loadState`/`updateState`, and persist SLA status, notifications,
+  digests, and `launch.work_order.sla_reviewed` /
+  `launch.sla_monitor.run` audit evidence through
+  `mirrorEnterpriseOperationalStateToPostgres`. Repository wiring bypasses the
+  operational mirror fallback in production so a failed PostgreSQL write cannot
+  leave JSON ahead of PostgreSQL. Verification is run through context-mode with
+  raw logs in `/tmp/digentra-enterprise-test-logs`: focused launch SLA
+  workflow/repository tests passed 2 files / 23 tests; `npm run typecheck`
+  passed; `npm run verify:enterprise-database-completion` passed; continuity
+  ledger, security baseline, `npm audit --audit-level=high`, `git diff
+  --check`, `npm run smoke:enterprise`, and `npm run verify:enterprise` all
+  returned exit 0. `npm run verify:enterprise` passed 313 test files / 1709
+  tests while still reporting promotion `not-eligible` until live PostgreSQL,
+  logical restore, evidence archive, AI Postgres evidence, and UI Postgres E2E
+  checks are executed against real production credentials.
+
+- 2026-06-20: Added PostgreSQL-authoritative production district launch unit
+  actions. In enterprise production with `ENTERPRISE_STATE_BACKEND=postgres`,
+  district launch unit action workflows now require a PostgreSQL-backed base
+  snapshot and persistence dependency before mutation, avoid JSON
+  `loadState`/`updateState`, and persist unit status, notification, work-order,
+  and `district_launch.unit_action` / `launch.work_order.created` audit evidence
+  through `mirrorEnterpriseOperationalStateToPostgres`. Repository wiring
+  bypasses the operational mirror fallback in production so a failed PostgreSQL
+  write cannot leave JSON ahead of PostgreSQL. Verification is run through
+  context-mode with raw logs in `/tmp/digentra-enterprise-test-logs`: focused
+  launch work-order workflow/repository tests passed 2 files / 24 tests; `npm
+  run typecheck` passed; `npm run verify:enterprise-database-completion` passed
+  658 checks; continuity ledger, security baseline, `npm audit
+  --audit-level=high`, `git diff --check`, `npm run smoke:enterprise`, and `npm
+  run verify:enterprise` all returned exit 0. `npm run verify:enterprise`
+  passed 314 test files / 1716 tests while still reporting promotion
+  `not-eligible` until live PostgreSQL, logical restore, evidence archive, AI
+  Postgres evidence, and UI Postgres E2E checks are executed against real
+  production credentials. Next C3/H1 policy readiness closure must first make the
+  child `updateLaunchWorkOrder` and `updatePolicyViolationStatus` writers
+  PostgreSQL-authoritative; otherwise the policy readiness orchestrator would
+  still be able to advance JSON-backed child mutations.
+
+- 2026-06-20: Added PostgreSQL-authoritative production launch work-order update
+  and policy violation status update child writers. In enterprise production
+  with `ENTERPRISE_STATE_BACKEND=postgres`, `updateLaunchWorkOrder` and
+  `updatePolicyViolationStatus` now require a PostgreSQL-backed base snapshot
+  and persistence dependency before mutation, avoid JSON `loadState`/`updateState`,
+  and persist launch work-order assignment/escalation/completion, linked policy
+  resolution, and direct policy violation status audit evidence through
+  `mirrorEnterpriseOperationalStateToPostgres`. Repository wiring bypasses the
+  operational snapshot mirror fallback in production so policy readiness child
+  mutations cannot leave JSON ahead of PostgreSQL. Verification is run through
+  context-mode with raw logs in `/tmp/digentra-enterprise-test-logs`: focused
+  launch work-order/policy workflow/repository tests passed 3 files / 27 tests;
+  `npm run typecheck` passed; `npm run verify:enterprise-database-completion`
+  passed 660 checks; continuity ledger, security baseline, `npm audit
+  --audit-level=high`, `git diff --check`, `npm run smoke:enterprise`, and `npm
+  run verify:enterprise` all returned exit 0. `npm run verify:enterprise`
+  passed 314 test files / 1721 tests while still reporting promotion
+  `not-eligible` until live PostgreSQL, logical restore, evidence archive, AI
+  Postgres evidence, and UI Postgres E2E checks are executed against real
+  production credentials. Next C3/H1 policy readiness closure is now the parent
+  orchestrator itself: remove its remaining production JSON reload assumptions
+  and prove it composes only PostgreSQL-authoritative child snapshots.
+
+- 2026-06-20: Added PostgreSQL-authoritative production parent policy readiness
+  hardening. In enterprise production with `ENTERPRISE_STATE_BACKEND=postgres`,
+  `runPolicyReadinessHardeningWorkflow` now requires a PostgreSQL-backed base
+  snapshot before orchestration, avoids all parent `loadState` JSON reloads, and
+  composes the PostgreSQL-authoritative `createPolicyViolationWorkOrders`,
+  `updateLaunchWorkOrder`, and `updatePolicyViolationStatus` child snapshots
+  directly through completion and evidence generation. Repository wiring now
+  bypasses the final operational result mirror fallback for
+  `hardenEnterprisePolicyReadiness` in production so a parent policy-readiness
+  run cannot advance JSON after child PostgreSQL writes. Regression coverage
+  includes workflow-level production child snapshot chaining with `loadState`
+  fail-closed, missing base snapshot 503 coverage, and repository-level proof
+  that the parent uses child PostgreSQL writers without final mirror fallback.
+  Verification is run through context-mode with raw logs in
+  `/private/tmp/digentra-enterprise-test-logs`: focused policy workflow and
+  repository tests passed 2 files / 21 tests; `npm run typecheck` passed; `npm
+  run verify:enterprise-database-completion` passed 660 checks; `npm run
+  smoke:enterprise` passed 45 smoke checks; and `npm run verify:enterprise`
+  passed 314 test files / 1724 tests while still reporting database promotion
+  `not-eligible` until live PostgreSQL, logical restore, evidence archive, AI
+  Postgres evidence, and UI Postgres E2E checks are executed against real
+  production credentials. Next C3/H1 closure should continue the repository
+  fallback scan for remaining readiness/workflow parents that still return
+  `maybeMirrorEnterpriseOperationalResultToPostgres` in production.
+
+- 2026-06-20: Added PostgreSQL-authoritative production tenant launch lifecycle
+  writes for activation and owner sign-off. In enterprise production with
+  `ENTERPRISE_STATE_BACKEND=postgres`, `runTenantLaunchActivationWorkflow` and
+  `runTenantLaunchSignOffWorkflow` now require a PostgreSQL-backed base snapshot
+  and persistence dependency before state access, avoid JSON `loadState` /
+  `updateState`, and persist `tenant.launch.activated`,
+  `tenant.launch.signed_off`, and blocked activation audit evidence through
+  `mirrorEnterpriseOperationalStateToPostgres`. Repository wiring now bypasses
+  the old sign-off `loadState({ bypassCache: true })` plus snapshot mirror
+  fallback and the activation snapshot mirror fallback in production. Regression
+  coverage proves production success paths, activation gate rejection audit
+  persistence, missing authority 503s, and repository-level no-JSON/no-fallback
+  wiring. While re-running the full enterprise gate, `enterpriseInvitationAcceptance`
+  exposed a real time-dependent fixture risk on 2026-06-20; those tests now use a
+  deterministic 2026-06-15 system clock so invitation expiry behavior remains
+  explicitly tested instead of accidentally depending on wall-clock time.
+  Verification is run through context-mode with raw logs in
+  `/private/tmp/digentra-enterprise-test-logs`: focused invitation, launch
+  readiness, and repository tests passed 3 files / 47 tests; `npm run typecheck`
+  passed; `npm run verify:enterprise-database-completion` passed 662 checks;
+  `npm run smoke:enterprise` passed 45 smoke checks; and `npm run
+  verify:enterprise` passed 314 test files / 1730 tests while still reporting
+  database promotion `not-eligible` until live PostgreSQL, logical restore,
+  evidence archive, AI Postgres evidence, and UI Postgres E2E checks are
+  executed against real production credentials. Next C3/H1 closure should
+  continue upward to `hardenEnterpriseLaunchApproval`, whose child activation
+  and sign-off writes are now PostgreSQL-authoritative.
+
+- 2026-06-20: Added PostgreSQL-authoritative production launch approval and
+  policy violation work-order creation. In enterprise production with
+  `ENTERPRISE_STATE_BACKEND=postgres`, launch approval and policy remediation
+  work-order creation now require a PostgreSQL-backed base snapshot and
+  persistence dependency before mutation, avoid JSON `loadState`/`updateState`,
+  and persist notification, work-order, queue, and
+  `launch.approval_work_orders.created` / `policy.violation.work_orders.created`
+  / `launch.work_order.created` audit evidence through
+  `mirrorEnterpriseOperationalStateToPostgres`. Repository wiring bypasses the
+  operational mirror fallback in production so a failed PostgreSQL write cannot
+  leave JSON ahead of PostgreSQL. Verification is run through context-mode with
+  raw logs in `/tmp/digentra-enterprise-test-logs`: focused launch work-order
+  workflow/repository tests passed 2 files / 21 tests; `npm run typecheck`
+  passed; `npm run verify:enterprise-database-completion` passed 656 checks;
+  continuity ledger, security baseline, `npm audit --audit-level=high`, `git
+  diff --check`, `npm run smoke:enterprise`, and `npm run verify:enterprise`
+  all returned exit 0. `npm run verify:enterprise` passed 314 test files / 1713
+  tests while still reporting promotion `not-eligible` until live PostgreSQL,
+  logical restore, evidence archive, AI Postgres evidence, and UI Postgres E2E
+  checks are executed against real production credentials.
+
+- 2026-06-20: Added PostgreSQL-authoritative production launch approval
+  workflow orchestration. In enterprise production with
+  `ENTERPRISE_STATE_BACKEND=postgres`, the parent
+  `runEnterpriseLaunchApprovalHardeningWorkflow` now requires a
+  PostgreSQL-backed base snapshot, composes child readiness, launch activation,
+  and launch sign-off snapshots in memory, accepts the repository-provided audit
+  log, and avoids parent JSON `loadState` fallback while preserving the existing
+  non-production file-state path. `runTenantLaunchSignOffWorkflow` now returns
+  its persisted snapshot with the launch evidence packet so parent workflows can
+  continue from the PostgreSQL-authoritative mutation result instead of
+  reloading JSON. Repository-level production guard for
+  `hardenEnterpriseLaunchApproval` remains deliberately pending until the child
+  `hardenEnterpriseLaunchReadiness` chain is PostgreSQL-authoritative
+  end-to-end. Verification was run through context-mode: focused launch
+  readiness workflow/readiness/repository tests passed 3 files / 36 tests;
+  `npm run typecheck` passed; `npm run verify:enterprise-database-completion`
+  passed; `npm run smoke:enterprise` passed; `npm run verify:enterprise`
+  passed 314 test files / 1732 tests while still reporting promotion
+  `not-eligible` until live PostgreSQL, logical restore, evidence archive, AI
+  Postgres evidence, and UI Postgres E2E checks run against real production
+  credentials; continuity ledger, security baseline, `npm audit
+  --audit-level=high`, and `git diff --check` all returned exit 0.
+
+- 2026-06-20: Added PostgreSQL-authoritative production SSO readiness
+  hardening. In enterprise production with `ENTERPRISE_STATE_BACKEND=postgres`,
+  `runEnterpriseSsoReadinessHardeningWorkflow` now requires a
+  PostgreSQL-backed base snapshot and explicit persistence dependency before
+  state access, writes SSO config, SSO claim mappings, and audit evidence through
+  PostgreSQL persistence without JSON `loadState`/`updateState`, and preserves
+  the existing non-production file-state path. Repository wiring now bypasses
+  the mirror fallback in production and persists the SSO readiness mutation in a
+  single PostgreSQL transaction covering tenant-admin snapshot rows,
+  governance/identity audit rows, and operational SSO claim-mapping records.
+  This closes the first child dependency needed before
+  `hardenEnterpriseLaunchReadiness` and then
+  `hardenEnterpriseLaunchApproval` can be made repository-level
+  PostgreSQL-authoritative; remaining child-chain closure includes IdP directory,
+  access-review, data-governance, and AI-safety readiness hardening. Verification
+  was run through context-mode: focused SSO readiness tests passed 1 file / 12
+  tests; `npm run typecheck` passed; `npm run
+  verify:enterprise-database-completion` passed; `npm run smoke:enterprise`
+  passed; `npm run verify:enterprise` passed 314 test files / 1734 tests while
+  still reporting promotion `not-eligible` until live PostgreSQL, logical
+  restore, evidence archive, AI Postgres evidence, and UI Postgres E2E checks
+  run against real production credentials; continuity ledger, security baseline,
+  `npm audit --audit-level=high`, and `git diff --check` all returned exit 0.
+
+- 2026-06-20: Added PostgreSQL-authoritative production IdP directory sync and
+  readiness hardening. In enterprise production with
+  `ENTERPRISE_STATE_BACKEND=postgres`, `runIdentityProviderDirectorySyncWorkflow`
+  now requires a PostgreSQL-backed base snapshot and explicit persistence
+  dependency before state access, applies dry-run/apply results in memory, and
+  persists sync runs, staff deprovisioning, session revocation, notifications,
+  and audit evidence through PostgreSQL without JSON `loadState`/`updateState`.
+  `runIdpDirectoryReadinessHardeningWorkflow` now requires the same
+  PostgreSQL-backed base snapshot, composes dry-run/apply child snapshots, and
+  builds procurement evidence from repository-provided audit context without a
+  final JSON reload. Repository wiring bypasses mirror fallback for production
+  IdP directory sync and readiness calls. This closes the second launch-readiness
+  child dependency after SSO; remaining child-chain closure includes
+  access-review, data-governance, and AI-safety readiness hardening before
+  `hardenEnterpriseLaunchReadiness` and `hardenEnterpriseLaunchApproval` can be
+  made repository-level PostgreSQL-authoritative. Verification was run through
+  context-mode: focused IdP directory sync/readiness tests passed 2 files / 20
+  tests; `npm run typecheck` passed; `npm run
+  verify:enterprise-database-completion` passed; `npm run smoke:enterprise`
+  passed; `npm run verify:enterprise` passed 314 test files / 1738 tests while
+  still reporting promotion `not-eligible` until live PostgreSQL, logical
+  restore, evidence archive, AI Postgres evidence, and UI Postgres E2E checks
+  run against real production credentials; continuity ledger and security
+  baseline reported 0 failed checks; `npm audit --audit-level=high` found 0
+  vulnerabilities; `git diff --check` returned no output.
+
+- 2026-06-20: Added PostgreSQL-authoritative production access review creation,
+  completion, and readiness hardening. In enterprise production with
+  `ENTERPRISE_STATE_BACKEND=postgres`, access review creation/completion now
+  require a PostgreSQL-backed base snapshot and explicit persistence dependency
+  before state access, persist review, notification, and audit mutations through
+  PostgreSQL without JSON `loadState`/`updateState`, and bypass repository mirror
+  fallback. `runAccessReviewReadinessHardeningWorkflow` now requires the same
+  PostgreSQL-backed base snapshot, composes child create/complete snapshots, and
+  builds procurement/trust evidence from repository-provided audit context
+  without a final JSON reload. This closes the third launch-readiness child
+  dependency after SSO and IdP directory; remaining child-chain closure includes
+  data-governance and AI-safety readiness hardening before
+  `hardenEnterpriseLaunchReadiness` and `hardenEnterpriseLaunchApproval` can be
+  made repository-level PostgreSQL-authoritative. Verification was run through
+  context-mode: focused access review tests passed 1 file / 26 tests; `npm run
+  typecheck` passed; `npm run verify:enterprise-database-completion` passed;
+  `npm run smoke:enterprise` passed; `npm run verify:enterprise` passed 314 test
+  files / 1743 tests while still reporting promotion `not-eligible` until live
+  PostgreSQL, logical restore, evidence archive, AI Postgres evidence, and UI
+  Postgres E2E checks run against real production credentials; continuity
+  ledger, security baseline, `npm audit --audit-level=high`, and `git diff
+  --check` all returned exit 0.
+
+- 2026-06-20: Added PostgreSQL-authoritative production data-governance
+  readiness hardening. In enterprise production with
+  `ENTERPRISE_STATE_BACKEND=postgres`,
+  `runDataGovernanceReadinessHardeningWorkflow` now requires a PostgreSQL-backed
+  base snapshot and explicit persistence dependency before state access,
+  resolves open data subject requests in memory, persists the updated
+  subject-request snapshot plus audit entries through PostgreSQL without JSON
+  `loadState`/`updateState`, and builds procurement/trust evidence from
+  repository-provided audit context. The repository now bypasses mirror fallback
+  for production data-governance readiness and writes the operational snapshot
+  through `mirrorEnterpriseOperationalStateToPostgres`. This closes the fourth
+  launch-readiness child dependency after SSO, IdP directory, and access-review;
+  remaining child-chain closure includes AI-safety readiness hardening before
+  `hardenEnterpriseLaunchReadiness` and `hardenEnterpriseLaunchApproval` can be
+  made repository-level PostgreSQL-authoritative. Verification was run through
+  context-mode: focused data-governance readiness tests passed 1 file / 10
+  tests; `npm run typecheck` passed; `npm run
+  verify:enterprise-database-completion` passed; `npm run smoke:enterprise`
+  passed; `npm run verify:enterprise` passed 314 test files / 1746 tests while
+  still reporting promotion `not-eligible` until live PostgreSQL, logical
+  restore, evidence archive, AI Postgres evidence, and UI Postgres E2E checks
+  run against real production credentials; continuity ledger, security baseline,
+  `npm audit --audit-level=high`, and `git diff --check` all returned exit 0.
+
+- 2026-06-20: Added PostgreSQL-authoritative production AI-safety readiness
+  hardening. In enterprise production with `ENTERPRISE_STATE_BACKEND=postgres`,
+  `runEnterpriseAiSafetyReadinessHardeningWorkflow` now requires a
+  PostgreSQL-backed base snapshot and explicit persistence dependency before
+  state access, clears flagged AI safety evaluations in memory, persists the
+  updated evaluation snapshot plus review audit entries through PostgreSQL
+  without JSON `loadState`/`updateState`, and builds procurement/trust evidence
+  from repository-provided audit context. The repository now bypasses mirror
+  fallback for production AI-safety readiness and writes the operational
+  snapshot through `mirrorEnterpriseOperationalStateToPostgres`. This closes the
+  fifth launch-readiness child dependency after SSO, IdP directory,
+  access-review, and data-governance; the next C3 closure target is the parent
+  `hardenEnterpriseLaunchReadiness` and then `hardenEnterpriseLaunchApproval`
+  repository-level PostgreSQL-authoritative path. Verification was run through
+  context-mode: focused AI-safety tests passed 1 file / 17 tests; `npm run
+  typecheck` passed; `npm run verify:enterprise-database-completion` passed;
+  `npm run smoke:enterprise` passed; `npm run verify:enterprise` passed 314 test
+  files / 1749 tests while still reporting promotion `not-eligible` until live
+  PostgreSQL, logical restore, evidence archive, AI Postgres evidence, and UI
+  Postgres E2E checks run against real production credentials; continuity
+  ledger, security baseline, `npm audit --audit-level=high`, and `git diff
+  --check` all returned exit 0.
+
+- 2026-06-20: Added PostgreSQL-authoritative production implementation
+  checklist updates, approval status updates, and parent launch readiness
+  hardening. In enterprise production with `ENTERPRISE_STATE_BACKEND=postgres`,
+  implementation checklist and approval status workflows now require a
+  PostgreSQL-backed base snapshot plus explicit persistence dependency before
+  state access, persist their updated snapshots and audit entries through
+  PostgreSQL without JSON `loadState`/`updateState`, and keep the existing
+  non-production file-state path. `runEnterpriseLaunchReadinessHardening` now
+  composes the already-hardened child readiness snapshots in memory, accepts the
+  repository-provided audit log, and avoids the final JSON reload in production.
+  Repository wiring writes checklist and approval mutations through
+  `mirrorEnterpriseOperationalStateToPostgres`; launch readiness now bypasses
+  the mirror fallback when the parent workflow has already composed
+  PostgreSQL-authoritative child snapshots. The next C3 closure target is the
+  repository-level `hardenEnterpriseLaunchApproval` parent path after this
+  launch readiness parent has been pinned. Verification was run through
+  context-mode: focused checklist/approval/launch-readiness tests passed 3
+  files / 38 tests; `npm run typecheck` passed; `npm run
+  verify:enterprise-database-completion` passed; `npm run smoke:enterprise`
+  passed; `npm run verify:enterprise` passed 314 test files / 1755 tests while
+  still reporting promotion `not-eligible` until live PostgreSQL, logical
+  restore, evidence archive, AI Postgres evidence, and UI Postgres E2E checks
+  run against real production credentials; continuity ledger, security
+  baseline, `npm audit --audit-level=high`, and `git diff --check` all returned
+  exit 0.
+
+- 2026-06-20: Added repository-level PostgreSQL-authoritative production launch
+  approval hardening. `hardenEnterpriseLaunchApproval` now passes an explicit
+  empty base audit log into the already PostgreSQL-authoritative parent
+  workflow in enterprise production with `ENTERPRISE_STATE_BACKEND=postgres`,
+  and returns the workflow result directly instead of calling the operational
+  mirror fallback. A repository wiring unit test mocks the parent workflow and
+  verifies `baseAuditLog: []`, the PostgreSQL production guard, and that
+  `maybeMirrorEnterpriseOperationalResultToPostgres` is not called. Database
+  completion now pins both the repository guard and the wiring test so the
+  parent launch approval path cannot silently regress to JSON/mirror fallback.
+  Verification was run through context-mode: focused repository/launch-readiness
+  tests passed 2 files / 33 tests; `npm run typecheck` passed; `npm run
+  verify:enterprise-database-completion` passed; `npm run smoke:enterprise`
+  passed; `npm run verify:enterprise` passed 314 test files / 1756 tests while
+  still reporting promotion `not-eligible` until live PostgreSQL, logical
+  restore, evidence archive, AI Postgres evidence, and UI Postgres E2E checks
+  run against real production credentials; continuity ledger, security
+  baseline, `npm audit --audit-level=high`, and `git diff --check` all returned
+  exit 0.
+
+- 2026-06-20: Added PostgreSQL-authoritative production adoption readiness
+  hardening for the non-LMS-sync parent path. `runEnterpriseAdoptionReadiness`
+  now requires a PostgreSQL-backed base snapshot and explicit assignment
+  preparation persistence dependency before production/Postgres state access,
+  composes launch approval, milestone completion, security policy update,
+  assignment preparation, and assignment delivery from authoritative snapshots,
+  persists adoption assignment preparation through PostgreSQL instead of JSON
+  `updateState`, and avoids final JSON `loadState` reload. The repository now
+  wires `persistAdoptionAssignmentPreparationToPostgres` through
+  `mirrorEnterpriseOperationalStateToPostgres`, passes `baseAuditLog: []`, and
+  bypasses mirror fallback in production. Because LMS readiness is still a
+  separate C3 gap, production adoption requests with `syncAssignmentsToLms` or
+  an explicit LMS integration now fail closed before state access instead of
+  silently falling into the file-backed LMS readiness path. Verification was run
+  through context-mode: focused adoption workflow/repository tests passed 2
+  files / 31 tests; `npm run typecheck` passed; `npm run
+  verify:enterprise-database-completion` passed; `npm run smoke:enterprise`
+  passed; `npm run verify:enterprise` passed 314 test files / 1759 tests while
+  still reporting promotion `not-eligible` until live PostgreSQL, logical
+  restore, evidence archive, AI Postgres evidence, and UI Postgres E2E checks
+  run against real production credentials; continuity ledger, security
+  baseline, `npm audit --audit-level=high`, and `git diff --check` all returned
+  exit 0.
+
+- 2026-06-20: Re-ran the requested enterprise verification through
+  context-mode and fixed the LMS sync database-completion contract drift that
+  still expected the old direct JSON `loadState` access token. The contract now
+  pins the stricter shape: validated request input first, PostgreSQL authority
+  guard second, and conditional state access only after the authority decision.
+  This does not close the separate LMS readiness/adoption LMS-sync C3 gap;
+  adoption LMS sync remains fail-closed until the LMS readiness parent and
+  repository path are made PostgreSQL-authoritative. Verification was run
+  through context-mode: focused LMS/adoption/repository tests passed 4 files /
+  57 tests; `npm run typecheck` passed; `npm run
+  verify:enterprise-database-completion` passed 694 checks / 0 failed; `npm run
+  smoke:enterprise` passed; `npm run verify:enterprise` passed 314 test files /
+  1759 tests; `git diff --check` returned exit 0.
+
+- 2026-06-20: Closed the LMS readiness/adoption LMS-sync C3 production gap.
+  `runLmsReadinessWorkflow` now validates request input before any state access,
+  requires a PostgreSQL-backed base snapshot in enterprise production with
+  `ENTERPRISE_STATE_BACKEND=postgres`, composes retry, assignment sync, and LMS
+  checklist updates from authoritative snapshots without intermediate JSON
+  reloads, and `runEnterpriseLmsReadinessHardeningWorkflow` persists the final
+  LMS readiness audit and snapshot through the explicit
+  `persistLmsReadinessMutationToPostgres` dependency instead of JSON
+  `updateState`. `syncAssignmentToLms` and `retryLmsSyncRun` repository paths now
+  provide `persistLmsSyncMutationToPostgres` backed by
+  `mirrorEnterpriseLearningStateToPostgres` and bypass the learning mirror
+  fallback in production. `hardenEnterpriseLmsReadiness` now passes
+  `baseAuditLog: []`, writes through `mirrorEnterpriseLearningStateToPostgres`,
+  and returns the workflow result directly in production. The temporary
+  adoption LMS fail-closed guard was removed; production adoption readiness can
+  now call LMS readiness with the current authoritative snapshot while retaining
+  no-JSON-state-access guarantees. Verification was run through context-mode:
+  focused LMS/adoption/repository tests passed 4 files / 62 tests; `npm run
+  typecheck` passed; `npm run verify:enterprise-database-completion` passed;
+  `npm run smoke:enterprise` passed; `npm run verify:enterprise` passed 314 test
+  files / 1764 tests while still reporting promotion `not-eligible` until live
+  PostgreSQL, logical restore, evidence archive, AI Postgres evidence, and UI
+  Postgres E2E checks run against real production credentials; continuity
+  ledger, security baseline, `npm audit --audit-level=high`, and `git diff
+  --check` all returned exit 0.
+
+- 2026-06-20: Added PostgreSQL-authoritative production customer success
+  mutation persistence for tenant health reviews and customer success milestone
+  updates. `runTenantHealthReviewWorkflow` and
+  `runCustomerSuccessMilestoneUpdateWorkflow` now require a PostgreSQL-backed
+  base snapshot plus `persistCustomerSuccessMutationToPostgres` before
+  production/Postgres state access, build their audit entries and next snapshot
+  in memory, persist through PostgreSQL, and avoid JSON `loadState`/`updateState`
+  in production. Repository `reviewTenantHealth` and
+  `updateCustomerSuccessMilestone` now wire that dependency through
+  `mirrorEnterpriseOperationalStateToPostgres` and bypass the operational mirror
+  fallback in production. This removes two renewal-readiness child blockers
+  before the parent renewal hardening path can be made fully
+  PostgreSQL-authoritative. Verification was run through context-mode: focused
+  customer success/repository tests passed 2 files / 27 tests; `npm run
+  typecheck` passed; and `npm run verify:enterprise-database-completion`
+  passed.
+
+- 2026-06-20: Added PostgreSQL-authoritative production report export
+  persistence. `runEnterpriseReportExportWorkflow` now validates input first,
+  requires a PostgreSQL-backed base snapshot plus
+  `persistEnterpriseReportExportToPostgres` before production/Postgres state
+  access, builds report export audit entries and the next snapshot in memory,
+  persists through PostgreSQL, and avoids JSON `updateState` in production. The
+  repository `createEnterpriseReportExport` path now passes `baseAuditLog: []`,
+  wires persistence through `mirrorEnterpriseOperationalStateToPostgres`, and
+  bypasses `maybeMirrorEnterpriseOperationalSnapshotToPostgres` in production.
+  This closes the report-export child blocker for renewal evidence generation
+  and reduces the main repository's real unguarded operational snapshot mirror
+  fallbacks to `updateCompliancePolicyRule` and
+  `updateAdminNotificationStatus`. Verification was run through context-mode:
+  focused report-export/repository tests passed 2 files / 28 tests; `npm run
+  verify:enterprise-database-completion` passed.
+
+- 2026-06-20: Added PostgreSQL-authoritative production compliance policy rule
+  persistence. `runCompliancePolicyRuleUpdateWorkflow` now validates request
+  input first, requires a PostgreSQL-backed base snapshot plus
+  `persistCompliancePolicyRuleUpdateToPostgres` before production/Postgres state
+  access, builds the updated policy rule and audit entry in memory, persists
+  through PostgreSQL, and avoids JSON `loadState`/`updateState` in production.
+  Repository `updateCompliancePolicyRule` now wires that dependency through
+  `mirrorEnterpriseOperationalStateToPostgres` and bypasses the operational
+  mirror fallback in production. Verification was run through context-mode:
+  focused compliance/report-export/repository tests passed 3 files / 36 tests;
+  `npm run typecheck` passed; `npm run verify:enterprise-database-completion`
+  passed.
+
+- 2026-06-20: Added PostgreSQL-authoritative production admin notification
+  status persistence. `runAdminNotificationStatusUpdateWorkflow` now validates
+  input first, requires a PostgreSQL-backed base snapshot plus
+  `persistAdminNotificationStatusUpdateToPostgres` before production/Postgres
+  state access, builds the updated notification and audit entry in memory,
+  persists through PostgreSQL, and avoids JSON `loadState`/`updateState` in
+  production. Repository `updateAdminNotificationStatus` now wires that
+  dependency through `mirrorEnterpriseOperationalStateToPostgres` and bypasses
+  the operational mirror fallback in production. The main
+  `enterpriseRepository.ts` operational snapshot mirror fallback scan now shows
+  12 fallback returns, all 12 guarded behind PostgreSQL-authoritative production
+  writers, with 0 real unguarded fallbacks remaining. Verification was run
+  through context-mode: focused operational-status/repository tests passed 2
+  files / 30 tests; `npm run typecheck` passed; `npm run
+  verify:enterprise-database-completion` passed.
+
+- 2026-06-20: Added PostgreSQL-authoritative production roster import and sync
+  persistence. `runRosterImportWorkflow`, `runRosterSyncJobUpsertWorkflow`, and
+  `runRosterSyncJobWorkflow` now validate request input first, require a
+  PostgreSQL-backed base snapshot plus an explicit persistence dependency before
+  production/Postgres state access, build their next snapshot/audit evidence in
+  memory, persist through PostgreSQL, and avoid JSON `loadState`/`updateState`
+  in production. `runRosterImportIssueStatusUpdateWorkflow` now has the same
+  production authority guard for import issue resolution. Repository
+  `enterpriseRepositoryRoster.ts` wires all four paths through
+  `mirrorEnterpriseOperationalStateToPostgres` and bypasses result/snapshot
+  mirror fallback in production. The repo-wide fallback scan dropped from 37 to
+  33 real unguarded `maybeMirror*ToPostgres` returns, and
+  `enterpriseRepositoryRoster.ts` no longer appears in the unguarded list.
+  Verification was run through context-mode: focused roster/import issue/
+  repository tests passed 3 files / 38 tests; `npm run typecheck` passed; `npm
+  run verify:enterprise-database-completion` passed.
+
+- 2026-06-20: Added PostgreSQL-authoritative production assignment write
+  persistence. `runStudentSubmissionCreationWorkflow`,
+  `runStudentSubmissionReviewWorkflow`, `runAssignmentRubricUpsertWorkflow`,
+  `runDirectAssignmentCreationWorkflow`, `runAssignmentDeliveryUpdateWorkflow`,
+  and `runApprovalSubmissionWorkflow` now validate inputs first, require a
+  PostgreSQL-backed base snapshot plus explicit persistence dependency before
+  production/Postgres state access, build audit entries and next snapshots in
+  memory, persist through PostgreSQL, and avoid JSON `loadState`/`updateState`
+  mutation in production. Repository `enterpriseRepositoryAssignments.ts` wires
+  those six paths through `mirrorEnterpriseLearningStateToPostgres`, bypasses
+  `maybeMirrorEnterpriseLearningSnapshotToPostgres` in production, and no longer
+  performs catch-path JSON reload/mirror repair for production assignment
+  delivery failures. The repo-wide fallback scan dropped from 33 to 27 real
+  unguarded `maybeMirror*ToPostgres` returns; the remaining files are
+  `enterpriseRepository.ts` (5), `enterpriseRepositoryIdpDirectory.ts` (4),
+  `enterpriseRepositoryDataGovernance.ts` (4),
+  `enterpriseRepositoryTenantAdmin.ts` (8), and
+  `enterpriseRepositoryTemplates.ts` (6). `verify:enterprise-object-auth`
+  contract drift from the new conditional state access shape was updated and
+  re-run. Verification was run through context-mode: focused assignment
+  workflow/repository tests passed 6 files / 57 tests; `npm run typecheck`
+  passed; `npm run verify:enterprise-database-completion` passed;
+  `npm run smoke:enterprise` passed; `npm run verify:enterprise` passed 316
+  test files / 1796 tests while still reporting promotion `not-eligible` until
+  live PostgreSQL, logical restore, evidence archive, AI Postgres evidence, and
+  UI Postgres E2E checks run against real production credentials;
+  `verify:enterprise-object-auth`, continuity ledger, security baseline,
+  `npm audit --audit-level=high`, and `git diff --check` returned exit 0.
+
+- 2026-06-20: Added PostgreSQL-authoritative production template write
+  persistence. `runTemplateAssignmentCreationWorkflow`,
+  `runTemplateVersionCreationWorkflow`, `runTemplateVersionRollbackWorkflow`,
+  `runTemplateApprovalPublicationWorkflow`, `runTemplateUsageWorkflow`, and
+  `runTemplateGovernanceUpdateWorkflow` now validate inputs first, require a
+  PostgreSQL-backed base snapshot plus explicit persistence dependency before
+  production/Postgres state access, build audit entries and next snapshots in
+  memory, persist through PostgreSQL, and avoid JSON `loadState`/`updateState`
+  mutation in production. Repository `enterpriseRepositoryTemplates.ts` wires
+  those six paths through `mirrorEnterpriseLearningStateToPostgres` and bypasses
+  result/snapshot mirror fallback in production. The repo-wide fallback scan
+  dropped from 27 to 21 real unguarded `maybeMirror*ToPostgres` returns; the
+  remaining files are `enterpriseRepository.ts` (5),
+  `enterpriseRepositoryIdpDirectory.ts` (4),
+  `enterpriseRepositoryDataGovernance.ts` (4), and
+  `enterpriseRepositoryTenantAdmin.ts` (8). Verification was run through
+  context-mode in
+  `work/context-mode-test-runs/template-authority-gates-20260620-055956`:
+  focused template workflow/repository tests passed 6 files / 40 tests; `npm
+  run typecheck` passed; `npm run verify:enterprise-database-completion` passed;
+  `npm run smoke:enterprise` passed; `npm run verify:enterprise` returned exit
+  0 with promotion evidence still skipped until real live credentials/evidence;
+  continuity ledger, security baseline, `npm audit --audit-level=high`, and
+  `git diff --check` returned exit 0.
+
+- 2026-06-20: Added PostgreSQL-authoritative production tenant-admin identity
+  and SSO operation persistence. `runSsoConfigurationUpdateWorkflow`,
+  `runSsoClaimMappingUpsertWorkflow`, `runSsoClaimsEvaluationWorkflow`,
+  `runOrganizationUnitCreationWorkflow`, `runOrganizationUnitUpdateWorkflow`,
+  `runRolePermissionsUpdateWorkflow`, `runUserRolesUpdateWorkflow`,
+  `runTeacherSeatInvitationWorkflow`, `runClassroomGroupCreationWorkflow`, and
+  `runStudentAccountCreationWorkflow` now validate inputs first, require
+  PostgreSQL-backed base snapshots plus explicit persistence dependencies in
+  production/Postgres mode, persist audit evidence through PostgreSQL authority,
+  and avoid JSON `loadState`/`updateState` mutation in production. Tenant,
+  organization-unit, teacher, classroom, and student scope checks now tolerate
+  legacy/mock records whose optional `tenantId` is absent by falling back to the
+  authoritative snapshot tenant. Repository `enterpriseRepositoryTenantAdmin.ts`
+  now centralizes tenant-admin settings, identity, and operational PostgreSQL
+  persistence helpers and bypasses tenant-admin, identity, and operational mirror
+  fallback in production for SSO configuration, SSO claim mapping/evaluation,
+  organization unit, RBAC, teacher seat, classroom, and student writes. The
+  repo-wide fallback scan dropped from 23 to 14 real unguarded
+  `maybeMirror*ToPostgres` returns; `enterpriseRepositoryTenantAdmin.ts` no
+  longer appears in the unguarded list. Remaining files are
+  `enterpriseRepository.ts` (5), `enterpriseRepositoryDataGovernance.ts` (4),
+  `enterpriseRepositoryIdpDirectory.ts` (4), and
+  `enterpriseRepositoryIdentityAccess.ts` (1). Verification was run through
+  context-mode in
+  `work/context-mode-test-runs/tenant-admin-authority-20260620-060955`: focused
+  tenant-admin workflow/repository tests passed 8 files / 59 tests; `npm run
+  typecheck` passed; `npm run verify:enterprise-database-completion` passed;
+  `npm run smoke:enterprise` passed; `npm run verify:enterprise-object-auth`
+  passed after updating the object-authorization contract for optional
+  tenant-id fallback checks; `npm run verify:enterprise` passed 317 test files /
+  1798 tests while still reporting promotion `not-eligible` until live
+  PostgreSQL, logical restore, evidence archive, AI Postgres evidence, and UI
+  Postgres E2E checks run against real production credentials; continuity
+  ledger, security baseline, `npm audit --audit-level=high`, and `git diff
+  --check` returned exit 0.
+
+- 2026-06-20: Added PostgreSQL-authoritative production data-governance
+  privacy mutation persistence. `runDataExportRequestWorkflow`,
+  `runDataRetentionWorkflow`, `runDataSubjectRequestCreationWorkflow`, and
+  `runDataSubjectRequestStatusUpdateWorkflow` now validate inputs first,
+  require PostgreSQL-backed base snapshots plus explicit persistence
+  dependencies in production/Postgres mode, create audit evidence in memory,
+  persist through `mirrorEnterpriseOperationalStateToPostgres`, and avoid JSON
+  `loadState`/`updateState` mutation in production. Student/export scope checks
+  now fall back to the authoritative snapshot tenant for legacy/mock records
+  with absent optional `tenantId`, so tests assert fail-scoped behavior instead
+  of preserving undefined tenant scope. Repository
+  `enterpriseRepositoryDataGovernance.ts` centralizes operational PostgreSQL
+  persistence for data export, retention, data subject request creation/status,
+  and readiness hardening, then bypasses operational mirror fallback in
+  production. Added repository wiring coverage proving the production repository
+  calls PostgreSQL persistence hooks and never uses snapshot/result mirror
+  fallback. Context-mode verification: focused data-governance
+  workflow/repository tests passed 5 files / 40 tests; `npm run typecheck`
+  passed; `npm run verify:enterprise-database-completion` passed;
+  `npm run verify:enterprise-object-auth` passed; guarded fallback scan shows
+  `enterpriseRepositoryDataGovernance.ts` no longer appears in the unguarded
+  list, with remaining unguarded candidates currently reported as
+  `enterpriseRepository.ts` (4) and `enterpriseRepositoryIdpDirectory.ts` (4);
+  `npm run smoke:enterprise` passed; `npm run verify:enterprise` passed 318
+  test files / 1806 tests while still reporting promotion `not-eligible` until
+  live PostgreSQL, logical restore, evidence archive, AI Postgres evidence, and
+  UI Postgres E2E checks run against real production credentials; `npm audit
+  --audit-level=high` found 0 vulnerabilities; `git diff --check` returned exit
+  0.
+
+- 2026-06-20: Added PostgreSQL-authoritative production IdP directory job and
+  event processing persistence. `enterpriseRepositoryIdpDirectory.ts` now
+  creates a PostgreSQL-backed state adapter for production/Postgres job upsert,
+  scheduled/manual job run, signed webhook processing, and event retry flows.
+  The adapter uses the PostgreSQL read-model base snapshot, persists every
+  workflow mutation through `mirrorEnterpriseOperationalStateToPostgres`, keeps
+  child `runIdentityProviderDirectorySync` calls on the latest persisted
+  snapshot, and bypasses the operational snapshot/result mirror fallback in
+  production. Production calls without a PostgreSQL-backed base snapshot now
+  fail closed with 503 before JSON state access. Identity access routes now pass
+  the current base snapshot into job run, retry, and signed webhook processing;
+  the generated OpenAPI/API coverage artifacts were refreshed after that route
+  wiring change. Added repository coverage proving production IdP directory
+  mutations do not call kernel JSON `loadState`/`updateState` or mirror fallback
+  while still writing audit-backed snapshots to PostgreSQL. Context-mode
+  verification: focused IdP directory repository/event/route tests passed 4
+  files / 41 tests; `npm run typecheck` passed; `npm run
+  verify:enterprise-database-completion` passed; `npm run
+  verify:enterprise-object-auth` passed; guarded fallback scan dropped from 8
+  to 4 unguarded `maybeMirror*ToPostgres` returns, all now in
+  `enterpriseRepository.ts` (`createRiskRemediationPlan`,
+  `createSessionPolicyExceptionApproval`, `updateSessionPolicyExceptionApproval`,
+  and `hardenEnterpriseRenewalReadiness`); `npm run smoke:enterprise` passed;
+  `npm run contract:enterprise-api` regenerated API artifacts and
+  `npm run verify:enterprise-api-contract` passed; `npm run verify:enterprise`
+  passed 319 test files / 1808 tests while still reporting promotion
+  `not-eligible` until live PostgreSQL, logical restore, evidence archive, AI
+  Postgres evidence, and UI Postgres E2E checks run against real production
+  credentials.
+
+- 2026-06-20: Closed the remaining `enterpriseRepository.ts` operational
+  result mirror fallback shard for risk remediation, session policy exception,
+  and renewal readiness. `runRiskRemediationPlanCreationWorkflow` now validates
+  request input first, requires a PostgreSQL-backed base snapshot plus
+  `persistRiskRemediationPlanToPostgres` in production/Postgres mode, writes
+  audit-backed risk notification snapshots through PostgreSQL authority, and
+  avoids JSON `updateState` in production. `runEnterpriseRenewalReadiness`
+  hardening now requires a PostgreSQL-backed base snapshot before production
+  state access, avoids the final JSON `loadState` reload in production, and
+  builds renewal/procurement/trust evidence from the caller-provided
+  PostgreSQL audit log while preserving the legacy latest-state tenant-scope
+  check outside production. Repository `createRiskRemediationPlan` now wires
+  risk persistence through `mirrorEnterpriseOperationalStateToPostgres`,
+  `hardenEnterpriseRenewalReadiness` passes `baseAuditLog: []` and bypasses
+  result mirror fallback in production, and session policy exception final
+  returns now have explicit PostgreSQL-authoritative guards for contract
+  visibility. Added workflow and repository tests proving production risk and
+  renewal paths do not touch JSON state or fallback mirroring. Context-mode
+  verification so far: focused risk/renewal/repository tests passed 3 files /
+  49 tests; `npm run typecheck` passed; `npm run
+  verify:enterprise-database-completion` passed; guarded fallback scan now
+  shows `enterpriseRepository.ts` with 20 non-import operational result mirror
+  returns and 0 unguarded returns. Full verification was then run through
+  context-mode: `npm run verify:enterprise-object-auth` passed; `npm run
+  smoke:enterprise` passed; `npm run verify:enterprise` passed with database
+  promotion evidence still skipped until live production credentials/evidence
+  are available; continuity ledger and security baseline verifiers passed; `npm
+  audit --audit-level=high --json` reported 0 critical/high/moderate/low
+  vulnerabilities; `git diff --check` returned exit 0.
+
+- 2026-06-20: Closed the remaining source-only `maybeMirror*ToPostgres`
+  fallback candidates. `runAiGenerationPolicyPreflightWorkflow` now validates
+  resource input first, requires a PostgreSQL-backed decision snapshot plus
+  `persistAiGenerationPolicyPreflightToPostgres` before production/Postgres
+  state access, writes policy decision and violation evidence through
+  PostgreSQL governance authority, and avoids JSON `updateState` in production.
+  Repository `enforceAiGenerationPolicyPreflight` now wires that dependency
+  through `mirrorEnterpriseGovernanceStateToPostgres` and only uses the legacy
+  governance mirror fallback outside PostgreSQL-authoritative production mode.
+  Repository `createEnterpriseDemoSession` now has an explicit
+  production/Postgres fail-closed guard before workflow execution, so the
+  self-service demo-session route cannot reach JSON state or identity mirror
+  fallback in production. Context-mode verification: focused AI
+  preflight/repository tests passed 2 files / 34 tests; focused identity/demo
+  tests passed 2 files / 19 tests; `npm run typecheck` passed; `npm run
+  verify:enterprise-database-completion` passed; source-only
+  `maybeMirror*ToPostgres` scan over non-test enterprise source now reports 89
+  mirror calls and 0 unguarded calls. Full verification was then run through
+  context-mode: `npm run verify:enterprise-object-auth` passed; `npm run
+  smoke:enterprise` passed; `npm run verify:enterprise` passed with database
+  promotion evidence still skipped until live production credentials/evidence
+  are available; continuity ledger and security baseline verifiers passed; `npm
+  audit --audit-level=high --json` reported 0 critical/high/moderate/low
+  vulnerabilities; `git diff --check` returned exit 0.
+
+- 2026-06-20: Tightened H6 database promotion approval from child-process status
+  to parsed evidence semantics. `buildDatabasePromotionEligibility` now requires
+  live PostgreSQL prerequisites plus a valid `promotionEvidenceGate` before
+  setting `databasePromotionApproved`; the gate reads the promotion evidence
+  stdout JSON and requires critical generated restore/backup/provenance checks
+  such as `generated-restore-drill-report-valid`,
+  `generated-backup-restore-artifact-link-valid`,
+  `generated-encrypted-backup-artifact-integrity-valid`,
+  `generated-restore-drill-cadence-valid`, freshness, digest, provenance, AI
+  operations archive, and immutable history checks to be present and passed.
+  Local/file-backed readiness remains `not-eligible` even if a syntactically
+  valid evidence packet is supplied, and a process that exits passed but omits
+  or fails restore proof checks now produces
+  `promotion-evidence-semantic-*` blockers instead of approval. Added unit
+  coverage for valid evidence approval, local syntactic-evidence rejection,
+  omitted restore proof rejection, and failed restore proof rejection; updated
+  database completion and promotion-evidence contracts to pin the invariant.
+  Context-mode verification: focused production readiness report tests passed 1
+  file / 9 tests; `npm run typecheck` passed; `npm run
+  verify:enterprise-database-completion` passed; continuity ledger, security
+  baseline, and `git diff --check` passed; full `npm run verify:enterprise`
+  passed 319 test files / 1820 tests while reporting database promotion
+  `not-eligible` until live PostgreSQL checks/evidence are supplied. A direct
+  `npm run verify:enterprise-database-promotion-evidence` run correctly stayed
+  failed because the local `work/` evidence is stale/provenance-mismatched after
+  source changes; remaining H6 closure is still a fresh live PostgreSQL
+  backup/restore evidence packet from production credentials.
+
+- 2026-06-20: Advanced Phase 5 mobile release gating from source-fragment checks
+  to production evidence validation. `verify:mobile-release` now exports and uses
+  a mobile store release evidence validator, becomes import-safe for regression
+  tests, and adds a `mobile-store-release-evidence` gate. Production or explicit
+  release profiles require `REQUIRE_MOBILE_STORE_RELEASE_EVIDENCE=true` and
+  `MOBILE_STORE_RELEASE_EVIDENCE_PATH` pointing to a local JSON artifact under
+  `work/` with schema `digentra-mobile-store-release-evidence-v1`; the manifest
+  must prove EAS build id, Git SHA, App Store/Play identifiers, production release
+  channel, `runtimeVersion.policy=appVersion`, HTTPS production API origin,
+  privacy manifest review, signed artifact checksum, production rollback target,
+  reviewed high-risk session recovery runbook, policy exception expiry screenshot
+  path/checksum, `CHG-*` owner approval, valid non-future timestamps, and no
+  database/provider secrets or token/private-key material. `eas.json` production
+  and preview profiles now carry `REQUIRE_SIGNED_ENTERPRISE_SESSION=true`,
+  `REQUIRE_POSTGRES_ENTERPRISE_SESSION_AUTH=true`, `REQUIRE_ENTERPRISE_SSO_JWT=true`,
+  and `REQUIRE_ENTERPRISE_SSO_JWT_TENANT_CLAIM=true`; the mobile readiness model
+  now exposes and validates those signed-session/PostgreSQL-session/SSO tenant
+  claim requirements. Live production readiness also requires the mobile store
+  evidence path and explicit require flag before the PostgreSQL release profile
+  can pass. Added regression coverage for valid manifests, local-origin/invalid
+  artifact/missing approval rejection, embedded secret rejection, production env
+  requirement detection, readiness auth flags, and production env gate behavior.
+  Context-mode verification: focused mobile release tests passed 3 files / 18
+  tests; `npm run verify:mobile-release` passed locally with 5/5 checks; a
+  production-mode CLI smoke without a manifest failed closed on
+  `mobile-store-release-evidence`, while the same CLI passed with a valid
+  `work/mobile-store-release-evidence-smoke.json` manifest; `npm run
+  verify:enterprise-security-baseline`, `npm run verify:enterprise-production-config`,
+  and `npm run typecheck` passed. Final context-mode verification after the
+  ledger update: fresh `npm run smoke:enterprise` passed, full `npm run
+  verify:enterprise` passed 320 test files / 1826 tests while keeping database
+  promotion `not-eligible` until live PostgreSQL evidence is supplied, `npm run
+  verify:enterprise-continuity-ledger` passed, `npm run
+  verify:enterprise-security-baseline` passed, and `git diff --check` passed.
+
+- 2026-06-20: Added a CI/CD SecOps tabletop incident drill evidence gate so
+  operational incident response readiness is no longer a documentation-only
+  promise. `docs/enterprise-tabletop-incident-drill.json` now records the
+  quarterly enterprise incident drill with facilitator, cross-functional
+  participants, OWASP/API/CI-CD threat mappings, required detect/triage/contain/
+  communicate/restore/postmortem stages, and operational `enterprise_incident`
+  evidence tied to provenance, production readiness, and continuity reports.
+  `verify:enterprise-tabletop-incident-drill` validates cadence, non-future
+  timestamps, role/team coverage, runbook evidence, incident payload alignment,
+  audit actions, linked source reports, and recursive secret-like leakage; the
+  production readiness and SecOps provenance contracts now require the gate, and
+  the enterprise readiness workflow exposes it as a first-class CI step. Updated
+  deployment and SecOps docs plus the security baseline backlog so the remaining
+  CI/CD SecOps gaps are SAST/SARIF and signed deployment artifact enforcement.
+  Context-mode verification so far: focused tabletop incident drill tests passed
+  1 file / 3 tests; `npm run verify:enterprise-tabletop-incident-drill` passed;
+  `npm run typecheck` passed; `node scripts/verify/enterprise-production-readiness.mjs`
+  passed with 39 passed / 2 skipped / 0 failed required checks and the tabletop
+  gate `passed`, while database promotion remains `not-eligible` until live
+  PostgreSQL backup/restore evidence is supplied. Final context-mode
+  verification after this ledger update: `npm run verify:enterprise-continuity-ledger`
+  passed 6/6 checks; `npm run verify:enterprise-secops-provenance` passed 18/18
+  checks; full `npm run verify:enterprise` passed 321 test files / 1831 tests
+  and reported `ok: true`; `git diff --check` returned no whitespace errors.
+
+- 2026-06-20: Added enterprise SAST/SARIF code scanning enforcement to the
+  CI/CD SecOps release path. `verify:enterprise-sast-sarif` now runs the local
+  ESLint binary with `@microsoft/eslint-formatter-sarif`, writes
+  `work/enterprise-sast-eslint.sarif` plus
+  `work/enterprise-sast-sarif-report.json`, normalizes repo-root `file://` source
+  locations to workspace-relative URIs, injects
+  `automationDetails.id=digentra-enterprise-eslint-sast/`, and fails closed when
+  ESLint exits non-zero, SARIF is not 2.1.0, the ESLint `tool.driver` is missing,
+  generated or unsafe artifact URIs appear, warning/error results are non-zero,
+  or secret-like values leak into SARIF. The enterprise readiness workflow now
+  has a least-privilege `sast-sarif` job with `contents: read`, `actions: read`,
+  and `security-events: write`, uploads
+  `work/enterprise-sast-eslint.sarif` through
+  `github/codeql-action/upload-sarif@v4` under category
+  `digentra-enterprise-eslint-sast`, and preserves SARIF/report artifacts as
+  `enterprise-sast-sarif-reports`. Production readiness, SecOps provenance,
+  security baseline, deployment docs, and the SecOps runbook all require the new
+  gate; the CI/CD backlog now leaves signed deployment artifact enforcement as
+  the remaining SecOps promotion item. Cleaned existing ESLint SARIF warnings by
+  removing unused imports, normalizing `Array<T>` test typing, and excluding
+  generated `.expo/**` source from SAST. Context-mode verification so far:
+  focused SAST SARIF tests passed 1 file / 3 tests;
+  `npm run verify:enterprise-sast-sarif` passed with 0 results, 0 warnings,
+  0 errors, 0 unsafe artifact URIs, and 0 secret findings; `npm run
+  verify:enterprise-secops-provenance` passed 21/21 checks; `npm run
+  verify:enterprise-security-baseline` passed 79/79 checks; `npm run typecheck`
+  passed; `node scripts/verify/enterprise-production-readiness.mjs` passed with
+  40 passed / 2 skipped / 0 failed required checks while database promotion
+  remains `not-eligible` until live PostgreSQL backup/restore evidence is
+  supplied. Final context-mode verification after the ledger update: fresh
+  `npm run smoke:enterprise` passed 45/45 checks; full `npm run
+  verify:enterprise` completed successfully; a direct unit rerun passed 322 test
+  files / 1834 tests; `npm run audit` reported 0 vulnerabilities; and
+  `git diff --check` returned no whitespace errors.
+
+- 2026-06-20: Added signed deployment artifact enforcement to the CI/CD SecOps
+  release path. `verify:enterprise-signed-artifacts` now validates package and
+  GitHub Actions wiring, requires `actions/attest@v4` with `contents: read`,
+  `id-token: write`, and `attestations: write`, and writes
+  `work/enterprise-signed-artifacts-report.json`. Production or explicit release
+  profiles fail closed without `ENTERPRISE_SIGNED_ARTIFACT_EVIDENCE_PATH`
+  pointing to a local `work/*.json` evidence manifest. The manifest validator
+  requires schema `digentra-signed-deployment-artifacts-v1`, API server, web
+  bundle, Cloudflare Worker, iOS, Android, and database migration artifact
+  entries, SHA-256 digests, build commands, owner approval, source reports,
+  SLSA provenance predicates, matching GitHub artifact attestation subject
+  digests, `gh attestation verify` evidence, fresh bounded timestamps, and
+  recursive secret-material rejection. The enterprise readiness workflow now
+  signs the report with GitHub artifact attestations and uploads
+  `enterprise-signed-artifact-reports`; production readiness, SecOps provenance,
+  production config, security baseline, deployment docs, and the tabletop drill
+  follow-ups now require or record the new gate. Context-mode verification:
+  focused signed artifact contract tests passed 1 file / 4 tests;
+  `npm run verify:enterprise-signed-artifacts` passed locally with 3 passed / 1
+  skipped, production-mode smoke failed closed without evidence as expected,
+  `npm run verify:enterprise-production-config` passed 65/65 checks,
+  `npm run verify:enterprise-secops-provenance` passed 24/24 checks,
+  `npm run verify:enterprise-security-baseline` passed 81/81 checks,
+  `npm run verify:enterprise-tabletop-incident-drill` passed 2/2 checks,
+  `npm run typecheck` passed, `npm run lint` passed, fresh
+  `npm run smoke:enterprise` passed 45/45 checks,
+  `node scripts/verify/enterprise-production-readiness.mjs` passed with 41
+  passed / 2 skipped / 0 failed required checks and `enterprise-signed-artifacts`
+  passed, full `npm run verify:enterprise` passed 323 test files / 1838 tests
+  and reported production readiness `ok: true`, `npm audit` reported 0
+  vulnerabilities, and `git diff --check` returned no whitespace errors.
+
+- 2026-06-20: Added protected Cloudflare production deployment evidence to the
+  CI/CD promotion path. `verify:cloudflare-protected-deployment` now validates
+  package wiring, production config, deployment docs, SecOps provenance, the
+  security baseline, and the GitHub Actions `cloudflare-protected-deployment`
+  job. Local development remains passable without live Cloudflare evidence, but
+  production or explicit release profiles fail closed unless
+  `CLOUDFLARE_PROTECTED_DEPLOYMENT_EVIDENCE_PATH` points to a bounded local
+  `work/*.json` manifest. The manifest contract requires a protected
+  `cloudflare-production` GitHub environment, reviewer approval and change
+  ticket evidence, Cloudflare Worker identity, hashed zone identity, HTTPS route
+  evidence, `npx wrangler@latest check --env production`, dry-run upload output,
+  deployment status JSON, signed artifact evidence, rollback command evidence,
+  fresh bounded timestamps, allow-listed source reports, and recursive
+  secret-material rejection. The readiness workflow now performs the protected
+  dry-run/status collection, builds
+  `work/cloudflare-protected-deployment-evidence.json`, verifies it, and uploads
+  `cloudflare-protected-deployment-evidence`. Context-mode verification so far:
+  focused protected deployment contract tests passed 1 file / 4 tests;
+  `npm run verify:cloudflare-protected-deployment` passed locally with 3 passed
+  / 1 skipped, production-mode smoke failed closed without evidence as expected,
+  `npm run verify:cloudflare-deployment` passed 7/7 checks,
+  `npm run verify:enterprise-production-config` passed 67/67 checks,
+  `npm run verify:enterprise-secops-provenance` passed 27/27 checks,
+  `npm run verify:enterprise-security-baseline` passed 83/83 checks,
+  `npm run typecheck` passed, `npm run lint` passed, fresh
+  `npm run smoke:enterprise` passed 45/45 checks, and
+  `node scripts/verify/enterprise-production-readiness.mjs` passed with 42
+  passed / 2 skipped / 0 failed required checks and
+  `cloudflare-protected-deployment` passed. Final context-mode verification
+  after this ledger update: `npm run verify:enterprise-continuity-ledger`
+  passed 6/6 checks; full `npm run verify:enterprise` passed 324 test files /
+  1842 tests and reported production readiness `ok: true`; `npm run audit`
+  reported 0 vulnerabilities; and `git diff --check` returned no whitespace
+  errors.
+
+- 2026-06-20: Added backend and Cloudflare HTTP security header enforcement to
+  the production readiness path. The Express API security header middleware now
+  sets no-sniff, frame denial, `X-Permitted-Cross-Domain-Policies: none`,
+  `Origin-Agent-Cluster: ?1`, COOP/CORP, `Cache-Control: no-store`, strict CSP,
+  and production-only HSTS preload before observability, CORS, JSON parsing, or
+  enterprise routes can run. The Cloudflare Worker now adds the same
+  no-store/origin-isolation/cross-domain-denial posture to proxied upstream
+  responses while preserving existing response CSP and production HSTS preload.
+  Added `verify:enterprise-http-security-headers`, which writes
+  `work/enterprise-http-security-headers-report.json`, validates API middleware
+  source tokens, middleware order, Worker response headers, package wiring,
+  production-readiness wiring, and security-baseline documentation. Production
+  readiness and the security baseline now require this gate, and deployment docs
+  include it in the release runbook. Context-mode verification so far: focused
+  HTTP security header contract tests passed 1 file / 3 tests; Cloudflare edge
+  router tests passed 1 file / 6 tests; `npm run
+  verify:enterprise-http-security-headers` passed 12/12 checks; `npm run
+  verify:enterprise-security-baseline` passed 85/85 checks; and
+  `node scripts/verify/enterprise-production-readiness.mjs` passed with 43
+  passed / 2 skipped / 0 failed required checks and
+  `enterprise-http-security-headers` passed. Final context-mode verification
+  after this ledger update: `npm run verify:enterprise-continuity-ledger`
+  passed 6/6 checks; `npm run typecheck` passed; `npm run lint` passed; full
+  `npm run verify:enterprise` passed 325 test files / 1845 tests and reported
+  production readiness `ok: true`; `npm run audit` reported 0 vulnerabilities;
+  and `git diff --check` returned no whitespace errors.
+
+- 2026-06-20: Added backend observability privacy hardening for structured HTTP
+  request logs. The request observability middleware no longer reads spoofable
+  `x-digentra-tenant-id` or `x-digentra-user-id` headers into log entries.
+  `buildHttpRequestLogEntry` now emits request id, method, path, status,
+  latency, timestamp, severity, and `identityContext=enterprise_audit_log`, so
+  tenant/user attribution stays anchored in signed route authorization and the
+  enterprise audit log rather than attacker-controlled headers. Added
+  `verify:enterprise-observability-privacy`, which writes
+  `work/enterprise-observability-privacy-report.json` and validates runtime
+  source hygiene, negative unit coverage, package wiring, production-readiness
+  wiring, security-baseline documentation, and deployment runbook evidence.
+  Updated runtime config smoke to verify the hardened HSTS preload,
+  `Cache-Control: no-store`, origin-agent isolation, and cross-domain policy
+  denial headers introduced by the HTTP security header slice. Context-mode
+  verification so far: HTTP metrics tests passed 1 file / 3 tests; observability
+  privacy contract tests passed 1 file / 3 tests; `npm run
+  verify:enterprise-observability-privacy` passed 13/13 checks;
+  `npm run verify:enterprise-security-baseline` passed 87/87 checks; fresh
+  `npm run smoke:enterprise-config` passed; fresh `npm run smoke:enterprise`
+  passed 45/45 checks; and
+  `node scripts/verify/enterprise-production-readiness.mjs` passed with 44
+  passed / 2 skipped / 0 failed required checks and
+  `enterprise-observability-privacy` passed. Final context-mode verification
+  after this ledger update: `npm run verify:enterprise-continuity-ledger`
+  passed 6/6 checks; `npm run typecheck` passed; `npm run lint` passed; full
+  `npm run verify:enterprise` passed 326 test files / 1849 tests and reported
+  production readiness `ok: true`; `npm run audit` reported 0 vulnerabilities;
+  and `git diff --check` returned no whitespace errors.
+
+- 2026-06-20: Added mobile native network transport hardening to the Expo
+  release contract. `expo-build-properties` now disables Android cleartext
+  traffic with `android.usesCleartextTraffic=false`, iOS App Transport Security
+  explicitly denies arbitrary loads and local networking, and ATS exception
+  domains must remain empty. `verify:mobile-release` now validates those native
+  app config controls, requires the 2026-06-20 mobile release contract marker,
+  and makes store release evidence include `networkTransportReview` with
+  reviewer, timestamp, disabled Android cleartext, disabled iOS arbitrary loads,
+  disabled local networking, and no ATS exception domains before owner
+  approval. The mobile release readiness packet now exposes the same negative
+  network policy flags and includes network transport policy review in required
+  store evidence. Context-mode verification so far: `npm run
+  verify:mobile-release` passed 5/5 checks; focused mobile release readiness
+  tests passed 1 file / 3 tests; focused mobile evidence contract tests passed
+  1 file / 4 tests; `npm run verify:enterprise-security-baseline` passed 87/87
+  checks; `npm run typecheck` passed; and `npm run lint` passed. Current
+  full-slice verification: fresh `npm run smoke:enterprise` passed 45/45
+  checks; full `npm run verify:enterprise` passed 326 test files / 1849 tests,
+  production readiness reported `ok: true` with 44 passed / 2 local-profile
+  skips, and mobile release reported 5/5 checks; `npm run audit` reported 0
+  vulnerabilities; and `git diff --check` returned no whitespace errors.
+
+- 2026-06-20: Added mobile native secure session storage hardening to the Expo
+  release contract. `expo-secure-store` is now installed and configured through
+  the Expo config plugin with Android backup exclusion and a Face ID session
+  credential purpose string. The enterprise API runtime now avoids browser
+  `localStorage` persistence for bearer session tokens, keeps browser tokens in
+  memory only, persists native session id/token material through SecureStore
+  using the `digentra.enterprise.session.v1` keychain service, restores native
+  session material before enterprise store hydration, and deletes SecureStore
+  session values during expired-session, policy-exception-expiry, or privileged
+  anomaly recovery. `verify:mobile-release` now requires the SecureStore plugin,
+  package dependency, docs, runtime tests, readiness fields, and store release
+  evidence `nativeSecureSessionStorageReview` before production promotion. The
+  evidence schema avoids secret-like field names so recursive secret scanning
+  remains fail-closed. Context-mode verification so far: enterprise API runtime
+  tests passed 1 file / 15 tests; mobile release readiness tests passed 1 file
+  / 3 tests; mobile evidence contract tests passed 1 file / 4 tests; `npm run
+  verify:mobile-release` passed 5/5 checks; `npm run
+  verify:enterprise-security-baseline` passed 87/87 checks; `npm run typecheck`
+  passed; and `npm run lint` passed. Current full-slice verification: stale
+  smoke evidence was refreshed with `npm run smoke:enterprise` passing 45/45
+  checks; full `npm run verify:enterprise` passed 326 test files / 1853 tests,
+  production readiness reported `ok: true` with 44 passed / 2 local-profile
+  skips, and mobile release reported 5/5 checks; `npm run audit` reported 0
+  vulnerabilities; and `git diff --check` returned no whitespace errors.
+
+- 2026-06-20: Added the web HttpOnly session cookie boundary for enterprise
+  browser sessions. Auth bootstrap routes now set the signed session proof in
+  `__Host-digentra-enterprise-session-token` with `HttpOnly`, `Secure`,
+  `SameSite=Strict`, `Path=/`, no `Domain`, and bounded `Max-Age`; authorization
+  accepts that cookie proof when header tokens are absent. The browser runtime
+  now uses `credentials=include` and suppresses `x-digentra-session-token`
+  headers in browser contexts while preserving native/mobile header proofs after
+  SecureStore restore. Added `verify:enterprise-web-session-cookie`, wired it
+  into production readiness, and documented the route/runtime boundary in the
+  authorization and security baseline docs. Context-mode verification so far:
+  cookie helper tests passed 1 file / 3 tests; authorization tests passed 1
+  file / 17 tests; identity route tests passed 1 file / 9 tests; Supertest HTTP
+  boundary tests passed 1 file / 2 tests; enterprise API runtime tests passed 1
+  file / 15 tests; `npm run verify:enterprise-web-session-cookie` passed 4/4
+  checks; `npm run verify:enterprise-security-baseline` passed 87/87 checks;
+  `npm run typecheck` passed; and `npm run lint` passed. Current full-slice
+  verification: regenerated enterprise API contract artifacts, `npm run
+  verify:enterprise-api-contract` passed, `npm run
+  smoke:enterprise-route-auth-boundary` passed, full `npm run
+  verify:enterprise` passed 327 test files / 1858 tests, production readiness
+  reported `ok: true` with 45 passed / 2 local-profile skips, and web session
+  cookie reported 4/4 checks; `npm run audit` reported 0 vulnerabilities; and
+  `git diff --check` returned no whitespace errors.
+
+- 2026-06-20: Hardened live PostgreSQL data-repair and backfill migrations
+  under FORCE RLS. The live `db:verify:live` gate caught real local drift where
+  `055_harden_learning_resource_temporal_integrity.sql` could not repair
+  existing `enterprise_resources` timestamps through the
+  `digentra_migrator` -> `digentra_owner` path because FORCE RLS hid tenant
+  rows from the migration owner, and then caught the same class in
+  `084_enterprise_sessions_external_key_authority.sql` for session
+  `external_key` backfill. Migration 055 now temporarily removes FORCE RLS
+  inside its transaction, repairs existing `created_at` / `updated_at` /
+  `deleted_at` drift with a transaction-timestamp-safe clock, restores FORCE RLS
+  before commit, and validates the temporal constraint. Migration 084 now wraps
+  its no-transaction backfill in an exception-safe `DO` block that restores
+  FORCE RLS before re-raising, so concurrent-index migrations cannot leave
+  `enterprise_sessions` without forced tenant isolation. Static database
+  readiness now pins both patterns. Local Postgres verification: after
+  reconciling failed local dirty migration markers for 055 and 084, `npm run
+  db:verify:live` passed 77/77 live checks with 0 failed / 0 skipped; the
+  authoritative report proves `live-migration-status`,
+  `learning-delivery-lifecycle-integrity-postgres`,
+  `session-lifecycle-integrity-postgres`, `runtime-generated-resource-mirror`,
+  `schema-restore-drill`, `import-idempotency`,
+  `production-role-bootstrap-reconciliation`, and
+  `live-production-grant-drift` all passed. Post-check catalog verification
+  showed 0 remaining temporal resource violations, 0 dirty migrations, and
+  FORCE RLS enabled on both `enterprise_resources` and `enterprise_sessions`.
+  Final verification for this slice: focused database verifier tests passed 2
+  files / 27 tests; `npm run db:verify` passed; `npm run
+  verify:enterprise-database-completion`, `npm run
+  verify:enterprise-security-baseline`, and `npm run
+  verify:enterprise-continuity-ledger` passed; `npm run typecheck`, `npm run
+  lint`, and `git diff --check` passed; refreshed `npm run smoke:enterprise`
+  passed; full `npm run verify:enterprise` passed 327 test files / 1858 tests
+  with production readiness `ok: true` and 45 passed / 2 local-profile skips;
+  and `npm run audit` reported 0 vulnerabilities.
+
+- 2026-06-20: Closed the live PostgreSQL production promotion evidence gap that
+  treated optional audit skips as failed promotion evidence. The generated
+  production report gate now evaluates required failures, skipped checks, and
+  `failedRequired` summary counts semantically: explicitly allow-listed
+  `required: false` skips such as `npm-audit` can be accepted for intermediate
+  no-audit runs, required skips remain launch blockers, and the
+  self-referential `enterprise-database-promotion-evidence` item is ignored
+  when validating the pre-promotion production report. Added focused unit
+  coverage for allowed optional skips, disallowed optional skips, and required
+  skipped checks. Also added `scripts/dev/run-with-local-postgres-env.mjs` so
+  local Desktop runs keep `.env` PostgreSQL URLs passwordless while materializing
+  role credentials and the runtime-only backup encryption key in child process
+  env, plus `scripts/dev/bootstrap-local-postgres-role-passwords.mjs` to
+  reconcile only the known local PostgreSQL roles. The high-confidence secret
+  scanner stays fail-closed: `.env` has no credentialed PostgreSQL URLs and no
+  persisted `DATABASE_BACKUP_ENCRYPTION_KEY`. Verification for this slice:
+  focused tests passed 4 files / 42 tests; `npm run
+  verify:enterprise-secops-provenance` passed 27/27 checks; helper-backed
+  `npm run db:verify:live` passed 77/77 checks; encrypted restore drill passed
+  and wrote a fresh restore manifest; database operations evidence archive
+  passed and wrote continuity/restore operational records; Postgres AI provider
+  governance, ledger, policy preflight, media storage, outbox dispatcher, and
+  operations console smokes passed; AI operations evidence archive passed; UI
+  Postgres E2E passed with empty `responseIssues`; `npm run smoke:enterprise`
+  refreshed 45/45 checks; `npm audit --audit-level=moderate` reported 0
+  vulnerabilities; and the full helper-backed production gate
+  `node scripts/dev/run-with-local-postgres-env.mjs -- node
+  scripts/verify/enterprise-production-readiness.mjs --include-postgres
+  --include-audit` passed with `ok: true`, 59 passed / 0 skipped / 0 failed,
+  `databasePromotionApproved: true`, and promotion evidence 70/70 passed.
+  Standalone `npm run verify:enterprise-database-promotion-evidence` also
+  passed against the final approved production report after the self-reference
+  fix and wrote immutable history snapshot
+  `work/database-promotion-evidence-history/b12bf85031c2-2026-06-20t14-47-24-336z.json`.
+
+- 2026-06-20: Hardened the SecOps high-confidence secret scan beyond named
+  provider keys. The provenance verifier now blocks generic populated env
+  assignments for names containing `PASSWORD`, `SECRET`, `TOKEN`, or
+  `CREDENTIAL`, plus `*_API_KEY`, `*_ACCESS_KEY`, `*_PRIVATE_KEY`, and
+  `*_ENCRYPTION_KEY`, while still allowing empty `.env` / `.env.example`
+  placeholders and public-key material. This caught real local drift:
+  `LOCAL_POSTGRES_*_PASSWORD` and `ENTERPRISE_SESSION_TOKEN_SECRET` were
+  persisted in `.env` / `.env.example`. Those values are now empty in the files;
+  `scripts/dev/run-with-local-postgres-env.mjs` materializes localhost-only
+  defaults only in child process env, and `server/enterprise/enterpriseSessionTokens.ts`
+  already keeps production fail-closed when `ENTERPRISE_SESSION_TOKEN_SECRET`
+  is absent. Added focused scanner tests proving populated local password
+  assignments and credentialed Postgres URLs are blocked, empty password
+  placeholders are allowed, and public keys are not misclassified. Verification
+  for this slice: `npm test --
+  server/enterprise/enterpriseSecopsProvenanceContract.test.ts` passed 4/4;
+  `npm run verify:enterprise-secops-provenance` passed 27/27 with
+  `high-confidence-secret-scan` passed; helper-backed `npm run db:verify:live`
+  passed 77/77 with empty local password fields in `.env`; full helper-backed
+  production readiness with `--include-postgres --include-audit` passed with
+  59 passed / 0 skipped / 0 failed and `databasePromotionApproved: true`; and
+  standalone `npm run verify:enterprise-database-promotion-evidence` passed
+  70/70 with immutable history snapshot
+  `work/database-promotion-evidence-history/b12bf85031c2-2026-06-20t14-53-22-897z.json`.
+
+- 2026-06-20: Closed auth/audit IP header-spoof evidence drift. Authorization
+  request context and enriched actors no longer use `x-forwarded-for`; they now
+  derive IP evidence from the raw socket peer with Express `request.ip` fallback
+  and IPv4-mapped normalization. Focused authorization regression coverage
+  proves spoofed forwarded-for headers cannot poison request context or actor
+  audit metadata, and the production config contract now fails closed if the
+  unsafe header read returns. Verification for this slice: `npm test --
+  server/enterprise/authorization.test.ts` passed 20/20; `npm run
+  verify:enterprise-production-config` passed 68/68; `npm run
+  verify:enterprise-continuity-ledger`, `npm run
+  verify:enterprise-security-baseline`, `npm run typecheck`, `npm run lint`,
+  and `git diff --check` passed; refreshed `npm run smoke:enterprise` passed
+  45/45; and the full helper-backed production gate with `--include-postgres
+  --include-audit` passed with 59 passed / 0 skipped / 0 failed and
+  `databasePromotionApproved: true`.
+
+- 2026-06-20: Closed route error request-id header echo injection. Route error
+  response helpers now sanitize `x-digentra-request-id` with the same bounded
+  safe identifier policy used by observability before setting response headers
+  or JSON error payloads; malformed, control-character-bearing, or
+  secret-bearing request IDs fall back to generated `api_` identifiers. Focused
+  regression coverage proves raw request-id header fragments such as session
+  token material do not appear in response payloads or response headers, and
+  the database completion contract pins the sanitizer and test invariant.
+  Verification for this slice: `npm test --
+  server/api/enterpriseRouteUtils.test.ts` passed 12/12; `npm run
+  verify:enterprise-database-completion` passed 754/754; `npm run
+  verify:enterprise-secops-provenance` passed 27/27 with
+  `high-confidence-secret-scan` passed; `npm run
+  verify:enterprise-security-baseline`, `npm run
+  verify:enterprise-continuity-ledger`, `npm run typecheck`, `npm run lint`,
+  and `git diff --check` passed; refreshed `npm run smoke:enterprise` passed
+  45/45; and the full helper-backed production gate with `--include-postgres
+  --include-audit` passed with 59 passed / 0 skipped / 0 failed and
+  `databasePromotionApproved: true`.
+
+- 2026-06-20: Expanded H4 route error redaction for camelCase/OAuth/KMS secret
+  diagnostics. `redactRouteSensitiveText` now recognizes camelCase, snake_case,
+  and kebab-case OAuth token/client secret, private/encryption/signing key,
+  secret hash, vault ref, and PEM private-key block patterns in addition to the
+  existing Bearer/JWT/OpenAI key/vault/hash/database URL/assignment coverage.
+  Focused route utility tests now prove those field names, raw values, and PEM
+  contents do not leave route diagnostics while preserving coarse failure
+  context, and the database completion contract pins the source/test invariant.
+  Verification for this slice: `npm test --
+  server/api/enterpriseRouteUtils.test.ts` passed 11/11; `npm run
+  verify:enterprise-database-completion` passed 754/754; `npm run
+  verify:enterprise-secops-provenance` passed 27/27 with
+  `high-confidence-secret-scan` passed; `npm run
+  verify:enterprise-security-baseline`, `npm run
+  verify:enterprise-continuity-ledger`, `npm run typecheck`, `npm run lint`,
+  and `git diff --check` passed; refreshed `npm run smoke:enterprise` passed
+  45/45; and the full helper-backed production gate with `--include-postgres
+  --include-audit` passed with 59 passed / 0 skipped / 0 failed and
+  `databasePromotionApproved: true`.
+
+- 2026-06-20: Closed validation error secret-field disclosure at the API
+  boundary. `sendValidationError` now redacts Zod issue paths, Zod issue
+  messages, and caller-supplied validation messages before building response
+  JSON, so secret-bearing names such as `clientSecret`/`accessToken` collapse
+  to `[redacted-field]` and raw secret values collapse to `[redacted]` while
+  preserving non-sensitive validation diagnostics. Focused route utility tests
+  prove both path-based and strict-schema message-based validation failures no
+  longer expose the raw field names or values, and the database completion
+  contract pins the source/test invariant. Verification for this slice:
+  `npm test -- server/api/enterpriseRouteUtils.test.ts` passed 13/13; `npm run
+  verify:enterprise-database-completion` passed 754/754; `npm run
+  verify:enterprise-secops-provenance` passed 27/27 with
+  `high-confidence-secret-scan` passed; `npm run
+  verify:enterprise-security-baseline`, `npm run
+  verify:enterprise-continuity-ledger`, `npm run typecheck`, `npm run lint`,
+  and `git diff --check` passed; refreshed `npm run smoke:enterprise` passed
+  45/45; and the full helper-backed production gate with `--include-postgres
+  --include-audit` passed with 59 passed / 0 skipped / 0 failed and database
+  promotion eligibility approved.
+
+- 2026-06-20: Closed structured route diagnostic secret-value leakage.
+  `redactRouteSensitiveText` now redacts quoted JSON-style secret key/value
+  pairs before the generic field-name pass, so structured upstream diagnostics
+  like `clientSecret`, `accessToken`, `refreshToken`, `privateKey`, and
+  `vaultRef` do not leave the secret value behind after the key is redacted.
+  Focused route utility tests cover double-quoted and single-quoted diagnostic
+  payloads plus nested vault refs, and the database completion contract pins the
+  new source/test invariant. Verification for this slice:
+  `npm test -- server/api/enterpriseRouteUtils.test.ts` passed 14/14; `npm run
+  verify:enterprise-database-completion` passed 754/754; `npm run
+  verify:enterprise-secops-provenance` passed 27/27 with
+  `high-confidence-secret-scan` passed; `npm run
+  verify:enterprise-security-baseline`, `npm run
+  verify:enterprise-continuity-ledger`, `npm run typecheck`, `npm run lint`,
+  and `git diff --check` passed; refreshed `npm run smoke:enterprise` passed
+  45/45; and the full helper-backed production gate with `--include-postgres
+  --include-audit` passed with 59 passed / 0 skipped / 0 failed and database
+  promotion eligibility approved.
+
+- 2026-06-20: Closed structured route diagnostic array/object secret-container
+  leakage. `redactRouteSensitiveText` now redacts quoted JSON array/object
+  values for secret-bearing keys before the generic field-name pass, so
+  structured upstream diagnostics like `clientSecret: [...]`,
+  `accessToken: {...}`, `refreshToken: [...]`, `privateKey: {...}`, and
+  `vaultRef: [...]` cannot leave raw nested tokens, PEM fragments, or vault refs
+  behind after the key is redacted. Focused route utility tests cover
+  double-quoted arrays, double-quoted objects, single-quoted nested arrays, and
+  vault-ref arrays, and the database completion contract pins the source/test
+  invariant. Verification for this slice: `npm test --
+  server/api/enterpriseRouteUtils.test.ts` passed 15/15; `npm run
+  verify:enterprise-database-completion` passed 754/754; `npm run
+  verify:enterprise-secops-provenance` passed 27/27 with
+  `high-confidence-secret-scan` passed; `npm run
+  verify:enterprise-security-baseline`, `npm run
+  verify:enterprise-continuity-ledger`, `npm run typecheck`, `npm run lint`,
+  and `git diff --check` passed; refreshed `npm run smoke:enterprise` passed
+  45/45; and the full helper-backed production gate with `--include-postgres
+  --include-audit` passed with 59 passed / 0 skipped / 0 failed and database
+  promotion eligibility approved.
+
+- 2026-06-20: Closed nested structured route diagnostic late-secret leakage.
+  `redactRouteSensitiveText` now routes quoted secret keys through a bounded
+  structured-value scanner before regex fallback redaction, so nested diagnostic
+  values are redacted as a whole even when safe child objects appear before the
+  raw credential. Focused route utility tests cover client secrets with
+  `metadata: {}` before the value, access-token objects with safe headers,
+  private-key rotation objects, and vault-ref arrays whose raw value appears in
+  a later element; the database completion contract pins the scanner helpers
+  and nested regression test. Verification for this slice: `npm test --
+  server/api/enterpriseRouteUtils.test.ts` passed 16/16; `npm run
+  verify:enterprise-database-completion` passed 754/754; `npm run
+  verify:enterprise-secops-provenance` passed 27/27 with
+  `high-confidence-secret-scan` passed; `npm run
+  verify:enterprise-security-baseline`, `npm run
+  verify:enterprise-continuity-ledger`, `npm run typecheck`, `npm run lint`,
+  and `git diff --check` passed; refreshed `npm run smoke:enterprise` passed
+  45/45; and the full helper-backed production gate with `--include-postgres
+  --include-audit` passed with 59 passed / 0 skipped / 0 failed and database
+  promotion eligibility approved.
+
+- 2026-06-20: Closed unquoted structured route diagnostic leakage.
+  `redactRouteSensitiveText` now recognizes JavaScript/GraphQL-style unquoted
+  secret fields before regex fallback redaction, so diagnostics like
+  `clientSecret: { value: ... }`, `accessToken: [{ value: ... }]`,
+  `vaultRef: [...]`, and `token: raw` replace the key and full scalar/container
+  value instead of only masking the first token. Focused route utility tests
+  prove raw unquoted client secret, access token, vault ref, and token values do
+  not leave route diagnostics, and the database completion contract pins the
+  scanner/test invariant. Verification for this slice: `npm test --
+  server/api/enterpriseRouteUtils.test.ts` passed 17/17; `npm run
+  verify:enterprise-database-completion` passed 754/754; `npm run
+  verify:enterprise-secops-provenance` passed 27/27 with
+  `high-confidence-secret-scan` passed; `npm run
+  verify:enterprise-security-baseline`, `npm run
+  verify:enterprise-continuity-ledger`, `npm run typecheck`, `npm run lint`,
+  and `git diff --check` passed; refreshed `npm run smoke:enterprise` passed
+  45/45; and the full helper-backed production gate with `--include-postgres
+  --include-audit` passed with 59 passed / 0 skipped / 0 failed and database
+  promotion eligibility approved.
+
+- 2026-06-20: Closed snapshot auth transport/session proof leakage.
+  `sanitizeEnterpriseSnapshotSecrets` and nested route-result sanitization now
+  treat `Authorization`, authorization codes, cookies, `Set-Cookie`, session
+  ids, JWT/SAML assertions, OAuth codes, and CSRF/XSRF tokens as credential
+  material instead of ordinary diagnostic fields. The focused regression keeps
+  safe operational status metadata while proving raw transport values and field
+  names do not leave API-bound DTOs; the database completion contract pins the
+  source/test invariant. Verification for this slice:
+  `npm exec -- vitest run server/enterprise/enterpriseSnapshotScope.test.ts
+  --reporter=dot` passed 8/8; `npm run
+  verify:enterprise-database-completion` passed 754/754; `npm run
+  verify:enterprise-secops-provenance` passed 27/27 with
+  `high-confidence-secret-scan` passed; `npm run
+  verify:enterprise-security-baseline`, `npm run
+  verify:enterprise-continuity-ledger`, `npm run typecheck`, `npm run lint`,
+  and `git diff --check` passed; refreshed `npm run smoke:enterprise` passed
+  45/45; and the full helper-backed production gate with `--include-postgres
+  --include-audit` passed with 59 passed / 0 skipped / 0 failed and database
+  promotion eligibility approved.
+
+- 2026-06-20: Closed route diagnostic auth transport/session proof leakage.
+  `redactRouteSensitiveText` now recognizes auth transport fields including
+  `authorizationHeader`, authorization codes, cookie headers, `Set-Cookie`,
+  session ids, JWT/SAML assertions, OAuth codes, and CSRF/XSRF tokens before
+  route responses or unexpected error logs are written. Cookie and `Set-Cookie`
+  diagnostics now use bounded line-value redaction, so multi-value cookie
+  headers cannot leave the second cookie value behind after the first token is
+  replaced. Focused route utility coverage proves raw authorization, cookie,
+  session, SAML, OAuth, and CSRF/XSRF values do not leave diagnostics, and the
+  database completion contract pins the source/test invariant. Verification for
+  this slice: `npm exec -- vitest run server/api/enterpriseRouteUtils.test.ts
+  --reporter=dot` passed 18/18; `npm run
+  verify:enterprise-database-completion` passed 754/754; `npm run
+  verify:enterprise-security-baseline` passed 87/87; `npm run
+  verify:enterprise-continuity-ledger` passed 6/6; `npm run
+  verify:enterprise-secops-provenance` passed 27/27 with
+  `high-confidence-secret-scan` passed; `npm run typecheck`, `npm run lint`,
+  and `git diff --check` passed; refreshed `npm run smoke:enterprise` passed
+  45/45; and the full helper-backed production gate with `--include-postgres
+  --include-audit` passed with 59 passed / 0 skipped / 0 failed and database
+  promotion eligibility approved.
+
+- 2026-06-20: Closed frontend/mobile API client error payload leakage.
+  `enterpriseApiResponse.ts` now redacts server-supplied error messages,
+  validation details, unsafe request ids, cookie/header diagnostics,
+  OAuth/JWT/SAML/session/CSRF material, vault refs, hashes, credential URLs,
+  and private-key blocks before constructing `EnterpriseApiError` instances for
+  UI or mobile callers. The focused regression proves raw client secret,
+  cookie, SAML, authorization, CSRF/XSRF, `Set-Cookie`, and request-id token
+  material cannot leave through `message`, `details`, or `requestId`; the
+  database completion contract pins the source/test invariant. Verification for
+  this slice: `npm exec -- vitest run
+  src/features/enterprise/enterpriseApiResponse.test.ts --reporter=dot` passed
+  10/10; `npm run verify:enterprise-database-completion` passed 758/758;
+  `npm run verify:enterprise-security-baseline` passed 87/87; `npm run
+  verify:enterprise-continuity-ledger` passed 6/6; `npm run
+  verify:enterprise-secops-provenance` passed 27/27 with
+  `high-confidence-secret-scan` passed; `npm run typecheck`, `npm run lint`,
+  and `git diff --check` passed; refreshed `npm run smoke:enterprise` passed
+  45/45; and the full helper-backed production gate with `--include-postgres
+  --include-audit` passed with 59 passed / 0 skipped / 0 failed and database
+  promotion eligibility approved.
+
+- 2026-06-20: Closed mobile/native runtime session header value hardening.
+  `enterpriseApiRuntime.ts` now validates session ids and bearer session tokens
+  with a bounded header-safe allow-list before direct persistence, native
+  SecureStore restore, browser fallback restore, or `x-digentra-session-*`
+  header emission. Malformed whitespace/control-bearing values are cleared from
+  memory/local storage or deleted from SecureStore before headers can be built.
+  Focused runtime regressions cover malformed native persistence, malformed
+  native SecureStore restore, and malformed browser stored session ids; the
+  mobile release contract now pins the source invariant and negative tests, and
+  the web session cookie contract tracks the safe `sessionTokenHeader` path.
+  Verification for this slice: `npm exec -- vitest run
+  src/features/enterprise/enterpriseApiRuntime.test.ts --reporter=dot` passed
+  18/18; `npm run verify:mobile-release` passed 5/5; `npm run
+  verify:enterprise-web-session-cookie` passed 4/4; `npm run
+  verify:enterprise-database-completion` passed 758/758; `npm run
+  verify:enterprise-security-baseline` passed 87/87; `npm run
+  verify:enterprise-continuity-ledger` passed 6/6; `npm run
+  verify:enterprise-secops-provenance` passed 27/27 with
+  `high-confidence-secret-scan` passed; `npm run typecheck`, `npm run lint`,
+  and `git diff --check` passed; refreshed `npm run smoke:enterprise` passed
+  45/45; and the full helper-backed production gate with `--include-postgres
+  --include-audit` passed with 59 passed / 0 skipped / 0 failed and database
+  promotion eligibility approved.
+
+- 2026-06-20: Closed production SSO callback URL secret retention. The callback
+  screen now delegates browser history replacement to
+  `sanitizeEnterpriseSsoCallbackUrl`, which removes OAuth authorization codes,
+  access/refresh/id tokens, client secrets, session proof parameters, SAML
+  response material, state/nonce values, and every hash fragment before the
+  callback URL is persisted in browser history. The focused regression proves
+  safe request/tenant context survives while raw query and fragment secret
+  values are removed; the session-tenant-operation UI contract pins the shared
+  sanitizer, sensitive key list, and test fixture. Verification for this slice:
+  `npm exec -- vitest run
+  src/features/enterprise/enterpriseSsoCallbackState.test.ts --reporter=dot`
+  passed 5/5, and `npm run verify:enterprise-session-tenant-operation-ui`
+  passed 75/75; `npm run verify:enterprise-security-baseline` passed 87/87;
+  `npm run verify:enterprise-continuity-ledger` passed 6/6; `npm run
+  typecheck`, `npm run lint`, and `git diff --check` passed; refreshed `npm
+  run smoke:enterprise` passed 45/45; and the full helper-backed production
+  gate with `--include-postgres --include-audit` passed with 59 passed / 0
+  skipped / 0 failed and database promotion eligibility approved.
+
+- 2026-06-20: Closed production SSO callback URL session authority minting.
+  `buildEnterpriseSsoCallbackState` no longer accepts `session_id` or
+  `sessionId` URL parameters as a completed runtime session, and
+  `SsoCallbackScreen` no longer calls `persistRuntimeEnterpriseSessionId` from
+  callback URL state. The callback remains in the backend-exchange-required
+  pending state while preserving tenant account handoff, scrubs the callback URL
+  for all outcomes, and the e2e sweep now fails if a URL-provided session id is
+  reused as `x-digentra-session-id`. Verification for this slice:
+  `npm exec -- vitest run
+  src/features/enterprise/enterpriseSsoCallbackState.test.ts --reporter=dot`
+  passed 5/5; `npm run verify:enterprise-session-tenant-operation-ui` passed
+  75/75; `npm run typecheck`, `npm run lint`, and `git diff --check` passed;
+  `npm run smoke:enterprise` passed 45/45; the full helper-backed production
+  gate with `--include-postgres --include-audit` passed with 59 passed / 0
+  skipped / 0 failed and database promotion eligibility approved; `npm run
+  verify:enterprise-security-baseline` passed 87/87; `npm run
+  verify:enterprise-continuity-ledger` passed 6/6; and `npm run
+  verify:enterprise-database-completion` passed 758/758.
+
+- 2026-06-20: Closed production SSO callback URL actor authority minting.
+  `buildEnterpriseSsoCallbackState` no longer accepts `actor_id`, `actorId`,
+  `user_id`, or `userId` URL parameters as runtime actor authority, and
+  `SsoCallbackScreen` no longer calls `persistRuntimeEnterpriseActorId` from
+  callback URL state. Callback identity parameters are scrubbed from browser
+  history, the UI displays the current backend/session subject instead of the
+  URL actor claim, and the e2e sweep now fails if a URL-provided actor id is
+  reused as `x-digentra-user-id`. Verification for this slice:
+  `npm exec -- vitest run
+  src/features/enterprise/enterpriseSsoCallbackState.test.ts --reporter=dot`
+  passed 5/5; `npm run verify:enterprise-session-tenant-operation-ui` passed
+  75/75; `npm run typecheck`, `npm run lint`, and `git diff --check` passed;
+  `npm run smoke:enterprise` passed 45/45; the full helper-backed production
+  gate with `--include-postgres --include-audit` passed with 59 passed / 0
+  skipped / 0 failed and database promotion eligibility approved; `npm run
+  verify:enterprise-security-baseline` passed 87/87; `npm run
+  verify:enterprise-continuity-ledger` passed 6/6; and `npm run
+  verify:enterprise-database-completion` passed 758/758.
+
+- 2026-06-20: Closed production SSO callback history deny-list drift.
+  `sanitizeEnterpriseSsoCallbackUrl` now rebuilds callback browser-history
+  query strings from an allow-list instead of deleting known secret keys. Only
+  safe canonical `request_id` and `tenant_id` values survive, `requestId` and
+  `tenantId` aliases normalize to those canonical keys, unknown provider
+  parameters such as redirect/login/error/custom secret values are dropped, all
+  fragments are removed, and non-HTTP URLs fail closed to `/sso-callback`.
+  Verification for this slice: `npm exec -- vitest run
+  src/features/enterprise/enterpriseSsoCallbackState.test.ts --reporter=dot`
+  passed 6/6, and `npm run verify:enterprise-session-tenant-operation-ui`
+  passed 75/75; `npm run typecheck`, `npm run lint`, and `git diff --check`
+  passed; `npm run verify:enterprise-security-baseline` passed 87/87; `npm
+  run verify:enterprise-continuity-ledger` passed 6/6; `npm run
+  verify:enterprise-database-completion` passed 758/758; refreshed `npm run
+  smoke:enterprise` passed 45/45; and the full helper-backed production gate
+  with `--include-postgres --include-audit` passed with 59 passed / 0 skipped
+  / 0 failed and database promotion eligibility approved.
+
+- 2026-06-20: Closed URL-encoded response secret redaction drift. Backend route
+  diagnostics and shared web/mobile API exception parsing now recognize
+  percent-encoded nested query assignments after encoded callback separators,
+  replacing both the secret-bearing field name and value for OAuth/session/cookie
+  material before route responses, logs, UI exceptions, or mobile exceptions can
+  expose them. Focused regressions cover encoded `access_token`,
+  `refreshToken`, `clientSecret`, `sessionId`, and `setCookie` canaries in both
+  backend route diagnostics and frontend/mobile API parsing. Verification for
+  this slice: `npm exec -- vitest run server/api/enterpriseRouteUtils.test.ts
+  --reporter=dot` passed 19/19, and `npm exec -- vitest run
+  src/features/enterprise/enterpriseApiResponse.test.ts --reporter=dot` passed
+  11/11. The full enterprise checkpoint then passed
+  `npm run verify:enterprise-database-completion` at 758/758,
+  `npm run verify:enterprise-database-promotion-evidence` at 70/70,
+  `npm run verify:enterprise-security-baseline` at 87/87,
+  `npm run verify:enterprise-continuity-ledger` at 6/6,
+  `npm run smoke:enterprise` at 45/45, and production readiness at 59/59 with
+  zero skipped checks and database promotion eligibility approved.

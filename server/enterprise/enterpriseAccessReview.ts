@@ -31,6 +31,15 @@ import {
 } from "../../src/features/enterprise/enterpriseSessionSecurityPolicy";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
 import { EnterpriseRepositoryError } from "./enterpriseErrors";
+import {
+  isEnterpriseProductionRuntime,
+  shouldUsePostgresEnterpriseState
+} from "./enterpriseRuntimeBackend";
+import {
+  validateCompleteAccessReviewInput,
+  validateCreateAccessReviewInput,
+  validateHardenEnterpriseAccessReviewInput
+} from "./enterpriseIdentityAccessValidation";
 
 export const privilegedReviewPermissions = new Set([
   "security.manage",
@@ -62,6 +71,10 @@ export interface AccessReviewCompletionWorkflowDependencies<
     metadata?: AuditLogEntry["metadata"]
   ) => AuditLogEntry;
   loadState: () => Promise<EnterpriseStateFile>;
+  persistAccessReviewMutationToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
   updateState: (
     mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
   ) => Promise<EnterpriseStateFile>;
@@ -99,10 +112,82 @@ export interface AccessReviewReadinessHardeningWorkflowDependencies<
   loadState: () => Promise<EnterpriseStateFile>;
 }
 
+function shouldUsePostgresAuthoritativeAccessReviewMutation(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+function assertAccessReviewMutationAuthority(input: {
+  baseSnapshot?: EnterpriseSnapshot;
+  operation: "creation" | "completion";
+  persistAccessReviewMutationToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
+}): boolean {
+  if (!shouldUsePostgresAuthoritativeAccessReviewMutation()) {
+    return false;
+  }
+
+  if (!input.baseSnapshot || !input.persistAccessReviewMutationToPostgres) {
+    throw new EnterpriseRepositoryError(
+      503,
+      `PostgreSQL-authoritative access review ${input.operation} requires a PostgreSQL-backed base snapshot and persistence dependency.`
+    );
+  }
+
+  return true;
+}
+
+function shouldUsePostgresAuthoritativeAccessReviewReadinessHardening(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+function assertAccessReviewReadinessHardeningAuthority(input: {
+  baseSnapshot?: EnterpriseSnapshot;
+}): boolean {
+  if (!shouldUsePostgresAuthoritativeAccessReviewReadinessHardening()) {
+    return false;
+  }
+
+  if (!input.baseSnapshot) {
+    throw new EnterpriseRepositoryError(
+      503,
+      "PostgreSQL-authoritative access review readiness hardening requires a PostgreSQL-backed base snapshot."
+    );
+  }
+
+  return true;
+}
+
 export interface AccessReviewCreationArtifacts {
   criticalFindings: number;
   notification?: AdminNotification;
   review: AccessReview;
+}
+
+type AccessReviewTenantScopeDependency<Actor extends AccessReviewWorkflowActor> = Pick<
+  AccessReviewCompletionWorkflowDependencies<Actor>,
+  "assertTenantScoped"
+>;
+
+function assertAccessReviewSnapshotTenantScoped<
+  Actor extends AccessReviewWorkflowActor
+>(
+  dependencies: AccessReviewTenantScopeDependency<Actor>,
+  actor: Actor,
+  snapshot: EnterpriseSnapshot
+): void {
+  dependencies.assertTenantScoped(actor, snapshot.tenant.id);
+}
+
+function assertAccessReviewRecordTenantScoped<
+  Actor extends AccessReviewWorkflowActor
+>(
+  dependencies: AccessReviewTenantScopeDependency<Actor>,
+  actor: Actor,
+  review: Pick<AccessReview, "tenantId">
+): void {
+  dependencies.assertTenantScoped(actor, review.tenantId);
 }
 
 export function privilegedRolesForSnapshot(snapshot: EnterpriseSnapshot): Set<EnterpriseRole> {
@@ -458,11 +543,72 @@ export async function runAccessReviewCreationWorkflow<
   dependencies: AccessReviewCreationWorkflowDependencies<Actor>;
   request: CreateAccessReviewInput;
 }): Promise<AccessReviewResult> {
-  const currentState = await input.dependencies.loadState();
-  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
-  input.dependencies.assertTenantScoped(input.actor, baselineSnapshot.tenant.id);
+  const request = validateCreateAccessReviewInput(input.request);
+  const usePostgresAuthoritativePersistence =
+    assertAccessReviewMutationAuthority({
+      baseSnapshot: input.baseSnapshot,
+      operation: "creation",
+      persistAccessReviewMutationToPostgres:
+        input.dependencies.persistAccessReviewMutationToPostgres
+    });
+  const currentState = usePostgresAuthoritativePersistence || input.baseSnapshot
+    ? undefined
+    : await input.dependencies.loadState();
+  const baselineSnapshot = input.baseSnapshot ?? currentState!.snapshot;
+  assertAccessReviewSnapshotTenantScoped(
+    input.dependencies,
+    input.actor,
+    baselineSnapshot
+  );
 
   const now = new Date().toISOString();
+  if (usePostgresAuthoritativePersistence) {
+    const artifacts = buildAccessReviewCreationArtifacts({
+      actor: input.actor,
+      notificationIdFactory: input.dependencies.notificationIdFactory,
+      now,
+      request,
+      reviewIdFactory: input.dependencies.reviewIdFactory,
+      snapshot: baselineSnapshot
+    });
+    const auditEntry = input.dependencies.createAuditLogEntry(
+      input.actor,
+      "access.review.created",
+      "enterprise",
+      artifacts.review.id,
+      accessReviewCreatedAuditMetadata(artifacts)
+    );
+    const persistedSnapshot =
+      await input.dependencies.persistAccessReviewMutationToPostgres!({
+        auditLog: [auditEntry],
+        snapshot: {
+          ...baselineSnapshot,
+          accessReviews: [artifacts.review, ...baselineSnapshot.accessReviews],
+          adminNotifications: artifacts.notification
+            ? [artifacts.notification, ...baselineSnapshot.adminNotifications]
+            : baselineSnapshot.adminNotifications
+        }
+      });
+    assertAccessReviewSnapshotTenantScoped(
+      input.dependencies,
+      input.actor,
+      persistedSnapshot
+    );
+    const createdReview = persistedSnapshot.accessReviews.find((item) =>
+      item.id === artifacts.review.id
+    ) ?? artifacts.review;
+    assertAccessReviewRecordTenantScoped(
+      input.dependencies,
+      input.actor,
+      createdReview
+    );
+
+    return {
+      snapshot: persistedSnapshot,
+      review: createdReview
+    };
+  }
+
   const state = await input.dependencies.updateState((stateToUpdate) => {
     const liveSnapshot = input.baseSnapshot
       ? {
@@ -479,13 +625,17 @@ export async function runAccessReviewCreationWorkflow<
         }
       : stateToUpdate.snapshot;
 
-    input.dependencies.assertTenantScoped(input.actor, liveSnapshot.tenant.id);
+    assertAccessReviewSnapshotTenantScoped(
+      input.dependencies,
+      input.actor,
+      liveSnapshot
+    );
 
     const artifacts = buildAccessReviewCreationArtifacts({
       actor: input.actor,
       notificationIdFactory: input.dependencies.notificationIdFactory,
       now,
-      request: input.request,
+      request,
       reviewIdFactory: input.dependencies.reviewIdFactory,
       snapshot: liveSnapshot
     });
@@ -506,13 +656,27 @@ export async function runAccessReviewCreationWorkflow<
       }
     });
   });
+  assertAccessReviewSnapshotTenantScoped(
+    input.dependencies,
+    input.actor,
+    state.snapshot
+  );
   const review = state.snapshot.accessReviews.find((item) =>
     item.reviewerId === input.actor.id && item.createdAt === now
   );
+  const createdReview = review ?? state.snapshot.accessReviews[0];
+
+  if (createdReview) {
+    assertAccessReviewRecordTenantScoped(
+      input.dependencies,
+      input.actor,
+      createdReview
+    );
+  }
 
   return {
     snapshot: state.snapshot,
-    review: review ?? state.snapshot.accessReviews[0]
+    review: createdReview
   };
 }
 
@@ -524,22 +688,41 @@ export async function runAccessReviewCompletionWorkflow<
   dependencies: AccessReviewCompletionWorkflowDependencies<Actor>;
   request: CompleteAccessReviewInput;
 }): Promise<AccessReviewResult> {
-  const currentState = await input.dependencies.loadState();
-  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
-  const review = baselineSnapshot.accessReviews.find(
-    (item) => item.id === input.request.id
+  const request = validateCompleteAccessReviewInput(input.request);
+  const usePostgresAuthoritativePersistence =
+    assertAccessReviewMutationAuthority({
+      baseSnapshot: input.baseSnapshot,
+      operation: "completion",
+      persistAccessReviewMutationToPostgres:
+        input.dependencies.persistAccessReviewMutationToPostgres
+    });
+  const currentState = usePostgresAuthoritativePersistence || input.baseSnapshot
+    ? undefined
+    : await input.dependencies.loadState();
+  const baselineSnapshot = input.baseSnapshot ?? currentState!.snapshot;
+  assertAccessReviewSnapshotTenantScoped(
+    input.dependencies,
+    input.actor,
+    baselineSnapshot
   );
-  const completionNote = input.request.completionNote.trim();
+  const review = baselineSnapshot.accessReviews.find(
+    (item) => item.id === request.id
+  );
+  const completionNote = request.completionNote.trim();
 
   if (!review) {
     throw new EnterpriseRepositoryError(404, "Access review was not found.");
   }
 
-  input.dependencies.assertTenantScoped(input.actor, review.tenantId);
+  assertAccessReviewRecordTenantScoped(
+    input.dependencies,
+    input.actor,
+    review
+  );
 
   const nextFindings = accessReviewFindingsWithResolvedIds({
     review,
-    resolvedFindingIds: new Set(input.request.resolvedFindingIds ?? [])
+    resolvedFindingIds: new Set(request.resolvedFindingIds ?? [])
   });
   assertAccessReviewCompletionAllowed({
     completionNote,
@@ -549,6 +732,69 @@ export async function runAccessReviewCompletionWorkflow<
 
   const completedAt = new Date().toISOString();
   let completedReviewId = review.id;
+  if (usePostgresAuthoritativePersistence) {
+    const snapshot = {
+      ...baselineSnapshot,
+      accessReviews: baselineSnapshot.accessReviews.map((item) =>
+        item.id === review.id
+          ? {
+              ...item,
+              status: "completed" as const,
+              completedAt,
+              completionNote,
+              findings: nextFindings,
+              resolvedFindingCount: nextFindings.filter(
+                (finding) => finding.status === "resolved"
+              ).length
+            }
+          : item
+      )
+    };
+    const auditEntry = input.dependencies.createAuditLogEntry(
+      input.actor,
+      "access.review.completed",
+      "enterprise",
+      review.id,
+      accessReviewCompletedAuditMetadata({
+        completionNote,
+        nextFindings
+      })
+    );
+    const persistedSnapshot =
+      await input.dependencies.persistAccessReviewMutationToPostgres!({
+        auditLog: [auditEntry],
+        snapshot
+      });
+    assertAccessReviewSnapshotTenantScoped(
+      input.dependencies,
+      input.actor,
+      persistedSnapshot
+    );
+    const completedReview = persistedSnapshot.accessReviews.find((item) => item.id === review.id);
+
+    if (completedReview) {
+      assertAccessReviewRecordTenantScoped(
+        input.dependencies,
+        input.actor,
+        completedReview
+      );
+    }
+
+    return {
+      snapshot: persistedSnapshot,
+      review: completedReview ?? {
+        ...review,
+        status: "completed",
+        completedAt,
+        completionNote,
+        findings: nextFindings,
+        resolvedFindingCount: nextFindings.filter(
+          (finding) => finding.status === "resolved"
+        ).length
+      }
+    };
+  }
+
   const state = await input.dependencies.updateState((stateToUpdate) => {
     const liveSnapshot = input.baseSnapshot
       ? {
@@ -558,18 +804,27 @@ export async function runAccessReviewCompletionWorkflow<
         }
       : stateToUpdate.snapshot;
     const liveReview = liveSnapshot.accessReviews.find(
-      (item) => item.id === input.request.id
+      (item) => item.id === request.id
     );
 
     if (!liveReview) {
       throw new EnterpriseRepositoryError(404, "Access review was not found.");
     }
 
-    input.dependencies.assertTenantScoped(input.actor, liveReview.tenantId);
+    assertAccessReviewSnapshotTenantScoped(
+      input.dependencies,
+      input.actor,
+      liveSnapshot
+    );
+    assertAccessReviewRecordTenantScoped(
+      input.dependencies,
+      input.actor,
+      liveReview
+    );
 
     const liveNextFindings = accessReviewFindingsWithResolvedIds({
       review: liveReview,
-      resolvedFindingIds: new Set(input.request.resolvedFindingIds ?? [])
+      resolvedFindingIds: new Set(request.resolvedFindingIds ?? [])
     });
     assertAccessReviewCompletionAllowed({
       completionNote,
@@ -599,7 +854,20 @@ export async function runAccessReviewCompletionWorkflow<
       }
     });
   });
+  assertAccessReviewSnapshotTenantScoped(
+    input.dependencies,
+    input.actor,
+    state.snapshot
+  );
   const completedReview = state.snapshot.accessReviews.find((item) => item.id === completedReviewId);
+
+  if (completedReview) {
+    assertAccessReviewRecordTenantScoped(
+      input.dependencies,
+      input.actor,
+      completedReview
+    );
+  }
 
   return {
     snapshot: state.snapshot,
@@ -611,17 +879,36 @@ export async function runAccessReviewReadinessHardeningWorkflow<
   Actor extends AccessReviewCreationWorkflowActor
 >(input: {
   actor: Actor;
+  baseAuditLog?: AuditLogEntry[];
   baseSnapshot?: EnterpriseSnapshot;
   dependencies: AccessReviewReadinessHardeningWorkflowDependencies<Actor>;
   request: HardenEnterpriseAccessReviewInput;
 }): Promise<HardenEnterpriseAccessReviewResult> {
-  const currentState = await input.dependencies.loadState();
-  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
-  input.dependencies.assertTenantScoped(input.actor, baselineSnapshot.tenant.id);
+  const request = validateHardenEnterpriseAccessReviewInput(input.request);
+  const usePostgresAuthoritativePersistence =
+    assertAccessReviewReadinessHardeningAuthority({
+      baseSnapshot: input.baseSnapshot
+    });
+  const currentState = usePostgresAuthoritativePersistence || input.baseSnapshot
+    ? undefined
+    : await input.dependencies.loadState();
+  const baselineSnapshot = input.baseSnapshot ?? currentState!.snapshot;
+  let evidenceAuditLog = input.baseAuditLog ?? currentState?.auditLog ?? [];
+  assertAccessReviewSnapshotTenantScoped(
+    input.dependencies,
+    input.actor,
+    baselineSnapshot
+  );
 
   const completedReview = selectCompletedAccessReview(baselineSnapshot.accessReviews);
 
   if (completedReview) {
+    assertAccessReviewRecordTenantScoped(
+      input.dependencies,
+      input.actor,
+      completedReview
+    );
+
     return {
       snapshot: baselineSnapshot,
       review: completedReview,
@@ -629,22 +916,42 @@ export async function runAccessReviewReadinessHardeningWorkflow<
       completedReview: false,
       procurementReadiness: input.dependencies.buildEnterpriseProcurementReadinessPacket(
         baselineSnapshot,
-        currentState.auditLog
+        evidenceAuditLog
       ),
       trustEvidence: input.dependencies.buildEnterpriseTrustEvidencePacket(
         baselineSnapshot,
-        currentState.auditLog
+        evidenceAuditLog
       )
     };
   }
 
-  const openReview =
-    selectOpenAccessReview(baselineSnapshot.accessReviews) ??
-    (await input.dependencies.createAccessReview(
-      buildAccessReviewReadinessCreationInput(input.request),
+  let openReview = selectOpenAccessReview(baselineSnapshot.accessReviews);
+
+  if (!openReview) {
+    const createdAccessReview = await input.dependencies.createAccessReview(
+      buildAccessReviewReadinessCreationInput(request),
       input.actor,
       baselineSnapshot
-    )).review;
+    );
+    assertAccessReviewSnapshotTenantScoped(
+      input.dependencies,
+      input.actor,
+      createdAccessReview.snapshot
+    );
+    assertAccessReviewRecordTenantScoped(
+      input.dependencies,
+      input.actor,
+      createdAccessReview.review
+    );
+    openReview = createdAccessReview.review;
+  } else {
+    assertAccessReviewRecordTenantScoped(
+      input.dependencies,
+      input.actor,
+      openReview
+    );
+  }
+
   const createdReview = accessReviewWasCreatedForReadiness({
     existingReviews: baselineSnapshot.accessReviews,
     review: openReview
@@ -652,7 +959,7 @@ export async function runAccessReviewReadinessHardeningWorkflow<
   const completion = await input.dependencies.completeAccessReview(
     buildAccessReviewReadinessCompletionInput({
       actorName: input.actor.name,
-      completionNote: input.request.completionNote,
+      completionNote: request.completionNote,
       review: openReview
     }),
     input.actor,
@@ -661,7 +968,28 @@ export async function runAccessReviewReadinessHardeningWorkflow<
       accessReviews: [openReview, ...baselineSnapshot.accessReviews]
     } : baselineSnapshot
   );
-  const nextState = await input.dependencies.loadState();
+  assertAccessReviewSnapshotTenantScoped(
+    input.dependencies,
+    input.actor,
+    completion.snapshot
+  );
+  assertAccessReviewRecordTenantScoped(
+    input.dependencies,
+    input.actor,
+    completion.review
+  );
+  let evidenceSnapshot = completion.snapshot;
+
+  if (!usePostgresAuthoritativePersistence) {
+    const nextState = await input.dependencies.loadState();
+    assertAccessReviewSnapshotTenantScoped(
+      input.dependencies,
+      input.actor,
+      nextState.snapshot
+    );
+    evidenceSnapshot = nextState.snapshot;
+    evidenceAuditLog = nextState.auditLog;
+  }
 
   return {
     snapshot: completion.snapshot,
@@ -669,12 +997,12 @@ export async function runAccessReviewReadinessHardeningWorkflow<
     createdReview,
     completedReview: true,
     procurementReadiness: input.dependencies.buildEnterpriseProcurementReadinessPacket(
-      nextState.snapshot,
-      nextState.auditLog
+      evidenceSnapshot,
+      evidenceAuditLog
     ),
     trustEvidence: input.dependencies.buildEnterpriseTrustEvidencePacket(
-      nextState.snapshot,
-      nextState.auditLog
+      evidenceSnapshot,
+      evidenceAuditLog
     )
   };
 }

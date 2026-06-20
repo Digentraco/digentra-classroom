@@ -96,6 +96,7 @@ describe("data governance lifecycle contract", () => {
   it("accepts static source and migration wiring for data exports, retention, and DSR records", () => {
     const evaluation = evaluateDataGovernanceLifecycleStaticContract({
       dataExportWorkflowSource: sourceWithFragments([
+        "validateCreateDataExportRequestInput",
         "assertDataExportScopeAllowed",
         "recordCountForDataExport",
         "data.export.requested",
@@ -104,6 +105,8 @@ describe("data governance lifecycle contract", () => {
         "completedAt"
       ]),
       dataSubjectRequestWorkflowSource: sourceWithFragments([
+        "validateCreateDataSubjectRequestInput",
+        "validateUpdateDataSubjectRequestInput",
         "findStudentOrThrow",
         "findDataSubjectRequestOrThrow",
         "assertTenantScoped",
@@ -126,6 +129,7 @@ describe("data governance lifecycle contract", () => {
         "normalizeJsonPayload(input.payload)"
       ]),
       retentionWorkflowSource: sourceWithFragments([
+        "validateRunDataRetentionInput",
         "calculateRetentionSummary",
         "shouldApplyRemoval",
         "legalHoldEnabled",

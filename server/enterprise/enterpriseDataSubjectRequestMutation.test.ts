@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { enterpriseSnapshot } from "../../src/features/enterprise/mockEnterpriseData";
 import type {
   AuditAction,
@@ -128,6 +128,10 @@ function workflowDependencies(stateRef: { state: EnterpriseStateFile }) {
 }
 
 describe("enterprise data subject request mutation", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   it("builds creation records with trimmed fields and audit metadata", () => {
     const request = buildDataSubjectRequest({
       id: "dsr_new",
@@ -198,6 +202,50 @@ describe("enterprise data subject request mutation", () => {
         studentId: "student_unit"
       }
     });
+  });
+
+  it("rejects malformed request creation input before state access", async () => {
+    const loadState = vi.fn(async () => {
+      throw new Error("loadState should not run for invalid DSR creation input");
+    });
+    const updateState = vi.fn(async (mutator: (state: EnterpriseStateFile) => EnterpriseStateFile) =>
+      mutator(stateFile(snapshotFixture()))
+    );
+
+    await expect(runDataSubjectRequestCreationWorkflow({
+      actor,
+      dependencies: {
+        assertTenantScoped: () => undefined,
+        createAuditLogEntry: (
+          _actor: typeof actor,
+          action: AuditAction,
+          entityType: AuditLogEntry["entityType"],
+          entityId?: string,
+          metadata?: AuditLogEntry["metadata"]
+        ) =>
+          auditEntry({
+            action,
+            entityId,
+            entityType,
+            metadata
+          }),
+        loadState,
+        now: () => "2026-06-15T12:00:00.000Z",
+        requestIdFactory: () => "dsr_new",
+        updateState
+      },
+      request: {
+        requesterName: "Parent Reviewer",
+        requestType: "export",
+        studentId: "student_unit",
+        tenantId: "tenant_evil"
+      } as never
+    })).rejects.toMatchObject({
+      status: 400
+    });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
   });
 
   it("creates requests from the authoritative base snapshot when file state is stale", async () => {
@@ -283,6 +331,49 @@ describe("enterprise data subject request mutation", () => {
     });
   });
 
+  it("rejects malformed request status input before state access", async () => {
+    const loadState = vi.fn(async () => {
+      throw new Error("loadState should not run for invalid DSR status input");
+    });
+    const updateState = vi.fn(async (mutator: (state: EnterpriseStateFile) => EnterpriseStateFile) =>
+      mutator(stateFile(snapshotFixture()))
+    );
+
+    await expect(runDataSubjectRequestStatusUpdateWorkflow({
+      actor,
+      dependencies: {
+        assertTenantScoped: () => undefined,
+        createAuditLogEntry: (
+          _actor: typeof actor,
+          action: AuditAction,
+          entityType: AuditLogEntry["entityType"],
+          entityId?: string,
+          metadata?: AuditLogEntry["metadata"]
+        ) =>
+          auditEntry({
+            action,
+            entityId,
+            entityType,
+            metadata
+          }),
+        loadState,
+        now: () => "2026-06-15T12:00:00.000Z",
+        requestIdFactory: () => "dsr_new",
+        updateState
+      },
+      request: {
+        id: "dsr_unit",
+        status: "deleted",
+        resolvedByName: "Injected Resolver"
+      } as never
+    })).rejects.toMatchObject({
+      status: 400
+    });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+  });
+
   it("updates request status from the authoritative base snapshot when file state is stale", async () => {
     const stateRef = {
       state: stateFile(snapshotFixture({
@@ -312,6 +403,188 @@ describe("enterprise data subject request mutation", () => {
       id: "dsr_unit",
       status: "fulfilled"
     });
+  });
+
+  it("persists production PostgreSQL-authoritative request creation without JSON state access", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const baseSnapshot = snapshotFixture();
+    const loadState = vi.fn(async () => {
+      throw new Error("Production DSR creation must not load JSON state.");
+    });
+    const updateState = vi.fn(async () => {
+      throw new Error("Production DSR creation must not update JSON state.");
+    });
+    const persistDataSubjectRequestMutationToPostgres = vi.fn(async ({ snapshot }) => snapshot);
+
+    const snapshot = await runDataSubjectRequestCreationWorkflow({
+      actor,
+      baseSnapshot,
+      dependencies: {
+        assertTenantScoped: vi.fn(),
+        createAuditLogEntry: (
+          _actor: typeof actor,
+          action: AuditAction,
+          entityType: AuditLogEntry["entityType"],
+          entityId?: string,
+          metadata?: AuditLogEntry["metadata"]
+        ) =>
+          auditEntry({
+            action,
+            entityId,
+            entityType,
+            metadata
+          }),
+        loadState,
+        now: () => "2026-06-15T12:00:00.000Z",
+        persistDataSubjectRequestMutationToPostgres,
+        requestIdFactory: () => "dsr_postgres_create",
+        updateState
+      },
+      request: {
+        requesterName: "Parent Reviewer",
+        requestType: "access",
+        studentId: "student_unit"
+      }
+    });
+
+    expect(snapshot.dataSubjectRequests[0]).toMatchObject({
+      id: "dsr_postgres_create",
+      status: "open",
+      studentId: "student_unit"
+    });
+    expect(persistDataSubjectRequestMutationToPostgres).toHaveBeenCalledWith({
+      auditLog: [
+        expect.objectContaining({
+          action: "data.subject_request.created",
+          entityId: "dsr_postgres_create"
+        })
+      ],
+      snapshot: expect.objectContaining({
+        dataSubjectRequests: [
+          expect.objectContaining({ id: "dsr_postgres_create" })
+        ]
+      })
+    });
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+  });
+
+  it("persists production PostgreSQL-authoritative request status updates without JSON state access", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const baseSnapshot = snapshotFixture({
+      dataSubjectRequests: [subjectRequest()]
+    });
+    const loadState = vi.fn(async () => {
+      throw new Error("Production DSR status update must not load JSON state.");
+    });
+    const updateState = vi.fn(async () => {
+      throw new Error("Production DSR status update must not update JSON state.");
+    });
+    const persistDataSubjectRequestMutationToPostgres = vi.fn(async ({ snapshot }) => snapshot);
+
+    const snapshot = await runDataSubjectRequestStatusUpdateWorkflow({
+      actor,
+      baseSnapshot,
+      dependencies: {
+        assertTenantScoped: vi.fn(),
+        createAuditLogEntry: (
+          _actor: typeof actor,
+          action: AuditAction,
+          entityType: AuditLogEntry["entityType"],
+          entityId?: string,
+          metadata?: AuditLogEntry["metadata"]
+        ) =>
+          auditEntry({
+            action,
+            entityId,
+            entityType,
+            metadata
+          }),
+        loadState,
+        now: () => "2026-06-15T12:00:00.000Z",
+        persistDataSubjectRequestMutationToPostgres,
+        requestIdFactory: () => "dsr_unused",
+        updateState
+      },
+      request: {
+        id: "dsr_unit",
+        status: "fulfilled"
+      }
+    });
+
+    expect(snapshot.dataSubjectRequests[0]).toMatchObject({
+      id: "dsr_unit",
+      resolvedByName: actor.name,
+      status: "fulfilled"
+    });
+    expect(persistDataSubjectRequestMutationToPostgres).toHaveBeenCalledWith({
+      auditLog: [
+        expect.objectContaining({
+          action: "data.subject_request.updated",
+          entityId: "dsr_unit"
+        })
+      ],
+      snapshot: expect.objectContaining({
+        dataSubjectRequests: [
+          expect.objectContaining({
+            id: "dsr_unit",
+            status: "fulfilled"
+          })
+        ]
+      })
+    });
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+  });
+
+  it("requires a PostgreSQL base snapshot and persistence hook in production request mode", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const loadState = vi.fn(async () => stateFile(snapshotFixture()));
+    const updateState = vi.fn(async (mutator: (state: EnterpriseStateFile) => EnterpriseStateFile) =>
+      mutator(stateFile(snapshotFixture()))
+    );
+
+    await expect(runDataSubjectRequestCreationWorkflow({
+      actor,
+      dependencies: {
+        assertTenantScoped: vi.fn(),
+        createAuditLogEntry: (
+          _actor: typeof actor,
+          action: AuditAction,
+          entityType: AuditLogEntry["entityType"],
+          entityId?: string,
+          metadata?: AuditLogEntry["metadata"]
+        ) =>
+          auditEntry({
+            action,
+            entityId,
+            entityType,
+            metadata
+          }),
+        loadState,
+        now: () => "2026-06-15T12:00:00.000Z",
+        requestIdFactory: () => "dsr_missing_pg",
+        updateState
+      },
+      request: {
+        requesterName: "Parent Reviewer",
+        requestType: "access",
+        studentId: "student_unit"
+      }
+    })).rejects.toMatchObject({
+      message:
+        "PostgreSQL-authoritative data subject request persistence requires a PostgreSQL-backed base snapshot and persistence dependency.",
+      status: 503
+    });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
   });
 
   it("rejects status updates when the live request disappears before write", async () => {

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { enterpriseSnapshot } from "../../src/features/enterprise/mockEnterpriseData";
 import type {
   AssignmentDeliveryReadiness,
@@ -578,6 +578,63 @@ describe("enterprise template assignment pipeline", () => {
       "template.assignment.created",
       "assignment.created"
     ]);
+  });
+
+  it("rejects malformed template assignment input before state access", async () => {
+    const actor = {
+      id: "teacher_workflow",
+      name: "Aylin Demir",
+      roles: ["teacher"] as const,
+      tenantId: enterpriseSnapshot.tenant.id
+    };
+    const loadState = vi.fn(async () => {
+      throw new Error("loadState should not run for invalid template assignment input");
+    });
+    const updateState = vi.fn(async () => {
+      throw new Error("updateState should not run for invalid template assignment input");
+    });
+    const applyPolicyDecision = vi.fn(async () => {
+      throw new Error("policy should not run for invalid template assignment input");
+    });
+    const assertTenantScoped = vi.fn();
+
+    await expect(
+      runTemplateAssignmentCreationWorkflow({
+        actor,
+        dependencies: {
+          applyPolicyDecision,
+          assertPolicyAllowed: () => undefined,
+          assertTenantScoped,
+          computeAssignmentDeliveryReadiness: () => {
+            throw new Error("readiness should not run for invalid template assignment input");
+          },
+          createAuditLogEntry: () => {
+            throw new Error("audit should not run for invalid template assignment input");
+          },
+          isTemplateVisibleToActor: () => true,
+          loadState,
+          resourceSafetyRiskForPolicy: () => "low",
+          resourceSafetyStatusForPolicy: () => "cleared",
+          templateVersionIdFactory: (templateId, version) => `${templateId}_v${version}`,
+          updateState
+        },
+        request: {
+          attachRubric: true,
+          classroomId: "classroom_unit",
+          dueAt: "not-a-date",
+          lmsIntegrationId: "lms_unit",
+          publishImmediately: true,
+          syncToLms: false,
+          templateId: "template with spaces",
+          unexpectedClientField: true
+        } as never
+      })
+    ).rejects.toThrow("Enterprise template assignment input is invalid");
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(applyPolicyDecision).not.toHaveBeenCalled();
+    expect(assertTenantScoped).not.toHaveBeenCalled();
   });
 
   it("creates template assignments from the authoritative snapshot when file state is stale", async () => {

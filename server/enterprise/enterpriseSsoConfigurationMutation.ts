@@ -5,7 +5,13 @@ import type {
   SsoConfiguration,
   UpdateSsoInput
 } from "../../src/features/enterprise/types";
+import { EnterpriseRepositoryError } from "./enterpriseErrors";
+import {
+  isEnterpriseProductionRuntime,
+  shouldUsePostgresEnterpriseState
+} from "./enterpriseRuntimeBackend";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
+import { validateUpdateSsoInput } from "./enterpriseSsoValidation";
 
 export interface SsoConfigurationMutationActor {
   id: string;
@@ -23,6 +29,11 @@ export interface SsoConfigurationUpdateWorkflowDependencies<
     entityId?: string,
     metadata?: AuditLogEntry["metadata"]
   ) => AuditLogEntry;
+  loadState: () => Promise<EnterpriseStateFile>;
+  persistSsoConfigurationUpdateToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
   updateState: (
     mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
   ) => Promise<EnterpriseStateFile>;
@@ -48,6 +59,31 @@ export function ssoConfigurationUpdatedAuditMetadata(
   };
 }
 
+function shouldUsePostgresAuthoritativeSsoConfigurationPersistence(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+function assertSsoConfigurationPersistenceAuthority(input: {
+  baseSnapshot?: EnterpriseSnapshot;
+  persistSsoConfigurationUpdateToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
+}): boolean {
+  if (!shouldUsePostgresAuthoritativeSsoConfigurationPersistence()) {
+    return false;
+  }
+
+  if (!input.baseSnapshot || !input.persistSsoConfigurationUpdateToPostgres) {
+    throw new EnterpriseRepositoryError(
+      503,
+      "PostgreSQL-authoritative SSO configuration persistence requires a PostgreSQL-backed base snapshot and persistence dependency."
+    );
+  }
+
+  return true;
+}
+
 export async function runSsoConfigurationUpdateWorkflow<
   Actor extends SsoConfigurationMutationActor
 >(input: {
@@ -56,7 +92,42 @@ export async function runSsoConfigurationUpdateWorkflow<
   dependencies: SsoConfigurationUpdateWorkflowDependencies<Actor>;
   request: UpdateSsoInput;
 }): Promise<EnterpriseSnapshot> {
-  const configuration = buildSsoConfiguration(input.request);
+  const request = validateUpdateSsoInput(input.request);
+  const usePostgresAuthoritativePersistence = assertSsoConfigurationPersistenceAuthority({
+    baseSnapshot: input.baseSnapshot,
+    persistSsoConfigurationUpdateToPostgres:
+      input.dependencies.persistSsoConfigurationUpdateToPostgres
+  });
+  const baselineSnapshot = input.baseSnapshot ??
+    (await input.dependencies.loadState()).snapshot;
+  input.dependencies.assertTenantScoped(input.actor, baselineSnapshot.tenant.id);
+
+  const configuration = buildSsoConfiguration(request);
+
+  if (usePostgresAuthoritativePersistence) {
+    const auditLog = [
+      input.dependencies.createAuditLogEntry(
+        input.actor,
+        "sso.updated",
+        "enterprise",
+        "sso",
+        ssoConfigurationUpdatedAuditMetadata(configuration)
+      )
+    ];
+    const persistedSnapshot =
+      await input.dependencies.persistSsoConfigurationUpdateToPostgres!({
+        auditLog,
+        snapshot: {
+          ...baselineSnapshot,
+          sso: configuration
+        }
+      });
+
+    input.dependencies.assertTenantScoped(input.actor, persistedSnapshot.tenant.id);
+
+    return persistedSnapshot;
+  }
+
   const state = await input.dependencies.updateState((stateToUpdate) => {
     const liveSnapshot = input.baseSnapshot
       ? {

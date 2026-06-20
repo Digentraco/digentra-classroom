@@ -3,6 +3,7 @@ import {
   assertNoDirtyMigrations,
   assertNoUnknownAppliedMigrations,
   dirtyMigrationNames,
+  splitMigrationSqlStatements,
   unknownAppliedMigrationNames,
   type AppliedMigration
 } from "./migrate";
@@ -86,5 +87,31 @@ describe("enterprise migration runner safety", () => {
     expect(() => assertNoUnknownAppliedMigrations(migrations, applied)).toThrow(
       "Database migration history contains unknown applied migration(s): 999_manual_hotfix.sql"
     );
+  });
+
+  it("splits no-transaction migrations so concurrent indexes run outside implicit multi-statement transactions", () => {
+    const statements = splitMigrationSqlStatements(`
+      -- migrate:no-transaction
+      ALTER TABLE "enterprise_sessions"
+      ADD COLUMN IF NOT EXISTS note TEXT DEFAULT 'semi;colon';
+
+      CREATE INDEX CONCURRENTLY IF NOT EXISTS enterprise_sessions_note_idx
+      ON enterprise_sessions (tenant_id, note)
+      WHERE note IS NOT NULL;
+
+      DO $$
+      BEGIN
+        RAISE NOTICE 'keeps semicolons inside dollar blocks';
+      END
+      $$;
+
+      DROP INDEX CONCURRENTLY IF EXISTS enterprise_sessions_old_idx;
+    `);
+
+    expect(statements).toHaveLength(4);
+    expect(statements[0]).toContain("semi;colon");
+    expect(statements[1]).toContain("CREATE INDEX CONCURRENTLY");
+    expect(statements[2]).toContain("RAISE NOTICE 'keeps semicolons inside dollar blocks';");
+    expect(statements[3]).toContain("DROP INDEX CONCURRENTLY");
   });
 });

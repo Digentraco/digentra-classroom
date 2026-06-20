@@ -18,6 +18,11 @@ import {
   organizationScopeIds,
   type LaunchWorkOrderScopeActor
 } from "./enterpriseLaunchWorkOrderScope";
+import { validateUpdateLaunchWorkOrderInput } from "./enterpriseLaunchWorkOrderValidation";
+import {
+  isEnterpriseProductionRuntime,
+  shouldUsePostgresEnterpriseState
+} from "./enterpriseRuntimeBackend";
 
 export interface LaunchWorkOrderMutationActor extends LaunchWorkOrderScopeActor {
   name: string;
@@ -76,9 +81,45 @@ export interface LaunchWorkOrderUpdateWorkflowDependencies<
     workOrder: LaunchWorkOrder
   ) => boolean;
   loadState: () => Promise<EnterpriseStateFile>;
+  persistLaunchWorkOrderUpdateToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
   updateState: (
     mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
   ) => Promise<EnterpriseStateFile>;
+}
+
+function shouldUsePostgresAuthoritativeLaunchWorkOrderUpdatePersistence(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+function assertLaunchWorkOrderUpdatePersistenceAuthority(input: {
+  baseSnapshot?: EnterpriseSnapshot;
+  persistLaunchWorkOrderUpdateToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
+}): boolean {
+  if (!shouldUsePostgresAuthoritativeLaunchWorkOrderUpdatePersistence()) {
+    return false;
+  }
+
+  if (!input.baseSnapshot) {
+    throw new EnterpriseRepositoryError(
+      503,
+      "PostgreSQL-authoritative launch work-order update requires a PostgreSQL-backed base snapshot."
+    );
+  }
+
+  if (!input.persistLaunchWorkOrderUpdateToPostgres) {
+    throw new EnterpriseRepositoryError(
+      503,
+      "PostgreSQL-authoritative launch work-order update persistence is required in production."
+    );
+  }
+
+  return true;
 }
 
 export function prepareLaunchWorkOrderMutation(input: {
@@ -285,10 +326,19 @@ export async function runLaunchWorkOrderUpdateWorkflow<
   dependencies: LaunchWorkOrderUpdateWorkflowDependencies<Actor>;
   request: UpdateLaunchWorkOrderInput;
 }): Promise<EnterpriseSnapshot> {
-  const currentState = await input.dependencies.loadState();
-  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  const request = validateUpdateLaunchWorkOrderInput(input.request);
+  const usePostgresAuthoritativePersistence =
+    assertLaunchWorkOrderUpdatePersistenceAuthority({
+      baseSnapshot: input.baseSnapshot,
+      persistLaunchWorkOrderUpdateToPostgres:
+        input.dependencies.persistLaunchWorkOrderUpdateToPostgres
+    });
+  const currentState = usePostgresAuthoritativePersistence
+    ? undefined
+    : await input.dependencies.loadState();
+  const baselineSnapshot = input.baseSnapshot ?? currentState!.snapshot;
   const workOrder = baselineSnapshot.launchWorkOrders.find(
-    (item) => item.id === input.request.id
+    (item) => item.id === request.id
   );
 
   if (!workOrder) {
@@ -307,6 +357,55 @@ export async function runLaunchWorkOrderUpdateWorkflow<
     throw new EnterpriseRepositoryError(403, "Actor cannot manage this launch work order scope.");
   }
 
+  if (usePostgresAuthoritativePersistence) {
+    const mutationPreparation = prepareLaunchWorkOrderMutation({
+      actor: input.actor,
+      mutation: request,
+      snapshot: baselineSnapshot,
+      workOrder
+    });
+    const auditEntries = [
+      input.dependencies.createAuditLogEntry(
+        input.actor,
+        "launch.work_order.updated",
+        "launch_work_order",
+        request.id,
+        launchWorkOrderUpdatedAuditMetadata({
+          mutation: request,
+          preparation: mutationPreparation,
+          workOrder
+        })
+      ),
+      ...(mutationPreparation.shouldResolvePolicyViolation &&
+      mutationPreparation.linkedPolicyViolation
+        ? [
+            input.dependencies.createAuditLogEntry(
+              input.actor,
+              "policy.violation.resolved",
+              "policy_violation",
+              mutationPreparation.linkedPolicyViolation.id,
+              launchWorkOrderPolicyViolationResolvedAuditMetadata({
+                policyResolutionNote: mutationPreparation.policyResolutionNote,
+                workOrder
+              })
+            )
+          ]
+        : [])
+    ];
+    const snapshot = applyLaunchWorkOrderMutationSnapshotPatch({
+      actorName: input.actor.name,
+      mutation: request,
+      preparation: mutationPreparation,
+      snapshot: baselineSnapshot,
+      workOrder
+    });
+
+    return input.dependencies.persistLaunchWorkOrderUpdateToPostgres!({
+      auditLog: auditEntries,
+      snapshot
+    });
+  }
+
   const state = await input.dependencies.updateState((stateToUpdate) => {
     const liveSnapshot = input.baseSnapshot
       ? {
@@ -318,7 +417,7 @@ export async function runLaunchWorkOrderUpdateWorkflow<
         }
       : stateToUpdate.snapshot;
     const liveWorkOrder = liveSnapshot.launchWorkOrders.find(
-      (item) => item.id === input.request.id
+      (item) => item.id === request.id
     );
 
     if (!liveWorkOrder) {
@@ -339,7 +438,7 @@ export async function runLaunchWorkOrderUpdateWorkflow<
 
     const mutationPreparation = prepareLaunchWorkOrderMutation({
       actor: input.actor,
-      mutation: input.request,
+      mutation: request,
       snapshot: liveSnapshot,
       workOrder: liveWorkOrder
     });
@@ -348,9 +447,9 @@ export async function runLaunchWorkOrderUpdateWorkflow<
         input.actor,
         "launch.work_order.updated",
         "launch_work_order",
-        input.request.id,
+        request.id,
         launchWorkOrderUpdatedAuditMetadata({
-          mutation: input.request,
+          mutation: request,
           preparation: mutationPreparation,
           workOrder: liveWorkOrder
         })
@@ -375,7 +474,7 @@ export async function runLaunchWorkOrderUpdateWorkflow<
     return applyLaunchWorkOrderMutationStatePatch({
       actorName: input.actor.name,
       auditEntries,
-      mutation: input.request,
+      mutation: request,
       preparation: mutationPreparation,
       state: {
         ...stateToUpdate,

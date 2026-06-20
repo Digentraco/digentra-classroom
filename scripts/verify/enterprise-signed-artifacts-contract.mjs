@@ -1,0 +1,578 @@
+import fs from "node:fs/promises";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+
+const rootDir = process.cwd();
+const packagePath = path.join(rootDir, "package.json");
+const workflowPath = path.join(rootDir, ".github", "workflows", "enterprise-readiness.yml");
+const reportPath = path.join(rootDir, "work", "enterprise-signed-artifacts-report.json");
+const defaultEvidencePath = path.join(rootDir, "work", "enterprise-signed-artifacts-evidence.json");
+const evidenceSchema = "digentra-signed-deployment-artifacts-v1";
+const maxFutureSkewMinutes = 5;
+const maxEvidenceAgeHours = 48;
+const maxEvidenceValidityDays = 14;
+const requiredArtifactKinds = [
+  "api_server",
+  "web_bundle",
+  "cloudflare_worker",
+  "mobile_ios",
+  "mobile_android",
+  "database_migration_bundle"
+];
+const requiredWorkflowTokens = [
+  "npm run verify:enterprise-signed-artifacts",
+  "actions/attest@v4",
+  "id-token: write",
+  "attestations: write",
+  "contents: read",
+  "subject-path: work/enterprise-signed-artifacts-report.json",
+  "enterprise-signed-artifact-reports",
+  "work/enterprise-signed-artifacts-report.json"
+];
+const requiredSourceReports = [
+  "work/enterprise-production-readiness-report.json",
+  "work/enterprise-secops-provenance-report.json",
+  "work/enterprise-sast-sarif-report.json",
+  "work/enterprise-continuity-ledger-report.json"
+];
+const secretValuePatterns = [
+  /\bsk-(?:proj-)?[A-Za-z0-9_-]{24,}\b/u,
+  /\b(?:ghp_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{22,}_[A-Za-z0-9_]{40,})\b/u,
+  /\bAKIA[0-9A-Z]{16}\b/u,
+  /-----BEGIN (?:RSA |EC |OPENSSH |)PRIVATE KEY-----/u,
+  /\bpostgres(?:ql)?:\/\/[^:\s/@]+:[^@\s"')]+@[^\s"')]+/iu
+];
+const forbiddenKeyPattern =
+  /(?:api[_-]?key|authorization|bearer|client[_-]?secret|credential|database[_-]?url|password|private[_-]?key|secret|session[_-]?token|token|webhook[_-]?secret)/iu;
+
+function isRecord(value) {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function nonEmptyString(value) {
+  return typeof value === "string" && value.trim().length > 0;
+}
+
+function envFlagEnabled(value) {
+  return ["1", "true", "yes", "enabled", "require", "required"].includes(
+    value?.trim().toLowerCase() ?? ""
+  );
+}
+
+function parseTimestamp(value) {
+  if (!nonEmptyString(value)) {
+    return undefined;
+  }
+
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? parsed : undefined;
+}
+
+function isNotFutureTimestamp(value, now) {
+  const parsed = parseTimestamp(value);
+  const nowMs = parseTimestamp(now);
+
+  return (
+    parsed !== undefined &&
+    nowMs !== undefined &&
+    parsed - nowMs <= maxFutureSkewMinutes * 60_000
+  );
+}
+
+function hasSha256(value) {
+  return typeof value === "string" && /^sha256:[a-f0-9]{64}$/u.test(value);
+}
+
+function hasGitCommitSha(value) {
+  return typeof value === "string" && /^[a-f0-9]{40}$/u.test(value);
+}
+
+function hasChangeTicket(value) {
+  return typeof value === "string" && /^CHG-\d{3,}$/u.test(value);
+}
+
+function isEvidencePath(value, { allowBundle = false } = {}) {
+  if (!nonEmptyString(value)) {
+    return false;
+  }
+
+  const normalized = value.replaceAll("\\", "/");
+  const allowedExtensions = allowBundle
+    ? [".json", ".bundle", ".intoto.jsonl"]
+    : [".json", ".md", ".sarif"];
+
+  return (
+    !path.isAbsolute(normalized) &&
+    !normalized.includes("..") &&
+    !/^https?:\/\//iu.test(normalized) &&
+    normalized.startsWith("work/") &&
+    allowedExtensions.some((extension) => normalized.endsWith(extension))
+  );
+}
+
+function isArtifactUri(value) {
+  if (!nonEmptyString(value)) {
+    return false;
+  }
+
+  const normalized = value.replaceAll("\\", "/");
+  if (
+    normalized.startsWith("oci://") &&
+    /@sha256:[a-f0-9]{64}$/u.test(normalized)
+  ) {
+    return true;
+  }
+
+  return (
+    !path.isAbsolute(normalized) &&
+    !normalized.includes("..") &&
+    !/^[a-z][a-z0-9+.-]*:/iu.test(normalized) &&
+    normalized.startsWith("work/deployment-artifacts/") &&
+    /\.(?:apk|aab|app|bundle|json|tar|tgz|zip)$/iu.test(normalized)
+  );
+}
+
+function collectSecretFindings(value, prefix = "$", findings = []) {
+  if (Array.isArray(value)) {
+    value.forEach((entry, index) => collectSecretFindings(entry, `${prefix}[${index}]`, findings));
+    return findings;
+  }
+
+  if (!isRecord(value)) {
+    if (typeof value === "string" && secretValuePatterns.some((pattern) => pattern.test(value))) {
+      findings.push({
+        path: prefix,
+        reason: "secret-like-value"
+      });
+    }
+    return findings;
+  }
+
+  for (const [key, entryValue] of Object.entries(value)) {
+    const nextPath = `${prefix}.${key}`;
+
+    if (forbiddenKeyPattern.test(key)) {
+      findings.push({
+        path: nextPath,
+        reason: "secret-like-key"
+      });
+      continue;
+    }
+
+    collectSecretFindings(entryValue, nextPath, findings);
+  }
+
+  return findings;
+}
+
+export function enterpriseSignedArtifactsRequired(env = process.env) {
+  return (
+    envFlagEnabled(env.REQUIRE_ENTERPRISE_SIGNED_ARTIFACTS) ||
+    env.APP_ENV?.trim().toLowerCase() === "production" ||
+    env.NODE_ENV?.trim().toLowerCase() === "production" ||
+    env.CLOUDFLARE_ENV?.trim().toLowerCase() === "production" ||
+    ["production", "cloudflare-production"].includes(
+      env.DEPLOYMENT_TARGET?.trim().toLowerCase() ?? ""
+    ) ||
+    env.MOBILE_RELEASE_CHANNEL?.trim().toLowerCase() === "production"
+  );
+}
+
+export function validateSignedArtifactWorkflow(workflow) {
+  const missing = requiredWorkflowTokens.filter((token) => !workflow?.includes(token));
+
+  return {
+    missing,
+    valid: missing.length === 0
+  };
+}
+
+function validateArtifact(artifact, manifest, violations, seen, now) {
+  if (!isRecord(artifact)) {
+    violations.push("signed_artifact_entry_must_be_object");
+    return;
+  }
+
+  if (!/^artifact_[a-z0-9_:-]+$/u.test(String(artifact.id ?? ""))) {
+    violations.push("signed_artifact_id_invalid");
+  } else if (seen.ids.has(artifact.id)) {
+    violations.push("signed_artifact_id_duplicate");
+  } else {
+    seen.ids.add(artifact.id);
+  }
+
+  if (!requiredArtifactKinds.includes(artifact.kind)) {
+    violations.push("signed_artifact_kind_invalid");
+  } else if (seen.kinds.has(artifact.kind)) {
+    violations.push("signed_artifact_kind_duplicate");
+  } else {
+    seen.kinds.add(artifact.kind);
+  }
+
+  if (!isArtifactUri(artifact.artifactUri)) {
+    violations.push("signed_artifact_uri_invalid");
+  } else if (seen.uris.has(artifact.artifactUri)) {
+    violations.push("signed_artifact_uri_duplicate");
+  } else {
+    seen.uris.add(artifact.artifactUri);
+  }
+
+  if (!hasSha256(artifact.sha256)) {
+    violations.push("signed_artifact_sha256_invalid");
+  }
+
+  if (!Number.isInteger(artifact.byteSize) || artifact.byteSize <= 0) {
+    violations.push("signed_artifact_byte_size_invalid");
+  }
+
+  if (!nonEmptyString(artifact.buildCommand)) {
+    violations.push("signed_artifact_build_command_required");
+  }
+
+  const attestation = artifact.attestation;
+
+  if (!isRecord(attestation)) {
+    violations.push("signed_artifact_attestation_required");
+    return;
+  }
+
+  if (attestation.type !== "github_artifact_attestation") {
+    violations.push("signed_artifact_attestation_type_invalid");
+  }
+
+  if (attestation.action !== "actions/attest@v4") {
+    violations.push("signed_artifact_attestation_action_invalid");
+  }
+
+  if (attestation.verified !== true) {
+    violations.push("signed_artifact_attestation_must_be_verified");
+  }
+
+  if (!nonEmptyString(attestation.verificationCommand) ||
+    !attestation.verificationCommand.includes("gh attestation verify")) {
+    violations.push("signed_artifact_attestation_verification_command_required");
+  }
+
+  if (attestation.issuer !== "https://token.actions.githubusercontent.com") {
+    violations.push("signed_artifact_attestation_issuer_invalid");
+  }
+
+  if (attestation.predicateType !== "https://slsa.dev/provenance/v1") {
+    violations.push("signed_artifact_attestation_predicate_invalid");
+  }
+
+  if (attestation.sourceRepository !== manifest.ci?.repository) {
+    violations.push("signed_artifact_attestation_repository_mismatch");
+  }
+
+  if (attestation.workflow !== manifest.ci?.workflow) {
+    violations.push("signed_artifact_attestation_workflow_mismatch");
+  }
+
+  if (attestation.subjectDigest !== artifact.sha256) {
+    violations.push("signed_artifact_attestation_digest_mismatch");
+  }
+
+  const verifiedAt = parseTimestamp(attestation.verifiedAt);
+  const generatedAt = parseTimestamp(manifest.generatedAt);
+  if (
+    !verifiedAt ||
+    !generatedAt ||
+    verifiedAt < generatedAt ||
+    !isNotFutureTimestamp(attestation.verifiedAt, now)
+  ) {
+    violations.push("signed_artifact_attestation_verified_at_invalid");
+  }
+
+  if (!isEvidencePath(attestation.bundlePath, { allowBundle: true })) {
+    violations.push("signed_artifact_attestation_bundle_path_invalid");
+  }
+}
+
+export function validateSignedArtifactEvidenceManifest(manifest, options = {}) {
+  const now = options.now ?? new Date().toISOString();
+  const violations = [];
+  const secretFindings = collectSecretFindings(manifest);
+  const generatedAt = parseTimestamp(manifest?.generatedAt);
+  const expiresAt = parseTimestamp(manifest?.expiresAt);
+
+  if (!isRecord(manifest)) {
+    violations.push("signed_artifact_evidence_must_be_object");
+  }
+
+  if (manifest?.schema !== evidenceSchema) {
+    violations.push("signed_artifact_evidence_schema_invalid");
+  }
+
+  if (!/^release_[a-z0-9_:-]+$/u.test(String(manifest?.releaseId ?? ""))) {
+    violations.push("signed_artifact_release_id_invalid");
+  }
+
+  if (!hasGitCommitSha(manifest?.gitCommitSha)) {
+    violations.push("signed_artifact_git_commit_sha_invalid");
+  }
+
+  if (!isNotFutureTimestamp(manifest?.generatedAt, now)) {
+    violations.push("signed_artifact_generated_at_invalid");
+  }
+
+  if (!expiresAt || !generatedAt || expiresAt <= generatedAt) {
+    violations.push("signed_artifact_expires_at_after_generated_at_required");
+  } else if (expiresAt - generatedAt > maxEvidenceValidityDays * 24 * 60 * 60_000) {
+    violations.push("signed_artifact_evidence_validity_window_too_long");
+  }
+
+  const nowMs = parseTimestamp(now);
+  if (generatedAt && nowMs && nowMs - generatedAt > maxEvidenceAgeHours * 60 * 60_000) {
+    violations.push("signed_artifact_evidence_stale");
+  }
+
+  if (manifest?.ci?.provider !== "github_actions") {
+    violations.push("signed_artifact_ci_provider_invalid");
+  }
+
+  if (!nonEmptyString(manifest?.ci?.repository) || !manifest.ci.repository.includes("/")) {
+    violations.push("signed_artifact_ci_repository_required");
+  }
+
+  if (manifest?.ci?.workflow !== "Enterprise Readiness") {
+    violations.push("signed_artifact_ci_workflow_invalid");
+  }
+
+  if (!nonEmptyString(manifest?.ci?.runId) || !nonEmptyString(manifest?.ci?.runAttempt)) {
+    violations.push("signed_artifact_ci_run_identity_required");
+  }
+
+  const permissions = manifest?.attestationPolicy?.permissions;
+  if (
+    !Array.isArray(permissions) ||
+    !permissions.includes("id-token: write") ||
+    !permissions.includes("attestations: write") ||
+    !permissions.includes("contents: read")
+  ) {
+    violations.push("signed_artifact_attestation_permissions_required");
+  }
+
+  if (manifest?.attestationPolicy?.action !== "actions/attest@v4") {
+    violations.push("signed_artifact_attestation_policy_action_invalid");
+  }
+
+  const approval = manifest?.approval;
+  if (
+    !isRecord(approval) ||
+    !nonEmptyString(approval.approvedBy) ||
+    !hasChangeTicket(approval.changeTicket) ||
+    !isNotFutureTimestamp(approval.approvedAt, now) ||
+    !isEvidencePath(approval.rollbackPlan)
+  ) {
+    violations.push("signed_artifact_release_owner_approval_required");
+  }
+
+  if (
+    !Array.isArray(manifest?.sourceReports) ||
+    requiredSourceReports.some((report) => !manifest.sourceReports.includes(report)) ||
+    !manifest.sourceReports.every((report) => isEvidencePath(report))
+  ) {
+    violations.push("signed_artifact_source_reports_required");
+  }
+
+  if (!Array.isArray(manifest?.artifacts)) {
+    violations.push("signed_artifact_required_artifacts_missing");
+  } else {
+    const seen = {
+      ids: new Set(),
+      kinds: new Set(),
+      uris: new Set()
+    };
+
+    manifest.artifacts.forEach((artifact) => validateArtifact(artifact, manifest, violations, seen, now));
+
+    if (manifest.artifacts.length < requiredArtifactKinds.length) {
+      violations.push("signed_artifact_required_artifacts_missing");
+    }
+
+    const missingKinds = requiredArtifactKinds.filter((kind) => !seen.kinds.has(kind));
+    if (missingKinds.length) {
+      violations.push("signed_artifact_required_kinds_missing");
+    }
+  }
+
+  if (secretFindings.length) {
+    violations.push("signed_artifact_evidence_must_not_contain_secret_material");
+  }
+
+  return {
+    artifactKinds: Array.isArray(manifest?.artifacts)
+      ? manifest.artifacts.map((artifact) => artifact?.kind).filter(Boolean)
+      : [],
+    generatedAt: manifest?.generatedAt,
+    requiredArtifactKinds,
+    secretFindings,
+    valid: violations.length === 0,
+    violations
+  };
+}
+
+async function readText(filePath) {
+  try {
+    return await fs.readFile(filePath, "utf8");
+  } catch (error) {
+    if (error?.code === "ENOENT") {
+      return undefined;
+    }
+    throw error;
+  }
+}
+
+async function readJson(filePath) {
+  return JSON.parse(await fs.readFile(filePath, "utf8"));
+}
+
+async function main() {
+  await fs.mkdir(path.dirname(reportPath), { recursive: true });
+
+  const [packageContents, workflow] = await Promise.all([
+    readText(packagePath),
+    readText(workflowPath)
+  ]);
+  const packageJson = packageContents ? JSON.parse(packageContents) : undefined;
+  const workflowValidation = validateSignedArtifactWorkflow(workflow);
+  const evidenceRequired = enterpriseSignedArtifactsRequired(process.env);
+  const evidencePathValue = process.env.ENTERPRISE_SIGNED_ARTIFACT_EVIDENCE_PATH?.trim();
+  const resolvedEvidencePath = evidencePathValue
+    ? path.resolve(rootDir, evidencePathValue)
+    : defaultEvidencePath;
+  const evidencePathInWork =
+    !evidencePathValue ||
+    (
+      !path.isAbsolute(evidencePathValue) &&
+      evidencePathValue.replaceAll("\\", "/").startsWith("work/") &&
+      evidencePathValue.endsWith(".json")
+    );
+  let manifestValidation = {
+    artifactKinds: [],
+    generatedAt: undefined,
+    requiredArtifactKinds,
+    secretFindings: [],
+    valid: !evidenceRequired && !evidencePathValue,
+    violations: []
+  };
+
+  if (evidencePathValue || evidenceRequired) {
+    if (!evidencePathValue) {
+      manifestValidation = {
+        ...manifestValidation,
+        valid: false,
+        violations: ["signed_artifact_evidence_path_required"]
+      };
+    } else if (!evidencePathInWork) {
+      manifestValidation = {
+        ...manifestValidation,
+        valid: false,
+        violations: ["signed_artifact_evidence_path_must_be_work_json"]
+      };
+    } else {
+      try {
+        manifestValidation = validateSignedArtifactEvidenceManifest(
+          await readJson(resolvedEvidencePath)
+        );
+      } catch (error) {
+        manifestValidation = {
+          ...manifestValidation,
+          valid: false,
+          violations: [`signed_artifact_evidence_parse_failed:${error.message}`]
+        };
+      }
+    }
+  }
+
+  const manifestEvidenceConfigured = evidenceRequired || Boolean(evidencePathValue);
+  let manifestEvidenceStatus = "skipped";
+  if (manifestEvidenceConfigured) {
+    manifestEvidenceStatus = manifestValidation.valid ? "passed" : "failed";
+  }
+  const results = [
+    {
+      details: {
+        actualCommand: packageJson?.scripts?.["verify:enterprise-signed-artifacts"]
+      },
+      name: "package-script-verify-enterprise-signed-artifacts",
+      required: true,
+      status:
+        packageJson?.scripts?.["verify:enterprise-signed-artifacts"] ===
+        "node scripts/verify/enterprise-signed-artifacts-contract.mjs"
+          ? "passed"
+          : "failed",
+      title: "package.json exposes signed artifact evidence verifier"
+    },
+    {
+      details: {
+        missing: workflowValidation.missing
+      },
+      name: "ci-signed-artifact-attestation-wiring",
+      required: true,
+      status: workflowValidation.valid ? "passed" : "failed",
+      title: "CI signs release evidence with GitHub artifact attestations"
+    },
+    {
+      details: {
+        evidencePath: evidencePathValue || undefined,
+        required: evidenceRequired
+      },
+      name: "signed-artifact-evidence-path-policy",
+      required: true,
+      status: evidenceRequired ? (evidencePathValue && evidencePathInWork ? "passed" : "failed") : "passed",
+      title: "Production signed artifact evidence path fails closed"
+    },
+    {
+      details: manifestValidation,
+      name: "signed-artifact-manifest-evidence",
+      required: manifestEvidenceConfigured,
+      status: manifestEvidenceStatus,
+      title: "Signed deployment artifact manifest validates build provenance and signatures"
+    }
+  ];
+  const failed = results.filter((result) => result.status === "failed");
+  const report = {
+    generatedAt: new Date().toISOString(),
+    ok: failed.length === 0,
+    reportPath,
+    results,
+    signedArtifactEvidenceRequired: evidenceRequired,
+    summary: {
+      failed: failed.length,
+      passed: results.filter((result) => result.status === "passed").length,
+      skipped: results.filter((result) => result.status === "skipped").length,
+      total: results.length
+    }
+  };
+
+  await fs.writeFile(reportPath, `${JSON.stringify(report, null, 2)}\n`, "utf8");
+  console.log(
+    JSON.stringify(
+      {
+        ok: report.ok,
+        reportPath,
+        signedArtifactEvidenceRequired: evidenceRequired,
+        summary: report.summary,
+        checks: results.map((result) => ({
+          name: result.name,
+          status: result.status
+        }))
+      },
+      null,
+      2
+    )
+  );
+
+  if (!report.ok) {
+    process.exitCode = 1;
+  }
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+  main().catch((error) => {
+    console.error(error);
+    process.exitCode = 1;
+  });
+}

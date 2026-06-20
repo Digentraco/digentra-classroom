@@ -4,6 +4,7 @@ import {
   createDataExportRequest,
   createDataSubjectRequest,
   getEnterpriseSnapshot,
+  hardenEnterpriseDataGovernanceReadiness,
   runDataRetention,
   updateDataSubjectRequestStatus
 } from "../enterprise/enterpriseRepository";
@@ -113,6 +114,32 @@ describe("enterprise data governance routes", () => {
     vi.mocked(getEnterpriseActorWithPermission).mockReturnValue(actor as never);
   });
 
+  function secretBearingSnapshot() {
+    return {
+      ...snapshot,
+      idpDirectorySyncJobs: [
+        {
+          id: "idp_data_governance_secret",
+          tenantId: "tenant_northview",
+          providerName: "Okta",
+          adapter: "okta_scim",
+          enabled: true,
+          frequency: "daily",
+          mode: "apply",
+          status: "scheduled",
+          deprovisionMissingUsers: false,
+          webhookEnabled: true,
+          webhookSecretConfigured: true,
+          webhookSecretHash: "sha256:raw-data-governance-webhook-secret",
+          webhookSecretPreview: "raw-...cret",
+          webhookSecret: "raw-data-governance-webhook-secret",
+          sampleUsers: [],
+          updatedAt: "2026-06-19T08:00:00.000Z"
+        }
+      ]
+    };
+  }
+
   it("passes the authoritative route snapshot into export and retention workflows", async () => {
     vi.mocked(createDataExportRequest).mockResolvedValue(snapshot as never);
     vi.mocked(runDataRetention).mockResolvedValue(snapshot as never);
@@ -201,5 +228,41 @@ describe("enterprise data governance routes", () => {
       actor,
       snapshot
     );
+  });
+
+  it("redacts IdP webhook secret material from data-governance hardening results", async () => {
+    vi.mocked(hardenEnterpriseDataGovernanceReadiness).mockResolvedValue({
+      snapshot: secretBearingSnapshot(),
+      readiness: { status: "ready" }
+    } as never);
+    const handler = createRegisteredPostHandler(
+      "/api/enterprise/security/data-governance-hardening"
+    );
+    const request = createMockRequest({
+      subjectRequestStatus: "fulfilled"
+    });
+    const { json, response } = createMockResponse(request);
+
+    await handler(request, response);
+
+    const payload = json.mock.calls[0]?.[0] as {
+      result: { snapshot: { idpDirectorySyncJobs: Record<string, unknown>[] } };
+    };
+
+    expect(hardenEnterpriseDataGovernanceReadiness).toHaveBeenCalledWith(
+      {
+        subjectRequestStatus: "fulfilled"
+      },
+      actor,
+      snapshot
+    );
+    expect(payload.result.snapshot.idpDirectorySyncJobs[0]).toMatchObject({
+      id: "idp_data_governance_secret",
+      webhookSecretConfigured: true
+    });
+    expect(payload.result.snapshot.idpDirectorySyncJobs[0]).not.toHaveProperty("webhookSecret");
+    expect(payload.result.snapshot.idpDirectorySyncJobs[0]).not.toHaveProperty("webhookSecretHash");
+    expect(payload.result.snapshot.idpDirectorySyncJobs[0]).not.toHaveProperty("webhookSecretPreview");
+    expect(JSON.stringify(payload)).not.toContain("raw-data-governance-webhook-secret");
   });
 });

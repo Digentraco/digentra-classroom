@@ -34,7 +34,7 @@ export interface EnterpriseAiModelConfig {
   updatedAt: string;
 }
 
-export interface EnterpriseAiProviderCredential {
+export interface EnterpriseAiProviderCredentialResponse {
   id: string;
   tenantId: string;
   providerKey: EnterpriseAiProviderKey;
@@ -43,7 +43,6 @@ export interface EnterpriseAiProviderCredential {
   status: EnterpriseAiProviderCredentialStatus;
   credentialType: EnterpriseAiProviderCredentialType;
   secretRef: string;
-  secretHash?: string;
   allowedModalities: EnterpriseAiJobModality[];
   metadata: Record<string, unknown>;
   rotatedFromCredentialId?: string;
@@ -54,6 +53,10 @@ export interface EnterpriseAiProviderCredential {
   disabledAt?: string;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface EnterpriseAiProviderCredential extends EnterpriseAiProviderCredentialResponse {
+  secretHash?: string;
 }
 
 export interface EnterpriseAiBudgetSummary {

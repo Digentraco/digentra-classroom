@@ -9,11 +9,16 @@ import {
 import type { EnterpriseActor } from "./enterpriseActor";
 import { EnterpriseRepositoryError } from "./enterpriseErrors";
 import {
+  validateCreateSessionPolicyExceptionApprovalInput,
+  validateUpdateSessionPolicyExceptionApprovalInput
+} from "./enterpriseIdentityAccessValidation";
+import {
   assertTenantScoped,
   createAuditLogEntry,
   loadState,
   updateState
 } from "./enterpriseRepositoryKernel";
+import { withPostgresTransaction } from "../db/pool";
 import {
   buildEnterpriseUsageReport
 } from "./enterpriseUsageReports";
@@ -58,13 +63,25 @@ import {
   type AiGenerationPolicyPreflightResult
 } from "./enterpriseAiPolicyPreflight";
 import {
+  mirrorEnterpriseOperationalStateToPostgres,
   maybeMirrorEnterpriseOperationalResultToPostgres,
-  maybeMirrorEnterpriseOperationalSnapshotToPostgres
+  maybeMirrorEnterpriseOperationalSnapshotToPostgres,
+  syncEnterpriseOperationalRecordsSnapshotToPostgres
 } from "./enterprisePostgresOperationalRecords";
+import { mirrorEnterpriseIdentityStateToPostgres } from "./enterprisePostgresIdentityWrites";
+import { mirrorTenantAdminSnapshotToPostgres } from "./enterprisePostgresTenantAdminWrites";
 import {
+  mirrorEnterpriseGovernanceStateToPostgres,
   maybeMirrorEnterpriseGovernanceSnapshotToPostgres
 } from "./enterprisePostgresGovernanceWrites";
-import { maybeMirrorGeneratedResourceToPostgres } from "./enterprisePostgresLearningWrites";
+import {
+  maybeMirrorGeneratedResourceToPostgres,
+  mirrorEnterpriseLearningStateToPostgres
+} from "./enterprisePostgresLearningWrites";
+import {
+  isEnterpriseProductionRuntime,
+  shouldUsePostgresEnterpriseState
+} from "./enterpriseRuntimeBackend";
 import { computePlanUsage } from "./enterprisePlanUsage";
 import {
   runTenantLaunchActivationWorkflow,
@@ -140,7 +157,9 @@ import {
   DistrictLaunchUnitActionInput,
   DistrictLaunchUnitActionResult,
   EnterpriseIncidentMutationResult,
+  EnterpriseSession,
   EnterpriseSnapshot,
+  SessionPolicyExceptionApproval,
   SessionPolicyExceptionApprovalResult,
   LaunchApprovalWorkOrderResult,
   LaunchEvidencePacket,
@@ -179,6 +198,114 @@ import {
   HardenEnterpriseSsoResult,
   UpdateCustomerSuccessMilestoneInput,
 } from "../../src/features/enterprise/types";
+
+function shouldUsePostgresAuthoritativeLaunchOperationsPolicyWrites(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+function shouldUsePostgresAuthoritativeCurriculumStandardWrites(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+function shouldUsePostgresAuthoritativeSessionPolicyExceptionWrites(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+function shouldUsePostgresAuthoritativeRiskRemediationPlanWrites(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+function shouldUsePostgresAuthoritativeEnterpriseIncidentWrites(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+function shouldUsePostgresAuthoritativeLaunchSlaWrites(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+function shouldUsePostgresAuthoritativeSsoReadinessWrites(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+function shouldUsePostgresAuthoritativeIdpDirectoryReadinessWrites(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+function shouldUsePostgresAuthoritativeLaunchWorkOrderCreationWrites(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+function shouldUsePostgresAuthoritativeDistrictLaunchUnitActionWrites(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+function shouldUsePostgresAuthoritativeTenantLaunchSignOffWrites(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+function shouldUsePostgresAuthoritativeTenantLaunchActivationWrites(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+function shouldUsePostgresAuthoritativePolicyViolationStatusWrites(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+function shouldUsePostgresAuthoritativePolicyReadinessWrites(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+function shouldUsePostgresAuthoritativeImplementationChecklistWrites(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+function shouldUsePostgresAuthoritativeAiSafetyReadinessWrites(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+function shouldUsePostgresAuthoritativeAiPolicyPreflightWrites(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+function shouldUsePostgresAuthoritativeLaunchReadinessWrites(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+function shouldUsePostgresAuthoritativeLaunchApprovalWrites(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+function shouldUsePostgresAuthoritativeAdoptionReadinessWrites(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+function shouldUsePostgresAuthoritativeLmsReadinessWrites(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+function shouldUsePostgresAuthoritativeCustomerSuccessWrites(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+function shouldUsePostgresAuthoritativeReportExportWrites(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+function shouldUsePostgresAuthoritativeCompliancePolicyRuleWrites(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+function shouldUsePostgresAuthoritativeAdminNotificationStatusWrites(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+function shouldUsePostgresAuthoritativeLaunchWorkOrderUpdateWrites(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+function shouldUsePostgresAuthoritativeRenewalReadinessWrites(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
 
 export { EnterpriseRepositoryError } from "./enterpriseErrors";
 export { scopeEnterpriseSnapshotForActor } from "./enterpriseSnapshotScope";
@@ -292,14 +419,30 @@ export async function hardenEnterpriseSsoReadiness(
 ): Promise<HardenEnterpriseSsoResult> {
   const result = await runEnterpriseSsoReadinessHardeningWorkflow({
     actor,
+    baseAuditLog: shouldUsePostgresAuthoritativeSsoReadinessWrites()
+      ? []
+      : undefined,
     baseSnapshot,
     dependencies: {
+      assertTenantScoped,
       buildEnterpriseProcurementReadinessPacket,
       createAuditLogEntry,
+      loadState,
+      persistEnterpriseSsoReadinessToPostgres: async ({ auditLog, snapshot }) =>
+        withPostgresTransaction(async (client) => {
+          await mirrorTenantAdminSnapshotToPostgres(snapshot, client);
+          await mirrorEnterpriseGovernanceStateToPostgres(snapshot, auditLog, client);
+          await syncEnterpriseOperationalRecordsSnapshotToPostgres(snapshot, client);
+          return snapshot;
+        }),
       updateState
     },
     request: input
   });
+
+  if (shouldUsePostgresAuthoritativeSsoReadinessWrites()) {
+    return result;
+  }
 
   return maybeMirrorEnterpriseOperationalResultToPostgres(result);
 }
@@ -311,8 +454,12 @@ export async function hardenEnterpriseIdpDirectoryReadiness(
 ): Promise<HardenEnterpriseIdpDirectoryResult> {
   const result = await runIdpDirectoryReadinessHardeningWorkflow({
     actor,
+    baseAuditLog: shouldUsePostgresAuthoritativeIdpDirectoryReadinessWrites()
+      ? []
+      : undefined,
     baseSnapshot,
     dependencies: {
+      assertTenantScoped,
       buildEnterpriseIdpDirectoryReadinessSummary,
       buildEnterpriseProcurementReadinessPacket,
       defaultIdpDirectoryHardeningUsers,
@@ -322,6 +469,10 @@ export async function hardenEnterpriseIdpDirectoryReadiness(
     },
     request: input
   });
+
+  if (shouldUsePostgresAuthoritativeIdpDirectoryReadinessWrites()) {
+    return result;
+  }
 
   return maybeMirrorEnterpriseOperationalResultToPostgres(result);
 }
@@ -337,10 +488,18 @@ export async function createRiskRemediationPlan(
     dependencies: {
       buildEnterpriseRiskRegister,
       createAuditLogEntry,
+      persistRiskRemediationPlanToPostgres: async ({ auditLog, snapshot }) => {
+        await mirrorEnterpriseOperationalStateToPostgres(snapshot, auditLog);
+        return snapshot;
+      },
       updateState
     },
     request: input
   });
+
+  if (shouldUsePostgresAuthoritativeRiskRemediationPlanWrites()) {
+    return result;
+  }
 
   return maybeMirrorEnterpriseOperationalResultToPostgres(result);
 }
@@ -352,6 +511,9 @@ export async function hardenEnterpriseLmsReadiness(
 ): Promise<HardenEnterpriseLmsReadinessResult> {
   const result = await runEnterpriseLmsReadinessHardeningWorkflow({
     actor,
+    baseAuditLog: shouldUsePostgresAuthoritativeLmsReadinessWrites()
+      ? []
+      : undefined,
     baseSnapshot,
     dependencies: {
       assertTenantScoped,
@@ -359,6 +521,10 @@ export async function hardenEnterpriseLmsReadiness(
       buildEnterpriseTrustEvidencePacket,
       createAuditLogEntry,
       loadState,
+      persistLmsReadinessMutationToPostgres: async ({ auditLog, snapshot }) => {
+        await mirrorEnterpriseLearningStateToPostgres(snapshot, auditLog);
+        return snapshot;
+      },
       retryLmsSyncRun,
       syncAssignmentToLms,
       updateImplementationChecklistItem,
@@ -366,6 +532,10 @@ export async function hardenEnterpriseLmsReadiness(
     },
     request: input
   });
+
+  if (shouldUsePostgresAuthoritativeLmsReadinessWrites()) {
+    return result;
+  }
 
   return maybeMirrorEnterpriseOperationalResultToPostgres(result);
 }
@@ -395,13 +565,20 @@ export async function enforceAiGenerationPolicyPreflight(
     actor,
     decisionSnapshot,
     dependencies: {
+      assertTenantScoped,
       createAuditLogEntry,
+      persistAiGenerationPolicyPreflightToPostgres: async ({ auditLog, snapshot }) => {
+        await mirrorEnterpriseGovernanceStateToPostgres(snapshot, auditLog);
+        return snapshot;
+      },
       updateState
     },
     resourceInput: input
   });
 
-  await maybeMirrorEnterpriseGovernanceSnapshotToPostgres(result.snapshot);
+  if (!shouldUsePostgresAuthoritativeAiPolicyPreflightWrites()) {
+    await maybeMirrorEnterpriseGovernanceSnapshotToPostgres(result.snapshot);
+  }
 
   if (result.decision.effect === "block") {
     throw new EnterpriseRepositoryError(
@@ -420,6 +597,9 @@ export async function hardenEnterpriseAiSafetyReadiness(
 ): Promise<HardenEnterpriseAiSafetyResult> {
   const result = await runEnterpriseAiSafetyReadinessHardeningWorkflow({
     actor,
+    baseAuditLog: shouldUsePostgresAuthoritativeAiSafetyReadinessWrites()
+      ? []
+      : undefined,
     baseSnapshot,
     dependencies: {
       assertTenantScoped,
@@ -427,10 +607,18 @@ export async function hardenEnterpriseAiSafetyReadiness(
       buildEnterpriseTrustEvidencePacket,
       createAuditLogEntry,
       loadState,
+      persistAiSafetyReadinessMutationToPostgres: async ({ auditLog, snapshot }) => {
+        await mirrorEnterpriseOperationalStateToPostgres(snapshot, auditLog);
+        return snapshot;
+      },
       updateState
     },
     request: input
   });
+
+  if (shouldUsePostgresAuthoritativeAiSafetyReadinessWrites()) {
+    return result;
+  }
 
   return maybeMirrorEnterpriseOperationalResultToPostgres(result);
 }
@@ -447,10 +635,18 @@ export async function reviewLaunchWorkOrderSla(
       assertTenantScoped,
       createAuditLogEntry,
       loadState,
+      persistLaunchWorkOrderSlaReviewToPostgres: async ({ auditLog, snapshot }) => {
+        await mirrorEnterpriseOperationalStateToPostgres(snapshot, auditLog);
+        return snapshot;
+      },
       updateState
     },
     request: input
   });
+
+  if (shouldUsePostgresAuthoritativeLaunchSlaWrites()) {
+    return result;
+  }
 
   return maybeMirrorEnterpriseOperationalResultToPostgres(result);
 }
@@ -471,6 +667,10 @@ export async function runLaunchSlaMonitor(
         createAuditLogEntry,
         loadState,
         maxRuntimeMs: resolveLaunchSlaMonitorTimeoutMs(),
+        persistLaunchSlaMonitorRunToPostgres: async ({ auditLog, snapshot }) => {
+          await mirrorEnterpriseOperationalStateToPostgres(snapshot, auditLog);
+          return snapshot;
+        },
         reviewLaunchWorkOrderSla,
         updateState
       },
@@ -478,10 +678,16 @@ export async function runLaunchSlaMonitor(
     });
   } catch (error) {
     if (error instanceof LaunchSlaMonitorTimeoutError) {
-      await maybeMirrorEnterpriseOperationalResultToPostgres(error.result);
+      if (!shouldUsePostgresAuthoritativeLaunchSlaWrites()) {
+        await maybeMirrorEnterpriseOperationalResultToPostgres(error.result);
+      }
     }
 
     throw error;
+  }
+
+  if (shouldUsePostgresAuthoritativeLaunchSlaWrites()) {
+    return result;
   }
 
   return maybeMirrorEnterpriseOperationalResultToPostgres(result);
@@ -499,10 +705,18 @@ export async function createEnterpriseIncident(
       assertTenantScoped,
       createAuditLogEntry,
       loadState,
+      persistEnterpriseIncidentMutationToPostgres: async ({ auditLog, snapshot }) => {
+        await mirrorEnterpriseOperationalStateToPostgres(snapshot, auditLog);
+        return snapshot;
+      },
       updateState
     },
     request: input
   });
+
+  if (shouldUsePostgresAuthoritativeEnterpriseIncidentWrites()) {
+    return result;
+  }
 
   return maybeMirrorEnterpriseOperationalResultToPostgres(result);
 }
@@ -519,10 +733,18 @@ export async function updateEnterpriseIncident(
       assertTenantScoped,
       createAuditLogEntry,
       loadState,
+      persistEnterpriseIncidentMutationToPostgres: async ({ auditLog, snapshot }) => {
+        await mirrorEnterpriseOperationalStateToPostgres(snapshot, auditLog);
+        return snapshot;
+      },
       updateState
     },
     request: input
   });
+
+  if (shouldUsePostgresAuthoritativeEnterpriseIncidentWrites()) {
+    return result;
+  }
 
   return maybeMirrorEnterpriseOperationalResultToPostgres(result);
 }
@@ -534,6 +756,7 @@ export async function createLaunchApprovalWorkOrders(
 ): Promise<LaunchApprovalWorkOrderResult> {
   const result = await runLaunchApprovalWorkOrderCreationWorkflow({
     actor,
+    baseAuditLog: [],
     baseSnapshot,
     dependencies: {
       assertTenantScoped,
@@ -541,10 +764,18 @@ export async function createLaunchApprovalWorkOrders(
       canManageAllLaunchWorkOrders,
       createAuditLogEntry,
       loadState,
+      persistLaunchWorkOrderCreationToPostgres: async ({ auditLog, snapshot }) => {
+        await mirrorEnterpriseOperationalStateToPostgres(snapshot, auditLog);
+        return snapshot;
+      },
       updateState
     },
     request: input
   });
+
+  if (shouldUsePostgresAuthoritativeLaunchWorkOrderCreationWrites()) {
+    return result;
+  }
 
   return maybeMirrorEnterpriseOperationalResultToPostgres(result);
 }
@@ -562,10 +793,18 @@ export async function createPolicyViolationWorkOrders(
       canManageAllLaunchWorkOrders,
       createAuditLogEntry,
       loadState,
+      persistLaunchWorkOrderCreationToPostgres: async ({ auditLog, snapshot }) => {
+        await mirrorEnterpriseOperationalStateToPostgres(snapshot, auditLog);
+        return snapshot;
+      },
       updateState
     },
     request: input
   });
+
+  if (shouldUsePostgresAuthoritativeLaunchWorkOrderCreationWrites()) {
+    return result;
+  }
 
   return maybeMirrorEnterpriseOperationalResultToPostgres(result);
 }
@@ -577,6 +816,9 @@ export async function hardenEnterprisePolicyReadiness(
 ): Promise<HardenEnterprisePolicyReadinessResult> {
   const result = await runPolicyReadinessHardeningWorkflow({
     actor,
+    baseAuditLog: shouldUsePostgresAuthoritativePolicyReadinessWrites()
+      ? []
+      : undefined,
     baseSnapshot,
     dependencies: {
       assertTenantScoped,
@@ -589,6 +831,10 @@ export async function hardenEnterprisePolicyReadiness(
     },
     request: input
   });
+
+  if (shouldUsePostgresAuthoritativePolicyReadinessWrites()) {
+    return result;
+  }
 
   return maybeMirrorEnterpriseOperationalResultToPostgres(result);
 }
@@ -605,10 +851,18 @@ export async function applyDistrictLaunchUnitAction(
       assertTenantScoped,
       createAuditLogEntry,
       loadState,
+      persistDistrictLaunchUnitActionToPostgres: async ({ auditLog, snapshot }) => {
+        await mirrorEnterpriseOperationalStateToPostgres(snapshot, auditLog);
+        return snapshot;
+      },
       updateState
     },
     request: input
   });
+
+  if (shouldUsePostgresAuthoritativeDistrictLaunchUnitActionWrites()) {
+    return result;
+  }
 
   return maybeMirrorEnterpriseOperationalResultToPostgres(result);
 }
@@ -620,16 +874,27 @@ export async function signOffTenantLaunch(
 ): Promise<LaunchEvidencePacket> {
   const packet = await runTenantLaunchSignOffWorkflow({
     actor,
+    baseAuditLog: shouldUsePostgresAuthoritativeTenantLaunchSignOffWrites()
+      ? []
+      : undefined,
     baseSnapshot,
     dependencies: {
       assertTenantScoped,
       buildEnterpriseLaunchEvidencePacket,
       createAuditLogEntry,
       loadState,
+      persistTenantLaunchSignOffToPostgres: async ({ auditLog, snapshot }) => {
+        await mirrorEnterpriseOperationalStateToPostgres(snapshot, auditLog);
+        return snapshot;
+      },
       updateState
     },
     request: input
   });
+
+  if (shouldUsePostgresAuthoritativeTenantLaunchSignOffWrites()) {
+    return packet;
+  }
 
   const state = await loadState({ bypassCache: true });
   await maybeMirrorEnterpriseOperationalSnapshotToPostgres(state.snapshot);
@@ -643,6 +908,9 @@ export async function createEnterpriseReportExport(
 ): Promise<EnterpriseSnapshot> {
   const snapshot = await runEnterpriseReportExportWorkflow({
     actor,
+    baseAuditLog: shouldUsePostgresAuthoritativeReportExportWrites()
+      ? []
+      : undefined,
     baseSnapshot,
     dependencies: {
       buildLaunchEvidencePacket: buildEnterpriseLaunchEvidencePacket,
@@ -653,13 +921,44 @@ export async function createEnterpriseReportExport(
       buildTrustEvidencePacket: buildEnterpriseTrustEvidencePacket,
       buildUsageReport: buildEnterpriseUsageReport,
       computePlanUsage,
+      assertTenantScoped,
       createAuditLogEntry,
+      persistEnterpriseReportExportToPostgres: async ({ auditLog, snapshot }) => {
+        await mirrorEnterpriseOperationalStateToPostgres(snapshot, auditLog);
+        return snapshot;
+      },
       updateState
     },
     request: input
   });
 
+  if (shouldUsePostgresAuthoritativeReportExportWrites()) {
+    return snapshot;
+  }
+
   return maybeMirrorEnterpriseOperationalSnapshotToPostgres(snapshot);
+}
+
+function assertSessionPolicyExceptionSnapshotTenantScoped(
+  actor: EnterpriseActor,
+  snapshot: EnterpriseSnapshot
+): void {
+  assertTenantScoped(actor, snapshot.tenant.id);
+}
+
+function assertSessionPolicyExceptionSessionTenantScoped(
+  actor: EnterpriseActor,
+  session: EnterpriseSession,
+  snapshot: EnterpriseSnapshot
+): void {
+  assertTenantScoped(actor, session.tenantId ?? snapshot.tenant.id);
+}
+
+function assertSessionPolicyExceptionApprovalTenantScoped(
+  actor: EnterpriseActor,
+  approval: Pick<SessionPolicyExceptionApproval, "tenantId">
+): void {
+  assertTenantScoped(actor, approval.tenantId);
 }
 
 export async function createSessionPolicyExceptionApproval(
@@ -667,6 +966,70 @@ export async function createSessionPolicyExceptionApproval(
   actor: EnterpriseActor,
   baseSnapshot?: EnterpriseSnapshot
 ): Promise<SessionPolicyExceptionApprovalResult> {
+  const request = validateCreateSessionPolicyExceptionApprovalInput(input);
+  if (baseSnapshot) {
+    assertSessionPolicyExceptionSnapshotTenantScoped(actor, baseSnapshot);
+  }
+  if (shouldUsePostgresAuthoritativeSessionPolicyExceptionWrites()) {
+    if (!baseSnapshot) {
+      throw new EnterpriseRepositoryError(
+        503,
+        "PostgreSQL-authoritative session policy exception approval requires a PostgreSQL-backed base snapshot."
+      );
+    }
+
+    const session = baseSnapshot.sessions.find((item) => item.id === request.sessionId);
+
+    if (!session) {
+      throw new EnterpriseRepositoryError(404, "Session was not found.");
+    }
+
+    assertSessionPolicyExceptionSessionTenantScoped(actor, session, baseSnapshot);
+
+    try {
+      const application = applySessionPolicyExceptionApproval({
+        actor,
+        createAuditLogEntry: (action, entityType, entityId, metadata) =>
+          createAuditLogEntry(actor, action, entityType, entityId, metadata),
+        reviewerNote: request.reviewerNote,
+        sessionId: request.sessionId,
+        snapshot: baseSnapshot
+      });
+      assertSessionPolicyExceptionSnapshotTenantScoped(actor, application.snapshot);
+      const approval = application.snapshot.sessionPolicyExceptionApprovals.find(
+        (item) => item.sessionId === request.sessionId && item.status === "pending"
+      );
+
+      if (!approval) {
+        throw new EnterpriseRepositoryError(
+          500,
+          "Session policy exception approval was not persisted."
+        );
+      }
+      assertSessionPolicyExceptionApprovalTenantScoped(actor, approval);
+
+      await mirrorEnterpriseOperationalStateToPostgres(
+        application.snapshot,
+        application.auditLog
+      );
+
+      return {
+        approval,
+        snapshot: application.snapshot
+      };
+    } catch (error) {
+      if (error instanceof EnterpriseRepositoryError) {
+        throw error;
+      }
+
+      const message = error instanceof Error ? error.message : "Session policy exception approval failed.";
+      const statusCode = message.includes("already exists") || message.includes("does not require")
+        ? 409
+        : 400;
+
+      throw new EnterpriseRepositoryError(statusCode, message);
+    }
+  }
   const state = await updateState((stateToUpdate) => {
     const liveSnapshot = baseSnapshot
       ? {
@@ -677,21 +1040,22 @@ export async function createSessionPolicyExceptionApproval(
           sessions: baseSnapshot.sessions
         }
       : stateToUpdate.snapshot;
-    const session = liveSnapshot.sessions.find((item) => item.id === input.sessionId);
+    assertSessionPolicyExceptionSnapshotTenantScoped(actor, liveSnapshot);
+    const session = liveSnapshot.sessions.find((item) => item.id === request.sessionId);
 
     if (!session) {
       throw new EnterpriseRepositoryError(404, "Session was not found.");
     }
 
-    assertTenantScoped(actor, session.tenantId ?? liveSnapshot.tenant.id);
+    assertSessionPolicyExceptionSessionTenantScoped(actor, session, liveSnapshot);
 
     try {
       const application = applySessionPolicyExceptionApproval({
         actor,
         createAuditLogEntry: (action, entityType, entityId, metadata) =>
           createAuditLogEntry(actor, action, entityType, entityId, metadata),
-        reviewerNote: input.reviewerNote,
-        sessionId: input.sessionId,
+        reviewerNote: request.reviewerNote,
+        sessionId: request.sessionId,
         snapshot: liveSnapshot
       });
 
@@ -713,8 +1077,9 @@ export async function createSessionPolicyExceptionApproval(
       throw new EnterpriseRepositoryError(statusCode, message);
     }
   });
+  assertSessionPolicyExceptionSnapshotTenantScoped(actor, state.snapshot);
   const approval = state.snapshot.sessionPolicyExceptionApprovals.find(
-    (item) => item.sessionId === input.sessionId && item.status === "pending"
+    (item) => item.sessionId === request.sessionId && item.status === "pending"
   );
 
   if (!approval) {
@@ -723,11 +1088,18 @@ export async function createSessionPolicyExceptionApproval(
       "Session policy exception approval was not persisted."
     );
   }
+  assertSessionPolicyExceptionApprovalTenantScoped(actor, approval);
 
-  return maybeMirrorEnterpriseOperationalResultToPostgres({
+  const result = {
     approval,
     snapshot: state.snapshot
-  });
+  };
+
+  if (shouldUsePostgresAuthoritativeSessionPolicyExceptionWrites()) {
+    return result;
+  }
+
+  return maybeMirrorEnterpriseOperationalResultToPostgres(result);
 }
 
 export async function updateSessionPolicyExceptionApproval(
@@ -735,6 +1107,69 @@ export async function updateSessionPolicyExceptionApproval(
   actor: EnterpriseActor,
   baseSnapshot?: EnterpriseSnapshot
 ): Promise<SessionPolicyExceptionApprovalResult> {
+  const request = validateUpdateSessionPolicyExceptionApprovalInput(input);
+  if (baseSnapshot) {
+    assertSessionPolicyExceptionSnapshotTenantScoped(actor, baseSnapshot);
+  }
+  if (shouldUsePostgresAuthoritativeSessionPolicyExceptionWrites()) {
+    if (!baseSnapshot) {
+      throw new EnterpriseRepositoryError(
+        503,
+        "PostgreSQL-authoritative session policy exception review requires a PostgreSQL-backed base snapshot."
+      );
+    }
+
+    const approval = baseSnapshot.sessionPolicyExceptionApprovals.find((item) => item.id === request.id);
+
+    if (!approval) {
+      throw new EnterpriseRepositoryError(404, "Session policy exception approval was not found.");
+    }
+
+    assertSessionPolicyExceptionApprovalTenantScoped(actor, approval);
+
+    try {
+      const application = applySessionPolicyExceptionApprovalStatus({
+        actor,
+        approvalId: request.id,
+        createAuditLogEntry: (action, entityType, entityId, metadata) =>
+          createAuditLogEntry(actor, action, entityType, entityId, metadata),
+        reviewerNote: request.reviewerNote,
+        snapshot: baseSnapshot,
+        status: request.status
+      });
+      assertSessionPolicyExceptionSnapshotTenantScoped(actor, application.snapshot);
+      const persistedApproval = application.snapshot.sessionPolicyExceptionApprovals.find(
+        (item) => item.id === request.id
+      );
+
+      if (!persistedApproval) {
+        throw new EnterpriseRepositoryError(
+          500,
+          "Session policy exception approval status was not persisted."
+        );
+      }
+      assertSessionPolicyExceptionApprovalTenantScoped(actor, persistedApproval);
+
+      await mirrorEnterpriseOperationalStateToPostgres(
+        application.snapshot,
+        application.auditLog
+      );
+
+      return {
+        approval: persistedApproval,
+        snapshot: application.snapshot
+      };
+    } catch (error) {
+      if (error instanceof EnterpriseRepositoryError) {
+        throw error;
+      }
+
+      const message = error instanceof Error ? error.message : "Session policy exception review failed.";
+      const statusCode = message.includes("already been reviewed") ? 409 : 400;
+
+      throw new EnterpriseRepositoryError(statusCode, message);
+    }
+  }
   const state = await updateState((stateToUpdate) => {
     const liveSnapshot = baseSnapshot
       ? {
@@ -745,23 +1180,24 @@ export async function updateSessionPolicyExceptionApproval(
           sessions: baseSnapshot.sessions
         }
       : stateToUpdate.snapshot;
-    const approval = liveSnapshot.sessionPolicyExceptionApprovals.find((item) => item.id === input.id);
+    assertSessionPolicyExceptionSnapshotTenantScoped(actor, liveSnapshot);
+    const approval = liveSnapshot.sessionPolicyExceptionApprovals.find((item) => item.id === request.id);
 
     if (!approval) {
       throw new EnterpriseRepositoryError(404, "Session policy exception approval was not found.");
     }
 
-    assertTenantScoped(actor, approval.tenantId);
+    assertSessionPolicyExceptionApprovalTenantScoped(actor, approval);
 
     try {
       const application = applySessionPolicyExceptionApprovalStatus({
         actor,
-        approvalId: input.id,
+        approvalId: request.id,
         createAuditLogEntry: (action, entityType, entityId, metadata) =>
           createAuditLogEntry(actor, action, entityType, entityId, metadata),
-        reviewerNote: input.reviewerNote,
+        reviewerNote: request.reviewerNote,
         snapshot: liveSnapshot,
-        status: input.status
+        status: request.status
       });
 
       return {
@@ -780,7 +1216,8 @@ export async function updateSessionPolicyExceptionApproval(
       throw new EnterpriseRepositoryError(statusCode, message);
     }
   });
-  const approval = state.snapshot.sessionPolicyExceptionApprovals.find((item) => item.id === input.id);
+  assertSessionPolicyExceptionSnapshotTenantScoped(actor, state.snapshot);
+  const approval = state.snapshot.sessionPolicyExceptionApprovals.find((item) => item.id === request.id);
 
   if (!approval) {
     throw new EnterpriseRepositoryError(
@@ -788,11 +1225,18 @@ export async function updateSessionPolicyExceptionApproval(
       "Session policy exception approval status was not persisted."
     );
   }
+  assertSessionPolicyExceptionApprovalTenantScoped(actor, approval);
 
-  return maybeMirrorEnterpriseOperationalResultToPostgres({
+  const result = {
     approval,
     snapshot: state.snapshot
-  });
+  };
+
+  if (shouldUsePostgresAuthoritativeSessionPolicyExceptionWrites()) {
+    return result;
+  }
+
+  return maybeMirrorEnterpriseOperationalResultToPostgres(result);
 }
 
 export async function createCurriculumStandard(
@@ -807,10 +1251,18 @@ export async function createCurriculumStandard(
       assertTenantScoped,
       createAuditLogEntry,
       loadState,
+      persistCurriculumStandardMutationToPostgres: async ({ auditLog, snapshot }) => {
+        await mirrorEnterpriseOperationalStateToPostgres(snapshot, auditLog);
+        return snapshot;
+      },
       updateState
     },
     request: input
   });
+
+  if (shouldUsePostgresAuthoritativeCurriculumStandardWrites()) {
+    return snapshot;
+  }
 
   return maybeMirrorEnterpriseOperationalSnapshotToPostgres(snapshot);
 }
@@ -827,10 +1279,18 @@ export async function updateCurriculumStandard(
       assertTenantScoped,
       createAuditLogEntry,
       loadState,
+      persistCurriculumStandardMutationToPostgres: async ({ auditLog, snapshot }) => {
+        await mirrorEnterpriseOperationalStateToPostgres(snapshot, auditLog);
+        return snapshot;
+      },
       updateState
     },
     request: input
   });
+
+  if (shouldUsePostgresAuthoritativeCurriculumStandardWrites()) {
+    return snapshot;
+  }
 
   return maybeMirrorEnterpriseOperationalSnapshotToPostgres(snapshot);
 }
@@ -846,10 +1306,21 @@ export async function updateLaunchOperationsPolicy(
     dependencies: {
       assertTenantScoped,
       createAuditLogEntry,
+      loadState,
+      persistLaunchOperationsPolicyUpdateToPostgres: async ({ auditLog, snapshot }) =>
+        withPostgresTransaction(async (client) => {
+          await mirrorTenantAdminSnapshotToPostgres(snapshot, client);
+          await mirrorEnterpriseIdentityStateToPostgres(snapshot, auditLog, client);
+          return snapshot;
+        }),
       updateState
     },
     request: input
   });
+
+  if (shouldUsePostgresAuthoritativeLaunchOperationsPolicyWrites()) {
+    return snapshot;
+  }
 
   return maybeMirrorEnterpriseOperationalSnapshotToPostgres(snapshot);
 }
@@ -865,9 +1336,17 @@ export async function reviewTenantHealth(
       assertTenantScoped,
       createAuditLogEntry,
       loadState,
+      persistCustomerSuccessMutationToPostgres: async ({ auditLog, snapshot }) => {
+        await mirrorEnterpriseOperationalStateToPostgres(snapshot, auditLog);
+        return snapshot;
+      },
       updateState
     }
   });
+
+  if (shouldUsePostgresAuthoritativeCustomerSuccessWrites()) {
+    return snapshot;
+  }
 
   return maybeMirrorEnterpriseOperationalSnapshotToPostgres(snapshot);
 }
@@ -884,10 +1363,18 @@ export async function updateCustomerSuccessMilestone(
       assertTenantScoped,
       createAuditLogEntry,
       loadState,
+      persistCustomerSuccessMutationToPostgres: async ({ auditLog, snapshot }) => {
+        await mirrorEnterpriseOperationalStateToPostgres(snapshot, auditLog);
+        return snapshot;
+      },
       updateState
     },
     request: input
   });
+
+  if (shouldUsePostgresAuthoritativeCustomerSuccessWrites()) {
+    return snapshot;
+  }
 
   return maybeMirrorEnterpriseOperationalSnapshotToPostgres(snapshot);
 }
@@ -904,10 +1391,18 @@ export async function updateImplementationChecklistItem(
       assertTenantScoped,
       createAuditLogEntry,
       loadState,
+      persistImplementationChecklistUpdateToPostgres: async ({ auditLog, snapshot }) => {
+        await mirrorEnterpriseOperationalStateToPostgres(snapshot, auditLog);
+        return snapshot;
+      },
       updateState
     },
     request: input
   });
+
+  if (shouldUsePostgresAuthoritativeImplementationChecklistWrites()) {
+    return snapshot;
+  }
 
   return maybeMirrorEnterpriseOperationalSnapshotToPostgres(snapshot);
 }
@@ -919,6 +1414,9 @@ export async function hardenEnterpriseLaunchReadiness(
 ): Promise<HardenEnterpriseLaunchReadinessResult> {
   const result = await runEnterpriseLaunchReadinessHardening({
     actor,
+    baseAuditLog: shouldUsePostgresAuthoritativeLaunchReadinessWrites()
+      ? []
+      : undefined,
     baseSnapshot,
     dependencies: {
       assertTenantScoped,
@@ -938,6 +1436,10 @@ export async function hardenEnterpriseLaunchReadiness(
     request: input
   });
 
+  if (shouldUsePostgresAuthoritativeLaunchReadinessWrites()) {
+    return result;
+  }
+
   return maybeMirrorEnterpriseOperationalResultToPostgres(result);
 }
 
@@ -948,8 +1450,12 @@ export async function hardenEnterpriseLaunchApproval(
 ): Promise<HardenEnterpriseLaunchApprovalResult> {
   const result = await runEnterpriseLaunchApprovalHardeningWorkflow({
     actor,
+    baseAuditLog: shouldUsePostgresAuthoritativeLaunchApprovalWrites()
+      ? []
+      : undefined,
     baseSnapshot,
     dependencies: {
+      assertTenantScoped,
       activateTenantLaunch,
       buildEnterpriseLaunchEvidencePacket,
       buildEnterpriseProcurementReadinessPacket,
@@ -961,6 +1467,10 @@ export async function hardenEnterpriseLaunchApproval(
     request: input
   });
 
+  if (shouldUsePostgresAuthoritativeLaunchApprovalWrites()) {
+    return result;
+  }
+
   return maybeMirrorEnterpriseOperationalResultToPostgres(result);
 }
 
@@ -971,8 +1481,12 @@ export async function hardenEnterpriseAdoptionReadiness(
 ): Promise<HardenEnterpriseAdoptionReadinessResult> {
   const result = await runEnterpriseAdoptionReadinessHardeningWorkflow({
     actor,
+    baseAuditLog: shouldUsePostgresAuthoritativeAdoptionReadinessWrites()
+      ? []
+      : undefined,
     baseSnapshot,
     dependencies: {
+      assertTenantScoped,
       buildEnterpriseLaunchEvidencePacket,
       buildEnterpriseProcurementReadinessPacket,
       buildEnterpriseTrustEvidencePacket,
@@ -982,6 +1496,10 @@ export async function hardenEnterpriseAdoptionReadiness(
       isConflictError: (error) =>
         error instanceof EnterpriseRepositoryError && error.status === 409,
       loadState,
+      persistAdoptionAssignmentPreparationToPostgres: async ({ auditLog, snapshot }) => {
+        await mirrorEnterpriseOperationalStateToPostgres(snapshot, auditLog);
+        return snapshot;
+      },
       updateAssignmentDelivery,
       updateCustomerSuccessMilestone,
       updateState,
@@ -989,6 +1507,10 @@ export async function hardenEnterpriseAdoptionReadiness(
     },
     request: input
   });
+
+  if (shouldUsePostgresAuthoritativeAdoptionReadinessWrites()) {
+    return result;
+  }
 
   return maybeMirrorEnterpriseOperationalResultToPostgres(result);
 }
@@ -1000,8 +1522,12 @@ export async function hardenEnterpriseRenewalReadiness(
 ): Promise<HardenEnterpriseRenewalReadinessResult> {
   const result = await runEnterpriseRenewalReadinessHardeningWorkflow({
     actor,
+    baseAuditLog: shouldUsePostgresAuthoritativeRenewalReadinessWrites()
+      ? []
+      : undefined,
     baseSnapshot,
     dependencies: {
+      assertTenantScoped,
       buildEnterpriseProcurementReadinessPacket,
       buildEnterpriseRenewalEvidencePacket,
       buildEnterpriseRiskRegister,
@@ -1016,6 +1542,10 @@ export async function hardenEnterpriseRenewalReadiness(
     request: input
   });
 
+  if (shouldUsePostgresAuthoritativeRenewalReadinessWrites()) {
+    return result;
+  }
+
   return maybeMirrorEnterpriseOperationalResultToPostgres(result);
 }
 
@@ -1026,6 +1556,9 @@ export async function activateTenantLaunch(
 ): Promise<EnterpriseSnapshot> {
   const snapshot = await runTenantLaunchActivationWorkflow({
     actor,
+    baseAuditLog: shouldUsePostgresAuthoritativeTenantLaunchActivationWrites()
+      ? []
+      : undefined,
     baseSnapshot,
     dependencies: {
       assertTenantScoped,
@@ -1033,10 +1566,18 @@ export async function activateTenantLaunch(
       buildRiskRemediationPlanFromAudit,
       createAuditLogEntry,
       loadState,
+      persistTenantLaunchActivationToPostgres: async ({ auditLog, snapshot }) => {
+        await mirrorEnterpriseOperationalStateToPostgres(snapshot, auditLog);
+        return snapshot;
+      },
       updateState
     },
     request: input
   });
+
+  if (shouldUsePostgresAuthoritativeTenantLaunchActivationWrites()) {
+    return snapshot;
+  }
 
   return maybeMirrorEnterpriseOperationalSnapshotToPostgres(snapshot);
 }
@@ -1053,10 +1594,18 @@ export async function updateCompliancePolicyRule(
       assertTenantScoped,
       createAuditLogEntry,
       loadState,
+      persistCompliancePolicyRuleUpdateToPostgres: async ({ auditLog, snapshot }) => {
+        await mirrorEnterpriseOperationalStateToPostgres(snapshot, auditLog);
+        return snapshot;
+      },
       updateState
     },
     request: input
   });
+
+  if (shouldUsePostgresAuthoritativeCompliancePolicyRuleWrites()) {
+    return snapshot;
+  }
 
   return maybeMirrorEnterpriseOperationalSnapshotToPostgres(snapshot);
 }
@@ -1074,11 +1623,19 @@ export async function updatePolicyViolationStatus(
       assertTenantScoped,
       createAuditLogEntry,
       loadState,
+      persistPolicyViolationStatusUpdateToPostgres: async ({ auditLog, snapshot }) => {
+        await mirrorEnterpriseOperationalStateToPostgres(snapshot, auditLog);
+        return snapshot;
+      },
       updateState
     },
     request: input,
     violationId
   });
+
+  if (shouldUsePostgresAuthoritativePolicyViolationStatusWrites()) {
+    return snapshot;
+  }
 
   return maybeMirrorEnterpriseOperationalSnapshotToPostgres(snapshot);
 }
@@ -1103,10 +1660,18 @@ export async function updateAdminNotificationStatus(
       assertTenantScoped,
       createAuditLogEntry,
       loadState,
+      persistAdminNotificationStatusUpdateToPostgres: async ({ auditLog, snapshot }) => {
+        await mirrorEnterpriseOperationalStateToPostgres(snapshot, auditLog);
+        return snapshot;
+      },
       updateState
     },
     request: input
   });
+
+  if (shouldUsePostgresAuthoritativeAdminNotificationStatusWrites()) {
+    return snapshot;
+  }
 
   return maybeMirrorEnterpriseOperationalSnapshotToPostgres(snapshot);
 }
@@ -1124,10 +1689,18 @@ export async function updateLaunchWorkOrder(
       createAuditLogEntry,
       isLaunchWorkOrderVisibleToActor,
       loadState,
+      persistLaunchWorkOrderUpdateToPostgres: async ({ auditLog, snapshot }) => {
+        await mirrorEnterpriseOperationalStateToPostgres(snapshot, auditLog);
+        return snapshot;
+      },
       updateState
     },
     request: input
   });
+
+  if (shouldUsePostgresAuthoritativeLaunchWorkOrderUpdateWrites()) {
+    return snapshot;
+  }
 
   return maybeMirrorEnterpriseOperationalSnapshotToPostgres(snapshot);
 }

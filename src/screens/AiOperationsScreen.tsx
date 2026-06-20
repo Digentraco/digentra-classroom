@@ -45,7 +45,7 @@ import type {
   EnterpriseAiOperationsEvidenceExportProfile,
   EnterpriseAiOperationsEvidenceResult,
   EnterpriseAiOperationsEvidenceStatus,
-  EnterpriseAiProviderCredential,
+  EnterpriseAiProviderCredentialResponse,
   EnterpriseMediaAsset,
   EnterpriseOutboxEvent,
   EnterpriseOutboxEventStatus
@@ -74,7 +74,7 @@ interface AiOperationsState {
   modelConfigs: EnterpriseAiModelConfig[];
   outboxEvents: EnterpriseOutboxEvent[];
   policyDecisions: PolicyDecision[];
-  providerCredentials: EnterpriseAiProviderCredential[];
+  providerCredentials: EnterpriseAiProviderCredentialResponse[];
   budget?: EnterpriseAiBudgetSummary;
 }
 

@@ -1,4 +1,5 @@
 import fs from "node:fs/promises";
+import { createReadStream } from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { pathToFileURL } from "node:url";
@@ -27,7 +28,8 @@ const requiredFiles = [
   "docs/enterprise-deployment.md",
   "docs/enterprise-secops-provenance.md",
   "docs/enterprise-security-baseline.md",
-  "server/db/databasePromotionEvidence.test.ts"
+  "server/db/databasePromotionEvidence.test.ts",
+  "server/db/enterpriseProductionReadinessReport.test.ts"
 ];
 
 const sourceContracts = [
@@ -61,8 +63,10 @@ const sourceContracts = [
         name: "database-promotion-package-scripts",
         tokens: [
           "\"verify:enterprise-database-promotion-evidence\": \"node scripts/verify/enterprise-database-promotion-evidence-contract.mjs\"",
+          "\"db:verify\": \"npm run typecheck && node --import tsx server/db/verifyEnterpriseDatabase.ts\"",
+          "\"db:verify:live\": \"npm run typecheck && node --import tsx server/db/verifyEnterpriseDatabase.ts --require-live --apply-migrations --include-restore-drill --include-import-idempotency\"",
           "\"verify:enterprise-db\": \"npm run db:verify && npm run verify:enterprise-database-completion\"",
-          "\"verify:enterprise:postgres\": \"ENTERPRISE_STATE_BACKEND=file npm run test:unit && ENTERPRISE_STATE_BACKEND=postgres node scripts/verify/enterprise-production-readiness.mjs --include-postgres\"",
+          "\"verify:enterprise:postgres\": \"npm run test:unit && ENTERPRISE_STATE_BACKEND=postgres node scripts/verify/enterprise-production-readiness.mjs --include-postgres\"",
           "\"db:backup:encrypted\": \"node scripts/db/create-logical-backup.mjs --require-encryption\"",
           "\"db:restore-drill\": \"node scripts/db/run-logical-restore-drill.mjs --create-backup\"",
           "\"db:archive-ops-evidence\": \"tsx scripts/db/archiveDatabaseOperationsEvidence.ts\"",
@@ -158,6 +162,21 @@ const sourceContracts = [
           "buildReleaseProvenance",
           "releaseProvenance",
           "const promotionEvidenceCheck",
+          "buildDatabasePromotionEligibility",
+          "buildPromotionEvidenceSemanticGate",
+          "databasePromotionEligibility",
+          "databasePromotionApproved",
+          "livePostgresPrerequisitesPassed",
+          "promotionEvidencePassed",
+          "promotionEvidenceGate",
+          "requiredDatabasePromotionEvidenceCheckNames",
+          "live-postgres-profile-required",
+          "evidence-pending",
+          "generated-restore-drill-report-valid",
+          "generated-backup-restore-artifact-link-valid",
+          "generated-encrypted-backup-artifact-integrity-valid",
+          "generated-restore-drill-cadence-valid",
+          "promotion-evidence-semantic-",
           "writeReadinessReport(report)",
           "results.push(await runCheck(promotionEvidenceCheck))",
           "staticDatabaseContractEnv",
@@ -177,6 +196,31 @@ const sourceContracts = [
           "enterprise-db-operations-evidence-archive",
           "enterprise-ai-ops-evidence-archive-postgres",
           "enterprise-ui-postgres-e2e"
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/db/enterpriseProductionReadinessReport.test.ts",
+    title: "Production readiness database promotion eligibility is unit covered",
+    checks: [
+      {
+        name: "database-promotion-eligibility-tests",
+        tokens: [
+          "does not approve database promotion for local file-backed readiness",
+          "does not approve database promotion for local readiness even when evidence is syntactically valid",
+          "marks live PostgreSQL prerequisites as evidence-pending before promotion evidence runs",
+          "approves database promotion only after live prerequisites and promotion evidence pass",
+          "keeps promotion blocked when the promotion evidence packet fails",
+          "keeps promotion blocked when a passed evidence process omits restore proof checks",
+          "keeps promotion blocked when restore evidence is present but failed",
+          "live-postgres-profile-required",
+          "promotion-evidence-not-run",
+          "promotion-evidence-semantic-missing-required-evidence-checks",
+          "promotion-evidence-semantic-failed-required-evidence-checks",
+          "databasePromotionApproved: true",
+          "status: \"approved\"",
+          "status: \"not-eligible\""
         ]
       }
     ]
@@ -282,6 +326,13 @@ const sourceContracts = [
           "marks restore drill cadence evidence overdue after the next due date",
           "rejects mismatched restore drill next due evidence",
           "buildRestoreDrillCadenceEvidence",
+          "marks linked backup manifest, restore report, and archive evidence valid",
+          "rejects manipulated restore evidence that no longer points to the backup manifest",
+          "buildBackupRestoreArtifactLinkEvidence",
+          "marks encrypted backup artifacts valid only when the file exists and matches the manifest",
+          "rejects missing encrypted backup artifacts",
+          "rejects encrypted backup artifacts whose bytes no longer match the manifest",
+          "buildBackupArtifactIntegrityEvidence",
           "writes immutable promotion evidence history snapshots",
           "rejects duplicate promotion evidence history snapshots",
           "Promotion evidence path must stay under work/.",
@@ -341,12 +392,16 @@ const sourceContracts = [
           "generated-evidence-artifact-digests-valid",
           "generated-evidence-artifact-freshness-valid",
           "generated-evidence-artifact-provenance-valid",
+          "generated-backup-restore-artifact-link-valid",
+          "generated-encrypted-backup-artifact-integrity-valid",
           "generated-promotion-evidence-history-valid",
           "database-promotion-evidence-history",
           "releaseProvenance",
           "DATABASE_OPERATIONS_EVIDENCE_MAX_AGE_MINUTES",
           "DATABASE_RESTORE_DRILL_CADENCE_DAYS",
           "generated-restore-drill-cadence-valid",
+          "generated-backup-restore-artifact-link-valid",
+          "generated-encrypted-backup-artifact-integrity-valid",
           "restoreDrill.nextDueAt",
           "unique check names plus summary counts present and matching the item list",
           "fixed numeric `summary.passed`",
@@ -384,6 +439,7 @@ const sourceContracts = [
           "DATABASE_OPERATIONS_EVIDENCE_MAX_AGE_MINUTES",
           "DATABASE_RESTORE_DRILL_CADENCE_DAYS",
           "generated-restore-drill-cadence-valid",
+          "generated-encrypted-backup-artifact-integrity-valid",
           "restoreDrill.nextDueAt",
           "unique check names plus summary counts present and matching the item list",
           "fixed numeric `summary.passed`"
@@ -405,6 +461,8 @@ const sourceContracts = [
           "SHA-256 digest pinning",
           "freshness enforcement",
           "restore drill cadence enforcement",
+          "generated-backup-restore-artifact-link-valid",
+          "generated-encrypted-backup-artifact-integrity-valid",
           "unique check names plus summary counts present and matching the item list",
           "fixed numeric `summary.passed`",
           "same source revision",
@@ -427,6 +485,7 @@ const sourceContracts = [
           "npm run verify:enterprise-database-promotion-evidence",
           "Database promotion evidence gate",
           "Database and data plane",
+          "Database backup artifact integrity",
           "database promotion evidence packet"
         ]
       }
@@ -513,6 +572,21 @@ function fileSha256(contents) {
   return `sha256:${createHash("sha256").update(contents).digest("hex")}`;
 }
 
+async function fileBinaryDigest(filePath) {
+  const hash = createHash("sha256");
+  let byteSize = 0;
+
+  for await (const chunk of createReadStream(filePath)) {
+    byteSize += chunk.length;
+    hash.update(chunk);
+  }
+
+  return {
+    byteSize,
+    sha256: hash.digest("hex")
+  };
+}
+
 async function readJson(relativePath) {
   const contents = await readText(relativePath);
 
@@ -597,17 +671,33 @@ function generatedReportItems(report) {
 
 export function buildGeneratedReportGateEvidence(report, options = {}) {
   const items = generatedReportItems(report);
+  const ignoredItemNames = new Set(
+    asArray(options.ignoredItemNames)
+      .filter((name) => typeof name === "string" && name.trim())
+      .map((name) => name.trim())
+  );
+  const allowedSkippedItemNames = new Set(
+    asArray(options.allowedSkippedItemNames)
+      .filter((name) => typeof name === "string" && name.trim())
+      .map((name) => name.trim())
+  );
+  const allowOptionalSkippedItems = options.allowOptionalSkippedItems === true;
+  const evaluatedItems = items.filter((item) => {
+    const name = typeof item?.name === "string" ? item.name.trim() : "";
+
+    return !ignoredItemNames.has(name);
+  });
   const requiredPassedNames = options.requiredPassedNames ?? [];
   const requiredSummaryFields = options.requiredSummaryFields ?? ["failed", "passed", "total"];
-  const missingRequiredPassedNames = missingPassedNames(items, requiredPassedNames);
-  const missingItemNameIndexes = items
+  const missingRequiredPassedNames = missingPassedNames(evaluatedItems, requiredPassedNames);
+  const missingItemNameIndexes = evaluatedItems
     .map((item, index) => ({
       index,
       name: item?.name
     }))
     .filter((item) => typeof item.name !== "string" || !item.name.trim())
     .map((item) => item.index);
-  const itemNameCounts = items.reduce((counts, item) => {
+  const itemNameCounts = evaluatedItems.reduce((counts, item) => {
     const name = typeof item?.name === "string" ? item.name.trim() : "";
 
     if (name) {
@@ -619,13 +709,30 @@ export function buildGeneratedReportGateEvidence(report, options = {}) {
   const duplicateItemNames = Array.from(itemNameCounts.entries())
     .filter(([, count]) => count > 1)
     .map(([name]) => name);
-  const failedItems = items
-    .filter((item) => item?.status !== "passed")
+  const isAllowedSkippedItem = (item) => {
+    if (item?.status !== "skipped" || item.required !== false) {
+      return false;
+    }
+
+    const name = typeof item?.name === "string" ? item.name.trim() : "";
+
+    return allowOptionalSkippedItems || allowedSkippedItemNames.has(name);
+  };
+  const failedItems = evaluatedItems
+    .filter((item) => item?.status !== "passed" && !isAllowedSkippedItem(item))
     .map((item) => ({
       name: item?.name,
+      required: item?.required,
       status: item?.status
     }));
-  const passedItems = items.filter((item) => item?.status === "passed");
+  const summaryPassedItems = items.filter((item) => item?.status === "passed");
+  const summarySkippedItems = items.filter((item) => item?.status === "skipped");
+  const summaryFailedItems = items.filter(
+    (item) => item?.status !== "passed" && item?.status !== "skipped"
+  );
+  const summaryFailedRequiredItems = items.filter(
+    (item) => item?.required !== false && item?.status !== "passed"
+  );
   const summary = report?.summary ?? {};
   const missingSummaryFields = requiredSummaryFields.filter(
     (field) => !Number.isInteger(summary[field])
@@ -660,21 +767,23 @@ export function buildGeneratedReportGateEvidence(report, options = {}) {
   if (missingItemNameIndexes.length || duplicateItemNames.length) {
     return {
       duplicateItemNames,
+      ignoredItemNames: Array.from(ignoredItemNames),
       missingItemNameIndexes,
       missingRequiredPassedNames,
       status: "invalid-report-item-names",
       summary,
-      totalItems: items.length
+      totalItems: evaluatedItems.length
     };
   }
 
   if (missingSummaryFields.length) {
     return {
+      ignoredItemNames: Array.from(ignoredItemNames),
       missingRequiredPassedNames,
       missingSummaryFields,
       status: "missing-summary-counts",
       summary,
-      totalItems: items.length
+      totalItems: evaluatedItems.length
     };
   }
 
@@ -686,29 +795,33 @@ export function buildGeneratedReportGateEvidence(report, options = {}) {
     });
   }
 
-  if (Number.isInteger(summary.passed) && summary.passed !== passedItems.length) {
+  if (Number.isInteger(summary.passed) && summary.passed !== summaryPassedItems.length) {
     summaryMismatches.push({
-      actual: passedItems.length,
+      actual: summaryPassedItems.length,
       expected: summary.passed,
       field: "summary.passed"
     });
   }
 
-  if (Number.isInteger(summary.failed) && summary.failed !== failedItems.length) {
+  if (Number.isInteger(summary.skipped) && summary.skipped !== summarySkippedItems.length) {
     summaryMismatches.push({
-      actual: failedItems.length,
+      actual: summarySkippedItems.length,
+      expected: summary.skipped,
+      field: "summary.skipped"
+    });
+  }
+
+  if (Number.isInteger(summary.failed) && summary.failed !== summaryFailedItems.length) {
+    summaryMismatches.push({
+      actual: summaryFailedItems.length,
       expected: summary.failed,
       field: "summary.failed"
     });
   }
 
-  if (
-    Number.isInteger(summary.failedRequired) &&
-    failedItems.length > 0 &&
-    summary.failedRequired === 0
-  ) {
+  if (Number.isInteger(summary.failedRequired) && summary.failedRequired !== summaryFailedRequiredItems.length) {
     summaryMismatches.push({
-      actual: failedItems.length,
+      actual: summaryFailedRequiredItems.length,
       expected: summary.failedRequired,
       field: "summary.failedRequired"
     });
@@ -717,6 +830,7 @@ export function buildGeneratedReportGateEvidence(report, options = {}) {
   if (failedItems.length) {
     return {
       failedItems,
+      ignoredItemNames: Array.from(ignoredItemNames),
       missingRequiredPassedNames,
       status: "failed-report-items",
       summary,
@@ -726,28 +840,31 @@ export function buildGeneratedReportGateEvidence(report, options = {}) {
 
   if (missingRequiredPassedNames.length) {
     return {
+      ignoredItemNames: Array.from(ignoredItemNames),
       missingRequiredPassedNames,
       status: "missing-required-passed-items",
       summary,
-      totalItems: items.length
+      totalItems: evaluatedItems.length
     };
   }
 
   if (summaryMismatches.length) {
     return {
+      ignoredItemNames: Array.from(ignoredItemNames),
       missingRequiredPassedNames,
       status: "summary-count-mismatch",
       summary,
       summaryMismatches,
-      totalItems: items.length
+      totalItems: evaluatedItems.length
     };
   }
 
   return {
+    ignoredItemNames: Array.from(ignoredItemNames),
     missingRequiredPassedNames,
     status: "valid",
     summary,
-    totalItems: items.length
+    totalItems: evaluatedItems.length
   };
 }
 
@@ -757,6 +874,171 @@ function hasRecordType(writes, recordType) {
 
 function hasSha256(value) {
   return typeof value === "string" && /^sha256:[a-f0-9]{64}$/u.test(value);
+}
+
+function hasRawSha256(value) {
+  return typeof value === "string" && /^[a-f0-9]{64}$/u.test(value);
+}
+
+function normalizeEvidencePath(value) {
+  if (typeof value !== "string" || !value.trim()) {
+    return undefined;
+  }
+
+  const trimmed = value.trim();
+
+  if (/^[a-z][a-z0-9+.-]*:\/\//iu.test(trimmed)) {
+    return trimmed;
+  }
+
+  const absolutePath = path.isAbsolute(trimmed)
+    ? path.normalize(trimmed)
+    : path.resolve(rootDir, trimmed);
+  const relativePath = path.relative(rootDir, absolutePath);
+
+  if (
+    relativePath &&
+    !relativePath.startsWith("..") &&
+    !path.isAbsolute(relativePath)
+  ) {
+    return relativePath.split(path.sep).join("/");
+  }
+
+  return trimmed.split(path.sep).join("/");
+}
+
+function sameEvidencePath(actual, expected) {
+  const normalizedActual = normalizeEvidencePath(actual);
+  const normalizedExpected = normalizeEvidencePath(expected);
+
+  return Boolean(
+    normalizedActual &&
+      normalizedExpected &&
+      normalizedActual === normalizedExpected
+  );
+}
+
+function resolveManagedBackupArtifactPath(artifactPath, options = {}) {
+  if (typeof artifactPath !== "string" || !artifactPath.trim()) {
+    return {
+      issue: "missing-encrypted-backup-artifact-path"
+    };
+  }
+
+  const trimmed = artifactPath.trim();
+
+  if (/^[a-z][a-z0-9+.-]*:\/\//iu.test(trimmed)) {
+    return {
+      issue: "encrypted-backup-artifact-path-not-local",
+      relativePath: trimmed
+    };
+  }
+
+  const baseRoot = options.rootDir ?? rootDir;
+  const absolutePath = path.isAbsolute(trimmed)
+    ? path.normalize(trimmed)
+    : path.resolve(baseRoot, trimmed);
+  const relativePath = path.relative(baseRoot, absolutePath);
+
+  if (!relativePath || relativePath.startsWith("..") || path.isAbsolute(relativePath)) {
+    return {
+      issue: "encrypted-backup-artifact-path-outside-workspace",
+      path: absolutePath
+    };
+  }
+
+  const normalizedRelativePath = relativePath.split(path.sep).join("/");
+  const managedBackupPath =
+    normalizedRelativePath.startsWith("work/database-backups/") ||
+    normalizedRelativePath.startsWith("work/database-restore-drills/backups/");
+
+  if (!managedBackupPath) {
+    return {
+      issue: "encrypted-backup-artifact-path-outside-managed-backup-dir",
+      path: absolutePath,
+      relativePath: normalizedRelativePath
+    };
+  }
+
+  return {
+    path: absolutePath,
+    relativePath: normalizedRelativePath
+  };
+}
+
+export async function buildBackupArtifactIntegrityEvidence(input = {}, options = {}) {
+  const encryptedDump = input.backupManifest?.files?.encryptedDump;
+  const issues = [];
+  const resolved = resolveManagedBackupArtifactPath(encryptedDump?.path, options);
+
+  if (!input.backupManifest) {
+    issues.push("missing-backup-manifest");
+  }
+
+  if (!encryptedDump) {
+    issues.push("missing-encrypted-dump");
+  }
+
+  if (resolved.issue) {
+    issues.push(resolved.issue);
+  }
+
+  if (!hasRawSha256(encryptedDump?.sha256)) {
+    issues.push("invalid-encrypted-dump-sha256");
+  }
+
+  if (!(Number(encryptedDump?.byteSize) > 0)) {
+    issues.push("invalid-encrypted-dump-byte-size");
+  }
+
+  let artifact;
+
+  if (resolved.path) {
+    try {
+      const stat = await fs.stat(resolved.path);
+
+      if (!stat.isFile()) {
+        issues.push("encrypted-backup-artifact-not-file");
+      } else {
+        artifact = await fileBinaryDigest(resolved.path);
+      }
+    } catch (error) {
+      issues.push(
+        error?.code === "ENOENT"
+          ? "encrypted-backup-artifact-missing"
+          : "encrypted-backup-artifact-unreadable"
+      );
+    }
+  }
+
+  if (artifact && Number(encryptedDump?.byteSize) !== artifact.byteSize) {
+    issues.push("encrypted-backup-artifact-byte-size-mismatch");
+  }
+
+  if (artifact && encryptedDump?.sha256 !== artifact.sha256) {
+    issues.push("encrypted-backup-artifact-sha256-mismatch");
+  }
+
+  return {
+    artifact: artifact
+      ? {
+          byteSize: artifact.byteSize,
+          sha256: `sha256:${artifact.sha256}`
+        }
+      : undefined,
+    expected: encryptedDump
+      ? {
+          byteSize: encryptedDump.byteSize,
+          path: resolved.relativePath ?? normalizeEvidencePath(encryptedDump.path),
+          sha256: hasRawSha256(encryptedDump.sha256)
+            ? `sha256:${encryptedDump.sha256}`
+            : encryptedDump.sha256
+        }
+      : undefined,
+    issues,
+    path: resolved.relativePath,
+    status: issues.length ? "invalid" : "valid"
+  };
 }
 
 function positiveIntegerEnv(name, fallback, env = process.env) {
@@ -852,6 +1134,180 @@ export function buildPromotionEvidenceFreshness(artifacts, options = {}) {
       };
     }),
     maxAgeMinutes
+  };
+}
+
+export function buildBackupRestoreArtifactLinkEvidence(input = {}) {
+  const backupManifest = input.backupManifest ?? {};
+  const databaseOperationsArchive = input.databaseOperationsArchive ?? {};
+  const restoreReport = input.restoreReport ?? {};
+  const encryptedDump = backupManifest.files?.encryptedDump;
+  const backupManifestPath =
+    input.backupManifestPath ??
+    input.backupManifestArtifact?.relativePath ??
+    databaseOperationsArchive.backupManifestPath;
+  const restoreReportPath =
+    input.restoreReportPath ??
+    input.restoreReportArtifact?.relativePath ??
+    databaseOperationsArchive.restoreReportPath;
+  const issues = [];
+
+  if (!input.backupManifest) {
+    issues.push("missing-backup-manifest");
+  }
+
+  if (!input.restoreReport) {
+    issues.push("missing-restore-report");
+  }
+
+  if (!input.databaseOperationsArchive) {
+    issues.push("missing-database-operations-archive");
+  }
+
+  if (!backupManifestPath) {
+    issues.push("missing-backup-manifest-path");
+  }
+
+  if (!restoreReportPath) {
+    issues.push("missing-restore-report-path");
+  }
+
+  if (!encryptedDump) {
+    issues.push("missing-encrypted-dump");
+  } else {
+    if (encryptedDump.encryption?.algorithm !== "aes-256-gcm") {
+      issues.push("invalid-encryption-algorithm");
+    }
+
+    if (!hasRawSha256(encryptedDump.sha256)) {
+      issues.push("invalid-encrypted-dump-sha256");
+    }
+
+    if (!(Number(encryptedDump.byteSize) > 0)) {
+      issues.push("invalid-encrypted-dump-byte-size");
+    }
+
+    if (!encryptedDump.path) {
+      issues.push("missing-encrypted-dump-path");
+    }
+  }
+
+  if (backupManifest.files?.dump?.path) {
+    issues.push("plaintext-dump-present");
+  }
+
+  if (
+    databaseOperationsArchive.backupManifestPath &&
+    backupManifestPath &&
+    !sameEvidencePath(databaseOperationsArchive.backupManifestPath, backupManifestPath)
+  ) {
+    issues.push("archive-backup-manifest-path-mismatch");
+  }
+
+  if (
+    databaseOperationsArchive.restoreReportPath &&
+    restoreReportPath &&
+    !sameEvidencePath(databaseOperationsArchive.restoreReportPath, restoreReportPath)
+  ) {
+    issues.push("archive-restore-report-path-mismatch");
+  }
+
+  if (databaseOperationsArchive.backup?.status !== "completed") {
+    issues.push("archive-backup-not-completed");
+  }
+
+  if (databaseOperationsArchive.backup?.encrypted !== true) {
+    issues.push("archive-backup-not-encrypted");
+  }
+
+  if (
+    encryptedDump?.sha256 &&
+    databaseOperationsArchive.backup?.checksum !== `sha256:${encryptedDump.sha256}`
+  ) {
+    issues.push("archive-backup-checksum-mismatch");
+  }
+
+  if (databaseOperationsArchive.restoreDrill?.status !== "passed") {
+    issues.push("archive-restore-drill-not-passed");
+  }
+
+  if (
+    databaseOperationsArchive.backup?.id &&
+    databaseOperationsArchive.restoreDrill?.backupRunId !== databaseOperationsArchive.backup.id
+  ) {
+    issues.push("archive-restore-drill-backup-run-mismatch");
+  }
+
+  if (!hasRecordType(databaseOperationsArchive.writes, "continuity_backup")) {
+    issues.push("missing-continuity-backup-write");
+  }
+
+  if (!hasRecordType(databaseOperationsArchive.writes, "restore_drill")) {
+    issues.push("missing-restore-drill-write");
+  }
+
+  const restoreBackup = restoreReport.backup;
+
+  if (!restoreBackup) {
+    issues.push("missing-restore-backup-evidence");
+  } else {
+    if (restoreBackup.encryptedSource !== true) {
+      issues.push("restore-backup-not-encrypted-source");
+    }
+
+    if (restoreBackup.source !== "manifest-encrypted-dump") {
+      issues.push("restore-backup-source-not-manifest-encrypted-dump");
+    }
+
+    if (restoreBackup.temporaryPlaintextDeleted !== true) {
+      issues.push("restore-temporary-plaintext-not-deleted");
+    }
+
+    if (restoreBackup.path) {
+      issues.push("restore-report-exposes-plaintext-backup-path");
+    }
+
+    if (!hasRawSha256(restoreBackup.sha256)) {
+      issues.push("invalid-restore-backup-sha256");
+    }
+
+    if (backupManifestPath && !sameEvidencePath(restoreBackup.manifestPath, backupManifestPath)) {
+      issues.push("restore-backup-manifest-path-mismatch");
+    }
+
+    if (
+      encryptedDump?.path &&
+      !sameEvidencePath(restoreBackup.encryptedPath, encryptedDump.path)
+    ) {
+      issues.push("restore-backup-encrypted-path-mismatch");
+    }
+
+    if (
+      Number.isFinite(restoreBackup.byteSize) &&
+      Number.isFinite(encryptedDump?.byteSize) &&
+      Number(restoreBackup.byteSize) !== Number(encryptedDump.byteSize)
+    ) {
+      issues.push("restore-backup-byte-size-mismatch");
+    }
+  }
+
+  if (restoreReport.ok !== true || asArray(restoreReport.failures).length > 0) {
+    issues.push("restore-report-not-ok");
+  }
+
+  if (restoreReport.database?.created !== true || restoreReport.database?.dropped !== true) {
+    issues.push("restore-database-not-disposable");
+  }
+
+  return {
+    backupChecksum: databaseOperationsArchive.backup?.checksum,
+    backupManifestPath: normalizeEvidencePath(backupManifestPath),
+    encryptedDumpPath: normalizeEvidencePath(encryptedDump?.path),
+    issues,
+    restoreBackupEncryptedPath: normalizeEvidencePath(restoreBackup?.encryptedPath),
+    restoreBackupManifestPath: normalizeEvidencePath(restoreBackup?.manifestPath),
+    restoreReportPath: normalizeEvidencePath(restoreReportPath),
+    status: issues.length ? "invalid" : "valid"
   };
 }
 
@@ -1245,9 +1701,26 @@ async function pushGeneratedEvidenceChecks(results) {
     requiredProductionChecks
   );
   const productionGateEvidence = buildGeneratedReportGateEvidence(productionReport.data, {
+    allowedSkippedItemNames: ["npm-audit"],
+    ignoredItemNames: ["enterprise-database-promotion-evidence"],
     requiredPassedNames: requiredProductionChecks,
     requiredSummaryFields: ["failedRequired", "passed", "skipped", "total"]
   });
+  const databasePromotionEligibility = productionReport.data?.databasePromotionEligibility;
+  const productionPromotionStateValid =
+    databasePromotionEligibility?.livePostgresPrerequisitesPassed === true &&
+    (
+      (
+        databasePromotionEligibility.status === "evidence-pending" &&
+        databasePromotionEligibility.databasePromotionApproved === false
+      ) ||
+      (
+        databasePromotionEligibility.status === "approved" &&
+        databasePromotionEligibility.databasePromotionApproved === true &&
+        databasePromotionEligibility.promotionEvidencePassed === true &&
+        databasePromotionEligibility.promotionEvidenceGate?.status === "valid"
+      )
+    );
 
   pushResult(
     results,
@@ -1256,9 +1729,11 @@ async function pushGeneratedEvidenceChecks(results) {
     Boolean(productionReport.data) &&
       productionReport.data.ok === true &&
       productionReport.data.includePostgres === true &&
+      productionPromotionStateValid &&
       productionReport.data.summary?.failedRequired === 0 &&
       productionGateEvidence.status === "valid",
     {
+      databasePromotionEligibility,
       gateEvidence: productionGateEvidence,
       missingProductionChecks,
       path: productionReport.path,
@@ -1365,6 +1840,34 @@ async function pushGeneratedEvidenceChecks(results) {
       path: restoreReport.path,
       temporaryPlaintextDeleted: restoreReport.data?.backup?.temporaryPlaintextDeleted
     }
+  );
+
+  const backupRestoreLink = buildBackupRestoreArtifactLinkEvidence({
+    backupManifest: backupManifest.data,
+    backupManifestArtifact: backupManifest,
+    databaseOperationsArchive: databaseOperationsArchive.data,
+    restoreReport: restoreReport.data,
+    restoreReportArtifact: restoreReport
+  });
+
+  pushResult(
+    results,
+    "generated-backup-restore-artifact-link-valid",
+    "Generated backup manifest, restore drill, and operations archive are mutually linked",
+    backupRestoreLink.status === "valid",
+    backupRestoreLink
+  );
+
+  const backupArtifactIntegrity = await buildBackupArtifactIntegrityEvidence({
+    backupManifest: backupManifest.data
+  });
+
+  pushResult(
+    results,
+    "generated-encrypted-backup-artifact-integrity-valid",
+    "Generated encrypted backup artifact exists and matches the manifest SHA-256",
+    backupArtifactIntegrity.status === "valid",
+    backupArtifactIntegrity
   );
 
   const restoreDrillCadence = buildRestoreDrillCadenceEvidence({

@@ -81,7 +81,7 @@ const sourceContracts = [
           "event.webhookReplayKey === replayKey",
           "return returnExistingIdentityProviderDirectoryWebhookReplay",
           "webhookReplayKey: replayKey",
-          "webhookTimestamp: input.request.timestamp"
+          "webhookTimestamp: request.timestamp"
         ]
       }
     ]

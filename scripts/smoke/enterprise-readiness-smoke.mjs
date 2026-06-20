@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { rootDir } from "./enterprise-smoke-utils.mjs";
 
 const npmCommand = process.platform === "win32" ? "npm.cmd" : "npm";
@@ -356,7 +357,7 @@ function runGate(gate) {
   });
 }
 
-async function main() {
+export async function runEnterpriseSmokeReadiness({ print = true } = {}) {
   await fs.mkdir(path.dirname(reportPath), { recursive: true });
 
   const results = [];
@@ -380,29 +381,41 @@ async function main() {
 
   await fs.writeFile(reportPath, `${JSON.stringify(report, null, 2)}\n`, "utf8");
 
-  console.log(
-    JSON.stringify(
-      {
-        ok: report.ok,
-        reportPath,
-        checks: results.map((result) => ({
-          durationMs: result.durationMs,
-          name: result.name,
-          script: result.script,
-          status: result.status
-        }))
-      },
-      null,
-      2
-    )
-  );
+  if (print) {
+    console.log(
+      JSON.stringify(
+        {
+          ok: report.ok,
+          reportPath,
+          checks: results.map((result) => ({
+            durationMs: result.durationMs,
+            name: result.name,
+            script: result.script,
+            status: result.status
+          }))
+        },
+        null,
+        2
+      )
+    );
+  }
+
+  return report;
+}
+
+async function main() {
+  const report = await runEnterpriseSmokeReadiness();
 
   if (!report.ok) {
     process.exitCode = 1;
   }
 }
 
-main().catch((error) => {
-  console.error(error);
-  process.exitCode = 1;
-});
+const cliPath = process.argv[1] ? path.resolve(process.argv[1]) : "";
+
+if (cliPath && fileURLToPath(import.meta.url) === cliPath) {
+  main().catch((error) => {
+    console.error(error);
+    process.exitCode = 1;
+  });
+}

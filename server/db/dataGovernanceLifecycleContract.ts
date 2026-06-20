@@ -60,6 +60,7 @@ export interface DataGovernancePayloadEvaluation {
 
 const workflowFragments = {
   dataExport: [
+    "validateCreateDataExportRequestInput",
     "assertDataExportScopeAllowed",
     "recordCountForDataExport",
     "data.export.requested",
@@ -68,6 +69,8 @@ const workflowFragments = {
     "completedAt"
   ],
   dataSubjectRequest: [
+    "validateCreateDataSubjectRequestInput",
+    "validateUpdateDataSubjectRequestInput",
     "findStudentOrThrow",
     "findDataSubjectRequestOrThrow",
     "assertTenantScoped",
@@ -86,6 +89,7 @@ const workflowFragments = {
     "normalizeJsonPayload(input.payload)"
   ],
   retention: [
+    "validateRunDataRetentionInput",
     "calculateRetentionSummary",
     "shouldApplyRemoval",
     "legalHoldEnabled",

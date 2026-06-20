@@ -1,0 +1,118 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import type { ZodError } from "zod";
+import {
+  reviewStudentSubmissionSchema,
+  runIdentityProviderDirectorySyncSchema,
+  runRosterImportSchema,
+  updateRolePermissionsSchema
+} from "./enterpriseApiSchemas";
+
+function expectUnrecognizedKey(
+  parsed: { error?: ZodError; success: boolean },
+  key: string
+): void {
+  expect(parsed.success).toBe(false);
+
+  if (parsed.success || !parsed.error) {
+    return;
+  }
+
+  expect(parsed.error.issues).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        code: "unrecognized_keys",
+        keys: expect.arrayContaining([key])
+      })
+    ])
+  );
+}
+
+describe("enterprise API schema boundary contracts", () => {
+  it("keeps route object schemas on strict enterprise factories", () => {
+    const schemaSource = readFileSync(new URL("./enterpriseApiSchemas.ts", import.meta.url), "utf8");
+    const aiRouteSource = readFileSync(new URL("./enterpriseAiRoutes.ts", import.meta.url), "utf8");
+
+    expect(schemaSource.match(/\bz\s*\.\s*object\s*\(/g)).toHaveLength(1);
+    expect(schemaSource).toContain("const enterpriseApiObject");
+    expect(aiRouteSource.match(/\bz\s*\.\s*object\s*\(/g)).toHaveLength(1);
+    expect(aiRouteSource).toContain("const strictAiRouteObject");
+  });
+
+  it("rejects unknown top-level mutation fields instead of silently stripping them", () => {
+    const parsed = updateRolePermissionsSchema.safeParse({
+      permissions: ["enterprise.read"],
+      tenantId: "tenant_other"
+    });
+
+    expectUnrecognizedKey(parsed, "tenantId");
+  });
+
+  it("rejects unknown nested IdP user fields before directory sync writes", () => {
+    const parsed = runIdentityProviderDirectorySyncSchema.safeParse({
+      mode: "dry_run",
+      providerName: "Google Workspace",
+      users: [
+        {
+          email: "teacher@school.example",
+          isAdmin: true,
+          status: "active"
+        }
+      ]
+    });
+
+    expectUnrecognizedKey(parsed, "isAdmin");
+  });
+
+  it("keeps valid IdP sync payloads accepted after strict boundary hardening", () => {
+    const parsed = runIdentityProviderDirectorySyncSchema.safeParse({
+      mode: "dry_run",
+      providerName: "Google Workspace",
+      users: [
+        {
+          email: "teacher@school.example",
+          groups: ["teachers"],
+          status: "active"
+        }
+      ]
+    });
+
+    expect(parsed.success).toBe(true);
+  });
+
+  it("rejects unknown nested roster import row fields", () => {
+    const parsed = runRosterImportSchema.safeParse({
+      mode: "dry_run",
+      source: "manual",
+      teachers: [
+        {
+          email: "teacher@school.example",
+          name: "Teacher One",
+          roles: ["teacher"],
+          tenantId: "tenant_other"
+        }
+      ]
+    });
+
+    expectUnrecognizedKey(parsed, "tenantId");
+  });
+
+  it("rejects unknown nested rubric score fields in review payloads", () => {
+    const parsed = reviewStudentSubmissionSchema.safeParse({
+      feedback: "Clear work with a small correction.",
+      maxScore: 100,
+      returnToStudent: true,
+      rubricScores: [
+        {
+          criterionId: "criterion_1",
+          feedback: "Good evidence.",
+          maxScore: 10,
+          score: 8
+        }
+      ],
+      score: 90
+    });
+
+    expectUnrecognizedKey(parsed, "maxScore");
+  });
+});

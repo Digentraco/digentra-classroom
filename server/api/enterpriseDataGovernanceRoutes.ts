@@ -17,12 +17,20 @@ import {
 } from "../enterprise/enterpriseRepository";
 import { getEnterpriseActorWithPermission } from "../enterprise/authorization";
 import {
+  sanitizeEnterpriseSnapshotReferences,
+  sanitizeEnterpriseSnapshotSecrets
+} from "../enterprise/enterpriseSnapshotScope";
+import {
   CreateDataExportRequestInput,
   CreateDataSubjectRequestInput,
   HardenEnterpriseDataGovernanceInput,
   RunDataRetentionInput,
   UpdateDataSubjectRequestInput
 } from "../../src/features/enterprise/types";
+
+function sanitizeSnapshotResult<T>(result: T): T {
+  return sanitizeEnterpriseSnapshotReferences(result);
+}
 
 export function registerEnterpriseDataGovernanceRoutes(app: Express) {
   app.post("/api/enterprise/data-governance/exports", async (request: Request, response: Response) => {
@@ -39,10 +47,12 @@ export function registerEnterpriseDataGovernanceRoutes(app: Express) {
   
       response.status(201).json({
         success: true,
-        snapshot: await createDataExportRequest(
-          parsed.data as CreateDataExportRequestInput,
-          actor,
-          snapshot
+        snapshot: sanitizeEnterpriseSnapshotSecrets(
+          await createDataExportRequest(
+            parsed.data as CreateDataExportRequestInput,
+            actor,
+            snapshot
+          )
         )
       });
     } catch (error) {
@@ -64,10 +74,12 @@ export function registerEnterpriseDataGovernanceRoutes(app: Express) {
   
       response.status(201).json({
         success: true,
-        snapshot: await runDataRetention(
-          parsed.data as RunDataRetentionInput,
-          actor,
-          snapshot
+        snapshot: sanitizeEnterpriseSnapshotSecrets(
+          await runDataRetention(
+            parsed.data as RunDataRetentionInput,
+            actor,
+            snapshot
+          )
         )
       });
     } catch (error) {
@@ -89,10 +101,12 @@ export function registerEnterpriseDataGovernanceRoutes(app: Express) {
   
       response.status(201).json({
         success: true,
-        snapshot: await createDataSubjectRequest(
-          parsed.data as CreateDataSubjectRequestInput,
-          actor,
-          snapshot
+        snapshot: sanitizeEnterpriseSnapshotSecrets(
+          await createDataSubjectRequest(
+            parsed.data as CreateDataSubjectRequestInput,
+            actor,
+            snapshot
+          )
         )
       });
     } catch (error) {
@@ -114,13 +128,15 @@ export function registerEnterpriseDataGovernanceRoutes(app: Express) {
   
       response.json({
         success: true,
-        snapshot: await updateDataSubjectRequestStatus(
-          {
-            id: routeParam(request.params.id),
-            status: parsed.data.status
-          } as UpdateDataSubjectRequestInput,
-          actor,
-          snapshot
+        snapshot: sanitizeEnterpriseSnapshotSecrets(
+          await updateDataSubjectRequestStatus(
+            {
+              id: routeParam(request.params.id),
+              status: parsed.data.status
+            } as UpdateDataSubjectRequestInput,
+            actor,
+            snapshot
+          )
         )
       });
     } catch (error) {
@@ -147,7 +163,7 @@ export function registerEnterpriseDataGovernanceRoutes(app: Express) {
   
       response.json({
         success: true,
-        result
+        result: sanitizeSnapshotResult(result)
       });
     } catch (error) {
       sendRouteError(response, error);

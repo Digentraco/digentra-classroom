@@ -25,6 +25,18 @@ function resourceInput(topic) {
   };
 }
 
+function assertRedactedCredentialSecretRef(secretRef, rawSecretRef, context) {
+  assert(
+    /^[a-z][a-z0-9+.-]*:configured:[a-f0-9]{12}$/.test(String(secretRef ?? "")),
+    `${context} did not return a configured secret preview.`
+  );
+  assert(secretRef !== rawSecretRef, `${context} leaked the raw provider secret reference.`);
+  assert(
+    !String(secretRef ?? "").includes("provider-governance"),
+    `${context} leaked raw provider credential path material.`
+  );
+}
+
 async function upsertDemoModel(api, costPolicy, requestPrefix = "ai_provider_governance_smoke") {
   const response = await request(api.baseUrl, "/api/enterprise/ai/model-configs", {
     method: "PUT",
@@ -116,15 +128,17 @@ async function main() {
       `Sandbox model generation expected 409, got ${blockedSandbox.status}.`
     );
 
+    const providerCredentialExternalKey = `provider-governance-openai-${Date.now()}`;
+    const providerCredentialSecretRef = "demo://openai/provider-governance";
     const upsertCredential = await request(api.baseUrl, "/api/enterprise/ai/provider-credentials", {
       method: "PUT",
       body: {
         providerKey: "openai",
-        externalKey: "provider-governance-openai",
+        externalKey: providerCredentialExternalKey,
         displayName: "Provider Governance OpenAI Vault Credential",
         status: "active",
         credentialType: "external_vault",
-        secretRef: "demo://openai/provider-governance",
+        secretRef: providerCredentialSecretRef,
         allowedModalities: ["text"],
         metadata: {
           smoke: "enterprise-ai-provider-governance"
@@ -136,9 +150,10 @@ async function main() {
       upsertCredential.status === 200,
       `Provider credential upsert expected 200, got ${upsertCredential.status}.`
     );
-    assert(
-      upsertCredential.payload.providerCredential?.secretRef === "demo://openai/provider-governance",
-      "Provider credential response did not retain the env secret reference."
+    assertRedactedCredentialSecretRef(
+      upsertCredential.payload.providerCredential?.secretRef,
+      providerCredentialSecretRef,
+      "Provider credential upsert response"
     );
 
     const initialBudget = await request(api.baseUrl, "/api/enterprise/ai/budget", {
@@ -181,9 +196,10 @@ async function main() {
     assert(
       credentials.payload.providerCredentials.some(
         (credential) =>
-          credential.externalKey === "provider-governance-openai" &&
+          credential.externalKey === providerCredentialExternalKey &&
           credential.status === "active" &&
-          credential.secretRef === "demo://openai/provider-governance"
+          /^[a-z][a-z0-9+.-]*:configured:[a-f0-9]{12}$/.test(String(credential.secretRef ?? "")) &&
+          credential.secretRef !== providerCredentialSecretRef
       ),
       "Provider credentials list did not include the active smoke credential."
     );

@@ -121,11 +121,11 @@ function dependencies(
         tenantId: auditActor.tenantId
       })
     ),
-    loadState: async () => stateRef.state,
-    updateState: async (mutator) => {
+    loadState: vi.fn(async () => stateRef.state),
+    updateState: vi.fn(async (mutator) => {
       stateRef.state = mutator(stateRef.state);
       return stateRef.state;
-    },
+    }),
     ...overrides
   };
 }
@@ -133,10 +133,12 @@ function dependencies(
 describe("enterprise RBAC mutation", () => {
   it("updates role permissions with deduplicated audit evidence", async () => {
     const stateRef = { state: stateFile() };
+    const workflowActor = actor();
+    const deps = dependencies(stateRef);
 
     const result = await runRolePermissionsUpdateWorkflow({
-      actor: actor(),
-      dependencies: dependencies(stateRef),
+      actor: workflowActor,
+      dependencies: deps,
       request: {
         role: "school_admin",
         permissions: [
@@ -147,6 +149,8 @@ describe("enterprise RBAC mutation", () => {
       }
     });
 
+    expect(deps.assertTenantScoped).toHaveBeenNthCalledWith(1, workflowActor, "tenant_unit");
+    expect(deps.assertTenantScoped).toHaveBeenNthCalledWith(2, workflowActor, "tenant_unit");
     expect(result.rolePermissions.find((item) => item.role === "school_admin")).toMatchObject({
       permissions: ["enterprise.read", "security.manage"]
     });
@@ -168,17 +172,22 @@ describe("enterprise RBAC mutation", () => {
       })
     };
     const baseSnapshot = stateFile().snapshot;
+    const workflowActor = actor();
+    const deps = dependencies(stateRef);
 
     const result = await runRolePermissionsUpdateWorkflow({
-      actor: actor(),
+      actor: workflowActor,
       baseSnapshot,
-      dependencies: dependencies(stateRef),
+      dependencies: deps,
       request: {
         role: "school_admin",
         permissions: ["security.manage"]
       }
     });
 
+    expect(deps.assertTenantScoped).toHaveBeenNthCalledWith(1, workflowActor, "tenant_unit");
+    expect(deps.assertTenantScoped).toHaveBeenNthCalledWith(2, workflowActor, "tenant_unit");
+    expect(deps.loadState).not.toHaveBeenCalled();
     expect(result.rolePermissions.find((item) => item.role === "school_admin")).toMatchObject({
       permissions: ["security.manage"]
     });
@@ -213,6 +222,124 @@ describe("enterprise RBAC mutation", () => {
         }
       })
     ).rejects.toThrow("At least one permission is required.");
+  });
+
+  it("rejects malformed role permission updates before mutation state access", async () => {
+    const stateRef = { state: stateFile() };
+    const assertTenantScoped = vi.fn();
+    const loadState = vi.fn(async () => stateRef.state);
+    const updateState = vi.fn(async (mutator: (state: EnterpriseStateFile) => EnterpriseStateFile) => {
+      stateRef.state = mutator(stateRef.state);
+      return stateRef.state;
+    });
+    const createAuditLogEntry = vi.fn();
+
+    await expect(
+      runRolePermissionsUpdateWorkflow({
+        actor: actor(),
+        dependencies: dependencies(stateRef, {
+          assertTenantScoped,
+          createAuditLogEntry,
+          loadState,
+          updateState
+        }),
+        request: {
+          permissions: ["security.manage", "root.shell"],
+          role: "school_admin",
+          tenantId: "tenant_spoof"
+        } as never
+      })
+    ).rejects.toMatchObject({ status: 400 });
+
+    expect(assertTenantScoped).not.toHaveBeenCalled();
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
+  });
+
+  it("rejects cross-tenant role permission base snapshots before state access", async () => {
+    const stateRef = { state: stateFile() };
+    const workflowActor = actor();
+    const assertTenantScoped = vi.fn(() => {
+      throw new Error("cross-tenant role permission baseline rejected");
+    });
+    const loadState = vi.fn(async () => stateRef.state);
+    const updateState = vi.fn(async (mutator: (state: EnterpriseStateFile) => EnterpriseStateFile) => {
+      stateRef.state = mutator(stateRef.state);
+      return stateRef.state;
+    });
+    const createAuditLogEntry = vi.fn();
+    const baseSnapshot = stateFile({
+      tenant: {
+        ...stateFile().snapshot.tenant,
+        id: "tenant_escape"
+      }
+    }).snapshot;
+
+    await expect(
+      runRolePermissionsUpdateWorkflow({
+        actor: workflowActor,
+        baseSnapshot,
+        dependencies: dependencies(stateRef, {
+          assertTenantScoped,
+          createAuditLogEntry,
+          loadState,
+          updateState
+        }),
+        request: {
+          role: "school_admin",
+          permissions: ["security.manage"]
+        }
+      })
+    ).rejects.toThrow("cross-tenant role permission baseline rejected");
+
+    expect(assertTenantScoped).toHaveBeenCalledWith(workflowActor, "tenant_escape");
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
+  });
+
+  it("rejects cross-tenant role permission live state before audit or persistence", async () => {
+    const stateRef = { state: stateFile() };
+    const workflowActor = actor();
+    const liveState = stateFile({
+      tenant: {
+        ...stateFile().snapshot.tenant,
+        id: "tenant_escape"
+      }
+    });
+    const assertTenantScoped = vi.fn((_scopedActor, tenantId) => {
+      if (tenantId === "tenant_escape") {
+        throw new Error("cross-tenant role permission live state rejected");
+      }
+    });
+    const createAuditLogEntry = vi.fn();
+
+    await expect(
+      runRolePermissionsUpdateWorkflow({
+        actor: workflowActor,
+        dependencies: dependencies(stateRef, {
+          assertTenantScoped,
+          createAuditLogEntry,
+          updateState: async (mutator) => {
+            stateRef.state = mutator(liveState);
+            return stateRef.state;
+          }
+        }),
+        request: {
+          role: "school_admin",
+          permissions: ["security.manage"]
+        }
+      })
+    ).rejects.toThrow("cross-tenant role permission live state rejected");
+
+    expect(assertTenantScoped).toHaveBeenNthCalledWith(1, workflowActor, "tenant_unit");
+    expect(assertTenantScoped).toHaveBeenNthCalledWith(2, workflowActor, "tenant_escape");
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
+    expect(liveState.snapshot.rolePermissions.find((item) =>
+      item.role === "school_admin"
+    )?.permissions).toEqual(["enterprise.read"]);
+    expect(liveState.auditLog).toEqual([]);
   });
 
   it("rechecks live role permission matrix before writing audit", async () => {
@@ -281,6 +408,38 @@ describe("enterprise RBAC mutation", () => {
         roles: "school_admin,teacher"
       }
     });
+  });
+
+  it("rejects malformed user role updates before state access", async () => {
+    const stateRef = { state: stateFile() };
+    const loadState = vi.fn(async () => {
+      throw new Error("loadState should not run for invalid user roles input");
+    });
+    const updateState = vi.fn(async (mutator: (state: EnterpriseStateFile) => EnterpriseStateFile) => {
+      stateRef.state = mutator(stateRef.state);
+      return stateRef.state;
+    });
+    const createAuditLogEntry = vi.fn();
+
+    await expect(
+      runUserRolesUpdateWorkflow({
+        actor: actor(),
+        dependencies: dependencies(stateRef, {
+          createAuditLogEntry,
+          loadState,
+          updateState
+        }),
+        request: {
+          roles: ["school_admin", "super_admin"],
+          tenantId: "tenant_spoof",
+          userId: "teacher_unit"
+        } as never
+      })
+    ).rejects.toMatchObject({ status: 400 });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
   });
 
   it("updates staff account roles from the authoritative base snapshot when file state is stale", async () => {

@@ -2,6 +2,7 @@ import { EventEmitter } from "events";
 import type { NextFunction, Request, Response } from "express";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  buildHttpRequestLogEntry,
   createRequestObservabilityMiddleware,
   getHttpMetricsSnapshot,
   resetHttpMetricsForTests
@@ -74,5 +75,26 @@ describe("HTTP observability metrics", () => {
 
     expect(response.locals.requestId).toMatch(/^api_/);
     expect(request.headers["x-digentra-request-id"]).toBe(response.locals.requestId);
+  });
+
+  it("does not place spoofable identity headers into structured request logs", () => {
+    const entry = buildHttpRequestLogEntry({
+      durationMs: 42,
+      method: "POST",
+      path: "/api/enterprise/workspace",
+      requestId: "req_observability_privacy",
+      statusCode: 403
+    }) as unknown as Record<string, unknown>;
+
+    expect(entry).toMatchObject({
+      identityContext: "enterprise_audit_log",
+      level: "warn",
+      requestId: "req_observability_privacy",
+      statusCode: 403
+    });
+    expect(entry).not.toHaveProperty("tenantId");
+    expect(entry).not.toHaveProperty("userId");
+    expect(JSON.stringify(entry)).not.toContain("x-digentra-user-id");
+    expect(JSON.stringify(entry)).not.toContain("tenant_spoof");
   });
 });

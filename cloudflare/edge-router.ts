@@ -7,6 +7,7 @@ type EdgeEnv = {
   EDGE_FRAME_ANCESTORS?: string;
   EDGE_HSTS_MAX_AGE?: string;
   EDGE_RELEASE_CHANNEL?: string;
+  EDGE_SECURITY_POLICY_ID?: string;
   REQUIRE_TENANT_HEADER?: string;
   WEB_ORIGIN?: string;
 };
@@ -25,6 +26,7 @@ type EdgeConfig = {
   isProduction: boolean;
   releaseChannel: string;
   requireTenantHeader: boolean;
+  securityPolicyId: string;
   webOrigin: URL;
 };
 
@@ -81,9 +83,15 @@ function loadConfig(env: EdgeEnv): EdgeConfig {
   const webOrigin = requireHttpsUrl("WEB_ORIGIN", env.WEB_ORIGIN);
   const allowedHosts = new Set(parseList(env.EDGE_ALLOWED_HOSTS));
   const allowedOrigins = new Set(parseList(env.ALLOWED_ORIGINS));
+  const isProduction = env.APP_ENV?.trim() === "production";
+  const securityPolicyId = env.EDGE_SECURITY_POLICY_ID?.trim();
 
   allowedHosts.add(webOrigin.host);
   allowedOrigins.add(webOrigin.origin);
+
+  if (isProduction && !securityPolicyId) {
+    throw new Error("EDGE_SECURITY_POLICY_ID is required for production edge routing.");
+  }
 
   return {
     allowedHosts,
@@ -92,9 +100,10 @@ function loadConfig(env: EdgeEnv): EdgeConfig {
     deploymentId: env.EDGE_DEPLOYMENT_ID?.trim() || "local-preview",
     frameAncestors: env.EDGE_FRAME_ANCESTORS?.trim() || "'none'",
     hstsMaxAge: env.EDGE_HSTS_MAX_AGE?.trim() || "63072000",
-    isProduction: env.APP_ENV?.trim() === "production",
+    isProduction,
     releaseChannel: env.EDGE_RELEASE_CHANNEL?.trim() || "local",
     requireTenantHeader: parseBoolean(env.REQUIRE_TENANT_HEADER, true),
+    securityPolicyId: securityPolicyId || "local-preview-policy",
     webOrigin
   };
 }
@@ -199,6 +208,7 @@ function createUpstreamRequest(
   headers.set("X-Digentra-Edge", "cloudflare");
   headers.set("X-Digentra-Edge-Deployment", config.deploymentId);
   headers.set("X-Digentra-Edge-Release-Channel", config.releaseChannel);
+  headers.set("X-Digentra-Edge-Security-Policy", config.securityPolicyId);
   headers.set("X-Digentra-Request-Id", requestId);
   headers.set("X-Forwarded-Host", sourceUrl.host);
   headers.set("X-Forwarded-Proto", "https");
@@ -227,11 +237,18 @@ function withEdgeHeaders(
   headers.set("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
   headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
   headers.set("X-Content-Type-Options", "nosniff");
+  headers.set("X-Permitted-Cross-Domain-Policies", "none");
+  headers.set("Origin-Agent-Cluster", "?1");
   headers.set("X-Digentra-Edge", "cloudflare");
   headers.set("X-Digentra-Edge-Deployment", config.deploymentId);
   headers.set("X-Digentra-Edge-Release-Channel", config.releaseChannel);
+  headers.set("X-Digentra-Edge-Security-Policy", config.securityPolicyId);
   headers.set("X-Digentra-Request-Id", requestId);
   headers.set("X-Frame-Options", "DENY");
+
+  if (!headers.has("Cache-Control")) {
+    headers.set("Cache-Control", "no-store");
+  }
 
   if (!headers.has("Content-Security-Policy")) {
     headers.set("Content-Security-Policy", `frame-ancestors ${config.frameAncestors}`);

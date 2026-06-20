@@ -8,6 +8,14 @@ import type {
   UpdateRosterImportIssueInput
 } from "../../src/features/enterprise/types";
 import { EnterpriseRepositoryError } from "./enterpriseErrors";
+import {
+  validateUpdateAdminNotificationInput,
+  validateUpdateRosterImportIssueInput
+} from "./enterpriseOperationsValidation";
+import {
+  isEnterpriseProductionRuntime,
+  shouldUsePostgresEnterpriseState
+} from "./enterpriseRuntimeBackend";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
 
 export interface OperationalStatusMutationActor {
@@ -28,6 +36,14 @@ export interface OperationalStatusMutationWorkflowDependencies<
     metadata?: AuditLogEntry["metadata"]
   ) => AuditLogEntry;
   loadState: () => Promise<EnterpriseStateFile>;
+  persistRosterImportIssueStatusUpdateToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
+  persistAdminNotificationStatusUpdateToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
   updateState: (
     mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
   ) => Promise<EnterpriseStateFile>;
@@ -116,6 +132,56 @@ export function adminNotificationUpdatedAuditMetadata(
   };
 }
 
+function shouldUsePostgresAuthoritativeAdminNotificationStatusUpdate(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+function shouldUsePostgresAuthoritativeRosterImportIssueStatusUpdate(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+function assertRosterImportIssueStatusUpdateAuthority(input: {
+  baseSnapshot?: EnterpriseSnapshot;
+  persistRosterImportIssueStatusUpdateToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
+}): boolean {
+  if (!shouldUsePostgresAuthoritativeRosterImportIssueStatusUpdate()) {
+    return false;
+  }
+
+  if (!input.baseSnapshot || !input.persistRosterImportIssueStatusUpdateToPostgres) {
+    throw new EnterpriseRepositoryError(
+      503,
+      "PostgreSQL-authoritative roster import issue status update requires a PostgreSQL-backed base snapshot and persistence dependency."
+    );
+  }
+
+  return true;
+}
+
+function assertAdminNotificationStatusUpdateAuthority(input: {
+  baseSnapshot?: EnterpriseSnapshot;
+  persistAdminNotificationStatusUpdateToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
+}): boolean {
+  if (!shouldUsePostgresAuthoritativeAdminNotificationStatusUpdate()) {
+    return false;
+  }
+
+  if (!input.baseSnapshot || !input.persistAdminNotificationStatusUpdateToPostgres) {
+    throw new EnterpriseRepositoryError(
+      503,
+      "PostgreSQL-authoritative admin notification status update requires a PostgreSQL-backed base snapshot and persistence dependency."
+    );
+  }
+
+  return true;
+}
+
 export async function runRosterImportIssueStatusUpdateWorkflow<
   Actor extends OperationalStatusMutationActor
 >(input: {
@@ -124,11 +190,51 @@ export async function runRosterImportIssueStatusUpdateWorkflow<
   dependencies: OperationalStatusMutationWorkflowDependencies<Actor>;
   request: UpdateRosterImportIssueInput;
 }): Promise<EnterpriseSnapshot> {
-  const currentState = await input.dependencies.loadState();
-  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
-  const issue = findRosterImportIssueOrThrow(baselineSnapshot, input.request.id);
+  const request = validateUpdateRosterImportIssueInput(input.request);
+  const usePostgresAuthoritativePersistence =
+    assertRosterImportIssueStatusUpdateAuthority({
+      baseSnapshot: input.baseSnapshot,
+      persistRosterImportIssueStatusUpdateToPostgres:
+        input.dependencies.persistRosterImportIssueStatusUpdateToPostgres
+    });
+  const currentState = usePostgresAuthoritativePersistence
+    ? undefined
+    : await input.dependencies.loadState();
+  const baselineSnapshot = input.baseSnapshot ?? currentState!.snapshot;
+  const issue = findRosterImportIssueOrThrow(baselineSnapshot, request.id);
 
   input.dependencies.assertTenantScoped(input.actor, issue.tenantId);
+
+  if (usePostgresAuthoritativePersistence) {
+    const now = new Date().toISOString();
+    const updatedIssue = applyRosterImportIssueStatusUpdate({
+      actorName: input.actor.name,
+      issue,
+      now,
+      request
+    });
+    const nextSnapshot = {
+      ...baselineSnapshot,
+      rosterImportIssueQueue: baselineSnapshot.rosterImportIssueQueue.map((item) =>
+        item.id === request.id ? updatedIssue : item
+      )
+    };
+    const persistedSnapshot =
+      await input.dependencies.persistRosterImportIssueStatusUpdateToPostgres!({
+        auditLog: [
+          input.dependencies.createAuditLogEntry(
+            input.actor,
+            "roster.import_issue.updated",
+            "roster_import",
+            request.id,
+            rosterImportIssueUpdatedAuditMetadata(request)
+          )
+        ],
+        snapshot: nextSnapshot
+      });
+    input.dependencies.assertTenantScoped(input.actor, persistedSnapshot.tenant.id);
+    return persistedSnapshot;
+  }
 
   const state = await input.dependencies.updateState((stateToUpdate) => {
     const liveSnapshot = input.baseSnapshot
@@ -139,7 +245,7 @@ export async function runRosterImportIssueStatusUpdateWorkflow<
       : stateToUpdate.snapshot;
     const liveIssue = findRosterImportIssueOrThrow(
       liveSnapshot,
-      input.request.id
+      request.id
     );
 
     input.dependencies.assertTenantScoped(input.actor, liveIssue.tenantId);
@@ -149,7 +255,7 @@ export async function runRosterImportIssueStatusUpdateWorkflow<
       actorName: input.actor.name,
       issue: liveIssue,
       now,
-      request: input.request
+      request
     });
 
     return {
@@ -157,7 +263,7 @@ export async function runRosterImportIssueStatusUpdateWorkflow<
       snapshot: {
         ...liveSnapshot,
         rosterImportIssueQueue: liveSnapshot.rosterImportIssueQueue.map((item) =>
-          item.id === input.request.id ? updatedIssue : item
+          item.id === request.id ? updatedIssue : item
         )
       },
       auditLog: [
@@ -165,8 +271,8 @@ export async function runRosterImportIssueStatusUpdateWorkflow<
           input.actor,
           "roster.import_issue.updated",
           "roster_import",
-          input.request.id,
-          rosterImportIssueUpdatedAuditMetadata(input.request)
+          request.id,
+          rosterImportIssueUpdatedAuditMetadata(request)
         ),
         ...stateToUpdate.auditLog
       ]
@@ -184,14 +290,53 @@ export async function runAdminNotificationStatusUpdateWorkflow<
   dependencies: OperationalStatusMutationWorkflowDependencies<Actor>;
   request: UpdateAdminNotificationInput;
 }): Promise<EnterpriseSnapshot> {
-  const currentState = await input.dependencies.loadState();
-  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  const request = validateUpdateAdminNotificationInput(input.request);
+  const usePostgresAuthoritativePersistence = assertAdminNotificationStatusUpdateAuthority({
+    baseSnapshot: input.baseSnapshot,
+    persistAdminNotificationStatusUpdateToPostgres:
+      input.dependencies.persistAdminNotificationStatusUpdateToPostgres
+  });
+  const currentState = usePostgresAuthoritativePersistence
+    ? undefined
+    : await input.dependencies.loadState();
+  const baselineSnapshot = input.baseSnapshot ?? currentState!.snapshot;
   const notification = findAdminNotificationOrThrow(
     baselineSnapshot,
-    input.request.id
+    request.id
   );
 
   input.dependencies.assertTenantScoped(input.actor, notification.tenantId);
+
+  if (usePostgresAuthoritativePersistence) {
+    const now = new Date().toISOString();
+    const updatedNotification = applyAdminNotificationStatusUpdate({
+      notification,
+      now,
+      request
+    });
+    const nextSnapshot = {
+      ...baselineSnapshot,
+      adminNotifications: baselineSnapshot.adminNotifications.map((item) =>
+        item.id === request.id ? updatedNotification : item
+      )
+    };
+    const auditLog = [
+      input.dependencies.createAuditLogEntry(
+        input.actor,
+        "admin.notification.updated",
+        "notification",
+        request.id,
+        adminNotificationUpdatedAuditMetadata(notification, request)
+      )
+    ];
+    const persistedSnapshot =
+      await input.dependencies.persistAdminNotificationStatusUpdateToPostgres!({
+        auditLog,
+        snapshot: nextSnapshot
+      });
+    input.dependencies.assertTenantScoped(input.actor, persistedSnapshot.tenant.id);
+    return persistedSnapshot;
+  }
 
   const state = await input.dependencies.updateState((stateToUpdate) => {
     const liveSnapshot = input.baseSnapshot
@@ -202,7 +347,7 @@ export async function runAdminNotificationStatusUpdateWorkflow<
       : stateToUpdate.snapshot;
     const liveNotification = findAdminNotificationOrThrow(
       liveSnapshot,
-      input.request.id
+      request.id
     );
 
     input.dependencies.assertTenantScoped(input.actor, liveNotification.tenantId);
@@ -211,7 +356,7 @@ export async function runAdminNotificationStatusUpdateWorkflow<
     const updatedNotification = applyAdminNotificationStatusUpdate({
       notification: liveNotification,
       now,
-      request: input.request
+      request
     });
 
     return {
@@ -219,7 +364,7 @@ export async function runAdminNotificationStatusUpdateWorkflow<
       snapshot: {
         ...liveSnapshot,
         adminNotifications: liveSnapshot.adminNotifications.map((item) =>
-          item.id === input.request.id ? updatedNotification : item
+          item.id === request.id ? updatedNotification : item
         )
       },
       auditLog: [
@@ -227,8 +372,8 @@ export async function runAdminNotificationStatusUpdateWorkflow<
           input.actor,
           "admin.notification.updated",
           "notification",
-          input.request.id,
-          adminNotificationUpdatedAuditMetadata(liveNotification, input.request)
+          request.id,
+          adminNotificationUpdatedAuditMetadata(liveNotification, request)
         ),
         ...stateToUpdate.auditLog
       ]

@@ -16,6 +16,15 @@ resource generation endpoint must use one of these approved gates:
 production it must require an explicit tenant header and still return `403`
 because `ALLOW_DEMO_GENERATION=false`.
 
+Successful auth bootstrap responses (`demo-session`, `sso-session`, and
+invitation acceptance) also set the signed enterprise session proof in the
+`__Host-digentra-enterprise-session-token` cookie for browser clients. The
+cookie must be `HttpOnly`, `Secure`, `SameSite=Strict`, `Path=/`, and must not
+set a `Domain`, so browser JavaScript cannot persist or replay bearer proof
+material. Browser fetches use `credentials=include`; native mobile can continue
+to send the signed session proof in the `x-digentra-session-token` header after
+SecureStore restore.
+
 `/api/generate-resource` requires `resource.generate` before model work starts.
 Successful generation records AI safety governance before returning the
 resource, so generated content is tied to the actor and audit trail.
@@ -41,6 +50,21 @@ Run `npm run verify:enterprise-route-auth` to statically verify route coverage.
 gate. The verifier fails if a protected route is missing a gate, uses role-only
 authorization, relies on unapproved context-only access, or reintroduces seed
 identity fallback inside route handlers.
+
+Run `npm run verify:enterprise-web-session-cookie` to verify the web session
+cookie boundary. `npm run verify:enterprise` also runs this as a required
+production readiness gate. The verifier fails if auth routes stop setting the
+HttpOnly cookie, authorization stops accepting the cookie proof, browser runtime
+fetches stop including credentials, or browser code reintroduces persistent
+session-token headers for web requests.
+
+Run `npm run smoke:enterprise-route-auth-boundary` to prove the runtime boundary
+under strict signed-session mode. The smoke starts the local API with tenant,
+enterprise-session, and signed-session proof requirements enabled, then verifies
+normal protected routes reject missing sessions, missing/invalid proofs, and
+conflicting actor headers while a valid signed session proof succeeds. It also
+proves the fal.ai webhook route fails closed without an explicit tenant header.
+`npm run verify:enterprise` runs this as a required production readiness gate.
 
 Run `npm run verify:enterprise-object-auth` to verify the critical
 object-level authorization manifest. `npm run verify:enterprise` also runs this

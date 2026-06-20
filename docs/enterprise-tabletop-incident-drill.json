@@ -1,0 +1,258 @@
+{
+  "schema": "digentra-tabletop-incident-drill-v1",
+  "drillId": "tabletop_drill_2026_q2_secops_release_readiness",
+  "tenantId": "tenant_enterprise_readiness",
+  "conductedAt": "2026-06-19T09:00:00.000Z",
+  "nextDueAt": "2026-09-17T09:00:00.000Z",
+  "facilitator": {
+    "name": "SecOps Duty Lead",
+    "role": "owner"
+  },
+  "participants": [
+    {
+      "team": "security",
+      "role": "owner",
+      "responsibility": "incident command and customer-impact decision log"
+    },
+    {
+      "team": "backend",
+      "role": "school_admin",
+      "responsibility": "API containment, idempotency, and audit continuity"
+    },
+    {
+      "team": "database",
+      "role": "owner",
+      "responsibility": "PostgreSQL restore, RLS, and operational evidence validation"
+    },
+    {
+      "team": "frontend",
+      "role": "curriculum_lead",
+      "responsibility": "admin-console degradation, banner states, and support messaging"
+    },
+    {
+      "team": "mobile",
+      "role": "teacher",
+      "responsibility": "Expo release rollback, public config review, and session recovery"
+    },
+    {
+      "team": "cloudflare",
+      "role": "owner",
+      "responsibility": "edge WAF, rate-limit, DNS, and Worker rollback controls"
+    }
+  ],
+  "scenario": {
+    "title": "Release readiness gate detects cross-surface incident during promotion",
+    "category": "security",
+    "severity": "sev2",
+    "trigger": "Production readiness detects a failing security gate after a database restore drill and before mobile promotion.",
+    "impact": "Tenant admins may see degraded enterprise operations while promotion is paused and evidence is preserved.",
+    "owaspMappings": [
+      "A09:2025",
+      "API5:2023",
+      "CICD-SEC-10"
+    ]
+  },
+  "runbookStages": [
+    {
+      "id": "detect",
+      "title": "Detect failed required gate and preserve release artifacts",
+      "ownerRole": "owner",
+      "status": "completed",
+      "completedAt": "2026-06-19T09:20:00.000Z",
+      "evidence": [
+        "work/enterprise-production-readiness-report.json",
+        "work/enterprise-secops-provenance-report.json"
+      ]
+    },
+    {
+      "id": "triage",
+      "title": "Classify tenant, data, provider, and release blast radius",
+      "ownerRole": "school_admin",
+      "status": "completed",
+      "completedAt": "2026-06-19T09:35:00.000Z",
+      "evidence": [
+        "docs/enterprise-security-baseline.md",
+        "work/enterprise-continuity-ledger-report.json"
+      ]
+    },
+    {
+      "id": "contain",
+      "title": "Pause promotion and route owners for database, API, web, mobile, and edge surfaces",
+      "ownerRole": "owner",
+      "status": "completed",
+      "completedAt": "2026-06-19T09:50:00.000Z",
+      "evidence": [
+        "docs/enterprise-deployment.md",
+        "work/enterprise-tabletop-incident-drill-report.json"
+      ]
+    },
+    {
+      "id": "communicate",
+      "title": "Prepare stakeholder update and support-facing incident language",
+      "ownerRole": "school_admin",
+      "status": "completed",
+      "completedAt": "2026-06-19T10:05:00.000Z",
+      "evidence": [
+        "docs/enterprise-secops-provenance.md"
+      ]
+    },
+    {
+      "id": "restore",
+      "title": "Confirm restore drill, rollback path, and recovery owner evidence",
+      "ownerRole": "owner",
+      "status": "completed",
+      "completedAt": "2026-06-19T10:30:00.000Z",
+      "evidence": [
+        "work/enterprise-database-promotion-evidence-report.json",
+        "work/database-operations-evidence-archive-report.json"
+      ]
+    },
+    {
+      "id": "postmortem",
+      "title": "Record root cause, prevention actions, and next quarterly drill due date",
+      "ownerRole": "school_admin",
+      "status": "completed",
+      "completedAt": "2026-06-19T11:00:00.000Z",
+      "evidence": [
+        "docs/enterprise-tabletop-incident-drill.json",
+        "docs/enterprise-hardening-ledger.md"
+      ]
+    }
+  ],
+  "operationalEvidence": {
+    "recordType": "enterprise_incident",
+    "externalKey": "incident_tabletop_2026_q2_secops_release_readiness",
+    "sourceAction": "tabletop_incident_drill",
+    "auditActions": [
+      "incident.created",
+      "incident.runbook_step.updated",
+      "incident.updated"
+    ],
+    "sourceReports": [
+      "work/enterprise-secops-provenance-report.json",
+      "work/enterprise-production-readiness-report.json",
+      "work/enterprise-continuity-ledger-report.json"
+    ],
+    "operationalRecordPayload": {
+      "id": "incident_tabletop_2026_q2_secops_release_readiness",
+      "tenantId": "tenant_enterprise_readiness",
+      "title": "Quarterly release-readiness tabletop drill",
+      "description": "Simulated release gate failure across database, API, frontend, mobile, and Cloudflare response surfaces.",
+      "category": "security",
+      "severity": "sev2",
+      "status": "resolved",
+      "impact": "Promotion paused until evidence preservation, rollback, and communication paths are confirmed.",
+      "ownerRole": "owner",
+      "ownerName": "SecOps Duty Lead",
+      "dueAt": "2026-06-19T16:00:00.000Z",
+      "slaStatus": "resolved",
+      "runbookSteps": [
+        {
+          "id": "incident_step_tabletop_detect",
+          "title": "Detect failed required gate and preserve release artifacts",
+          "ownerRole": "owner",
+          "status": "completed",
+          "dueAt": "2026-06-19T09:30:00.000Z",
+          "completedAt": "2026-06-19T09:20:00.000Z",
+          "evidence": "work/enterprise-production-readiness-report.json"
+        },
+        {
+          "id": "incident_step_tabletop_triage",
+          "title": "Classify tenant, data, provider, and release blast radius",
+          "ownerRole": "school_admin",
+          "status": "completed",
+          "dueAt": "2026-06-19T10:00:00.000Z",
+          "completedAt": "2026-06-19T09:35:00.000Z",
+          "evidence": "work/enterprise-continuity-ledger-report.json"
+        },
+        {
+          "id": "incident_step_tabletop_contain",
+          "title": "Pause promotion and route owners",
+          "ownerRole": "owner",
+          "status": "completed",
+          "dueAt": "2026-06-19T10:30:00.000Z",
+          "completedAt": "2026-06-19T09:50:00.000Z",
+          "evidence": "docs/enterprise-deployment.md"
+        },
+        {
+          "id": "incident_step_tabletop_communicate",
+          "title": "Prepare stakeholder update",
+          "ownerRole": "school_admin",
+          "status": "completed",
+          "dueAt": "2026-06-19T11:00:00.000Z",
+          "completedAt": "2026-06-19T10:05:00.000Z",
+          "evidence": "docs/enterprise-secops-provenance.md"
+        },
+        {
+          "id": "incident_step_tabletop_restore",
+          "title": "Confirm restore drill and rollback evidence",
+          "ownerRole": "owner",
+          "status": "completed",
+          "dueAt": "2026-06-19T12:00:00.000Z",
+          "completedAt": "2026-06-19T10:30:00.000Z",
+          "evidence": "work/enterprise-database-promotion-evidence-report.json"
+        },
+        {
+          "id": "incident_step_tabletop_postmortem",
+          "title": "Record root cause, prevention actions, and next due date",
+          "ownerRole": "school_admin",
+          "status": "completed",
+          "dueAt": "2026-06-19T16:00:00.000Z",
+          "completedAt": "2026-06-19T11:00:00.000Z",
+          "evidence": "docs/enterprise-tabletop-incident-drill.json"
+        }
+      ],
+      "timeline": [
+        {
+          "id": "incident_timeline_tabletop_created",
+          "type": "created",
+          "actorId": "user_secops_duty_lead",
+          "actorName": "SecOps Duty Lead",
+          "message": "Quarterly tabletop drill opened from release readiness scenario.",
+          "createdAt": "2026-06-19T09:00:00.000Z"
+        },
+        {
+          "id": "incident_timeline_tabletop_runbook",
+          "type": "runbook_updated",
+          "actorId": "user_secops_duty_lead",
+          "actorName": "SecOps Duty Lead",
+          "message": "Runbook stages completed and linked to readiness evidence.",
+          "createdAt": "2026-06-19T11:00:00.000Z"
+        },
+        {
+          "id": "incident_timeline_tabletop_resolved",
+          "type": "status_changed",
+          "actorId": "user_secops_duty_lead",
+          "actorName": "SecOps Duty Lead",
+          "message": "Tabletop drill resolved with next due date recorded.",
+          "createdAt": "2026-06-19T11:05:00.000Z"
+        }
+      ],
+      "createdAt": "2026-06-19T09:00:00.000Z",
+      "updatedAt": "2026-06-19T11:05:00.000Z",
+      "acknowledgedAt": "2026-06-19T09:20:00.000Z",
+      "mitigatedAt": "2026-06-19T10:30:00.000Z",
+      "resolvedAt": "2026-06-19T11:05:00.000Z"
+    }
+  },
+  "followUps": [
+    {
+      "id": "tabletop_followup_sarif",
+      "ownerTeam": "security",
+      "dueAt": "2026-07-15T12:00:00.000Z",
+      "status": "completed",
+      "completedAt": "2026-06-20T12:30:00.000Z",
+      "evidencePath": "work/enterprise-sast-sarif-report.json",
+      "description": "SAST/SARIF upload is now enforced through verify:enterprise-sast-sarif and the enterprise readiness workflow."
+    },
+    {
+      "id": "tabletop_followup_deploy_signing",
+      "ownerTeam": "cloudflare",
+      "dueAt": "2026-07-31T12:00:00.000Z",
+      "status": "completed",
+      "completedAt": "2026-06-20T13:00:00.000Z",
+      "evidencePath": "work/enterprise-signed-artifacts-report.json",
+      "description": "Signed deployment artifact checks are now enforced through verify:enterprise-signed-artifacts and GitHub artifact attestation workflow wiring."
+    }
+  ]
+}

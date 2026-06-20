@@ -42,6 +42,15 @@ const sourceContracts = [
           "Retry Latest Event",
           "Save Security Policy"
         ]
+      },
+      {
+        name: "security-settings-webhook-secret-preview-redaction",
+        tokens: [
+          "Webhook secret {latestDirectoryJob.webhookSecretConfigured ? \"set\" : \"not configured\"}"
+        ],
+        forbiddenTokens: [
+          "latestDirectoryJob.webhookSecretPreview"
+        ]
       }
     ]
   },
@@ -143,11 +152,14 @@ async function main() {
 
     for (const check of contract.checks) {
       const missing = missingTokens(contents, check.tokens);
+      const forbidden = check.forbiddenTokens?.filter((token) => contents.includes(token)) ?? [];
 
-      pushResult(results, check.name, `${contract.title}: ${check.name}`, missing.length === 0, {
+      pushResult(results, check.name, `${contract.title}: ${check.name}`, missing.length === 0 && forbidden.length === 0, {
         file: contract.file,
+        forbidden,
         missing,
-        requiredTokens: check.tokens
+        requiredTokens: check.tokens,
+        forbiddenTokens: check.forbiddenTokens ?? []
       });
     }
   }

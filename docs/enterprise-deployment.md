@@ -11,6 +11,11 @@ PostgreSQL as the authoritative system of record.
   tracing, and security headers before proxying to the web or API origin.
 - `wrangler.jsonc` is the deploy contract for that edge router. It contains only
   non-secret routing/configuration values.
+- `cloudflare/enterprise-security-policy.json` is the machine-readable
+  Cloudflare WAF, API Shield, bot protection, and edge rate-limit contract. The
+  Cloudflare security policy id in this file must match `EDGE_SECURITY_POLICY_ID`
+  in production Worker vars and the `X-Digentra-Edge-Security-Policy` response
+  provenance header.
 - `docs/enterprise-cloudflare-production.md` is the production hardening runbook
   for WAF policy, rate limits, Worker preview smoke, Hyperdrive decisioning, and
   deployment provenance.
@@ -29,6 +34,15 @@ PostgreSQL as the authoritative system of record.
 - Production app/Cloudflare environments must run with
   `ENTERPRISE_STATE_BACKEND=postgres`; runtime startup fails closed instead of
   serving enterprise traffic from the local file backend.
+- Production app/Cloudflare environments must also set
+  `REQUIRE_CLOUDFLARE_WAF_RATE_LIMITS=true`. The process-local Express limiter
+  is defense in depth only; Cloudflare WAF and edge rate-limit rules are the
+  primary multi-instance production control.
+- In production/PostgreSQL mode, the local file-backed state may be read only
+  when an existing file is being used for an explicit seed/import bridge. Missing
+  or corrupt local state must fail closed instead of bootstrapping fresh JSON or
+  restoring backup JSON automatically; recovery goes through PostgreSQL
+  authority, the reviewed import pipeline, or a reviewed restore workflow.
 - Do not move tenant state to D1/KV/R2 as a shortcut. Use Cloudflare storage only
   for edge/cache/object concerns after the Postgres source-of-truth path is
   preserved.
@@ -98,7 +112,11 @@ PostgreSQL as the authoritative system of record.
   `enterprise_integrations_identity_present_check`,
   `enterprise_integrations_config_status_check`,
   `enterprise_integrations_connected_config_check`, and
-  `enterprise_integrations_secret_boundary_check`; the
+  `enterprise_integrations_secret_boundary_check`. Migration
+  `087_import_snapshot_orphan_lifecycle.sql` adds integration lifecycle
+  `deleted_at` timestamp validation, while
+  `089_import_snapshot_integration_active_index.sql` adds the active integration
+  read index; the
   `integration-integrity-postgres` live gate proves malformed integration rows
   are rejected before promotion.
 - Session lifecycle ledgers must keep non-empty device identity, object
@@ -108,9 +126,18 @@ PostgreSQL as the authoritative system of record.
   `enterprise_sessions_identity_present_check`,
   `enterprise_sessions_time_order_check`,
   `enterprise_sessions_status_timestamp_check`, and
-  `enterprise_session_policy_exception_payload_check`; the
-  `session-lifecycle-integrity-postgres` live gate proves malformed session and
-  policy exception rows are rejected before promotion.
+  `enterprise_session_policy_exception_payload_check`. Migration
+`058_enterprise_session_token_hash_authority.sql` adds
+`enterprise_sessions_token_hash_format_check` and
+`enterprise_sessions_active_token_hash_idx`, so production auth validates
+request bearer tokens against PostgreSQL session token hashes without storing
+raw tokens. Migration `084_enterprise_sessions_external_key_authority.sql`
+adds `enterprise_sessions_external_key_present_check` and
+`enterprise_sessions_external_key_unique`, so session read models use a
+structured PostgreSQL external key instead of JSON metadata for public session
+identity; the
+`session-lifecycle-integrity-postgres` live gate proves malformed session and
+policy exception rows are rejected before promotion.
 - Identity and access lifecycle ledgers must keep role grants from self-grant
   ambiguity, invitation roles/status evidence consistent, and access review
   completion evidence bounded by findings. Migration
@@ -144,6 +171,13 @@ PostgreSQL as the authoritative system of record.
   `learning-delivery-lifecycle-integrity-postgres` live gate proves malformed
   template, resource, assignment, and submission rows are rejected before
   promotion.
+- Full-snapshot import and PostgreSQL mirror reconciliation soft-delete
+  snapshot-missing current-state learning/integration rows instead of leaving
+  stale active read-model rows behind. Audit logs, AI job ledgers, and policy
+  decision ledgers remain append-only/history-preserving evidence streams.
+- Composite PostgreSQL projections must pass the active `PoolClient` explicitly
+  into nested identity, governance, learning, operational, and import helpers.
+  Do not rely on ambient transaction context for rollback semantics.
 - Core foundation records must keep tenant, organization unit, user, audit, and
   AI provider registry evidence non-empty, JSON-shaped, timestamp-monotonic, and
   audit-hash/provider-key safe without invalidating legacy audit chain genesis
@@ -167,6 +201,13 @@ PostgreSQL as the authoritative system of record.
   `tenant-relationship-integrity-postgres` live gate proves existing data has
   zero cross-tenant relationship drift and rollback-only malformed relationship
   inserts are rejected before promotion.
+- Tenant relationship foreign keys must also have child-side lookup indexes so
+  parent-side update/delete checks and high-volume relationship joins do not
+  degrade into table scans. Migrations `060` through `083` add one concurrent
+  index per missing `(tenant_id, referenced_id)` child-column pair, and the
+  `tenant-relationship-fk-index-coverage-postgres` live gate verifies the real
+  PostgreSQL catalog has a valid, ready leading-prefix covering index for every
+  tenant relationship FK before promotion.
 - AI job webhook URLs and AI outbox webhook delivery must pass the backend
   outbound integration allowlist. Production uses DNS-only
   `ENTERPRISE_INTEGRATION_ALLOWED_HOSTS`, rejects local/IP literal/non-HTTPS
@@ -251,6 +292,33 @@ Production deployments must satisfy `.env.production.example`:
 - `ALLOW_ROLE_OVERRIDE=false`
 - `REQUIRE_TENANT_HEADER=true`
 - `REQUIRE_ENTERPRISE_SESSION=true`
+- `REQUIRE_SIGNED_ENTERPRISE_SESSION=true`
+- `REQUIRE_POSTGRES_ENTERPRISE_SESSION_AUTH=true`
+- `ENTERPRISE_SESSION_TOKEN_SECRET=<set-in-secret-manager>` with at least 32
+  random characters in live environments
+- `REQUIRE_ENTERPRISE_SSO_JWT=true`
+- `REQUIRE_ENTERPRISE_SSO_JWT_TENANT_CLAIM=true`
+- `ENTERPRISE_SSO_JWT_ISSUER` is the HTTPS issuer for the connected IdP
+- `ENTERPRISE_SSO_JWT_AUDIENCE` is the API audience/client ID expected by this
+  backend
+- `ENTERPRISE_SSO_JWT_ALLOWED_ALGORITHMS` is restricted to asymmetric
+  production algorithms such as `RS256`
+- `ENTERPRISE_SSO_JWT_PUBLIC_KEY` or `ENTERPRISE_SSO_JWKS_JSON` is supplied by
+  controlled IdP configuration
+- `ENTERPRISE_SSO_JWT_TENANT_CLAIM` names the claim that must match the
+  server-side enterprise tenant before `/api/enterprise/auth/sso-session`
+  creates a session
+- Before production SSO cutover, set `REQUIRE_ENTERPRISE_SSO_LIVE_EVIDENCE=true`,
+  load `ENTERPRISE_SSO_LIVE_EVIDENCE_TENANT_ID` and a short-lived live IdP JWT
+  into `ENTERPRISE_SSO_LIVE_EVIDENCE_JWT`, then run
+  `npm run verify:enterprise-sso-live-evidence:env`. The verifier checks the
+  live token against the configured issuer/audience/JWKS or PEM authority,
+  writes only issuer, audience, expiry, tenant, and subject-hash evidence, and
+  the raw token is never written.
+- In production, Cloudflare production, or any environment with
+  `REQUIRE_ENTERPRISE_SSO_LIVE_EVIDENCE=true`, `npm run verify:enterprise`
+  includes `enterprise-sso-live-evidence-env` and fails closed unless the
+  current loaded environment can validate that short-lived live IdP JWT.
 - `ENTERPRISE_RUNTIME_TENANT_ID` is set server-side for PostgreSQL read-model
   tenant authority; server code must not use `EXPO_PUBLIC_*` tenant identifiers
   to select database rows.
@@ -266,6 +334,12 @@ Production deployments must satisfy `.env.production.example`:
 
 - `npm run verify:enterprise-production-config` checks the local and production
   env templates without requiring real secrets.
+- The same production config gate pins the app-level rate-limit guard: runtime
+  buckets must ignore spoofable tenant/user/session and forwarded-for headers,
+  and the middleware test must prove header rotation cannot create fresh
+  buckets. This process-local limiter is defense in depth; Cloudflare WAF and
+  edge rate-limit rules remain the primary production control for multi-instance
+  traffic shaping.
 - `npm run verify:enterprise-production-config:env` checks the currently loaded
   production environment and rejects placeholder secret values.
 - `npm run verify:enterprise-security-baseline` checks
@@ -273,6 +347,17 @@ Production deployments must satisfy `.env.production.example`:
   the enterprise delivery ledger, and the continuity rule that must be updated
   before material database, backend, frontend, mobile, Cloudflare, or CI/CD
   changes are committed.
+- `npm run verify:enterprise-http-security-headers` writes
+  `work/enterprise-http-security-headers-report.json` and checks the Express API
+  plus Cloudflare Worker response header posture: `Content-Security-Policy`,
+  frame denial, no-sniff, `Cache-Control: no-store`, origin isolation,
+  cross-domain policy denial, production HSTS preload, and API middleware order
+  before CORS, JSON body parsing, and enterprise routes.
+- `npm run verify:enterprise-observability-privacy` writes
+  `work/enterprise-observability-privacy-report.json` and checks that structured
+  HTTP request logs do not read spoofable `x-digentra-tenant-id` or
+  `x-digentra-user-id` headers. Tenant and user attribution for investigations
+  must come from signed route authorization and the enterprise audit log.
 - `npm run verify:enterprise-continuity-ledger` checks the cold-context resume
   protocol, validates that recent material enterprise commits are recorded in
   the delivery ledger, and writes
@@ -283,6 +368,35 @@ Production deployments must satisfy `.env.production.example`:
   results, SBOM/dependency evidence, `package-lock.json` digest, artifact provenance,
   GitHub Actions upload wiring, and the security review and incident drill
   checklist in `docs/enterprise-secops-provenance.md`.
+- `npm run verify:enterprise-sast-sarif` writes
+  `work/enterprise-sast-sarif-report.json` and
+  `work/enterprise-sast-eslint.sarif`, validates SARIF 2.1.0, ESLint tool
+  metadata, enterprise automation category, relative source URIs, no error-level
+  or warning-level findings, and no secret-like SARIF strings. The enterprise readiness workflow
+  uploads that SARIF with `github/codeql-action/upload-sarif@v4` under category
+  `digentra-enterprise-eslint-sast`.
+- `npm run verify:enterprise-signed-artifacts` writes
+  `work/enterprise-signed-artifacts-report.json` and checks the GitHub
+  `actions/attest@v4` wiring for signed deployment artifact evidence. Production
+  releases must set `REQUIRE_ENTERPRISE_SIGNED_ARTIFACTS=true` and
+  `ENTERPRISE_SIGNED_ARTIFACT_EVIDENCE_PATH=work/enterprise-signed-artifacts-evidence.json`
+  or another reviewed `work/*.json` evidence manifest covering API, web,
+  Cloudflare Worker, mobile, and database migration artifacts.
+- `npm run verify:enterprise-tabletop-incident-drill` writes
+  `work/enterprise-tabletop-incident-drill-report.json` and verifies the current
+  quarterly tabletop drill manifest in `docs/enterprise-tabletop-incident-drill.json`
+  is not overdue, covers database/API/web/mobile/Cloudflare responders, and is
+  tied to `enterprise_incident` operational evidence plus release-readiness
+  source reports.
+- `npm run verify:cloudflare-protected-deployment` writes
+  `work/cloudflare-protected-deployment-report.json` as Cloudflare protected
+  production deployment evidence and validates the
+  `cloudflare-production` protected environment workflow, Wrangler `check`,
+  `versions upload --dry-run`, `deployments status --json`, rollback evidence,
+  `CLOUDFLARE_PROTECTED_DEPLOYMENT_EVIDENCE_PATH`, and secret-free Cloudflare
+  production deployment manifest before promotion.
+  Cloudflare protected production deployment evidence is mandatory before the
+  protected production Worker promotion can be approved.
 - `npm run verify:enterprise-integration-allowlist` checks the shared outbound
   integration URL validator, AI job webhook submission, AI outbox webhook
   delivery, safe route error behavior, production env contract, and this
@@ -306,8 +420,9 @@ Production deployments must satisfy `.env.production.example`:
   locally without a Cloudflare account and writes
   `work/cloudflare-edge-preview-smoke-report.json`.
 - `npm run verify:mobile-release` checks Expo/EAS mobile release identity,
-  public runtime config, and secret boundaries.
-- `ENTERPRISE_RUNTIME_TENANT_ID=tenant_prod ENTERPRISE_EVIDENCE_TENANT_ID=tenant_prod DATABASE_URL=postgres://digentra_app:<secret>@... DATABASE_MIGRATION_URL=postgres://digentra_migrator:<secret>@... DATABASE_BACKUP_URL=postgres://digentra_backup:<secret>@... DATABASE_BACKUP_ENCRYPTION_KEY=<secret> DATABASE_PITR_ENABLED=true DATABASE_WAL_ARCHIVE_ENABLED=true DATABASE_PITR_RPO_MINUTES=15 DATABASE_PITR_RTO_MINUTES=30 DATABASE_BACKUP_RETENTION_DAYS=35 DATABASE_RESTORE_DRILL_CADENCE_DAYS=30 DATABASE_OPERATIONS_EVIDENCE_MAX_AGE_MINUTES=60 DB_CONNECTION_TIMEOUT_MS=5000 DB_IDLE_TIMEOUT_MS=30000 DB_STATEMENT_TIMEOUT_MS=30000 DB_LOCK_TIMEOUT_MS=5000 DB_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS=60000 DB_MIGRATION_STATEMENT_TIMEOUT_MS=300000 DB_MIGRATION_LOCK_TIMEOUT_MS=5000 DB_MIGRATION_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS=60000 DB_POOL_MAX=20 DATABASE_RESTORE_URL=postgres://digentra_restore:<secret>@... DATABASE_ROLE_DRILL_URL=postgres://digentra_admin:<secret>@... REQUIRE_DB_ROLE_DRILL=true DB_RUNTIME_ROLE=digentra_app DB_MIGRATION_ROLE=digentra_migrator DB_OWNER_ROLE=digentra_owner DB_BACKUP_ROLE=digentra_backup DB_RESTORE_ROLE=digentra_restore npm run verify:enterprise:postgres`
+  public runtime config, signed/PostgreSQL session auth flags, secret boundaries,
+  and, when required, the machine-readable mobile store release evidence manifest.
+- `APP_ENV=production MOBILE_RELEASE_CHANNEL=production REQUIRE_MOBILE_STORE_RELEASE_EVIDENCE=true MOBILE_STORE_RELEASE_EVIDENCE_PATH=work/mobile-store-release-evidence.json ENTERPRISE_RUNTIME_TENANT_ID=tenant_prod ENTERPRISE_EVIDENCE_TENANT_ID=tenant_prod DATABASE_URL=postgres://digentra_app:<secret>@... DATABASE_MIGRATION_URL=postgres://digentra_migrator:<secret>@... DATABASE_BACKUP_URL=postgres://digentra_backup:<secret>@... DATABASE_BACKUP_ENCRYPTION_KEY=<secret> DATABASE_PITR_ENABLED=true DATABASE_WAL_ARCHIVE_ENABLED=true DATABASE_PITR_RPO_MINUTES=15 DATABASE_PITR_RTO_MINUTES=30 DATABASE_BACKUP_RETENTION_DAYS=35 DATABASE_RESTORE_DRILL_CADENCE_DAYS=30 DATABASE_OPERATIONS_EVIDENCE_MAX_AGE_MINUTES=60 DB_CONNECTION_TIMEOUT_MS=5000 DB_IDLE_TIMEOUT_MS=30000 DB_STATEMENT_TIMEOUT_MS=30000 DB_LOCK_TIMEOUT_MS=5000 DB_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS=60000 DB_MIGRATION_STATEMENT_TIMEOUT_MS=300000 DB_MIGRATION_LOCK_TIMEOUT_MS=5000 DB_MIGRATION_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS=60000 DB_POOL_MAX=20 DATABASE_RESTORE_URL=postgres://digentra_restore:<secret>@... DATABASE_ROLE_DRILL_URL=postgres://digentra_admin:<secret>@... REQUIRE_DB_ROLE_DRILL=true DB_RUNTIME_ROLE=digentra_app DB_MIGRATION_ROLE=digentra_migrator DB_OWNER_ROLE=digentra_owner DB_BACKUP_ROLE=digentra_backup DB_RESTORE_ROLE=digentra_restore npm run verify:enterprise:postgres`
   is the local release gate for PostgreSQL-backed enterprise readiness. In
   production mode, the live database role check requires the connected runtime
   role to match `DB_RUNTIME_ROLE` and to be non-superuser, non-`BYPASSRLS`,
@@ -336,6 +451,15 @@ Production deployments must satisfy `.env.production.example`:
   must source equivalent role credentials from the deployment secret manager or
   managed database role configuration; do not reuse CI fixture passwords outside
   the ephemeral PostgreSQL service.
+- Local Desktop verification keeps `.env` PostgreSQL URLs passwordless and
+  keeps local password and backup-encryption-key fields empty. The local wrapper
+  materializes credentials only in child process environment variables. Use
+  `node scripts/dev/run-with-local-postgres-env.mjs -- node
+  scripts/dev/bootstrap-local-postgres-role-passwords.mjs` to reconcile local
+  roles, then run live checks through the same wrapper, for example `node
+  scripts/dev/run-with-local-postgres-env.mjs -- node
+  scripts/verify/enterprise-production-readiness.mjs --include-postgres
+  --include-audit`.
 - `npm run verify:enterprise-database-promotion-evidence` verifies the
   database promotion evidence packet before production approval. The packet must
   include the static database readiness report, completion report,
@@ -351,6 +475,20 @@ Production deployments must satisfy `.env.production.example`:
   Generated readiness, completion, and production reports must have every check
   item passed with unique check names plus summary counts present and matching the item list; fixed numeric `summary.passed`
   thresholds are not enough for production approval.
+  The production readiness report must also carry `databasePromotionEligibility`:
+  local file-backed runs remain `not-eligible`, a live PostgreSQL prerequisite
+  report is only `evidence-pending`, and database promotion is approved only
+  after `enterprise-database-promotion-evidence` passes.
+  The packet must also pass
+  `generated-backup-restore-artifact-link-valid`, which cross-checks the
+  encrypted backup manifest, restore drill report, and database operations
+  archive for matching manifest paths, encrypted artifact paths, backup
+  checksum, backup run ID, restore record, and write record types; plaintext
+  dump paths in restore reports fail closed.
+  `generated-encrypted-backup-artifact-integrity-valid` additionally reads the
+  encrypted `.enc` artifact under the managed backup evidence directories and
+  verifies its byte size and SHA-256 against the manifest, so missing or
+  tampered backup bytes cannot pass on JSON evidence alone.
   Restore drill evidence must also include `restoreDrill.nextDueAt`, derived
   from `DATABASE_RESTORE_DRILL_CADENCE_DAYS`; the gate rejects missing,
   mismatched, or overdue restore drill cadence evidence before production
@@ -438,6 +576,13 @@ Production deployments must satisfy `.env.production.example`:
 - The hash-chain audit log is an append-only audit log in PostgreSQL. The
   `enterprise_audit_log_append_only` trigger rejects changed updates and deletes
   while permitting idempotent no-op import writes, and the
+  `085_enterprise_audit_log_external_key_authority.sql` migration adds
+  `enterprise_audit_log.external_key` plus
+  `enterprise_audit_log_external_key_present_check` so new audit read-model IDs
+  come from structured PostgreSQL authority without rewriting historical
+  append-only evidence. The `086_tenant_only_audit_log_rls.sql` migration
+  replaces null-tenant audit RLS with tenant-only `USING` and `WITH CHECK`
+  predicates, and tenant audit read models query only `audit.tenant_id = $1`. The
   `audit-log-append-only-postgres` release check proves that behavior with a
   rollback-only verifier row.
 - `server/db/production-role-bootstrap.sql` is the idempotent PostgreSQL role and
@@ -465,6 +610,10 @@ Production deployments must satisfy `.env.production.example`:
 - `npm run smoke:enterprise-config` proves production boot fails for unsafe
   config, validates CORS/security headers, and verifies demo-session bootstrap is
   blocked in production.
+- `npm run smoke:enterprise-route-auth-boundary` proves protected enterprise API
+  routes reject missing sessions, missing/invalid signed session proofs, and
+  conflicting actor headers under strict auth settings before model or mutation
+  work can run.
 - `.github/workflows/enterprise-readiness.yml` bootstraps separated PostgreSQL
   runtime, migration, backup, restore, and owner roles against a PostgreSQL
   service, runs the PostgreSQL release gate with those role URLs,

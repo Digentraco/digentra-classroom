@@ -4,12 +4,14 @@ interface RuntimeConfigEnv {
   ALLOW_DEMO_GENERATION?: string;
   ALLOW_ROLE_OVERRIDE?: string;
   CORS_ALLOWED_ORIGINS?: string;
+  DEPLOYMENT_TARGET?: string;
   NODE_ENV?: string;
   OPENAI_API_KEY?: string;
   OPENAI_MODEL?: string;
   PORT?: string;
   RATE_LIMIT_MAX?: string;
   RATE_LIMIT_WINDOW_MS?: string;
+  REQUIRE_CLOUDFLARE_WAF_RATE_LIMITS?: string;
 }
 
 export interface RuntimeConfig {
@@ -123,6 +125,12 @@ export function loadRuntimeConfig(env: RuntimeConfigEnv = process.env): RuntimeC
     errors
   );
   const allowRoleOverride = parseBooleanEnv(env, "ALLOW_ROLE_OVERRIDE", false, errors);
+  const requireCloudflareWafRateLimits = parseBooleanEnv(
+    env,
+    "REQUIRE_CLOUDFLARE_WAF_RATE_LIMITS",
+    false,
+    errors
+  );
   const model = env.OPENAI_MODEL?.trim() || "gpt-5.4";
   const rateLimitMax = parsePositiveIntegerEnv(env, "RATE_LIMIT_MAX", 120, errors);
   const rateLimitWindowMs = parsePositiveIntegerEnv(
@@ -152,6 +160,12 @@ export function loadRuntimeConfig(env: RuntimeConfigEnv = process.env): RuntimeC
     if (allowedCorsOrigins.includes("*")) {
       errors.push("CORS_ALLOWED_ORIGINS cannot include * in production.");
     }
+
+    if (env.DEPLOYMENT_TARGET === "cloudflare" && !requireCloudflareWafRateLimits) {
+      errors.push(
+        "REQUIRE_CLOUDFLARE_WAF_RATE_LIMITS must be true for Cloudflare production."
+      );
+    }
   }
 
   if (errors.length > 0) {
@@ -177,6 +191,7 @@ export function createCorsOptions(config: RuntimeConfig): CorsOptions {
   const allowedOrigins = new Set(config.allowedCorsOrigins);
 
   return {
+    credentials: true,
     origin(origin, callback) {
       if (!origin) {
         callback(null, true);

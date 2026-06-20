@@ -10,7 +10,12 @@ import type {
 import { studentCapacityViolation } from "./enterpriseCapacityLimits";
 import { EnterpriseRepositoryError } from "./enterpriseErrors";
 import { computePlanUsage } from "./enterprisePlanUsage";
+import {
+  isEnterpriseProductionRuntime,
+  shouldUsePostgresEnterpriseState
+} from "./enterpriseRuntimeBackend";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
+import { validateCreateStudentInput } from "./enterpriseTenantAdminValidation";
 
 export interface StudentAccountMutationActor {
   id: string;
@@ -35,6 +40,10 @@ export interface StudentAccountCreationWorkflowDependencies<
     metadata?: AuditLogEntry["metadata"]
   ) => AuditLogEntry;
   loadState: () => Promise<EnterpriseStateFile>;
+  persistStudentAccountCreationToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
   resolveOrganizationUnitId: (
     snapshot: EnterpriseSnapshot,
     organizationUnitId?: string
@@ -111,6 +120,31 @@ export function studentCreatedAuditMetadata(input: {
   };
 }
 
+function shouldUsePostgresAuthoritativeStudentAccountPersistence(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+function assertStudentAccountPersistenceAuthority(input: {
+  baseSnapshot?: EnterpriseSnapshot;
+  persistStudentAccountCreationToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
+}): boolean {
+  if (!shouldUsePostgresAuthoritativeStudentAccountPersistence()) {
+    return false;
+  }
+
+  if (!input.baseSnapshot || !input.persistStudentAccountCreationToPostgres) {
+    throw new EnterpriseRepositoryError(
+      503,
+      "PostgreSQL-authoritative student account creation requires a PostgreSQL-backed base snapshot and persistence dependency."
+    );
+  }
+
+  return true;
+}
+
 export async function runStudentAccountCreationWorkflow<
   Actor extends StudentAccountMutationActor
 >(input: {
@@ -119,14 +153,25 @@ export async function runStudentAccountCreationWorkflow<
   dependencies: StudentAccountCreationWorkflowDependencies<Actor>;
   request: CreateStudentInput;
 }): Promise<EnterpriseSnapshot> {
-  const currentState = await input.dependencies.loadState();
-  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
-  const classroom = findClassroomOrThrow(baselineSnapshot, input.request.classroomId);
+  const request = validateCreateStudentInput(input.request);
+  const usePostgresAuthoritativePersistence = assertStudentAccountPersistenceAuthority({
+    baseSnapshot: input.baseSnapshot,
+    persistStudentAccountCreationToPostgres:
+      input.dependencies.persistStudentAccountCreationToPostgres
+  });
+  const currentState = usePostgresAuthoritativePersistence
+    ? undefined
+    : await input.dependencies.loadState();
+  const baselineSnapshot = input.baseSnapshot ?? currentState!.snapshot;
+  const classroom = findClassroomOrThrow(baselineSnapshot, request.classroomId);
 
-  input.dependencies.assertTenantScoped(input.actor, classroom.tenantId);
+  input.dependencies.assertTenantScoped(
+    input.actor,
+    classroom.tenantId ?? baselineSnapshot.tenant.id
+  );
   const organizationUnitId = input.dependencies.resolveOrganizationUnitId(
     baselineSnapshot,
-    input.request.organizationUnitId || classroom.organizationUnitId
+    request.organizationUnitId || classroom.organizationUnitId
   );
 
   await input.dependencies.assertStudentCapacity(
@@ -135,6 +180,59 @@ export async function runStudentAccountCreationWorkflow<
     1,
     organizationUnitId
   );
+
+  if (usePostgresAuthoritativePersistence) {
+    assertLiveStudentCapacity({
+      organizationUnitId,
+      snapshot: baselineSnapshot
+    });
+    const student = buildStudentAccount({
+      id: input.dependencies.studentIdFactory?.() ?? defaultStudentAccountId(),
+      request,
+      organizationUnitId,
+      snapshot: baselineSnapshot,
+      tenantId: input.actor.tenantId
+    });
+    const auditLog = [
+      input.dependencies.createAuditLogEntry(
+        input.actor,
+        "student.created",
+        "student",
+        student.id,
+        studentCreatedAuditMetadata({
+          request,
+          organizationUnitId
+        })
+      )
+    ];
+    const persistedSnapshot =
+      await input.dependencies.persistStudentAccountCreationToPostgres!({
+        auditLog,
+        snapshot: {
+          ...baselineSnapshot,
+          students: [student, ...baselineSnapshot.students],
+          classrooms: baselineSnapshot.classrooms.map((item) =>
+            item.id === request.classroomId
+              ? { ...item, studentCount: item.studentCount + 1 }
+              : item
+          )
+        }
+      });
+    const persistedStudent = persistedSnapshot.students.find(
+      (item) => item.id === student.id
+    );
+
+    if (!persistedStudent) {
+      throw new EnterpriseRepositoryError(500, "Student account was not persisted.");
+    }
+
+    input.dependencies.assertTenantScoped(
+      input.actor,
+      persistedStudent.tenantId ?? persistedSnapshot.tenant.id
+    );
+
+    return persistedSnapshot;
+  }
 
   const state = await input.dependencies.updateState((stateToUpdate) => {
     const liveSnapshot = input.baseSnapshot
@@ -149,13 +247,16 @@ export async function runStudentAccountCreationWorkflow<
       : stateToUpdate.snapshot;
     const liveClassroom = findClassroomOrThrow(
       liveSnapshot,
-      input.request.classroomId
+      request.classroomId
     );
 
-    input.dependencies.assertTenantScoped(input.actor, liveClassroom.tenantId);
+    input.dependencies.assertTenantScoped(
+      input.actor,
+      liveClassroom.tenantId ?? liveSnapshot.tenant.id
+    );
     const liveOrganizationUnitId = input.dependencies.resolveOrganizationUnitId(
       liveSnapshot,
-      input.request.organizationUnitId || liveClassroom.organizationUnitId
+      request.organizationUnitId || liveClassroom.organizationUnitId
     );
     assertLiveStudentCapacity({
       organizationUnitId: liveOrganizationUnitId,
@@ -164,7 +265,7 @@ export async function runStudentAccountCreationWorkflow<
 
     const student = buildStudentAccount({
       id: input.dependencies.studentIdFactory?.() ?? defaultStudentAccountId(),
-      request: input.request,
+      request,
       organizationUnitId: liveOrganizationUnitId,
       snapshot: liveSnapshot,
       tenantId: input.actor.tenantId
@@ -176,7 +277,7 @@ export async function runStudentAccountCreationWorkflow<
         ...liveSnapshot,
         students: [student, ...liveSnapshot.students],
         classrooms: liveSnapshot.classrooms.map((item) =>
-          item.id === input.request.classroomId
+          item.id === request.classroomId
             ? { ...item, studentCount: item.studentCount + 1 }
             : item
         )
@@ -188,7 +289,7 @@ export async function runStudentAccountCreationWorkflow<
           "student",
           student.id,
           studentCreatedAuditMetadata({
-            request: input.request,
+            request,
             organizationUnitId: liveOrganizationUnitId
           })
         ),

@@ -12,6 +12,12 @@ import type {
   EnterpriseSnapshot
 } from "../../src/features/enterprise/types";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
+import { EnterpriseRepositoryError } from "./enterpriseErrors";
+import { validateCreateRiskRemediationPlanInput } from "./enterpriseOperationsValidation";
+import {
+  isEnterpriseProductionRuntime,
+  shouldUsePostgresEnterpriseState
+} from "./enterpriseRuntimeBackend";
 
 export interface EnterpriseRiskRemediationActor {
   id: string;
@@ -40,6 +46,60 @@ export interface RiskRemediationPlanCreationWorkflowDependencies<
   updateState: (
     mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
   ) => Promise<EnterpriseStateFile>;
+  persistRiskRemediationPlanToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
+}
+
+function shouldUsePostgresAuthoritativeRiskRemediationPlanPersistence(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+function assertRiskRemediationSnapshotTenantScoped(
+  actor: EnterpriseRiskRemediationActor,
+  snapshot: EnterpriseSnapshot
+): void {
+  if (actor.tenantId !== snapshot.tenant.id) {
+    throw new EnterpriseRepositoryError(
+      403,
+      "Risk remediation snapshot is not scoped to the acting tenant."
+    );
+  }
+}
+
+function assertPostgresRiskRemediationPersistenceAuthority<
+  Actor extends EnterpriseRiskRemediationActor
+>(input: {
+  baseSnapshot?: EnterpriseSnapshot;
+  dependencies: RiskRemediationPlanCreationWorkflowDependencies<Actor>;
+}): input is {
+  baseSnapshot: EnterpriseSnapshot;
+  dependencies: RiskRemediationPlanCreationWorkflowDependencies<Actor> & {
+    persistRiskRemediationPlanToPostgres: NonNullable<
+      RiskRemediationPlanCreationWorkflowDependencies<Actor>["persistRiskRemediationPlanToPostgres"]
+    >;
+  };
+} {
+  if (!shouldUsePostgresAuthoritativeRiskRemediationPlanPersistence()) {
+    return false;
+  }
+
+  if (!input.baseSnapshot) {
+    throw new EnterpriseRepositoryError(
+      503,
+      "PostgreSQL-authoritative risk remediation plan creation requires a PostgreSQL-backed base snapshot."
+    );
+  }
+
+  if (!input.dependencies.persistRiskRemediationPlanToPostgres) {
+    throw new EnterpriseRepositoryError(
+      503,
+      "PostgreSQL-authoritative risk remediation plan creation requires a PostgreSQL persistence adapter."
+    );
+  }
+
+  return true;
 }
 
 function uniqueStrings(items: string[]): string[] {
@@ -299,6 +359,49 @@ export async function runRiskRemediationPlanCreationWorkflow<
   dependencies: RiskRemediationPlanCreationWorkflowDependencies<Actor>;
   request: CreateRiskRemediationPlanInput;
 }): Promise<CreateRiskRemediationPlanResult> {
+  const request = validateCreateRiskRemediationPlanInput(input.request);
+  const usePostgresAuthoritativePersistence = assertPostgresRiskRemediationPersistenceAuthority(input);
+
+  if (usePostgresAuthoritativePersistence) {
+    assertRiskRemediationSnapshotTenantScoped(input.actor, input.baseSnapshot);
+    const register = input.dependencies.buildEnterpriseRiskRegister(input.baseSnapshot);
+    const artifacts = buildRiskRemediationPlanCreationArtifacts({
+      snapshot: input.baseSnapshot,
+      actor: input.actor,
+      planInput: request,
+      register
+    });
+    const patchedSnapshot = applyRiskRemediationPlanCreationSnapshotPatch({
+      notifications: artifacts.notifications,
+      snapshot: input.baseSnapshot
+    });
+    const auditLog = [
+      input.dependencies.createAuditLogEntry(
+        input.actor,
+        "risk.remediation_plan.created",
+        "enterprise",
+        input.baseSnapshot.tenant.id,
+        riskRemediationPlanCreatedAuditMetadata({
+          notificationsCreated: artifacts.notifications.length,
+          plan: artifacts.plan,
+          selectedRiskCount: artifacts.selectedRisks.length,
+          shouldNotifyOwners: artifacts.shouldNotifyOwners
+        })
+      )
+    ];
+    const persistedSnapshot = await input.dependencies.persistRiskRemediationPlanToPostgres({
+      auditLog,
+      snapshot: patchedSnapshot
+    });
+    assertRiskRemediationSnapshotTenantScoped(input.actor, persistedSnapshot);
+
+    return {
+      snapshot: persistedSnapshot,
+      register: input.dependencies.buildEnterpriseRiskRegister(persistedSnapshot),
+      plan: artifacts.plan
+    };
+  }
+
   let plan: CreateRiskRemediationPlanResult["plan"] | undefined;
 
   const state = await input.dependencies.updateState((stateToUpdate) => {
@@ -307,7 +410,7 @@ export async function runRiskRemediationPlanCreationWorkflow<
     const artifacts = buildRiskRemediationPlanCreationArtifacts({
       snapshot: liveSnapshot,
       actor: input.actor,
-      planInput: input.request,
+      planInput: request,
       register
     });
     plan = artifacts.plan;
@@ -349,7 +452,7 @@ export async function runRiskRemediationPlanCreationWorkflow<
         selectedRisks: [],
         notifications: [],
         existingNotifications: state.snapshot.adminNotifications,
-        note: input.request.note
+        note: request.note
       })
   };
 }

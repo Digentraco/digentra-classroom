@@ -15,7 +15,12 @@ import type {
   TeacherSeat
 } from "../../src/features/enterprise/types";
 import { loadState } from "./enterpriseRepositoryKernel";
+import { withEnterprisePostgresMirrorDivergenceGuard } from "./enterprisePostgresMirrorDivergence";
 import { shouldUsePostgresEnterpriseState } from "./enterpriseRuntimeBackend";
+import {
+  enterpriseSessionTokenHash,
+  signEnterpriseSessionToken
+} from "./enterpriseSessionTokens";
 
 type JsonMap = Record<string, unknown>;
 
@@ -36,6 +41,20 @@ function json(value: unknown): string {
 
 function timestamp(value: unknown, fallback = new Date().toISOString()): string {
   return typeof value === "string" && value ? value : fallback;
+}
+
+export function resolveInvitationTokenPreview(invitation: Pick<EnterpriseInvitation, "id" | "tokenPreview">): string {
+  const tokenPreview = typeof invitation.tokenPreview === "string"
+    ? invitation.tokenPreview.trim()
+    : "";
+
+  return tokenPreview || `legacy:${invitation.id}`;
+}
+
+function invitationTokenPreviewSource(invitation: Pick<EnterpriseInvitation, "id" | "tokenPreview">): "snapshot" | "legacy_id_fallback" {
+  return resolveInvitationTokenPreview(invitation) === invitation.tokenPreview?.trim()
+    ? "snapshot"
+    : "legacy_id_fallback";
 }
 
 function tenantUuid(legacyId: string | undefined): string {
@@ -454,12 +473,13 @@ async function syncSessions(
     await client.query(
       `
         INSERT INTO enterprise_sessions (
-          id, tenant_id, user_id, status, device_name, ip_address, user_agent,
-          created_at, last_seen_at, expires_at, revoked_at, metadata
+          id, tenant_id, user_id, external_key, status, device_name, ip_address, user_agent,
+          created_at, last_seen_at, expires_at, revoked_at, token_hash, metadata
         )
-        VALUES ($1, $2, $3, $4, $5, $6::inet, $7, $8, $9, $10, $11, $12)
+        VALUES ($1, $2, $3, $4, $5, $6, $7::inet, $8, $9, $10, $11, $12, $13, $14)
         ON CONFLICT (id) DO UPDATE SET
           user_id = EXCLUDED.user_id,
+          external_key = EXCLUDED.external_key,
           status = EXCLUDED.status,
           device_name = EXCLUDED.device_name,
           ip_address = EXCLUDED.ip_address,
@@ -467,12 +487,14 @@ async function syncSessions(
           last_seen_at = EXCLUDED.last_seen_at,
           expires_at = EXCLUDED.expires_at,
           revoked_at = EXCLUDED.revoked_at,
+          token_hash = EXCLUDED.token_hash,
           metadata = EXCLUDED.metadata
       `,
       [
         sessionUuid(session.id),
         tenantId,
         userUuid(session.userId),
+        session.id,
         session.status,
         session.deviceName,
         session.ipAddress || null,
@@ -481,6 +503,7 @@ async function syncSessions(
         timestamp(session.lastSeenAt, session.createdAt),
         timestamp(session.expiresAt),
         session.revokedAt ?? null,
+        enterpriseSessionTokenHash(signEnterpriseSessionToken(session)),
         json({
           deviceTrustAttestedAt: session.deviceTrustAttestedAt,
           deviceTrustLevel: session.deviceTrustLevel,
@@ -553,13 +576,14 @@ async function syncInvitations(
         invitation.name ?? null,
         json(invitation.roles),
         invitation.status,
-        invitation.tokenPreview,
+        resolveInvitationTokenPreview(invitation),
         timestamp(invitation.expiresAt),
         invitation.acceptedAt ?? null,
         invitation.revokedAt ?? null,
         json({
           invitedByName: invitation.invitedByName,
           legacyId: invitation.id,
+          tokenPreviewSource: invitationTokenPreviewSource(invitation),
           revokedByName: invitation.revokedByName
         }),
         timestamp(invitation.createdAt)
@@ -671,20 +695,22 @@ async function syncAuditLog(
     await client.query(
       `
         INSERT INTO enterprise_audit_log (
-          id, tenant_id, actor_user_id, request_id, action, entity_type, entity_id,
+          id, tenant_id, external_key, actor_user_id, request_id, action, entity_type, entity_id,
           ip_address, user_agent, metadata, previous_hash, hash, created_at
         )
         VALUES (
           $1,
           $2,
-          (SELECT id FROM enterprise_users WHERE tenant_id = $2 AND external_key = $3 AND deleted_at IS NULL LIMIT 1),
-          $4, $5, $6, $7, $8::inet, $9, $10, $11, $12, $13
+          $3,
+          (SELECT id FROM enterprise_users WHERE tenant_id = $2 AND external_key = $4 AND deleted_at IS NULL LIMIT 1),
+          $5, $6, $7, $8, $9::inet, $10, $11, $12, $13, $14
         )
         ON CONFLICT (id) DO NOTHING
       `,
       [
         auditUuid(entry.id),
-        entry.tenantId ? tenantUuid(entry.tenantId) : tenantId,
+        tenantId,
+        entry.id,
         entry.actorId,
         entry.requestId ?? null,
         entry.action,
@@ -707,21 +733,39 @@ async function syncAuditLog(
   }
 }
 
-export async function mirrorEnterpriseIdentityStateToPostgres(
+async function mirrorEnterpriseIdentityStateToPostgresWithClient(
+  client: PoolClient,
   snapshot: EnterpriseSnapshot,
   auditLog: AuditLogEntry[]
 ): Promise<void> {
-  await withPostgresTransaction(async (client) => {
-    const tenantId = await resolveTenantId(client, snapshot.tenant.id);
-    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
+  const tenantId = await resolveTenantId(client, snapshot.tenant.id);
+  await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
 
-    await syncOrganizationUnits(client, tenantId, snapshot.organizationUnits);
-    await syncUsersAndRoles(client, tenantId, snapshot);
-    await syncClassrooms(client, tenantId, snapshot.classrooms);
-    await syncSessions(client, tenantId, snapshot.sessions);
-    await syncInvitations(client, tenantId, snapshot.invitations);
-    await syncAccessReviews(client, tenantId, snapshot.accessReviews);
-    await syncAuditLog(client, tenantId, auditLog);
+  await syncOrganizationUnits(client, tenantId, snapshot.organizationUnits);
+  await syncUsersAndRoles(client, tenantId, snapshot);
+  await syncClassrooms(client, tenantId, snapshot.classrooms);
+  await syncSessions(client, tenantId, snapshot.sessions);
+  await syncInvitations(client, tenantId, snapshot.invitations);
+  await syncAccessReviews(client, tenantId, snapshot.accessReviews);
+  await syncAuditLog(client, tenantId, auditLog);
+}
+
+export async function mirrorEnterpriseIdentityStateToPostgres(
+  snapshot: EnterpriseSnapshot,
+  auditLog: AuditLogEntry[],
+  client?: PoolClient
+): Promise<void> {
+  if (client) {
+    await mirrorEnterpriseIdentityStateToPostgresWithClient(client, snapshot, auditLog);
+    return;
+  }
+
+  await withPostgresTransaction(async (transactionClient) => {
+    await mirrorEnterpriseIdentityStateToPostgresWithClient(
+      transactionClient,
+      snapshot,
+      auditLog
+    );
   }, getPostgresPool());
 }
 
@@ -732,9 +776,15 @@ export async function maybeMirrorEnterpriseIdentitySnapshotToPostgres(
     return snapshot;
   }
 
-  const state = await loadState({ bypassCache: true });
-  await mirrorEnterpriseIdentityStateToPostgres(snapshot, state.auditLog);
-  return snapshot;
+  return withEnterprisePostgresMirrorDivergenceGuard({
+    scope: "identity",
+    snapshot,
+    operation: async () => {
+      const state = await loadState({ bypassCache: true });
+      await mirrorEnterpriseIdentityStateToPostgres(snapshot, state.auditLog);
+      return snapshot;
+    }
+  });
 }
 
 export async function maybeMirrorEnterpriseIdentityResultToPostgres<

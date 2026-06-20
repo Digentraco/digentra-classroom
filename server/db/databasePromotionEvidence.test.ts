@@ -1,8 +1,11 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import {
+  buildBackupArtifactIntegrityEvidence,
+  buildBackupRestoreArtifactLinkEvidence,
   buildGeneratedReportGateEvidence,
   buildPromotionEvidenceHistoryArtifact,
   buildPromotionEvidenceProvenance,
@@ -313,6 +316,351 @@ describe("database promotion generated report gate guard", () => {
     ).toMatchObject({
       status: "valid",
       totalItems: 2
+    });
+  });
+
+  it("accepts explicitly allow-listed optional skipped production checks", () => {
+    expect(
+      buildGeneratedReportGateEvidence(
+        {
+          ok: true,
+          results: [
+            { name: "postgres-live-env", status: "passed" },
+            {
+              name: "npm-audit",
+              required: false,
+              status: "skipped"
+            }
+          ],
+          summary: {
+            failedRequired: 0,
+            passed: 1,
+            skipped: 1,
+            total: 2
+          }
+        },
+        {
+          allowedSkippedItemNames: ["npm-audit"],
+          requiredPassedNames: ["postgres-live-env"],
+          requiredSummaryFields: ["failedRequired", "passed", "skipped", "total"]
+        }
+      )
+    ).toMatchObject({
+      status: "valid",
+      totalItems: 2
+    });
+  });
+
+  it("rejects optional skipped production checks without an explicit allow-list", () => {
+    expect(
+      buildGeneratedReportGateEvidence(
+        {
+          ok: true,
+          results: [
+            { name: "postgres-live-env", status: "passed" },
+            {
+              name: "npm-audit",
+              required: false,
+              status: "skipped"
+            }
+          ],
+          summary: {
+            failedRequired: 0,
+            passed: 1,
+            skipped: 1,
+            total: 2
+          }
+        },
+        {
+          requiredPassedNames: ["postgres-live-env"],
+          requiredSummaryFields: ["failedRequired", "passed", "skipped", "total"]
+        }
+      )
+    ).toMatchObject({
+      failedItems: [
+        {
+          name: "npm-audit",
+          required: false,
+          status: "skipped"
+        }
+      ],
+      status: "failed-report-items"
+    });
+  });
+
+  it("rejects required skipped production checks even when their name is allow-listed", () => {
+    expect(
+      buildGeneratedReportGateEvidence(
+        {
+          ok: true,
+          results: [
+            { name: "postgres-live-env", status: "passed" },
+            {
+              name: "enterprise-db-live",
+              required: true,
+              status: "skipped"
+            }
+          ],
+          summary: {
+            failedRequired: 1,
+            passed: 1,
+            skipped: 1,
+            total: 2
+          }
+        },
+        {
+          allowedSkippedItemNames: ["enterprise-db-live"],
+          requiredPassedNames: ["postgres-live-env", "enterprise-db-live"],
+          requiredSummaryFields: ["failedRequired", "passed", "skipped", "total"]
+        }
+      )
+    ).toMatchObject({
+      failedItems: [
+        {
+          name: "enterprise-db-live",
+          required: true,
+          status: "skipped"
+        }
+      ],
+      missingRequiredPassedNames: ["enterprise-db-live"],
+      status: "failed-report-items"
+    });
+  });
+
+  it("accepts final production reports while ignoring the passed self-reference item", () => {
+    expect(
+      buildGeneratedReportGateEvidence(
+        {
+          ok: true,
+          results: [
+            { name: "postgres-live-env", status: "passed" },
+            { name: "npm-audit", status: "passed" },
+            { name: "enterprise-database-promotion-evidence", status: "passed" }
+          ],
+          summary: {
+            failedRequired: 0,
+            passed: 3,
+            skipped: 0,
+            total: 3
+          }
+        },
+        {
+          ignoredItemNames: ["enterprise-database-promotion-evidence"],
+          requiredPassedNames: ["postgres-live-env"],
+          requiredSummaryFields: ["failedRequired", "passed", "skipped", "total"]
+        }
+      )
+    ).toMatchObject({
+      ignoredItemNames: ["enterprise-database-promotion-evidence"],
+      status: "valid",
+      totalItems: 2
+    });
+  });
+});
+
+function backupRestoreLinkFixture() {
+  const backupManifestPath = "work/database-backups/backup.manifest.json";
+  const encryptedPath = "work/database-backups/backup.dump.enc";
+  const restoreReportPath = "work/database-restore-drills/restore.manifest.json";
+  const encryptedSha = "c".repeat(64);
+  const restoreSha = "d".repeat(64);
+  const backupId = `db_backup_${encryptedSha.slice(0, 16)}`;
+  const restoreId = "db_restore_1111222233334444";
+
+  return {
+    backupManifest: {
+      backupPolicy: "managed-postgres-pitr-plus-daily-logical-backup",
+      createdAt: "2026-06-18T10:00:00.000Z",
+      files: {
+        encryptedDump: {
+          byteSize: 128,
+          encryption: { algorithm: "aes-256-gcm" },
+          path: encryptedPath,
+          sha256: encryptedSha
+        }
+      },
+      pitrEnabled: true,
+      retentionDays: 35,
+      restoreDrillCadenceDays: 30,
+      rpoMinutes: 15,
+      rtoMinutes: 30,
+      walArchiveEnabled: true
+    },
+    databaseOperationsArchive: {
+      backup: {
+        checksum: `sha256:${encryptedSha}`,
+        encrypted: true,
+        id: backupId,
+        status: "completed"
+      },
+      backupManifestPath,
+      restoreDrill: {
+        backupRunId: backupId,
+        id: restoreId,
+        status: "passed"
+      },
+      restoreReportPath,
+      writes: [
+        { externalKey: backupId, recordType: "continuity_backup" },
+        { externalKey: restoreId, recordType: "restore_drill" }
+      ]
+    },
+    restoreReport: {
+      backup: {
+        byteSize: 128,
+        encryptedPath,
+        encryptedSource: true,
+        manifestPath: backupManifestPath,
+        sha256: restoreSha,
+        source: "manifest-encrypted-dump",
+        temporaryPlaintextDeleted: true
+      },
+      database: {
+        created: true,
+        dropped: true
+      },
+      failures: [],
+      ok: true
+    }
+  };
+}
+
+describe("database promotion backup restore artifact link guard", () => {
+  it("marks linked backup manifest, restore report, and archive evidence valid", () => {
+    expect(
+      buildBackupRestoreArtifactLinkEvidence(backupRestoreLinkFixture())
+    ).toMatchObject({
+      backupManifestPath: "work/database-backups/backup.manifest.json",
+      encryptedDumpPath: "work/database-backups/backup.dump.enc",
+      issues: [],
+      restoreBackupEncryptedPath: "work/database-backups/backup.dump.enc",
+      restoreBackupManifestPath: "work/database-backups/backup.manifest.json",
+      restoreReportPath: "work/database-restore-drills/restore.manifest.json",
+      status: "valid"
+    });
+  });
+
+  it("rejects manipulated restore evidence that no longer points to the backup manifest", () => {
+    const fixture = backupRestoreLinkFixture();
+
+    expect(
+      buildBackupRestoreArtifactLinkEvidence({
+        ...fixture,
+        restoreReport: {
+          ...fixture.restoreReport,
+          backup: {
+            ...fixture.restoreReport.backup,
+            manifestPath: "work/database-backups/other.manifest.json",
+            path: "work/database-backups/plaintext.dump"
+          }
+        }
+      })
+    ).toMatchObject({
+      issues: expect.arrayContaining([
+        "restore-backup-manifest-path-mismatch",
+        "restore-report-exposes-plaintext-backup-path"
+      ]),
+      status: "invalid"
+    });
+  });
+});
+
+describe("database promotion encrypted backup artifact integrity guard", () => {
+  async function withEncryptedBackupArtifact(
+    contents: string,
+    callback: (input: {
+      manifest: {
+        files: {
+          encryptedDump: {
+            byteSize: number;
+            path: string;
+            sha256: string;
+          };
+        };
+      };
+      tempRoot: string;
+    }) => Promise<void>
+  ) {
+    const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "promotion-artifact-"));
+    const artifactRelativePath = "work/database-backups/backup.dump.enc";
+    const artifactPath = path.join(tempRoot, artifactRelativePath);
+
+    await fs.mkdir(path.dirname(artifactPath), { recursive: true });
+    await fs.writeFile(artifactPath, contents, "utf8");
+
+    try {
+      await callback({
+        manifest: {
+          files: {
+            encryptedDump: {
+              byteSize: Buffer.byteLength(contents),
+              path: artifactRelativePath,
+              sha256: createHash("sha256").update(contents).digest("hex")
+            }
+          }
+        },
+        tempRoot
+      });
+    } finally {
+      await fs.rm(tempRoot, { force: true, recursive: true });
+    }
+  }
+
+  it("marks encrypted backup artifacts valid only when the file exists and matches the manifest", async () => {
+    await withEncryptedBackupArtifact("encrypted-backup-fixture", async ({ manifest, tempRoot }) => {
+      await expect(
+        buildBackupArtifactIntegrityEvidence(
+          { backupManifest: manifest },
+          { rootDir: tempRoot }
+        )
+      ).resolves.toMatchObject({
+        artifact: {
+          byteSize: Buffer.byteLength("encrypted-backup-fixture"),
+          sha256: `sha256:${manifest.files.encryptedDump.sha256}`
+        },
+        issues: [],
+        path: "work/database-backups/backup.dump.enc",
+        status: "valid"
+      });
+    });
+  });
+
+  it("rejects missing encrypted backup artifacts", async () => {
+    await withEncryptedBackupArtifact("encrypted-backup-fixture", async ({ manifest, tempRoot }) => {
+      await fs.rm(path.join(tempRoot, manifest.files.encryptedDump.path));
+
+      await expect(
+        buildBackupArtifactIntegrityEvidence(
+          { backupManifest: manifest },
+          { rootDir: tempRoot }
+        )
+      ).resolves.toMatchObject({
+        issues: expect.arrayContaining(["encrypted-backup-artifact-missing"]),
+        status: "invalid"
+      });
+    });
+  });
+
+  it("rejects encrypted backup artifacts whose bytes no longer match the manifest", async () => {
+    await withEncryptedBackupArtifact("encrypted-backup-fixture", async ({ manifest, tempRoot }) => {
+      await fs.writeFile(
+        path.join(tempRoot, manifest.files.encryptedDump.path),
+        "tampered-backup-fixture",
+        "utf8"
+      );
+
+      await expect(
+        buildBackupArtifactIntegrityEvidence(
+          { backupManifest: manifest },
+          { rootDir: tempRoot }
+        )
+      ).resolves.toMatchObject({
+        issues: expect.arrayContaining([
+          "encrypted-backup-artifact-byte-size-mismatch",
+          "encrypted-backup-artifact-sha256-mismatch"
+        ]),
+        status: "invalid"
+      });
     });
   });
 });

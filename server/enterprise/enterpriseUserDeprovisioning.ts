@@ -10,6 +10,11 @@ import type {
   TeacherSeat
 } from "../../src/features/enterprise/types";
 import { EnterpriseRepositoryError } from "./enterpriseErrors";
+import { validateDeprovisionEnterpriseUserInput } from "./enterpriseIdentityAccessValidation";
+import {
+  isEnterpriseProductionRuntime,
+  shouldUsePostgresEnterpriseState
+} from "./enterpriseRuntimeBackend";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
 
 interface DeprovisionActor {
@@ -53,9 +58,57 @@ export interface EnterpriseUserDeprovisioningWorkflowDependencies<
   ) => AuditLogEntry;
   loadState: () => Promise<EnterpriseStateFile>;
   now?: () => string;
+  persistEnterpriseUserDeprovisioningToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
   updateState: (
     mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
   ) => Promise<EnterpriseStateFile>;
+}
+
+function shouldUsePostgresAuthoritativeDeprovisioningPersistence(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+function assertEnterpriseUserDeprovisioningPersistenceAuthority(input: {
+  baseSnapshot?: EnterpriseSnapshot;
+  persistEnterpriseUserDeprovisioningToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
+}): boolean {
+  if (!shouldUsePostgresAuthoritativeDeprovisioningPersistence()) {
+    return false;
+  }
+
+  if (!input.baseSnapshot) {
+    throw new EnterpriseRepositoryError(
+      503,
+      "PostgreSQL-authoritative user deprovisioning requires a PostgreSQL-backed base snapshot."
+    );
+  }
+
+  if (!input.persistEnterpriseUserDeprovisioningToPostgres) {
+    throw new EnterpriseRepositoryError(
+      503,
+      "PostgreSQL-authoritative user deprovisioning persistence is required before deprovisioning enterprise users in production."
+    );
+  }
+
+  return true;
+}
+
+function assertEnterpriseUserDeprovisioningSnapshotTenantScoped<Actor extends DeprovisionActor>(
+  actor: Actor,
+  snapshot: EnterpriseSnapshot
+): void {
+  if (snapshot.tenant.id !== actor.tenantId) {
+    throw new EnterpriseRepositoryError(
+      403,
+      "User deprovisioning snapshot is not scoped to the actor tenant."
+    );
+  }
 }
 
 export function prepareEnterpriseUserDeprovisioning(input: {
@@ -248,6 +301,42 @@ export function sessionRevokedByDeprovisioningAuditMetadata(input: {
   };
 }
 
+function buildEnterpriseUserDeprovisioningAuditEntries<Actor extends DeprovisionActor>(
+  input: {
+    actor: Actor;
+    activeSessions: EnterpriseSnapshot["sessions"];
+    createAuditLogEntry: EnterpriseUserDeprovisioningWorkflowDependencies<Actor>["createAuditLogEntry"];
+    preparation: EnterpriseUserDeprovisioningPreparation;
+  }
+): AuditLogEntry[] {
+  const auditAction =
+    input.preparation.target.userType === "teacher"
+      ? "teacher.deprovisioned"
+      : "student.deprovisioned";
+
+  return [
+    input.createAuditLogEntry(
+      input.actor,
+      auditAction,
+      input.preparation.target.userType,
+      input.preparation.target.userId,
+      deprovisionedAuditMetadata(input.preparation)
+    ),
+    ...input.activeSessions.map((session) =>
+      input.createAuditLogEntry(
+        input.actor,
+        "session.revoked",
+        "session",
+        session.id,
+        sessionRevokedByDeprovisioningAuditMetadata({
+          session,
+          userId: input.preparation.target.userId
+        })
+      )
+    )
+  ];
+}
+
 export async function runEnterpriseUserDeprovisioningWorkflow<
   Actor extends DeprovisionActor
 >(input: {
@@ -256,17 +345,70 @@ export async function runEnterpriseUserDeprovisioningWorkflow<
   dependencies: EnterpriseUserDeprovisioningWorkflowDependencies<Actor>;
   request: DeprovisionEnterpriseUserInput;
 }): Promise<DeprovisionEnterpriseUserResult> {
+  const request = validateDeprovisionEnterpriseUserInput(input.request);
   const now = input.dependencies.now?.() ?? new Date().toISOString();
-  const currentState = await input.dependencies.loadState();
-  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  if (input.baseSnapshot) {
+    assertEnterpriseUserDeprovisioningSnapshotTenantScoped(
+      input.actor,
+      input.baseSnapshot
+    );
+  }
+  const usePostgresAuthoritativePersistence =
+    assertEnterpriseUserDeprovisioningPersistenceAuthority({
+      baseSnapshot: input.baseSnapshot,
+      persistEnterpriseUserDeprovisioningToPostgres:
+        input.dependencies.persistEnterpriseUserDeprovisioningToPostgres
+    });
+  const currentState = usePostgresAuthoritativePersistence
+    ? undefined
+    : await input.dependencies.loadState();
+  const baselineSnapshot = input.baseSnapshot ?? currentState!.snapshot;
+  assertEnterpriseUserDeprovisioningSnapshotTenantScoped(input.actor, baselineSnapshot);
   const initialPreparation = prepareEnterpriseUserDeprovisioning({
     actor: input.actor,
-    mutation: input.request,
+    mutation: request,
     now,
     snapshot: baselineSnapshot
   });
 
-  input.dependencies.assertTenantScoped(input.actor, initialPreparation.targetTenantId);
+  input.dependencies.assertTenantScoped(
+    input.actor,
+    initialPreparation.targetTenantId ?? baselineSnapshot.tenant.id
+  );
+  if (usePostgresAuthoritativePersistence) {
+    const activeSessions = baselineSnapshot.sessions.filter(
+      (session) =>
+        session.userId === initialPreparation.target.userId && session.status === "active"
+    );
+    const patchedSnapshot = applyEnterpriseUserDeprovisioning(
+      baselineSnapshot,
+      initialPreparation,
+      input.actor
+    );
+    assertEnterpriseUserDeprovisioningSnapshotTenantScoped(input.actor, patchedSnapshot);
+
+    const persistedSnapshot =
+      await input.dependencies.persistEnterpriseUserDeprovisioningToPostgres!({
+        auditLog: buildEnterpriseUserDeprovisioningAuditEntries({
+          actor: input.actor,
+          activeSessions,
+          createAuditLogEntry: input.dependencies.createAuditLogEntry,
+          preparation: initialPreparation
+        }),
+        snapshot: patchedSnapshot
+      });
+    assertEnterpriseUserDeprovisioningSnapshotTenantScoped(input.actor, persistedSnapshot);
+
+    return {
+      snapshot: persistedSnapshot,
+      userId: initialPreparation.target.userId,
+      userType: initialPreparation.target.userType,
+      revokedSessionIds: initialPreparation.revokedSessionIds,
+      affectedAssignmentIds: initialPreparation.affectedAssignmentIds,
+      notificationId: initialPreparation.notification.id
+    };
+  }
+
   let appliedPreparation = initialPreparation;
   const state = await input.dependencies.updateState((stateToUpdate) => {
     const liveSnapshot = input.baseSnapshot
@@ -282,9 +424,10 @@ export async function runEnterpriseUserDeprovisioningWorkflow<
           user: input.baseSnapshot.user
         }
       : stateToUpdate.snapshot;
+    assertEnterpriseUserDeprovisioningSnapshotTenantScoped(input.actor, liveSnapshot);
     const livePreparation = prepareEnterpriseUserDeprovisioning({
       actor: input.actor,
-      mutation: input.request,
+      mutation: request,
       now,
       snapshot: liveSnapshot
     });
@@ -292,12 +435,11 @@ export async function runEnterpriseUserDeprovisioningWorkflow<
       (session) =>
         session.userId === livePreparation.target.userId && session.status === "active"
     );
-    const auditAction =
-      livePreparation.target.userType === "teacher"
-        ? "teacher.deprovisioned"
-        : "student.deprovisioned";
 
-    input.dependencies.assertTenantScoped(input.actor, livePreparation.targetTenantId);
+    input.dependencies.assertTenantScoped(
+      input.actor,
+      livePreparation.targetTenantId ?? liveSnapshot.tenant.id
+    );
     appliedPreparation = livePreparation;
 
     return {
@@ -308,25 +450,12 @@ export async function runEnterpriseUserDeprovisioningWorkflow<
         input.actor
       ),
       auditLog: [
-        input.dependencies.createAuditLogEntry(
-          input.actor,
-          auditAction,
-          livePreparation.target.userType,
-          livePreparation.target.userId,
-          deprovisionedAuditMetadata(livePreparation)
-        ),
-        ...activeSessions.map((session) =>
-          input.dependencies.createAuditLogEntry(
-            input.actor,
-            "session.revoked",
-            "session",
-            session.id,
-            sessionRevokedByDeprovisioningAuditMetadata({
-              session,
-              userId: livePreparation.target.userId
-            })
-          )
-        ),
+        ...buildEnterpriseUserDeprovisioningAuditEntries({
+          actor: input.actor,
+          activeSessions,
+          createAuditLogEntry: input.dependencies.createAuditLogEntry,
+          preparation: livePreparation
+        }),
         ...stateToUpdate.auditLog
       ]
     };

@@ -8,7 +8,15 @@ import type {
   UpdateCurriculumStandardInput
 } from "../../src/features/enterprise/types";
 import { EnterpriseRepositoryError } from "./enterpriseErrors";
+import {
+  isEnterpriseProductionRuntime,
+  shouldUsePostgresEnterpriseState
+} from "./enterpriseRuntimeBackend";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
+import {
+  validateCreateCurriculumStandardInput,
+  validateUpdateCurriculumStandardInput
+} from "./enterpriseOperationsValidation";
 
 export interface CurriculumStandardMutationActor {
   id: string;
@@ -28,9 +36,46 @@ export interface CurriculumStandardMutationWorkflowDependencies<
   ) => AuditLogEntry;
   curriculumStandardIdFactory?: () => string;
   loadState: () => Promise<EnterpriseStateFile>;
+  persistCurriculumStandardMutationToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
   updateState: (
     mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
   ) => Promise<EnterpriseStateFile>;
+}
+
+function shouldUsePostgresAuthoritativeCurriculumStandardPersistence(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+function assertCurriculumStandardPersistenceAuthority(input: {
+  baseSnapshot?: EnterpriseSnapshot;
+  operation: "create" | "update";
+  persistCurriculumStandardMutationToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
+}): boolean {
+  if (!shouldUsePostgresAuthoritativeCurriculumStandardPersistence()) {
+    return false;
+  }
+
+  if (!input.baseSnapshot) {
+    throw new EnterpriseRepositoryError(
+      503,
+      `PostgreSQL-authoritative curriculum standard ${input.operation} requires a PostgreSQL-backed base snapshot.`
+    );
+  }
+
+  if (!input.persistCurriculumStandardMutationToPostgres) {
+    throw new EnterpriseRepositoryError(
+      503,
+      `PostgreSQL-authoritative curriculum standard persistence is required before curriculum standard ${input.operation} in production.`
+    );
+  }
+
+  return true;
 }
 
 function defaultCurriculumStandardId(): string {
@@ -118,14 +163,60 @@ export async function runCurriculumStandardCreationWorkflow<
   dependencies: CurriculumStandardMutationWorkflowDependencies<Actor>;
   request: CreateCurriculumStandardInput;
 }): Promise<EnterpriseSnapshot> {
-  const currentState = await input.dependencies.loadState();
-  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
-  const code = normalizeCurriculumStandardCode(input.request.code);
+  const request = validateCreateCurriculumStandardInput(input.request);
+  if (input.baseSnapshot) {
+    input.dependencies.assertTenantScoped(input.actor, input.baseSnapshot.tenant.id);
+  }
+  const usePostgresAuthoritativePersistence =
+    assertCurriculumStandardPersistenceAuthority({
+      baseSnapshot: input.baseSnapshot,
+      operation: "create",
+      persistCurriculumStandardMutationToPostgres:
+        input.dependencies.persistCurriculumStandardMutationToPostgres
+    });
+  const currentState = usePostgresAuthoritativePersistence || input.baseSnapshot
+    ? undefined
+    : await input.dependencies.loadState();
+  const baselineSnapshot = input.baseSnapshot ?? currentState!.snapshot;
+  input.dependencies.assertTenantScoped(input.actor, baselineSnapshot.tenant.id);
+  const code = normalizeCurriculumStandardCode(request.code);
 
   assertCurriculumStandardCodeAvailable({
     code,
     snapshot: baselineSnapshot
   });
+
+  if (usePostgresAuthoritativePersistence) {
+    const standard = buildCurriculumStandard({
+      actorTenantId: input.actor.tenantId,
+      id:
+        input.dependencies.curriculumStandardIdFactory?.() ??
+        defaultCurriculumStandardId(),
+      request
+    });
+    const snapshot = {
+      ...baselineSnapshot,
+      curriculumStandards: [standard, ...baselineSnapshot.curriculumStandards]
+    };
+    input.dependencies.assertTenantScoped(input.actor, snapshot.tenant.id);
+
+    const persistedSnapshot =
+      await input.dependencies.persistCurriculumStandardMutationToPostgres!({
+        auditLog: [
+          input.dependencies.createAuditLogEntry(
+            input.actor,
+            "curriculum.standard.created",
+            "curriculum_standard",
+            standard.id,
+            curriculumStandardAuditMetadata(standard)
+          )
+        ],
+        snapshot
+      });
+    input.dependencies.assertTenantScoped(input.actor, persistedSnapshot.tenant.id);
+
+    return persistedSnapshot;
+  }
 
   const state = await input.dependencies.updateState((stateToUpdate) => {
     const liveSnapshot = input.baseSnapshot
@@ -145,7 +236,7 @@ export async function runCurriculumStandardCreationWorkflow<
       id:
         input.dependencies.curriculumStandardIdFactory?.() ??
         defaultCurriculumStandardId(),
-      request: input.request
+      request
     });
 
     return {
@@ -178,17 +269,62 @@ export async function runCurriculumStandardUpdateWorkflow<
   dependencies: CurriculumStandardMutationWorkflowDependencies<Actor>;
   request: UpdateCurriculumStandardInput;
 }): Promise<EnterpriseSnapshot> {
-  const currentState = await input.dependencies.loadState();
-  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
-  const existing = findCurriculumStandardOrThrow(baselineSnapshot, input.request.id);
-  const code = normalizeCurriculumStandardCode(input.request.code);
+  const request = validateUpdateCurriculumStandardInput(input.request);
+  if (input.baseSnapshot) {
+    input.dependencies.assertTenantScoped(input.actor, input.baseSnapshot.tenant.id);
+  }
+  const usePostgresAuthoritativePersistence =
+    assertCurriculumStandardPersistenceAuthority({
+      baseSnapshot: input.baseSnapshot,
+      operation: "update",
+      persistCurriculumStandardMutationToPostgres:
+        input.dependencies.persistCurriculumStandardMutationToPostgres
+    });
+  const currentState = usePostgresAuthoritativePersistence || input.baseSnapshot
+    ? undefined
+    : await input.dependencies.loadState();
+  const baselineSnapshot = input.baseSnapshot ?? currentState!.snapshot;
+  input.dependencies.assertTenantScoped(input.actor, baselineSnapshot.tenant.id);
+  const existing = findCurriculumStandardOrThrow(baselineSnapshot, request.id);
+  const code = normalizeCurriculumStandardCode(request.code);
 
   input.dependencies.assertTenantScoped(input.actor, existing.tenantId);
   assertCurriculumStandardCodeAvailable({
     code,
-    excludingId: input.request.id,
+    excludingId: request.id,
     snapshot: baselineSnapshot
   });
+
+  if (usePostgresAuthoritativePersistence) {
+    const updated = applyCurriculumStandardUpdate({
+      existing,
+      request
+    });
+    const snapshot = {
+      ...baselineSnapshot,
+      curriculumStandards: baselineSnapshot.curriculumStandards.map((standard) =>
+        standard.id === request.id ? updated : standard
+      )
+    };
+    input.dependencies.assertTenantScoped(input.actor, snapshot.tenant.id);
+
+    const persistedSnapshot =
+      await input.dependencies.persistCurriculumStandardMutationToPostgres!({
+        auditLog: [
+          input.dependencies.createAuditLogEntry(
+            input.actor,
+            "curriculum.standard.updated",
+            "curriculum_standard",
+            updated.id,
+            curriculumStandardAuditMetadata(updated)
+          )
+        ],
+        snapshot
+      });
+    input.dependencies.assertTenantScoped(input.actor, persistedSnapshot.tenant.id);
+
+    return persistedSnapshot;
+  }
 
   const state = await input.dependencies.updateState((stateToUpdate) => {
     const liveSnapshot = input.baseSnapshot
@@ -199,19 +335,19 @@ export async function runCurriculumStandardUpdateWorkflow<
       : stateToUpdate.snapshot;
     const liveExisting = findCurriculumStandardOrThrow(
       liveSnapshot,
-      input.request.id
+      request.id
     );
 
     input.dependencies.assertTenantScoped(input.actor, liveExisting.tenantId);
     assertCurriculumStandardCodeAvailable({
       code,
-      excludingId: input.request.id,
+      excludingId: request.id,
       snapshot: liveSnapshot
     });
 
     const updated = applyCurriculumStandardUpdate({
       existing: liveExisting,
-      request: input.request
+      request
     });
 
     return {
@@ -219,7 +355,7 @@ export async function runCurriculumStandardUpdateWorkflow<
       snapshot: {
         ...liveSnapshot,
         curriculumStandards: liveSnapshot.curriculumStandards.map((standard) =>
-          standard.id === input.request.id ? updated : standard
+          standard.id === request.id ? updated : standard
         )
       },
       auditLog: [

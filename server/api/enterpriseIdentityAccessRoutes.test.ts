@@ -1,5 +1,6 @@
+import { createSign, generateKeyPairSync } from "crypto";
 import type { Express, Request, Response } from "express";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   getEnterpriseSnapshot,
   updateRolePermissions,
@@ -7,6 +8,7 @@ import {
   upsertIdentityProviderDirectorySyncJob
 } from "../enterprise/enterpriseRepository";
 import { getEnterpriseActorWithPermission } from "../enterprise/authorization";
+import { enterpriseSessionTokenCookieName } from "../enterprise/enterpriseSessionCookies";
 import { registerEnterpriseIdentityAccessRoutes } from "./enterpriseIdentityAccessRoutes";
 
 const repositoryMocks = vi.hoisted(() => ({
@@ -32,9 +34,34 @@ const repositoryMocks = vi.hoisted(() => ({
 }));
 
 const authMocks = vi.hoisted(() => ({
+  AuthorizationError: class AuthorizationError extends Error {
+    constructor(
+      public readonly status: number,
+      message: string
+    ) {
+      super(message);
+      this.name = "AuthorizationError";
+    }
+  },
   getEnterpriseActorWithPermission: vi.fn(),
   getEnterpriseRequestContext: vi.fn()
 }));
+
+const originalSsoJwtEnv = {
+  ENTERPRISE_SSO_JWT_ALLOWED_ALGORITHMS: process.env.ENTERPRISE_SSO_JWT_ALLOWED_ALGORITHMS,
+  ENTERPRISE_SSO_JWT_AUDIENCE: process.env.ENTERPRISE_SSO_JWT_AUDIENCE,
+  ENTERPRISE_SSO_JWT_ISSUER: process.env.ENTERPRISE_SSO_JWT_ISSUER,
+  ENTERPRISE_SSO_JWT_PUBLIC_KEY: process.env.ENTERPRISE_SSO_JWT_PUBLIC_KEY,
+  ENTERPRISE_SSO_JWT_TENANT_CLAIM: process.env.ENTERPRISE_SSO_JWT_TENANT_CLAIM,
+  REQUIRE_ENTERPRISE_SSO_JWT: process.env.REQUIRE_ENTERPRISE_SSO_JWT,
+  REQUIRE_ENTERPRISE_SSO_JWT_TENANT_CLAIM:
+    process.env.REQUIRE_ENTERPRISE_SSO_JWT_TENANT_CLAIM
+};
+
+const ssoJwtKeyPair = generateKeyPairSync("rsa", { modulusLength: 2048 });
+const ssoJwtPublicKeyPem = ssoJwtKeyPair.publicKey
+  .export({ format: "pem", type: "spki" })
+  .toString();
 
 vi.mock("../enterprise/enterpriseRepository", () => repositoryMocks);
 vi.mock("../enterprise/authorization", () => authMocks);
@@ -78,11 +105,75 @@ function registeredHandlers() {
   };
 }
 
-function createMockRequest(body: unknown = {}, params: Request["params"] = {}) {
+function restoreEnvValue(key: keyof typeof originalSsoJwtEnv): void {
+  const value = originalSsoJwtEnv[key];
+
+  if (value === undefined) {
+    delete process.env[key];
+    return;
+  }
+
+  process.env[key] = value;
+}
+
+function base64UrlJson(value: unknown): string {
+  return Buffer.from(JSON.stringify(value), "utf8").toString("base64url");
+}
+
+function signSsoJwt(payloadOverrides: Record<string, unknown> = {}): string {
+  const now = Math.floor(Date.now() / 1000);
+  const header = base64UrlJson({ alg: "RS256", kid: "route-key", typ: "JWT" });
+  const payload = base64UrlJson({
+    aud: "digentra-classroom-api",
+    digentra_tenant_id: "tenant_northview",
+    email: "teacher.verified@school.example",
+    exp: now + 300,
+    groups: ["teachers"],
+    iat: now,
+    iss: "https://idp.school.example",
+    name: "Verified Teacher",
+    role: "teacher",
+    sub: "route-subject-unit",
+    ...payloadOverrides
+  });
+  const signingInput = `${header}.${payload}`;
+  const signature = createSign("RSA-SHA256")
+    .update(signingInput)
+    .sign(ssoJwtKeyPair.privateKey)
+    .toString("base64url");
+
+  return `${signingInput}.${signature}`;
+}
+
+function configureSsoJwtEnv(): void {
+  process.env.REQUIRE_ENTERPRISE_SSO_JWT = "true";
+  process.env.REQUIRE_ENTERPRISE_SSO_JWT_TENANT_CLAIM = "true";
+  process.env.ENTERPRISE_SSO_JWT_ALLOWED_ALGORITHMS = "RS256";
+  process.env.ENTERPRISE_SSO_JWT_AUDIENCE = "digentra-classroom-api";
+  process.env.ENTERPRISE_SSO_JWT_ISSUER = "https://idp.school.example";
+  process.env.ENTERPRISE_SSO_JWT_PUBLIC_KEY = ssoJwtPublicKeyPem;
+  process.env.ENTERPRISE_SSO_JWT_TENANT_CLAIM = "digentra_tenant_id";
+}
+
+function createMockRequest(
+  body: unknown = {},
+  params: Request["params"] = {},
+  headers: Record<string, string> = {}
+) {
+  const normalizedHeaders = Object.fromEntries(
+    Object.entries(headers).map(([key, value]) => [key.toLowerCase(), value])
+  );
+
   return {
     body,
     header(name: string) {
-      return name.toLowerCase() === "x-digentra-request-id" ? "req_identity" : undefined;
+      const normalizedName = name.toLowerCase();
+
+      if (normalizedName === "x-digentra-request-id") {
+        return "req_identity";
+      }
+
+      return normalizedHeaders[normalizedName];
     },
     params
   } as unknown as Request;
@@ -90,16 +181,24 @@ function createMockRequest(body: unknown = {}, params: Request["params"] = {}) {
 
 function createMockResponse(request: Request) {
   let response: Response;
+  const headers = new Map<string, number | string | readonly string[]>();
   const json = vi.fn((_payload: unknown) => response);
+  const getHeader = vi.fn((name: string) => headers.get(name));
+  const setHeader = vi.fn((name: string, value: number | string | readonly string[]) => {
+    headers.set(name, value);
+    return response;
+  });
   const status = vi.fn((_statusCode: number) => response);
 
   response = {
+    getHeader,
     json,
     req: request,
+    setHeader,
     status
   } as unknown as Response;
 
-  return { json, response, status };
+  return { getHeader, headers, json, response, setHeader, status };
 }
 
 describe("enterprise identity access routes", () => {
@@ -116,14 +215,265 @@ describe("enterprise identity access routes", () => {
     tenantId: "tenant_northview"
   };
 
+  function idpJobWithSecretMaterial() {
+    return {
+      adapter: "okta_scim",
+      deprovisionMissingUsers: true,
+      enabled: true,
+      frequency: "daily",
+      id: "idp_job_secret_route",
+      mode: "apply",
+      providerName: "Okta",
+      sampleUsers: [],
+      status: "scheduled",
+      tenantId: "tenant_northview",
+      updatedAt: "2026-06-19T12:00:00.000Z",
+      webhookEnabled: true,
+      webhookSecret: "raw-route-webhook-secret",
+      webhookSecretConfigured: true,
+      webhookSecretHash: "sha256:raw-route-webhook-secret",
+      webhookSecretPreview: "raw-...cret"
+    };
+  }
+
+  function snapshotWithIdpSecretMaterial() {
+    return {
+      ...snapshot,
+      idpDirectorySyncJobs: [idpJobWithSecretMaterial()]
+    };
+  }
+
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(getEnterpriseSnapshot).mockResolvedValue(snapshot as never);
     vi.mocked(getEnterpriseActorWithPermission).mockReturnValue(actor as never);
+    vi.mocked(authMocks.getEnterpriseRequestContext).mockReturnValue({
+      requestId: "req_identity",
+      tenantId: "tenant_northview"
+    });
+  });
+
+  afterEach(() => {
+    for (const key of Object.keys(originalSsoJwtEnv) as (keyof typeof originalSsoJwtEnv)[]) {
+      restoreEnvValue(key);
+    }
+  });
+
+  it("rejects unknown demo-session fields before repository mutation", async () => {
+    const handlers = registeredHandlers();
+    const request = createMockRequest({
+      deviceName: "Teacher Browser",
+      role: "owner",
+      userId: "user_001"
+    });
+    const { json, response, status } = createMockResponse(request);
+
+    await handlers.post("/api/enterprise/auth/demo-session")(request, response);
+
+    expect(status).toHaveBeenCalledWith(400);
+    expect(repositoryMocks.createEnterpriseDemoSession).not.toHaveBeenCalled();
+    expect(json).toHaveBeenCalledWith(
+      expect.objectContaining({
+        success: false,
+        errorInfo: expect.objectContaining({
+          code: "validation_error",
+          status: 400
+        })
+      })
+    );
+  });
+
+  it("rejects oversized SSO claim payloads before repository mutation", async () => {
+    const handlers = registeredHandlers();
+    const claims = Object.fromEntries(
+      Array.from({ length: 51 }, (_, index) => [`claim_${index}`, `value_${index}`])
+    );
+    const request = createMockRequest({
+      claims,
+      deviceName: "SSO Browser",
+      email: "teacher@school.example"
+    });
+    const { json, response, status } = createMockResponse(request);
+
+    await handlers.post("/api/enterprise/auth/sso-session")(request, response);
+
+    expect(status).toHaveBeenCalledWith(400);
+    expect(repositoryMocks.createEnterpriseSsoSession).not.toHaveBeenCalled();
+    expect(json).toHaveBeenCalledWith(
+      expect.objectContaining({
+        success: false,
+        errorInfo: expect.objectContaining({
+          code: "validation_error",
+          status: 400
+        })
+      })
+    );
+  });
+
+  it("requires verified SSO JWT proof before creating strict SSO sessions", async () => {
+    configureSsoJwtEnv();
+    const handlers = registeredHandlers();
+    const request = createMockRequest({
+      claims: { role: "teacher" },
+      deviceName: "SSO Browser",
+      email: "teacher@school.example"
+    });
+    const { json, response, status } = createMockResponse(request);
+
+    await handlers.post("/api/enterprise/auth/sso-session")(request, response);
+
+    expect(status).toHaveBeenCalledWith(401);
+    expect(repositoryMocks.createEnterpriseSsoSession).not.toHaveBeenCalled();
+    expect(json).toHaveBeenCalledWith(
+      expect.objectContaining({
+        success: false,
+        errorInfo: expect.objectContaining({
+          code: "unauthorized",
+          status: 401
+        })
+      })
+    );
+  });
+
+  it("passes verified SSO JWT claims into SSO session creation instead of spoofable body identity", async () => {
+    configureSsoJwtEnv();
+    repositoryMocks.createEnterpriseSsoSession.mockResolvedValue({
+      session: {
+        expiresAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+        id: "session_sso_route"
+      },
+      sessionToken: "token_sso_route",
+      snapshot
+    });
+    const handlers = registeredHandlers();
+    const request = createMockRequest({
+      claims: {
+        role: "owner"
+      },
+      deviceName: "SSO Browser",
+      email: "attacker@school.example",
+      idToken: signSsoJwt(),
+      name: "Attacker"
+    });
+    const { response, status } = createMockResponse(request);
+
+    await handlers.post("/api/enterprise/auth/sso-session")(request, response);
+
+    expect(status).toHaveBeenCalledWith(201);
+    expect(repositoryMocks.createEnterpriseSsoSession).toHaveBeenCalledWith(
+      expect.objectContaining({
+        claims: expect.objectContaining({
+          digentra_tenant_id: "tenant_northview",
+          groups: ["teachers"],
+          role: "teacher",
+          sub: "route-subject-unit"
+        }),
+        deviceName: "SSO Browser",
+        email: "teacher.verified@school.example",
+        name: "Verified Teacher"
+      }),
+      expect.objectContaining({
+        requestId: "req_identity",
+        tenantId: "tenant_northview"
+      }),
+      snapshot
+    );
+    expect(repositoryMocks.createEnterpriseSsoSession.mock.calls[0]?.[0].email).not.toBe(
+      "attacker@school.example"
+    );
+    expect(repositoryMocks.createEnterpriseSsoSession.mock.calls[0]?.[0].claims.role).not.toBe(
+      "owner"
+    );
+  });
+
+  it("sets an HttpOnly secure enterprise session cookie on SSO session creation", async () => {
+    repositoryMocks.createEnterpriseSsoSession.mockResolvedValue({
+      session: {
+        expiresAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+        id: "session_cookie_route"
+      },
+      sessionToken: "dst1.cookie-session-token",
+      snapshot
+    });
+    const handlers = registeredHandlers();
+    const request = createMockRequest({
+      claims: {
+        group: "teachers"
+      },
+      deviceName: "Managed teacher browser",
+      email: "teacher@school.example"
+    });
+    const { headers, response, status } = createMockResponse(request);
+
+    await handlers.post("/api/enterprise/auth/sso-session")(request, response);
+
+    const setCookie = headers.get("Set-Cookie");
+    const cookieHeader = Array.isArray(setCookie) ? setCookie.join("\n") : String(setCookie ?? "");
+
+    expect(status).toHaveBeenCalledWith(201);
+    expect(cookieHeader).toContain(`${enterpriseSessionTokenCookieName}=dst1.cookie-session-token`);
+    expect(cookieHeader).toContain("HttpOnly");
+    expect(cookieHeader).toContain("Secure");
+    expect(cookieHeader).toContain("SameSite=Strict");
+    expect(cookieHeader).toContain("Path=/");
+    expect(cookieHeader).toMatch(/Max-Age=\d+/);
+  });
+
+  it("redacts raw SSO claims and snapshot secrets from auth session responses", async () => {
+    repositoryMocks.createEnterpriseSsoSession.mockResolvedValue({
+      session: {
+        expiresAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+        id: "session_sso_route"
+      },
+      sessionToken: "token_sso_route",
+      snapshot: snapshotWithIdpSecretMaterial(),
+      ssoEvaluation: {
+        allowed: true,
+        assignedRoles: ["teacher"],
+        email: "teacher@school.example",
+        matchedMappingIds: ["sso_map_route"],
+        normalizedClaims: {
+          group: "raw_idp_group_secret",
+          id_token: "raw_idp_token_secret"
+        },
+        tenantId: "tenant_northview"
+      }
+    });
+    const handlers = registeredHandlers();
+    const request = createMockRequest({
+      claims: {
+        group: "raw_idp_group_secret",
+        id_token: "raw_idp_token_secret"
+      },
+      deviceName: "SSO Browser",
+      email: "teacher@school.example"
+    });
+    const { json, response, status } = createMockResponse(request);
+
+    await handlers.post("/api/enterprise/auth/sso-session")(request, response);
+
+    expect(status).toHaveBeenCalledWith(201);
+    const payload = json.mock.calls[0]?.[0] as {
+      auth: {
+        snapshot: { idpDirectorySyncJobs: Record<string, unknown>[] };
+        ssoEvaluation: { normalizedClaims: Record<string, unknown> };
+      };
+    };
+    expect(payload.auth.ssoEvaluation.normalizedClaims).toEqual({});
+    expect(payload.auth.snapshot.idpDirectorySyncJobs[0]).toMatchObject({
+      id: "idp_job_secret_route",
+      webhookSecretConfigured: true
+    });
+    expect(payload.auth.snapshot.idpDirectorySyncJobs[0]).not.toHaveProperty("webhookSecret");
+    expect(payload.auth.snapshot.idpDirectorySyncJobs[0]).not.toHaveProperty("webhookSecretHash");
+    expect(payload.auth.snapshot.idpDirectorySyncJobs[0]).not.toHaveProperty("webhookSecretPreview");
+    expect(JSON.stringify(payload)).not.toContain("raw_idp_group_secret");
+    expect(JSON.stringify(payload)).not.toContain("raw_idp_token_secret");
+    expect(JSON.stringify(payload)).not.toContain("raw-route-webhook-secret");
   });
 
   it("passes the authoritative route snapshot into RBAC mutations", async () => {
-    vi.mocked(updateRolePermissions).mockResolvedValue(snapshot as never);
+    vi.mocked(updateRolePermissions).mockResolvedValue(snapshotWithIdpSecretMaterial() as never);
     vi.mocked(updateUserRoles).mockResolvedValue(snapshot as never);
     const handlers = registeredHandlers();
     const roleRequest = createMockRequest(
@@ -166,10 +516,18 @@ describe("enterprise identity access routes", () => {
       actor,
       snapshot
     );
-    expect(json).toHaveBeenCalledWith({
-      success: true,
-      snapshot
+    const payload = json.mock.calls[0]?.[0] as {
+      snapshot: { idpDirectorySyncJobs: Record<string, unknown>[] };
+    };
+    expect(payload.snapshot.idpDirectorySyncJobs[0]).toMatchObject({
+      id: "idp_job_secret_route",
+      webhookSecretConfigured: true
     });
+    expect(payload.snapshot.idpDirectorySyncJobs[0]).not.toHaveProperty("webhookSecret");
+    expect(payload.snapshot.idpDirectorySyncJobs[0]).not.toHaveProperty("webhookSecretHash");
+    expect(payload.snapshot.idpDirectorySyncJobs[0]).not.toHaveProperty("webhookSecretPreview");
+    expect(JSON.stringify(payload)).not.toContain("raw-route-webhook-secret");
+    expect(JSON.stringify(payload)).not.toContain("sha256:raw-route-webhook-secret");
   });
 
   it("passes the authoritative route snapshot into IdP sync job upserts", async () => {
@@ -217,5 +575,48 @@ describe("enterprise identity access routes", () => {
       actor,
       snapshot
     );
+  });
+
+  it("redacts IdP webhook secret material from sync job mutation snapshots", async () => {
+    vi.mocked(upsertIdentityProviderDirectorySyncJob).mockResolvedValue(
+      snapshotWithIdpSecretMaterial() as never
+    );
+    const handlers = registeredHandlers();
+    const request = createMockRequest({
+      deprovisionMissingUsers: true,
+      enabled: true,
+      frequency: "daily",
+      mode: "apply",
+      providerName: "Okta",
+      sampleUsers: [
+        {
+          email: "teacher@school.example",
+          status: "active"
+        }
+      ],
+      webhookEnabled: true,
+      webhookSecret: "super-secret-value"
+    });
+    const { json, response, status } = createMockResponse(request);
+
+    await handlers.post("/api/enterprise/security/idp-directory-sync/jobs")(
+      request,
+      response
+    );
+
+    expect(status).toHaveBeenCalledWith(201);
+    const payload = json.mock.calls[0]?.[0] as {
+      snapshot: { idpDirectorySyncJobs: Record<string, unknown>[] };
+    };
+    expect(payload.snapshot.idpDirectorySyncJobs[0]).toMatchObject({
+      id: "idp_job_secret_route",
+      webhookSecretConfigured: true
+    });
+    expect(payload.snapshot.idpDirectorySyncJobs[0]).not.toHaveProperty("webhookSecret");
+    expect(payload.snapshot.idpDirectorySyncJobs[0]).not.toHaveProperty("webhookSecretHash");
+    expect(payload.snapshot.idpDirectorySyncJobs[0]).not.toHaveProperty("webhookSecretPreview");
+    expect(JSON.stringify(payload)).not.toContain("raw-route-webhook-secret");
+    expect(JSON.stringify(payload)).not.toContain("sha256:raw-route-webhook-secret");
+    expect(JSON.stringify(payload)).not.toContain("raw-...cret");
   });
 });

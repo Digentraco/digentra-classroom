@@ -7,7 +7,12 @@ import type {
   UseTemplateInput
 } from "../../src/features/enterprise/types";
 import { EnterpriseRepositoryError } from "./enterpriseErrors";
+import {
+  isEnterpriseProductionRuntime,
+  shouldUsePostgresEnterpriseState
+} from "./enterpriseRuntimeBackend";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
+import { validateUseTemplateInput } from "./enterpriseTemplateValidation";
 
 export interface TemplateUsageActor {
   id: string;
@@ -32,6 +37,10 @@ export interface TemplateUsageWorkflowDependencies<Actor extends TemplateUsageAc
     template: TemplateLibraryItem
   ) => boolean;
   loadState: () => Promise<EnterpriseStateFile>;
+  persistTemplateUsageToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
   updateState: (
     mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
   ) => Promise<EnterpriseStateFile>;
@@ -103,15 +112,47 @@ export function templateUsedAuditMetadata(input: {
   };
 }
 
+function shouldUsePostgresAuthoritativeTemplateUsagePersistence(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+function assertTemplateUsagePersistenceAuthority(input: {
+  baseSnapshot?: EnterpriseSnapshot;
+  persistTemplateUsageToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
+}): boolean {
+  if (!shouldUsePostgresAuthoritativeTemplateUsagePersistence()) {
+    return false;
+  }
+
+  if (!input.baseSnapshot || !input.persistTemplateUsageToPostgres) {
+    throw new EnterpriseRepositoryError(
+      503,
+      "PostgreSQL-authoritative template usage requires a PostgreSQL-backed base snapshot and persistence dependency."
+    );
+  }
+
+  return true;
+}
+
 export async function runTemplateUsageWorkflow<Actor extends TemplateUsageActor>(input: {
   actor: Actor;
   baseSnapshot?: EnterpriseSnapshot;
   dependencies: TemplateUsageWorkflowDependencies<Actor>;
   request: UseTemplateInput;
 }): Promise<EnterpriseSnapshot> {
-  const currentState = await input.dependencies.loadState();
-  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
-  const template = findTemplateOrThrow(baselineSnapshot, input.request.id);
+  const request = validateUseTemplateInput(input.request);
+  const usePostgresAuthoritativePersistence = assertTemplateUsagePersistenceAuthority({
+    baseSnapshot: input.baseSnapshot,
+    persistTemplateUsageToPostgres: input.dependencies.persistTemplateUsageToPostgres
+  });
+  const currentState = usePostgresAuthoritativePersistence
+    ? undefined
+    : await input.dependencies.loadState();
+  const baselineSnapshot = input.baseSnapshot ?? currentState!.snapshot;
+  const template = findTemplateOrThrow(baselineSnapshot, request.id);
 
   assertTemplateUsableByActor({
     actor: input.actor,
@@ -119,6 +160,46 @@ export async function runTemplateUsageWorkflow<Actor extends TemplateUsageActor>
     snapshot: baselineSnapshot,
     template
   });
+
+  if (usePostgresAuthoritativePersistence) {
+    const now = new Date().toISOString();
+    const updatedTemplate = applyTemplateUsage(template, {
+      actorName: input.actor.name,
+      now
+    });
+    const auditLog = [
+      input.dependencies.createAuditLogEntry(
+        input.actor,
+        "template.used",
+        "template",
+        request.id,
+        templateUsedAuditMetadata({
+          request,
+          template
+        })
+      )
+    ];
+    const persistedSnapshot = await input.dependencies.persistTemplateUsageToPostgres!({
+      auditLog,
+      snapshot: {
+        ...baselineSnapshot,
+        templates: baselineSnapshot.templates.map((item) =>
+          item.id === request.id ? updatedTemplate : item
+        )
+      }
+    });
+    const persistedTemplate = persistedSnapshot.templates.find(
+      (item) => item.id === request.id
+    );
+
+    if (!persistedTemplate) {
+      throw new EnterpriseRepositoryError(500, "Template usage was not persisted.");
+    }
+
+    input.dependencies.assertTenantScoped(input.actor, persistedTemplate.tenantId);
+
+    return persistedSnapshot;
+  }
 
   const state = await input.dependencies.updateState((stateToUpdate) => {
     const liveSnapshot = input.baseSnapshot
@@ -128,7 +209,7 @@ export async function runTemplateUsageWorkflow<Actor extends TemplateUsageActor>
           templates: input.baseSnapshot.templates
         }
       : stateToUpdate.snapshot;
-    const liveTemplate = findTemplateOrThrow(liveSnapshot, input.request.id);
+    const liveTemplate = findTemplateOrThrow(liveSnapshot, request.id);
 
     assertTemplateUsableByActor({
       actor: input.actor,
@@ -148,7 +229,7 @@ export async function runTemplateUsageWorkflow<Actor extends TemplateUsageActor>
       snapshot: {
         ...liveSnapshot,
         templates: liveSnapshot.templates.map((item) =>
-          item.id === input.request.id ? updatedTemplate : item
+          item.id === request.id ? updatedTemplate : item
         )
       },
       auditLog: [
@@ -156,9 +237,9 @@ export async function runTemplateUsageWorkflow<Actor extends TemplateUsageActor>
           input.actor,
           "template.used",
           "template",
-          input.request.id,
+          request.id,
           templateUsedAuditMetadata({
-            request: input.request,
+            request,
             template: liveTemplate
           })
         ),

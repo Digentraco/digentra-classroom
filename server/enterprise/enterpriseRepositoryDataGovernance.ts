@@ -1,5 +1,6 @@
 import type { EnterpriseActor } from "./enterpriseActor";
 import type {
+  AuditLogEntry,
   CreateDataExportRequestInput,
   CreateDataSubjectRequestInput,
   EnterpriseSnapshot,
@@ -27,9 +28,26 @@ import {
   updateState
 } from "./enterpriseRepositoryKernel";
 import {
+  mirrorEnterpriseOperationalStateToPostgres,
   maybeMirrorEnterpriseOperationalResultToPostgres,
   maybeMirrorEnterpriseOperationalSnapshotToPostgres
 } from "./enterprisePostgresOperationalRecords";
+import {
+  isEnterpriseProductionRuntime,
+  shouldUsePostgresEnterpriseState
+} from "./enterpriseRuntimeBackend";
+
+function shouldUsePostgresAuthoritativeDataGovernanceWrites(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+async function persistDataGovernanceOperationalMutationToPostgres(input: {
+  auditLog: AuditLogEntry[];
+  snapshot: EnterpriseSnapshot;
+}): Promise<EnterpriseSnapshot> {
+  await mirrorEnterpriseOperationalStateToPostgres(input.snapshot, input.auditLog);
+  return input.snapshot;
+}
 
 export async function createDataExportRequest(
   input: CreateDataExportRequestInput,
@@ -43,11 +61,17 @@ export async function createDataExportRequest(
       assertTenantScoped,
       createAuditLogEntry,
       loadState,
+      persistDataExportRequestToPostgres:
+        persistDataGovernanceOperationalMutationToPostgres,
       recordCountForDataExport,
       updateState
     },
     request: input
   });
+
+  if (shouldUsePostgresAuthoritativeDataGovernanceWrites()) {
+    return snapshot;
+  }
 
   return maybeMirrorEnterpriseOperationalSnapshotToPostgres(snapshot);
 }
@@ -59,13 +83,23 @@ export async function runDataRetention(
 ): Promise<EnterpriseSnapshot> {
   const snapshot = await runDataRetentionWorkflow({
     actor,
+    baseAuditLog: shouldUsePostgresAuthoritativeDataGovernanceWrites()
+      ? []
+      : undefined,
     baseSnapshot,
     dependencies: {
+      assertTenantScoped,
       createAuditLogEntry,
+      persistDataRetentionRunToPostgres:
+        persistDataGovernanceOperationalMutationToPostgres,
       updateState
     },
     request: input
   });
+
+  if (shouldUsePostgresAuthoritativeDataGovernanceWrites()) {
+    return snapshot;
+  }
 
   return maybeMirrorEnterpriseOperationalSnapshotToPostgres(snapshot);
 }
@@ -82,10 +116,16 @@ export async function createDataSubjectRequest(
       assertTenantScoped,
       createAuditLogEntry,
       loadState,
+      persistDataSubjectRequestMutationToPostgres:
+        persistDataGovernanceOperationalMutationToPostgres,
       updateState
     },
     request: input
   });
+
+  if (shouldUsePostgresAuthoritativeDataGovernanceWrites()) {
+    return snapshot;
+  }
 
   return maybeMirrorEnterpriseOperationalSnapshotToPostgres(snapshot);
 }
@@ -102,10 +142,16 @@ export async function updateDataSubjectRequestStatus(
       assertTenantScoped,
       createAuditLogEntry,
       loadState,
+      persistDataSubjectRequestMutationToPostgres:
+        persistDataGovernanceOperationalMutationToPostgres,
       updateState
     },
     request: input
   });
+
+  if (shouldUsePostgresAuthoritativeDataGovernanceWrites()) {
+    return snapshot;
+  }
 
   return maybeMirrorEnterpriseOperationalSnapshotToPostgres(snapshot);
 }
@@ -117,6 +163,9 @@ export async function hardenEnterpriseDataGovernanceReadiness(
 ): Promise<HardenEnterpriseDataGovernanceResult> {
   const result = await runDataGovernanceReadinessHardeningWorkflow({
     actor,
+    baseAuditLog: shouldUsePostgresAuthoritativeDataGovernanceWrites()
+      ? []
+      : undefined,
     baseSnapshot,
     dependencies: {
       assertTenantScoped,
@@ -124,10 +173,16 @@ export async function hardenEnterpriseDataGovernanceReadiness(
       buildEnterpriseTrustEvidencePacket,
       createAuditLogEntry,
       loadState,
+      persistDataGovernanceReadinessMutationToPostgres:
+        persistDataGovernanceOperationalMutationToPostgres,
       updateState
     },
     request: input
   });
+
+  if (shouldUsePostgresAuthoritativeDataGovernanceWrites()) {
+    return result;
+  }
 
   return maybeMirrorEnterpriseOperationalResultToPostgres(result);
 }

@@ -24,8 +24,12 @@ API contract used by the Cloudflare-fronted web app.
 - `build.production` enables auto-incremented store builds, uses the production
   channel, points `EXPO_PUBLIC_API_BASE_URL` at the production HTTPS API origin,
   and keeps `ENTERPRISE_STATE_BACKEND=postgres`.
-- Mobile builds must keep `REQUIRE_ENTERPRISE_SESSION=true` and
+- Mobile builds must keep `REQUIRE_ENTERPRISE_SESSION=true`,
+  `REQUIRE_SIGNED_ENTERPRISE_SESSION=true`,
+  `REQUIRE_POSTGRES_ENTERPRISE_SESSION_AUTH=true`, and
   `REQUIRE_TENANT_HEADER=true`, matching the API and Cloudflare edge contracts.
+  SSO handoff must submit a provider-issued JWT to the enterprise API; mobile
+  clients must not mint identity claims locally.
 
 ## Secret Boundary
 
@@ -39,16 +43,57 @@ receive public runtime configuration such as `EXPO_PUBLIC_API_BASE_URL`.
 Mobile builds must not store provider secrets, database credentials, access
 tokens, tenant exports, AI payloads, or sensitive offline classroom records in
 AsyncStorage or other plaintext client storage. Sensitive offline support stays
-disabled until native secure storage is added through platform Keychain/Keystore
-or an approved secure-storage module.
+disabled until a separate encrypted offline data design is approved.
 
 `enterpriseMobileReleaseReadiness` records the current policy:
 
 - `asyncStorageAllowedForSensitiveData=false`
+- `browserPersistentTokenStorageAllowed=false`
 - `sensitiveOfflineStorageAllowed=false`
 - native secure storage is required before sensitive offline support
+- native runtime session secrets require Expo SecureStore on iOS/Android
+- Android Auto Backup must exclude SecureStore material
 - `EXPO_PUBLIC_ENTERPRISE_SESSION_ID`, provider keys, and database URLs are
   forbidden client storage keys
+- the browser runtime must not persist bearer session tokens in `localStorage`
+
+## Native Secure Session Storage
+
+Native mobile builds must use Expo SecureStore for runtime enterprise session
+secrets:
+
+- `expo-secure-store` is installed and wired through the Expo config plugin.
+- The plugin keeps `configureAndroidBackup=true`, so SecureStore material is
+  excluded from Android Auto Backup by the generated native configuration.
+- The runtime stores session id and bearer session token in SecureStore on
+  native platforms, using a dedicated `digentra.enterprise.session.v1`
+  keychain service.
+- Runtime session ids and bearer session tokens must pass the bounded
+  header-safe allow-list before native persistence, SecureStore restore, or
+  `x-digentra-session-*` header emission.
+- Browser web fallback may persist the non-secret session id, but must not
+  persist bearer session tokens in `localStorage`.
+- On expired sessions, policy exception expiry, or privileged session anomaly,
+  the runtime clears both in-memory and SecureStore-backed session material
+  before re-authentication.
+- Store release evidence must include `nativeSecureSessionStorageReview` with
+  reviewer, timestamp, SecureStore requirement, disabled browser persistent
+  token storage, and Android backup exclusion.
+
+## Native Network Transport
+
+Production mobile builds must reject plaintext or exception-based network
+transport before store promotion:
+
+- Android cleartext traffic is disabled through the `expo-build-properties`
+  plugin with `android.usesCleartextTraffic=false`.
+- iOS App Transport Security keeps `NSAllowsArbitraryLoads=false`,
+  `NSAllowsLocalNetworking=false`, and an empty `NSExceptionDomains` map.
+- Production API origins must remain HTTPS and must not use localhost,
+  loopback, or `.example` demo hostnames.
+- Store release evidence must include `networkTransportReview` with reviewer,
+  timestamp, Android cleartext status, iOS arbitrary-load status, local-network
+  status, and ATS exception-domain status.
 
 ## Production Auth Flow
 
@@ -56,10 +101,15 @@ Production mobile builds must require the same enterprise session and tenant
 header model as web and Cloudflare:
 
 - `REQUIRE_ENTERPRISE_SESSION=true`
+- `REQUIRE_SIGNED_ENTERPRISE_SESSION=true`
+- `REQUIRE_POSTGRES_ENTERPRISE_SESSION_AUTH=true`
+- `REQUIRE_ENTERPRISE_SSO_JWT=true`
+- `REQUIRE_ENTERPRISE_SSO_JWT_TENANT_CLAIM=true`
 - `REQUIRE_TENANT_HEADER=true`
 - no demo session bootstrap in production
 - no public bundled tenant, actor, or session identifiers
-- invitation and SSO flows must use the shared enterprise API contract
+- invitation and SSO flows must use the shared enterprise API contract, with SSO
+  sessions created only from server-verified IdP JWT claims
 
 Preview builds may keep public demo identity only outside production.
 
@@ -114,8 +164,43 @@ Every App Store or Play promotion must attach release evidence:
 - privacy manifest review
 - signed artifact checksum
 - rollback target
+- network transport policy review
+- native secure session storage review
 - high-risk session recovery runbook
 - policy exception expiry review evidence
+
+Production/cutover gates must set
+`REQUIRE_MOBILE_STORE_RELEASE_EVIDENCE=true` and
+`MOBILE_STORE_RELEASE_EVIDENCE_PATH=work/mobile-store-release-evidence.json`.
+The JSON artifact must stay under `work/`, use schema
+`digentra-mobile-store-release-evidence-v1`, and contain:
+
+- `easBuildId`
+- `gitCommitSha`
+- `appStoreConnectBuildNumber`
+- `playConsoleVersionCode`
+- `releaseChannel=production`
+- `runtimeVersionPolicy=appVersion`
+- `productionApiOrigin`
+- `privacyManifestReview.reviewed=true`
+- `signedArtifactChecksum=sha256:<64 hex chars>`
+- production `rollbackTarget`
+- `networkTransportReview.reviewed=true`
+- `networkTransportReview.androidCleartextTrafficAllowed=false`
+- `networkTransportReview.iosArbitraryLoadsAllowed=false`
+- `networkTransportReview.iosLocalNetworkingAllowed=false`
+- `networkTransportReview.atsExceptionDomainsAllowed=false`
+- `nativeSecureSessionStorageReview.reviewed=true`
+- `nativeSecureSessionStorageReview.nativeSecureStoreRequiredForSessionTokens=true`
+- `nativeSecureSessionStorageReview.browserPersistentTokenStorageAllowed=false`
+- `nativeSecureSessionStorageReview.androidAutoBackupExcludesSecureStore=true`
+- reviewed high-risk session recovery runbook path under `docs/`
+- policy exception expiry screenshot evidence path/checksum under `work/e2e/`
+- owner approval with `approvedBy`, `approvedAt`, and `CHG-*` ticket
+
+The manifest must not contain database URLs, provider keys, tokens, passwords,
+private keys, or other secret material. `npm run verify:mobile-release` validates
+the manifest when the production release gate requires it.
 
 ## Verification
 

@@ -1,9 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { enterpriseSnapshot } from "../../src/features/enterprise/mockEnterpriseData";
 import type {
   AdminNotification,
   AuditAction,
   AuditLogEntry,
+  CreateRiskRemediationPlanInput,
   EnterpriseRiskItem,
   EnterpriseRiskRegister,
   EnterpriseSnapshot
@@ -110,6 +111,60 @@ function auditEntry(input: {
 }
 
 describe("enterprise risk remediation", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("rejects malformed risk remediation plan input before mutation state access", async () => {
+    const actor = { id: "user_owner", name: "Owner", tenantId: "tenant_unit" };
+    const updateState = vi.fn(
+      async (
+        mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
+      ): Promise<EnterpriseStateFile> => mutator(createStateFile())
+    );
+    const buildEnterpriseRiskRegister = vi.fn(() => register([risk()]));
+    const createAuditLogEntry = vi.fn((
+      auditActor: typeof actor,
+      action: AuditAction,
+      entityType: AuditLogEntry["entityType"],
+      entityId?: string,
+      metadata?: AuditLogEntry["metadata"]
+    ): AuditLogEntry =>
+      auditEntry({
+        action,
+        actor: auditActor,
+        entityId,
+        entityType,
+        metadata
+      })
+    );
+
+    await expect(
+      runRiskRemediationPlanCreationWorkflow({
+        actor,
+        dependencies: {
+          buildEnterpriseRiskRegister,
+          createAuditLogEntry,
+          updateState
+        },
+        request: {
+          includeWatchItems: "yes",
+          note: "Unsafe\u0000note",
+          notifyOwners: "no",
+          riskIds: ["../risk_escape", "../risk_escape"],
+          tenantId: "tenant_escape"
+        } as unknown as CreateRiskRemediationPlanInput
+      })
+    ).rejects.toMatchObject({
+      message: expect.stringContaining("Enterprise risk remediation plan input is invalid"),
+      status: 400
+    });
+
+    expect(updateState).not.toHaveBeenCalled();
+    expect(buildEnterpriseRiskRegister).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
+  });
+
   it("maps risk categories and entity types into notification metadata", () => {
     expect(riskNotificationCategory("launch")).toBe("launch_readiness");
     expect(riskNotificationCategory("capacity")).toBe("billing");
@@ -407,6 +462,118 @@ describe("enterprise risk remediation", () => {
     expect(state.snapshot.adminNotifications.map((item) => item.id)).toEqual([
       "notification_base"
     ]);
+  });
+
+  it("persists production risk remediation plans through PostgreSQL authority without JSON state access", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+    const actor = { id: "user_owner", name: "Owner", tenantId: "tenant_unit" };
+    const baseSnapshot = createStateFile().snapshot;
+    const updateState = vi.fn(async () => {
+      throw new Error("Production risk remediation must not update JSON state.");
+    });
+    const buildEnterpriseRiskRegister = vi.fn(() => register([risk({ id: "risk_production" })]));
+    const createAuditLogEntry = vi.fn((
+      auditActor: typeof actor,
+      action: AuditAction,
+      entityType: AuditLogEntry["entityType"],
+      entityId?: string,
+      metadata?: AuditLogEntry["metadata"]
+    ): AuditLogEntry =>
+      auditEntry({
+        action,
+        actor: auditActor,
+        entityId,
+        entityType,
+        metadata
+      })
+    );
+    const persistRiskRemediationPlanToPostgres = vi.fn(async (input: {
+      auditLog: AuditLogEntry[];
+      snapshot: EnterpriseSnapshot;
+    }) => input.snapshot);
+
+    const result = await runRiskRemediationPlanCreationWorkflow({
+      actor,
+      baseSnapshot,
+      dependencies: {
+        buildEnterpriseRiskRegister,
+        createAuditLogEntry,
+        persistRiskRemediationPlanToPostgres,
+        updateState
+      },
+      request: { notifyOwners: true, note: "Production remediation." }
+    });
+
+    expect(updateState).not.toHaveBeenCalled();
+    expect(persistRiskRemediationPlanToPostgres).toHaveBeenCalledTimes(1);
+    const persisted = persistRiskRemediationPlanToPostgres.mock.calls[0][0];
+    expect(persisted.auditLog).toEqual([
+      expect.objectContaining({
+        action: "risk.remediation_plan.created",
+        entityId: "tenant_unit",
+        entityType: "enterprise",
+        metadata: expect.objectContaining({
+          notificationsCreated: 1,
+          selectedRiskCount: 1
+        })
+      })
+    ]);
+    expect(persisted.snapshot.adminNotifications[0]).toMatchObject({
+      tenantId: "tenant_unit",
+      title: "Risk remediation: Launch blocker"
+    });
+    expect(result.plan).toMatchObject({
+      note: "Production remediation.",
+      notificationsCreated: 1,
+      selectedRiskCount: 1,
+      tenantId: "tenant_unit"
+    });
+    expect(result.snapshot).toBe(persisted.snapshot);
+  });
+
+  it("requires PostgreSQL authority before production risk remediation state access", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+    const actor = { id: "user_owner", name: "Owner", tenantId: "tenant_unit" };
+    const updateState = vi.fn(async () => {
+      throw new Error("Production risk remediation must not update JSON state.");
+    });
+    const buildEnterpriseRiskRegister = vi.fn(() => register([risk()]));
+    const createAuditLogEntry = vi.fn((
+      auditActor: typeof actor,
+      action: AuditAction,
+      entityType: AuditLogEntry["entityType"],
+      entityId?: string,
+      metadata?: AuditLogEntry["metadata"]
+    ): AuditLogEntry =>
+      auditEntry({
+        action,
+        actor: auditActor,
+        entityId,
+        entityType,
+        metadata
+      })
+    );
+
+    await expect(
+      runRiskRemediationPlanCreationWorkflow({
+        actor,
+        dependencies: {
+          buildEnterpriseRiskRegister,
+          createAuditLogEntry,
+          updateState
+        },
+        request: { notifyOwners: true }
+      })
+    ).rejects.toMatchObject({
+      message: "PostgreSQL-authoritative risk remediation plan creation requires a PostgreSQL-backed base snapshot.",
+      status: 503
+    });
+
+    expect(updateState).not.toHaveBeenCalled();
+    expect(buildEnterpriseRiskRegister).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
   });
 
   it("reconstructs the latest remediation plan from audit evidence", () => {

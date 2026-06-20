@@ -1,8 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { enterpriseSnapshot } from "../../src/features/enterprise/mockEnterpriseData";
 import type {
   AuditAction,
   AuditLogEntry,
+  DeprovisionEnterpriseUserInput,
   EnterpriseSnapshot
 } from "../../src/features/enterprise/types";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
@@ -31,6 +32,10 @@ const actor = {
 };
 
 describe("enterprise user deprovisioning", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   it("requires an audit reason and blocks self-deprovisioning", () => {
     expect(() =>
       prepareEnterpriseUserDeprovisioning({
@@ -55,6 +60,67 @@ describe("enterprise user deprovisioning", () => {
         snapshot: snapshot()
       })
     ).toThrow("Admins cannot deprovision themselves.");
+  });
+
+  it("rejects malformed deprovisioning input before state access", async () => {
+    const loadState = vi.fn(async (): Promise<EnterpriseStateFile> => ({
+      auditLog: [],
+      schemaVersion: 1,
+      snapshot: snapshot(),
+      updatedAt: "2026-06-15T00:00:00.000Z"
+    }));
+    const updateState = vi.fn(
+      async (
+        mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
+      ): Promise<EnterpriseStateFile> => mutator(await loadState())
+    );
+    const assertTenantScoped = vi.fn();
+    const createAuditLogEntry = vi.fn(
+      (
+        _actor: typeof actor,
+        action: AuditAction,
+        entityType: AuditLogEntry["entityType"],
+        entityId?: string,
+        metadata?: AuditLogEntry["metadata"]
+      ): AuditLogEntry => ({
+        action,
+        actorId: _actor.id,
+        actorName: _actor.name,
+        actorRoles: _actor.roles,
+        createdAt: "2026-06-15T00:00:00.000Z",
+        entityId,
+        entityType,
+        id: `audit_invalid_${action}_${entityId}`,
+        metadata,
+        tenantId: _actor.tenantId
+      })
+    );
+
+    await expect(
+      runEnterpriseUserDeprovisioningWorkflow({
+        actor,
+        dependencies: {
+          assertTenantScoped,
+          createAuditLogEntry,
+          loadState,
+          updateState
+        },
+        request: {
+          reason: "Unsafe\u0000reason",
+          tenantId: "tenant_escape",
+          userId: "../teacher_001",
+          userType: "staff"
+        } as unknown as DeprovisionEnterpriseUserInput
+      })
+    ).rejects.toMatchObject({
+      message: expect.stringContaining("Enterprise user deprovisioning input is invalid"),
+      status: 400
+    });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(assertTenantScoped).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
   });
 
   it("prepares and applies teacher deprovisioning with session and assignment evidence", () => {
@@ -320,5 +386,127 @@ describe("enterprise user deprovisioning", () => {
       "teacher.deprovisioned",
       "session.revoked"
     ]);
+  });
+
+  it("persists production user deprovisioning through PostgreSQL authority without file mutation", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const teacher = enterpriseSnapshot.teachers.find((item) => item.status === "active")!;
+    const liveSession = {
+      ...clone(enterpriseSnapshot.sessions[0]),
+      id: "session_pg_deprovision",
+      status: "active" as const,
+      userId: teacher.id
+    };
+    const baseSnapshot = snapshot({
+      sessions: [liveSession],
+      teachers: [teacher]
+    });
+    const loadState = vi.fn(async () => {
+      throw new Error("Production user deprovisioning must not load JSON state.");
+    });
+    const updateState = vi.fn(async () => {
+      throw new Error("Production user deprovisioning must not update JSON state.");
+    });
+    const persistEnterpriseUserDeprovisioningToPostgres = vi.fn(
+      async ({ snapshot: persistedSnapshot }) => persistedSnapshot
+    );
+
+    const result = await runEnterpriseUserDeprovisioningWorkflow({
+      actor,
+      baseSnapshot,
+      dependencies: {
+        assertTenantScoped: (_actor, tenantId) => {
+          expect(tenantId).toBe(_actor.tenantId);
+        },
+        createAuditLogEntry: (_actor, action, entityType, entityId, metadata) => ({
+          action,
+          actorId: _actor.id,
+          actorName: _actor.name,
+          actorRoles: _actor.roles,
+          createdAt: "2026-06-20T00:00:00.000Z",
+          entityId,
+          entityType,
+          id: `audit_pg_${action}_${entityId}`,
+          metadata,
+          tenantId: _actor.tenantId
+        }),
+        loadState,
+        now: () => "2026-06-20T00:00:00.000Z",
+        persistEnterpriseUserDeprovisioningToPostgres,
+        updateState
+      },
+      request: {
+        reason: "Teacher left the district.",
+        userId: teacher.id,
+        userType: "teacher"
+      }
+    });
+
+    expect(result.revokedSessionIds).toEqual(["session_pg_deprovision"]);
+    expect(result.snapshot.teachers.find((item) => item.id === teacher.id)).toMatchObject({
+      deprovisionedAt: "2026-06-20T00:00:00.000Z",
+      status: "deprovisioned"
+    });
+    expect(result.snapshot.sessions.find((item) => item.id === liveSession.id)).toMatchObject({
+      status: "revoked"
+    });
+    expect(persistEnterpriseUserDeprovisioningToPostgres).toHaveBeenCalledWith({
+      auditLog: [
+        expect.objectContaining({
+          action: "teacher.deprovisioned",
+          entityId: teacher.id,
+          tenantId: enterpriseSnapshot.tenant.id
+        }),
+        expect.objectContaining({
+          action: "session.revoked",
+          entityId: "session_pg_deprovision",
+          tenantId: enterpriseSnapshot.tenant.id
+        })
+      ],
+      snapshot: expect.objectContaining({
+        tenant: expect.objectContaining({
+          id: enterpriseSnapshot.tenant.id
+        })
+      })
+    });
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+  });
+
+  it("requires a PostgreSQL-backed base snapshot for production user deprovisioning", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const loadState = vi.fn(async () => {
+      throw new Error("Production user deprovisioning must not load JSON state.");
+    });
+    const updateState = vi.fn();
+
+    await expect(
+      runEnterpriseUserDeprovisioningWorkflow({
+        actor,
+        dependencies: {
+          assertTenantScoped: vi.fn(),
+          createAuditLogEntry: vi.fn(),
+          loadState,
+          persistEnterpriseUserDeprovisioningToPostgres: vi.fn(),
+          updateState
+        },
+        request: {
+          reason: "Teacher left the district.",
+          userId: "teacher_001",
+          userType: "teacher"
+        }
+      })
+    ).rejects.toMatchObject({
+      status: 503,
+      message:
+        "PostgreSQL-authoritative user deprovisioning requires a PostgreSQL-backed base snapshot."
+    });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
   });
 });

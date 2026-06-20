@@ -27,6 +27,15 @@ import {
   launchWorkOrderSlaState
 } from "./enterpriseLaunchWorkOrderSla";
 import { EnterpriseRepositoryError } from "./enterpriseErrors";
+import {
+  validateReviewLaunchWorkOrderSlaInput,
+  validateRunLaunchSlaMonitorInput
+} from "./enterpriseLaunchWorkOrderValidation";
+import {
+  isEnterpriseProductionRuntime,
+  shouldUsePostgresEnterpriseState
+} from "./enterpriseRuntimeBackend";
+import { validateUpdateLaunchOperationsPolicyInput } from "./enterpriseTenantSettingsValidation";
 
 const DEFAULT_LAUNCH_SLA_MONITOR_TIMEOUT_MS = 45_000;
 const MIN_LAUNCH_SLA_MONITOR_TIMEOUT_MS = 1_000;
@@ -81,9 +90,46 @@ export interface LaunchOperationsPolicyUpdateWorkflowDependencies<
     entityId?: string,
     metadata?: AuditLogEntry["metadata"]
   ) => AuditLogEntry;
+  loadState: () => Promise<EnterpriseStateFile>;
+  persistLaunchOperationsPolicyUpdateToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
   updateState: (
     mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
   ) => Promise<EnterpriseStateFile>;
+}
+
+function shouldUsePostgresAuthoritativeLaunchOperationsPolicyPersistence(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+function assertLaunchOperationsPolicyPersistenceAuthority(input: {
+  baseSnapshot?: EnterpriseSnapshot;
+  persistLaunchOperationsPolicyUpdateToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
+}): boolean {
+  if (!shouldUsePostgresAuthoritativeLaunchOperationsPolicyPersistence()) {
+    return false;
+  }
+
+  if (!input.baseSnapshot) {
+    throw new EnterpriseRepositoryError(
+      503,
+      "PostgreSQL-authoritative launch operations policy update requires a PostgreSQL-backed base snapshot."
+    );
+  }
+
+  if (!input.persistLaunchOperationsPolicyUpdateToPostgres) {
+    throw new EnterpriseRepositoryError(
+      503,
+      "PostgreSQL-authoritative launch operations policy persistence is required before updating launch operations policy in production."
+    );
+  }
+
+  return true;
 }
 
 export function normalizeLaunchOperationsPolicy(
@@ -132,10 +178,51 @@ export async function runLaunchOperationsPolicyUpdateWorkflow<
   dependencies: LaunchOperationsPolicyUpdateWorkflowDependencies<Actor>;
   request: UpdateLaunchOperationsPolicyInput;
 }): Promise<EnterpriseSnapshot> {
+  const request = validateUpdateLaunchOperationsPolicyInput(input.request);
+  if (input.baseSnapshot) {
+    input.dependencies.assertTenantScoped(input.actor, input.baseSnapshot.tenant.id);
+  }
+  const usePostgresAuthoritativePersistence =
+    assertLaunchOperationsPolicyPersistenceAuthority({
+      baseSnapshot: input.baseSnapshot,
+      persistLaunchOperationsPolicyUpdateToPostgres:
+        input.dependencies.persistLaunchOperationsPolicyUpdateToPostgres
+    });
+  const currentState = usePostgresAuthoritativePersistence || input.baseSnapshot
+    ? undefined
+    : await input.dependencies.loadState();
+  const baselineSnapshot = input.baseSnapshot ?? currentState!.snapshot;
+  input.dependencies.assertTenantScoped(input.actor, baselineSnapshot.tenant.id);
+
   const launchOperationsPolicy = normalizeLaunchOperationsPolicy({
-    ...input.request,
+    ...request,
     updatedAt: new Date().toISOString()
   });
+  if (usePostgresAuthoritativePersistence) {
+    const snapshot = {
+      ...baselineSnapshot,
+      launchOperationsPolicy
+    };
+    input.dependencies.assertTenantScoped(input.actor, snapshot.tenant.id);
+
+    const persistedSnapshot =
+      await input.dependencies.persistLaunchOperationsPolicyUpdateToPostgres!({
+        auditLog: [
+          input.dependencies.createAuditLogEntry(
+            input.actor,
+            "launch.operations_policy.updated",
+            "enterprise",
+            "launch-operations-policy",
+            launchOperationsPolicyUpdatedAuditMetadata(launchOperationsPolicy)
+          )
+        ],
+        snapshot
+      });
+    input.dependencies.assertTenantScoped(input.actor, persistedSnapshot.tenant.id);
+
+    return persistedSnapshot;
+  }
+
   const state = await input.dependencies.updateState((stateToUpdate) => {
     const liveSnapshot = input.baseSnapshot ?? stateToUpdate.snapshot;
     input.dependencies.assertTenantScoped(input.actor, liveSnapshot.tenant.id);
@@ -303,9 +390,46 @@ export interface LaunchWorkOrderSlaReviewWorkflowDependencies<
   ) => AuditLogEntry;
   loadState: () => Promise<EnterpriseStateFile>;
   nowMs?: () => number;
+  persistLaunchWorkOrderSlaReviewToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
   updateState: (
     mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
   ) => Promise<EnterpriseStateFile>;
+}
+
+function shouldUsePostgresAuthoritativeLaunchSlaPersistence(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+function assertLaunchSlaPersistenceAuthority(input: {
+  baseSnapshot?: EnterpriseSnapshot;
+  operation: "monitor" | "review";
+  persistLaunchSlaMutationToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
+}): boolean {
+  if (!shouldUsePostgresAuthoritativeLaunchSlaPersistence()) {
+    return false;
+  }
+
+  if (!input.baseSnapshot) {
+    throw new EnterpriseRepositoryError(
+      503,
+      `PostgreSQL-authoritative launch SLA ${input.operation} requires a PostgreSQL-backed base snapshot.`
+    );
+  }
+
+  if (!input.persistLaunchSlaMutationToPostgres) {
+    throw new EnterpriseRepositoryError(
+      503,
+      `PostgreSQL-authoritative launch SLA persistence is required before launch SLA ${input.operation} in production.`
+    );
+  }
+
+  return true;
 }
 
 export async function runLaunchWorkOrderSlaReviewWorkflow<
@@ -316,8 +440,18 @@ export async function runLaunchWorkOrderSlaReviewWorkflow<
   dependencies: LaunchWorkOrderSlaReviewWorkflowDependencies<Actor>;
   request: ReviewLaunchWorkOrderSlaInput;
 }): Promise<LaunchWorkOrderSlaReviewResult> {
-  const currentState = await input.dependencies.loadState();
-  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  const request = validateReviewLaunchWorkOrderSlaInput(input.request);
+  const usePostgresAuthoritativePersistence =
+    assertLaunchSlaPersistenceAuthority({
+      baseSnapshot: input.baseSnapshot,
+      operation: "review",
+      persistLaunchSlaMutationToPostgres:
+        input.dependencies.persistLaunchWorkOrderSlaReviewToPostgres
+    });
+  const currentState = usePostgresAuthoritativePersistence
+    ? undefined
+    : await input.dependencies.loadState();
+  const baselineSnapshot = input.baseSnapshot ?? currentState!.snapshot;
   input.dependencies.assertTenantScoped(input.actor, baselineSnapshot.tenant.id);
 
   const now = input.dependencies.nowMs?.() ?? Date.now();
@@ -326,6 +460,63 @@ export async function runLaunchWorkOrderSlaReviewWorkflow<
   let escalated = 0;
   let notificationsCreated = 0;
 
+  if (usePostgresAuthoritativePersistence) {
+    const policy = normalizeLaunchOperationsPolicy(
+      baselineSnapshot.launchOperationsPolicy
+    );
+    const dueSoonHours = request.dueSoonHours ?? policy.dueSoonHours;
+    const escalateOverdueHours =
+      request.escalateOverdueHours ?? policy.escalateOverdueHours;
+    const review = applyLaunchWorkOrderSlaReview({
+      actor: input.actor,
+      isVisibleToActor: (workOrder) =>
+        isLaunchWorkOrderVisibleToActor(baselineSnapshot, input.actor, workOrder),
+      nowMs: now,
+      policy,
+      request: {
+        ...request,
+        dueSoonHours,
+        escalateOverdueHours
+      },
+      reviewedAt,
+      snapshot: baselineSnapshot
+    });
+    eventsCreated = review.eventsCreated;
+    escalated = review.escalated;
+    notificationsCreated = review.notifications.length;
+    const auditLog = [
+      input.dependencies.createAuditLogEntry(
+        input.actor,
+        "launch.work_order.sla_reviewed",
+        "enterprise",
+        baselineSnapshot.tenant.id,
+        launchWorkOrderSlaReviewAuditMetadata({
+          dueSoonHours,
+          escalateOverdueHours,
+          eventsCreated,
+          notificationsCreated,
+          escalated,
+          policy
+        })
+      )
+    ];
+    const persistedSnapshot =
+      await input.dependencies.persistLaunchWorkOrderSlaReviewToPostgres!({
+        auditLog,
+        snapshot: review.snapshot
+      });
+    input.dependencies.assertTenantScoped(input.actor, persistedSnapshot.tenant.id);
+
+    return {
+      snapshot: persistedSnapshot,
+      queue: buildLaunchWorkOrderQueueSummary(persistedSnapshot, input.actor),
+      reviewedAt,
+      eventsCreated,
+      notificationsCreated,
+      escalated
+    };
+  }
+
   const state = await input.dependencies.updateState((stateToUpdate) => {
     const liveSnapshot = input.baseSnapshot ?? stateToUpdate.snapshot;
     input.dependencies.assertTenantScoped(input.actor, liveSnapshot.tenant.id);
@@ -333,9 +524,9 @@ export async function runLaunchWorkOrderSlaReviewWorkflow<
     const policy = normalizeLaunchOperationsPolicy(
       liveSnapshot.launchOperationsPolicy
     );
-    const dueSoonHours = input.request.dueSoonHours ?? policy.dueSoonHours;
+    const dueSoonHours = request.dueSoonHours ?? policy.dueSoonHours;
     const escalateOverdueHours =
-      input.request.escalateOverdueHours ?? policy.escalateOverdueHours;
+      request.escalateOverdueHours ?? policy.escalateOverdueHours;
     const review = applyLaunchWorkOrderSlaReview({
       actor: input.actor,
       isVisibleToActor: (workOrder) =>
@@ -343,7 +534,7 @@ export async function runLaunchWorkOrderSlaReviewWorkflow<
       nowMs: now,
       policy,
       request: {
-        ...input.request,
+        ...request,
         dueSoonHours,
         escalateOverdueHours
       },
@@ -476,6 +667,10 @@ export interface LaunchSlaMonitorWorkflowDependencies<
   ) => Promise<LaunchWorkOrderSlaReviewResult>;
   maxRuntimeMs?: number;
   nowMs?: () => number;
+  persistLaunchSlaMonitorRunToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
   updateState: (
     mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
   ) => Promise<EnterpriseStateFile>;
@@ -493,13 +688,23 @@ export async function runLaunchSlaMonitorWorkflow<Actor extends LaunchOperations
   dependencies: LaunchSlaMonitorWorkflowDependencies<Actor>;
   request: RunLaunchSlaMonitorInput;
 }): Promise<LaunchSlaMonitorRunResult> {
-  const currentState = await input.dependencies.loadState();
-  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  const request = validateRunLaunchSlaMonitorInput(input.request);
+  const usePostgresAuthoritativePersistence =
+    assertLaunchSlaPersistenceAuthority({
+      baseSnapshot: input.baseSnapshot,
+      operation: "monitor",
+      persistLaunchSlaMutationToPostgres:
+        input.dependencies.persistLaunchSlaMonitorRunToPostgres
+    });
+  const currentState = usePostgresAuthoritativePersistence
+    ? undefined
+    : await input.dependencies.loadState();
+  const baselineSnapshot = input.baseSnapshot ?? currentState!.snapshot;
   input.dependencies.assertTenantScoped(input.actor, baselineSnapshot.tenant.id);
 
-  const trigger = input.request.trigger ?? "manual";
+  const trigger = request.trigger ?? "manual";
   const policy = normalizeLaunchOperationsPolicy(baselineSnapshot.launchOperationsPolicy);
-  const note = input.request.note?.trim() || undefined;
+  const note = request.note?.trim() || undefined;
   const nowMs = input.dependencies.nowMs ?? Date.now;
   const startedAtMs = nowMs();
   const timeoutMs = input.dependencies.maxRuntimeMs;
@@ -582,6 +787,36 @@ export async function runLaunchSlaMonitorWorkflow<Actor extends LaunchOperations
         createdAt: new Date(nowMs()).toISOString()
       });
     }
+  }
+
+  if (usePostgresAuthoritativePersistence) {
+    const snapshot = applyLaunchSlaMonitorDigestSnapshotPatch(digestSnapshot, digest);
+    const auditLog = [
+      input.dependencies.createAuditLogEntry(
+        input.actor,
+        "launch.sla_monitor.run",
+        "enterprise",
+        digestSnapshot.tenant.id,
+        launchSlaMonitorRunAuditMetadata(digest)
+      )
+    ];
+    const persistedSnapshot =
+      await input.dependencies.persistLaunchSlaMonitorRunToPostgres!({
+        auditLog,
+        snapshot
+      });
+    input.dependencies.assertTenantScoped(input.actor, persistedSnapshot.tenant.id);
+    const result = {
+      snapshot: persistedSnapshot,
+      queue: buildLaunchWorkOrderQueueSummary(persistedSnapshot, input.actor),
+      digest
+    };
+
+    if (timedOut && timeoutMs) {
+      throw new LaunchSlaMonitorTimeoutError(result, timeoutMs);
+    }
+
+    return result;
   }
 
   const state = await input.dependencies.updateState((stateToUpdate) => {

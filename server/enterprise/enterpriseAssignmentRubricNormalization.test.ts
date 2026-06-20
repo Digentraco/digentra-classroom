@@ -83,6 +83,7 @@ describe("enterprise assignment rubric normalization", () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    vi.unstubAllEnvs();
   });
 
   it("normalizes rubric fields and preserves unique standard coverage", () => {
@@ -325,6 +326,62 @@ describe("enterprise assignment rubric normalization", () => {
     });
   });
 
+  it("rejects malformed rubric input before state access", async () => {
+    const workflowActor = {
+      id: "teacher_unit",
+      roles: ["teacher" as const],
+      tenantId: "tenant_unit"
+    };
+    const loadState = vi.fn(async () => {
+      throw new Error("loadState should not run for invalid rubric input");
+    });
+    const updateState = vi.fn(async (mutator: (state: EnterpriseStateFile) => EnterpriseStateFile) =>
+      mutator({
+        auditLog: [],
+        schemaVersion: 1,
+        snapshot: {
+          assignments: [assignment({ tenantId: "tenant_unit" })],
+          classrooms: [{ id: "classroom_unit", teacherId: "teacher_unit" }],
+          curriculumStandards: [{ id: "std_request" }]
+        } as EnterpriseSnapshot,
+        updatedAt: now.toISOString()
+      })
+    );
+    const createAuditLogEntry = vi.fn();
+
+    await expect(
+      runAssignmentRubricUpsertWorkflow({
+        actor: workflowActor,
+        dependencies: {
+          assertTenantScoped: vi.fn(),
+          createAuditLogEntry,
+          loadState,
+          now: () => now.toISOString(),
+          rubricIdFactory: vi.fn(() => "rubric_invalid"),
+          updateState
+        },
+        request: {
+          assignmentId: "assignment_unit",
+          criteria: [
+            {
+              description: "Invalid criterion",
+              label: "Invalid",
+              maxScore: 0,
+              standardIds: []
+            }
+          ],
+          standardIds: ["std_request"],
+          tenantId: "tenant_spoof",
+          title: "Water Cycle Rubric"
+        } as never
+      })
+    ).rejects.toMatchObject({ status: 400 });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
+  });
+
   it("uses authoritative base snapshot when file state is stale during rubric writes", async () => {
     const workflowActor = {
       id: "teacher_unit",
@@ -487,6 +544,150 @@ describe("enterprise assignment rubric normalization", () => {
         }
       })
     ).rejects.toThrow("Teachers can only update rubrics for their own classroom assignments.");
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
+  });
+
+  it("persists production assignment rubrics through PostgreSQL authority without file state access", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const workflowActor = {
+      id: "teacher_unit",
+      roles: ["teacher" as const],
+      tenantId: "tenant_unit"
+    };
+    const baseSnapshot = {
+      assignments: [
+        assignment({
+          classroomId: "classroom_unit",
+          id: "assignment_unit",
+          tenantId: "tenant_unit"
+        })
+      ],
+      classrooms: [
+        {
+          id: "classroom_unit",
+          teacherId: "teacher_unit"
+        }
+      ],
+      curriculumStandards: [{ id: "std_request" }, { id: "std_criterion" }]
+    } as EnterpriseSnapshot;
+    const loadState = vi.fn(async (): Promise<EnterpriseStateFile> => {
+      throw new Error("Production assignment rubric must not load JSON state.");
+    });
+    const updateState = vi.fn(
+      async (
+        _mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
+      ): Promise<EnterpriseStateFile> => {
+        throw new Error("Production assignment rubric must not mutate JSON state.");
+      }
+    );
+    const persistAssignmentRubricMutationToPostgres = vi.fn(
+      async ({
+        auditLog,
+        snapshot
+      }: {
+        auditLog: AuditLogEntry[];
+        snapshot: EnterpriseSnapshot;
+      }): Promise<EnterpriseSnapshot> => {
+        expect(auditLog.map((entry) => entry.action)).toEqual([
+          "assignment.rubric.updated"
+        ]);
+        expect(snapshot.assignments[0].rubric).toMatchObject({
+          id: "rubric_prod",
+          title: "Production Rubric"
+        });
+        return snapshot;
+      }
+    );
+
+    const result = await runAssignmentRubricUpsertWorkflow({
+      actor: workflowActor,
+      baseSnapshot,
+      dependencies: {
+        assertTenantScoped: vi.fn(),
+        createAuditLogEntry: vi.fn((actor, action, entityType, entityId, metadata): AuditLogEntry => ({
+          action,
+          actorId: actor.id,
+          actorName: "Teacher Unit",
+          actorRoles: ["teacher"],
+          createdAt: now.toISOString(),
+          entityId,
+          entityType,
+          id: "audit_rubric_prod",
+          metadata,
+          tenantId: actor.tenantId
+        })),
+        loadState,
+        now: () => now.toISOString(),
+        persistAssignmentRubricMutationToPostgres,
+        rubricIdFactory: () => "rubric_prod",
+        updateState
+      },
+      request: {
+        assignmentId: "assignment_unit",
+        criteria: [],
+        standardIds: ["std_request"],
+        title: "Production Rubric"
+      }
+    });
+
+    expect(result.assignments[0].rubric).toMatchObject({
+      id: "rubric_prod",
+      title: "Production Rubric"
+    });
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(persistAssignmentRubricMutationToPostgres).toHaveBeenCalledTimes(1);
+  });
+
+  it("requires PostgreSQL authority before production assignment rubric state access", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const workflowActor = {
+      id: "teacher_unit",
+      roles: ["teacher" as const],
+      tenantId: "tenant_unit"
+    };
+    const loadState = vi.fn(async (): Promise<EnterpriseStateFile> => {
+      throw new Error("Production assignment rubric must not load JSON state.");
+    });
+    const updateState = vi.fn(
+      async (
+        _mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
+      ): Promise<EnterpriseStateFile> => {
+        throw new Error("Production assignment rubric must not mutate JSON state.");
+      }
+    );
+    const createAuditLogEntry = vi.fn();
+
+    await expect(
+      runAssignmentRubricUpsertWorkflow({
+        actor: workflowActor,
+        dependencies: {
+          assertTenantScoped: vi.fn(),
+          createAuditLogEntry,
+          loadState,
+          now: () => now.toISOString(),
+          rubricIdFactory: () => "rubric_prod",
+          updateState
+        },
+        request: {
+          assignmentId: "assignment_unit",
+          criteria: [],
+          standardIds: ["std_request"],
+          title: "Production Rubric"
+        }
+      })
+    ).rejects.toMatchObject({
+      message:
+        "PostgreSQL-authoritative assignment rubric upsert requires a PostgreSQL-backed base snapshot and persistence dependency.",
+      status: 503
+    });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
     expect(createAuditLogEntry).not.toHaveBeenCalled();
   });
 });

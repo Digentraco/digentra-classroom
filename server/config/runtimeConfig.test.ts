@@ -71,6 +71,30 @@ describe("runtime config", () => {
     expect(config.allowedCorsOrigins).toEqual(["https://school.example"]);
   });
 
+  it("requires Cloudflare WAF/rate-limit evidence for Cloudflare production", () => {
+    expect(() =>
+      loadRuntimeConfig({
+        ALLOW_DEMO_GENERATION: "false",
+        CORS_ALLOWED_ORIGINS: "https://school.example",
+        DEPLOYMENT_TARGET: "cloudflare",
+        NODE_ENV: "production",
+        OPENAI_API_KEY: "test_key",
+        REQUIRE_CLOUDFLARE_WAF_RATE_LIMITS: "false"
+      })
+    ).toThrow("REQUIRE_CLOUDFLARE_WAF_RATE_LIMITS must be true for Cloudflare production.");
+
+    expect(() =>
+      loadRuntimeConfig({
+        ALLOW_DEMO_GENERATION: "false",
+        CORS_ALLOWED_ORIGINS: "https://school.example",
+        DEPLOYMENT_TARGET: "cloudflare",
+        NODE_ENV: "production",
+        OPENAI_API_KEY: "test_key",
+        REQUIRE_CLOUDFLARE_WAF_RATE_LIMITS: "true"
+      })
+    ).not.toThrow();
+  });
+
   it("allows configured local preview origin and rejects unknown origins", async () => {
     await expect(
       evaluateCorsOrigin("http://127.0.0.1:8082", ["http://127.0.0.1:8082"])
@@ -78,5 +102,19 @@ describe("runtime config", () => {
     await expect(
       evaluateCorsOrigin("https://untrusted.example", ["http://127.0.0.1:8082"])
     ).resolves.toBe(false);
+  });
+
+  it("enables credentialed CORS for enterprise browser sessions", () => {
+    const options = createCorsOptions({
+      allowedCorsOrigins: ["https://school.example"],
+      isProduction: true,
+      model: "gpt-5.4",
+      port: 8787,
+      rateLimitMax: 120,
+      rateLimitWindowMs: 60_000,
+      useDemoGeneration: false
+    });
+
+    expect(options.credentials).toBe(true);
   });
 });

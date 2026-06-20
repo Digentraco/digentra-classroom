@@ -18,6 +18,7 @@ import type {
   EnterpriseAiModelPolicyRollbackResult,
   EnterpriseAiProviderObservabilityReport,
   EnterpriseAiProviderCredential,
+  EnterpriseAiProviderCredentialResponse,
   EnterpriseMediaAsset,
   EnterpriseOutboxEvent,
   EnterpriseWebhookEvent,
@@ -354,6 +355,46 @@ function mapAiProviderCredentialRow(row: AiProviderCredentialRow): EnterpriseAiP
     disabledAt: isoFrom(row.disabled_at),
     createdAt: isoFrom(row.created_at) ?? new Date().toISOString(),
     updatedAt: isoFrom(row.updated_at) ?? new Date().toISOString()
+  };
+}
+
+function aiProviderCredentialSecretPreview(secretRef: string): string {
+  const scheme = secretRef.includes("://")
+    ? secretRef.split("://")[0]?.toLowerCase() || "secret"
+    : "env";
+  const digest = createHash("sha256").update(secretRef).digest("hex").slice(0, 12);
+
+  return `${scheme}:configured:${digest}`;
+}
+
+function sanitizeAiProviderCredentialMetadata(metadata: JsonMap): JsonMap {
+  const credentialRotation = asRecord(metadata.credentialRotation);
+
+  if (!Object.keys(credentialRotation).length) {
+    return {};
+  }
+
+  return {
+    credentialRotation: {
+      rotatedAt: optionalString(credentialRotation.rotatedAt),
+      rotatedFromCredentialId: optionalString(credentialRotation.rotatedFromCredentialId),
+      rotatedToCredentialId: optionalString(credentialRotation.rotatedToCredentialId),
+      rotationDueAt: optionalString(credentialRotation.rotationDueAt),
+      rotationReason: optionalString(credentialRotation.rotationReason)
+    }
+  };
+}
+
+export function sanitizeAiProviderCredentialForResponse(
+  credential: EnterpriseAiProviderCredential | EnterpriseAiProviderCredentialResponse
+): EnterpriseAiProviderCredentialResponse {
+  const { secretHash: _secretHash, ...safeCredential } =
+    credential as EnterpriseAiProviderCredential;
+
+  return {
+    ...safeCredential,
+    secretRef: aiProviderCredentialSecretPreview(credential.secretRef),
+    metadata: sanitizeAiProviderCredentialMetadata(credential.metadata)
   };
 }
 
@@ -1713,7 +1754,7 @@ export async function rollbackEnterpriseAiModelConfigPolicy(
 
 export async function listAiProviderCredentials(
   input: ListAiProviderCredentialsInput
-): Promise<EnterpriseAiProviderCredential[]> {
+): Promise<EnterpriseAiProviderCredentialResponse[]> {
   return withPostgresTransaction(async (client) => {
     const tenant = await resolveTenant(client, input.tenantExternalKey);
     await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenant.id]);
@@ -1734,13 +1775,15 @@ export async function listAiProviderCredentials(
       [tenant.id, tenant.externalKey]
     );
 
-    return result.rows.map(mapAiProviderCredentialRow);
+    return result.rows
+      .map(mapAiProviderCredentialRow)
+      .map(sanitizeAiProviderCredentialForResponse);
   }, getPostgresPool());
 }
 
 export async function upsertEnterpriseAiProviderCredential(
   input: UpsertAiProviderCredentialRepositoryInput
-): Promise<EnterpriseAiProviderCredential> {
+): Promise<EnterpriseAiProviderCredentialResponse> {
   return withPostgresTransaction(async (client) => {
     const tenant = await resolveTenant(client, input.tenantExternalKey);
     await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenant.id]);
@@ -1910,7 +1953,7 @@ export async function upsertEnterpriseAiProviderCredential(
       );
     }
 
-    return credential;
+    return sanitizeAiProviderCredentialForResponse(credential);
   }, getPostgresPool());
 }
 

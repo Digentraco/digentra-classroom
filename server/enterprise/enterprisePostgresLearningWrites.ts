@@ -14,8 +14,13 @@ import {
   syncEnterpriseGovernanceSnapshotToPostgres
 } from "./enterprisePostgresGovernanceWrites";
 import { mirrorEnterpriseIdentityStateToPostgres } from "./enterprisePostgresIdentityWrites";
+import { withEnterprisePostgresMirrorDivergenceGuard } from "./enterprisePostgresMirrorDivergence";
 import { syncEnterpriseOperationalRecordsSnapshotToPostgres } from "./enterprisePostgresOperationalRecords";
 import { shouldUsePostgresEnterpriseState } from "./enterpriseRuntimeBackend";
+import {
+  normalizeEnterpriseCreatedAt,
+  normalizeEnterpriseTimestamp
+} from "./enterpriseTemporalValidation";
 
 type JsonMap = Record<string, unknown>;
 
@@ -36,7 +41,18 @@ function json(value: unknown): string {
 }
 
 function timestamp(value: unknown, fallback = new Date().toISOString()): string {
-  return typeof value === "string" && value ? value : fallback;
+  return normalizeEnterpriseTimestamp(value, {
+    allowFuture: true,
+    fallback,
+    fieldName: "learning.timestamp"
+  });
+}
+
+function createdTimestamp(value: unknown, fieldName: string): string {
+  return normalizeEnterpriseCreatedAt(value, {
+    fallback: new Date().toISOString(),
+    fieldName
+  });
 }
 
 function userUuid(legacyId: string | undefined): string {
@@ -83,6 +99,23 @@ function assignmentResourceLegacyId(assignment: Assignment): string {
   return assignment.resource?.id ?? `assignment_resource_${assignment.id}`;
 }
 
+function placeholderResourceCreatedAt(
+  assignment: Assignment,
+  snapshot: EnterpriseSnapshot
+): string {
+  const assignmentTimestamps = assignment as Assignment & {
+    createdAt?: string;
+  };
+
+  return (
+    assignmentTimestamps.createdAt ??
+    assignment.deliveredAt ??
+    assignment.closedAt ??
+    assignment.lastReminderAt ??
+    snapshot.tenant.contractStartAt
+  );
+}
+
 function placeholderResourceForAssignment(
   assignment: Assignment,
   snapshot: EnterpriseSnapshot
@@ -101,7 +134,7 @@ function placeholderResourceForAssignment(
     subject: "general",
     resourceType: assignment.resourceType,
     sections: [],
-    createdAt: assignment.dueAt,
+    createdAt: placeholderResourceCreatedAt(assignment, snapshot),
     input: {
       colorMode: "color",
       detailLevel: "standard",
@@ -236,7 +269,7 @@ export async function upsertResourceMirrorRow(
         source
       }),
       json(resource.governance ?? {}),
-      timestamp(resource.createdAt)
+      createdTimestamp(resource.createdAt, "resource.createdAt")
     ]
   );
 }
@@ -414,9 +447,9 @@ async function syncStudentSubmissions(
         INSERT INTO enterprise_student_submissions (
           id, tenant_id, external_key, assignment_id, student_user_id,
           reviewed_by_user_id, status, response, feedback, submitted_at,
-          reviewed_at, created_at, updated_at
+          reviewed_at, created_at, updated_at, deleted_at
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, now(), now())
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, now(), now(), NULL)
         ON CONFLICT (id) DO UPDATE SET
           external_key = EXCLUDED.external_key,
           reviewed_by_user_id = EXCLUDED.reviewed_by_user_id,
@@ -425,7 +458,8 @@ async function syncStudentSubmissions(
           feedback = EXCLUDED.feedback,
           submitted_at = EXCLUDED.submitted_at,
           reviewed_at = EXCLUDED.reviewed_at,
-          updated_at = now()
+          updated_at = now(),
+          deleted_at = NULL
       `,
       [
         studentSubmissionUuid(submission.id),
@@ -454,29 +488,53 @@ async function syncStudentSubmissions(
   }
 
   if (databaseIds.length === 0) {
-    await client.query("DELETE FROM enterprise_student_submissions WHERE tenant_id = $1", [tenantId]);
+    await client.query(
+      `
+        UPDATE enterprise_student_submissions
+        SET deleted_at = now(), updated_at = now()
+        WHERE tenant_id = $1 AND deleted_at IS NULL
+      `,
+      [tenantId]
+    );
     return;
   }
 
   await client.query(
     `
-      DELETE FROM enterprise_student_submissions
-      WHERE tenant_id = $1 AND NOT (id = ANY($2::uuid[]))
+      UPDATE enterprise_student_submissions
+      SET deleted_at = now(), updated_at = now()
+      WHERE tenant_id = $1
+        AND deleted_at IS NULL
+        AND NOT (id = ANY($2::uuid[]))
     `,
     [tenantId, databaseIds]
   );
 }
 
-async function syncLearningSnapshot(
+async function syncLearningSnapshotWithClient(
+  client: PoolClient,
   snapshot: EnterpriseSnapshot,
   tenantId: string
 ): Promise<void> {
-  await withPostgresTransaction(async (client) => {
-    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
-    await syncResources(client, tenantId, snapshot);
-    await syncTemplates(client, tenantId, snapshot);
-    await syncAssignments(client, tenantId, snapshot);
-    await syncStudentSubmissions(client, tenantId, snapshot);
+  await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
+  await syncResources(client, tenantId, snapshot);
+  await syncTemplates(client, tenantId, snapshot);
+  await syncAssignments(client, tenantId, snapshot);
+  await syncStudentSubmissions(client, tenantId, snapshot);
+}
+
+async function syncLearningSnapshot(
+  snapshot: EnterpriseSnapshot,
+  tenantId: string,
+  client?: PoolClient
+): Promise<void> {
+  if (client) {
+    await syncLearningSnapshotWithClient(client, snapshot, tenantId);
+    return;
+  }
+
+  await withPostgresTransaction(async (transactionClient) => {
+    await syncLearningSnapshotWithClient(transactionClient, snapshot, tenantId);
   }, getPostgresPool());
 }
 
@@ -484,16 +542,13 @@ export async function mirrorEnterpriseLearningStateToPostgres(
   snapshot: EnterpriseSnapshot,
   auditLog: AuditLogEntry[]
 ): Promise<void> {
-  await withPostgresTransaction(async () => {
-    await mirrorEnterpriseIdentityStateToPostgres(snapshot, auditLog);
+  await withPostgresTransaction(async (client) => {
+    await mirrorEnterpriseIdentityStateToPostgres(snapshot, auditLog, client);
 
-    const tenantId = await withPostgresTransaction(async (client) => {
-      return resolveTenantId(client, snapshot.tenant.id);
-    }, getPostgresPool());
-
-    await syncLearningSnapshot(snapshot, tenantId);
-    await syncEnterpriseGovernanceSnapshotToPostgres(snapshot);
-    await syncEnterpriseOperationalRecordsSnapshotToPostgres(snapshot);
+    const tenantId = await resolveTenantId(client, snapshot.tenant.id);
+    await syncLearningSnapshot(snapshot, tenantId, client);
+    await syncEnterpriseGovernanceSnapshotToPostgres(snapshot, client);
+    await syncEnterpriseOperationalRecordsSnapshotToPostgres(snapshot, client);
   }, getPostgresPool());
 }
 
@@ -504,9 +559,15 @@ export async function maybeMirrorEnterpriseLearningSnapshotToPostgres(
     return snapshot;
   }
 
-  const state = await loadState({ bypassCache: true });
-  await mirrorEnterpriseLearningStateToPostgres(snapshot, state.auditLog);
-  return snapshot;
+  return withEnterprisePostgresMirrorDivergenceGuard({
+    scope: "learning",
+    snapshot,
+    operation: async () => {
+      const state = await loadState({ bypassCache: true });
+      await mirrorEnterpriseLearningStateToPostgres(snapshot, state.auditLog);
+      return snapshot;
+    }
+  });
 }
 
 export async function maybeMirrorGeneratedResourceToPostgres(
@@ -518,31 +579,37 @@ export async function maybeMirrorGeneratedResourceToPostgres(
     return snapshot;
   }
 
-  const evaluationId = resource.governance?.evaluationId;
-  const evaluation = snapshot.aiSafetyEvaluations.find((item) => item.id === evaluationId);
+  return withEnterprisePostgresMirrorDivergenceGuard({
+    scope: "generated_resource",
+    snapshot,
+    operation: async () => {
+      const evaluationId = resource.governance?.evaluationId;
+      const evaluation = snapshot.aiSafetyEvaluations.find((item) => item.id === evaluationId);
 
-  if (!evaluation) {
-    throw new Error("Generated resource AI safety evaluation was not found for PostgreSQL mirror.");
-  }
+      if (!evaluation) {
+        throw new Error("Generated resource AI safety evaluation was not found for PostgreSQL mirror.");
+      }
 
-  const state = await loadState({ bypassCache: true });
+      const state = await loadState({ bypassCache: true });
 
-  await withPostgresTransaction(async (client) => {
-    await mirrorEnterpriseIdentityStateToPostgres(snapshot, state.auditLog);
+      await withPostgresTransaction(async (client) => {
+        await mirrorEnterpriseIdentityStateToPostgres(snapshot, state.auditLog, client);
 
-    const tenantId = await resolveTenantId(client, snapshot.tenant.id);
-    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
-    await upsertResourceMirrorRow(
-      client,
-      tenantId,
-      buildGeneratedResourceMirrorRow(resource, actor)
-    );
-    await syncAiSafetyEvaluations(client, tenantId, [evaluation]);
+        const tenantId = await resolveTenantId(client, snapshot.tenant.id);
+        await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
+        await upsertResourceMirrorRow(
+          client,
+          tenantId,
+          buildGeneratedResourceMirrorRow(resource, actor)
+        );
+        await syncAiSafetyEvaluations(client, tenantId, [evaluation]);
 
-    await syncEnterpriseOperationalRecordsSnapshotToPostgres(snapshot);
-  }, getPostgresPool());
+        await syncEnterpriseOperationalRecordsSnapshotToPostgres(snapshot, client);
+      }, getPostgresPool());
 
-  return snapshot;
+      return snapshot;
+    }
+  });
 }
 
 export async function maybeMirrorEnterpriseLearningResultToPostgres<

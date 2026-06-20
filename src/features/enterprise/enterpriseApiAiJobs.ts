@@ -14,7 +14,7 @@ import type {
   EnterpriseAiOperationsEvidenceFilter,
   EnterpriseAiOperationsEvidenceResult,
   EnterpriseAiProviderObservabilityReport,
-  EnterpriseAiProviderCredential,
+  EnterpriseAiProviderCredentialResponse,
   EnterpriseAiProviderKey,
   EnterpriseMediaAssetAccess,
   EnterpriseMediaAssetLifecycleInput,
@@ -130,18 +130,18 @@ export async function rollbackEnterpriseAiModelPolicy(
   return parseEnterpriseResponse<EnterpriseAiModelPolicyRollbackResult>(response, "result");
 }
 
-export async function listEnterpriseAiProviderCredentials(): Promise<EnterpriseAiProviderCredential[]> {
+export async function listEnterpriseAiProviderCredentials(): Promise<EnterpriseAiProviderCredentialResponse[]> {
   const baseUrl = assertEnterpriseAiApiBaseUrl();
   const response = await enterpriseFetch(`${baseUrl}/api/enterprise/ai/provider-credentials`, {
     headers: enterpriseHeaders()
   });
 
-  return parseEnterpriseResponse<EnterpriseAiProviderCredential[]>(response, "providerCredentials");
+  return parseEnterpriseResponse<EnterpriseAiProviderCredentialResponse[]>(response, "providerCredentials");
 }
 
 export async function upsertEnterpriseAiProviderCredential(
   input: UpsertEnterpriseAiProviderCredentialInput
-): Promise<EnterpriseAiProviderCredential> {
+): Promise<EnterpriseAiProviderCredentialResponse> {
   const baseUrl = assertEnterpriseAiApiBaseUrl();
   const response = await enterpriseFetch(`${baseUrl}/api/enterprise/ai/provider-credentials`, {
     method: "PUT",
@@ -149,7 +149,7 @@ export async function upsertEnterpriseAiProviderCredential(
     body: JSON.stringify(input)
   });
 
-  return parseEnterpriseResponse<EnterpriseAiProviderCredential>(response, "providerCredential");
+  return parseEnterpriseResponse<EnterpriseAiProviderCredentialResponse>(response, "providerCredential");
 }
 
 export async function getEnterpriseAiBudgetSummary(): Promise<EnterpriseAiBudgetSummary> {

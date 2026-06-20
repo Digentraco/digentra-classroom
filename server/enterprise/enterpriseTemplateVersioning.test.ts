@@ -427,6 +427,49 @@ describe("enterprise template versioning", () => {
     expect(state.snapshot.reviewTasks[0].approvalId).toBe(approval.id);
   });
 
+  it("rejects malformed template version creation input before state access", async () => {
+    const actor = {
+      id: "admin_unit",
+      name: "Aylin Demir",
+      tenantId: enterpriseSnapshot.tenant.id
+    };
+    const loadState = vi.fn(async () => {
+      throw new Error("loadState should not run for invalid template version input");
+    });
+    const updateState = vi.fn(async () => {
+      throw new Error("updateState should not run for invalid template version input");
+    });
+    const assertTenantScoped = vi.fn();
+
+    await expect(
+      runTemplateVersionCreationWorkflow({
+        actor,
+        dependencies: {
+          assertTenantScoped,
+          buildTemplateLineageReport: () => {
+            throw new Error("lineage should not run for invalid template version input");
+          },
+          createAuditLogEntry: () => {
+            throw new Error("audit should not run for invalid template version input");
+          },
+          createReviewTaskArtifacts: reviewTaskArtifacts,
+          isTemplateVisibleToActor: () => true,
+          loadState,
+          updateState
+        },
+        request: {
+          changeSummary: "",
+          id: "template with spaces",
+          unexpectedClientField: true
+        } as never
+      })
+    ).rejects.toThrow("Enterprise template version creation input is invalid");
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(assertTenantScoped).not.toHaveBeenCalled();
+  });
+
   it("creates template versions from the authoritative snapshot when file state is stale", async () => {
     const staleTemplate = template();
     const authoritativeTemplate = template({
@@ -611,6 +654,48 @@ describe("enterprise template versioning", () => {
       }
     });
     vi.useRealTimers();
+  });
+
+  it("rejects malformed template rollback input before state access", async () => {
+    const actor = {
+      id: "admin_unit",
+      name: "Aylin Demir",
+      tenantId: enterpriseSnapshot.tenant.id
+    };
+    const loadState = vi.fn(async () => {
+      throw new Error("loadState should not run for invalid template rollback input");
+    });
+    const updateState = vi.fn(async () => {
+      throw new Error("updateState should not run for invalid template rollback input");
+    });
+    const assertTenantScoped = vi.fn();
+
+    await expect(
+      runTemplateVersionRollbackWorkflow({
+        actor,
+        dependencies: {
+          assertTenantScoped,
+          buildTemplateLineageReport: () => {
+            throw new Error("lineage should not run for invalid template rollback input");
+          },
+          createAuditLogEntry: () => {
+            throw new Error("audit should not run for invalid template rollback input");
+          },
+          isTemplateVisibleToActor: () => true,
+          loadState,
+          updateState
+        },
+        request: {
+          id: "template_unit",
+          rollbackNote: "Restore\x00bad",
+          versionId: "template version with spaces"
+        } as never
+      })
+    ).rejects.toThrow("Enterprise template rollback input is invalid");
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(assertTenantScoped).not.toHaveBeenCalled();
   });
 
   it("rolls back template versions from the authoritative snapshot when file state lacks history", async () => {

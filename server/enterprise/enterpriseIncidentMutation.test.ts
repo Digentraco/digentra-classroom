@@ -16,7 +16,8 @@ import {
   enterpriseIncidentWorkOrderCreatedAuditMetadata,
   resolveEnterpriseIncidentOwner,
   runEnterpriseIncidentCreationWorkflow,
-  runEnterpriseIncidentUpdateWorkflow
+  runEnterpriseIncidentUpdateWorkflow,
+  type EnterpriseIncidentWorkflowDependencies
 } from "./enterpriseIncidentMutation";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
 
@@ -58,6 +59,39 @@ function incident(overrides: Partial<EnterpriseIncident> = {}): EnterpriseIncide
   };
 }
 
+const workflowActor = {
+  id: "admin_001",
+  name: "Aylin Demir",
+  tenantId: "tenant_unit"
+};
+
+function workflowDependencies(
+  stateRef: { state: EnterpriseStateFile }
+): EnterpriseIncidentWorkflowDependencies<typeof workflowActor> {
+  return {
+    assertTenantScoped: vi.fn(),
+    createAuditLogEntry: vi.fn(
+      (_actor, action, entityType, entityId, metadata): AuditLogEntry => ({
+        action,
+        actorId: workflowActor.id,
+        actorName: workflowActor.name,
+        actorRoles: ["owner"],
+        createdAt: now,
+        entityId,
+        entityType,
+        id: `audit_${action}`,
+        metadata,
+        tenantId: workflowActor.tenantId
+      })
+    ),
+    loadState: vi.fn(async () => stateRef.state),
+    updateState: vi.fn(async (mutator) => {
+      stateRef.state = mutator(stateRef.state);
+      return stateRef.state;
+    })
+  };
+}
+
 describe("enterprise incident mutation", () => {
   beforeEach(() => {
     vi.useFakeTimers();
@@ -66,6 +100,7 @@ describe("enterprise incident mutation", () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    vi.unstubAllEnvs();
   });
 
   it("resolves incident owners from actor or teacher seats", () => {
@@ -444,5 +479,282 @@ describe("enterprise incident mutation", () => {
       id: "work_order_incident",
       status: "completed"
     });
+  });
+
+  it("rejects malformed incident creation input before state access", async () => {
+    const stateRef = {
+      state: {
+        auditLog: [],
+        schemaVersion: 1,
+        snapshot: {
+          ...enterpriseSnapshot,
+          tenant: { ...enterpriseSnapshot.tenant, id: workflowActor.tenantId }
+        },
+        updatedAt: now
+      } as EnterpriseStateFile
+    };
+    const dependencies = workflowDependencies(stateRef);
+
+    await expect(
+      runEnterpriseIncidentCreationWorkflow({
+        actor: workflowActor,
+        dependencies,
+        request: {
+          category: "availability",
+          description: "Roster outage\u0000details",
+          severity: "sev0",
+          tenantId: "tenant_injection",
+          title: "../incident"
+        } as never
+      })
+    ).rejects.toMatchObject({
+      status: 400
+    });
+
+    expect(dependencies.loadState).not.toHaveBeenCalled();
+    expect(dependencies.updateState).not.toHaveBeenCalled();
+    expect(dependencies.createAuditLogEntry).not.toHaveBeenCalled();
+  });
+
+  it("rejects malformed incident update input before state access", async () => {
+    const stateRef = {
+      state: {
+        auditLog: [],
+        schemaVersion: 1,
+        snapshot: {
+          ...enterpriseSnapshot,
+          enterpriseIncidents: [incident({ tenantId: workflowActor.tenantId })],
+          tenant: { ...enterpriseSnapshot.tenant, id: workflowActor.tenantId }
+        },
+        updatedAt: now
+      } as EnterpriseStateFile
+    };
+    const dependencies = workflowDependencies(stateRef);
+
+    await expect(
+      runEnterpriseIncidentUpdateWorkflow({
+        actor: workflowActor,
+        dependencies,
+        request: {
+          evidence: "runbook\u0000evidence",
+          id: "../incident_unit",
+          ownerUserId: "teacher/escape",
+          status: "closed",
+          unexpected: "tenant_override"
+        } as never
+      })
+    ).rejects.toMatchObject({
+      status: 400
+    });
+
+    expect(dependencies.loadState).not.toHaveBeenCalled();
+    expect(dependencies.updateState).not.toHaveBeenCalled();
+    expect(dependencies.createAuditLogEntry).not.toHaveBeenCalled();
+  });
+
+  it("persists production incident creation through PostgreSQL authority without file mutation", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const baseSnapshot: EnterpriseSnapshot = {
+      ...enterpriseSnapshot,
+      adminNotifications: [],
+      enterpriseIncidents: [],
+      launchWorkOrders: [],
+      tenant: { ...enterpriseSnapshot.tenant, id: workflowActor.tenantId }
+    };
+    const stateRef = {
+      state: {
+        auditLog: [],
+        schemaVersion: 1,
+        snapshot: baseSnapshot,
+        updatedAt: now
+      } as EnterpriseStateFile
+    };
+    const dependencies = workflowDependencies(stateRef);
+    dependencies.loadState = vi.fn(async () => {
+      throw new Error("Production incident create must not load JSON state.");
+    });
+    dependencies.updateState = vi.fn(async () => {
+      throw new Error("Production incident create must not update JSON state.");
+    });
+    dependencies.persistEnterpriseIncidentMutationToPostgres = vi.fn(
+      async ({ snapshot }) => snapshot
+    );
+
+    const result = await runEnterpriseIncidentCreationWorkflow({
+      actor: workflowActor,
+      baseSnapshot,
+      dependencies,
+      request: {
+        category: "availability",
+        createWorkOrder: false,
+        description: "Production roster sync outage.",
+        severity: "sev2",
+        title: "Roster sync outage"
+      }
+    });
+
+    expect(result.incident).toMatchObject({
+      category: "availability",
+      severity: "sev2",
+      status: "open",
+      tenantId: workflowActor.tenantId,
+      title: "Roster sync outage"
+    });
+    expect(dependencies.loadState).not.toHaveBeenCalled();
+    expect(dependencies.updateState).not.toHaveBeenCalled();
+    expect(dependencies.persistEnterpriseIncidentMutationToPostgres).toHaveBeenCalledWith({
+      auditLog: [
+        expect.objectContaining({
+          action: "incident.created",
+          entityType: "enterprise_incident",
+          tenantId: workflowActor.tenantId
+        })
+      ],
+      snapshot: expect.objectContaining({
+        enterpriseIncidents: [
+          expect.objectContaining({
+            title: "Roster sync outage",
+            tenantId: workflowActor.tenantId
+          })
+        ],
+        tenant: expect.objectContaining({ id: workflowActor.tenantId })
+      })
+    });
+  });
+
+  it("persists production incident updates through PostgreSQL authority without file mutation", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const previousIncident = incident({ tenantId: workflowActor.tenantId });
+    const baseSnapshot: EnterpriseSnapshot = {
+      ...enterpriseSnapshot,
+      enterpriseIncidents: [previousIncident],
+      launchWorkOrders: [],
+      tenant: { ...enterpriseSnapshot.tenant, id: workflowActor.tenantId }
+    };
+    const stateRef = {
+      state: {
+        auditLog: [],
+        schemaVersion: 1,
+        snapshot: baseSnapshot,
+        updatedAt: now
+      } as EnterpriseStateFile
+    };
+    const dependencies = workflowDependencies(stateRef);
+    dependencies.loadState = vi.fn(async () => {
+      throw new Error("Production incident update must not load JSON state.");
+    });
+    dependencies.updateState = vi.fn(async () => {
+      throw new Error("Production incident update must not update JSON state.");
+    });
+    dependencies.persistEnterpriseIncidentMutationToPostgres = vi.fn(
+      async ({ snapshot }) => snapshot
+    );
+
+    const result = await runEnterpriseIncidentUpdateWorkflow({
+      actor: workflowActor,
+      baseSnapshot,
+      dependencies,
+      request: {
+        evidence: "Acknowledged by incident commander.",
+        id: previousIncident.id,
+        runbookStepId: "step_ack",
+        runbookStepStatus: "completed",
+        status: "triaging"
+      }
+    });
+
+    expect(result.incident).toMatchObject({
+      id: previousIncident.id,
+      status: "triaging",
+      tenantId: workflowActor.tenantId
+    });
+    expect(result.incident.runbookSteps[0]).toMatchObject({
+      evidence: "Acknowledged by incident commander.",
+      status: "completed"
+    });
+    expect(dependencies.loadState).not.toHaveBeenCalled();
+    expect(dependencies.updateState).not.toHaveBeenCalled();
+    expect(dependencies.persistEnterpriseIncidentMutationToPostgres).toHaveBeenCalledWith({
+      auditLog: [
+        expect.objectContaining({
+          action: "incident.runbook_step.updated",
+          entityId: previousIncident.id,
+          entityType: "enterprise_incident",
+          tenantId: workflowActor.tenantId
+        }),
+        expect.objectContaining({
+          action: "incident.updated",
+          entityId: previousIncident.id,
+          entityType: "enterprise_incident",
+          tenantId: workflowActor.tenantId
+        })
+      ],
+      snapshot: expect.objectContaining({
+        enterpriseIncidents: [
+          expect.objectContaining({
+            id: previousIncident.id,
+            status: "triaging",
+            tenantId: workflowActor.tenantId
+          })
+        ],
+        tenant: expect.objectContaining({ id: workflowActor.tenantId })
+      })
+    });
+  });
+
+  it("requires PostgreSQL authority before production incident mutations", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const baseSnapshot: EnterpriseSnapshot = {
+      ...enterpriseSnapshot,
+      enterpriseIncidents: [incident({ tenantId: workflowActor.tenantId })],
+      tenant: { ...enterpriseSnapshot.tenant, id: workflowActor.tenantId }
+    };
+    const stateRef = {
+      state: {
+        auditLog: [],
+        schemaVersion: 1,
+        snapshot: baseSnapshot,
+        updatedAt: now
+      } as EnterpriseStateFile
+    };
+    const dependencies = workflowDependencies(stateRef);
+
+    await expect(
+      runEnterpriseIncidentCreationWorkflow({
+        actor: workflowActor,
+        dependencies,
+        request: {
+          category: "availability",
+          description: "Production outage.",
+          severity: "sev2",
+          title: "Production outage"
+        }
+      })
+    ).rejects.toThrow(
+      "PostgreSQL-authoritative enterprise incident create requires a PostgreSQL-backed base snapshot."
+    );
+
+    await expect(
+      runEnterpriseIncidentUpdateWorkflow({
+        actor: workflowActor,
+        baseSnapshot,
+        dependencies,
+        request: {
+          id: "incident_unit",
+          status: "triaging"
+        }
+      })
+    ).rejects.toThrow(
+      "PostgreSQL-authoritative enterprise incident persistence is required before incident update in production."
+    );
+
+    expect(dependencies.loadState).not.toHaveBeenCalled();
+    expect(dependencies.updateState).not.toHaveBeenCalled();
   });
 });

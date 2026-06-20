@@ -124,6 +124,32 @@ describe("enterprise launch operations routes", () => {
     vi.mocked(getEnterpriseActorWithPermission).mockReturnValue(actor as never);
   });
 
+  function secretBearingSnapshot() {
+    return {
+      ...snapshot,
+      idpDirectorySyncJobs: [
+        {
+          id: "idp_launch_ops_secret",
+          tenantId: "tenant_northview",
+          providerName: "Okta",
+          adapter: "okta_scim",
+          enabled: true,
+          frequency: "daily",
+          mode: "apply",
+          status: "scheduled",
+          deprovisionMissingUsers: false,
+          webhookEnabled: true,
+          webhookSecretConfigured: true,
+          webhookSecretHash: "sha256:raw-launch-ops-webhook-secret",
+          webhookSecretPreview: "raw-...cret",
+          webhookSecret: "raw-launch-ops-webhook-secret",
+          sampleUsers: [],
+          updatedAt: "2026-06-19T08:00:00.000Z"
+        }
+      ]
+    };
+  }
+
   it("passes the authoritative route snapshot into tenant health review", async () => {
     vi.mocked(reviewTenantHealth).mockResolvedValue(snapshot as never);
     const handler = createRegisteredPostHandler("/api/enterprise/customer-success/health-review");
@@ -209,6 +235,46 @@ describe("enterprise launch operations routes", () => {
       actor,
       snapshot
     );
+  });
+
+  it("redacts IdP webhook secret material from launch operations result snapshots", async () => {
+    vi.mocked(reviewLaunchWorkOrderSla).mockResolvedValue({
+      snapshot: secretBearingSnapshot(),
+      workOrders: []
+    } as never);
+    const handler = createRegisteredPostHandler(
+      "/api/enterprise/launch-work-orders/sla-review"
+    );
+    const request = createMockRequest({
+      dueSoonHours: 24,
+      escalateOverdueHours: 96,
+      note: "Review launch SLA."
+    });
+    const { json, response } = createMockResponse(request);
+
+    await handler(request, response);
+
+    const payload = json.mock.calls[0]?.[0] as {
+      result: { snapshot: { idpDirectorySyncJobs: Record<string, unknown>[] } };
+    };
+
+    expect(reviewLaunchWorkOrderSla).toHaveBeenCalledWith(
+      {
+        dueSoonHours: 24,
+        escalateOverdueHours: 96,
+        note: "Review launch SLA."
+      },
+      actor,
+      snapshot
+    );
+    expect(payload.result.snapshot.idpDirectorySyncJobs[0]).toMatchObject({
+      id: "idp_launch_ops_secret",
+      webhookSecretConfigured: true
+    });
+    expect(payload.result.snapshot.idpDirectorySyncJobs[0]).not.toHaveProperty("webhookSecret");
+    expect(payload.result.snapshot.idpDirectorySyncJobs[0]).not.toHaveProperty("webhookSecretHash");
+    expect(payload.result.snapshot.idpDirectorySyncJobs[0]).not.toHaveProperty("webhookSecretPreview");
+    expect(JSON.stringify(payload)).not.toContain("raw-launch-ops-webhook-secret");
   });
 
   it("returns service unavailable when the launch SLA monitor times out server-side", async () => {

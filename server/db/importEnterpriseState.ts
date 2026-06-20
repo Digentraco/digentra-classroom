@@ -1,6 +1,7 @@
 import { createHash } from "crypto";
 import path from "path";
 import type { PoolClient } from "pg";
+import { z } from "zod";
 import { migrateToLatest } from "./migrate";
 import { closePostgresPool, getPostgresPool, withPostgresTransaction } from "./pool";
 import { legacyIdToUuid } from "./legacyIds";
@@ -8,18 +9,30 @@ import {
   loadState,
   stateFilePath as repositoryStateFilePath
 } from "../enterprise/enterpriseRepositoryKernel";
-import { readEnterpriseStateFromDisk } from "../enterprise/enterpriseStatePersistence";
+import {
+  enterpriseSnapshotPartitionCoverage,
+  readEnterpriseStateFromDisk
+} from "../enterprise/enterpriseStatePersistence";
 import { mirrorEnterpriseIdentityStateToPostgres } from "../enterprise/enterprisePostgresIdentityWrites";
+import {
+  enterpriseSessionTokenHash,
+  signEnterpriseSessionToken
+} from "../enterprise/enterpriseSessionTokens";
 import {
   countOperationalRecords,
   syncEnterpriseOperationalRecordsSnapshotToPostgres
 } from "../enterprise/enterprisePostgresOperationalRecords";
+import {
+  normalizeEnterpriseCreatedAt,
+  normalizeEnterpriseTimestamp
+} from "../enterprise/enterpriseTemporalValidation";
 import type {
   Assignment,
   AuditLogEntry,
   EnterpriseSnapshot
 } from "../../src/features/enterprise/types";
 import type { GeneratedResource } from "../../src/features/resource-generation/types";
+import type { EnterpriseStateFile } from "../enterprise/enterpriseStateTypes";
 
 interface ImportCounts {
   accessReviews: number;
@@ -51,8 +64,126 @@ interface ImportResult {
 }
 
 type JsonObject = Record<string, unknown>;
+type SnapshotImportSoftDeleteTable =
+  | "enterprise_assignments"
+  | "enterprise_integrations"
+  | "enterprise_resources"
+  | "enterprise_resource_templates"
+  | "enterprise_student_submissions";
+
+export interface SnapshotImportActiveDatabaseIds {
+  assignments: string[];
+  integrations: string[];
+  resources: string[];
+  studentSubmissions: string[];
+  templates: string[];
+}
 
 const defaultStateFilePath = repositoryStateFilePath;
+const enterpriseImportRoleSchema = z.enum([
+  "owner",
+  "school_admin",
+  "curriculum_lead",
+  "teacher",
+  "student",
+  "reviewer"
+]);
+const enterpriseImportObject = <Shape extends z.ZodRawShape>(shape: Shape) =>
+  z.object(shape).strict();
+const enterpriseImportTenantScopedMetadataSchema = z.object({
+  tenantId: z.string().trim().min(1).optional()
+}).passthrough();
+const enterpriseImportUserSchema = enterpriseImportObject({
+  id: z.string().trim().min(1).max(160),
+  tenantId: z.string().trim().min(1).max(160).optional(),
+  name: z.string().trim().min(1).max(160),
+  email: z.string().trim().email().max(160).optional(),
+  mode: z.enum(["teacher", "student", "school", "creator"]).optional(),
+  roles: z.array(enterpriseImportRoleSchema).min(1).max(6)
+});
+const enterpriseImportTeacherSchema = enterpriseImportObject({
+  id: z.string().trim().min(1).max(160),
+  tenantId: z.string().trim().min(1).max(160).optional(),
+  name: z.string().trim().min(1).max(160),
+  email: z.string().trim().email().max(160),
+  organizationUnitId: z.string().trim().min(1).max(160).optional(),
+  roles: z.array(enterpriseImportRoleSchema).min(1).max(6),
+  status: z.enum(["active", "invited", "suspended", "deprovisioned"]),
+  resourcesCreated: z.number().int().min(0),
+  lastActiveAt: z.string().datetime(),
+  deprovisionedAt: z.string().datetime().optional(),
+  deprovisionedByName: z.string().trim().min(1).max(160).optional(),
+  deprovisionReason: z.string().trim().min(1).max(500).optional()
+});
+const enterpriseImportStudentSchema = enterpriseImportObject({
+  id: z.string().trim().min(1).max(160),
+  tenantId: z.string().trim().min(1).max(160).optional(),
+  name: z.string().trim().min(1).max(160),
+  gradeLevel: z.string().trim().min(1).max(80),
+  classroomId: z.string().trim().min(1).max(160),
+  organizationUnitId: z.string().trim().min(1).max(160).optional(),
+  status: z.enum(["active", "suspended", "deprovisioned"]),
+  activeAssignments: z.number().int().min(0),
+  deprovisionedAt: z.string().datetime().optional(),
+  deprovisionedByName: z.string().trim().min(1).max(160).optional(),
+  deprovisionReason: z.string().trim().min(1).max(500).optional()
+});
+const enterpriseImportSessionSchema = enterpriseImportObject({
+  id: z.string().trim().min(1).max(160),
+  tenantId: z.string().trim().min(1).max(160).optional(),
+  userId: z.string().trim().min(1).max(160),
+  userName: z.string().trim().min(1).max(160),
+  userEmail: z.string().trim().email().max(160).optional(),
+  roles: z.array(enterpriseImportRoleSchema).min(1).max(6),
+  deviceName: z.string().trim().min(1).max(120),
+  deviceTrustLevel: z.enum(["managed", "trusted", "untrusted"]).optional(),
+  deviceTrustAttestedAt: z.string().datetime().optional(),
+  ipAddress: z.string().trim().min(1).max(80),
+  status: z.enum(["active", "revoked", "expired"]),
+  createdAt: z.string().datetime(),
+  lastSeenAt: z.string().datetime(),
+  reauthRequiredAt: z.string().datetime().optional(),
+  expiresAt: z.string().datetime(),
+  revokedAt: z.string().datetime().optional()
+});
+const enterpriseImportOrganizationUnitSchema = z.object({
+  id: z.string().trim().min(1).max(160),
+  tenantId: z.string().trim().min(1).max(160).optional(),
+  name: z.string().trim().min(1).max(160),
+  type: z.enum(["district", "school", "department"]),
+  status: z.enum(["implementation", "active", "paused", "archived"])
+}).passthrough();
+const enterpriseImportAuditEntrySchema = z.object({
+  id: z.string().trim().min(1).max(200),
+  tenantId: z.string().trim().min(1).max(160).optional(),
+  actorId: z.string().trim().min(1).max(160),
+  actorName: z.string().trim().min(1).max(160),
+  action: z.string().trim().min(1).max(160),
+  entityType: z.string().trim().min(1).max(120),
+  createdAt: z.string().datetime()
+}).passthrough();
+const enterpriseStateImportBoundarySchema = enterpriseImportObject({
+  schemaVersion: z.literal(1),
+  updatedAt: z.string().datetime(),
+  snapshot: z.object({
+    tenant: z.object({
+      id: z.string().trim().min(1).max(160),
+      name: z.string().trim().min(1).max(200),
+      status: z.enum(["implementation", "active", "suspended"]),
+      plan: z.enum(["pilot", "school", "district", "enterprise"]),
+      billingStatus: z.enum(["trialing", "active", "past_due", "paused"])
+    }).passthrough(),
+    user: enterpriseImportUserSchema,
+    organizationUnits: z.array(enterpriseImportOrganizationUnitSchema),
+    teachers: z.array(enterpriseImportTeacherSchema),
+    students: z.array(enterpriseImportStudentSchema),
+    sessions: z.array(enterpriseImportSessionSchema),
+    assignments: z.array(enterpriseImportTenantScopedMetadataSchema),
+    studentSubmissions: z.array(enterpriseImportTenantScopedMetadataSchema),
+    policyDecisions: z.array(enterpriseImportTenantScopedMetadataSchema)
+  }).passthrough(),
+  auditLog: z.array(enterpriseImportAuditEntrySchema)
+});
 
 function emptyCounts(): ImportCounts {
   return {
@@ -83,7 +214,18 @@ function json(value: unknown): JsonObject | unknown[] {
 }
 
 function timestamp(value: unknown, fallback = new Date().toISOString()): string {
-  return typeof value === "string" && value ? value : fallback;
+  return normalizeEnterpriseTimestamp(value, {
+    allowFuture: true,
+    fallback,
+    fieldName: "import.timestamp"
+  });
+}
+
+function createdTimestamp(value: unknown, fieldName: string): string {
+  return normalizeEnterpriseCreatedAt(value, {
+    fallback: new Date().toISOString(),
+    fieldName
+  });
 }
 
 async function readStateForImport(stateFilePath: string) {
@@ -92,6 +234,77 @@ async function readStateForImport(stateFilePath: string) {
   }
 
   return (await readEnterpriseStateFromDisk(stateFilePath)).state;
+}
+
+export function validateEnterpriseStateImportInput(state: EnterpriseStateFile): EnterpriseStateFile {
+  const parsed = enterpriseStateImportBoundarySchema.safeParse(state);
+
+  if (!parsed.success) {
+    throw new Error(`Enterprise state import input is invalid: ${formatBoundaryIssues(parsed.error)}`);
+  }
+
+  const coverage = enterpriseSnapshotPartitionCoverage(state.snapshot);
+  const coverageIssues = [
+    coverage.missingFields.length ? `missing fields: ${coverage.missingFields.join(", ")}` : "",
+    coverage.unexpectedFields.length
+      ? `unexpected fields: ${coverage.unexpectedFields.join(", ")}`
+      : ""
+  ].filter(Boolean);
+
+  if (coverageIssues.length) {
+    throw new Error(`Enterprise state import snapshot coverage is invalid: ${coverageIssues.join("; ")}.`);
+  }
+
+  assertImportTenantScope(state);
+  return state;
+}
+
+function assertImportTenantScope(state: EnterpriseStateFile): void {
+  const tenantId = state.snapshot.tenant.id;
+  const mismatches = [
+    state.snapshot.user.tenantId && state.snapshot.user.tenantId !== tenantId
+      ? "snapshot.user.tenantId"
+      : "",
+    ...state.snapshot.organizationUnits.map((unit, index) =>
+      unit.tenantId && unit.tenantId !== tenantId
+        ? `snapshot.organizationUnits.${index}.tenantId`
+        : ""
+    ),
+    ...state.snapshot.teachers.map((teacher, index) =>
+      teacher.tenantId && teacher.tenantId !== tenantId
+        ? `snapshot.teachers.${index}.tenantId`
+        : ""
+    ),
+    ...state.snapshot.students.map((student, index) =>
+      student.tenantId && student.tenantId !== tenantId
+        ? `snapshot.students.${index}.tenantId`
+        : ""
+    ),
+    ...state.snapshot.sessions.map((session, index) =>
+      session.tenantId && session.tenantId !== tenantId
+        ? `snapshot.sessions.${index}.tenantId`
+        : ""
+    ),
+    ...state.auditLog.map((entry, index) =>
+      entry.tenantId && entry.tenantId !== tenantId ? `auditLog.${index}.tenantId` : ""
+    )
+  ].filter(Boolean);
+
+  if (mismatches.length) {
+    throw new Error(
+      `Enterprise state import tenant scope is invalid: ${mismatches.slice(0, 5).join(", ")}.`
+    );
+  }
+}
+
+function formatBoundaryIssues(error: z.ZodError): string {
+  return error.issues
+    .slice(0, 5)
+    .map((issue) => {
+      const path = issue.path.length ? issue.path.join(".") : "input";
+      return `${path}: ${issue.message}`;
+    })
+    .join("; ");
 }
 
 function policyDecisionSeverity(decision: unknown): "info" | "warning" | "critical" {
@@ -159,6 +372,23 @@ function assignmentResourceLegacyId(assignment: Assignment): string {
   return assignment.resource?.id ?? `assignment_resource_${assignment.id}`;
 }
 
+function placeholderResourceCreatedAt(
+  assignment: Assignment,
+  snapshot: EnterpriseSnapshot
+): string {
+  const assignmentTimestamps = assignment as Assignment & {
+    createdAt?: string;
+  };
+
+  return (
+    assignmentTimestamps.createdAt ??
+    assignment.deliveredAt ??
+    assignment.closedAt ??
+    assignment.lastReminderAt ??
+    snapshot.tenant.contractStartAt
+  );
+}
+
 function placeholderResourceForAssignment(
   assignment: Assignment,
   snapshot: EnterpriseSnapshot
@@ -177,7 +407,7 @@ function placeholderResourceForAssignment(
     subject: "general",
     resourceType: assignment.resourceType,
     sections: [],
-    createdAt: assignment.dueAt,
+    createdAt: placeholderResourceCreatedAt(assignment, snapshot),
     input: {
       colorMode: "color",
       detailLevel: "standard",
@@ -479,11 +709,12 @@ async function importSessions(
     await client.query(
       `
         INSERT INTO enterprise_sessions (
-          id, tenant_id, user_id, status, device_name, ip_address, user_agent,
-          created_at, last_seen_at, expires_at, revoked_at, metadata
+          id, tenant_id, user_id, external_key, status, device_name, ip_address, user_agent,
+          created_at, last_seen_at, expires_at, revoked_at, token_hash, metadata
         )
-        VALUES ($1, $2, $3, $4, $5, $6::inet, $7, $8, $9, $10, $11, $12)
+        VALUES ($1, $2, $3, $4, $5, $6, $7::inet, $8, $9, $10, $11, $12, $13, $14)
         ON CONFLICT (id) DO UPDATE SET
+          external_key = EXCLUDED.external_key,
           status = EXCLUDED.status,
           device_name = EXCLUDED.device_name,
           ip_address = EXCLUDED.ip_address,
@@ -491,12 +722,14 @@ async function importSessions(
           last_seen_at = EXCLUDED.last_seen_at,
           expires_at = EXCLUDED.expires_at,
           revoked_at = EXCLUDED.revoked_at,
+          token_hash = EXCLUDED.token_hash,
           metadata = EXCLUDED.metadata
       `,
       [
         legacyIdToUuid("enterprise_session", session.id),
         tenantId,
         userUuid(session.userId),
+        session.id,
         session.status,
         session.deviceName,
         session.ipAddress || null,
@@ -505,6 +738,7 @@ async function importSessions(
         timestamp(session.lastSeenAt, session.createdAt),
         timestamp(session.expiresAt),
         session.revokedAt ?? null,
+        enterpriseSessionTokenHash(signEnterpriseSessionToken(session)),
         json({
           legacyId: session.id,
           roles: session.roles,
@@ -555,6 +789,83 @@ function collectResources(snapshot: EnterpriseSnapshot) {
   return Array.from(resources.values());
 }
 
+export function collectSnapshotImportActiveDatabaseIds(
+  snapshot: EnterpriseSnapshot
+): SnapshotImportActiveDatabaseIds {
+  return {
+    assignments: snapshot.assignments.map((assignment) => assignmentUuid(assignment.id)),
+    integrations: snapshot.integrations.map((integration) =>
+      legacyIdToUuid("enterprise_integration", integration.id)
+    ),
+    resources: collectResources(snapshot).map(({ resource }) => resourceUuid(resource.id)),
+    studentSubmissions: snapshot.studentSubmissions.map((submission) =>
+      legacyIdToUuid("enterprise_student_submission", submission.id)
+    ),
+    templates: snapshot.templates.map((template) => templateUuid(template.id))
+  };
+}
+
+async function softDeleteRowsMissingFromFullSnapshotImport(
+  client: PoolClient,
+  input: {
+    databaseIds: string[];
+    tableName: SnapshotImportSoftDeleteTable;
+    tenantId: string;
+  }
+): Promise<void> {
+  const databaseIdsFilter = input.databaseIds.length > 0
+    ? "AND NOT (id = ANY($2::uuid[]))"
+    : "";
+  const values = input.databaseIds.length > 0
+    ? [input.tenantId, input.databaseIds]
+    : [input.tenantId];
+
+  await client.query(
+    `
+      UPDATE ${input.tableName}
+      SET deleted_at = now(), updated_at = now()
+      WHERE tenant_id = $1
+        AND deleted_at IS NULL
+        ${databaseIdsFilter}
+    `,
+    values
+  );
+}
+
+export async function pruneRowsMissingFromFullSnapshotImport(
+  client: PoolClient,
+  snapshot: EnterpriseSnapshot,
+  tenantId: string
+): Promise<void> {
+  const activeIds = collectSnapshotImportActiveDatabaseIds(snapshot);
+
+  await softDeleteRowsMissingFromFullSnapshotImport(client, {
+    databaseIds: activeIds.assignments,
+    tableName: "enterprise_assignments",
+    tenantId
+  });
+  await softDeleteRowsMissingFromFullSnapshotImport(client, {
+    databaseIds: activeIds.studentSubmissions,
+    tableName: "enterprise_student_submissions",
+    tenantId
+  });
+  await softDeleteRowsMissingFromFullSnapshotImport(client, {
+    databaseIds: activeIds.templates,
+    tableName: "enterprise_resource_templates",
+    tenantId
+  });
+  await softDeleteRowsMissingFromFullSnapshotImport(client, {
+    databaseIds: activeIds.resources,
+    tableName: "enterprise_resources",
+    tenantId
+  });
+  await softDeleteRowsMissingFromFullSnapshotImport(client, {
+    databaseIds: activeIds.integrations,
+    tableName: "enterprise_integrations",
+    tenantId
+  });
+}
+
 async function importResources(
   client: PoolClient,
   snapshot: EnterpriseSnapshot,
@@ -566,9 +877,9 @@ async function importResources(
       `
         INSERT INTO enterprise_resources (
           id, tenant_id, external_key, created_by_user_id, title, resource_type, subject,
-          grade_level, status, input, content, governance, created_at, updated_at
+          grade_level, status, input, content, governance, created_at, updated_at, deleted_at
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'ready', $9, $10, $11, $12, $12)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'ready', $9, $10, $11, $12, $12, NULL)
         ON CONFLICT (id) DO UPDATE SET
           external_key = EXCLUDED.external_key,
           title = EXCLUDED.title,
@@ -578,7 +889,8 @@ async function importResources(
           input = EXCLUDED.input,
           content = EXCLUDED.content,
           governance = EXCLUDED.governance,
-          updated_at = EXCLUDED.updated_at
+          updated_at = EXCLUDED.updated_at,
+          deleted_at = NULL
       `,
       [
         resourceUuid(resource.id),
@@ -595,7 +907,7 @@ async function importResources(
           source
         }),
         json(resource.governance ?? {}),
-        timestamp(resource.createdAt)
+        createdTimestamp(resource.createdAt, "resource.createdAt")
       ]
     );
     counts.resources += 1;
@@ -613,9 +925,9 @@ async function importTemplates(
       `
         INSERT INTO enterprise_resource_templates (
           id, tenant_id, external_key, owner_user_id, name, visibility, lifecycle_status,
-          current_version, template, governance, created_at, updated_at
+          current_version, template, governance, created_at, updated_at, deleted_at
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11, NULL)
         ON CONFLICT (id) DO UPDATE SET
           external_key = EXCLUDED.external_key,
           name = EXCLUDED.name,
@@ -624,7 +936,8 @@ async function importTemplates(
           current_version = EXCLUDED.current_version,
           template = EXCLUDED.template,
           governance = EXCLUDED.governance,
-          updated_at = EXCLUDED.updated_at
+          updated_at = EXCLUDED.updated_at,
+          deleted_at = NULL
       `,
       [
         templateUuid(template.id),
@@ -659,9 +972,9 @@ async function importAssignments(
       `
         INSERT INTO enterprise_assignments (
           id, tenant_id, external_key, resource_id, created_by_user_id, organization_unit_id,
-          title, status, delivery_status, due_at, settings, created_at, updated_at
+          title, status, delivery_status, due_at, settings, created_at, updated_at, deleted_at
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, now(), now())
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, now(), now(), NULL)
         ON CONFLICT (id) DO UPDATE SET
           external_key = EXCLUDED.external_key,
           resource_id = EXCLUDED.resource_id,
@@ -671,7 +984,8 @@ async function importAssignments(
           delivery_status = EXCLUDED.delivery_status,
           due_at = EXCLUDED.due_at,
           settings = EXCLUDED.settings,
-          updated_at = now()
+          updated_at = now(),
+          deleted_at = NULL
       `,
       [
         assignmentUuid(assignment.id),
@@ -719,9 +1033,9 @@ async function importStudentSubmissions(
       `
         INSERT INTO enterprise_student_submissions (
           id, tenant_id, external_key, assignment_id, student_user_id, reviewed_by_user_id,
-          status, response, feedback, submitted_at, reviewed_at, created_at, updated_at
+          status, response, feedback, submitted_at, reviewed_at, created_at, updated_at, deleted_at
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, now(), now())
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, now(), now(), NULL)
         ON CONFLICT (id) DO UPDATE SET
           external_key = EXCLUDED.external_key,
           reviewed_by_user_id = EXCLUDED.reviewed_by_user_id,
@@ -730,7 +1044,8 @@ async function importStudentSubmissions(
           feedback = EXCLUDED.feedback,
           submitted_at = EXCLUDED.submitted_at,
           reviewed_at = EXCLUDED.reviewed_at,
-          updated_at = now()
+          updated_at = now(),
+          deleted_at = NULL
       `,
       [
         legacyIdToUuid("enterprise_student_submission", submission.id),
@@ -771,14 +1086,15 @@ async function importIntegrations(
       `
         INSERT INTO enterprise_integrations (
           id, tenant_id, external_key, integration_type, provider_key, status,
-          config, created_at, updated_at
+          config, created_at, updated_at, deleted_at
         )
-        VALUES ($1, $2, $3, 'lms', $4, $5, $6, now(), now())
+        VALUES ($1, $2, $3, 'lms', $4, $5, $6, now(), now(), NULL)
         ON CONFLICT (tenant_id, integration_type, provider_key) DO UPDATE SET
           external_key = EXCLUDED.external_key,
           status = EXCLUDED.status,
           config = EXCLUDED.config,
-          updated_at = now()
+          updated_at = now(),
+          deleted_at = NULL
       `,
       [
         legacyIdToUuid("enterprise_integration", integration.id),
@@ -910,21 +1226,23 @@ async function importPolicyDecisions(
 async function importAuditLog(
   client: PoolClient,
   auditLog: AuditLogEntry[],
+  tenantId: string,
   counts: ImportCounts
 ): Promise<void> {
   for (const [legacyOrder, entry] of auditLog.entries()) {
     await client.query(
       `
         INSERT INTO enterprise_audit_log (
-          id, tenant_id, actor_user_id, request_id, action, entity_type, entity_id,
+          id, tenant_id, external_key, actor_user_id, request_id, action, entity_type, entity_id,
           ip_address, user_agent, metadata, previous_hash, hash, created_at
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8::inet, $9, $10, $11, $12, $13)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::inet, $10, $11, $12, $13, $14)
         ON CONFLICT (id) DO NOTHING
       `,
       [
         auditUuid(entry.id),
-        entry.tenantId ? tenantUuid(entry.tenantId) : null,
+        tenantId,
+        entry.id,
         entry.actorId ? userUuid(entry.actorId) : null,
         entry.requestId ?? null,
         entry.action,
@@ -951,9 +1269,9 @@ async function importAuditLog(
 export async function importEnterpriseStateFile(
   stateFilePath = process.env.ENTERPRISE_STATE_IMPORT_FILE || defaultStateFilePath
 ): Promise<ImportResult> {
+  const state = validateEnterpriseStateImportInput(await readStateForImport(stateFilePath));
   await migrateToLatest();
 
-  const state = await readStateForImport(stateFilePath);
   const counts = emptyCounts();
 
   const result = await withPostgresTransaction(async (client) => {
@@ -971,16 +1289,17 @@ export async function importEnterpriseStateFile(
     await importAssignments(client, state.snapshot, tenantId, counts);
     await importStudentSubmissions(client, state.snapshot, tenantId, counts);
     await importIntegrations(client, state.snapshot, tenantId, counts);
+    await pruneRowsMissingFromFullSnapshotImport(client, state.snapshot, tenantId);
     await importAiSafetyAsJobs(client, state.snapshot, tenantId, counts);
     await importPolicyDecisions(client, state.snapshot, tenantId, counts);
-    await importAuditLog(client, state.auditLog, counts);
+    await importAuditLog(client, state.auditLog, tenantId, counts);
     counts.accessReviews = state.snapshot.accessReviews.length;
     counts.classrooms = state.snapshot.classrooms.length;
     counts.invitations = state.snapshot.invitations.length;
     counts.operationalRecords = countOperationalRecords(state.snapshot).records;
 
-    await mirrorEnterpriseIdentityStateToPostgres(state.snapshot, state.auditLog);
-    await syncEnterpriseOperationalRecordsSnapshotToPostgres(state.snapshot);
+    await mirrorEnterpriseIdentityStateToPostgres(state.snapshot, state.auditLog, client);
+    await syncEnterpriseOperationalRecordsSnapshotToPostgres(state.snapshot, client);
 
     return {
       counts,

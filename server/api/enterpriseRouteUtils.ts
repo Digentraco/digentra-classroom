@@ -39,6 +39,117 @@ const errorCodeByStatus: Record<number, string> = {
   503: "service_unavailable"
 };
 
+const redactedRouteValue = "[redacted]";
+const redactedRouteField = "[redacted-field]";
+const routeRequestIdPattern = /^[a-zA-Z0-9._:-]{1,120}$/;
+
+const routeSensitiveFieldNameFragments = [
+  "access[_-]?token",
+  "accessToken",
+  "api[_-]?key",
+  "apiKey",
+  "authorization",
+  "authorization[_-]?code",
+  "authorizationCode",
+  "authorization[_-]?header",
+  "authorizationHeader",
+  "bearer",
+  "client[_-]?secret",
+  "clientSecret",
+  "connection[_-]?string",
+  "connectionString",
+  "cookie",
+  "cookie[_-]?header",
+  "cookieHeader",
+  "credential",
+  "csrf",
+  "csrf[_-]?token",
+  "csrfToken",
+  "database[_-]?url",
+  "databaseUrl",
+  "encryption[_-]?key",
+  "encryptionKey",
+  "id[_-]?token",
+  "idToken",
+  "jwt",
+  "jwt[_-]?assertion",
+  "jwtAssertion",
+  "oauth[_-]?code",
+  "oauthCode",
+  "password",
+  "postgres(?:ql)?[_-]?url",
+  "postgres(?:ql)?Url",
+  "private[_-]?key",
+  "privateKey",
+  "refresh[_-]?token",
+  "refreshToken",
+  "secret",
+  "secret[_-]?hash",
+  "secretHash",
+  "saml[_-]?assertion",
+  "samlAssertion",
+  "saml[_-]?response",
+  "samlResponse",
+  "session[_-]?cookie",
+  "sessionCookie",
+  "session[_-]?id",
+  "sessionId",
+  "set[_-]?cookie",
+  "setCookie",
+  "signature",
+  "signing[_-]?key",
+  "signingKey",
+  "token",
+  "vault[_-]?ref",
+  "vaultRef",
+  "webhook[_-]?secret",
+  "webhookSecret",
+  "xsrf",
+  "xsrf[_-]?token",
+  "xsrfToken"
+];
+const routeSensitiveFieldNameSource = routeSensitiveFieldNameFragments.join("|");
+const routeStructuredRedactionMaxSpan = 2_048;
+const routeSensitiveLineValueFieldNames = new Set([
+  "cookie",
+  "cookieheader",
+  "sessioncookie",
+  "setcookie"
+]);
+
+const routeSensitiveAssignmentPattern = new RegExp(
+  `\\b((?:${routeSensitiveFieldNameSource})\\b\\s*[:=]\\s*)([^&\\s,;]+)`,
+  "gi"
+);
+const routeSensitiveUrlEncodedAssignmentPattern = new RegExp(
+  `(^|[^A-Za-z0-9_]|%3f|%26)((?:${routeSensitiveFieldNameSource})\\b\\s*%3d\\s*)([^\\s,;#]+)`,
+  "gi"
+);
+
+const routeSensitiveExactFieldNamePattern = new RegExp(
+  `^(?:${routeSensitiveFieldNameSource})$`,
+  "i"
+);
+const routeDiagnosticFieldNamePattern = /[A-Za-z][A-Za-z0-9_-]*/y;
+
+const routeSensitiveQuotedAssignmentPattern = new RegExp(
+  `(["'])(?:${routeSensitiveFieldNameSource})\\1\\s*:\\s*(["'])(?:\\\\.|(?!\\2)[^\\\\])*\\2`,
+  "gi"
+);
+
+const routeSensitiveStructuredAssignmentPattern = new RegExp(
+  `(["'])(?:${routeSensitiveFieldNameSource})\\1\\s*:\\s*(\\{[^\\r\\n]{0,1024}?\\}|\\[[^\\r\\n]{0,1024}?\\])`,
+  "gi"
+);
+
+const routeSensitiveFieldPattern = new RegExp(
+  `\\b(?:${routeSensitiveFieldNameSource})\\b`,
+  "gi"
+);
+
+const routePrivateKeyBlockPattern =
+  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g;
+
 export function routeParam(value: string | string[] | undefined): string {
   return Array.isArray(value) ? value[0] : value ?? "";
 }
@@ -61,8 +172,20 @@ export function requiredHeader(request: Request, name: string, message: string):
   return value;
 }
 
+function sanitizedRouteRequestId(value: unknown): string | undefined {
+  const requestId = Array.isArray(value) ? value[0] : value;
+
+  if (typeof requestId !== "string") {
+    return undefined;
+  }
+
+  const trimmed = requestId.trim();
+
+  return routeRequestIdPattern.test(trimmed) ? trimmed : undefined;
+}
+
 function requestIdFromResponse(response: Response): string {
-  return response.req?.header("x-digentra-request-id")?.trim() || `api_${randomUUID()}`;
+  return sanitizedRouteRequestId(response.req?.header("x-digentra-request-id")) ?? `api_${randomUUID()}`;
 }
 
 function codeForStatus(status: number): string {
@@ -74,19 +197,24 @@ function setRequestIdHeader(response: Response, requestId: string): void {
 }
 
 function validationIssueField(issue: ZodIssue): string {
-  return issue.path.length ? issue.path.join(".") : "body";
+  const field = issue.path.length ? issue.path.join(".") : "body";
+
+  return redactRouteSensitiveFieldPath(field);
 }
 
 function validationIssueDetails(error: ZodError): EnterpriseRouteValidationIssue[] {
   return error.issues.map((issue) => ({
     field: validationIssueField(issue),
-    message: issue.message,
+    message: redactRouteSensitiveText(issue.message),
     code: issue.code
   }));
 }
 
 function validationMessage(error: ZodError): string {
-  return error.issues.map((issue) => issue.message).join(" ") || "Request validation failed.";
+  return (
+    error.issues.map((issue) => redactRouteSensitiveText(issue.message)).join(" ").trim() ||
+    "Request validation failed."
+  );
 }
 
 function errorPayload(input: {
@@ -110,12 +238,244 @@ function errorPayload(input: {
   };
 }
 
+export function redactRouteSensitiveText(value: string): string {
+  return redactRouteSensitiveStructuredAssignments(
+    value.replace(routePrivateKeyBlockPattern, redactedRouteValue)
+  )
+    .replace(
+      routeSensitiveStructuredAssignmentPattern,
+      (_match, keyQuote: string) =>
+        `${keyQuote}${redactedRouteField}${keyQuote}:${keyQuote}${redactedRouteValue}${keyQuote}`
+    )
+    .replace(
+      routeSensitiveQuotedAssignmentPattern,
+      (_match, keyQuote: string, valueQuote: string) =>
+        `${keyQuote}${redactedRouteField}${keyQuote}:${valueQuote}${redactedRouteValue}${valueQuote}`
+    )
+    .replace(/\bBearer\s+[A-Za-z0-9._~+/-]+=*/gi, `Bearer ${redactedRouteValue}`)
+    .replace(/\bBasic\s+[A-Za-z0-9._~+/-]+=*/gi, `Basic ${redactedRouteValue}`)
+    .replace(/\beyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{10,}\b/g, redactedRouteValue)
+    .replace(/\bsk-(?:proj-)?[A-Za-z0-9_-]{8,}\b/g, redactedRouteValue)
+    .replace(/\bsha256:[A-Za-z0-9._~+/-]{8,}\b/gi, `sha256:${redactedRouteValue}`)
+    .replace(/\bvault:\/\/[^\s,;]+/gi, `vault://${redactedRouteValue}`)
+    .replace(/\b([a-z][a-z0-9+.-]*):\/\/([^/\s:@]+):([^/\s@]+)@/gi, "$1://[redacted]@")
+    .replace(
+      routeSensitiveUrlEncodedAssignmentPattern,
+      (_match, prefix: string) => `${prefix}${redactedRouteField}%3D${redactedRouteValue}`
+    )
+    .replace(routeSensitiveAssignmentPattern, `$1${redactedRouteValue}`)
+    .replace(routeSensitiveFieldPattern, redactedRouteField)
+    .slice(0, 2_000);
+}
+
+function quotedStringEnd(value: string, start: number): number | undefined {
+  const quote = value[start];
+
+  for (let index = start + 1; index < value.length; index += 1) {
+    if (value[index] === "\\") {
+      index += 1;
+      continue;
+    }
+
+    if (value[index] === quote) {
+      return index;
+    }
+  }
+
+  return undefined;
+}
+
+function boundedRouteDiagnosticValueEnd(value: string, start: number): number {
+  const lineEnd = value.slice(start).search(/[\r\n]/);
+  const boundedEnd = Math.min(value.length, start + routeStructuredRedactionMaxSpan);
+
+  return lineEnd >= 0 ? Math.min(start + lineEnd, boundedEnd) : boundedEnd;
+}
+
+function normalizedRouteDiagnosticKey(key: string): string {
+  return key.replace(/[^a-zA-Z0-9]/g, "").toLowerCase();
+}
+
+function isRouteSensitiveLineValueField(key: string): boolean {
+  return routeSensitiveLineValueFieldNames.has(normalizedRouteDiagnosticKey(key));
+}
+
+function routeStructuredValueEnd(value: string, start: number, key?: string): number {
+  let index = start;
+
+  while (/\s/.test(value[index] ?? "")) {
+    index += 1;
+  }
+
+  if (index >= value.length) {
+    return index;
+  }
+
+  if (key && isRouteSensitiveLineValueField(key)) {
+    return boundedRouteDiagnosticValueEnd(value, index);
+  }
+
+  const first = value[index];
+
+  if (first === "\"" || first === "'") {
+    const end = quotedStringEnd(value, index);
+
+    return end === undefined ? boundedRouteDiagnosticValueEnd(value, index) : end + 1;
+  }
+
+  if (first === "{" || first === "[") {
+    const expectedClose = first === "{" ? "}" : "]";
+    const nestedOpen = first === "{" ? "{" : "[";
+    const nestedClose = expectedClose;
+    let depth = 0;
+
+    for (let cursor = index; cursor < value.length; cursor += 1) {
+      if (cursor - index > routeStructuredRedactionMaxSpan) {
+        return cursor;
+      }
+
+      const current = value[cursor];
+
+      if (current === "\"" || current === "'") {
+        const end = quotedStringEnd(value, cursor);
+        cursor = end ?? boundedRouteDiagnosticValueEnd(value, cursor);
+        continue;
+      }
+
+      if (current === nestedOpen) {
+        depth += 1;
+      } else if (current === nestedClose) {
+        depth -= 1;
+
+        if (depth === 0) {
+          return cursor + 1;
+        }
+      }
+    }
+
+    return boundedRouteDiagnosticValueEnd(value, index);
+  }
+
+  let end = index;
+
+  while (end < value.length && !/[\s,\]}]/.test(value[end])) {
+    end += 1;
+  }
+
+  return end;
+}
+
+function redactRouteSensitiveStructuredAssignments(value: string): string {
+  let output = "";
+  let cursor = 0;
+  let index = 0;
+
+  while (index < value.length) {
+    const quote = value[index];
+
+    if (quote === "\"" || quote === "'") {
+      const keyEnd = quotedStringEnd(value, index);
+
+      if (keyEnd === undefined) {
+        break;
+      }
+
+      const key = value.slice(index + 1, keyEnd);
+
+      if (!routeSensitiveExactFieldNamePattern.test(key)) {
+        index = keyEnd + 1;
+        continue;
+      }
+
+      let colonIndex = keyEnd + 1;
+
+      while (/\s/.test(value[colonIndex] ?? "")) {
+        colonIndex += 1;
+      }
+
+      if (value[colonIndex] !== ":") {
+        index = keyEnd + 1;
+        continue;
+      }
+
+      const valueStart = colonIndex + 1;
+      const valueEnd = routeStructuredValueEnd(value, valueStart, key);
+
+      output += value.slice(cursor, index);
+      output += `${quote}${redactedRouteField}${quote}:${quote}${redactedRouteValue}${quote}`;
+      cursor = valueEnd;
+      index = valueEnd;
+      continue;
+    }
+
+    const previous = index > 0 ? value[index - 1] : "";
+
+    if (/[A-Za-z0-9_-]/.test(previous)) {
+      index += 1;
+      continue;
+    }
+
+    routeDiagnosticFieldNamePattern.lastIndex = index;
+    const keyMatch = routeDiagnosticFieldNamePattern.exec(value);
+
+    if (!keyMatch) {
+      index += 1;
+      continue;
+    }
+
+    const key = keyMatch[0];
+    const keyEnd = index + key.length;
+
+    if (!routeSensitiveExactFieldNamePattern.test(key)) {
+      index = keyEnd;
+      continue;
+    }
+
+    let colonIndex = keyEnd;
+
+    while (/\s/.test(value[colonIndex] ?? "")) {
+      colonIndex += 1;
+    }
+
+    if (value[colonIndex] !== ":") {
+      index = keyEnd;
+      continue;
+    }
+
+    const valueStart = colonIndex + 1;
+    const valueEnd = routeStructuredValueEnd(value, valueStart, key);
+
+    output += value.slice(cursor, index);
+    output += `${redactedRouteField}:${redactedRouteValue}`;
+    cursor = valueEnd;
+    index = valueEnd;
+  }
+
+  return output + value.slice(cursor);
+}
+
+function redactRouteSensitiveFieldPath(value: string): string {
+  return (
+    value
+      .split(".")
+      .map((segment) => redactRouteSensitiveText(segment).trim() || redactedRouteField)
+      .join(".")
+      .slice(0, 512) || "body"
+  );
+}
+
+function safeKnownRouteErrorMessage(message: string): string {
+  return redactRouteSensitiveText(message).trim() || "Request failed.";
+}
+
 function publicUnexpectedErrorMessage(error: unknown): string {
   if (process.env.NODE_ENV === "production") {
     return "Unexpected server error.";
   }
 
-  return error instanceof Error ? error.message : "Unexpected server error.";
+  const message = error instanceof Error ? error.message : String(error);
+
+  return redactRouteSensitiveText(message).trim() || "Unexpected server error.";
 }
 
 function logUnexpectedRouteError(error: unknown, requestId: string): void {
@@ -125,8 +485,11 @@ function logUnexpectedRouteError(error: unknown, requestId: string): void {
 
   const normalizedError =
     error instanceof Error
-      ? { message: error.message, stack: error.stack }
-      : { message: String(error) };
+      ? {
+          message: redactRouteSensitiveText(error.message),
+          stack: error.stack ? redactRouteSensitiveText(error.stack) : undefined
+        }
+      : { message: redactRouteSensitiveText(String(error)) };
 
   console.error(
     JSON.stringify({
@@ -145,13 +508,14 @@ export function sendValidationError(
   message = validationMessage(error)
 ): void {
   const requestId = requestIdFromResponse(response);
+  const safeMessage = redactRouteSensitiveText(message).trim() || "Request validation failed.";
   setRequestIdHeader(response, requestId);
 
   response.status(400).json(
     errorPayload({
       status: 400,
       code: "validation_error",
-      message,
+      message: safeMessage,
       requestId,
       details: validationIssueDetails(error)
     })
@@ -163,10 +527,12 @@ export function sendRouteError(response: Response, error: unknown): void {
   setRequestIdHeader(response, requestId);
 
   if (error instanceof AuthorizationError || error instanceof EnterpriseRepositoryError) {
+    const message = safeKnownRouteErrorMessage(error.message);
+
     response.status(error.status).json(
       errorPayload({
         status: error.status,
-        message: error.message,
+        message,
         requestId
       })
     );

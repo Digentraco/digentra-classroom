@@ -591,20 +591,21 @@ async function runProductionSsoCallbackAndTenantPersistence(browser, origin, api
     "enterprise-production-sso-callback-account-picker.png"
   );
   const session = await createProductionSsoSession(apiBaseUrl);
+  const callbackActorId = "callback_actor_spoof";
 
   try {
     await page.goto(
-      `${origin}/sso-callback?request_id=req_sso_callback&tenant_id=${tenantId}&actor_id=${session.userId}&session_id=${session.id}`,
+      `${origin}/sso-callback?request_id=req_sso_callback&tenant_id=${tenantId}&actor_id=${callbackActorId}&session_id=${session.id}`,
       {
         waitUntil: "networkidle",
         timeout: 45_000
       }
     );
     await waitForBodyText(page, [
-      "Production SSO Callback Complete",
-      "Enterprise session stored",
-      "Callback verified",
+      "Production SSO Callback Pending",
+      "Backend session exchange is still required",
       "req_sso_callback",
+      "Exchange required",
       "Opaque session id is never displayed."
     ]);
     await page.goto(`${origin}/workspace?qa=${qaTag}&account=picker`, {
@@ -618,17 +619,24 @@ async function runProductionSsoCallbackAndTenantPersistence(browser, origin, api
       "tenant_northview",
       "Tenant switch audit trail"
     ]);
-    await waitForResponseMatch(
-      telemetry.responses,
+    const clientMintedSessionResponse = telemetry.responses.find(
       (response) =>
         response.path === "/api/enterprise/snapshot" &&
         response.method === "GET" &&
-        response.status === 200 &&
-        response.actorHeader === session.userId &&
-        response.tenantHeader === tenantId &&
-        response.sessionHeader === session.id,
-      "persisted SSO callback session-backed workspace snapshot"
+        response.sessionHeader === session.id
     );
+
+    if (clientMintedSessionResponse) {
+      throw new Error("SSO callback URL session id was reused as runtime session authority.");
+    }
+
+    const clientMintedActorResponse = telemetry.responses.find(
+      (response) => response.actorHeader === callbackActorId
+    );
+
+    if (clientMintedActorResponse) {
+      throw new Error("SSO callback URL actor id was reused as runtime actor authority.");
+    }
 
     await page.screenshot({ fullPage: true, path: screenshotPath });
     const consolePartitions = partitionExpectedSessionConsole(telemetry.consoleMessages);
@@ -640,7 +648,10 @@ async function runProductionSsoCallbackAndTenantPersistence(browser, origin, api
       name: "production-sso-callback-account-picker-persistence",
       responseIssues: unexpectedResponseIssues(
         telemetry.responses,
-        (response) => response.status === 401 && response.path !== "/api/enterprise/auth/demo-session"
+        (response) =>
+          response.status === 401 &&
+          response.path !== "/api/enterprise/auth/demo-session" &&
+          response.path !== "/api/enterprise/snapshot"
       ),
       responses: telemetry.responses,
       screenshotPath,

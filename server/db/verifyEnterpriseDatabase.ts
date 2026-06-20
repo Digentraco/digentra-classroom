@@ -15,9 +15,9 @@ import {
   withPostgresClient
 } from "./pool";
 import {
+  loadDatabaseBackupConfig,
   loadDatabaseMigrationConfig,
-  loadDatabaseRoleDrillConfig,
-  loadDatabaseRuntimeConfig
+  loadDatabaseRoleDrillConfig
 } from "./config";
 import {
   buildDatabaseObservabilitySnapshot,
@@ -31,6 +31,14 @@ import {
   type CriticalTenantQueryName
 } from "./criticalTenantQueryPerformance";
 import {
+  ENTERPRISE_TENANT_RELATIONSHIP_FOREIGN_KEY_INDEX_CONTRACTS,
+  ENTERPRISE_TENANT_RELATIONSHIP_FOREIGN_KEY_INDEX_MIGRATION_CONTRACTS,
+  evaluateForeignKeyIndexCoverage,
+  evaluateForeignKeyIndexMigrationContract,
+  foreignKeyIndexCoverageCatalogSql,
+  type ForeignKeyIndexCoverageRow
+} from "./foreignKeyIndexCoverage";
+import {
   DATA_GOVERNANCE_OPERATIONAL_RECORD_CONTRACTS,
   evaluateDataGovernanceLifecycleStaticContract,
   evaluateDataGovernanceOperationalRecordPayloads,
@@ -38,7 +46,8 @@ import {
 } from "./dataGovernanceLifecycleContract";
 import {
   migrateToLatest,
-  migrationStatus
+  migrationStatus,
+  splitMigrationSqlStatements
 } from "./migrate";
 import {
   evaluateProductionGrantDrift,
@@ -265,6 +274,7 @@ const databaseOperationsRunbook = {
       "runtime-generated-resource-mirror",
       "tenant-isolation-runtime",
       "live-database-role-contract",
+      "production-role-bootstrap-reconciliation",
       "live-production-grant-drift",
       "disposable-production-role-drill",
       "database-observability-snapshot",
@@ -330,6 +340,7 @@ const requiredOperationalCollectionFields = [
   "policyViolations",
   "reportExports",
   "reviewTasks",
+  "rolePermissions",
   "sessionPolicyExceptionApprovals",
   "rosterImportIssueQueue",
   "rosterImportRuns",
@@ -559,9 +570,28 @@ async function checkProductionRoleBootstrapContract(): Promise<ReadinessCheck> {
     "SET ROLE",
     "RESET ROLE"
   ];
-  const requiredConfigFragments = ["DATABASE_MIGRATION_URL", "loadDatabaseMigrationConfig"];
-  const requiredVerifierFragments = [
+  const requiredConfigFragments = [
+    "DATABASE_MIGRATION_URL",
+    "DATABASE_BACKUP_URL",
+    "DATABASE_ROLE_DRILL_URL",
+    "DB_BACKUP_ROLE",
+    "DB_MIGRATION_ROLE",
+    "DB_OWNER_ROLE",
+    "DB_RESTORE_ROLE",
+    "DB_RUNTIME_ROLE",
+    "postgresUrlUsername",
+    "duplicateRoleAssignments",
+    "validateDatabaseRoleIsolation",
+    "loadDatabaseBackupConfig",
     "loadDatabaseMigrationConfig",
+    "loadDatabaseRoleDrillConfig",
+    "backup",
+    "role_drill"
+  ];
+  const requiredVerifierFragments = [
+    "loadDatabaseBackupConfig",
+    "loadDatabaseMigrationConfig",
+    "withBackupPostgresClient",
     "withMigrationPostgresClient",
     "runSchemaRestoreDrill"
   ];
@@ -591,9 +621,13 @@ async function checkProductionRoleBootstrapContract(): Promise<ReadinessCheck> {
   }
 
   return passed("production-role-bootstrap-contract", {
+    backupRoleIsolationGuard: true,
     migrationRunnerUsesOwnerRole: true,
+    migrationRoleIsolationGuard: true,
     readinessRestoreDrillUsesMigrationUrl: true,
     migrationUrlSupported: true,
+    roleDrillIsolationGuard: true,
+    runtimeRoleIsolationGuard: true,
     roleBootstrapSql: databaseOperationsRunbook.evidence.roleBootstrapSql,
     roles: [
       "digentra_app",
@@ -1397,10 +1431,19 @@ async function checkAuditLogAppendOnlyContract(
       fs.readFile(path.join(rootDir, "server", "enterprise", "enterprisePostgresIdentityWrites.ts"), "utf8"),
       fs.readFile(path.join(rootDir, "server", "db", "importEnterpriseState.ts"), "utf8")
     ]);
-  const requiredMigrationNames = ["024_audit_log_append_only.sql"];
+  const requiredMigrationNames = [
+    "024_audit_log_append_only.sql",
+    "085_enterprise_audit_log_external_key_authority.sql",
+    "086_tenant_only_audit_log_rls.sql"
+  ];
   const requiredMigrationFragments = [
     "digentra_prevent_audit_log_mutation",
     "enterprise_audit_log_append_only",
+    "enterprise_audit_log_external_key_present_check",
+    "enterprise_audit_log_external_key_unique",
+    "DROP POLICY IF EXISTS enterprise_audit_log_tenant_isolation ON enterprise_audit_log",
+    "USING (tenant_id = digentra_current_tenant_id())",
+    "WITH CHECK (tenant_id = digentra_current_tenant_id())",
     "BEFORE UPDATE OR DELETE ON enterprise_audit_log",
     "to_jsonb(NEW) IS DISTINCT FROM to_jsonb(OLD)",
     "enterprise_audit_log is append-only"
@@ -1408,6 +1451,9 @@ async function checkAuditLogAppendOnlyContract(
   const requiredDocFragments = [
     "append-only audit log",
     "enterprise_audit_log_append_only",
+    "085_enterprise_audit_log_external_key_authority.sql",
+    "086_tenant_only_audit_log_rls.sql",
+    "enterprise_audit_log_external_key_present_check",
     "audit-log-append-only-postgres"
   ];
   const requiredSourceFragments = [
@@ -1415,12 +1461,16 @@ async function checkAuditLogAppendOnlyContract(
       fragment: "syncAuditLog append-only conflict handling",
       present:
         identityWritesSource.includes("async function syncAuditLog") &&
+        identityWritesSource.includes("id, tenant_id, external_key, actor_user_id") &&
+        identityWritesSource.includes("auditUuid(entry.id),\n        tenantId,\n        entry.id") &&
         identityWritesSource.includes("ON CONFLICT (id) DO NOTHING")
     },
     {
       fragment: "importAuditLog append-only conflict handling",
       present:
         importStateSource.includes("async function importAuditLog") &&
+        importStateSource.includes("id, tenant_id, external_key, actor_user_id") &&
+        importStateSource.includes("auditUuid(entry.id),\n        tenantId,\n        entry.id") &&
         importStateSource.includes("ON CONFLICT (id) DO NOTHING")
     }
   ];
@@ -1457,7 +1507,9 @@ async function checkAuditLogAppendOnlyContract(
   return passed("audit-log-append-only-contract", {
     rollbackOnlyLiveGate: "audit-log-append-only-postgres",
     sourceConflictPolicy: "insert-only-do-nothing",
+    structuredExternalKey: "enterprise_audit_log.external_key",
     table: "enterprise_audit_log",
+    tenantOnlyRlsPolicy: "086_tenant_only_audit_log_rls.sql",
     trigger: "enterprise_audit_log_append_only"
   });
 }
@@ -1641,6 +1693,45 @@ function checkCriticalTenantQueryPerformanceContract(
   });
 }
 
+function checkTenantRelationshipForeignKeyIndexCoverageContract(
+  migrations: MigrationFile[]
+): ReadinessCheck {
+  const evaluation = evaluateForeignKeyIndexMigrationContract({
+    migrations: migrations.map((migration) => ({
+      downSql: migration.downSql ?? "",
+      name: migration.name,
+      noTransaction: migration.noTransaction,
+      upSql: migration.upSql
+    }))
+  });
+
+  if (evaluation.failures.length) {
+    return failed("tenant-relationship-fk-index-coverage-contract", {
+      ...evaluation,
+      requiredIndexes: ENTERPRISE_TENANT_RELATIONSHIP_FOREIGN_KEY_INDEX_MIGRATION_CONTRACTS.map(
+        (contract) => ({
+          constraintName: contract.constraintName,
+          indexName: contract.indexName,
+          migrationName: contract.migrationName,
+          tableName: contract.tableName
+        })
+      )
+    });
+  }
+
+  return passed("tenant-relationship-fk-index-coverage-contract", {
+    indexedForeignKeys:
+      ENTERPRISE_TENANT_RELATIONSHIP_FOREIGN_KEY_INDEX_CONTRACTS.length,
+    liveGate: "tenant-relationship-fk-index-coverage-postgres",
+    migrationCount:
+      ENTERPRISE_TENANT_RELATIONSHIP_FOREIGN_KEY_INDEX_MIGRATION_CONTRACTS.length,
+    migrations:
+      ENTERPRISE_TENANT_RELATIONSHIP_FOREIGN_KEY_INDEX_MIGRATION_CONTRACTS.map(
+        (contract) => contract.migrationName
+      )
+  });
+}
+
 async function checkStateImportProjectionAtomicityContract(): Promise<ReadinessCheck> {
   const source = await fs.readFile(enterpriseStateImportPath, "utf8");
   const transactionStart = source.indexOf(
@@ -1650,9 +1741,9 @@ async function checkStateImportProjectionAtomicityContract(): Promise<ReadinessC
     transactionStart >= 0 ? source.indexOf("}, getPostgresPool());", transactionStart) : -1;
   const requiredFragments = [
     "await client.query(\"SELECT set_config('app.tenant_id', $1, true)\", [expectedTenantId])",
-    "await importAuditLog(client, state.auditLog, counts)",
-    "await mirrorEnterpriseIdentityStateToPostgres(state.snapshot, state.auditLog)",
-    "await syncEnterpriseOperationalRecordsSnapshotToPostgres(state.snapshot)"
+    "await importAuditLog(client, state.auditLog, tenantId, counts)",
+    "await mirrorEnterpriseIdentityStateToPostgres(state.snapshot, state.auditLog, client)",
+    "await syncEnterpriseOperationalRecordsSnapshotToPostgres(state.snapshot, client)"
   ];
   const missingFragments = requiredFragments.filter((fragment) => !source.includes(fragment));
   const outsideTransaction = requiredFragments.filter((fragment) => {
@@ -2394,7 +2485,10 @@ async function checkIntegrationIntegrityContract(
   const requiredMigrationNames = [
     "001_enterprise_foundation.sql",
     "004_governance_operations_external_keys.sql",
-    "037_validate_integration_integrity.sql"
+    "037_validate_integration_integrity.sql",
+    "087_import_snapshot_orphan_lifecycle.sql",
+    "088_import_snapshot_orphan_active_indexes.sql",
+    "089_import_snapshot_integration_active_index.sql"
   ];
   const requiredMigrationFragments = [
     "enterprise_integrations_identity_present_check",
@@ -2414,21 +2508,30 @@ async function checkIntegrationIntegrityContract(
     "config ?| ARRAY",
     "'clientSecret'",
     "'webhook_secret'",
-    "VALIDATE CONSTRAINT enterprise_integrations_secret_boundary_check"
+    "VALIDATE CONSTRAINT enterprise_integrations_secret_boundary_check",
+    "enterprise_integrations_lifecycle_timestamps_check",
+    "enterprise_integrations_tenant_type_active_idx",
+    "deleted_at >= created_at"
   ];
   const requiredWriterFragments = [
     "INSERT INTO enterprise_integrations",
     "id, tenant_id, external_key, integration_type, provider_key, status",
-    "VALUES ($1, $2, $3, 'lms', $4, $5, $6, now(), now())",
+    "config, created_at, updated_at, deleted_at",
+    "VALUES ($1, $2, $3, 'lms', $4, $5, $6, now(), now(), NULL)",
     "ON CONFLICT (tenant_id, integration_type, provider_key) DO UPDATE SET",
     "external_key = EXCLUDED.external_key",
     "config = EXCLUDED.config",
+    "deleted_at = NULL",
+    "UPDATE enterprise_integrations",
+    "SET deleted_at = now(), updated_at = now()",
     "json(integration)"
   ];
   const requiredImportFragments = [
     "importIntegrations",
     "INSERT INTO enterprise_integrations",
     "external_key = EXCLUDED.external_key",
+    "deleted_at = NULL",
+    "pruneRowsMissingFromFullSnapshotImport",
     "json(integration)"
   ];
   const requiredDocFragments = [
@@ -2475,7 +2578,8 @@ async function checkIntegrationIntegrityContract(
       "enterprise_integrations_config_object_check",
       "enterprise_integrations_config_status_check",
       "enterprise_integrations_connected_config_check",
-      "enterprise_integrations_secret_boundary_check"
+      "enterprise_integrations_secret_boundary_check",
+      "enterprise_integrations_lifecycle_timestamps_check"
     ],
     liveGate: "integration-integrity-postgres",
     migration: "037_validate_integration_integrity.sql",
@@ -2747,9 +2851,15 @@ async function checkLearningDeliveryLifecycleIntegrityContract(
   const requiredMigrationNames = [
     "001_enterprise_foundation.sql",
     "003_learning_external_keys.sql",
-    "042_validate_learning_delivery_lifecycle_integrity.sql"
+    "042_validate_learning_delivery_lifecycle_integrity.sql",
+    "055_harden_learning_resource_temporal_integrity.sql",
+    "087_import_snapshot_orphan_lifecycle.sql",
+    "088_import_snapshot_orphan_active_indexes.sql",
+    "089_import_snapshot_integration_active_index.sql"
   ];
   const requiredMigrationFragments = [
+    "ALTER TABLE enterprise_resources NO FORCE ROW LEVEL SECURITY",
+    "ALTER TABLE enterprise_resources FORCE ROW LEVEL SECURITY",
     "enterprise_resource_templates_learning_payload_check",
     "current_version >= 1",
     "jsonb_typeof(template) = 'object'",
@@ -2757,6 +2867,12 @@ async function checkLearningDeliveryLifecycleIntegrityContract(
     "input->>'resourceType' = resource_type",
     "external_key = content->>'id'",
     "content ? 'source'",
+    "repaired_updated_at",
+    "repaired_deleted_at",
+    "updated_at >= created_at",
+    "deleted_at >= created_at",
+    "digentra_enforce_enterprise_resources_temporal_bounds",
+    "enterprise_resources_created_at_future_bound",
     "enterprise_assignments_delivery_lifecycle_check",
     "settings ? 'deliveryReadiness'",
     "jsonb_typeof(settings->'studentVisible') = 'boolean'",
@@ -2765,7 +2881,9 @@ async function checkLearningDeliveryLifecycleIntegrityContract(
     "reviewed_at >= submitted_at",
     "reviewed_by_user_id IS NOT NULL",
     "(feedback->>'score')::NUMERIC <= (feedback->>'maxScore')::NUMERIC",
-    "VALIDATE CONSTRAINT enterprise_student_submissions_review_lifecycle_check"
+    "VALIDATE CONSTRAINT enterprise_student_submissions_review_lifecycle_check",
+    "ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ",
+    "enterprise_student_submissions_tenant_active_idx"
   ];
   const requiredLearningWriterFragments = [
     "async function syncResources",
@@ -2779,6 +2897,9 @@ async function checkLearningDeliveryLifecycleIntegrityContract(
     "deliveryReadiness: assignment.deliveryReadiness",
     "studentCompletionRate: assignment.studentCompletionRate",
     "INSERT INTO enterprise_student_submissions",
+    "deleted_at = NULL",
+    "UPDATE enterprise_student_submissions",
+    "SET deleted_at = now(), updated_at = now()",
     "responseText: submission.responseText",
     "reviewedAt"
   ];
@@ -2791,6 +2912,7 @@ async function checkLearningDeliveryLifecycleIntegrityContract(
     "function mapAssignment",
     "function mapStudentSubmission",
     "assignments.settings",
+    "submissions.deleted_at IS NULL",
     "submissions.feedback"
   ];
   const requiredDocFragments = [
@@ -2874,9 +2996,16 @@ async function checkSessionLifecycleIntegrityContract(
     "001_enterprise_foundation.sql",
     "019_session_policy_exception_record_type.sql",
     "020_session_policy_exception_index.sql",
-    "039_validate_session_lifecycle_integrity.sql"
+    "039_validate_session_lifecycle_integrity.sql",
+    "058_enterprise_session_token_hash_authority.sql",
+    "084_enterprise_sessions_external_key_authority.sql"
   ];
   const requiredMigrationFragments = [
+    "ALTER TABLE enterprise_sessions NO FORCE ROW LEVEL SECURITY",
+    "ALTER TABLE enterprise_sessions FORCE ROW LEVEL SECURITY",
+    "EXCEPTION",
+    "enterprise_sessions_external_key_present_check",
+    "enterprise_sessions_external_key_unique",
     "enterprise_sessions_identity_present_check",
     "btrim(device_name) <> ''",
     "jsonb_typeof(metadata) = 'object'",
@@ -2885,6 +3014,9 @@ async function checkSessionLifecycleIntegrityContract(
     "expires_at > created_at",
     "revoked_at >= created_at",
     "enterprise_sessions_status_timestamp_check",
+    "enterprise_sessions_token_hash_format_check",
+    "enterprise_sessions_active_token_hash_idx",
+    "token_hash ~ '^sha256:[a-f0-9]{64}$'",
     "status = 'revoked'",
     "status IN ('active', 'expired')",
     "enterprise_session_policy_exception_payload_check",
@@ -2905,7 +3037,9 @@ async function checkSessionLifecycleIntegrityContract(
   ];
   const requiredIdentityWriterFragments = [
     "INSERT INTO enterprise_sessions",
-    "created_at, last_seen_at, expires_at, revoked_at, metadata",
+    "user_id, external_key, status",
+    "created_at, last_seen_at, expires_at, revoked_at, token_hash, metadata",
+    "enterpriseSessionTokenHash(signEnterpriseSessionToken(session))",
     "timestamp(session.lastSeenAt, session.createdAt)",
     "deviceTrustLevel",
     "reauthRequiredAt",
@@ -2914,7 +3048,9 @@ async function checkSessionLifecycleIntegrityContract(
   const requiredImportFragments = [
     "importSessions",
     "INSERT INTO enterprise_sessions",
-    "created_at, last_seen_at, expires_at, revoked_at, metadata",
+    "user_id, external_key, status",
+    "created_at, last_seen_at, expires_at, revoked_at, token_hash, metadata",
+    "enterpriseSessionTokenHash(signEnterpriseSessionToken(session))",
     "timestamp(session.lastSeenAt, session.createdAt)",
     "legacyId: session.id"
   ];
@@ -2928,8 +3064,15 @@ async function checkSessionLifecycleIntegrityContract(
   const requiredReadModelFragments = [
     "operationalSnapshotField(\"sessionPolicyExceptionApprovals\")",
     "\"enterprise_sessions\"",
+    "attachEnterpriseSessionAuthority",
+    "sessions.external_key",
+    "const sessionExternalKeyAuthority = resolvePostgresTextAuthority(",
+    "id: sessionExternalKeyAuthority",
+    "sessionId: sessionExternalKeyAuthority",
+    "sessions.token_hash",
     "sessions.revoked_at",
     "sessions.metadata",
+    "GROUP BY sessions.id, sessions.external_key, users.id, users.external_key, users.email, users.name",
     "ORDER BY sessions.last_seen_at DESC"
   ];
   const requiredDocFragments = [
@@ -2985,10 +3128,12 @@ async function checkSessionLifecycleIntegrityContract(
       "enterprise_sessions_identity_present_check",
       "enterprise_sessions_time_order_check",
       "enterprise_sessions_status_timestamp_check",
+      "enterprise_sessions_token_hash_format_check",
+      "enterprise_sessions_external_key_present_check",
       "enterprise_session_policy_exception_payload_check"
     ],
     liveGate: "session-lifecycle-integrity-postgres",
-    migration: "039_validate_session_lifecycle_integrity.sql",
+    migration: "084_enterprise_sessions_external_key_authority.sql",
     tables: [
       "enterprise_sessions",
       "enterprise_operational_records"
@@ -3769,6 +3914,7 @@ export async function buildStaticDatabaseReadiness(): Promise<StaticDatabaseRead
       await checkAiBudgetLedgerIntegrityContract(migrations),
       await checkAiGenerationJobIntegrityContract(migrations),
       await checkMediaAssetIntegrityContract(migrations),
+      checkTenantRelationshipForeignKeyIndexCoverageContract(migrations),
       checkCriticalTenantQueryPerformanceContract(migrations),
       checkConcurrentIndexSafety(migrations),
       checkRlsCoverage(migrations, tenantScopedTables),
@@ -3812,6 +3958,72 @@ async function checkLiveMigrationStatus(applyMigrations: boolean): Promise<Readi
   return passed("live-migration-status", {
     appliedBeforeCheck: appliedResult,
     total: status.length
+  });
+}
+
+async function checkProductionRoleBootstrapReconciliation(): Promise<ReadinessCheck> {
+  if (!process.env.DATABASE_ROLE_DRILL_URL?.trim()) {
+    return envFlagEnabled("REQUIRE_DB_ROLE_DRILL") || isProductionMode()
+      ? failed("production-role-bootstrap-reconciliation", {
+          reason:
+            "DATABASE_ROLE_DRILL_URL is required to reconcile production grants after migrations."
+        })
+      : skipped("production-role-bootstrap-reconciliation", {
+          reason:
+            "DATABASE_ROLE_DRILL_URL is not configured for this non-production live check."
+        });
+  }
+
+  return withRoleDrillPostgresClient(async (client) => {
+    try {
+      const bootstrapSql = await fs.readFile(productionRoleBootstrapPath, "utf8");
+
+      await client.query(bootstrapSql);
+
+      const policyResult = await client.query<{ policy_count: string; table_count: string }>(
+        `
+          WITH rls_tables AS (
+            SELECT c.oid
+            FROM pg_class c
+            JOIN pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = 'public'
+              AND c.relkind IN ('r', 'p')
+              AND c.relrowsecurity
+              AND (c.relname LIKE 'enterprise_%' OR c.relname LIKE 'digentra_%')
+          )
+          SELECT
+            COUNT(*)::TEXT AS table_count,
+            COUNT(p.oid)::TEXT AS policy_count
+          FROM rls_tables t
+          LEFT JOIN pg_policy p
+            ON p.polrelid = t.oid
+            AND p.polname = 'digentra_backup_full_logical_backup_select'
+        `
+      );
+      const counts = policyResult.rows[0];
+      const tableCount = Number.parseInt(counts?.table_count ?? "0", 10) || 0;
+      const policyCount = Number.parseInt(counts?.policy_count ?? "0", 10) || 0;
+
+      if (tableCount !== policyCount) {
+        return failed("production-role-bootstrap-reconciliation", {
+          backupPolicyCount: policyCount,
+          connectionSource: roleDrillConnectionSource(),
+          rlsTableCount: tableCount
+        });
+      }
+
+      return passed("production-role-bootstrap-reconciliation", {
+        backupPolicyCount: policyCount,
+        connectionSource: roleDrillConnectionSource(),
+        roleBootstrapSql: "server/db/production-role-bootstrap.sql",
+        rlsTableCount: tableCount
+      });
+    } catch (error) {
+      return failed("production-role-bootstrap-reconciliation", {
+        connectionSource: roleDrillConnectionSource(),
+        error: error instanceof Error ? error.message : String(error)
+      });
+    }
   });
 }
 
@@ -4249,15 +4461,7 @@ async function withBackupPostgresClient<T>(
     return withPostgresClient(callback);
   }
 
-  const pool = createPostgresPool(
-    loadDatabaseRuntimeConfig({
-      ...process.env,
-      DATABASE_URL: process.env.DATABASE_BACKUP_URL.trim(),
-      DB_APPLICATION_NAME: process.env.DB_APPLICATION_NAME?.trim()
-        ? `${process.env.DB_APPLICATION_NAME.trim()}-backup-inventory`
-        : "digentra-classroom-api-backup-inventory"
-    })
-  );
+  const pool = createPostgresPool(loadDatabaseBackupConfig());
 
   try {
     return await withPostgresClient(callback, pool);
@@ -4922,6 +5126,21 @@ function randomUuid(): string {
 async function runSchemaRestoreDrill(): Promise<ReadinessCheck> {
   const migrations = await loadMigrationFiles();
 
+  const runRestoreDrillMigrationSql = async (
+    client: PoolClient,
+    migration: MigrationFile,
+    sql: string
+  ) => {
+    if (migration.noTransaction) {
+      for (const statement of splitMigrationSqlStatements(sql)) {
+        await client.query(statement);
+      }
+      return;
+    }
+
+    await client.query(sql);
+  };
+
   return withMigrationPostgresClient(async (client, ownerRole) => {
     const schema = restoreDrillSchemaName();
     const migrationIdentity = await readLiveDatabaseIdentity(client);
@@ -4931,7 +5150,7 @@ async function runSchemaRestoreDrill(): Promise<ReadinessCheck> {
       await client.query(`SET search_path TO ${schema}, public`);
 
       for (const migration of migrations) {
-        await client.query(migration.upSql);
+        await runRestoreDrillMigrationSql(client, migration, migration.upSql);
       }
 
       const tableCountResult = await client.query<{ count: string }>(
@@ -4949,7 +5168,7 @@ async function runSchemaRestoreDrill(): Promise<ReadinessCheck> {
           throw new Error(`${migration.name} does not define a down migration.`);
         }
 
-        await client.query(migration.downSql);
+        await runRestoreDrillMigrationSql(client, migration, migration.downSql);
       }
 
       const remainingTablesResult = await client.query<{ count: string }>(
@@ -6039,6 +6258,30 @@ async function checkOperationalRecordLifecycleIntegrityPostgres(): Promise<Readi
         });
       }
 
+      const tokenHashIndexResult = await client.query<{ indexname: string; indexdef: string }>(
+        `
+          SELECT indexname, indexdef
+          FROM pg_indexes
+          WHERE schemaname = 'public'
+            AND tablename = 'enterprise_sessions'
+            AND indexname = 'enterprise_sessions_active_token_hash_idx'
+          LIMIT 1
+        `
+      );
+      const tokenHashIndex = tokenHashIndexResult.rows[0];
+
+      if (
+        !tokenHashIndex ||
+        !tokenHashIndex.indexdef.includes("tenant_id") ||
+        !tokenHashIndex.indexdef.includes("token_hash") ||
+        !tokenHashIndex.indexdef.includes("status = 'active'")
+      ) {
+        return failed("session-lifecycle-integrity-postgres", {
+          missingIndex: "enterprise_sessions_active_token_hash_idx",
+          tokenHashIndex
+        });
+      }
+
       const tenant = await readVerificationTenant(client);
 
       if (!tenant) {
@@ -7080,7 +7323,8 @@ const integrationIntegrityConstraintNames = [
   "enterprise_integrations_config_object_check",
   "enterprise_integrations_config_status_check",
   "enterprise_integrations_connected_config_check",
-  "enterprise_integrations_secret_boundary_check"
+  "enterprise_integrations_secret_boundary_check",
+  "enterprise_integrations_lifecycle_timestamps_check"
 ] as const;
 
 async function expectIntegrationInvalidStateBlocked(input: {
@@ -7196,6 +7440,10 @@ async function checkIntegrationIntegrityPostgres(): Promise<ReadinessCheck> {
         {
           constraintName: "enterprise_integrations_secret_boundary_check",
           fragment: "?| ARRAY"
+        },
+        {
+          constraintName: "enterprise_integrations_lifecycle_timestamps_check",
+          fragment: "deleted_at >= created_at"
         }
       ].filter((requirement) => {
         const row = rowsByName.get(requirement.constraintName);
@@ -8333,6 +8581,8 @@ const learningDeliveryLifecycleIntegrityConstraintNames = [
   "enterprise_student_submissions_review_lifecycle_check"
 ] as const;
 
+const learningResourceTemporalTriggerName = "enterprise_resources_temporal_bounds";
+
 async function expectLearningTemplateInvalidStateBlocked(input: {
   client: PoolClient;
   createdAt: string;
@@ -8776,12 +9026,24 @@ async function checkLearningDeliveryLifecycleIntegrityPostgres(): Promise<Readin
           fragment: "resource_type"
         },
         {
+          constraintName: "enterprise_resources_learning_payload_check",
+          fragment: "updated_at >= created_at"
+        },
+        {
+          constraintName: "enterprise_resources_learning_payload_check",
+          fragment: "deleted_at >= created_at"
+        },
+        {
           constraintName: "enterprise_assignments_delivery_lifecycle_check",
           fragment: "studentCompletionRate"
         },
         {
           constraintName: "enterprise_student_submissions_review_lifecycle_check",
           fragment: "reviewed_at >= submitted_at"
+        },
+        {
+          constraintName: "enterprise_student_submissions_review_lifecycle_check",
+          fragment: "deleted_at >= created_at"
         }
       ].filter((requirement) => {
         const row = rowsByName.get(requirement.constraintName);
@@ -8798,6 +9060,24 @@ async function checkLearningDeliveryLifecycleIntegrityPostgres(): Promise<Readin
           missingConstraints,
           missingDefinitionFragments,
           unvalidatedConstraints
+        });
+      }
+
+      const triggerResult = await client.query<{ trigger_name: string }>(
+        `
+          SELECT trigger_name
+          FROM information_schema.triggers
+          WHERE event_object_schema = 'public'
+            AND event_object_table = 'enterprise_resources'
+            AND trigger_name = $1
+          LIMIT 1
+        `,
+        [learningResourceTemporalTriggerName]
+      );
+
+      if (!triggerResult.rows.length) {
+        return failed("learning-delivery-lifecycle-integrity-postgres", {
+          missingTrigger: learningResourceTemporalTriggerName
         });
       }
 
@@ -8966,6 +9246,21 @@ async function checkLearningDeliveryLifecycleIntegrityPostgres(): Promise<Readin
           name: "resource_blank_grade_level",
           gradeLevel: "   "
         }),
+        await expectLearningResourceInvalidStateBlocked({
+          ...resourceBase,
+          name: "resource_updated_before_created",
+          updatedAt: "2026-06-18T09:59:59.000Z"
+        }),
+        await expectLearningResourceInvalidStateBlocked({
+          ...resourceBase,
+          content: {
+            ...resourceContent,
+            createdAt: "2099-01-01T00:00:00.000Z"
+          },
+          createdAt: "2099-01-01T00:00:00.000Z",
+          name: "resource_future_created_at",
+          updatedAt: "2099-01-01T00:00:00.000Z"
+        }),
         await expectLearningAssignmentInvalidStateBlocked({
           ...assignmentBase,
           name: "assignment_missing_due_at",
@@ -9070,7 +9365,8 @@ async function checkLearningDeliveryLifecycleIntegrityPostgres(): Promise<Readin
           "enterprise_assignments",
           "enterprise_student_submissions"
         ],
-        tenantExternalKey: tenant.external_key
+        tenantExternalKey: tenant.external_key,
+        trigger: learningResourceTemporalTriggerName
       });
     } catch (error) {
       return failed("learning-delivery-lifecycle-integrity-postgres", {
@@ -10199,13 +10495,13 @@ async function checkTenantRelationshipIntegrityPostgres(): Promise<ReadinessChec
           name: "session_user_cross_tenant",
           statement: `
             INSERT INTO enterprise_sessions (
-              id, tenant_id, user_id, status, device_name, ip_address, user_agent,
+              id, tenant_id, user_id, external_key, status, device_name, ip_address, user_agent,
               created_at, last_seen_at, expires_at, metadata
             )
             VALUES (
-              $1, $2, $3, 'active', 'cross-tenant-device',
+              $1, $2, $3, $4, 'active', 'cross-tenant-device',
               '192.0.2.44'::inet, 'tenant-relationship-verifier',
-              $4::TIMESTAMPTZ, $5::TIMESTAMPTZ, $6::TIMESTAMPTZ, '{}'::JSONB
+              $5::TIMESTAMPTZ, $6::TIMESTAMPTZ, $7::TIMESTAMPTZ, '{}'::JSONB
             )
           `,
           tenantContextId: tenantAId,
@@ -10213,6 +10509,7 @@ async function checkTenantRelationshipIntegrityPostgres(): Promise<ReadinessChec
             randomUuid(),
             tenantAId,
             seed.userBId,
+            `tenant_relationship_invalid_session_${randomUUID()}`,
             createdAt,
             updatedAt,
             "2026-06-25T11:00:00.000Z"
@@ -10276,6 +10573,7 @@ const sessionLifecycleIntegrityConstraintNames = [
   "enterprise_sessions_identity_present_check",
   "enterprise_sessions_time_order_check",
   "enterprise_sessions_status_timestamp_check",
+  "enterprise_sessions_token_hash_format_check",
   "enterprise_session_policy_exception_payload_check"
 ] as const;
 
@@ -10460,6 +10758,10 @@ async function checkSessionLifecycleIntegrityPostgres(): Promise<ReadinessCheck>
         {
           constraintName: "enterprise_sessions_status_timestamp_check",
           fragment: "revoked_at IS NOT NULL"
+        },
+        {
+          constraintName: "enterprise_sessions_token_hash_format_check",
+          fragment: "sha256"
         },
         {
           constraintName: "enterprise_session_policy_exception_payload_check",
@@ -10725,6 +11027,7 @@ async function checkSessionLifecycleIntegrityPostgres(): Promise<ReadinessCheck>
         convalidated: true,
         invalidCasesBlocked: invalidCases.map((invalidCase) => invalidCase.name),
         rollbackOnly: true,
+        tokenHashIndex: "enterprise_sessions_active_token_hash_idx",
         tables: [
           "enterprise_sessions",
           "enterprise_operational_records"
@@ -12167,24 +12470,63 @@ async function checkAuditLogAppendOnlyPostgres(): Promise<ReadinessCheck> {
       const auditId = randomUuid();
       const now = new Date().toISOString();
       const hash = canonicalAuditHash();
+      const policyResult = await client.query<{
+        policy_name: string;
+        using_expression: string | null;
+        with_check_expression: string | null;
+      }>(
+        `
+          SELECT
+            pol.polname AS policy_name,
+            pg_get_expr(pol.polqual, pol.polrelid) AS using_expression,
+            pg_get_expr(pol.polwithcheck, pol.polrelid) AS with_check_expression
+          FROM pg_policy pol
+          JOIN pg_class rel ON rel.oid = pol.polrelid
+          JOIN pg_namespace nsp ON nsp.oid = rel.relnamespace
+          WHERE nsp.nspname = 'public'
+            AND rel.relname = 'enterprise_audit_log'
+            AND pol.polname = 'enterprise_audit_log_tenant_isolation'
+        `
+      );
+      const auditPolicy = policyResult.rows[0];
+      const auditPolicyExpressions = [
+        auditPolicy?.using_expression ?? "",
+        auditPolicy?.with_check_expression ?? ""
+      ];
+      const tenantOnlyPolicy =
+        auditPolicyExpressions.every((expression) =>
+          expression.includes("tenant_id = digentra_current_tenant_id()")
+        ) &&
+        auditPolicyExpressions.every((expression) => !expression.includes("tenant_id IS NULL"));
+
+      if (!auditPolicy || !tenantOnlyPolicy) {
+        return failed("audit-log-append-only-postgres", {
+          policyName: auditPolicy?.policy_name,
+          reason: "enterprise_audit_log_tenant_isolation must be tenant-only and must not expose tenant_id IS NULL rows.",
+          usingExpression: auditPolicy?.using_expression,
+          withCheckExpression: auditPolicy?.with_check_expression
+        });
+      }
 
       await client.query(
         `
           INSERT INTO enterprise_audit_log (
-            id, tenant_id, actor_user_id, request_id, action, entity_type,
+            id, tenant_id, external_key, actor_user_id, request_id, action, entity_type,
             entity_id, ip_address, user_agent, metadata, previous_hash, hash,
             created_at
           )
           VALUES (
-            $1::UUID, $2::UUID, NULL, $3, 'database.audit.append_only.verifier',
-            'enterprise_audit_log', $7, NULL, 'digentra-db-verifier',
-            $4::JSONB, 'GENESIS', $5, $6::TIMESTAMPTZ
+            $1::UUID, $2::UUID, $3, NULL, $4,
+            'database.audit.append_only.verifier', 'enterprise_audit_log', $8,
+            NULL, 'digentra-db-verifier', $5::JSONB, 'GENESIS', $6,
+            $7::TIMESTAMPTZ
           )
         `,
         [
           auditId,
           tenant.id,
           `audit_append_only_${auditId}`,
+          `request_${auditId}`,
           JSON.stringify({
             purpose: "rollback-only audit append-only verification",
             tenantExternalKey: tenant.external_key
@@ -12235,6 +12577,8 @@ async function checkAuditLogAppendOnlyPostgres(): Promise<ReadinessCheck> {
         deleteBlocked,
         noOpUpdateAllowed: true,
         rollbackOnly: true,
+        structuredExternalKey: true,
+        tenantOnlyRlsPolicy: true,
         tenantExternalKey: tenant.external_key,
         trigger: "enterprise_audit_log_append_only",
         updateBlocked
@@ -12584,6 +12928,37 @@ async function checkCriticalTenantQueryPerformancePostgres(): Promise<ReadinessC
   });
 }
 
+async function checkTenantRelationshipForeignKeyIndexCoveragePostgres(): Promise<ReadinessCheck> {
+  return withMigrationPostgresClient(async (client) => {
+    const result = await client.query<ForeignKeyIndexCoverageRow>(
+      foreignKeyIndexCoverageCatalogSql(),
+      [
+        ENTERPRISE_TENANT_RELATIONSHIP_FOREIGN_KEY_INDEX_CONTRACTS.map(
+          (contract) => contract.constraintName
+        )
+      ]
+    );
+    const evaluation = evaluateForeignKeyIndexCoverage({ rows: result.rows });
+
+    if (evaluation.failures.length) {
+      return failed("tenant-relationship-fk-index-coverage-postgres", {
+        ...evaluation,
+        rows: result.rows
+      });
+    }
+
+    return passed("tenant-relationship-fk-index-coverage-postgres", {
+      checkedConstraints: evaluation.checkedConstraints,
+      coveringIndexCount: result.rows.reduce(
+        (count, row) => count + row.coveringIndexNames.length,
+        0
+      ),
+      indexes: result.rows.flatMap((row) => row.coveringIndexNames).sort(),
+      rollbackOnly: false
+    });
+  });
+}
+
 async function checkDatabaseObservabilitySnapshot(
   expectedMigrationCount: number,
   tenantScopedTables: string[]
@@ -12647,6 +13022,7 @@ async function buildLiveDatabaseReadiness(
       })
     );
     checks.push(await checkLiveMigrationStatus(options.applyMigrations));
+    checks.push(await checkProductionRoleBootstrapReconciliation());
     checks.push(await checkLiveRlsCoverage(tenantScopedTables));
     checks.push(await checkLiveDatabaseRoleContract(tenantScopedTables));
     checks.push(await checkLiveProductionGrantDrift());
@@ -12663,6 +13039,7 @@ async function buildLiveDatabaseReadiness(
       checks.push(await checkAuditLogAppendOnlyPostgres());
       checks.push(await checkCoreFoundationIntegrityPostgres());
       checks.push(await checkTenantRelationshipIntegrityPostgres());
+      checks.push(await checkTenantRelationshipForeignKeyIndexCoveragePostgres());
       checks.push(await checkLiveDataGovernanceLifecyclePostgres());
       checks.push(await checkOperationalRecordPayloadDigestPostgres());
       checks.push(await checkOperationalRecordPayloadDigestCoveragePostgres());

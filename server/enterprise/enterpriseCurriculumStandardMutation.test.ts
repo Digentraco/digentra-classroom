@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { enterpriseSnapshot } from "../../src/features/enterprise/mockEnterpriseData";
 import type {
   AuditLogEntry,
@@ -103,6 +103,10 @@ function auditEntry(
 }
 
 describe("enterprise curriculum standard mutation", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   it("normalizes standards and audit metadata", () => {
     const built = buildCurriculumStandard({
       actorTenantId: "tenant_unit",
@@ -166,6 +170,40 @@ describe("enterprise curriculum standard mutation", () => {
     });
   });
 
+  it("rejects malformed curriculum standard creation input before state access", async () => {
+    const loadState = vi.fn(async (): Promise<EnterpriseStateFile> => {
+      throw new Error("loadState should not run for invalid curriculum input");
+    });
+    const updateState = vi.fn(
+      async (
+        _mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
+      ): Promise<EnterpriseStateFile> => {
+        throw new Error("updateState should not run for invalid curriculum input");
+      }
+    );
+
+    await expect(
+      runCurriculumStandardCreationWorkflow({
+        actor: actor(),
+        dependencies: {
+          assertTenantScoped: () => undefined,
+          createAuditLogEntry: auditEntry,
+          loadState,
+          updateState
+        },
+        request: {
+          ...createRequest(),
+          code: "SCI/4/1"
+        } as CreateCurriculumStandardInput
+      })
+    ).rejects.toMatchObject({
+      status: 400
+    });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+  });
+
   it("creates curriculum standards from the authoritative base snapshot when file state is stale", async () => {
     let state: EnterpriseStateFile = {
       auditLog: [],
@@ -201,6 +239,99 @@ describe("enterprise curriculum standard mutation", () => {
       "std_new",
       "std_existing"
     ]);
+  });
+
+  it("persists production curriculum standard creation through PostgreSQL authority without file mutation", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const baseSnapshot = snapshot({
+      curriculumStandards: [standard({ id: "std_existing", code: "SCI-4-EXISTING" })]
+    });
+    const loadState = vi.fn(async () => {
+      throw new Error("Production curriculum standard create must not load JSON state.");
+    });
+    const updateState = vi.fn(async () => {
+      throw new Error("Production curriculum standard create must not update JSON state.");
+    });
+    const persistCurriculumStandardMutationToPostgres = vi.fn(
+      async ({ snapshot }) => snapshot
+    );
+
+    const result = await runCurriculumStandardCreationWorkflow({
+      actor: actor(),
+      baseSnapshot,
+      dependencies: {
+        assertTenantScoped: (scopedActor, tenantId) => {
+          expect(tenantId).toBe(scopedActor.tenantId);
+        },
+        createAuditLogEntry: auditEntry,
+        curriculumStandardIdFactory: () => "std_new",
+        loadState,
+        persistCurriculumStandardMutationToPostgres,
+        updateState
+      },
+      request: createRequest()
+    });
+
+    expect(result.curriculumStandards.map((item) => item.id)).toEqual([
+      "std_new",
+      "std_existing"
+    ]);
+    expect(persistCurriculumStandardMutationToPostgres).toHaveBeenCalledWith({
+      auditLog: [
+        expect.objectContaining({
+          action: "curriculum.standard.created",
+          entityId: "std_new",
+          tenantId: "tenant_unit"
+        })
+      ],
+      snapshot: expect.objectContaining({
+        curriculumStandards: [
+          expect.objectContaining({
+            code: "SCI-4-1",
+            id: "std_new"
+          }),
+          expect.objectContaining({
+            id: "std_existing"
+          })
+        ],
+        tenant: expect.objectContaining({ id: "tenant_unit" })
+      })
+    });
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+  });
+
+  it("requires a PostgreSQL-backed base snapshot for production curriculum standard creation", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const loadState = vi.fn(async () => {
+      throw new Error("Production curriculum standard create must not load JSON state.");
+    });
+    const updateState = vi.fn();
+
+    await expect(
+      runCurriculumStandardCreationWorkflow({
+        actor: actor(),
+        dependencies: {
+          assertTenantScoped: vi.fn(),
+          createAuditLogEntry: vi.fn(),
+          loadState,
+          persistCurriculumStandardMutationToPostgres: vi.fn(),
+          updateState
+        },
+        request: createRequest()
+      })
+    ).rejects.toMatchObject({
+      status: 503,
+      message:
+        "PostgreSQL-authoritative curriculum standard create requires a PostgreSQL-backed base snapshot."
+    });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
   });
 
   it("rejects create writes when a duplicate code appears in live state", async () => {
@@ -377,5 +508,128 @@ describe("enterprise curriculum standard mutation", () => {
       code: "SCI-4-UPDATED",
       id: "std_target"
     });
+  });
+
+  it("persists production curriculum standard updates through PostgreSQL authority without file mutation", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const baseSnapshot = snapshot({
+      curriculumStandards: [standard()]
+    });
+    const loadState = vi.fn(async () => {
+      throw new Error("Production curriculum standard update must not load JSON state.");
+    });
+    const updateState = vi.fn(async () => {
+      throw new Error("Production curriculum standard update must not update JSON state.");
+    });
+    const persistCurriculumStandardMutationToPostgres = vi.fn(
+      async ({ snapshot }) => snapshot
+    );
+
+    const result = await runCurriculumStandardUpdateWorkflow({
+      actor: actor(),
+      baseSnapshot,
+      dependencies: {
+        assertTenantScoped: (scopedActor, tenantId) => {
+          expect(tenantId).toBe(scopedActor.tenantId);
+        },
+        createAuditLogEntry: auditEntry,
+        loadState,
+        persistCurriculumStandardMutationToPostgres,
+        updateState
+      },
+      request: updateRequest()
+    });
+
+    expect(result.curriculumStandards[0]).toMatchObject({
+      code: "SCI-4-UPDATED",
+      id: "std_target"
+    });
+    expect(persistCurriculumStandardMutationToPostgres).toHaveBeenCalledWith({
+      auditLog: [
+        expect.objectContaining({
+          action: "curriculum.standard.updated",
+          entityId: "std_target",
+          tenantId: "tenant_unit"
+        })
+      ],
+      snapshot: expect.objectContaining({
+        curriculumStandards: [
+          expect.objectContaining({
+            code: "SCI-4-UPDATED",
+            id: "std_target"
+          })
+        ],
+        tenant: expect.objectContaining({ id: "tenant_unit" })
+      })
+    });
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+  });
+
+  it("requires a PostgreSQL-backed base snapshot for production curriculum standard updates", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const loadState = vi.fn(async () => {
+      throw new Error("Production curriculum standard update must not load JSON state.");
+    });
+    const updateState = vi.fn();
+
+    await expect(
+      runCurriculumStandardUpdateWorkflow({
+        actor: actor(),
+        dependencies: {
+          assertTenantScoped: vi.fn(),
+          createAuditLogEntry: vi.fn(),
+          loadState,
+          persistCurriculumStandardMutationToPostgres: vi.fn(),
+          updateState
+        },
+        request: updateRequest()
+      })
+    ).rejects.toMatchObject({
+      status: 503,
+      message:
+        "PostgreSQL-authoritative curriculum standard update requires a PostgreSQL-backed base snapshot."
+    });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+  });
+
+  it("rejects malformed curriculum standard update input before state access", async () => {
+    const loadState = vi.fn(async (): Promise<EnterpriseStateFile> => {
+      throw new Error("loadState should not run for invalid curriculum update input");
+    });
+    const updateState = vi.fn(
+      async (
+        _mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
+      ): Promise<EnterpriseStateFile> => {
+        throw new Error("updateState should not run for invalid curriculum update input");
+      }
+    );
+
+    await expect(
+      runCurriculumStandardUpdateWorkflow({
+        actor: actor(),
+        dependencies: {
+          assertTenantScoped: () => undefined,
+          createAuditLogEntry: auditEntry,
+          loadState,
+          updateState
+        },
+        request: {
+          ...updateRequest(),
+          id: "../std_target"
+        } as UpdateCurriculumStandardInput
+      })
+    ).rejects.toMatchObject({
+      status: 400
+    });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
   });
 });

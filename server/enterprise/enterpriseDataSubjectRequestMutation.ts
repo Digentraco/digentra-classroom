@@ -10,6 +10,14 @@ import type {
   UpdateDataSubjectRequestInput
 } from "../../src/features/enterprise/types";
 import { EnterpriseRepositoryError } from "./enterpriseErrors";
+import {
+  validateCreateDataSubjectRequestInput,
+  validateUpdateDataSubjectRequestInput
+} from "./enterpriseDataGovernanceValidation";
+import {
+  isEnterpriseProductionRuntime,
+  shouldUsePostgresEnterpriseState
+} from "./enterpriseRuntimeBackend";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
 
 export interface DataSubjectRequestMutationActor {
@@ -31,6 +39,10 @@ export interface DataSubjectRequestMutationWorkflowDependencies<
   ) => AuditLogEntry;
   loadState: () => Promise<EnterpriseStateFile>;
   now?: () => string;
+  persistDataSubjectRequestMutationToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
   requestIdFactory?: () => string;
   updateState: (
     mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
@@ -69,6 +81,31 @@ function findDataSubjectRequestOrThrow(
 
 function isTerminalDataSubjectRequestStatus(status: DataSubjectRequestStatus): boolean {
   return status === "fulfilled" || status === "rejected";
+}
+
+function shouldUsePostgresAuthoritativeDataSubjectRequestPersistence(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+function assertDataSubjectRequestPersistenceAuthority(input: {
+  baseSnapshot?: EnterpriseSnapshot;
+  persistDataSubjectRequestMutationToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
+}): boolean {
+  if (!shouldUsePostgresAuthoritativeDataSubjectRequestPersistence()) {
+    return false;
+  }
+
+  if (!input.baseSnapshot || !input.persistDataSubjectRequestMutationToPostgres) {
+    throw new EnterpriseRepositoryError(
+      503,
+      "PostgreSQL-authoritative data subject request persistence requires a PostgreSQL-backed base snapshot and persistence dependency."
+    );
+  }
+
+  return true;
 }
 
 export function buildDataSubjectRequest(input: {
@@ -136,20 +173,67 @@ export async function runDataSubjectRequestCreationWorkflow<
   dependencies: DataSubjectRequestMutationWorkflowDependencies<Actor>;
   request: CreateDataSubjectRequestInput;
 }): Promise<EnterpriseSnapshot> {
-  const currentState = await input.dependencies.loadState();
-  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
-  const student = findStudentOrThrow(baselineSnapshot, input.request.studentId);
-  input.dependencies.assertTenantScoped(input.actor, student.tenantId);
+  const validatedRequest = validateCreateDataSubjectRequestInput(input.request);
+  const usePostgresAuthoritativePersistence =
+    assertDataSubjectRequestPersistenceAuthority({
+      baseSnapshot: input.baseSnapshot,
+      persistDataSubjectRequestMutationToPostgres:
+        input.dependencies.persistDataSubjectRequestMutationToPostgres
+    });
+  const currentState = usePostgresAuthoritativePersistence
+    ? undefined
+    : await input.dependencies.loadState();
+  const baselineSnapshot = input.baseSnapshot ?? currentState!.snapshot;
+  const student = findStudentOrThrow(baselineSnapshot, validatedRequest.studentId);
+  input.dependencies.assertTenantScoped(
+    input.actor,
+    student.tenantId ?? baselineSnapshot.tenant.id
+  );
   const now = input.dependencies.now?.() ?? new Date().toISOString();
 
-  const state = await input.dependencies.updateState((stateToUpdate) => {
-    const liveSnapshot = input.baseSnapshot ?? stateToUpdate.snapshot;
-    const liveStudent = findStudentOrThrow(liveSnapshot, input.request.studentId);
-    input.dependencies.assertTenantScoped(input.actor, liveStudent.tenantId);
+  if (usePostgresAuthoritativePersistence) {
     const request = buildDataSubjectRequest({
       id: input.dependencies.requestIdFactory?.() ?? defaultDataSubjectRequestId(),
       now,
-      request: input.request,
+      request: validatedRequest,
+      student,
+      tenantId: input.actor.tenantId
+    });
+    const auditEntry = input.dependencies.createAuditLogEntry(
+      input.actor,
+      "data.subject_request.created",
+      "data_subject_request",
+      request.id,
+      dataSubjectRequestCreatedAuditMetadata(request)
+    );
+    const persistedSnapshot =
+      await input.dependencies.persistDataSubjectRequestMutationToPostgres!({
+        auditLog: [auditEntry],
+        snapshot: {
+          ...baselineSnapshot,
+          dataSubjectRequests: [request, ...baselineSnapshot.dataSubjectRequests]
+        }
+      });
+    const persistedRequest = findDataSubjectRequestOrThrow(
+      persistedSnapshot,
+      request.id
+    );
+    input.dependencies.assertTenantScoped(input.actor, persistedRequest.tenantId);
+
+    return persistedSnapshot;
+  }
+
+  const state = await input.dependencies.updateState((stateToUpdate) => {
+    const liveSnapshot = input.baseSnapshot ?? stateToUpdate.snapshot;
+    const liveStudent = findStudentOrThrow(liveSnapshot, validatedRequest.studentId);
+    input.dependencies.assertTenantScoped(
+      input.actor,
+      liveStudent.tenantId ?? liveSnapshot.tenant.id
+    );
+    const request = buildDataSubjectRequest({
+      id: input.dependencies.requestIdFactory?.() ?? defaultDataSubjectRequestId(),
+      now,
+      request: validatedRequest,
       student: liveStudent,
       tenantId: input.actor.tenantId
     });
@@ -184,17 +268,62 @@ export async function runDataSubjectRequestStatusUpdateWorkflow<
   dependencies: DataSubjectRequestMutationWorkflowDependencies<Actor>;
   request: UpdateDataSubjectRequestInput;
 }): Promise<EnterpriseSnapshot> {
-  const currentState = await input.dependencies.loadState();
-  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
-  const request = findDataSubjectRequestOrThrow(baselineSnapshot, input.request.id);
+  const validatedRequest = validateUpdateDataSubjectRequestInput(input.request);
+  const usePostgresAuthoritativePersistence =
+    assertDataSubjectRequestPersistenceAuthority({
+      baseSnapshot: input.baseSnapshot,
+      persistDataSubjectRequestMutationToPostgres:
+        input.dependencies.persistDataSubjectRequestMutationToPostgres
+    });
+  const currentState = usePostgresAuthoritativePersistence
+    ? undefined
+    : await input.dependencies.loadState();
+  const baselineSnapshot = input.baseSnapshot ?? currentState!.snapshot;
+  const request = findDataSubjectRequestOrThrow(baselineSnapshot, validatedRequest.id);
   input.dependencies.assertTenantScoped(input.actor, request.tenantId);
   const now = input.dependencies.now?.() ?? new Date().toISOString();
+
+  if (usePostgresAuthoritativePersistence) {
+    const updatedRequest = applyDataSubjectRequestStatusUpdate({
+      actorName: input.actor.name,
+      now,
+      request,
+      status: validatedRequest.status
+    });
+    const auditEntry = input.dependencies.createAuditLogEntry(
+      input.actor,
+      "data.subject_request.updated",
+      "data_subject_request",
+      validatedRequest.id,
+      dataSubjectRequestUpdatedAuditMetadata({
+        now,
+        status: validatedRequest.status
+      })
+    );
+    const persistedSnapshot =
+      await input.dependencies.persistDataSubjectRequestMutationToPostgres!({
+        auditLog: [auditEntry],
+        snapshot: {
+          ...baselineSnapshot,
+          dataSubjectRequests: baselineSnapshot.dataSubjectRequests.map((item) =>
+            item.id === validatedRequest.id ? updatedRequest : item
+          )
+        }
+      });
+    const persistedRequest = findDataSubjectRequestOrThrow(
+      persistedSnapshot,
+      validatedRequest.id
+    );
+    input.dependencies.assertTenantScoped(input.actor, persistedRequest.tenantId);
+
+    return persistedSnapshot;
+  }
 
   const state = await input.dependencies.updateState((stateToUpdate) => {
     const liveSnapshot = input.baseSnapshot ?? stateToUpdate.snapshot;
     const liveRequest = findDataSubjectRequestOrThrow(
       liveSnapshot,
-      input.request.id
+      validatedRequest.id
     );
     input.dependencies.assertTenantScoped(input.actor, liveRequest.tenantId);
 
@@ -203,12 +332,12 @@ export async function runDataSubjectRequestStatusUpdateWorkflow<
       snapshot: {
         ...liveSnapshot,
         dataSubjectRequests: liveSnapshot.dataSubjectRequests.map((item) =>
-          item.id === input.request.id
+          item.id === validatedRequest.id
             ? applyDataSubjectRequestStatusUpdate({
                 actorName: input.actor.name,
                 now,
                 request: item,
-                status: input.request.status
+                status: validatedRequest.status
               })
             : item
         )
@@ -218,10 +347,10 @@ export async function runDataSubjectRequestStatusUpdateWorkflow<
           input.actor,
           "data.subject_request.updated",
           "data_subject_request",
-          input.request.id,
+          validatedRequest.id,
           dataSubjectRequestUpdatedAuditMetadata({
             now,
-            status: input.request.status
+            status: validatedRequest.status
           })
         ),
         ...stateToUpdate.auditLog

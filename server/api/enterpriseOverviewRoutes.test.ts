@@ -179,6 +179,33 @@ function createMockResponse(request: Request) {
 }
 
 describe("enterprise overview resource routes", () => {
+  function secretBearingSnapshot(overrides: Record<string, unknown> = {}) {
+    return {
+      tenant: { id: "tenant_northview" },
+      ...overrides,
+      idpDirectorySyncJobs: [
+        {
+          id: "idp_overview_secret",
+          tenantId: "tenant_northview",
+          providerName: "Okta",
+          adapter: "okta_scim",
+          enabled: true,
+          frequency: "daily",
+          mode: "apply",
+          status: "scheduled",
+          deprovisionMissingUsers: false,
+          webhookEnabled: true,
+          webhookSecretConfigured: true,
+          webhookSecretHash: "sha256:raw-overview-webhook-secret",
+          webhookSecretPreview: "raw-...cret",
+          webhookSecret: "raw-overview-webhook-secret",
+          sampleUsers: [],
+          updatedAt: "2026-06-19T08:00:00.000Z"
+        }
+      ]
+    };
+  }
+
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(getEnterpriseSnapshot).mockResolvedValue({
@@ -274,6 +301,38 @@ describe("enterprise overview resource routes", () => {
       success: true,
       snapshot: exportedSnapshot
     });
+  });
+
+  it("redacts IdP webhook secret material from overview direct snapshots", async () => {
+    const snapshot = {
+      reportExports: [{ id: "report_existing" }],
+      tenant: { id: "tenant_northview" }
+    };
+    vi.mocked(getEnterpriseSnapshot).mockResolvedValue(snapshot as never);
+    vi.mocked(repositoryMocks.createEnterpriseReportExport).mockResolvedValue(
+      secretBearingSnapshot({ reportExports: [{ id: "report_new" }] }) as never
+    );
+    const handler = createRegisteredPostHandler("/api/enterprise/reports/exports");
+    const request = createMockPostRequest({
+      format: "json",
+      reportType: "usage_summary"
+    });
+    const { json, response } = createMockResponse(request);
+
+    await handler(request, response);
+
+    const payload = json.mock.calls[0]?.[0] as {
+      snapshot: { idpDirectorySyncJobs: Record<string, unknown>[] };
+    };
+
+    expect(payload.snapshot.idpDirectorySyncJobs[0]).toMatchObject({
+      id: "idp_overview_secret",
+      webhookSecretConfigured: true
+    });
+    expect(payload.snapshot.idpDirectorySyncJobs[0]).not.toHaveProperty("webhookSecret");
+    expect(payload.snapshot.idpDirectorySyncJobs[0]).not.toHaveProperty("webhookSecretHash");
+    expect(payload.snapshot.idpDirectorySyncJobs[0]).not.toHaveProperty("webhookSecretPreview");
+    expect(JSON.stringify(payload)).not.toContain("raw-overview-webhook-secret");
   });
 
   it("passes the authoritative route snapshot into curriculum standard creation", async () => {
@@ -440,6 +499,61 @@ describe("enterprise overview resource routes", () => {
       success: true,
       result
     });
+  });
+
+  it("redacts nested snapshot references from overview readiness results", async () => {
+    const snapshot = {
+      tenant: { id: "tenant_northview" }
+    };
+    const result = {
+      snapshot: secretBearingSnapshot(),
+      launchApproval: {
+        snapshot: secretBearingSnapshot()
+      },
+      lmsReadiness: {
+        snapshot: secretBearingSnapshot()
+      }
+    };
+    vi.mocked(getEnterpriseSnapshot).mockResolvedValue(snapshot as never);
+    vi.mocked(repositoryMocks.hardenEnterpriseAdoptionReadiness).mockResolvedValue(
+      result as never
+    );
+    const handler = createRegisteredPostHandler("/api/enterprise/adoption/readiness-hardening");
+    const request = createMockPostRequest({
+      completeTeacherEnablement: true,
+      syncAssignmentsToLms: true
+    });
+    const { json, response } = createMockResponse(request);
+
+    await handler(request, response);
+
+    const payload = json.mock.calls[0]?.[0] as {
+      result: {
+        snapshot: { idpDirectorySyncJobs: Record<string, unknown>[] };
+        launchApproval: { snapshot: { idpDirectorySyncJobs: Record<string, unknown>[] } };
+        lmsReadiness: { snapshot: { idpDirectorySyncJobs: Record<string, unknown>[] } };
+      };
+    };
+
+    expect(repositoryMocks.hardenEnterpriseAdoptionReadiness).toHaveBeenCalledWith(
+      {
+        completeTeacherEnablement: true,
+        syncAssignmentsToLms: true
+      },
+      expect.objectContaining({
+        id: "user_001",
+        tenantId: "tenant_northview"
+      }),
+      snapshot
+    );
+    expect(payload.result.snapshot.idpDirectorySyncJobs[0]).not.toHaveProperty("webhookSecret");
+    expect(payload.result.launchApproval.snapshot.idpDirectorySyncJobs[0]).not.toHaveProperty(
+      "webhookSecretHash"
+    );
+    expect(payload.result.lmsReadiness.snapshot.idpDirectorySyncJobs[0]).not.toHaveProperty(
+      "webhookSecretPreview"
+    );
+    expect(JSON.stringify(payload)).not.toContain("raw-overview-webhook-secret");
   });
 
   it("passes the authoritative route snapshot into launch approval work-order creation", async () => {

@@ -1,10 +1,16 @@
 import fs from "node:fs/promises";
 import path from "node:path";
+import { validateCloudflareProtectedDeploymentWorkflow } from "./cloudflare-protected-deployment-contract.mjs";
 
 const rootDir = process.cwd();
 const reportPath = path.join(rootDir, "work", "cloudflare-deployment-contract-report.json");
 const wranglerConfigPath = path.join(rootDir, "wrangler.jsonc");
 const edgeRouterPath = path.join(rootDir, "cloudflare", "edge-router.ts");
+const cloudflareSecurityPolicyPath = path.join(
+  rootDir,
+  "cloudflare",
+  "enterprise-security-policy.json"
+);
 const deploymentDocPath = path.join(rootDir, "docs", "enterprise-deployment.md");
 const cloudflarePolicyDocPath = path.join(rootDir, "docs", "enterprise-cloudflare-production.md");
 const packageJsonPath = path.join(rootDir, "package.json");
@@ -22,6 +28,24 @@ const forbiddenSecretKeys = [
   "DATABASE_MIGRATION_URL",
   "FAL_KEY",
   "OPENAI_API_KEY"
+];
+const requiredRateLimitRouteClasses = [
+  "healthz",
+  "static-web",
+  "enterprise-read",
+  "enterprise-mutation",
+  "ai-generation-media",
+  "webhooks",
+  "admin-export"
+];
+const allowedRateLimitActions = new Set(["block", "challenge", "log", "managed_challenge"]);
+const forbiddenPolicyCharacteristicFragments = [
+  "authorization",
+  "cookie",
+  "email",
+  "student",
+  "tenant",
+  "user"
 ];
 
 function stripJsonComments(source) {
@@ -119,7 +143,7 @@ function hasOnlyHttpsOrigins(value) {
     });
 }
 
-function checkWranglerConfig(config) {
+function checkWranglerConfig(config, securityPolicy) {
   const vars = collectVars(config);
   const missingProductionVars = [
     "ALLOWED_ORIGINS",
@@ -130,6 +154,7 @@ function checkWranglerConfig(config) {
     "EDGE_FRAME_ANCESTORS",
     "EDGE_HSTS_MAX_AGE",
     "EDGE_RELEASE_CHANNEL",
+    "EDGE_SECURITY_POLICY_ID",
     "REQUIRE_TENANT_HEADER",
     "WEB_ORIGIN"
   ].filter((key) => !vars.production[key]);
@@ -140,6 +165,7 @@ function checkWranglerConfig(config) {
     "EDGE_ALLOWED_HOSTS",
     "EDGE_DEPLOYMENT_ID",
     "EDGE_RELEASE_CHANNEL",
+    "EDGE_SECURITY_POLICY_ID",
     "REQUIRE_TENANT_HEADER",
     "WEB_ORIGIN"
   ].filter((key) => !vars.staging[key]);
@@ -156,6 +182,7 @@ function checkWranglerConfig(config) {
     hasOnlyHttpsOrigins(vars.production.ALLOWED_ORIGINS)
     && hasOnlyHttpsOrigins(vars.production.API_ORIGIN)
     && hasOnlyHttpsOrigins(vars.production.WEB_ORIGIN);
+  const securityPolicyId = String(securityPolicy?.policyId ?? "");
 
   if (
     config.main !== "cloudflare/edge-router.ts"
@@ -172,6 +199,8 @@ function checkWranglerConfig(config) {
     || vars.staging.APP_ENV !== "staging"
     || vars.production.EDGE_RELEASE_CHANNEL !== "production"
     || vars.staging.EDGE_RELEASE_CHANNEL !== "staging"
+    || vars.production.EDGE_SECURITY_POLICY_ID !== securityPolicyId
+    || vars.staging.EDGE_SECURITY_POLICY_ID !== securityPolicyId
     || vars.production.REQUIRE_TENANT_HEADER !== "true"
     || !productionOriginsOk
   ) {
@@ -184,7 +213,10 @@ function checkWranglerConfig(config) {
       observability: config.observability,
       productionOriginsOk,
       requiredFlags: [...requiredFlags],
+      securityPolicyId,
+      stagingSecurityPolicy: vars.staging.EDGE_SECURITY_POLICY_ID,
       stagingConfigured: Boolean(config.env?.staging),
+      productionSecurityPolicy: vars.production.EDGE_SECURITY_POLICY_ID,
       requireTenantHeader: vars.production.REQUIRE_TENANT_HEADER
     });
   }
@@ -194,6 +226,7 @@ function checkWranglerConfig(config) {
     main: config.main,
     observability: config.observability,
     productionHosts: vars.production.EDGE_ALLOWED_HOSTS,
+    securityPolicyId,
     stagingHosts: vars.staging.EDGE_ALLOWED_HOSTS
   });
 }
@@ -205,13 +238,16 @@ function checkEdgeRouterSource(source) {
     "X-Digentra-Edge",
     "X-Digentra-Edge-Deployment",
     "X-Digentra-Edge-Release-Channel",
+    "X-Digentra-Edge-Security-Policy",
     "X-Digentra-Request-Id",
     "EDGE_DEPLOYMENT_ID",
     "EDGE_RELEASE_CHANNEL",
+    "EDGE_SECURITY_POLICY_ID",
     "REQUIRE_TENANT_HEADER",
     "EDGE_ALLOWED_HOSTS",
     "fetch(upstreamRequest)",
     "host_not_allowed",
+    "EDGE_SECURITY_POLICY_ID is required for production edge routing.",
     "tenant_header_required"
   ];
   const missingFragments = requiredFragments.filter((fragment) => !source.includes(fragment));
@@ -233,9 +269,100 @@ function checkEdgeRouterSource(source) {
       "Strict-Transport-Security",
       "Content-Security-Policy",
       "X-Digentra-Edge-Deployment",
+      "X-Digentra-Edge-Security-Policy",
       "X-Digentra-Request-Id"
     ],
     secretFree: true
+  });
+}
+
+function isPositiveInteger(value) {
+  return Number.isInteger(value) && value > 0;
+}
+
+function checkCloudflareSecurityPolicy(policy) {
+  const rateLimitRules = Array.isArray(policy?.rateLimitRules) ? policy.rateLimitRules : [];
+  const routeClasses = new Set(rateLimitRules.map((rule) => rule.routeClass));
+  const missingRouteClasses = requiredRateLimitRouteClasses.filter(
+    (routeClass) => !routeClasses.has(routeClass)
+  );
+  const invalidRules = rateLimitRules
+    .filter((rule) => {
+      return (
+        typeof rule.id !== "string" ||
+        !rule.id.trim() ||
+        typeof rule.expression !== "string" ||
+        !rule.expression.trim() ||
+        !Array.isArray(rule.characteristics) ||
+        rule.characteristics.length === 0 ||
+        !isPositiveInteger(rule.periodSeconds) ||
+        !isPositiveInteger(rule.requestsPerPeriod) ||
+        !isPositiveInteger(rule.mitigationTimeoutSeconds) ||
+        !allowedRateLimitActions.has(rule.action)
+      );
+    })
+    .map((rule) => rule.id ?? rule.routeClass ?? "unknown");
+  const forbiddenCharacteristicMatches = rateLimitRules.flatMap((rule) => {
+    const joinedCharacteristics = String(rule.characteristics?.join(",") ?? "").toLowerCase();
+    const expression = String(rule.expression ?? "").toLowerCase();
+
+    return forbiddenPolicyCharacteristicFragments
+      .filter(
+        (fragment) =>
+          joinedCharacteristics.includes(fragment) ||
+          expression.includes(`http.request.headers["${fragment}`)
+      )
+      .map((fragment) => `${rule.id ?? "unknown"}:${fragment}`);
+  });
+  const documentationSources = Array.isArray(policy?.documentationSources)
+    ? policy.documentationSources
+    : [];
+  const missingDocumentationSources = [
+    "https://developers.cloudflare.com/waf/rate-limiting-rules/",
+    "https://developers.cloudflare.com/waf/custom-rules/",
+    "https://developers.cloudflare.com/api-shield/"
+  ].filter((source) => !documentationSources.includes(source));
+  const requiredManagedRules = [
+    "apiShield",
+    "botProtection",
+    "cloudflareManagedRuleset",
+    "owaspCoreRuleset"
+  ];
+  const missingManagedRules = requiredManagedRules.filter(
+    (key) => policy?.managedRules?.[key] !== true
+  );
+  const forbiddenPrivacyFragments = forbiddenPolicyCharacteristicFragments.filter(
+    (fragment) => !policy?.privacyBoundary?.forbiddenCharacteristics?.includes(fragment)
+  );
+
+  if (
+    policy?.schema !== "digentra-cloudflare-security-policy-v1" ||
+    typeof policy?.policyId !== "string" ||
+    !policy.policyId.startsWith("digentra-cloudflare-enterprise-security-") ||
+    policy?.lastReviewed !== "2026-06-19" ||
+    missingDocumentationSources.length ||
+    missingManagedRules.length ||
+    forbiddenPrivacyFragments.length ||
+    missingRouteClasses.length ||
+    invalidRules.length ||
+    forbiddenCharacteristicMatches.length
+  ) {
+    return failed("cloudflare-security-policy-contract", {
+      forbiddenCharacteristicMatches,
+      forbiddenPrivacyFragments,
+      invalidRules,
+      missingDocumentationSources,
+      missingManagedRules,
+      missingRouteClasses,
+      policyId: policy?.policyId,
+      schema: policy?.schema
+    });
+  }
+
+  return passed("cloudflare-security-policy-contract", {
+    policyId: policy.policyId,
+    rateLimitRules: rateLimitRules.length,
+    routeClasses: [...routeClasses].sort()
   });
 }
 
@@ -247,6 +374,7 @@ function checkDocsAndAutomation(
 ) {
   const requiredPackageScripts = [
     "verify:cloudflare-deployment",
+    "verify:cloudflare-protected-deployment",
     "verify:enterprise",
     "smoke:cloudflare-edge-preview"
   ];
@@ -255,6 +383,9 @@ function checkDocsAndAutomation(
   );
   const requiredWorkflowFragments = [
     "npm run smoke:cloudflare-edge-preview",
+    "npm run verify:cloudflare-protected-deployment",
+    "environment: cloudflare-production",
+    "npx wrangler@latest versions upload cloudflare/edge-router.ts --env production --dry-run --outdir work/cloudflare-worker-dry-run",
     "DATABASE_MIGRATION_URL",
     "npm run verify:enterprise:postgres"
   ];
@@ -263,11 +394,15 @@ function checkDocsAndAutomation(
   );
   const requiredDocFragments = [
     "docs/enterprise-cloudflare-production.md",
+    "cloudflare/enterprise-security-policy.json",
     "cloudflare/edge-router.ts",
     "wrangler.jsonc",
     "No secret belongs in an",
     "WAF policy",
     "rate limits",
+    "Cloudflare security policy id",
+    "Cloudflare protected production deployment evidence",
+    "CLOUDFLARE_PROTECTED_DEPLOYMENT_EVIDENCE_PATH",
     "deployment provenance",
     "Hyperdrive"
   ];
@@ -277,7 +412,9 @@ function checkDocsAndAutomation(
   const requiredReadinessFragments = [
     "smoke:cloudflare-edge-preview",
     "cloudflare-edge-preview-smoke",
-    "verify:cloudflare-deployment"
+    "verify:cloudflare-deployment",
+    "verify:cloudflare-protected-deployment",
+    "cloudflare-protected-deployment"
   ];
   const missingReadinessFragments = requiredReadinessFragments.filter(
     (fragment) => !readinessSource.includes(fragment)
@@ -311,10 +448,13 @@ function checkCloudflarePolicyDoc(policyDocSource) {
     "Worker Preview Smoke",
     "Hyperdrive Decision",
     "Deployment Provenance",
+    "Protected Deployment Evidence",
     "PostgreSQL",
     "authoritative data plane",
     "No tenant data moves to D1/KV/R2",
     "wrangler check",
+    "wrangler deployments status",
+    "wrangler rollback",
     "audit-clean",
     "Wrangler version",
     "npm run audit"
@@ -341,6 +481,7 @@ function checkEdgePreviewSmoke(smokeSource) {
     "tenant_header_required",
     "X-Digentra-Edge-Deployment",
     "X-Digentra-Edge-Release-Channel",
+    "X-Digentra-Edge-Security-Policy",
     "api-origin.digentra.example"
   ];
   const missingFragments = requiredFragments.filter((fragment) => !smokeSource.includes(fragment));
@@ -362,6 +503,7 @@ async function main() {
   const [
     wranglerConfigSource,
     edgeRouterSource,
+    cloudflareSecurityPolicySource,
     deploymentDocSource,
     cloudflarePolicyDocSource,
     packageJsonSource,
@@ -371,6 +513,7 @@ async function main() {
   ] = await Promise.all([
     fs.readFile(wranglerConfigPath, "utf8"),
     fs.readFile(edgeRouterPath, "utf8"),
+    fs.readFile(cloudflareSecurityPolicyPath, "utf8"),
     fs.readFile(deploymentDocPath, "utf8"),
     fs.readFile(cloudflarePolicyDocPath, "utf8"),
     fs.readFile(packageJsonPath, "utf8"),
@@ -379,13 +522,25 @@ async function main() {
     fs.readFile(edgePreviewSmokePath, "utf8")
   ]);
   const wranglerConfig = JSON.parse(stripJsonComments(wranglerConfigSource));
+  const cloudflareSecurityPolicy = JSON.parse(cloudflareSecurityPolicySource);
   const packageJson = JSON.parse(packageJsonSource);
   const checks = [
-    checkWranglerConfig(wranglerConfig),
+    checkCloudflareSecurityPolicy(cloudflareSecurityPolicy),
+    checkWranglerConfig(wranglerConfig, cloudflareSecurityPolicy),
     checkEdgeRouterSource(edgeRouterSource),
     checkCloudflarePolicyDoc(cloudflarePolicyDocSource),
     checkEdgePreviewSmoke(edgePreviewSmokeSource),
-    checkDocsAndAutomation(packageJson, workflowSource, deploymentDocSource, readinessSource)
+    checkDocsAndAutomation(packageJson, workflowSource, deploymentDocSource, readinessSource),
+    (() => {
+      const validation = validateCloudflareProtectedDeploymentWorkflow(workflowSource);
+      return validation.valid
+        ? passed("cloudflare-protected-deployment-workflow", {
+            workflow: ".github/workflows/enterprise-readiness.yml"
+          })
+        : failed("cloudflare-protected-deployment-workflow", {
+            missing: validation.missing
+          });
+    })()
   ];
   const failedChecks = checks.filter((check) => check.status !== "passed");
   const report = {

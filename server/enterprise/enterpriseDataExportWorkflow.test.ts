@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { enterpriseSnapshot } from "../../src/features/enterprise/mockEnterpriseData";
 import type {
   AuditLogEntry,
@@ -33,6 +33,10 @@ function stateFile(overrides: Partial<EnterpriseStateFile> = {}): EnterpriseStat
 }
 
 describe("enterprise data export workflow", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   it("builds completed export artifacts and applies audit-backed state patches", () => {
     const actor = {
       id: "owner_unit",
@@ -95,7 +99,7 @@ describe("enterprise data export workflow", () => {
       tenantId: enterpriseSnapshot.tenant.id
     };
     const student = enterpriseSnapshot.students[0];
-    let scopedTenantId: string | undefined;
+    const scopedTenantIds: (string | undefined)[] = [];
     let state = stateFile();
     const recordCountForDataExport = vi.fn(() => 7);
 
@@ -103,7 +107,7 @@ describe("enterprise data export workflow", () => {
       actor,
       dependencies: {
         assertTenantScoped: (_actor, tenantId) => {
-          scopedTenantId = tenantId;
+          scopedTenantIds.push(tenantId);
         },
         createAuditLogEntry: (auditActor, action, entityType, entityId, metadata): AuditLogEntry => ({
           action,
@@ -133,7 +137,12 @@ describe("enterprise data export workflow", () => {
       }
     });
 
-    expect(scopedTenantId).toBe(student.tenantId);
+    expect(scopedTenantIds).toEqual([
+      enterpriseSnapshot.tenant.id,
+      student.tenantId ?? enterpriseSnapshot.tenant.id,
+      enterpriseSnapshot.tenant.id,
+      student.tenantId ?? enterpriseSnapshot.tenant.id
+    ]);
     expect(recordCountForDataExport).toHaveBeenCalledWith(
       expect.objectContaining({ tenant: expect.objectContaining({ id: enterpriseSnapshot.tenant.id }) }),
       expect.objectContaining({ studentId: student.id })
@@ -149,6 +158,158 @@ describe("enterprise data export workflow", () => {
       "data.export.completed",
       "data.export.requested"
     ]);
+  });
+
+  it("rejects malformed export requests before state access", async () => {
+    const actor = {
+      id: "owner_unit",
+      name: "Owner Unit",
+      roles: ["owner" as const],
+      tenantId: enterpriseSnapshot.tenant.id
+    };
+    const loadState = vi.fn(async () => {
+      throw new Error("loadState should not run for invalid export input");
+    });
+    const assertTenantScoped = vi.fn();
+    const updateState = vi.fn(async (mutator: (state: EnterpriseStateFile) => EnterpriseStateFile) =>
+      mutator(stateFile())
+    );
+
+    await expect(runDataExportRequestWorkflow({
+      actor,
+      dependencies: {
+        assertTenantScoped,
+        createAuditLogEntry: (auditActor, action, entityType, entityId, metadata): AuditLogEntry => ({
+          action,
+          actorId: auditActor.id,
+          actorName: auditActor.name,
+          actorRoles: auditActor.roles,
+          createdAt: now,
+          entityId,
+          entityType,
+          id: `audit_${action}`,
+          metadata,
+          tenantId: auditActor.tenantId
+        }),
+        loadState,
+        now: () => now,
+        recordCountForDataExport: vi.fn(() => 0),
+        updateState
+      },
+      request: {
+        format: "json",
+        scope: "audit",
+        studentId: "student_001",
+        tenantId: "tenant_evil"
+      } as never
+    })).rejects.toMatchObject({
+      status: 400
+    });
+
+    expect(assertTenantScoped).not.toHaveBeenCalled();
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+  });
+
+  it("rejects cross-tenant tenant-wide exports before mutation state access", async () => {
+    const actor = {
+      id: "owner_unit",
+      name: "Owner Unit",
+      roles: ["owner" as const],
+      tenantId: enterpriseSnapshot.tenant.id
+    };
+    const crossTenantSnapshot = {
+      ...clone(enterpriseSnapshot),
+      dataExports: [],
+      tenant: {
+        ...clone(enterpriseSnapshot.tenant),
+        id: "tenant_escape"
+      }
+    };
+    const assertTenantScoped = vi.fn(() => {
+      throw new Error("cross-tenant export baseline rejected");
+    });
+    const createAuditLogEntry = vi.fn(() => {
+      throw new Error("createAuditLogEntry should not run for cross-tenant exports.");
+    });
+    const updateState = vi.fn(async (mutator: (state: EnterpriseStateFile) => EnterpriseStateFile) =>
+      mutator(stateFile())
+    );
+
+    await expect(runDataExportRequestWorkflow({
+      actor,
+      baseSnapshot: crossTenantSnapshot,
+      dependencies: {
+        assertTenantScoped,
+        createAuditLogEntry,
+        dataExportIdSeed: () => "cross_tenant",
+        loadState: async () => stateFile(),
+        now: () => now,
+        recordCountForDataExport: vi.fn(() => 0),
+        updateState
+      },
+      request: {
+        format: "json",
+        scope: "audit"
+      }
+    })).rejects.toThrow("cross-tenant export baseline rejected");
+
+    expect(assertTenantScoped).toHaveBeenCalledWith(actor, "tenant_escape");
+    expect(updateState).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
+  });
+
+  it("rejects cross-tenant live-state exports before audit or export creation", async () => {
+    const actor = {
+      id: "owner_unit",
+      name: "Owner Unit",
+      roles: ["owner" as const],
+      tenantId: enterpriseSnapshot.tenant.id
+    };
+    const baselineState = stateFile();
+    const liveState = stateFile({
+      snapshot: {
+        ...clone(enterpriseSnapshot),
+        dataExports: [],
+        tenant: {
+          ...clone(enterpriseSnapshot.tenant),
+          id: "tenant_escape"
+        }
+      }
+    });
+    const assertTenantScoped = vi.fn((_, tenantId) => {
+      if (tenantId === "tenant_escape") {
+        throw new Error("cross-tenant export live state rejected");
+      }
+    });
+    const createAuditLogEntry = vi.fn(() => {
+      throw new Error("createAuditLogEntry should not run for cross-tenant export live state.");
+    });
+    const recordCountForDataExport = vi.fn(() => {
+      throw new Error("recordCountForDataExport should not run for cross-tenant export live state.");
+    });
+
+    await expect(runDataExportRequestWorkflow({
+      actor,
+      dependencies: {
+        assertTenantScoped,
+        createAuditLogEntry,
+        dataExportIdSeed: () => "live_cross_tenant",
+        loadState: async () => baselineState,
+        now: () => now,
+        recordCountForDataExport,
+        updateState: async (mutator) => mutator(liveState)
+      },
+      request: {
+        format: "json",
+        scope: "audit"
+      }
+    })).rejects.toThrow("cross-tenant export live state rejected");
+
+    expect(assertTenantScoped).toHaveBeenNthCalledWith(1, actor, enterpriseSnapshot.tenant.id);
+    expect(assertTenantScoped).toHaveBeenNthCalledWith(2, actor, "tenant_escape");
+    expect(recordCountForDataExport).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
   });
 
   it("runs scoped exports from the authoritative base snapshot when file state is stale", async () => {
@@ -215,6 +376,123 @@ describe("enterprise data export workflow", () => {
       studentId: student.id
     });
     expect(state.snapshot.students).toContainEqual(student);
+  });
+
+  it("persists production PostgreSQL-authoritative exports without JSON state access", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const actor = {
+      id: "owner_unit",
+      name: "Owner Unit",
+      roles: ["owner" as const],
+      tenantId: enterpriseSnapshot.tenant.id
+    };
+    const student = enterpriseSnapshot.students[0];
+    const baseSnapshot = {
+      ...clone(enterpriseSnapshot),
+      dataExports: []
+    };
+    const loadState = vi.fn(async () => {
+      throw new Error("Production export must not load JSON state.");
+    });
+    const updateState = vi.fn(async () => {
+      throw new Error("Production export must not update JSON state.");
+    });
+    const recordCountForDataExport = vi.fn(() => 17);
+    const persistDataExportRequestToPostgres = vi.fn(async ({ snapshot }) => snapshot);
+
+    const result = await runDataExportRequestWorkflow({
+      actor,
+      baseSnapshot,
+      dependencies: {
+        assertTenantScoped: vi.fn(),
+        createAuditLogEntry: (auditActor, action, entityType, entityId, metadata): AuditLogEntry => ({
+          action,
+          actorId: auditActor.id,
+          actorName: auditActor.name,
+          actorRoles: auditActor.roles,
+          createdAt: now,
+          entityId,
+          entityType,
+          id: `audit_pg_${action}`,
+          metadata,
+          tenantId: auditActor.tenantId
+        }),
+        dataExportIdSeed: () => "postgres_authority",
+        loadState,
+        now: () => now,
+        persistDataExportRequestToPostgres,
+        recordCountForDataExport,
+        updateState
+      },
+      request: {
+        format: "json",
+        scope: "students",
+        studentId: student.id
+      }
+    });
+
+    expect(result.dataExports[0]).toMatchObject({
+      id: "export_postgres_authority",
+      recordCount: 17,
+      studentId: student.id
+    });
+    expect(persistDataExportRequestToPostgres).toHaveBeenCalledWith({
+      auditLog: [
+        expect.objectContaining({ action: "data.export.completed" }),
+        expect.objectContaining({ action: "data.export.requested" })
+      ],
+      snapshot: expect.objectContaining({
+        dataExports: [
+          expect.objectContaining({ id: "export_postgres_authority" })
+        ]
+      })
+    });
+    expect(recordCountForDataExport).toHaveBeenCalledWith(
+      baseSnapshot,
+      expect.objectContaining({ studentId: student.id })
+    );
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+  });
+
+  it("requires a PostgreSQL base snapshot and persistence hook in production export mode", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const actor = {
+      id: "owner_unit",
+      name: "Owner Unit",
+      roles: ["owner" as const],
+      tenantId: enterpriseSnapshot.tenant.id
+    };
+    const loadState = vi.fn(async () => stateFile());
+    const updateState = vi.fn(async (mutator: (state: EnterpriseStateFile) => EnterpriseStateFile) =>
+      mutator(stateFile())
+    );
+
+    await expect(runDataExportRequestWorkflow({
+      actor,
+      dependencies: {
+        assertTenantScoped: vi.fn(),
+        createAuditLogEntry: vi.fn(),
+        loadState,
+        recordCountForDataExport: vi.fn(() => 0),
+        updateState
+      },
+      request: {
+        format: "json",
+        scope: "audit"
+      }
+    })).rejects.toMatchObject({
+      message:
+        "PostgreSQL-authoritative data export persistence requires a PostgreSQL-backed base snapshot and persistence dependency.",
+      status: 503
+    });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
   });
 
   it("rechecks live student scope before writing exports", async () => {

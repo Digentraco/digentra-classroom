@@ -55,7 +55,7 @@ function createRegisteredHandler(options = { useDemoGeneration: true }): Resourc
   return handler;
 }
 
-function createMockRequest(body = defaultResourceInput) {
+function createMockRequest(body: unknown = defaultResourceInput) {
   return {
     body,
     header(name: string) {
@@ -149,6 +149,28 @@ describe("resource generation routes", () => {
     ).toBeLessThan(
       vi.mocked(recordAiSafetyEvaluation).mock.invocationCallOrder[0]
     );
+  });
+
+  it("rejects unsafe resource input before enterprise lookup or preflight work", async () => {
+    const handler = createRegisteredHandler({ useDemoGeneration: true });
+    const request = createMockRequest({
+      ...defaultResourceInput,
+      topic: "Unsafe\u0000topic",
+      tenantId: "tenant_escape"
+    });
+    const { json, response, status } = createMockResponse(request);
+
+    await handler(request, response);
+
+    expect(status).toHaveBeenCalledWith(400);
+    expect(json.mock.calls[0]?.[0]).toMatchObject({
+      success: false
+    });
+    expect(getEnterpriseSnapshot).not.toHaveBeenCalled();
+    expect(getEnterpriseActorWithPermission).not.toHaveBeenCalled();
+    expect(enforceAiGenerationPolicyPreflight).not.toHaveBeenCalled();
+    expect(callModel).not.toHaveBeenCalled();
+    expect(recordAiSafetyEvaluation).not.toHaveBeenCalled();
   });
 
   it("blocks generation when AI policy preflight rejects the input", async () => {

@@ -1,12 +1,42 @@
 import type { Request } from "express";
-import { describe, expect, it } from "vitest";
-import type { EnterpriseSnapshot } from "../../src/features/enterprise/types";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type {
+  EnterpriseSession,
+  EnterpriseSnapshot
+} from "../../src/features/enterprise/types";
 import {
   AuthorizationError,
+  getEnterpriseRequestContext,
   getEnterpriseActorWithAnyPermission
 } from "./authorization";
+import { attachEnterpriseSessionAuthority } from "./enterpriseSessionAuthority";
+import {
+  enterpriseSessionTokenHash,
+  signEnterpriseSessionToken
+} from "./enterpriseSessionTokens";
+import { enterpriseSessionTokenCookieName } from "./enterpriseSessionCookies";
 
-function createRequest(headers: Record<string, string> = {}) {
+const originalNodeEnv = process.env.NODE_ENV;
+const originalRequireEnterpriseSession = process.env.REQUIRE_ENTERPRISE_SESSION;
+const originalRequireSignedEnterpriseSession = process.env.REQUIRE_SIGNED_ENTERPRISE_SESSION;
+const originalRequirePostgresEnterpriseSessionAuth =
+  process.env.REQUIRE_POSTGRES_ENTERPRISE_SESSION_AUTH;
+const originalSessionTokenSecret = process.env.ENTERPRISE_SESSION_TOKEN_SECRET;
+const originalAllowRoleOverride = process.env.ALLOW_ROLE_OVERRIDE;
+
+function restoreEnvValue(key: string, value: string | undefined): void {
+  if (value === undefined) {
+    delete process.env[key];
+    return;
+  }
+
+  process.env[key] = value;
+}
+
+function createRequest(
+  headers: Record<string, string> = {},
+  options: { ip?: string; remoteAddress?: string } = {}
+) {
   const normalizedHeaders = Object.fromEntries(
     Object.entries(headers).map(([key, value]) => [key.toLowerCase(), value])
   );
@@ -15,11 +45,36 @@ function createRequest(headers: Record<string, string> = {}) {
     header(name: string) {
       return normalizedHeaders[name.toLowerCase()];
     },
-    ip: "127.0.0.1"
+    ip: options.ip ?? "127.0.0.1",
+    socket: {
+      remoteAddress: options.remoteAddress
+    }
   } as unknown as Request;
 }
 
-function createSnapshot(): EnterpriseSnapshot {
+function createSession(overrides: Partial<EnterpriseSession> = {}): EnterpriseSession {
+  const now = new Date().toISOString();
+
+  return {
+    id: "session_teacher_unit",
+    tenantId: "tenant_unit",
+    userId: "teacher_unit",
+    userName: "Teacher Unit",
+    userEmail: "teacher@school.example",
+    roles: ["teacher"],
+    deviceName: "Managed Browser",
+    deviceTrustLevel: "managed",
+    ipAddress: "127.0.0.1",
+    status: "active",
+    createdAt: now,
+    lastSeenAt: now,
+    reauthRequiredAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+    expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+    ...overrides
+  };
+}
+
+function createSnapshot(options: { sessions?: EnterpriseSession[] } = {}): EnterpriseSnapshot {
   return {
     rolePermissions: [
       {
@@ -39,7 +94,7 @@ function createSnapshot(): EnterpriseSnapshot {
       allowedEmailDomains: ["school.example"],
       allowStudentSelfAccess: true
     },
-    sessions: [],
+    sessions: options.sessions ?? [],
     sso: {
       enforcedForStaff: false,
       enforcedForStudents: false,
@@ -79,6 +134,22 @@ function createSnapshot(): EnterpriseSnapshot {
 }
 
 describe("enterprise authorization", () => {
+  afterEach(() => {
+    restoreEnvValue("NODE_ENV", originalNodeEnv);
+    restoreEnvValue("REQUIRE_ENTERPRISE_SESSION", originalRequireEnterpriseSession);
+    restoreEnvValue(
+      "REQUIRE_SIGNED_ENTERPRISE_SESSION",
+      originalRequireSignedEnterpriseSession
+    );
+    restoreEnvValue(
+      "REQUIRE_POSTGRES_ENTERPRISE_SESSION_AUTH",
+      originalRequirePostgresEnterpriseSessionAuth
+    );
+    restoreEnvValue("ENTERPRISE_SESSION_TOKEN_SECRET", originalSessionTokenSecret);
+    restoreEnvValue("ALLOW_ROLE_OVERRIDE", originalAllowRoleOverride);
+    vi.resetModules();
+  });
+
   it("allows a route when any configured permission matches the actor role matrix", () => {
     const actor = getEnterpriseActorWithAnyPermission(
       createSnapshot(),
@@ -94,6 +165,61 @@ describe("enterprise authorization", () => {
       roles: ["teacher"],
       tenantId: "tenant_unit"
     });
+  });
+
+  it("derives request context IP from the network peer instead of forwarded-for headers", () => {
+    const context = getEnterpriseRequestContext(
+      createSnapshot(),
+      createRequest(
+        {
+          "x-digentra-tenant-id": "tenant_unit",
+          "x-forwarded-for": "198.51.100.99, 10.0.0.12"
+        },
+        {
+          ip: "198.51.100.20",
+          remoteAddress: "::ffff:203.0.113.10"
+        }
+      )
+    );
+
+    expect(context.ipAddress).toBe("203.0.113.10");
+    expect(context.ipAddress).not.toBe("198.51.100.99");
+  });
+
+  it("falls back to Express request IP when the socket peer is unavailable", () => {
+    const context = getEnterpriseRequestContext(
+      createSnapshot(),
+      createRequest(
+        {
+          "x-digentra-tenant-id": "tenant_unit"
+        },
+        {
+          ip: "198.51.100.20"
+        }
+      )
+    );
+
+    expect(context.ipAddress).toBe("198.51.100.20");
+  });
+
+  it("enriches authorized actors with the network peer IP when forwarded-for is spoofed", () => {
+    const actor = getEnterpriseActorWithAnyPermission(
+      createSnapshot(),
+      createRequest(
+        {
+          "x-digentra-tenant-id": "tenant_unit",
+          "x-digentra-user-id": "teacher_unit",
+          "x-forwarded-for": "198.51.100.99"
+        },
+        {
+          remoteAddress: "::ffff:203.0.113.10"
+        }
+      ),
+      ["assignment.review"]
+    );
+
+    expect(actor.ipAddress).toBe("203.0.113.10");
+    expect(actor.ipAddress).not.toBe("198.51.100.99");
   });
 
   it("keeps student access scoped to student-facing permissions", () => {
@@ -124,5 +250,414 @@ describe("enterprise authorization", () => {
         ["assignment.review"]
       )
     ).toThrow(AuthorizationError);
+  });
+
+  it("rejects role override headers by default and even when enabled in production", () => {
+    expect(() =>
+      getEnterpriseActorWithAnyPermission(
+        createSnapshot(),
+        createRequest({
+          "x-digentra-role": "teacher",
+          "x-digentra-tenant-id": "tenant_unit",
+          "x-digentra-user-id": "teacher_unit"
+        }),
+        ["assignment.review"]
+      )
+    ).toThrow("Role override headers are disabled for this environment.");
+
+    process.env.ALLOW_ROLE_OVERRIDE = "true";
+    process.env.NODE_ENV = "production";
+
+    expect(() =>
+      getEnterpriseActorWithAnyPermission(
+        createSnapshot(),
+        createRequest({
+          "x-digentra-role": "teacher",
+          "x-digentra-tenant-id": "tenant_unit",
+          "x-digentra-user-id": "teacher_unit"
+        }),
+        ["assignment.review"]
+      )
+    ).toThrow("Role override headers are disabled for this environment.");
+  });
+
+  it("rejects unrecognized and privilege-escalating role override headers", () => {
+    process.env.ALLOW_ROLE_OVERRIDE = "true";
+
+    expect(() =>
+      getEnterpriseActorWithAnyPermission(
+        createSnapshot(),
+        createRequest({
+          "x-digentra-role": "teacher\nowner",
+          "x-digentra-tenant-id": "tenant_unit",
+          "x-digentra-user-id": "teacher_unit"
+        }),
+        ["assignment.review"]
+      )
+    ).toThrow("Role override header is not a recognized enterprise role.");
+
+    expect(() =>
+      getEnterpriseActorWithAnyPermission(
+        createSnapshot(),
+        createRequest({
+          "x-digentra-role": "owner",
+          "x-digentra-tenant-id": "tenant_unit",
+          "x-digentra-user-id": "teacher_unit"
+        }),
+        ["assignment.review"]
+      )
+    ).toThrow("Role override cannot grant a role the actor does not already hold.");
+  });
+
+  it("does not normalize malformed actor headers into privileged identities", () => {
+    for (const malformedUserId of [
+      "teacher_unit\u0000",
+      "teacher_unit\nx-digentra-role:owner",
+      "../teacher_unit",
+      "teacher_unit/../student_unit"
+    ]) {
+      expect(() =>
+        getEnterpriseActorWithAnyPermission(
+          createSnapshot(),
+          createRequest({
+            "x-digentra-tenant-id": "tenant_unit",
+            "x-digentra-user-id": malformedUserId
+          }),
+          ["assignment.review"]
+        )
+      ).toThrow("Enterprise actor was not recognized.");
+    }
+  });
+
+  it("requires signed proof before accepting a browser supplied session id", () => {
+    process.env.REQUIRE_SIGNED_ENTERPRISE_SESSION = "true";
+    const session = createSession();
+
+    expect(() =>
+      getEnterpriseActorWithAnyPermission(
+        createSnapshot({
+          sessions: [session]
+        }),
+        createRequest({
+          "x-digentra-session-id": session.id,
+          "x-digentra-tenant-id": "tenant_unit",
+          "x-digentra-user-id": "teacher_unit"
+        }),
+        ["assignment.review"]
+      )
+    ).toThrow("Signed enterprise session proof is required.");
+  });
+
+  it("accepts a signed session proof for the session subject", () => {
+    process.env.REQUIRE_SIGNED_ENTERPRISE_SESSION = "true";
+    const session = createSession();
+    const token = signEnterpriseSessionToken(session);
+
+    const actor = getEnterpriseActorWithAnyPermission(
+      createSnapshot({
+        sessions: [session]
+      }),
+      createRequest({
+        "x-digentra-session-id": session.id,
+        "x-digentra-session-token": token,
+        "x-digentra-tenant-id": "tenant_unit",
+        "x-digentra-user-id": "teacher_unit"
+      }),
+      ["assignment.review"]
+    );
+
+    expect(actor).toMatchObject({
+      id: "teacher_unit",
+      roles: ["teacher"],
+      sessionId: session.id,
+      tenantId: "tenant_unit"
+    });
+  });
+
+  it("accepts HttpOnly cookie session proofs when header tokens are absent", () => {
+    process.env.REQUIRE_SIGNED_ENTERPRISE_SESSION = "true";
+    const session = createSession();
+    const token = signEnterpriseSessionToken(session);
+
+    const actor = getEnterpriseActorWithAnyPermission(
+      createSnapshot({
+        sessions: [session]
+      }),
+      createRequest({
+        cookie: `${enterpriseSessionTokenCookieName}=${encodeURIComponent(token)}`,
+        "x-digentra-session-id": session.id,
+        "x-digentra-tenant-id": "tenant_unit",
+        "x-digentra-user-id": "teacher_unit"
+      }),
+      ["assignment.review"]
+    );
+
+    expect(actor).toMatchObject({
+      id: "teacher_unit",
+      sessionId: session.id,
+      tenantId: "tenant_unit"
+    });
+  });
+
+  it("derives strict session actors from the signed session subject without trusting actor headers", () => {
+    process.env.REQUIRE_ENTERPRISE_SESSION = "true";
+    process.env.REQUIRE_SIGNED_ENTERPRISE_SESSION = "true";
+    const session = createSession();
+    const token = signEnterpriseSessionToken(session);
+
+    const actor = getEnterpriseActorWithAnyPermission(
+      createSnapshot({
+        sessions: [session]
+      }),
+      createRequest({
+        "x-digentra-session-id": session.id,
+        "x-digentra-session-token": token,
+        "x-digentra-tenant-id": "tenant_unit"
+      }),
+      ["assignment.review"]
+    );
+
+    expect(actor).toMatchObject({
+      id: "teacher_unit",
+      roles: ["teacher"],
+      sessionId: session.id,
+      tenantId: "tenant_unit"
+    });
+  });
+
+  it("rejects actor identity headers that conflict with a strict session subject", () => {
+    process.env.REQUIRE_ENTERPRISE_SESSION = "true";
+    process.env.REQUIRE_SIGNED_ENTERPRISE_SESSION = "true";
+    const session = createSession();
+    const token = signEnterpriseSessionToken(session);
+
+    expect(() =>
+      getEnterpriseActorWithAnyPermission(
+        createSnapshot({
+          sessions: [session]
+        }),
+        createRequest({
+          "x-digentra-session-id": session.id,
+          "x-digentra-session-token": token,
+          "x-digentra-tenant-id": "tenant_unit",
+          "x-digentra-user-id": "student_unit"
+        }),
+        ["student.access"]
+      )
+    ).toThrow("Enterprise session does not match requested actor.");
+  });
+
+  it("requires PostgreSQL session authority when postgres-backed auth is enabled", () => {
+    process.env.REQUIRE_SIGNED_ENTERPRISE_SESSION = "true";
+    process.env.REQUIRE_POSTGRES_ENTERPRISE_SESSION_AUTH = "true";
+    const session = createSession();
+    const token = signEnterpriseSessionToken(session);
+
+    expect(() =>
+      getEnterpriseActorWithAnyPermission(
+        createSnapshot({
+          sessions: [session]
+        }),
+        createRequest({
+          "x-digentra-session-id": session.id,
+          "x-digentra-session-token": token,
+          "x-digentra-tenant-id": "tenant_unit",
+          "x-digentra-user-id": "teacher_unit"
+        }),
+        ["assignment.review"]
+      )
+    ).toThrow("PostgreSQL enterprise session authority is required.");
+  });
+
+  it("accepts signed session proofs only when PostgreSQL token authority matches", () => {
+    process.env.REQUIRE_SIGNED_ENTERPRISE_SESSION = "true";
+    process.env.REQUIRE_POSTGRES_ENTERPRISE_SESSION_AUTH = "true";
+    const session = createSession();
+    const token = signEnterpriseSessionToken(session);
+    const snapshot = attachEnterpriseSessionAuthority(
+      createSnapshot({
+        sessions: [session]
+      }),
+      [
+        {
+          expiresAt: session.expiresAt,
+          sessionId: session.id,
+          status: "active",
+          tenantId: session.tenantId,
+          tokenHash: enterpriseSessionTokenHash(token),
+          userId: session.userId
+        }
+      ]
+    );
+
+    const actor = getEnterpriseActorWithAnyPermission(
+      snapshot,
+      createRequest({
+        "x-digentra-session-id": session.id,
+        "x-digentra-session-token": token,
+        "x-digentra-tenant-id": "tenant_unit",
+        "x-digentra-user-id": "teacher_unit"
+      }),
+      ["assignment.review"]
+    );
+
+    expect(actor).toMatchObject({
+      id: "teacher_unit",
+      sessionId: session.id,
+      tenantId: "tenant_unit"
+    });
+  });
+
+  it("rejects signed proofs when PostgreSQL token hashes are missing or mismatched", () => {
+    process.env.REQUIRE_SIGNED_ENTERPRISE_SESSION = "true";
+    process.env.REQUIRE_POSTGRES_ENTERPRISE_SESSION_AUTH = "true";
+    const session = createSession();
+    const token = signEnterpriseSessionToken(session);
+    const request = createRequest({
+      "x-digentra-session-id": session.id,
+      "x-digentra-session-token": token,
+      "x-digentra-tenant-id": "tenant_unit",
+      "x-digentra-user-id": "teacher_unit"
+    });
+
+    expect(() =>
+      getEnterpriseActorWithAnyPermission(
+        attachEnterpriseSessionAuthority(
+          createSnapshot({
+            sessions: [session]
+          }),
+          [
+            {
+              expiresAt: session.expiresAt,
+              sessionId: session.id,
+              status: "active",
+              tenantId: session.tenantId,
+              userId: session.userId
+            }
+          ]
+        ),
+        request,
+        ["assignment.review"]
+      )
+    ).toThrow("Enterprise session token hash is missing.");
+
+    expect(() =>
+      getEnterpriseActorWithAnyPermission(
+        attachEnterpriseSessionAuthority(
+          createSnapshot({
+            sessions: [session]
+          }),
+          [
+            {
+              expiresAt: session.expiresAt,
+              sessionId: session.id,
+              status: "active",
+              tenantId: session.tenantId,
+              tokenHash: enterpriseSessionTokenHash(
+                signEnterpriseSessionToken(createSession({ id: "session_attacker" }))
+              ),
+              userId: session.userId
+            }
+          ]
+        ),
+        request,
+        ["assignment.review"]
+      )
+    ).toThrow("Signed enterprise session proof is invalid.");
+  });
+
+  it("rejects PostgreSQL authority for expired, revoked, or cross-tenant sessions", () => {
+    process.env.REQUIRE_SIGNED_ENTERPRISE_SESSION = "true";
+    process.env.REQUIRE_POSTGRES_ENTERPRISE_SESSION_AUTH = "true";
+    const session = createSession();
+    const token = signEnterpriseSessionToken(session);
+    const request = createRequest({
+      "x-digentra-session-id": session.id,
+      "x-digentra-session-token": token,
+      "x-digentra-tenant-id": "tenant_unit",
+      "x-digentra-user-id": "teacher_unit"
+    });
+
+    for (const authority of [
+      {
+        expiresAt: new Date(Date.now() - 60 * 1000).toISOString(),
+        sessionId: session.id,
+        status: "active",
+        tenantId: session.tenantId,
+        tokenHash: enterpriseSessionTokenHash(token),
+        userId: session.userId
+      },
+      {
+        expiresAt: session.expiresAt,
+        revokedAt: new Date().toISOString(),
+        sessionId: session.id,
+        status: "revoked",
+        tenantId: session.tenantId,
+        tokenHash: enterpriseSessionTokenHash(token),
+        userId: session.userId
+      },
+      {
+        expiresAt: session.expiresAt,
+        sessionId: session.id,
+        status: "active",
+        tenantId: "tenant_other",
+        tokenHash: enterpriseSessionTokenHash(token),
+        userId: session.userId
+      }
+    ]) {
+      expect(() =>
+        getEnterpriseActorWithAnyPermission(
+          attachEnterpriseSessionAuthority(
+            createSnapshot({
+              sessions: [session]
+            }),
+            [authority]
+          ),
+          request,
+          ["assignment.review"]
+        )
+      ).toThrow("Enterprise session is not active.");
+    }
+  });
+
+  it("rejects actor spoofing even when the attacker reuses a valid session proof", () => {
+    process.env.REQUIRE_SIGNED_ENTERPRISE_SESSION = "true";
+    const session = createSession();
+    const token = signEnterpriseSessionToken(session);
+
+    expect(() =>
+      getEnterpriseActorWithAnyPermission(
+        createSnapshot({
+          sessions: [session]
+        }),
+        createRequest({
+          "x-digentra-session-id": session.id,
+          "x-digentra-session-token": token,
+          "x-digentra-tenant-id": "tenant_unit",
+          "x-digentra-user-id": "student_unit"
+        }),
+        ["student.access"]
+      )
+    ).toThrow("Enterprise session is not active.");
+  });
+
+  it("requires an enterprise session when the module is loaded in production mode", async () => {
+    process.env.NODE_ENV = "production";
+    process.env.ENTERPRISE_SESSION_TOKEN_SECRET = "unit-production-session-secret-123456";
+    vi.resetModules();
+    const { getEnterpriseActorWithAnyPermission: getProductionActor } = await import(
+      "./authorization"
+    );
+
+    expect(() =>
+      getProductionActor(
+        createSnapshot(),
+        createRequest({
+          "x-digentra-tenant-id": "tenant_unit",
+          "x-digentra-user-id": "teacher_unit"
+        }),
+        ["assignment.review"]
+      )
+    ).toThrow("Enterprise session is required.");
   });
 });

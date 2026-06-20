@@ -1,5 +1,7 @@
 import { legacyIdToUuid } from "../db/legacyIds";
+import type { PoolClient } from "pg";
 import { getPostgresPool, withPostgresTransaction } from "../db/pool";
+import { withEnterprisePostgresMirrorDivergenceGuard } from "./enterprisePostgresMirrorDivergence";
 import { shouldUsePostgresEnterpriseState } from "./enterpriseRuntimeBackend";
 import type { EnterpriseSnapshot } from "../../src/features/enterprise/types";
 
@@ -40,14 +42,15 @@ export function buildTenantAdminSettingsPatch(
 }
 
 export async function mirrorTenantAdminSnapshotToPostgres(
-  snapshot: EnterpriseSnapshot
+  snapshot: EnterpriseSnapshot,
+  client?: PoolClient
 ): Promise<void> {
-  await withPostgresTransaction(async (client) => {
+  const mirror = async (transactionClient: PoolClient): Promise<void> => {
     const expectedTenantId = legacyIdToUuid("enterprise_tenant", snapshot.tenant.id);
 
-    await client.query("SELECT set_config('app.tenant_id', $1, true)", [expectedTenantId]);
+    await transactionClient.query("SELECT set_config('app.tenant_id', $1, true)", [expectedTenantId]);
 
-    const tenant = await client.query<{ id: string }>(
+    const tenant = await transactionClient.query<{ id: string }>(
       `
         UPDATE enterprise_tenants
         SET name = $2,
@@ -79,7 +82,7 @@ export async function mirrorTenantAdminSnapshotToPostgres(
       throw new Error(`PostgreSQL tenant ${snapshot.tenant.id} was not found.`);
     }
 
-    await client.query(
+    await transactionClient.query(
       `
         UPDATE enterprise_users
         SET name = $3,
@@ -99,7 +102,14 @@ export async function mirrorTenantAdminSnapshotToPostgres(
         }
       ]
     );
-  }, getPostgresPool());
+  };
+
+  if (client) {
+    await mirror(client);
+    return;
+  }
+
+  await withPostgresTransaction(mirror, getPostgresPool());
 }
 
 export async function maybeMirrorTenantAdminSnapshotToPostgres(
@@ -109,6 +119,12 @@ export async function maybeMirrorTenantAdminSnapshotToPostgres(
     return snapshot;
   }
 
-  await mirrorTenantAdminSnapshotToPostgres(snapshot);
-  return snapshot;
+  return withEnterprisePostgresMirrorDivergenceGuard({
+    scope: "tenant_admin",
+    snapshot,
+    operation: async () => {
+      await mirrorTenantAdminSnapshotToPostgres(snapshot);
+      return snapshot;
+    }
+  });
 }

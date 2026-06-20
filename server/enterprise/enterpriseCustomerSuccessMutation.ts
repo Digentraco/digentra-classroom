@@ -9,6 +9,11 @@ import type {
   UpdateCustomerSuccessMilestoneInput
 } from "../../src/features/enterprise/types";
 import { EnterpriseRepositoryError } from "./enterpriseErrors";
+import { validateUpdateCustomerSuccessMilestoneInput } from "./enterpriseOperationsValidation";
+import {
+  isEnterpriseProductionRuntime,
+  shouldUsePostgresEnterpriseState
+} from "./enterpriseRuntimeBackend";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
 
 export interface CustomerSuccessMutationActor {
@@ -30,6 +35,10 @@ export interface CustomerSuccessMutationWorkflowDependencies<
   ) => AuditLogEntry;
   loadState: () => Promise<EnterpriseStateFile>;
   notificationIdFactory?: () => string;
+  persistCustomerSuccessMutationToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
   updateState: (
     mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
   ) => Promise<EnterpriseStateFile>;
@@ -52,6 +61,32 @@ function findCustomerSuccessMilestoneOrThrow(
   }
 
   return milestone;
+}
+
+function shouldUsePostgresAuthoritativeCustomerSuccessMutation(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+function assertCustomerSuccessMutationAuthority(input: {
+  baseSnapshot?: EnterpriseSnapshot;
+  operation: "tenant health review" | "customer success milestone update";
+  persistCustomerSuccessMutationToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
+}): boolean {
+  if (!shouldUsePostgresAuthoritativeCustomerSuccessMutation()) {
+    return false;
+  }
+
+  if (!input.baseSnapshot || !input.persistCustomerSuccessMutationToPostgres) {
+    throw new EnterpriseRepositoryError(
+      503,
+      `PostgreSQL-authoritative ${input.operation} requires a PostgreSQL-backed base snapshot and persistence dependency.`
+    );
+  }
+
+  return true;
 }
 
 export function buildReviewedTenantHealth(input: {
@@ -134,9 +169,59 @@ export async function runTenantHealthReviewWorkflow<
   baseSnapshot?: EnterpriseSnapshot;
   dependencies: CustomerSuccessMutationWorkflowDependencies<Actor>;
 }): Promise<EnterpriseSnapshot> {
-  const currentState = await input.dependencies.loadState();
-  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  const usePostgresAuthoritativePersistence = assertCustomerSuccessMutationAuthority({
+    baseSnapshot: input.baseSnapshot,
+    operation: "tenant health review",
+    persistCustomerSuccessMutationToPostgres:
+      input.dependencies.persistCustomerSuccessMutationToPostgres
+  });
+  const currentState = usePostgresAuthoritativePersistence
+    ? undefined
+    : await input.dependencies.loadState();
+  const baselineSnapshot = input.baseSnapshot ?? currentState!.snapshot;
   input.dependencies.assertTenantScoped(input.actor, baselineSnapshot.tenant.id);
+
+  if (usePostgresAuthoritativePersistence) {
+    const now = new Date().toISOString();
+    const reviewedHealth = buildReviewedTenantHealth({
+      actorName: input.actor.name,
+      now,
+      tenantHealth: baselineSnapshot.tenantHealth
+    });
+    const notification = buildTenantHealthReviewNotification({
+      id:
+        input.dependencies.notificationIdFactory?.() ??
+        defaultTenantHealthNotificationId(),
+      now,
+      tenantId: input.actor.tenantId,
+      tenantName: baselineSnapshot.tenant.name,
+      tenantHealth: reviewedHealth
+    });
+    const nextSnapshot = {
+      ...baselineSnapshot,
+      tenantHealth: reviewedHealth,
+      adminNotifications: [
+        ...(notification ? [notification] : []),
+        ...baselineSnapshot.adminNotifications
+      ]
+    };
+    const auditLog = [
+      input.dependencies.createAuditLogEntry(
+        input.actor,
+        "tenant.health.reviewed",
+        "tenant_health",
+        baselineSnapshot.tenant.id,
+        tenantHealthReviewedAuditMetadata(reviewedHealth)
+      )
+    ];
+    const persistedSnapshot =
+      await input.dependencies.persistCustomerSuccessMutationToPostgres!({
+        auditLog,
+        snapshot: nextSnapshot
+      });
+    input.dependencies.assertTenantScoped(input.actor, persistedSnapshot.tenant.id);
+    return persistedSnapshot;
+  }
 
   const state = await input.dependencies.updateState((stateToUpdate) => {
     const liveSnapshot = input.baseSnapshot ?? stateToUpdate.snapshot;
@@ -192,13 +277,60 @@ export async function runCustomerSuccessMilestoneUpdateWorkflow<
   dependencies: CustomerSuccessMutationWorkflowDependencies<Actor>;
   request: UpdateCustomerSuccessMilestoneInput;
 }): Promise<EnterpriseSnapshot> {
-  const currentState = await input.dependencies.loadState();
-  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
-  findCustomerSuccessMilestoneOrThrow(baselineSnapshot, input.request.id);
+  const request = validateUpdateCustomerSuccessMilestoneInput(input.request);
+  const usePostgresAuthoritativePersistence = assertCustomerSuccessMutationAuthority({
+    baseSnapshot: input.baseSnapshot,
+    operation: "customer success milestone update",
+    persistCustomerSuccessMutationToPostgres:
+      input.dependencies.persistCustomerSuccessMutationToPostgres
+  });
+  const currentState = usePostgresAuthoritativePersistence
+    ? undefined
+    : await input.dependencies.loadState();
+  const baselineSnapshot = input.baseSnapshot ?? currentState!.snapshot;
+  findCustomerSuccessMilestoneOrThrow(baselineSnapshot, request.id);
   input.dependencies.assertTenantScoped(
     input.actor,
     baselineSnapshot.customerSuccessPlan.tenantId
   );
+
+  if (usePostgresAuthoritativePersistence) {
+    const now = new Date().toISOString();
+    const updatedMilestone = applyCustomerSuccessMilestoneUpdate({
+      milestone: findCustomerSuccessMilestoneOrThrow(baselineSnapshot, request.id),
+      now,
+      request
+    });
+    const nextSnapshot = {
+      ...baselineSnapshot,
+      customerSuccessPlan: {
+        ...baselineSnapshot.customerSuccessPlan,
+        milestones: baselineSnapshot.customerSuccessPlan.milestones.map((milestone) =>
+          milestone.id === request.id ? updatedMilestone : milestone
+        ),
+        updatedAt: now
+      }
+    };
+    const auditLog = [
+      input.dependencies.createAuditLogEntry(
+        input.actor,
+        "success.milestone.updated",
+        "success_plan",
+        request.id,
+        customerSuccessMilestoneUpdatedAuditMetadata(request)
+      )
+    ];
+    const persistedSnapshot =
+      await input.dependencies.persistCustomerSuccessMutationToPostgres!({
+        auditLog,
+        snapshot: nextSnapshot
+      });
+    input.dependencies.assertTenantScoped(
+      input.actor,
+      persistedSnapshot.customerSuccessPlan.tenantId
+    );
+    return persistedSnapshot;
+  }
 
   const state = await input.dependencies.updateState((stateToUpdate) => {
     const liveSnapshot = input.baseSnapshot
@@ -209,7 +341,7 @@ export async function runCustomerSuccessMilestoneUpdateWorkflow<
       : stateToUpdate.snapshot;
     const liveMilestone = findCustomerSuccessMilestoneOrThrow(
       liveSnapshot,
-      input.request.id
+      request.id
     );
 
     input.dependencies.assertTenantScoped(
@@ -221,7 +353,7 @@ export async function runCustomerSuccessMilestoneUpdateWorkflow<
     const updatedMilestone = applyCustomerSuccessMilestoneUpdate({
       milestone: liveMilestone,
       now,
-      request: input.request
+      request
     });
 
     return {
@@ -231,7 +363,7 @@ export async function runCustomerSuccessMilestoneUpdateWorkflow<
         customerSuccessPlan: {
           ...liveSnapshot.customerSuccessPlan,
           milestones: liveSnapshot.customerSuccessPlan.milestones.map((milestone) =>
-            milestone.id === input.request.id ? updatedMilestone : milestone
+            milestone.id === request.id ? updatedMilestone : milestone
           ),
           updatedAt: now
         }
@@ -241,8 +373,8 @@ export async function runCustomerSuccessMilestoneUpdateWorkflow<
           input.actor,
           "success.milestone.updated",
           "success_plan",
-          input.request.id,
-          customerSuccessMilestoneUpdatedAuditMetadata(input.request)
+          request.id,
+          customerSuccessMilestoneUpdatedAuditMetadata(request)
         ),
         ...stateToUpdate.auditLog
       ]

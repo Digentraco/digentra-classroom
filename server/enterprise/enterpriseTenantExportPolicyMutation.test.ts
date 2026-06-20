@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   AuditLogEntry,
-  EnterpriseSnapshot
+  EnterpriseSnapshot,
+  UpdateTenantExportPolicyInput
 } from "../../src/features/enterprise/types";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
 import {
@@ -60,6 +61,7 @@ describe("enterprise tenant export policy mutation", () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    vi.unstubAllEnvs();
   });
 
   it("normalizes export policy defaults and watermark labels", () => {
@@ -86,6 +88,7 @@ describe("enterprise tenant export policy mutation", () => {
           expect(tenantId).toBe(actor.tenantId);
         },
         createAuditLogEntry,
+        loadState: async () => state,
         updateState: async (mutator) => {
           state = mutator(state);
           return state;
@@ -132,6 +135,7 @@ describe("enterprise tenant export policy mutation", () => {
           expect(tenantId).toBe(scopedActor.tenantId);
         },
         createAuditLogEntry,
+        loadState: vi.fn(async () => state),
         updateState: async (mutator) => {
           state = mutator(state);
           return state;
@@ -155,6 +159,118 @@ describe("enterprise tenant export policy mutation", () => {
     });
   });
 
+  it("persists production tenant export policy through PostgreSQL authority without file mutation", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const baseSnapshot = {
+      ...stateFile().snapshot,
+      tenant: {
+        id: "tenant_unit",
+        name: "Tenant Unit"
+      }
+    } as EnterpriseSnapshot;
+    const loadState = vi.fn(async () => {
+      throw new Error("Production tenant export policy update must not load JSON state.");
+    });
+    const updateState = vi.fn(async () => {
+      throw new Error("Production tenant export policy update must not update JSON state.");
+    });
+    const persistTenantExportPolicyUpdateToPostgres = vi.fn(
+      async ({ snapshot }) => snapshot
+    );
+
+    const result = await runTenantExportPolicyUpdateWorkflow({
+      actor,
+      baseSnapshot,
+      dependencies: {
+        assertTenantScoped: (scopedActor, tenantId) => {
+          expect(scopedActor).toBe(actor);
+          expect(tenantId).toBe(actor.tenantId);
+        },
+        createAuditLogEntry,
+        loadState,
+        persistTenantExportPolicyUpdateToPostgres,
+        updateState
+      },
+      request: {
+        allowTeacherPdfThemeOverride: false,
+        defaultPaperSize: "a4",
+        defaultPdfTheme: "low_ink",
+        forceSchoolBranding: true,
+        includeFooterNote: true,
+        includeTeacherReviewNote: true,
+        watermarkLabel: "  District copy  "
+      }
+    });
+
+    expect(result.exportPolicy).toMatchObject({
+      allowTeacherPdfThemeOverride: false,
+      defaultPaperSize: "a4",
+      defaultPdfTheme: "low_ink",
+      forceSchoolBranding: true,
+      watermarkLabel: "District copy",
+      updatedAt: now.toISOString()
+    });
+    expect(persistTenantExportPolicyUpdateToPostgres).toHaveBeenCalledWith({
+      auditLog: [
+        expect.objectContaining({
+          action: "export.policy.updated",
+          entityId: "tenant-export-policy",
+          tenantId: actor.tenantId
+        })
+      ],
+      snapshot: expect.objectContaining({
+        exportPolicy: expect.objectContaining({
+          defaultPaperSize: "a4",
+          defaultPdfTheme: "low_ink",
+          forceSchoolBranding: true
+        }),
+        tenant: expect.objectContaining({ id: actor.tenantId })
+      })
+    });
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+  });
+
+  it("requires a PostgreSQL-backed base snapshot for production tenant export policy updates", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const loadState = vi.fn(async () => {
+      throw new Error("Production tenant export policy update must not load JSON state.");
+    });
+    const updateState = vi.fn();
+
+    await expect(
+      runTenantExportPolicyUpdateWorkflow({
+        actor,
+        dependencies: {
+          assertTenantScoped: vi.fn(),
+          createAuditLogEntry: vi.fn(),
+          loadState,
+          persistTenantExportPolicyUpdateToPostgres: vi.fn(),
+          updateState
+        },
+        request: {
+          allowTeacherPdfThemeOverride: false,
+          defaultPaperSize: "a4",
+          defaultPdfTheme: "low_ink",
+          forceSchoolBranding: true,
+          includeFooterNote: true,
+          includeTeacherReviewNote: true
+        }
+      })
+    ).rejects.toMatchObject({
+      status: 503,
+      message:
+        "PostgreSQL-authoritative tenant export policy update requires a PostgreSQL-backed base snapshot."
+    });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+  });
+
   it("rejects export policy updates outside tenant scope", async () => {
     let state = stateFile("other_tenant");
     const createAudit = vi.fn(createAuditLogEntry);
@@ -169,6 +285,7 @@ describe("enterprise tenant export policy mutation", () => {
             }
           },
           createAuditLogEntry: createAudit,
+          loadState: async () => state,
           updateState: async (mutator) => {
             state = mutator(state);
             return state;
@@ -185,5 +302,124 @@ describe("enterprise tenant export policy mutation", () => {
       })
     ).rejects.toThrow("Tenant mismatch");
     expect(createAudit).not.toHaveBeenCalled();
+  });
+
+  it("rejects malformed export policy input before mutation state access", async () => {
+    const assertTenantScoped = vi.fn();
+    const loadState = vi.fn(async () => stateFile());
+    const updateState = vi.fn(async () => {
+      throw new Error("updateState should not run for invalid export policy input");
+    });
+    const createAudit = vi.fn(createAuditLogEntry);
+
+    await expect(
+      runTenantExportPolicyUpdateWorkflow({
+        actor,
+        dependencies: {
+          assertTenantScoped,
+          createAuditLogEntry: createAudit,
+          loadState,
+          updateState
+        },
+        request: {
+          allowTeacherPdfThemeOverride: true,
+          defaultPaperSize: "tabloid",
+          defaultPdfTheme: "clean",
+          forceSchoolBranding: false,
+          includeFooterNote: true,
+          includeTeacherReviewNote: true,
+          tenantId: "attacker_tenant",
+          watermarkLabel: "District\u0000copy"
+        } as unknown as UpdateTenantExportPolicyInput
+      })
+    ).rejects.toThrow("Enterprise tenant export policy input is invalid");
+
+    expect(assertTenantScoped).not.toHaveBeenCalled();
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(createAudit).not.toHaveBeenCalled();
+  });
+
+  it("rejects cross-tenant tenant export policy base snapshots before state access", async () => {
+    let state = stateFile();
+    const assertTenantScoped = vi.fn(() => {
+      throw new Error("cross-tenant export policy baseline rejected");
+    });
+    const loadState = vi.fn(async () => state);
+    const updateState = vi.fn(async (mutator: (state: EnterpriseStateFile) => EnterpriseStateFile) => {
+      state = mutator(state);
+      return state;
+    });
+    const createAudit = vi.fn(createAuditLogEntry);
+    const baseSnapshot = {
+      ...state.snapshot,
+      tenant: { id: "tenant_escape" }
+    } as EnterpriseSnapshot;
+
+    await expect(
+      runTenantExportPolicyUpdateWorkflow({
+        actor,
+        baseSnapshot,
+        dependencies: {
+          assertTenantScoped,
+          createAuditLogEntry: createAudit,
+          loadState,
+          updateState
+        },
+        request: {
+          allowTeacherPdfThemeOverride: false,
+          defaultPaperSize: "a4",
+          defaultPdfTheme: "low_ink",
+          forceSchoolBranding: true,
+          includeFooterNote: true,
+          includeTeacherReviewNote: true
+        }
+      })
+    ).rejects.toThrow("cross-tenant export policy baseline rejected");
+
+    expect(assertTenantScoped).toHaveBeenCalledWith(actor, "tenant_escape");
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(createAudit).not.toHaveBeenCalled();
+  });
+
+  it("rejects cross-tenant tenant export policy live state before audit or persistence", async () => {
+    let state = stateFile();
+    const liveState = stateFile("tenant_escape");
+    const assertTenantScoped = vi.fn((_scopedActor, tenantId) => {
+      if (tenantId === "tenant_escape") {
+        throw new Error("cross-tenant export policy live state rejected");
+      }
+    });
+    const createAudit = vi.fn(createAuditLogEntry);
+
+    await expect(
+      runTenantExportPolicyUpdateWorkflow({
+        actor,
+        dependencies: {
+          assertTenantScoped,
+          createAuditLogEntry: createAudit,
+          loadState: async () => state,
+          updateState: async (mutator) => {
+            state = mutator(liveState);
+            return state;
+          }
+        },
+        request: {
+          allowTeacherPdfThemeOverride: false,
+          defaultPaperSize: "a4",
+          defaultPdfTheme: "low_ink",
+          forceSchoolBranding: true,
+          includeFooterNote: true,
+          includeTeacherReviewNote: true
+        }
+      })
+    ).rejects.toThrow("cross-tenant export policy live state rejected");
+
+    expect(assertTenantScoped).toHaveBeenNthCalledWith(1, actor, "tenant_unit");
+    expect(assertTenantScoped).toHaveBeenNthCalledWith(2, actor, "tenant_escape");
+    expect(createAudit).not.toHaveBeenCalled();
+    expect(liveState.snapshot.exportPolicy.defaultPdfTheme).toBe("clean");
+    expect(liveState.auditLog).toEqual([]);
   });
 });

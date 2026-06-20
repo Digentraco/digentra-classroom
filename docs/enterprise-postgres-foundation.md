@@ -57,6 +57,17 @@ in normal PostgreSQL first.
 - Local/live PostgreSQL readiness, schema restore drill, and import idempotency
   are checked with the role-profile command:
   `DATABASE_URL=postgres://digentra_app:<secret>@127.0.0.1:5432/digentra_classroom DATABASE_MIGRATION_URL=postgres://digentra_migrator:<secret>@127.0.0.1:5432/digentra_classroom DATABASE_BACKUP_URL=postgres://digentra_backup:<secret>@127.0.0.1:5432/digentra_classroom DATABASE_RESTORE_URL=postgres://digentra_restore:<secret>@127.0.0.1:5432/postgres DATABASE_ROLE_DRILL_URL=postgres://digentra:<secret>@127.0.0.1:5432/digentra_classroom REQUIRE_DB_ROLE_DRILL=true DB_RUNTIME_ROLE=digentra_app DB_MIGRATION_ROLE=digentra_migrator DB_OWNER_ROLE=digentra_owner DB_BACKUP_ROLE=digentra_backup DB_RESTORE_ROLE=digentra_restore npm run db:verify:live`.
+- The checked-in local `.env` keeps PostgreSQL URLs passwordless and keeps
+  `LOCAL_POSTGRES_*_PASSWORD` / `DATABASE_BACKUP_ENCRYPTION_KEY` empty so the
+  high-confidence secret scanner remains fail-closed. For Desktop/local
+  verification, the wrapper materializes localhost-only defaults in child
+  process environment variables; first reconcile role passwords with
+  `node scripts/dev/run-with-local-postgres-env.mjs -- node scripts/dev/bootstrap-local-postgres-role-passwords.mjs`,
+  then run local live gates through the same process-only env wrapper, for
+  example `node scripts/dev/run-with-local-postgres-env.mjs -- npm run
+  db:verify:live` or `node scripts/dev/run-with-local-postgres-env.mjs -- node
+  scripts/verify/enterprise-production-readiness.mjs --include-postgres
+  --include-audit`.
 - CI bootstraps the local PostgreSQL service with
   `server/db/production-role-bootstrap.sql`, assigns dummy CI-only passwords to
   `digentra_app`, `digentra_migrator`, `digentra_backup`, and
@@ -72,33 +83,161 @@ in normal PostgreSQL first.
   migration/restore/import verification, encrypted logical backup restore drill,
   Postgres-backed AI provider governance, job ledger, policy preflight, media
   lifecycle, outbox dispatcher, AI operations smoke, and the PostgreSQL-backed
-  web UI E2E smoke.
+  web UI E2E smoke. The generated production readiness report must expose
+  `databasePromotionEligibility`: file-backed runs are not eligible, live
+  PostgreSQL prerequisite reports remain evidence-pending, and database
+  promotion is approved only after the promotion evidence packet passes.
 - The existing file-backed state is imported with `npm run db:import-state`.
   Enterprise state import, identity mirroring, and operational-record snapshot
   sync commit as one PostgreSQL transaction, so a projection failure rolls back
   the whole import instead of leaving partially imported tenant state.
+  Full-snapshot import also soft-deletes active current-state rows missing from
+  the imported snapshot for assignments, submissions, resources, templates, and
+  integrations while leaving append-only audit, AI job, and policy-decision
+  ledgers intact.
 - `ENTERPRISE_STATE_BACKEND=file` keeps the local JSON repository active.
 - `ENTERPRISE_STATE_BACKEND=postgres` rebuilds the enterprise read snapshot from
   PostgreSQL tables and operational-record rows. The file-backed state remains
-  the local seed/import source and rollback path, not the authoritative runtime
-  read model.
+  the local read-only seed/import source and rollback path, not the authoritative runtime
+  read model or production mutation store; it is not the authoritative runtime.
 - Production runtime fails closed if `APP_ENV=production`,
   `CLOUDFLARE_ENV=production`, or a Cloudflare production deploy attempts to use
   `ENTERPRISE_STATE_BACKEND=file`; mirror paths are transition import/sync
   bridges, not a production source of truth.
 - The file-backed state store also checks the same backend authority before
-  `loadState` or `updateState`, so direct local-state access cannot bypass the
-  production PostgreSQL requirement.
+  `loadState` or `updateState`. In production/PostgreSQL mode local-state reads
+  can still feed explicit import/read-model bootstrap logic only when the state
+  file already exists, but `updateState` fails closed so direct local-state
+  mutations cannot bypass PostgreSQL-authoritative write paths. A missing or
+  corrupt local state file in production/PostgreSQL mode fails closed instead of
+  creating a fresh JSON state or restoring a backup automatically; operators
+  must use PostgreSQL authority, the explicit import pipeline, or a reviewed
+  restore workflow.
 - PostgreSQL read models resolve tenant authority from server-side
   `ENTERPRISE_RUNTIME_TENANT_ID` or the authoritative base snapshot, never from
   public frontend `EXPO_PUBLIC_*` tenant identifiers.
+- PostgreSQL snapshot hydration requires a database-backed root user or owner
+  row with valid role assignments. If that authority is missing, the read model
+  fails closed instead of returning the JSON seed user as a silent fallback.
+- Tenant and root-user core fields are PostgreSQL-authoritative during snapshot
+  hydration. Tenant plan, status, billing status, primary domain, data region,
+  seat/student limits, contract start, and renewal come from PostgreSQL tenant
+  columns/settings without spreading `baseSnapshot.tenant`; root user email and
+  workspace mode come from PostgreSQL user columns/metadata instead of JSON seed
+  fallbacks.
+- Tenant settings-backed snapshot fields are PostgreSQL-authoritative during
+  hydration. Branding, export policy, launch operations policy, security
+  policy, and SSO configuration resolve from `enterprise_tenants.settings` and
+  fail closed when that PostgreSQL authority is missing or malformed instead of
+  falling back to `baseSnapshot`.
+- Compliance policies are PostgreSQL operational-record authoritative during
+  hydration. Policy rules resolve from `compliance_policy` operational records,
+  must include valid identity/action/effect/status/severity fields, and no
+  longer fall back to seed `baseSnapshot.compliancePolicies` when records are
+  absent or malformed.
+- Operational singleton fields are PostgreSQL operational-record authoritative
+  during hydration. Analytics, customer success plan, implementation summary,
+  launch readiness, plan usage, and tenant health resolve from the
+  operational-record snapshot patch and fail closed when missing or malformed
+  instead of falling back through `baseSnapshot`.
+- PostgreSQL snapshot hydration no longer spreads the JSON base snapshot.
+  Operational collections resolve through typed operational-record collection
+  authority, PostgreSQL/tenant-setting fields are assigned explicitly, and the
+  role-permission matrix is an operational-record collection with structural
+  validation instead of a JSON seed fallback.
+- Role-permission hydration is PostgreSQL operational-record authoritative.
+  Migration `059_role_permission_operational_record_type.sql` adds the
+  `role_permission` record type plus `enterprise_role_permission_payload_check`
+  so owner lock, role names, labels, descriptions, and known permissions are
+  enforced before role matrices can feed runtime authorization.
+- LMS integration hydration is PostgreSQL-authoritative. Integration id, status,
+  name, and description resolve from `enterprise_integrations` row/config data
+  without spreading config over JSON seed fallback payloads; row status is
+  whitelisted and must not conflict with any stored config status.
+- AI safety evaluations and policy decisions are PostgreSQL-authoritative during
+  snapshot hydration. AI safety status, risk, flags, review requirement,
+  model-provider, prompt-policy, fingerprint, and source-topic fields come from
+  PostgreSQL job columns, output, input, or metadata instead of JSON seed
+  evaluation fallbacks. Policy decisions resolve action, effect, actor, entity,
+  rule IDs, reasons, created-at, and approval booleans from PostgreSQL
+  columns/context, and fail closed when boolean authority conflicts with the
+  normalized effect.
+- Staff users and sessions also require valid PostgreSQL role joins during
+  snapshot hydration. Role data is not reconstructed from JSON staff defaults or
+  session metadata when the database role authority is absent.
+- Staff and student roster hydration does not use base snapshot teacher/student
+  fallback payloads. Staff email, staff/student status, student grade level,
+  student classroom, activity counters, organization unit, deprovisioned
+  timestamp, and deprovision metadata come from PostgreSQL user columns or
+  PostgreSQL user metadata; deprovisioned roster records require
+  `enterprise_users.deprovisioned_at`.
+- Template ownership also requires a PostgreSQL owner join during hydration. A
+  nulled or missing `owner_user_id` fails closed instead of reconstructing
+  `createdById` from the JSON template payload or seed snapshot.
+- Template metadata and resource authority also come from PostgreSQL columns or
+  the PostgreSQL template/governance payload. Hydration no longer spreads the
+  base snapshot or uses seed template fallback data for title, version,
+  resource, resource type, subject, grade band, governance status, approved
+  flag, usage count, tags, created-at, owner id, or owner display name; missing
+  or malformed authority fails closed.
+- Assignment resources also require the PostgreSQL `resource_id` relationship to
+  resolve to a live resource row. Missing/deleted resources fail closed instead
+  of reconstructing assignment content from JSON assignment payloads or seed
+  snapshots.
+- Assignment resource type is derived from the linked PostgreSQL resource
+  projection input. Invalid or missing resource-type authority fails closed
+  instead of restoring `resourceType` from JSON assignment payloads or seed
+  snapshots.
+- Assignment hydration does not spread base snapshot assignments or
+  `legacyAssignment` payloads into PostgreSQL read models. Assignment id, title,
+  status, delivery status, classroom, due date, visibility, delivery readiness,
+  completion rate, linked resource, organization unit, approval/policy/rubric,
+  and LMS fields are explicit PostgreSQL column/settings/resource authority;
+  stale delivery telemetry, score summaries, source-template metadata, or other
+  unprojected JSON fields remain absent instead of being restored from seed
+  snapshots.
+- Assignment lifecycle fields follow
+  `enterprise_assignments_delivery_lifecycle_check`: `dueAt` comes from
+  PostgreSQL `due_at`, and assignment/submission `classroomId` comes from
+  PostgreSQL assignment settings. Missing values fail closed instead of being
+  restored from JSON assignment/submission payloads or seed snapshots.
+- Assignment delivery settings also follow the same lifecycle constraint:
+  `studentVisible`, `deliveryReadiness`, and `studentCompletionRate` come from
+  PostgreSQL assignment settings. Missing or malformed values fail closed
+  instead of being restored from JSON assignment payloads or seed snapshots.
+- Assignment optional settings such as approval, policy-decision, standards,
+  rubric, and LMS metadata also come only from PostgreSQL assignment settings.
+  Missing optional values remain absent, while malformed values fail closed
+  instead of being restored from JSON assignment payloads or seed snapshots.
+- Assignment organization units stay optional only when PostgreSQL has no
+  `organization_unit_id` relationship. If the relationship exists but the join
+  cannot resolve an external key, hydration fails closed instead of restoring
+  `organizationUnitId` from JSON assignment payloads or seed snapshots.
+- Submission relationships require PostgreSQL assignment and student joins, and
+  reviewed/returned submissions also require reviewer authority. Missing
+  database joins fail closed instead of reconstructing `assignmentId`,
+  `studentId`, or `reviewedById` from JSON submission payloads or seed snapshots.
+- Submission lifecycle fields follow
+  `enterprise_student_submissions_review_lifecycle_check`: submitted, reviewed,
+  and returned submissions derive response text, submitted/reviewed timestamps,
+  review score, max score, returned feedback, rubric scores, reviewed-by display
+  name, and returned-at from PostgreSQL response/feedback/timestamp columns and
+  joined reviewer data. Missing or malformed lifecycle authority fails closed
+  instead of restoring those fields from JSON submission payloads or seed
+  snapshots. Migration `087_import_snapshot_orphan_lifecycle.sql` adds
+  `deleted_at` lifecycle authority to submissions and integrations, and
+  migrations `088_import_snapshot_orphan_active_indexes.sql` and
+  `089_import_snapshot_integration_active_index.sql` add active partial indexes
+  so import/mirror orphan reconciliation does not turn active read paths into
+  tenant-wide scans.
 - PostgreSQL read-model hydration runs inside `BEGIN READ ONLY` transactions so
   query paths cannot accidentally mutate projection tables while assembling API
   read models.
 - Composite identity, governance, learning, generated-resource, and operational
-  projections run as one PostgreSQL unit of work. Nested projection helpers reuse
-  the active transaction client, so a failed downstream projection rolls back the
-  full snapshot projection instead of leaving partially updated read models.
+  projections run as one PostgreSQL unit of work. Nested projection helpers
+  accept the active `PoolClient` explicitly instead of relying on ambient
+  transaction reuse, so a failed downstream projection rolls back the full
+  snapshot projection instead of leaving partially updated read models.
 - Tenant admin mutations for workspace mode, plan, branding, export policy, and
   security policy mirror their resulting snapshot into PostgreSQL when the
   Postgres backend is enabled.
@@ -151,7 +290,8 @@ in normal PostgreSQL first.
   unknown applied migration that is not present in `server/db/migrations`; this
   prevents production schema-history drift from being hidden by a green status
   report.
-- `npm run db:verify` enforces migration ordering, reversible down SQL,
+- `npm run db:verify` runs `npm run typecheck` before executing the verifier
+  through `node --import tsx`, then enforces migration ordering, reversible down SQL,
   checksum uniqueness, concurrent-index transaction safety, and
   row-level-security coverage for every tenant-scoped table before the
   enterprise readiness gate can pass.
@@ -221,6 +361,11 @@ in normal PostgreSQL first.
   assignment due lists, generated resource history, and high-volume
   data-governance operational records must have concurrent partial indexes and a
   paired rollback-only live performance gate.
+- `npm run db:verify` enforces tenant relationship FK index coverage:
+  migrations `060` through `083` must provide one concurrent child-side index
+  per missing `(tenant_id, referenced_id)` relationship, and the live verifier
+  checks `pg_constraint` plus `pg_index` for valid, ready leading-prefix
+  covering indexes across all 29 composite tenant relationship foreign keys.
 - `npm run db:verify:live` can apply local migrations, replay all migrations in
   an isolated restore-drill schema, run reverse migrations, and import the
   enterprise state twice to prove row counts remain idempotent.
@@ -234,6 +379,18 @@ in normal PostgreSQL first.
 - Tenant-scoped tables are forced through row-level security with
   `021_force_tenant_rls.sql`, and both static and live readiness checks fail if
   any tenant table can bypass RLS through owner privileges.
+- Backfill and data-repair migrations that must touch existing tenant rows
+  under FORCE RLS must temporarily remove FORCE RLS inside the migration-owner
+  unit of work, perform the repair, and restore FORCE RLS before validation or
+  commit. Transactional repairs use the normal migration transaction; no-
+  transaction migrations that need concurrent indexes must isolate the backfill
+  in an exception-safe `DO` block that re-runs `ALTER TABLE ... FORCE ROW LEVEL
+  SECURITY` before re-raising. Static readiness now pins this pattern for
+  `055_harden_learning_resource_temporal_integrity.sql` and
+  `084_enterprise_sessions_external_key_authority.sql`, and live readiness
+  proves those migrations can repair real drift through the
+  `digentra_migrator` -> `digentra_owner` path without giving runtime roles
+  RLS bypass.
 - If all production DB role variables are configured, `npm run db:verify:live`
   runs `live-production-grant-drift` to verify owner/runtime/migration/backup
   and restore role attributes, migration owner membership, application object
@@ -242,6 +399,13 @@ in normal PostgreSQL first.
   tenant-scoped RLS table keeps the backup role's explicit full-export policy;
   missing coverage is reported as `backup-rls-policy-drift`. In production mode
   missing role variables fail the gate.
+- After applying migrations, `npm run db:verify:live` runs
+  `production-role-bootstrap-reconciliation` through `DATABASE_ROLE_DRILL_URL`.
+  The check replays `server/db/production-role-bootstrap.sql` against the live
+  database, then verifies the backup export policy count matches the RLS table
+  count before `live-production-grant-drift` and backup inventory checks run.
+  This prevents newly migrated tenant tables from passing schema checks while
+  missing post-migration production grants or backup RLS policies.
 - The schema restore drill uses `DATABASE_MIGRATION_URL` and routes ownership
   through `DB_OWNER_ROLE`, so the application runtime role remains least
   privilege and does not need schema creation privileges. Runtime import,
@@ -255,8 +419,9 @@ in normal PostgreSQL first.
   real PostgreSQL catalog data, intentionally revokes runtime `UPDATE`, proves
   drift is detected, and then rolls the whole drill back.
 - `npm run db:verify:live` also runs a rollback-only generated-resource mirror
-  drill that proves runtime generation can write both the resource row and the
-  paired AI safety job without polluting the live database.
+  drill that proves runtime generation can execute the actual PostgreSQL
+  resource mirror `INSERT ... ON CONFLICT` path and write the paired AI safety
+  job without polluting the live database.
 - `npm run db:verify:live` records `database-observability-snapshot` evidence:
   migration history, dirty migration count, tenant table statistics visibility,
   invalid enterprise/digentra indexes, RLS policy visibility, activity/lock
@@ -278,16 +443,17 @@ in normal PostgreSQL first.
 `npm run verify:enterprise-database-completion` is the Database completion gate.
 It does not replace live PostgreSQL evidence; it proves that the complete
 database control plane is wired into source, docs, CI, and release commands
-before promotion. `npm run verify:enterprise-db` runs both `npm run db:verify`
-and this completion gate.
+before promotion. `npm run verify:enterprise-db` runs the typecheck-first
+`npm run db:verify` command and this completion gate.
 
 The completion gate checks migration ordering, reversible migration files,
 checksum and dirty-state failure behavior, row-level-security coverage,
 production role bootstrap, CI production-role profile wiring, logical backup,
 logical restore drill, operations evidence archival, data governance lifecycle
 coverage, operational record lifecycle integrity, core foundation integrity,
-tenant relationship integrity, roster/classroom lifecycle evidence, learning
-delivery lifecycle evidence, outbox smoke tenant hygiene, transient data retention, critical tenant-query performance,
+tenant relationship integrity, tenant relationship FK index coverage,
+roster/classroom lifecycle evidence, learning delivery lifecycle evidence,
+outbox smoke tenant hygiene, transient data retention, critical tenant-query performance,
 PostgreSQL read-model coverage, runtime database readiness drift coverage,
 production readiness response redaction, CI database operations evidence
 redaction, database operations evidence redaction, CI PostgreSQL service wiring,
@@ -320,6 +486,8 @@ token wiring. The generated checks include
 `generated-production-readiness-report-valid`,
 `generated-encrypted-backup-manifest-valid`,
 `generated-restore-drill-report-valid`,
+`generated-backup-restore-artifact-link-valid`,
+`generated-encrypted-backup-artifact-integrity-valid`,
 `generated-restore-drill-cadence-valid`, and
 `generated-ai-operations-archive-valid`. The gate also emits
 `generated-evidence-artifact-digests-valid` and
@@ -331,6 +499,15 @@ requires the packet to stay within
 completion, and production reports must have every check item passed with
 unique check names plus summary counts present and matching the item list; fixed numeric `summary.passed`
 thresholds are not sufficient for promotion approval. The restore drill archive must
+cross-check the encrypted backup manifest, restore drill report, and database
+operations archive so manifest paths, encrypted artifact paths, backup checksum,
+backup run ID, restore record, and write record types all describe the same
+restore. The encrypted backup artifact itself must also exist under the managed
+backup evidence directories and match the manifest byte size and SHA-256 before
+promotion approval; a stale, missing, or tampered `.enc` file fails closed even
+when the JSON evidence still links cleanly.
+executed drill; plaintext dump paths in restore reports fail the promotion gate.
+The restore drill archive must
 also carry `restoreDrill.nextDueAt`, derived from
 `DATABASE_RESTORE_DRILL_CADENCE_DAYS`; missing, mismatched, or overdue restore
 drill cadence evidence fails closed before production promotion. Each packet
@@ -575,7 +752,11 @@ config evidence, and top-level secret exclusion through
 `enterprise_integrations_config_object_check`,
 `enterprise_integrations_config_status_check`,
 `enterprise_integrations_connected_config_check`, and
-`enterprise_integrations_secret_boundary_check`; the
+`enterprise_integrations_secret_boundary_check`. Migration
+`087_import_snapshot_orphan_lifecycle.sql` adds
+`enterprise_integrations_lifecycle_timestamps_check`, while
+`089_import_snapshot_integration_active_index.sql` adds the active integration
+read index; the
 `integration-integrity-postgres` live gate proves malformed integration rows are
 rejected inside a rollback-only PostgreSQL verification transaction.
 Migration `038_validate_ai_model_config_integrity.sql` validates AI model config
@@ -595,7 +776,19 @@ revoked timestamp semantics, and session policy exception operational-record
 review evidence through `enterprise_sessions_identity_present_check`,
 `enterprise_sessions_time_order_check`,
 `enterprise_sessions_status_timestamp_check`, and
-`enterprise_session_policy_exception_payload_check`; the
+`enterprise_session_policy_exception_payload_check`. Migration
+`058_enterprise_session_token_hash_authority.sql` adds the
+`enterprise_sessions_token_hash_format_check` constraint and
+`enterprise_sessions_active_token_hash_idx` index so production auth can compare
+request bearer tokens against PostgreSQL-owned session token hashes without
+storing raw tokens. Migration `084_enterprise_sessions_external_key_authority.sql`
+adds structured `external_key` authority with
+`enterprise_sessions_external_key_present_check` and
+`enterprise_sessions_external_key_unique`, so session read models no longer use
+JSON metadata for public session identity. Its existing-row backfill runs inside
+an exception-safe FORCE RLS restore block so a no-transaction concurrent-index
+migration cannot leave `enterprise_sessions` without forced tenant isolation;
+the
 `session-lifecycle-integrity-postgres` live gate proves malformed session and
 policy exception rows are rejected inside a rollback-only PostgreSQL
 verification transaction.
@@ -635,7 +828,15 @@ The first migration creates:
 Migration `024_audit_log_append_only.sql` makes the hash-chain audit log
 append-only at the database boundary. The `enterprise_audit_log_append_only`
 trigger allows idempotent no-op upserts but blocks any changed update or delete
-against `enterprise_audit_log`. The live release gate
+against `enterprise_audit_log`. Migration
+`085_enterprise_audit_log_external_key_authority.sql` adds nullable structured
+`enterprise_audit_log.external_key` authority with
+`enterprise_audit_log_external_key_present_check` and a tenant-scoped partial
+unique index for new audit writes without mutating historical append-only rows.
+Migration `086_tenant_only_audit_log_rls.sql` replaces the original null-tenant
+audit RLS policy with tenant-only `USING` and `WITH CHECK` predicates so orphaned
+or global audit rows cannot appear in another tenant's audit log.
+The live release gate
 `audit-log-append-only-postgres` inserts a rollback-only verifier row, confirms a
 no-op update is still safe for import idempotency, and proves tampering updates
 and deletes fail closed before promotion.

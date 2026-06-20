@@ -88,21 +88,35 @@ describe("enterprise state store", () => {
     );
   });
 
-  it("allows the local state store as a seed/import bridge under PostgreSQL production authority", async () => {
+  it("allows only local state reads as a seed/import bridge under PostgreSQL production authority", async () => {
     const stateFilePath = await createStateFilePath();
+    await fs.writeFile(stateFilePath, JSON.stringify(createInitialState(), null, 2));
     const store = createTestStore(stateFilePath, {
       APP_ENV: "production",
       ENTERPRISE_STATE_BACKEND: "postgres"
     });
 
     const loadedState = await store.loadState();
-    const updatedState = await store.updateState((state) => ({
-      ...state,
-      auditLog: [createAuditEntry(30, "report.export.requested"), ...state.auditLog]
-    }));
 
     expect(loadedState.snapshot.tenant.id).toBe(enterpriseSnapshot.tenant.id);
-    expect(updatedState.auditLog).toHaveLength(1);
+    await expect(
+      store.updateState((state) => ({
+        ...state,
+        auditLog: [createAuditEntry(30, "report.export.requested"), ...state.auditLog]
+      }))
+    ).rejects.toThrow("File-backed enterprise mutations are disabled");
+  });
+
+  it("fails closed instead of bootstrapping missing file state in enterprise production", async () => {
+    const stateFilePath = await createStateFilePath();
+    const store = createTestStore(stateFilePath, {
+      APP_ENV: "production",
+      ENTERPRISE_STATE_BACKEND: "postgres"
+    });
+
+    await expect(store.loadState()).rejects.toThrow(
+      "Automatic file-backed enterprise state bootstrap/recovery is disabled"
+    );
   });
 
   it("recovers from a backup when the primary state JSON is corrupt", async () => {
@@ -126,6 +140,30 @@ describe("enterprise state store", () => {
     expect(Array.isArray(recoveredState.auditLog)).toBe(true);
     expect(recoveredState.auditLog).toHaveLength(1);
     expect(recoveredState.auditLog[0]?.action).toBe("report.export.requested");
+  });
+
+  it("fails closed instead of restoring backup state automatically in enterprise production", async () => {
+    const stateFilePath = await createStateFilePath();
+    const localStore = createTestStore(stateFilePath);
+
+    await localStore.loadState();
+    await localStore.updateState((state) => ({
+      ...state,
+      auditLog: [
+        createAuditEntry(31, "report.export.requested"),
+        ...state.auditLog
+      ]
+    }));
+    await fs.writeFile(stateFilePath, "{ broken enterprise state", "utf8");
+
+    const productionStore = createTestStore(stateFilePath, {
+      APP_ENV: "production",
+      ENTERPRISE_STATE_BACKEND: "postgres"
+    });
+
+    await expect(productionStore.loadState()).rejects.toThrow(
+      "Automatic file-backed enterprise state bootstrap/recovery is disabled"
+    );
   });
 
   it("persists state as a manifest with snapshot and audit log partitions", async () => {

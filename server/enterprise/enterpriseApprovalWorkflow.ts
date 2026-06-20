@@ -16,6 +16,14 @@ import type { PolicyContext } from "./enterprisePolicyDecision";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
 import { EnterpriseRepositoryError } from "./enterpriseErrors";
 import {
+  validateCreateApprovalRequestInput,
+  validateUpdateApprovalStatusInput
+} from "./enterpriseApprovalValidation";
+import {
+  isEnterpriseProductionRuntime,
+  shouldUsePostgresEnterpriseState
+} from "./enterpriseRuntimeBackend";
+import {
   completeReviewTasksForApproval,
   createReviewTaskArtifacts
 } from "./enterpriseReviewTasks";
@@ -67,6 +75,10 @@ export interface ApprovalSubmissionWorkflowDependencies<
   resourceSafetyStatusForPolicy: (
     resource: CreateApprovalRequestInput["resource"]
   ) => PolicyContext["resourceSafetyStatus"];
+  persistApprovalSubmissionToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
   updateState: (
     mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
   ) => Promise<EnterpriseStateFile>;
@@ -84,6 +96,10 @@ export interface ApprovalStatusUpdateWorkflowDependencies<
     metadata?: AuditLogEntry["metadata"]
   ) => AuditLogEntry;
   loadState: () => Promise<EnterpriseStateFile>;
+  persistApprovalStatusUpdateToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
   updateState: (
     mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
   ) => Promise<EnterpriseStateFile>;
@@ -218,6 +234,31 @@ export function approvalSubmittedAuditMetadata(input: {
   };
 }
 
+function shouldUsePostgresAuthoritativeApprovalSubmissionPersistence(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+function assertApprovalSubmissionPersistenceAuthority(input: {
+  baseSnapshot?: EnterpriseSnapshot;
+  persistApprovalSubmissionToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
+}): boolean {
+  if (!shouldUsePostgresAuthoritativeApprovalSubmissionPersistence()) {
+    return false;
+  }
+
+  if (!input.baseSnapshot || !input.persistApprovalSubmissionToPostgres) {
+    throw new EnterpriseRepositoryError(
+      503,
+      "PostgreSQL-authoritative approval submission requires a PostgreSQL-backed base snapshot and persistence dependency."
+    );
+  }
+
+  return true;
+}
+
 export async function runApprovalSubmissionWorkflow<
   Actor extends ApprovalSubmissionWorkflowActor
 >(input: {
@@ -226,12 +267,20 @@ export async function runApprovalSubmissionWorkflow<
   dependencies: ApprovalSubmissionWorkflowDependencies<Actor>;
   request: CreateApprovalRequestInput;
 }): Promise<EnterpriseSnapshot> {
-  const currentState = await input.dependencies.loadState();
-  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  const request = validateCreateApprovalRequestInput(input.request);
+  const usePostgresAuthoritativePersistence = assertApprovalSubmissionPersistenceAuthority({
+    baseSnapshot: input.baseSnapshot,
+    persistApprovalSubmissionToPostgres:
+      input.dependencies.persistApprovalSubmissionToPostgres
+  });
+  const currentState = usePostgresAuthoritativePersistence
+    ? undefined
+    : await input.dependencies.loadState();
+  const baselineSnapshot = input.baseSnapshot ?? currentState!.snapshot;
   const organizationUnitId = input.dependencies.resolveScopedOrganizationUnitId(
     baselineSnapshot,
     input.actor,
-    input.request.organizationUnitId
+    request.organizationUnitId
   );
   const organizationUnitName = input.dependencies.organizationUnitNameFor(
     baselineSnapshot,
@@ -240,17 +289,17 @@ export async function runApprovalSubmissionWorkflow<
 
   await input.dependencies.applyPolicyDecision("resource.share", input.actor, {
     entityType: "resource",
-    entityId: input.request.resource.id,
-    resourceId: input.request.resource.id,
-    resourceSafetyStatus: input.dependencies.resourceSafetyStatusForPolicy(input.request.resource),
-    resourceSafetyRiskLevel: input.dependencies.resourceSafetyRiskForPolicy(input.request.resource),
+    entityId: request.resource.id,
+    resourceId: request.resource.id,
+    resourceSafetyStatus: input.dependencies.resourceSafetyStatusForPolicy(request.resource),
+    resourceSafetyRiskLevel: input.dependencies.resourceSafetyRiskForPolicy(request.resource),
     organizationUnitId
   });
-  const safetyRiskFlags = input.dependencies.resourceSafetyReviewFlags(input.request.resource);
+  const safetyRiskFlags = input.dependencies.resourceSafetyReviewFlags(request.resource);
   const riskFlags = Array.from(
     new Set([
-      ...(input.request.riskFlags.length
-        ? input.request.riskFlags
+      ...(request.riskFlags.length
+        ? request.riskFlags
         : ["Teacher submitted for curriculum review"]),
       ...safetyRiskFlags
     ])
@@ -260,12 +309,63 @@ export async function runApprovalSubmissionWorkflow<
     approvalIdFactory:
       input.dependencies.approvalIdFactory ??
       (() => `approval_${Date.now()}_${randomUUID().slice(0, 8)}`),
-    input: input.request,
+    input: request,
     now: new Date().toISOString(),
     organizationUnitId,
     organizationUnitName,
     riskFlags
   });
+  const auditLog = [
+    input.dependencies.createAuditLogEntry(
+      input.actor,
+      "review.task.created",
+      "review_task",
+      task.id,
+      reviewTaskCreatedAuditMetadata({ approval, task })
+    ),
+    input.dependencies.createAuditLogEntry(
+      input.actor,
+      "approval.submitted",
+      "approval",
+      approval.id,
+      approvalSubmittedAuditMetadata({ approval })
+    )
+  ];
+
+  if (usePostgresAuthoritativePersistence) {
+    const patchedState = applyApprovalSubmissionStatePatch({
+      approval,
+      auditEntries: auditLog,
+      notification,
+      state: {
+        auditLog: [],
+        schemaVersion: 1,
+        snapshot: baselineSnapshot,
+        updatedAt: new Date().toISOString()
+      },
+      task
+    });
+    const persistedSnapshot =
+      await input.dependencies.persistApprovalSubmissionToPostgres!({
+        auditLog,
+        snapshot: patchedState.snapshot
+      });
+    const persistedApproval = persistedSnapshot.approvals.find(
+      (item) => item.id === approval.id
+    );
+    const persistedTask = persistedSnapshot.reviewTasks.find((item) => item.id === task.id);
+
+    if (!persistedApproval || !persistedTask) {
+      throw new EnterpriseRepositoryError(500, "Approval submission was not persisted.");
+    }
+
+    if (persistedApproval.tenantId !== input.actor.tenantId) {
+      throw new EnterpriseRepositoryError(403, "Approval submission tenant scope mismatch.");
+    }
+
+    return persistedSnapshot;
+  }
+
   const state = await input.dependencies.updateState((stateToUpdate) => {
     const liveSnapshot = input.baseSnapshot
       ? {
@@ -279,22 +379,7 @@ export async function runApprovalSubmissionWorkflow<
 
     return applyApprovalSubmissionStatePatch({
       approval,
-      auditEntries: [
-        input.dependencies.createAuditLogEntry(
-          input.actor,
-          "review.task.created",
-          "review_task",
-          task.id,
-          reviewTaskCreatedAuditMetadata({ approval, task })
-        ),
-        input.dependencies.createAuditLogEntry(
-          input.actor,
-          "approval.submitted",
-          "approval",
-          approval.id,
-          approvalSubmittedAuditMetadata({ approval })
-        )
-      ],
+      auditEntries: auditLog,
       notification,
       state: {
         ...stateToUpdate,
@@ -373,6 +458,31 @@ export function reviewTaskCompletedAuditMetadata(input: {
   };
 }
 
+function shouldUsePostgresAuthoritativeApprovalStatusPersistence(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+function assertApprovalStatusPersistenceAuthority(input: {
+  baseSnapshot?: EnterpriseSnapshot;
+  persistApprovalStatusUpdateToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
+}): boolean {
+  if (!shouldUsePostgresAuthoritativeApprovalStatusPersistence()) {
+    return false;
+  }
+
+  if (!input.baseSnapshot || !input.persistApprovalStatusUpdateToPostgres) {
+    throw new EnterpriseRepositoryError(
+      503,
+      "PostgreSQL-authoritative approval status update requires a PostgreSQL-backed base snapshot and persistence dependency."
+    );
+  }
+
+  return true;
+}
+
 export async function runApprovalStatusUpdateWorkflow<
   Actor extends ApprovalStatusUpdateWorkflowActor
 >(input: {
@@ -382,10 +492,22 @@ export async function runApprovalStatusUpdateWorkflow<
   dependencies: ApprovalStatusUpdateWorkflowDependencies<Actor>;
   status: ApprovalStatus;
 }): Promise<EnterpriseSnapshot> {
-  const currentState = await input.dependencies.loadState();
-  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  const { approvalId, status } = validateUpdateApprovalStatusInput({
+    approvalId: input.approvalId,
+    status: input.status
+  });
+  const usePostgresAuthoritativePersistence =
+    assertApprovalStatusPersistenceAuthority({
+      baseSnapshot: input.baseSnapshot,
+      persistApprovalStatusUpdateToPostgres:
+        input.dependencies.persistApprovalStatusUpdateToPostgres
+    });
+  const currentState = usePostgresAuthoritativePersistence
+    ? undefined
+    : await input.dependencies.loadState();
+  const baselineSnapshot = input.baseSnapshot ?? currentState!.snapshot;
   const existingApproval = baselineSnapshot.approvals.find(
-    (approval) => approval.id === input.approvalId
+    (approval) => approval.id === approvalId
   );
 
   if (!existingApproval) {
@@ -393,9 +515,69 @@ export async function runApprovalStatusUpdateWorkflow<
   }
 
   input.dependencies.assertTenantScoped(input.actor, existingApproval.tenantId);
-  assertApprovalStatusTransitionAllowed(existingApproval, input.status);
+  assertApprovalStatusTransitionAllowed(existingApproval, status);
 
   const completedAt = new Date().toISOString();
+  if (usePostgresAuthoritativePersistence) {
+    const reviewCompletion =
+      status === "pending"
+        ? {
+            tasks: baselineSnapshot.reviewTasks,
+            completedTasks: [] as ReviewTask[]
+          }
+        : completeReviewTasksForApproval(
+            baselineSnapshot.reviewTasks,
+            approvalId,
+            input.actor,
+            completedAt
+          );
+    const appliedStatus = applyApprovalStatusUpdate({
+      approval: existingApproval,
+      completedAt,
+      reviewCompletion,
+      snapshot: baselineSnapshot,
+      status
+    });
+    const auditLog = [
+      ...appliedStatus.completedTasks.map((task) =>
+        input.dependencies.createAuditLogEntry(
+          input.actor,
+          "review.task.completed",
+          "review_task",
+          task.id,
+          reviewTaskCompletedAuditMetadata({
+            approvalId,
+            completedAt,
+            status
+          })
+        )
+      ),
+      input.dependencies.createAuditLogEntry(
+        input.actor,
+        "approval.status.updated",
+        "approval",
+        approvalId,
+        approvalStatusAuditMetadata(existingApproval, status)
+      )
+    ];
+    const persistedSnapshot =
+      await input.dependencies.persistApprovalStatusUpdateToPostgres!({
+        auditLog,
+        snapshot: appliedStatus.snapshot
+      });
+    const persistedApproval = persistedSnapshot.approvals.find(
+      (approval) => approval.id === approvalId
+    );
+
+    if (!persistedApproval) {
+      throw new EnterpriseRepositoryError(500, "Approval status update was not persisted.");
+    }
+
+    input.dependencies.assertTenantScoped(input.actor, persistedApproval.tenantId);
+
+    return persistedSnapshot;
+  }
+
   const state = await input.dependencies.updateState((stateToUpdate) => {
     const liveSnapshot = input.baseSnapshot
       ? {
@@ -407,7 +589,7 @@ export async function runApprovalStatusUpdateWorkflow<
         }
       : stateToUpdate.snapshot;
     const liveApproval = liveSnapshot.approvals.find(
-      (approval) => approval.id === input.approvalId
+      (approval) => approval.id === approvalId
     );
 
     if (!liveApproval) {
@@ -415,17 +597,17 @@ export async function runApprovalStatusUpdateWorkflow<
     }
 
     input.dependencies.assertTenantScoped(input.actor, liveApproval.tenantId);
-    assertApprovalStatusTransitionAllowed(liveApproval, input.status);
+    assertApprovalStatusTransitionAllowed(liveApproval, status);
 
     const reviewCompletion =
-      input.status === "pending"
+      status === "pending"
         ? {
             tasks: liveSnapshot.reviewTasks,
             completedTasks: [] as ReviewTask[]
           }
         : completeReviewTasksForApproval(
             liveSnapshot.reviewTasks,
-            input.approvalId,
+            approvalId,
             input.actor,
             completedAt
           );
@@ -434,7 +616,7 @@ export async function runApprovalStatusUpdateWorkflow<
       completedAt,
       reviewCompletion,
       snapshot: liveSnapshot,
-      status: input.status
+      status
     });
 
     return {
@@ -448,9 +630,9 @@ export async function runApprovalStatusUpdateWorkflow<
             "review_task",
             task.id,
             reviewTaskCompletedAuditMetadata({
-              approvalId: input.approvalId,
+              approvalId,
               completedAt,
-              status: input.status
+              status
             })
           )
         ),
@@ -458,8 +640,8 @@ export async function runApprovalStatusUpdateWorkflow<
           input.actor,
           "approval.status.updated",
           "approval",
-          input.approvalId,
-          approvalStatusAuditMetadata(liveApproval, input.status)
+          approvalId,
+          approvalStatusAuditMetadata(liveApproval, status)
         ),
         ...stateToUpdate.auditLog
       ]

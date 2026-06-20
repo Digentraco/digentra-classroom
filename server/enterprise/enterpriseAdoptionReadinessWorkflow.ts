@@ -13,6 +13,7 @@ import type {
   UpdateCustomerSuccessMilestoneInput,
   UpdateTenantSecurityInput
 } from "../../src/features/enterprise/types";
+import { EnterpriseRepositoryError } from "./enterpriseErrors";
 import type { EnterpriseStateFile } from "./enterpriseStateStore";
 import {
   adoptionAssignmentPreparationAuditPayloads,
@@ -24,6 +25,14 @@ import {
   applyAdoptionAssignmentPreparation,
   shouldHardenAdoptionLms
 } from "./enterpriseAdoptionReadinessHardening";
+import {
+  validateAdoptionReadinessWorkflowNote,
+  validateHardenEnterpriseAdoptionReadinessInput
+} from "./enterpriseLaunchReadinessValidation";
+import {
+  isEnterpriseProductionRuntime,
+  shouldUsePostgresEnterpriseState
+} from "./enterpriseRuntimeBackend";
 
 export interface AdoptionReadinessWorkflowActor {
   id: string;
@@ -32,6 +41,7 @@ export interface AdoptionReadinessWorkflowActor {
 }
 
 export interface AdoptionReadinessWorkflowDependencies<Actor extends AdoptionReadinessWorkflowActor> {
+  assertTenantScoped: (actor: Actor, tenantId?: string) => void;
   createAuditLogEntry: (
     actor: Actor,
     action: AuditAction,
@@ -52,6 +62,10 @@ export interface AdoptionReadinessWorkflowDependencies<Actor extends AdoptionRea
   ) => Promise<HardenEnterpriseLmsReadinessResult>;
   isConflictError: (error: unknown) => boolean;
   loadState: () => Promise<EnterpriseStateFile>;
+  persistAdoptionAssignmentPreparationToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
   updateAssignmentDelivery: (
     input: UpdateAssignmentDeliveryInput,
     actor: Actor,
@@ -116,6 +130,31 @@ function snapshotFromWorkflowResult(
   return "tenant" in result ? result as EnterpriseSnapshot : fallbackSnapshot;
 }
 
+function shouldUsePostgresAuthoritativeAdoptionReadinessHardening(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+function assertAdoptionReadinessHardeningAuthority(input: {
+  baseSnapshot?: EnterpriseSnapshot;
+  persistAdoptionAssignmentPreparationToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
+}): boolean {
+  if (!shouldUsePostgresAuthoritativeAdoptionReadinessHardening()) {
+    return false;
+  }
+
+  if (!input.baseSnapshot || !input.persistAdoptionAssignmentPreparationToPostgres) {
+    throw new EnterpriseRepositoryError(
+      503,
+      "PostgreSQL-authoritative adoption readiness hardening requires a PostgreSQL-backed base snapshot and persistence dependency."
+    );
+  }
+
+  return true;
+}
+
 export async function completeAdoptionReadinessMilestones<Actor extends AdoptionReadinessWorkflowActor>(
   input: {
     actor: Actor;
@@ -123,12 +162,15 @@ export async function completeAdoptionReadinessMilestones<Actor extends Adoption
     request: HardenEnterpriseAdoptionReadinessInput;
     dependencies: Pick<
       AdoptionReadinessWorkflowDependencies<Actor>,
-      "updateCustomerSuccessMilestone"
+      "assertTenantScoped" | "updateCustomerSuccessMilestone"
     >;
     baseSnapshot: EnterpriseSnapshot;
   }
 ): Promise<{ completedMilestoneIds: string[]; snapshot: EnterpriseSnapshot }> {
-  const milestoneIds = adoptionReadinessMilestoneIds(input.request);
+  const request = validateHardenEnterpriseAdoptionReadinessInput(input.request);
+  const note = validateAdoptionReadinessWorkflowNote(input.note);
+  input.dependencies.assertTenantScoped(input.actor, input.baseSnapshot.tenant.id);
+  const milestoneIds = adoptionReadinessMilestoneIds(request);
   const completedMilestoneIds: string[] = [];
   let workflowSnapshot = input.baseSnapshot;
 
@@ -142,7 +184,7 @@ export async function completeAdoptionReadinessMilestones<Actor extends Adoption
         {
           id: milestone.id,
           status: "completed",
-          note: input.note
+          note
         },
         input.actor,
         workflowSnapshot
@@ -166,8 +208,10 @@ export async function publishAdoptionReadinessAssignments<Actor extends Adoption
     dependencies: Pick<
       AdoptionReadinessWorkflowDependencies<Actor>,
       | "createAuditLogEntry"
+      | "assertTenantScoped"
       | "isConflictError"
       | "loadState"
+      | "persistAdoptionAssignmentPreparationToPostgres"
       | "updateAssignmentDelivery"
       | "updateState"
       | "updateTenantSecurityPolicy"
@@ -178,16 +222,28 @@ export async function publishAdoptionReadinessAssignments<Actor extends Adoption
   publishedAssignmentIds: string[];
   skippedAssignmentIds: string[];
   snapshot: EnterpriseSnapshot;
+  auditLog: AuditLogEntry[];
 }> {
+  const request = validateHardenEnterpriseAdoptionReadinessInput(input.request);
+  const note = validateAdoptionReadinessWorkflowNote(input.note);
+  input.dependencies.assertTenantScoped(input.actor, input.baseSnapshot.tenant.id);
+  const usePostgresAuthoritativePersistence =
+    assertAdoptionReadinessHardeningAuthority({
+      baseSnapshot: input.baseSnapshot,
+      persistAdoptionAssignmentPreparationToPostgres:
+        input.dependencies.persistAdoptionAssignmentPreparationToPostgres
+    });
   const publishedAssignmentIds: string[] = [];
   const skippedAssignmentIds: string[] = [];
+  let auditLog: AuditLogEntry[] = [];
   let workflowSnapshot = input.baseSnapshot;
 
-  if (input.request.publishAssignments === false) {
+  if (request.publishAssignments === false) {
     return {
       publishedAssignmentIds,
       skippedAssignmentIds,
-      snapshot: workflowSnapshot
+      snapshot: workflowSnapshot,
+      auditLog
     };
   }
 
@@ -212,35 +268,50 @@ export async function publishAdoptionReadinessAssignments<Actor extends Adoption
   if (assignmentsToPrepare.length) {
     const assignmentPreparationAuditPayloads = adoptionAssignmentPreparationAuditPayloads({
       assignments: assignmentsToPrepare,
-      note: input.note,
+      note,
       now
     });
+    auditLog = assignmentPreparationAuditPayloads.map((payload) =>
+      input.dependencies.createAuditLogEntry(
+        input.actor,
+        "assignment.adoption_prepared",
+        "assignment",
+        payload.assignmentId,
+        payload.metadata
+      )
+    );
 
-    const preparedState = await input.dependencies.updateState((stateToUpdate) => {
+    if (usePostgresAuthoritativePersistence) {
       const preparation = applyAdoptionAssignmentPreparation({
         assignmentIds: assignmentsToPrepare.map((assignment) => assignment.id),
         now,
         snapshot: workflowSnapshot
       });
+      workflowSnapshot =
+        await input.dependencies.persistAdoptionAssignmentPreparationToPostgres!({
+          auditLog,
+          snapshot: preparation.snapshot
+        });
+      input.dependencies.assertTenantScoped(input.actor, workflowSnapshot.tenant.id);
+    } else {
+      const preparedState = await input.dependencies.updateState((stateToUpdate) => {
+        const preparation = applyAdoptionAssignmentPreparation({
+          assignmentIds: assignmentsToPrepare.map((assignment) => assignment.id),
+          now,
+          snapshot: workflowSnapshot
+        });
 
-      return {
-        ...stateToUpdate,
-        snapshot: preparation.snapshot,
-        auditLog: [
-          ...assignmentPreparationAuditPayloads.map((payload) =>
-            input.dependencies.createAuditLogEntry(
-              input.actor,
-              "assignment.adoption_prepared",
-              "assignment",
-              payload.assignmentId,
-              payload.metadata
-            )
-          ),
-          ...stateToUpdate.auditLog
-        ]
-      };
-    });
-    workflowSnapshot = preparedState.snapshot;
+        return {
+          ...stateToUpdate,
+          snapshot: preparation.snapshot,
+          auditLog: [
+            ...auditLog,
+            ...stateToUpdate.auditLog
+          ]
+        };
+      });
+      workflowSnapshot = preparedState.snapshot;
+    }
   }
 
   for (const assignment of assignmentsToPublish) {
@@ -250,7 +321,7 @@ export async function publishAdoptionReadinessAssignments<Actor extends Adoption
           {
             assignmentId: assignment.id,
             action: "publish",
-            note: input.note
+            note
           },
           input.actor,
           workflowSnapshot
@@ -271,7 +342,8 @@ export async function publishAdoptionReadinessAssignments<Actor extends Adoption
   return {
     publishedAssignmentIds,
     skippedAssignmentIds,
-    snapshot: workflowSnapshot
+    snapshot: workflowSnapshot,
+    auditLog
   };
 }
 
@@ -282,21 +354,24 @@ export async function hardenAdoptionReadinessLms<Actor extends AdoptionReadiness
     request: HardenEnterpriseAdoptionReadinessInput;
     dependencies: Pick<
       AdoptionReadinessWorkflowDependencies<Actor>,
-      "hardenEnterpriseLmsReadiness" | "loadState"
+      "assertTenantScoped" | "hardenEnterpriseLmsReadiness" | "loadState"
     >;
     baseSnapshot: EnterpriseSnapshot;
   }
 ): Promise<HardenEnterpriseLmsReadinessResult | undefined> {
+  const request = validateHardenEnterpriseAdoptionReadinessInput(input.request);
+  const note = validateAdoptionReadinessWorkflowNote(input.note);
+  input.dependencies.assertTenantScoped(input.actor, input.baseSnapshot.tenant.id);
   const connectedLmsIntegration = adoptionLmsIntegration({
     integrations: input.baseSnapshot.integrations,
-    lmsIntegrationId: input.request.lmsIntegrationId
+    lmsIntegrationId: request.lmsIntegrationId
   });
 
   if (
     !shouldHardenAdoptionLms({
       connectedLmsIntegration,
-      lmsIntegrationId: input.request.lmsIntegrationId,
-      syncAssignmentsToLms: input.request.syncAssignmentsToLms
+      lmsIntegrationId: request.lmsIntegrationId,
+      syncAssignmentsToLms: request.syncAssignmentsToLms
     })
   ) {
     return undefined;
@@ -304,8 +379,8 @@ export async function hardenAdoptionReadinessLms<Actor extends AdoptionReadiness
 
   return input.dependencies.hardenEnterpriseLmsReadiness(
     {
-      integrationId: input.request.lmsIntegrationId ?? connectedLmsIntegration?.id,
-      note: input.note,
+      integrationId: request.lmsIntegrationId ?? connectedLmsIntegration?.id,
+      note,
       retryFailedRuns: true,
       syncDeliveredAssignments: true,
       completeChecklist: true
@@ -318,39 +393,69 @@ export async function hardenAdoptionReadinessLms<Actor extends AdoptionReadiness
 export async function runAdoptionReadinessWorkflow<Actor extends AdoptionReadinessWorkflowActor>(
   input: {
     actor: Actor;
+    baseAuditLog?: AuditLogEntry[];
     baseSnapshot?: EnterpriseSnapshot;
     note: string;
     request: HardenEnterpriseAdoptionReadinessInput;
     dependencies: AdoptionReadinessWorkflowDependencies<Actor>;
   }
-): Promise<AdoptionReadinessWorkflowResult & { snapshot: EnterpriseSnapshot }> {
-  const currentState = await input.dependencies.loadState();
-  let workflowSnapshot = input.baseSnapshot ?? currentState.snapshot;
+): Promise<
+  AdoptionReadinessWorkflowResult & {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }
+> {
+  const request = validateHardenEnterpriseAdoptionReadinessInput(input.request);
+  const note = validateAdoptionReadinessWorkflowNote(input.note);
+  const usePostgresAuthoritativePersistence =
+    assertAdoptionReadinessHardeningAuthority({
+      baseSnapshot: input.baseSnapshot,
+      persistAdoptionAssignmentPreparationToPostgres:
+        input.dependencies.persistAdoptionAssignmentPreparationToPostgres
+    });
+  const currentState = usePostgresAuthoritativePersistence
+    ? undefined
+    : input.baseSnapshot
+      ? undefined
+      : await input.dependencies.loadState();
+  let evidenceAuditLog = input.baseAuditLog ?? currentState?.auditLog ?? [];
+  let workflowSnapshot = input.baseSnapshot ?? currentState!.snapshot;
+  input.dependencies.assertTenantScoped(input.actor, workflowSnapshot.tenant.id);
+  const workflowInput = {
+    actor: input.actor,
+    dependencies: input.dependencies,
+    note,
+    request
+  };
   const milestoneResult = await completeAdoptionReadinessMilestones({
-    ...input,
+    ...workflowInput,
     baseSnapshot: workflowSnapshot
   });
   workflowSnapshot = milestoneResult.snapshot;
   const {
+    auditLog: assignmentPreparationAuditLog,
     publishedAssignmentIds,
     skippedAssignmentIds,
     snapshot
   } = await publishAdoptionReadinessAssignments({
-    ...input,
+    ...workflowInput,
     baseSnapshot: workflowSnapshot
   });
   workflowSnapshot = snapshot;
+  evidenceAuditLog = [...assignmentPreparationAuditLog, ...evidenceAuditLog];
   const lmsReadiness = await hardenAdoptionReadinessLms({
-    ...input,
+    ...workflowInput,
     baseSnapshot: workflowSnapshot
   });
   workflowSnapshot = lmsReadiness?.snapshot ?? workflowSnapshot;
+  input.dependencies.assertTenantScoped(input.actor, workflowSnapshot.tenant.id);
 
   return {
     completedMilestoneIds: milestoneResult.completedMilestoneIds,
     publishedAssignmentIds,
     skippedAssignmentIds,
     lmsReadiness,
+    auditLog: evidenceAuditLog,
     snapshot: workflowSnapshot
   };
 }
@@ -359,33 +464,69 @@ export async function runEnterpriseAdoptionReadinessHardeningWorkflow<
   Actor extends AdoptionReadinessWorkflowActor
 >(input: {
   actor: Actor;
+  baseAuditLog?: EnterpriseStateFile["auditLog"];
   baseSnapshot?: EnterpriseSnapshot;
   dependencies: EnterpriseAdoptionReadinessHardeningDependencies<Actor>;
   request: HardenEnterpriseAdoptionReadinessInput;
 }): Promise<HardenEnterpriseAdoptionReadinessResult> {
+  const request = validateHardenEnterpriseAdoptionReadinessInput(input.request);
   const note = adoptionReadinessNote({
     actorName: input.actor.name,
-    note: input.request.note
+    note: request.note
   });
+  const validatedNote = validateAdoptionReadinessWorkflowNote(note);
+  const usePostgresAuthoritativePersistence =
+    assertAdoptionReadinessHardeningAuthority({
+      baseSnapshot: input.baseSnapshot,
+      persistAdoptionAssignmentPreparationToPostgres:
+        input.dependencies.persistAdoptionAssignmentPreparationToPostgres
+    });
+  const currentState = usePostgresAuthoritativePersistence
+    ? undefined
+    : input.baseSnapshot
+      ? undefined
+      : await input.dependencies.loadState();
+  const authorizationSnapshot = input.baseSnapshot ?? currentState!.snapshot;
+  let evidenceAuditLog = input.baseAuditLog ?? currentState?.auditLog ?? [];
+  input.dependencies.assertTenantScoped(input.actor, authorizationSnapshot.tenant.id);
   const launchApproval = await input.dependencies.hardenEnterpriseLaunchApproval(
     {
-      ...input.request,
-      note
+      acknowledgeCriticalRisks: request.acknowledgeCriticalRisks,
+      acknowledgeWarnings: request.acknowledgeWarnings,
+      activateBilling: request.activateBilling,
+      note: validatedNote
     },
     input.actor,
-    input.baseSnapshot
+    authorizationSnapshot
   );
+  input.dependencies.assertTenantScoped(input.actor, launchApproval.snapshot.tenant.id);
   const workflow = await runAdoptionReadinessWorkflow({
     actor: input.actor,
+    baseAuditLog: evidenceAuditLog,
     baseSnapshot: launchApproval.snapshot,
-    note,
-    request: input.request,
+    note: validatedNote,
+    request,
     dependencies: input.dependencies
   });
-  const finalState = {
-    ...await input.dependencies.loadState(),
-    snapshot: workflow.snapshot
-  };
+  input.dependencies.assertTenantScoped(input.actor, workflow.snapshot.tenant.id);
+  evidenceAuditLog = workflow.auditLog;
+  let finalState: EnterpriseStateFile;
+  if (usePostgresAuthoritativePersistence) {
+    finalState = {
+      auditLog: evidenceAuditLog,
+      schemaVersion: 1,
+      snapshot: workflow.snapshot,
+      updatedAt: new Date().toISOString()
+    };
+  } else {
+    const latestState = await input.dependencies.loadState();
+    input.dependencies.assertTenantScoped(input.actor, latestState.snapshot.tenant.id);
+    finalState = {
+      ...latestState,
+      snapshot: workflow.snapshot
+    };
+  }
+  input.dependencies.assertTenantScoped(input.actor, finalState.snapshot.tenant.id);
 
   return {
     snapshot: finalState.snapshot,

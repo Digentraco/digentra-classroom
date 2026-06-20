@@ -195,7 +195,8 @@ async function main() {
       "Blocked origin should not receive CORS allow-origin header."
     );
     assert(
-      allowed.headers.get("strict-transport-security") === "max-age=31536000; includeSubDomains",
+      allowed.headers.get("strict-transport-security") ===
+        "max-age=63072000; includeSubDomains; preload",
       "Production responses should include HSTS."
     );
     assert(
@@ -209,6 +210,18 @@ async function main() {
     assert(
       allowed.headers.get("content-security-policy")?.includes("frame-ancestors 'none'"),
       "Responses should include API-safe CSP."
+    );
+    assert(
+      allowed.headers.get("cache-control") === "no-store",
+      "Responses should disable shared HTTP caching."
+    );
+    assert(
+      allowed.headers.get("origin-agent-cluster") === "?1",
+      "Responses should opt into origin agent isolation."
+    );
+    assert(
+      allowed.headers.get("x-permitted-cross-domain-policies") === "none",
+      "Responses should deny cross-domain policy files."
     );
   } finally {
     stopEnterpriseApi(api.serverProcess);

@@ -75,6 +75,7 @@ describe("enterprise database readiness verifier", () => {
               "runtime-generated-resource-mirror",
               "tenant-isolation-runtime",
               "live-database-role-contract",
+              "production-role-bootstrap-reconciliation",
               "live-production-grant-drift",
               "disposable-production-role-drill",
               "database-observability-snapshot",
@@ -113,8 +114,12 @@ describe("enterprise database readiness verifier", () => {
         }),
         expect.objectContaining({
           details: expect.objectContaining({
+            backupRoleIsolationGuard: true,
             migrationRunnerUsesOwnerRole: true,
+            migrationRoleIsolationGuard: true,
             migrationUrlSupported: true,
+            roleDrillIsolationGuard: true,
+            runtimeRoleIsolationGuard: true,
             roleBootstrapSql: "server/db/production-role-bootstrap.sql",
             roles: expect.arrayContaining([
               "digentra_app",
@@ -242,6 +247,7 @@ describe("enterprise database readiness verifier", () => {
             rollbackOnlyLiveGate: "audit-log-append-only-postgres",
             sourceConflictPolicy: "insert-only-do-nothing",
             table: "enterprise_audit_log",
+            tenantOnlyRlsPolicy: "086_tenant_only_audit_log_rls.sql",
             trigger: "enterprise_audit_log_append_only"
           }),
           name: "audit-log-append-only-contract",
@@ -446,10 +452,12 @@ describe("enterprise database readiness verifier", () => {
               "enterprise_sessions_identity_present_check",
               "enterprise_sessions_time_order_check",
               "enterprise_sessions_status_timestamp_check",
+              "enterprise_sessions_token_hash_format_check",
+              "enterprise_sessions_external_key_present_check",
               "enterprise_session_policy_exception_payload_check"
             ]),
             liveGate: "session-lifecycle-integrity-postgres",
-            migration: "039_validate_session_lifecycle_integrity.sql",
+            migration: "084_enterprise_sessions_external_key_authority.sql",
             tables: expect.arrayContaining([
               "enterprise_sessions",
               "enterprise_operational_records"
@@ -546,11 +554,13 @@ describe("enterprise database readiness verifier", () => {
               "generated-resource-history",
               "data-governance-operational-records"
             ]),
-            indexCount: 3,
+            indexCount: 5,
             indexes: expect.arrayContaining([
               "enterprise_assignments_due_read_idx",
               "enterprise_resources_history_source_idx",
-              "enterprise_operational_records_snapshot_order_idx"
+              "enterprise_operational_records_snapshot_order_idx",
+              "enterprise_outbox_events_tenant_status_available_idx",
+              "enterprise_webhook_events_tenant_status_received_idx"
             ]),
             rollbackOnlyLiveGate: "critical-tenant-query-performance-postgres"
           }),

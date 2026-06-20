@@ -16,7 +16,15 @@ import type {
 } from "../../src/features/enterprise/types";
 import { normalizeAssignmentRubric } from "./enterpriseAssignmentRubricNormalization";
 import { EnterpriseRepositoryError } from "./enterpriseErrors";
+import {
+  isEnterpriseProductionRuntime,
+  shouldUsePostgresEnterpriseState
+} from "./enterpriseRuntimeBackend";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
+import {
+  validateCreateTemplateVersionInput,
+  validateRollbackTemplateVersionInput
+} from "./enterpriseTemplateValidation";
 
 export interface TemplateVersioningActor {
   id: string;
@@ -75,6 +83,10 @@ export interface TemplateVersionCreationWorkflowDependencies<
     template: TemplateLibraryItem
   ) => boolean;
   loadState: () => Promise<EnterpriseStateFile>;
+  persistTemplateVersionMutationToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
   updateState: (
     mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
   ) => Promise<EnterpriseStateFile>;
@@ -101,6 +113,10 @@ export interface TemplateVersionRollbackWorkflowDependencies<
     template: TemplateLibraryItem
   ) => boolean;
   loadState: () => Promise<EnterpriseStateFile>;
+  persistTemplateVersionMutationToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
   updateState: (
     mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
   ) => Promise<EnterpriseStateFile>;
@@ -108,6 +124,32 @@ export interface TemplateVersionRollbackWorkflowDependencies<
 
 export function templateVersionId(templateId: string, version: number): string {
   return `${templateId}_v${version}`;
+}
+
+function shouldUsePostgresAuthoritativeTemplateVersionPersistence(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+function assertTemplateVersionPersistenceAuthority(input: {
+  baseSnapshot?: EnterpriseSnapshot;
+  operation: string;
+  persistTemplateVersionMutationToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
+}): boolean {
+  if (!shouldUsePostgresAuthoritativeTemplateVersionPersistence()) {
+    return false;
+  }
+
+  if (!input.baseSnapshot || !input.persistTemplateVersionMutationToPostgres) {
+    throw new EnterpriseRepositoryError(
+      503,
+      `PostgreSQL-authoritative ${input.operation} requires a PostgreSQL-backed base snapshot and persistence dependency.`
+    );
+  }
+
+  return true;
 }
 
 export function captureTemplateVersion(
@@ -302,9 +344,18 @@ export async function runTemplateVersionCreationWorkflow<
   dependencies: TemplateVersionCreationWorkflowDependencies<Actor>;
   request: CreateTemplateVersionInput;
 }): Promise<TemplateVersionMutationResult> {
-  const currentState = await input.dependencies.loadState();
-  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
-  const template = baselineSnapshot.templates.find((item) => item.id === input.request.id);
+  const request = validateCreateTemplateVersionInput(input.request);
+  const usePostgresAuthoritativePersistence = assertTemplateVersionPersistenceAuthority({
+    baseSnapshot: input.baseSnapshot,
+    operation: "template version creation",
+    persistTemplateVersionMutationToPostgres:
+      input.dependencies.persistTemplateVersionMutationToPostgres
+  });
+  const currentState = usePostgresAuthoritativePersistence
+    ? undefined
+    : await input.dependencies.loadState();
+  const baselineSnapshot = input.baseSnapshot ?? currentState!.snapshot;
+  const template = baselineSnapshot.templates.find((item) => item.id === request.id);
 
   if (!template) {
     throw new EnterpriseRepositoryError(404, "Template was not found.");
@@ -329,7 +380,7 @@ export async function runTemplateVersionCreationWorkflow<
   const now = new Date().toISOString();
   const versionCreation = buildTemplateVersionCreationArtifacts({
     actor: input.actor,
-    createInput: input.request,
+    createInput: request,
     now,
     template,
     reviewTaskArtifactsFactory: input.dependencies.createReviewTaskArtifacts
@@ -343,6 +394,64 @@ export async function runTemplateVersionCreationWorkflow<
     previousVersion: versionCreation.previousVersion,
     reviewTaskArtifacts: versionCreation.reviewTaskArtifacts
   });
+  const auditEntries = [
+    input.dependencies.createAuditLogEntry(
+      input.actor,
+      "review.task.created",
+      "review_task",
+      versionCreation.reviewTaskArtifacts.task.id,
+      auditPayloads.reviewTaskCreatedMetadata
+    ),
+    input.dependencies.createAuditLogEntry(
+      input.actor,
+      "approval.submitted",
+      "approval",
+      versionCreation.approval.id,
+      auditPayloads.approvalSubmittedMetadata
+    ),
+    input.dependencies.createAuditLogEntry(
+      input.actor,
+      "template.version.created",
+      "template",
+      template.id,
+      auditPayloads.templateVersionCreatedMetadata
+    )
+  ];
+
+  if (usePostgresAuthoritativePersistence) {
+    const persistedSnapshot =
+      await input.dependencies.persistTemplateVersionMutationToPostgres!({
+        auditLog: auditEntries,
+        snapshot: applyTemplateVersionCreationSnapshotPatch({
+          approval: versionCreation.approval,
+          nextTemplate: versionCreation.nextTemplate,
+          reviewTaskArtifacts: versionCreation.reviewTaskArtifacts,
+          snapshot: baselineSnapshot,
+          templateId: template.id
+        })
+      });
+    const savedTemplate = persistedSnapshot.templates.find((item) => item.id === template.id);
+
+    if (!savedTemplate) {
+      throw new EnterpriseRepositoryError(500, "Template version creation was not persisted.");
+    }
+
+    input.dependencies.assertTenantScoped(input.actor, savedTemplate.tenantId);
+
+    const persistedState: EnterpriseStateFile = {
+      auditLog: auditEntries,
+      schemaVersion: 1,
+      snapshot: persistedSnapshot,
+      updatedAt: new Date().toISOString()
+    };
+
+    return {
+      snapshot: persistedSnapshot,
+      template: savedTemplate,
+      lineage: input.dependencies.buildTemplateLineageReport(persistedState, savedTemplate),
+      approval: versionCreation.approval
+    };
+  }
 
   const state = await input.dependencies.updateState((stateToUpdate) => {
     const liveSnapshot = input.baseSnapshot
@@ -356,29 +465,7 @@ export async function runTemplateVersionCreationWorkflow<
       : stateToUpdate.snapshot;
 
     return applyTemplateVersionCreationStatePatch({
-      auditEntries: [
-        input.dependencies.createAuditLogEntry(
-          input.actor,
-          "review.task.created",
-          "review_task",
-          versionCreation.reviewTaskArtifacts.task.id,
-          auditPayloads.reviewTaskCreatedMetadata
-        ),
-        input.dependencies.createAuditLogEntry(
-          input.actor,
-          "approval.submitted",
-          "approval",
-          versionCreation.approval.id,
-          auditPayloads.approvalSubmittedMetadata
-        ),
-        input.dependencies.createAuditLogEntry(
-          input.actor,
-          "template.version.created",
-          "template",
-          template.id,
-          auditPayloads.templateVersionCreatedMetadata
-        )
-      ],
+      auditEntries,
       creation: versionCreation,
       state: {
         ...stateToUpdate,
@@ -553,9 +640,18 @@ export async function runTemplateVersionRollbackWorkflow<
   dependencies: TemplateVersionRollbackWorkflowDependencies<Actor>;
   request: RollbackTemplateVersionInput;
 }): Promise<TemplateVersionMutationResult> {
-  const currentState = await input.dependencies.loadState();
-  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
-  const template = baselineSnapshot.templates.find((item) => item.id === input.request.id);
+  const request = validateRollbackTemplateVersionInput(input.request);
+  const usePostgresAuthoritativePersistence = assertTemplateVersionPersistenceAuthority({
+    baseSnapshot: input.baseSnapshot,
+    operation: "template version rollback",
+    persistTemplateVersionMutationToPostgres:
+      input.dependencies.persistTemplateVersionMutationToPostgres
+  });
+  const currentState = usePostgresAuthoritativePersistence
+    ? undefined
+    : await input.dependencies.loadState();
+  const baselineSnapshot = input.baseSnapshot ?? currentState!.snapshot;
+  const template = baselineSnapshot.templates.find((item) => item.id === request.id);
 
   if (!template) {
     throw new EnterpriseRepositoryError(404, "Template was not found.");
@@ -573,13 +669,71 @@ export async function runTemplateVersionRollbackWorkflow<
     throw new EnterpriseRepositoryError(403, "Template is not visible to this actor.");
   }
 
-  if (!template.versionHistory?.some((version) => version.id === input.request.versionId)) {
+  if (!template.versionHistory?.some((version) => version.id === request.versionId)) {
     throw new EnterpriseRepositoryError(404, "Template version was not found.");
   }
 
   const now = new Date().toISOString();
+  const baselineRollbackTarget = template.versionHistory?.find(
+    (version) => version.id === request.versionId
+  );
   let rollbackArtifacts: TemplateVersionRollbackArtifacts | undefined;
   let templateId = template.id;
+
+  if (usePostgresAuthoritativePersistence) {
+    if (!baselineRollbackTarget) {
+      throw new EnterpriseRepositoryError(404, "Template version was not found.");
+    }
+
+    const authoritativeRollbackArtifacts = buildTemplateVersionRollbackArtifacts({
+      actor: input.actor,
+      now,
+      rollbackInput: request,
+      rollbackTarget: baselineRollbackTarget,
+      template
+    });
+    const auditEntry = input.dependencies.createAuditLogEntry(
+      input.actor,
+      "template.version.rollback",
+      "template",
+      template.id,
+      templateVersionRollbackAuditMetadata({
+        nextVersion: authoritativeRollbackArtifacts.nextVersion,
+        previousTemplate: template,
+        previousVersion: authoritativeRollbackArtifacts.previousVersion,
+        rollbackTarget: baselineRollbackTarget
+      })
+    );
+    const persistedSnapshot =
+      await input.dependencies.persistTemplateVersionMutationToPostgres!({
+        auditLog: [auditEntry],
+        snapshot: applyTemplateVersionRollbackSnapshotPatch({
+          nextTemplate: authoritativeRollbackArtifacts.nextTemplate,
+          snapshot: baselineSnapshot,
+          templateId: template.id
+        })
+      });
+    const savedTemplate = persistedSnapshot.templates.find((item) => item.id === template.id);
+
+    if (!savedTemplate) {
+      throw new EnterpriseRepositoryError(500, "Template rollback was not persisted.");
+    }
+
+    input.dependencies.assertTenantScoped(input.actor, savedTemplate.tenantId);
+
+    const persistedState: EnterpriseStateFile = {
+      auditLog: [auditEntry],
+      schemaVersion: 1,
+      snapshot: persistedSnapshot,
+      updatedAt: new Date().toISOString()
+    };
+
+    return {
+      snapshot: persistedSnapshot,
+      template: savedTemplate,
+      lineage: input.dependencies.buildTemplateLineageReport(persistedState, savedTemplate)
+    };
+  }
 
   const state = await input.dependencies.updateState((stateToUpdate) => {
     const liveSnapshot = input.baseSnapshot
@@ -589,7 +743,7 @@ export async function runTemplateVersionRollbackWorkflow<
         }
       : stateToUpdate.snapshot;
     const liveTemplate = liveSnapshot.templates.find(
-      (item) => item.id === input.request.id
+      (item) => item.id === request.id
     );
 
     if (!liveTemplate) {
@@ -609,7 +763,7 @@ export async function runTemplateVersionRollbackWorkflow<
     }
 
     const rollbackTarget = liveTemplate.versionHistory?.find(
-      (version) => version.id === input.request.versionId
+      (version) => version.id === request.versionId
     );
 
     if (!rollbackTarget) {
@@ -620,7 +774,7 @@ export async function runTemplateVersionRollbackWorkflow<
     rollbackArtifacts = buildTemplateVersionRollbackArtifacts({
       actor: input.actor,
       now,
-      rollbackInput: input.request,
+      rollbackInput: request,
       rollbackTarget,
       template: liveTemplate
     });

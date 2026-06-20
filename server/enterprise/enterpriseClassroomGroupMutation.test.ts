@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { enterpriseSnapshot } from "../../src/features/enterprise/mockEnterpriseData";
 import type {
   AuditLogEntry,
@@ -183,6 +183,47 @@ describe("enterprise classroom group mutation", () => {
         teacherId: "teacher_unit"
       }
     });
+  });
+
+  it("rejects malformed classroom input before state access", async () => {
+    const state: EnterpriseStateFile = {
+      auditLog: [],
+      schemaVersion: 1,
+      snapshot: snapshot(),
+      updatedAt: now
+    };
+    const loadState = vi.fn(async () => {
+      throw new Error("loadState should not run for invalid classroom input");
+    });
+    const updateState = vi.fn(async (mutator: (stateToUpdate: EnterpriseStateFile) => EnterpriseStateFile) =>
+      mutator(state)
+    );
+    const createAuditLogEntry = vi.fn();
+
+    await expect(
+      runClassroomGroupCreationWorkflow({
+        actor: actor(),
+        dependencies: {
+          assertTenantScoped: vi.fn(),
+          classroomGroupIdFactory: () => "class_invalid",
+          createAuditLogEntry,
+          loadState,
+          resolveOrganizationUnitId,
+          updateState
+        },
+        request: {
+          gradeLevel: "Grade 4",
+          name: "Water Cycle Lab",
+          subjectFocus: ["math"],
+          teacherId: "teacher_unit",
+          tenantId: "tenant_spoof"
+        } as never
+      })
+    ).rejects.toMatchObject({ status: 400 });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
   });
 
   it("uses authoritative base snapshot when file state is stale during classroom creation", async () => {

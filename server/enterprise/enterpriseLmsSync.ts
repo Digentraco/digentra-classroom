@@ -15,6 +15,14 @@ import type {
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
 import { computeAssignmentDeliveryReadiness } from "./enterpriseAssignmentDelivery";
 import { EnterpriseRepositoryError } from "./enterpriseErrors";
+import {
+  validateRetryLmsSyncRunInput,
+  validateSyncAssignmentToLmsInput
+} from "./enterpriseLearningValidation";
+import {
+  isEnterpriseProductionRuntime,
+  shouldUsePostgresEnterpriseState
+} from "./enterpriseRuntimeBackend";
 
 export interface LmsSyncActorContext {
   id: string;
@@ -35,6 +43,10 @@ export interface LmsSyncWorkflowDependencies<Actor extends LmsSyncWorkflowActor>
     metadata?: AuditLogEntry["metadata"]
   ) => AuditLogEntry;
   loadState: () => Promise<EnterpriseStateFile>;
+  persistLmsSyncMutationToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
   syncRunIdFactory?: () => string;
   updateState: (
     mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
@@ -365,22 +377,96 @@ export function lmsSyncedAuditMetadata(input: {
   };
 }
 
+function shouldUsePostgresAuthoritativeLmsSyncMutation(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+function assertLmsSyncMutationAuthority(input: {
+  baseSnapshot?: EnterpriseSnapshot;
+  operation: "assignment sync" | "sync retry";
+  persistLmsSyncMutationToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
+}): boolean {
+  if (!shouldUsePostgresAuthoritativeLmsSyncMutation()) {
+    return false;
+  }
+
+  if (!input.baseSnapshot || !input.persistLmsSyncMutationToPostgres) {
+    throw new EnterpriseRepositoryError(
+      503,
+      `PostgreSQL-authoritative LMS ${input.operation} requires a PostgreSQL-backed base snapshot and persistence dependency.`
+    );
+  }
+
+  return true;
+}
+
 export async function runAssignmentLmsSyncWorkflow<Actor extends LmsSyncWorkflowActor>(input: {
   actor: Actor;
   baseSnapshot?: EnterpriseSnapshot;
   dependencies: LmsSyncWorkflowDependencies<Actor>;
   request: SyncAssignmentToLmsInput;
 }): Promise<EnterpriseSnapshot> {
-  const currentState = await input.dependencies.loadState();
-  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  const request = validateSyncAssignmentToLmsInput(input.request);
+  const usePostgresAuthoritativePersistence = assertLmsSyncMutationAuthority({
+    baseSnapshot: input.baseSnapshot,
+    operation: "assignment sync",
+    persistLmsSyncMutationToPostgres: input.dependencies.persistLmsSyncMutationToPostgres
+  });
+  const currentState = usePostgresAuthoritativePersistence
+    ? undefined
+    : await input.dependencies.loadState();
+  const baselineSnapshot = input.baseSnapshot ?? currentState!.snapshot;
   const source = resolveAssignmentLmsSyncSource({
     actor: input.actor,
     assertTenantScoped: input.dependencies.assertTenantScoped,
-    request: input.request,
+    request,
     snapshot: baselineSnapshot
   });
   const syncedAt = new Date().toISOString();
   const externalUrl = lmsAssignmentExternalUrl(source.assignment.id);
+
+  if (usePostgresAuthoritativePersistence) {
+    const syncRun = createLmsSyncRun(
+      baselineSnapshot,
+      source.assignment,
+      source.integration.id,
+      input.actor,
+      "synced",
+      {
+        externalUrl,
+        id: input.dependencies.syncRunIdFactory?.()
+      }
+    );
+    const auditLog = [
+      input.dependencies.createAuditLogEntry(
+        input.actor,
+        "assignment.lms_synced",
+        "assignment",
+        source.assignment.id,
+        lmsSyncedAuditMetadata({
+          externalUrl,
+          integration: source.integration
+        })
+      )
+    ];
+    const persistedSnapshot =
+      await input.dependencies.persistLmsSyncMutationToPostgres!({
+        auditLog,
+        snapshot: applySyncedAssignmentToLmsSnapshotPatch({
+          assignmentId: request.assignmentId,
+          externalUrl,
+          integration: source.integration,
+          snapshot: baselineSnapshot,
+          syncRun,
+          syncedAt
+        })
+      });
+    input.dependencies.assertTenantScoped(input.actor, persistedSnapshot.tenant.id);
+    return persistedSnapshot;
+  }
 
   const state = await input.dependencies.updateState((stateToUpdate) => {
     const liveSnapshot = input.baseSnapshot
@@ -396,7 +482,7 @@ export async function runAssignmentLmsSyncWorkflow<Actor extends LmsSyncWorkflow
     const liveSource = resolveAssignmentLmsSyncSource({
       actor: input.actor,
       assertTenantScoped: input.dependencies.assertTenantScoped,
-      request: input.request,
+      request,
       snapshot: liveSnapshot
     });
     const syncRun = createLmsSyncRun(
@@ -412,7 +498,7 @@ export async function runAssignmentLmsSyncWorkflow<Actor extends LmsSyncWorkflow
     );
 
     return applySyncedAssignmentToLmsStatePatch({
-      assignmentId: input.request.assignmentId,
+      assignmentId: request.assignmentId,
       auditEntries: [
         input.dependencies.createAuditLogEntry(
           input.actor,
@@ -445,16 +531,66 @@ export async function runLmsSyncRetryWorkflow<Actor extends LmsSyncWorkflowActor
   dependencies: LmsSyncWorkflowDependencies<Actor>;
   request: RetryLmsSyncRunInput;
 }): Promise<EnterpriseSnapshot> {
-  const currentState = await input.dependencies.loadState();
-  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  const request = validateRetryLmsSyncRunInput(input.request);
+  const usePostgresAuthoritativePersistence = assertLmsSyncMutationAuthority({
+    baseSnapshot: input.baseSnapshot,
+    operation: "sync retry",
+    persistLmsSyncMutationToPostgres: input.dependencies.persistLmsSyncMutationToPostgres
+  });
+  const currentState = usePostgresAuthoritativePersistence
+    ? undefined
+    : await input.dependencies.loadState();
+  const baselineSnapshot = input.baseSnapshot ?? currentState!.snapshot;
   const source = resolveRetryableLmsSyncSource({
     actor: input.actor,
     assertTenantScoped: input.dependencies.assertTenantScoped,
-    request: input.request,
+    request,
     snapshot: baselineSnapshot
   });
   const syncedAt = new Date().toISOString();
   const externalUrl = lmsAssignmentExternalUrl(source.assignment.id);
+
+  if (usePostgresAuthoritativePersistence) {
+    const nextAttempt = source.run.attempt + 1;
+    const auditLog = [
+      input.dependencies.createAuditLogEntry(
+        input.actor,
+        "assignment.lms_sync.retry",
+        "assignment",
+        source.assignment.id,
+        lmsSyncRetryAuditMetadata({
+          runId: source.run.id,
+          nextAttempt,
+          integration: source.integration
+        })
+      ),
+      input.dependencies.createAuditLogEntry(
+        input.actor,
+        "assignment.lms_synced",
+        "assignment",
+        source.assignment.id,
+        lmsSyncedAuditMetadata({
+          externalUrl,
+          integration: source.integration
+        })
+      )
+    ];
+    const persistedSnapshot =
+      await input.dependencies.persistLmsSyncMutationToPostgres!({
+        auditLog,
+        snapshot: applyRetriedLmsSyncRun({
+          actor: input.actor,
+          assignment: source.assignment,
+          externalUrl,
+          integration: source.integration,
+          run: source.run,
+          snapshot: baselineSnapshot,
+          syncedAt
+        })
+      });
+    input.dependencies.assertTenantScoped(input.actor, persistedSnapshot.tenant.id);
+    return persistedSnapshot;
+  }
 
   const state = await input.dependencies.updateState((stateToUpdate) => {
     const liveSnapshot = input.baseSnapshot
@@ -470,7 +606,7 @@ export async function runLmsSyncRetryWorkflow<Actor extends LmsSyncWorkflowActor
     const liveSource = resolveRetryableLmsSyncSource({
       actor: input.actor,
       assertTenantScoped: input.dependencies.assertTenantScoped,
-      request: input.request,
+      request,
       snapshot: liveSnapshot
     });
     const nextAttempt = liveSource.run.attempt + 1;

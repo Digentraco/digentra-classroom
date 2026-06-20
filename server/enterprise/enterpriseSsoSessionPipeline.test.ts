@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { enterpriseSnapshot } from "../../src/features/enterprise/mockEnterpriseData";
 import type {
   AuditLogEntry,
@@ -62,6 +62,54 @@ function session(overrides: Partial<EnterpriseSession> = {}): EnterpriseSession 
     userId: "teacher_unit",
     userName: "Teacher",
     ...overrides
+  };
+}
+
+function ssoSessionSnapshot(
+  overrides: Partial<EnterpriseSnapshot> = {}
+): EnterpriseSnapshot {
+  const organizationUnitId = enterpriseSnapshot.organizationUnits.find(
+    (unit) => unit.name === "Northview Elementary"
+  )?.id;
+
+  return {
+    ...clone(enterpriseSnapshot),
+    sessions: [],
+    sso: {
+      ...enterpriseSnapshot.sso,
+      status: "connected"
+    },
+    ssoClaimMappings: [
+      {
+        assignedRoles: ["teacher"],
+        claimKey: "role",
+        createdAt: "2026-06-14T00:00:00.000Z",
+        id: "sso_map_guard",
+        matchType: "claim",
+        matchValue: "teacher",
+        organizationUnitId,
+        organizationUnitName: "Northview Elementary",
+        status: "enabled",
+        tenantId: enterpriseSnapshot.tenant.id,
+        updatedAt: "2026-06-14T00:00:00.000Z",
+        updatedByName: "Unit Test"
+      }
+    ],
+    teachers: [],
+    ...overrides
+  } as EnterpriseSnapshot;
+}
+
+function snapshotWithTenant(
+  snapshot: EnterpriseSnapshot,
+  tenantId: string
+): EnterpriseSnapshot {
+  return {
+    ...snapshot,
+    tenant: {
+      ...snapshot.tenant,
+      id: tenantId
+    }
   };
 }
 
@@ -503,11 +551,11 @@ describe("enterprise SSO session pipeline", () => {
           throw new Error("Base snapshot SSO session should not block.");
         },
         resolveOrganizationUnitId: (snapshotForResolve, unitId) => {
-          expect(snapshotForResolve).toBe(baseSnapshot);
+          expect(snapshotForResolve.ssoClaimMappings).toEqual(baseSnapshot.ssoClaimMappings);
           return unitId;
         },
         sessionPolicyBlockReason: (snapshotForPolicy) => {
-          expect(snapshotForPolicy).toBe(baseSnapshot);
+          expect(snapshotForPolicy.ssoClaimMappings).toEqual(baseSnapshot.ssoClaimMappings);
           return undefined;
         },
         updateState: async (mutator) => {
@@ -843,5 +891,751 @@ describe("enterprise SSO session pipeline", () => {
         userId: subject.id
       }
     });
+  });
+
+  it("rejects cross-tenant SSO base snapshots before state access", async () => {
+    const loadState = vi.fn(async () => {
+      throw new Error("Cross-tenant SSO session must not load state.");
+    });
+    const updateState = vi.fn();
+    const assertStaffSeatCapacity = vi.fn();
+    const createSessionRecord = vi.fn();
+    const createAuditLogEntry = vi.fn();
+
+    await expect(
+      runSsoSessionCreationWorkflow({
+        baseSnapshot: snapshotWithTenant(ssoSessionSnapshot(), "tenant_escape"),
+        context: {
+          tenantId: enterpriseSnapshot.tenant.id
+        },
+        dependencies: {
+          actorFromSessionSubject: vi.fn(),
+          assertStaffSeatCapacity,
+          createAuditLogEntry,
+          createSessionRecord,
+          loadState,
+          recordBlockedSessionAttempt: vi.fn(),
+          resolveOrganizationUnitId: vi.fn(),
+          sessionPolicyBlockReason: vi.fn(),
+          updateState
+        },
+        request: {
+          claims: {
+            role: "teacher"
+          },
+          deviceName: "Managed Mac",
+          email: "Teacher@Northview.edu",
+          name: "Teacher"
+        }
+      })
+    ).rejects.toThrow("SSO session snapshot is not scoped to the request tenant.");
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(assertStaffSeatCapacity).not.toHaveBeenCalled();
+    expect(createSessionRecord).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
+  });
+
+  it("requires PostgreSQL-authoritative SSO session persistence in production before state access", async () => {
+    const previousAppEnv = process.env.APP_ENV;
+    const previousBackend = process.env.ENTERPRISE_STATE_BACKEND;
+    const baseSnapshot = ssoSessionSnapshot();
+    const loadState = vi.fn(async () => {
+      throw new Error("Production SSO session creation must not load file-backed state.");
+    });
+    const updateState = vi.fn();
+    const assertStaffSeatCapacity = vi.fn();
+    const createSessionRecord = vi.fn();
+    const createAuditLogEntry = vi.fn();
+
+    process.env.APP_ENV = "production";
+    process.env.ENTERPRISE_STATE_BACKEND = "postgres";
+
+    try {
+      await expect(
+        runSsoSessionCreationWorkflow({
+          baseSnapshot,
+          context: {
+            tenantId: enterpriseSnapshot.tenant.id
+          },
+          dependencies: {
+            actorFromSessionSubject: vi.fn(),
+            assertStaffSeatCapacity,
+            createAuditLogEntry,
+            createSessionRecord,
+            loadState,
+            recordBlockedSessionAttempt: vi.fn(),
+            resolveOrganizationUnitId: vi.fn(),
+            sessionPolicyBlockReason: vi.fn(),
+            updateState
+          },
+          request: {
+            claims: {
+              role: "teacher"
+            },
+            deviceName: "Managed Mac",
+            email: "Teacher@Northview.edu",
+            name: "Teacher"
+          }
+        })
+      ).rejects.toMatchObject({
+        status: 503,
+        message: expect.stringContaining(
+          "PostgreSQL-authoritative SSO session persistence is required"
+        )
+      });
+    } finally {
+      if (previousAppEnv === undefined) {
+        delete process.env.APP_ENV;
+      } else {
+        process.env.APP_ENV = previousAppEnv;
+      }
+
+      if (previousBackend === undefined) {
+        delete process.env.ENTERPRISE_STATE_BACKEND;
+      } else {
+        process.env.ENTERPRISE_STATE_BACKEND = previousBackend;
+      }
+    }
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(assertStaffSeatCapacity).not.toHaveBeenCalled();
+    expect(createSessionRecord).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
+  });
+
+  it("persists production SSO sessions through PostgreSQL authority without file mutation", async () => {
+    const previousAppEnv = process.env.APP_ENV;
+    const previousBackend = process.env.ENTERPRISE_STATE_BACKEND;
+    const baseSnapshot = ssoSessionSnapshot();
+    const context = {
+      ipAddress: "127.0.0.1",
+      requestId: "req_prod_sso",
+      tenantId: enterpriseSnapshot.tenant.id,
+      userAgent: "vitest"
+    };
+    const loadState = vi.fn(async () => {
+      throw new Error("Production SSO session creation must not load file-backed state.");
+    });
+    const updateState = vi.fn();
+    const persistSsoSessionCreationToPostgres = vi.fn(async ({ snapshot }) => snapshot);
+
+    process.env.APP_ENV = "production";
+    process.env.ENTERPRISE_STATE_BACKEND = "postgres";
+
+    try {
+      const result = await runSsoSessionCreationWorkflow({
+        baseSnapshot,
+        context,
+        dependencies: {
+          actorFromSessionSubject: (sessionContext, subject, sessionId) => ({
+            email: subject.email,
+            id: subject.id,
+            ipAddress: sessionContext.ipAddress,
+            name: subject.name,
+            organizationUnitId: subject.organizationUnitId,
+            requestId: sessionContext.requestId,
+            roles: subject.roles,
+            sessionId,
+            tenantId: sessionContext.tenantId,
+            userAgent: sessionContext.userAgent
+          }),
+          assertStaffSeatCapacity: vi.fn(async () => undefined),
+          createAuditLogEntry: (
+            actor,
+            action,
+            entityType,
+            entityId,
+            metadata
+          ): AuditLogEntry => ({
+            action,
+            actorId: actor.id,
+            actorName: actor.name,
+            actorRoles: actor.roles,
+            createdAt: "2026-06-14T00:00:00.000Z",
+            entityId,
+            entityType,
+            id: `audit_prod_${action}`,
+            metadata,
+            requestId: actor.requestId,
+            tenantId: actor.tenantId
+          }),
+          createSessionRecord: (sessionContext, subject, deviceName) =>
+            session({
+              deviceName,
+              id: "session_prod_sso",
+              ipAddress: sessionContext.ipAddress,
+              roles: subject.roles,
+              tenantId: sessionContext.tenantId,
+              userEmail: subject.email,
+              userId: subject.id,
+              userName: subject.name
+            }),
+          loadState,
+          persistSsoSessionCreationToPostgres,
+          recordBlockedSessionAttempt: vi.fn(),
+          resolveOrganizationUnitId: (_snapshot, unitId) => unitId,
+          sessionPolicyBlockReason: vi.fn(),
+          updateState
+        },
+        request: {
+          claims: {
+            role: "teacher"
+          },
+          deviceName: "Managed Mac",
+          email: "New.Teacher@Northview.edu",
+          name: "New Teacher"
+        }
+      });
+
+      expect(result.session.id).toBe("session_prod_sso");
+      expect(result.snapshot.sessions[0].id).toBe("session_prod_sso");
+      expect(result.snapshot.teachers[0]).toMatchObject({
+        email: "new.teacher@northview.edu",
+        status: "active"
+      });
+      expect(persistSsoSessionCreationToPostgres).toHaveBeenCalledWith(
+        expect.objectContaining({
+          auditLog: expect.arrayContaining([
+            expect.objectContaining({ action: "session.created" }),
+            expect.objectContaining({ action: "sso.claims.evaluated" })
+          ]),
+          snapshot: expect.objectContaining({
+            tenant: expect.objectContaining({ id: enterpriseSnapshot.tenant.id })
+          })
+        })
+      );
+    } finally {
+      if (previousAppEnv === undefined) {
+        delete process.env.APP_ENV;
+      } else {
+        process.env.APP_ENV = previousAppEnv;
+      }
+
+      if (previousBackend === undefined) {
+        delete process.env.ENTERPRISE_STATE_BACKEND;
+      } else {
+        process.env.ENTERPRISE_STATE_BACKEND = previousBackend;
+      }
+    }
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+  });
+
+  it("persists blocked production SSO attempts through PostgreSQL authority without file mutation", async () => {
+    const previousAppEnv = process.env.APP_ENV;
+    const previousBackend = process.env.ENTERPRISE_STATE_BACKEND;
+    const baseSnapshot = ssoSessionSnapshot({
+      sso: {
+        ...enterpriseSnapshot.sso,
+        status: "not_connected"
+      }
+    });
+    const loadState = vi.fn(async () => {
+      throw new Error("Blocked production SSO attempts must not load file-backed state.");
+    });
+    const updateState = vi.fn();
+    const persistSsoSessionCreationToPostgres = vi.fn(async ({ snapshot }) => snapshot);
+    const recordBlockedSessionAttempt = vi.fn();
+    const createSessionRecord = vi.fn();
+
+    process.env.APP_ENV = "production";
+    process.env.ENTERPRISE_STATE_BACKEND = "postgres";
+
+    try {
+      await expect(
+        runSsoSessionCreationWorkflow({
+          baseSnapshot,
+          context: {
+            tenantId: enterpriseSnapshot.tenant.id
+          },
+          dependencies: {
+            actorFromSessionSubject: (_context, subject, sessionId) => ({
+              email: subject.email,
+              id: subject.id,
+              name: subject.name,
+              organizationUnitId: subject.organizationUnitId,
+              roles: subject.roles,
+              sessionId,
+              tenantId: _context.tenantId
+            }),
+            assertStaffSeatCapacity: vi.fn(),
+            createAuditLogEntry: (
+              actor,
+              action,
+              entityType,
+              entityId,
+              metadata
+            ): AuditLogEntry => ({
+              action,
+              actorId: actor.id,
+              actorName: actor.name,
+              actorRoles: actor.roles,
+              createdAt: "2026-06-14T00:00:00.000Z",
+              entityId,
+              entityType,
+              id: `audit_blocked_${action}`,
+              metadata,
+              tenantId: actor.tenantId
+            }),
+            createSessionRecord,
+            loadState,
+            persistSsoSessionCreationToPostgres,
+            recordBlockedSessionAttempt,
+            resolveOrganizationUnitId: vi.fn(),
+            sessionPolicyBlockReason: vi.fn(),
+            updateState
+          },
+          request: {
+            claims: {
+              role: "teacher"
+            },
+            deviceName: "Managed Mac",
+            email: "Teacher@Northview.edu",
+            name: "Teacher"
+          }
+        })
+      ).rejects.toThrow("SSO provider is not connected.");
+    } finally {
+      if (previousAppEnv === undefined) {
+        delete process.env.APP_ENV;
+      } else {
+        process.env.APP_ENV = previousAppEnv;
+      }
+
+      if (previousBackend === undefined) {
+        delete process.env.ENTERPRISE_STATE_BACKEND;
+      } else {
+        process.env.ENTERPRISE_STATE_BACKEND = previousBackend;
+      }
+    }
+
+    expect(persistSsoSessionCreationToPostgres).toHaveBeenCalledWith(
+      expect.objectContaining({
+        auditLog: [expect.objectContaining({ action: "session.blocked" })],
+        snapshot: expect.objectContaining({
+          adminNotifications: [
+            expect.objectContaining({
+              category: "security",
+              entityType: "session",
+              severity: "critical"
+            }),
+            ...baseSnapshot.adminNotifications
+          ]
+        })
+      })
+    );
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(recordBlockedSessionAttempt).not.toHaveBeenCalled();
+    expect(createSessionRecord).not.toHaveBeenCalled();
+  });
+
+  it("rejects cross-tenant SSO existing staff subjects before capacity or session creation", async () => {
+    const crossTenantTeacher: TeacherSeat = {
+      ...clone(enterpriseSnapshot.teachers[0]),
+      email: "teacher@northview.edu",
+      status: "active",
+      tenantId: "tenant_escape"
+    };
+    const state: EnterpriseStateFile = {
+      auditLog: [],
+      schemaVersion: 1,
+      snapshot: ssoSessionSnapshot({
+        teachers: [crossTenantTeacher]
+      }),
+      updatedAt: "2026-06-14T00:00:00.000Z"
+    };
+    const updateState = vi.fn();
+    const assertStaffSeatCapacity = vi.fn();
+    const createSessionRecord = vi.fn();
+    const createAuditLogEntry = vi.fn();
+
+    await expect(
+      runSsoSessionCreationWorkflow({
+        context: {
+          tenantId: enterpriseSnapshot.tenant.id
+        },
+        dependencies: {
+          actorFromSessionSubject: vi.fn(),
+          assertStaffSeatCapacity,
+          createAuditLogEntry,
+          createSessionRecord,
+          loadState: async () => state,
+          recordBlockedSessionAttempt: vi.fn(),
+          resolveOrganizationUnitId: vi.fn(),
+          sessionPolicyBlockReason: vi.fn(),
+          updateState
+        },
+        request: {
+          claims: {
+            role: "teacher"
+          },
+          deviceName: "Managed Mac",
+          email: "teacher@northview.edu",
+          name: "Teacher"
+        }
+      })
+    ).rejects.toThrow("SSO staff subject is not scoped to the request tenant.");
+
+    expect(updateState).not.toHaveBeenCalled();
+    expect(assertStaffSeatCapacity).not.toHaveBeenCalled();
+    expect(createSessionRecord).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
+  });
+
+  it("rejects cross-tenant SSO capacity actors before seat capacity checks", async () => {
+    const state: EnterpriseStateFile = {
+      auditLog: [],
+      schemaVersion: 1,
+      snapshot: ssoSessionSnapshot(),
+      updatedAt: "2026-06-14T00:00:00.000Z"
+    };
+    const assertStaffSeatCapacity = vi.fn();
+    const createSessionRecord = vi.fn();
+    const createAuditLogEntry = vi.fn();
+
+    await expect(
+      runSsoSessionCreationWorkflow({
+        context: {
+          tenantId: enterpriseSnapshot.tenant.id
+        },
+        dependencies: {
+          actorFromSessionSubject: (_context, subject, sessionId) => ({
+            email: subject.email,
+            id: subject.id,
+            name: subject.name,
+            organizationUnitId: subject.organizationUnitId,
+            roles: subject.roles,
+            sessionId,
+            tenantId: "tenant_escape"
+          }),
+          assertStaffSeatCapacity,
+          createAuditLogEntry,
+          createSessionRecord,
+          loadState: async () => state,
+          recordBlockedSessionAttempt: vi.fn(),
+          resolveOrganizationUnitId: (_snapshot, unitId) => unitId,
+          sessionPolicyBlockReason: vi.fn(),
+          updateState: vi.fn()
+        },
+        request: {
+          claims: {
+            role: "teacher"
+          },
+          deviceName: "Managed Mac",
+          email: "new.teacher@northview.edu",
+          name: "New Teacher"
+        }
+      })
+    ).rejects.toThrow("SSO session actor is not scoped to the request tenant.");
+
+    expect(assertStaffSeatCapacity).not.toHaveBeenCalled();
+    expect(createSessionRecord).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
+  });
+
+  it("rejects cross-tenant SSO session records before audit persistence", async () => {
+    let state: EnterpriseStateFile = {
+      auditLog: [],
+      schemaVersion: 1,
+      snapshot: ssoSessionSnapshot(),
+      updatedAt: "2026-06-14T00:00:00.000Z"
+    };
+    const updateState = vi.fn(async (mutator) => {
+      state = mutator(state);
+      return state;
+    });
+    const createAuditLogEntry = vi.fn();
+
+    await expect(
+      runSsoSessionCreationWorkflow({
+        context: {
+          tenantId: enterpriseSnapshot.tenant.id
+        },
+        dependencies: {
+          actorFromSessionSubject: (_context, subject, sessionId) => ({
+            email: subject.email,
+            id: subject.id,
+            name: subject.name,
+            organizationUnitId: subject.organizationUnitId,
+            roles: subject.roles,
+            sessionId,
+            tenantId: _context.tenantId
+          }),
+          assertStaffSeatCapacity: vi.fn(async () => undefined),
+          createAuditLogEntry,
+          createSessionRecord: (_context, subject, deviceName) =>
+            session({
+              deviceName,
+              id: "session_cross_tenant",
+              roles: subject.roles,
+              tenantId: "tenant_escape",
+              userEmail: subject.email,
+              userId: subject.id,
+              userName: subject.name
+            }),
+          loadState: async () => state,
+          recordBlockedSessionAttempt: vi.fn(),
+          resolveOrganizationUnitId: (_snapshot, unitId) => unitId,
+          sessionPolicyBlockReason: vi.fn(),
+          updateState
+        },
+        request: {
+          claims: {
+            role: "teacher"
+          },
+          deviceName: "Managed Mac",
+          email: "new.teacher@northview.edu",
+          name: "New Teacher"
+        }
+      })
+    ).rejects.toThrow("SSO session record is not scoped to the request tenant.");
+
+    expect(updateState).toHaveBeenCalledTimes(1);
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
+  });
+
+  it("rejects cross-tenant SSO live snapshots before audit persistence", async () => {
+    let state: EnterpriseStateFile = {
+      auditLog: [],
+      schemaVersion: 1,
+      snapshot: ssoSessionSnapshot(),
+      updatedAt: "2026-06-14T00:00:00.000Z"
+    };
+    const createAuditLogEntry = vi.fn();
+
+    await expect(
+      runSsoSessionCreationWorkflow({
+        context: {
+          tenantId: enterpriseSnapshot.tenant.id
+        },
+        dependencies: {
+          actorFromSessionSubject: (_context, subject, sessionId) => ({
+            email: subject.email,
+            id: subject.id,
+            name: subject.name,
+            organizationUnitId: subject.organizationUnitId,
+            roles: subject.roles,
+            sessionId,
+            tenantId: _context.tenantId
+          }),
+          assertStaffSeatCapacity: vi.fn(async () => undefined),
+          createAuditLogEntry,
+          createSessionRecord: (_context, subject, deviceName) =>
+            session({
+              deviceName,
+              id: "session_live_cross_tenant",
+              roles: subject.roles,
+              tenantId: _context.tenantId,
+              userEmail: subject.email,
+              userId: subject.id,
+              userName: subject.name
+            }),
+          loadState: async () => state,
+          recordBlockedSessionAttempt: vi.fn(),
+          resolveOrganizationUnitId: (_snapshot, unitId) => unitId,
+          sessionPolicyBlockReason: vi.fn(),
+          updateState: async (mutator) => {
+            state = {
+              ...state,
+              snapshot: snapshotWithTenant(state.snapshot, "tenant_escape")
+            };
+            state = mutator(state);
+            return state;
+          }
+        },
+        request: {
+          claims: {
+            role: "teacher"
+          },
+          deviceName: "Managed Mac",
+          email: "new.teacher@northview.edu",
+          name: "New Teacher"
+        }
+      })
+    ).rejects.toThrow("SSO session snapshot is not scoped to the request tenant.");
+
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
+    expect(state.auditLog).toEqual([]);
+  });
+
+  it("rejects stale SSO baselines when live provider disconnects before session creation", async () => {
+    let state: EnterpriseStateFile = {
+      auditLog: [],
+      schemaVersion: 1,
+      snapshot: ssoSessionSnapshot(),
+      updatedAt: "2026-06-14T00:00:00.000Z"
+    };
+    const createSessionRecord = vi.fn();
+    const createAuditLogEntry = vi.fn();
+
+    await expect(
+      runSsoSessionCreationWorkflow({
+        context: {
+          tenantId: enterpriseSnapshot.tenant.id
+        },
+        dependencies: {
+          actorFromSessionSubject: (_context, subject, sessionId) => ({
+            email: subject.email,
+            id: subject.id,
+            name: subject.name,
+            organizationUnitId: subject.organizationUnitId,
+            roles: subject.roles,
+            sessionId,
+            tenantId: _context.tenantId
+          }),
+          assertStaffSeatCapacity: vi.fn(async () => undefined),
+          createAuditLogEntry,
+          createSessionRecord,
+          loadState: async () => state,
+          recordBlockedSessionAttempt: vi.fn(),
+          resolveOrganizationUnitId: (_snapshot, unitId) => unitId,
+          sessionPolicyBlockReason: vi.fn(),
+          updateState: async (mutator) => {
+            state = {
+              ...state,
+              snapshot: {
+                ...state.snapshot,
+                sso: {
+                  ...state.snapshot.sso,
+                  status: "not_connected"
+                }
+              }
+            };
+            state = mutator(state);
+            return state;
+          }
+        },
+        request: {
+          claims: {
+            role: "teacher"
+          },
+          deviceName: "Managed Mac",
+          email: "new.teacher@northview.edu",
+          name: "New Teacher"
+        }
+      })
+    ).rejects.toThrow("SSO provider is not connected.");
+
+    expect(createSessionRecord).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
+    expect(state.auditLog).toEqual([]);
+  });
+
+  it("rejects stale SSO baselines when live capacity needs an unchecked seat", async () => {
+    const existingTeacher: TeacherSeat = {
+      ...clone(enterpriseSnapshot.teachers[0]),
+      email: "new.teacher@northview.edu",
+      status: "active"
+    };
+    let state: EnterpriseStateFile = {
+      auditLog: [],
+      schemaVersion: 1,
+      snapshot: ssoSessionSnapshot({
+        teachers: [existingTeacher]
+      }),
+      updatedAt: "2026-06-14T00:00:00.000Z"
+    };
+    const assertStaffSeatCapacity = vi.fn();
+    const createSessionRecord = vi.fn();
+    const createAuditLogEntry = vi.fn();
+
+    await expect(
+      runSsoSessionCreationWorkflow({
+        context: {
+          tenantId: enterpriseSnapshot.tenant.id
+        },
+        dependencies: {
+          actorFromSessionSubject: (_context, subject, sessionId) => ({
+            email: subject.email,
+            id: subject.id,
+            name: subject.name,
+            organizationUnitId: subject.organizationUnitId,
+            roles: subject.roles,
+            sessionId,
+            tenantId: _context.tenantId
+          }),
+          assertStaffSeatCapacity,
+          createAuditLogEntry,
+          createSessionRecord,
+          loadState: async () => state,
+          recordBlockedSessionAttempt: vi.fn(),
+          resolveOrganizationUnitId: (_snapshot, unitId) => unitId,
+          sessionPolicyBlockReason: vi.fn(),
+          updateState: async (mutator) => {
+            state = {
+              ...state,
+              snapshot: {
+                ...state.snapshot,
+                teachers: []
+              }
+            };
+            state = mutator(state);
+            return state;
+          }
+        },
+        request: {
+          claims: {
+            role: "teacher"
+          },
+          deviceName: "Managed Mac",
+          email: "new.teacher@northview.edu",
+          name: "New Teacher"
+        }
+      })
+    ).rejects.toThrow("SSO session capacity must be rechecked against live tenant state.");
+
+    expect(assertStaffSeatCapacity).not.toHaveBeenCalled();
+    expect(createSessionRecord).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
+    expect(state.auditLog).toEqual([]);
+  });
+
+  it("rejects malformed SSO session input before state access", async () => {
+    const loadState = vi.fn(async () => {
+      throw new Error("loadState should not run for invalid SSO session input.");
+    });
+    const updateState = vi.fn();
+    const createAuditLogEntry = vi.fn();
+    const assertStaffSeatCapacity = vi.fn();
+
+    await expect(
+      runSsoSessionCreationWorkflow({
+        context: {
+          tenantId: enterpriseSnapshot.tenant.id
+        },
+        dependencies: {
+          actorFromSessionSubject: vi.fn(),
+          assertStaffSeatCapacity,
+          createAuditLogEntry,
+          createSessionRecord: vi.fn(),
+          loadState,
+          recordBlockedSessionAttempt: vi.fn(),
+          resolveOrganizationUnitId: vi.fn(),
+          sessionPolicyBlockReason: vi.fn(),
+          updateState
+        },
+        request: {
+          claims: {
+            role: "teacher\u0000"
+          },
+          deviceName: "SSO\u0000Browser",
+          email: "not-an-email",
+          tenantId: "tenant_escape"
+        } as never
+      })
+    ).rejects.toMatchObject({
+      status: 400,
+      message: expect.stringContaining("Enterprise SSO session input is invalid")
+    });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(assertStaffSeatCapacity).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
   });
 });

@@ -155,6 +155,140 @@ export function unknownAppliedMigrationNames(
   return Array.from(applied.keys()).filter((name) => !migrationNames.has(name));
 }
 
+function hasExecutableSql(statement: string): boolean {
+  return Boolean(
+    statement
+      .replace(/--.*$/gm, "")
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .trim()
+  );
+}
+
+function dollarQuoteTagAt(sql: string, index: number): string | undefined {
+  const match = sql.slice(index).match(/^\$[A-Za-z_][A-Za-z0-9_]*\$|^\$\$/);
+  return match?.[0];
+}
+
+export function splitMigrationSqlStatements(sql: string): string[] {
+  const statements: string[] = [];
+  let current = "";
+  let blockComment = false;
+  let dollarQuoteTag: string | undefined;
+  let doubleQuote = false;
+  let lineComment = false;
+  let singleQuote = false;
+
+  for (let index = 0; index < sql.length; index += 1) {
+    const char = sql[index];
+    const next = sql[index + 1];
+
+    if (lineComment) {
+      current += char;
+      if (char === "\n") {
+        lineComment = false;
+      }
+      continue;
+    }
+
+    if (blockComment) {
+      current += char;
+      if (char === "*" && next === "/") {
+        current += next;
+        index += 1;
+        blockComment = false;
+      }
+      continue;
+    }
+
+    if (dollarQuoteTag) {
+      if (sql.startsWith(dollarQuoteTag, index)) {
+        current += dollarQuoteTag;
+        index += dollarQuoteTag.length - 1;
+        dollarQuoteTag = undefined;
+      } else {
+        current += char;
+      }
+      continue;
+    }
+
+    if (singleQuote) {
+      current += char;
+      if (char === "'" && next === "'") {
+        current += next;
+        index += 1;
+      } else if (char === "'") {
+        singleQuote = false;
+      }
+      continue;
+    }
+
+    if (doubleQuote) {
+      current += char;
+      if (char === "\"" && next === "\"") {
+        current += next;
+        index += 1;
+      } else if (char === "\"") {
+        doubleQuote = false;
+      }
+      continue;
+    }
+
+    if (char === "-" && next === "-") {
+      current += char;
+      current += next;
+      index += 1;
+      lineComment = true;
+      continue;
+    }
+
+    if (char === "/" && next === "*") {
+      current += char;
+      current += next;
+      index += 1;
+      blockComment = true;
+      continue;
+    }
+
+    if (char === "'") {
+      current += char;
+      singleQuote = true;
+      continue;
+    }
+
+    if (char === "\"") {
+      current += char;
+      doubleQuote = true;
+      continue;
+    }
+
+    if (char === "$") {
+      const tag = dollarQuoteTagAt(sql, index);
+      if (tag) {
+        current += tag;
+        index += tag.length - 1;
+        dollarQuoteTag = tag;
+        continue;
+      }
+    }
+
+    if (char === ";") {
+      if (hasExecutableSql(current)) {
+        statements.push(current.trim());
+      }
+      current = "";
+      continue;
+    }
+
+    current += char;
+  }
+
+  if (hasExecutableSql(current)) {
+    statements.push(current.trim());
+  }
+
+  return statements;
+}
+
 async function runMigrationSql(
   client: PoolClient,
   migration: MigrationFile,
@@ -169,7 +303,9 @@ async function runMigrationSql(
   const startedAt = performance.now();
 
   if (migration.noTransaction) {
-    await client.query(sql);
+    for (const statement of splitMigrationSqlStatements(sql)) {
+      await client.query(statement);
+    }
   } else {
     await client.query("BEGIN");
     try {

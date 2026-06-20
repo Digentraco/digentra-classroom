@@ -14,6 +14,7 @@ const env = {
   EDGE_FRAME_ANCESTORS: "'none'",
   EDGE_HSTS_MAX_AGE: "63072000",
   EDGE_RELEASE_CHANNEL: "production-preview",
+  EDGE_SECURITY_POLICY_ID: "digentra-cloudflare-enterprise-security-2026-06-19",
   REQUIRE_TENANT_HEADER: "true",
   WEB_ORIGIN: "https://web-origin.digentra.example"
 };
@@ -101,9 +102,15 @@ async function main() {
         response.headers.get("X-Digentra-Edge-Deployment") === env.EDGE_DEPLOYMENT_ID,
         "healthz should include edge deployment provenance."
       );
+      assert(
+        response.headers.get("X-Digentra-Edge-Security-Policy") ===
+          env.EDGE_SECURITY_POLICY_ID,
+        "healthz should include edge security policy provenance."
+      );
 
       return {
-        deployment: response.headers.get("X-Digentra-Edge-Deployment")
+        deployment: response.headers.get("X-Digentra-Edge-Deployment"),
+        securityPolicy: response.headers.get("X-Digentra-Edge-Security-Policy")
       };
     }),
     runCheck("cloudflare-edge-host-allowlist-preview", async () => {
@@ -215,6 +222,11 @@ async function main() {
         upstreamRequest.headers.get("X-Digentra-Edge-Release-Channel") ===
           env.EDGE_RELEASE_CHANNEL,
         "upstream request should include release channel provenance."
+      );
+      assert(
+        upstreamRequest.headers.get("X-Digentra-Edge-Security-Policy") ===
+          env.EDGE_SECURITY_POLICY_ID,
+        "upstream request should include security policy provenance."
       );
 
       return {

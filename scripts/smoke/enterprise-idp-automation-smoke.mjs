@@ -126,7 +126,7 @@ async function main() {
         body: webhookBody,
         headers: {
           "x-digentra-idp-timestamp": new Date().toISOString(),
-          "x-digentra-idp-signature": "sha256=deadbeef"
+          "x-digentra-idp-signature": `sha256=${"0".repeat(64)}`
         },
         requestPrefix: "idp_automation_smoke"
       }

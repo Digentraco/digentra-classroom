@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { enterpriseSnapshot } from "./mockEnterpriseData";
-import { buildEnterpriseSsoCallbackState } from "./enterpriseSsoCallbackState";
+import {
+  buildEnterpriseSsoCallbackState,
+  sanitizeEnterpriseSsoCallbackUrl
+} from "./enterpriseSsoCallbackState";
 
 describe("enterprise SSO callback state", () => {
-  it("builds a complete callback state without exposing the opaque session id", () => {
+  it("keeps callback session parameters out of client runtime authority", () => {
     const state = buildEnterpriseSsoCallbackState(
       {
         request_id: "req_sso_callback",
@@ -15,12 +18,10 @@ describe("enterprise SSO callback state", () => {
     );
 
     expect(state).toMatchObject({
-      status: "complete",
-      title: "Production SSO Callback Complete",
+      status: "pending",
+      title: "Production SSO Callback Pending",
       requestId: "req_sso_callback",
       tenantId: "tenant_northview",
-      actorId: "teacher_001",
-      sessionId: "session_secret_123",
       accountSelection: {
         tenantId: "tenant_northview",
         tenantName: enterpriseSnapshot.tenant.name,
@@ -28,8 +29,11 @@ describe("enterprise SSO callback state", () => {
         source: "callback"
       }
     });
-    expect(state.message).toContain("Enterprise session stored");
+    expect(state).not.toHaveProperty("sessionId");
+    expect(state).not.toHaveProperty("actorId");
+    expect(state.message).toContain("Backend session exchange");
     expect(state.message).not.toContain("session_secret_123");
+    expect(state.message).not.toContain("teacher_001");
   });
 
   it("maps IdP callback errors to safe operator messages", () => {
@@ -100,10 +104,42 @@ describe("enterprise SSO callback state", () => {
       status: "failed",
       title: "Production SSO Access Review Required"
     });
+    expect(state).not.toHaveProperty("actorId");
     expect(state.message).toBe(
       "This account needs an administrator access review before a tenant session can continue."
     );
     expect(state.message).not.toContain("group claim");
     expect(state.recoveryMessage).not.toContain("raw provider");
+  });
+
+  it("keeps only allow-listed callback history parameters", () => {
+    const scrubbedUrl = sanitizeEnterpriseSsoCallbackUrl(
+      "https://app.digentra.example/sso-callback?requestId=req_safe&tenantId=tenant_northview&actor_id=raw_actor_claim&userId=raw_user_claim&code=raw_authorization_code&id_token=raw_id_token&access_token=raw_access_token&refreshToken=raw_refresh_token&client_secret=raw_client_secret&session_token=raw_session_token&redirect_uri=https%3A%2F%2Fevil.example%2Fcallback%3Ftoken%3Draw_nested_token&login_hint=teacher@example.edu&custom_secret=raw_unknown_secret&error=raw_error_token#error_description=raw_fragment_error&access_token=raw_fragment_token&state=raw_fragment_state"
+    );
+
+    expect(scrubbedUrl).toBe(
+      "/sso-callback?request_id=req_safe&tenant_id=tenant_northview"
+    );
+    expect(scrubbedUrl).not.toContain("raw_authorization_code");
+    expect(scrubbedUrl).not.toContain("raw_id_token");
+    expect(scrubbedUrl).not.toContain("raw_access_token");
+    expect(scrubbedUrl).not.toContain("raw_refresh_token");
+    expect(scrubbedUrl).not.toContain("raw_client_secret");
+    expect(scrubbedUrl).not.toContain("raw_session_token");
+    expect(scrubbedUrl).not.toContain("raw_actor_claim");
+    expect(scrubbedUrl).not.toContain("raw_user_claim");
+    expect(scrubbedUrl).not.toContain("raw_nested_token");
+    expect(scrubbedUrl).not.toContain("raw_unknown_secret");
+    expect(scrubbedUrl).not.toContain("raw_error_token");
+    expect(scrubbedUrl).not.toContain("teacher@example.edu");
+    expect(scrubbedUrl).not.toContain("raw_fragment_token");
+    expect(scrubbedUrl).not.toContain("raw_fragment_error");
+    expect(scrubbedUrl).not.toContain("#");
+  });
+
+  it("falls back when callback history cleanup receives a non-HTTP URL", () => {
+    expect(
+      sanitizeEnterpriseSsoCallbackUrl("javascript:alert('raw_access_token')")
+    ).toBe("/sso-callback");
   });
 });

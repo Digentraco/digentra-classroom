@@ -1,10 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { enterpriseSnapshot } from "../../src/features/enterprise/mockEnterpriseData";
 import type {
   AuditAction,
   AuditLogEntry,
   EnterpriseSnapshot,
-  ImplementationChecklistItem
+  ImplementationChecklistItem,
+  UpdateImplementationChecklistItemInput
 } from "../../src/features/enterprise/types";
 import { EnterpriseRepositoryError } from "./enterpriseErrors";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
@@ -110,6 +111,10 @@ function workflowDependencies(stateRef: { state: EnterpriseStateFile }) {
 }
 
 describe("enterprise implementation checklist mutation", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   it("applies completion timestamps and audit metadata", () => {
     const item = checklistItem();
     const updated = applyImplementationChecklistItemUpdate({
@@ -278,5 +283,146 @@ describe("enterprise implementation checklist mutation", () => {
       action: "implementation.step.updated",
       entityId: "check_postgres"
     });
+  });
+
+  it("persists production implementation checklist updates through PostgreSQL authority without file mutation", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const baseSnapshot = snapshotFixture({
+      implementationChecklist: [
+        checklistItem({
+          id: "check_postgres",
+          status: "in_progress"
+        })
+      ]
+    });
+    const loadState = vi.fn(async (): Promise<EnterpriseStateFile> => {
+      throw new Error("Production implementation checklist update must not load JSON state.");
+    });
+    const updateState = vi.fn(
+      async (
+        _mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
+      ): Promise<EnterpriseStateFile> => {
+        throw new Error("Production implementation checklist update must not mutate JSON state.");
+      }
+    );
+    const persistImplementationChecklistUpdateToPostgres = vi.fn(
+      async ({
+        auditLog,
+        snapshot
+      }: {
+        auditLog: AuditLogEntry[];
+        snapshot: EnterpriseSnapshot;
+      }): Promise<EnterpriseSnapshot> => {
+        expect(auditLog).toEqual([
+          expect.objectContaining({
+            action: "implementation.step.updated",
+            entityId: "check_postgres",
+            metadata: expect.objectContaining({
+              status: "completed"
+            })
+          })
+        ]);
+        expect(snapshot.implementationChecklist).toEqual([
+          expect.objectContaining({
+            id: "check_postgres",
+            status: "completed"
+          })
+        ]);
+        return snapshot;
+      }
+    );
+
+    const snapshot = await runImplementationChecklistItemUpdateWorkflow({
+      actor,
+      baseSnapshot,
+      dependencies: {
+        ...workflowDependencies({ state: stateFile(snapshotFixture()) }),
+        loadState,
+        persistImplementationChecklistUpdateToPostgres,
+        updateState
+      },
+      request: {
+        id: "check_postgres",
+        status: "completed"
+      }
+    });
+
+    expect(snapshot.implementationChecklist[0]).toMatchObject({
+      id: "check_postgres",
+      status: "completed"
+    });
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(persistImplementationChecklistUpdateToPostgres).toHaveBeenCalledTimes(1);
+  });
+
+  it("requires PostgreSQL authority before production implementation checklist state access", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const loadState = vi.fn(async (): Promise<EnterpriseStateFile> => {
+      throw new Error("Production implementation checklist update must not load JSON state.");
+    });
+    const updateState = vi.fn(
+      async (
+        _mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
+      ): Promise<EnterpriseStateFile> => {
+        throw new Error("Production implementation checklist update must not mutate JSON state.");
+      }
+    );
+
+    await expect(runImplementationChecklistItemUpdateWorkflow({
+      actor,
+      dependencies: {
+        ...workflowDependencies({ state: stateFile(snapshotFixture()) }),
+        loadState,
+        updateState
+      },
+      request: {
+        id: "check_unit",
+        status: "completed"
+      }
+    })).rejects.toMatchObject({
+      message:
+        "PostgreSQL-authoritative implementation checklist update requires a PostgreSQL-backed base snapshot and persistence dependency.",
+      status: 503
+    });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+  });
+
+  it("rejects malformed implementation checklist input before state access", async () => {
+    const stateRef = { state: stateFile(snapshotFixture()) };
+    const loadState = vi.fn(async (): Promise<EnterpriseStateFile> => {
+      throw new Error("loadState should not run for invalid implementation checklist input");
+    });
+    const updateState = vi.fn(
+      async (
+        _mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
+      ): Promise<EnterpriseStateFile> => {
+        throw new Error("updateState should not run for invalid implementation checklist input");
+      }
+    );
+
+    await expect(runImplementationChecklistItemUpdateWorkflow({
+      actor,
+      dependencies: {
+        ...workflowDependencies(stateRef),
+        loadState,
+        updateState
+      },
+      request: {
+        id: "check_unit",
+        status: "paused"
+      } as unknown as UpdateImplementationChecklistItemInput
+    })).rejects.toMatchObject({
+      status: 400
+    });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
   });
 });

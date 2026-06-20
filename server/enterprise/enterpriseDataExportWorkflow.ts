@@ -7,6 +7,11 @@ import type {
   EnterpriseSnapshot
 } from "../../src/features/enterprise/types";
 import { EnterpriseRepositoryError } from "./enterpriseErrors";
+import { validateCreateDataExportRequestInput } from "./enterpriseDataGovernanceValidation";
+import {
+  isEnterpriseProductionRuntime,
+  shouldUsePostgresEnterpriseState
+} from "./enterpriseRuntimeBackend";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
 
 export interface DataExportWorkflowActor {
@@ -27,6 +32,10 @@ export interface DataExportWorkflowDependencies<Actor extends DataExportWorkflow
   dataExportIdSeed?: () => string;
   loadState: () => Promise<EnterpriseStateFile>;
   now?: () => string;
+  persistDataExportRequestToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
   recordCountForDataExport: (
     snapshot: EnterpriseSnapshot,
     input: CreateDataExportRequestInput
@@ -96,30 +105,114 @@ export function dataExportRequestedAuditMetadata(
   };
 }
 
+function shouldUsePostgresAuthoritativeDataExportPersistence(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+function assertDataExportPersistenceAuthority(input: {
+  baseSnapshot?: EnterpriseSnapshot;
+  persistDataExportRequestToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
+}): boolean {
+  if (!shouldUsePostgresAuthoritativeDataExportPersistence()) {
+    return false;
+  }
+
+  if (!input.baseSnapshot || !input.persistDataExportRequestToPostgres) {
+    throw new EnterpriseRepositoryError(
+      503,
+      "PostgreSQL-authoritative data export persistence requires a PostgreSQL-backed base snapshot and persistence dependency."
+    );
+  }
+
+  return true;
+}
+
 export async function runDataExportRequestWorkflow<Actor extends DataExportWorkflowActor>(input: {
   actor: Actor;
   baseSnapshot?: EnterpriseSnapshot;
   dependencies: DataExportWorkflowDependencies<Actor>;
   request: CreateDataExportRequestInput;
 }): Promise<EnterpriseSnapshot> {
-  const currentState = await input.dependencies.loadState();
-  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  const request = validateCreateDataExportRequestInput(input.request);
+  const usePostgresAuthoritativePersistence = assertDataExportPersistenceAuthority({
+    baseSnapshot: input.baseSnapshot,
+    persistDataExportRequestToPostgres:
+      input.dependencies.persistDataExportRequestToPostgres
+  });
+  const currentState = usePostgresAuthoritativePersistence
+    ? undefined
+    : await input.dependencies.loadState();
+  const baselineSnapshot = input.baseSnapshot ?? currentState!.snapshot;
+  input.dependencies.assertTenantScoped(input.actor, baselineSnapshot.tenant.id);
   assertDataExportScopeAllowed({
     actor: input.actor,
     assertTenantScoped: input.dependencies.assertTenantScoped,
-    request: input.request,
+    request,
     snapshot: baselineSnapshot
   });
 
   const createdAt = input.dependencies.now?.() ?? new Date().toISOString();
   const idSeed =
     input.dependencies.dataExportIdSeed?.() ?? `${Date.now()}_${randomUUID().slice(0, 8)}`;
+
+  if (usePostgresAuthoritativePersistence) {
+    const dataExport = buildCompletedDataExport({
+      actor: input.actor,
+      createdAt,
+      idSeed,
+      recordCount: input.dependencies.recordCountForDataExport(
+        baselineSnapshot,
+        request
+      ),
+      request
+    });
+    const auditEntries = [
+      input.dependencies.createAuditLogEntry(
+        input.actor,
+        "data.export.completed",
+        "data_export",
+        dataExport.id,
+        dataExportCompletedAuditMetadata(dataExport)
+      ),
+      input.dependencies.createAuditLogEntry(
+        input.actor,
+        "data.export.requested",
+        "data_export",
+        dataExport.id,
+        dataExportRequestedAuditMetadata(dataExport)
+      )
+    ];
+    const persistedSnapshot =
+      await input.dependencies.persistDataExportRequestToPostgres!({
+        auditLog: auditEntries,
+        snapshot: {
+          ...baselineSnapshot,
+          dataExports: [dataExport, ...baselineSnapshot.dataExports]
+        }
+      });
+    const persistedExport = persistedSnapshot.dataExports.find(
+      (item) => item.id === dataExport.id
+    );
+
+    if (!persistedExport) {
+      throw new EnterpriseRepositoryError(500, "Data export request was not persisted.");
+    }
+
+    input.dependencies.assertTenantScoped(input.actor, persistedExport.tenantId);
+
+    return persistedSnapshot;
+  }
+
   const state = await input.dependencies.updateState((stateToUpdate) => {
     const liveSnapshot = input.baseSnapshot ?? stateToUpdate.snapshot;
+    input.dependencies.assertTenantScoped(input.actor, liveSnapshot.tenant.id);
     assertDataExportScopeAllowed({
       actor: input.actor,
       assertTenantScoped: input.dependencies.assertTenantScoped,
-      request: input.request,
+      request,
       snapshot: liveSnapshot
     });
 
@@ -129,9 +222,9 @@ export async function runDataExportRequestWorkflow<Actor extends DataExportWorkf
       idSeed,
       recordCount: input.dependencies.recordCountForDataExport(
         liveSnapshot,
-        input.request
+        request
       ),
-      request: input.request
+      request
     });
 
     return applyDataExportStatePatch({
@@ -175,7 +268,7 @@ function assertDataExportScopeAllowed<Actor extends DataExportWorkflowActor>(inp
       throw new EnterpriseRepositoryError(404, "Student was not found.");
     }
 
-    input.assertTenantScoped(input.actor, student.tenantId);
+    input.assertTenantScoped(input.actor, student.tenantId ?? input.snapshot.tenant.id);
   }
 
   if (input.request.organizationUnitId) {
@@ -187,6 +280,6 @@ function assertDataExportScopeAllowed<Actor extends DataExportWorkflowActor>(inp
       throw new EnterpriseRepositoryError(404, "Organization unit was not found.");
     }
 
-    input.assertTenantScoped(input.actor, unit.tenantId);
+    input.assertTenantScoped(input.actor, unit.tenantId ?? input.snapshot.tenant.id);
   }
 }

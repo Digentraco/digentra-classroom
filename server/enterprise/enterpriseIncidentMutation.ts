@@ -19,10 +19,18 @@ import {
 } from "./enterpriseIncidentReadModel";
 import { buildIncidentRunbookSteps } from "./enterpriseIncidentRunbook";
 import {
+  validateCreateEnterpriseIncidentInput,
+  validateUpdateEnterpriseIncidentInput
+} from "./enterpriseIncidentValidation";
+import {
   buildIncidentWorkOrder,
   incidentNotificationSeverity,
   incidentOwnerRole
 } from "./enterpriseLaunchWorkOrderFactory";
+import {
+  isEnterpriseProductionRuntime,
+  shouldUsePostgresEnterpriseState
+} from "./enterpriseRuntimeBackend";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
 
 export interface EnterpriseIncidentMutationActor {
@@ -80,9 +88,46 @@ export interface EnterpriseIncidentWorkflowDependencies<
     metadata?: AuditLogEntry["metadata"]
   ) => AuditLogEntry;
   loadState: () => Promise<EnterpriseStateFile>;
+  persistEnterpriseIncidentMutationToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
   updateState: (
     mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
   ) => Promise<EnterpriseStateFile>;
+}
+
+function shouldUsePostgresAuthoritativeEnterpriseIncidentPersistence(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+function assertEnterpriseIncidentPersistenceAuthority(input: {
+  baseSnapshot?: EnterpriseSnapshot;
+  operation: "create" | "update";
+  persistEnterpriseIncidentMutationToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
+}): boolean {
+  if (!shouldUsePostgresAuthoritativeEnterpriseIncidentPersistence()) {
+    return false;
+  }
+
+  if (!input.baseSnapshot) {
+    throw new EnterpriseRepositoryError(
+      503,
+      `PostgreSQL-authoritative enterprise incident ${input.operation} requires a PostgreSQL-backed base snapshot.`
+    );
+  }
+
+  if (!input.persistEnterpriseIncidentMutationToPostgres) {
+    throw new EnterpriseRepositoryError(
+      503,
+      `PostgreSQL-authoritative enterprise incident persistence is required before incident ${input.operation} in production.`
+    );
+  }
+
+  return true;
 }
 
 export interface BuildEnterpriseIncidentCreationArtifactsInput {
@@ -385,23 +430,80 @@ export async function runEnterpriseIncidentCreationWorkflow<
   dependencies: EnterpriseIncidentWorkflowDependencies<Actor>;
   request: CreateEnterpriseIncidentInput;
 }): Promise<EnterpriseIncidentMutationResult> {
-  const currentState = await input.dependencies.loadState();
-  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  const request = validateCreateEnterpriseIncidentInput(input.request);
+  const usePostgresAuthoritativePersistence =
+    assertEnterpriseIncidentPersistenceAuthority({
+      baseSnapshot: input.baseSnapshot,
+      operation: "create",
+      persistEnterpriseIncidentMutationToPostgres:
+        input.dependencies.persistEnterpriseIncidentMutationToPostgres
+    });
+  const currentState = usePostgresAuthoritativePersistence
+    ? undefined
+    : await input.dependencies.loadState();
+  const baselineSnapshot = input.baseSnapshot ?? currentState!.snapshot;
   input.dependencies.assertTenantScoped(input.actor, baselineSnapshot.tenant.id);
 
   const now = new Date().toISOString();
   const owner = resolveEnterpriseIncidentOwner({
     actor: input.actor,
-    ownerUserId: input.request.ownerUserId,
+    ownerUserId: request.ownerUserId,
     teachers: baselineSnapshot.teachers
   });
   const { incident, notification, workOrder } = buildEnterpriseIncidentCreationArtifacts({
     actor: input.actor,
-    input: input.request,
+    input: request,
     now,
     owner,
     snapshot: baselineSnapshot
   });
+
+  if (usePostgresAuthoritativePersistence) {
+    const snapshot = applyEnterpriseIncidentCreationSnapshotPatch({
+      incident,
+      notification,
+      snapshot: baselineSnapshot,
+      workOrder
+    });
+    const auditLog = [
+      ...(workOrder
+        ? [
+            input.dependencies.createAuditLogEntry(
+              input.actor,
+              "incident.work_order.created",
+              "launch_work_order",
+              workOrder.id,
+              enterpriseIncidentWorkOrderCreatedAuditMetadata(incident)
+            )
+          ]
+        : []),
+      input.dependencies.createAuditLogEntry(
+        input.actor,
+        "incident.created",
+        "enterprise_incident",
+        incident.id,
+        enterpriseIncidentCreatedAuditMetadata({ incident, workOrder })
+      )
+    ];
+    const persistedSnapshot =
+      await input.dependencies.persistEnterpriseIncidentMutationToPostgres!({
+        auditLog,
+        snapshot
+      });
+    const nextIncident =
+      persistedSnapshot.enterpriseIncidents.find((item) => item.id === incident.id) ??
+      incident;
+
+    return {
+      snapshot: persistedSnapshot,
+      incident: nextIncident,
+      queue: buildEnterpriseIncidentQueueSummary(persistedSnapshot),
+      workOrder: workOrder
+        ? persistedSnapshot.launchWorkOrders.find((item) => item.id === workOrder.id) ??
+          workOrder
+        : undefined
+    };
+  }
 
   const state = await input.dependencies.updateState((stateToUpdate) => {
     const liveSnapshot = input.baseSnapshot ?? stateToUpdate.snapshot;
@@ -456,10 +558,20 @@ export async function runEnterpriseIncidentUpdateWorkflow<
   dependencies: EnterpriseIncidentWorkflowDependencies<Actor>;
   request: UpdateEnterpriseIncidentInput;
 }): Promise<EnterpriseIncidentMutationResult> {
-  const currentState = await input.dependencies.loadState();
-  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  const request = validateUpdateEnterpriseIncidentInput(input.request);
+  const usePostgresAuthoritativePersistence =
+    assertEnterpriseIncidentPersistenceAuthority({
+      baseSnapshot: input.baseSnapshot,
+      operation: "update",
+      persistEnterpriseIncidentMutationToPostgres:
+        input.dependencies.persistEnterpriseIncidentMutationToPostgres
+    });
+  const currentState = usePostgresAuthoritativePersistence
+    ? undefined
+    : await input.dependencies.loadState();
+  const baselineSnapshot = input.baseSnapshot ?? currentState!.snapshot;
   const incident = baselineSnapshot.enterpriseIncidents.find(
-    (item) => item.id === input.request.id
+    (item) => item.id === request.id
   );
 
   if (!incident) {
@@ -471,7 +583,7 @@ export async function runEnterpriseIncidentUpdateWorkflow<
   const now = new Date().toISOString();
   const owner = resolveEnterpriseIncidentOwner({
     actor: input.actor,
-    ownerUserId: input.request.ownerUserId,
+    ownerUserId: request.ownerUserId,
     teachers: baselineSnapshot.teachers
   });
   const {
@@ -480,10 +592,59 @@ export async function runEnterpriseIncidentUpdateWorkflow<
   } = buildUpdatedEnterpriseIncident({
     actor: input.actor,
     incident,
-    input: input.request,
+    input: request,
     now,
     owner
   });
+
+  if (usePostgresAuthoritativePersistence) {
+    const snapshot = applyEnterpriseIncidentSnapshotPatch({
+      incidentId: request.id,
+      nextIncident,
+      now,
+      previousIncident: incident,
+      snapshot: baselineSnapshot
+    });
+    const auditLog = [
+      ...(runbookStepUpdated
+        ? [
+            input.dependencies.createAuditLogEntry(
+              input.actor,
+              "incident.runbook_step.updated",
+              "enterprise_incident",
+              request.id,
+              enterpriseIncidentRunbookAuditMetadata(request)
+            )
+          ]
+        : []),
+      input.dependencies.createAuditLogEntry(
+        input.actor,
+        "incident.updated",
+        "enterprise_incident",
+        request.id,
+        enterpriseIncidentUpdateAuditMetadata(nextIncident)
+      )
+    ];
+    const persistedSnapshot =
+      await input.dependencies.persistEnterpriseIncidentMutationToPostgres!({
+        auditLog,
+        snapshot
+      });
+    const savedIncident =
+      persistedSnapshot.enterpriseIncidents.find((item) => item.id === request.id) ??
+      nextIncident;
+
+    return {
+      snapshot: persistedSnapshot,
+      incident: savedIncident,
+      queue: buildEnterpriseIncidentQueueSummary(persistedSnapshot),
+      workOrder: savedIncident.workOrderId
+        ? persistedSnapshot.launchWorkOrders.find(
+            (item) => item.id === savedIncident.workOrderId
+          )
+        : undefined
+    };
+  }
 
   const state = await input.dependencies.updateState((stateToUpdate) => {
     const liveSnapshot = input.baseSnapshot ?? stateToUpdate.snapshot;
@@ -491,7 +652,7 @@ export async function runEnterpriseIncidentUpdateWorkflow<
     return {
       ...stateToUpdate,
       snapshot: applyEnterpriseIncidentSnapshotPatch({
-        incidentId: input.request.id,
+        incidentId: request.id,
         nextIncident,
         now,
         previousIncident: incident,
@@ -504,8 +665,8 @@ export async function runEnterpriseIncidentUpdateWorkflow<
                 input.actor,
                 "incident.runbook_step.updated",
                 "enterprise_incident",
-                input.request.id,
-                enterpriseIncidentRunbookAuditMetadata(input.request)
+                request.id,
+                enterpriseIncidentRunbookAuditMetadata(request)
               )
             ]
           : []),
@@ -513,7 +674,7 @@ export async function runEnterpriseIncidentUpdateWorkflow<
           input.actor,
           "incident.updated",
           "enterprise_incident",
-          input.request.id,
+          request.id,
           enterpriseIncidentUpdateAuditMetadata(nextIncident)
         ),
         ...stateToUpdate.auditLog
@@ -521,7 +682,7 @@ export async function runEnterpriseIncidentUpdateWorkflow<
     };
   });
   const savedIncident =
-    state.snapshot.enterpriseIncidents.find((item) => item.id === input.request.id) ?? nextIncident;
+    state.snapshot.enterpriseIncidents.find((item) => item.id === request.id) ?? nextIncident;
 
   return {
     snapshot: state.snapshot,

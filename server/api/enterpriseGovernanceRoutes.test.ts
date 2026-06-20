@@ -2,6 +2,7 @@ import type { Express, Request, Response } from "express";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createOrganizationUnit,
+  evaluateSsoClaims,
   getEnterpriseSnapshot,
   hardenEnterprisePolicyReadiness,
   updateLaunchOperationsPolicy,
@@ -124,14 +125,42 @@ describe("enterprise governance routes", () => {
     tenantId: "tenant_northview"
   };
 
+  function idpJobWithSecretMaterial() {
+    return {
+      adapter: "okta_scim",
+      deprovisionMissingUsers: true,
+      enabled: true,
+      frequency: "daily",
+      id: "idp_job_secret_governance",
+      mode: "apply",
+      providerName: "Okta",
+      sampleUsers: [],
+      status: "scheduled",
+      tenantId: "tenant_northview",
+      updatedAt: "2026-06-19T12:00:00.000Z",
+      webhookEnabled: true,
+      webhookSecret: "raw-governance-webhook-secret",
+      webhookSecretConfigured: true,
+      webhookSecretHash: "sha256:raw-governance-webhook-secret",
+      webhookSecretPreview: "raw-...cret"
+    };
+  }
+
+  function snapshotWithIdpSecretMaterial() {
+    return {
+      ...snapshot,
+      idpDirectorySyncJobs: [idpJobWithSecretMaterial()]
+    };
+  }
+
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(getEnterpriseSnapshot).mockResolvedValue(snapshot as never);
     vi.mocked(getEnterpriseActorWithPermission).mockReturnValue(actor as never);
   });
 
-  it("passes the authoritative route snapshot into workspace mode updates", async () => {
-    vi.mocked(updateWorkspaceMode).mockResolvedValue(snapshot as never);
+  it("passes the authoritative route snapshot into workspace mode updates and redacts response snapshots", async () => {
+    vi.mocked(updateWorkspaceMode).mockResolvedValue(snapshotWithIdpSecretMaterial() as never);
     const handler = createRegisteredPostHandler("/api/enterprise/workspace-mode");
     const request = createMockRequest({ mode: "school" });
     const { json, response } = createMockResponse(request);
@@ -139,10 +168,18 @@ describe("enterprise governance routes", () => {
     await handler(request, response);
 
     expect(updateWorkspaceMode).toHaveBeenCalledWith("school", actor, snapshot);
-    expect(json).toHaveBeenCalledWith({
-      success: true,
-      snapshot
+    const payload = json.mock.calls[0]?.[0] as {
+      snapshot: { idpDirectorySyncJobs: Record<string, unknown>[] };
+    };
+    expect(payload.snapshot.idpDirectorySyncJobs[0]).toMatchObject({
+      id: "idp_job_secret_governance",
+      webhookSecretConfigured: true
     });
+    expect(payload.snapshot.idpDirectorySyncJobs[0]).not.toHaveProperty("webhookSecret");
+    expect(payload.snapshot.idpDirectorySyncJobs[0]).not.toHaveProperty("webhookSecretHash");
+    expect(payload.snapshot.idpDirectorySyncJobs[0]).not.toHaveProperty("webhookSecretPreview");
+    expect(JSON.stringify(payload)).not.toContain("raw-governance-webhook-secret");
+    expect(JSON.stringify(payload)).not.toContain("sha256:raw-governance-webhook-secret");
   });
 
   it("passes the authoritative route snapshot into SSO and security policy updates", async () => {
@@ -303,7 +340,7 @@ describe("enterprise governance routes", () => {
   it("passes the authoritative route snapshot into launch policy and readiness hardening", async () => {
     vi.mocked(updateLaunchOperationsPolicy).mockResolvedValue(snapshot as never);
     vi.mocked(hardenEnterprisePolicyReadiness).mockResolvedValue({
-      snapshot
+      snapshot: snapshotWithIdpSecretMaterial()
     } as never);
 
     const policyHandler = createRegisteredPatchHandler("/api/enterprise/launch-operations-policy");
@@ -322,7 +359,9 @@ describe("enterprise governance routes", () => {
     const hardeningRequest = createMockRequest({
       note: "Policy readiness verified."
     });
-    await hardeningHandler(hardeningRequest, createMockResponse(hardeningRequest).response);
+    const { json: hardeningJson, response: hardeningResponse } =
+      createMockResponse(hardeningRequest);
+    await hardeningHandler(hardeningRequest, hardeningResponse);
 
     expect(updateLaunchOperationsPolicy).toHaveBeenCalledWith(
       {
@@ -342,5 +381,65 @@ describe("enterprise governance routes", () => {
       actor,
       snapshot
     );
+    const hardeningPayload = hardeningJson.mock.calls[0]?.[0] as {
+      result: { snapshot: { idpDirectorySyncJobs: Record<string, unknown>[] } };
+    };
+    expect(hardeningPayload.result.snapshot.idpDirectorySyncJobs[0]).toMatchObject({
+      id: "idp_job_secret_governance",
+      webhookSecretConfigured: true
+    });
+    expect(hardeningPayload.result.snapshot.idpDirectorySyncJobs[0]).not.toHaveProperty(
+      "webhookSecret"
+    );
+    expect(hardeningPayload.result.snapshot.idpDirectorySyncJobs[0]).not.toHaveProperty(
+      "webhookSecretHash"
+    );
+    expect(hardeningPayload.result.snapshot.idpDirectorySyncJobs[0]).not.toHaveProperty(
+      "webhookSecretPreview"
+    );
+    expect(JSON.stringify(hardeningPayload)).not.toContain("raw-governance-webhook-secret");
+  });
+
+  it("redacts raw normalized claims from SSO claim evaluation responses", async () => {
+    vi.mocked(evaluateSsoClaims).mockResolvedValue({
+      allowed: true,
+      assignedRoles: ["teacher"],
+      email: "teacher@school.edu",
+      matchedMappingIds: ["sso_map_teacher"],
+      normalizedClaims: {
+        group: "raw_secret_group",
+        id_token: "raw_secret_id_token"
+      },
+      tenantId: "tenant_northview"
+    } as never);
+    const handler = createRegisteredPostHandler("/api/enterprise/security/sso-claims/evaluate");
+    const request = createMockRequest({
+      claims: {
+        group: "raw_secret_group",
+        id_token: "raw_secret_id_token"
+      },
+      email: "teacher@school.edu"
+    });
+    const { json, response } = createMockResponse(request);
+
+    await handler(request, response);
+
+    expect(evaluateSsoClaims).toHaveBeenCalledWith(
+      {
+        claims: {
+          group: "raw_secret_group",
+          id_token: "raw_secret_id_token"
+        },
+        email: "teacher@school.edu"
+      },
+      actor,
+      snapshot
+    );
+    const payload = json.mock.calls[0]?.[0] as {
+      evaluation: { normalizedClaims: Record<string, unknown> };
+    };
+    expect(payload.evaluation.normalizedClaims).toEqual({});
+    expect(JSON.stringify(payload)).not.toContain("raw_secret_group");
+    expect(JSON.stringify(payload)).not.toContain("raw_secret_id_token");
   });
 });

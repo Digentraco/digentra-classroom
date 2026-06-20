@@ -14,6 +14,7 @@ import {
 } from "./stateFileBackup";
 import { withFileLock } from "./stateFileLock";
 import {
+  isEnterpriseProductionRuntime,
   resolveEnterpriseStateBackend,
   type EnterpriseRuntimeEnvironment
 } from "./enterpriseRuntimeBackend";
@@ -69,6 +70,30 @@ export function createEnterpriseStateStore({
 
   function assertFileStateBackendAllowed(): void {
     resolveEnterpriseStateBackend(undefined, environment);
+  }
+
+  function assertFileStateMutationAllowed(): void {
+    const backend = resolveEnterpriseStateBackend(undefined, environment);
+
+    if (backend === "postgres" && isEnterpriseProductionRuntime(environment)) {
+      throw new EnterpriseRepositoryError(
+        503,
+        "File-backed enterprise mutations are disabled when PostgreSQL is the production authority. Use PostgreSQL-authoritative write paths or an explicit import pipeline."
+      );
+    }
+  }
+
+  function isAutomaticFileStateRecoveryAllowed(): boolean {
+    return !isEnterpriseProductionRuntime(environment);
+  }
+
+  function fileStateRecoveryDisabledError(error: unknown): EnterpriseRepositoryError {
+    return new EnterpriseRepositoryError(
+      503,
+      `Automatic file-backed enterprise state bootstrap/recovery is disabled in enterprise production. Use PostgreSQL authority, an explicit import pipeline, or a reviewed restore workflow. Read failure: ${
+        error instanceof Error ? error.message : "unknown read failure"
+      }`
+    );
   }
 
   async function persistStateUnlocked(
@@ -162,6 +187,10 @@ export function createEnterpriseStateStore({
       return clone(normalizedState);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+        if (!isAutomaticFileStateRecoveryAllowed()) {
+          throw fileStateRecoveryDisabledError(error);
+        }
+
         const initialState = createInitialState();
         await persistState(initialState);
         return clone(initialState);
@@ -169,6 +198,10 @@ export function createEnterpriseStateStore({
 
       if (error instanceof EnterpriseRepositoryError || error instanceof AuditIntegrityError) {
         throw asReadError(error);
+      }
+
+      if (!isAutomaticFileStateRecoveryAllowed()) {
+        throw fileStateRecoveryDisabledError(error);
       }
 
       const recoveredState = await recoverStateFromBackup(error);
@@ -185,6 +218,7 @@ export function createEnterpriseStateStore({
     mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
   ): Promise<EnterpriseStateFile> {
     assertFileStateBackendAllowed();
+    assertFileStateMutationAllowed();
 
     const operation = stateMutationQueue.then(async () => {
       return withFileLock(stateFilePath, async () => {

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { enterpriseSnapshot } from "../../src/features/enterprise/mockEnterpriseData";
 import type {
   AuditAction,
@@ -36,7 +36,24 @@ function session(overrides: Partial<EnterpriseSession> = {}): EnterpriseSession 
   };
 }
 
+function snapshotWithTenant(
+  snapshot: EnterpriseSnapshot,
+  tenantId: string
+): EnterpriseSnapshot {
+  return {
+    ...snapshot,
+    tenant: {
+      ...snapshot.tenant,
+      id: tenantId
+    }
+  };
+}
+
 describe("enterprise demo session", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   it("resolves active teacher subjects and builds session audit metadata", () => {
     const snapshot = clone(enterpriseSnapshot);
     const teacher = {
@@ -366,6 +383,367 @@ describe("enterprise demo session", () => {
       }
     })).rejects.toThrow("Only active staff can create a session.");
     expect(state.auditLog).toEqual([]);
+  });
+
+  it("rejects cross-tenant demo session base snapshots before state access", async () => {
+    const snapshot = clone(enterpriseSnapshot);
+    const teacher = {
+      ...snapshot.teachers[0],
+      status: "active" as const
+    };
+    const loadState = vi.fn(async () => {
+      throw new Error("Cross-tenant demo session must not load state.");
+    });
+    const updateState = vi.fn();
+    const createSessionRecord = vi.fn();
+    const createAuditLogEntry = vi.fn();
+
+    await expect(
+      runEnterpriseDemoSessionCreationWorkflow({
+        baseSnapshot: snapshotWithTenant(
+          {
+            ...snapshot,
+            sessions: [],
+            teachers: [teacher]
+          } as EnterpriseSnapshot,
+          "tenant_escape"
+        ),
+        context: {
+          tenantId: enterpriseSnapshot.tenant.id
+        },
+        dependencies: {
+          actorFromSessionSubject: vi.fn(),
+          createAuditLogEntry,
+          createSessionRecord,
+          isActiveStudentAccount: vi.fn(),
+          loadState,
+          recordBlockedSessionAttempt: vi.fn(),
+          sessionPolicyBlockReason: vi.fn(),
+          updateState
+        },
+        request: {
+          deviceName: "Managed Mac",
+          userId: teacher.id
+        }
+      })
+    ).rejects.toThrow("Demo session snapshot is not scoped to the request tenant.");
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(createSessionRecord).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
+  });
+
+  it("rejects cross-tenant demo session current state before session creation", async () => {
+    const snapshot = clone(enterpriseSnapshot);
+    const teacher = {
+      ...snapshot.teachers[0],
+      status: "active" as const
+    };
+    const state: EnterpriseStateFile = {
+      auditLog: [],
+      schemaVersion: 1,
+      snapshot: snapshotWithTenant(
+        {
+          ...snapshot,
+          sessions: [],
+          teachers: [teacher]
+        } as EnterpriseSnapshot,
+        "tenant_escape"
+      ),
+      updatedAt: "2026-06-15T00:00:00.000Z"
+    };
+    const updateState = vi.fn();
+    const createSessionRecord = vi.fn();
+    const createAuditLogEntry = vi.fn();
+
+    await expect(
+      runEnterpriseDemoSessionCreationWorkflow({
+        context: {
+          tenantId: enterpriseSnapshot.tenant.id
+        },
+        dependencies: {
+          actorFromSessionSubject: vi.fn(),
+          createAuditLogEntry,
+          createSessionRecord,
+          isActiveStudentAccount: vi.fn(),
+          loadState: async () => state,
+          recordBlockedSessionAttempt: vi.fn(),
+          sessionPolicyBlockReason: vi.fn(),
+          updateState
+        },
+        request: {
+          deviceName: "Managed Mac",
+          userId: teacher.id
+        }
+      })
+    ).rejects.toThrow("Demo session snapshot is not scoped to the request tenant.");
+
+    expect(updateState).not.toHaveBeenCalled();
+    expect(createSessionRecord).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
+    expect(state.auditLog).toEqual([]);
+  });
+
+  it("rejects cross-tenant demo session live snapshots before session creation", async () => {
+    const snapshot = clone(enterpriseSnapshot);
+    const teacher = {
+      ...snapshot.teachers[0],
+      status: "active" as const
+    };
+    let state: EnterpriseStateFile = {
+      auditLog: [],
+      schemaVersion: 1,
+      snapshot: {
+        ...snapshot,
+        sessions: [],
+        teachers: [teacher]
+      },
+      updatedAt: "2026-06-15T00:00:00.000Z"
+    };
+    const createSessionRecord = vi.fn();
+    const createAuditLogEntry = vi.fn();
+
+    await expect(
+      runEnterpriseDemoSessionCreationWorkflow({
+        context: {
+          tenantId: enterpriseSnapshot.tenant.id
+        },
+        dependencies: {
+          actorFromSessionSubject: vi.fn(),
+          createAuditLogEntry,
+          createSessionRecord,
+          isActiveStudentAccount: vi.fn(),
+          loadState: async () => state,
+          recordBlockedSessionAttempt: vi.fn(),
+          sessionPolicyBlockReason: vi.fn(),
+          updateState: async (mutator) => {
+            state = {
+              ...state,
+              snapshot: snapshotWithTenant(state.snapshot, "tenant_escape")
+            };
+            state = mutator(state);
+            return state;
+          }
+        },
+        request: {
+          deviceName: "Managed Mac",
+          userId: teacher.id
+        }
+      })
+    ).rejects.toThrow("Demo session snapshot is not scoped to the request tenant.");
+
+    expect(createSessionRecord).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
+    expect(state.auditLog).toEqual([]);
+  });
+
+  it("rejects cross-tenant demo session records before audit persistence", async () => {
+    const snapshot = clone(enterpriseSnapshot);
+    const teacher = {
+      ...snapshot.teachers[0],
+      status: "active" as const
+    };
+    let state: EnterpriseStateFile = {
+      auditLog: [],
+      schemaVersion: 1,
+      snapshot: {
+        ...snapshot,
+        sessions: [],
+        teachers: [teacher]
+      },
+      updatedAt: "2026-06-15T00:00:00.000Z"
+    };
+    const updateState = vi.fn(async (mutator) => {
+      state = mutator(state);
+      return state;
+    });
+    const createAuditLogEntry = vi.fn();
+
+    await expect(
+      runEnterpriseDemoSessionCreationWorkflow({
+        context: {
+          tenantId: enterpriseSnapshot.tenant.id
+        },
+        dependencies: {
+          actorFromSessionSubject: (_context, subject, sessionId) => ({
+            ...subject,
+            tenantId: _context.tenantId,
+            sessionId
+          }),
+          createAuditLogEntry,
+          createSessionRecord: (_context, subject, deviceName) =>
+            session({
+              deviceName,
+              id: "session_cross_tenant",
+              roles: subject.roles,
+              tenantId: "tenant_escape",
+              userEmail: subject.email,
+              userId: subject.id,
+              userName: subject.name
+            }),
+          isActiveStudentAccount: (account) => account.status === "active",
+          loadState: async () => state,
+          recordBlockedSessionAttempt: vi.fn(),
+          sessionPolicyBlockReason: vi.fn(),
+          updateState
+        },
+        request: {
+          deviceName: "Managed Mac",
+          userId: teacher.id
+        }
+      })
+    ).rejects.toThrow("Demo session record is not scoped to the request tenant.");
+
+    expect(updateState).toHaveBeenCalledTimes(1);
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
+    expect(state.auditLog).toEqual([]);
+  });
+
+  it("rejects cross-tenant demo session actors before audit persistence", async () => {
+    const snapshot = clone(enterpriseSnapshot);
+    const teacher = {
+      ...snapshot.teachers[0],
+      status: "active" as const
+    };
+    let state: EnterpriseStateFile = {
+      auditLog: [],
+      schemaVersion: 1,
+      snapshot: {
+        ...snapshot,
+        sessions: [],
+        teachers: [teacher]
+      },
+      updatedAt: "2026-06-15T00:00:00.000Z"
+    };
+    const updateState = vi.fn(async (mutator) => {
+      state = mutator(state);
+      return state;
+    });
+    const createAuditLogEntry = vi.fn();
+
+    await expect(
+      runEnterpriseDemoSessionCreationWorkflow({
+        context: {
+          tenantId: enterpriseSnapshot.tenant.id
+        },
+        dependencies: {
+          actorFromSessionSubject: (_context, subject, sessionId) => ({
+            ...subject,
+            tenantId: "tenant_escape",
+            sessionId
+          }),
+          createAuditLogEntry,
+          createSessionRecord: (_context, subject, deviceName) =>
+            session({
+              deviceName,
+              id: "session_actor_cross_tenant",
+              roles: subject.roles,
+              tenantId: _context.tenantId,
+              userEmail: subject.email,
+              userId: subject.id,
+              userName: subject.name
+            }),
+          isActiveStudentAccount: (account) => account.status === "active",
+          loadState: async () => state,
+          recordBlockedSessionAttempt: vi.fn(),
+          sessionPolicyBlockReason: vi.fn(),
+          updateState
+        },
+        request: {
+          deviceName: "Managed Mac",
+          userId: teacher.id
+        }
+      })
+    ).rejects.toThrow("Demo session actor is not scoped to the request tenant.");
+
+    expect(updateState).toHaveBeenCalledTimes(1);
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
+    expect(state.auditLog).toEqual([]);
+  });
+
+  it("rejects malformed demo session input before state access", async () => {
+    const loadState = vi.fn(async () => {
+      throw new Error("loadState should not run for invalid demo session input.");
+    });
+    const updateState = vi.fn();
+    const createAuditLogEntry = vi.fn();
+
+    await expect(
+      runEnterpriseDemoSessionCreationWorkflow({
+        context: {
+          tenantId: enterpriseSnapshot.tenant.id
+        },
+        dependencies: {
+          actorFromSessionSubject: vi.fn(),
+          createAuditLogEntry,
+          createSessionRecord: vi.fn(),
+          isActiveStudentAccount: vi.fn(),
+          loadState,
+          recordBlockedSessionAttempt: vi.fn(),
+          sessionPolicyBlockReason: vi.fn(),
+          updateState
+        },
+        request: {
+          deviceName: "Managed\u0000Mac",
+          tenantId: "tenant_escape",
+          userId: "../teacher_001"
+        } as never
+      })
+    ).rejects.toMatchObject({
+      status: 400,
+      message: expect.stringContaining("Enterprise demo session input is invalid")
+    });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
+  });
+
+  it("blocks enterprise production demo session creation before state access", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const loadState = vi.fn(async () => {
+      throw new Error("Enterprise production demo session creation must not load JSON state.");
+    });
+    const updateState = vi.fn(async () => {
+      throw new Error("Enterprise production demo session creation must not update JSON state.");
+    });
+    const createSessionRecord = vi.fn();
+    const createAuditLogEntry = vi.fn();
+    const recordBlockedSessionAttempt = vi.fn(async () => undefined);
+
+    await expect(
+      runEnterpriseDemoSessionCreationWorkflow({
+        context: {
+          tenantId: enterpriseSnapshot.tenant.id
+        },
+        dependencies: {
+          actorFromSessionSubject: vi.fn(),
+          createAuditLogEntry,
+          createSessionRecord,
+          isActiveStudentAccount: vi.fn(),
+          loadState,
+          recordBlockedSessionAttempt,
+          sessionPolicyBlockReason: vi.fn(),
+          updateState
+        },
+        request: {
+          deviceName: "Managed Mac",
+          userId: "teacher_001"
+        }
+      })
+    ).rejects.toMatchObject({
+      status: 403,
+      message: "Demo session creation is disabled."
+    });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(createSessionRecord).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
+    expect(recordBlockedSessionAttempt).not.toHaveBeenCalled();
   });
 
   it("blocks demo session creation in production and when demo generation is disabled", async () => {

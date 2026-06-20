@@ -16,6 +16,15 @@ import type {
   UpdateLaunchWorkOrderInput
 } from "../../src/features/enterprise/types";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
+import { EnterpriseRepositoryError } from "./enterpriseErrors";
+import {
+  validateHardenEnterpriseRenewalReadinessInput,
+  validateRenewalReadinessWorkflowNote
+} from "./enterpriseLaunchReadinessValidation";
+import {
+  isEnterpriseProductionRuntime,
+  shouldUsePostgresEnterpriseState
+} from "./enterpriseRuntimeBackend";
 
 export interface RenewalReadinessActor {
   id: string;
@@ -32,6 +41,7 @@ export interface RenewalReadinessActor {
 }
 
 export interface RenewalReadinessWorkflowDependencies {
+  assertTenantScoped: (actor: RenewalReadinessActor, tenantId?: string) => void;
   createEnterpriseReportExport: (
     input: { reportType: EnterpriseReportType; format: EnterpriseReportFormat },
     actor: RenewalReadinessActor,
@@ -125,6 +135,37 @@ function snapshotFromWorkflowResult(
   return "tenant" in result ? result as EnterpriseSnapshot : fallbackSnapshot;
 }
 
+function assertRenewalSnapshotTenantScoped(
+  dependencies: Pick<RenewalReadinessWorkflowDependencies, "assertTenantScoped">,
+  actor: RenewalReadinessActor,
+  snapshot: EnterpriseSnapshot
+): void {
+  dependencies.assertTenantScoped(actor, snapshot.tenant.id);
+}
+
+function shouldUsePostgresAuthoritativeRenewalReadinessHardening(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+function assertPostgresRenewalReadinessHardeningAuthority(input: {
+  baseSnapshot?: EnterpriseSnapshot;
+}): input is {
+  baseSnapshot: EnterpriseSnapshot;
+} {
+  if (!shouldUsePostgresAuthoritativeRenewalReadinessHardening()) {
+    return false;
+  }
+
+  if (!input.baseSnapshot) {
+    throw new EnterpriseRepositoryError(
+      503,
+      "PostgreSQL-authoritative renewal readiness hardening requires a PostgreSQL-backed base snapshot."
+    );
+  }
+
+  return true;
+}
+
 function mergeLaunchWorkOrderSnapshot(
   current: EnterpriseSnapshot,
   updated: EnterpriseSnapshot
@@ -176,30 +217,35 @@ export async function runRenewalReadinessWorkflow(input: {
   note: string;
   request: HardenEnterpriseRenewalReadinessInput;
 }): Promise<RenewalReadinessWorkflowResult> {
-  const currentState = await input.dependencies.loadState();
-  let workflowSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  const request = validateHardenEnterpriseRenewalReadinessInput(input.request);
+  const note = validateRenewalReadinessWorkflowNote(input.note);
+  let workflowSnapshot =
+    input.baseSnapshot ?? (await input.dependencies.loadState()).snapshot;
+  assertRenewalSnapshotTenantScoped(input.dependencies, input.actor, workflowSnapshot);
   const completedWorkOrderIds: string[] = [];
 
-  if (input.request.completeOpenWorkOrders !== false) {
+  if (request.completeOpenWorkOrders !== false) {
     const activeWorkOrders = workflowSnapshot.launchWorkOrders.filter(
       (workOrder) => workOrder.status !== "completed"
     );
 
     for (const workOrder of activeWorkOrders) {
+      const updatedSnapshot = snapshotFromWorkflowResult(
+        await input.dependencies.updateLaunchWorkOrder(
+          {
+            id: workOrder.id,
+            status: "completed",
+            note
+          },
+          input.actor,
+          workflowSnapshot
+        ),
+        workflowSnapshot
+      );
+      assertRenewalSnapshotTenantScoped(input.dependencies, input.actor, updatedSnapshot);
       workflowSnapshot = mergeLaunchWorkOrderSnapshot(
         workflowSnapshot,
-        snapshotFromWorkflowResult(
-          await input.dependencies.updateLaunchWorkOrder(
-            {
-              id: workOrder.id,
-              status: "completed",
-              note: input.note
-            },
-            input.actor,
-            workflowSnapshot
-          ),
-          workflowSnapshot
-        )
+        updatedSnapshot
       );
       completedWorkOrderIds.push(workOrder.id);
     }
@@ -211,33 +257,37 @@ export async function runRenewalReadinessWorkflow(input: {
   );
 
   if (renewalMilestone && renewalMilestone.status !== "completed") {
-    workflowSnapshot = mergeCustomerSuccessSnapshot(
-      workflowSnapshot,
-      snapshotFromWorkflowResult(
-        await input.dependencies.updateCustomerSuccessMilestone(
+    const updatedSnapshot = snapshotFromWorkflowResult(
+      await input.dependencies.updateCustomerSuccessMilestone(
           {
             id: renewalMilestone.id,
             status: "completed",
-            note: input.note
+            note
           },
-          input.actor,
-          workflowSnapshot
-        ),
+        input.actor,
         workflowSnapshot
-      )
+      ),
+      workflowSnapshot
+    );
+    assertRenewalSnapshotTenantScoped(input.dependencies, input.actor, updatedSnapshot);
+    workflowSnapshot = mergeCustomerSuccessSnapshot(
+      workflowSnapshot,
+      updatedSnapshot
     );
     completedMilestoneIds.push(renewalMilestone.id);
   }
 
+  const healthSnapshot = snapshotFromWorkflowResult(
+    await input.dependencies.reviewTenantHealth(input.actor, workflowSnapshot),
+    workflowSnapshot
+  );
+  assertRenewalSnapshotTenantScoped(input.dependencies, input.actor, healthSnapshot);
   workflowSnapshot = mergeTenantHealthSnapshot(
     workflowSnapshot,
-    snapshotFromWorkflowResult(
-      await input.dependencies.reviewTenantHealth(input.actor, workflowSnapshot),
-      workflowSnapshot
-    )
+    healthSnapshot
   );
 
-  const exportFormat = input.request.exportFormat ?? "json";
+  const exportFormat = request.exportFormat ?? "json";
   const reportExportIds: string[] = [];
 
   for (const reportType of renewalReportExportTypes()) {
@@ -250,6 +300,7 @@ export async function runRenewalReadinessWorkflow(input: {
       input.actor,
       workflowSnapshot
     );
+    assertRenewalSnapshotTenantScoped(input.dependencies, input.actor, nextSnapshot);
     const reportExportId = findNewReportExportId({
       beforeIds: beforeExportIds,
       reportType,
@@ -273,55 +324,74 @@ export async function runRenewalReadinessWorkflow(input: {
 
 export async function runEnterpriseRenewalReadinessHardeningWorkflow(input: {
   actor: RenewalReadinessActor;
+  baseAuditLog?: AuditLogEntry[];
   baseSnapshot?: EnterpriseSnapshot;
   dependencies: EnterpriseRenewalReadinessHardeningDependencies;
   request: HardenEnterpriseRenewalReadinessInput;
 }): Promise<HardenEnterpriseRenewalReadinessResult> {
+  const request = validateHardenEnterpriseRenewalReadinessInput(input.request);
+  const usePostgresAuthoritativePersistence =
+    assertPostgresRenewalReadinessHardeningAuthority(input);
   const note = renewalReadinessNote({
     actorName: input.actor.name,
-    note: input.request.note
+    note: request.note
   });
+  const authorizationSnapshot = usePostgresAuthoritativePersistence
+    ? input.baseSnapshot
+    : input.baseSnapshot ?? (await input.dependencies.loadState()).snapshot;
+  input.dependencies.assertTenantScoped(input.actor, authorizationSnapshot.tenant.id);
+  const adoptionRequest: HardenEnterpriseAdoptionReadinessInput = {
+    acknowledgeCriticalRisks: request.acknowledgeCriticalRisks,
+    acknowledgeWarnings: request.acknowledgeWarnings,
+    activateBilling: request.activateBilling,
+    completeTeacherEnablement: request.completeTeacherEnablement ?? true,
+    lmsIntegrationId: request.lmsIntegrationId,
+    note,
+    publishAssignments: request.publishAssignments ?? true,
+    syncAssignmentsToLms: request.syncAssignmentsToLms
+  };
   const adoptionReadiness = await input.dependencies.hardenEnterpriseAdoptionReadiness(
-    {
-      ...input.request,
-      note,
-      publishAssignments: input.request.publishAssignments ?? true,
-      completeTeacherEnablement: input.request.completeTeacherEnablement ?? true
-    },
+    adoptionRequest,
     input.actor,
-    input.baseSnapshot
+    authorizationSnapshot
   );
+  input.dependencies.assertTenantScoped(input.actor, adoptionReadiness.snapshot.tenant.id);
   const workflow = await runRenewalReadinessWorkflow({
     actor: input.actor,
     baseSnapshot: adoptionReadiness.snapshot,
     dependencies: input.dependencies,
     note,
-    request: input.request
+    request
   });
-  const finalState = {
-    ...await input.dependencies.loadState(),
-    snapshot: workflow.snapshot
-  };
+  input.dependencies.assertTenantScoped(input.actor, workflow.snapshot.tenant.id);
+  let finalAuditLog: AuditLogEntry[];
+  if (usePostgresAuthoritativePersistence) {
+    finalAuditLog = input.baseAuditLog ?? [];
+  } else {
+    const latestState = await input.dependencies.loadState();
+    input.dependencies.assertTenantScoped(input.actor, latestState.snapshot.tenant.id);
+    finalAuditLog = latestState.auditLog;
+  }
 
   return {
-    snapshot: finalState.snapshot,
+    snapshot: workflow.snapshot,
     completedMilestoneIds: workflow.completedMilestoneIds,
     completedWorkOrderIds: workflow.completedWorkOrderIds,
     reportExportIds: workflow.reportExportIds,
     adoptionReadiness,
     renewalEvidence: input.dependencies.buildEnterpriseRenewalEvidencePacket(
-      finalState.snapshot,
-      finalState.auditLog,
+      workflow.snapshot,
+      finalAuditLog,
       undefined,
       input.dependencies.buildEnterpriseRiskRegister
     ),
     procurementReadiness: input.dependencies.buildEnterpriseProcurementReadinessPacket(
-      finalState.snapshot,
-      finalState.auditLog
+      workflow.snapshot,
+      finalAuditLog
     ),
     trustEvidence: input.dependencies.buildEnterpriseTrustEvidencePacket(
-      finalState.snapshot,
-      finalState.auditLog
+      workflow.snapshot,
+      finalAuditLog
     )
   };
 }

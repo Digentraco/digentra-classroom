@@ -5,11 +5,21 @@ import type {
   EnterpriseSnapshot
 } from "../../src/features/enterprise/types";
 import { EnterpriseRepositoryError } from "./enterpriseErrors";
+import { validateEnterpriseSessionId } from "./enterpriseIdentityAccessValidation";
+import {
+  isEnterpriseProductionRuntime,
+  shouldUsePostgresEnterpriseState
+} from "./enterpriseRuntimeBackend";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
 
 export interface EnterpriseSessionRevocationActor {
   id: string;
   tenantId: string;
+}
+
+export interface EnterpriseSessionRevocationAuthoritativePersistenceInput {
+  auditLog: AuditLogEntry[];
+  snapshot: EnterpriseSnapshot;
 }
 
 export interface EnterpriseSessionRevocationWorkflowDependencies<
@@ -24,6 +34,9 @@ export interface EnterpriseSessionRevocationWorkflowDependencies<
     metadata?: AuditLogEntry["metadata"]
   ) => AuditLogEntry;
   loadState: () => Promise<EnterpriseStateFile>;
+  persistEnterpriseSessionRevocationToPostgres?: (
+    input: EnterpriseSessionRevocationAuthoritativePersistenceInput
+  ) => Promise<EnterpriseSnapshot>;
   updateState: (
     mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
   ) => Promise<EnterpriseStateFile>;
@@ -48,6 +61,50 @@ function assertEnterpriseSessionRevocable(session: EnterpriseSession): void {
   }
 }
 
+function assertEnterpriseSessionRevocationSnapshotTenantScoped<
+  Actor extends EnterpriseSessionRevocationActor
+>(
+  dependencies: Pick<
+    EnterpriseSessionRevocationWorkflowDependencies<Actor>,
+    "assertTenantScoped"
+  >,
+  actor: Actor,
+  snapshot: EnterpriseSnapshot
+): void {
+  dependencies.assertTenantScoped(actor, snapshot.tenant.id);
+}
+
+function shouldUsePostgresAuthoritativeSessionRevocationPersistence(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+function assertEnterpriseSessionRevocationPersistenceAuthority(input: {
+  baseSnapshot?: EnterpriseSnapshot;
+  persistEnterpriseSessionRevocationToPostgres?: (
+    input: EnterpriseSessionRevocationAuthoritativePersistenceInput
+  ) => Promise<EnterpriseSnapshot>;
+}): boolean {
+  if (!shouldUsePostgresAuthoritativeSessionRevocationPersistence()) {
+    return false;
+  }
+
+  if (!input.baseSnapshot) {
+    throw new EnterpriseRepositoryError(
+      503,
+      "PostgreSQL-authoritative session revocation requires a PostgreSQL-backed base snapshot."
+    );
+  }
+
+  if (!input.persistEnterpriseSessionRevocationToPostgres) {
+    throw new EnterpriseRepositoryError(
+      503,
+      "PostgreSQL-authoritative session revocation persistence is required before revoking enterprise sessions in production."
+    );
+  }
+
+  return true;
+}
+
 export function revokeEnterpriseSessionState(input: {
   revokedAt: string;
   session: EnterpriseSession;
@@ -68,6 +125,44 @@ export function sessionRevokedAuditMetadata(
   };
 }
 
+function buildEnterpriseSessionRevocationArtifacts<
+  Actor extends EnterpriseSessionRevocationActor
+>(input: {
+  actor: Actor;
+  dependencies: Pick<
+    EnterpriseSessionRevocationWorkflowDependencies<Actor>,
+    "createAuditLogEntry"
+  >;
+  session: EnterpriseSession;
+  sessionId: string;
+  snapshot: EnterpriseSnapshot;
+}): {
+  auditEntry: AuditLogEntry;
+  snapshot: EnterpriseSnapshot;
+} {
+  const revokedAt = new Date().toISOString();
+  const revokedSession = revokeEnterpriseSessionState({
+    revokedAt,
+    session: input.session
+  });
+
+  return {
+    auditEntry: input.dependencies.createAuditLogEntry(
+      input.actor,
+      "session.revoked",
+      "session",
+      input.sessionId,
+      sessionRevokedAuditMetadata(input.session)
+    ),
+    snapshot: {
+      ...input.snapshot,
+      sessions: input.snapshot.sessions.map((sessionToUpdate) =>
+        sessionToUpdate.id === input.sessionId ? revokedSession : sessionToUpdate
+      )
+    }
+  };
+}
+
 export async function runEnterpriseSessionRevocationWorkflow<
   Actor extends EnterpriseSessionRevocationActor
 >(input: {
@@ -76,12 +171,66 @@ export async function runEnterpriseSessionRevocationWorkflow<
   dependencies: EnterpriseSessionRevocationWorkflowDependencies<Actor>;
   sessionId: string;
 }): Promise<EnterpriseSnapshot> {
-  const currentState = await input.dependencies.loadState();
-  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
-  const session = findEnterpriseSessionOrThrow(baselineSnapshot, input.sessionId);
+  const sessionId = validateEnterpriseSessionId(input.sessionId);
+
+  if (input.baseSnapshot) {
+    assertEnterpriseSessionRevocationSnapshotTenantScoped(
+      input.dependencies,
+      input.actor,
+      input.baseSnapshot
+    );
+  }
+
+  const usePostgresAuthoritativePersistence =
+    assertEnterpriseSessionRevocationPersistenceAuthority({
+      baseSnapshot: input.baseSnapshot,
+      persistEnterpriseSessionRevocationToPostgres:
+        input.dependencies.persistEnterpriseSessionRevocationToPostgres
+    });
+  const currentState = usePostgresAuthoritativePersistence
+    ? undefined
+    : await input.dependencies.loadState();
+  const baselineSnapshot = input.baseSnapshot ?? currentState!.snapshot;
+  assertEnterpriseSessionRevocationSnapshotTenantScoped(
+    input.dependencies,
+    input.actor,
+    baselineSnapshot
+  );
+
+  const session = findEnterpriseSessionOrThrow(baselineSnapshot, sessionId);
 
   input.dependencies.assertTenantScoped(input.actor, session.tenantId);
   assertEnterpriseSessionRevocable(session);
+
+  if (usePostgresAuthoritativePersistence) {
+    const artifacts = buildEnterpriseSessionRevocationArtifacts({
+      actor: input.actor,
+      dependencies: input.dependencies,
+      session,
+      sessionId,
+      snapshot: baselineSnapshot
+    });
+
+    assertEnterpriseSessionRevocationSnapshotTenantScoped(
+      input.dependencies,
+      input.actor,
+      artifacts.snapshot
+    );
+
+    const persistedSnapshot =
+      await input.dependencies.persistEnterpriseSessionRevocationToPostgres!({
+        auditLog: [artifacts.auditEntry],
+        snapshot: artifacts.snapshot
+      });
+
+    assertEnterpriseSessionRevocationSnapshotTenantScoped(
+      input.dependencies,
+      input.actor,
+      persistedSnapshot
+    );
+
+    return persistedSnapshot;
+  }
 
   const state = await input.dependencies.updateState((stateToUpdate) => {
     const liveSnapshot = input.baseSnapshot
@@ -90,40 +239,51 @@ export async function runEnterpriseSessionRevocationWorkflow<
           sessions: input.baseSnapshot.sessions
         }
       : stateToUpdate.snapshot;
+    assertEnterpriseSessionRevocationSnapshotTenantScoped(
+      input.dependencies,
+      input.actor,
+      liveSnapshot
+    );
+
     const liveSession = findEnterpriseSessionOrThrow(
       liveSnapshot,
-      input.sessionId
+      sessionId
     );
 
     input.dependencies.assertTenantScoped(input.actor, liveSession.tenantId);
     assertEnterpriseSessionRevocable(liveSession);
 
-    const revokedAt = new Date().toISOString();
-    const revokedSession = revokeEnterpriseSessionState({
-      revokedAt,
-      session: liveSession
+    const artifacts = buildEnterpriseSessionRevocationArtifacts({
+      actor: input.actor,
+      dependencies: input.dependencies,
+      session: liveSession,
+      sessionId,
+      snapshot: liveSnapshot
     });
 
-    return {
+    const nextState = {
       ...stateToUpdate,
-      snapshot: {
-        ...liveSnapshot,
-        sessions: liveSnapshot.sessions.map((sessionToUpdate) =>
-          sessionToUpdate.id === input.sessionId ? revokedSession : sessionToUpdate
-        )
-      },
+      snapshot: artifacts.snapshot,
       auditLog: [
-        input.dependencies.createAuditLogEntry(
-          input.actor,
-          "session.revoked",
-          "session",
-          input.sessionId,
-          sessionRevokedAuditMetadata(liveSession)
-        ),
+        artifacts.auditEntry,
         ...stateToUpdate.auditLog
       ]
     };
+
+    assertEnterpriseSessionRevocationSnapshotTenantScoped(
+      input.dependencies,
+      input.actor,
+      nextState.snapshot
+    );
+
+    return nextState;
   });
+
+  assertEnterpriseSessionRevocationSnapshotTenantScoped(
+    input.dependencies,
+    input.actor,
+    state.snapshot
+  );
 
   return state.snapshot;
 }

@@ -5,7 +5,11 @@ import type {
   EnterpriseSnapshot,
   IdentityProviderDirectoryEventQueueItem,
   IdentityProviderDirectorySyncJob,
-  IdentityProviderDirectorySyncRun
+  IdentityProviderDirectorySyncRun,
+  RetryIdentityProviderDirectoryEventInput,
+  RunIdentityProviderDirectorySyncJobInput,
+  RunIdentityProviderDirectoryWebhookInput,
+  UpsertIdentityProviderDirectorySyncJobInput
 } from "../../src/features/enterprise/types";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
 import { EnterpriseRepositoryError } from "./enterpriseErrors";
@@ -386,6 +390,54 @@ describe("enterprise IdP directory event lifecycle", () => {
     });
   });
 
+  it("rejects malformed IdP sync job upserts before state access", async () => {
+    const actor = {
+      id: "admin_unit",
+      name: "Admin Unit",
+      tenantId: "tenant_unit"
+    };
+    const loadState = vi.fn(async () => {
+      throw new Error("loadState should not run for invalid IdP sync job input");
+    });
+    const updateState = vi.fn(async () => {
+      throw new Error("updateState should not run for invalid IdP sync job input");
+    });
+
+    await expect(
+      runIdentityProviderDirectorySyncJobUpsertWorkflow({
+        actor,
+        dependencies: {
+          assertTenantScoped: vi.fn(),
+          createAuditLogEntry: vi.fn(),
+          hashWebhookSecret: vi.fn(),
+          identityProviderDirectoryAdapterFromName: vi.fn(),
+          loadState,
+          nextRosterSyncRunAt: vi.fn(),
+          updateState,
+          webhookSecretPreview: vi.fn()
+        },
+        request: {
+          enabled: true,
+          frequency: "daily",
+          mode: "apply",
+          providerName: "Google\u0000Workspace",
+          sampleUsers: [
+            {
+              email: "teacher@school.example",
+              status: "active",
+              unsafe: "extra"
+            }
+          ],
+          webhookEnabled: true,
+          webhookSecret: "short"
+        } as unknown as UpsertIdentityProviderDirectorySyncJobInput
+      })
+    ).rejects.toMatchObject({ status: 400 });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+  });
+
   it("upserts sync jobs from the authoritative base snapshot when file state is stale", async () => {
     const actor = {
       id: "admin_unit",
@@ -679,6 +731,41 @@ describe("enterprise IdP directory event lifecycle", () => {
     );
   });
 
+  it("rejects malformed IdP event retry input before state access", async () => {
+    const actor = {
+      id: "admin_unit",
+      name: "Admin Unit",
+      tenantId: "tenant_unit"
+    };
+    const loadState = vi.fn(async () => {
+      throw new Error("loadState should not run for invalid IdP event retry input");
+    });
+    const updateState = vi.fn(async () => {
+      throw new Error("updateState should not run for invalid IdP event retry input");
+    });
+
+    await expect(
+      runIdentityProviderDirectoryEventRetryWorkflow({
+        actor,
+        dependencies: {
+          assertTenantScoped: vi.fn(),
+          createAuditLogEntry: vi.fn(),
+          loadState,
+          nextRosterSyncRunAt: vi.fn(),
+          runIdentityProviderDirectorySync: vi.fn(),
+          sanitizeIdentityProviderDirectorySyncJob: vi.fn(),
+          updateState
+        },
+        request: {
+          eventId: "../idp_event_unit"
+        } as unknown as RetryIdentityProviderDirectoryEventInput
+      })
+    ).rejects.toMatchObject({ status: 400 });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+  });
+
   it("rejects event retries when the live sync job is paused before processing", async () => {
     const actor = {
       id: "admin_unit",
@@ -879,6 +966,42 @@ describe("enterprise IdP directory event lifecycle", () => {
     );
   });
 
+  it("rejects malformed IdP sync job run input before state access", async () => {
+    const actor = {
+      id: "admin_unit",
+      name: "Admin Unit",
+      tenantId: "tenant_unit"
+    };
+    const loadState = vi.fn(async () => {
+      throw new Error("loadState should not run for invalid IdP sync job run input");
+    });
+    const updateState = vi.fn(async () => {
+      throw new Error("updateState should not run for invalid IdP sync job run input");
+    });
+
+    await expect(
+      runIdentityProviderDirectorySyncJobWorkflow({
+        actor,
+        dependencies: {
+          assertTenantScoped: vi.fn(),
+          createAuditLogEntry: vi.fn(),
+          loadState,
+          nextRosterSyncRunAt: vi.fn(),
+          runIdentityProviderDirectorySync: vi.fn(),
+          sanitizeIdentityProviderDirectorySyncJob: vi.fn(),
+          updateState
+        },
+        request: {
+          jobId: "idp/job/unit",
+          trigger: "webhook"
+        } as unknown as RunIdentityProviderDirectorySyncJobInput
+      })
+    ).rejects.toMatchObject({ status: 400 });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+  });
+
   it("rejects job runs when the live job is paused before event queue write", async () => {
     const actor = {
       id: "admin_unit",
@@ -968,6 +1091,37 @@ describe("enterprise IdP directory event lifecycle", () => {
 
     expect(state.snapshot.idpDirectoryEventQueue).toHaveLength(0);
     expect(state.auditLog).toHaveLength(0);
+  });
+
+  it("rejects malformed IdP webhook input before state access", async () => {
+    const loadState = vi.fn(async () => {
+      throw new Error("loadState should not run for invalid IdP webhook input");
+    });
+    const updateState = vi.fn(async () => {
+      throw new Error("updateState should not run for invalid IdP webhook input");
+    });
+
+    await expect(
+      runIdentityProviderDirectoryWebhookWorkflow({
+        dependencies: {
+          createAuditLogEntry: vi.fn(),
+          loadState,
+          nextRosterSyncRunAt: vi.fn(),
+          runIdentityProviderDirectorySync: vi.fn(),
+          sanitizeIdentityProviderDirectorySyncJob: vi.fn(),
+          updateState
+        },
+        request: {
+          jobId: "idp_job_unit",
+          signature: "not-a-sha256-signature",
+          timestamp: "not-a-date",
+          users: []
+        } as unknown as RunIdentityProviderDirectoryWebhookInput
+      })
+    ).rejects.toMatchObject({ status: 400 });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
   });
 
   it("runs signed directory webhook workflow through queue and processing", async () => {

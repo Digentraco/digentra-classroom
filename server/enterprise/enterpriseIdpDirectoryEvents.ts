@@ -13,6 +13,7 @@ import type {
   UpsertIdentityProviderDirectorySyncJobInput
 } from "../../src/features/enterprise/types";
 import { EnterpriseRepositoryError } from "./enterpriseErrors";
+import { validateUpsertIdentityProviderDirectorySyncJobInput } from "./enterpriseIdentityAccessValidation";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
 
 export interface IdentityProviderDirectoryEventActor {
@@ -368,15 +369,16 @@ export async function runIdentityProviderDirectorySyncJobUpsertWorkflow<
   dependencies: IdentityProviderDirectorySyncJobWorkflowDependencies<Actor>;
   request: UpsertIdentityProviderDirectorySyncJobInput;
 }): Promise<EnterpriseSnapshot> {
+  const request = validateUpsertIdentityProviderDirectorySyncJobInput(input.request);
   const currentState = await input.dependencies.loadState();
   const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
   input.dependencies.assertTenantScoped(input.actor, baselineSnapshot.tenant.id);
 
-  const existingJob = input.request.id
-    ? baselineSnapshot.idpDirectorySyncJobs.find((job) => job.id === input.request.id)
+  const existingJob = request.id
+    ? baselineSnapshot.idpDirectorySyncJobs.find((job) => job.id === request.id)
     : undefined;
 
-  if (input.request.id && !existingJob) {
+  if (request.id && !existingJob) {
     throw new EnterpriseRepositoryError(404, "IdP directory sync job was not found.");
   }
 
@@ -384,15 +386,15 @@ export async function runIdentityProviderDirectorySyncJobUpsertWorkflow<
     input.dependencies.assertTenantScoped(input.actor, existingJob.tenantId);
   }
 
-  ensureIdentityProviderDirectorySyncJobInput(input.request, existingJob);
+  ensureIdentityProviderDirectorySyncJobInput(request, existingJob);
 
   const state = await input.dependencies.updateState((stateToUpdate) => {
     const liveSnapshot = input.baseSnapshot ?? stateToUpdate.snapshot;
-    const latestExistingJob = input.request.id
-      ? liveSnapshot.idpDirectorySyncJobs.find((job) => job.id === input.request.id)
+    const latestExistingJob = request.id
+      ? liveSnapshot.idpDirectorySyncJobs.find((job) => job.id === request.id)
       : undefined;
 
-    if (input.request.id && !latestExistingJob) {
+    if (request.id && !latestExistingJob) {
       throw new EnterpriseRepositoryError(404, "IdP directory sync job was not found.");
     }
 
@@ -400,7 +402,7 @@ export async function runIdentityProviderDirectorySyncJobUpsertWorkflow<
       input.dependencies.assertTenantScoped(input.actor, latestExistingJob.tenantId);
     }
 
-    ensureIdentityProviderDirectorySyncJobInput(input.request, latestExistingJob);
+    ensureIdentityProviderDirectorySyncJobInput(request, latestExistingJob);
 
     const job = buildIdentityProviderDirectorySyncJob({
       actor: input.actor,
@@ -408,7 +410,7 @@ export async function runIdentityProviderDirectorySyncJobUpsertWorkflow<
       existingJob: latestExistingJob,
       hashWebhookSecret: input.dependencies.hashWebhookSecret,
       nextRosterSyncRunAt: input.dependencies.nextRosterSyncRunAt,
-      request: input.request,
+      request,
       webhookSecretPreview: input.dependencies.webhookSecretPreview
     });
 

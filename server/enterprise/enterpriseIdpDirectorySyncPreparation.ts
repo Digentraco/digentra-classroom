@@ -1,4 +1,5 @@
 import { randomUUID } from "crypto";
+import { z } from "zod";
 import type {
   AdminNotification,
   AuditAction,
@@ -22,6 +23,52 @@ import {
 } from "./enterpriseIdentityNormalization";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
 import { EnterpriseRepositoryError } from "./enterpriseErrors";
+import {
+  isEnterpriseProductionRuntime,
+  shouldUsePostgresEnterpriseState
+} from "./enterpriseRuntimeBackend";
+
+const idpDirectorySsoClaimValueSchema = z.union([
+  z.string().trim().max(500),
+  z.array(z.string().trim().max(500)).max(50),
+  z.boolean(),
+  z.number().finite()
+]);
+
+const idpDirectoryClaimsSchema = z
+  .record(z.string().trim().min(1).max(120), idpDirectorySsoClaimValueSchema)
+  .superRefine((claims, context) => {
+    if (Object.keys(claims).length > 50) {
+      context.addIssue({
+        code: "custom",
+        message: "IdP directory claims payload cannot contain more than 50 claims."
+      });
+    }
+  });
+
+const idpDirectoryUserRowBoundarySchema = z
+  .object({
+    externalId: z.string().trim().min(1).max(160).optional(),
+    email: z.string().trim().email().max(160),
+    name: z.string().trim().min(1).max(100).optional(),
+    status: z.enum(["active", "suspended", "deleted"]),
+    groups: z.array(z.string().trim().min(1).max(160)).max(50).optional(),
+    claims: idpDirectoryClaimsSchema.optional(),
+    organizationUnitId: z.string().trim().min(1).max(120).optional()
+  })
+  .strict();
+
+const runIdentityProviderDirectorySyncBoundarySchema = z
+  .object({
+    providerName: z.string().trim().min(1).max(120),
+    adapter: z.enum(["generic_scim", "google_workspace", "microsoft_entra", "okta_scim"]).optional(),
+    mode: z.enum(["dry_run", "apply"]),
+    users: z.array(idpDirectoryUserRowBoundarySchema).min(1).max(500),
+    deprovisionMissingUsers: z.boolean().optional(),
+    jobId: z.string().trim().min(1).max(160).optional(),
+    trigger: z.enum(["manual", "scheduled", "webhook"]).optional()
+  })
+  .strict();
 
 export interface IdentityDirectorySyncActor {
   id: string;
@@ -89,6 +136,10 @@ export interface IdentityDirectorySyncWorkflowDependencies<
     adapter: IdentityProviderDirectoryAdapter,
     users: IdpDirectoryUserRow[]
   ) => IdpDirectoryUserRow[];
+  persistIdentityProviderDirectorySyncToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
   resolveOrganizationUnitId: (
     snapshot: EnterpriseSnapshot,
     organizationUnitId?: string
@@ -96,6 +147,31 @@ export interface IdentityDirectorySyncWorkflowDependencies<
   updateState: (
     mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
   ) => Promise<EnterpriseStateFile>;
+}
+
+function shouldUsePostgresAuthoritativeIdpDirectorySync(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+function assertIdpDirectorySyncAuthority(input: {
+  baseSnapshot?: EnterpriseSnapshot;
+  persistIdentityProviderDirectorySyncToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
+}): boolean {
+  if (!shouldUsePostgresAuthoritativeIdpDirectorySync()) {
+    return false;
+  }
+
+  if (!input.baseSnapshot || !input.persistIdentityProviderDirectorySyncToPostgres) {
+    throw new EnterpriseRepositoryError(
+      503,
+      "PostgreSQL-authoritative IdP directory sync requires a PostgreSQL-backed base snapshot and persistence dependency."
+    );
+  }
+
+  return true;
 }
 
 export function notificationForIdentityDirectorySync(
@@ -335,6 +411,21 @@ export function prepareIdentityProviderDirectorySync(
   };
 }
 
+export function validateRunIdentityProviderDirectorySyncInput(
+  input: RunIdentityProviderDirectorySyncInput
+): RunIdentityProviderDirectorySyncInput {
+  const parsed = runIdentityProviderDirectorySyncBoundarySchema.safeParse(input);
+
+  if (!parsed.success) {
+    throw new EnterpriseRepositoryError(
+      400,
+      `Invalid identity provider directory sync input: ${formatBoundaryIssues(parsed.error)}`
+    );
+  }
+
+  return parsed.data;
+}
+
 export function applyPreparedIdentityProviderDirectorySync(input: {
   actorName: string;
   notification?: AdminNotification;
@@ -460,26 +551,27 @@ export async function runIdentityProviderDirectorySyncWorkflow<
   dependencies: IdentityDirectorySyncWorkflowDependencies<Actor>;
   request: RunIdentityProviderDirectorySyncInput;
 }): Promise<IdentityProviderDirectorySyncResult> {
-  const currentState = await input.dependencies.loadState();
-  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  const request = validateRunIdentityProviderDirectorySyncInput(input.request);
+  const usePostgresAuthoritativePersistence = assertIdpDirectorySyncAuthority({
+    baseSnapshot: input.baseSnapshot,
+    persistIdentityProviderDirectorySyncToPostgres:
+      input.dependencies.persistIdentityProviderDirectorySyncToPostgres
+  });
+  const currentState = usePostgresAuthoritativePersistence || input.baseSnapshot
+    ? undefined
+    : await input.dependencies.loadState();
+  const baselineSnapshot = input.baseSnapshot ?? currentState!.snapshot;
   input.dependencies.assertTenantScoped(input.actor, baselineSnapshot.tenant.id);
 
-  if (!input.request.users.length) {
-    throw new EnterpriseRepositoryError(
-      400,
-      "Identity provider directory sync needs at least one user."
-    );
-  }
-
   const adapter =
-    input.request.adapter ??
-    input.dependencies.identityProviderDirectoryAdapterFromName(input.request.providerName);
+    request.adapter ??
+    input.dependencies.identityProviderDirectoryAdapterFromName(request.providerName);
   const normalizedInput = {
-    ...input.request,
+    ...request,
     adapter,
     users: input.dependencies.normalizeIdentityProviderDirectoryUsers(
       adapter,
-      input.request.users
+      request.users
     )
   };
   const prepared = prepareIdentityProviderDirectorySync(
@@ -490,7 +582,7 @@ export async function runIdentityProviderDirectorySyncWorkflow<
       resolveOrganizationUnitId: input.dependencies.resolveOrganizationUnitId
     }
   );
-  const shouldApply = input.request.mode === "apply" && prepared.run.status === "completed";
+  const shouldApply = request.mode === "apply" && prepared.run.status === "completed";
 
   if (shouldApply && prepared.run.summary.staffToCreate) {
     await input.dependencies.assertStaffSeatCapacity(
@@ -501,8 +593,69 @@ export async function runIdentityProviderDirectorySyncWorkflow<
   }
 
   const notification = notificationForIdentityDirectorySync(prepared.run);
+  const buildAuditLog = (appliedSync: AppliedIdentityDirectorySync): AuditLogEntry[] => [
+    input.dependencies.createAuditLogEntry(
+      input.actor,
+      "idp.directory_sync.run",
+      "idp_directory_sync",
+      prepared.run.id,
+      identityProviderDirectorySyncRunAuditMetadata(prepared.run)
+    ),
+    ...appliedSync.deprovisionAudits.map((audit) =>
+      input.dependencies.createAuditLogEntry(
+        input.actor,
+        "teacher.deprovisioned",
+        "teacher",
+        audit.teacherId,
+        {
+          reason: audit.reason,
+          source: "idp_directory_sync",
+          revokedSessionCount: audit.revokedSessionCount,
+          syncRunId: audit.syncRunId
+        }
+      )
+    ),
+    ...appliedSync.revokedSessionAudits.map((audit) =>
+      input.dependencies.createAuditLogEntry(
+        input.actor,
+        "session.revoked",
+        "session",
+        audit.sessionId,
+        {
+          userId: audit.userId,
+          deviceName: audit.deviceName,
+          source: "idp_directory_sync",
+          syncRunId: audit.syncRunId
+        }
+      )
+    )
+  ];
+
+  if (usePostgresAuthoritativePersistence) {
+    const appliedSync = applyPreparedIdentityProviderDirectorySync({
+      actorName: input.actor.name,
+      notification,
+      prepared,
+      shouldApply,
+      snapshot: baselineSnapshot
+    });
+    const persistedSnapshot =
+      await input.dependencies.persistIdentityProviderDirectorySyncToPostgres!({
+        auditLog: buildAuditLog(appliedSync),
+        snapshot: appliedSync.snapshot
+      });
+
+    return {
+      snapshot: persistedSnapshot,
+      syncRun: persistedSnapshot.idpDirectorySyncRuns.find(
+        (item) => item.id === prepared.run.id
+      ) ?? prepared.run
+    };
+  }
+
   const state = await input.dependencies.updateState((stateToUpdate) => {
     const liveSnapshot = input.baseSnapshot ?? stateToUpdate.snapshot;
+    input.dependencies.assertTenantScoped(input.actor, liveSnapshot.tenant.id);
     const appliedSync = applyPreparedIdentityProviderDirectorySync({
       actorName: input.actor.name,
       notification,
@@ -515,41 +668,7 @@ export async function runIdentityProviderDirectorySyncWorkflow<
       ...stateToUpdate,
       snapshot: appliedSync.snapshot,
       auditLog: [
-        input.dependencies.createAuditLogEntry(
-          input.actor,
-          "idp.directory_sync.run",
-          "idp_directory_sync",
-          prepared.run.id,
-          identityProviderDirectorySyncRunAuditMetadata(prepared.run)
-        ),
-        ...appliedSync.deprovisionAudits.map((audit) =>
-          input.dependencies.createAuditLogEntry(
-            input.actor,
-            "teacher.deprovisioned",
-            "teacher",
-            audit.teacherId,
-            {
-              reason: audit.reason,
-              source: "idp_directory_sync",
-              revokedSessionCount: audit.revokedSessionCount,
-              syncRunId: audit.syncRunId
-            }
-          )
-        ),
-        ...appliedSync.revokedSessionAudits.map((audit) =>
-          input.dependencies.createAuditLogEntry(
-            input.actor,
-            "session.revoked",
-            "session",
-            audit.sessionId,
-            {
-              userId: audit.userId,
-              deviceName: audit.deviceName,
-              source: "idp_directory_sync",
-              syncRunId: audit.syncRunId
-            }
-          )
-        ),
+        ...buildAuditLog(appliedSync),
         ...stateToUpdate.auditLog
       ]
     };
@@ -577,6 +696,16 @@ export function identityDirectoryIssueCounts(issues: IdentityProviderDirectorySy
     warnings: issues.filter((issue) => issue.level === "warning").length,
     errors: issues.filter((issue) => issue.level === "error").length
   };
+}
+
+function formatBoundaryIssues(error: z.ZodError): string {
+  return error.issues
+    .slice(0, 5)
+    .map((issue) => {
+      const path = issue.path.length ? issue.path.join(".") : "input";
+      return `${path}: ${issue.message}`;
+    })
+    .join("; ");
 }
 
 function sameRoleSet(left: TeacherSeat["roles"], right: TeacherSeat["roles"]): boolean {

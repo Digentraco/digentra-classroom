@@ -13,6 +13,15 @@ import type {
   UpdateImplementationChecklistItemInput,
   UpdateTenantPlanInput
 } from "../../src/features/enterprise/types";
+import {
+  validateHardenEnterpriseLaunchApprovalInput,
+  validateHardenEnterpriseLaunchReadinessInput
+} from "./enterpriseLaunchReadinessValidation";
+import { EnterpriseRepositoryError } from "./enterpriseErrors";
+import {
+  isEnterpriseProductionRuntime,
+  shouldUsePostgresEnterpriseState
+} from "./enterpriseRuntimeBackend";
 import { normalizeReviewTasks } from "./enterpriseReviewTasks";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
 
@@ -87,6 +96,7 @@ export interface LaunchReadinessWorkflowDependencies<
 export interface LaunchApprovalHardeningWorkflowDependencies<
   Actor extends LaunchReadinessWorkflowActor
 > {
+  assertTenantScoped: (actor: Actor, tenantId?: string) => void;
   activateTenantLaunch: (
     actor: Actor,
     input?: ActivateTenantLaunchInput,
@@ -117,6 +127,48 @@ export interface LaunchApprovalHardeningWorkflowDependencies<
   ) => Promise<LaunchEvidencePacket>;
 }
 
+function shouldUsePostgresAuthoritativeLaunchApprovalHardening(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+function shouldUsePostgresAuthoritativeLaunchReadinessHardening(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+function assertLaunchReadinessHardeningAuthority(input: {
+  baseSnapshot?: EnterpriseSnapshot;
+}): boolean {
+  if (!shouldUsePostgresAuthoritativeLaunchReadinessHardening()) {
+    return false;
+  }
+
+  if (!input.baseSnapshot) {
+    throw new EnterpriseRepositoryError(
+      503,
+      "PostgreSQL-authoritative launch readiness hardening requires a PostgreSQL-backed base snapshot."
+    );
+  }
+
+  return true;
+}
+
+function assertLaunchApprovalHardeningAuthority(input: {
+  baseSnapshot?: EnterpriseSnapshot;
+}): boolean {
+  if (!shouldUsePostgresAuthoritativeLaunchApprovalHardening()) {
+    return false;
+  }
+
+  if (!input.baseSnapshot) {
+    throw new EnterpriseRepositoryError(
+      503,
+      "PostgreSQL-authoritative launch approval hardening requires a PostgreSQL-backed base snapshot."
+    );
+  }
+
+  return true;
+}
+
 function snapshotFromWorkflowResult(
   result: unknown,
   fallbackSnapshot: EnterpriseSnapshot
@@ -142,6 +194,7 @@ export async function hardenLaunchReadinessPrerequisites<
   actor: Actor;
   dependencies: Pick<
     LaunchReadinessWorkflowDependencies<Actor>,
+    | "assertTenantScoped"
     | "hardenEnterpriseAccessReviewReadiness"
     | "hardenEnterpriseAiSafetyReadiness"
     | "hardenEnterpriseDataGovernanceReadiness"
@@ -152,6 +205,9 @@ export async function hardenLaunchReadinessPrerequisites<
   baseSnapshot: EnterpriseSnapshot;
   note: string;
 }): Promise<EnterpriseSnapshot> {
+  const note =
+    validateHardenEnterpriseLaunchReadinessInput({ note: input.note }).note?.trim() ?? "";
+  input.dependencies.assertTenantScoped(input.actor, input.baseSnapshot.tenant.id);
   let workflowSnapshot = input.baseSnapshot;
   workflowSnapshot = snapshotFromWorkflowResult(
     await input.dependencies.hardenEnterpriseSsoReadiness({}, input.actor, workflowSnapshot),
@@ -163,7 +219,7 @@ export async function hardenLaunchReadinessPrerequisites<
   );
   workflowSnapshot = snapshotFromWorkflowResult(
     await input.dependencies.hardenEnterpriseAccessReviewReadiness(
-      { completionNote: input.note },
+      { completionNote: note },
       input.actor,
       workflowSnapshot
     ),
@@ -179,7 +235,7 @@ export async function hardenLaunchReadinessPrerequisites<
   );
   workflowSnapshot = snapshotFromWorkflowResult(
     await input.dependencies.hardenEnterprisePolicyReadiness(
-      { note: input.note },
+      { note },
       input.actor,
       workflowSnapshot
     ),
@@ -187,7 +243,7 @@ export async function hardenLaunchReadinessPrerequisites<
   );
   workflowSnapshot = snapshotFromWorkflowResult(
     await input.dependencies.hardenEnterpriseAiSafetyReadiness(
-      { reviewNote: input.note },
+      { reviewNote: note },
       input.actor,
       workflowSnapshot
     ),
@@ -255,12 +311,16 @@ export async function approvePendingLaunchApprovals<
 >(input: {
   actor: Actor;
   baseSnapshot: EnterpriseSnapshot;
-  dependencies: Pick<LaunchReadinessWorkflowDependencies<Actor>, "setApprovalStatus">;
+  dependencies: Pick<
+    LaunchReadinessWorkflowDependencies<Actor>,
+    "assertTenantScoped" | "setApprovalStatus"
+  >;
 }): Promise<{
   activeReviewTaskIds: string[];
   approvedApprovalIds: string[];
   snapshot: EnterpriseSnapshot;
 }> {
+  input.dependencies.assertTenantScoped(input.actor, input.baseSnapshot.tenant.id);
   const pendingApprovals = input.baseSnapshot.approvals.filter(
     (approval) => approval.status === "pending"
   );
@@ -295,11 +355,17 @@ export async function activateLaunchBillingIfNeeded<
 >(input: {
   actor: Actor;
   baseSnapshot: EnterpriseSnapshot;
-  dependencies: Pick<LaunchReadinessWorkflowDependencies<Actor>, "updateTenantPlan">;
+  dependencies: Pick<
+    LaunchReadinessWorkflowDependencies<Actor>,
+    "assertTenantScoped" | "updateTenantPlan"
+  >;
   request: HardenEnterpriseLaunchReadinessInput;
 }): Promise<{ billingActivated: boolean; snapshot: EnterpriseSnapshot }> {
+  const request = validateHardenEnterpriseLaunchReadinessInput(input.request);
+  input.dependencies.assertTenantScoped(input.actor, input.baseSnapshot.tenant.id);
+
   if (
-    input.request.activateBilling === false ||
+    request.activateBilling === false ||
     input.baseSnapshot.tenant.billingStatus === "active"
   ) {
     return {
@@ -367,13 +433,20 @@ export async function runEnterpriseLaunchReadinessHardening<
   Actor extends LaunchReadinessWorkflowActor
 >(input: {
   actor: Actor;
+  baseAuditLog?: EnterpriseStateFile["auditLog"];
   baseSnapshot?: EnterpriseSnapshot;
   dependencies: LaunchReadinessWorkflowDependencies<Actor>;
   request: HardenEnterpriseLaunchReadinessInput;
 }): Promise<HardenEnterpriseLaunchReadinessResult> {
-  const note = input.request.note?.trim() || defaultLaunchReadinessNote(input.actor);
-  const currentState = await input.dependencies.loadState();
-  let workflowSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  const request = validateHardenEnterpriseLaunchReadinessInput(input.request);
+  const note = request.note?.trim() || defaultLaunchReadinessNote(input.actor);
+  const usePostgresAuthoritativePersistence =
+    assertLaunchReadinessHardeningAuthority({
+      baseSnapshot: input.baseSnapshot
+    });
+  let workflowSnapshot =
+    input.baseSnapshot ?? (await input.dependencies.loadState()).snapshot;
+  input.dependencies.assertTenantScoped(input.actor, workflowSnapshot.tenant.id);
 
   workflowSnapshot = await hardenLaunchReadinessPrerequisites({
     actor: input.actor,
@@ -398,13 +471,26 @@ export async function runEnterpriseLaunchReadinessHardening<
     actor: input.actor,
     baseSnapshot: workflowSnapshot,
     dependencies: input.dependencies,
-    request: input.request
+    request
   });
   workflowSnapshot = billingResult.snapshot;
-  const finalState = {
-    ...await input.dependencies.loadState(),
-    snapshot: workflowSnapshot
-  };
+  let finalState: EnterpriseStateFile;
+  if (usePostgresAuthoritativePersistence) {
+    finalState = {
+      auditLog: input.baseAuditLog ?? [],
+      schemaVersion: 1,
+      snapshot: workflowSnapshot,
+      updatedAt: new Date().toISOString()
+    };
+  } else {
+    const latestState = await input.dependencies.loadState();
+    input.dependencies.assertTenantScoped(input.actor, latestState.snapshot.tenant.id);
+    finalState = {
+      ...latestState,
+      snapshot: workflowSnapshot
+    };
+  }
+  input.dependencies.assertTenantScoped(input.actor, finalState.snapshot.tenant.id);
 
   return buildLaunchReadinessHardeningResult({
     activeReviewTaskIds: approvalResult.activeReviewTaskIds,
@@ -420,36 +506,50 @@ export async function runEnterpriseLaunchApprovalHardeningWorkflow<
   Actor extends LaunchReadinessWorkflowActor
 >(input: {
   actor: Actor;
+  baseAuditLog?: EnterpriseStateFile["auditLog"];
   baseSnapshot?: EnterpriseSnapshot;
   dependencies: LaunchApprovalHardeningWorkflowDependencies<Actor>;
   request: HardenEnterpriseLaunchApprovalInput;
 }): Promise<HardenEnterpriseLaunchApprovalResult> {
-  const note = input.request.note?.trim() || defaultLaunchReadinessNote(input.actor);
-  const currentState = await input.dependencies.loadState();
-  let workflowSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  const request = validateHardenEnterpriseLaunchApprovalInput(input.request);
+  const note = request.note?.trim() || defaultLaunchReadinessNote(input.actor);
+  const usePostgresAuthoritativePersistence =
+    assertLaunchApprovalHardeningAuthority({
+      baseSnapshot: input.baseSnapshot
+    });
+  let workflowSnapshot =
+    input.baseSnapshot ?? (await input.dependencies.loadState()).snapshot;
+  input.dependencies.assertTenantScoped(input.actor, workflowSnapshot.tenant.id);
   const readinessResult = await input.dependencies.hardenEnterpriseLaunchReadiness(
     {
       note,
-      activateBilling: input.request.activateBilling
+      activateBilling: request.activateBilling
     },
     input.actor,
     workflowSnapshot
   );
   workflowSnapshot = readinessResult.snapshot;
+  input.dependencies.assertTenantScoped(input.actor, workflowSnapshot.tenant.id);
   let tenantActivated = false;
+  let auditLog = input.baseAuditLog ?? [];
 
   if (workflowSnapshot.tenant.status !== "active") {
     workflowSnapshot = await input.dependencies.activateTenantLaunch(
       input.actor,
       {
-        acknowledgeWarnings: input.request.acknowledgeWarnings ?? true
+        acknowledgeWarnings: request.acknowledgeWarnings ?? true
       },
       workflowSnapshot
     );
     tenantActivated = true;
   }
 
-  const auditLog = (await input.dependencies.loadState()).auditLog;
+  if (!usePostgresAuthoritativePersistence) {
+    const evidenceState = await input.dependencies.loadState();
+    input.dependencies.assertTenantScoped(input.actor, evidenceState.snapshot.tenant.id);
+    auditLog = evidenceState.auditLog;
+  }
+
   let launchEvidence = input.dependencies.buildEnterpriseLaunchEvidencePacket(
     workflowSnapshot,
     auditLog
@@ -459,21 +559,41 @@ export async function runEnterpriseLaunchApprovalHardeningWorkflow<
   if (launchEvidence.ownerSignOff.status !== "signed_off") {
     launchEvidence = await input.dependencies.signOffTenantLaunch(
       {
-        acknowledgeWarnings: input.request.acknowledgeWarnings ?? true,
-        acknowledgeCriticalRisks: input.request.acknowledgeCriticalRisks ?? true,
+        acknowledgeWarnings: request.acknowledgeWarnings ?? true,
+        acknowledgeCriticalRisks: request.acknowledgeCriticalRisks ?? true,
         note
       },
       input.actor,
       workflowSnapshot
     );
     ownerSignedOff = true;
-    workflowSnapshot = (await input.dependencies.loadState()).snapshot;
+    workflowSnapshot = snapshotFromWorkflowResult(launchEvidence, workflowSnapshot);
+
+    if (!usePostgresAuthoritativePersistence) {
+      const signedOffState = await input.dependencies.loadState();
+      input.dependencies.assertTenantScoped(input.actor, signedOffState.snapshot.tenant.id);
+      workflowSnapshot = signedOffState.snapshot;
+      auditLog = signedOffState.auditLog;
+    }
   }
 
-  const finalState = {
-    ...await input.dependencies.loadState(),
-    snapshot: workflowSnapshot
-  };
+  let finalState: EnterpriseStateFile;
+  if (usePostgresAuthoritativePersistence) {
+    finalState = {
+      auditLog,
+      schemaVersion: 1,
+      snapshot: workflowSnapshot,
+      updatedAt: new Date().toISOString()
+    };
+  } else {
+    const latestState = await input.dependencies.loadState();
+    input.dependencies.assertTenantScoped(input.actor, latestState.snapshot.tenant.id);
+    finalState = {
+      ...latestState,
+      snapshot: workflowSnapshot
+    };
+  }
+  input.dependencies.assertTenantScoped(input.actor, finalState.snapshot.tenant.id);
 
   return {
     snapshot: finalState.snapshot,

@@ -31,4 +31,22 @@ describe("validateResourceInput", () => {
 
     expect(errors.length).toBeGreaterThanOrEqual(3);
   });
+
+  it("rejects unsafe text and unknown resource input properties", () => {
+    const invalidInput = {
+      ...defaultResourceInput,
+      gradeLevel: "Grade\u00004",
+      tenantId: "tenant_escape",
+      topic: "Water cycle"
+    } as unknown as ResourceInput;
+
+    const errors = validateResourceInput(invalidInput);
+
+    expect(errors).toEqual(
+      expect.arrayContaining([
+        "Resource input text cannot contain unsafe control characters."
+      ])
+    );
+    expect(errors.some((error) => error.includes("Unrecognized key"))).toBe(true);
+  });
 });

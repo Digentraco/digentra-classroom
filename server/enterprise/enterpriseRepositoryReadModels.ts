@@ -71,6 +71,10 @@ import {
 } from "./enterprisePostgresReadModels";
 import { mirrorEnterpriseGovernanceStateToPostgres } from "./enterprisePostgresGovernanceWrites";
 import { collectLearningResourceMirrorRows } from "./enterprisePostgresLearningWrites";
+import {
+  assertNoEnterprisePostgresMirrorFailures,
+  withEnterprisePostgresMirrorDivergenceGuard
+} from "./enterprisePostgresMirrorDivergence";
 import { shouldUsePostgresEnterpriseState } from "./enterpriseRuntimeBackend";
 
 export interface GeneratedResourceHistoryOptions {
@@ -81,10 +85,16 @@ async function loadEnterpriseReadModelState(options: {
   includeRuntimeStorageHealth?: boolean;
 } = {}): Promise<{ auditLog: AuditLogEntry[]; snapshot: EnterpriseSnapshot }> {
   const state = await loadState();
-  const snapshot = shouldUsePostgresEnterpriseState()
+  const usePostgres = shouldUsePostgresEnterpriseState();
+
+  if (usePostgres) {
+    await assertNoEnterprisePostgresMirrorFailures();
+  }
+
+  const snapshot = usePostgres
     ? await getPostgresEnterpriseSnapshot(state.snapshot)
     : state.snapshot;
-  const auditLog = shouldUsePostgresEnterpriseState()
+  const auditLog = usePostgres
     ? await getPostgresEnterpriseAuditLog(state.snapshot)
     : state.auditLog;
 
@@ -108,7 +118,13 @@ export async function getEnterpriseIdpDirectoryReadinessSummary(): Promise<Enter
 
 export async function getEnterpriseSnapshot(): Promise<EnterpriseSnapshot> {
   const state = await loadState();
-  const snapshot = shouldUsePostgresEnterpriseState()
+  const usePostgres = shouldUsePostgresEnterpriseState();
+
+  if (usePostgres) {
+    await assertNoEnterprisePostgresMirrorFailures();
+  }
+
+  const snapshot = usePostgres
     ? await getPostgresEnterpriseSnapshot(state.snapshot)
     : state.snapshot;
 
@@ -130,9 +146,12 @@ export async function getEnterpriseRiskRegister(
 
 export async function getEnterpriseAuditLog(): Promise<AuditLogEntry[]> {
   const state = await loadState();
-  return shouldUsePostgresEnterpriseState()
-    ? getPostgresEnterpriseAuditLog(state.snapshot)
-    : state.auditLog;
+  if (!shouldUsePostgresEnterpriseState()) {
+    return state.auditLog;
+  }
+
+  await assertNoEnterprisePostgresMirrorFailures();
+  return getPostgresEnterpriseAuditLog(state.snapshot);
 }
 
 async function maybeMirrorReadAuditToPostgres(): Promise<void> {
@@ -141,7 +160,13 @@ async function maybeMirrorReadAuditToPostgres(): Promise<void> {
   }
 
   const state = await loadState({ bypassCache: true });
-  await mirrorEnterpriseGovernanceStateToPostgres(state.snapshot, state.auditLog);
+  await withEnterprisePostgresMirrorDivergenceGuard({
+    scope: "governance",
+    snapshot: state.snapshot,
+    operation: async () => {
+      await mirrorEnterpriseGovernanceStateToPostgres(state.snapshot, state.auditLog);
+    }
+  });
 }
 
 function generatedResourceHistoryLimit(limit: number | undefined): number {
@@ -167,6 +192,7 @@ export async function getGeneratedResourceHistory(
   const limit = generatedResourceHistoryLimit(options.limit);
 
   if (shouldUsePostgresEnterpriseState()) {
+    await assertNoEnterprisePostgresMirrorFailures();
     return getPostgresGeneratedResourceHistory(state.snapshot, { limit });
   }
 

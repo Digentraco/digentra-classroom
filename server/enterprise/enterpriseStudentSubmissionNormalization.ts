@@ -15,8 +15,16 @@ import type {
   StudentSubmission
 } from "../../src/features/enterprise/types";
 import { EnterpriseRepositoryError } from "./enterpriseErrors";
+import {
+  validateCreateStudentSubmissionInput,
+  validateReviewStudentSubmissionInput
+} from "./enterpriseLearningValidation";
 import type { PolicyContext } from "./enterprisePolicyDecision";
 import { masteryBandForRate } from "./enterpriseProgressAnalytics";
+import {
+  isEnterpriseProductionRuntime,
+  shouldUsePostgresEnterpriseState
+} from "./enterpriseRuntimeBackend";
 import { applySubmissionSummaries } from "./enterpriseSubmissionSummaries";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
 
@@ -58,6 +66,10 @@ export interface StudentSubmissionCreationWorkflowDependencies<
     metadata?: AuditLogEntry["metadata"]
   ) => AuditLogEntry;
   loadState: () => Promise<EnterpriseStateFile>;
+  persistStudentSubmissionMutationToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
   submissionIdFactory: () => string;
   updateState: (
     mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
@@ -76,6 +88,10 @@ export interface StudentSubmissionReviewWorkflowDependencies<
     metadata?: AuditLogEntry["metadata"]
   ) => AuditLogEntry;
   loadState: () => Promise<EnterpriseStateFile>;
+  persistStudentSubmissionMutationToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
   updateState: (
     mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
   ) => Promise<EnterpriseStateFile>;
@@ -280,6 +296,32 @@ export function studentSubmissionCreatedAuditMetadata(input: {
   };
 }
 
+function shouldUsePostgresAuthoritativeStudentSubmissionPersistence(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+function assertStudentSubmissionPersistenceAuthority(input: {
+  baseSnapshot?: EnterpriseSnapshot;
+  operation: string;
+  persistStudentSubmissionMutationToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
+}): boolean {
+  if (!shouldUsePostgresAuthoritativeStudentSubmissionPersistence()) {
+    return false;
+  }
+
+  if (!input.baseSnapshot || !input.persistStudentSubmissionMutationToPostgres) {
+    throw new EnterpriseRepositoryError(
+      503,
+      `PostgreSQL-authoritative ${input.operation} requires a PostgreSQL-backed base snapshot and persistence dependency.`
+    );
+  }
+
+  return true;
+}
+
 export async function runStudentSubmissionCreationWorkflow<
   Actor extends StudentSubmissionActorContext
 >(input: {
@@ -288,11 +330,20 @@ export async function runStudentSubmissionCreationWorkflow<
   dependencies: StudentSubmissionCreationWorkflowDependencies<Actor>;
   request: CreateStudentSubmissionInput;
 }): Promise<EnterpriseSnapshot> {
-  const currentState = await input.dependencies.loadState();
-  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
-  const student = baselineSnapshot.students.find((item) => item.id === input.request.studentId);
+  const request = validateCreateStudentSubmissionInput(input.request);
+  const usePostgresAuthoritativePersistence = assertStudentSubmissionPersistenceAuthority({
+    baseSnapshot: input.baseSnapshot,
+    operation: "student submission creation",
+    persistStudentSubmissionMutationToPostgres:
+      input.dependencies.persistStudentSubmissionMutationToPostgres
+  });
+  const currentState = usePostgresAuthoritativePersistence
+    ? undefined
+    : await input.dependencies.loadState();
+  const baselineSnapshot = input.baseSnapshot ?? currentState!.snapshot;
+  const student = baselineSnapshot.students.find((item) => item.id === request.studentId);
   const assignment = baselineSnapshot.assignments.find(
-    (item) => item.id === input.request.assignmentId
+    (item) => item.id === request.assignmentId
   );
   const source = assertStudentSubmissionSource({ assignment, student });
 
@@ -321,6 +372,56 @@ export async function runStudentSubmissionCreationWorkflow<
   input.dependencies.assertPolicyAllowed(decision, 403);
 
   const now = new Date().toISOString();
+  if (usePostgresAuthoritativePersistence) {
+    const existingSubmission = baselineSnapshot.studentSubmissions.find(
+      (submission) =>
+        submission.assignmentId === source.assignment.id && submission.studentId === source.student.id
+    );
+    const submission = buildStudentSubmissionRecord({
+      actor: input.actor,
+      existingSubmission,
+      now,
+      request,
+      source,
+      submissionId: existingSubmission?.id ?? input.dependencies.submissionIdFactory()
+    });
+    const nextSnapshot = applyStudentSubmissionSnapshotPatch({
+      existingSubmission,
+      snapshot: baselineSnapshot,
+      submission
+    });
+    const auditLog = [
+      input.dependencies.createAuditLogEntry(
+        input.actor,
+        "assignment.submission.created",
+        "assignment",
+        source.assignment.id,
+        studentSubmissionCreatedAuditMetadata({
+          submissionId: submission.id,
+          studentId: source.student.id,
+          classroomId: source.student.classroomId,
+          policyDecisionId: decision.id
+        })
+      )
+    ];
+    const persistedSnapshot =
+      await input.dependencies.persistStudentSubmissionMutationToPostgres!({
+        auditLog,
+        snapshot: nextSnapshot
+      });
+    const persistedSubmission = persistedSnapshot.studentSubmissions.find(
+      (item) => item.id === submission.id
+    );
+
+    if (!persistedSubmission) {
+      throw new EnterpriseRepositoryError(500, "Student submission was not persisted.");
+    }
+
+    input.dependencies.assertTenantScoped(input.actor, persistedSubmission.tenantId);
+
+    return persistedSnapshot;
+  }
+
   const state = await input.dependencies.updateState((stateToUpdate) => {
     const liveSnapshot = input.baseSnapshot
       ? {
@@ -332,10 +433,10 @@ export async function runStudentSubmissionCreationWorkflow<
         }
       : stateToUpdate.snapshot;
     const latestStudent = liveSnapshot.students.find(
-      (item) => item.id === input.request.studentId
+      (item) => item.id === request.studentId
     );
     const latestAssignment = liveSnapshot.assignments.find(
-      (item) => item.id === input.request.assignmentId
+      (item) => item.id === request.assignmentId
     );
     const latestSource = assertStudentSubmissionSource({
       assignment: latestAssignment,
@@ -367,7 +468,7 @@ export async function runStudentSubmissionCreationWorkflow<
       actor: input.actor,
       existingSubmission,
       now,
-      request: input.request,
+      request,
       source: latestSource,
       submissionId: existingSubmission?.id ?? input.dependencies.submissionIdFactory()
     });
@@ -499,10 +600,19 @@ export async function runStudentSubmissionReviewWorkflow<
   dependencies: StudentSubmissionReviewWorkflowDependencies<Actor>;
   request: ReviewStudentSubmissionInput;
 }): Promise<EnterpriseSnapshot> {
-  const currentState = await input.dependencies.loadState();
-  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  const request = validateReviewStudentSubmissionInput(input.request);
+  const usePostgresAuthoritativePersistence = assertStudentSubmissionPersistenceAuthority({
+    baseSnapshot: input.baseSnapshot,
+    operation: "student submission review",
+    persistStudentSubmissionMutationToPostgres:
+      input.dependencies.persistStudentSubmissionMutationToPostgres
+  });
+  const currentState = usePostgresAuthoritativePersistence
+    ? undefined
+    : await input.dependencies.loadState();
+  const baselineSnapshot = input.baseSnapshot ?? currentState!.snapshot;
   const submission = baselineSnapshot.studentSubmissions.find(
-    (item) => item.id === input.request.submissionId
+    (item) => item.id === request.submissionId
   );
 
   if (!submission) {
@@ -512,6 +622,65 @@ export async function runStudentSubmissionReviewWorkflow<
   input.dependencies.assertTenantScoped(input.actor, submission.tenantId);
 
   const now = new Date().toISOString();
+  if (usePostgresAuthoritativePersistence) {
+    const assignment = baselineSnapshot.assignments.find(
+      (item) => item.id === submission.assignmentId
+    );
+    const classroom = assignment
+      ? baselineSnapshot.classrooms.find((item) => item.id === assignment.classroomId)
+      : undefined;
+    const reviewSource = assertStudentSubmissionReviewSource({
+      actor: input.actor,
+      assignment,
+      classroom,
+      submission
+    });
+    const nextSubmission = buildReviewedStudentSubmission({
+      actor: input.actor,
+      assignment: reviewSource.assignment,
+      now,
+      request,
+      submission: reviewSource.submission
+    });
+    const nextSnapshot = applyStudentSubmissionSnapshotPatch({
+      existingSubmission: submission,
+      snapshot: baselineSnapshot,
+      submission: nextSubmission
+    });
+    const auditLog = [
+      input.dependencies.createAuditLogEntry(
+        input.actor,
+        "assignment.submission.reviewed",
+        "assignment",
+        reviewSource.assignment.id,
+        studentSubmissionReviewedAuditMetadata({
+          submissionId: submission.id,
+          studentId: submission.studentId,
+          score: nextSubmission.score ?? 0,
+          maxScore: nextSubmission.maxScore,
+          rubricScores: nextSubmission.rubricScores,
+          returned: request.returnToStudent
+        })
+      )
+    ];
+    const persistedSnapshot =
+      await input.dependencies.persistStudentSubmissionMutationToPostgres!({
+        auditLog,
+        snapshot: nextSnapshot
+      });
+    const persistedSubmission = persistedSnapshot.studentSubmissions.find(
+      (item) => item.id === submission.id
+    );
+
+    if (!persistedSubmission) {
+      throw new EnterpriseRepositoryError(500, "Student submission review was not persisted.");
+    }
+
+    input.dependencies.assertTenantScoped(input.actor, persistedSubmission.tenantId);
+
+    return persistedSnapshot;
+  }
+
   const state = await input.dependencies.updateState((stateToUpdate) => {
     const liveSnapshot = input.baseSnapshot
       ? {
@@ -523,7 +692,7 @@ export async function runStudentSubmissionReviewWorkflow<
         }
       : stateToUpdate.snapshot;
     const latestSubmission = liveSnapshot.studentSubmissions.find(
-      (item) => item.id === input.request.submissionId
+      (item) => item.id === request.submissionId
     );
 
     if (!latestSubmission) {
@@ -548,7 +717,7 @@ export async function runStudentSubmissionReviewWorkflow<
       actor: input.actor,
       assignment: reviewSource.assignment,
       now,
-      request: input.request,
+      request,
       submission: reviewSource.submission
     });
 
@@ -571,7 +740,7 @@ export async function runStudentSubmissionReviewWorkflow<
             score: nextSubmission.score ?? 0,
             maxScore: nextSubmission.maxScore,
             rubricScores: nextSubmission.rubricScores,
-            returned: input.request.returnToStudent
+            returned: request.returnToStudent
           })
         ),
         ...stateToUpdate.auditLog

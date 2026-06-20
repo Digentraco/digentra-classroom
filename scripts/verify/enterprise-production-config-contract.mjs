@@ -5,6 +5,8 @@ const rootDir = process.cwd();
 const localExamplePath = path.join(rootDir, ".env.example");
 const productionExamplePath = path.join(rootDir, ".env.production.example");
 const reportPath = path.join(rootDir, "work", "enterprise-production-config-contract-report.json");
+const runtimeConfigPath = path.join(rootDir, "server", "config", "runtimeConfig.ts");
+const runtimeConfigTestPath = path.join(rootDir, "server", "config", "runtimeConfig.test.ts");
 const runtimeBackendPath = path.join(
   rootDir,
   "server",
@@ -17,6 +19,16 @@ const stateStorePath = path.join(
   "enterprise",
   "enterpriseStateStore.ts"
 );
+const stateStoreTestPath = path.join(
+  rootDir,
+  "server",
+  "enterprise",
+  "enterpriseStateStore.test.ts"
+);
+const authorizationPath = path.join(rootDir, "server", "enterprise", "authorization.ts");
+const authorizationTestPath = path.join(rootDir, "server", "enterprise", "authorization.test.ts");
+const rateLimitMiddlewarePath = path.join(rootDir, "server", "middleware", "rateLimit.ts");
+const rateLimitMiddlewareTestPath = path.join(rootDir, "server", "middleware", "rateLimit.test.ts");
 const checkCurrentEnv = process.argv.includes("--current-env");
 
 const requiredDocumentedKeys = [
@@ -35,6 +47,7 @@ const requiredDocumentedKeys = [
   "APP_ENV",
   "CLOUDFLARE_ENV",
   "CORS_ALLOWED_ORIGINS",
+  "CLOUDFLARE_PROTECTED_DEPLOYMENT_EVIDENCE_PATH",
   "DATABASE_BACKUP_ENCRYPTION_KEY",
   "DATABASE_BACKUP_RETENTION_DAYS",
   "DATABASE_BACKUP_URL",
@@ -72,6 +85,16 @@ const requiredDocumentedKeys = [
   "ENTERPRISE_EVIDENCE_TENANT_ID",
   "ENTERPRISE_INTEGRATION_ALLOWED_HOSTS",
   "ENTERPRISE_RUNTIME_TENANT_ID",
+  "ENTERPRISE_SESSION_TOKEN_SECRET",
+  "ENTERPRISE_SSO_JWT_ALLOWED_ALGORITHMS",
+  "ENTERPRISE_SSO_JWT_AUDIENCE",
+  "ENTERPRISE_SSO_JWT_ISSUER",
+  "ENTERPRISE_SSO_JWT_PUBLIC_KEY",
+  "ENTERPRISE_SSO_JWT_TENANT_CLAIM",
+  "ENTERPRISE_SSO_JWKS_JSON",
+  "ENTERPRISE_SSO_LIVE_EVIDENCE_JWT",
+  "ENTERPRISE_SSO_LIVE_EVIDENCE_TENANT_ID",
+  "ENTERPRISE_SIGNED_ARTIFACT_EVIDENCE_PATH",
   "EXPO_PUBLIC_API_BASE_URL",
   "EXPO_PUBLIC_APP_NAME",
   "EXPO_PUBLIC_ENTERPRISE_ACTOR_ID",
@@ -84,8 +107,16 @@ const requiredDocumentedKeys = [
   "PORT",
   "RATE_LIMIT_MAX",
   "RATE_LIMIT_WINDOW_MS",
+  "REQUIRE_CLOUDFLARE_WAF_RATE_LIMITS",
+  "REQUIRE_CLOUDFLARE_PROTECTED_DEPLOYMENT_EVIDENCE",
+  "REQUIRE_POSTGRES_ENTERPRISE_SESSION_AUTH",
   "REQUIRE_ENTERPRISE_SESSION",
+  "REQUIRE_ENTERPRISE_SSO_JWT",
+  "REQUIRE_ENTERPRISE_SSO_JWT_TENANT_CLAIM",
+  "REQUIRE_ENTERPRISE_SSO_LIVE_EVIDENCE",
+  "REQUIRE_ENTERPRISE_SIGNED_ARTIFACTS",
   "REQUIRE_DB_ROLE_DRILL",
+  "REQUIRE_SIGNED_ENTERPRISE_SESSION",
   "REQUIRE_TENANT_HEADER"
 ];
 
@@ -103,6 +134,7 @@ const productionRequiredKeys = [
   "APP_ENV",
   "CLOUDFLARE_ENV",
   "CORS_ALLOWED_ORIGINS",
+  "CLOUDFLARE_PROTECTED_DEPLOYMENT_EVIDENCE_PATH",
   "DATABASE_BACKUP_ENCRYPTION_KEY",
   "DATABASE_BACKUP_RETENTION_DAYS",
   "DATABASE_BACKUP_URL",
@@ -138,13 +170,30 @@ const productionRequiredKeys = [
   "ENTERPRISE_AI_OUTBOX_WEBHOOK_URL",
   "ENTERPRISE_INTEGRATION_ALLOWED_HOSTS",
   "ENTERPRISE_RUNTIME_TENANT_ID",
+  "ENTERPRISE_SESSION_TOKEN_SECRET",
+  "ENTERPRISE_SSO_JWT_ALLOWED_ALGORITHMS",
+  "ENTERPRISE_SSO_JWT_AUDIENCE",
+  "ENTERPRISE_SSO_JWT_ISSUER",
+  "ENTERPRISE_SSO_JWT_PUBLIC_KEY",
+  "ENTERPRISE_SSO_JWT_TENANT_CLAIM",
+  "ENTERPRISE_SSO_LIVE_EVIDENCE_JWT",
+  "ENTERPRISE_SSO_LIVE_EVIDENCE_TENANT_ID",
+  "ENTERPRISE_SIGNED_ARTIFACT_EVIDENCE_PATH",
   "EXPO_PUBLIC_API_BASE_URL",
   "FAL_KEY",
   "NODE_ENV",
   "OPENAI_API_KEY",
   "OPENAI_MODEL",
+  "REQUIRE_CLOUDFLARE_WAF_RATE_LIMITS",
+  "REQUIRE_CLOUDFLARE_PROTECTED_DEPLOYMENT_EVIDENCE",
+  "REQUIRE_POSTGRES_ENTERPRISE_SESSION_AUTH",
   "REQUIRE_ENTERPRISE_SESSION",
+  "REQUIRE_ENTERPRISE_SSO_JWT",
+  "REQUIRE_ENTERPRISE_SSO_JWT_TENANT_CLAIM",
+  "REQUIRE_ENTERPRISE_SSO_LIVE_EVIDENCE",
+  "REQUIRE_ENTERPRISE_SIGNED_ARTIFACTS",
   "REQUIRE_DB_ROLE_DRILL",
+  "REQUIRE_SIGNED_ENTERPRISE_SESSION",
   "REQUIRE_TENANT_HEADER"
 ];
 
@@ -155,6 +204,8 @@ const secretKeys = new Set([
   "DATABASE_ROLE_DRILL_URL",
   "DATABASE_MIGRATION_URL",
   "DATABASE_URL",
+  "ENTERPRISE_SESSION_TOKEN_SECRET",
+  "ENTERPRISE_SSO_LIVE_EVIDENCE_JWT",
   "ENTERPRISE_AI_OUTBOX_WEBHOOK_SECRET",
   "FAL_KEY",
   "OPENAI_API_KEY"
@@ -343,6 +394,77 @@ function isPositiveInteger(value) {
   return Number.isInteger(parsed) && parsed > 0;
 }
 
+function isWorkJsonPath(value) {
+  const normalized = value.trim().replaceAll("\\", "/");
+
+  return (
+    normalized.startsWith("work/") &&
+    normalized.endsWith(".json") &&
+    !normalized.includes("..") &&
+    !path.isAbsolute(normalized)
+  );
+}
+
+function isStrongSessionSecret(value, options) {
+  const trimmed = value.trim();
+
+  if (options.allowPlaceholders && isPlaceholder(trimmed)) {
+    return true;
+  }
+
+  return trimmed.length >= 32 && !/(change[-_ ]?me|example|placeholder|secret)$/i.test(trimmed);
+}
+
+function isJwtPublicKeyConfigured(env, options) {
+  const publicKey = env.ENTERPRISE_SSO_JWT_PUBLIC_KEY?.trim() ?? "";
+  const jwksJson = env.ENTERPRISE_SSO_JWKS_JSON?.trim() ?? "";
+
+  if (options.allowPlaceholders && isPlaceholder(publicKey)) {
+    return true;
+  }
+
+  if (/-----BEGIN PUBLIC KEY-----[\s\S]+-----END PUBLIC KEY-----/.test(publicKey)) {
+    return true;
+  }
+
+  if (!jwksJson) {
+    return false;
+  }
+
+  if (options.allowPlaceholders && isPlaceholder(jwksJson)) {
+    return true;
+  }
+
+  try {
+    const parsed = JSON.parse(jwksJson);
+    const keys = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.keys) ? parsed.keys : [];
+
+    return keys.some((key) => key && typeof key === "object" && key.kty === "RSA");
+  } catch {
+    return false;
+  }
+}
+
+function isSsoLiveEvidenceJwt(value, options) {
+  const trimmed = value.trim();
+
+  if (options.allowPlaceholders && isPlaceholder(trimmed)) {
+    return true;
+  }
+
+  return (
+    trimmed.length > 0 &&
+    trimmed.length <= 16_384 &&
+    !/[\r\n]/.test(trimmed) &&
+    trimmed.split(".").length === 3 &&
+    !isPlaceholder(trimmed)
+  );
+}
+
+function isSsoJwtTenantClaim(value) {
+  return /^[A-Za-z0-9_.:-]{1,120}$/.test(value.trim());
+}
+
 function positiveIntegerValue(value) {
   const parsed = Number(value);
 
@@ -404,6 +526,32 @@ function validateLocalExample(results, env) {
       key: "DATABASE_SSL_REJECT_UNAUTHORIZED"
     }
   );
+  pushResult(
+    results,
+    "local-example-signed-artifacts-disabled",
+    "Local example does not require production signed artifact evidence",
+    env.REQUIRE_ENTERPRISE_SIGNED_ARTIFACTS === "false" &&
+      !env.ENTERPRISE_SIGNED_ARTIFACT_EVIDENCE_PATH?.trim(),
+    {
+      keys: [
+        "REQUIRE_ENTERPRISE_SIGNED_ARTIFACTS",
+        "ENTERPRISE_SIGNED_ARTIFACT_EVIDENCE_PATH"
+      ]
+    }
+  );
+  pushResult(
+    results,
+    "local-example-cloudflare-protected-deployment-disabled",
+    "Local example does not require protected Cloudflare production deployment evidence",
+    env.REQUIRE_CLOUDFLARE_PROTECTED_DEPLOYMENT_EVIDENCE === "false" &&
+      !env.CLOUDFLARE_PROTECTED_DEPLOYMENT_EVIDENCE_PATH?.trim(),
+    {
+      keys: [
+        "REQUIRE_CLOUDFLARE_PROTECTED_DEPLOYMENT_EVIDENCE",
+        "CLOUDFLARE_PROTECTED_DEPLOYMENT_EVIDENCE_PATH"
+      ]
+    }
+  );
 }
 
 function validateNoPublicSecrets(results, env, sourceName) {
@@ -461,6 +609,28 @@ function validateProductionPolicy(results, env, options) {
     env.DEPLOYMENT_TARGET === "cloudflare" && env.CLOUDFLARE_ENV === "production",
     {
       keys: ["DEPLOYMENT_TARGET", "CLOUDFLARE_ENV"]
+    }
+  );
+  pushResult(
+    results,
+    `${options.sourceName}-cloudflare-waf-rate-limit-required`,
+    `${options.sourceName} requires Cloudflare WAF and edge rate-limit controls`,
+    env.REQUIRE_CLOUDFLARE_WAF_RATE_LIMITS === "true",
+    {
+      key: "REQUIRE_CLOUDFLARE_WAF_RATE_LIMITS"
+    }
+  );
+  pushResult(
+    results,
+    `${options.sourceName}-cloudflare-protected-deployment-evidence-required`,
+    `${options.sourceName} requires protected Cloudflare deployment evidence before production promotion`,
+    boolIsEnabled(env.REQUIRE_CLOUDFLARE_PROTECTED_DEPLOYMENT_EVIDENCE ?? "") &&
+      isWorkJsonPath(env.CLOUDFLARE_PROTECTED_DEPLOYMENT_EVIDENCE_PATH ?? ""),
+    {
+      keys: [
+        "REQUIRE_CLOUDFLARE_PROTECTED_DEPLOYMENT_EVIDENCE",
+        "CLOUDFLARE_PROTECTED_DEPLOYMENT_EVIDENCE_PATH"
+      ]
     }
   );
   pushResult(
@@ -830,10 +1000,87 @@ function validateProductionPolicy(results, env, options) {
   pushResult(
     results,
     `${options.sourceName}-tenant-session-guards`,
-    `${options.sourceName} requires tenant and enterprise session headers`,
-    boolIsEnabled(env.REQUIRE_TENANT_HEADER ?? "") && boolIsEnabled(env.REQUIRE_ENTERPRISE_SESSION ?? ""),
+    `${options.sourceName} requires tenant, signed session, and PostgreSQL session authority`,
+    boolIsEnabled(env.REQUIRE_TENANT_HEADER ?? "") &&
+      boolIsEnabled(env.REQUIRE_ENTERPRISE_SESSION ?? "") &&
+      boolIsEnabled(env.REQUIRE_SIGNED_ENTERPRISE_SESSION ?? "") &&
+      boolIsEnabled(env.REQUIRE_POSTGRES_ENTERPRISE_SESSION_AUTH ?? "") &&
+      isStrongSessionSecret(env.ENTERPRISE_SESSION_TOKEN_SECRET ?? "", options),
     {
-      keys: ["REQUIRE_TENANT_HEADER", "REQUIRE_ENTERPRISE_SESSION"]
+      keys: [
+        "REQUIRE_TENANT_HEADER",
+        "REQUIRE_ENTERPRISE_SESSION",
+        "REQUIRE_SIGNED_ENTERPRISE_SESSION",
+        "REQUIRE_POSTGRES_ENTERPRISE_SESSION_AUTH",
+        "ENTERPRISE_SESSION_TOKEN_SECRET"
+      ],
+      placeholderAllowed: options.allowPlaceholders
+    }
+  );
+
+  const ssoJwtAlgorithms = splitList(env.ENTERPRISE_SSO_JWT_ALLOWED_ALGORITHMS ?? "");
+  const allowedSsoJwtAlgorithms = new Set(["RS256", "RS384", "RS512", "PS256", "PS384", "PS512"]);
+  const invalidSsoJwtAlgorithms = ssoJwtAlgorithms.filter(
+    (algorithm) => !allowedSsoJwtAlgorithms.has(algorithm)
+  );
+
+  pushResult(
+    results,
+    `${options.sourceName}-sso-jwt-authority`,
+    `${options.sourceName} requires verified SSO JWT authority before SSO sessions`,
+    boolIsEnabled(env.REQUIRE_ENTERPRISE_SSO_JWT ?? "") &&
+      boolIsEnabled(env.REQUIRE_ENTERPRISE_SSO_JWT_TENANT_CLAIM ?? "") &&
+      isHttpsUrl(env.ENTERPRISE_SSO_JWT_ISSUER ?? "") &&
+      nonEmpty(env, "ENTERPRISE_SSO_JWT_AUDIENCE") &&
+      (options.allowPlaceholders || !isPlaceholder(env.ENTERPRISE_SSO_JWT_AUDIENCE ?? "")) &&
+      ssoJwtAlgorithms.length > 0 &&
+      invalidSsoJwtAlgorithms.length === 0 &&
+      isJwtPublicKeyConfigured(env, options) &&
+      isSsoJwtTenantClaim(env.ENTERPRISE_SSO_JWT_TENANT_CLAIM ?? ""),
+    {
+      invalidSsoJwtAlgorithms,
+      keys: [
+        "REQUIRE_ENTERPRISE_SSO_JWT",
+        "REQUIRE_ENTERPRISE_SSO_JWT_TENANT_CLAIM",
+        "ENTERPRISE_SSO_JWT_ISSUER",
+        "ENTERPRISE_SSO_JWT_AUDIENCE",
+        "ENTERPRISE_SSO_JWT_ALLOWED_ALGORITHMS",
+        "ENTERPRISE_SSO_JWT_PUBLIC_KEY",
+        "ENTERPRISE_SSO_JWKS_JSON",
+        "ENTERPRISE_SSO_JWT_TENANT_CLAIM"
+      ],
+      placeholderAllowed: options.allowPlaceholders
+    }
+  );
+  pushResult(
+    results,
+    `${options.sourceName}-sso-live-evidence-required`,
+    `${options.sourceName} requires live IdP/JWKS token evidence before SSO cutover`,
+    boolIsEnabled(env.REQUIRE_ENTERPRISE_SSO_LIVE_EVIDENCE ?? "") &&
+      (options.allowPlaceholders
+        ? isPlaceholder(env.ENTERPRISE_SSO_LIVE_EVIDENCE_TENANT_ID ?? "")
+        : isTenantExternalKey(env.ENTERPRISE_SSO_LIVE_EVIDENCE_TENANT_ID ?? "")) &&
+      isSsoLiveEvidenceJwt(env.ENTERPRISE_SSO_LIVE_EVIDENCE_JWT ?? "", options),
+    {
+      keys: [
+        "REQUIRE_ENTERPRISE_SSO_LIVE_EVIDENCE",
+        "ENTERPRISE_SSO_LIVE_EVIDENCE_TENANT_ID",
+        "ENTERPRISE_SSO_LIVE_EVIDENCE_JWT"
+      ],
+      placeholderAllowed: options.allowPlaceholders
+    }
+  );
+  pushResult(
+    results,
+    `${options.sourceName}-signed-artifact-evidence-required`,
+    `${options.sourceName} requires signed deployment artifact manifest evidence before release`,
+    boolIsEnabled(env.REQUIRE_ENTERPRISE_SIGNED_ARTIFACTS ?? "") &&
+      isWorkJsonPath(env.ENTERPRISE_SIGNED_ARTIFACT_EVIDENCE_PATH ?? ""),
+    {
+      keys: [
+        "REQUIRE_ENTERPRISE_SIGNED_ARTIFACTS",
+        "ENTERPRISE_SIGNED_ARTIFACT_EVIDENCE_PATH"
+      ]
     }
   );
   pushResult(
@@ -1014,24 +1261,177 @@ async function validateRuntimeBackendGuard(results) {
 }
 
 async function validateStateStoreBackendGuard(results) {
-  const source = await fs.readFile(stateStorePath, "utf8");
+  const [source, testSource] = await Promise.all([
+    fs.readFile(stateStorePath, "utf8"),
+    fs.readFile(stateStoreTestPath, "utf8")
+  ]);
   const requiredTokens = [
     "resolveEnterpriseStateBackend",
     "EnterpriseRuntimeEnvironment",
     "environment = process.env",
     "assertFileStateBackendAllowed",
-    "assertFileStateBackendAllowed();"
+    "assertFileStateBackendAllowed();",
+    "assertFileStateMutationAllowed",
+    "File-backed enterprise mutations are disabled",
+    "isAutomaticFileStateRecoveryAllowed",
+    "fileStateRecoveryDisabledError",
+    "Automatic file-backed enterprise state bootstrap/recovery is disabled",
+    "Use PostgreSQL authority, an explicit import pipeline, or a reviewed restore workflow"
+  ];
+  const requiredTestTokens = [
+    "fails closed instead of bootstrapping missing file state in enterprise production",
+    "fails closed instead of restoring backup state automatically in enterprise production",
+    "allows only local state reads as a seed/import bridge under PostgreSQL production authority"
   ];
   const missingTokens = requiredTokens.filter((token) => !source.includes(token));
+  const missingTestTokens = requiredTestTokens.filter((token) => !testSource.includes(token));
 
   pushResult(
     results,
     "state-store-postgres-authority-guard",
-    "File state store cannot bypass enterprise production PostgreSQL authority",
-    missingTokens.length === 0,
+    "File state store cannot bypass enterprise production PostgreSQL authority or fail open into automatic recovery",
+    missingTokens.length === 0 && missingTestTokens.length === 0,
     {
       file: "server/enterprise/enterpriseStateStore.ts",
-      missingTokens
+      testFile: "server/enterprise/enterpriseStateStore.test.ts",
+      missingTokens,
+      missingTestTokens
+    }
+  );
+}
+
+async function validateRateLimitHeaderSpoofingGuard(results) {
+  const [source, testSource] = await Promise.all([
+    fs.readFile(rateLimitMiddlewarePath, "utf8"),
+    fs.readFile(rateLimitMiddlewareTestPath, "utf8")
+  ]);
+  const requiredSourceFragments = [
+    "normalizeNetworkAddress",
+    "request.socket?.remoteAddress || request.ip",
+    "network:${networkPeer}:${apiScope}",
+    "resetRateLimitBucketsForTests"
+  ];
+  const forbiddenKeyFragments = [
+    "request.header(\"x-digentra-tenant-id\")",
+    "request.header(\"x-digentra-user-id\")",
+    "request.header(\"x-digentra-session-id\")",
+    "request.header(\"x-forwarded-for\")"
+  ];
+  const requiredTestFragments = [
+    "does not let spoofed enterprise identity headers create fresh buckets",
+    "\"x-digentra-tenant-id\": \"tenant_b\"",
+    "\"x-digentra-user-id\": \"user_999\"",
+    "\"x-forwarded-for\": \"192.0.2.12\"",
+    "expect(third.response.status).toHaveBeenCalledWith(429)",
+    "normalizes IPv4-mapped peer addresses into the same bucket"
+  ];
+  const missingSourceFragments = requiredSourceFragments.filter(
+    (fragment) => !source.includes(fragment)
+  );
+  const presentForbiddenKeyFragments = forbiddenKeyFragments.filter((fragment) =>
+    source.includes(fragment)
+  );
+  const missingTestFragments = requiredTestFragments.filter(
+    (fragment) => !testSource.includes(fragment)
+  );
+
+  pushResult(
+    results,
+    "rate-limit-header-spoofing-guard",
+    "Runtime rate limiting does not key buckets from attacker-controlled tenant, actor, session, or forwarded-for headers",
+    missingSourceFragments.length === 0 &&
+      presentForbiddenKeyFragments.length === 0 &&
+      missingTestFragments.length === 0,
+    {
+      file: "server/middleware/rateLimit.ts",
+      forbiddenKeyFragments: presentForbiddenKeyFragments,
+      missingSourceFragments,
+      missingTestFragments,
+      testFile: "server/middleware/rateLimit.test.ts"
+    }
+  );
+}
+
+async function validateAuthorizationIpHeaderSpoofingGuard(results) {
+  const [source, testSource] = await Promise.all([
+    fs.readFile(authorizationPath, "utf8"),
+    fs.readFile(authorizationTestPath, "utf8")
+  ]);
+  const requiredSourceFragments = [
+    "normalizeNetworkAddress",
+    "request.socket?.remoteAddress || request.ip"
+  ];
+  const forbiddenSourceFragments = ["request.header(\"x-forwarded-for\")"];
+  const requiredTestFragments = [
+    "derives request context IP from the network peer instead of forwarded-for headers",
+    "falls back to Express request IP when the socket peer is unavailable",
+    "enriches authorized actors with the network peer IP when forwarded-for is spoofed",
+    "\"x-forwarded-for\": \"198.51.100.99",
+    "remoteAddress: \"::ffff:203.0.113.10\"",
+    "expect(context.ipAddress).toBe(\"203.0.113.10\")",
+    "expect(actor.ipAddress).toBe(\"203.0.113.10\")"
+  ];
+  const missingSourceFragments = requiredSourceFragments.filter(
+    (fragment) => !source.includes(fragment)
+  );
+  const presentForbiddenSourceFragments = forbiddenSourceFragments.filter((fragment) =>
+    source.includes(fragment)
+  );
+  const missingTestFragments = requiredTestFragments.filter(
+    (fragment) => !testSource.includes(fragment)
+  );
+
+  pushResult(
+    results,
+    "authorization-ip-header-spoofing-guard",
+    "Enterprise auth and audit context use the network peer IP instead of attacker-controlled forwarded-for headers",
+    missingSourceFragments.length === 0 &&
+      presentForbiddenSourceFragments.length === 0 &&
+      missingTestFragments.length === 0,
+    {
+      file: "server/enterprise/authorization.ts",
+      forbiddenSourceFragments: presentForbiddenSourceFragments,
+      missingSourceFragments,
+      missingTestFragments,
+      testFile: "server/enterprise/authorization.test.ts"
+    }
+  );
+}
+
+async function validateCloudflareRateLimitProductionGuard(results) {
+  const [source, testSource] = await Promise.all([
+    fs.readFile(runtimeConfigPath, "utf8"),
+    fs.readFile(runtimeConfigTestPath, "utf8")
+  ]);
+  const requiredSourceFragments = [
+    "REQUIRE_CLOUDFLARE_WAF_RATE_LIMITS",
+    "DEPLOYMENT_TARGET",
+    "env.DEPLOYMENT_TARGET === \"cloudflare\"",
+    "REQUIRE_CLOUDFLARE_WAF_RATE_LIMITS must be true for Cloudflare production."
+  ];
+  const requiredTestFragments = [
+    "requires Cloudflare WAF/rate-limit evidence for Cloudflare production",
+    "DEPLOYMENT_TARGET: \"cloudflare\"",
+    "REQUIRE_CLOUDFLARE_WAF_RATE_LIMITS: \"false\"",
+    "REQUIRE_CLOUDFLARE_WAF_RATE_LIMITS: \"true\""
+  ];
+  const missingSourceFragments = requiredSourceFragments.filter(
+    (fragment) => !source.includes(fragment)
+  );
+  const missingTestFragments = requiredTestFragments.filter(
+    (fragment) => !testSource.includes(fragment)
+  );
+
+  pushResult(
+    results,
+    "cloudflare-waf-rate-limit-production-guard",
+    "Cloudflare production requires edge WAF and rate-limit controls beyond the process-local limiter",
+    missingSourceFragments.length === 0 && missingTestFragments.length === 0,
+    {
+      file: "server/config/runtimeConfig.ts",
+      missingSourceFragments,
+      missingTestFragments,
+      testFile: "server/config/runtimeConfig.test.ts"
     }
   );
 }
@@ -1045,6 +1445,9 @@ async function main() {
   validateNoPublicSecrets(results, localExample, "local-example");
   await validateRuntimeBackendGuard(results);
   await validateStateStoreBackendGuard(results);
+  await validateRateLimitHeaderSpoofingGuard(results);
+  await validateAuthorizationIpHeaderSpoofingGuard(results);
+  await validateCloudflareRateLimitProductionGuard(results);
 
   if (checkCurrentEnv) {
     validateProductionPolicy(results, process.env, {

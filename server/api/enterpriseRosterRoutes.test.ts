@@ -92,6 +92,32 @@ describe("enterprise roster routes", () => {
     vi.mocked(getEnterpriseActorWithPermission).mockReturnValue(actor as never);
   });
 
+  function secretBearingSnapshot() {
+    return {
+      ...snapshot,
+      idpDirectorySyncJobs: [
+        {
+          id: "idp_roster_secret",
+          tenantId: "tenant_northview",
+          providerName: "Okta",
+          adapter: "okta_scim",
+          enabled: true,
+          frequency: "daily",
+          mode: "apply",
+          status: "scheduled",
+          deprovisionMissingUsers: false,
+          webhookEnabled: true,
+          webhookSecretConfigured: true,
+          webhookSecretHash: "sha256:raw-roster-webhook-secret",
+          webhookSecretPreview: "raw-...cret",
+          webhookSecret: "raw-roster-webhook-secret",
+          sampleUsers: [],
+          updatedAt: "2026-06-19T08:00:00.000Z"
+        }
+      ]
+    };
+  }
+
   it("passes the authoritative route snapshot into roster import issue updates", async () => {
     vi.mocked(updateRosterImportIssueStatus).mockResolvedValue(snapshot as never);
     const handler = createRegisteredPatchHandler("/api/enterprise/roster/import-issues/:id");
@@ -119,6 +145,43 @@ describe("enterprise roster routes", () => {
       success: true,
       snapshot
     });
+  });
+
+  it("redacts IdP webhook secret material from roster mutation snapshots", async () => {
+    vi.mocked(updateRosterImportIssueStatus).mockResolvedValue(secretBearingSnapshot() as never);
+    const handler = createRegisteredPatchHandler("/api/enterprise/roster/import-issues/:id");
+    const request = createMockRequest(
+      {
+        resolutionNote: "Resolved duplicate row.",
+        status: "resolved"
+      },
+      { id: "issue_unit" }
+    );
+    const { json, response } = createMockResponse(request);
+
+    await handler(request, response);
+
+    const payload = json.mock.calls[0]?.[0] as {
+      snapshot: { idpDirectorySyncJobs: Record<string, unknown>[] };
+    };
+
+    expect(updateRosterImportIssueStatus).toHaveBeenCalledWith(
+      {
+        id: "issue_unit",
+        resolutionNote: "Resolved duplicate row.",
+        status: "resolved"
+      },
+      actor,
+      snapshot
+    );
+    expect(payload.snapshot.idpDirectorySyncJobs[0]).toMatchObject({
+      id: "idp_roster_secret",
+      webhookSecretConfigured: true
+    });
+    expect(payload.snapshot.idpDirectorySyncJobs[0]).not.toHaveProperty("webhookSecret");
+    expect(payload.snapshot.idpDirectorySyncJobs[0]).not.toHaveProperty("webhookSecretHash");
+    expect(payload.snapshot.idpDirectorySyncJobs[0]).not.toHaveProperty("webhookSecretPreview");
+    expect(JSON.stringify(payload)).not.toContain("raw-roster-webhook-secret");
   });
 
   it("passes the authoritative route snapshot into admin notification updates", async () => {

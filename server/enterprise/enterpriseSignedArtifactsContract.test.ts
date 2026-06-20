@@ -1,0 +1,182 @@
+import { describe, expect, it } from "vitest";
+import {
+  enterpriseSignedArtifactsRequired,
+  validateSignedArtifactEvidenceManifest,
+  validateSignedArtifactWorkflow
+} from "../../scripts/verify/enterprise-signed-artifacts-contract.mjs";
+
+const now = "2026-06-20T12:00:00.000Z";
+const artifactKinds = [
+  "api_server",
+  "web_bundle",
+  "cloudflare_worker",
+  "mobile_ios",
+  "mobile_android",
+  "database_migration_bundle"
+];
+const hexChars = ["a", "b", "c", "d", "e", "f"];
+
+function sha256(char: string) {
+  return `sha256:${char.repeat(64)}`;
+}
+
+function validSignedArtifactEvidence() {
+  const ci = {
+    provider: "github_actions",
+    repository: "digentra/classroom",
+    runAttempt: "1",
+    runId: "123456789",
+    workflow: "Enterprise Readiness"
+  };
+
+  return {
+    approval: {
+      approvedAt: "2026-06-20T10:20:00.000Z",
+      approvedBy: "release-owner@digentra.example",
+      changeTicket: "CHG-2042",
+      rollbackPlan: "work/release/rollback-plan.json"
+    },
+    artifacts: artifactKinds.map((kind, index) => {
+      const digest = sha256(hexChars[index]);
+      const artifactUri =
+        kind === "cloudflare_worker"
+          ? `oci://registry.example.com/digentra/${kind}@${digest}`
+          : `work/deployment-artifacts/${kind}.zip`;
+
+      return {
+        artifactUri,
+        attestation: {
+          action: "actions/attest@v4",
+          bundlePath: `work/attestations/${kind}.intoto.jsonl`,
+          issuer: "https://token.actions.githubusercontent.com",
+          predicateType: "https://slsa.dev/provenance/v1",
+          sourceRepository: ci.repository,
+          subjectDigest: digest,
+          type: "github_artifact_attestation",
+          verificationCommand: `gh attestation verify ${artifactUri} --repo ${ci.repository}`,
+          verified: true,
+          verifiedAt: "2026-06-20T10:35:00.000Z",
+          workflow: ci.workflow
+        },
+        buildCommand: `npm run build:${kind}`,
+        byteSize: 1024 + index,
+        id: `artifact_${kind}`,
+        kind,
+        sha256: digest
+      };
+    }),
+    attestationPolicy: {
+      action: "actions/attest@v4",
+      permissions: ["contents: read", "id-token: write", "attestations: write"]
+    },
+    ci,
+    expiresAt: "2026-06-27T10:30:00.000Z",
+    generatedAt: "2026-06-20T10:30:00.000Z",
+    gitCommitSha: "1".repeat(40),
+    releaseId: "release_2026_06_20_enterprise",
+    schema: "digentra-signed-deployment-artifacts-v1",
+    sourceReports: [
+      "work/enterprise-production-readiness-report.json",
+      "work/enterprise-secops-provenance-report.json",
+      "work/enterprise-sast-sarif-report.json",
+      "work/enterprise-continuity-ledger-report.json"
+    ]
+  };
+}
+
+describe("enterprise signed deployment artifact contract", () => {
+  it("accepts owner-approved GitHub-attested deployment artifact evidence", () => {
+    const validation = validateSignedArtifactEvidenceManifest(
+      validSignedArtifactEvidence(),
+      { now }
+    );
+
+    expect(validation).toMatchObject({
+      secretFindings: [],
+      valid: true,
+      violations: []
+    });
+    expect(validation.artifactKinds).toEqual(artifactKinds);
+  });
+
+  it("requires signed artifact evidence for production release surfaces", () => {
+    expect(
+      enterpriseSignedArtifactsRequired({
+        APP_ENV: "production",
+        NODE_ENV: "test"
+      } as NodeJS.ProcessEnv)
+    ).toBe(true);
+    expect(
+      enterpriseSignedArtifactsRequired({
+        DEPLOYMENT_TARGET: "cloudflare-production",
+        NODE_ENV: "test"
+      } as NodeJS.ProcessEnv)
+    ).toBe(true);
+    expect(
+      enterpriseSignedArtifactsRequired({
+        NODE_ENV: "test",
+        REQUIRE_ENTERPRISE_SIGNED_ARTIFACTS: "true"
+      } as NodeJS.ProcessEnv)
+    ).toBe(true);
+    expect(
+      enterpriseSignedArtifactsRequired({
+        DEPLOYMENT_TARGET: "cloudflare",
+        NODE_ENV: "test"
+      } as NodeJS.ProcessEnv)
+    ).toBe(false);
+  });
+
+  it("rejects missing artifact kinds, unverified attestations, stale evidence, and secret material", () => {
+    const invalid = JSON.parse(JSON.stringify(validSignedArtifactEvidence()));
+    invalid.generatedAt = "2026-06-17T10:30:00.000Z";
+    invalid.expiresAt = "2026-07-15T10:30:00.000Z";
+    invalid.metadata = {
+      DATABASE_URL: "postgres://" + "user:pass@example.internal/prod"
+    };
+    invalid.artifacts = invalid.artifacts.slice(0, -1);
+    invalid.artifacts[0].attestation.verified = false;
+    invalid.artifacts[1].attestation.subjectDigest = sha256("0");
+
+    const validation = validateSignedArtifactEvidenceManifest(invalid, { now });
+
+    expect(validation.valid).toBe(false);
+    expect(validation.violations).toEqual(
+      expect.arrayContaining([
+        "signed_artifact_attestation_digest_mismatch",
+        "signed_artifact_attestation_must_be_verified",
+        "signed_artifact_evidence_must_not_contain_secret_material",
+        "signed_artifact_evidence_stale",
+        "signed_artifact_evidence_validity_window_too_long",
+        "signed_artifact_required_artifacts_missing"
+      ])
+    );
+  });
+
+  it("requires CI to attest the signed artifact report with GitHub OIDC permissions", () => {
+    const validWorkflow = `
+permissions:
+  contents: read
+  id-token: write
+  attestations: write
+jobs:
+  signed-artifacts:
+    steps:
+      - run: npm run verify:enterprise-signed-artifacts
+      - uses: actions/attest@v4
+        with:
+          subject-path: work/enterprise-signed-artifacts-report.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: enterprise-signed-artifact-reports
+          path: work/enterprise-signed-artifacts-report.json
+`;
+
+    expect(validateSignedArtifactWorkflow(validWorkflow)).toEqual({
+      missing: [],
+      valid: true
+    });
+    expect(validateSignedArtifactWorkflow("jobs: {}")).toMatchObject({
+      valid: false
+    });
+  });
+});

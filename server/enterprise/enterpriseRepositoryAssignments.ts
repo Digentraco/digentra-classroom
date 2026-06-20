@@ -1,6 +1,7 @@
 import { randomUUID } from "crypto";
 import type {
   ApprovalStatus,
+  AuditLogEntry,
   CreateApprovalRequestInput,
   CreateAssignmentInput,
   CreateStudentSubmissionInput,
@@ -42,7 +43,31 @@ import {
   runStudentSubmissionCreationWorkflow,
   runStudentSubmissionReviewWorkflow
 } from "./enterpriseStudentSubmissionNormalization";
-import { maybeMirrorEnterpriseLearningSnapshotToPostgres } from "./enterprisePostgresLearningWrites";
+import {
+  maybeMirrorEnterpriseLearningSnapshotToPostgres,
+  mirrorEnterpriseLearningStateToPostgres
+} from "./enterprisePostgresLearningWrites";
+import { mirrorEnterpriseOperationalStateToPostgres } from "./enterprisePostgresOperationalRecords";
+import {
+  isEnterpriseProductionRuntime,
+  shouldUsePostgresEnterpriseState
+} from "./enterpriseRuntimeBackend";
+
+function shouldUsePostgresAuthoritativeApprovalStatusWrites(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+function shouldUsePostgresAuthoritativeAssignmentWrites(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+async function persistEnterpriseAssignmentMutationToPostgres(input: {
+  auditLog: AuditLogEntry[];
+  snapshot: EnterpriseSnapshot;
+}): Promise<EnterpriseSnapshot> {
+  await mirrorEnterpriseLearningStateToPostgres(input.snapshot, input.auditLog);
+  return input.snapshot;
+}
 
 export async function createStudentSubmission(
   input: CreateStudentSubmissionInput,
@@ -58,11 +83,17 @@ export async function createStudentSubmission(
       assertTenantScoped,
       createAuditLogEntry,
       loadState,
+      persistStudentSubmissionMutationToPostgres:
+        persistEnterpriseAssignmentMutationToPostgres,
       submissionIdFactory: () => `sub_${Date.now()}_${randomUUID().slice(0, 8)}`,
       updateState
     },
     request: input
   });
+
+  if (shouldUsePostgresAuthoritativeAssignmentWrites()) {
+    return snapshot;
+  }
 
   return maybeMirrorEnterpriseLearningSnapshotToPostgres(snapshot);
 }
@@ -79,10 +110,16 @@ export async function reviewStudentSubmission(
       assertTenantScoped,
       createAuditLogEntry,
       loadState,
+      persistStudentSubmissionMutationToPostgres:
+        persistEnterpriseAssignmentMutationToPostgres,
       updateState
     },
     request: input
   });
+
+  if (shouldUsePostgresAuthoritativeAssignmentWrites()) {
+    return snapshot;
+  }
 
   return maybeMirrorEnterpriseLearningSnapshotToPostgres(snapshot);
 }
@@ -99,10 +136,16 @@ export async function upsertAssignmentRubric(
       assertTenantScoped,
       createAuditLogEntry,
       loadState,
+      persistAssignmentRubricMutationToPostgres:
+        persistEnterpriseAssignmentMutationToPostgres,
       updateState
     },
     request: input
   });
+
+  if (shouldUsePostgresAuthoritativeAssignmentWrites()) {
+    return snapshot;
+  }
 
   return maybeMirrorEnterpriseLearningSnapshotToPostgres(snapshot);
 }
@@ -122,12 +165,17 @@ export async function createAssignment(
       computeAssignmentDeliveryReadiness,
       createAuditLogEntry,
       loadState,
+      persistAssignmentCreationToPostgres: persistEnterpriseAssignmentMutationToPostgres,
       resourceSafetyRiskForPolicy,
       resourceSafetyStatusForPolicy,
       updateState
     },
     request: input
   });
+
+  if (shouldUsePostgresAuthoritativeAssignmentWrites()) {
+    return snapshot;
+  }
 
   return maybeMirrorEnterpriseLearningSnapshotToPostgres(snapshot);
 }
@@ -148,15 +196,23 @@ export async function updateAssignmentDelivery(
         assertTenantScoped,
         createAuditLogEntry,
         loadState,
+        persistAssignmentDeliveryMutationToPostgres:
+          persistEnterpriseAssignmentMutationToPostgres,
         updateState
       },
       request: input
     });
 
+    if (shouldUsePostgresAuthoritativeAssignmentWrites()) {
+      return snapshot;
+    }
+
     return maybeMirrorEnterpriseLearningSnapshotToPostgres(snapshot);
   } catch (error) {
-    const state = await loadState({ bypassCache: true });
-    await maybeMirrorEnterpriseLearningSnapshotToPostgres(state.snapshot);
+    if (!shouldUsePostgresAuthoritativeAssignmentWrites()) {
+      const state = await loadState({ bypassCache: true });
+      await maybeMirrorEnterpriseLearningSnapshotToPostgres(state.snapshot);
+    }
     throw error;
   }
 }
@@ -174,6 +230,7 @@ export async function submitApprovalRequest(
       createAuditLogEntry,
       loadState,
       organizationUnitNameFor,
+      persistApprovalSubmissionToPostgres: persistEnterpriseAssignmentMutationToPostgres,
       resolveScopedOrganizationUnitId,
       resourceSafetyReviewFlags,
       resourceSafetyRiskForPolicy,
@@ -182,6 +239,10 @@ export async function submitApprovalRequest(
     },
     request: input
   });
+
+  if (shouldUsePostgresAuthoritativeAssignmentWrites()) {
+    return snapshot;
+  }
 
   return maybeMirrorEnterpriseLearningSnapshotToPostgres(snapshot);
 }
@@ -200,10 +261,18 @@ export async function setApprovalStatus(
       assertTenantScoped,
       createAuditLogEntry,
       loadState,
+      persistApprovalStatusUpdateToPostgres: async ({ auditLog, snapshot }) => {
+        await mirrorEnterpriseOperationalStateToPostgres(snapshot, auditLog);
+        return snapshot;
+      },
       updateState
     },
     status
   });
+
+  if (shouldUsePostgresAuthoritativeApprovalStatusWrites()) {
+    return snapshot;
+  }
 
   return maybeMirrorEnterpriseLearningSnapshotToPostgres(snapshot);
 }

@@ -26,6 +26,10 @@ import {
   getEnterpriseActorWithPermission
 } from "../enterprise/authorization";
 import {
+  sanitizeEnterpriseSnapshotReferences,
+  sanitizeEnterpriseSnapshotSecrets
+} from "../enterprise/enterpriseSnapshotScope";
+import {
   CreateTemplateVersionInput,
   PublishTemplateInput,
   RollbackTemplateVersionInput,
@@ -33,6 +37,10 @@ import {
   UpdateTemplateGovernanceInput,
   UseTemplateInput
 } from "../../src/features/enterprise/types";
+
+function sanitizeSnapshotResult<T>(result: T): T {
+  return sanitizeEnterpriseSnapshotReferences(result);
+}
 
 export function registerEnterpriseTemplateRoutes(app: Express) {
   app.post("/api/enterprise/templates", async (request: Request, response: Response) => {
@@ -49,10 +57,12 @@ export function registerEnterpriseTemplateRoutes(app: Express) {
   
       response.status(201).json({
         success: true,
-        snapshot: await publishTemplateFromApproval(
-          parsed.data as PublishTemplateInput,
-          actor,
-          snapshot
+        snapshot: sanitizeEnterpriseSnapshotSecrets(
+          await publishTemplateFromApproval(
+            parsed.data as PublishTemplateInput,
+            actor,
+            snapshot
+          )
         )
       });
     } catch (error) {
@@ -74,13 +84,15 @@ export function registerEnterpriseTemplateRoutes(app: Express) {
   
       response.json({
         success: true,
-        snapshot: await useTemplateFromLibrary(
-          {
-            id: routeParam(request.params.id),
-            ...parsed.data
-          } as UseTemplateInput,
-          actor,
-          snapshot
+        snapshot: sanitizeEnterpriseSnapshotSecrets(
+          await useTemplateFromLibrary(
+            {
+              id: routeParam(request.params.id),
+              ...parsed.data
+            } as UseTemplateInput,
+            actor,
+            snapshot
+          )
         )
       });
     } catch (error) {
@@ -116,13 +128,15 @@ export function registerEnterpriseTemplateRoutes(app: Express) {
   
       response.status(201).json({
         success: true,
-        result: await createTemplateVersion(
-          {
-            id: routeParam(request.params.id),
-            ...parsed.data
-          } as CreateTemplateVersionInput,
-          actor,
-          snapshot
+        result: sanitizeSnapshotResult(
+          await createTemplateVersion(
+            {
+              id: routeParam(request.params.id),
+              ...parsed.data
+            } as CreateTemplateVersionInput,
+            actor,
+            snapshot
+          )
         )
       });
     } catch (error) {
@@ -144,13 +158,15 @@ export function registerEnterpriseTemplateRoutes(app: Express) {
   
       response.json({
         success: true,
-        result: await rollbackTemplateVersion(
-          {
-            id: routeParam(request.params.id),
-            ...parsed.data
-          } as RollbackTemplateVersionInput,
-          actor,
-          snapshot
+        result: sanitizeSnapshotResult(
+          await rollbackTemplateVersion(
+            {
+              id: routeParam(request.params.id),
+              ...parsed.data
+            } as RollbackTemplateVersionInput,
+            actor,
+            snapshot
+          )
         )
       });
     } catch (error) {
@@ -190,13 +206,15 @@ export function registerEnterpriseTemplateRoutes(app: Express) {
   
       response.status(201).json({
         success: true,
-        result: await createAssignmentFromTemplate(
-          {
-            templateId: routeParam(request.params.id),
-            ...parsed.data
-          } as TemplateAssignmentPipelineInput,
-          actor,
-          snapshot
+        result: sanitizeSnapshotResult(
+          await createAssignmentFromTemplate(
+            {
+              templateId: routeParam(request.params.id),
+              ...parsed.data
+            } as TemplateAssignmentPipelineInput,
+            actor,
+            snapshot
+          )
         )
       });
     } catch (error) {
@@ -218,13 +236,15 @@ export function registerEnterpriseTemplateRoutes(app: Express) {
   
       response.json({
         success: true,
-        snapshot: await updateTemplateGovernance(
-          {
-            id: routeParam(request.params.id),
-            ...parsed.data
-          } as UpdateTemplateGovernanceInput,
-          actor,
-          snapshot
+        snapshot: sanitizeEnterpriseSnapshotSecrets(
+          await updateTemplateGovernance(
+            {
+              id: routeParam(request.params.id),
+              ...parsed.data
+            } as UpdateTemplateGovernanceInput,
+            actor,
+            snapshot
+          )
         )
       });
     } catch (error) {
@@ -246,11 +266,13 @@ export function registerEnterpriseTemplateRoutes(app: Express) {
   
       response.json({
         success: true,
-        snapshot: await setApprovalStatus(
-          routeParam(request.params.id),
-          parsed.data.status,
-          actor,
-          snapshot
+        snapshot: sanitizeEnterpriseSnapshotSecrets(
+          await setApprovalStatus(
+            routeParam(request.params.id),
+            parsed.data.status,
+            actor,
+            snapshot
+          )
         )
       });
     } catch (error) {

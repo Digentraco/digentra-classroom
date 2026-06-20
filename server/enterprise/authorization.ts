@@ -6,6 +6,16 @@ import {
   EnterpriseSnapshot
 } from "../../src/features/enterprise/types";
 import type { EnterpriseActor } from "./enterpriseActor";
+import {
+  getEnterpriseSessionAuthorityRecord,
+  shouldRequirePostgresEnterpriseSessionAuthority
+} from "./enterpriseSessionAuthority";
+import {
+  shouldRequireSignedEnterpriseSessionProof,
+  verifyEnterpriseSessionToken,
+  verifyEnterpriseSessionTokenHash
+} from "./enterpriseSessionTokens";
+import { enterpriseSessionTokenFromCookie } from "./enterpriseSessionCookies";
 
 const enterpriseRoles: EnterpriseRole[] = [
   "owner",
@@ -16,12 +26,17 @@ const enterpriseRoles: EnterpriseRole[] = [
   "reviewer"
 ];
 
-const requireTenantHeader =
-  process.env.REQUIRE_TENANT_HEADER === "true" || process.env.NODE_ENV === "production";
-const requireEnterpriseSession =
-  process.env.REQUIRE_ENTERPRISE_SESSION === "true" || process.env.NODE_ENV === "production";
-const allowRoleOverride =
-  process.env.ALLOW_ROLE_OVERRIDE === "true" && process.env.NODE_ENV !== "production";
+function shouldRequireTenantHeader(): boolean {
+  return process.env.REQUIRE_TENANT_HEADER === "true" || process.env.NODE_ENV === "production";
+}
+
+function shouldRequireEnterpriseSession(): boolean {
+  return process.env.REQUIRE_ENTERPRISE_SESSION === "true" || process.env.NODE_ENV === "production";
+}
+
+function shouldAllowRoleOverride(): boolean {
+  return process.env.ALLOW_ROLE_OVERRIDE === "true" && process.env.NODE_ENV !== "production";
+}
 
 export class AuthorizationError extends Error {
   constructor(
@@ -41,16 +56,57 @@ function requestId(request: Request): string {
   return request.header("x-digentra-request-id")?.trim() || `req_${Date.now()}`;
 }
 
+function normalizeNetworkAddress(value: string | undefined): string | undefined {
+  const trimmed = value?.trim().toLowerCase();
+
+  if (!trimmed) {
+    return undefined;
+  }
+
+  return trimmed.startsWith("::ffff:") ? trimmed.slice("::ffff:".length) : trimmed;
+}
+
 function requestIpAddress(request: Request): string | undefined {
-  const forwardedFor = request.header("x-forwarded-for")?.split(",")[0]?.trim();
-  return forwardedFor || request.ip || undefined;
+  return normalizeNetworkAddress(request.socket?.remoteAddress || request.ip);
+}
+
+function requestSessionProof(request: Request): string | undefined {
+  const explicitProof = request.header("x-digentra-session-token")?.trim();
+
+  if (explicitProof) {
+    return explicitProof;
+  }
+
+  const cookieProof = enterpriseSessionTokenFromCookie(request);
+
+  if (cookieProof) {
+    return cookieProof;
+  }
+
+  const authorization = request.header("authorization")?.trim();
+  const bearerMatch = authorization?.match(/^Bearer\s+(.+)$/i);
+
+  return bearerMatch?.[1]?.trim();
+}
+
+function requestActorUserId(request: Request): string | undefined {
+  return request.header("x-digentra-user-id")?.trim() || undefined;
+}
+
+function assertRequestActorHeaderMatchesSession(
+  requestUserId: string | undefined,
+  session: EnterpriseSession
+): void {
+  if (requestUserId && requestUserId !== session.userId) {
+    throw new AuthorizationError(401, "Enterprise session does not match requested actor.");
+  }
 }
 
 function resolveRequestTenantId(snapshot: EnterpriseSnapshot, request: Request): string {
   const tenantId = request.header("x-digentra-tenant-id")?.trim();
 
   if (!tenantId) {
-    if (requireTenantHeader) {
+    if (shouldRequireTenantHeader()) {
       throw new AuthorizationError(400, "Tenant header is required for enterprise requests.");
     }
 
@@ -80,7 +136,7 @@ function resolveRoleOverride(request: Request): EnterpriseRole | undefined {
     return undefined;
   }
 
-  if (!allowRoleOverride) {
+  if (!shouldAllowRoleOverride()) {
     throw new AuthorizationError(403, "Role override headers are disabled for this environment.");
   }
 
@@ -172,6 +228,52 @@ function readValidatedSession(
     throw new AuthorizationError(401, "Enterprise session is not active.");
   }
 
+  const postgresSessionAuthorityRequired =
+    shouldRequirePostgresEnterpriseSessionAuthority(snapshot);
+
+  if (shouldRequireSignedEnterpriseSessionProof() || postgresSessionAuthorityRequired) {
+    const proof = requestSessionProof(request);
+
+    if (!proof) {
+      throw new AuthorizationError(401, "Signed enterprise session proof is required.");
+    }
+
+    const proofVerification = verifyEnterpriseSessionToken({
+      session,
+      token: proof
+    });
+
+    if (!proofVerification.ok) {
+      throw new AuthorizationError(401, "Signed enterprise session proof is invalid.");
+    }
+
+    const authority = getEnterpriseSessionAuthorityRecord(snapshot, session.id);
+
+    if (authority) {
+      const authorityExpired = new Date(authority.expiresAt).getTime() <= Date.now();
+
+      if (
+        authority.userId !== session.userId ||
+        authority.tenantId !== session.tenantId ||
+        authority.status !== "active" ||
+        authorityExpired ||
+        Boolean(authority.revokedAt)
+      ) {
+        throw new AuthorizationError(401, "Enterprise session is not active.");
+      }
+
+      if (!authority.tokenHash) {
+        throw new AuthorizationError(401, "Enterprise session token hash is missing.");
+      }
+
+      if (!verifyEnterpriseSessionTokenHash({ token: proof, tokenHash: authority.tokenHash })) {
+        throw new AuthorizationError(401, "Signed enterprise session proof is invalid.");
+      }
+    } else if (postgresSessionAuthorityRequired) {
+      throw new AuthorizationError(401, "PostgreSQL enterprise session authority is required.");
+    }
+  }
+
   return session;
 }
 
@@ -245,7 +347,7 @@ function isStaffActor(actor: EnterpriseActor): boolean {
 }
 
 function assertSsoSessionEnforcement(snapshot: EnterpriseSnapshot, actor: EnterpriseActor): void {
-  if (!requireEnterpriseSession) {
+  if (!shouldRequireEnterpriseSession()) {
     return;
   }
 
@@ -264,25 +366,23 @@ export function resolveEnterpriseActor(
   snapshot: EnterpriseSnapshot,
   request: Request
 ): EnterpriseActor {
-  const userId = request.header("x-digentra-user-id")?.trim();
+  const requestUserId = requestActorUserId(request);
   const tenantId = resolveRequestTenantId(snapshot, request);
   const roleOverride = resolveRoleOverride(request);
+  const enterpriseSessionRequired = shouldRequireEnterpriseSession();
   let actor: EnterpriseActor;
 
-  if (requireEnterpriseSession) {
+  if (enterpriseSessionRequired) {
     const session = readValidatedSession(snapshot, request);
 
     if (!session) {
       throw new AuthorizationError(401, "Enterprise session is required.");
     }
 
-    if (userId && userId !== session.userId) {
-      throw new AuthorizationError(401, "Enterprise session does not match requested actor.");
-    }
-
+    assertRequestActorHeaderMatchesSession(requestUserId, session);
     actor = actorFromUserId(snapshot, session.userId, tenantId, session);
   } else {
-    actor = actorFromUserId(snapshot, userId, tenantId);
+    actor = actorFromUserId(snapshot, requestUserId, tenantId);
 
     const session = readValidatedSession(snapshot, request, actor.id);
     if (session) {

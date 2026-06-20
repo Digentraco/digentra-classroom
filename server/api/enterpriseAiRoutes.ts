@@ -40,6 +40,7 @@ import {
   quarantineAiMediaAsset,
   retryAiOutboxEvent,
   rollbackEnterpriseAiModelConfigPolicy,
+  sanitizeAiProviderCredentialForResponse,
   upsertEnterpriseAiProviderCredential,
   upsertEnterpriseAiModelConfig
 } from "../ai/aiJobRepository";
@@ -61,6 +62,8 @@ const outboxStatuses = ["pending", "processing", "sent", "failed"] as const;
 const submitAiJobOperationKey = "enterprise.ai.jobs.submit";
 const submitAiJobRoutePath = "/api/enterprise/ai/jobs";
 
+const strictAiRouteObject = <Shape extends z.ZodRawShape>(shape: Shape) => z.object(shape).strict();
+
 function isAiModality(value: string | undefined): value is EnterpriseAiJobModality {
   return Boolean(value && aiModalities.includes(value as EnterpriseAiJobModality));
 }
@@ -73,7 +76,7 @@ function isOutboxStatus(value: string | undefined): value is "pending" | "proces
   return Boolean(value && outboxStatuses.includes(value as never));
 }
 
-const aiJobInputSchema = z.object({
+const aiJobInputSchema = strictAiRouteObject({
   providerKey: z.enum(["openai", "fal"]).optional(),
   modelId: z.string().trim().min(1).max(240),
   modality: z.enum(["text", "image", "video", "audio", "multimodal", "embedding"]),
@@ -84,7 +87,7 @@ const aiJobInputSchema = z.object({
   webhookUrl: z.string().trim().url().optional()
 });
 
-const aiModelConfigSchema = z.object({
+const aiModelConfigSchema = strictAiRouteObject({
   providerKey: z.enum(["openai", "fal"]),
   modelId: z.string().trim().min(1).max(240),
   displayName: z.string().trim().min(1).max(240),
@@ -95,7 +98,7 @@ const aiModelConfigSchema = z.object({
   costPolicy: z.record(z.string().trim().min(1).max(120), z.unknown()).optional()
 });
 
-const aiModelPolicyRollbackSchema = z.object({
+const aiModelPolicyRollbackSchema = strictAiRouteObject({
   status: z.enum(["sandbox", "approved", "disabled"]).optional(),
   capabilities: z.record(z.string().trim().min(1).max(120), z.unknown()).optional(),
   safetyPolicy: z.record(z.string().trim().min(1).max(120), z.unknown()).optional(),
@@ -104,7 +107,7 @@ const aiModelPolicyRollbackSchema = z.object({
   rollbackTicket: z.string().trim().min(1).max(160).optional()
 });
 
-const aiProviderCredentialSchema = z.object({
+const aiProviderCredentialSchema = strictAiRouteObject({
   providerKey: z.enum(["openai", "fal"]),
   externalKey: z.string().trim().min(1).max(160).optional(),
   displayName: z.string().trim().min(1).max(240),
@@ -121,7 +124,7 @@ const aiProviderCredentialSchema = z.object({
 
 const aiWebhookPayloadSchema = z.record(z.string().trim().min(1).max(120), z.unknown());
 
-const aiOutboxDispatchSchema = z.object({
+const aiOutboxDispatchSchema = strictAiRouteObject({
   limit: z.number().int().min(1).max(100).optional(),
   maxAttempts: z.number().int().min(1).max(20).optional(),
   retryBaseDelaySeconds: z.number().int().min(1).max(86_400).optional(),
@@ -129,19 +132,19 @@ const aiOutboxDispatchSchema = z.object({
   staleProcessingSeconds: z.number().int().min(1).max(86_400).optional()
 });
 
-const aiMediaAssetAccessQuerySchema = z.object({
+const aiMediaAssetAccessQuerySchema = strictAiRouteObject({
   expiresInSeconds: z.coerce.number().int().min(60).max(3600).optional()
 });
 
-const aiMediaAssetLifecycleSchema = z.object({
+const aiMediaAssetLifecycleSchema = strictAiRouteObject({
   reason: z.string().trim().min(1).max(500).optional()
 });
 
-const aiProviderObservabilityQuerySchema = z.object({
+const aiProviderObservabilityQuerySchema = strictAiRouteObject({
   windowHours: z.coerce.number().int().min(1).max(720).optional()
 });
 
-const aiOperationsEvidenceQuerySchema = z.object({
+const aiOperationsEvidenceQuerySchema = strictAiRouteObject({
   category: z.enum([
     "ai_evaluation_regression",
     "ai_provider_failover",
@@ -194,9 +197,11 @@ export function registerEnterpriseAiRoutes(app: Express) {
 
       response.json({
         success: true,
-        providerCredentials: await listAiProviderCredentials({
-          tenantExternalKey: actor.tenantId
-        })
+        providerCredentials: (
+          await listAiProviderCredentials({
+            tenantExternalKey: actor.tenantId
+          })
+        ).map(sanitizeAiProviderCredentialForResponse)
       });
     } catch (error) {
       sendRouteError(response, error);
@@ -217,10 +222,12 @@ export function registerEnterpriseAiRoutes(app: Express) {
 
       response.json({
         success: true,
-        providerCredential: await upsertEnterpriseAiProviderCredential({
-          ...(parsed.data as UpsertEnterpriseAiProviderCredentialInput),
-          tenantExternalKey: actor.tenantId
-        })
+        providerCredential: sanitizeAiProviderCredentialForResponse(
+          await upsertEnterpriseAiProviderCredential({
+            ...(parsed.data as UpsertEnterpriseAiProviderCredentialInput),
+            tenantExternalKey: actor.tenantId
+          })
+        )
       });
     } catch (error) {
       sendRouteError(response, error);

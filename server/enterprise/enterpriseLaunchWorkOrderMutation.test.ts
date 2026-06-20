@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { enterpriseSnapshot } from "../../src/features/enterprise/mockEnterpriseData";
 import type {
   AuditLogEntry,
@@ -119,6 +119,11 @@ function workflowDependencies(
 }
 
 describe("enterprise launch work order mutation", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
+  });
+
   it("requires a completion note before resolving a linked policy violation", () => {
     const violation: PolicyViolation = {
       action: "assignment.create",
@@ -414,6 +419,142 @@ describe("enterprise launch work order mutation", () => {
     vi.useRealTimers();
   });
 
+  it("persists production launch work order updates through PostgreSQL authority without file mutation", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-06-14T00:00:00.000Z"));
+
+    const violation = policyViolation();
+    const order = workOrder({
+      sourcePolicyViolationId: violation.id,
+      status: "open"
+    });
+    const stateRef = {
+      state: stateFile({
+        launchWorkOrders: [],
+        policyViolations: []
+      })
+    };
+    const dependencies = workflowDependencies(stateRef);
+    dependencies.loadState = vi.fn(async () => {
+      throw new Error("Production launch work order update must not load JSON state.");
+    });
+    dependencies.updateState = vi.fn(async () => {
+      throw new Error("Production launch work order update must not update JSON state.");
+    });
+    const persistLaunchWorkOrderUpdateToPostgres = vi.fn(
+      async (input: {
+        auditLog: AuditLogEntry[];
+        snapshot: EnterpriseSnapshot;
+      }) => input.snapshot
+    );
+    dependencies.persistLaunchWorkOrderUpdateToPostgres =
+      persistLaunchWorkOrderUpdateToPostgres;
+
+    const result = await runLaunchWorkOrderUpdateWorkflow({
+      actor: ownerActor,
+      baseSnapshot: snapshot({
+        launchWorkOrders: [order],
+        policyViolations: [violation]
+      }),
+      dependencies,
+      request: {
+        id: order.id,
+        note: "Resolved with production launch evidence.",
+        status: "completed"
+      }
+    });
+
+    expect(result.launchWorkOrders[0]).toMatchObject({
+      completedAt: "2026-06-14T00:00:00.000Z",
+      id: order.id,
+      status: "completed"
+    });
+    expect(result.policyViolations[0]).toMatchObject({
+      id: violation.id,
+      status: "resolved"
+    });
+    expect(persistLaunchWorkOrderUpdateToPostgres).toHaveBeenCalledTimes(1);
+    expect(
+      persistLaunchWorkOrderUpdateToPostgres.mock.calls[0][0].auditLog.map(
+        (entry) => entry.action
+      )
+    ).toEqual([
+      "launch.work_order.updated",
+      "policy.violation.resolved"
+    ]);
+    expect(dependencies.loadState).not.toHaveBeenCalled();
+    expect(dependencies.updateState).not.toHaveBeenCalled();
+  });
+
+  it("requires PostgreSQL authority before production launch work order updates", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const order = workOrder();
+    const stateRef = {
+      state: stateFile({
+        launchWorkOrders: [order]
+      })
+    };
+    const dependencies = workflowDependencies(stateRef);
+    dependencies.loadState = vi.fn(async () => {
+      throw new Error("Production launch work order update must not load JSON state.");
+    });
+    dependencies.updateState = vi.fn(async () => {
+      throw new Error("Production launch work order update must not update JSON state.");
+    });
+    const persistLaunchWorkOrderUpdateToPostgres = vi.fn(
+      async (input: {
+        auditLog: AuditLogEntry[];
+        snapshot: EnterpriseSnapshot;
+      }) => input.snapshot
+    );
+    dependencies.persistLaunchWorkOrderUpdateToPostgres =
+      persistLaunchWorkOrderUpdateToPostgres;
+
+    await expect(
+      runLaunchWorkOrderUpdateWorkflow({
+        actor: ownerActor,
+        dependencies,
+        request: {
+          id: order.id,
+          status: "blocked"
+        }
+      })
+    ).rejects.toMatchObject({
+      message:
+        "PostgreSQL-authoritative launch work-order update requires a PostgreSQL-backed base snapshot.",
+      status: 503
+    });
+
+    const dependenciesWithoutPersist = workflowDependencies(stateRef);
+    dependenciesWithoutPersist.loadState = dependencies.loadState;
+    dependenciesWithoutPersist.updateState = dependencies.updateState;
+
+    await expect(
+      runLaunchWorkOrderUpdateWorkflow({
+        actor: ownerActor,
+        baseSnapshot: snapshot({
+          launchWorkOrders: [order]
+        }),
+        dependencies: dependenciesWithoutPersist,
+        request: {
+          id: order.id,
+          status: "blocked"
+        }
+      })
+    ).rejects.toMatchObject({
+      message:
+        "PostgreSQL-authoritative launch work-order update persistence is required in production.",
+      status: 503
+    });
+
+    expect(dependencies.loadState).not.toHaveBeenCalled();
+    expect(dependencies.updateState).not.toHaveBeenCalled();
+  });
+
   it("rechecks live work order existence before writing update audits", async () => {
     const order = workOrder();
     const stateRef = {
@@ -451,6 +592,36 @@ describe("enterprise launch work order mutation", () => {
         }
       })
     ).rejects.toThrow("Launch work order was not found.");
+    expect(dependencies.createAuditLogEntry).not.toHaveBeenCalled();
+  });
+
+  it("rejects malformed launch work order update input before state access", async () => {
+    const stateRef = {
+      state: stateFile({
+        launchWorkOrders: [workOrder()]
+      })
+    };
+    const dependencies = workflowDependencies(stateRef);
+
+    await expect(
+      runLaunchWorkOrderUpdateWorkflow({
+        actor: ownerActor,
+        dependencies,
+        request: {
+          dueAt: "not-a-date",
+          id: "../launch_work_order_unit",
+          note: "blocked\u0000note",
+          priority: "critical",
+          status: "finished",
+          unexpected: "tenant_override"
+        } as never
+      })
+    ).rejects.toMatchObject({
+      status: 400
+    });
+
+    expect(dependencies.loadState).not.toHaveBeenCalled();
+    expect(dependencies.updateState).not.toHaveBeenCalled();
     expect(dependencies.createAuditLogEntry).not.toHaveBeenCalled();
   });
 });

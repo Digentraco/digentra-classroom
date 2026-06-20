@@ -1,5 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 
 const rootDir = process.cwd();
 const appJsonPath = path.join(rootDir, "app.json");
@@ -28,7 +29,20 @@ const apiRuntimeTestPath = path.join(
   "enterprise",
   "enterpriseApiRuntime.test.ts"
 );
+const apiRuntimePath = path.join(
+  rootDir,
+  "src",
+  "features",
+  "enterprise",
+  "enterpriseApiRuntime.ts"
+);
 const reportPath = path.join(rootDir, "work", "mobile-release-contract-report.json");
+const defaultStoreReleaseEvidencePath = path.join(
+  rootDir,
+  "work",
+  "mobile-store-release-evidence.json"
+);
+const storeReleaseEvidenceSchema = "digentra-mobile-store-release-evidence-v1";
 
 const forbiddenEnvKeys = new Set([
   "DATABASE_MIGRATION_URL",
@@ -60,6 +74,22 @@ function failed(name, details = {}) {
   };
 }
 
+function envFlagEnabled(value) {
+  return ["1", "true", "yes", "enabled", "require", "required"].includes(
+    value?.trim().toLowerCase() ?? ""
+  );
+}
+
+export function mobileStoreReleaseEvidenceRequired(env = process.env) {
+  return (
+    envFlagEnabled(env.REQUIRE_MOBILE_STORE_RELEASE_EVIDENCE) ||
+    env.APP_ENV?.trim().toLowerCase() === "production" ||
+    env.NODE_ENV?.trim().toLowerCase() === "production" ||
+    env.DEPLOYMENT_TARGET?.trim().toLowerCase() === "cloudflare-production" ||
+    env.MOBILE_RELEASE_CHANNEL?.trim().toLowerCase() === "production"
+  );
+}
+
 function isHttpsUrl(value) {
   try {
     return new URL(value).protocol === "https:";
@@ -72,6 +102,423 @@ function isReverseDnsIdentifier(value) {
   return /^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*){2,}$/.test(String(value ?? ""));
 }
 
+function isLocalOrDemoOrigin(value) {
+  try {
+    const parsed = new URL(value);
+
+    return [
+      "127.0.0.1",
+      "localhost",
+      "::1",
+      "[::1]"
+    ].includes(parsed.hostname) || parsed.hostname.endsWith(".example");
+  } catch {
+    return true;
+  }
+}
+
+function hasSha256(value) {
+  return typeof value === "string" && /^sha256:[a-f0-9]{64}$/u.test(value);
+}
+
+function hasGitCommitSha(value) {
+  return typeof value === "string" && /^[a-f0-9]{40}$/u.test(value);
+}
+
+function validTimestamp(value, options = {}) {
+  const timestampMs = Date.parse(value ?? "");
+  const nowMs = Date.parse(options.now ?? new Date().toISOString());
+  const maxFutureSkewMs = Number(options.maxFutureSkewMinutes ?? 5) * 60_000;
+
+  return (
+    typeof value === "string" &&
+    Number.isFinite(timestampMs) &&
+    Number.isFinite(nowMs) &&
+    timestampMs - nowMs <= maxFutureSkewMs
+  );
+}
+
+const forbiddenEvidenceAssignmentKeys = [
+  "DATABASE_URL",
+  "DATABASE_MIGRATION_URL",
+  "OPENAI_API_KEY",
+  "FAL_KEY"
+];
+const privateKeyMarker = ["BEGIN", "PRIVATE KEY"].join(" ");
+
+function hasSecretLikeEvidenceValue(value) {
+  return (
+    /postgres(?:ql)?:\/\//iu.test(value) ||
+    /sk-[a-z0-9_-]{12,}/iu.test(value) ||
+    value.includes(privateKeyMarker) ||
+    forbiddenEvidenceAssignmentKeys.some((key) => value.includes(`${key}=`))
+  );
+}
+
+function collectForbiddenEvidenceMaterial(value, pathSegments = [], findings = []) {
+  if (Array.isArray(value)) {
+    value.forEach((item, index) =>
+      collectForbiddenEvidenceMaterial(item, [...pathSegments, String(index)], findings)
+    );
+
+    return findings;
+  }
+
+  if (!value || typeof value !== "object") {
+    if (typeof value === "string" && hasSecretLikeEvidenceValue(value)) {
+      findings.push({
+        path: pathSegments.join("."),
+        reason: "secret-like-value"
+      });
+    }
+
+    return findings;
+  }
+
+  for (const [key, child] of Object.entries(value)) {
+    const childPath = [...pathSegments, key];
+    const lowerKey = key.toLowerCase();
+
+    if (/(?:password|secret|privatekey|credential|access_token|refresh_token)/u.test(lowerKey)) {
+      findings.push({
+        path: childPath.join("."),
+        reason: "secret-like-key"
+      });
+      continue;
+    }
+
+    collectForbiddenEvidenceMaterial(child, childPath, findings);
+  }
+
+  return findings;
+}
+
+export function validateMobileStoreReleaseEvidenceManifest(evidence, options = {}) {
+  const violations = [];
+  const secretFindings = collectForbiddenEvidenceMaterial(evidence);
+  const privacyReviewedAt = evidence?.privacyManifestReview?.reviewedAt;
+  const recoveryReviewedAt = evidence?.highRiskSessionRecoveryRunbook?.reviewedAt;
+  const networkReviewedAt = evidence?.networkTransportReview?.reviewedAt;
+  const secureStorageReviewedAt = evidence?.nativeSecureSessionStorageReview?.reviewedAt;
+  const policyEvidenceCapturedAt = evidence?.policyExceptionExpiryReviewEvidence?.capturedAt;
+  const approvedAt = evidence?.ownerApproval?.approvedAt;
+  const privacyReviewedAtMs = Date.parse(privacyReviewedAt ?? "");
+  const recoveryReviewedAtMs = Date.parse(recoveryReviewedAt ?? "");
+  const networkReviewedAtMs = Date.parse(networkReviewedAt ?? "");
+  const secureStorageReviewedAtMs = Date.parse(secureStorageReviewedAt ?? "");
+  const policyEvidenceCapturedAtMs = Date.parse(policyEvidenceCapturedAt ?? "");
+  const approvedAtMs = Date.parse(approvedAt ?? "");
+
+  if (!evidence || typeof evidence !== "object" || Array.isArray(evidence)) {
+    violations.push("mobile_store_release_evidence_must_be_object");
+  }
+
+  if (evidence?.schema !== storeReleaseEvidenceSchema) {
+    violations.push("mobile_store_release_evidence_schema_invalid");
+  }
+
+  if (typeof evidence?.easBuildId !== "string" || !evidence.easBuildId.trim()) {
+    violations.push("mobile_store_release_eas_build_id_required");
+  }
+
+  if (!hasGitCommitSha(evidence?.gitCommitSha)) {
+    violations.push("mobile_store_release_git_commit_sha_invalid");
+  }
+
+  if (
+    typeof evidence?.appStoreConnectBuildNumber !== "string" ||
+    !evidence.appStoreConnectBuildNumber.trim()
+  ) {
+    violations.push("mobile_store_release_app_store_build_number_required");
+  }
+
+  if (!Number.isInteger(evidence?.playConsoleVersionCode) || evidence.playConsoleVersionCode < 1) {
+    violations.push("mobile_store_release_play_version_code_invalid");
+  }
+
+  if (evidence?.releaseChannel !== "production") {
+    violations.push("mobile_store_release_channel_must_be_production");
+  }
+
+  if (evidence?.runtimeVersionPolicy !== "appVersion") {
+    violations.push("mobile_store_release_runtime_version_policy_invalid");
+  }
+
+  if (!isHttpsUrl(evidence?.productionApiOrigin) || isLocalOrDemoOrigin(evidence?.productionApiOrigin)) {
+    violations.push("mobile_store_release_api_origin_must_be_https_production");
+  }
+
+  if (evidence?.privacyManifestReview?.reviewed !== true) {
+    violations.push("mobile_store_release_privacy_manifest_review_required");
+  }
+
+  if (
+    typeof evidence?.privacyManifestReview?.reviewer !== "string" ||
+    !evidence.privacyManifestReview.reviewer.trim()
+  ) {
+    violations.push("mobile_store_release_privacy_manifest_reviewer_required");
+  }
+
+  if (!validTimestamp(privacyReviewedAt, options)) {
+    violations.push("mobile_store_release_privacy_manifest_reviewed_at_invalid");
+  }
+
+  if (!hasSha256(evidence?.signedArtifactChecksum)) {
+    violations.push("mobile_store_release_signed_artifact_checksum_invalid");
+  }
+
+  if (evidence?.networkTransportReview?.reviewed !== true) {
+    violations.push("mobile_store_release_network_transport_review_required");
+  }
+
+  if (
+    typeof evidence?.networkTransportReview?.reviewer !== "string" ||
+    !evidence.networkTransportReview.reviewer.trim()
+  ) {
+    violations.push("mobile_store_release_network_transport_reviewer_required");
+  }
+
+  if (!validTimestamp(networkReviewedAt, options)) {
+    violations.push("mobile_store_release_network_transport_reviewed_at_invalid");
+  }
+
+  if (evidence?.networkTransportReview?.androidCleartextTrafficAllowed !== false) {
+    violations.push("mobile_store_release_android_cleartext_must_be_disabled");
+  }
+
+  if (evidence?.networkTransportReview?.iosArbitraryLoadsAllowed !== false) {
+    violations.push("mobile_store_release_ios_arbitrary_loads_must_be_disabled");
+  }
+
+  if (evidence?.networkTransportReview?.iosLocalNetworkingAllowed !== false) {
+    violations.push("mobile_store_release_ios_local_networking_must_be_disabled");
+  }
+
+  if (evidence?.networkTransportReview?.atsExceptionDomainsAllowed !== false) {
+    violations.push("mobile_store_release_ats_exception_domains_must_be_disabled");
+  }
+
+  if (evidence?.nativeSecureSessionStorageReview?.reviewed !== true) {
+    violations.push("mobile_store_release_native_secure_storage_review_required");
+  }
+
+  if (
+    typeof evidence?.nativeSecureSessionStorageReview?.reviewer !== "string" ||
+    !evidence.nativeSecureSessionStorageReview.reviewer.trim()
+  ) {
+    violations.push("mobile_store_release_native_secure_storage_reviewer_required");
+  }
+
+  if (!validTimestamp(secureStorageReviewedAt, options)) {
+    violations.push("mobile_store_release_native_secure_storage_reviewed_at_invalid");
+  }
+
+  if (evidence?.nativeSecureSessionStorageReview?.nativeSecureStoreRequiredForSessionTokens !== true) {
+    violations.push("mobile_store_release_native_secure_store_required_for_session_tokens");
+  }
+
+  if (evidence?.nativeSecureSessionStorageReview?.browserPersistentTokenStorageAllowed !== false) {
+    violations.push("mobile_store_release_browser_persistent_token_storage_must_be_disabled");
+  }
+
+  if (evidence?.nativeSecureSessionStorageReview?.androidAutoBackupExcludesSecureStore !== true) {
+    violations.push("mobile_store_release_android_secure_store_backup_must_be_excluded");
+  }
+
+  if (
+    typeof evidence?.rollbackTarget?.easBuildId !== "string" ||
+    !evidence.rollbackTarget.easBuildId.trim()
+  ) {
+    violations.push("mobile_store_release_rollback_eas_build_id_required");
+  }
+
+  if (evidence?.rollbackTarget?.releaseChannel !== "production") {
+    violations.push("mobile_store_release_rollback_channel_must_be_production");
+  }
+
+  if (!hasGitCommitSha(evidence?.rollbackTarget?.gitCommitSha)) {
+    violations.push("mobile_store_release_rollback_git_commit_sha_invalid");
+  }
+
+  if (evidence?.rollbackTarget?.runtimeVersionPolicy !== "appVersion") {
+    violations.push("mobile_store_release_rollback_runtime_policy_invalid");
+  }
+
+  if (
+    typeof evidence?.highRiskSessionRecoveryRunbook?.path !== "string" ||
+    !evidence.highRiskSessionRecoveryRunbook.path.startsWith("docs/")
+  ) {
+    violations.push("mobile_store_release_high_risk_runbook_path_required");
+  }
+
+  if (!validTimestamp(recoveryReviewedAt, options)) {
+    violations.push("mobile_store_release_high_risk_runbook_reviewed_at_invalid");
+  }
+
+  if (
+    typeof evidence?.policyExceptionExpiryReviewEvidence?.path !== "string" ||
+    !evidence.policyExceptionExpiryReviewEvidence.path.startsWith("work/e2e/")
+  ) {
+    violations.push("mobile_store_release_policy_exception_evidence_path_required");
+  }
+
+  if (!hasSha256(evidence?.policyExceptionExpiryReviewEvidence?.sha256)) {
+    violations.push("mobile_store_release_policy_exception_evidence_checksum_invalid");
+  }
+
+  if (!validTimestamp(policyEvidenceCapturedAt, options)) {
+    violations.push("mobile_store_release_policy_exception_evidence_captured_at_invalid");
+  }
+
+  if (
+    typeof evidence?.ownerApproval?.approvedBy !== "string" ||
+    !evidence.ownerApproval.approvedBy.trim()
+  ) {
+    violations.push("mobile_store_release_owner_approval_required");
+  }
+
+  if (
+    typeof evidence?.ownerApproval?.changeTicket !== "string" ||
+    !/^CHG-[0-9]{4,}$/u.test(evidence.ownerApproval.changeTicket)
+  ) {
+    violations.push("mobile_store_release_change_ticket_required");
+  }
+
+  if (!validTimestamp(approvedAt, options)) {
+    violations.push("mobile_store_release_owner_approval_at_invalid");
+  }
+
+  if (
+    Number.isFinite(approvedAtMs) &&
+    Number.isFinite(privacyReviewedAtMs) &&
+    approvedAtMs < privacyReviewedAtMs
+  ) {
+    violations.push("mobile_store_release_owner_approval_before_privacy_review");
+  }
+
+  if (
+    Number.isFinite(approvedAtMs) &&
+    Number.isFinite(recoveryReviewedAtMs) &&
+    approvedAtMs < recoveryReviewedAtMs
+  ) {
+    violations.push("mobile_store_release_owner_approval_before_recovery_runbook_review");
+  }
+
+  if (
+    Number.isFinite(approvedAtMs) &&
+    Number.isFinite(networkReviewedAtMs) &&
+    approvedAtMs < networkReviewedAtMs
+  ) {
+    violations.push("mobile_store_release_owner_approval_before_network_transport_review");
+  }
+
+  if (
+    Number.isFinite(approvedAtMs) &&
+    Number.isFinite(secureStorageReviewedAtMs) &&
+    approvedAtMs < secureStorageReviewedAtMs
+  ) {
+    violations.push("mobile_store_release_owner_approval_before_native_secure_storage_review");
+  }
+
+  if (
+    Number.isFinite(approvedAtMs) &&
+    Number.isFinite(policyEvidenceCapturedAtMs) &&
+    approvedAtMs < policyEvidenceCapturedAtMs
+  ) {
+    violations.push("mobile_store_release_owner_approval_before_policy_exception_evidence");
+  }
+
+  if (secretFindings.length) {
+    violations.push("mobile_store_release_evidence_must_not_contain_secret_material");
+  }
+
+  return {
+    schema: storeReleaseEvidenceSchema,
+    secretFindings,
+    valid: violations.length === 0,
+    violations
+  };
+}
+
+function resolveStoreReleaseEvidencePath(evidencePath) {
+  const requestedPath = evidencePath?.trim() || defaultStoreReleaseEvidencePath;
+  const absolutePath = path.isAbsolute(requestedPath)
+    ? path.normalize(requestedPath)
+    : path.resolve(rootDir, requestedPath);
+  const workRoot = path.join(rootDir, "work");
+  const relativePath = path.relative(rootDir, absolutePath).split(path.sep).join("/");
+  const workRelativePath = path.relative(workRoot, absolutePath);
+
+  if (
+    workRelativePath.startsWith("..") ||
+    path.isAbsolute(workRelativePath) ||
+    path.extname(absolutePath) !== ".json"
+  ) {
+    return {
+      error: "Mobile store release evidence must be a local JSON artifact under work/.",
+      path: absolutePath,
+      relativePath
+    };
+  }
+
+  return {
+    path: absolutePath,
+    relativePath
+  };
+}
+
+async function checkMobileStoreReleaseEvidence(env = process.env) {
+  const requiredForCurrentEnv = mobileStoreReleaseEvidenceRequired(env);
+  const resolved = resolveStoreReleaseEvidencePath(env.MOBILE_STORE_RELEASE_EVIDENCE_PATH);
+
+  if (resolved.error) {
+    return failed("mobile-store-release-evidence", {
+      error: resolved.error,
+      path: resolved.relativePath,
+      requiredForCurrentEnv
+    });
+  }
+
+  if (!requiredForCurrentEnv) {
+    return passed("mobile-store-release-evidence", {
+      path: resolved.relativePath,
+      requiredForCurrentEnv,
+      schema: storeReleaseEvidenceSchema
+    });
+  }
+
+  let evidence;
+
+  try {
+    evidence = JSON.parse(await fs.readFile(resolved.path, "utf8"));
+  } catch (error) {
+    return failed("mobile-store-release-evidence", {
+      error: error instanceof Error ? error.message : String(error),
+      path: resolved.relativePath,
+      requiredForCurrentEnv
+    });
+  }
+
+  const validation = validateMobileStoreReleaseEvidenceManifest(evidence);
+
+  if (!validation.valid) {
+    return failed("mobile-store-release-evidence", {
+      path: resolved.relativePath,
+      requiredForCurrentEnv,
+      secretFindings: validation.secretFindings,
+      violations: validation.violations
+    });
+  }
+
+  return passed("mobile-store-release-evidence", {
+    changeTicket: evidence.ownerApproval.changeTicket,
+    easBuildId: evidence.easBuildId,
+    path: resolved.relativePath,
+    requiredForCurrentEnv,
+    signedArtifactChecksum: evidence.signedArtifactChecksum
+  });
+}
+
 function collectBuildProfileEnv(easConfig) {
   return Object.entries(easConfig.build ?? {}).flatMap(([profile, config]) =>
     Object.entries(config.env ?? {}).map(([key, value]) => ({
@@ -82,8 +529,29 @@ function collectBuildProfileEnv(easConfig) {
   );
 }
 
+function expoPluginConfig(plugins, pluginName) {
+  if (!Array.isArray(plugins)) {
+    return undefined;
+  }
+
+  for (const plugin of plugins) {
+    if (plugin === pluginName) {
+      return {};
+    }
+
+    if (Array.isArray(plugin) && plugin[0] === pluginName) {
+      return plugin[1] ?? {};
+    }
+  }
+
+  return undefined;
+}
+
 function checkAppConfig(appConfig) {
   const expo = appConfig.expo ?? {};
+  const ats = expo.ios?.infoPlist?.NSAppTransportSecurity ?? {};
+  const buildProperties = expoPluginConfig(expo.plugins, "expo-build-properties");
+  const secureStore = expoPluginConfig(expo.plugins, "expo-secure-store");
   const missing = [];
 
   if (expo.name !== "Digentra Classroom") {
@@ -110,6 +578,22 @@ function checkAppConfig(appConfig) {
     missing.push("expo.ios.infoPlist.ITSAppUsesNonExemptEncryption=false");
   }
 
+  if (ats.NSAllowsArbitraryLoads !== false) {
+    missing.push("expo.ios.infoPlist.NSAppTransportSecurity.NSAllowsArbitraryLoads=false");
+  }
+
+  if (ats.NSAllowsLocalNetworking !== false) {
+    missing.push("expo.ios.infoPlist.NSAppTransportSecurity.NSAllowsLocalNetworking=false");
+  }
+
+  if (
+    !ats.NSExceptionDomains ||
+    typeof ats.NSExceptionDomains !== "object" ||
+    Object.keys(ats.NSExceptionDomains).length !== 0
+  ) {
+    missing.push("expo.ios.infoPlist.NSAppTransportSecurity.NSExceptionDomains={}");
+  }
+
   if (!isReverseDnsIdentifier(expo.android?.package)) {
     missing.push("expo.android.package");
   }
@@ -122,8 +606,27 @@ function checkAppConfig(appConfig) {
     missing.push("expo.android.permissions=[]");
   }
 
+  if (!buildProperties || buildProperties.android?.usesCleartextTraffic !== false) {
+    missing.push("expo-build-properties.android.usesCleartextTraffic=false");
+  }
+
+  if (!secureStore || secureStore.configureAndroidBackup !== true) {
+    missing.push("expo-secure-store.configureAndroidBackup=true");
+  }
+
+  if (
+    typeof secureStore?.faceIDPermission !== "string" ||
+    !secureStore.faceIDPermission.includes("protect enterprise session credentials")
+  ) {
+    missing.push("expo-secure-store.faceIDPermission=session-credential-purpose");
+  }
+
   if (expo.extra?.enterprise?.apiBaseUrlEnv !== "EXPO_PUBLIC_API_BASE_URL") {
     missing.push("expo.extra.enterprise.apiBaseUrlEnv");
+  }
+
+  if (expo.extra?.enterprise?.mobileReleaseContract !== "2026-06-20") {
+    missing.push("expo.extra.enterprise.mobileReleaseContract=2026-06-20");
   }
 
   if (missing.length) {
@@ -136,8 +639,11 @@ function checkAppConfig(appConfig) {
 
   return passed("mobile-app-config", {
     androidPackage: expo.android.package,
+    androidUsesCleartextTraffic: buildProperties.android.usesCleartextTraffic,
+    iosArbitraryLoadsAllowed: ats.NSAllowsArbitraryLoads,
     iosBundleIdentifier: expo.ios.bundleIdentifier,
-    runtimeVersionPolicy: expo.runtimeVersion.policy
+    runtimeVersionPolicy: expo.runtimeVersion.policy,
+    secureStoreAndroidBackupConfigured: secureStore.configureAndroidBackup
   });
 }
 
@@ -182,13 +688,17 @@ function checkEasConfig(easConfig) {
   }
 
   const productionEnv = production.env ?? {};
-  const requiredProductionEnv = {
-    APP_ENV: "production",
-    DEPLOYMENT_TARGET: "cloudflare",
-    ENTERPRISE_STATE_BACKEND: "postgres",
-    REQUIRE_ENTERPRISE_SESSION: "true",
-    REQUIRE_TENANT_HEADER: "true"
-  };
+	  const requiredProductionEnv = {
+	    APP_ENV: "production",
+	    DEPLOYMENT_TARGET: "cloudflare",
+	    ENTERPRISE_STATE_BACKEND: "postgres",
+	    REQUIRE_ENTERPRISE_SSO_JWT: "true",
+	    REQUIRE_ENTERPRISE_SSO_JWT_TENANT_CLAIM: "true",
+	    REQUIRE_ENTERPRISE_SESSION: "true",
+	    REQUIRE_POSTGRES_ENTERPRISE_SESSION_AUTH: "true",
+	    REQUIRE_SIGNED_ENTERPRISE_SESSION: "true",
+	    REQUIRE_TENANT_HEADER: "true"
+	  };
 
   for (const [key, value] of Object.entries(requiredProductionEnv)) {
     if (productionEnv[key] !== value) {
@@ -226,6 +736,10 @@ function checkDocsAndAutomation(packageJson, readinessSource, mobileDocSource) {
     missing.push("package.json scripts.verify:mobile-release");
   }
 
+  if (!packageJson.dependencies?.["expo-secure-store"]) {
+    missing.push("package.json dependencies.expo-secure-store");
+  }
+
   if (!readinessSource.includes("mobile-release")) {
     missing.push("enterprise-production-readiness mobile-release check");
   }
@@ -236,13 +750,21 @@ function checkDocsAndAutomation(packageJson, readinessSource, mobileDocSource) {
     "EXPO_PUBLIC_API_BASE_URL",
     "Do not put server secrets",
     "Native Storage and Offline Data",
+    "Native Secure Session Storage",
+    "Native Network Transport",
+    "Android cleartext traffic is disabled",
+    "iOS App Transport Security",
     "Production Auth Flow",
     "High-Risk Session Recovery",
     "expired-session mobile auth handoff evidence",
-    "Network Failure States",
-    "Store Release Evidence",
-    "enterpriseMobileReleaseReadiness"
-  ]) {
+	    "Network Failure States",
+	    "Store Release Evidence",
+	    "MOBILE_STORE_RELEASE_EVIDENCE_PATH",
+	    "digentra-mobile-store-release-evidence-v1",
+	    "networkTransportReview",
+	    "nativeSecureSessionStorageReview",
+	    "enterpriseMobileReleaseReadiness"
+	  ]) {
     if (!mobileDocSource.includes(fragment)) {
       missing.push(`docs fragment: ${fragment}`);
     }
@@ -260,30 +782,69 @@ function checkDocsAndAutomation(packageJson, readinessSource, mobileDocSource) {
   });
 }
 
-function checkMobileRuntimeHardening(readinessSource, readinessTestSource, apiRuntimeTestSource) {
+function checkMobileRuntimeHardening(
+  readinessSource,
+  readinessTestSource,
+  apiRuntimeSource,
+  apiRuntimeTestSource
+) {
   const requiredReadinessFragments = [
     "asyncStorageAllowedForSensitiveData: false",
+    "browserPersistentTokenStorageAllowed: false",
     "nativeSecureStorageRequiredBeforeOfflineSensitiveData: true",
-    "sensitiveOfflineStorageAllowed: false",
-    "production_api_base_url_must_not_use_local_or_demo_origin",
-    "production_mobile_build_must_not_bundle_public_enterprise_identity",
-    "safeFailureStates",
-    "signed artifact checksum",
-    "sessionRecoveryPolicy",
-    "policyExceptionExpiryReviewRequired: true",
-    "privilegedAnomalyOwnerReviewRequired: true"
-  ];
+    "nativeSecureStoreRequiredForSessionSecrets: true",
+    "secureStoreAndroidBackupExcluded: true",
+    "secureStorePluginRequired: true",
+	    "sensitiveOfflineStorageAllowed: false",
+	    "production_api_base_url_must_not_use_local_or_demo_origin",
+	    "production_mobile_build_must_not_bundle_public_enterprise_identity",
+	    "signed_enterprise_session_required_flag_must_be_true",
+	    "postgres_enterprise_session_auth_required_flag_must_be_true",
+	    "enterprise_sso_jwt_required_flag_must_be_true",
+	    "enterprise_sso_jwt_tenant_claim_required_flag_must_be_true",
+	    "safeFailureStates",
+	    "androidCleartextTrafficAllowed: false",
+	    "iosArbitraryLoadsAllowed: false",
+	    "iosLocalNetworkingAllowed: false",
+	    "atsExceptionDomainsAllowed: false",
+	    "signed artifact checksum",
+	    "network transport policy review",
+	    "native secure session storage review",
+	    "sessionRecoveryPolicy",
+	    "policyExceptionExpiryReviewRequired: true",
+	    "privilegedAnomalyOwnerReviewRequired: true",
+	    "machineReadableManifestRequired: true",
+	    "storeReleaseEvidenceSchema"
+	  ];
   const requiredReadinessTestFragments = [
     "requires secure storage, enterprise auth, safe network states, and store evidence",
     "rejects production mobile config with localhost",
-    "allows preview builds to use public demo identity only outside production",
+	    "allows preview builds to use public demo identity only outside production",
     "high-risk session recovery runbook",
-    "policy exception expiry review evidence"
+    "network transport policy review",
+    "native secure session storage review",
+    "policy exception expiry review evidence",
+	    "machine-readable store release evidence manifest"
+	  ];
+  const requiredApiRuntimeFragments = [
+    "const enterpriseHeaderValuePattern = /^[A-Za-z0-9._~+:/=-]+$/;",
+    "enterpriseHeaderValuePattern.test(value)",
+    "function safeEnterpriseHeaderValue(value: string): string",
+    "const trimmedSessionId = safeEnterpriseHeaderValue(sessionId);",
+    "const sessionIdHeader = safeEnterpriseHeaderValue(runtimeEnterpriseSessionId);",
+    "const sessionTokenHeader = safeEnterpriseHeaderValue(runtimeEnterpriseSessionToken);"
   ];
   const requiredApiRuntimeTestFragments = [
     "does not bootstrap demo sessions in production mobile releases",
     "clears stale mobile sessions when production requires high-risk recovery",
-    "keeps runtime sessions in memory when native storage is unavailable"
+    "keeps runtime sessions in memory when native storage is unavailable",
+    "rejects malformed native runtime session header values before persistence",
+    "does not persist bearer session tokens in browser localStorage",
+    "drops malformed browser stored session ids before enterprise headers",
+    "persists native runtime session secrets in Expo SecureStore",
+    "restores runtime sessions from native SecureStore",
+    "deletes malformed native SecureStore session secrets before headers",
+    "deletes rejected native SecureStore session tokens during high-risk recovery"
   ];
   const missing = [
     ...requiredReadinessFragments
@@ -292,6 +853,9 @@ function checkMobileRuntimeHardening(readinessSource, readinessTestSource, apiRu
     ...requiredReadinessTestFragments
       .filter((fragment) => !readinessTestSource.includes(fragment))
       .map((fragment) => `readiness test: ${fragment}`),
+    ...requiredApiRuntimeFragments
+      .filter((fragment) => !apiRuntimeSource.includes(fragment))
+      .map((fragment) => `api runtime source: ${fragment}`),
     ...requiredApiRuntimeTestFragments
       .filter((fragment) => !apiRuntimeTestSource.includes(fragment))
       .map((fragment) => `api runtime test: ${fragment}`)
@@ -306,6 +870,7 @@ function checkMobileRuntimeHardening(readinessSource, readinessTestSource, apiRu
   return passed("mobile-runtime-hardening", {
     readiness: "src/features/enterprise/enterpriseMobileReleaseReadiness.ts",
     runtimeTests: [
+      "src/features/enterprise/enterpriseApiRuntime.ts",
       "src/features/enterprise/enterpriseMobileReleaseReadiness.test.ts",
       "src/features/enterprise/enterpriseApiRuntime.test.ts"
     ]
@@ -323,6 +888,7 @@ async function main() {
     mobileDocSource,
     mobileReadinessSource,
     mobileReadinessTestSource,
+    apiRuntimeSource,
     apiRuntimeTestSource
   ] =
     await Promise.all([
@@ -333,6 +899,7 @@ async function main() {
       fs.readFile(mobileDocPath, "utf8"),
       fs.readFile(mobileReadinessPath, "utf8"),
       fs.readFile(mobileReadinessTestPath, "utf8"),
+      fs.readFile(apiRuntimePath, "utf8"),
       fs.readFile(apiRuntimeTestPath, "utf8")
     ]);
   const appConfig = JSON.parse(appJsonSource);
@@ -342,12 +909,14 @@ async function main() {
     checkAppConfig(appConfig),
     checkEasConfig(easConfig),
     checkDocsAndAutomation(packageJson, readinessSource, mobileDocSource),
-    checkMobileRuntimeHardening(
-      mobileReadinessSource,
-      mobileReadinessTestSource,
-      apiRuntimeTestSource
-    )
-  ];
+	    checkMobileRuntimeHardening(
+	      mobileReadinessSource,
+	      mobileReadinessTestSource,
+	      apiRuntimeSource,
+	      apiRuntimeTestSource
+	    ),
+	    await checkMobileStoreReleaseEvidence()
+	  ];
   const failedChecks = checks.filter((check) => check.status !== "passed");
   const report = {
     checks,
@@ -379,7 +948,9 @@ async function main() {
   }
 }
 
-main().catch((error) => {
-  console.error(error);
-  process.exitCode = 1;
-});
+if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+  main().catch((error) => {
+    console.error(error);
+    process.exitCode = 1;
+  });
+}

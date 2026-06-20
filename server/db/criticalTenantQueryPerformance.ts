@@ -2,17 +2,32 @@ export const CRITICAL_TENANT_QUERY_INDEX_CONTRACTS = [
   {
     indexName: "enterprise_assignments_due_read_idx",
     migrationName: "010_assignment_due_read_index.sql",
+    requiredWhereFragment: "WHERE deleted_at IS NULL",
     tableName: "enterprise_assignments"
   },
   {
     indexName: "enterprise_resources_history_source_idx",
     migrationName: "011_resource_history_source_index.sql",
+    requiredWhereFragment: "WHERE deleted_at IS NULL",
     tableName: "enterprise_resources"
   },
   {
     indexName: "enterprise_operational_records_snapshot_order_idx",
     migrationName: "012_operational_record_snapshot_order_index.sql",
+    requiredWhereFragment: "WHERE deleted_at IS NULL",
     tableName: "enterprise_operational_records"
+  },
+  {
+    indexName: "enterprise_outbox_events_tenant_status_available_idx",
+    migrationName: "056_outbox_events_tenant_status_index.sql",
+    requiredWhereFragment: "WHERE tenant_id IS NOT NULL",
+    tableName: "enterprise_outbox_events"
+  },
+  {
+    indexName: "enterprise_webhook_events_tenant_status_received_idx",
+    migrationName: "057_webhook_events_tenant_status_index.sql",
+    requiredWhereFragment: "WHERE tenant_id IS NOT NULL",
+    tableName: "enterprise_webhook_events"
   }
 ] as const;
 
@@ -106,7 +121,7 @@ export function evaluateCriticalTenantQueryIndexContract(
       return !migrationSql.includes(contract.indexName) ||
         !migrationSql.includes(contract.tableName) ||
         !/\bCREATE\s+INDEX\s+CONCURRENTLY\b/i.test(migrationSql) ||
-        !/\bWHERE\s+deleted_at\s+IS\s+NULL\b/i.test(migrationSql);
+        !migrationSql.toLowerCase().includes(contract.requiredWhereFragment.toLowerCase());
     })
     .map((contract) => contract.indexName);
   const failures = [

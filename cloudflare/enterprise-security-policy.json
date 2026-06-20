@@ -1,0 +1,99 @@
+{
+  "schema": "digentra-cloudflare-security-policy-v1",
+  "policyId": "digentra-cloudflare-enterprise-security-2026-06-19",
+  "lastReviewed": "2026-06-19",
+  "documentationSources": [
+    "https://developers.cloudflare.com/waf/rate-limiting-rules/",
+    "https://developers.cloudflare.com/waf/custom-rules/",
+    "https://developers.cloudflare.com/api-shield/"
+  ],
+  "managedRules": {
+    "apiShield": true,
+    "botProtection": true,
+    "cloudflareManagedRuleset": true,
+    "owaspCoreRuleset": true
+  },
+  "privacyBoundary": {
+    "forbiddenCharacteristics": [
+      "authorization",
+      "cookie",
+      "email",
+      "student",
+      "tenant",
+      "user"
+    ],
+    "notes": "Cloudflare counters and security events must use network and route characteristics, not tenant, student, user, cookie, or authorization material."
+  },
+  "rateLimitRules": [
+    {
+      "id": "healthz-availability",
+      "routeClass": "healthz",
+      "expression": "http.request.uri.path eq \"/healthz\"",
+      "characteristics": ["ip", "path"],
+      "periodSeconds": 60,
+      "requestsPerPeriod": 600,
+      "mitigationTimeoutSeconds": 60,
+      "action": "log"
+    },
+    {
+      "id": "static-web-bot-abuse",
+      "routeClass": "static-web",
+      "expression": "not starts_with(http.request.uri.path, \"/api/\")",
+      "characteristics": ["ip", "path"],
+      "periodSeconds": 60,
+      "requestsPerPeriod": 900,
+      "mitigationTimeoutSeconds": 120,
+      "action": "managed_challenge"
+    },
+    {
+      "id": "enterprise-api-read-burst",
+      "routeClass": "enterprise-read",
+      "expression": "starts_with(http.request.uri.path, \"/api/enterprise/\") and http.request.method in {\"GET\" \"HEAD\"}",
+      "characteristics": ["ip", "method", "path"],
+      "periodSeconds": 60,
+      "requestsPerPeriod": 240,
+      "mitigationTimeoutSeconds": 300,
+      "action": "managed_challenge"
+    },
+    {
+      "id": "enterprise-api-mutation-burst",
+      "routeClass": "enterprise-mutation",
+      "expression": "starts_with(http.request.uri.path, \"/api/enterprise/\") and http.request.method in {\"POST\" \"PUT\" \"PATCH\" \"DELETE\"}",
+      "characteristics": ["ip", "method", "path"],
+      "periodSeconds": 60,
+      "requestsPerPeriod": 90,
+      "mitigationTimeoutSeconds": 600,
+      "action": "managed_challenge"
+    },
+    {
+      "id": "ai-generation-media-cost-control",
+      "routeClass": "ai-generation-media",
+      "expression": "http.request.uri.path in {\"/api/generate-resource\" \"/api/enterprise/ai/jobs\"}",
+      "characteristics": ["ip", "method", "path"],
+      "periodSeconds": 60,
+      "requestsPerPeriod": 30,
+      "mitigationTimeoutSeconds": 900,
+      "action": "managed_challenge"
+    },
+    {
+      "id": "signed-webhook-replay-abuse",
+      "routeClass": "webhooks",
+      "expression": "starts_with(http.request.uri.path, \"/api/webhooks/\") or http.request.uri.path eq \"/api/enterprise/ai/outbox/webhook\"",
+      "characteristics": ["ip", "method", "path"],
+      "periodSeconds": 60,
+      "requestsPerPeriod": 120,
+      "mitigationTimeoutSeconds": 600,
+      "action": "block"
+    },
+    {
+      "id": "admin-export-sensitive-flow",
+      "routeClass": "admin-export",
+      "expression": "starts_with(http.request.uri.path, \"/api/enterprise/data-governance/export\") or starts_with(http.request.uri.path, \"/api/enterprise/admin/\")",
+      "characteristics": ["ip", "method", "path"],
+      "periodSeconds": 60,
+      "requestsPerPeriod": 20,
+      "mitigationTimeoutSeconds": 1800,
+      "action": "managed_challenge"
+    }
+  ]
+}

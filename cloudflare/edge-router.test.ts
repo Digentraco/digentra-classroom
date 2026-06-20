@@ -10,6 +10,7 @@ const env = {
   EDGE_FRAME_ANCESTORS: "'none'",
   EDGE_HSTS_MAX_AGE: "63072000",
   EDGE_RELEASE_CHANNEL: "production",
+  EDGE_SECURITY_POLICY_ID: "digentra-cloudflare-enterprise-security-2026-06-19",
   REQUIRE_TENANT_HEADER: "true",
   WEB_ORIGIN: "https://web-origin.digentra.example"
 };
@@ -41,6 +42,9 @@ describe("Cloudflare edge router", () => {
     expect(response.status).toBe(200);
     expect(response.headers.get("Cache-Control")).toBe("no-store");
     expect(response.headers.get("Strict-Transport-Security")).toContain("includeSubDomains");
+    expect(response.headers.get("X-Digentra-Edge-Security-Policy")).toBe(
+      "digentra-cloudflare-enterprise-security-2026-06-19"
+    );
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
@@ -133,6 +137,10 @@ describe("Cloudflare edge router", () => {
     expect(response.headers.get("X-Digentra-Edge")).toBe("cloudflare");
     expect(response.headers.get("X-Digentra-Edge-Deployment")).toBe("git_sha_preview");
     expect(response.headers.get("X-Digentra-Edge-Release-Channel")).toBe("production");
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(response.headers.get("Content-Security-Policy")).toBe("frame-ancestors 'none'");
+    expect(response.headers.get("Origin-Agent-Cluster")).toBe("?1");
+    expect(response.headers.get("X-Permitted-Cross-Domain-Policies")).toBe("none");
     expect(response.headers.get("X-Digentra-Request-Id")).toBe(
       upstreamRequest.headers.get("X-Digentra-Request-Id")
     );
@@ -142,7 +150,28 @@ describe("Cloudflare edge router", () => {
     expect(upstreamRequest.headers.get("X-Digentra-Edge")).toBe("cloudflare");
     expect(upstreamRequest.headers.get("X-Digentra-Edge-Deployment")).toBe("git_sha_preview");
     expect(upstreamRequest.headers.get("X-Digentra-Edge-Release-Channel")).toBe("production");
+    expect(upstreamRequest.headers.get("X-Digentra-Edge-Security-Policy")).toBe(
+      "digentra-cloudflare-enterprise-security-2026-06-19"
+    );
     expect(upstreamRequest.headers.get("X-Forwarded-Host")).toBe("app.digentra.example");
     expect(upstreamRequest.headers.get("X-Digentra-Tenant-Id")).toBe("tenant_northview");
+  });
+
+  it("requires a security policy id for production edge routing", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+
+    const missingPolicyEnv = Object.fromEntries(
+      Object.entries(env).filter(([key]) => key !== "EDGE_SECURITY_POLICY_ID")
+    ) as Omit<typeof env, "EDGE_SECURITY_POLICY_ID">;
+
+    await expect(
+      edgeRouter.fetch(
+        new Request("https://app.digentra.example/healthz"),
+        missingPolicyEnv,
+        context
+      )
+    ).rejects.toThrow("EDGE_SECURITY_POLICY_ID is required for production edge routing.");
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

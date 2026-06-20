@@ -1,13 +1,16 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { enterpriseSnapshot } from "../../src/features/enterprise/mockEnterpriseData";
 import type {
+  AuditAction,
   AuditIntegrityReport,
   AuditLogEntry,
+  CreateEnterpriseReportExportInput,
   EnterpriseProcurementReadinessPacket,
   EnterpriseReportExport,
   EnterpriseRenewalEvidencePacket,
   EnterpriseRiskRegister,
   EnterpriseRiskRemediationPlan,
+  EnterpriseSnapshot,
   EnterpriseTrustEvidencePacket,
   EnterpriseUsageReport,
   LaunchEvidencePacket,
@@ -33,6 +36,10 @@ const actor = {
   tenantId: enterpriseSnapshot.tenant.id,
   name: "Owner Unit"
 };
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
 
 function auditIntegrity(totalEntries: number): AuditIntegrityReport {
   return { totalEntries } as AuditIntegrityReport;
@@ -342,6 +349,180 @@ describe("enterprise report export artifacts", () => {
     });
   });
 
+  it("rejects malformed report export input before state or evidence work", async () => {
+    const deps = dependencies();
+    const updateState = vi.fn(
+      async (
+        mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
+      ): Promise<EnterpriseStateFile> =>
+        mutator({
+          auditLog: [],
+          schemaVersion: 1,
+          snapshot: enterpriseSnapshot,
+          updatedAt: now
+        })
+    );
+    const createAuditLogEntry = vi.fn(
+      (
+        auditActor: typeof actor,
+        action: AuditAction,
+        entityType: AuditLogEntry["entityType"],
+        entityId?: string,
+        metadata?: AuditLogEntry["metadata"]
+      ): AuditLogEntry => ({
+        action,
+        actorId: auditActor.id,
+        actorName: auditActor.name,
+        actorRoles: ["owner"],
+        createdAt: now,
+        entityId,
+        entityType,
+        id: `audit_${action}_${entityId ?? "none"}`,
+        metadata,
+        tenantId: auditActor.tenantId
+      })
+    );
+    const assertTenantScoped = vi.fn();
+
+    await expect(
+      runEnterpriseReportExportWorkflow({
+        actor,
+        dependencies: {
+          ...deps,
+          assertTenantScoped,
+          createAuditLogEntry,
+          updateState
+        },
+        request: {
+          format: "xlsx",
+          periodEnd: "2026-06-01T00:00:00.000Z",
+          periodStart: "2026-06-30T00:00:00.000Z",
+          reportType: "raw_database_dump",
+          tenantId: "tenant_escape"
+        } as unknown as CreateEnterpriseReportExportInput
+      })
+    ).rejects.toMatchObject({
+      message: expect.stringContaining("Enterprise report export input is invalid"),
+      status: 400
+    });
+
+    expect(assertTenantScoped).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
+    expect(deps.buildUsageReport).not.toHaveBeenCalled();
+    expect(deps.buildRenewalEvidencePacket).not.toHaveBeenCalled();
+    expect(deps.buildLaunchEvidencePacket).not.toHaveBeenCalled();
+    expect(deps.buildTrustEvidencePacket).not.toHaveBeenCalled();
+    expect(deps.buildProcurementReadinessPacket).not.toHaveBeenCalled();
+    expect(deps.buildRiskRegister).not.toHaveBeenCalled();
+    expect(deps.buildRiskRemediationPlanFromAudit).not.toHaveBeenCalled();
+  });
+
+  it("rejects cross-tenant report exports before mutation state access", async () => {
+    const deps = dependencies();
+    const crossTenantSnapshot = {
+      ...enterpriseSnapshot,
+      reportExports: [],
+      tenant: {
+        ...enterpriseSnapshot.tenant,
+        id: "tenant_escape"
+      }
+    };
+    const assertTenantScoped = vi.fn(() => {
+      throw new Error("cross-tenant report export baseline rejected");
+    });
+    const createAuditLogEntry = vi.fn(() => {
+      throw new Error("createAuditLogEntry should not run for cross-tenant report export.");
+    });
+    const updateState = vi.fn(async (mutator: (state: EnterpriseStateFile) => EnterpriseStateFile) =>
+      mutator({
+        auditLog: [],
+        schemaVersion: 1,
+        snapshot: enterpriseSnapshot,
+        updatedAt: now
+      })
+    );
+
+    await expect(
+      runEnterpriseReportExportWorkflow({
+        actor,
+        baseSnapshot: crossTenantSnapshot,
+        dependencies: {
+          ...deps,
+          assertTenantScoped,
+          createAuditLogEntry,
+          updateState
+        },
+        request: {
+          format: "csv",
+          reportType: "usage_summary"
+        }
+      })
+    ).rejects.toThrow("cross-tenant report export baseline rejected");
+
+    expect(assertTenantScoped).toHaveBeenCalledWith(actor, "tenant_escape");
+    expect(updateState).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
+    expect(deps.buildUsageReport).not.toHaveBeenCalled();
+    expect(deps.buildRenewalEvidencePacket).not.toHaveBeenCalled();
+    expect(deps.buildLaunchEvidencePacket).not.toHaveBeenCalled();
+    expect(deps.buildTrustEvidencePacket).not.toHaveBeenCalled();
+    expect(deps.buildProcurementReadinessPacket).not.toHaveBeenCalled();
+    expect(deps.buildRiskRegister).not.toHaveBeenCalled();
+    expect(deps.buildRiskRemediationPlanFromAudit).not.toHaveBeenCalled();
+  });
+
+  it("rejects cross-tenant live report export state before evidence or audit work", async () => {
+    const deps = dependencies();
+    const liveState: EnterpriseStateFile = {
+      auditLog: [],
+      schemaVersion: 1,
+      snapshot: {
+        ...enterpriseSnapshot,
+        reportExports: [],
+        tenant: {
+          ...enterpriseSnapshot.tenant,
+          id: "tenant_escape"
+        }
+      },
+      updatedAt: now
+    };
+    const assertTenantScoped = vi.fn(() => {
+      throw new Error("cross-tenant report export live state rejected");
+    });
+    const createAuditLogEntry = vi.fn(() => {
+      throw new Error(
+        "createAuditLogEntry should not run for cross-tenant report export live state."
+      );
+    });
+
+    await expect(
+      runEnterpriseReportExportWorkflow({
+        actor,
+        dependencies: {
+          ...deps,
+          assertTenantScoped,
+          createAuditLogEntry,
+          updateState: async (mutator) => mutator(liveState)
+        },
+        request: {
+          format: "csv",
+          reportType: "usage_summary"
+        }
+      })
+    ).rejects.toThrow("cross-tenant report export live state rejected");
+
+    expect(assertTenantScoped).toHaveBeenCalledWith(actor, "tenant_escape");
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
+    expect(deps.buildUsageReport).not.toHaveBeenCalled();
+    expect(deps.buildRenewalEvidencePacket).not.toHaveBeenCalled();
+    expect(deps.buildLaunchEvidencePacket).not.toHaveBeenCalled();
+    expect(deps.buildTrustEvidencePacket).not.toHaveBeenCalled();
+    expect(deps.buildProcurementReadinessPacket).not.toHaveBeenCalled();
+    expect(deps.buildRiskRegister).not.toHaveBeenCalled();
+    expect(deps.buildRiskRemediationPlanFromAudit).not.toHaveBeenCalled();
+  });
+
   it("runs report export workflow against the live persisted snapshot", async () => {
     const deps = dependencies();
     const externalExport = {
@@ -357,6 +538,7 @@ describe("enterprise report export artifacts", () => {
       updatedAt: now
     };
     let firstWrite = true;
+    const assertTenantScoped = vi.fn();
 
     deps.buildUsageReport = vi.fn((snapshot) => {
       expect(snapshot.reportExports).toEqual([externalExport]);
@@ -367,6 +549,7 @@ describe("enterprise report export artifacts", () => {
       actor,
       dependencies: {
         ...deps,
+        assertTenantScoped,
         createAuditLogEntry: (
           auditActor,
           action,
@@ -407,6 +590,7 @@ describe("enterprise report export artifacts", () => {
       }
     });
 
+    expect(assertTenantScoped).toHaveBeenCalledWith(actor, enterpriseSnapshot.tenant.id);
     expect(deps.buildUsageReport).toHaveBeenCalledOnce();
     expect(result.reportExports.map((item) => item.id)).toEqual([
       "report_unit",
@@ -436,6 +620,7 @@ describe("enterprise report export artifacts", () => {
       },
       updatedAt: now
     };
+    const assertTenantScoped = vi.fn();
 
     deps.buildUsageReport = vi.fn((snapshot) => {
       expect(snapshot.reportExports).toEqual([baseExport]);
@@ -447,6 +632,7 @@ describe("enterprise report export artifacts", () => {
       baseSnapshot,
       dependencies: {
         ...deps,
+        assertTenantScoped,
         createAuditLogEntry: (
           auditActor,
           action,
@@ -476,6 +662,8 @@ describe("enterprise report export artifacts", () => {
       }
     });
 
+    expect(assertTenantScoped).toHaveBeenNthCalledWith(1, actor, enterpriseSnapshot.tenant.id);
+    expect(assertTenantScoped).toHaveBeenNthCalledWith(2, actor, enterpriseSnapshot.tenant.id);
     expect(deps.buildUsageReport).toHaveBeenCalledOnce();
     expect(result.reportExports.map((item) => item.id)).toEqual([
       "report_unit",
@@ -485,5 +673,154 @@ describe("enterprise report export artifacts", () => {
       "report_unit",
       "report_base_existing"
     ]);
+  });
+
+  it("persists production report exports through PostgreSQL authority without file mutation", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const deps = dependencies();
+    const baseAuditLog: AuditLogEntry[] = [
+      {
+        action: "report.export.requested",
+        actorId: "system",
+        actorName: "System",
+        actorRoles: ["owner"],
+        createdAt: now,
+        entityId: enterpriseSnapshot.tenant.id,
+        entityType: "report_export",
+        id: "audit_existing",
+        metadata: {},
+        tenantId: enterpriseSnapshot.tenant.id
+      }
+    ];
+    const assertTenantScoped = vi.fn();
+    const createAuditLogEntry = vi.fn(
+      (
+        auditActor: typeof actor,
+        action: AuditAction,
+        entityType: AuditLogEntry["entityType"],
+        entityId?: string,
+        metadata?: AuditLogEntry["metadata"]
+      ): AuditLogEntry => ({
+        action,
+        actorId: auditActor.id,
+        actorName: auditActor.name,
+        actorRoles: ["owner"],
+        createdAt: now,
+        entityId,
+        entityType,
+        id: `audit_${action}_${entityId ?? "none"}`,
+        metadata,
+        tenantId: auditActor.tenantId
+      })
+    );
+    const updateState = vi.fn(async () => {
+      throw new Error("production report export must not write file state");
+    });
+    const persistEnterpriseReportExportToPostgres = vi.fn(
+      async ({ snapshot }: { auditLog: AuditLogEntry[]; snapshot: EnterpriseSnapshot }) => ({
+      ...snapshot,
+      reportExports: snapshot.reportExports.map((report, index) =>
+        index === 0
+          ? {
+              ...report,
+              downloadUrl: `${report.downloadUrl}?persisted=postgres`
+            }
+          : report
+      )
+    }));
+
+    deps.buildUsageReport = vi.fn((snapshot, auditLog) => {
+      expect(snapshot).toBe(enterpriseSnapshot);
+      expect(auditLog).toBe(baseAuditLog);
+      return usageReport();
+    });
+
+    const result = await runEnterpriseReportExportWorkflow({
+      actor,
+      baseAuditLog,
+      baseSnapshot: enterpriseSnapshot,
+      dependencies: {
+        ...deps,
+        assertTenantScoped,
+        createAuditLogEntry,
+        persistEnterpriseReportExportToPostgres,
+        updateState
+      },
+      request: {
+        format: "csv",
+        reportType: "usage_summary"
+      }
+    });
+
+    expect(updateState).not.toHaveBeenCalled();
+    expect(deps.buildUsageReport).toHaveBeenCalledOnce();
+    expect(persistEnterpriseReportExportToPostgres).toHaveBeenCalledTimes(1);
+    expect(persistEnterpriseReportExportToPostgres).toHaveBeenCalledWith({
+      auditLog: expect.arrayContaining([
+        expect.objectContaining({
+          action: "report.export.completed",
+          entityType: "report_export",
+          tenantId: actor.tenantId
+        }),
+        expect.objectContaining({
+          action: "report.export.requested",
+          entityType: "report_export",
+          tenantId: actor.tenantId
+        })
+      ]),
+      snapshot: expect.objectContaining({
+        reportExports: expect.arrayContaining([
+          expect.objectContaining({
+            id: "report_unit",
+            reportType: "usage_summary"
+          })
+        ])
+      })
+    });
+    expect(result.reportExports[0].downloadUrl).toContain("persisted=postgres");
+    expect(assertTenantScoped).toHaveBeenCalledWith(actor, enterpriseSnapshot.tenant.id);
+  });
+
+  it("requires PostgreSQL authority before production report export state access", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const deps = dependencies();
+    const assertTenantScoped = vi.fn();
+    const createAuditLogEntry = vi.fn(() => {
+      throw new Error("createAuditLogEntry should not run without report export authority.");
+    });
+    const updateState = vi.fn(async () => {
+      throw new Error("updateState should not run without report export authority.");
+    });
+
+    await expect(
+      runEnterpriseReportExportWorkflow({
+        actor,
+        dependencies: {
+          ...deps,
+          assertTenantScoped,
+          createAuditLogEntry,
+          persistEnterpriseReportExportToPostgres: vi.fn(),
+          updateState
+        },
+        request: {
+          format: "csv",
+          reportType: "usage_summary"
+        }
+      })
+    ).rejects.toMatchObject({
+      message:
+        "PostgreSQL-authoritative enterprise report export requires a PostgreSQL-backed base snapshot and persistence dependency.",
+      status: 503
+    });
+
+    expect(assertTenantScoped).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
+    expect(deps.buildUsageReport).not.toHaveBeenCalled();
+    expect(deps.buildRiskRegister).not.toHaveBeenCalled();
   });
 });

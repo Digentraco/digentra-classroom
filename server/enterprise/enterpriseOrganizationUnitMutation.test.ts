@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { enterpriseSnapshot } from "../../src/features/enterprise/mockEnterpriseData";
 import type {
   AuditAction,
@@ -208,6 +208,37 @@ describe("enterprise organization unit mutation", () => {
     });
   });
 
+  it("rejects malformed organization unit creation input before mutation state access", async () => {
+    const stateRef = { state: stateFile(snapshotFixture()) };
+    const updateState = vi.fn(async (mutator: (stateToUpdate: EnterpriseStateFile) => EnterpriseStateFile) => {
+      stateRef.state = mutator(stateRef.state);
+      return stateRef.state;
+    });
+    const createAuditLogEntry = vi.fn();
+
+    await expect(runOrganizationUnitCreationWorkflow({
+      actor,
+      dependencies: {
+        ...workflowDependencies(stateRef),
+        createAuditLogEntry,
+        updateState
+      },
+      request: {
+        adminUserIds: [],
+        domain: "not a domain",
+        gradeBands: ["Grade 5"],
+        name: "New School",
+        studentLimit: 120,
+        teacherSeatLimit: 12,
+        tenantId: "tenant_spoof",
+        type: "school"
+      } as never
+    })).rejects.toMatchObject({ status: 400 });
+
+    expect(updateState).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
+  });
+
   it("creates organization units from the authoritative base snapshot when file state is stale", async () => {
     const stateRef = {
       state: stateFile(snapshotFixture({
@@ -295,6 +326,43 @@ describe("enterprise organization unit mutation", () => {
         type: "school"
       }
     });
+  });
+
+  it("rejects malformed organization unit update input before state access", async () => {
+    const stateRef = { state: stateFile(snapshotFixture()) };
+    const loadState = vi.fn(async () => {
+      throw new Error("loadState should not run for invalid organization unit update input");
+    });
+    const updateState = vi.fn(async (mutator: (stateToUpdate: EnterpriseStateFile) => EnterpriseStateFile) => {
+      stateRef.state = mutator(stateRef.state);
+      return stateRef.state;
+    });
+    const createAuditLogEntry = vi.fn();
+
+    await expect(runOrganizationUnitUpdateWorkflow({
+      actor,
+      dependencies: {
+        ...workflowDependencies(stateRef),
+        createAuditLogEntry,
+        loadState,
+        updateState
+      },
+      request: {
+        adminUserIds: [],
+        gradeBands: ["Grade 6"],
+        id: "org_school",
+        name: "Updated School",
+        status: "deleted",
+        studentLimit: 100,
+        teacherSeatLimit: 10,
+        tenantId: "tenant_spoof",
+        type: "school"
+      } as never
+    })).rejects.toMatchObject({ status: 400 });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
   });
 
   it("updates organization units from the authoritative base snapshot when file state is stale", async () => {

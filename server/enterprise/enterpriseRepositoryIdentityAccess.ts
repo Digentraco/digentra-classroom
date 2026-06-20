@@ -8,7 +8,9 @@ import type {
   EnterpriseAuthResult,
   EnterpriseSnapshot
 } from "../../src/features/enterprise/types";
+import { withPostgresTransaction } from "../db/pool";
 import type { EnterpriseActor } from "./enterpriseActor";
+import { EnterpriseRepositoryError } from "./enterpriseErrors";
 import { runEnterpriseDemoSessionCreationWorkflow } from "./enterpriseDemoSession";
 import {
   runEnterpriseInvitationCreationWorkflow,
@@ -16,16 +18,23 @@ import {
   runInvitationAcceptanceWorkflow
 } from "./enterpriseInvitationAcceptance";
 import { runEnterpriseSessionRevocationWorkflow } from "./enterpriseSessionRevocation";
+import { attachEnterpriseSessionToken } from "./enterpriseSessionTokens";
 import { runSsoSessionCreationWorkflow } from "./enterpriseSsoSessionPipeline";
 import { runEnterpriseUserDeprovisioningWorkflow } from "./enterpriseUserDeprovisioning";
 import { isActiveStudentAccount, isBillableSeatStatus } from "./enterprisePlanUsage";
 import {
+  mirrorEnterpriseIdentityStateToPostgres,
   maybeMirrorEnterpriseIdentityResultToPostgres,
   maybeMirrorEnterpriseIdentitySnapshotToPostgres
 } from "./enterprisePostgresIdentityWrites";
 import {
+  mirrorEnterpriseOperationalStateToPostgres,
   maybeMirrorEnterpriseOperationalResultToPostgres
 } from "./enterprisePostgresOperationalRecords";
+import {
+  isEnterpriseProductionRuntime,
+  shouldUsePostgresEnterpriseState
+} from "./enterpriseRuntimeBackend";
 import {
   actorFromSessionSubject,
   assertStaffSeatCapacity,
@@ -39,6 +48,10 @@ import {
   type EnterpriseSessionRequestContext as SessionRequestContext
 } from "./enterpriseRepositoryKernel";
 import { resolveOrganizationUnitId } from "./enterpriseSnapshotScope";
+
+function shouldUsePostgresAuthoritativeSessionWrites(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
 
 export async function createEnterpriseInvitation(
   input: CreateEnterpriseInvitationInput,
@@ -54,11 +67,19 @@ export async function createEnterpriseInvitation(
       createAuditLogEntry,
       isBillableSeatStatus,
       loadState,
+      persistEnterpriseInvitationMutationToPostgres: async ({ auditLog, snapshot }) => {
+        await mirrorEnterpriseIdentityStateToPostgres(snapshot, auditLog);
+        return snapshot;
+      },
       resolveOrganizationUnitId,
       updateState
     },
     request: input
   });
+  if (shouldUsePostgresAuthoritativeSessionWrites()) {
+    return snapshot;
+  }
+
   return maybeMirrorEnterpriseIdentitySnapshotToPostgres(snapshot);
 }
 
@@ -74,10 +95,18 @@ export async function revokeEnterpriseInvitation(
       assertTenantScoped,
       createAuditLogEntry,
       loadState,
+      persistEnterpriseInvitationMutationToPostgres: async ({ auditLog, snapshot }) => {
+        await mirrorEnterpriseIdentityStateToPostgres(snapshot, auditLog);
+        return snapshot;
+      },
       updateState
     },
     invitationId
   });
+  if (shouldUsePostgresAuthoritativeSessionWrites()) {
+    return snapshot;
+  }
+
   return maybeMirrorEnterpriseIdentitySnapshotToPostgres(snapshot);
 }
 
@@ -95,12 +124,21 @@ export async function acceptEnterpriseInvitation(
       createAuditLogEntry,
       createSessionRecord,
       loadState,
+      persistEnterpriseInvitationMutationToPostgres: async ({ auditLog, snapshot }) => {
+        await mirrorEnterpriseIdentityStateToPostgres(snapshot, auditLog);
+        return snapshot;
+      },
       recordBlockedSessionAttempt,
       sessionPolicyBlockReason,
       updateState
     }
   });
-  return maybeMirrorEnterpriseIdentityResultToPostgres(result);
+  if (shouldUsePostgresAuthoritativeSessionWrites()) {
+    return attachEnterpriseSessionToken(result);
+  }
+
+  const mirroredResult = await maybeMirrorEnterpriseIdentityResultToPostgres(result);
+  return attachEnterpriseSessionToken(mirroredResult);
 }
 
 export async function createEnterpriseDemoSession(
@@ -108,6 +146,10 @@ export async function createEnterpriseDemoSession(
   context: SessionRequestContext,
   baseSnapshot?: EnterpriseSnapshot
 ): Promise<EnterpriseAuthResult> {
+  if (shouldUsePostgresAuthoritativeSessionWrites()) {
+    throw new EnterpriseRepositoryError(403, "Demo session creation is disabled.");
+  }
+
   const result = await runEnterpriseDemoSessionCreationWorkflow({
     baseSnapshot,
     context,
@@ -123,7 +165,8 @@ export async function createEnterpriseDemoSession(
     },
     request: input
   });
-  return maybeMirrorEnterpriseIdentityResultToPostgres(result);
+  const mirroredResult = await maybeMirrorEnterpriseIdentityResultToPostgres(result);
+  return attachEnterpriseSessionToken(mirroredResult);
 }
 
 export async function createEnterpriseSsoSession(
@@ -140,6 +183,10 @@ export async function createEnterpriseSsoSession(
       createAuditLogEntry,
       createSessionRecord,
       loadState,
+      persistSsoSessionCreationToPostgres: async ({ auditLog, snapshot }) => {
+        await mirrorEnterpriseOperationalStateToPostgres(snapshot, auditLog);
+        return snapshot;
+      },
       recordBlockedSessionAttempt,
       resolveOrganizationUnitId,
       sessionPolicyBlockReason,
@@ -147,7 +194,12 @@ export async function createEnterpriseSsoSession(
     },
     request: input
   });
-  return maybeMirrorEnterpriseIdentityResultToPostgres(result);
+  if (shouldUsePostgresAuthoritativeSessionWrites()) {
+    return attachEnterpriseSessionToken(result);
+  }
+
+  const mirroredResult = await maybeMirrorEnterpriseIdentityResultToPostgres(result);
+  return attachEnterpriseSessionToken(mirroredResult);
 }
 
 export async function deprovisionEnterpriseUser(
@@ -162,10 +214,20 @@ export async function deprovisionEnterpriseUser(
       assertTenantScoped,
       createAuditLogEntry,
       loadState,
+      persistEnterpriseUserDeprovisioningToPostgres: async ({ auditLog, snapshot }) =>
+        withPostgresTransaction(async (client) => {
+          await mirrorEnterpriseIdentityStateToPostgres(snapshot, auditLog, client);
+          await mirrorEnterpriseOperationalStateToPostgres(snapshot, auditLog);
+          return snapshot;
+        }),
       updateState
     },
     request: input
   });
+  if (shouldUsePostgresAuthoritativeSessionWrites()) {
+    return result;
+  }
+
   return maybeMirrorEnterpriseOperationalResultToPostgres(result);
 }
 
@@ -181,9 +243,17 @@ export async function revokeEnterpriseSession(
       assertTenantScoped,
       createAuditLogEntry,
       loadState,
+      persistEnterpriseSessionRevocationToPostgres: async ({ auditLog, snapshot }) => {
+        await mirrorEnterpriseIdentityStateToPostgres(snapshot, auditLog);
+        return snapshot;
+      },
       updateState
     },
     sessionId
   });
+  if (shouldUsePostgresAuthoritativeSessionWrites()) {
+    return snapshot;
+  }
+
   return maybeMirrorEnterpriseIdentitySnapshotToPostgres(snapshot);
 }

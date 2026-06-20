@@ -1,0 +1,88 @@
+import { describe, expect, it } from "vitest";
+import {
+  loadDatabaseBackupConfig,
+  loadDatabaseMigrationConfig,
+  loadDatabaseRoleDrillConfig,
+  loadDatabaseRuntimeConfig,
+  type DatabaseRuntimeConfigEnv
+} from "./config";
+
+function env(overrides: DatabaseRuntimeConfigEnv = {}): NodeJS.ProcessEnv & DatabaseRuntimeConfigEnv {
+  return {
+    DATABASE_URL: "postgres://digentra_app:secret@db.example:5432/digentra_classroom",
+    DATABASE_BACKUP_URL:
+      "postgres://digentra_backup:secret@db.example:5432/digentra_classroom",
+    DATABASE_MIGRATION_URL:
+      "postgres://digentra_migrator:secret@db.example:5432/digentra_classroom",
+    DATABASE_ROLE_DRILL_URL:
+      "postgres://digentra_role_drill:secret@db.example:5432/digentra_classroom",
+    DB_BACKUP_ROLE: "digentra_backup",
+    DB_MIGRATION_ROLE: "digentra_migrator",
+    DB_OWNER_ROLE: "digentra_owner",
+    DB_RESTORE_ROLE: "digentra_restore",
+    DB_RUNTIME_ROLE: "digentra_app",
+    ...overrides
+  } as NodeJS.ProcessEnv & DatabaseRuntimeConfigEnv;
+}
+
+describe("database runtime configuration role isolation", () => {
+  it("accepts distinct runtime, migration, backup, restore, and owner roles", () => {
+    expect(loadDatabaseRuntimeConfig(env()).databaseUrl).toContain("digentra_app");
+    expect(loadDatabaseBackupConfig(env()).databaseUrl).toContain("digentra_backup");
+    expect(loadDatabaseMigrationConfig(env()).databaseUrl).toContain("digentra_migrator");
+    expect(loadDatabaseRoleDrillConfig(env()).databaseUrl).toContain("digentra_role_drill");
+  });
+
+  it("rejects DATABASE_URL when it authenticates as the backup role", () => {
+    expect(() =>
+      loadDatabaseRuntimeConfig(
+        env({
+          DATABASE_URL: "postgres://digentra_backup:secret@db.example:5432/digentra_classroom"
+        })
+      )
+    ).toThrow(/DATABASE_URL must authenticate as digentra_app|backup role digentra_backup/);
+  });
+
+  it("rejects migration connections that reuse the runtime role", () => {
+    expect(() =>
+      loadDatabaseMigrationConfig(
+        env({
+          DATABASE_MIGRATION_URL:
+            "postgres://digentra_app:secret@db.example:5432/digentra_classroom"
+        })
+      )
+    ).toThrow(/DATABASE_MIGRATION_URL must authenticate as digentra_migrator|runtime role digentra_app/);
+  });
+
+  it("rejects backup connections that reuse the runtime role", () => {
+    expect(() =>
+      loadDatabaseBackupConfig(
+        env({
+          DATABASE_BACKUP_URL:
+            "postgres://digentra_app:secret@db.example:5432/digentra_classroom"
+        })
+      )
+    ).toThrow(/DATABASE_BACKUP_URL must authenticate as digentra_backup|runtime role digentra_app/);
+  });
+
+  it("rejects role drill connections that reuse a managed application role", () => {
+    expect(() =>
+      loadDatabaseRoleDrillConfig(
+        env({
+          DATABASE_ROLE_DRILL_URL:
+            "postgres://digentra_backup:secret@db.example:5432/digentra_classroom"
+        })
+      )
+    ).toThrow(/role drill cannot authenticate as backup role digentra_backup/);
+  });
+
+  it("rejects duplicate DB role variables", () => {
+    expect(() =>
+      loadDatabaseRuntimeConfig(
+        env({
+          DB_BACKUP_ROLE: "digentra_app"
+        })
+      )
+    ).toThrow(/DB role variables must be distinct/);
+  });
+});

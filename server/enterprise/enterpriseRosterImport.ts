@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "crypto";
+import { z } from "zod";
 import type {
   AdminNotification,
   AuditAction,
@@ -25,7 +26,95 @@ import type {
   UpsertRosterSyncJobInput
 } from "../../src/features/enterprise/types";
 import { EnterpriseRepositoryError } from "./enterpriseErrors";
+import {
+  isEnterpriseProductionRuntime,
+  shouldUsePostgresEnterpriseState
+} from "./enterpriseRuntimeBackend";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
+
+const rosterImportRoleBoundarySchema = z.enum([
+  "owner",
+  "school_admin",
+  "curriculum_lead",
+  "teacher",
+  "student",
+  "reviewer"
+]);
+
+const rosterImportSubjectBoundarySchema = z.enum([
+  "science",
+  "social_studies",
+  "history",
+  "geography",
+  "english_language_arts",
+  "esl",
+  "general"
+]);
+
+const rosterImportObject = <Shape extends z.ZodRawShape>(shape: Shape) => z.object(shape).strict();
+
+const rosterImportTeacherRowBoundarySchema = rosterImportObject({
+  name: z.string().trim().min(1).max(100),
+  email: z.string().trim().email().max(160),
+  organizationUnitId: z.string().trim().min(1).max(120).optional(),
+  roles: z.array(rosterImportRoleBoundarySchema).min(1).max(4).optional()
+});
+
+const rosterImportClassroomRowBoundarySchema = rosterImportObject({
+  name: z.string().trim().min(1).max(100),
+  gradeLevel: z.string().trim().min(1).max(40),
+  organizationUnitId: z.string().trim().min(1).max(120).optional(),
+  teacherId: z.string().trim().min(1).max(120).optional(),
+  teacherEmail: z.string().trim().email().max(160).optional(),
+  studentCount: z.number().int().min(0).max(500).optional(),
+  subjectFocus: z.array(rosterImportSubjectBoundarySchema).min(1).max(8)
+});
+
+const rosterImportStudentRowBoundarySchema = rosterImportObject({
+  name: z.string().trim().min(1).max(100),
+  gradeLevel: z.string().trim().min(1).max(40),
+  classroomId: z.string().trim().min(1).max(120).optional(),
+  classroomName: z.string().trim().min(1).max(100).optional(),
+  organizationUnitId: z.string().trim().min(1).max(120).optional()
+});
+
+const runRosterImportBoundarySchema = rosterImportObject({
+  source: z.enum(["csv", "sis", "manual"]),
+  mode: z.enum(["dry_run", "apply"]),
+  idempotencyKey: z.string().trim().min(8).max(120).optional(),
+  teachers: z.array(rosterImportTeacherRowBoundarySchema).max(1000).optional(),
+  classrooms: z.array(rosterImportClassroomRowBoundarySchema).max(1000).optional(),
+  students: z.array(rosterImportStudentRowBoundarySchema).max(1000).optional()
+}).refine(
+  (input) => input.teachers?.length || input.classrooms?.length || input.students?.length,
+  "Roster import must include at least one row."
+);
+
+const rosterSyncSamplePayloadBoundarySchema = rosterImportObject({
+  teachers: z.array(rosterImportTeacherRowBoundarySchema).max(1000).optional(),
+  classrooms: z.array(rosterImportClassroomRowBoundarySchema).max(1000).optional(),
+  students: z.array(rosterImportStudentRowBoundarySchema).max(1000).optional()
+});
+
+const upsertRosterSyncJobBoundarySchema = rosterImportObject({
+  id: z.string().trim().min(1).max(120).optional(),
+  source: z.enum(["sis", "csv"]),
+  providerName: z.string().trim().min(1).max(100),
+  enabled: z.boolean(),
+  frequency: z.enum(["manual", "hourly", "daily", "weekly"]),
+  mode: z.enum(["dry_run", "apply"]),
+  nextRunAt: z.string().datetime().optional(),
+  samplePayload: rosterSyncSamplePayloadBoundarySchema
+});
+
+const runRosterSyncJobBoundarySchema = rosterImportObject({
+  jobId: z
+    .string()
+    .trim()
+    .min(1)
+    .max(120)
+    .regex(/^[A-Za-z0-9_.:-]+$/, "Roster sync job identifiers must be stable safe identifiers.")
+});
 
 export interface RosterImportActor {
   id: string;
@@ -55,6 +144,14 @@ export interface RosterImportWorkflowDependencies<
   ) => AuditLogEntry;
   loadState: () => Promise<EnterpriseStateFile>;
   now?: () => string;
+  persistRosterImportToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
+  persistRosterSyncJobRunToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
   rosterSyncRunIdFactory?: () => string;
   updateState: (
     mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
@@ -74,6 +171,10 @@ export interface RosterSyncJobUpsertWorkflowDependencies<
   ) => AuditLogEntry;
   loadState: () => Promise<EnterpriseStateFile>;
   now?: () => string;
+  persistRosterSyncJobUpsertToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
   rosterSyncJobIdFactory?: (input: UpsertRosterSyncJobInput) => string;
   updateState: (
     mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
@@ -104,6 +205,49 @@ export function assertRosterImportHasRows(input: RunRosterImportInput): void {
   if (!(input.teachers?.length || input.classrooms?.length || input.students?.length)) {
     throw new EnterpriseRepositoryError(400, "Roster import must include at least one row.");
   }
+}
+
+export function validateRunRosterImportInput(input: RunRosterImportInput): RunRosterImportInput {
+  const parsed = runRosterImportBoundarySchema.safeParse(input);
+
+  if (!parsed.success) {
+    throw new EnterpriseRepositoryError(
+      400,
+      `Invalid roster import input: ${formatBoundaryIssues(parsed.error)}`
+    );
+  }
+
+  return parsed.data;
+}
+
+export function validateUpsertRosterSyncJobInput(
+  input: UpsertRosterSyncJobInput
+): UpsertRosterSyncJobInput {
+  const parsed = upsertRosterSyncJobBoundarySchema.safeParse(input);
+
+  if (!parsed.success) {
+    throw new EnterpriseRepositoryError(
+      400,
+      `Invalid roster sync job input: ${formatBoundaryIssues(parsed.error)}`
+    );
+  }
+
+  return parsed.data;
+}
+
+export function validateRunRosterSyncJobInput(
+  input: RunRosterSyncJobInput
+): RunRosterSyncJobInput {
+  const parsed = runRosterSyncJobBoundarySchema.safeParse(input);
+
+  if (!parsed.success) {
+    throw new EnterpriseRepositoryError(
+      400,
+      `Invalid roster sync job run input: ${formatBoundaryIssues(parsed.error)}`
+    );
+  }
+
+  return parsed.data;
 }
 
 export function rosterImportIdempotencyKey(input: RunRosterImportInput): string | undefined {
@@ -688,20 +832,124 @@ export function applyRosterImportApplicationStatePatch(input: {
   };
 }
 
+function shouldUsePostgresAuthoritativeRosterPersistence(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+function assertRosterPersistenceAuthority(input: {
+  baseSnapshot?: EnterpriseSnapshot;
+  operation: "roster import" | "roster sync job run" | "roster sync job upsert";
+  persistToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
+}): boolean {
+  if (!shouldUsePostgresAuthoritativeRosterPersistence()) {
+    return false;
+  }
+
+  if (!input.baseSnapshot || !input.persistToPostgres) {
+    throw new EnterpriseRepositoryError(
+      503,
+      `PostgreSQL-authoritative ${input.operation} requires a PostgreSQL-backed base snapshot and persistence dependency.`
+    );
+  }
+
+  return true;
+}
+
 export async function runRosterImportWorkflow<Actor extends RosterImportActor>(input: {
   actor: Actor;
   baseSnapshot?: EnterpriseSnapshot;
   dependencies: RosterImportWorkflowDependencies<Actor>;
   request: RunRosterImportInput;
 }): Promise<RosterImportResult> {
-  const currentState = await input.dependencies.loadState();
-  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  const request = validateRunRosterImportInput(input.request);
+  const usePostgresAuthoritativePersistence = assertRosterPersistenceAuthority({
+    baseSnapshot: input.baseSnapshot,
+    operation: "roster import",
+    persistToPostgres: input.dependencies.persistRosterImportToPostgres
+  });
+  const currentState = usePostgresAuthoritativePersistence
+    ? undefined
+    : await input.dependencies.loadState();
+  const baselineSnapshot = input.baseSnapshot ?? currentState!.snapshot;
   input.dependencies.assertTenantScoped(input.actor, baselineSnapshot.tenant.id);
-  assertRosterImportHasRows(input.request);
+  assertRosterImportHasRows(request);
 
-  const idempotencyKey = rosterImportIdempotencyKey(input.request);
-  const payloadHash = idempotencyKey ? rosterImportPayloadHash(input.request) : undefined;
+  const idempotencyKey = rosterImportIdempotencyKey(request);
+  const payloadHash = idempotencyKey ? rosterImportPayloadHash(request) : undefined;
   let importRun: RosterImportRun | undefined;
+
+  if (usePostgresAuthoritativePersistence) {
+    if (idempotencyKey && payloadHash) {
+      const existingRun = resolveRosterImportReplay({
+        idempotencyKey,
+        payloadHash,
+        runs: baselineSnapshot.rosterImportRuns
+      });
+
+      if (existingRun) {
+        const replay = buildRosterImportReplayArtifacts({
+          idempotencyKey,
+          payloadHash,
+          run: existingRun
+        });
+        const persistedSnapshot = await input.dependencies.persistRosterImportToPostgres!({
+          auditLog: [
+            input.dependencies.createAuditLogEntry(
+              input.actor,
+              "roster.import.idempotent_replay",
+              "roster_import",
+              existingRun.id,
+              replay.auditMetadata
+            )
+          ],
+          snapshot: baselineSnapshot
+        });
+        input.dependencies.assertTenantScoped(input.actor, persistedSnapshot.tenant.id);
+
+        return {
+          snapshot: persistedSnapshot,
+          importRun: replay.importRun
+        };
+      }
+    }
+
+    const prepared = buildRosterImportRun(
+      request,
+      input.actor,
+      baselineSnapshot,
+      input.dependencies
+    );
+    const artifacts = buildRosterImportApplicationArtifacts(prepared, "roster_import");
+    const nextSnapshot = applyRosterImportRunToSnapshot({
+      issueQueueItems: artifacts.issueQueueItems,
+      notification: artifacts.notification,
+      prepared: artifacts.prepared,
+      snapshot: baselineSnapshot
+    });
+    const persistedSnapshot = await input.dependencies.persistRosterImportToPostgres!({
+      auditLog: [
+        input.dependencies.createAuditLogEntry(
+          input.actor,
+          artifacts.action,
+          "roster_import",
+          prepared.run.id,
+          artifacts.auditMetadata
+        )
+      ],
+      snapshot: nextSnapshot
+    });
+    input.dependencies.assertTenantScoped(input.actor, persistedSnapshot.tenant.id);
+
+    return {
+      snapshot: persistedSnapshot,
+      importRun:
+        persistedSnapshot.rosterImportRuns.find((run) => run.id === prepared.run.id) ??
+        prepared.run
+    };
+  }
 
   const state = await input.dependencies.updateState((stateToUpdate) => {
     const liveSnapshot = input.baseSnapshot
@@ -755,12 +1003,7 @@ export async function runRosterImportWorkflow<Actor extends RosterImportActor>(i
       }
     }
 
-    const prepared = buildRosterImportRun(
-      input.request,
-      input.actor,
-      liveSnapshot,
-      input.dependencies
-    );
+    const prepared = buildRosterImportRun(request, input.actor, liveSnapshot, input.dependencies);
     const artifacts = buildRosterImportApplicationArtifacts(prepared, "roster_import");
     importRun = prepared.run;
 
@@ -887,16 +1130,24 @@ export async function runRosterSyncJobUpsertWorkflow<
   dependencies: RosterSyncJobUpsertWorkflowDependencies<Actor>;
   request: UpsertRosterSyncJobInput;
 }): Promise<EnterpriseSnapshot> {
-  const currentState = await input.dependencies.loadState();
-  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  const request = validateUpsertRosterSyncJobInput(input.request);
+  const usePostgresAuthoritativePersistence = assertRosterPersistenceAuthority({
+    baseSnapshot: input.baseSnapshot,
+    operation: "roster sync job upsert",
+    persistToPostgres: input.dependencies.persistRosterSyncJobUpsertToPostgres
+  });
+  const currentState = usePostgresAuthoritativePersistence
+    ? undefined
+    : await input.dependencies.loadState();
+  const baselineSnapshot = input.baseSnapshot ?? currentState!.snapshot;
   input.dependencies.assertTenantScoped(input.actor, baselineSnapshot.tenant.id);
-  ensureRosterSyncPayload(input.request);
+  ensureRosterSyncPayload(request);
 
-  const currentJob = input.request.id
-    ? baselineSnapshot.rosterSyncJobs.find((job) => job.id === input.request.id)
+  const currentJob = request.id
+    ? baselineSnapshot.rosterSyncJobs.find((job) => job.id === request.id)
     : undefined;
 
-  if (input.request.id && !currentJob) {
+  if (request.id && !currentJob) {
     throw new EnterpriseRepositoryError(404, "Roster sync job was not found.");
   }
 
@@ -906,6 +1157,40 @@ export async function runRosterSyncJobUpsertWorkflow<
 
   const now = new Date(input.dependencies.now?.() ?? new Date().toISOString());
   let savedJob: RosterSyncJob | undefined;
+
+  if (usePostgresAuthoritativePersistence) {
+    const job = buildRosterSyncJobFromUpsert({
+      actorTenantId: input.actor.tenantId,
+      existingJob: currentJob,
+      id:
+        currentJob?.id ??
+        input.dependencies.rosterSyncJobIdFactory?.(request) ??
+        `sync_${request.source}_${Date.now()}_${randomUUID().slice(0, 8)}`,
+      now,
+      request
+    });
+    const nextSnapshot = {
+      ...baselineSnapshot,
+      rosterSyncJobs: currentJob
+        ? baselineSnapshot.rosterSyncJobs.map((item) => (item.id === job.id ? job : item))
+        : [job, ...baselineSnapshot.rosterSyncJobs]
+    };
+    const persistedSnapshot =
+      await input.dependencies.persistRosterSyncJobUpsertToPostgres!({
+        auditLog: [
+          input.dependencies.createAuditLogEntry(
+            input.actor,
+            "roster.sync.scheduled",
+            "roster_sync",
+            job.id,
+            rosterSyncJobScheduledAuditMetadata(job)
+          )
+        ],
+        snapshot: nextSnapshot
+      });
+    input.dependencies.assertTenantScoped(input.actor, persistedSnapshot.tenant.id);
+    return persistedSnapshot;
+  }
 
   const state = await input.dependencies.updateState((stateToUpdate) => {
     const liveSnapshot = input.baseSnapshot
@@ -917,11 +1202,11 @@ export async function runRosterSyncJobUpsertWorkflow<
       : stateToUpdate.snapshot;
 
     input.dependencies.assertTenantScoped(input.actor, liveSnapshot.tenant.id);
-    const liveExistingJob = input.request.id
-      ? liveSnapshot.rosterSyncJobs.find((job) => job.id === input.request.id)
+    const liveExistingJob = request.id
+      ? liveSnapshot.rosterSyncJobs.find((job) => job.id === request.id)
       : undefined;
 
-    if (input.request.id && !liveExistingJob) {
+    if (request.id && !liveExistingJob) {
       throw new EnterpriseRepositoryError(404, "Roster sync job was not found.");
     }
 
@@ -934,10 +1219,10 @@ export async function runRosterSyncJobUpsertWorkflow<
       existingJob: liveExistingJob,
       id:
         liveExistingJob?.id ??
-        input.dependencies.rosterSyncJobIdFactory?.(input.request) ??
-        `sync_${input.request.source}_${Date.now()}_${randomUUID().slice(0, 8)}`,
+        input.dependencies.rosterSyncJobIdFactory?.(request) ??
+        `sync_${request.source}_${Date.now()}_${randomUUID().slice(0, 8)}`,
       now,
-      request: input.request
+      request
     });
     savedJob = job;
 
@@ -1048,16 +1333,34 @@ export function rosterSyncRunAuditMetadata(input: {
   };
 }
 
+function formatBoundaryIssues(error: z.ZodError): string {
+  return error.issues
+    .slice(0, 5)
+    .map((issue) => {
+      const path = issue.path.length ? issue.path.join(".") : "input";
+      return `${path}: ${issue.message}`;
+    })
+    .join("; ");
+}
+
 export async function runRosterSyncJobWorkflow<Actor extends RosterImportActor>(input: {
   actor: Actor;
   baseSnapshot?: EnterpriseSnapshot;
   dependencies: RosterImportWorkflowDependencies<Actor>;
   request: RunRosterSyncJobInput;
 }): Promise<RosterSyncJobRunResult> {
-  const currentState = await input.dependencies.loadState();
-  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  const request = validateRunRosterSyncJobInput(input.request);
+  const usePostgresAuthoritativePersistence = assertRosterPersistenceAuthority({
+    baseSnapshot: input.baseSnapshot,
+    operation: "roster sync job run",
+    persistToPostgres: input.dependencies.persistRosterSyncJobRunToPostgres
+  });
+  const currentState = usePostgresAuthoritativePersistence
+    ? undefined
+    : await input.dependencies.loadState();
+  const baselineSnapshot = input.baseSnapshot ?? currentState!.snapshot;
   const currentJob = assertRosterSyncJobRunnable(
-    baselineSnapshot.rosterSyncJobs.find((item) => item.id === input.request.jobId)
+    baselineSnapshot.rosterSyncJobs.find((item) => item.id === request.jobId)
   );
 
   input.dependencies.assertTenantScoped(input.actor, currentJob.tenantId);
@@ -1066,6 +1369,66 @@ export async function runRosterSyncJobWorkflow<Actor extends RosterImportActor>(
   const completedAt = input.dependencies.now?.() ?? new Date().toISOString();
   let importRun: RosterImportRun | undefined;
   let syncRun: RosterSyncRun | undefined;
+
+  if (usePostgresAuthoritativePersistence) {
+    const importRequest = validateRunRosterImportInput({
+      source: currentJob.source,
+      mode: currentJob.mode,
+      teachers: currentJob.samplePayload.teachers ?? [],
+      classrooms: currentJob.samplePayload.classrooms ?? [],
+      students: currentJob.samplePayload.students ?? []
+    });
+    const prepared = buildRosterImportRun(
+      importRequest,
+      input.actor,
+      baselineSnapshot,
+      input.dependencies
+    );
+    const nextSyncRun = buildRosterSyncRun({
+      actorTenantId: input.actor.tenantId,
+      completedAt,
+      importRun: prepared.run,
+      job: currentJob,
+      startedAt,
+      syncRunId:
+        input.dependencies.rosterSyncRunIdFactory?.() ??
+        `roster_sync_run_${Date.now()}_${randomUUID().slice(0, 8)}`
+    });
+    const issueQueueItems = rosterImportIssueQueueItems(prepared.run);
+    const notification = notificationForRosterImport(prepared.run, "roster_sync");
+    const nextSnapshot = applyRosterSyncRunToSnapshot({
+      issueQueueItems,
+      job: currentJob,
+      notification,
+      prepared,
+      snapshot: baselineSnapshot,
+      syncRun: nextSyncRun
+    });
+    const persistedSnapshot =
+      await input.dependencies.persistRosterSyncJobRunToPostgres!({
+        auditLog: [
+          input.dependencies.createAuditLogEntry(
+            input.actor,
+            "roster.sync.run",
+            "roster_sync",
+            nextSyncRun.id,
+            rosterSyncRunAuditMetadata({ job: currentJob, syncRun: nextSyncRun })
+          )
+        ],
+        snapshot: nextSnapshot
+      });
+    input.dependencies.assertTenantScoped(input.actor, persistedSnapshot.tenant.id);
+
+    return {
+      snapshot: persistedSnapshot,
+      syncRun:
+        persistedSnapshot.rosterSyncRuns.find((run) => run.id === nextSyncRun.id) ??
+        nextSyncRun,
+      importRun:
+        persistedSnapshot.rosterImportRuns.find((run) => run.id === prepared.run.id) ??
+        prepared.run
+    };
+  }
 
   const state = await input.dependencies.updateState((stateToUpdate) => {
     const liveSnapshot = input.baseSnapshot
@@ -1087,23 +1450,19 @@ export async function runRosterSyncJobWorkflow<Actor extends RosterImportActor>(
         }
       : stateToUpdate.snapshot;
     const job = assertRosterSyncJobRunnable(
-      liveSnapshot.rosterSyncJobs.find((item) => item.id === input.request.jobId)
+      liveSnapshot.rosterSyncJobs.find((item) => item.id === request.jobId)
     );
 
     input.dependencies.assertTenantScoped(input.actor, job.tenantId);
 
-    const prepared = buildRosterImportRun(
-      {
+    const importRequest = validateRunRosterImportInput({
         source: job.source,
         mode: job.mode,
         teachers: job.samplePayload.teachers ?? [],
         classrooms: job.samplePayload.classrooms ?? [],
         students: job.samplePayload.students ?? []
-      },
-      input.actor,
-      liveSnapshot,
-      input.dependencies
-    );
+      });
+    const prepared = buildRosterImportRun(importRequest, input.actor, liveSnapshot, input.dependencies);
     const nextSyncRun = buildRosterSyncRun({
       actorTenantId: input.actor.tenantId,
       completedAt,

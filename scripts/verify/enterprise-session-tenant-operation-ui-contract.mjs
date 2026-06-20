@@ -52,10 +52,15 @@ const sourceContracts = [
           "production-sso-callback-account-picker-persistence",
           "/api/enterprise/auth/sso-session",
           "/sso-callback?request_id=req_sso_callback",
-          "actor_id=${session.userId}",
-          "Production SSO Callback Complete",
+          "callbackActorId",
+          "actor_id=${callbackActorId}",
+          "Production SSO Callback Pending",
+          "Backend session exchange is still required",
+          "clientMintedSessionResponse",
+          "SSO callback URL session id was reused as runtime session authority.",
+          "clientMintedActorResponse",
+          "SSO callback URL actor id was reused as runtime actor authority.",
           "Multi-tenant account picker",
-          "persisted SSO callback session-backed workspace snapshot",
           "enterprise-production-sso-callback-account-picker.png"
         ]
       },
@@ -221,12 +226,12 @@ const sourceContracts = [
           "callbackState.title",
           "callbackState.recoveryKind",
           "openAccessReviewHandoff",
-          "persistRuntimeEnterpriseSessionId",
-          "persistRuntimeEnterpriseActorId",
           "persistRuntimeEnterpriseTenantAccountSelection",
           "scrubSsoCallbackUrl",
+          "sanitizeEnterpriseSsoCallbackUrl(window.location.href)",
           "callbackState.recoveryMessage",
           "Open Access Review",
+          "Exchange required",
           "Opaque session id is never displayed.",
           "Retry SSO Handoff"
         ]
@@ -241,18 +246,50 @@ const sourceContracts = [
         name: "production-sso-callback-safe-parser",
         tokens: [
           "buildEnterpriseSsoCallbackState",
-          "Production SSO Callback Complete",
+          "Production SSO Callback Pending",
           "Production SSO Callback Error",
           "Production SSO Step-up Required",
           "Production SSO Access Review Required",
           "access_review_required",
           "mfa_required",
           "Account access review handoff",
-          "actor_id",
+          "enterpriseSsoCallbackAllowedHistoryQueryKeys",
+          "enterpriseSsoCallbackHistoryParamAliases",
+          "firstUrlSearchParam",
+          "sanitizeEnterpriseSsoCallbackUrl",
+          "[\"http:\", \"https:\"].includes(url.protocol)",
+          "nextParams.set(alias.target",
+          "request_id",
+          "requestId",
+          "tenant_id",
+          "tenantId",
           "invalid_state",
           "The identity provider callback state could not be verified.",
-          "session_id",
-          "Enterprise session stored for the selected tenant workspace."
+          "Backend session exchange is still required before this workspace can continue."
+        ]
+      }
+    ]
+  },
+  {
+    file: "src/features/enterprise/enterpriseSsoCallbackState.test.ts",
+    title: "Production SSO callback URL sanitizer is regression tested",
+    checks: [
+      {
+        name: "production-sso-callback-url-scrub-tests",
+        tokens: [
+          "keeps callback session parameters out of client runtime authority",
+          "keeps only allow-listed callback history parameters",
+          "raw_actor_claim",
+          "raw_user_claim",
+          "raw_authorization_code",
+          "raw_access_token",
+          "raw_nested_token",
+          "raw_unknown_secret",
+          "teacher@example.edu",
+          "raw_fragment_token",
+          "falls back when callback history cleanup receives a non-HTTP URL",
+          "javascript:alert('raw_access_token')",
+          "not.toContain(\"#\")"
         ]
       }
     ]

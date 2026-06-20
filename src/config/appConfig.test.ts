@@ -13,6 +13,7 @@ async function loadAppConfig(env: Record<string, string>) {
 describe("app config", () => {
   afterEach(() => {
     vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
     vi.resetModules();
   });
 
@@ -53,5 +54,41 @@ describe("app config", () => {
     expect(config.API_BASE_URL).toBe("https://api.school.example");
     expect(config.ENTERPRISE_TENANT_ID).toBe("tenant_prod");
     expect(config.ENTERPRISE_ACTOR_ID).toBe("user_prod_admin");
+  });
+
+  it("uses a localhost runtime API override for local web preview E2E", async () => {
+    vi.stubGlobal("window", {
+      location: {
+        hostname: "127.0.0.1",
+        search: "?apiBaseUrl=http%3A%2F%2F127.0.0.1%3A55432"
+      }
+    });
+
+    const config = await loadAppConfig({
+      EXPO_PUBLIC_API_BASE_URL: "",
+      EXPO_PUBLIC_ENTERPRISE_ACTOR_ID: "",
+      EXPO_PUBLIC_ENTERPRISE_TENANT_ID: "",
+      NODE_ENV: "development"
+    });
+
+    expect(config.API_BASE_URL).toBe("http://127.0.0.1:55432");
+  });
+
+  it("does not allow runtime API overrides to replace the production local-preview fallback", async () => {
+    vi.stubGlobal("window", {
+      location: {
+        hostname: "127.0.0.1",
+        search: "?apiBaseUrl=http%3A%2F%2F127.0.0.1%3A55432"
+      }
+    });
+
+    const config = await loadAppConfig({
+      EXPO_PUBLIC_API_BASE_URL: "",
+      EXPO_PUBLIC_ENTERPRISE_ACTOR_ID: "",
+      EXPO_PUBLIC_ENTERPRISE_TENANT_ID: "",
+      NODE_ENV: "production"
+    });
+
+    expect(config.API_BASE_URL).toBe("http://127.0.0.1:8787");
   });
 });

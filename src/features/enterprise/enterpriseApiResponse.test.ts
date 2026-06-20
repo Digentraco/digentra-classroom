@@ -92,6 +92,128 @@ describe("enterprise API response parsing", () => {
     });
   });
 
+  it("redacts secret-bearing API error payloads before client exceptions", async () => {
+    const response = Response.json(
+      {
+        success: false,
+        error: "fallback accessToken=raw-fallback-token",
+        requestId: "req_bad\nx-digentra-session-token:raw-request-id-token",
+        errorInfo: {
+          code: "validation_error",
+          message: [
+            "clientSecret=raw-client-secret",
+            "Cookie: digentra_session=raw-cookie; other=raw-cookie-secondary",
+            "SAMLResponse=raw-saml-response"
+          ].join("\n"),
+          requestId: "req_error\nx-digentra-session-token:raw-error-request-id-token",
+          status: 400,
+          details: [
+            {
+              field: "credentials.clientSecret",
+              message:
+                "authorizationHeader=raw-authorization-header csrfToken=raw-csrf-token xsrfToken=raw-xsrf-token",
+              setCookie: "__Host-digentra=raw-set-cookie; HttpOnly"
+            }
+          ]
+        }
+      },
+      {
+        status: 400,
+        headers: {
+          "x-digentra-request-id": "req header raw-header-token"
+        }
+      }
+    );
+
+    try {
+      await parseEnterpriseResponsePayload(response, "snapshot");
+      throw new Error("Expected enterprise API parsing to fail.");
+    } catch (error) {
+      expect(error).toBeInstanceOf(EnterpriseApiError);
+
+      const apiError = error as EnterpriseApiError;
+      const serializedDetails = JSON.stringify(apiError.details);
+
+      expect(apiError.message).toContain("[redacted]");
+      expect(apiError.requestId).toBeUndefined();
+      for (const unsafe of [
+        "clientSecret",
+        "raw-client-secret",
+        "Cookie",
+        "raw-cookie",
+        "raw-cookie-secondary",
+        "SAMLResponse",
+        "raw-saml-response",
+        "authorizationHeader",
+        "raw-authorization-header",
+        "csrfToken",
+        "raw-csrf-token",
+        "xsrfToken",
+        "raw-xsrf-token",
+        "setCookie",
+        "raw-set-cookie",
+        "raw-request-id-token",
+        "raw-error-request-id-token",
+        "raw-header-token"
+      ]) {
+        expect(apiError.message).not.toContain(unsafe);
+        expect(serializedDetails).not.toContain(unsafe);
+      }
+    }
+  });
+
+  it("redacts URL-encoded nested secret query material before client exceptions", async () => {
+    const response = Response.json(
+      {
+        success: false,
+        errorInfo: {
+          code: "bad_gateway",
+          message:
+            "Provider redirect failed: redirect_uri=https%3A%2F%2Fidp.example%2Fcallback%3Faccess_token%3Draw-url-access-token%26refreshToken%3Draw-url-refresh-token%26clientSecret%3Draw-url-client-secret",
+          requestId: "req_url_encoded_redaction",
+          status: 502,
+          details: [
+            {
+              field: "provider.redirect",
+              message:
+                "Relay URL https%3A%2F%2Fapp.example%2Fcallback%3FsessionId%3Draw-url-session-id%26setCookie%3Draw-url-set-cookie"
+            }
+          ]
+        }
+      },
+      { status: 502 }
+    );
+
+    try {
+      await parseEnterpriseResponsePayload(response, "snapshot");
+      throw new Error("Expected enterprise API parsing to fail.");
+    } catch (error) {
+      expect(error).toBeInstanceOf(EnterpriseApiError);
+
+      const apiError = error as EnterpriseApiError;
+      const serializedError = JSON.stringify({
+        message: apiError.message,
+        details: apiError.details
+      });
+
+      expect(serializedError).toContain("[redacted]");
+      for (const unsafe of [
+        "access_token",
+        "raw-url-access-token",
+        "refreshToken",
+        "raw-url-refresh-token",
+        "clientSecret",
+        "raw-url-client-secret",
+        "sessionId",
+        "raw-url-session-id",
+        "setCookie",
+        "raw-url-set-cookie"
+      ]) {
+        expect(serializedError).not.toContain(unsafe);
+      }
+    }
+  });
+
   it("supports API error objects without the legacy string error field", async () => {
     const response = Response.json(
       {

@@ -1,4 +1,5 @@
 import { randomUUID } from "crypto";
+import { z } from "zod";
 import type {
   AuditAction,
   AuditLogEntry,
@@ -46,6 +47,48 @@ interface PlanLimitEventRequest {
   organizationUnitId?: string;
 }
 
+const planLimitIdSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(160)
+  .regex(/^[A-Za-z0-9_.:-]+$/, "Plan limit identifiers must be stable safe identifiers.");
+
+const planLimitTextSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(500)
+  .regex(
+    /^[^\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]+$/,
+    "Plan limit text cannot contain unsafe control characters."
+  );
+
+const planLimitEventRequestSchema = z
+  .object({
+    metric: z.enum([
+      "teacher_seats",
+      "students",
+      "organization_teacher_seats",
+      "organization_students"
+    ]),
+    status: z.enum(["warning", "blocked", "resolved"]),
+    message: planLimitTextSchema,
+    currentValue: z.number().int().min(0).max(1_000_000),
+    limitValue: z.number().int().min(0).max(1_000_000),
+    organizationUnitId: planLimitIdSchema.optional()
+  })
+  .strict()
+  .superRefine((request, context) => {
+    if (request.metric.startsWith("organization_") && !request.organizationUnitId) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Organization plan limit events require an organization unit id.",
+        path: ["organizationUnitId"]
+      });
+    }
+  });
+
 function planLimitAuditAction(status: PlanLimitEvent["status"]): AuditAction {
   if (status === "warning") {
     return "plan.limit.warning";
@@ -58,29 +101,45 @@ function planLimitAuditAction(status: PlanLimitEvent["status"]): AuditAction {
   return "plan.limit.blocked";
 }
 
+export function validatePlanLimitEventRequest(value: unknown): PlanLimitEventRequest {
+  const result = planLimitEventRequestSchema.safeParse(value);
+
+  if (!result.success) {
+    throw new EnterpriseRepositoryError(
+      400,
+      `Enterprise plan limit event input is invalid: ${result.error.issues
+        .map((issue) => issue.message)
+        .join("; ")}`
+    );
+  }
+
+  return result.data;
+}
+
 export async function recordEnterprisePlanLimitEvent<Actor extends PlanLimitActor>(input: {
   actor: Actor;
   dependencies: EnterprisePlanLimitWorkflowDependencies<Actor>;
   request: PlanLimitEventRequest;
   snapshot: EnterpriseSnapshot;
 }): Promise<PlanLimitEvent> {
+  const request = validatePlanLimitEventRequest(input.request);
   const organizationUsage = organizationUsageFor(
     input.snapshot.planUsage,
-    input.request.organizationUnitId
+    request.organizationUnitId
   );
   const event: PlanLimitEvent = {
     id: `limit_${Date.now()}_${randomUUID().slice(0, 8)}`,
     tenantId: input.actor.tenantId,
-    metric: input.request.metric,
-    status: input.request.status,
-    message: input.request.message,
-    currentValue: input.request.currentValue,
-    limitValue: input.request.limitValue,
-    organizationUnitId: input.request.organizationUnitId,
+    metric: request.metric,
+    status: request.status,
+    message: request.message,
+    currentValue: request.currentValue,
+    limitValue: request.limitValue,
+    organizationUnitId: request.organizationUnitId,
     organizationUnitName: organizationUsage?.organizationUnitName,
     createdAt: new Date().toISOString(),
-    resolvedAt: input.request.status === "resolved" ? new Date().toISOString() : undefined,
-    resolvedByName: input.request.status === "resolved" ? input.actor.name : undefined
+    resolvedAt: request.status === "resolved" ? new Date().toISOString() : undefined,
+    resolvedByName: request.status === "resolved" ? input.actor.name : undefined
   };
 
   await input.dependencies.updateState((currentState) => ({

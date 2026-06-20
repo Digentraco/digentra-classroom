@@ -14,11 +14,12 @@ import { Screen } from "@/components/Screen";
 import { StatusPill } from "@/components/StatusPill";
 import { useEnterpriseStore } from "@/features/enterprise/enterpriseStore";
 import {
-  persistRuntimeEnterpriseActorId,
-  persistRuntimeEnterpriseSessionId,
   persistRuntimeEnterpriseTenantAccountSelection
 } from "@/features/enterprise/enterpriseApiRuntime";
-import { buildEnterpriseSsoCallbackState } from "@/features/enterprise/enterpriseSsoCallbackState";
+import {
+  buildEnterpriseSsoCallbackState,
+  sanitizeEnterpriseSsoCallbackUrl
+} from "@/features/enterprise/enterpriseSsoCallbackState";
 import { colors } from "@/theme/colors";
 import { spacing } from "@/theme/spacing";
 import { typography } from "@/theme/typography";
@@ -29,17 +30,7 @@ function scrubSsoCallbackUrl() {
   }
 
   try {
-    const url = new URL(window.location.href);
-    [
-      "code",
-      "error_description",
-      "id_token",
-      "session_id",
-      "sessionId",
-      "state",
-      "token"
-    ].forEach((key) => url.searchParams.delete(key));
-    window.history.replaceState(null, "", `${url.pathname}${url.search}`);
+    window.history.replaceState(null, "", sanitizeEnterpriseSsoCallbackUrl(window.location.href));
   } catch {
     // Best-effort browser history cleanup only.
   }
@@ -47,7 +38,7 @@ function scrubSsoCallbackUrl() {
 
 export function SsoCallbackScreen() {
   const params = useLocalSearchParams();
-  const { hydrate, selectTenantAccount, snapshot } = useEnterpriseStore();
+  const { selectTenantAccount, snapshot } = useEnterpriseStore();
   const [persisted, setPersisted] = useState(false);
   const lastPersistedKeyRef = useRef("");
   const callbackState = useMemo(
@@ -55,6 +46,14 @@ export function SsoCallbackScreen() {
     [params, snapshot]
   );
   const Icon = callbackState.status === "failed" ? AlertTriangle : CheckCircle2;
+  const callbackStatusLabel =
+    callbackState.status === "failed"
+      ? "Action required"
+      : "Exchange required";
+  const callbackStatusTone =
+    callbackState.status === "failed"
+      ? "danger"
+      : "warning";
   const RecoveryIcon =
     callbackState.recoveryKind === "access_review" ? ClipboardCheck : KeyRound;
 
@@ -65,8 +64,6 @@ export function SsoCallbackScreen() {
       const persistKey = [
         callbackState.status,
         callbackState.tenantId,
-        callbackState.actorId,
-        callbackState.sessionId,
         callbackState.requestId
       ].join(":");
 
@@ -80,14 +77,6 @@ export function SsoCallbackScreen() {
         return;
       }
 
-      if (callbackState.sessionId) {
-        persistRuntimeEnterpriseSessionId(callbackState.sessionId);
-      }
-
-      if (callbackState.actorId) {
-        persistRuntimeEnterpriseActorId(callbackState.actorId);
-      }
-
       const selection = await persistRuntimeEnterpriseTenantAccountSelection(
         callbackState.accountSelection
       );
@@ -96,13 +85,10 @@ export function SsoCallbackScreen() {
         await selectTenantAccount(selection, { hydrateAfterSelect: false });
       }
 
-      if (callbackState.status === "complete") {
-        scrubSsoCallbackUrl();
-        await hydrate();
-      }
+      scrubSsoCallbackUrl();
 
       if (!cancelled) {
-        setPersisted(Boolean(selection || callbackState.sessionId));
+        setPersisted(Boolean(selection));
       }
     }
 
@@ -111,7 +97,7 @@ export function SsoCallbackScreen() {
     return () => {
       cancelled = true;
     };
-  }, [callbackState, hydrate, selectTenantAccount]);
+  }, [callbackState, selectTenantAccount]);
 
   function retrySsoHandoff() {
     if (ENTERPRISE_SSO_HANDOFF_URL) {
@@ -145,8 +131,8 @@ export function SsoCallbackScreen() {
             color={callbackState.status === "failed" ? colors.danger : colors.success}
           />
           <StatusPill
-            label={callbackState.status === "failed" ? "Action required" : "Callback verified"}
-            tone={callbackState.status === "failed" ? "danger" : "success"}
+            label={callbackStatusLabel}
+            tone={callbackStatusTone}
           />
         </View>
         <View style={styles.detailGrid}>
@@ -157,8 +143,8 @@ export function SsoCallbackScreen() {
           </View>
           <View style={styles.detailItem}>
             <Text style={styles.detailLabel}>Actor</Text>
-            <Text style={styles.detailValue}>{callbackState.actorId ?? snapshot.user.id}</Text>
-            <Text style={styles.detailHint}>Session subject</Text>
+            <Text style={styles.detailValue}>{snapshot.user.id}</Text>
+            <Text style={styles.detailHint}>Backend session subject</Text>
           </View>
           <View style={styles.detailItem}>
             <Text style={styles.detailLabel}>Request</Text>
@@ -168,7 +154,7 @@ export function SsoCallbackScreen() {
           <View style={styles.detailItem}>
             <Text style={styles.detailLabel}>Session</Text>
             <Text style={styles.detailValue}>
-              {callbackState.sessionId ? "Stored" : "Exchange required"}
+              Exchange required
             </Text>
             <Text style={styles.detailHint}>Opaque session id is never displayed.</Text>
           </View>

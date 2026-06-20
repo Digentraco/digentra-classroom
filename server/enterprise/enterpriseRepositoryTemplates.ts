@@ -1,5 +1,6 @@
 import type { EnterpriseActor } from "./enterpriseActor";
 import type {
+  AuditLogEntry,
   CreateTemplateVersionInput,
   EnterpriseSnapshot,
   PublishTemplateInput,
@@ -53,13 +54,29 @@ import {
 } from "./enterpriseTemplateVersioning";
 import {
   maybeMirrorEnterpriseLearningResultToPostgres,
-  maybeMirrorEnterpriseLearningSnapshotToPostgres
+  maybeMirrorEnterpriseLearningSnapshotToPostgres,
+  mirrorEnterpriseLearningStateToPostgres
 } from "./enterprisePostgresLearningWrites";
 import {
   getPostgresEnterpriseAuditLog,
   getPostgresEnterpriseSnapshot
 } from "./enterprisePostgresReadModels";
-import { shouldUsePostgresEnterpriseState } from "./enterpriseRuntimeBackend";
+import {
+  isEnterpriseProductionRuntime,
+  shouldUsePostgresEnterpriseState
+} from "./enterpriseRuntimeBackend";
+
+function shouldUsePostgresAuthoritativeTemplateWrites(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+async function persistEnterpriseTemplateMutationToPostgres(input: {
+  auditLog: AuditLogEntry[];
+  snapshot: EnterpriseSnapshot;
+}): Promise<EnterpriseSnapshot> {
+  await mirrorEnterpriseLearningStateToPostgres(input.snapshot, input.auditLog);
+  return input.snapshot;
+}
 
 export async function createAssignmentFromTemplate(
   input: TemplateAssignmentPipelineInput,
@@ -77,6 +94,8 @@ export async function createAssignmentFromTemplate(
       createAuditLogEntry,
       isTemplateVisibleToActor,
       loadState,
+      persistTemplateAssignmentCreationToPostgres:
+        persistEnterpriseTemplateMutationToPostgres,
       resourceSafetyRiskForPolicy,
       resourceSafetyStatusForPolicy,
       templateVersionIdFactory: templateVersionId,
@@ -84,6 +103,10 @@ export async function createAssignmentFromTemplate(
     },
     request: input
   });
+
+  if (shouldUsePostgresAuthoritativeTemplateWrites()) {
+    return result;
+  }
 
   return maybeMirrorEnterpriseLearningResultToPostgres(result);
 }
@@ -152,10 +175,15 @@ export async function createTemplateVersion(
       createReviewTaskArtifacts,
       isTemplateVisibleToActor,
       loadState,
+      persistTemplateVersionMutationToPostgres: persistEnterpriseTemplateMutationToPostgres,
       updateState
     },
     request: input
   });
+
+  if (shouldUsePostgresAuthoritativeTemplateWrites()) {
+    return result;
+  }
 
   return maybeMirrorEnterpriseLearningResultToPostgres(result);
 }
@@ -174,10 +202,15 @@ export async function rollbackTemplateVersion(
       createAuditLogEntry,
       isTemplateVisibleToActor,
       loadState,
+      persistTemplateVersionMutationToPostgres: persistEnterpriseTemplateMutationToPostgres,
       updateState
     },
     request: input
   });
+
+  if (shouldUsePostgresAuthoritativeTemplateWrites()) {
+    return result;
+  }
 
   return maybeMirrorEnterpriseLearningResultToPostgres(result);
 }
@@ -199,6 +232,7 @@ export async function publishTemplateFromApproval(
       isTenantWideTemplateRole,
       loadState,
       organizationUnitNameFor,
+      persistTemplatePublicationToPostgres: persistEnterpriseTemplateMutationToPostgres,
       resolveOrganizationUnitId,
       resolveScopedOrganizationUnitId,
       resourceSafetyRiskForPolicy,
@@ -208,6 +242,10 @@ export async function publishTemplateFromApproval(
     },
     request: input
   });
+
+  if (shouldUsePostgresAuthoritativeTemplateWrites()) {
+    return snapshot;
+  }
 
   return maybeMirrorEnterpriseLearningSnapshotToPostgres(snapshot);
 }
@@ -225,10 +263,15 @@ export async function useTemplateFromLibrary(
       createAuditLogEntry,
       isTemplateVisibleToActor,
       loadState,
+      persistTemplateUsageToPostgres: persistEnterpriseTemplateMutationToPostgres,
       updateState
     },
     request: input
   });
+
+  if (shouldUsePostgresAuthoritativeTemplateWrites()) {
+    return snapshot;
+  }
 
   return maybeMirrorEnterpriseLearningSnapshotToPostgres(snapshot);
 }
@@ -247,12 +290,17 @@ export async function updateTemplateGovernance(
       isTenantWideTemplateRole,
       loadState,
       organizationUnitNameFor,
+      persistTemplateGovernanceUpdateToPostgres: persistEnterpriseTemplateMutationToPostgres,
       resolveOrganizationUnitId,
       resolveScopedOrganizationUnitId,
       updateState
     },
     request: input
   });
+
+  if (shouldUsePostgresAuthoritativeTemplateWrites()) {
+    return snapshot;
+  }
 
   return maybeMirrorEnterpriseLearningSnapshotToPostgres(snapshot);
 }

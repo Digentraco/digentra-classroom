@@ -1,15 +1,17 @@
 import { z } from "zod";
 import { generatedResourceSchema } from "../schemas/generatedResourceSchema";
 
-export const approvalStatusSchema = z.object({
+const enterpriseApiObject = <Shape extends z.ZodRawShape>(shape: Shape) => z.object(shape).strict();
+
+export const approvalStatusSchema = enterpriseApiObject({
   status: z.enum(["pending", "approved", "changes_requested", "rejected"])
 });
 
-export const sessionPolicyExceptionApprovalSchema = z.object({
+export const sessionPolicyExceptionApprovalSchema = enterpriseApiObject({
   reviewerNote: z.string().trim().max(500).optional()
 });
 
-export const sessionPolicyExceptionApprovalStatusSchema = z.object({
+export const sessionPolicyExceptionApprovalStatusSchema = enterpriseApiObject({
   status: z.enum(["approved", "rejected"]),
   reviewerNote: z.string().trim().max(500).optional()
 });
@@ -54,25 +56,25 @@ export const enterprisePermissionSchema = z.enum([
   "student.access"
 ]);
 
-export const workspaceModeSchema = z.object({
+export const workspaceModeSchema = enterpriseApiObject({
   mode: z.enum(["teacher", "student", "school", "creator"])
 });
 
-export const updateSsoSchema = z.object({
+export const updateSsoSchema = enterpriseApiObject({
   provider: z.enum(["Google Workspace", "Microsoft Entra ID", "SAML"]),
   status: z.enum(["not_connected", "connected", "needs_attention"]),
   enforcedForStaff: z.boolean(),
   enforcedForStudents: z.boolean()
 });
 
-export const hardenSsoReadinessSchema = z.object({
+export const hardenSsoReadinessSchema = enterpriseApiObject({
   provider: z.enum(["Google Workspace", "Microsoft Entra ID", "SAML"]).optional(),
   staffEmailDomain: z.string().trim().min(3).max(120).optional().or(z.literal("")),
   adminGroup: z.string().trim().min(3).max(160).optional().or(z.literal("")),
   organizationUnitId: z.string().trim().min(3).max(120).optional().or(z.literal(""))
 });
 
-export const hardenIdpDirectoryReadinessSchema = z.object({
+export const hardenIdpDirectoryReadinessSchema = enterpriseApiObject({
   providerName: z.string().trim().min(3).max(160).optional().or(z.literal("")),
   adapter: z.enum(["generic_scim", "google_workspace", "microsoft_entra", "okta_scim"]).optional(),
   staffEmailDomain: z.string().trim().min(3).max(120).optional().or(z.literal("")),
@@ -87,8 +89,32 @@ export const ssoClaimValueSchema = z.union([
   z.number().finite()
 ]);
 
-export const upsertSsoClaimMappingSchema = z
-  .object({
+export const safeEnterpriseIdSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(160)
+  .regex(/^[A-Za-z0-9_.:-]+$/, "Enterprise identifiers may only contain letters, numbers, dots, underscores, colons, and dashes.");
+
+export const safeEnterpriseDeviceNameSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(100)
+  .regex(/^[^\u0000-\u001F\u007F]+$/, "Device names cannot contain control characters.");
+
+export const boundedSsoClaimsSchema = z
+  .record(z.string().trim().min(1).max(120), ssoClaimValueSchema)
+  .superRefine((claims, context) => {
+    if (Object.keys(claims).length > 50) {
+      context.addIssue({
+        code: "custom",
+        message: "SSO claims payload cannot contain more than 50 claims."
+      });
+    }
+  });
+
+export const upsertSsoClaimMappingSchema = enterpriseApiObject({
     id: z.string().trim().min(3).max(120).optional(),
     status: z.enum(["enabled", "disabled"]),
     matchType: z.enum(["email_domain", "group", "claim"]),
@@ -108,9 +134,9 @@ export const upsertSsoClaimMappingSchema = z
     }
   });
 
-export const evaluateSsoClaimsSchema = z.object({
+export const evaluateSsoClaimsSchema = enterpriseApiObject({
   email: z.string().trim().email(),
-  claims: z.record(z.string().trim().min(1).max(120), ssoClaimValueSchema)
+  claims: boundedSsoClaimsSchema
 });
 
 export const emailDomainSchema = z
@@ -125,8 +151,7 @@ export const emailDomainSchema = z
       .regex(/^(?!-)([a-z0-9-]{1,63}\.)+[a-z]{2,}$/i, "Invalid email domain.")
   );
 
-export const updateTenantSecuritySchema = z
-  .object({
+export const updateTenantSecuritySchema = enterpriseApiObject({
     allowedEmailDomains: z.array(emailDomainSchema).min(1).max(12),
     requireApprovalBeforeSharing: z.boolean(),
     allowStudentSelfAccess: z.boolean(),
@@ -145,7 +170,7 @@ export const updateTenantSecuritySchema = z
     }
   });
 
-export const updateTenantPlanSchema = z.object({
+export const updateTenantPlanSchema = enterpriseApiObject({
   plan: z.enum(["pilot", "school", "district", "enterprise"]),
   billingStatus: z.enum(["trialing", "active", "past_due", "paused"]),
   billingEmail: z.string().trim().email().max(160).optional().or(z.literal("")),
@@ -159,7 +184,7 @@ export const hexColorSchema = z
   .trim()
   .regex(/^#[0-9a-f]{6}$/i, "Brand colors must use #RRGGBB hex format.");
 
-export const updateSchoolBrandingSchema = z.object({
+export const updateSchoolBrandingSchema = enterpriseApiObject({
   displayName: z.string().trim().min(2).max(120),
   logoUrl: z.string().trim().url().max(500).optional().or(z.literal("")),
   primaryColor: hexColorSchema,
@@ -168,7 +193,7 @@ export const updateSchoolBrandingSchema = z.object({
   footerNote: z.string().trim().min(4).max(240)
 });
 
-export const updateTenantExportPolicySchema = z.object({
+export const updateTenantExportPolicySchema = enterpriseApiObject({
   defaultPaperSize: z.enum(["letter", "a4"]),
   defaultPdfTheme: z.enum(["clean", "kid_friendly", "low_ink"]),
   forceSchoolBranding: z.boolean(),
@@ -178,7 +203,7 @@ export const updateTenantExportPolicySchema = z.object({
   watermarkLabel: z.string().trim().max(120).optional().or(z.literal(""))
 });
 
-export const updateLaunchOperationsPolicySchema = z.object({
+export const updateLaunchOperationsPolicySchema = enterpriseApiObject({
   dueSoonHours: z.number().int().min(1).max(168),
   escalateOverdueHours: z.number().int().min(1).max(720),
   autoReviewEnabled: z.boolean(),
@@ -186,7 +211,7 @@ export const updateLaunchOperationsPolicySchema = z.object({
   notifyOnOverdue: z.boolean()
 });
 
-export const reportPeriodSchema = z.object({
+export const reportPeriodSchema = enterpriseApiObject({
   periodStart: z.string().datetime().optional(),
   periodEnd: z.string().datetime().optional()
 });
@@ -217,7 +242,7 @@ export const policyRuleApprovalStatusSchema = z.enum([
   "rejected"
 ]);
 
-export const updateCompliancePolicyRuleSchema = z.object({
+export const updateCompliancePolicyRuleSchema = enterpriseApiObject({
   status: policyRuleStatusSchema,
   effect: policyRuleEffectSchema,
   severity: policySeveritySchema,
@@ -228,12 +253,12 @@ export const updateCompliancePolicyRuleSchema = z.object({
   rollbackVersion: z.number().int().positive().optional()
 });
 
-export const updatePolicyViolationStatusSchema = z.object({
+export const updatePolicyViolationStatusSchema = enterpriseApiObject({
   status: z.enum(["acknowledged", "resolved"]),
   resolutionNote: z.string().trim().max(500).optional()
 });
 
-export const organizationUnitSchema = z.object({
+export const organizationUnitSchema = enterpriseApiObject({
   name: z.string().trim().min(2).max(120),
   type: z.enum(["district", "school", "department"]),
   status: z.enum(["implementation", "active", "paused", "archived"]).default("implementation"),
@@ -245,20 +270,20 @@ export const organizationUnitSchema = z.object({
   studentLimit: z.number().int().min(1).max(500000)
 });
 
-export const updateRolePermissionsSchema = z.object({
+export const updateRolePermissionsSchema = enterpriseApiObject({
   permissions: z.array(enterprisePermissionSchema).min(1).max(20)
 });
 
-export const updateUserRolesSchema = z.object({
+export const updateUserRolesSchema = enterpriseApiObject({
   roles: z.array(enterpriseRoleSchema).min(1).max(6)
 });
 
-export const createAccessReviewSchema = z.object({
+export const createAccessReviewSchema = enterpriseApiObject({
   periodStart: z.string().datetime().optional(),
   periodEnd: z.string().datetime().optional()
 });
 
-export const completeAccessReviewSchema = z.object({
+export const completeAccessReviewSchema = enterpriseApiObject({
   completionNote: z.string().trim().min(3).max(800),
   resolvedFindingIds: z.array(z.string().trim().min(1).max(140)).max(200).optional()
 });
@@ -267,12 +292,12 @@ export const hardenAccessReviewReadinessSchema = createAccessReviewSchema.extend
   completionNote: z.string().trim().min(3).max(800).optional().or(z.literal(""))
 });
 
-export const deprovisionEnterpriseUserSchema = z.object({
+export const deprovisionEnterpriseUserSchema = enterpriseApiObject({
   userType: z.enum(["teacher", "student"]),
   reason: z.string().trim().min(3).max(500)
 });
 
-export const createInvitationSchema = z.object({
+export const createInvitationSchema = enterpriseApiObject({
   email: z.string().trim().email().max(160),
   name: z.string().trim().min(1).max(100).optional(),
   roles: z.array(invitationRoleSchema).min(1).max(4).default(["teacher"]),
@@ -280,25 +305,41 @@ export const createInvitationSchema = z.object({
   expiresInDays: z.number().int().min(1).max(30).default(7)
 });
 
-export const acceptInvitationSchema = z.object({
-  invitationId: z.string().trim().min(1),
-  acceptanceCode: z.string().trim().min(4).max(40),
-  deviceName: z.string().trim().min(1).max(100).default("New staff device")
-});
+export const acceptInvitationSchema = enterpriseApiObject({
+  invitationId: safeEnterpriseIdSchema,
+  acceptanceCode: z.string().trim().min(4).max(40).regex(/^[A-Za-z0-9_-]+$/),
+  deviceName: safeEnterpriseDeviceNameSchema.default("New staff device")
+}).strict();
 
-export const createDemoSessionSchema = z.object({
-  userId: z.string().trim().min(1),
-  deviceName: z.string().trim().min(1).max(100).default("Demo browser")
-});
+export const createDemoSessionSchema = enterpriseApiObject({
+  userId: safeEnterpriseIdSchema,
+  deviceName: safeEnterpriseDeviceNameSchema.default("Demo browser")
+}).strict();
 
-export const createSsoSessionSchema = z.object({
-  email: z.string().trim().email().max(160),
-  name: z.string().trim().min(1).max(100).optional(),
-  claims: z.record(z.string().trim().min(1).max(120), ssoClaimValueSchema),
-  deviceName: z.string().trim().min(1).max(100).default("SSO browser")
-});
+export const createSsoSessionSchema = enterpriseApiObject({
+    email: z.string().trim().email().max(160).optional(),
+    name: z.string().trim().min(1).max(100).optional(),
+    claims: boundedSsoClaimsSchema.default({}),
+    deviceName: safeEnterpriseDeviceNameSchema.default("SSO browser"),
+    idToken: z
+      .string()
+      .trim()
+      .min(20)
+      .max(16_384)
+      .regex(/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/)
+      .optional()
+  })
+  .superRefine((input, context) => {
+    if (!input.idToken && !input.email) {
+      context.addIssue({
+        code: "custom",
+        message: "Email is required when no SSO JWT is supplied.",
+        path: ["email"]
+      });
+    }
+  });
 
-export const runIdentityProviderDirectorySyncSchema = z.object({
+export const runIdentityProviderDirectorySyncSchema = enterpriseApiObject({
   providerName: z.string().trim().min(1).max(120),
   adapter: z.enum(["generic_scim", "google_workspace", "microsoft_entra", "okta_scim"]).optional(),
   mode: z.enum(["dry_run", "apply"]),
@@ -307,13 +348,13 @@ export const runIdentityProviderDirectorySyncSchema = z.object({
   trigger: z.enum(["manual", "scheduled", "webhook"]).optional(),
   users: z
     .array(
-      z.object({
+      enterpriseApiObject({
         externalId: z.string().trim().min(1).max(160).optional(),
         email: z.string().trim().email().max(160),
         name: z.string().trim().min(1).max(100).optional(),
         status: z.enum(["active", "suspended", "deleted"]),
         groups: z.array(z.string().trim().min(1).max(160)).max(50).optional(),
-        claims: z.record(z.string().trim().min(1).max(120), ssoClaimValueSchema).optional(),
+        claims: boundedSsoClaimsSchema.optional(),
         organizationUnitId: z.string().trim().min(1).max(120).optional()
       })
     )
@@ -321,7 +362,7 @@ export const runIdentityProviderDirectorySyncSchema = z.object({
     .max(500)
 });
 
-export const identityProviderDirectorySyncJobSchema = z.object({
+export const identityProviderDirectorySyncJobSchema = enterpriseApiObject({
   id: z.string().trim().min(1).max(160).optional(),
   providerName: z.string().trim().min(1).max(120),
   adapter: z.enum(["generic_scim", "google_workspace", "microsoft_entra", "okta_scim"]).optional(),
@@ -335,70 +376,70 @@ export const identityProviderDirectorySyncJobSchema = z.object({
   sampleUsers: runIdentityProviderDirectorySyncSchema.shape.users
 });
 
-export const runIdentityProviderDirectorySyncJobSchema = z.object({
+export const runIdentityProviderDirectorySyncJobSchema = enterpriseApiObject({
   jobId: z.string().trim().min(1).max(160),
   trigger: z.enum(["manual", "scheduled"]).optional()
 });
 
-export const retryIdentityProviderDirectoryEventSchema = z.object({
+export const retryIdentityProviderDirectoryEventSchema = enterpriseApiObject({
   eventId: z.string().trim().min(1).max(160)
 });
 
-export const identityProviderDirectoryWebhookSchema = z.object({
+export const identityProviderDirectoryWebhookSchema = enterpriseApiObject({
   deprovisionMissingUsers: z.boolean().optional(),
   users: runIdentityProviderDirectorySyncSchema.shape.users
 });
 
-export const createDataExportSchema = z.object({
+export const createDataExportSchema = enterpriseApiObject({
   scope: z.enum(["tenant", "resources", "students", "audit"]),
   format: z.enum(["json", "csv"]),
   studentId: z.string().trim().min(1).optional(),
   organizationUnitId: z.string().trim().min(1).optional()
 });
 
-export const runDataRetentionSchema = z.object({
+export const runDataRetentionSchema = enterpriseApiObject({
   mode: z.enum(["dry_run", "apply"])
 });
 
-export const createDataSubjectRequestSchema = z.object({
+export const createDataSubjectRequestSchema = enterpriseApiObject({
   studentId: z.string().trim().min(1),
   requesterName: z.string().trim().min(1).max(120),
   requestType: z.enum(["access", "export", "correction", "deletion"]),
   reason: z.string().trim().max(500).optional()
 });
 
-export const updateDataSubjectRequestSchema = z.object({
+export const updateDataSubjectRequestSchema = enterpriseApiObject({
   status: z.enum(["open", "in_review", "fulfilled", "rejected"])
 });
 
-export const hardenDataGovernanceReadinessSchema = z.object({
+export const hardenDataGovernanceReadinessSchema = enterpriseApiObject({
   subjectRequestStatus: z.enum(["fulfilled", "rejected"]).optional()
 });
 
-export const hardenAiSafetyReadinessSchema = z.object({
+export const hardenAiSafetyReadinessSchema = enterpriseApiObject({
   reviewNote: z.string().trim().max(800).optional()
 });
 
-export const updateImplementationChecklistItemSchema = z.object({
+export const updateImplementationChecklistItemSchema = enterpriseApiObject({
   status: z.enum(["not_started", "in_progress", "blocked", "completed"]),
   blockerNote: z.string().trim().max(500).optional()
 });
 
-export const activateTenantLaunchSchema = z.object({
+export const activateTenantLaunchSchema = enterpriseApiObject({
   acknowledgeWarnings: z.boolean().optional()
 });
 
-export const signOffTenantLaunchSchema = z.object({
+export const signOffTenantLaunchSchema = enterpriseApiObject({
   acknowledgeWarnings: z.boolean(),
   acknowledgeCriticalRisks: z.boolean().optional(),
   note: z.string().trim().max(500).optional()
 });
 
-export const createLaunchApprovalWorkOrdersSchema = z.object({
+export const createLaunchApprovalWorkOrdersSchema = enterpriseApiObject({
   note: z.string().trim().max(500).optional()
 });
 
-export const hardenLaunchReadinessSchema = z.object({
+export const hardenLaunchReadinessSchema = enterpriseApiObject({
   note: z.string().trim().max(800).optional(),
   activateBilling: z.boolean().optional()
 });
@@ -420,16 +461,16 @@ export const hardenRenewalReadinessSchema = hardenAdoptionReadinessSchema.extend
   exportFormat: z.enum(["json", "csv"]).optional()
 });
 
-export const createPolicyViolationWorkOrdersSchema = z.object({
+export const createPolicyViolationWorkOrdersSchema = enterpriseApiObject({
   violationIds: z.array(z.string().trim().min(1)).max(100).optional(),
   note: z.string().trim().max(500).optional()
 });
 
-export const hardenPolicyReadinessSchema = z.object({
+export const hardenPolicyReadinessSchema = enterpriseApiObject({
   note: z.string().trim().max(500).optional()
 });
 
-export const districtLaunchUnitActionSchema = z.object({
+export const districtLaunchUnitActionSchema = enterpriseApiObject({
   organizationUnitId: z.string().trim().min(1),
   action: z.enum([
     "activate_unit",
@@ -440,7 +481,7 @@ export const districtLaunchUnitActionSchema = z.object({
   note: z.string().trim().max(500).optional()
 });
 
-export const createAssignmentSchema = z.object({
+export const createAssignmentSchema = enterpriseApiObject({
   title: z.string().trim().min(1).max(120),
   classroomId: z.string().trim().min(1),
   resourceType: z.enum([
@@ -466,7 +507,7 @@ export const curriculumSubjectSchema = z.enum([
   "general"
 ]);
 
-export const curriculumStandardSchema = z.object({
+export const curriculumStandardSchema = enterpriseApiObject({
   code: z.string().trim().min(2).max(40),
   subject: curriculumSubjectSchema,
   gradeBand: z.string().trim().min(1).max(80),
@@ -474,12 +515,12 @@ export const curriculumStandardSchema = z.object({
   description: z.string().trim().min(1).max(500)
 });
 
-export const createStudentSubmissionSchema = z.object({
+export const createStudentSubmissionSchema = enterpriseApiObject({
   studentId: z.string().trim().min(1),
   responseText: z.string().trim().min(1).max(4000)
 });
 
-export const rubricCriterionInputSchema = z.object({
+export const rubricCriterionInputSchema = enterpriseApiObject({
   id: z.string().trim().min(1).max(80).optional(),
   label: z.string().trim().min(1).max(80),
   description: z.string().trim().min(1).max(300),
@@ -487,19 +528,19 @@ export const rubricCriterionInputSchema = z.object({
   standardIds: z.array(z.string().trim().min(1)).max(8).default([])
 });
 
-export const upsertAssignmentRubricSchema = z.object({
+export const upsertAssignmentRubricSchema = enterpriseApiObject({
   title: z.string().trim().min(1).max(120),
   standardIds: z.array(z.string().trim().min(1)).max(12).default([]),
   criteria: z.array(rubricCriterionInputSchema).min(1).max(8)
 });
 
-export const reviewStudentSubmissionSchema = z.object({
+export const reviewStudentSubmissionSchema = enterpriseApiObject({
   score: z.number().min(0).max(100),
   maxScore: z.number().min(1).max(100),
   feedback: z.string().trim().min(1).max(1200),
   rubricScores: z
     .array(
-      z.object({
+      enterpriseApiObject({
         criterionId: z.string().trim().min(1),
         score: z.number().min(0).max(100),
         feedback: z.string().trim().max(300).optional()
@@ -512,7 +553,7 @@ export const reviewStudentSubmissionSchema = z.object({
   message: "score must be less than or equal to maxScore"
 });
 
-export const createApprovalSchema = z.object({
+export const createApprovalSchema = enterpriseApiObject({
   requestType: z.enum(["resource", "template_version"]).optional(),
   title: z.string().trim().min(1).max(120),
   resourceType: z.enum([
@@ -542,7 +583,7 @@ export const createApprovalSchema = z.object({
   templateVersionId: z.string().trim().min(1).optional()
 });
 
-export const createTeacherSeatSchema = z.object({
+export const createTeacherSeatSchema = enterpriseApiObject({
   name: z.string().trim().min(1).max(100),
   email: z.string().trim().email().max(160),
   organizationUnitId: z.string().trim().min(1).optional(),
@@ -560,7 +601,7 @@ export const createTeacherSeatSchema = z.object({
     .default(["teacher"])
 });
 
-export const createClassroomSchema = z.object({
+export const createClassroomSchema = enterpriseApiObject({
   name: z.string().trim().min(1).max(100),
   gradeLevel: z.string().trim().min(1).max(40),
   organizationUnitId: z.string().trim().min(1).optional(),
@@ -581,7 +622,7 @@ export const createClassroomSchema = z.object({
     .min(1)
 });
 
-export const createStudentSchema = z.object({
+export const createStudentSchema = enterpriseApiObject({
   name: z.string().trim().min(1).max(100),
   gradeLevel: z.string().trim().min(1).max(40),
   classroomId: z.string().trim().min(1),
@@ -607,14 +648,13 @@ export const rosterImportSubjectSchema = z.enum([
   "general"
 ]);
 
-export const runRosterImportSchema = z
-  .object({
+export const runRosterImportSchema = enterpriseApiObject({
     source: z.enum(["csv", "sis", "manual"]).default("manual"),
     mode: z.enum(["dry_run", "apply"]).default("dry_run"),
     idempotencyKey: z.string().trim().min(8).max(120).optional(),
     teachers: z
       .array(
-        z.object({
+        enterpriseApiObject({
           name: z.string().trim().min(1).max(100),
           email: z.string().trim().email().max(160),
           organizationUnitId: z.string().trim().min(1).optional(),
@@ -624,7 +664,7 @@ export const runRosterImportSchema = z
       .default([]),
     classrooms: z
       .array(
-        z.object({
+        enterpriseApiObject({
           name: z.string().trim().min(1).max(100),
           gradeLevel: z.string().trim().min(1).max(40),
           organizationUnitId: z.string().trim().min(1).optional(),
@@ -637,7 +677,7 @@ export const runRosterImportSchema = z
       .default([]),
     students: z
       .array(
-        z.object({
+        enterpriseApiObject({
           name: z.string().trim().min(1).max(100),
           gradeLevel: z.string().trim().min(1).max(40),
           classroomId: z.string().trim().min(1).optional(),
@@ -652,13 +692,13 @@ export const runRosterImportSchema = z
     "Roster import must include at least one row."
   );
 
-export const rosterSyncPayloadSchema = z.object({
+export const rosterSyncPayloadSchema = enterpriseApiObject({
   teachers: runRosterImportSchema.shape.teachers.optional(),
   classrooms: runRosterImportSchema.shape.classrooms.optional(),
   students: runRosterImportSchema.shape.students.optional()
 });
 
-export const upsertRosterSyncJobSchema = z.object({
+export const upsertRosterSyncJobSchema = enterpriseApiObject({
   id: z.string().trim().min(1).optional(),
   source: z.enum(["sis", "csv"]),
   providerName: z.string().trim().min(1).max(100),
@@ -669,20 +709,20 @@ export const upsertRosterSyncJobSchema = z.object({
   samplePayload: rosterSyncPayloadSchema.default({})
 });
 
-export const runRosterSyncJobSchema = z.object({
+export const runRosterSyncJobSchema = enterpriseApiObject({
   jobId: z.string().trim().min(1)
 });
 
-export const updateRosterImportIssueSchema = z.object({
+export const updateRosterImportIssueSchema = enterpriseApiObject({
   status: z.enum(["resolved", "ignored"]),
   resolutionNote: z.string().trim().max(500).optional()
 });
 
-export const updateAdminNotificationSchema = z.object({
+export const updateAdminNotificationSchema = enterpriseApiObject({
   status: z.enum(["read", "resolved"])
 });
 
-export const updateLaunchWorkOrderSchema = z.object({
+export const updateLaunchWorkOrderSchema = enterpriseApiObject({
   status: z.enum(["open", "in_progress", "blocked", "completed"]).optional(),
   priority: z.enum(["normal", "high", "urgent"]).optional(),
   ownerUserId: z.string().trim().min(1).max(120).optional(),
@@ -691,7 +731,7 @@ export const updateLaunchWorkOrderSchema = z.object({
   note: z.string().trim().max(500).optional()
 });
 
-export const createEnterpriseIncidentSchema = z.object({
+export const createEnterpriseIncidentSchema = enterpriseApiObject({
   title: z.string().trim().min(3).max(160),
   description: z.string().trim().min(8).max(1200),
   category: z.enum([
@@ -717,7 +757,7 @@ export const createEnterpriseIncidentSchema = z.object({
   note: z.string().trim().max(500).optional()
 });
 
-export const updateEnterpriseIncidentSchema = z.object({
+export const updateEnterpriseIncidentSchema = enterpriseApiObject({
   id: z.string().trim().min(1).max(160),
   status: z.enum(["open", "triaging", "mitigating", "resolved", "postmortem_required"]).optional(),
   severity: z.enum(["sev1", "sev2", "sev3", "sev4"]).optional(),
@@ -729,30 +769,30 @@ export const updateEnterpriseIncidentSchema = z.object({
   note: z.string().trim().max(500).optional()
 });
 
-export const reviewLaunchWorkOrderSlaSchema = z.object({
+export const reviewLaunchWorkOrderSlaSchema = enterpriseApiObject({
   dueSoonHours: z.number().int().min(1).max(168).optional(),
   escalateOverdueHours: z.number().int().min(1).max(720).optional(),
   note: z.string().trim().max(500).optional()
 });
 
-export const runLaunchSlaMonitorSchema = z.object({
+export const runLaunchSlaMonitorSchema = enterpriseApiObject({
   trigger: z.enum(["manual", "scheduled"]).optional(),
   note: z.string().trim().max(500).optional()
 });
 
-export const createRiskRemediationPlanSchema = z.object({
+export const createRiskRemediationPlanSchema = enterpriseApiObject({
   riskIds: z.array(z.string().trim().min(1).max(200)).max(12).optional(),
   includeWatchItems: z.boolean().optional(),
   notifyOwners: z.boolean().optional(),
   note: z.string().trim().max(500).optional()
 });
 
-export const updateCustomerSuccessMilestoneSchema = z.object({
+export const updateCustomerSuccessMilestoneSchema = enterpriseApiObject({
   status: z.enum(["not_started", "in_progress", "completed", "blocked"]),
   note: z.string().trim().max(500).optional()
 });
 
-export const publishTemplateSchema = z.object({
+export const publishTemplateSchema = enterpriseApiObject({
   approvalId: z.string().trim().min(1),
   title: z.string().trim().min(1).max(120),
   gradeBand: z.string().trim().min(1).max(60),
@@ -760,11 +800,11 @@ export const publishTemplateSchema = z.object({
   organizationUnitId: z.string().trim().min(1).optional()
 });
 
-export const useTemplateSchema = z.object({
+export const useTemplateSchema = enterpriseApiObject({
   useContext: z.enum(["preview", "resource_creation", "assignment", "export"]).default("preview")
 });
 
-export const templateAssignmentSchema = z.object({
+export const templateAssignmentSchema = enterpriseApiObject({
   classroomId: z.string().trim().min(1),
   dueAt: z.string().datetime(),
   title: z.string().trim().min(1).max(120).optional(),
@@ -774,7 +814,7 @@ export const templateAssignmentSchema = z.object({
   lmsIntegrationId: z.string().trim().min(1).optional()
 });
 
-export const createTemplateVersionSchema = z.object({
+export const createTemplateVersionSchema = enterpriseApiObject({
   title: z.string().trim().min(1).max(120).optional(),
   governanceNote: z.string().trim().max(500).optional(),
   tags: z.array(z.string().trim().min(1).max(40)).max(12).optional(),
@@ -782,12 +822,12 @@ export const createTemplateVersionSchema = z.object({
   changeSummary: z.string().trim().min(1).max(500)
 });
 
-export const rollbackTemplateVersionSchema = z.object({
+export const rollbackTemplateVersionSchema = enterpriseApiObject({
   versionId: z.string().trim().min(1),
   rollbackNote: z.string().trim().max(500).optional()
 });
 
-export const updateTemplateGovernanceSchema = z.object({
+export const updateTemplateGovernanceSchema = enterpriseApiObject({
   visibility: z.enum(["private", "school", "district"]).optional(),
   lifecycleStatus: z.enum(["published", "needs_review", "archived"]).optional(),
   governanceStatus: z.enum(["school_safe", "needs_review", "blocked"]).optional(),
@@ -797,11 +837,11 @@ export const updateTemplateGovernanceSchema = z.object({
   reviewDueAt: z.string().datetime().optional()
 });
 
-export const syncAssignmentLmsSchema = z.object({
+export const syncAssignmentLmsSchema = enterpriseApiObject({
   integrationId: z.string().trim().min(1)
 });
 
-export const hardenLmsReadinessSchema = z.object({
+export const hardenLmsReadinessSchema = enterpriseApiObject({
   integrationId: z.string().trim().min(1).optional(),
   syncDeliveredAssignments: z.boolean().optional(),
   retryFailedRuns: z.boolean().optional(),
@@ -809,7 +849,7 @@ export const hardenLmsReadinessSchema = z.object({
   note: z.string().trim().max(500).optional()
 });
 
-export const updateAssignmentDeliverySchema = z.object({
+export const updateAssignmentDeliverySchema = enterpriseApiObject({
   action: z.enum(["publish", "close", "remind"]),
   note: z.string().trim().max(500).optional()
 });

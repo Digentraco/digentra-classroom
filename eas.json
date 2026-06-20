@@ -13,7 +13,11 @@
         "ENTERPRISE_STATE_BACKEND": "postgres",
         "EXPO_PUBLIC_API_BASE_URL": "https://staging-api.digentra.example",
         "EXPO_PUBLIC_APP_NAME": "Digentra Classroom Preview",
+        "REQUIRE_ENTERPRISE_SSO_JWT": "true",
+        "REQUIRE_ENTERPRISE_SSO_JWT_TENANT_CLAIM": "true",
         "REQUIRE_ENTERPRISE_SESSION": "true",
+        "REQUIRE_POSTGRES_ENTERPRISE_SESSION_AUTH": "true",
+        "REQUIRE_SIGNED_ENTERPRISE_SESSION": "true",
         "REQUIRE_TENANT_HEADER": "true"
       },
       "android": {
@@ -32,7 +36,11 @@
         "ENTERPRISE_STATE_BACKEND": "postgres",
         "EXPO_PUBLIC_API_BASE_URL": "https://api.digentra.example",
         "EXPO_PUBLIC_APP_NAME": "Digentra Classroom",
+        "REQUIRE_ENTERPRISE_SSO_JWT": "true",
+        "REQUIRE_ENTERPRISE_SSO_JWT_TENANT_CLAIM": "true",
         "REQUIRE_ENTERPRISE_SESSION": "true",
+        "REQUIRE_POSTGRES_ENTERPRISE_SESSION_AUTH": "true",
+        "REQUIRE_SIGNED_ENTERPRISE_SESSION": "true",
         "REQUIRE_TENANT_HEADER": "true"
       }
     }

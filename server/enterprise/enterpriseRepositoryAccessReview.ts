@@ -22,7 +22,18 @@ import {
   loadState,
   updateState
 } from "./enterpriseRepositoryKernel";
-import { maybeMirrorEnterpriseOperationalResultToPostgres } from "./enterprisePostgresOperationalRecords";
+import {
+  mirrorEnterpriseOperationalStateToPostgres,
+  maybeMirrorEnterpriseOperationalResultToPostgres
+} from "./enterprisePostgresOperationalRecords";
+import {
+  isEnterpriseProductionRuntime,
+  shouldUsePostgresEnterpriseState
+} from "./enterpriseRuntimeBackend";
+
+function shouldUsePostgresAuthoritativeAccessReviewWrites(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
 
 export async function createAccessReview(
   input: CreateAccessReviewInput,
@@ -36,10 +47,17 @@ export async function createAccessReview(
       assertTenantScoped,
       createAuditLogEntry,
       loadState,
+      persistAccessReviewMutationToPostgres: async ({ auditLog, snapshot }) => {
+        await mirrorEnterpriseOperationalStateToPostgres(snapshot, auditLog);
+        return snapshot;
+      },
       updateState
     },
     request: input
   });
+  if (shouldUsePostgresAuthoritativeAccessReviewWrites()) {
+    return result;
+  }
   return maybeMirrorEnterpriseOperationalResultToPostgres(result);
 }
 
@@ -55,10 +73,17 @@ export async function completeAccessReview(
       assertTenantScoped,
       createAuditLogEntry,
       loadState,
+      persistAccessReviewMutationToPostgres: async ({ auditLog, snapshot }) => {
+        await mirrorEnterpriseOperationalStateToPostgres(snapshot, auditLog);
+        return snapshot;
+      },
       updateState
     },
     request: input
   });
+  if (shouldUsePostgresAuthoritativeAccessReviewWrites()) {
+    return result;
+  }
   return maybeMirrorEnterpriseOperationalResultToPostgres(result);
 }
 
@@ -69,6 +94,9 @@ export async function hardenEnterpriseAccessReviewReadiness(
 ): Promise<HardenEnterpriseAccessReviewResult> {
   return runAccessReviewReadinessHardeningWorkflow({
     actor,
+    baseAuditLog: shouldUsePostgresAuthoritativeAccessReviewWrites()
+      ? []
+      : undefined,
     baseSnapshot,
     dependencies: {
       assertTenantScoped,

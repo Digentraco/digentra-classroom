@@ -6,7 +6,9 @@ import type {
   TemplateLibraryItem
 } from "../../src/features/enterprise/types";
 import {
+  sanitizeEnterpriseSnapshotReferences,
   resolveScopedOrganizationUnitId,
+  sanitizeEnterpriseSnapshotSecrets,
   scopeEnterpriseSnapshotForActor,
   type EnterpriseSnapshotScopeActor
 } from "./enterpriseSnapshotScope";
@@ -50,6 +52,10 @@ function idpJobWithSecret(): IdentityProviderDirectorySyncJob {
     sampleUsers: [],
     updatedAt: "2026-06-15T12:00:00.000Z"
   };
+}
+
+function hiddenValue(...parts: string[]): string {
+  return parts.join(":");
 }
 
 describe("enterprise snapshot scoping", () => {
@@ -123,15 +129,292 @@ describe("enterprise snapshot scoping", () => {
 
     expect(scoped.idpDirectorySyncJobs[0]).toMatchObject({
       id: "idp_job_secret",
-      webhookSecretConfigured: true,
-      webhookSecretPreview: "prev...tail"
+      webhookSecretConfigured: true
     });
     expect("webhookSecret" in scoped.idpDirectorySyncJobs[0]).toBe(false);
+    expect("webhookSecretHash" in scoped.idpDirectorySyncJobs[0]).toBe(false);
+    expect("webhookSecretPreview" in scoped.idpDirectorySyncJobs[0]).toBe(false);
     expect(visibleTemplateIds).toEqual([
       "template_same_school",
       "template_district",
       "template_own_private"
     ]);
+  });
+
+  it("allow-lists IdP sync job fields when sanitizing full snapshots", () => {
+    const sanitized = sanitizeEnterpriseSnapshotSecrets(testSnapshot({
+      idpDirectorySyncJobs: [idpJobWithSecret()]
+    }));
+    const safeJob = sanitized.idpDirectorySyncJobs[0];
+
+    expect(safeJob).toMatchObject({
+      id: "idp_job_secret",
+      providerName: "Okta",
+      webhookEnabled: true,
+      webhookSecretConfigured: true
+    });
+    expect(safeJob).not.toHaveProperty("webhookSecret");
+    expect(safeJob).not.toHaveProperty("webhookSecretHash");
+    expect(safeJob).not.toHaveProperty("webhookSecretPreview");
+    expect(JSON.stringify(sanitized)).not.toContain("raw-secret-value");
+    expect(JSON.stringify(sanitized)).not.toContain("hashed-secret");
+    expect(JSON.stringify(sanitized)).not.toContain("prev...tail");
+  });
+
+  it("redacts nested snapshot secret material outside IdP jobs", () => {
+    const clientSecretValue = hiddenValue("client", "secret", "material");
+    const tokenValue = hiddenValue("identity", "token", "material");
+    const apiKeyValue = hiddenValue("api", "key", "material");
+    const vaultRefValue = hiddenValue("vault", "provider", "credential");
+    const hashValue = hiddenValue("sha256", "provider", "credential");
+    const snapshot = testSnapshot({
+      idpDirectorySyncJobs: [idpJobWithSecret()]
+    }) as EnterpriseSnapshot & {
+      enterpriseAiProviderCredentials: {
+        providerKey: string;
+        credentialType: string;
+        secretConfigured: boolean;
+        secretRef?: string;
+        tokenHash?: string;
+        apiKey?: string;
+      }[];
+      sso: EnterpriseSnapshot["sso"] & {
+        webhookSecretConfigured: boolean;
+        normalizedClaims: Record<string, string>;
+        clientSecret?: string;
+        idToken?: string;
+      };
+    };
+    snapshot.sso = {
+      ...snapshot.sso,
+      webhookSecretConfigured: true,
+      normalizedClaims: {
+        email: "admin@example.test",
+        tenantId: enterpriseSnapshot.tenant.id
+      },
+      clientSecret: clientSecretValue,
+      idToken: tokenValue
+    };
+    snapshot.enterpriseAiProviderCredentials = [
+      {
+        providerKey: "fal",
+        credentialType: "external_vault",
+        secretConfigured: true,
+        secretRef: vaultRefValue,
+        tokenHash: hashValue,
+        apiKey: apiKeyValue
+      }
+    ];
+
+    const sanitized = sanitizeEnterpriseSnapshotSecrets(snapshot) as typeof snapshot;
+
+    expect(sanitized.sso).toMatchObject({
+      webhookSecretConfigured: true,
+      normalizedClaims: {}
+    });
+    expect(sanitized.sso).not.toHaveProperty("clientSecret");
+    expect(sanitized.sso).not.toHaveProperty("idToken");
+    expect(sanitized.enterpriseAiProviderCredentials[0]).toMatchObject({
+      providerKey: "fal",
+      credentialType: "external_vault",
+      secretConfigured: true
+    });
+    expect(sanitized.enterpriseAiProviderCredentials[0]).not.toHaveProperty("secretRef");
+    expect(sanitized.enterpriseAiProviderCredentials[0]).not.toHaveProperty("tokenHash");
+    expect(sanitized.enterpriseAiProviderCredentials[0]).not.toHaveProperty("apiKey");
+    expect(JSON.stringify(sanitized)).not.toContain(clientSecretValue);
+    expect(JSON.stringify(sanitized)).not.toContain(tokenValue);
+    expect(JSON.stringify(sanitized)).not.toContain(apiKeyValue);
+    expect(JSON.stringify(sanitized)).not.toContain(vaultRefValue);
+    expect(JSON.stringify(sanitized)).not.toContain(hashValue);
+  });
+
+  it("redacts auth transport material from snapshots and route DTOs", () => {
+    const authorizationHeaderValue = hiddenValue("authorization", "bearer", "material");
+    const authorizationCodeValue = hiddenValue("authorization", "code", "material");
+    const cookieHeaderValue = hiddenValue("cookie", "header", "material");
+    const setCookieValue = hiddenValue("set", "cookie", "material");
+    const sessionIdValue = hiddenValue("session", "id", "material");
+    const jwtAssertionValue = hiddenValue("jwt", "assertion", "material");
+    const samlResponseValue = hiddenValue("saml", "response", "material");
+    const oauthCodeValue = hiddenValue("oauth", "code", "material");
+    const csrfTokenValue = hiddenValue("csrf", "token", "material");
+    const xsrfTokenValue = hiddenValue("xsrf", "token", "material");
+    const snapshot = testSnapshot() as EnterpriseSnapshot & {
+      authTransportProbe: {
+        authorization?: string;
+        authorizationHeader?: string;
+        authorizationCode?: string;
+        cookie?: string;
+        cookieHeader?: string;
+        setCookie?: string;
+        sessionCookie?: string;
+        sessionId?: string;
+        sessionStatus: string;
+        jwt?: string;
+        jwtAssertion?: string;
+        samlAssertion?: string;
+        samlResponse?: string;
+        oauthCode?: string;
+        csrfToken?: string;
+        xsrfToken?: string;
+      };
+    };
+    snapshot.authTransportProbe = {
+      authorization: authorizationHeaderValue,
+      authorizationHeader: authorizationHeaderValue,
+      authorizationCode: authorizationCodeValue,
+      cookie: cookieHeaderValue,
+      cookieHeader: cookieHeaderValue,
+      setCookie: setCookieValue,
+      sessionCookie: setCookieValue,
+      sessionId: sessionIdValue,
+      sessionStatus: "active",
+      jwt: jwtAssertionValue,
+      jwtAssertion: jwtAssertionValue,
+      samlAssertion: samlResponseValue,
+      samlResponse: samlResponseValue,
+      oauthCode: oauthCodeValue,
+      csrfToken: csrfTokenValue,
+      xsrfToken: xsrfTokenValue
+    };
+
+    const sanitized = sanitizeEnterpriseSnapshotSecrets(snapshot) as typeof snapshot;
+    const nestedResult = sanitizeEnterpriseSnapshotReferences({
+      auth: {
+        authorizationHeader: authorizationHeaderValue,
+        cookieHeader: cookieHeaderValue,
+        jwtAssertion: jwtAssertionValue,
+        samlResponse: samlResponseValue,
+        sessionId: sessionIdValue,
+        sessionStatus: "active"
+      }
+    });
+    const serialized = JSON.stringify({ sanitized, nestedResult });
+
+    expect(sanitized.authTransportProbe).toMatchObject({
+      sessionStatus: "active"
+    });
+    expect(nestedResult.auth).toMatchObject({
+      sessionStatus: "active"
+    });
+    for (const unsafeField of [
+      "authorization",
+      "authorizationHeader",
+      "authorizationCode",
+      "cookie",
+      "cookieHeader",
+      "setCookie",
+      "sessionCookie",
+      "sessionId",
+      "jwt",
+      "jwtAssertion",
+      "samlAssertion",
+      "samlResponse",
+      "oauthCode",
+      "csrfToken",
+      "xsrfToken"
+    ]) {
+      expect(sanitized.authTransportProbe).not.toHaveProperty(unsafeField);
+      expect(serialized).not.toContain(unsafeField);
+    }
+    for (const unsafeValue of [
+      authorizationHeaderValue,
+      authorizationCodeValue,
+      cookieHeaderValue,
+      setCookieValue,
+      sessionIdValue,
+      jwtAssertionValue,
+      samlResponseValue,
+      oauthCodeValue,
+      csrfTokenValue,
+      xsrfTokenValue
+    ]) {
+      expect(serialized).not.toContain(unsafeValue);
+    }
+  });
+
+  it("allow-lists nested snapshot references in route result DTOs", () => {
+    const secretSnapshot = testSnapshot({
+      idpDirectorySyncJobs: [idpJobWithSecret()]
+    });
+    const result = sanitizeEnterpriseSnapshotReferences({
+      snapshot: secretSnapshot,
+      adoptionReadiness: {
+        launchApproval: {
+          snapshot: secretSnapshot
+        },
+        lmsReadiness: {
+          snapshot: secretSnapshot
+        }
+      }
+    });
+
+    expect(result.snapshot.idpDirectorySyncJobs[0]).not.toHaveProperty("webhookSecret");
+    expect(result.adoptionReadiness.launchApproval.snapshot.idpDirectorySyncJobs[0]).not.toHaveProperty(
+      "webhookSecretHash"
+    );
+    expect(result.adoptionReadiness.lmsReadiness.snapshot.idpDirectorySyncJobs[0]).not.toHaveProperty(
+      "webhookSecretPreview"
+    );
+    expect(JSON.stringify(result)).not.toContain("raw-secret-value");
+    expect(JSON.stringify(result)).not.toContain("hashed-secret");
+    expect(JSON.stringify(result)).not.toContain("prev...tail");
+  });
+
+  it("redacts sensitive fields across nested route result DTOs", () => {
+    const sessionTokenValue = hiddenValue("session", "token", "material");
+    const credentialRefValue = hiddenValue("provider", "credential", "ref");
+    const credentialHashValue = hiddenValue("provider", "credential", "hash");
+    const secretSnapshot = testSnapshot({
+      idpDirectorySyncJobs: [idpJobWithSecret()]
+    });
+    const nested: {
+      status: string;
+      tokenConfigured: boolean;
+      sessionToken?: string;
+      child?: unknown;
+    } = {
+      status: "ready",
+      tokenConfigured: true,
+      sessionToken: sessionTokenValue
+    };
+    nested.child = nested;
+
+    const result = sanitizeEnterpriseSnapshotReferences({
+      snapshot: secretSnapshot,
+      providerCredentials: [
+        {
+          providerKey: "openai",
+          credentialType: "external_vault",
+          credentialConfigured: true,
+          secretRef: credentialRefValue,
+          secretHash: credentialHashValue
+        }
+      ],
+      ssoEvaluation: {
+        status: "accepted",
+        normalizedClaims: {
+          email: "admin@example.test"
+        }
+      },
+      nested
+    });
+
+    expect(result.providerCredentials[0]).toMatchObject({
+      providerKey: "openai",
+      credentialType: "external_vault",
+      credentialConfigured: true
+    });
+    expect(result.providerCredentials[0]).not.toHaveProperty("secretRef");
+    expect(result.providerCredentials[0]).not.toHaveProperty("secretHash");
+    expect(result.ssoEvaluation.normalizedClaims).toEqual({});
+    expect(result.nested.tokenConfigured).toBe(true);
+    expect(result.nested).not.toHaveProperty("sessionToken");
+    expect(result.nested.child).toBe(result.nested);
+    expect(JSON.stringify(result.providerCredentials)).not.toContain(credentialRefValue);
+    expect(JSON.stringify(result.providerCredentials)).not.toContain(credentialHashValue);
+    expect(JSON.stringify(result.ssoEvaluation)).not.toContain("admin@example.test");
   });
 
   it("allows parent organization scope and rejects sibling organization scope", () => {

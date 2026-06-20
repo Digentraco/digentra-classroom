@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
   AuditLogEntry,
   EnterpriseSnapshot,
@@ -84,6 +84,7 @@ function stateFile(overrides: Partial<EnterpriseSnapshot> = {}): EnterpriseState
 
 function dependencies(stateRef: { state: EnterpriseStateFile }) {
   return {
+    assertTenantScoped: vi.fn(),
     createAuditLogEntry: vi.fn(
       (auditActor, action, entityType, entityId, metadata): AuditLogEntry => ({
         action,
@@ -107,6 +108,10 @@ function dependencies(stateRef: { state: EnterpriseStateFile }) {
 }
 
 describe("enterprise tenant plan mutation", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   it("normalizes billing email and builds plan audit metadata", () => {
     const input = planInput();
 
@@ -131,6 +136,7 @@ describe("enterprise tenant plan mutation", () => {
       request: planInput()
     });
 
+    expect(deps.assertTenantScoped).toHaveBeenCalledWith(actor, "tenant_unit");
     expect(result.tenant).toMatchObject({
       billingEmail: "billing@school.example",
       billingStatus: "active",
@@ -175,15 +181,19 @@ describe("enterprise tenant plan mutation", () => {
       }
     }).snapshot;
 
+    const deps = dependencies(stateRef);
     const result = await runTenantPlanUpdateWorkflow({
       actor,
       baseSnapshot,
-      dependencies: dependencies(stateRef),
+      dependencies: deps,
       request: planInput({
         seatLimit: 3
       })
     });
 
+    expect(deps.assertTenantScoped).toHaveBeenNthCalledWith(1, actor, "tenant_unit");
+    expect(deps.assertTenantScoped).toHaveBeenNthCalledWith(2, actor, "tenant_unit");
+    expect(deps.loadState).not.toHaveBeenCalled();
     expect(result.tenant).toMatchObject({
       id: "tenant_unit",
       billingEmail: "billing@school.example",
@@ -196,6 +206,136 @@ describe("enterprise tenant plan mutation", () => {
       action: "billing.plan.updated",
       entityId: "tenant-plan"
     });
+  });
+
+  it("persists production tenant plan through PostgreSQL authority without file mutation", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const baseSnapshot = stateFile().snapshot;
+    const loadState = vi.fn(async () => {
+      throw new Error("Production tenant plan update must not load JSON state.");
+    });
+    const updateState = vi.fn(async () => {
+      throw new Error("Production tenant plan update must not update JSON state.");
+    });
+    const persistTenantPlanUpdateToPostgres = vi.fn(
+      async ({ snapshot }) => snapshot
+    );
+
+    const result = await runTenantPlanUpdateWorkflow({
+      actor,
+      baseSnapshot,
+      dependencies: {
+        assertTenantScoped: (scopedActor, tenantId) => {
+          expect(scopedActor).toBe(actor);
+          expect(tenantId).toBe(actor.tenantId);
+        },
+        createAuditLogEntry: dependencies({ state: stateFile() }).createAuditLogEntry,
+        loadState,
+        persistTenantPlanUpdateToPostgres,
+        updateState
+      },
+      request: planInput({
+        seatLimit: 10,
+        studentLimit: 100
+      })
+    });
+
+    expect(result.tenant).toMatchObject({
+      billingEmail: "billing@school.example",
+      billingStatus: "active",
+      plan: "district",
+      renewalAt: "2027-06-15T00:00:00.000Z",
+      seatLimit: 10,
+      studentLimit: 100
+    });
+    expect(persistTenantPlanUpdateToPostgres).toHaveBeenCalledWith({
+      auditLog: [
+        expect.objectContaining({
+          action: "billing.plan.updated",
+          entityId: "tenant-plan",
+          tenantId: actor.tenantId
+        })
+      ],
+      snapshot: expect.objectContaining({
+        tenant: expect.objectContaining({
+          billingEmail: "billing@school.example",
+          id: actor.tenantId,
+          plan: "district"
+        })
+      })
+    });
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+  });
+
+  it("requires a PostgreSQL-backed base snapshot for production tenant plan updates", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const loadState = vi.fn(async () => {
+      throw new Error("Production tenant plan update must not load JSON state.");
+    });
+    const updateState = vi.fn();
+
+    await expect(
+      runTenantPlanUpdateWorkflow({
+        actor,
+        dependencies: {
+          assertTenantScoped: vi.fn(),
+          createAuditLogEntry: vi.fn(),
+          loadState,
+          persistTenantPlanUpdateToPostgres: vi.fn(),
+          updateState
+        },
+        request: planInput()
+      })
+    ).rejects.toMatchObject({
+      status: 503,
+      message:
+        "PostgreSQL-authoritative tenant plan update requires a PostgreSQL-backed base snapshot."
+    });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+  });
+
+  it("rejects production tenant plan capacity violations without JSON mutation", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const loadState = vi.fn(async () => {
+      throw new Error("Production tenant plan update must not load JSON state.");
+    });
+    const updateState = vi.fn(async () => {
+      throw new Error("Production tenant plan capacity block must not update JSON state.");
+    });
+    const persistTenantPlanUpdateToPostgres = vi.fn();
+
+    await expect(
+      runTenantPlanUpdateWorkflow({
+        actor,
+        baseSnapshot: stateFile().snapshot,
+        dependencies: {
+          assertTenantScoped: vi.fn(),
+          createAuditLogEntry: vi.fn(),
+          loadState,
+          persistTenantPlanUpdateToPostgres,
+          updateState
+        },
+        request: planInput({
+          seatLimit: 1
+        })
+      })
+    ).rejects.toMatchObject({
+      status: 409,
+      message: "Seat limit cannot be set below current usage (2)."
+    });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(persistTenantPlanUpdateToPostgres).not.toHaveBeenCalled();
   });
 
   it("records a plan limit event when requested limits are below current usage", async () => {
@@ -251,5 +391,94 @@ describe("enterprise tenant plan mutation", () => {
 
     expect(deps.createAuditLogEntry).not.toHaveBeenCalled();
     expect(stateRef.state.snapshot.tenant.seatLimit).toBe(5);
+  });
+
+  it("rejects malformed tenant plan input before state access", async () => {
+    const stateRef = { state: stateFile() };
+    const deps = dependencies(stateRef);
+
+    await expect(
+      runTenantPlanUpdateWorkflow({
+        actor,
+        dependencies: deps,
+        request: {
+          ...planInput({
+            billingEmail: "not an email",
+            renewalAt: "not-a-date",
+            seatLimit: 0
+          }),
+          tenantId: "attacker_tenant"
+        } as unknown as UpdateTenantPlanInput
+      })
+    ).rejects.toThrow("Enterprise tenant plan input is invalid");
+
+    expect(deps.assertTenantScoped).not.toHaveBeenCalled();
+    expect(deps.loadState).not.toHaveBeenCalled();
+    expect(deps.updateState).not.toHaveBeenCalled();
+    expect(deps.createAuditLogEntry).not.toHaveBeenCalled();
+  });
+
+  it("rejects cross-tenant tenant plan base snapshots before state access", async () => {
+    const stateRef = { state: stateFile() };
+    const deps = dependencies(stateRef);
+    const baseSnapshot = stateFile({
+      tenant: {
+        ...stateFile().snapshot.tenant,
+        id: "tenant_escape"
+      }
+    }).snapshot;
+    deps.assertTenantScoped.mockImplementationOnce(() => {
+      throw new Error("cross-tenant tenant plan baseline rejected");
+    });
+
+    await expect(
+      runTenantPlanUpdateWorkflow({
+        actor,
+        baseSnapshot,
+        dependencies: deps,
+        request: planInput()
+      })
+    ).rejects.toThrow("cross-tenant tenant plan baseline rejected");
+
+    expect(deps.assertTenantScoped).toHaveBeenCalledWith(actor, "tenant_escape");
+    expect(deps.loadState).not.toHaveBeenCalled();
+    expect(deps.updateState).not.toHaveBeenCalled();
+    expect(deps.createAuditLogEntry).not.toHaveBeenCalled();
+    expect(stateRef.state.snapshot.planLimitEvents).toEqual([]);
+  });
+
+  it("rejects cross-tenant tenant plan live state before audit or persistence", async () => {
+    const baselineState = stateFile();
+    const liveState = stateFile({
+      tenant: {
+        ...stateFile().snapshot.tenant,
+        id: "tenant_escape"
+      }
+    });
+    const stateRef = { state: baselineState };
+    const deps = dependencies(stateRef);
+    deps.assertTenantScoped.mockImplementation((_scopedActor, tenantId) => {
+      if (tenantId === "tenant_escape") {
+        throw new Error("cross-tenant tenant plan live state rejected");
+      }
+    });
+    deps.updateState.mockImplementationOnce(async (mutator) => {
+      stateRef.state = mutator(liveState);
+      return stateRef.state;
+    });
+
+    await expect(
+      runTenantPlanUpdateWorkflow({
+        actor,
+        dependencies: deps,
+        request: planInput()
+      })
+    ).rejects.toThrow("cross-tenant tenant plan live state rejected");
+
+    expect(deps.assertTenantScoped).toHaveBeenNthCalledWith(1, actor, "tenant_unit");
+    expect(deps.assertTenantScoped).toHaveBeenNthCalledWith(2, actor, "tenant_escape");
+    expect(deps.createAuditLogEntry).not.toHaveBeenCalled();
+    expect(liveState.snapshot.tenant.plan).toBe("school");
+    expect(liveState.snapshot.planLimitEvents).toEqual([]);
   });
 });

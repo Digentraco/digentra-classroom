@@ -1,6 +1,67 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { enterpriseSnapshot } from "../../src/features/enterprise/mockEnterpriseData";
-import { resolvePostgresReadTenantExternalKey } from "./enterprisePostgresReadModels";
+import type { GeneratedResource } from "../../src/features/resource-generation/types";
+import {
+  resolvePostgresAccessReviewReviewerAuthority,
+  resolvePostgresAiModelProviderAuthority,
+  resolvePostgresAiSafetyRequesterAuthority,
+  resolvePostgresAiSafetyFlagsAuthority,
+  resolvePostgresAiSafetyRiskLevelAuthority,
+  resolvePostgresAiSafetyStatusAuthority,
+  resolvePostgresAssignmentDeliveryStatusAuthority,
+  resolvePostgresAssignmentResourceType,
+  resolvePostgresAssignmentStatusAuthority,
+  resolvePostgresBillingStatusAuthority,
+  resolvePostgresBooleanAuthority,
+  resolvePostgresBooleanSettingAuthority,
+  resolvePostgresAuditActorAuthority,
+  resolvePostgresClassroomTeacherAuthority,
+  resolvePostgresCompletionRateAuthority,
+  resolvePostgresCompliancePoliciesAuthority,
+  resolvePostgresConditionalNumberAuthority,
+  resolvePostgresConditionalReferenceAuthority,
+  resolvePostgresConditionalTextAuthority,
+  resolvePostgresConditionalTimestampAuthority,
+  resolvePostgresEntityAuthority,
+  resolvePostgresIntegrationStatusAuthority,
+  resolvePostgresInvitationInviterAuthority,
+  resolvePostgresLmsIntegrationNameAuthority,
+  resolvePostgresOptionalObjectSettingAuthority,
+  resolvePostgresPositiveIntegerAuthority,
+  resolvePostgresOperationalSingletonAuthority,
+  resolvePostgresOperationalCollectionAuthorities,
+  resolvePostgresOptionalStringArraySettingAuthority,
+  resolvePostgresOptionalStringSettingAuthority,
+  resolvePostgresObjectSettingAuthority,
+  resolvePostgresOptionalNumberAuthority,
+  resolvePostgresOptionalStringArrayAuthority,
+  resolvePostgresPolicyActionAuthority,
+  resolvePostgresPolicyDecisionActorAuthority,
+  resolvePostgresPolicyEffectAuthority,
+  resolvePostgresPolicyEntityTypeAuthority,
+  resolvePostgresReadTenantExternalKey,
+  resolvePostgresReferenceAuthority,
+  resolvePostgresRequiredNumberAuthority,
+  resolvePostgresResourceSubjectAuthority,
+  resolvePostgresResourceTypeAuthority,
+  resolvePostgresRolePermissionsAuthority,
+  resolvePostgresRootUserAuthorityRow,
+  resolvePostgresSeatStatusAuthority,
+  resolvePostgresSettingsStringAuthority,
+  resolvePostgresSessionUserIdAuthority,
+  resolvePostgresStudentAccountStatusAuthority,
+  resolvePostgresStringArrayAuthority,
+  resolvePostgresTenantPlanAuthority,
+  resolvePostgresTenantStatusAuthority,
+  resolvePostgresTemplateGovernanceStatusAuthority,
+  resolvePostgresTemplateResourceTypeAuthority,
+  resolvePostgresTemplateSubjectAuthority,
+  resolvePostgresTextAuthority,
+  resolvePostgresTimestampAuthority,
+  resolvePostgresUserRoleAuthority,
+  resolvePostgresWorkspaceModeAuthority
+} from "./enterprisePostgresReadModels";
 
 describe("resolvePostgresReadTenantExternalKey", () => {
   it("uses the base snapshot tenant when no server-side tenant override is configured", () => {
@@ -32,5 +93,1759 @@ describe("resolvePostgresReadTenantExternalKey", () => {
         ENTERPRISE_RUNTIME_TENANT_ID: "../tenant"
       })
     ).toThrow("ENTERPRISE_RUNTIME_TENANT_ID");
+  });
+});
+
+describe("resolvePostgresRootUserAuthorityRow", () => {
+  it("uses the PostgreSQL row matching the base snapshot root user", () => {
+    const row = resolvePostgresRootUserAuthorityRow(enterpriseSnapshot, [
+      {
+        external_key: enterpriseSnapshot.user.id,
+        roles: ["owner", "school_admin"]
+      },
+      {
+        external_key: "user_other_owner",
+        roles: ["owner"]
+      }
+    ]);
+
+    expect(row.external_key).toBe(enterpriseSnapshot.user.id);
+  });
+
+  it("can use a PostgreSQL owner row when the legacy root user key is absent", () => {
+    const row = resolvePostgresRootUserAuthorityRow(enterpriseSnapshot, [
+      {
+        external_key: "teacher_without_owner_authority",
+        roles: ["teacher"]
+      },
+      {
+        external_key: "user_postgres_owner",
+        roles: ["owner"]
+      }
+    ]);
+
+    expect(row.external_key).toBe("user_postgres_owner");
+  });
+
+  it("fails closed instead of falling back to the JSON snapshot root user", () => {
+    expect(() =>
+      resolvePostgresRootUserAuthorityRow(enterpriseSnapshot, [
+        {
+          external_key: "teacher_without_owner_authority",
+          roles: ["teacher"]
+        }
+      ])
+    ).toThrow("PostgreSQL enterprise root user authority is required");
+  });
+
+  it("fails closed when the PostgreSQL root user has no valid role authority", () => {
+    expect(() =>
+      resolvePostgresRootUserAuthorityRow(enterpriseSnapshot, [
+        {
+          external_key: enterpriseSnapshot.user.id,
+          roles: []
+        }
+      ])
+    ).toThrow("PostgreSQL enterprise root user role authority is required");
+  });
+});
+
+describe("resolvePostgresUserRoleAuthority", () => {
+  it("uses only valid PostgreSQL role authority values", () => {
+    expect(
+      resolvePostgresUserRoleAuthority(
+        ["teacher", "owner", "not_a_real_role"],
+        "staff user"
+      )
+    ).toEqual(["teacher", "owner"]);
+  });
+
+  it("fails closed instead of falling back to default staff roles", () => {
+    expect(() =>
+      resolvePostgresUserRoleAuthority([], "staff user")
+    ).toThrow("PostgreSQL enterprise staff user role authority is required");
+  });
+
+  it("fails closed instead of falling back to session metadata roles", () => {
+    expect(() =>
+      resolvePostgresUserRoleAuthority(["metadata:teacher"], "session user")
+    ).toThrow("PostgreSQL enterprise session user role authority is required");
+  });
+});
+
+describe("resolvePostgresSessionUserIdAuthority", () => {
+  it("uses PostgreSQL session user external-key authority when present", () => {
+    expect(
+      resolvePostgresSessionUserIdAuthority({
+        user_external_key: " user_postgres_teacher ",
+        user_id: "11111111-1111-4111-8111-111111111111"
+      })
+    ).toBe("user_postgres_teacher");
+  });
+
+  it("uses PostgreSQL user UUID authority when no external key exists", () => {
+    expect(
+      resolvePostgresSessionUserIdAuthority({
+        user_external_key: null,
+        user_id: "11111111-1111-4111-8111-111111111111"
+      })
+    ).toBe("11111111-1111-4111-8111-111111111111");
+  });
+
+  it("fails closed instead of falling back to session metadata user identity", () => {
+    expect(() =>
+      resolvePostgresSessionUserIdAuthority({
+        user_external_key: "   ",
+        user_id: null
+      })
+    ).toThrow("PostgreSQL enterprise session user authority is required");
+  });
+});
+
+describe("resolvePostgresInvitationInviterAuthority", () => {
+  it("uses PostgreSQL invitation inviter external-key and name authority", () => {
+    expect(
+      resolvePostgresInvitationInviterAuthority({
+        invited_by_external_key: " user_postgres_admin ",
+        invited_by_name: " District Admin ",
+        invited_by_user_id: "22222222-2222-4222-8222-222222222222"
+      })
+    ).toEqual({
+      id: "user_postgres_admin",
+      name: "District Admin"
+    });
+  });
+
+  it("uses PostgreSQL invitation inviter UUID authority when no external key exists", () => {
+    expect(
+      resolvePostgresInvitationInviterAuthority({
+        invited_by_external_key: null,
+        invited_by_name: "District Admin",
+        invited_by_user_id: "22222222-2222-4222-8222-222222222222"
+      })
+    ).toEqual({
+      id: "22222222-2222-4222-8222-222222222222",
+      name: "District Admin"
+    });
+  });
+
+  it("fails closed instead of falling back to invitation metadata inviter identity", () => {
+    expect(() =>
+      resolvePostgresInvitationInviterAuthority({
+        invited_by_external_key: "   ",
+        invited_by_name: "District Admin",
+        invited_by_user_id: null
+      })
+    ).toThrow("PostgreSQL enterprise invitation inviter authority is required");
+  });
+
+  it("fails closed instead of falling back to invitation metadata inviter name", () => {
+    expect(() =>
+      resolvePostgresInvitationInviterAuthority({
+        invited_by_external_key: "user_postgres_admin",
+        invited_by_name: "",
+        invited_by_user_id: "22222222-2222-4222-8222-222222222222"
+      })
+    ).toThrow("PostgreSQL enterprise invitation inviter name authority is required");
+  });
+});
+
+describe("resolvePostgresClassroomTeacherAuthority", () => {
+  it("uses PostgreSQL classroom teacher external-key authority when present", () => {
+    expect(
+      resolvePostgresClassroomTeacherAuthority({
+        teacher_external_key: " teacher_postgres_owner ",
+        teacher_user_id: "33333333-3333-4333-8333-333333333333"
+      })
+    ).toBe("teacher_postgres_owner");
+  });
+
+  it("uses PostgreSQL classroom teacher UUID authority when no external key exists", () => {
+    expect(
+      resolvePostgresClassroomTeacherAuthority({
+        teacher_external_key: null,
+        teacher_user_id: "33333333-3333-4333-8333-333333333333"
+      })
+    ).toBe("33333333-3333-4333-8333-333333333333");
+  });
+
+  it("fails closed instead of rendering a classroom with an empty teacher id", () => {
+    expect(() =>
+      resolvePostgresClassroomTeacherAuthority({
+        teacher_external_key: "   ",
+        teacher_user_id: null
+      })
+    ).toThrow("PostgreSQL enterprise classroom teacher authority is required");
+  });
+});
+
+describe("resolvePostgresAccessReviewReviewerAuthority", () => {
+  it("uses PostgreSQL access-review reviewer external-key authority when present", () => {
+    expect(
+      resolvePostgresAccessReviewReviewerAuthority({
+        reviewer_external_key: " reviewer_postgres_owner ",
+        reviewer_user_id: "44444444-4444-4444-8444-444444444444"
+      })
+    ).toBe("reviewer_postgres_owner");
+  });
+
+  it("uses PostgreSQL access-review reviewer UUID authority when no external key exists", () => {
+    expect(
+      resolvePostgresAccessReviewReviewerAuthority({
+        reviewer_external_key: null,
+        reviewer_user_id: "44444444-4444-4444-8444-444444444444"
+      })
+    ).toBe("44444444-4444-4444-8444-444444444444");
+  });
+
+  it("fails closed instead of rendering an access review with an empty reviewer id", () => {
+    expect(() =>
+      resolvePostgresAccessReviewReviewerAuthority({
+        reviewer_external_key: "   ",
+        reviewer_user_id: null
+      })
+    ).toThrow("PostgreSQL enterprise access-review reviewer authority is required");
+  });
+});
+
+describe("resolvePostgresAuditActorAuthority", () => {
+  it("uses PostgreSQL audit actor external-key and name authority when an actor FK exists", () => {
+    expect(
+      resolvePostgresAuditActorAuthority({
+        actor_external_key: " user_postgres_actor ",
+        actor_name: "Security Admin",
+        actor_user_id: "55555555-5555-4555-8555-555555555555"
+      })
+    ).toEqual({
+      id: "user_postgres_actor",
+      name: "Security Admin"
+    });
+  });
+
+  it("uses PostgreSQL audit actor UUID authority when no external key exists", () => {
+    expect(
+      resolvePostgresAuditActorAuthority({
+        actor_external_key: null,
+        actor_name: "Security Admin",
+        actor_user_id: "55555555-5555-4555-8555-555555555555"
+      })
+    ).toEqual({
+      id: "55555555-5555-4555-8555-555555555555",
+      name: "Security Admin"
+    });
+  });
+
+  it("preserves explicit system audit entries when no actor FK exists", () => {
+    expect(
+      resolvePostgresAuditActorAuthority({
+        actor_external_key: " spoofed_metadata_actor ",
+        actor_name: "Spoofed Actor",
+        actor_user_id: null
+      })
+    ).toEqual({
+      id: "system",
+      name: "System"
+    });
+  });
+
+  it("fails closed instead of falling back to audit metadata actor names", () => {
+    expect(() =>
+      resolvePostgresAuditActorAuthority({
+        actor_external_key: "user_postgres_actor",
+        actor_name: "",
+        actor_user_id: "55555555-5555-4555-8555-555555555555"
+      })
+    ).toThrow("PostgreSQL enterprise audit actor name authority is required");
+  });
+});
+
+describe("resolvePostgresTenantPlanAuthority", () => {
+  it("uses PostgreSQL tenant plan authority values", () => {
+    expect(resolvePostgresTenantPlanAuthority("enterprise")).toBe("enterprise");
+  });
+
+  it("fails closed instead of falling back to JSON tenant plan", () => {
+    expect(() =>
+      resolvePostgresTenantPlanAuthority("legacy_plan")
+    ).toThrow("PostgreSQL enterprise tenant plan authority is required");
+  });
+});
+
+describe("resolvePostgresTenantStatusAuthority", () => {
+  it("uses PostgreSQL tenant status authority values", () => {
+    expect(resolvePostgresTenantStatusAuthority("active")).toBe("active");
+  });
+
+  it("fails closed instead of falling back to JSON tenant status", () => {
+    expect(() =>
+      resolvePostgresTenantStatusAuthority("enabled_from_json")
+    ).toThrow("PostgreSQL enterprise tenant status authority is required");
+  });
+});
+
+describe("resolvePostgresBillingStatusAuthority", () => {
+  it("uses PostgreSQL tenant billing status authority values", () => {
+    expect(resolvePostgresBillingStatusAuthority("trialing")).toBe("trialing");
+  });
+
+  it("fails closed instead of falling back to JSON tenant billing status", () => {
+    expect(() =>
+      resolvePostgresBillingStatusAuthority("paid_from_json")
+    ).toThrow("PostgreSQL enterprise tenant billing-status authority is required");
+  });
+});
+
+describe("resolvePostgresWorkspaceModeAuthority", () => {
+  it("uses PostgreSQL root user workspace mode authority values", () => {
+    expect(resolvePostgresWorkspaceModeAuthority("teacher")).toBe("teacher");
+  });
+
+  it("fails closed instead of falling back to JSON root user workspace mode", () => {
+    expect(() =>
+      resolvePostgresWorkspaceModeAuthority("owner_console")
+    ).toThrow("PostgreSQL enterprise root user workspace-mode authority is required");
+  });
+});
+
+describe("PostgreSQL LMS integration authority helpers", () => {
+  it("uses PostgreSQL LMS integration authority values", () => {
+    expect(resolvePostgresIntegrationStatusAuthority("connected")).toBe("connected");
+    expect(resolvePostgresLmsIntegrationNameAuthority("Canvas")).toBe("Canvas");
+  });
+
+  it("fails closed instead of falling back to JSON integration status", () => {
+    expect(() =>
+      resolvePostgresIntegrationStatusAuthority("enabled_from_json")
+    ).toThrow("PostgreSQL enterprise integration status authority is required");
+  });
+
+  it("fails closed instead of falling back to JSON integration name", () => {
+    expect(() =>
+      resolvePostgresLmsIntegrationNameAuthority("Legacy LMS")
+    ).toThrow("PostgreSQL enterprise LMS integration name authority is required");
+  });
+});
+
+describe("PostgreSQL AI safety authority helpers", () => {
+  it("uses PostgreSQL AI safety enum authority values", () => {
+    expect(resolvePostgresAiSafetyStatusAuthority("needs_review")).toBe("needs_review");
+    expect(resolvePostgresAiSafetyRiskLevelAuthority("high")).toBe("high");
+    expect(resolvePostgresAiModelProviderAuthority("openai")).toBe("openai");
+  });
+
+  it("fails closed instead of falling back to JSON AI safety status", () => {
+    expect(() =>
+      resolvePostgresAiSafetyStatusAuthority("approved_from_json")
+    ).toThrow("PostgreSQL enterprise AI safety status authority is required");
+  });
+
+  it("fails closed instead of falling back to JSON AI safety flags", () => {
+    expect(() =>
+      resolvePostgresAiSafetyFlagsAuthority([
+        { code: "unsafe", severity: "urgent", message: "Bad mirror payload" }
+      ])
+    ).toThrow("PostgreSQL enterprise AI safety flags authority is required");
+  });
+
+  it("uses PostgreSQL AI safety flag authority values", () => {
+    expect(
+      resolvePostgresAiSafetyFlagsAuthority([
+        { code: "copyright", severity: "warning", message: "Review source rights." }
+      ])
+    ).toEqual([
+      { code: "copyright", severity: "warning", message: "Review source rights." }
+    ]);
+  });
+
+  it("fails closed instead of falling back to AI safety metadata resource identity", () => {
+    expect(() =>
+      resolvePostgresReferenceAuthority(undefined, "AI safety resource")
+    ).toThrow("PostgreSQL enterprise AI safety resource authority is required");
+  });
+
+  it("fails closed instead of falling back to AI safety metadata resource title", () => {
+    expect(() =>
+      resolvePostgresTextAuthority(undefined, "AI safety resource title")
+    ).toThrow("PostgreSQL enterprise AI safety resource title authority is required");
+  });
+
+  it("uses PostgreSQL AI safety requester external-key and name authority", () => {
+    expect(
+      resolvePostgresAiSafetyRequesterAuthority({
+        requested_by_external_key: " user_ai_reviewer ",
+        requested_by_name: "AI Reviewer",
+        requested_by_user_id: "77777777-7777-4777-8777-777777777777"
+      })
+    ).toEqual({
+      id: "user_ai_reviewer",
+      name: "AI Reviewer"
+    });
+  });
+
+  it("uses PostgreSQL AI safety requester UUID authority when no external key exists", () => {
+    expect(
+      resolvePostgresAiSafetyRequesterAuthority({
+        requested_by_external_key: null,
+        requested_by_name: "AI Reviewer",
+        requested_by_user_id: "77777777-7777-4777-8777-777777777777"
+      })
+    ).toEqual({
+      id: "77777777-7777-4777-8777-777777777777",
+      name: "AI Reviewer"
+    });
+  });
+
+  it("keeps AI safety requester identity absent when no requester FK exists", () => {
+    expect(
+      resolvePostgresAiSafetyRequesterAuthority({
+        requested_by_external_key: "spoofed_output_actor",
+        requested_by_name: "Spoofed Actor",
+        requested_by_user_id: null
+      })
+    ).toEqual({});
+  });
+
+  it("fails closed instead of falling back to AI safety output requester names", () => {
+    expect(() =>
+      resolvePostgresAiSafetyRequesterAuthority({
+        requested_by_external_key: "user_ai_reviewer",
+        requested_by_name: "",
+        requested_by_user_id: "77777777-7777-4777-8777-777777777777"
+      })
+    ).toThrow("PostgreSQL enterprise AI safety requester name authority is required");
+  });
+});
+
+describe("PostgreSQL policy decision authority helpers", () => {
+  it("uses PostgreSQL policy decision enum authority values", () => {
+    expect(resolvePostgresPolicyActionAuthority("assignment.deliver")).toBe(
+      "assignment.deliver"
+    );
+    expect(resolvePostgresPolicyEffectAuthority("require_approval")).toBe(
+      "require_approval"
+    );
+    expect(resolvePostgresPolicyEntityTypeAuthority("resource")).toBe("resource");
+  });
+
+  it("fails closed instead of falling back to JSON policy decision action", () => {
+    expect(() =>
+      resolvePostgresPolicyActionAuthority("resource.delete")
+    ).toThrow("PostgreSQL enterprise policy decision action authority is required");
+  });
+
+  it("fails closed instead of falling back to JSON policy decision effect", () => {
+    expect(() =>
+      resolvePostgresPolicyEffectAuthority("warn_only")
+    ).toThrow("PostgreSQL enterprise policy decision effect authority is required");
+  });
+
+  it("fails closed instead of falling back to JSON policy decision entity type", () => {
+    expect(() =>
+      resolvePostgresPolicyEntityTypeAuthority("shadow_entity")
+    ).toThrow("PostgreSQL enterprise policy decision entity-type authority is required");
+  });
+
+  it("fails closed instead of falling back to JSON policy decision booleans", () => {
+    expect(() =>
+      resolvePostgresBooleanAuthority("true", "policy decision allowed")
+    ).toThrow("PostgreSQL enterprise policy decision allowed authority is required");
+  });
+
+  it("fails closed instead of falling back to JSON policy decision reasons", () => {
+    expect(() =>
+      resolvePostgresStringArrayAuthority([], "policy decision reasons", { minItems: 1 })
+    ).toThrow("PostgreSQL enterprise policy decision reasons authority is required");
+  });
+
+  it("uses PostgreSQL policy decision reason authority values", () => {
+    expect(
+      resolvePostgresStringArrayAuthority(
+        ["Tenant policy requires approval."],
+        "policy decision reasons",
+        { minItems: 1 }
+      )
+    ).toEqual(["Tenant policy requires approval."]);
+  });
+
+  it("uses PostgreSQL policy decision actor external-key and name authority", () => {
+    expect(
+      resolvePostgresPolicyDecisionActorAuthority({
+        actor_external_key: " user_policy_actor ",
+        actor_name: "Policy Admin",
+        actor_user_id: "66666666-6666-4666-8666-666666666666"
+      })
+    ).toEqual({
+      id: "user_policy_actor",
+      name: "Policy Admin"
+    });
+  });
+
+  it("uses PostgreSQL policy decision actor UUID authority when no external key exists", () => {
+    expect(
+      resolvePostgresPolicyDecisionActorAuthority({
+        actor_external_key: null,
+        actor_name: "Policy Admin",
+        actor_user_id: "66666666-6666-4666-8666-666666666666"
+      })
+    ).toEqual({
+      id: "66666666-6666-4666-8666-666666666666",
+      name: "Policy Admin"
+    });
+  });
+
+  it("fails closed instead of falling back to legacy policy decision actor identity", () => {
+    expect(() =>
+      resolvePostgresPolicyDecisionActorAuthority({
+        actor_external_key: " ",
+        actor_name: "Policy Admin",
+        actor_user_id: null
+      })
+    ).toThrow("PostgreSQL enterprise policy decision actor authority is required");
+  });
+
+  it("fails closed instead of falling back to legacy policy decision actor names", () => {
+    expect(() =>
+      resolvePostgresPolicyDecisionActorAuthority({
+        actor_external_key: "user_policy_actor",
+        actor_name: "",
+        actor_user_id: "66666666-6666-4666-8666-666666666666"
+      })
+    ).toThrow("PostgreSQL enterprise policy decision actor name authority is required");
+  });
+});
+
+describe("PostgreSQL compliance policy authority helpers", () => {
+  const policy = {
+    action: "resource.share",
+    description: "Require approval before sharing.",
+    effect: "require_approval",
+    id: "policy_share_review",
+    name: "Share review",
+    severity: "warning",
+    status: "enabled"
+  } as const;
+
+  it("uses PostgreSQL operational-record compliance policy authority values", () => {
+    expect(resolvePostgresCompliancePoliciesAuthority([policy])).toEqual([policy]);
+  });
+
+  it("fails closed instead of falling back to JSON compliance policies when records are absent", () => {
+    expect(() =>
+      resolvePostgresCompliancePoliciesAuthority([])
+    ).toThrow("PostgreSQL enterprise compliance policy authority is required");
+  });
+
+  it("fails closed instead of falling back to JSON compliance policies when records are malformed", () => {
+    expect(() =>
+      resolvePostgresCompliancePoliciesAuthority([
+        { ...policy, effect: "warn_only" }
+      ])
+    ).toThrow("PostgreSQL enterprise compliance policy authority is required");
+  });
+});
+
+describe("PostgreSQL operational singleton authority helpers", () => {
+  it("uses PostgreSQL operational-record singleton authority values", () => {
+    const analytics = { activeStudents: 120, activeTeachers: 12 };
+
+    expect(
+      resolvePostgresOperationalSingletonAuthority(
+        { analytics } as Partial<typeof enterpriseSnapshot>,
+        "analytics",
+        "analytics"
+      )
+    ).toBe(analytics);
+  });
+
+  it("fails closed instead of falling back to JSON analytics when the operational record is absent", () => {
+    expect(() =>
+      resolvePostgresOperationalSingletonAuthority(
+        {},
+        "analytics",
+        "analytics"
+      )
+    ).toThrow("PostgreSQL enterprise analytics operational-record authority is required");
+  });
+
+  it("fails closed instead of falling back to JSON tenant health when the operational record is malformed", () => {
+    expect(() =>
+      resolvePostgresOperationalSingletonAuthority(
+        { tenantHealth: [] } as unknown as Partial<typeof enterpriseSnapshot>,
+        "tenantHealth",
+        "tenant health"
+      )
+    ).toThrow("PostgreSQL enterprise tenant health operational-record authority is required");
+  });
+});
+
+describe("PostgreSQL operational collection authority helpers", () => {
+  it("uses PostgreSQL operational-record collection authority values", () => {
+    const patch = {
+      ...Object.fromEntries([
+        "adminNotifications",
+        "approvals",
+        "compliancePolicies",
+        "continuityBackups",
+        "curriculumStandards",
+        "dataExports",
+        "retentionRuns",
+        "dataSubjectRequests",
+        "enterpriseIncidents",
+        "idpDirectoryEventQueue",
+        "idpDirectorySyncJobs",
+        "idpDirectorySyncRuns",
+        "implementationChecklist",
+        "launchSlaDigests",
+        "launchWorkOrders",
+        "legalDocuments",
+        "lmsSyncRuns",
+        "planLimitEvents",
+        "policyViolations",
+        "reportExports",
+        "restoreDrills",
+        "reviewTasks",
+        "rolePermissions",
+        "rosterImportIssueQueue",
+        "rosterImportRuns",
+        "rosterSyncJobs",
+        "rosterSyncRuns",
+        "serviceHealthChecks",
+        "sessionPolicyExceptionApprovals",
+        "ssoClaimMappings",
+        "supportCases",
+        "accessibilityArtifacts"
+      ].map((field) => [field, []])),
+      adminNotifications: [{ id: "notice_001" }]
+    } as Partial<typeof enterpriseSnapshot>;
+
+    expect(resolvePostgresOperationalCollectionAuthorities(patch).adminNotifications).toEqual([
+      { id: "notice_001" }
+    ]);
+  });
+
+  it("fails closed instead of falling back to JSON operational collections when a collection is absent", () => {
+    expect(() =>
+      resolvePostgresOperationalCollectionAuthorities({})
+    ).toThrow("PostgreSQL enterprise adminNotifications operational-record collection authority is required");
+  });
+
+  it("fails closed instead of falling back to JSON operational collections when a collection is malformed", () => {
+    expect(() =>
+      resolvePostgresOperationalCollectionAuthorities({
+        adminNotifications: {}
+      } as Partial<typeof enterpriseSnapshot>)
+    ).toThrow("PostgreSQL enterprise adminNotifications operational-record collection authority is required");
+  });
+});
+
+describe("PostgreSQL role-permission operational-record authority helpers", () => {
+  it("uses the explicit operational-record role permission authority", () => {
+    expect(
+      resolvePostgresRolePermissionsAuthority(
+        enterpriseSnapshot.rolePermissions
+      )
+    ).toBe(enterpriseSnapshot.rolePermissions);
+  });
+
+  it("fails closed when the operational-record role matrix is empty", () => {
+    expect(() =>
+      resolvePostgresRolePermissionsAuthority([])
+    ).toThrow("PostgreSQL enterprise role-permission operational-record authority is required");
+  });
+
+  it("fails closed when the owner role is not locked", () => {
+    expect(() =>
+      resolvePostgresRolePermissionsAuthority(
+        enterpriseSnapshot.rolePermissions.map((item) =>
+          item.role === "owner" ? { ...item, locked: false } : item
+        )
+      )
+    ).toThrow("PostgreSQL enterprise role-permission operational-record authority is required");
+  });
+
+  it("fails closed when a role contains an unknown permission", () => {
+    expect(() =>
+      resolvePostgresRolePermissionsAuthority([
+        {
+          ...enterpriseSnapshot.rolePermissions[0],
+          permissions: ["not.real.permission"]
+        }
+      ])
+    ).toThrow("PostgreSQL enterprise role-permission operational-record authority is required");
+  });
+});
+
+describe("resolvePostgresReferenceAuthority", () => {
+  it("uses the PostgreSQL reference authority value", () => {
+    expect(resolvePostgresReferenceAuthority(" user_template_owner ", "template owner")).toBe(
+      "user_template_owner"
+    );
+  });
+
+  it("fails closed instead of falling back to JSON template owner identity", () => {
+    expect(() =>
+      resolvePostgresReferenceAuthority(undefined, "template owner")
+    ).toThrow("PostgreSQL enterprise template owner authority is required");
+  });
+
+  it("fails closed instead of falling back to JSON submission assignment identity", () => {
+    expect(() =>
+      resolvePostgresReferenceAuthority(undefined, "submission assignment")
+    ).toThrow("PostgreSQL enterprise submission assignment authority is required");
+  });
+
+  it("fails closed instead of falling back to JSON submission student identity", () => {
+    expect(() =>
+      resolvePostgresReferenceAuthority("", "submission student")
+    ).toThrow("PostgreSQL enterprise submission student authority is required");
+  });
+});
+
+describe("resolvePostgresSettingsStringAuthority", () => {
+  it("uses PostgreSQL settings string authority values", () => {
+    expect(
+      resolvePostgresSettingsStringAuthority(
+        { classroomId: " classroom_postgres_authority " },
+        "classroomId",
+        "assignment classroom"
+      )
+    ).toBe("classroom_postgres_authority");
+  });
+
+  it("fails closed instead of falling back to JSON assignment classroom identity", () => {
+    expect(() =>
+      resolvePostgresSettingsStringAuthority(
+        { classroomId: "   " },
+        "classroomId",
+        "assignment classroom"
+      )
+    ).toThrow("PostgreSQL enterprise assignment classroom authority is required");
+  });
+
+  it("fails closed instead of falling back to JSON submission assignment classroom identity", () => {
+    expect(() =>
+      resolvePostgresSettingsStringAuthority(
+        {},
+        "classroomId",
+        "submission assignment classroom"
+      )
+    ).toThrow("PostgreSQL enterprise submission assignment classroom authority is required");
+  });
+});
+
+describe("resolvePostgresBooleanSettingAuthority", () => {
+  it("uses PostgreSQL boolean setting authority values", () => {
+    expect(
+      resolvePostgresBooleanSettingAuthority(
+        { studentVisible: true },
+        "studentVisible",
+        "assignment student visibility"
+      )
+    ).toBe(true);
+  });
+
+  it("fails closed instead of falling back to JSON assignment student visibility", () => {
+    expect(() =>
+      resolvePostgresBooleanSettingAuthority(
+        { studentVisible: "true" },
+        "studentVisible",
+        "assignment student visibility"
+      )
+    ).toThrow("PostgreSQL enterprise assignment student visibility authority is required");
+  });
+});
+
+describe("resolvePostgresObjectSettingAuthority", () => {
+  it("uses PostgreSQL object setting authority values", () => {
+    const deliveryReadiness = {
+      approvalReady: true,
+      blockers: [],
+      dueDateReady: true,
+      lmsReady: false,
+      recommendedActions: [],
+      resourceReady: true,
+      status: "ready",
+      studentVisible: true,
+      warnings: []
+    };
+
+    expect(
+      resolvePostgresObjectSettingAuthority(
+        { deliveryReadiness },
+        "deliveryReadiness",
+        "assignment delivery readiness"
+      )
+    ).toBe(deliveryReadiness);
+  });
+
+  it("fails closed instead of falling back to JSON assignment delivery readiness", () => {
+    expect(() =>
+      resolvePostgresObjectSettingAuthority(
+        { deliveryReadiness: [] },
+        "deliveryReadiness",
+        "assignment delivery readiness"
+      )
+    ).toThrow("PostgreSQL enterprise assignment delivery readiness authority is required");
+  });
+
+  it("fails closed instead of falling back to JSON tenant branding settings", () => {
+    expect(() =>
+      resolvePostgresObjectSettingAuthority(
+        {},
+        "branding",
+        "tenant branding"
+      )
+    ).toThrow("PostgreSQL enterprise tenant branding setting authority is required");
+  });
+
+  it("fails closed instead of falling back to JSON tenant SSO settings", () => {
+    expect(() =>
+      resolvePostgresObjectSettingAuthority(
+        { sso: false },
+        "sso",
+        "tenant sso configuration"
+      )
+    ).toThrow("PostgreSQL enterprise tenant sso configuration setting authority is required");
+  });
+});
+
+describe("resolvePostgresCompletionRateAuthority", () => {
+  it("uses PostgreSQL completion-rate setting authority values", () => {
+    expect(
+      resolvePostgresCompletionRateAuthority(
+        { studentCompletionRate: "0.75" },
+        "studentCompletionRate",
+        "assignment student completion rate"
+      )
+    ).toBe(0.75);
+  });
+
+  it("fails closed instead of falling back to JSON assignment student completion rate", () => {
+    expect(() =>
+      resolvePostgresCompletionRateAuthority(
+        { studentCompletionRate: 1.4 },
+        "studentCompletionRate",
+        "assignment student completion rate"
+      )
+    ).toThrow("PostgreSQL enterprise assignment student completion rate authority is required");
+  });
+});
+
+describe("resolvePostgresOptionalStringSettingAuthority", () => {
+  it("uses PostgreSQL optional string setting authority values", () => {
+    expect(
+      resolvePostgresOptionalStringSettingAuthority(
+        { approvalId: " approval_postgres_authority " },
+        "approvalId",
+        "assignment approval"
+      )
+    ).toBe("approval_postgres_authority");
+  });
+
+  it("does not fall back to JSON assignment approval identity when authority is absent", () => {
+    expect(
+      resolvePostgresOptionalStringSettingAuthority(
+        {},
+        "approvalId",
+        "assignment approval"
+      )
+    ).toBeUndefined();
+  });
+
+  it("fails closed on malformed optional string setting authority", () => {
+    expect(() =>
+      resolvePostgresOptionalStringSettingAuthority(
+        { approvalId: 42 },
+        "approvalId",
+        "assignment approval"
+      )
+    ).toThrow(
+      "PostgreSQL enterprise assignment approval setting authority must be a string"
+    );
+  });
+});
+
+describe("resolvePostgresOptionalStringArraySettingAuthority", () => {
+  it("uses PostgreSQL optional string-array setting authority values", () => {
+    expect(
+      resolvePostgresOptionalStringArraySettingAuthority(
+        { standardIds: [" standard_a ", "standard_b"] },
+        "standardIds",
+        "assignment standards"
+      )
+    ).toEqual([" standard_a ", "standard_b"]);
+  });
+
+  it("does not fall back to JSON assignment standards when authority is absent", () => {
+    expect(
+      resolvePostgresOptionalStringArraySettingAuthority(
+        {},
+        "standardIds",
+        "assignment standards"
+      )
+    ).toBeUndefined();
+  });
+
+  it("fails closed on malformed optional string-array setting authority", () => {
+    expect(() =>
+      resolvePostgresOptionalStringArraySettingAuthority(
+        { standardIds: "standard_a" },
+        "standardIds",
+        "assignment standards"
+      )
+    ).toThrow(
+      "PostgreSQL enterprise assignment standards setting authority must be a string array"
+    );
+  });
+});
+
+describe("resolvePostgresOptionalObjectSettingAuthority", () => {
+  it("uses PostgreSQL optional object setting authority values", () => {
+    const rubric = { id: "rubric_postgres_authority" };
+
+    expect(
+      resolvePostgresOptionalObjectSettingAuthority(
+        { rubric },
+        "rubric",
+        "assignment rubric"
+      )
+    ).toBe(rubric);
+  });
+
+  it("does not fall back to JSON assignment rubric when authority is absent", () => {
+    expect(
+      resolvePostgresOptionalObjectSettingAuthority(
+        {},
+        "rubric",
+        "assignment rubric"
+      )
+    ).toBeUndefined();
+  });
+
+  it("fails closed on malformed optional object setting authority", () => {
+    expect(() =>
+      resolvePostgresOptionalObjectSettingAuthority(
+        { rubric: [] },
+        "rubric",
+        "assignment rubric"
+      )
+    ).toThrow(
+      "PostgreSQL enterprise assignment rubric setting authority must be an object"
+    );
+  });
+});
+
+describe("resolvePostgresTextAuthority", () => {
+  it("uses PostgreSQL template text authority values", () => {
+    expect(resolvePostgresTextAuthority(" Grade 4 ", "template grade band")).toBe("Grade 4");
+  });
+
+  it("fails closed instead of falling back to JSON template grade band", () => {
+    expect(() =>
+      resolvePostgresTextAuthority("   ", "template grade band")
+    ).toThrow("PostgreSQL enterprise template grade band authority is required");
+  });
+});
+
+describe("resolvePostgresPositiveIntegerAuthority", () => {
+  it("uses PostgreSQL template positive integer authority values", () => {
+    expect(resolvePostgresPositiveIntegerAuthority(3, "template version")).toBe(3);
+  });
+
+  it("fails closed instead of falling back to JSON template version", () => {
+    expect(() =>
+      resolvePostgresPositiveIntegerAuthority(0, "template version")
+    ).toThrow("PostgreSQL enterprise template version authority is required");
+  });
+});
+
+describe("resolvePostgresOptionalNumberAuthority", () => {
+  it("uses PostgreSQL optional numeric authority values", () => {
+    expect(resolvePostgresOptionalNumberAuthority(12, "template usage count", { min: 0 })).toBe(12);
+  });
+
+  it("does not fall back to JSON template usage count when authority is absent", () => {
+    expect(
+      resolvePostgresOptionalNumberAuthority(undefined, "template usage count", { min: 0 })
+    ).toBeUndefined();
+  });
+
+  it("fails closed on malformed template usage count authority", () => {
+    expect(() =>
+      resolvePostgresOptionalNumberAuthority(-1, "template usage count", { min: 0 })
+    ).toThrow("PostgreSQL enterprise template usage count authority must be a number");
+  });
+});
+
+describe("resolvePostgresRequiredNumberAuthority", () => {
+  it("uses PostgreSQL required numeric authority values", () => {
+    expect(resolvePostgresRequiredNumberAuthority(250, "tenant seat limit", { min: 0 })).toBe(250);
+  });
+
+  it("fails closed instead of falling back to JSON tenant numeric limits", () => {
+    expect(() =>
+      resolvePostgresRequiredNumberAuthority(undefined, "tenant seat limit", { min: 0 })
+    ).toThrow("PostgreSQL enterprise tenant seat limit authority is required");
+  });
+});
+
+describe("resolvePostgresOptionalStringArrayAuthority", () => {
+  it("uses PostgreSQL optional string-array authority values", () => {
+    expect(
+      resolvePostgresOptionalStringArrayAuthority(["math", "review"], "template tags")
+    ).toEqual(["math", "review"]);
+  });
+
+  it("does not fall back to JSON template tags when authority is absent", () => {
+    expect(resolvePostgresOptionalStringArrayAuthority(undefined, "template tags")).toBeUndefined();
+  });
+
+  it("fails closed on malformed template tags authority", () => {
+    expect(() =>
+      resolvePostgresOptionalStringArrayAuthority(["valid", 42], "template tags")
+    ).toThrow("PostgreSQL enterprise template tags authority must be a string array");
+  });
+});
+
+describe("resolvePostgresTemplateResourceTypeAuthority", () => {
+  it("keeps full template resource optional while requiring scalar template authorities", () => {
+    const source = readFileSync(
+      new URL("./enterprisePostgresReadModels.ts", import.meta.url),
+      "utf8"
+    );
+
+    expect(source).toContain("const templateResourceAuthority = storedTemplate.resource");
+    expect(source).toContain(
+      "storedTemplate.resourceType ?? templateResourceAuthority?.input?.resourceType"
+    );
+    expect(source).toContain(
+      "storedTemplate.subject ?? templateResourceAuthority?.input?.subject"
+    );
+    expect(source).toContain(
+      "storedTemplate.gradeBand ?? templateResourceAuthority?.gradeLevel"
+    );
+  });
+
+  it("uses PostgreSQL template resource type authority values", () => {
+    expect(resolvePostgresTemplateResourceTypeAuthority("quiz")).toBe("quiz");
+  });
+
+  it("fails closed instead of falling back to JSON template resource type", () => {
+    expect(() =>
+      resolvePostgresTemplateResourceTypeAuthority("not_a_real_resource_type")
+    ).toThrow("PostgreSQL enterprise template resource type authority is required");
+  });
+});
+
+describe("resolvePostgresTemplateSubjectAuthority", () => {
+  it("uses PostgreSQL template subject authority values", () => {
+    expect(resolvePostgresTemplateSubjectAuthority("science")).toBe("science");
+  });
+
+  it("fails closed instead of falling back to JSON template subject", () => {
+    expect(() =>
+      resolvePostgresTemplateSubjectAuthority("math_but_not_in_enterprise_enum")
+    ).toThrow("PostgreSQL enterprise template subject authority is required");
+  });
+});
+
+describe("resolvePostgresTemplateGovernanceStatusAuthority", () => {
+  it("uses PostgreSQL template governance status authority values", () => {
+    expect(resolvePostgresTemplateGovernanceStatusAuthority("school_safe")).toBe("school_safe");
+  });
+
+  it("fails closed instead of falling back to JSON template governance status", () => {
+    expect(() =>
+      resolvePostgresTemplateGovernanceStatusAuthority("approved_from_json")
+    ).toThrow("PostgreSQL enterprise template governance status authority is required");
+  });
+});
+
+describe("resolvePostgresAssignmentStatusAuthority", () => {
+  it("uses PostgreSQL assignment status authority values", () => {
+    expect(resolvePostgresAssignmentStatusAuthority("assigned")).toBe("assigned");
+  });
+
+  it("fails closed instead of falling back to JSON assignment status", () => {
+    expect(() =>
+      resolvePostgresAssignmentStatusAuthority("published_from_json")
+    ).toThrow("PostgreSQL enterprise assignment status authority is required");
+  });
+});
+
+describe("resolvePostgresAssignmentDeliveryStatusAuthority", () => {
+  it("uses PostgreSQL assignment delivery status authority values", () => {
+    expect(resolvePostgresAssignmentDeliveryStatusAuthority("delivered")).toBe("delivered");
+  });
+
+  it("fails closed instead of falling back to JSON assignment delivery status", () => {
+    expect(() =>
+      resolvePostgresAssignmentDeliveryStatusAuthority("sent_from_json")
+    ).toThrow("PostgreSQL enterprise assignment delivery status authority is required");
+  });
+});
+
+describe("resolvePostgresSeatStatusAuthority", () => {
+  it("uses PostgreSQL staff user status authority values", () => {
+    expect(resolvePostgresSeatStatusAuthority("active")).toBe("active");
+  });
+
+  it("fails closed instead of falling back to JSON staff user status", () => {
+    expect(() =>
+      resolvePostgresSeatStatusAuthority("enabled_from_json")
+    ).toThrow("PostgreSQL enterprise staff user status authority is required");
+  });
+});
+
+describe("resolvePostgresStudentAccountStatusAuthority", () => {
+  it("uses PostgreSQL student account status authority values", () => {
+    expect(resolvePostgresStudentAccountStatusAuthority("suspended")).toBe("suspended");
+  });
+
+  it("fails closed instead of falling back to JSON student account status", () => {
+    expect(() =>
+      resolvePostgresStudentAccountStatusAuthority("archived_from_json")
+    ).toThrow("PostgreSQL enterprise student account status authority is required");
+  });
+});
+
+describe("PostgreSQL assignment hydration source authority", () => {
+  it("does not use JSON resource content payloads over PostgreSQL resource authority", () => {
+    const source = readFileSync(
+      new URL("./enterprisePostgresReadModels.ts", import.meta.url),
+      "utf8"
+    );
+
+    expect(source).not.toContain("subject: stringFrom(content.subject, row.subject)");
+    expect(source).not.toContain("resourceType: stringFrom(content.resourceType, row.resource_type)");
+    expect(source).not.toContain("createdAt: stringFrom(content.createdAt, isoFrom(row.created_at))");
+    expect(source).not.toContain("resourceType: stringFrom(input.resourceType, row.resource_type)");
+    expect(source).not.toContain("subject: stringFrom(input.subject, row.subject)");
+    expect(source).not.toContain("id: row.external_key ?? stringFrom(content.id, row.id)");
+    expect(source).toContain("const resourceSubjectAuthority = resolvePostgresResourceSubjectAuthority(row.subject)");
+    expect(source).toContain("const resourceTypeAuthority = resolvePostgresResourceTypeAuthority(row.resource_type)");
+    expect(source).toContain("id: row.external_key ?? row.id");
+    expect(source).toContain("title: resourceTitleAuthority");
+    expect(source).toContain("gradeLevel: resourceGradeLevelAuthority");
+    expect(source).toContain("subject: resourceSubjectAuthority");
+    expect(source).toContain("resourceType: resourceTypeAuthority");
+    expect(source).toContain("createdAt: resourceCreatedAtAuthority");
+  });
+
+  it("does not spread JSON assignment fallback payloads into PostgreSQL assignment hydration", () => {
+    const source = readFileSync(
+      new URL("./enterprisePostgresReadModels.ts", import.meta.url),
+      "utf8"
+    );
+
+    expect(source).not.toContain("...baseAssignment");
+    expect(source).not.toContain("...legacyAssignment");
+    expect(source).not.toContain("const legacyAssignment =");
+    expect(source).toContain("title: resolvePostgresTextAuthority(row.title, \"assignment title\")");
+    expect(source).toContain("status: resolvePostgresAssignmentStatusAuthority(row.status)");
+    expect(source).toContain(
+      "deliveryStatus: resolvePostgresAssignmentDeliveryStatusAuthority(row.delivery_status)"
+    );
+  });
+});
+
+describe("PostgreSQL roster hydration source authority", () => {
+  it("does not use JSON teacher/student fallback payloads in PostgreSQL roster hydration", () => {
+    const source = readFileSync(
+      new URL("./enterprisePostgresReadModels.ts", import.meta.url),
+      "utf8"
+    );
+
+    expect(source).not.toContain("baseTeacher");
+    expect(source).not.toContain("baseStudent");
+    expect(source).not.toContain("const baseTeachers =");
+    expect(source).not.toContain("const baseStudents =");
+    expect(source).not.toContain("row.email ?? metadata.originalEmail");
+    expect(source).toContain(
+      "COALESCE(users.email::text, duplicate_email_owner.email::text) AS email"
+    );
+    expect(source).toContain("duplicate_email_owner.external_key = NULLIF(btrim(users.metadata->>'duplicateEmailOwnerId'), '')");
+    expect(source).toContain("email: resolvePostgresTextAuthority(row.email, \"staff user email\")");
+    expect(source).toContain("resolvePostgresSeatStatusAuthority(row.status)");
+    expect(source).toContain("resolvePostgresStudentAccountStatusAuthority(row.status)");
+    expect(source).toContain("gradeLevel: resolvePostgresTextAuthority(metadata.gradeLevel");
+    expect(source).toContain("classroomId: resolvePostgresTextAuthority(metadata.classroomId");
+    expect(source).toContain("users.metadata, users.deprovisioned_at");
+  });
+});
+
+describe("PostgreSQL session hydration source authority", () => {
+  it("does not use JSON session metadata fallback payloads in PostgreSQL session hydration", () => {
+    const source = readFileSync(
+      new URL("./enterprisePostgresReadModels.ts", import.meta.url),
+      "utf8"
+    );
+
+    expect(source).not.toContain("userId: row.user_external_key ?? \"\"");
+    expect(source).not.toContain("userName: row.user_name ?? stringFrom(metadata.userName, \"Unknown user\")");
+    expect(source).not.toContain("userEmail: row.user_email ?? optionalString(metadata.userEmail)");
+    expect(source).not.toContain("const legacyId = optionalString(metadata.legacyId) ?? row.id");
+    expect(source).not.toContain("sessionId: legacyId");
+    expect(source).toContain("sessions.external_key");
+    expect(source).toContain("const sessionExternalKeyAuthority = resolvePostgresTextAuthority(");
+    expect(source).toContain("id: sessionExternalKeyAuthority");
+    expect(source).toContain("sessionId: sessionExternalKeyAuthority");
+    expect(source).toContain("users.id::text AS user_id");
+    expect(source).toContain(
+      "GROUP BY sessions.id, sessions.external_key, users.id, users.external_key, users.email, users.name"
+    );
+    expect(source).toContain("const sessionUserIdAuthority = resolvePostgresSessionUserIdAuthority(row)");
+    expect(source).toContain("userId: sessionUserIdAuthority");
+    expect(source).toContain("userName: resolvePostgresTextAuthority(row.user_name, \"session user name\")");
+    expect(source).toContain("userEmail: optionalString(row.user_email)");
+  });
+});
+
+describe("PostgreSQL invitation hydration source authority", () => {
+  it("does not use JSON invitation metadata fallback payloads in PostgreSQL invitation hydration", () => {
+    const source = readFileSync(
+      new URL("./enterprisePostgresReadModels.ts", import.meta.url),
+      "utf8"
+    );
+
+    expect(source).not.toContain("invitedById: row.invited_by_external_key ?? \"\"");
+    expect(source).not.toContain(
+      "invitedByName: stringFrom(metadata.invitedByName, \"Unknown user\")"
+    );
+    expect(source).toContain("invited_by.id::text AS invited_by_user_id");
+    expect(source).toContain("invited_by.name AS invited_by_name");
+    expect(source).toContain(
+      "const invitationInviterAuthority = resolvePostgresInvitationInviterAuthority(row)"
+    );
+    expect(source).toContain("invitedById: invitationInviterAuthority.id");
+    expect(source).toContain("invitedByName: invitationInviterAuthority.name");
+  });
+});
+
+describe("PostgreSQL classroom hydration source authority", () => {
+  it("does not use empty teacher fallback payloads in PostgreSQL classroom hydration", () => {
+    const source = readFileSync(
+      new URL("./enterprisePostgresReadModels.ts", import.meta.url),
+      "utf8"
+    );
+
+    expect(source).not.toContain("teacherId: row.teacher_external_key ?? \"\"");
+    expect(source).toContain("teachers.id::text AS teacher_user_id");
+    expect(source).toContain(
+      "const classroomTeacherAuthority = resolvePostgresClassroomTeacherAuthority(row)"
+    );
+    expect(source).toContain("teacherId: classroomTeacherAuthority");
+  });
+});
+
+describe("PostgreSQL access-review hydration source authority", () => {
+  it("does not use empty reviewer fallback payloads in PostgreSQL access-review hydration", () => {
+    const source = readFileSync(
+      new URL("./enterprisePostgresReadModels.ts", import.meta.url),
+      "utf8"
+    );
+
+    expect(source).not.toContain("reviewerId: row.reviewer_external_key ?? \"\"");
+    expect(source).toContain("reviewers.id::text AS reviewer_user_id");
+    expect(source).toContain(
+      "const accessReviewReviewerAuthority = resolvePostgresAccessReviewReviewerAuthority(row)"
+    );
+    expect(source).toContain("reviewerId: accessReviewReviewerAuthority");
+  });
+});
+
+describe("PostgreSQL audit-log hydration source authority", () => {
+  it("does not use audit metadata actor fallback payloads in PostgreSQL audit hydration", () => {
+    const source = readFileSync(
+      new URL("./enterprisePostgresReadModels.ts", import.meta.url),
+      "utf8"
+    );
+
+    expect(source).not.toContain(
+      "actorId: row.actor_external_key ?? optionalString(metadata.legacyActorId) ?? \"system\""
+    );
+    expect(source).not.toContain("actorName: row.actor_name ?? \"System\"");
+    expect(source).not.toContain("id: optionalString(metadata.legacyId) ?? row.id");
+    expect(source).not.toContain("function maybeLegacyAuditEntry");
+    expect(source).not.toContain("metadata.legacyAuditEntry");
+    expect(source).not.toContain("return legacyAuditEntry");
+    expect(source).not.toContain("WHERE audit.tenant_id = $1 OR audit.tenant_id IS NULL");
+    expect(source).toContain("audit.external_key");
+    expect(source).toContain("id: row.external_key ?? row.id");
+    expect(source).toContain("WHERE audit.tenant_id = $1");
+    expect(source).toContain("audit.actor_user_id::text AS actor_user_id");
+    expect(source).toContain("const auditActorAuthority = resolvePostgresAuditActorAuthority(row)");
+    expect(source).toContain("actorId: auditActorAuthority.id");
+    expect(source).toContain("actorName: auditActorAuthority.name");
+  });
+});
+
+describe("PostgreSQL submission hydration source authority", () => {
+  it("does not use placeholder or feedback fallback names in PostgreSQL submission hydration", () => {
+    const source = readFileSync(
+      new URL("./enterprisePostgresReadModels.ts", import.meta.url),
+      "utf8"
+    );
+
+    expect(source).not.toContain("studentName: row.student_name ?? \"Unknown student\"");
+    expect(source).not.toContain("optionalString(feedback.reviewedByName)");
+    expect(source).toContain("const studentNameAuthority = resolvePostgresTextAuthority(");
+    expect(source).toContain(
+      "const reviewerNameAuthority = resolvePostgresConditionalTextAuthority("
+    );
+    expect(source).toContain(
+      "WHERE submissions.tenant_id = $1 AND submissions.deleted_at IS NULL"
+    );
+    expect(source).toContain("studentName: studentNameAuthority");
+    expect(source).toContain("reviewedByName: reviewerNameAuthority");
+  });
+});
+
+describe("PostgreSQL tenant and root-user hydration source authority", () => {
+  it("does not use JSON tenant/root-user fallback payloads in PostgreSQL hydration", () => {
+    const source = readFileSync(
+      new URL("./enterprisePostgresReadModels.ts", import.meta.url),
+      "utf8"
+    );
+
+    expect(source).not.toContain("...base.tenant");
+    expect(source).not.toContain("base.tenant.");
+    expect(source).not.toContain("base.email");
+    expect(source).not.toContain("base.mode");
+    expect(source).not.toContain("objectSetting(");
+    expect(source).not.toContain("baseSnapshot.branding");
+    expect(source).not.toContain("baseSnapshot.exportPolicy");
+    expect(source).not.toContain("baseSnapshot.launchOperationsPolicy");
+    expect(source).not.toContain("baseSnapshot.securityPolicy");
+    expect(source).not.toContain("baseSnapshot.sso");
+    expect(source).toContain("tenant: mapTenant(tenantRow)");
+    expect(source).toContain("email: resolvePostgresTextAuthority(row.email, \"root user email\")");
+    expect(source).toContain("mode: resolvePostgresWorkspaceModeAuthority(metadata.mode)");
+    expect(source).toContain("plan: resolvePostgresTenantPlanAuthority(row.plan)");
+    expect(source).toContain("status: resolvePostgresTenantStatusAuthority(row.status)");
+    expect(source).toContain(
+      "billingStatus: resolvePostgresBillingStatusAuthority(row.billing_status)"
+    );
+    expect(source).toContain(
+      "seatLimit: resolvePostgresRequiredNumberAuthority(settings.seatLimit"
+    );
+    expect(source).toContain(
+      "renewalAt: resolvePostgresTimestampAuthority("
+    );
+    expect(source).toContain(
+      "branding: resolvePostgresObjectSettingAuthority<EnterpriseSnapshot[\"branding\"]>"
+    );
+    expect(source).toContain(
+      "exportPolicy: resolvePostgresObjectSettingAuthority<EnterpriseSnapshot[\"exportPolicy\"]>"
+    );
+    expect(source).toContain(
+      "securityPolicy: resolvePostgresObjectSettingAuthority<EnterpriseSnapshot[\"securityPolicy\"]>"
+    );
+    expect(source).toContain(
+      "sso: resolvePostgresObjectSettingAuthority<EnterpriseSnapshot[\"sso\"]>"
+    );
+  });
+});
+
+describe("PostgreSQL integration hydration source authority", () => {
+  it("does not use JSON integration fallback payloads in PostgreSQL integration hydration", () => {
+    const source = readFileSync(
+      new URL("./enterprisePostgresReadModels.ts", import.meta.url),
+      "utf8"
+    );
+
+    expect(source).not.toContain("baseIntegration");
+    expect(source).not.toContain("baseIntegrations");
+    expect(source).not.toContain("...config");
+    expect(source).toContain("function mapIntegration(row: IntegrationRow): LmsIntegration");
+    expect(source).toContain("const status = resolvePostgresIntegrationStatusAuthority(row.status)");
+    expect(source).toContain("resolvePostgresLmsIntegrationNameAuthority(config.name)");
+    expect(source).toContain(
+      "WHERE tenant_id = $1 AND integration_type = 'lms' AND deleted_at IS NULL"
+    );
+    expect(source).toContain("integrations: integrationRows.map(mapIntegration)");
+    expect(source).toContain(
+      "PostgreSQL enterprise integration status authority conflicts with config for snapshot hydration."
+    );
+  });
+});
+
+describe("PostgreSQL governance hydration source authority", () => {
+  it("does not use JSON AI-safety/policy fallback payloads in PostgreSQL governance hydration", () => {
+    const source = readFileSync(
+      new URL("./enterprisePostgresReadModels.ts", import.meta.url),
+      "utf8"
+    );
+
+    expect(source).not.toContain("baseEvaluation");
+    expect(source).not.toContain("baseDecision");
+    expect(source).not.toContain("baseAiSafetyEvaluations");
+    expect(source).not.toContain("basePolicyDecisions");
+    expect(source).not.toContain("...output");
+    expect(source).not.toContain("...legacyDecision");
+    expect(source).not.toContain(
+      "row.external_key ?? metadata.aiSafetyEvaluationId ?? row.external_request_id ?? row.id"
+    );
+    expect(source).not.toContain("optionalString(row.requested_by_external_key) ??");
+    expect(source).not.toContain("optionalString(output.generatedById)");
+    expect(source).not.toContain("optionalString(output.generatedByName)");
+    expect(source).not.toContain("output.resourceId ?? metadata.resourceId");
+    expect(source).not.toContain("output.resourceTitle ?? metadata.resourceTitle");
+    expect(source).not.toContain("row.external_key ?? context.legacyId ?? legacyDecision.id ?? row.id");
+    expect(source).not.toContain("const legacyDecision = asRecord(context.legacyDecision)");
+    expect(source).not.toContain("optionalString(legacyDecision.requestId)");
+    expect(source).not.toContain("row.actor_external_key ?? legacyDecision.actorId");
+    expect(source).not.toContain("row.actor_name ?? context.actorName ?? legacyDecision.actorName");
+    expect(source).not.toContain("context.entityType ?? legacyDecision.entityType");
+    expect(source).not.toContain("optionalString(legacyDecision.entityId)");
+    expect(source).toContain("mapAiSafetyEvaluation(row, tenantRow.external_key)");
+    expect(source).toContain("mapPolicyDecision(row, tenantRow.external_key)");
+    expect(source).toContain("jobs.requested_by_user_id::text AS requested_by_user_id");
+    expect(source).toContain("const requesterAuthority = resolvePostgresAiSafetyRequesterAuthority(row)");
+    expect(source).toContain("generatedById: requesterAuthority.id");
+    expect(source).toContain("generatedByName: requesterAuthority.name");
+    expect(source).toContain("resourceId: resolvePostgresReferenceAuthority(");
+    expect(source).toContain("output.resourceId,");
+    expect(source).toContain("resourceTitle: resolvePostgresTextAuthority(");
+    expect(source).toContain("output.resourceTitle,");
+    expect(source).toContain("status: resolvePostgresAiSafetyStatusAuthority(output.status)");
+    expect(source).toContain("flags: resolvePostgresAiSafetyFlagsAuthority(output.flags)");
+    expect(source).toContain("action: resolvePostgresPolicyActionAuthority(row.action)");
+    expect(source).toContain("decisions.actor_user_id::text AS actor_user_id");
+    expect(source).toContain(
+      "const policyDecisionActorAuthority = resolvePostgresPolicyDecisionActorAuthority(row)"
+    );
+    expect(source).toContain("id: resolvePostgresReferenceAuthority(");
+    expect(source).toContain("row.external_key ?? row.id");
+    expect(source).toContain("actorId: policyDecisionActorAuthority.id");
+    expect(source).toContain("actorName: policyDecisionActorAuthority.name");
+    expect(source).toContain("requestId: optionalString(context.requestId)");
+    expect(source).toContain("entityType: resolvePostgresPolicyEntityTypeAuthority(context.entityType)");
+    expect(source).toContain("entityId: optionalString(context.entityId)");
+    expect(source).toContain("effect,");
+    expect(source).toContain("allowed,");
+    expect(source).toContain("requiresApproval,");
+    expect(source).toContain("reasons: resolvePostgresStringArrayAuthority(");
+  });
+
+  it("does not use JSON compliance-policy fallback payloads in PostgreSQL governance hydration", () => {
+    const source = readFileSync(
+      new URL("./enterprisePostgresReadModels.ts", import.meta.url),
+      "utf8"
+    );
+
+    expect(source).not.toContain("baseSnapshot.compliancePolicies");
+    expect(source).not.toContain("fallbackPolicies: baseSnapshot");
+    expect(source).toContain(
+      "const operationalCompliancePolicies = resolvePostgresCompliancePoliciesAuthority("
+    );
+    expect(source).toContain("fallbackPolicies: []");
+    expect(source).toContain("policies: operationalCompliancePolicies");
+  });
+
+  it("does not use JSON operational singleton fallback payloads in PostgreSQL hydration", () => {
+    const source = readFileSync(
+      new URL("./enterprisePostgresReadModels.ts", import.meta.url),
+      "utf8"
+    );
+
+    expect(source).not.toContain("baseSnapshot.analytics");
+    expect(source).not.toContain("baseSnapshot.customerSuccessPlan");
+    expect(source).not.toContain("baseSnapshot.implementationSummary");
+    expect(source).not.toContain("baseSnapshot.launchReadiness");
+    expect(source).not.toContain("baseSnapshot.planUsage");
+    expect(source).not.toContain("baseSnapshot.tenantHealth");
+    expect(source).toContain(
+      "analytics: resolvePostgresOperationalSingletonAuthority<EnterpriseSnapshot[\"analytics\"]>"
+    );
+    expect(source).toContain(
+      "customerSuccessPlan:"
+    );
+    expect(source).toContain(
+      "resolvePostgresOperationalSingletonAuthority<EnterpriseSnapshot[\"customerSuccessPlan\"]>"
+    );
+    expect(source).toContain(
+      "resolvePostgresOperationalSingletonAuthority<EnterpriseSnapshot[\"tenantHealth\"]>"
+    );
+  });
+
+  it("does not spread the JSON base snapshot into PostgreSQL hydration", () => {
+    const source = readFileSync(
+      new URL("./enterprisePostgresReadModels.ts", import.meta.url),
+      "utf8"
+    );
+
+    expect(source).not.toContain("...baseSnapshot");
+    expect(source).not.toContain("...operationalSnapshotPatch");
+    expect(source).not.toContain("baseSnapshot.rolePermissions");
+    expect(source).toContain(
+      "const operationalCollections = resolvePostgresOperationalCollectionAuthorities("
+    );
+    expect(source).toContain("...operationalCollections");
+    expect(source).toContain(
+      "rolePermissions: resolvePostgresRolePermissionsAuthority("
+    );
+  });
+});
+
+describe("resolvePostgresConditionalTextAuthority", () => {
+  it("uses PostgreSQL submission text authority values", () => {
+    expect(
+      resolvePostgresConditionalTextAuthority(
+        { responseText: " submitted answer " },
+        "responseText",
+        "submission response text",
+        true
+      )
+    ).toBe("submitted answer");
+  });
+
+  it("does not fall back to JSON submission response text when not required", () => {
+    expect(
+      resolvePostgresConditionalTextAuthority(
+        {},
+        "responseText",
+        "submission response text",
+        false
+      )
+    ).toBeUndefined();
+  });
+
+  it("fails closed instead of falling back to JSON submission response text", () => {
+    expect(() =>
+      resolvePostgresConditionalTextAuthority(
+        {},
+        "responseText",
+        "submission response text",
+        true
+      )
+    ).toThrow("PostgreSQL enterprise submission response text authority is required");
+  });
+
+  it("fails closed instead of falling back to JSON returned-submission feedback text", () => {
+    expect(() =>
+      resolvePostgresConditionalTextAuthority(
+        {},
+        "feedback",
+        "submission feedback text",
+        true
+      )
+    ).toThrow("PostgreSQL enterprise submission feedback text authority is required");
+  });
+
+  it("fails closed instead of falling back to placeholder submission student names", () => {
+    expect(() =>
+      resolvePostgresTextAuthority(null, "submission student name")
+    ).toThrow("PostgreSQL enterprise submission student name authority is required");
+  });
+
+  it("fails closed instead of falling back to feedback reviewer names", () => {
+    expect(() =>
+      resolvePostgresConditionalTextAuthority(
+        {},
+        "reviewedByName",
+        "submission reviewer name",
+        true
+      )
+    ).toThrow("PostgreSQL enterprise submission reviewer name authority is required");
+  });
+});
+
+describe("resolvePostgresConditionalTimestampAuthority", () => {
+  it("uses PostgreSQL submission timestamp authority values", () => {
+    expect(
+      resolvePostgresConditionalTimestampAuthority(
+        "2026-06-19T10:15:00.000Z",
+        "submission submitted-at",
+        true
+      )
+    ).toBe("2026-06-19T10:15:00.000Z");
+  });
+
+  it("does not fall back to JSON submission reviewed-at when not required", () => {
+    expect(
+      resolvePostgresConditionalTimestampAuthority(
+        undefined,
+        "submission reviewed-at",
+        false
+      )
+    ).toBeUndefined();
+  });
+
+  it("fails closed instead of falling back to JSON submission submitted-at", () => {
+    expect(() =>
+      resolvePostgresConditionalTimestampAuthority(
+        null,
+        "submission submitted-at",
+        true
+      )
+    ).toThrow("PostgreSQL enterprise submission submitted-at timestamp authority is required");
+  });
+});
+
+describe("resolvePostgresConditionalNumberAuthority", () => {
+  it("uses PostgreSQL submission numeric authority values", () => {
+    expect(
+      resolvePostgresConditionalNumberAuthority(
+        { score: "8.5" },
+        "score",
+        "submission score",
+        true
+      )
+    ).toBe(8.5);
+  });
+
+  it("does not fall back to JSON submission score when not required", () => {
+    expect(
+      resolvePostgresConditionalNumberAuthority(
+        {},
+        "score",
+        "submission score",
+        false
+      )
+    ).toBeUndefined();
+  });
+
+  it("fails closed instead of falling back to JSON submission score", () => {
+    expect(() =>
+      resolvePostgresConditionalNumberAuthority(
+        {},
+        "score",
+        "submission score",
+        true
+      )
+    ).toThrow("PostgreSQL enterprise submission score authority is required");
+  });
+
+  it("fails closed instead of falling back to JSON submission max score", () => {
+    expect(() =>
+      resolvePostgresConditionalNumberAuthority(
+        { maxScore: 0 },
+        "maxScore",
+        "submission max score",
+        true,
+        { positive: true }
+      )
+    ).toThrow("PostgreSQL enterprise submission max score authority is required");
+  });
+});
+
+describe("resolvePostgresConditionalReferenceAuthority", () => {
+  it("allows optional PostgreSQL references to remain absent when not required", () => {
+    expect(
+      resolvePostgresConditionalReferenceAuthority(undefined, "submission reviewer", false)
+    ).toBeUndefined();
+  });
+
+  it("uses PostgreSQL reviewer authority when present", () => {
+    expect(
+      resolvePostgresConditionalReferenceAuthority(
+        " teacher_postgres_reviewer ",
+        "submission reviewer",
+        true
+      )
+    ).toBe("teacher_postgres_reviewer");
+  });
+
+  it("uses PostgreSQL optional assignment organization-unit authority when present", () => {
+    expect(
+      resolvePostgresConditionalReferenceAuthority(
+        " org_postgres_authority ",
+        "assignment organization unit",
+        false
+      )
+    ).toBe("org_postgres_authority");
+  });
+
+  it("fails closed instead of falling back to JSON assignment organization-unit identity", () => {
+    expect(() =>
+      resolvePostgresConditionalReferenceAuthority(undefined, "assignment organization unit", true)
+    ).toThrow("PostgreSQL enterprise assignment organization unit authority is required");
+  });
+
+  it("fails closed instead of falling back to JSON submission reviewer identity", () => {
+    expect(() =>
+      resolvePostgresConditionalReferenceAuthority(undefined, "submission reviewer", true)
+    ).toThrow("PostgreSQL enterprise submission reviewer authority is required");
+  });
+});
+
+describe("resolvePostgresEntityAuthority", () => {
+  it("uses the PostgreSQL entity authority value", () => {
+    const resource = { id: "resource_postgres_authority" };
+
+    expect(resolvePostgresEntityAuthority(resource, "assignment resource")).toBe(resource);
+  });
+
+  it("fails closed instead of falling back to JSON assignment resource content", () => {
+    expect(() =>
+      resolvePostgresEntityAuthority(undefined, "assignment resource")
+    ).toThrow("PostgreSQL enterprise assignment resource authority is required");
+  });
+
+  it("fails closed instead of falling back to JSON template resource content", () => {
+    expect(() =>
+      resolvePostgresEntityAuthority(undefined, "template resource")
+    ).toThrow("PostgreSQL enterprise template resource authority is required");
+  });
+});
+
+describe("resolvePostgresTimestampAuthority", () => {
+  it("uses PostgreSQL timestamp authority values", () => {
+    expect(
+      resolvePostgresTimestampAuthority(
+        new Date("2026-06-19T09:30:00.000Z"),
+        "assignment due date"
+      )
+    ).toBe("2026-06-19T09:30:00.000Z");
+  });
+
+  it("fails closed instead of falling back to JSON assignment due date", () => {
+    expect(() =>
+      resolvePostgresTimestampAuthority(null, "assignment due date")
+    ).toThrow("PostgreSQL enterprise assignment due date authority is required");
+  });
+});
+
+describe("resolvePostgresAssignmentResourceType", () => {
+  it("uses PostgreSQL assignment resource type authority", () => {
+    const resource = {
+      input: {
+        resourceType: "quiz"
+      }
+    } as Pick<GeneratedResource, "input">;
+
+    expect(resolvePostgresAssignmentResourceType(resource)).toBe("quiz");
+  });
+
+  it("fails closed instead of falling back to JSON assignment resource type", () => {
+    const resource = {
+      input: {
+        resourceType: "not_a_real_resource_type"
+      }
+    } as unknown as Pick<GeneratedResource, "input">;
+
+    expect(() => resolvePostgresAssignmentResourceType(resource)).toThrow(
+      "PostgreSQL enterprise assignment resource type authority is required"
+    );
+  });
+});
+
+describe("PostgreSQL generated resource authority helpers", () => {
+  it("uses PostgreSQL resource type and subject authority values", () => {
+    expect(resolvePostgresResourceTypeAuthority("quiz")).toBe("quiz");
+    expect(resolvePostgresResourceSubjectAuthority("science")).toBe("science");
+  });
+
+  it("fails closed instead of falling back to JSON resource content type", () => {
+    expect(() =>
+      resolvePostgresResourceTypeAuthority("legacy_resource_type_from_json")
+    ).toThrow("PostgreSQL enterprise resource type authority is required");
+  });
+
+  it("fails closed instead of falling back to JSON resource content subject", () => {
+    expect(() =>
+      resolvePostgresResourceSubjectAuthority("legacy_subject_from_json")
+    ).toThrow("PostgreSQL enterprise resource subject authority is required");
   });
 });

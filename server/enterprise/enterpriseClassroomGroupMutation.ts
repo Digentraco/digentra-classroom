@@ -8,7 +8,12 @@ import type {
   TeacherSeat
 } from "../../src/features/enterprise/types";
 import { EnterpriseRepositoryError } from "./enterpriseErrors";
+import {
+  isEnterpriseProductionRuntime,
+  shouldUsePostgresEnterpriseState
+} from "./enterpriseRuntimeBackend";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
+import { validateCreateClassroomInput } from "./enterpriseTenantAdminValidation";
 
 export interface ClassroomGroupMutationActor {
   id: string;
@@ -28,6 +33,10 @@ export interface ClassroomGroupCreationWorkflowDependencies<
     metadata?: AuditLogEntry["metadata"]
   ) => AuditLogEntry;
   loadState: () => Promise<EnterpriseStateFile>;
+  persistClassroomGroupCreationToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
   resolveOrganizationUnitId: (
     snapshot: EnterpriseSnapshot,
     organizationUnitId?: string
@@ -83,6 +92,31 @@ export function classroomCreatedAuditMetadata(input: {
   };
 }
 
+function shouldUsePostgresAuthoritativeClassroomGroupPersistence(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+function assertClassroomGroupPersistenceAuthority(input: {
+  baseSnapshot?: EnterpriseSnapshot;
+  persistClassroomGroupCreationToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
+}): boolean {
+  if (!shouldUsePostgresAuthoritativeClassroomGroupPersistence()) {
+    return false;
+  }
+
+  if (!input.baseSnapshot || !input.persistClassroomGroupCreationToPostgres) {
+    throw new EnterpriseRepositoryError(
+      503,
+      "PostgreSQL-authoritative classroom group creation requires a PostgreSQL-backed base snapshot and persistence dependency."
+    );
+  }
+
+  return true;
+}
+
 export async function runClassroomGroupCreationWorkflow<
   Actor extends ClassroomGroupMutationActor
 >(input: {
@@ -91,15 +125,73 @@ export async function runClassroomGroupCreationWorkflow<
   dependencies: ClassroomGroupCreationWorkflowDependencies<Actor>;
   request: CreateClassroomInput;
 }): Promise<EnterpriseSnapshot> {
-  const currentState = await input.dependencies.loadState();
-  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
-  const teacher = findTeacherSeatOrThrow(baselineSnapshot, input.request.teacherId);
+  const request = validateCreateClassroomInput(input.request);
+  const usePostgresAuthoritativePersistence = assertClassroomGroupPersistenceAuthority({
+    baseSnapshot: input.baseSnapshot,
+    persistClassroomGroupCreationToPostgres:
+      input.dependencies.persistClassroomGroupCreationToPostgres
+  });
+  const currentState = usePostgresAuthoritativePersistence
+    ? undefined
+    : await input.dependencies.loadState();
+  const baselineSnapshot = input.baseSnapshot ?? currentState!.snapshot;
+  const teacher = findTeacherSeatOrThrow(baselineSnapshot, request.teacherId);
 
-  input.dependencies.assertTenantScoped(input.actor, teacher.tenantId);
+  input.dependencies.assertTenantScoped(
+    input.actor,
+    teacher.tenantId ?? baselineSnapshot.tenant.id
+  );
   input.dependencies.resolveOrganizationUnitId(
     baselineSnapshot,
-    input.request.organizationUnitId || teacher.organizationUnitId
+    request.organizationUnitId || teacher.organizationUnitId
   );
+
+  if (usePostgresAuthoritativePersistence) {
+    const organizationUnitId = input.dependencies.resolveOrganizationUnitId(
+      baselineSnapshot,
+      request.organizationUnitId || teacher.organizationUnitId
+    );
+    const classroom = buildClassroomGroup({
+      id: input.dependencies.classroomGroupIdFactory?.() ?? defaultClassroomGroupId(),
+      organizationUnitId,
+      request,
+      tenantId: input.actor.tenantId
+    });
+    const auditLog = [
+      input.dependencies.createAuditLogEntry(
+        input.actor,
+        "classroom.created",
+        "classroom",
+        classroom.id,
+        classroomCreatedAuditMetadata({
+          classroom,
+          organizationUnitId
+        })
+      )
+    ];
+    const persistedSnapshot =
+      await input.dependencies.persistClassroomGroupCreationToPostgres!({
+        auditLog,
+        snapshot: {
+          ...baselineSnapshot,
+          classrooms: [classroom, ...baselineSnapshot.classrooms]
+        }
+      });
+    const persistedClassroom = persistedSnapshot.classrooms.find(
+      (item) => item.id === classroom.id
+    );
+
+    if (!persistedClassroom) {
+      throw new EnterpriseRepositoryError(500, "Classroom group was not persisted.");
+    }
+
+    input.dependencies.assertTenantScoped(
+      input.actor,
+      persistedClassroom.tenantId ?? persistedSnapshot.tenant.id
+    );
+
+    return persistedSnapshot;
+  }
 
   const state = await input.dependencies.updateState((stateToUpdate) => {
     const liveSnapshot = input.baseSnapshot
@@ -113,19 +205,22 @@ export async function runClassroomGroupCreationWorkflow<
       : stateToUpdate.snapshot;
     const liveTeacher = findTeacherSeatOrThrow(
       liveSnapshot,
-      input.request.teacherId
+      request.teacherId
     );
 
-    input.dependencies.assertTenantScoped(input.actor, liveTeacher.tenantId);
+    input.dependencies.assertTenantScoped(
+      input.actor,
+      liveTeacher.tenantId ?? liveSnapshot.tenant.id
+    );
 
     const liveOrganizationUnitId = input.dependencies.resolveOrganizationUnitId(
       liveSnapshot,
-      input.request.organizationUnitId || liveTeacher.organizationUnitId
+      request.organizationUnitId || liveTeacher.organizationUnitId
     );
     const classroom = buildClassroomGroup({
       id: input.dependencies.classroomGroupIdFactory?.() ?? defaultClassroomGroupId(),
       organizationUnitId: liveOrganizationUnitId,
-      request: input.request,
+      request,
       tenantId: input.actor.tenantId
     });
 

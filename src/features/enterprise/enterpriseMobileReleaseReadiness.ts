@@ -4,7 +4,11 @@ export interface EnterpriseMobileRuntimeConfig {
   publicActorId?: string;
   publicSessionId?: string;
   publicTenantId?: string;
+  requireEnterpriseSsoJwt?: boolean;
+  requireEnterpriseSsoJwtTenantClaim?: boolean;
   requireEnterpriseSession: boolean;
+  requirePostgresEnterpriseSessionAuth?: boolean;
+  requireSignedEnterpriseSession?: boolean;
   requireTenantHeader: boolean;
 }
 
@@ -19,15 +23,23 @@ export interface EnterpriseMobileReleaseEvidenceInput {
 }
 
 export interface EnterpriseMobileReleaseReadiness {
-  authPolicy: {
-    demoSessionAllowed: boolean;
-    publicIdentityAllowed: boolean;
-    requiresEnterpriseSession: boolean;
-    requiresTenantHeader: boolean;
-  };
+	  authPolicy: {
+	    demoSessionAllowed: boolean;
+	    publicIdentityAllowed: boolean;
+	    requiresEnterpriseSsoJwt: boolean;
+	    requiresEnterpriseSsoJwtTenantClaim: boolean;
+	    requiresPostgresEnterpriseSessionAuth: boolean;
+	    requiresEnterpriseSession: boolean;
+	    requiresSignedEnterpriseSession: boolean;
+	    requiresTenantHeader: boolean;
+	  };
   networkPolicy: {
     apiBaseUrl: string;
+    androidCleartextTrafficAllowed: boolean;
+    atsExceptionDomainsAllowed: boolean;
     httpsRequired: boolean;
+    iosArbitraryLoadsAllowed: boolean;
+    iosLocalNetworkingAllowed: boolean;
     localOriginRejected: boolean;
     safeFailureStates: string[];
   };
@@ -44,15 +56,21 @@ export interface EnterpriseMobileReleaseReadiness {
     androidVersionCode: number;
     buildProfile: string;
     channel: string;
-    iosBuildNumber: string;
-    iosBundleIdentifier: string;
-    requiredEvidence: string[];
-    runtimeVersionPolicy: string;
-  };
+	  iosBuildNumber: string;
+	  iosBundleIdentifier: string;
+	  machineReadableManifestRequired: boolean;
+	  requiredEvidence: string[];
+	  runtimeVersionPolicy: string;
+	  storeReleaseEvidenceSchema: string;
+	};
   storagePolicy: {
     asyncStorageAllowedForSensitiveData: boolean;
+    browserPersistentTokenStorageAllowed: boolean;
     forbiddenClientStorageKeys: string[];
     nativeSecureStorageRequiredBeforeOfflineSensitiveData: boolean;
+    nativeSecureStoreRequiredForSessionSecrets: boolean;
+    secureStoreAndroidBackupExcluded: boolean;
+    secureStorePluginRequired: boolean;
     sensitiveOfflineStorageAllowed: boolean;
   };
   violations: string[];
@@ -65,7 +83,8 @@ const forbiddenClientStorageKeys = [
   "DATABASE_RESTORE_URL",
   "FAL_KEY",
   "OPENAI_API_KEY",
-  "EXPO_PUBLIC_ENTERPRISE_SESSION_ID"
+  "EXPO_PUBLIC_ENTERPRISE_SESSION_ID",
+  "digentra.enterprise.sessionToken"
 ];
 
 const safeFailureStates = [
@@ -91,9 +110,12 @@ const requiredStoreEvidence = [
   "privacy manifest review",
   "signed artifact checksum",
   "rollback target",
+  "network transport policy review",
+  "native secure session storage review",
   "high-risk session recovery runbook",
   "policy exception expiry review evidence"
 ];
+const storeReleaseEvidenceSchema = "digentra-mobile-store-release-evidence-v1";
 
 const highRiskRecoveryStates = [
   "expired_enterprise_session_rejected",
@@ -155,6 +177,22 @@ export function buildEnterpriseMobileReleaseReadiness(
     violations.push("enterprise_session_required_flag_must_be_true");
   }
 
+  if (!runtime.requireSignedEnterpriseSession) {
+    violations.push("signed_enterprise_session_required_flag_must_be_true");
+  }
+
+  if (!runtime.requirePostgresEnterpriseSessionAuth) {
+    violations.push("postgres_enterprise_session_auth_required_flag_must_be_true");
+  }
+
+  if (!runtime.requireEnterpriseSsoJwt) {
+    violations.push("enterprise_sso_jwt_required_flag_must_be_true");
+  }
+
+  if (!runtime.requireEnterpriseSsoJwtTenantClaim) {
+    violations.push("enterprise_sso_jwt_tenant_claim_required_flag_must_be_true");
+  }
+
   if (!runtime.requireTenantHeader) {
     violations.push("tenant_header_required_flag_must_be_true");
   }
@@ -173,14 +211,22 @@ export function buildEnterpriseMobileReleaseReadiness(
 
   return {
     authPolicy: {
-      demoSessionAllowed: !production,
-      publicIdentityAllowed: !production,
-      requiresEnterpriseSession: runtime.requireEnterpriseSession,
-      requiresTenantHeader: runtime.requireTenantHeader
-    },
-    networkPolicy: {
+	      demoSessionAllowed: !production,
+	      publicIdentityAllowed: !production,
+	      requiresEnterpriseSsoJwt: Boolean(runtime.requireEnterpriseSsoJwt),
+	      requiresEnterpriseSsoJwtTenantClaim: Boolean(runtime.requireEnterpriseSsoJwtTenantClaim),
+	      requiresEnterpriseSession: runtime.requireEnterpriseSession,
+	      requiresPostgresEnterpriseSessionAuth: Boolean(runtime.requirePostgresEnterpriseSessionAuth),
+	      requiresSignedEnterpriseSession: Boolean(runtime.requireSignedEnterpriseSession),
+	      requiresTenantHeader: runtime.requireTenantHeader
+	    },
+  networkPolicy: {
+      androidCleartextTrafficAllowed: false,
+      atsExceptionDomainsAllowed: false,
       apiBaseUrl: runtime.apiBaseUrl,
       httpsRequired: production,
+      iosArbitraryLoadsAllowed: false,
+      iosLocalNetworkingAllowed: false,
       localOriginRejected: production,
       safeFailureStates
     },
@@ -197,15 +243,21 @@ export function buildEnterpriseMobileReleaseReadiness(
       androidVersionCode: evidence.androidVersionCode,
       buildProfile: evidence.buildProfile,
       channel: evidence.channel,
-      iosBuildNumber: evidence.iosBuildNumber,
-      iosBundleIdentifier: evidence.iosBundleIdentifier,
-      requiredEvidence: requiredStoreEvidence,
-      runtimeVersionPolicy: evidence.runtimeVersionPolicy
-    },
+	      iosBuildNumber: evidence.iosBuildNumber,
+	      iosBundleIdentifier: evidence.iosBundleIdentifier,
+	      machineReadableManifestRequired: true,
+	      requiredEvidence: requiredStoreEvidence,
+	      runtimeVersionPolicy: evidence.runtimeVersionPolicy,
+	      storeReleaseEvidenceSchema
+	    },
     storagePolicy: {
       asyncStorageAllowedForSensitiveData: false,
+      browserPersistentTokenStorageAllowed: false,
       forbiddenClientStorageKeys,
       nativeSecureStorageRequiredBeforeOfflineSensitiveData: true,
+      nativeSecureStoreRequiredForSessionSecrets: true,
+      secureStoreAndroidBackupExcluded: true,
+      secureStorePluginRequired: true,
       sensitiveOfflineStorageAllowed: false
     },
     violations

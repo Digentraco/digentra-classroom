@@ -31,6 +31,7 @@ import {
 } from "./enterpriseApi";
 import type { EnterpriseState } from "./enterpriseStore";
 import { errorMessage } from "./enterpriseStoreActionUtils";
+import { restoreRuntimeEnterpriseSecureSessionStorage } from "./enterpriseApiRuntime";
 import {
   persistRuntimeEnterpriseTenantAccountSelection,
   restoreRuntimeEnterpriseTenantAccountSelection,
@@ -85,6 +86,7 @@ export function createEnterpriseStoreLoadActions(
       set({ isHydrating: true, error: undefined });
 
       try {
+        await restoreRuntimeEnterpriseSecureSessionStorage();
         const restoredTenantAccountSelection =
           await restoreRuntimeEnterpriseTenantAccountSelection();
         const snapshot = await fetchEnterpriseSnapshot();

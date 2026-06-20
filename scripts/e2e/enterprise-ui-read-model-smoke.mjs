@@ -224,12 +224,22 @@ async function waitForEndpointHits(responses, expectedPaths, timeoutMs = 15_000)
     await new Promise((resolve) => setTimeout(resolve, 250));
   }
 
+  const observed = responses
+    .map((response) => `${response.status} ${response.path}`)
+    .slice(-20)
+    .join(", ") || "none";
+  const failed = responses
+    .filter((response) => response.status === "failed")
+    .map((response) => `${response.path} ${response.error ?? "request_failed"}`)
+    .slice(-20)
+    .join(", ") || "none";
+
   throw new Error(
     `Expected API endpoint hits were not observed: ${expectedPaths
       .filter((expectedPath) =>
         !responses.some((response) => response.path === expectedPath && response.status < 400)
       )
-      .join(", ")}`
+      .join(", ")}\nObserved API responses: ${observed}\nFailed API requests: ${failed}`
   );
 }
 
@@ -258,6 +268,12 @@ function enterprisePathFromUrl(responseUrl) {
   return parsed.pathname;
 }
 
+function withRuntimeApiBaseUrl(pageUrl, apiBaseUrl) {
+  const parsed = new URL(pageUrl);
+  parsed.searchParams.set("apiBaseUrl", apiBaseUrl);
+  return parsed.toString();
+}
+
 async function validatePage({
   browser,
   expectedEndpoints,
@@ -279,6 +295,18 @@ async function validatePage({
         path: enterprisePathFromUrl(responseUrl),
         status: response.status(),
         url: responseUrl
+      });
+    }
+  });
+  page.on("requestfailed", (request) => {
+    const requestUrl = request.url();
+
+    if (requestUrl.includes("/api/enterprise")) {
+      responses.push({
+        error: request.failure()?.errorText,
+        path: enterprisePathFromUrl(requestUrl),
+        status: "failed",
+        url: requestUrl
       });
     }
   });
@@ -540,7 +568,11 @@ async function main() {
 
     try {
       for (const item of cases) {
-        results.push(await validatePage({ browser, ...item }));
+        results.push(await validatePage({
+          browser,
+          ...item,
+          url: withRuntimeApiBaseUrl(item.url, apiWithCors.baseUrl)
+        }));
       }
     } finally {
       await browser.close();

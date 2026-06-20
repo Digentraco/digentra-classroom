@@ -242,6 +242,47 @@ describe("enterprise template governance mutation", () => {
     });
   });
 
+  it("rejects malformed template governance input before state access", async () => {
+    const loadState = vi.fn(async () => {
+      throw new Error("loadState should not run for invalid template governance input");
+    });
+    const updateState = vi.fn(async () => {
+      throw new Error("updateState should not run for invalid template governance input");
+    });
+    const assertTenantScoped = vi.fn();
+
+    await expect(
+      runTemplateGovernanceUpdateWorkflow({
+        actor: {
+          id: "admin_unit",
+          name: "Curriculum Lead",
+          organizationUnitId: "school_unit",
+          roles: ["curriculum_lead"],
+          tenantId: "tenant_unit"
+        },
+        dependencies: {
+          ...dependencies,
+          assertTenantScoped,
+          createAuditLogEntry: () => {
+            throw new Error("audit should not run for invalid template governance input");
+          },
+          loadState,
+          updateState
+        },
+        request: {
+          governanceNote: "Unsafe\x00note",
+          governanceStatus: "globally_safe",
+          id: "template with spaces",
+          unexpectedClientField: true
+        } as never
+      })
+    ).rejects.toThrow("Enterprise template governance input is invalid");
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(assertTenantScoped).not.toHaveBeenCalled();
+  });
+
   it("updates governance from the authoritative snapshot when file state is stale", async () => {
     let state: EnterpriseStateFile = {
       auditLog: [],

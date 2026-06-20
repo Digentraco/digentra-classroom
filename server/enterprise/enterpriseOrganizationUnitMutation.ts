@@ -11,7 +11,15 @@ import { organizationPlanCapacityViolation } from "./enterpriseCapacityLimits";
 import { EnterpriseRepositoryError } from "./enterpriseErrors";
 import { normalizeOrganizationUnitInput } from "./enterpriseOrganizationUnitInput";
 import { computePlanUsage } from "./enterprisePlanUsage";
+import {
+  isEnterpriseProductionRuntime,
+  shouldUsePostgresEnterpriseState
+} from "./enterpriseRuntimeBackend";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
+import {
+  validateCreateOrganizationUnitInput,
+  validateUpdateOrganizationUnitInput
+} from "./enterpriseTenantAdminValidation";
 
 export interface OrganizationUnitMutationActor {
   id: string;
@@ -39,6 +47,10 @@ export interface OrganizationUnitMutationWorkflowDependencies<
   loadState: () => Promise<EnterpriseStateFile>;
   now?: () => string;
   organizationUnitIdFactory?: () => string;
+  persistOrganizationUnitMutationToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
   updateState: (
     mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
   ) => Promise<EnterpriseStateFile>;
@@ -119,6 +131,31 @@ export function organizationUnitUpdatedAuditMetadata(
   };
 }
 
+function shouldUsePostgresAuthoritativeOrganizationUnitPersistence(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+function assertOrganizationUnitPersistenceAuthority(input: {
+  baseSnapshot?: EnterpriseSnapshot;
+  persistOrganizationUnitMutationToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
+}): boolean {
+  if (!shouldUsePostgresAuthoritativeOrganizationUnitPersistence()) {
+    return false;
+  }
+
+  if (!input.baseSnapshot || !input.persistOrganizationUnitMutationToPostgres) {
+    throw new EnterpriseRepositoryError(
+      503,
+      "PostgreSQL-authoritative organization unit persistence requires a PostgreSQL-backed base snapshot and persistence dependency."
+    );
+  }
+
+  return true;
+}
+
 export async function runOrganizationUnitCreationWorkflow<
   Actor extends OrganizationUnitMutationActor
 >(input: {
@@ -127,14 +164,60 @@ export async function runOrganizationUnitCreationWorkflow<
   dependencies: OrganizationUnitMutationWorkflowDependencies<Actor>;
   request: CreateOrganizationUnitInput;
 }): Promise<EnterpriseSnapshot> {
+  const request = validateCreateOrganizationUnitInput(input.request);
   const now = input.dependencies.now?.() ?? new Date().toISOString();
+  const usePostgresAuthoritativePersistence = assertOrganizationUnitPersistenceAuthority({
+    baseSnapshot: input.baseSnapshot,
+    persistOrganizationUnitMutationToPostgres:
+      input.dependencies.persistOrganizationUnitMutationToPostgres
+  });
+
+  if (usePostgresAuthoritativePersistence) {
+    const snapshot = input.baseSnapshot!;
+    input.dependencies.assertTenantScoped(input.actor, snapshot.tenant.id);
+    const organizationUnit = buildOrganizationUnit({
+      id: input.dependencies.organizationUnitIdFactory?.() ?? defaultOrganizationUnitId(),
+      now,
+      request,
+      snapshot,
+      tenantId: input.actor.tenantId
+    });
+    const auditLog = [
+      input.dependencies.createAuditLogEntry(
+        input.actor,
+        "organization_unit.created",
+        "organization_unit",
+        organizationUnit.id,
+        organizationUnitCreatedAuditMetadata(organizationUnit)
+      )
+    ];
+    const persistedSnapshot =
+      await input.dependencies.persistOrganizationUnitMutationToPostgres!({
+        auditLog,
+        snapshot: {
+          ...snapshot,
+          organizationUnits: [organizationUnit, ...snapshot.organizationUnits]
+        }
+      });
+    const persistedUnit = persistedSnapshot.organizationUnits.find(
+      (unit) => unit.id === organizationUnit.id
+    );
+
+    if (!persistedUnit) {
+      throw new EnterpriseRepositoryError(500, "Organization unit was not persisted.");
+    }
+
+    input.dependencies.assertTenantScoped(input.actor, persistedUnit.tenantId);
+
+    return persistedSnapshot;
+  }
 
   const state = await input.dependencies.updateState((stateToUpdate) => {
     const liveSnapshot = input.baseSnapshot ?? stateToUpdate.snapshot;
     const organizationUnit = buildOrganizationUnit({
       id: input.dependencies.organizationUnitIdFactory?.() ?? defaultOrganizationUnitId(),
       now,
-      request: input.request,
+      request,
       snapshot: liveSnapshot,
       tenantId: input.actor.tenantId
     });
@@ -169,12 +252,23 @@ export async function runOrganizationUnitUpdateWorkflow<
   dependencies: OrganizationUnitMutationWorkflowDependencies<Actor>;
   request: UpdateOrganizationUnitInput;
 }): Promise<EnterpriseSnapshot> {
-  const currentState = await input.dependencies.loadState();
-  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
-  const existingUnit = findOrganizationUnitOrThrow(baselineSnapshot, input.request.id);
-  input.dependencies.assertTenantScoped(input.actor, existingUnit.tenantId);
+  const request = validateUpdateOrganizationUnitInput(input.request);
+  const usePostgresAuthoritativePersistence = assertOrganizationUnitPersistenceAuthority({
+    baseSnapshot: input.baseSnapshot,
+    persistOrganizationUnitMutationToPostgres:
+      input.dependencies.persistOrganizationUnitMutationToPostgres
+  });
+  const currentState = usePostgresAuthoritativePersistence
+    ? undefined
+    : await input.dependencies.loadState();
+  const baselineSnapshot = input.baseSnapshot ?? currentState!.snapshot;
+  const existingUnit = findOrganizationUnitOrThrow(baselineSnapshot, request.id);
+  input.dependencies.assertTenantScoped(
+    input.actor,
+    existingUnit.tenantId ?? baselineSnapshot.tenant.id
+  );
   const unitDetails = normalizeOrganizationUnitInput(
-    input.request,
+    request,
     baselineSnapshot,
     existingUnit.id
   );
@@ -187,12 +281,56 @@ export async function runOrganizationUnitUpdateWorkflow<
     unitDetails.studentLimit
   );
 
+  if (usePostgresAuthoritativePersistence) {
+    assertLiveOrganizationPlanCapacity({
+      organizationUnitId: existingUnit.id,
+      snapshot: baselineSnapshot,
+      studentLimit: unitDetails.studentLimit,
+      teacherSeatLimit: unitDetails.teacherSeatLimit
+    });
+    const auditLog = [
+      input.dependencies.createAuditLogEntry(
+        input.actor,
+        "organization_unit.updated",
+        "organization_unit",
+        request.id,
+        organizationUnitUpdatedAuditMetadata(unitDetails)
+      )
+    ];
+    const persistedSnapshot =
+      await input.dependencies.persistOrganizationUnitMutationToPostgres!({
+        auditLog,
+        snapshot: {
+          ...baselineSnapshot,
+          organizationUnits: baselineSnapshot.organizationUnits.map((unit) =>
+            unit.id === request.id
+              ? {
+                  ...unit,
+                  ...unitDetails
+                }
+              : unit
+          )
+        }
+      });
+    const persistedUnit = findOrganizationUnitOrThrow(persistedSnapshot, request.id);
+
+    input.dependencies.assertTenantScoped(
+      input.actor,
+      persistedUnit.tenantId ?? persistedSnapshot.tenant.id
+    );
+
+    return persistedSnapshot;
+  }
+
   const state = await input.dependencies.updateState((stateToUpdate) => {
     const liveSnapshot = input.baseSnapshot ?? stateToUpdate.snapshot;
-    const liveUnit = findOrganizationUnitOrThrow(liveSnapshot, input.request.id);
-    input.dependencies.assertTenantScoped(input.actor, liveUnit.tenantId);
+    const liveUnit = findOrganizationUnitOrThrow(liveSnapshot, request.id);
+    input.dependencies.assertTenantScoped(
+      input.actor,
+      liveUnit.tenantId ?? liveSnapshot.tenant.id
+    );
     const liveUnitDetails = normalizeOrganizationUnitInput(
-      input.request,
+      request,
       liveSnapshot,
       liveUnit.id
     );
@@ -208,7 +346,7 @@ export async function runOrganizationUnitUpdateWorkflow<
       snapshot: {
         ...liveSnapshot,
         organizationUnits: liveSnapshot.organizationUnits.map((unit) =>
-          unit.id === input.request.id
+          unit.id === request.id
             ? {
                 ...unit,
                 ...liveUnitDetails
@@ -221,7 +359,7 @@ export async function runOrganizationUnitUpdateWorkflow<
           input.actor,
           "organization_unit.updated",
           "organization_unit",
-          input.request.id,
+          request.id,
           organizationUnitUpdatedAuditMetadata(liveUnitDetails)
         ),
         ...stateToUpdate.auditLog

@@ -26,6 +26,11 @@ import {
   markIdentityProviderDirectoryEventProcessingState,
   verifyIdentityProviderDirectoryWebhookSignature
 } from "./enterpriseIdpDirectoryEvents";
+import {
+  validateRetryIdentityProviderDirectoryEventInput,
+  validateRunIdentityProviderDirectorySyncJobInput,
+  validateRunIdentityProviderDirectoryWebhookInput
+} from "./enterpriseIdentityAccessValidation";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
 
 export interface IdentityProviderDirectoryEventProcessingActor {
@@ -600,9 +605,10 @@ export async function runIdentityProviderDirectoryEventRetryWorkflow<
   dependencies: IdentityProviderDirectoryEventRetryWorkflowDependencies<Actor>;
   request: RetryIdentityProviderDirectoryEventInput;
 }): Promise<IdentityProviderDirectoryEventRetryResult> {
+  const request = validateRetryIdentityProviderDirectoryEventInput(input.request);
   const currentState = await input.dependencies.loadState();
   const event = currentState.snapshot.idpDirectoryEventQueue.find(
-    (item) => item.id === input.request.eventId
+    (item) => item.id === request.eventId
   );
 
   if (!event) {
@@ -664,9 +670,10 @@ export async function runIdentityProviderDirectorySyncJobWorkflow<
   dependencies: IdentityProviderDirectorySyncJobRunWorkflowDependencies<Actor>;
   request: RunIdentityProviderDirectorySyncJobInput;
 }): Promise<IdentityProviderDirectorySyncJobRunResult> {
+  const request = validateRunIdentityProviderDirectorySyncJobInput(input.request);
   const currentState = await input.dependencies.loadState();
   const job = currentState.snapshot.idpDirectorySyncJobs.find(
-    (item) => item.id === input.request.jobId
+    (item) => item.id === request.jobId
   );
 
   if (!job) {
@@ -679,8 +686,8 @@ export async function runIdentityProviderDirectorySyncJobWorkflow<
   const queued = await queueIdentityProviderDirectorySyncJobRunEvent({
     actor: input.actor,
     dependencies: input.dependencies,
-    jobId: input.request.jobId,
-    trigger: input.request.trigger ?? "manual"
+    jobId: request.jobId,
+    trigger: request.trigger ?? "manual"
   });
   const processed = await processIdentityProviderDirectoryEvent({
     actor: input.actor,
@@ -699,9 +706,10 @@ export async function runIdentityProviderDirectoryWebhookWorkflow(input: {
   dependencies: IdentityProviderDirectoryWebhookWorkflowDependencies;
   request: RunIdentityProviderDirectoryWebhookInput;
 }): Promise<IdentityProviderDirectorySyncJobRunResult> {
+  const request = validateRunIdentityProviderDirectoryWebhookInput(input.request);
   const currentState = await input.dependencies.loadState();
   const job = currentState.snapshot.idpDirectorySyncJobs.find(
-    (item) => item.id === input.request.jobId
+    (item) => item.id === request.jobId
   );
 
   if (!job) {
@@ -713,13 +721,13 @@ export async function runIdentityProviderDirectoryWebhookWorkflow(input: {
   }
 
   const payload = identityProviderDirectoryWebhookPayload({
-    users: input.request.users,
-    deprovisionMissingUsers: input.request.deprovisionMissingUsers ?? job.deprovisionMissingUsers
+    users: request.users,
+    deprovisionMissingUsers: request.deprovisionMissingUsers ?? job.deprovisionMissingUsers
   });
   verifyIdentityProviderDirectoryWebhookSignature({
     job,
-    timestamp: input.request.timestamp,
-    signature: input.request.signature,
+    timestamp: request.timestamp,
+    signature: request.signature,
     payload
   });
 
@@ -732,8 +740,8 @@ export async function runIdentityProviderDirectoryWebhookWorkflow(input: {
   const replayKey = identityProviderDirectoryWebhookReplayKey({
     jobId: job.id,
     payload,
-    signature: input.request.signature,
-    timestamp: input.request.timestamp
+    signature: request.signature,
+    timestamp: request.timestamp
   });
 
   if (
@@ -760,11 +768,11 @@ export async function runIdentityProviderDirectoryWebhookWorkflow(input: {
     eventInput: {
       job,
       trigger: "webhook",
-      users: input.request.users,
-      deprovisionMissingUsers: input.request.deprovisionMissingUsers ?? job.deprovisionMissingUsers,
+      users: request.users,
+      deprovisionMissingUsers: request.deprovisionMissingUsers ?? job.deprovisionMissingUsers,
       actor,
       webhookReplayKey: replayKey,
-      webhookTimestamp: input.request.timestamp
+      webhookTimestamp: request.timestamp
     }
   });
   const processed = await processIdentityProviderDirectoryEvent({

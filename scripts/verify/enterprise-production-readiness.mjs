@@ -1,11 +1,13 @@
 import { spawn } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { buildReleaseProvenance } from "../lib/releaseProvenance.mjs";
 
 const rootDir = process.cwd();
 const npmCommand = process.platform === "win32" ? "npm.cmd" : "npm";
 const reportPath = path.join(rootDir, "work", "enterprise-production-readiness-report.json");
+const enterpriseSmokeReportPath = path.join(rootDir, "work", "enterprise-readiness-report.json");
 const includeAudit = process.argv.includes("--include-audit");
 const includePostgres =
   process.argv.includes("--include-postgres") || process.argv.includes("--postgres-live");
@@ -39,6 +41,13 @@ const staticDatabaseContractEnv = {
 
 const baseChecks = [
   {
+    command: ["run", "smoke:enterprise"],
+    evidenceReport: "enterprise-smoke",
+    name: "enterprise-smoke",
+    required: true,
+    title: "Enterprise smoke gates"
+  },
+  {
     command: ["run", "typecheck"],
     name: "typecheck",
     required: true,
@@ -51,6 +60,18 @@ const baseChecks = [
     title: "ESLint code quality"
   },
   {
+    command: ["run", "verify:enterprise-sast-sarif"],
+    name: "enterprise-sast-sarif",
+    required: true,
+    title: "Enterprise SAST SARIF generation and code scanning upload evidence"
+  },
+  {
+    command: ["run", "verify:enterprise-signed-artifacts"],
+    name: "enterprise-signed-artifacts",
+    required: true,
+    title: "Enterprise signed deployment artifact evidence and attestation policy"
+  },
+  {
     command: ["run", "verify:enterprise-api-contract"],
     name: "enterprise-api-contract",
     required: true,
@@ -61,6 +82,30 @@ const baseChecks = [
     name: "enterprise-route-auth",
     required: true,
     title: "Enterprise API authorization coverage"
+  },
+  {
+    command: ["run", "verify:enterprise-web-session-cookie"],
+    name: "enterprise-web-session-cookie",
+    required: true,
+    title: "Enterprise web HttpOnly session cookie boundary"
+  },
+  {
+    command: ["run", "verify:enterprise-http-security-headers"],
+    name: "enterprise-http-security-headers",
+    required: true,
+    title: "Enterprise HTTP security headers and cache policy"
+  },
+  {
+    command: ["run", "verify:enterprise-observability-privacy"],
+    name: "enterprise-observability-privacy",
+    required: true,
+    title: "Enterprise observability privacy and spoofed identity log hygiene"
+  },
+  {
+    command: ["run", "smoke:enterprise-route-auth-boundary"],
+    name: "enterprise-route-auth-boundary-smoke",
+    required: true,
+    title: "Enterprise signed-session route authorization boundary smoke"
   },
   {
     command: ["run", "verify:enterprise-access-control-ui"],
@@ -195,6 +240,12 @@ const baseChecks = [
     title: "Enterprise AI provider credential rotation"
   },
   {
+    command: ["run", "verify:enterprise-sso-live-evidence"],
+    name: "enterprise-sso-live-evidence",
+    required: true,
+    title: "Enterprise SSO live IdP/JWKS evidence contract"
+  },
+  {
     command: ["run", "verify:enterprise-idempotency-keys"],
     name: "enterprise-idempotency-keys",
     required: true,
@@ -226,6 +277,12 @@ const baseChecks = [
     title: "Enterprise SecOps provenance, secret hygiene, SBOM, and release artifact evidence"
   },
   {
+    command: ["run", "verify:enterprise-tabletop-incident-drill"],
+    name: "enterprise-tabletop-incident-drill",
+    required: true,
+    title: "Enterprise tabletop incident drill and operational evidence"
+  },
+  {
     command: ["run", "verify:enterprise-production-config"],
     name: "enterprise-production-config",
     required: true,
@@ -244,21 +301,25 @@ const baseChecks = [
     title: "Cloudflare edge deployment contract"
   },
   {
+    command: ["run", "verify:cloudflare-protected-deployment"],
+    name: "cloudflare-protected-deployment",
+    required: true,
+    title: "Cloudflare protected production deployment evidence"
+  },
+  {
     command: ["run", "verify:mobile-release"],
     name: "mobile-release",
     required: true,
     title: "Expo mobile release contract"
-  },
-  {
-    command: ["run", "smoke:enterprise"],
-    env: {
-      ENTERPRISE_STATE_BACKEND: "file"
-    },
-    name: "enterprise-smoke",
-    required: true,
-    title: "Enterprise smoke gates"
   }
 ];
+
+const ssoLiveEvidenceEnvCheck = {
+  command: ["run", "verify:enterprise-sso-live-evidence:env"],
+  name: "enterprise-sso-live-evidence-env",
+  required: true,
+  title: "Enterprise SSO current-environment IdP/JWKS evidence"
+};
 
 const promotionEvidenceCheck = {
   command: ["run", "verify:enterprise-database-promotion-evidence"],
@@ -358,12 +419,172 @@ const postgresChecks = [
   }
 ];
 
+const requiredDatabasePromotionCheckNames = [
+  "postgres-live-env",
+  "enterprise-db-live",
+  "enterprise-db-logical-restore-drill",
+  "enterprise-db-operations-evidence-archive",
+  "enterprise-ai-ops-evidence-archive-postgres",
+  "enterprise-ui-postgres-e2e"
+];
+
+const requiredDatabasePromotionEvidenceCheckNames = [
+  "generated-database-readiness-report-valid",
+  "generated-database-completion-report-valid",
+  "generated-production-readiness-report-valid",
+  "generated-database-operations-archive-valid",
+  "generated-encrypted-backup-manifest-valid",
+  "generated-restore-drill-report-valid",
+  "generated-backup-restore-artifact-link-valid",
+  "generated-encrypted-backup-artifact-integrity-valid",
+  "generated-restore-drill-cadence-valid",
+  "generated-ai-operations-archive-valid",
+  "generated-evidence-artifact-digests-valid",
+  "generated-evidence-artifact-freshness-valid",
+  "generated-evidence-artifact-provenance-valid",
+  "generated-promotion-evidence-history-valid"
+];
+
 function excerpt(value, limit = 4_000) {
   if (!value) {
     return "";
   }
 
   return value.length > limit ? value.slice(-limit) : value;
+}
+
+function envFlagEnabled(value) {
+  return ["1", "true", "yes", "enabled", "require", "required"].includes(
+    value?.trim().toLowerCase() ?? ""
+  );
+}
+
+export function shouldRequireSsoLiveEvidenceEnvCheck(env = process.env) {
+  return (
+    envFlagEnabled(env.REQUIRE_ENTERPRISE_SSO_LIVE_EVIDENCE) ||
+    env.APP_ENV?.trim().toLowerCase() === "production" ||
+    env.NODE_ENV?.trim().toLowerCase() === "production" ||
+    env.CLOUDFLARE_ENV?.trim().toLowerCase() === "production" ||
+    ["production", "cloudflare-production"].includes(
+      env.DEPLOYMENT_TARGET?.trim().toLowerCase() ?? ""
+    )
+  );
+}
+
+export function buildProductionReadinessChecks(env = process.env) {
+  return shouldRequireSsoLiveEvidenceEnvCheck(env)
+    ? [...baseChecks, ssoLiveEvidenceEnvCheck]
+    : [...baseChecks];
+}
+
+function promotionEvidenceCheckItems(result) {
+  if (Array.isArray(result?.parsedResult?.checks)) {
+    return result.parsedResult.checks;
+  }
+
+  if (Array.isArray(result?.parsedResult?.results)) {
+    return result.parsedResult.results;
+  }
+
+  return [];
+}
+
+export function buildPromotionEvidenceSemanticGate(result) {
+  if (!result) {
+    return {
+      failedChecks: [],
+      missingChecks: requiredDatabasePromotionEvidenceCheckNames,
+      status: "not-run"
+    };
+  }
+
+  if (result.status !== "passed") {
+    return {
+      childStatus: result.status,
+      failedChecks: [],
+      missingChecks: requiredDatabasePromotionEvidenceCheckNames,
+      status: "child-check-not-passed"
+    };
+  }
+
+  if (!result.parsedResult || typeof result.parsedResult !== "object") {
+    return {
+      failedChecks: [],
+      missingChecks: requiredDatabasePromotionEvidenceCheckNames,
+      status: "missing-parsed-result"
+    };
+  }
+
+  const checks = promotionEvidenceCheckItems(result);
+  const checkStatusByName = new Map(
+    checks
+      .filter((check) => typeof check?.name === "string" && check.name.trim())
+      .map((check) => [check.name, check.status])
+  );
+  const missingChecks = requiredDatabasePromotionEvidenceCheckNames.filter(
+    (name) => !checkStatusByName.has(name)
+  );
+  const failedChecks = requiredDatabasePromotionEvidenceCheckNames
+    .filter((name) => checkStatusByName.has(name) && checkStatusByName.get(name) !== "passed")
+    .map((name) => ({
+      name,
+      status: checkStatusByName.get(name)
+    }));
+  const reportPath =
+    typeof result.parsedResult.reportPath === "string" ? result.parsedResult.reportPath : "";
+  const normalizedReportPath = reportPath.replace(/\\/gu, "/");
+  const reportPathValid = normalizedReportPath.endsWith(
+    "work/enterprise-database-promotion-evidence-report.json"
+  );
+
+  if (result.parsedResult.ok !== true) {
+    return {
+      failedChecks,
+      missingChecks,
+      reportOk: result.parsedResult.ok,
+      reportPath,
+      reportPathValid,
+      status: "report-not-ok"
+    };
+  }
+
+  if (!reportPathValid) {
+    return {
+      failedChecks,
+      missingChecks,
+      reportPath,
+      reportPathValid,
+      status: "invalid-report-path"
+    };
+  }
+
+  if (missingChecks.length) {
+    return {
+      failedChecks,
+      missingChecks,
+      reportPath,
+      reportPathValid,
+      status: "missing-required-evidence-checks"
+    };
+  }
+
+  if (failedChecks.length) {
+    return {
+      failedChecks,
+      missingChecks,
+      reportPath,
+      reportPathValid,
+      status: "failed-required-evidence-checks"
+    };
+  }
+
+  return {
+    failedChecks,
+    missingChecks,
+    reportPath,
+    reportPathValid,
+    status: "valid"
+  };
 }
 
 function extractLastJsonObject(output) {
@@ -384,7 +605,77 @@ function extractLastJsonObject(output) {
   return undefined;
 }
 
+async function runEnterpriseSmokeEvidenceCheck(check) {
+  const startedAt = Date.now();
+
+  try {
+    const report = JSON.parse(await fs.readFile(enterpriseSmokeReportPath, "utf8"));
+    const generatedAtMs = Date.parse(report.generatedAt ?? "");
+    const maxAgeMinutes = Math.max(
+      Number(process.env.ENTERPRISE_SMOKE_REPORT_MAX_AGE_MINUTES ?? 15),
+      1
+    );
+    const ageMs = Number.isFinite(generatedAtMs) ? Date.now() - generatedAtMs : Infinity;
+    const gates = Array.isArray(report.gates) ? report.gates : [];
+    const failedGates = gates.filter((gate) => gate.status !== "passed");
+    const passed =
+      report.ok === true &&
+      gates.length >= 45 &&
+      failedGates.length === 0 &&
+      Number.isFinite(generatedAtMs) &&
+      ageMs >= 0 &&
+      ageMs <= maxAgeMinutes * 60_000;
+
+    return {
+      command: "evidence:work/enterprise-readiness-report.json",
+      durationMs: Date.now() - startedAt,
+      exitCode: passed ? 0 : 1,
+      name: check.name,
+      parsedResult: {
+        ok: report.ok,
+        reportPath: report.reportPath,
+        checks: gates.map((gate) => ({
+          durationMs: gate.durationMs,
+          name: gate.name,
+          script: gate.script,
+          status: gate.status
+        }))
+      },
+      required: check.required,
+      reason: passed
+        ? `Fresh enterprise smoke evidence is ${Math.round(ageMs / 1000)} seconds old.`
+        : `Run npm run smoke:enterprise before production readiness; evidence must be ok, include at least 45 gates, have zero failed gates, and be no older than ${maxAgeMinutes} minutes.`,
+      signal: null,
+      status: passed ? "passed" : "failed",
+      stderrExcerpt: failedGates
+        .map((gate) => gate.stderrExcerpt)
+        .filter(Boolean)
+        .join("\n\n"),
+      stdoutExcerpt: "",
+      title: check.title
+    };
+  } catch (error) {
+    return {
+      command: "evidence:work/enterprise-readiness-report.json",
+      durationMs: Date.now() - startedAt,
+      error: error instanceof Error ? error.message : String(error),
+      exitCode: 1,
+      name: check.name,
+      required: check.required,
+      signal: null,
+      status: "failed",
+      stderrExcerpt: error instanceof Error ? (error.stack ?? error.message) : String(error),
+      stdoutExcerpt: "",
+      title: check.title
+    };
+  }
+}
+
 function runCheck(check) {
+  if (check.evidenceReport === "enterprise-smoke") {
+    return runEnterpriseSmokeEvidenceCheck(check);
+  }
+
   return new Promise((resolve) => {
     const startedAt = Date.now();
     const child = spawn(npmCommand, check.command, {
@@ -435,47 +726,57 @@ function runCheck(check) {
   });
 }
 
-function createEnvironmentCheckResult() {
-  const hasDatabaseUrl = Boolean(process.env.DATABASE_URL?.trim());
-  const hasBackupUrl = Boolean(process.env.DATABASE_BACKUP_URL?.trim());
-  const hasBackupEncryptionKey = Boolean(process.env.DATABASE_BACKUP_ENCRYPTION_KEY?.trim());
-  const hasBackupRetentionDays = Boolean(process.env.DATABASE_BACKUP_RETENTION_DAYS?.trim());
+export function createEnvironmentCheckResult(env = process.env) {
+  const hasDatabaseUrl = Boolean(env.DATABASE_URL?.trim());
+  const hasBackupUrl = Boolean(env.DATABASE_BACKUP_URL?.trim());
+  const hasBackupEncryptionKey = Boolean(env.DATABASE_BACKUP_ENCRYPTION_KEY?.trim());
+  const hasBackupRetentionDays = Boolean(env.DATABASE_BACKUP_RETENTION_DAYS?.trim());
   const hasEnterpriseStateBackend =
-    process.env.ENTERPRISE_STATE_BACKEND?.trim().toLowerCase() === "postgres";
+    env.ENTERPRISE_STATE_BACKEND?.trim().toLowerCase() === "postgres";
   const hasOperationsEvidenceMaxAgeMinutes = Boolean(
-    process.env.DATABASE_OPERATIONS_EVIDENCE_MAX_AGE_MINUTES?.trim()
+    env.DATABASE_OPERATIONS_EVIDENCE_MAX_AGE_MINUTES?.trim()
   );
   const hasPitrEnabled = ["1", "true", "yes", "enabled", "require", "required"].includes(
-    process.env.DATABASE_PITR_ENABLED?.trim().toLowerCase() ?? ""
+    env.DATABASE_PITR_ENABLED?.trim().toLowerCase() ?? ""
   );
   const hasWalArchiveEnabled = ["1", "true", "yes", "enabled", "require", "required"].includes(
-    process.env.DATABASE_WAL_ARCHIVE_ENABLED?.trim().toLowerCase() ?? ""
+    env.DATABASE_WAL_ARCHIVE_ENABLED?.trim().toLowerCase() ?? ""
   );
-  const hasPitrRpoMinutes = Boolean(process.env.DATABASE_PITR_RPO_MINUTES?.trim());
-  const hasPitrRtoMinutes = Boolean(process.env.DATABASE_PITR_RTO_MINUTES?.trim());
-  const hasRestoreUrl = Boolean(process.env.DATABASE_RESTORE_URL?.trim());
+  const hasPitrRpoMinutes = Boolean(env.DATABASE_PITR_RPO_MINUTES?.trim());
+  const hasPitrRtoMinutes = Boolean(env.DATABASE_PITR_RTO_MINUTES?.trim());
+  const hasRestoreUrl = Boolean(env.DATABASE_RESTORE_URL?.trim());
   const hasRestoreDrillCadenceDays = Boolean(
-    process.env.DATABASE_RESTORE_DRILL_CADENCE_DAYS?.trim()
+    env.DATABASE_RESTORE_DRILL_CADENCE_DAYS?.trim()
   );
-  const hasDbConnectionTimeout = Boolean(process.env.DB_CONNECTION_TIMEOUT_MS?.trim());
-  const hasDbIdleTimeout = Boolean(process.env.DB_IDLE_TIMEOUT_MS?.trim());
-  const hasDbStatementTimeout = Boolean(process.env.DB_STATEMENT_TIMEOUT_MS?.trim());
-  const hasDbLockTimeout = Boolean(process.env.DB_LOCK_TIMEOUT_MS?.trim());
+  const hasDbConnectionTimeout = Boolean(env.DB_CONNECTION_TIMEOUT_MS?.trim());
+  const hasDbIdleTimeout = Boolean(env.DB_IDLE_TIMEOUT_MS?.trim());
+  const hasDbStatementTimeout = Boolean(env.DB_STATEMENT_TIMEOUT_MS?.trim());
+  const hasDbLockTimeout = Boolean(env.DB_LOCK_TIMEOUT_MS?.trim());
   const hasDbIdleInTransactionTimeout = Boolean(
-    process.env.DB_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS?.trim()
+    env.DB_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS?.trim()
   );
   const hasDbMigrationStatementTimeout = Boolean(
-    process.env.DB_MIGRATION_STATEMENT_TIMEOUT_MS?.trim()
+    env.DB_MIGRATION_STATEMENT_TIMEOUT_MS?.trim()
   );
-  const hasDbMigrationLockTimeout = Boolean(process.env.DB_MIGRATION_LOCK_TIMEOUT_MS?.trim());
+  const hasDbMigrationLockTimeout = Boolean(env.DB_MIGRATION_LOCK_TIMEOUT_MS?.trim());
   const hasDbMigrationIdleInTransactionTimeout = Boolean(
-    process.env.DB_MIGRATION_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS?.trim()
+    env.DB_MIGRATION_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS?.trim()
   );
-  const hasDbPoolMax = Boolean(process.env.DB_POOL_MAX?.trim());
-  const hasRoleDrillUrl = Boolean(process.env.DATABASE_ROLE_DRILL_URL?.trim());
+  const hasDbPoolMax = Boolean(env.DB_POOL_MAX?.trim());
+  const hasRoleDrillUrl = Boolean(env.DATABASE_ROLE_DRILL_URL?.trim());
   const requiresRoleDrill = ["1", "true", "yes", "require", "required"].includes(
-    process.env.REQUIRE_DB_ROLE_DRILL?.trim().toLowerCase() ?? ""
+    env.REQUIRE_DB_ROLE_DRILL?.trim().toLowerCase() ?? ""
   );
+  const hasMobileStoreReleaseEvidencePath = Boolean(
+    env.MOBILE_STORE_RELEASE_EVIDENCE_PATH?.trim()
+  );
+  const requiresMobileStoreReleaseEvidence = [
+    "1",
+    "true",
+    "yes",
+    "require",
+    "required"
+  ].includes(env.REQUIRE_MOBILE_STORE_RELEASE_EVIDENCE?.trim().toLowerCase() ?? "");
   const missing = [
     hasDatabaseUrl ? undefined : "DATABASE_URL",
     hasBackupUrl ? undefined : "DATABASE_BACKUP_URL",
@@ -503,16 +804,18 @@ function createEnvironmentCheckResult() {
       : "DB_MIGRATION_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS",
     hasDbPoolMax ? undefined : "DB_POOL_MAX",
     hasEnterpriseStateBackend ? undefined : "ENTERPRISE_STATE_BACKEND=postgres",
-    requiresRoleDrill ? undefined : "REQUIRE_DB_ROLE_DRILL"
+    hasMobileStoreReleaseEvidencePath ? undefined : "MOBILE_STORE_RELEASE_EVIDENCE_PATH",
+    requiresRoleDrill ? undefined : "REQUIRE_DB_ROLE_DRILL",
+    requiresMobileStoreReleaseEvidence ? undefined : "REQUIRE_MOBILE_STORE_RELEASE_EVIDENCE"
   ].filter(Boolean);
 
   return {
-    command: "ENTERPRISE_STATE_BACKEND=postgres DATABASE_URL=<set> DATABASE_BACKUP_URL=<set> DATABASE_BACKUP_ENCRYPTION_KEY=<secret> DATABASE_PITR_ENABLED=true DATABASE_WAL_ARCHIVE_ENABLED=true DATABASE_PITR_RPO_MINUTES=15 DATABASE_PITR_RTO_MINUTES=30 DATABASE_BACKUP_RETENTION_DAYS=35 DATABASE_RESTORE_DRILL_CADENCE_DAYS=30 DATABASE_OPERATIONS_EVIDENCE_MAX_AGE_MINUTES=60 DATABASE_RESTORE_URL=<set> DATABASE_ROLE_DRILL_URL=<set> DB_CONNECTION_TIMEOUT_MS=5000 DB_IDLE_TIMEOUT_MS=30000 DB_STATEMENT_TIMEOUT_MS=30000 DB_LOCK_TIMEOUT_MS=5000 DB_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS=60000 DB_MIGRATION_STATEMENT_TIMEOUT_MS=300000 DB_MIGRATION_LOCK_TIMEOUT_MS=5000 DB_MIGRATION_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS=60000 DB_POOL_MAX=20 REQUIRE_DB_ROLE_DRILL=true npm run verify:enterprise:postgres",
+    command: "APP_ENV=production MOBILE_RELEASE_CHANNEL=production ENTERPRISE_STATE_BACKEND=postgres DATABASE_URL=<set> DATABASE_BACKUP_URL=<set> DATABASE_BACKUP_ENCRYPTION_KEY=<secret> DATABASE_PITR_ENABLED=true DATABASE_WAL_ARCHIVE_ENABLED=true DATABASE_PITR_RPO_MINUTES=15 DATABASE_PITR_RTO_MINUTES=30 DATABASE_BACKUP_RETENTION_DAYS=35 DATABASE_RESTORE_DRILL_CADENCE_DAYS=30 DATABASE_OPERATIONS_EVIDENCE_MAX_AGE_MINUTES=60 DATABASE_RESTORE_URL=<set> DATABASE_ROLE_DRILL_URL=<set> MOBILE_STORE_RELEASE_EVIDENCE_PATH=work/mobile-store-release-evidence.json DB_CONNECTION_TIMEOUT_MS=5000 DB_IDLE_TIMEOUT_MS=30000 DB_STATEMENT_TIMEOUT_MS=30000 DB_LOCK_TIMEOUT_MS=5000 DB_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS=60000 DB_MIGRATION_STATEMENT_TIMEOUT_MS=300000 DB_MIGRATION_LOCK_TIMEOUT_MS=5000 DB_MIGRATION_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS=60000 DB_POOL_MAX=20 REQUIRE_DB_ROLE_DRILL=true REQUIRE_MOBILE_STORE_RELEASE_EVIDENCE=true npm run verify:enterprise:postgres",
     durationMs: 0,
     name: "postgres-live-env",
     reason: missing.length
       ? `${missing.join(", ")} required for live PostgreSQL readiness checks.`
-      : "PostgreSQL authority backend, runtime, timeout policy, PITR/WAL policy, encrypted backup, restore, and role-drill URLs are configured for live readiness checks.",
+      : "PostgreSQL authority backend, runtime, timeout policy, PITR/WAL policy, encrypted backup, restore, role-drill URLs, and mobile store release evidence are configured for live readiness checks.",
     required: true,
     status: missing.length === 0 ? "passed" : "failed",
     title: "PostgreSQL live readiness environment"
@@ -531,12 +834,67 @@ function createSkippedPostgresCheckResult(check) {
   };
 }
 
-function createReadinessReport(results) {
+export function buildDatabasePromotionEligibility(results, options = {}) {
+  const postgresProfile = Boolean(options.includePostgres);
+  const resultByName = new Map(results.map((result) => [result.name, result]));
+  const missingChecks = postgresProfile
+    ? requiredDatabasePromotionCheckNames.filter(
+        (name) => resultByName.get(name)?.status !== "passed"
+      )
+    : requiredDatabasePromotionCheckNames;
+  const promotionEvidenceResult = resultByName.get(promotionEvidenceCheck.name);
+  const promotionEvidenceGate = buildPromotionEvidenceSemanticGate(promotionEvidenceResult);
+  const promotionEvidencePassed = promotionEvidenceGate.status === "valid";
+  const livePostgresPrerequisitesPassed = postgresProfile && missingChecks.length === 0;
+  const blockers = [];
+
+  if (!postgresProfile) {
+    blockers.push("live-postgres-profile-required");
+  }
+
+  for (const name of missingChecks) {
+    blockers.push(`required-check-not-passed:${name}`);
+  }
+
+  if (!promotionEvidencePassed) {
+    blockers.push(
+      promotionEvidenceResult
+        ? promotionEvidenceResult.status === "passed"
+          ? `promotion-evidence-semantic-${promotionEvidenceGate.status}`
+          : `promotion-evidence-${promotionEvidenceResult.status}`
+        : "promotion-evidence-not-run"
+    );
+  }
+
+  const status = livePostgresPrerequisitesPassed && promotionEvidencePassed
+    ? "approved"
+    : livePostgresPrerequisitesPassed && !promotionEvidenceResult
+      ? "evidence-pending"
+      : "not-eligible";
+
+  return {
+    blockers,
+    databasePromotionApproved: status === "approved",
+    livePostgresPrerequisitesPassed,
+    missingChecks,
+    profile: postgresProfile ? "postgres-live" : "file-backed-local",
+    promotionEvidenceGate,
+    promotionEvidencePassed,
+    requiredChecks: requiredDatabasePromotionCheckNames,
+    status
+  };
+}
+
+export function createReadinessReport(results) {
   const failedRequired = results.filter(
     (result) => result.required && result.status !== "passed"
   );
+  const databasePromotionEligibility = buildDatabasePromotionEligibility(results, {
+    includePostgres
+  });
 
   return {
+    databasePromotionEligibility,
     generatedAt: new Date().toISOString(),
     includeAudit,
     includePostgres,
@@ -563,7 +921,7 @@ async function writeReadinessReport(report) {
 async function main() {
   await fs.mkdir(path.dirname(reportPath), { recursive: true });
 
-  const checks = [...baseChecks];
+  const checks = buildProductionReadinessChecks();
   const results = [];
   let shouldRunChecks = true;
 
@@ -603,9 +961,21 @@ async function main() {
 
   let report = createReadinessReport(results);
 
-  if (shouldRunChecks && report.ok) {
+  if (shouldRunChecks && report.ok && includePostgres) {
     await writeReadinessReport(report);
     results.push(await runCheck(promotionEvidenceCheck));
+    report = createReadinessReport(results);
+  } else if (shouldRunChecks && report.ok) {
+    results.push({
+      command: `${npmCommand} run verify:enterprise-database-promotion-evidence`,
+      durationMs: 0,
+      name: promotionEvidenceCheck.name,
+      reason:
+        "Skipped for local file-backed readiness. Run npm run verify:enterprise:postgres with live PostgreSQL evidence for release promotion.",
+      required: false,
+      status: "skipped",
+      title: promotionEvidenceCheck.title
+    });
     report = createReadinessReport(results);
   }
 
@@ -614,6 +984,7 @@ async function main() {
   console.log(
     JSON.stringify(
       {
+        databasePromotionEligibility: report.databasePromotionEligibility,
         ok: report.ok,
         reportPath,
         checks: results.map((result) => ({
@@ -632,7 +1003,9 @@ async function main() {
   }
 }
 
-main().catch((error) => {
-  console.error(error);
-  process.exitCode = 1;
-});
+if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+  main().catch((error) => {
+    console.error(error);
+    process.exitCode = 1;
+  });
+}

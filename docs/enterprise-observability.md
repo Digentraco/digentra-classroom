@@ -19,8 +19,16 @@ generates an `api_` id and uses it for logs, errors, readiness, and metrics.
 ## Request Logging
 
 The server records structured JSON logs after each request finishes. Entries
-include timestamp, level, request id, method, path, status, latency, tenant id,
-and user id. Test runs suppress request logs with `NODE_ENV=test`.
+include timestamp, level, request id, method, path, status, latency, and
+`identityContext=enterprise_audit_log`. Request logs intentionally do not read
+or persist spoofable identity headers such as `x-digentra-tenant-id` or
+`x-digentra-user-id`; tenant/user attribution belongs to signed-session route
+authorization and the enterprise audit log. Test runs suppress request logs with
+`NODE_ENV=test`.
+
+Run `npm run verify:enterprise-observability-privacy` to write
+`work/enterprise-observability-privacy-report.json` and prove request logs do
+not regress to spoofable identity headers.
 
 ## Database Visibility
 

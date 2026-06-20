@@ -14,7 +14,7 @@ export const objectAuthorizationSurfaces = [
         name: "assignment-baseline-scope",
         tokens: [
           "runAssignmentDeliveryUpdateWorkflow",
-          "const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot",
+          "const baselineSnapshot = input.baseSnapshot ?? currentState!.snapshot",
           "snapshot: baselineSnapshot"
         ]
       },
@@ -46,7 +46,7 @@ export const objectAuthorizationSurfaces = [
           "runApprovalStatusUpdateWorkflow",
           "const existingApproval = baselineSnapshot.approvals.find",
           "input.dependencies.assertTenantScoped(input.actor, existingApproval.tenantId)",
-          "assertApprovalStatusTransitionAllowed(existingApproval, input.status)"
+          "assertApprovalStatusTransitionAllowed(existingApproval, status)"
         ]
       },
       {
@@ -54,7 +54,7 @@ export const objectAuthorizationSurfaces = [
         tokens: [
           "const liveApproval = liveSnapshot.approvals.find",
           "input.dependencies.assertTenantScoped(input.actor, liveApproval.tenantId)",
-          "assertApprovalStatusTransitionAllowed(liveApproval, input.status)"
+          "assertApprovalStatusTransitionAllowed(liveApproval, status)"
         ]
       }
     ]
@@ -105,8 +105,8 @@ export const objectAuthorizationSurfaces = [
       {
         name: "data-export-student-and-unit-tenant-checks",
         tokens: [
-          "input.assertTenantScoped(input.actor, student.tenantId)",
-          "input.assertTenantScoped(input.actor, unit.tenantId)"
+          "input.assertTenantScoped(input.actor, student.tenantId ?? input.snapshot.tenant.id)",
+          "input.assertTenantScoped(input.actor, unit.tenantId ?? input.snapshot.tenant.id)"
         ]
       }
     ]
@@ -119,17 +119,17 @@ export const objectAuthorizationSurfaces = [
         name: "dsr-create-student-baseline-and-live-check",
         tokens: [
           "runDataSubjectRequestCreationWorkflow",
-          "const student = findStudentOrThrow(baselineSnapshot, input.request.studentId)",
-          "input.dependencies.assertTenantScoped(input.actor, student.tenantId)",
-          "const liveStudent = findStudentOrThrow(liveSnapshot, input.request.studentId)",
-          "input.dependencies.assertTenantScoped(input.actor, liveStudent.tenantId)"
+          "const student = findStudentOrThrow(baselineSnapshot, validatedRequest.studentId)",
+          "student.tenantId ?? baselineSnapshot.tenant.id",
+          "const liveStudent = findStudentOrThrow(liveSnapshot, validatedRequest.studentId)",
+          "liveStudent.tenantId ?? liveSnapshot.tenant.id"
         ]
       },
       {
         name: "dsr-update-request-baseline-and-live-check",
         tokens: [
           "runDataSubjectRequestStatusUpdateWorkflow",
-          "const request = findDataSubjectRequestOrThrow(baselineSnapshot, input.request.id)",
+          "const request = findDataSubjectRequestOrThrow(baselineSnapshot, validatedRequest.id)",
           "input.dependencies.assertTenantScoped(input.actor, request.tenantId)",
           "const liveRequest = findDataSubjectRequestOrThrow",
           "input.dependencies.assertTenantScoped(input.actor, liveRequest.tenantId)"
@@ -154,7 +154,7 @@ export const objectAuthorizationSurfaces = [
         tokens: [
           "runRosterSyncJobUpsertWorkflow",
           "input.dependencies.assertTenantScoped(input.actor, currentJob.tenantId)",
-          "const liveExistingJob = input.request.id",
+          "const liveExistingJob = request.id",
           "input.dependencies.assertTenantScoped(input.actor, liveExistingJob.tenantId)"
         ]
       },
@@ -179,9 +179,9 @@ export const objectAuthorizationSurfaces = [
         tokens: [
           "runUserRolesUpdateWorkflow",
           "const currentTeacher = baselineSnapshot.teachers.find",
-          "input.dependencies.assertTenantScoped(input.actor, currentTeacher.tenantId)",
+          "currentTeacher.tenantId ?? baselineSnapshot.tenant.id",
           "const liveTeacher = liveSnapshot.teachers.find",
-          "input.dependencies.assertTenantScoped(input.actor, liveTeacher.tenantId)"
+          "liveTeacher.tenantId ?? liveSnapshot.tenant.id"
         ]
       }
     ]
@@ -194,8 +194,10 @@ export const objectAuthorizationSurfaces = [
         name: "access-review-create-tenant-baseline-and-live-check",
         tokens: [
           "runAccessReviewCreationWorkflow",
-          "input.dependencies.assertTenantScoped(input.actor, baselineSnapshot.tenant.id)",
-          "input.dependencies.assertTenantScoped(input.actor, liveSnapshot.tenant.id)"
+          "assertAccessReviewSnapshotTenantScoped(",
+          "baselineSnapshot",
+          "liveSnapshot",
+          "state.snapshot"
         ]
       },
       {
@@ -203,9 +205,151 @@ export const objectAuthorizationSurfaces = [
         tokens: [
           "runAccessReviewCompletionWorkflow",
           "const review = baselineSnapshot.accessReviews.find",
-          "input.dependencies.assertTenantScoped(input.actor, review.tenantId)",
+          "assertAccessReviewRecordTenantScoped(",
           "const liveReview = liveSnapshot.accessReviews.find",
-          "input.dependencies.assertTenantScoped(input.actor, liveReview.tenantId)"
+          "liveReview",
+          "completedReview"
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/enterprise/enterpriseRepository.ts",
+    title: "Session policy exception mutations re-authorize tenant/session/approval ownership",
+    checks: [
+      {
+        name: "session-policy-exception-create-tenant-baseline-and-live-check",
+        tokens: [
+          "createSessionPolicyExceptionApproval",
+          "assertSessionPolicyExceptionSnapshotTenantScoped(actor, baseSnapshot);",
+          "assertSessionPolicyExceptionSnapshotTenantScoped(actor, liveSnapshot);",
+          "assertSessionPolicyExceptionSessionTenantScoped(actor, session, liveSnapshot);",
+          "assertSessionPolicyExceptionSnapshotTenantScoped(actor, state.snapshot);",
+          "assertSessionPolicyExceptionApprovalTenantScoped(actor, approval);"
+        ]
+      },
+      {
+        name: "session-policy-exception-review-tenant-baseline-and-live-check",
+        tokens: [
+          "updateSessionPolicyExceptionApproval",
+          "assertSessionPolicyExceptionSnapshotTenantScoped(actor, baseSnapshot);",
+          "assertSessionPolicyExceptionSnapshotTenantScoped(actor, liveSnapshot);",
+          "assertSessionPolicyExceptionApprovalTenantScoped(actor, approval);",
+          "assertSessionPolicyExceptionSnapshotTenantScoped(actor, state.snapshot);",
+          "maybeMirrorEnterpriseOperationalResultToPostgres"
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/enterprise/enterpriseInvitationAcceptance.ts",
+    title: "Invitation workflows re-authorize tenant, invitation, subject, and session ownership",
+    checks: [
+      {
+        name: "invitation-create-tenant-baseline-live-final-check",
+        tokens: [
+          "runEnterpriseInvitationCreationWorkflow",
+          "function assertInvitationSnapshotTenantScoped",
+          "if (input.baseSnapshot) {",
+          "assertInvitationSnapshotTenantScoped(input.dependencies, input.actor, baselineSnapshot);",
+          "assertInvitationSnapshotTenantScoped(input.dependencies, input.actor, liveSnapshot);",
+          "assertInvitationSnapshotTenantScoped(input.dependencies, input.actor, state.snapshot);"
+        ]
+      },
+      {
+        name: "invitation-acceptance-tenant-subject-session-check",
+        tokens: [
+          "runInvitationAcceptanceWorkflow",
+          "function assertInvitationAcceptanceSnapshotTenantScoped",
+          "function assertInvitationAcceptanceRecordTenantScoped",
+          "function assertInvitationAcceptanceActorTenantScoped",
+          "currentTeacher && currentTeacher.tenantId !== input.contextTenantId",
+          "assertInvitationAcceptanceSnapshotTenantScoped(input.context, baselineSnapshot);",
+          "assertInvitationAcceptanceRecordTenantScoped(",
+          "assertInvitationAcceptanceActorTenantScoped(input.context, actor);",
+          "assertInvitationAcceptanceSnapshotTenantScoped(input.context, liveSnapshot);",
+          "assertInvitationAcceptanceSnapshotTenantScoped(input.context, state.snapshot);"
+        ]
+      },
+      {
+        name: "invitation-revocation-tenant-baseline-live-final-check",
+        tokens: [
+          "runEnterpriseInvitationRevocationWorkflow",
+          "const invitationId = validateEnterpriseInvitationId(input.invitationId);",
+          "assertInvitationSnapshotTenantScoped(input.dependencies, input.actor, baselineSnapshot);",
+          "input.dependencies.assertTenantScoped(input.actor, invitation.tenantId);",
+          "assertInvitationSnapshotTenantScoped(input.dependencies, input.actor, liveSnapshot);",
+          "input.dependencies.assertTenantScoped(input.actor, liveInvitation.tenantId);",
+          "assertInvitationSnapshotTenantScoped(input.dependencies, input.actor, state.snapshot);"
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/enterprise/enterpriseDemoSession.ts",
+    title: "Demo session creation re-authorizes tenant, subject, session, and actor ownership",
+    checks: [
+      {
+        name: "demo-session-tenant-baseline-live-session-actor-check",
+        tokens: [
+          "runEnterpriseDemoSessionCreationWorkflow",
+          "function assertEnterpriseDemoSessionSnapshotTenantScoped",
+          "function assertEnterpriseDemoSessionRecordTenantScoped",
+          "function assertEnterpriseDemoSessionActorTenantScoped",
+          "if (input.baseSnapshot) {",
+          "assertEnterpriseDemoSessionSnapshotTenantScoped(input.context, baselineSnapshot);",
+          "assertEnterpriseDemoSessionSnapshotTenantScoped(input.context, liveSnapshot);",
+          "assertEnterpriseDemoSessionRecordTenantScoped(",
+          "assertEnterpriseDemoSessionActorTenantScoped(input.context, actor);",
+          "assertEnterpriseDemoSessionSnapshotTenantScoped(input.context, state.snapshot);"
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/enterprise/enterpriseSsoSessionPipeline.ts",
+    title: "SSO session creation re-authorizes tenant, subject, session, and actor ownership",
+    checks: [
+      {
+        name: "sso-session-tenant-candidate-session-actor-check",
+        tokens: [
+          "runSsoSessionCreationWorkflow",
+          "function assertSsoSessionSnapshotTenantScoped",
+          "function assertSsoSessionCandidateTenantScoped",
+          "function assertSsoSessionRecordTenantScoped",
+          "function assertSsoSessionActorTenantScoped",
+          "function assertSsoSessionLiveCapacityPlanCovered",
+          "assertSsoSessionCandidateTenantScoped(input.contextTenantId, candidate);",
+          "if (input.baseSnapshot) {",
+          "assertSsoSessionSnapshotTenantScoped(input.context, baselineSnapshot);",
+          "assertSsoSessionActorTenantScoped(input.context, capacityActor);",
+          "assertSsoSessionRecordTenantScoped(",
+          "assertSsoSessionActorTenantScoped(input.context, actor);",
+          "assertSsoSessionSnapshotTenantScoped(input.context, liveSnapshot);",
+          "const livePreparation = prepareSsoSessionCreation({",
+          "if (livePreparation.preflightBlock) {",
+          "assertSsoSessionLiveCapacityPlanCovered({",
+          "livePreparation.provisioningPlan.subject",
+          "assertSsoSessionSnapshotTenantScoped(input.context, state.snapshot);"
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/enterprise/enterpriseSessionRevocation.ts",
+    title: "Session revocation re-authorizes root snapshot and session ownership",
+    checks: [
+      {
+        name: "session-revocation-tenant-baseline-live-final-check",
+        tokens: [
+          "runEnterpriseSessionRevocationWorkflow",
+          "function assertEnterpriseSessionRevocationSnapshotTenantScoped",
+          "if (input.baseSnapshot) {",
+          "assertEnterpriseSessionRevocationSnapshotTenantScoped(",
+          "input.dependencies.assertTenantScoped(input.actor, session.tenantId);",
+          "input.dependencies.assertTenantScoped(input.actor, liveSession.tenantId);",
+          "nextState.snapshot",
+          "state.snapshot"
         ]
       }
     ]
@@ -234,10 +378,10 @@ export const objectAuthorizationSurfaces = [
         name: "organization-unit-baseline-and-live-check",
         tokens: [
           "runOrganizationUnitUpdateWorkflow",
-          "const existingUnit = findOrganizationUnitOrThrow(baselineSnapshot, input.request.id)",
-          "input.dependencies.assertTenantScoped(input.actor, existingUnit.tenantId)",
-          "const liveUnit = findOrganizationUnitOrThrow(liveSnapshot, input.request.id)",
-          "input.dependencies.assertTenantScoped(input.actor, liveUnit.tenantId)"
+          "const existingUnit = findOrganizationUnitOrThrow(baselineSnapshot, request.id)",
+          "existingUnit.tenantId ?? baselineSnapshot.tenant.id",
+          "const liveUnit = findOrganizationUnitOrThrow(liveSnapshot, request.id)",
+          "liveUnit.tenantId ?? liveSnapshot.tenant.id"
         ]
       },
       {

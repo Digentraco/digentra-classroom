@@ -171,6 +171,40 @@ describe("enterprise template usage mutation", () => {
     });
   });
 
+  it("rejects malformed template usage input before state access", async () => {
+    const loadState = vi.fn(async () => {
+      throw new Error("loadState should not run for invalid template usage input");
+    });
+    const updateState = vi.fn(async () => {
+      throw new Error("updateState should not run for invalid template usage input");
+    });
+    const assertTenantScoped = vi.fn();
+
+    await expect(
+      runTemplateUsageWorkflow({
+        actor: actor(),
+        dependencies: {
+          assertTenantScoped,
+          createAuditLogEntry: () => {
+            throw new Error("audit should not run for invalid template usage input");
+          },
+          isTemplateVisibleToActor,
+          loadState,
+          updateState
+        },
+        request: {
+          id: "template with spaces",
+          unexpectedClientField: true,
+          useContext: "admin_override"
+        } as never
+      })
+    ).rejects.toThrow("Enterprise template usage input is invalid");
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(assertTenantScoped).not.toHaveBeenCalled();
+  });
+
   it("records usage from the authoritative snapshot when file state is stale", async () => {
     const authoritativeTemplate = template({
       governanceStatus: "school_safe",

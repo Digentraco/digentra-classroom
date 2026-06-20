@@ -9,9 +9,12 @@ export function createSecurityHeadersMiddleware(config: RuntimeConfig) {
   ) {
     response.setHeader("X-Content-Type-Options", "nosniff");
     response.setHeader("X-Frame-Options", "DENY");
+    response.setHeader("X-Permitted-Cross-Domain-Policies", "none");
     response.setHeader("Referrer-Policy", "no-referrer");
+    response.setHeader("Origin-Agent-Cluster", "?1");
     response.setHeader("Cross-Origin-Opener-Policy", "same-origin");
     response.setHeader("Cross-Origin-Resource-Policy", "same-site");
+    response.setHeader("Cache-Control", "no-store");
     response.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
     response.setHeader(
       "Content-Security-Policy",
@@ -21,7 +24,7 @@ export function createSecurityHeadersMiddleware(config: RuntimeConfig) {
     if (config.isProduction) {
       response.setHeader(
         "Strict-Transport-Security",
-        "max-age=31536000; includeSubDomains"
+        "max-age=63072000; includeSubDomains; preload"
       );
     }
 

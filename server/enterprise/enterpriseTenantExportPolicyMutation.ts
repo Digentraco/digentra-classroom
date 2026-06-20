@@ -6,7 +6,13 @@ import type {
   TenantExportPolicy,
   UpdateTenantExportPolicyInput
 } from "../../src/features/enterprise/types";
+import { EnterpriseRepositoryError } from "./enterpriseErrors";
+import {
+  isEnterpriseProductionRuntime,
+  shouldUsePostgresEnterpriseState
+} from "./enterpriseRuntimeBackend";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
+import { validateUpdateTenantExportPolicyInput } from "./enterpriseTenantSettingsValidation";
 
 export interface TenantExportPolicyMutationActor {
   id: string;
@@ -24,9 +30,46 @@ export interface TenantExportPolicyUpdateWorkflowDependencies<
     entityId?: string,
     metadata?: AuditLogEntry["metadata"]
   ) => AuditLogEntry;
+  loadState: () => Promise<EnterpriseStateFile>;
+  persistTenantExportPolicyUpdateToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
   updateState: (
     mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
   ) => Promise<EnterpriseStateFile>;
+}
+
+function shouldUsePostgresAuthoritativeTenantExportPolicyPersistence(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+function assertTenantExportPolicyPersistenceAuthority(input: {
+  baseSnapshot?: EnterpriseSnapshot;
+  persistTenantExportPolicyUpdateToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
+}): boolean {
+  if (!shouldUsePostgresAuthoritativeTenantExportPolicyPersistence()) {
+    return false;
+  }
+
+  if (!input.baseSnapshot) {
+    throw new EnterpriseRepositoryError(
+      503,
+      "PostgreSQL-authoritative tenant export policy update requires a PostgreSQL-backed base snapshot."
+    );
+  }
+
+  if (!input.persistTenantExportPolicyUpdateToPostgres) {
+    throw new EnterpriseRepositoryError(
+      503,
+      "PostgreSQL-authoritative tenant export policy persistence is required before updating export policy in production."
+    );
+  }
+
+  return true;
 }
 
 export function normalizeExportPolicy(
@@ -71,10 +114,51 @@ export async function runTenantExportPolicyUpdateWorkflow<
   dependencies: TenantExportPolicyUpdateWorkflowDependencies<Actor>;
   request: UpdateTenantExportPolicyInput;
 }): Promise<EnterpriseSnapshot> {
+  const request = validateUpdateTenantExportPolicyInput(input.request);
+  if (input.baseSnapshot) {
+    input.dependencies.assertTenantScoped(input.actor, input.baseSnapshot.tenant.id);
+  }
+  const usePostgresAuthoritativePersistence =
+    assertTenantExportPolicyPersistenceAuthority({
+      baseSnapshot: input.baseSnapshot,
+      persistTenantExportPolicyUpdateToPostgres:
+        input.dependencies.persistTenantExportPolicyUpdateToPostgres
+    });
+  const currentState = usePostgresAuthoritativePersistence || input.baseSnapshot
+    ? undefined
+    : await input.dependencies.loadState();
+  const baselineSnapshot = input.baseSnapshot ?? currentState!.snapshot;
+  input.dependencies.assertTenantScoped(input.actor, baselineSnapshot.tenant.id);
+
   const exportPolicy = normalizeExportPolicy({
-    ...input.request,
+    ...request,
     updatedAt: new Date().toISOString()
   });
+  if (usePostgresAuthoritativePersistence) {
+    const snapshot = {
+      ...baselineSnapshot,
+      exportPolicy
+    };
+    input.dependencies.assertTenantScoped(input.actor, snapshot.tenant.id);
+
+    const persistedSnapshot =
+      await input.dependencies.persistTenantExportPolicyUpdateToPostgres!({
+        auditLog: [
+          input.dependencies.createAuditLogEntry(
+            input.actor,
+            "export.policy.updated",
+            "export_policy",
+            "tenant-export-policy",
+            tenantExportPolicyUpdatedAuditMetadata(exportPolicy)
+          )
+        ],
+        snapshot
+      });
+    input.dependencies.assertTenantScoped(input.actor, persistedSnapshot.tenant.id);
+
+    return persistedSnapshot;
+  }
+
   const state = await input.dependencies.updateState((stateToUpdate) => {
     const liveSnapshot = input.baseSnapshot
       ? {

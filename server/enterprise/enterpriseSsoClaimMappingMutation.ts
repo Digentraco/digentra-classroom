@@ -17,6 +17,14 @@ import {
   normalizeSsoAssignedRoles
 } from "./enterpriseIdentityNormalization";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
+import {
+  validateEvaluateSsoClaimsInput,
+  validateUpsertSsoClaimMappingInput
+} from "./enterpriseSsoValidation";
+import {
+  isEnterpriseProductionRuntime,
+  shouldUsePostgresEnterpriseState
+} from "./enterpriseRuntimeBackend";
 
 export interface SsoClaimMappingActor {
   id?: string;
@@ -41,6 +49,10 @@ export interface SsoClaimMappingWorkflowDependencies<
     metadata?: AuditLogEntry["metadata"]
   ) => AuditLogEntry;
   mappingIdFactory?: () => string;
+  persistSsoClaimMappingUpsertToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
   updateState: (
     mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
   ) => Promise<EnterpriseStateFile>;
@@ -58,6 +70,10 @@ export interface SsoClaimsEvaluationWorkflowDependencies<
     metadata?: AuditLogEntry["metadata"]
   ) => AuditLogEntry;
   loadState: () => Promise<EnterpriseStateFile>;
+  persistSsoClaimsEvaluationToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
   updateState: (
     mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
   ) => Promise<EnterpriseStateFile>;
@@ -181,6 +197,52 @@ function defaultSsoClaimMappingId(): string {
   return `sso_map_${Date.now()}_${randomUUID().slice(0, 8)}`;
 }
 
+function shouldUsePostgresAuthoritativeSsoClaimPersistence(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+function assertSsoClaimMappingPersistenceAuthority(input: {
+  baseSnapshot?: EnterpriseSnapshot;
+  persistSsoClaimMappingUpsertToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
+}): boolean {
+  if (!shouldUsePostgresAuthoritativeSsoClaimPersistence()) {
+    return false;
+  }
+
+  if (!input.baseSnapshot || !input.persistSsoClaimMappingUpsertToPostgres) {
+    throw new EnterpriseRepositoryError(
+      503,
+      "PostgreSQL-authoritative SSO claim mapping persistence requires a PostgreSQL-backed base snapshot and persistence dependency."
+    );
+  }
+
+  return true;
+}
+
+function assertSsoClaimsEvaluationPersistenceAuthority(input: {
+  baseSnapshot?: EnterpriseSnapshot;
+  persistSsoClaimsEvaluationToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
+}): boolean {
+  if (!shouldUsePostgresAuthoritativeSsoClaimPersistence()) {
+    return false;
+  }
+
+  if (!input.baseSnapshot || !input.persistSsoClaimsEvaluationToPostgres) {
+    throw new EnterpriseRepositoryError(
+      503,
+      "PostgreSQL-authoritative SSO claims evaluation persistence requires a PostgreSQL-backed base snapshot and persistence dependency."
+    );
+  }
+
+  return true;
+}
+
 export async function runSsoClaimMappingUpsertWorkflow<
   Actor extends SsoClaimMappingWorkflowActor
 >(input: {
@@ -189,6 +251,68 @@ export async function runSsoClaimMappingUpsertWorkflow<
   dependencies: SsoClaimMappingWorkflowDependencies<Actor>;
   request: UpsertSsoClaimMappingInput;
 }): Promise<EnterpriseSnapshot> {
+  const request = validateUpsertSsoClaimMappingInput(input.request);
+  const usePostgresAuthoritativePersistence = assertSsoClaimMappingPersistenceAuthority({
+    baseSnapshot: input.baseSnapshot,
+    persistSsoClaimMappingUpsertToPostgres:
+      input.dependencies.persistSsoClaimMappingUpsertToPostgres
+  });
+
+  if (usePostgresAuthoritativePersistence) {
+    const snapshot = input.baseSnapshot!;
+    input.dependencies.assertTenantScoped(input.actor, snapshot.tenant.id);
+    const now = new Date().toISOString();
+    const organizationUnit = resolveSsoClaimMappingOrganizationUnit(snapshot, request);
+
+    if (organizationUnit) {
+      input.dependencies.assertTenantScoped(
+        input.actor,
+        organizationUnit.tenantId ?? snapshot.tenant.id
+      );
+    }
+
+    const mapping = buildSsoClaimMapping({
+      actor: input.actor,
+      input: request,
+      mappingIdFactory:
+        input.dependencies.mappingIdFactory ?? defaultSsoClaimMappingId,
+      now,
+      organizationUnit,
+      snapshot
+    });
+    const auditLog = [
+      input.dependencies.createAuditLogEntry(
+        input.actor,
+        "sso.claim_mapping.upserted",
+        "sso_claim_mapping",
+        mapping.id,
+        ssoClaimMappingUpsertedAuditMetadata(mapping)
+      )
+    ];
+    const persistedSnapshot =
+      await input.dependencies.persistSsoClaimMappingUpsertToPostgres!({
+        auditLog,
+        snapshot: {
+          ...snapshot,
+          ssoClaimMappings: [
+            mapping,
+            ...snapshot.ssoClaimMappings.filter((item) => item.id !== mapping.id)
+          ]
+        }
+      });
+    const persistedMapping = persistedSnapshot.ssoClaimMappings.find(
+      (item) => item.id === mapping.id
+    );
+
+    if (!persistedMapping) {
+      throw new EnterpriseRepositoryError(500, "SSO claim mapping was not persisted.");
+    }
+
+    input.dependencies.assertTenantScoped(input.actor, persistedMapping.tenantId);
+
+    return persistedSnapshot;
+  }
+
   const state = await input.dependencies.updateState((stateToUpdate) => {
     const snapshot = input.baseSnapshot
       ? {
@@ -201,16 +325,19 @@ export async function runSsoClaimMappingUpsertWorkflow<
     const now = new Date().toISOString();
     const organizationUnit = resolveSsoClaimMappingOrganizationUnit(
       snapshot,
-      input.request
+      request
     );
 
     if (organizationUnit) {
-      input.dependencies.assertTenantScoped(input.actor, organizationUnit.tenantId);
+      input.dependencies.assertTenantScoped(
+        input.actor,
+        organizationUnit.tenantId ?? snapshot.tenant.id
+      );
     }
 
     const mapping = buildSsoClaimMapping({
       actor: input.actor,
-      input: input.request,
+      input: request,
       mappingIdFactory:
         input.dependencies.mappingIdFactory ?? defaultSsoClaimMappingId,
       now,
@@ -251,9 +378,41 @@ export async function runSsoClaimsEvaluationWorkflow<
   dependencies: SsoClaimsEvaluationWorkflowDependencies<Actor>;
   request: EvaluateSsoClaimsInput;
 }): Promise<SsoClaimsEvaluation> {
-  const currentState = await input.dependencies.loadState();
-  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  const request = validateEvaluateSsoClaimsInput(input.request);
+  const usePostgresAuthoritativePersistence = assertSsoClaimsEvaluationPersistenceAuthority({
+    baseSnapshot: input.baseSnapshot,
+    persistSsoClaimsEvaluationToPostgres:
+      input.dependencies.persistSsoClaimsEvaluationToPostgres
+  });
+  const currentState = usePostgresAuthoritativePersistence
+    ? undefined
+    : await input.dependencies.loadState();
+  const baselineSnapshot = input.baseSnapshot ?? currentState!.snapshot;
   input.dependencies.assertTenantScoped(input.actor, baselineSnapshot.tenant.id);
+
+  if (usePostgresAuthoritativePersistence) {
+    const evaluation = buildSsoClaimsEvaluation(
+      baselineSnapshot,
+      request.email,
+      request.claims
+    );
+    const auditLog = [
+      input.dependencies.createAuditLogEntry(
+        input.actor,
+        "sso.claims.evaluated",
+        "sso_claim_mapping",
+        evaluation.matchedMappingIds[0] ?? "unmatched",
+        ssoClaimsEvaluatedAuditMetadata(evaluation)
+      )
+    ];
+
+    await input.dependencies.persistSsoClaimsEvaluationToPostgres!({
+      auditLog,
+      snapshot: baselineSnapshot
+    });
+
+    return evaluation;
+  }
 
   let evaluation: SsoClaimsEvaluation | undefined;
   await input.dependencies.updateState((stateToUpdate) => {
@@ -270,8 +429,8 @@ export async function runSsoClaimsEvaluationWorkflow<
     input.dependencies.assertTenantScoped(input.actor, snapshot.tenant.id);
     const liveEvaluation = buildSsoClaimsEvaluation(
       snapshot,
-      input.request.email,
-      input.request.claims
+      request.email,
+      request.claims
     );
     evaluation = liveEvaluation;
 

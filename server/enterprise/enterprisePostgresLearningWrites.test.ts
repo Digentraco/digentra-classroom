@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { readFileSync } from "fs";
 import type { EnterpriseSnapshot } from "../../src/features/enterprise/types";
 import type { GeneratedResource } from "../../src/features/resource-generation/types";
 import {
@@ -53,6 +54,9 @@ describe("collectLearningResourceMirrorRows", () => {
         }
       ],
       studentSubmissions: [{ id: "submission_001" }],
+      tenant: {
+        contractStartAt: "2026-06-01T00:00:00.000Z"
+      },
       templates: [
         {
           id: "template_001",
@@ -70,6 +74,10 @@ describe("collectLearningResourceMirrorRows", () => {
       "assignment_resource_assignment_without_resource",
       "resource_shared"
     ]);
+    expect(
+      rows.find((row) => row.resource.id === "assignment_resource_assignment_without_resource")
+        ?.resource.createdAt
+    ).toBe("2026-06-01T00:00:00.000Z");
     expect(buildLearningMirrorSummary(snapshot)).toMatchObject({
       assignments: 1,
       resources: 2,
@@ -122,5 +130,34 @@ describe("collectLearningResourceMirrorRows", () => {
       resource,
       source: "runtime:generation"
     });
+  });
+});
+
+describe("learning PostgreSQL mirror lifecycle", () => {
+  it("soft-deletes missing submissions instead of hard-deleting learning evidence", () => {
+    const source = readFileSync(
+      new URL("./enterprisePostgresLearningWrites.ts", import.meta.url),
+      "utf8"
+    );
+
+    expect(source).not.toContain("DELETE FROM enterprise_student_submissions");
+    expect(source).toContain("deleted_at = NULL");
+    expect(source).toContain("UPDATE enterprise_student_submissions");
+    expect(source).toContain("SET deleted_at = now(), updated_at = now()");
+    expect(source).toContain("AND deleted_at IS NULL");
+  });
+
+  it("passes the active transaction client to nested learning projections", () => {
+    const source = readFileSync(
+      new URL("./enterprisePostgresLearningWrites.ts", import.meta.url),
+      "utf8"
+    );
+
+    expect(source).toContain("mirrorEnterpriseIdentityStateToPostgres(snapshot, auditLog, client)");
+    expect(source).toContain("syncLearningSnapshot(snapshot, tenantId, client)");
+    expect(source).toContain("syncEnterpriseGovernanceSnapshotToPostgres(snapshot, client)");
+    expect(source).toContain("syncEnterpriseOperationalRecordsSnapshotToPostgres(snapshot, client)");
+    expect(source).not.toContain("mirrorEnterpriseIdentityStateToPostgres(snapshot, auditLog);");
+    expect(source).not.toContain("syncEnterpriseOperationalRecordsSnapshotToPostgres(snapshot);");
   });
 });

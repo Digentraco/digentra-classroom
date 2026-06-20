@@ -148,6 +148,7 @@ describe("enterprise assignment delivery", () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    vi.unstubAllEnvs();
   });
 
   it("maps resource safety policy defaults and review flags", () => {
@@ -543,6 +544,54 @@ describe("enterprise assignment delivery", () => {
     });
   });
 
+  it("rejects malformed assignment delivery input before state access", async () => {
+    const actor = {
+      id: "teacher_unit",
+      name: "Teacher Unit",
+      roles: ["teacher" as const],
+      tenantId: "tenant_unit"
+    };
+    const loadState = vi.fn(async () => {
+      throw new Error("loadState should not run for invalid assignment delivery input");
+    });
+    const updateState = vi.fn(async (mutator: (state: EnterpriseStateFile) => EnterpriseStateFile) =>
+      mutator({
+        auditLog: [],
+        schemaVersion: 1,
+        snapshot: snapshot({
+          assignments: [assignment()]
+        } as Partial<EnterpriseSnapshot>),
+        updatedAt: now.toISOString()
+      })
+    );
+    const applyPolicyDecision = vi.fn(async () => ({ allowed: true, id: "decision_unit" }) as PolicyDecision);
+
+    await expect(
+      runAssignmentDeliveryUpdateWorkflow({
+        actor,
+        dependencies: {
+          applyPolicyDecision,
+          assertOperationalPolicyGateClear: vi.fn(() => []),
+          assertPolicyAllowed: vi.fn(),
+          assertTenantScoped: vi.fn(),
+          createAuditLogEntry: vi.fn(),
+          loadState,
+          updateState
+        },
+        request: {
+          action: "publish",
+          assignmentId: "assignment_unit",
+          note: "bad\u0000note",
+          tenantId: "tenant_spoof"
+        } as never
+      })
+    ).rejects.toMatchObject({ status: 400 });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(applyPolicyDecision).not.toHaveBeenCalled();
+  });
+
   it("uses the authoritative snapshot for delivery preflight when file assignment state is stale", async () => {
     const actor = {
       id: "teacher_unit",
@@ -688,5 +737,152 @@ describe("enterprise assignment delivery", () => {
         }
       })
     ).rejects.toThrow("Assignment is not ready for student delivery");
+  });
+
+  it("persists production assignment delivery through PostgreSQL authority without file state access", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const actor = {
+      id: "teacher_unit",
+      name: "Teacher Unit",
+      roles: ["teacher" as const],
+      tenantId: "tenant_unit"
+    };
+    const sourceAssignment = assignment({
+      approvalStatus: "approved",
+      deliveryStatus: "ready",
+      status: "draft",
+      studentVisible: false
+    });
+    const baseSnapshot = snapshot({
+      assignments: [sourceAssignment],
+      policyViolations: []
+    } as Partial<EnterpriseSnapshot>);
+    const policyDecision = {
+      id: "decision_delivery_prod",
+      allowed: true
+    } as PolicyDecision;
+    const loadState = vi.fn(async (): Promise<EnterpriseStateFile> => {
+      throw new Error("Production assignment delivery must not load JSON state.");
+    });
+    const updateState = vi.fn(
+      async (
+        _mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
+      ): Promise<EnterpriseStateFile> => {
+        throw new Error("Production assignment delivery must not mutate JSON state.");
+      }
+    );
+    const persistAssignmentDeliveryMutationToPostgres = vi.fn(
+      async ({
+        auditLog,
+        snapshot
+      }: {
+        auditLog: AuditLogEntry[];
+        snapshot: EnterpriseSnapshot;
+      }): Promise<EnterpriseSnapshot> => {
+        expect(auditLog.map((entry) => entry.action)).toEqual([
+          "assignment.delivery.updated"
+        ]);
+        expect(snapshot.assignments[0]).toMatchObject({
+          deliveryStatus: "delivered",
+          status: "assigned",
+          studentVisible: true
+        });
+        return snapshot;
+      }
+    );
+
+    const result = await runAssignmentDeliveryUpdateWorkflow({
+      actor,
+      baseSnapshot,
+      dependencies: {
+        applyPolicyDecision: vi.fn(async () => policyDecision),
+        assertOperationalPolicyGateClear: vi.fn(() => []),
+        assertPolicyAllowed: vi.fn(),
+        assertTenantScoped: vi.fn(),
+        createAuditLogEntry: (auditActor, action, entityType, entityId, metadata): AuditLogEntry => ({
+          action,
+          actorId: auditActor.id,
+          actorName: auditActor.name,
+          actorRoles: auditActor.roles,
+          createdAt: now.toISOString(),
+          entityId,
+          entityType,
+          id: `audit_${action}`,
+          metadata,
+          tenantId: auditActor.tenantId
+        }),
+        loadState,
+        persistAssignmentDeliveryMutationToPostgres,
+        updateState
+      },
+      request: {
+        action: "publish",
+        assignmentId: sourceAssignment.id,
+        note: " Production publish "
+      }
+    });
+
+    expect(result.assignments[0]).toMatchObject({
+      deliveryNote: "Production publish",
+      deliveryStatus: "delivered",
+      studentVisible: true
+    });
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(persistAssignmentDeliveryMutationToPostgres).toHaveBeenCalledTimes(1);
+  });
+
+  it("requires PostgreSQL authority before production assignment delivery state access", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const actor = {
+      id: "teacher_unit",
+      name: "Teacher Unit",
+      roles: ["teacher" as const],
+      tenantId: "tenant_unit"
+    };
+    const loadState = vi.fn(async (): Promise<EnterpriseStateFile> => {
+      throw new Error("Production assignment delivery must not load JSON state.");
+    });
+    const updateState = vi.fn(
+      async (
+        _mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
+      ): Promise<EnterpriseStateFile> => {
+        throw new Error("Production assignment delivery must not mutate JSON state.");
+      }
+    );
+    const applyPolicyDecision = vi.fn();
+    const createAuditLogEntry = vi.fn();
+
+    await expect(
+      runAssignmentDeliveryUpdateWorkflow({
+        actor,
+        dependencies: {
+          applyPolicyDecision,
+          assertOperationalPolicyGateClear: vi.fn(),
+          assertPolicyAllowed: vi.fn(),
+          assertTenantScoped: vi.fn(),
+          createAuditLogEntry,
+          loadState,
+          updateState
+        },
+        request: {
+          action: "publish",
+          assignmentId: "assignment_unit"
+        }
+      })
+    ).rejects.toMatchObject({
+      message:
+        "PostgreSQL-authoritative assignment delivery update requires a PostgreSQL-backed base snapshot and persistence dependency.",
+      status: 503
+    });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(applyPolicyDecision).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
   });
 });

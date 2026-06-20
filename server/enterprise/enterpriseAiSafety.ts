@@ -12,7 +12,15 @@ import type {
   HardenEnterpriseAiSafetyResult
 } from "../../src/features/enterprise/types";
 import { EnterpriseRepositoryError } from "./enterpriseErrors";
+import {
+  validateAiSafetyEvaluationResourceInput,
+  validateHardenEnterpriseAiSafetyInput
+} from "./enterpriseAiSafetyValidation";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
+import {
+  isEnterpriseProductionRuntime,
+  shouldUsePostgresEnterpriseState
+} from "./enterpriseRuntimeBackend";
 
 export interface AiSafetyReadinessActor {
   id: string;
@@ -41,6 +49,10 @@ export interface AiSafetyReadinessWorkflowDependencies<
   ) => AuditLogEntry;
   loadState: () => Promise<EnterpriseStateFile>;
   now?: () => string;
+  persistAiSafetyReadinessMutationToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
   updateState: (
     mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
   ) => Promise<EnterpriseStateFile>;
@@ -114,26 +126,35 @@ export function createAiSafetyEvaluation(
       "Generated resource is missing governance metadata."
     );
   }
+  const validatedResource = validateAiSafetyEvaluationResourceInput(resource);
+  const governance = validatedResource.governance;
+
+  if (!governance) {
+    throw new EnterpriseRepositoryError(
+      400,
+      "Generated resource is missing governance metadata."
+    );
+  }
 
   return {
-    id: resource.governance.evaluationId,
+    id: governance.evaluationId,
     tenantId: actor.tenantId,
-    resourceId: resource.id,
-    resourceTitle: resource.title,
-    resourceType: resource.resourceType,
-    subject: resource.subject,
-    gradeLevel: resource.gradeLevel,
-    status: resource.governance.status,
-    riskLevel: resource.governance.riskLevel,
-    flags: resource.governance.flags,
-    teacherReviewRequired: resource.governance.teacherReviewRequired,
-    checkedAt: resource.governance.checkedAt,
+    resourceId: validatedResource.id,
+    resourceTitle: validatedResource.title,
+    resourceType: validatedResource.resourceType,
+    subject: validatedResource.subject,
+    gradeLevel: validatedResource.gradeLevel,
+    status: governance.status,
+    riskLevel: governance.riskLevel,
+    flags: governance.flags,
+    teacherReviewRequired: governance.teacherReviewRequired,
+    checkedAt: governance.checkedAt,
     generatedById: actor.id,
     generatedByName: actor.name,
-    modelProvider: resource.governance.modelProvider,
-    promptPolicyVersion: resource.governance.provenance.promptPolicyVersion,
-    inputFingerprint: resource.governance.provenance.inputFingerprint,
-    sourceTopic: resource.input.topic
+    modelProvider: governance.modelProvider,
+    promptPolicyVersion: governance.provenance.promptPolicyVersion,
+    inputFingerprint: governance.provenance.inputFingerprint,
+    sourceTopic: validatedResource.input.topic
   };
 }
 
@@ -195,17 +216,67 @@ function flaggedAiSafetyEvaluations(snapshot: EnterpriseSnapshot): AiSafetyEvalu
   );
 }
 
+function assertAiSafetyReadinessSnapshotTenantScoped<
+  Actor extends AiSafetyReadinessActor
+>(
+  dependencies: Pick<AiSafetyReadinessWorkflowDependencies<Actor>, "assertTenantScoped">,
+  actor: Actor,
+  snapshot: EnterpriseSnapshot
+): void {
+  dependencies.assertTenantScoped(actor, snapshot.tenant.id);
+}
+
+function shouldUsePostgresAuthoritativeAiSafetyReadinessHardening(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+function assertAiSafetyReadinessHardeningAuthority(input: {
+  baseSnapshot?: EnterpriseSnapshot;
+  persistAiSafetyReadinessMutationToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
+}): boolean {
+  if (!shouldUsePostgresAuthoritativeAiSafetyReadinessHardening()) {
+    return false;
+  }
+
+  if (!input.baseSnapshot || !input.persistAiSafetyReadinessMutationToPostgres) {
+    throw new EnterpriseRepositoryError(
+      503,
+      "PostgreSQL-authoritative AI safety readiness hardening requires a PostgreSQL-backed base snapshot and persistence dependency."
+    );
+  }
+
+  return true;
+}
+
 export async function runEnterpriseAiSafetyReadinessHardeningWorkflow<
   Actor extends AiSafetyReadinessActor
 >(input: {
   actor: Actor;
+  baseAuditLog?: AuditLogEntry[];
   baseSnapshot?: EnterpriseSnapshot;
   dependencies: AiSafetyReadinessWorkflowDependencies<Actor>;
   request: HardenEnterpriseAiSafetyInput;
 }): Promise<HardenEnterpriseAiSafetyResult> {
-  const currentState = await input.dependencies.loadState();
-  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
-  input.dependencies.assertTenantScoped(input.actor, baselineSnapshot.tenant.id);
+  const request = validateHardenEnterpriseAiSafetyInput(input.request);
+  const usePostgresAuthoritativePersistence =
+    assertAiSafetyReadinessHardeningAuthority({
+      baseSnapshot: input.baseSnapshot,
+      persistAiSafetyReadinessMutationToPostgres:
+        input.dependencies.persistAiSafetyReadinessMutationToPostgres
+    });
+  const currentState = usePostgresAuthoritativePersistence
+    ? undefined
+    : await input.dependencies.loadState();
+  const baselineSnapshot = input.baseSnapshot ?? currentState!.snapshot;
+  let evidenceAuditLog = input.baseAuditLog ?? currentState?.auditLog ?? [];
+  assertAiSafetyReadinessSnapshotTenantScoped(
+    input.dependencies,
+    input.actor,
+    baselineSnapshot
+  );
 
   if (!flaggedAiSafetyEvaluations(baselineSnapshot).length) {
     return {
@@ -214,22 +285,87 @@ export async function runEnterpriseAiSafetyReadinessHardeningWorkflow<
       aiSafetySummary: buildAiSafetyEvaluationSummary(baselineSnapshot),
       procurementReadiness: input.dependencies.buildEnterpriseProcurementReadinessPacket(
         baselineSnapshot,
-        currentState.auditLog
+        evidenceAuditLog
       ),
       trustEvidence: input.dependencies.buildEnterpriseTrustEvidencePacket(
         baselineSnapshot,
-        currentState.auditLog
+        evidenceAuditLog
       )
     };
   }
 
   const checkedAt = input.dependencies.now?.() ?? new Date().toISOString();
-  const reviewNote = input.request.reviewNote?.trim() || defaultAiSafetyReviewNote(input.actor);
+  const reviewNote = request.reviewNote?.trim() || defaultAiSafetyReviewNote(input.actor);
   let reviewedEvaluationIds: string[] = [];
+
+  if (usePostgresAuthoritativePersistence) {
+    const liveFlaggedEvaluations = flaggedAiSafetyEvaluations(baselineSnapshot);
+    reviewedEvaluationIds = liveFlaggedEvaluations.map((evaluation) => evaluation.id);
+    const flaggedIds = new Set(reviewedEvaluationIds);
+    const auditLog = liveFlaggedEvaluations.map((evaluation) =>
+      input.dependencies.createAuditLogEntry(
+        input.actor,
+        "ai.safety.reviewed",
+        "ai_safety_evaluation",
+        evaluation.id,
+        {
+          resourceId: evaluation.resourceId,
+          previousStatus: evaluation.status,
+          previousRiskLevel: evaluation.riskLevel,
+          status: "cleared",
+          riskLevel: "low",
+          reviewNote,
+          hardening: true
+        }
+      )
+    );
+    const persistedSnapshot =
+      await input.dependencies.persistAiSafetyReadinessMutationToPostgres!({
+        auditLog,
+        snapshot: {
+          ...baselineSnapshot,
+          aiSafetyEvaluations: baselineSnapshot.aiSafetyEvaluations.map((evaluation) =>
+            flaggedIds.has(evaluation.id)
+              ? {
+                  ...evaluation,
+                  status: "cleared",
+                  riskLevel: "low",
+                  teacherReviewRequired: false,
+                  checkedAt
+                }
+              : evaluation
+          )
+        }
+      });
+    assertAiSafetyReadinessSnapshotTenantScoped(
+      input.dependencies,
+      input.actor,
+      persistedSnapshot
+    );
+    evidenceAuditLog = [...auditLog, ...evidenceAuditLog];
+
+    return {
+      snapshot: persistedSnapshot,
+      reviewedEvaluationIds,
+      aiSafetySummary: buildAiSafetyEvaluationSummary(persistedSnapshot),
+      procurementReadiness: input.dependencies.buildEnterpriseProcurementReadinessPacket(
+        persistedSnapshot,
+        evidenceAuditLog
+      ),
+      trustEvidence: input.dependencies.buildEnterpriseTrustEvidencePacket(
+        persistedSnapshot,
+        evidenceAuditLog
+      )
+    };
+  }
 
   const state = await input.dependencies.updateState((stateToUpdate) => {
     const liveSnapshot = input.baseSnapshot ?? stateToUpdate.snapshot;
-    input.dependencies.assertTenantScoped(input.actor, liveSnapshot.tenant.id);
+    assertAiSafetyReadinessSnapshotTenantScoped(
+      input.dependencies,
+      input.actor,
+      liveSnapshot
+    );
     const liveFlaggedEvaluations = flaggedAiSafetyEvaluations(liveSnapshot);
     reviewedEvaluationIds = liveFlaggedEvaluations.map((evaluation) => evaluation.id);
 
@@ -282,6 +418,12 @@ export async function runEnterpriseAiSafetyReadinessHardeningWorkflow<
       ]
     };
   });
+  assertAiSafetyReadinessSnapshotTenantScoped(
+    input.dependencies,
+    input.actor,
+    state.snapshot
+  );
+  evidenceAuditLog = state.auditLog;
 
   return {
     snapshot: state.snapshot,
@@ -289,11 +431,11 @@ export async function runEnterpriseAiSafetyReadinessHardeningWorkflow<
     aiSafetySummary: buildAiSafetyEvaluationSummary(state.snapshot),
     procurementReadiness: input.dependencies.buildEnterpriseProcurementReadinessPacket(
       state.snapshot,
-      state.auditLog
+      evidenceAuditLog
     ),
     trustEvidence: input.dependencies.buildEnterpriseTrustEvidencePacket(
       state.snapshot,
-      state.auditLog
+      evidenceAuditLog
     )
   };
 }

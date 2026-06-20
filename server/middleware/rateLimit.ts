@@ -8,18 +8,23 @@ interface RateLimitBucket {
 
 const buckets = new Map<string, RateLimitBucket>();
 
+function normalizeNetworkAddress(value: string | undefined): string {
+  const trimmed = value?.trim().toLowerCase();
+
+  if (!trimmed) {
+    return "unknown";
+  }
+
+  return trimmed.startsWith("::ffff:") ? trimmed.slice("::ffff:".length) : trimmed;
+}
+
 function resolveClientKey(request: Request): string {
-  const tenantId = request.header("x-digentra-tenant-id")?.trim() || "public";
-  const actorId =
-    request.header("x-digentra-user-id")?.trim() ||
-    request.header("x-digentra-session-id")?.trim() ||
-    request.ip ||
-    "anonymous";
+  const networkPeer = normalizeNetworkAddress(request.socket?.remoteAddress || request.ip);
   const apiScope = request.path.startsWith("/api/generate-resource")
     ? "resource-generation"
     : "enterprise";
 
-  return `${tenantId}:${actorId}:${apiScope}`;
+  return `network:${networkPeer}:${apiScope}`;
 }
 
 function pruneExpiredBuckets(now: number): void {
@@ -101,4 +106,8 @@ export function createRateLimitMiddleware(config: RuntimeConfig) {
 
     next();
   };
+}
+
+export function resetRateLimitBucketsForTests(): void {
+  buckets.clear();
 }

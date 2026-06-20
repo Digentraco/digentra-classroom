@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import type {
   AuditLogEntry,
-  EnterpriseSnapshot
+  EnterpriseSnapshot,
+  UpdateSsoInput
 } from "../../src/features/enterprise/types";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
 import {
@@ -91,6 +92,7 @@ describe("enterprise SSO configuration mutation", () => {
           expect(tenantId).toBe(actor.tenantId);
         },
         createAuditLogEntry,
+        loadState: async () => state,
         updateState: async (mutator) => {
           state = mutator(state);
           return state;
@@ -137,6 +139,7 @@ describe("enterprise SSO configuration mutation", () => {
           expect(tenantId).toBe(scopedActor.tenantId);
         },
         createAuditLogEntry,
+        loadState: vi.fn(async () => state),
         updateState: async (mutator) => {
           state = mutator(state);
           return state;
@@ -172,10 +175,11 @@ describe("enterprise SSO configuration mutation", () => {
               throw new Error("Tenant mismatch");
             }
           },
-          createAuditLogEntry: createAudit,
-          updateState: async (mutator) => {
-            state = mutator(state);
-            return state;
+        createAuditLogEntry: createAudit,
+        loadState: async () => state,
+        updateState: async (mutator) => {
+          state = mutator(state);
+          return state;
           }
         },
         request: {
@@ -187,5 +191,117 @@ describe("enterprise SSO configuration mutation", () => {
       })
     ).rejects.toThrow("Tenant mismatch");
     expect(createAudit).not.toHaveBeenCalled();
+  });
+
+  it("rejects malformed SSO configuration input before mutation state access", async () => {
+    const assertTenantScoped = vi.fn();
+    const loadState = vi.fn(async () => stateFile());
+    const updateState = vi.fn(async () => {
+      throw new Error("updateState should not run for invalid SSO configuration input");
+    });
+    const createAudit = vi.fn(createAuditLogEntry);
+
+    await expect(
+      runSsoConfigurationUpdateWorkflow({
+        actor,
+        dependencies: {
+          assertTenantScoped,
+          createAuditLogEntry: createAudit,
+          loadState,
+          updateState
+        },
+        request: {
+          provider: "Okta",
+          status: "connected",
+          enforcedForStaff: true,
+          enforcedForStudents: false,
+          privilegeEscalation: true
+        } as unknown as UpdateSsoInput
+      })
+    ).rejects.toThrow("Enterprise SSO configuration input is invalid");
+
+    expect(assertTenantScoped).not.toHaveBeenCalled();
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(createAudit).not.toHaveBeenCalled();
+  });
+
+  it("rejects cross-tenant SSO configuration base snapshots before state access", async () => {
+    let state = stateFile();
+    const assertTenantScoped = vi.fn(() => {
+      throw new Error("cross-tenant SSO baseline rejected");
+    });
+    const loadState = vi.fn(async () => state);
+    const updateState = vi.fn(async (mutator: (state: EnterpriseStateFile) => EnterpriseStateFile) => {
+      state = mutator(state);
+      return state;
+    });
+    const createAudit = vi.fn(createAuditLogEntry);
+    const baseSnapshot = {
+      ...state.snapshot,
+      tenant: { id: "tenant_escape" }
+    } as EnterpriseSnapshot;
+
+    await expect(
+      runSsoConfigurationUpdateWorkflow({
+        actor,
+        baseSnapshot,
+        dependencies: {
+          assertTenantScoped,
+          createAuditLogEntry: createAudit,
+          loadState,
+          updateState
+        },
+        request: {
+          provider: "SAML",
+          status: "connected",
+          enforcedForStaff: true,
+          enforcedForStudents: true
+        }
+      })
+    ).rejects.toThrow("cross-tenant SSO baseline rejected");
+
+    expect(assertTenantScoped).toHaveBeenCalledWith(actor, "tenant_escape");
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(createAudit).not.toHaveBeenCalled();
+  });
+
+  it("rejects cross-tenant SSO configuration live state before audit or persistence", async () => {
+    let state = stateFile();
+    const liveState = stateFile("tenant_escape");
+    const assertTenantScoped = vi.fn((_scopedActor, tenantId) => {
+      if (tenantId === "tenant_escape") {
+        throw new Error("cross-tenant SSO live state rejected");
+      }
+    });
+    const createAudit = vi.fn(createAuditLogEntry);
+
+    await expect(
+      runSsoConfigurationUpdateWorkflow({
+        actor,
+        dependencies: {
+          assertTenantScoped,
+          createAuditLogEntry: createAudit,
+          loadState: async () => state,
+          updateState: async (mutator) => {
+            state = mutator(liveState);
+            return state;
+          }
+        },
+        request: {
+          provider: "SAML",
+          status: "connected",
+          enforcedForStaff: true,
+          enforcedForStudents: true
+        }
+      })
+    ).rejects.toThrow("cross-tenant SSO live state rejected");
+
+    expect(assertTenantScoped).toHaveBeenNthCalledWith(1, actor, "tenant_unit");
+    expect(assertTenantScoped).toHaveBeenNthCalledWith(2, actor, "tenant_escape");
+    expect(createAudit).not.toHaveBeenCalled();
+    expect(liveState.snapshot.sso.status).toBe("not_connected");
+    expect(liveState.auditLog).toEqual([]);
   });
 });

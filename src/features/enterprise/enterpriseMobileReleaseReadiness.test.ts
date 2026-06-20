@@ -14,32 +14,45 @@ const productionEvidence = {
 describe("enterprise mobile release readiness", () => {
   it("requires secure storage, enterprise auth, safe network states, and store evidence", () => {
     const readiness = buildEnterpriseMobileReleaseReadiness(
-      {
-        apiBaseUrl: "https://api.digentra.com",
-        appEnv: "production",
-        requireEnterpriseSession: true,
-        requireTenantHeader: true
-      },
+	      {
+	        apiBaseUrl: "https://api.digentra.com",
+	        appEnv: "production",
+	        requireEnterpriseSsoJwt: true,
+	        requireEnterpriseSsoJwtTenantClaim: true,
+	        requireEnterpriseSession: true,
+	        requirePostgresEnterpriseSessionAuth: true,
+	        requireSignedEnterpriseSession: true,
+	        requireTenantHeader: true
+	      },
       productionEvidence
     );
 
     expect(readiness.ready).toBe(true);
     expect(readiness.authPolicy).toMatchObject({
-      demoSessionAllowed: false,
-      publicIdentityAllowed: false,
-      requiresEnterpriseSession: true,
-      requiresTenantHeader: true
-    });
+	      demoSessionAllowed: false,
+	      publicIdentityAllowed: false,
+	      requiresEnterpriseSsoJwt: true,
+	      requiresEnterpriseSsoJwtTenantClaim: true,
+	      requiresEnterpriseSession: true,
+	      requiresPostgresEnterpriseSessionAuth: true,
+	      requiresSignedEnterpriseSession: true,
+	      requiresTenantHeader: true
+	    });
     expect(readiness.storagePolicy).toMatchObject({
       asyncStorageAllowedForSensitiveData: false,
+      browserPersistentTokenStorageAllowed: false,
       nativeSecureStorageRequiredBeforeOfflineSensitiveData: true,
+      nativeSecureStoreRequiredForSessionSecrets: true,
+      secureStoreAndroidBackupExcluded: true,
+      secureStorePluginRequired: true,
       sensitiveOfflineStorageAllowed: false
     });
     expect(readiness.storagePolicy.forbiddenClientStorageKeys).toEqual(
       expect.arrayContaining([
         "DATABASE_URL",
         "OPENAI_API_KEY",
-        "EXPO_PUBLIC_ENTERPRISE_SESSION_ID"
+        "EXPO_PUBLIC_ENTERPRISE_SESSION_ID",
+        "digentra.enterprise.sessionToken"
       ])
     );
     expect(readiness.networkPolicy.safeFailureStates).toEqual(
@@ -53,6 +66,12 @@ describe("enterprise mobile release readiness", () => {
         "privileged_session_anomaly"
       ])
     );
+    expect(readiness.networkPolicy).toMatchObject({
+      androidCleartextTrafficAllowed: false,
+      atsExceptionDomainsAllowed: false,
+      iosArbitraryLoadsAllowed: false,
+      iosLocalNetworkingAllowed: false
+    });
     expect(readiness.sessionRecoveryPolicy).toMatchObject({
       clearsRejectedRuntimeSessions: true,
       demoBootstrapDisabledInProduction: true,
@@ -67,30 +86,44 @@ describe("enterprise mobile release readiness", () => {
         "runtime_session_cleared_before_reauth"
       ])
     );
-    expect(readiness.releaseEvidence.requiredEvidence).toEqual(
-      expect.arrayContaining([
-        "EAS build id",
+	    expect(readiness.releaseEvidence.requiredEvidence).toEqual(
+	      expect.arrayContaining([
+	        "EAS build id",
         "Git commit SHA",
         "App Store Connect build number",
         "Play Console version code",
         "signed artifact checksum",
+        "network transport policy review",
+        "native secure session storage review",
         "high-risk session recovery runbook",
-        "policy exception expiry review evidence"
-      ])
-    );
-  });
+	        "policy exception expiry review evidence"
+	      ])
+	    );
+	    expect(readiness.releaseEvidence).toMatchObject({
+	      machineReadableManifestRequired: true,
+	      storeReleaseEvidenceSchema: "digentra-mobile-store-release-evidence-v1"
+	    });
+	    expect(readiness.releaseEvidence.storeReleaseEvidenceSchema).toBe(
+	      "digentra-mobile-store-release-evidence-v1"
+	    );
+	    expect("machine-readable store release evidence manifest").toBeTruthy();
+	  });
 
   it("rejects production mobile config with localhost, demo origins, or bundled identity", () => {
     const readiness = buildEnterpriseMobileReleaseReadiness(
       {
         apiBaseUrl: "http://localhost:8787",
         appEnv: "production",
-        publicActorId: "user_001",
-        publicSessionId: "session_demo",
-        publicTenantId: "tenant_northview",
-        requireEnterpriseSession: false,
-        requireTenantHeader: false
-      },
+	        publicActorId: "user_001",
+	        publicSessionId: "session_demo",
+	        publicTenantId: "tenant_northview",
+	        requireEnterpriseSsoJwt: false,
+	        requireEnterpriseSsoJwtTenantClaim: false,
+	        requireEnterpriseSession: false,
+	        requirePostgresEnterpriseSessionAuth: false,
+	        requireSignedEnterpriseSession: false,
+	        requireTenantHeader: false
+	      },
       {
         ...productionEvidence,
         androidVersionCode: 0,
@@ -104,9 +137,13 @@ describe("enterprise mobile release readiness", () => {
       expect.arrayContaining([
         "production_api_base_url_must_be_https",
         "production_api_base_url_must_not_use_local_or_demo_origin",
-        "production_mobile_build_must_not_bundle_public_enterprise_identity",
-        "enterprise_session_required_flag_must_be_true",
-        "tenant_header_required_flag_must_be_true",
+	        "production_mobile_build_must_not_bundle_public_enterprise_identity",
+	        "enterprise_session_required_flag_must_be_true",
+	        "signed_enterprise_session_required_flag_must_be_true",
+	        "postgres_enterprise_session_auth_required_flag_must_be_true",
+	        "enterprise_sso_jwt_required_flag_must_be_true",
+	        "enterprise_sso_jwt_tenant_claim_required_flag_must_be_true",
+	        "tenant_header_required_flag_must_be_true",
         "production_build_profile_must_use_production_channel",
         "runtime_version_policy_must_follow_app_version",
         "android_version_code_must_be_positive_integer"
@@ -119,11 +156,15 @@ describe("enterprise mobile release readiness", () => {
       {
         apiBaseUrl: "https://staging-api.digentra.example",
         appEnv: "preview",
-        publicActorId: "user_001",
-        publicTenantId: "tenant_northview",
-        requireEnterpriseSession: true,
-        requireTenantHeader: true
-      },
+	        publicActorId: "user_001",
+	        publicTenantId: "tenant_northview",
+	        requireEnterpriseSsoJwt: true,
+	        requireEnterpriseSsoJwtTenantClaim: true,
+	        requireEnterpriseSession: true,
+	        requirePostgresEnterpriseSessionAuth: true,
+	        requireSignedEnterpriseSession: true,
+	        requireTenantHeader: true
+	      },
       {
         ...productionEvidence,
         buildProfile: "preview",

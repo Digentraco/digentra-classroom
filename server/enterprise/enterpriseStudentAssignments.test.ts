@@ -166,6 +166,38 @@ function dependencies(
 }
 
 describe("enterprise student assignments read workflow", () => {
+  it("rejects malformed student assignment read input before state access", async () => {
+    const stateRef = { state: stateFile() };
+    const workflowDependencies = dependencies(stateRef, {
+      applyPolicyDecision: vi.fn(),
+      assertPolicyAllowed: vi.fn(),
+      assertTenantScoped: vi.fn(),
+      createAuditLogEntry: vi.fn(),
+      loadState: vi.fn(async () => {
+        throw new Error("loadState should not run for invalid student assignment read input");
+      }),
+      updateState: vi.fn()
+    });
+
+    await expect(
+      runStudentAssignmentsReadWorkflow({
+        actor: actor(),
+        dependencies: workflowDependencies,
+        studentId: "../student_escape\u0000"
+      })
+    ).rejects.toMatchObject({
+      message: expect.stringContaining("Enterprise student assignments read input is invalid"),
+      status: 400
+    });
+
+    expect(workflowDependencies.loadState).not.toHaveBeenCalled();
+    expect(workflowDependencies.applyPolicyDecision).not.toHaveBeenCalled();
+    expect(workflowDependencies.assertPolicyAllowed).not.toHaveBeenCalled();
+    expect(workflowDependencies.assertTenantScoped).not.toHaveBeenCalled();
+    expect(workflowDependencies.updateState).not.toHaveBeenCalled();
+    expect(workflowDependencies.createAuditLogEntry).not.toHaveBeenCalled();
+  });
+
   it("returns visible student assignments and records scoped audit evidence", async () => {
     const stateRef = { state: stateFile() };
     const workflowDependencies = dependencies(stateRef);

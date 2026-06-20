@@ -6,6 +6,14 @@ import type {
   UpdateUserRolesInput
 } from "../../src/features/enterprise/types";
 import { EnterpriseRepositoryError } from "./enterpriseErrors";
+import {
+  validateUpdateRolePermissionsInput,
+  validateUpdateUserRolesInput
+} from "./enterpriseRbacValidation";
+import {
+  isEnterpriseProductionRuntime,
+  shouldUsePostgresEnterpriseState
+} from "./enterpriseRuntimeBackend";
 import { normalizeStaffRoles } from "./enterpriseStaffRoleNormalization";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
 
@@ -24,12 +32,17 @@ export interface UserRolesUpdateWorkflowDependencies<Actor extends RbacMutationA
     metadata?: AuditLogEntry["metadata"]
   ) => AuditLogEntry;
   loadState: () => Promise<EnterpriseStateFile>;
+  persistRbacMutationToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
   updateState: (
     mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
   ) => Promise<EnterpriseStateFile>;
 }
 
 export interface RolePermissionsUpdateWorkflowDependencies<Actor extends RbacMutationActor> {
+  assertTenantScoped: (actor: Actor, tenantId?: string) => void;
   createAuditLogEntry: (
     actor: Actor,
     action: AuditAction,
@@ -37,6 +50,11 @@ export interface RolePermissionsUpdateWorkflowDependencies<Actor extends RbacMut
     entityId?: string,
     metadata?: AuditLogEntry["metadata"]
   ) => AuditLogEntry;
+  loadState: () => Promise<EnterpriseStateFile>;
+  persistRbacMutationToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
   updateState: (
     mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
   ) => Promise<EnterpriseStateFile>;
@@ -97,38 +115,139 @@ function assertTargetStaffAccount(input: {
   };
 }
 
+function shouldUsePostgresAuthoritativeRbacPersistence(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+function assertRbacPersistenceAuthority(input: {
+  baseSnapshot?: EnterpriseSnapshot;
+  persistRbacMutationToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
+  operation: string;
+}): boolean {
+  if (!shouldUsePostgresAuthoritativeRbacPersistence()) {
+    return false;
+  }
+
+  if (!input.baseSnapshot || !input.persistRbacMutationToPostgres) {
+    throw new EnterpriseRepositoryError(
+      503,
+      `PostgreSQL-authoritative ${input.operation} requires a PostgreSQL-backed base snapshot and persistence dependency.`
+    );
+  }
+
+  return true;
+}
+
 export async function runUserRolesUpdateWorkflow<Actor extends RbacMutationActor>(input: {
   actor: Actor;
   baseSnapshot?: EnterpriseSnapshot;
   dependencies: UserRolesUpdateWorkflowDependencies<Actor>;
   request: UpdateUserRolesInput;
 }): Promise<EnterpriseSnapshot> {
-  const currentState = await input.dependencies.loadState();
-  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  const request = validateUpdateUserRolesInput(input.request);
+  const usePostgresAuthoritativePersistence = assertRbacPersistenceAuthority({
+    baseSnapshot: input.baseSnapshot,
+    operation: "user role update",
+    persistRbacMutationToPostgres: input.dependencies.persistRbacMutationToPostgres
+  });
+  const currentState = usePostgresAuthoritativePersistence
+    ? undefined
+    : await input.dependencies.loadState();
+  const baselineSnapshot = input.baseSnapshot ?? currentState!.snapshot;
   const currentTeacher = baselineSnapshot.teachers.find(
-    (item) => item.id === input.request.userId
+    (item) => item.id === request.userId
   );
   assertTargetStaffAccount({
-    request: input.request,
+    request,
     snapshot: baselineSnapshot
   });
 
   if (currentTeacher) {
-    input.dependencies.assertTenantScoped(input.actor, currentTeacher.tenantId);
+    input.dependencies.assertTenantScoped(
+      input.actor,
+      currentTeacher.tenantId ?? baselineSnapshot.tenant.id
+    );
+  }
+
+  if (usePostgresAuthoritativePersistence) {
+    const target = assertTargetStaffAccount({
+      request,
+      snapshot: baselineSnapshot
+    });
+    const auditLog = [
+      input.dependencies.createAuditLogEntry(
+        input.actor,
+        "rbac.user_roles.updated",
+        "teacher",
+        request.userId,
+        userRolesAuditMetadata(target.roles)
+      )
+    ];
+    const persistedSnapshot = await input.dependencies.persistRbacMutationToPostgres!({
+      auditLog,
+      snapshot: {
+        ...baselineSnapshot,
+        user: target.isTenantOwner
+          ? {
+              ...baselineSnapshot.user,
+              roles: target.roles
+            }
+          : baselineSnapshot.user,
+        teachers: baselineSnapshot.teachers.map((item) =>
+          item.id === request.userId
+            ? {
+                ...item,
+                roles: target.roles
+              }
+            : item
+        ),
+        sessions: baselineSnapshot.sessions.map((session) =>
+          session.userId === request.userId
+            ? {
+                ...session,
+                roles: target.roles
+              }
+            : session
+        )
+      }
+    });
+
+    if (currentTeacher) {
+      const persistedTeacher = persistedSnapshot.teachers.find(
+        (item) => item.id === request.userId
+      );
+
+      if (!persistedTeacher) {
+        throw new EnterpriseRepositoryError(500, "User role update was not persisted.");
+      }
+
+      input.dependencies.assertTenantScoped(
+        input.actor,
+        persistedTeacher.tenantId ?? persistedSnapshot.tenant.id
+      );
+    }
+
+    return persistedSnapshot;
   }
 
   const state = await input.dependencies.updateState((stateToUpdate) => {
     const liveSnapshot = input.baseSnapshot ?? stateToUpdate.snapshot;
     const liveTeacher = liveSnapshot.teachers.find(
-      (item) => item.id === input.request.userId
+      (item) => item.id === request.userId
     );
     const target = assertTargetStaffAccount({
-      request: input.request,
+      request,
       snapshot: liveSnapshot
     });
 
     if (liveTeacher) {
-      input.dependencies.assertTenantScoped(input.actor, liveTeacher.tenantId);
+      input.dependencies.assertTenantScoped(
+        input.actor,
+        liveTeacher.tenantId ?? liveSnapshot.tenant.id
+      );
     }
 
     return {
@@ -142,7 +261,7 @@ export async function runUserRolesUpdateWorkflow<Actor extends RbacMutationActor
             }
           : liveSnapshot.user,
         teachers: liveSnapshot.teachers.map((item) =>
-          item.id === input.request.userId
+          item.id === request.userId
             ? {
                 ...item,
                 roles: target.roles
@@ -150,7 +269,7 @@ export async function runUserRolesUpdateWorkflow<Actor extends RbacMutationActor
             : item
         ),
         sessions: liveSnapshot.sessions.map((session) =>
-          session.userId === input.request.userId
+          session.userId === request.userId
             ? {
                 ...session,
                 roles: target.roles
@@ -163,7 +282,7 @@ export async function runUserRolesUpdateWorkflow<Actor extends RbacMutationActor
           input.actor,
           "rbac.user_roles.updated",
           "teacher",
-          input.request.userId,
+          request.userId,
           userRolesAuditMetadata(target.roles)
         ),
         ...stateToUpdate.auditLog
@@ -182,11 +301,65 @@ export async function runRolePermissionsUpdateWorkflow<
   dependencies: RolePermissionsUpdateWorkflowDependencies<Actor>;
   request: UpdateRolePermissionsInput;
 }): Promise<EnterpriseSnapshot> {
-  const permissions = normalizedRolePermissions(input.request);
+  const request = validateUpdateRolePermissionsInput(input.request);
+  const permissions = normalizedRolePermissions(request);
+  const usePostgresAuthoritativePersistence = assertRbacPersistenceAuthority({
+    baseSnapshot: input.baseSnapshot,
+    operation: "role permission update",
+    persistRbacMutationToPostgres: input.dependencies.persistRbacMutationToPostgres
+  });
+  const baselineSnapshot = input.baseSnapshot ??
+    (await input.dependencies.loadState()).snapshot;
+  input.dependencies.assertTenantScoped(input.actor, baselineSnapshot.tenant.id);
+
+  if (usePostgresAuthoritativePersistence) {
+    const existingRolePermissions = baselineSnapshot.rolePermissions.find(
+      (item) => item.role === request.role
+    );
+
+    if (!existingRolePermissions) {
+      throw new EnterpriseRepositoryError(404, "Role permissions were not found.");
+    }
+
+    if (existingRolePermissions.locked) {
+      throw new EnterpriseRepositoryError(409, "Role permissions are locked.");
+    }
+
+    const auditLog = [
+      input.dependencies.createAuditLogEntry(
+        input.actor,
+        "rbac.role_permissions.updated",
+        "role",
+        request.role,
+        rolePermissionsUpdatedAuditMetadata(request, permissions)
+      )
+    ];
+    const persistedSnapshot = await input.dependencies.persistRbacMutationToPostgres!({
+      auditLog,
+      snapshot: {
+        ...baselineSnapshot,
+        rolePermissions: baselineSnapshot.rolePermissions.map((item) =>
+          item.role === request.role
+            ? {
+                ...item,
+                permissions
+              }
+            : item
+        )
+      }
+    });
+
+    input.dependencies.assertTenantScoped(input.actor, persistedSnapshot.tenant.id);
+
+    return persistedSnapshot;
+  }
+
   const state = await input.dependencies.updateState((stateToUpdate) => {
     const liveSnapshot = input.baseSnapshot ?? stateToUpdate.snapshot;
+    input.dependencies.assertTenantScoped(input.actor, liveSnapshot.tenant.id);
+
     const existingRolePermissions = liveSnapshot.rolePermissions.find(
-      (item) => item.role === input.request.role
+      (item) => item.role === request.role
     );
 
     if (!existingRolePermissions) {
@@ -202,7 +375,7 @@ export async function runRolePermissionsUpdateWorkflow<
       snapshot: {
         ...liveSnapshot,
         rolePermissions: liveSnapshot.rolePermissions.map((item) =>
-          item.role === input.request.role
+          item.role === request.role
             ? {
                 ...item,
                 permissions
@@ -215,8 +388,8 @@ export async function runRolePermissionsUpdateWorkflow<
           input.actor,
           "rbac.role_permissions.updated",
           "role",
-          input.request.role,
-          rolePermissionsUpdatedAuditMetadata(input.request, permissions)
+          request.role,
+          rolePermissionsUpdatedAuditMetadata(request, permissions)
         ),
         ...stateToUpdate.auditLog
       ]

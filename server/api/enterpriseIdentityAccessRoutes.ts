@@ -44,6 +44,13 @@ import {
   getEnterpriseActorWithPermission,
   getEnterpriseRequestContext
 } from "../enterprise/authorization";
+import { resolveEnterpriseSsoSessionInputFromJwt } from "../enterprise/enterpriseSsoJwt";
+import {
+  sanitizeEnterpriseAuthResultSecrets,
+  sanitizeEnterpriseSnapshotSecrets,
+  sanitizeIdentityProviderDirectorySyncJob
+} from "../enterprise/enterpriseSnapshotScope";
+import { setEnterpriseSessionTokenCookie } from "../enterprise/enterpriseSessionCookies";
 import {
   AcceptEnterpriseInvitationInput,
   CompleteAccessReviewInput,
@@ -84,14 +91,14 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
   
       response.json({
         success: true,
-        snapshot: await updateRolePermissions(
+        snapshot: sanitizeEnterpriseSnapshotSecrets(await updateRolePermissions(
           {
             role: role.data,
             permissions: parsed.data.permissions
           } as UpdateRolePermissionsInput,
           actor,
           snapshot
-        )
+        ))
       });
     } catch (error) {
       sendRouteError(response, error);
@@ -113,14 +120,14 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
   
       response.json({
         success: true,
-        snapshot: await updateUserRoles(
+        snapshot: sanitizeEnterpriseSnapshotSecrets(await updateUserRoles(
           {
             userId,
             roles: parsed.data.roles
           } as UpdateUserRolesInput,
           actor,
           snapshot
-        )
+        ))
       });
     } catch (error) {
       sendRouteError(response, error);
@@ -146,7 +153,7 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
   
       response.status(201).json({
         success: true,
-        snapshot: result.snapshot,
+        snapshot: sanitizeEnterpriseSnapshotSecrets(result.snapshot),
         review: result.review
       });
     } catch (error) {
@@ -176,7 +183,7 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
   
       response.json({
         success: true,
-        snapshot: result.snapshot,
+        snapshot: sanitizeEnterpriseSnapshotSecrets(result.snapshot),
         review: result.review
       });
     } catch (error) {
@@ -233,8 +240,11 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
   
       response.json({
         success: true,
-        snapshot: result.snapshot,
-        result
+        snapshot: sanitizeEnterpriseSnapshotSecrets(result.snapshot),
+        result: {
+          ...result,
+          snapshot: sanitizeEnterpriseSnapshotSecrets(result.snapshot)
+        }
       });
     } catch (error) {
       sendRouteError(response, error);
@@ -255,11 +265,11 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
   
       response.status(201).json({
         success: true,
-        snapshot: await createEnterpriseInvitation(
+        snapshot: sanitizeEnterpriseSnapshotSecrets(await createEnterpriseInvitation(
           parsed.data as CreateEnterpriseInvitationInput,
           actor,
           snapshot
-        )
+        ))
       });
     } catch (error) {
       sendRouteError(response, error);
@@ -273,7 +283,9 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
   
       response.json({
         success: true,
-        snapshot: await revokeEnterpriseInvitation(routeParam(request.params.id), actor, snapshot)
+        snapshot: sanitizeEnterpriseSnapshotSecrets(
+          await revokeEnterpriseInvitation(routeParam(request.params.id), actor, snapshot)
+        )
       });
     } catch (error) {
       sendRouteError(response, error);
@@ -292,13 +304,16 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
       const snapshot = await getEnterpriseSnapshot();
       const context = getEnterpriseRequestContext(snapshot, request);
   
+      const auth = await acceptEnterpriseInvitation(
+        parsed.data as AcceptEnterpriseInvitationInput,
+        context,
+        snapshot
+      );
+      setEnterpriseSessionTokenCookie(response, auth);
+
       response.json({
         success: true,
-        auth: await acceptEnterpriseInvitation(
-          parsed.data as AcceptEnterpriseInvitationInput,
-          context,
-          snapshot
-        )
+        auth: sanitizeEnterpriseAuthResultSecrets(auth)
       });
     } catch (error) {
       sendRouteError(response, error);
@@ -317,13 +332,16 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
       const snapshot = await getEnterpriseSnapshot();
       const context = getEnterpriseRequestContext(snapshot, request);
   
+      const auth = await createEnterpriseDemoSession(
+        parsed.data as CreateEnterpriseDemoSessionInput,
+        context,
+        snapshot
+      );
+      setEnterpriseSessionTokenCookie(response, auth);
+
       response.status(201).json({
         success: true,
-        auth: await createEnterpriseDemoSession(
-          parsed.data as CreateEnterpriseDemoSessionInput,
-          context,
-          snapshot
-        )
+        auth: sanitizeEnterpriseAuthResultSecrets(auth)
       });
     } catch (error) {
       sendRouteError(response, error);
@@ -341,14 +359,22 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
     try {
       const snapshot = await getEnterpriseSnapshot();
       const context = getEnterpriseRequestContext(snapshot, request);
+      const ssoSessionInput = resolveEnterpriseSsoSessionInputFromJwt({
+        expectedTenantId: context.tenantId,
+        parsedInput: parsed.data,
+        request
+      });
   
+      const auth = await createEnterpriseSsoSession(
+        ssoSessionInput as CreateEnterpriseSsoSessionInput,
+        context,
+        snapshot
+      );
+      setEnterpriseSessionTokenCookie(response, auth);
+
       response.status(201).json({
         success: true,
-        auth: await createEnterpriseSsoSession(
-          parsed.data as CreateEnterpriseSsoSessionInput,
-          context,
-          snapshot
-        )
+        auth: sanitizeEnterpriseAuthResultSecrets(auth)
       });
     } catch (error) {
       sendRouteError(response, error);
@@ -381,19 +407,24 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
       const snapshot = await getEnterpriseSnapshot();
       const actor = getEnterpriseActorWithPermission(snapshot, request, "security.manage");
   
+      const result = await hardenEnterpriseIdpDirectoryReadiness(
+        {
+          ...parsed.data,
+          providerName: parsed.data.providerName || undefined,
+          staffEmailDomain: parsed.data.staffEmailDomain || undefined,
+          adminGroup: parsed.data.adminGroup || undefined,
+          organizationUnitId: parsed.data.organizationUnitId || undefined
+        } as HardenEnterpriseIdpDirectoryInput,
+        actor,
+        snapshot
+      );
+
       response.json({
         success: true,
-        result: await hardenEnterpriseIdpDirectoryReadiness(
-          {
-            ...parsed.data,
-            providerName: parsed.data.providerName || undefined,
-            staffEmailDomain: parsed.data.staffEmailDomain || undefined,
-            adminGroup: parsed.data.adminGroup || undefined,
-            organizationUnitId: parsed.data.organizationUnitId || undefined
-          } as HardenEnterpriseIdpDirectoryInput,
-          actor,
-          snapshot
-        )
+        result: {
+          ...result,
+          snapshot: sanitizeEnterpriseSnapshotSecrets(result.snapshot)
+        }
       });
     } catch (error) {
       sendRouteError(response, error);
@@ -419,7 +450,7 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
   
       response.status(parsed.data.mode === "apply" && result.syncRun.status === "completed" ? 201 : 200).json({
         success: true,
-        snapshot: result.snapshot,
+        snapshot: sanitizeEnterpriseSnapshotSecrets(result.snapshot),
         syncRun: result.syncRun
       });
     } catch (error) {
@@ -441,11 +472,11 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
   
       response.status(201).json({
         success: true,
-        snapshot: await upsertIdentityProviderDirectorySyncJob(
+        snapshot: sanitizeEnterpriseSnapshotSecrets(await upsertIdentityProviderDirectorySyncJob(
           parsed.data as UpsertIdentityProviderDirectorySyncJobInput,
           actor,
           snapshot
-        )
+        ))
       });
     } catch (error) {
       sendRouteError(response, error);
@@ -468,14 +499,15 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
       const actor = getEnterpriseActorWithPermission(snapshot, request, "security.manage");
       const result = await runIdentityProviderDirectorySyncJob(
         parsed.data as RunIdentityProviderDirectorySyncJobInput,
-        actor
+        actor,
+        snapshot
       );
   
       response.status(result.syncRun.status === "completed" ? 201 : 200).json({
         success: true,
-        snapshot: result.snapshot,
+        snapshot: sanitizeEnterpriseSnapshotSecrets(result.snapshot),
         syncRun: result.syncRun,
-        job: result.job,
+        job: sanitizeIdentityProviderDirectorySyncJob(result.job),
         event: result.event
       });
     } catch (error) {
@@ -498,14 +530,15 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
       const actor = getEnterpriseActorWithPermission(snapshot, request, "security.manage");
       const result = await retryIdentityProviderDirectoryEvent(
         parsed.data as RetryIdentityProviderDirectoryEventInput,
-        actor
+        actor,
+        snapshot
       );
   
       response.status(result.event.status === "completed" ? 200 : 202).json({
         success: true,
-        snapshot: result.snapshot,
+        snapshot: sanitizeEnterpriseSnapshotSecrets(result.snapshot),
         syncRun: result.syncRun,
-        job: result.job,
+        job: result.job ? sanitizeIdentityProviderDirectorySyncJob(result.job) : result.job,
         event: result.event
       });
     } catch (error) {
@@ -522,18 +555,19 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
     }
   
     try {
+      const snapshot = await getEnterpriseSnapshot();
       const result = await runIdentityProviderDirectoryWebhook({
         ...(parsed.data as Omit<RunIdentityProviderDirectoryWebhookInput, "jobId" | "timestamp" | "signature">),
         jobId: routeParam(request.params.jobId),
         timestamp: request.header("x-digentra-idp-timestamp") ?? "",
         signature: request.header("x-digentra-idp-signature") ?? ""
-      });
+      }, snapshot);
   
       response.status(result.syncRun.status === "completed" ? 202 : 200).json({
         success: true,
-        snapshot: result.snapshot,
+        snapshot: sanitizeEnterpriseSnapshotSecrets(result.snapshot),
         syncRun: result.syncRun,
-        job: result.job,
+        job: sanitizeIdentityProviderDirectorySyncJob(result.job),
         event: result.event
       });
     } catch (error) {

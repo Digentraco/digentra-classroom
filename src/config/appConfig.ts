@@ -2,12 +2,43 @@ export const APP_NAME =
   process.env.EXPO_PUBLIC_APP_NAME?.trim() || "Digentra Classroom";
 
 const isProductionBuild = process.env.NODE_ENV === "production";
-const configuredApiBaseUrl = process.env.EXPO_PUBLIC_API_BASE_URL?.replace(/\/$/, "") || "";
-const localWebPreviewHost =
-  typeof window !== "undefined" &&
-  ["127.0.0.1", "localhost", "[::1]", "::1"].includes(window.location.hostname);
+const browserLocation = typeof window !== "undefined" ? window.location : undefined;
+const localWebPreviewHost = Boolean(
+  browserLocation &&
+  ["127.0.0.1", "localhost", "[::1]", "::1"].includes(browserLocation.hostname)
+);
 const localDevelopmentApiBaseUrl =
   isProductionBuild && !localWebPreviewHost ? "" : "http://127.0.0.1:8787";
+
+function localRuntimeApiBaseUrlOverride() {
+  if (isProductionBuild || !localWebPreviewHost || !browserLocation?.search) {
+    return "";
+  }
+
+  const value = new URLSearchParams(browserLocation.search).get("apiBaseUrl")?.trim();
+
+  if (!value) {
+    return "";
+  }
+
+  try {
+    const parsed = new URL(value);
+    const localApiHost = ["127.0.0.1", "localhost", "[::1]", "::1"].includes(parsed.hostname);
+
+    if (!localApiHost || !["http:", "https:"].includes(parsed.protocol)) {
+      return "";
+    }
+
+    return parsed.toString().replace(/\/$/, "");
+  } catch {
+    return "";
+  }
+}
+
+const configuredApiBaseUrl =
+  localRuntimeApiBaseUrlOverride() ||
+  process.env.EXPO_PUBLIC_API_BASE_URL?.replace(/\/$/, "") ||
+  "";
 
 function isFrontendDevelopmentOrigin(url: string) {
   if (!url) {

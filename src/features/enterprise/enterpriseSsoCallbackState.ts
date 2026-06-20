@@ -6,8 +6,22 @@ import {
 
 type CallbackParamValue = string | string[] | undefined;
 
-export type EnterpriseSsoCallbackStatus = "complete" | "failed" | "pending";
+export type EnterpriseSsoCallbackStatus = "failed" | "pending";
 export type EnterpriseSsoCallbackRecoveryKind = "access_review" | "step_up_mfa";
+export const enterpriseSsoCallbackAllowedHistoryQueryKeys = [
+  "request_id",
+  "tenant_id"
+] as const;
+type EnterpriseSsoCallbackAllowedHistoryQueryKey =
+  (typeof enterpriseSsoCallbackAllowedHistoryQueryKeys)[number];
+const enterpriseSsoCallbackHistoryParamAliases: {
+  maxLength: number;
+  sources: string[];
+  target: EnterpriseSsoCallbackAllowedHistoryQueryKey;
+}[] = [
+  { maxLength: 80, sources: ["request_id", "requestId"], target: "request_id" },
+  { maxLength: 96, sources: ["tenant_id", "tenantId"], target: "tenant_id" }
+];
 
 export interface EnterpriseSsoCallbackState {
   accessReviewRoute?: string;
@@ -20,8 +34,6 @@ export interface EnterpriseSsoCallbackState {
   recoveryTitle?: string;
   requestId?: string;
   tenantId?: string;
-  actorId?: string;
-  sessionId?: string;
   accountSelection?: EnterpriseTenantAccountSelection;
 }
 
@@ -29,6 +41,18 @@ function firstParam(params: Record<string, CallbackParamValue>, keys: string[]) 
   for (const key of keys) {
     const value = params[key];
     const candidate = Array.isArray(value) ? value[0] : value;
+
+    if (typeof candidate === "string" && candidate.trim()) {
+      return candidate.trim();
+    }
+  }
+
+  return "";
+}
+
+function firstUrlSearchParam(params: URLSearchParams, keys: string[]) {
+  for (const key of keys) {
+    const candidate = params.get(key);
 
     if (typeof candidate === "string" && candidate.trim()) {
       return candidate.trim();
@@ -120,6 +144,30 @@ function callbackErrorTitle(errorCode: string) {
   }
 }
 
+export function sanitizeEnterpriseSsoCallbackUrl(rawUrl: string) {
+  try {
+    const url = new URL(rawUrl, "https://digentra.local");
+    const nextParams = new URLSearchParams();
+
+    if (!["http:", "https:"].includes(url.protocol)) {
+      return "/sso-callback";
+    }
+
+    for (const alias of enterpriseSsoCallbackHistoryParamAliases) {
+      const value = safeId(firstUrlSearchParam(url.searchParams, alias.sources), alias.maxLength);
+
+      if (value) {
+        nextParams.set(alias.target, value);
+      }
+    }
+
+    const query = nextParams.toString();
+    return `${url.pathname}${query ? `?${query}` : ""}`;
+  } catch {
+    return "/sso-callback";
+  }
+}
+
 export function buildEnterpriseSsoCallbackState(
   params: Record<string, CallbackParamValue>,
   snapshot: EnterpriseSnapshot
@@ -127,8 +175,6 @@ export function buildEnterpriseSsoCallbackState(
   const errorCode = firstParam(params, ["error", "error_code"]);
   const requestId = safeId(firstParam(params, ["request_id", "requestId"]), 80) || undefined;
   const tenantId = safeId(firstParam(params, ["tenant_id", "tenantId"]), 96) || snapshot.tenant.id;
-  const actorId = safeId(firstParam(params, ["actor_id", "actorId", "user_id", "userId"]), 120);
-  const sessionId = safeId(firstParam(params, ["session_id", "sessionId"]), 160);
   const accountSelection = tenantAccountSelectionFromSnapshot(
     {
       ...snapshot,
@@ -148,20 +194,6 @@ export function buildEnterpriseSsoCallbackState(
       message: callbackErrorMessage(errorCode),
       requestId,
       tenantId,
-      actorId: actorId || undefined,
-      accountSelection
-    };
-  }
-
-  if (sessionId) {
-    return {
-      status: "complete",
-      title: "Production SSO Callback Complete",
-      message: "Enterprise session stored for the selected tenant workspace.",
-      requestId,
-      tenantId,
-      actorId: actorId || undefined,
-      sessionId,
       accountSelection
     };
   }
@@ -172,7 +204,6 @@ export function buildEnterpriseSsoCallbackState(
     message: "Backend session exchange is still required before this workspace can continue.",
     requestId,
     tenantId,
-    actorId: actorId || undefined,
     accountSelection
   };
 }

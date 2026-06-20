@@ -12,11 +12,20 @@ import type {
 } from "../../src/features/enterprise/types";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
 import {
+  blockedSessionAuditMetadata,
+  buildBlockedSessionNotification
+} from "./enterpriseBlockedSessionAttempt";
+import {
   buildSsoClaimsEvaluation,
   normalizeDomain,
   uniqueRoles
 } from "./enterpriseIdentityNormalization";
 import { EnterpriseRepositoryError } from "./enterpriseErrors";
+import { validateCreateEnterpriseSsoSessionInput } from "./enterpriseIdentityAccessValidation";
+import {
+  isEnterpriseProductionRuntime,
+  shouldUsePostgresEnterpriseState
+} from "./enterpriseRuntimeBackend";
 
 export interface EnterpriseSsoSessionSubject {
   email?: string;
@@ -98,6 +107,11 @@ export interface SsoSessionCreationAuditPayloads {
   sessionCreatedMetadata: Record<string, string | boolean | number>;
 }
 
+export interface SsoSessionAuthoritativePersistenceInput {
+  auditLog: AuditLogEntry[];
+  snapshot: EnterpriseSnapshot;
+}
+
 export interface SsoSessionRequestContext {
   ipAddress?: string;
   requestId?: string;
@@ -160,6 +174,9 @@ export interface SsoSessionCreationWorkflowDependencies<
     snapshot: EnterpriseSnapshot,
     subject: EnterpriseSsoSessionSubject
   ) => string | undefined;
+  persistSsoSessionCreationToPostgres?: (
+    input: SsoSessionAuthoritativePersistenceInput
+  ) => Promise<EnterpriseSnapshot>;
   updateState: (
     mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
   ) => Promise<EnterpriseStateFile>;
@@ -204,6 +221,119 @@ export function resolveSsoSessionCandidate(input: {
     owner,
     staffRoles
   };
+}
+
+function assertSsoSessionSnapshotTenantScoped(
+  context: SsoSessionRequestContext,
+  snapshot: EnterpriseSnapshot
+): void {
+  if (snapshot.tenant.id !== context.tenantId) {
+    throw new EnterpriseRepositoryError(
+      403,
+      "SSO session snapshot is not scoped to the request tenant."
+    );
+  }
+}
+
+function assertSsoSessionCandidateTenantScoped(
+  contextTenantId: string,
+  candidate: EnterpriseSsoSessionCandidate
+): void {
+  if (candidate.evaluation.tenantId !== contextTenantId) {
+    throw new EnterpriseRepositoryError(
+      403,
+      "SSO claim evaluation is not scoped to the request tenant."
+    );
+  }
+
+  if (candidate.owner?.tenantId && candidate.owner.tenantId !== contextTenantId) {
+    throw new EnterpriseRepositoryError(
+      403,
+      "SSO owner subject is not scoped to the request tenant."
+    );
+  }
+
+  if (
+    candidate.existingTeacher?.tenantId &&
+    candidate.existingTeacher.tenantId !== contextTenantId
+  ) {
+    throw new EnterpriseRepositoryError(
+      403,
+      "SSO staff subject is not scoped to the request tenant."
+    );
+  }
+}
+
+function assertSsoSessionRecordTenantScoped(
+  context: SsoSessionRequestContext,
+  session: Pick<EnterpriseSession, "tenantId">,
+  message: string
+): void {
+  if (session.tenantId !== context.tenantId) {
+    throw new EnterpriseRepositoryError(403, message);
+  }
+}
+
+function assertSsoSessionActorTenantScoped(
+  context: SsoSessionRequestContext,
+  actor: SsoSessionActorContext
+): void {
+  if (actor.tenantId !== context.tenantId) {
+    throw new EnterpriseRepositoryError(
+      403,
+      "SSO session actor is not scoped to the request tenant."
+    );
+  }
+}
+
+function assertSsoSessionLiveCapacityPlanCovered(input: {
+  baseline: EnterpriseSsoSessionAllowedPreparation;
+  live: EnterpriseSsoSessionAllowedPreparation;
+}): void {
+  if (!input.live.shouldReserveStaffSeat) {
+    return;
+  }
+
+  if (
+    !input.baseline.shouldReserveStaffSeat ||
+    input.baseline.organizationUnitId !== input.live.organizationUnitId
+  ) {
+    throw new EnterpriseRepositoryError(
+      409,
+      "SSO session capacity must be rechecked against live tenant state."
+    );
+  }
+}
+
+function shouldUsePostgresAuthoritativeSsoSessionPersistence(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+function assertSsoSessionPersistenceAuthority(input: {
+  baseSnapshot?: EnterpriseSnapshot;
+  persistSsoSessionCreationToPostgres?: (
+    input: SsoSessionAuthoritativePersistenceInput
+  ) => Promise<EnterpriseSnapshot>;
+}): boolean {
+  if (!shouldUsePostgresAuthoritativeSsoSessionPersistence()) {
+    return false;
+  }
+
+  if (!input.baseSnapshot) {
+    throw new EnterpriseRepositoryError(
+      503,
+      "PostgreSQL-authoritative SSO session creation requires a PostgreSQL-backed base snapshot."
+    );
+  }
+
+  if (!input.persistSsoSessionCreationToPostgres) {
+    throw new EnterpriseRepositoryError(
+      503,
+      "PostgreSQL-authoritative SSO session persistence is required before creating enterprise SSO sessions in production."
+    );
+  }
+
+  return true;
 }
 
 export function buildBlockedSsoSessionSubject(input: {
@@ -292,6 +422,7 @@ export function prepareSsoSessionCreation(input: {
     request: input.request,
     snapshot: input.snapshot
   });
+  assertSsoSessionCandidateTenantScoped(input.contextTenantId, candidate);
   const preflightBlock = ssoSessionPreflightBlock({
     candidate,
     snapshot: input.snapshot
@@ -526,6 +657,134 @@ export function buildSsoSessionCreationAuditPayloads(input: {
   };
 }
 
+function createSsoSessionCreationArtifacts<Actor extends SsoSessionActorContext>(input: {
+  context: SsoSessionRequestContext;
+  dependencies: Pick<
+    SsoSessionCreationWorkflowDependencies<Actor>,
+    "actorFromSessionSubject" | "createAuditLogEntry" | "createSessionRecord"
+  >;
+  preparation: EnterpriseSsoSessionAllowedPreparation;
+  request: CreateEnterpriseSsoSessionInput;
+  snapshot: EnterpriseSnapshot;
+}): {
+  auditEntries: AuditLogEntry[];
+  evaluation: SsoClaimsEvaluation;
+  session: EnterpriseSession;
+  snapshot: EnterpriseSnapshot;
+} {
+  const { evaluation, existingTeacher, normalizedEmail } = input.preparation.candidate;
+  const { ssoTeacher, subject } = input.preparation.provisioningPlan;
+  const session = input.dependencies.createSessionRecord(
+    input.context,
+    subject,
+    input.request.deviceName
+  );
+  assertSsoSessionRecordTenantScoped(
+    input.context,
+    session,
+    "SSO session record is not scoped to the request tenant."
+  );
+  const actor = input.dependencies.actorFromSessionSubject(
+    input.context,
+    subject,
+    session.id
+  );
+  assertSsoSessionActorTenantScoped(input.context, actor);
+  const auditPayloads = buildSsoSessionCreationAuditPayloads({
+    evaluation,
+    existingTeacher,
+    normalizedEmail,
+    sessionDeviceName: session.deviceName,
+    ssoTeacher,
+    subject
+  });
+
+  return {
+    auditEntries: [
+      input.dependencies.createAuditLogEntry(
+        actor,
+        "session.created",
+        "session",
+        session.id,
+        auditPayloads.sessionCreatedMetadata
+      ),
+      input.dependencies.createAuditLogEntry(
+        actor,
+        "sso.claims.evaluated",
+        "sso_claim_mapping",
+        auditPayloads.claimsEvaluatedEntityId,
+        auditPayloads.claimsEvaluatedMetadata
+      )
+    ],
+    evaluation,
+    session,
+    snapshot: applySsoSessionCreation({
+      existingTeacher,
+      session,
+      snapshot: input.snapshot,
+      ssoTeacher
+    })
+  };
+}
+
+async function recordBlockedSsoSessionAttempt<Actor extends SsoSessionActorContext>(input: {
+  context: SsoSessionRequestContext;
+  dependencies: SsoSessionCreationWorkflowDependencies<Actor>;
+  reason: string;
+  snapshot: EnterpriseSnapshot;
+  subject: EnterpriseSsoSessionSubject;
+  usePostgresAuthoritativePersistence: boolean;
+}): Promise<void> {
+  if (!input.usePostgresAuthoritativePersistence) {
+    await input.dependencies.recordBlockedSessionAttempt({
+      snapshot: input.snapshot,
+      context: input.context,
+      subject: input.subject,
+      reason: input.reason,
+      source: "sso"
+    });
+    return;
+  }
+
+  if (!input.dependencies.persistSsoSessionCreationToPostgres) {
+    throw new EnterpriseRepositoryError(
+      503,
+      "PostgreSQL-authoritative blocked SSO session persistence is required in production."
+    );
+  }
+
+  const actor = input.dependencies.actorFromSessionSubject(input.context, input.subject);
+  assertSsoSessionActorTenantScoped(input.context, actor);
+  const now = new Date().toISOString();
+  const notification = buildBlockedSessionNotification({
+    tenantId: input.context.tenantId,
+    subject: input.subject,
+    reason: input.reason,
+    now,
+    idSuffix: `${Date.now()}_${randomUUID().slice(0, 8)}`
+  });
+  const auditEntry = input.dependencies.createAuditLogEntry(
+    actor,
+    "session.blocked",
+    "session",
+    input.subject.id,
+    blockedSessionAuditMetadata({
+      source: "sso",
+      reason: input.reason,
+      roles: input.subject.roles
+    })
+  );
+  const persistedSnapshot = await input.dependencies.persistSsoSessionCreationToPostgres({
+    auditLog: [auditEntry],
+    snapshot: {
+      ...input.snapshot,
+      adminNotifications: [notification, ...input.snapshot.adminNotifications]
+    }
+  });
+
+  assertSsoSessionSnapshotTenantScoped(input.context, persistedSnapshot);
+}
+
 export async function runSsoSessionCreationWorkflow<
   Actor extends SsoSessionActorContext
 >(input: {
@@ -534,23 +793,36 @@ export async function runSsoSessionCreationWorkflow<
   dependencies: SsoSessionCreationWorkflowDependencies<Actor>;
   request: CreateEnterpriseSsoSessionInput;
 }): Promise<EnterpriseAuthResult> {
-  const currentState = await input.dependencies.loadState();
-  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  const request = validateCreateEnterpriseSsoSessionInput(input.request);
+  if (input.baseSnapshot) {
+    assertSsoSessionSnapshotTenantScoped(input.context, input.baseSnapshot);
+  }
+  const usePostgresAuthoritativePersistence = assertSsoSessionPersistenceAuthority({
+    baseSnapshot: input.baseSnapshot,
+    persistSsoSessionCreationToPostgres:
+      input.dependencies.persistSsoSessionCreationToPostgres
+  });
+  const currentState = usePostgresAuthoritativePersistence
+    ? undefined
+    : await input.dependencies.loadState();
+  const baselineSnapshot = input.baseSnapshot ?? currentState!.snapshot;
+  assertSsoSessionSnapshotTenantScoped(input.context, baselineSnapshot);
   const preparation = prepareSsoSessionCreation({
     contextTenantId: input.context.tenantId,
     now: new Date().toISOString(),
-    request: input.request,
+    request,
     resolveOrganizationUnitId: input.dependencies.resolveOrganizationUnitId,
     snapshot: baselineSnapshot
   });
 
   if (preparation.preflightBlock) {
-    await input.dependencies.recordBlockedSessionAttempt({
+    await recordBlockedSsoSessionAttempt({
       snapshot: baselineSnapshot,
       context: input.context,
       subject: preparation.preflightBlock.subject,
       reason: preparation.preflightBlock.reason,
-      source: "sso"
+      dependencies: input.dependencies,
+      usePostgresAuthoritativePersistence
     });
     throw new EnterpriseRepositoryError(
       preparation.preflightBlock.status,
@@ -562,6 +834,7 @@ export async function runSsoSessionCreationWorkflow<
     input.context,
     preparation.capacitySubject
   );
+  assertSsoSessionActorTenantScoped(input.context, capacityActor);
 
   if (preparation.shouldReserveStaffSeat) {
     await input.dependencies.assertStaffSeatCapacity(
@@ -572,42 +845,84 @@ export async function runSsoSessionCreationWorkflow<
     );
   }
 
-  const { evaluation, existingTeacher, normalizedEmail } = preparation.candidate;
-  const { ssoTeacher, subject } = preparation.provisioningPlan;
   const policyBlockReason = input.dependencies.sessionPolicyBlockReason(
     baselineSnapshot,
-    subject
+    preparation.provisioningPlan.subject
   );
 
   if (policyBlockReason) {
-    await input.dependencies.recordBlockedSessionAttempt({
+    await recordBlockedSsoSessionAttempt({
       snapshot: baselineSnapshot,
       context: input.context,
-      subject,
+      subject: preparation.provisioningPlan.subject,
       reason: policyBlockReason,
-      source: "sso"
+      dependencies: input.dependencies,
+      usePostgresAuthoritativePersistence
     });
     throw new EnterpriseRepositoryError(409, policyBlockReason);
   }
 
-  const session = input.dependencies.createSessionRecord(
-    input.context,
-    subject,
-    input.request.deviceName
-  );
-  const actor = input.dependencies.actorFromSessionSubject(
-    input.context,
-    subject,
-    session.id
-  );
-  const auditPayloads = buildSsoSessionCreationAuditPayloads({
-    evaluation,
-    existingTeacher,
-    normalizedEmail,
-    sessionDeviceName: session.deviceName,
-    ssoTeacher,
-    subject
-  });
+  if (usePostgresAuthoritativePersistence) {
+    const livePreparation = prepareSsoSessionCreation({
+      contextTenantId: input.context.tenantId,
+      now: new Date().toISOString(),
+      request,
+      resolveOrganizationUnitId: input.dependencies.resolveOrganizationUnitId,
+      snapshot: baselineSnapshot
+    });
+
+    if (livePreparation.preflightBlock) {
+      throw new EnterpriseRepositoryError(
+        livePreparation.preflightBlock.status,
+        livePreparation.preflightBlock.reason
+      );
+    }
+
+    assertSsoSessionLiveCapacityPlanCovered({
+      baseline: preparation,
+      live: livePreparation
+    });
+
+    const livePolicyBlockReason = input.dependencies.sessionPolicyBlockReason(
+      baselineSnapshot,
+      livePreparation.provisioningPlan.subject
+    );
+
+    if (livePolicyBlockReason) {
+      await recordBlockedSsoSessionAttempt({
+        snapshot: baselineSnapshot,
+        context: input.context,
+        subject: livePreparation.provisioningPlan.subject,
+        reason: livePolicyBlockReason,
+        dependencies: input.dependencies,
+        usePostgresAuthoritativePersistence
+      });
+      throw new EnterpriseRepositoryError(409, livePolicyBlockReason);
+    }
+
+    const artifacts = createSsoSessionCreationArtifacts({
+      context: input.context,
+      dependencies: input.dependencies,
+      preparation: livePreparation,
+      request,
+      snapshot: baselineSnapshot
+    });
+    const persistedSnapshot =
+      await input.dependencies.persistSsoSessionCreationToPostgres!({
+        auditLog: artifacts.auditEntries,
+        snapshot: artifacts.snapshot
+      });
+    assertSsoSessionSnapshotTenantScoped(input.context, persistedSnapshot);
+
+    return {
+      snapshot: persistedSnapshot,
+      session: artifacts.session,
+      ssoEvaluation: artifacts.evaluation
+    };
+  }
+
+  let createdSession: EnterpriseSession | undefined;
+  let finalEvaluation: SsoClaimsEvaluation | undefined;
   const state = await input.dependencies.updateState((stateToUpdate) => {
     const liveSnapshot = input.baseSnapshot
       ? {
@@ -621,37 +936,66 @@ export async function runSsoSessionCreationWorkflow<
           user: input.baseSnapshot.user
         }
       : stateToUpdate.snapshot;
-
-    return applySsoSessionCreationStatePatch({
-      auditEntries: [
-        input.dependencies.createAuditLogEntry(
-          actor,
-          "session.created",
-          "session",
-          session.id,
-          auditPayloads.sessionCreatedMetadata
-        ),
-        input.dependencies.createAuditLogEntry(
-          actor,
-          "sso.claims.evaluated",
-          "sso_claim_mapping",
-          auditPayloads.claimsEvaluatedEntityId,
-          auditPayloads.claimsEvaluatedMetadata
-        )
-      ],
-      existingTeacher,
-      session,
-      state: {
-        ...stateToUpdate,
-        snapshot: liveSnapshot
-      },
-      ssoTeacher
+    assertSsoSessionSnapshotTenantScoped(input.context, liveSnapshot);
+    const livePreparation = prepareSsoSessionCreation({
+      contextTenantId: input.context.tenantId,
+      now: new Date().toISOString(),
+      request,
+      resolveOrganizationUnitId: input.dependencies.resolveOrganizationUnitId,
+      snapshot: liveSnapshot
     });
+
+    if (livePreparation.preflightBlock) {
+      throw new EnterpriseRepositoryError(
+        livePreparation.preflightBlock.status,
+        livePreparation.preflightBlock.reason
+      );
+    }
+
+    assertSsoSessionLiveCapacityPlanCovered({
+      baseline: preparation,
+      live: livePreparation
+    });
+
+    const livePolicyBlockReason = input.dependencies.sessionPolicyBlockReason(
+      liveSnapshot,
+      livePreparation.provisioningPlan.subject
+    );
+
+    if (livePolicyBlockReason) {
+      throw new EnterpriseRepositoryError(409, livePolicyBlockReason);
+    }
+
+    const artifacts = createSsoSessionCreationArtifacts({
+      context: input.context,
+      dependencies: input.dependencies,
+      preparation: livePreparation,
+      request,
+      snapshot: liveSnapshot
+    });
+    createdSession = artifacts.session;
+    finalEvaluation = artifacts.evaluation;
+
+    return {
+      ...stateToUpdate,
+      snapshot: artifacts.snapshot,
+      auditLog: [...artifacts.auditEntries, ...stateToUpdate.auditLog]
+    };
   });
+
+  if (!createdSession || !finalEvaluation) {
+    throw new EnterpriseRepositoryError(500, "SSO session was not created.");
+  }
+  assertSsoSessionRecordTenantScoped(
+    input.context,
+    createdSession,
+    "SSO session record is not scoped to the request tenant."
+  );
+  assertSsoSessionSnapshotTenantScoped(input.context, state.snapshot);
 
   return {
     snapshot: state.snapshot,
-    session,
-    ssoEvaluation: evaluation
+    session: createdSession,
+    ssoEvaluation: finalEvaluation
   };
 }

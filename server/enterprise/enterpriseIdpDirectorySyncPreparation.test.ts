@@ -16,7 +16,8 @@ import {
   identityDirectoryIssueCounts,
   identityProviderDirectorySyncRunAuditMetadata,
   prepareIdentityProviderDirectorySync,
-  runIdentityProviderDirectorySyncWorkflow
+  runIdentityProviderDirectorySyncWorkflow,
+  validateRunIdentityProviderDirectorySyncInput
 } from "./enterpriseIdpDirectorySyncPreparation";
 
 const now = new Date("2026-06-15T12:00:00.000Z");
@@ -141,6 +142,7 @@ describe("enterprise IdP directory sync preparation", () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    vi.unstubAllEnvs();
   });
 
   it("creates active staff from allowed directory users and marks apply runs as applied", () => {
@@ -309,6 +311,74 @@ describe("enterprise IdP directory sync preparation", () => {
         { level: "error", message: "Error", rowIndex: 1 }
       ])
     ).toEqual({ warnings: 1, errors: 1 });
+  });
+
+  it("validates non-route IdP sync payloads with a strict boundary contract", () => {
+    const validated = validateRunIdentityProviderDirectorySyncInput({
+      mode: "dry_run",
+      providerName: " Google Workspace ",
+      users: [
+        {
+          email: " Teacher@School.EXAMPLE ",
+          groups: [" Teachers "],
+          status: "active"
+        }
+      ]
+    });
+
+    expect(validated).toMatchObject({
+      mode: "dry_run",
+      providerName: "Google Workspace",
+      users: [
+        {
+          email: "Teacher@School.EXAMPLE",
+          groups: ["Teachers"],
+          status: "active"
+        }
+      ]
+    });
+  });
+
+  it("rejects unknown non-route IdP sync fields before state access", async () => {
+    const loadState = vi.fn(async () => {
+      throw new Error("loadState should not run for invalid boundary payloads.");
+    });
+    const updateState = vi.fn();
+
+    await expect(
+      runIdentityProviderDirectorySyncWorkflow({
+        actor,
+        dependencies: {
+          assertStaffSeatCapacity: vi.fn(),
+          assertTenantScoped: vi.fn(),
+          createAuditLogEntry: vi.fn(),
+          identityProviderDirectoryAdapterFromName: vi.fn(),
+          loadState,
+          normalizeIdentityProviderDirectoryUsers: vi.fn(),
+          resolveOrganizationUnitId: dependencies.resolveOrganizationUnitId,
+          updateState
+        },
+        request: {
+          mode: "dry_run",
+          providerName: "Google Workspace",
+          tenantId: "tenant_other",
+          users: [
+            {
+              email: "teacher@school.example",
+              groups: ["Teachers"],
+              isAdmin: true,
+              status: "active"
+            }
+          ]
+        } as never
+      })
+    ).rejects.toMatchObject({
+      message: expect.stringContaining("Invalid identity provider directory sync input"),
+      status: 400
+    });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
   });
 
   it("applies prepared directory sync results and emits audit payloads", () => {
@@ -589,5 +659,140 @@ describe("enterprise IdP directory sync preparation", () => {
       action: "idp.directory_sync.run",
       entityType: "idp_directory_sync"
     });
+  });
+
+  it("persists production IdP directory sync through PostgreSQL authority without file mutation", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const baseSnapshot = snapshot({
+      adminNotifications: [],
+      idpDirectorySyncRuns: [],
+      teachers: []
+    });
+    const capacityChecks: number[] = [];
+    const loadState = vi.fn(async () => {
+      throw new Error("Production IdP directory sync must not load JSON state.");
+    });
+    const updateState = vi.fn(async () => {
+      throw new Error("Production IdP directory sync must not mutate JSON state.");
+    });
+    const persistIdentityProviderDirectorySyncToPostgres = vi.fn(async ({ snapshot }) => snapshot);
+
+    const result = await runIdentityProviderDirectorySyncWorkflow({
+      actor,
+      baseSnapshot,
+      dependencies: {
+        assertStaffSeatCapacity: async (_snapshot, _actor, projectedAdditionalSeats) => {
+          capacityChecks.push(projectedAdditionalSeats);
+        },
+        assertTenantScoped: (scopedActor, tenantId) => {
+          expect(tenantId).toBe(scopedActor.tenantId);
+        },
+        createAuditLogEntry: (
+          auditActor,
+          action,
+          entityType,
+          entityId,
+          metadata
+        ): AuditLogEntry => ({
+          action,
+          actorId: auditActor.id,
+          actorName: auditActor.name,
+          actorRoles: ["owner"],
+          createdAt: now.toISOString(),
+          entityId,
+          entityType,
+          id: `audit_${action}_${entityId ?? "sync"}`,
+          metadata,
+          tenantId: auditActor.tenantId
+        }),
+        identityProviderDirectoryAdapterFromName: (): IdentityProviderDirectoryAdapter =>
+          "google_workspace",
+        loadState,
+        normalizeIdentityProviderDirectoryUsers: (_adapter, users) => users,
+        persistIdentityProviderDirectorySyncToPostgres,
+        resolveOrganizationUnitId: dependencies.resolveOrganizationUnitId,
+        updateState
+      },
+      request: {
+        mode: "apply",
+        providerName: "Google Workspace",
+        users: [
+          {
+            email: "new.teacher@school.example",
+            groups: ["Teachers"],
+            name: "New Teacher",
+            status: "active"
+          }
+        ]
+      }
+    });
+
+    expect(capacityChecks).toEqual([1]);
+    expect(result.syncRun.status).toBe("completed");
+    expect(result.snapshot.teachers[0]).toMatchObject({
+      email: "new.teacher@school.example",
+      status: "active"
+    });
+    expect(persistIdentityProviderDirectorySyncToPostgres).toHaveBeenCalledWith({
+      auditLog: [
+        expect.objectContaining({
+          action: "idp.directory_sync.run",
+          entityType: "idp_directory_sync"
+        })
+      ],
+      snapshot: expect.objectContaining({
+        tenant: expect.objectContaining({ id: actor.tenantId })
+      })
+    });
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+  });
+
+  it("requires PostgreSQL authority before production IdP directory sync state access", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const loadState = vi.fn(async () => {
+      throw new Error("Production IdP directory sync must not load JSON state.");
+    });
+    const updateState = vi.fn(async () => {
+      throw new Error("Production IdP directory sync must not mutate JSON state.");
+    });
+
+    await expect(
+      runIdentityProviderDirectorySyncWorkflow({
+        actor,
+        dependencies: {
+          assertStaffSeatCapacity: vi.fn(),
+          assertTenantScoped: vi.fn(),
+          createAuditLogEntry: vi.fn(),
+          identityProviderDirectoryAdapterFromName: vi.fn(),
+          loadState,
+          normalizeIdentityProviderDirectoryUsers: vi.fn(),
+          resolveOrganizationUnitId: dependencies.resolveOrganizationUnitId,
+          updateState
+        },
+        request: {
+          mode: "dry_run",
+          providerName: "Google Workspace",
+          users: [
+            {
+              email: "new.teacher@school.example",
+              groups: ["Teachers"],
+              status: "active"
+            }
+          ]
+        }
+      })
+    ).rejects.toMatchObject({
+      status: 503,
+      message:
+        "PostgreSQL-authoritative IdP directory sync requires a PostgreSQL-backed base snapshot and persistence dependency."
+    });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
   });
 });

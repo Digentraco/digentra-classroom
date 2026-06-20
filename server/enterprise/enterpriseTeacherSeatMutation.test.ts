@@ -205,6 +205,48 @@ describe("enterprise teacher seat mutation", () => {
     });
   });
 
+  it("rejects malformed teacher invite input before state access", async () => {
+    const state: EnterpriseStateFile = {
+      auditLog: [],
+      schemaVersion: 1,
+      snapshot: snapshot(),
+      updatedAt: now
+    };
+    const loadState = vi.fn(async () => {
+      throw new Error("loadState should not run for invalid teacher invite input");
+    });
+    const updateState = vi.fn(async (mutator: (stateToUpdate: EnterpriseStateFile) => EnterpriseStateFile) =>
+      mutator(state)
+    );
+    const assertStaffSeatCapacity = vi.fn(async () => undefined);
+    const createAuditLogEntry = vi.fn();
+
+    await expect(
+      runTeacherSeatInvitationWorkflow({
+        actor: actor(),
+        dependencies: {
+          assertStaffSeatCapacity,
+          createAuditLogEntry,
+          loadState,
+          resolveOrganizationUnitId,
+          teacherSeatIdFactory: () => "teacher_invalid",
+          updateState
+        },
+        request: {
+          email: "not-an-email",
+          name: "Invalid Teacher",
+          roles: ["teacher"],
+          tenantId: "tenant_spoof"
+        } as never
+      })
+    ).rejects.toMatchObject({ status: 400 });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(assertStaffSeatCapacity).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
+  });
+
   it("uses authoritative base snapshot when file state is stale during teacher invites", async () => {
     let state: EnterpriseStateFile = {
       auditLog: [],

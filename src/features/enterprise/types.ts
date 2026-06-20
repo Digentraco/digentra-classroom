@@ -1671,11 +1671,13 @@ export interface CreateEnterpriseSsoSessionInput {
   name?: string;
   claims: Record<string, SsoClaimValue>;
   deviceName: string;
+  idToken?: string;
 }
 
 export interface EnterpriseAuthResult {
   snapshot: EnterpriseSnapshot;
   session: EnterpriseSession;
+  sessionToken?: string;
   ssoEvaluation?: SsoClaimsEvaluation;
 }
 

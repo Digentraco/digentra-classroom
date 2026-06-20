@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { enterpriseSnapshot } from "../../src/features/enterprise/mockEnterpriseData";
 import type {
   AuditAction,
@@ -203,6 +203,39 @@ describe("enterprise student account mutation", () => {
         organizationUnitId: "unit_district"
       }
     });
+  });
+
+  it("rejects malformed student account input before state access", async () => {
+    const actor = { id: "user_owner", name: "Owner", tenantId: "tenant_unit" };
+    const stateRef = { state: stateFile(snapshotFixture()) };
+    const loadState = vi.fn(async () => {
+      throw new Error("loadState should not run for invalid student account input");
+    });
+    const updateState = vi.fn(async (mutator: (stateToUpdate: EnterpriseStateFile) => EnterpriseStateFile) => {
+      stateRef.state = mutator(stateRef.state);
+      return stateRef.state;
+    });
+    const createAuditLogEntry = vi.fn();
+
+    await expect(runStudentAccountCreationWorkflow({
+      actor,
+      dependencies: {
+        ...workflowDependencies(stateRef),
+        createAuditLogEntry,
+        loadState,
+        updateState
+      },
+      request: {
+        classroomId: "class_unit",
+        gradeLevel: "Grade 4",
+        name: "Bad\u0000Name",
+        tenantId: "tenant_spoof"
+      } as never
+    })).rejects.toMatchObject({ status: 400 });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
   });
 
   it("uses authoritative base snapshot when file state is stale during student creation", async () => {

@@ -193,6 +193,7 @@ describe("enterprise launch readiness", () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    vi.unstubAllEnvs();
   });
 
   it("passes launch readiness when every launch gate is clear", () => {
@@ -372,6 +373,274 @@ describe("enterprise launch readiness", () => {
     });
   });
 
+  it("persists production tenant launch activation through PostgreSQL authority without JSON mutation", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const baseSnapshot = readySnapshot();
+    const readiness = computeLaunchReadiness(baseSnapshot, { normalizeSsoClaimMappings });
+    const postgresSnapshot = {
+      ...baseSnapshot,
+      launchReadiness: readiness,
+      tenant: {
+        ...baseSnapshot.tenant,
+        status: "implementation"
+      }
+    } as EnterpriseSnapshot;
+    const actor = {
+      id: "owner_unit",
+      name: "Launch Owner",
+      tenantId: "tenant_unit"
+    };
+    const baseAuditLog: AuditLogEntry[] = [
+      {
+        action: "tenant.launch.warning_acknowledgement_required",
+        actorId: actor.id,
+        actorName: actor.name,
+        actorRoles: [],
+        createdAt: now.toISOString(),
+        entityId: "tenant_unit",
+        entityType: "enterprise",
+        id: "audit_launch_readiness_base",
+        metadata: {},
+        tenantId: actor.tenantId
+      }
+    ];
+    const riskRegister: EnterpriseRiskRegister = {
+      critical: 0,
+      generatedAt: now.toISOString(),
+      info: 0,
+      items: [],
+      open: 0,
+      resolved: 0,
+      tenantId: "tenant_unit",
+      topRisks: [],
+      total: 0,
+      warning: 0,
+      watch: 0
+    };
+    const loadState = vi.fn(async () => {
+      throw new Error("Production tenant launch activation must not load JSON state.");
+    });
+    const updateState = vi.fn(async () => {
+      throw new Error("Production tenant launch activation must not update JSON state.");
+    });
+    const buildRiskRemediationPlanFromAudit = vi.fn(() => undefined);
+    const persistTenantLaunchActivationToPostgres = vi.fn(
+      async ({ snapshot }: { auditLog: AuditLogEntry[]; snapshot: EnterpriseSnapshot }) => snapshot
+    );
+
+    const snapshot = await runTenantLaunchActivationWorkflow({
+      actor,
+      baseAuditLog,
+      baseSnapshot: postgresSnapshot,
+      dependencies: {
+        assertTenantScoped: vi.fn((scopedActor, tenantId) => {
+          expect(scopedActor).toBe(actor);
+          expect(tenantId).toBe("tenant_unit");
+        }),
+        buildEnterpriseRiskRegister: vi.fn(() => riskRegister),
+        buildRiskRemediationPlanFromAudit,
+        createAuditLogEntry: vi.fn(
+          (auditActor, action, entityType, entityId, metadata): AuditLogEntry => ({
+            action,
+            actorId: auditActor.id,
+            actorName: auditActor.name,
+            actorRoles: [],
+            createdAt: now.toISOString(),
+            entityId,
+            entityType,
+            id: "audit_launch_activation_postgres",
+            metadata,
+            tenantId: auditActor.tenantId
+          })
+        ),
+        loadState,
+        persistTenantLaunchActivationToPostgres,
+        updateState
+      },
+      request: {
+        acknowledgeWarnings: true
+      }
+    });
+
+    expect(snapshot.tenant.status).toBe("active");
+    expect(buildRiskRemediationPlanFromAudit).toHaveBeenCalledWith(
+      postgresSnapshot,
+      riskRegister,
+      baseAuditLog
+    );
+    expect(persistTenantLaunchActivationToPostgres).toHaveBeenCalledWith({
+      auditLog: [
+        expect.objectContaining({
+          action: "tenant.launch.activated",
+          entityId: "tenant_unit"
+        })
+      ],
+      snapshot: expect.objectContaining({
+        tenant: expect.objectContaining({ status: "active" })
+      })
+    });
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+  });
+
+  it("persists production tenant launch activation gate audit before rejecting without JSON mutation", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const warningSnapshot = readySnapshot({ integrations: [] });
+    const postgresSnapshot = {
+      ...warningSnapshot,
+      launchReadiness: computeLaunchReadiness(warningSnapshot, { normalizeSsoClaimMappings }),
+      tenant: {
+        ...warningSnapshot.tenant,
+        status: "implementation"
+      }
+    } as EnterpriseSnapshot;
+    const actor = {
+      id: "owner_unit",
+      name: "Launch Owner",
+      tenantId: "tenant_unit"
+    };
+    const persistTenantLaunchActivationToPostgres = vi.fn(
+      async ({ snapshot }: { auditLog: AuditLogEntry[]; snapshot: EnterpriseSnapshot }) => snapshot
+    );
+    const loadState = vi.fn(async () => {
+      throw new Error("Production blocked tenant launch activation must not load JSON state.");
+    });
+    const updateState = vi.fn(async () => {
+      throw new Error("Production blocked tenant launch activation must not update JSON state.");
+    });
+
+    await expect(
+      runTenantLaunchActivationWorkflow({
+        actor,
+        baseSnapshot: postgresSnapshot,
+        dependencies: {
+          assertTenantScoped: vi.fn(),
+          buildEnterpriseRiskRegister: vi.fn(),
+          buildRiskRemediationPlanFromAudit: vi.fn(),
+          createAuditLogEntry: vi.fn(
+            (auditActor, action, entityType, entityId, metadata): AuditLogEntry => ({
+              action,
+              actorId: auditActor.id,
+              actorName: auditActor.name,
+              actorRoles: [],
+              createdAt: now.toISOString(),
+              entityId,
+              entityType,
+              id: "audit_launch_activation_blocked_postgres",
+              metadata,
+              tenantId: auditActor.tenantId
+            })
+          ),
+          loadState,
+          persistTenantLaunchActivationToPostgres,
+          updateState
+        },
+        request: {
+          acknowledgeWarnings: false
+        }
+      })
+    ).rejects.toMatchObject({
+      status: 409,
+      message: "Tenant launch has 1 warning gate(s). Acknowledge warnings before activation."
+    });
+
+    expect(persistTenantLaunchActivationToPostgres).toHaveBeenCalledWith({
+      auditLog: [
+        expect.objectContaining({
+          action: "tenant.launch.warning_acknowledgement_required",
+          entityId: "tenant_unit"
+        })
+      ],
+      snapshot: postgresSnapshot
+    });
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+  });
+
+  it("requires PostgreSQL authority before production tenant launch activation state access", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const loadState = vi.fn(async () => {
+      throw new Error("Production tenant launch activation must not load JSON state.");
+    });
+
+    await expect(
+      runTenantLaunchActivationWorkflow({
+        actor: {
+          id: "owner_unit",
+          name: "Launch Owner",
+          tenantId: "tenant_unit"
+        },
+        dependencies: {
+          assertTenantScoped: vi.fn(),
+          buildEnterpriseRiskRegister: vi.fn(),
+          buildRiskRemediationPlanFromAudit: vi.fn(),
+          createAuditLogEntry: vi.fn(),
+          loadState,
+          persistTenantLaunchActivationToPostgres: vi.fn(),
+          updateState: vi.fn()
+        },
+        request: {
+          acknowledgeWarnings: true
+        }
+      })
+    ).rejects.toMatchObject({
+      status: 503,
+      message:
+        "PostgreSQL-authoritative tenant launch activation requires a PostgreSQL-backed base snapshot."
+    });
+
+    expect(loadState).not.toHaveBeenCalled();
+  });
+
+  it("rejects malformed tenant launch activation input before state access", async () => {
+    const assertTenantScoped = vi.fn();
+    const buildEnterpriseRiskRegister = vi.fn();
+    const buildRiskRemediationPlanFromAudit = vi.fn();
+    const createAuditLogEntry = vi.fn();
+    const loadState = vi.fn(async () => {
+      throw new Error("loadState should not run for invalid launch activation input.");
+    });
+    const updateState = vi.fn();
+
+    await expect(
+      runTenantLaunchActivationWorkflow({
+        actor: {
+          id: "owner_unit",
+          name: "Launch Owner",
+          tenantId: "tenant_unit"
+        },
+        dependencies: {
+          assertTenantScoped,
+          buildEnterpriseRiskRegister,
+          buildRiskRemediationPlanFromAudit,
+          createAuditLogEntry,
+          loadState,
+          updateState
+        },
+        request: {
+          acknowledgeWarnings: "yes",
+          tenantId: "tenant_escape"
+        } as never
+      })
+    ).rejects.toMatchObject({
+      status: 400,
+      message: expect.stringContaining("Enterprise launch activation input is invalid")
+    });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(assertTenantScoped).not.toHaveBeenCalled();
+    expect(buildEnterpriseRiskRegister).not.toHaveBeenCalled();
+    expect(buildRiskRemediationPlanFromAudit).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
+  });
+
   it("runs tenant launch sign-off with launch evidence and audit metadata", async () => {
     const baseSnapshot = readySnapshot({
       launchReadiness: computeLaunchReadiness(readySnapshot(), { normalizeSsoClaimMappings })
@@ -482,6 +751,207 @@ describe("enterprise launch readiness", () => {
       note: "Ready for launch",
       warningsAcknowledged: true
     });
+  });
+
+  it("persists production tenant launch sign-off through PostgreSQL authority without JSON mutation", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const baseSnapshot = readySnapshot({
+      launchReadiness: computeLaunchReadiness(readySnapshot(), { normalizeSsoClaimMappings })
+    });
+    const actor = {
+      id: "owner_unit",
+      name: "Launch Owner",
+      roles: ["owner" as const],
+      tenantId: "tenant_unit"
+    };
+    const baseAuditLog: AuditLogEntry[] = [
+      {
+        action: "tenant.launch.activated",
+        actorId: actor.id,
+        actorName: actor.name,
+        actorRoles: actor.roles,
+        createdAt: now.toISOString(),
+        entityId: "tenant_unit",
+        entityType: "enterprise",
+        id: "audit_launch_signoff_base",
+        metadata: {},
+        tenantId: actor.tenantId
+      }
+    ];
+    const loadState = vi.fn(async () => {
+      throw new Error("Production tenant launch sign-off must not load JSON state.");
+    });
+    const updateState = vi.fn(async () => {
+      throw new Error("Production tenant launch sign-off must not update JSON state.");
+    });
+    const persistTenantLaunchSignOffToPostgres = vi.fn(
+      async ({ snapshot }: { auditLog: AuditLogEntry[]; snapshot: EnterpriseSnapshot }) => snapshot
+    );
+    const buildEnterpriseLaunchEvidencePacket = vi.fn(
+      (snapshot: EnterpriseSnapshot, auditLog: AuditLogEntry[]) =>
+        launchEvidencePacket(snapshot, {
+          auditTrail: auditLog,
+          ownerSignOff: auditLog.some((entry) => entry.action === "tenant.launch.signed_off")
+            ? {
+                status: "signed_off",
+                required: true,
+                signedOffAt: now.toISOString(),
+                signedOffById: actor.id,
+                signedOffByName: actor.name,
+                note: "Ready for launch",
+                warningsAcknowledged: true,
+                criticalRisksAcknowledged: true
+              }
+            : {
+                status: "ready",
+                required: true,
+                warningsAcknowledged: false,
+                criticalRisksAcknowledged: false
+              }
+        })
+    );
+
+    const result = await runTenantLaunchSignOffWorkflow({
+      actor,
+      baseAuditLog,
+      baseSnapshot,
+      dependencies: {
+        assertTenantScoped: vi.fn((scopedActor, tenantId) => {
+          expect(scopedActor).toBe(actor);
+          expect(tenantId).toBe("tenant_unit");
+        }),
+        buildEnterpriseLaunchEvidencePacket,
+        createAuditLogEntry: vi.fn(
+          (auditActor, action, entityType, entityId, metadata): AuditLogEntry => ({
+            action,
+            actorId: auditActor.id,
+            actorName: auditActor.name,
+            actorRoles: auditActor.roles,
+            createdAt: now.toISOString(),
+            entityId,
+            entityType,
+            id: "audit_launch_signoff_postgres",
+            metadata,
+            tenantId: auditActor.tenantId
+          })
+        ),
+        loadState,
+        now: () => now.toISOString(),
+        persistTenantLaunchSignOffToPostgres,
+        updateState
+      },
+      request: {
+        acknowledgeCriticalRisks: true,
+        acknowledgeWarnings: true,
+        note: "  Ready for launch  "
+      }
+    });
+
+    expect(result.ownerSignOff.status).toBe("signed_off");
+    expect(persistTenantLaunchSignOffToPostgres).toHaveBeenCalledWith({
+      auditLog: [
+        expect.objectContaining({
+          action: "tenant.launch.signed_off",
+          entityId: "tenant_unit"
+        })
+      ],
+      snapshot: expect.objectContaining({
+        customerSuccessPlan: expect.objectContaining({
+          lifecycleStage: "adoption",
+          updatedAt: now.toISOString()
+        })
+      })
+    });
+    expect(buildEnterpriseLaunchEvidencePacket).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        customerSuccessPlan: expect.objectContaining({ lifecycleStage: "adoption" })
+      }),
+      [
+        expect.objectContaining({ action: "tenant.launch.signed_off" }),
+        ...baseAuditLog
+      ]
+    );
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+  });
+
+  it("requires PostgreSQL authority before production tenant launch sign-off state access", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const loadState = vi.fn(async () => {
+      throw new Error("Production tenant launch sign-off must not load JSON state.");
+    });
+
+    await expect(
+      runTenantLaunchSignOffWorkflow({
+        actor: {
+          id: "owner_unit",
+          name: "Launch Owner",
+          tenantId: "tenant_unit"
+        },
+        dependencies: {
+          assertTenantScoped: vi.fn(),
+          buildEnterpriseLaunchEvidencePacket: vi.fn(),
+          createAuditLogEntry: vi.fn(),
+          loadState,
+          persistTenantLaunchSignOffToPostgres: vi.fn(),
+          updateState: vi.fn()
+        },
+        request: {
+          acknowledgeWarnings: true
+        }
+      })
+    ).rejects.toMatchObject({
+      status: 503,
+      message:
+        "PostgreSQL-authoritative tenant launch sign-off requires a PostgreSQL-backed base snapshot."
+    });
+
+    expect(loadState).not.toHaveBeenCalled();
+  });
+
+  it("rejects malformed tenant launch sign-off input before state access", async () => {
+    const assertTenantScoped = vi.fn();
+    const buildEnterpriseLaunchEvidencePacket = vi.fn();
+    const createAuditLogEntry = vi.fn();
+    const loadState = vi.fn(async () => {
+      throw new Error("loadState should not run for invalid launch sign-off input.");
+    });
+    const updateState = vi.fn();
+
+    await expect(
+      runTenantLaunchSignOffWorkflow({
+        actor: {
+          id: "owner_unit",
+          name: "Launch Owner",
+          tenantId: "tenant_unit"
+        },
+        dependencies: {
+          assertTenantScoped,
+          buildEnterpriseLaunchEvidencePacket,
+          createAuditLogEntry,
+          loadState,
+          updateState
+        },
+        request: {
+          acknowledgeWarnings: "true",
+          note: "Ready\u0000for launch",
+          tenantId: "tenant_escape"
+        } as never
+      })
+    ).rejects.toMatchObject({
+      status: 400,
+      message: expect.stringContaining("Enterprise launch sign-off input is invalid")
+    });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(assertTenantScoped).not.toHaveBeenCalled();
+    expect(buildEnterpriseLaunchEvidencePacket).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
   });
 
   it("requires warning acknowledgement before tenant launch sign-off", async () => {

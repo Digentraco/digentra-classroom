@@ -2,6 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { enterpriseSnapshot } from "../../src/features/enterprise/mockEnterpriseData";
 import type {
   AuditLogEntry,
+  CreateLaunchApprovalWorkOrdersInput,
+  CreatePolicyViolationWorkOrdersInput,
+  DistrictLaunchUnitActionInput,
   EnterpriseIncident,
   EnterpriseSnapshot,
   LaunchApprovalGateRequirement,
@@ -153,6 +156,7 @@ describe("enterprise launch work-order factory", () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    vi.unstubAllEnvs();
   });
 
   it("maps incident severity and category into launch ownership defaults", () => {
@@ -377,6 +381,35 @@ describe("enterprise launch work-order factory", () => {
     });
   });
 
+  it("rejects malformed district launch unit action input before state access", async () => {
+    const loadState = vi.fn(async () => {
+      throw new Error("loadState should not run for invalid district launch input");
+    });
+    const updateState = vi.fn(async () => {
+      throw new Error("updateState should not run for invalid district launch input");
+    });
+
+    await expect(
+      runDistrictLaunchUnitActionWorkflow({
+        actor,
+        dependencies: {
+          assertTenantScoped: vi.fn(),
+          createAuditLogEntry: vi.fn(),
+          loadState,
+          updateState
+        },
+        request: {
+          action: "delete_unit",
+          note: "Invalid\u0000note",
+          organizationUnitId: "../school_a"
+        } as unknown as DistrictLaunchUnitActionInput
+      })
+    ).rejects.toMatchObject({ status: 400 });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+  });
+
   it("runs district launch unit actions from the authoritative base snapshot when file state is stale", async () => {
     const staleSnapshot = {
       ...enterpriseSnapshot,
@@ -445,6 +478,148 @@ describe("enterprise launch work-order factory", () => {
     expect(state.snapshot.launchWorkOrders[0]).toMatchObject({
       organizationUnitId: "school_b"
     });
+  });
+
+  it("persists production district launch unit actions through PostgreSQL authority without file mutation", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const baseSnapshot = {
+      ...enterpriseSnapshot,
+      ...snapshotFixture(),
+      adminNotifications: [],
+      launchWorkOrders: []
+    } as EnterpriseSnapshot;
+    const loadState = vi.fn(async () => {
+      throw new Error("Production district launch unit action must not load JSON state.");
+    });
+    const updateState = vi.fn(async () => {
+      throw new Error("Production district launch unit action must not update JSON state.");
+    });
+    const persistDistrictLaunchUnitActionToPostgres = vi.fn(
+      async (input: {
+        auditLog: AuditLogEntry[];
+        snapshot: EnterpriseSnapshot;
+      }) => input.snapshot
+    );
+
+    const result = await runDistrictLaunchUnitActionWorkflow({
+      actor,
+      baseSnapshot,
+      dependencies: {
+        assertTenantScoped: (scopedActor, tenantId) => {
+          expect(tenantId).toBe(scopedActor.tenantId);
+        },
+        createAuditLogEntry: (
+          auditActor,
+          action,
+          entityType,
+          entityId,
+          metadata
+        ): AuditLogEntry => ({
+          action,
+          actorId: auditActor.id,
+          actorName: auditActor.name,
+          actorRoles: ["owner"],
+          createdAt: now.toISOString(),
+          entityId,
+          entityType,
+          id: `audit_${action}_${entityId ?? "tenant"}`,
+          metadata,
+          tenantId: auditActor.tenantId
+        }),
+        loadState,
+        persistDistrictLaunchUnitActionToPostgres,
+        updateState
+      },
+      request: {
+        action: "pause_unit",
+        note: "Pause production rollout until procurement evidence clears.",
+        organizationUnitId: "school_b"
+      }
+    });
+
+    expect(result.snapshot.organizationUnits.find((unit) => unit.id === "school_b")).toMatchObject({
+      status: "paused"
+    });
+    expect(result.workOrder).toMatchObject({
+      organizationUnitId: "school_b",
+      sourceAction: "pause_unit"
+    });
+    expect(persistDistrictLaunchUnitActionToPostgres).toHaveBeenCalledTimes(1);
+    expect(
+      persistDistrictLaunchUnitActionToPostgres.mock.calls[0][0].auditLog.map(
+        (entry) => entry.action
+      )
+    ).toEqual([
+      "district_launch.unit_action",
+      "launch.work_order.created"
+    ]);
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+  });
+
+  it("requires PostgreSQL authority before production district launch unit actions", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const baseSnapshot = {
+      ...enterpriseSnapshot,
+      ...snapshotFixture(),
+      adminNotifications: [],
+      launchWorkOrders: []
+    } as EnterpriseSnapshot;
+    const loadState = vi.fn(async () => {
+      throw new Error("Production district launch unit action must not load JSON state.");
+    });
+    const updateState = vi.fn(async () => {
+      throw new Error("Production district launch unit action must not update JSON state.");
+    });
+
+    await expect(
+      runDistrictLaunchUnitActionWorkflow({
+        actor,
+        dependencies: {
+          assertTenantScoped: vi.fn(),
+          createAuditLogEntry: vi.fn(),
+          loadState,
+          persistDistrictLaunchUnitActionToPostgres: vi.fn(),
+          updateState
+        },
+        request: {
+          action: "pause_unit",
+          organizationUnitId: "school_b"
+        }
+      })
+    ).rejects.toMatchObject({
+      message:
+        "PostgreSQL-authoritative district launch unit action requires a PostgreSQL-backed base snapshot.",
+      status: 503
+    });
+
+    await expect(
+      runDistrictLaunchUnitActionWorkflow({
+        actor,
+        baseSnapshot,
+        dependencies: {
+          assertTenantScoped: vi.fn(),
+          createAuditLogEntry: vi.fn(),
+          loadState,
+          updateState
+        },
+        request: {
+          action: "pause_unit",
+          organizationUnitId: "school_b"
+        }
+      })
+    ).rejects.toMatchObject({
+      message:
+        "PostgreSQL-authoritative district launch unit action persistence is required in production.",
+      status: 503
+    });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
   });
 
   it("builds approval gate work orders using requirement status and evidence", () => {
@@ -608,6 +783,122 @@ describe("enterprise launch work-order factory", () => {
         skipped: 0
       }
     });
+  });
+
+  it("persists production launch approval work-order creation through PostgreSQL authority without file mutation", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const baseSnapshot = {
+      ...enterpriseSnapshot,
+      ...snapshotFixture(),
+      adminNotifications: [],
+      launchWorkOrders: []
+    } as EnterpriseSnapshot;
+    const requirements = [
+      requirement({ id: "requirement_prod_blocked", status: "blocked" }),
+      requirement({ id: "requirement_prod_required", status: "required" })
+    ];
+    const loadState = vi.fn(async () => {
+      throw new Error("Production approval work-order creation must not load JSON state.");
+    });
+    const updateState = vi.fn(async () => {
+      throw new Error("Production approval work-order creation must not update JSON state.");
+    });
+    const persistLaunchWorkOrderCreationToPostgres = vi.fn(
+      async (input: {
+        auditLog: AuditLogEntry[];
+        snapshot: EnterpriseSnapshot;
+      }) => input.snapshot
+    );
+
+    const result = await runLaunchApprovalWorkOrderCreationWorkflow({
+      actor,
+      baseAuditLog: [],
+      baseSnapshot,
+      dependencies: {
+        assertTenantScoped: (scopedActor, tenantId) => {
+          expect(tenantId).toBe(scopedActor.tenantId);
+        },
+        buildEnterpriseLaunchEvidencePacket: (packetSnapshot, auditLog) => ({
+          ...launchPacket(requirements),
+          auditTrail: auditLog,
+          tenantId: packetSnapshot.tenant.id,
+          tenantName: packetSnapshot.tenant.name
+        }),
+        canManageAllLaunchWorkOrders: () => true,
+        createAuditLogEntry: (
+          auditActor,
+          action,
+          entityType,
+          entityId,
+          metadata
+        ): AuditLogEntry => ({
+          action,
+          actorId: auditActor.id,
+          actorName: auditActor.name,
+          actorRoles: ["owner"],
+          createdAt: now.toISOString(),
+          entityId,
+          entityType,
+          id: `audit_${action}_${entityId ?? "tenant"}`,
+          metadata,
+          tenantId: auditActor.tenantId
+        }),
+        loadState,
+        persistLaunchWorkOrderCreationToPostgres,
+        updateState
+      },
+      request: {
+        note: "Prepare production launch approval packet."
+      }
+    });
+
+    expect(result.workOrders).toHaveLength(2);
+    expect(result.snapshot.launchWorkOrders).toHaveLength(2);
+    expect(result.snapshot.adminNotifications).toHaveLength(2);
+    expect(persistLaunchWorkOrderCreationToPostgres).toHaveBeenCalledTimes(1);
+    expect(
+      persistLaunchWorkOrderCreationToPostgres.mock.calls[0][0].auditLog.map(
+        (entry) => entry.action
+      )
+    ).toEqual([
+      "launch.approval_work_orders.created",
+      "launch.work_order.created",
+      "launch.work_order.created"
+    ]);
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+  });
+
+  it("rejects malformed launch approval work-order input before state access", async () => {
+    const loadState = vi.fn(async () => {
+      throw new Error("loadState should not run for invalid approval work-order input");
+    });
+    const updateState = vi.fn(async () => {
+      throw new Error("updateState should not run for invalid approval work-order input");
+    });
+
+    await expect(
+      runLaunchApprovalWorkOrderCreationWorkflow({
+        actor,
+        dependencies: {
+          assertTenantScoped: vi.fn(),
+          buildEnterpriseLaunchEvidencePacket: vi.fn(),
+          canManageAllLaunchWorkOrders: vi.fn(),
+          createAuditLogEntry: vi.fn(),
+          loadState,
+          updateState
+        },
+        request: {
+          note: "Prepare approval packet.\u0007",
+          tenantId: "tenant_injected"
+        } as unknown as CreateLaunchApprovalWorkOrdersInput
+      })
+    ).rejects.toMatchObject({ status: 400 });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
   });
 
   it("creates launch approval work orders from the authoritative base snapshot when file state is stale", async () => {
@@ -849,6 +1140,179 @@ describe("enterprise launch work-order factory", () => {
         violationIds: targetViolation.id
       }
     });
+  });
+
+  it("persists production policy violation work-order creation through PostgreSQL authority without file mutation", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const targetViolation = violation({ id: "violation_prod_target" });
+    const baseSnapshot = {
+      ...enterpriseSnapshot,
+      ...snapshotFixture(),
+      adminNotifications: [],
+      launchWorkOrders: [],
+      policyViolations: [targetViolation]
+    } as EnterpriseSnapshot;
+    const loadState = vi.fn(async () => {
+      throw new Error("Production policy violation work-order creation must not load JSON state.");
+    });
+    const updateState = vi.fn(async () => {
+      throw new Error("Production policy violation work-order creation must not update JSON state.");
+    });
+    const persistLaunchWorkOrderCreationToPostgres = vi.fn(
+      async (input: {
+        auditLog: AuditLogEntry[];
+        snapshot: EnterpriseSnapshot;
+      }) => input.snapshot
+    );
+
+    const result = await runPolicyViolationWorkOrderCreationWorkflow({
+      actor,
+      baseSnapshot,
+      dependencies: {
+        assertTenantScoped: (scopedActor, tenantId) => {
+          expect(tenantId).toBe(scopedActor.tenantId);
+        },
+        canManageAllLaunchWorkOrders: () => true,
+        createAuditLogEntry: (
+          auditActor,
+          action,
+          entityType,
+          entityId,
+          metadata
+        ): AuditLogEntry => ({
+          action,
+          actorId: auditActor.id,
+          actorName: auditActor.name,
+          actorRoles: ["owner"],
+          createdAt: now.toISOString(),
+          entityId,
+          entityType,
+          id: `audit_${action}_${entityId ?? "tenant"}`,
+          metadata,
+          tenantId: auditActor.tenantId
+        }),
+        loadState,
+        persistLaunchWorkOrderCreationToPostgres,
+        updateState
+      },
+      request: {
+        note: "Resolve production policy evidence.",
+        violationIds: [targetViolation.id]
+      }
+    });
+
+    expect(result.workOrders).toHaveLength(1);
+    expect(result.snapshot.launchWorkOrders[0]).toMatchObject({
+      sourcePolicyViolationId: targetViolation.id
+    });
+    expect(persistLaunchWorkOrderCreationToPostgres).toHaveBeenCalledTimes(1);
+    expect(
+      persistLaunchWorkOrderCreationToPostgres.mock.calls[0][0].auditLog.map(
+        (entry) => entry.action
+      )
+    ).toEqual([
+      "policy.violation.work_orders.created",
+      "launch.work_order.created"
+    ]);
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+  });
+
+  it("requires PostgreSQL authority before production launch work-order creation", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const baseSnapshot = {
+      ...enterpriseSnapshot,
+      ...snapshotFixture(),
+      adminNotifications: [],
+      launchWorkOrders: [],
+      policyViolations: [violation({ id: "violation_prod_guard" })]
+    } as EnterpriseSnapshot;
+    const loadState = vi.fn(async () => {
+      throw new Error("Production work-order creation must not load JSON state.");
+    });
+    const updateState = vi.fn(async () => {
+      throw new Error("Production work-order creation must not update JSON state.");
+    });
+
+    await expect(
+      runLaunchApprovalWorkOrderCreationWorkflow({
+        actor,
+        dependencies: {
+          assertTenantScoped: vi.fn(),
+          buildEnterpriseLaunchEvidencePacket: vi.fn(),
+          canManageAllLaunchWorkOrders: vi.fn(),
+          createAuditLogEntry: vi.fn(),
+          loadState,
+          persistLaunchWorkOrderCreationToPostgres: vi.fn(),
+          updateState
+        },
+        request: {
+          note: "Prepare approval packet."
+        }
+      })
+    ).rejects.toMatchObject({
+      message:
+        "PostgreSQL-authoritative launch work-order approval creation requires a PostgreSQL-backed base snapshot.",
+      status: 503
+    });
+
+    await expect(
+      runPolicyViolationWorkOrderCreationWorkflow({
+        actor,
+        baseSnapshot,
+        dependencies: {
+          assertTenantScoped: vi.fn(),
+          canManageAllLaunchWorkOrders: vi.fn(),
+          createAuditLogEntry: vi.fn(),
+          loadState,
+          updateState
+        },
+        request: {
+          note: "Resolve policy violation.",
+          violationIds: ["violation_prod_guard"]
+        }
+      })
+    ).rejects.toMatchObject({
+      message:
+        "PostgreSQL-authoritative launch work-order persistence is required before policy_violation work-order creation in production.",
+      status: 503
+    });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+  });
+
+  it("rejects malformed policy violation work-order input before state access", async () => {
+    const loadState = vi.fn(async () => {
+      throw new Error("loadState should not run for invalid policy violation work-order input");
+    });
+    const updateState = vi.fn(async () => {
+      throw new Error("updateState should not run for invalid policy violation work-order input");
+    });
+
+    await expect(
+      runPolicyViolationWorkOrderCreationWorkflow({
+        actor,
+        dependencies: {
+          assertTenantScoped: vi.fn(),
+          canManageAllLaunchWorkOrders: vi.fn(),
+          createAuditLogEntry: vi.fn(),
+          loadState,
+          updateState
+        },
+        request: {
+          note: "Resolve policy violation.",
+          violationIds: ["violation_valid", "../violation_escape"]
+        } as unknown as CreatePolicyViolationWorkOrdersInput
+      })
+    ).rejects.toMatchObject({ status: 400 });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
   });
 
   it("creates policy violation work orders from the authoritative snapshot when file state is stale", async () => {

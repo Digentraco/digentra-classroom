@@ -21,6 +21,12 @@ import {
   requireConnectedLmsIntegration,
   retryableLmsSyncRuns
 } from "./enterpriseLmsSync";
+import { EnterpriseRepositoryError } from "./enterpriseErrors";
+import { validateHardenEnterpriseLmsReadinessInput } from "./enterpriseLearningValidation";
+import {
+  isEnterpriseProductionRuntime,
+  shouldUsePostgresEnterpriseState
+} from "./enterpriseRuntimeBackend";
 
 export interface LmsReadinessActor {
   id: string;
@@ -36,28 +42,31 @@ export interface LmsReadinessActor {
   userAgent?: string;
 }
 
-export interface LmsReadinessWorkflowDependencies {
+export interface LmsReadinessWorkflowDependencies<
+  Actor extends LmsReadinessActor = LmsReadinessActor
+> {
+  assertTenantScoped: (actor: Actor, tenantId?: string) => void;
   loadState: () => Promise<EnterpriseStateFile>;
   retryLmsSyncRun: (
     input: RetryLmsSyncRunInput,
-    actor: LmsReadinessActor,
+    actor: Actor,
     baseSnapshot?: EnterpriseSnapshot
   ) => Promise<EnterpriseSnapshot>;
   syncAssignmentToLms: (
     input: SyncAssignmentToLmsInput,
-    actor: LmsReadinessActor,
+    actor: Actor,
     baseSnapshot?: EnterpriseSnapshot
   ) => Promise<EnterpriseSnapshot>;
   updateImplementationChecklistItem: (
     input: UpdateImplementationChecklistItemInput,
-    actor: LmsReadinessActor,
+    actor: Actor,
     baseSnapshot?: EnterpriseSnapshot
   ) => Promise<EnterpriseSnapshot>;
 }
 
 export interface EnterpriseLmsReadinessHardeningWorkflowDependencies<
   Actor extends LmsReadinessActor
-> extends LmsReadinessWorkflowDependencies {
+> extends LmsReadinessWorkflowDependencies<Actor> {
   assertTenantScoped: (actor: Actor, tenantId?: string) => void;
   buildEnterpriseProcurementReadinessPacket: (
     snapshot: EnterpriseSnapshot,
@@ -74,6 +83,10 @@ export interface EnterpriseLmsReadinessHardeningWorkflowDependencies<
     entityId?: string,
     metadata?: AuditLogEntry["metadata"]
   ) => AuditLogEntry;
+  persistLmsReadinessMutationToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
   updateState: (
     mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
   ) => Promise<EnterpriseStateFile>;
@@ -90,20 +103,81 @@ export function defaultLmsReadinessNote(input: { actorName: string }): string {
   return `LMS readiness hardened by ${input.actorName}; retryable sync issues and ready classroom assignments were reconciled.`;
 }
 
-export async function runLmsReadinessWorkflow(input: {
-  actor: LmsReadinessActor;
+function assertLmsReadinessSnapshotTenantScoped<Actor extends LmsReadinessActor>(
+  dependencies: Pick<LmsReadinessWorkflowDependencies<Actor>, "assertTenantScoped">,
+  actor: Actor,
+  snapshot: EnterpriseSnapshot
+): void {
+  dependencies.assertTenantScoped(actor, snapshot.tenant.id);
+}
+
+function shouldUsePostgresAuthoritativeLmsReadinessHardening(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+function assertLmsReadinessWorkflowAuthority(input: {
   baseSnapshot?: EnterpriseSnapshot;
-  dependencies: LmsReadinessWorkflowDependencies;
+}): boolean {
+  if (!shouldUsePostgresAuthoritativeLmsReadinessHardening()) {
+    return false;
+  }
+
+  if (!input.baseSnapshot) {
+    throw new EnterpriseRepositoryError(
+      503,
+      "PostgreSQL-authoritative LMS readiness workflow requires a PostgreSQL-backed base snapshot."
+    );
+  }
+
+  return true;
+}
+
+function assertLmsReadinessHardeningAuthority(input: {
+  baseSnapshot?: EnterpriseSnapshot;
+  persistLmsReadinessMutationToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
+}): boolean {
+  if (!shouldUsePostgresAuthoritativeLmsReadinessHardening()) {
+    return false;
+  }
+
+  if (!input.baseSnapshot || !input.persistLmsReadinessMutationToPostgres) {
+    throw new EnterpriseRepositoryError(
+      503,
+      "PostgreSQL-authoritative LMS readiness hardening requires a PostgreSQL-backed base snapshot and persistence dependency."
+    );
+  }
+
+  return true;
+}
+
+export async function runLmsReadinessWorkflow<Actor extends LmsReadinessActor>(input: {
+  actor: Actor;
+  baseSnapshot?: EnterpriseSnapshot;
+  dependencies: LmsReadinessWorkflowDependencies<Actor>;
   integration: LmsIntegration;
   request: HardenEnterpriseLmsReadinessInput;
 }): Promise<LmsReadinessWorkflowResult> {
-  let currentState = await input.dependencies.loadState();
-  let workflowSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  const request = validateHardenEnterpriseLmsReadinessInput(input.request);
+  const usePostgresAuthoritativePersistence = assertLmsReadinessWorkflowAuthority({
+    baseSnapshot: input.baseSnapshot
+  });
+  let currentState = usePostgresAuthoritativePersistence || input.baseSnapshot
+    ? undefined
+    : await input.dependencies.loadState();
+  let workflowSnapshot = input.baseSnapshot ?? currentState!.snapshot;
+  assertLmsReadinessSnapshotTenantScoped(
+    input.dependencies,
+    input.actor,
+    workflowSnapshot
+  );
   const retriedRunIds: string[] = [];
 
-  if (input.request.retryFailedRuns !== false) {
+  if (request.retryFailedRuns !== false) {
     for (const run of retryableLmsSyncRuns(workflowSnapshot.lmsSyncRuns)) {
-      workflowSnapshot = await input.dependencies.retryLmsSyncRun(
+      const retriedSnapshot = await input.dependencies.retryLmsSyncRun(
         {
           runId: run.id,
           integrationId: input.integration.id
@@ -111,17 +185,30 @@ export async function runLmsReadinessWorkflow(input: {
         input.actor,
         workflowSnapshot
       );
+      assertLmsReadinessSnapshotTenantScoped(
+        input.dependencies,
+        input.actor,
+        retriedSnapshot
+      );
+      workflowSnapshot = retriedSnapshot;
       retriedRunIds.push(run.id);
     }
   }
 
-  currentState = await input.dependencies.loadState();
-  workflowSnapshot = input.baseSnapshot ? workflowSnapshot : currentState.snapshot;
+  currentState = usePostgresAuthoritativePersistence || input.baseSnapshot
+    ? undefined
+    : await input.dependencies.loadState();
+  workflowSnapshot = input.baseSnapshot ? workflowSnapshot : currentState!.snapshot;
+  assertLmsReadinessSnapshotTenantScoped(
+    input.dependencies,
+    input.actor,
+    workflowSnapshot
+  );
   const syncedAssignmentIds: string[] = [];
 
-  if (input.request.syncDeliveredAssignments !== false) {
+  if (request.syncDeliveredAssignments !== false) {
     for (const assignment of assignmentsReadyForLmsSync(workflowSnapshot)) {
-      workflowSnapshot = await input.dependencies.syncAssignmentToLms(
+      const syncedSnapshot = await input.dependencies.syncAssignmentToLms(
         {
           assignmentId: assignment.id,
           integrationId: input.integration.id
@@ -129,17 +216,30 @@ export async function runLmsReadinessWorkflow(input: {
         input.actor,
         workflowSnapshot
       );
+      assertLmsReadinessSnapshotTenantScoped(
+        input.dependencies,
+        input.actor,
+        syncedSnapshot
+      );
+      workflowSnapshot = syncedSnapshot;
       syncedAssignmentIds.push(assignment.id);
     }
   }
 
-  currentState = await input.dependencies.loadState();
-  workflowSnapshot = input.baseSnapshot ? workflowSnapshot : currentState.snapshot;
+  currentState = usePostgresAuthoritativePersistence || input.baseSnapshot
+    ? undefined
+    : await input.dependencies.loadState();
+  workflowSnapshot = input.baseSnapshot ? workflowSnapshot : currentState!.snapshot;
+  assertLmsReadinessSnapshotTenantScoped(
+    input.dependencies,
+    input.actor,
+    workflowSnapshot
+  );
   const completedChecklistItemIds: string[] = [];
 
-  if (input.request.completeChecklist !== false) {
+  if (request.completeChecklist !== false) {
     for (const item of incompleteLmsChecklistItems(workflowSnapshot)) {
-      workflowSnapshot = await input.dependencies.updateImplementationChecklistItem(
+      const checklistSnapshot = await input.dependencies.updateImplementationChecklistItem(
         {
           id: item.id,
           status: "completed"
@@ -147,9 +247,20 @@ export async function runLmsReadinessWorkflow(input: {
         input.actor,
         workflowSnapshot
       );
+      assertLmsReadinessSnapshotTenantScoped(
+        input.dependencies,
+        input.actor,
+        checklistSnapshot
+      );
+      workflowSnapshot = checklistSnapshot;
       completedChecklistItemIds.push(item.id);
     }
   }
+  assertLmsReadinessSnapshotTenantScoped(
+    input.dependencies,
+    input.actor,
+    workflowSnapshot
+  );
 
   return {
     completedChecklistItemIds,
@@ -163,69 +274,107 @@ export async function runEnterpriseLmsReadinessHardeningWorkflow<
   Actor extends LmsReadinessActor
 >(input: {
   actor: Actor;
+  baseAuditLog?: EnterpriseStateFile["auditLog"];
   baseSnapshot?: EnterpriseSnapshot;
   dependencies: EnterpriseLmsReadinessHardeningWorkflowDependencies<Actor>;
   request: HardenEnterpriseLmsReadinessInput;
 }): Promise<HardenEnterpriseLmsReadinessResult> {
-  const note = input.request.note?.trim() || defaultLmsReadinessNote({
+  const request = validateHardenEnterpriseLmsReadinessInput(input.request);
+  const note = request.note?.trim() || defaultLmsReadinessNote({
     actorName: input.actor.name
   });
-  const currentState = await input.dependencies.loadState();
-  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  const usePostgresAuthoritativePersistence =
+    assertLmsReadinessHardeningAuthority({
+      baseSnapshot: input.baseSnapshot,
+      persistLmsReadinessMutationToPostgres:
+        input.dependencies.persistLmsReadinessMutationToPostgres
+    });
+  const currentState = usePostgresAuthoritativePersistence
+    ? undefined
+    : await input.dependencies.loadState();
+  const baselineSnapshot = input.baseSnapshot ?? currentState!.snapshot;
+  let evidenceAuditLog = input.baseAuditLog ?? currentState?.auditLog ?? [];
   input.dependencies.assertTenantScoped(input.actor, baselineSnapshot.tenant.id);
 
   const integration = requireConnectedLmsIntegration({
-    integrationId: input.request.integrationId,
+    integrationId: request.integrationId,
     snapshot: baselineSnapshot
   });
   const workflow = await runLmsReadinessWorkflow({
     actor: input.actor,
     baseSnapshot: baselineSnapshot,
     dependencies: {
+      assertTenantScoped: input.dependencies.assertTenantScoped,
       loadState: input.dependencies.loadState,
       retryLmsSyncRun: input.dependencies.retryLmsSyncRun,
       syncAssignmentToLms: input.dependencies.syncAssignmentToLms,
       updateImplementationChecklistItem: input.dependencies.updateImplementationChecklistItem
     },
     integration,
-    request: input.request
+    request
   });
+  assertLmsReadinessSnapshotTenantScoped(
+    input.dependencies,
+    input.actor,
+    workflow.snapshot
+  );
 
-  const finalState = await input.dependencies.updateState((stateToUpdate) => ({
-    ...stateToUpdate,
-    snapshot: workflow.snapshot,
-    auditLog: [
-      input.dependencies.createAuditLogEntry(
-        input.actor,
-        "lms.readiness_hardened",
-        "enterprise",
-        workflow.snapshot.tenant.id,
-        lmsReadinessHardenedAuditMetadata({
-          completedChecklistItemIds: workflow.completedChecklistItemIds,
-          integration,
-          note,
-          retriedRunIds: workflow.retriedRunIds,
-          syncedAssignmentIds: workflow.syncedAssignmentIds
-        })
-      ),
-      ...stateToUpdate.auditLog
-    ]
-  }));
+  const auditLog = [
+    input.dependencies.createAuditLogEntry(
+      input.actor,
+      "lms.readiness_hardened",
+      "enterprise",
+      workflow.snapshot.tenant.id,
+      lmsReadinessHardenedAuditMetadata({
+        completedChecklistItemIds: workflow.completedChecklistItemIds,
+        integration,
+        note,
+        retriedRunIds: workflow.retriedRunIds,
+        syncedAssignmentIds: workflow.syncedAssignmentIds
+      })
+    )
+  ];
+  let finalSnapshot: EnterpriseSnapshot;
+
+  if (usePostgresAuthoritativePersistence) {
+    finalSnapshot =
+      await input.dependencies.persistLmsReadinessMutationToPostgres!({
+        auditLog,
+        snapshot: workflow.snapshot
+      });
+    evidenceAuditLog = [...auditLog, ...evidenceAuditLog];
+  } else {
+    const finalState = await input.dependencies.updateState((stateToUpdate) => ({
+      ...stateToUpdate,
+      snapshot: workflow.snapshot,
+      auditLog: [
+        ...auditLog,
+        ...stateToUpdate.auditLog
+      ]
+    }));
+    finalSnapshot = finalState.snapshot;
+    evidenceAuditLog = finalState.auditLog;
+  }
+  assertLmsReadinessSnapshotTenantScoped(
+    input.dependencies,
+    input.actor,
+    finalSnapshot
+  );
 
   return {
-    snapshot: finalState.snapshot,
+    snapshot: finalSnapshot,
     integrationId: integration.id,
     syncedAssignmentIds: workflow.syncedAssignmentIds,
     retriedRunIds: workflow.retriedRunIds,
     completedChecklistItemIds: workflow.completedChecklistItemIds,
-    lmsSyncQueue: buildLmsSyncQueueSummary(finalState.snapshot),
+    lmsSyncQueue: buildLmsSyncQueueSummary(finalSnapshot),
     procurementReadiness: input.dependencies.buildEnterpriseProcurementReadinessPacket(
-      finalState.snapshot,
-      finalState.auditLog
+      finalSnapshot,
+      evidenceAuditLog
     ),
     trustEvidence: input.dependencies.buildEnterpriseTrustEvidencePacket(
-      finalState.snapshot,
-      finalState.auditLog
+      finalSnapshot,
+      evidenceAuditLog
     )
   };
 }

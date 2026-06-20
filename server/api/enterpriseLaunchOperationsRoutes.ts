@@ -22,6 +22,10 @@ import {
 } from "../enterprise/enterpriseRepository";
 import { getEnterpriseActorWithPermission } from "../enterprise/authorization";
 import {
+  sanitizeEnterpriseSnapshotReferences,
+  sanitizeEnterpriseSnapshotSecrets
+} from "../enterprise/enterpriseSnapshotScope";
+import {
   CreateEnterpriseIncidentInput,
   ReviewLaunchWorkOrderSlaInput,
   RunLaunchSlaMonitorInput,
@@ -29,6 +33,10 @@ import {
   UpdateEnterpriseIncidentInput,
   UpdateLaunchWorkOrderInput
 } from "../../src/features/enterprise/types";
+
+function sanitizeSnapshotResult<T>(result: T): T {
+  return sanitizeEnterpriseSnapshotReferences(result);
+}
 
 export function registerEnterpriseLaunchOperationsRoutes(app: Express) {
   app.get("/api/enterprise/launch-work-orders", async (request: Request, response: Response) => {
@@ -59,10 +67,12 @@ export function registerEnterpriseLaunchOperationsRoutes(app: Express) {
   
       response.json({
         success: true,
-        result: await reviewLaunchWorkOrderSla(
-          parsed.data as ReviewLaunchWorkOrderSlaInput,
-          actor,
-          snapshot
+        result: sanitizeSnapshotResult(
+          await reviewLaunchWorkOrderSla(
+            parsed.data as ReviewLaunchWorkOrderSlaInput,
+            actor,
+            snapshot
+          )
         )
       });
     } catch (error) {
@@ -84,10 +94,12 @@ export function registerEnterpriseLaunchOperationsRoutes(app: Express) {
   
       response.json({
         success: true,
-        result: await runLaunchSlaMonitor(
-          parsed.data as RunLaunchSlaMonitorInput,
-          actor,
-          snapshot
+        result: sanitizeSnapshotResult(
+          await runLaunchSlaMonitor(
+            parsed.data as RunLaunchSlaMonitorInput,
+            actor,
+            snapshot
+          )
         )
       });
     } catch (error) {
@@ -123,10 +135,12 @@ export function registerEnterpriseLaunchOperationsRoutes(app: Express) {
   
       response.status(201).json({
         success: true,
-        result: await createEnterpriseIncident(
-          parsed.data as CreateEnterpriseIncidentInput,
-          actor,
-          snapshot
+        result: sanitizeSnapshotResult(
+          await createEnterpriseIncident(
+            parsed.data as CreateEnterpriseIncidentInput,
+            actor,
+            snapshot
+          )
         )
       });
     } catch (error) {
@@ -151,10 +165,12 @@ export function registerEnterpriseLaunchOperationsRoutes(app: Express) {
   
       response.json({
         success: true,
-        result: await updateEnterpriseIncident(
-          parsed.data as UpdateEnterpriseIncidentInput,
-          actor,
-          snapshot
+        result: sanitizeSnapshotResult(
+          await updateEnterpriseIncident(
+            parsed.data as UpdateEnterpriseIncidentInput,
+            actor,
+            snapshot
+          )
         )
       });
     } catch (error) {
@@ -176,13 +192,15 @@ export function registerEnterpriseLaunchOperationsRoutes(app: Express) {
   
       response.json({
         success: true,
-        snapshot: await updateLaunchWorkOrder(
-          {
-            id: routeParam(request.params.id),
-            ...parsed.data
-          } as UpdateLaunchWorkOrderInput,
-          actor,
-          snapshot
+        snapshot: sanitizeEnterpriseSnapshotSecrets(
+          await updateLaunchWorkOrder(
+            {
+              id: routeParam(request.params.id),
+              ...parsed.data
+            } as UpdateLaunchWorkOrderInput,
+            actor,
+            snapshot
+          )
         )
       });
     } catch (error) {
@@ -197,7 +215,7 @@ export function registerEnterpriseLaunchOperationsRoutes(app: Express) {
   
       response.json({
         success: true,
-        snapshot: await reviewTenantHealth(actor, snapshot)
+        snapshot: sanitizeEnterpriseSnapshotSecrets(await reviewTenantHealth(actor, snapshot))
       });
     } catch (error) {
       sendRouteError(response, error);
@@ -218,13 +236,15 @@ export function registerEnterpriseLaunchOperationsRoutes(app: Express) {
   
       response.json({
         success: true,
-        snapshot: await updateCustomerSuccessMilestone(
-          {
-            id: routeParam(request.params.id),
-            ...parsed.data
-          } as UpdateCustomerSuccessMilestoneInput,
-          actor,
-          snapshot
+        snapshot: sanitizeEnterpriseSnapshotSecrets(
+          await updateCustomerSuccessMilestone(
+            {
+              id: routeParam(request.params.id),
+              ...parsed.data
+            } as UpdateCustomerSuccessMilestoneInput,
+            actor,
+            snapshot
+          )
         )
       });
     } catch (error) {

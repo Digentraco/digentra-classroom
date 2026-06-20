@@ -15,6 +15,14 @@ import type {
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
 import { normalizeAiSafetyEvaluations } from "./enterpriseAiSafety";
 import { EnterpriseRepositoryError } from "./enterpriseErrors";
+import {
+  validateActivateTenantLaunchInput,
+  validateSignOffTenantLaunchInput
+} from "./enterpriseLaunchReadinessValidation";
+import {
+  isEnterpriseProductionRuntime,
+  shouldUsePostgresEnterpriseState
+} from "./enterpriseRuntimeBackend";
 import { normalizeReviewTasks } from "./enterpriseReviewTasks";
 
 export interface EnterpriseLaunchReadinessDependencies {
@@ -49,6 +57,10 @@ export interface TenantLaunchActivationWorkflowDependencies<
     metadata?: AuditLogEntry["metadata"]
   ) => AuditLogEntry;
   loadState: () => Promise<EnterpriseStateFile>;
+  persistTenantLaunchActivationToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
   updateState: (
     mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
   ) => Promise<EnterpriseStateFile>;
@@ -71,9 +83,60 @@ export interface TenantLaunchSignOffWorkflowDependencies<
   ) => AuditLogEntry;
   loadState: () => Promise<EnterpriseStateFile>;
   now?: () => string;
+  persistTenantLaunchSignOffToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
   updateState: (
     mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
   ) => Promise<EnterpriseStateFile>;
+}
+
+export type LaunchEvidencePacketWithSnapshot = LaunchEvidencePacket & {
+  snapshot?: EnterpriseSnapshot;
+};
+
+function launchEvidencePacketWithSnapshot(
+  packet: LaunchEvidencePacket,
+  snapshot: EnterpriseSnapshot
+): LaunchEvidencePacketWithSnapshot {
+  return {
+    ...packet,
+    snapshot
+  };
+}
+
+function shouldUsePostgresAuthoritativeTenantLaunchLifecyclePersistence(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+function assertTenantLaunchLifecyclePersistenceAuthority(input: {
+  baseSnapshot?: EnterpriseSnapshot;
+  operation: "activation" | "sign-off";
+  persistTenantLaunchLifecycleToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
+}): boolean {
+  if (!shouldUsePostgresAuthoritativeTenantLaunchLifecyclePersistence()) {
+    return false;
+  }
+
+  if (!input.baseSnapshot) {
+    throw new EnterpriseRepositoryError(
+      503,
+      `PostgreSQL-authoritative tenant launch ${input.operation} requires a PostgreSQL-backed base snapshot.`
+    );
+  }
+
+  if (!input.persistTenantLaunchLifecycleToPostgres) {
+    throw new EnterpriseRepositoryError(
+      503,
+      `PostgreSQL-authoritative tenant launch ${input.operation} persistence is required in production.`
+    );
+  }
+
+  return true;
 }
 
 function isActiveStudentAccount(student: { status: string }): boolean {
@@ -575,26 +638,78 @@ export async function runTenantLaunchSignOffWorkflow<
   Actor extends TenantLaunchActivationActor
 >(input: {
   actor: Actor;
+  baseAuditLog?: AuditLogEntry[];
   baseSnapshot?: EnterpriseSnapshot;
   dependencies: TenantLaunchSignOffWorkflowDependencies<Actor>;
   request: SignOffTenantLaunchInput;
 }): Promise<LaunchEvidencePacket> {
-  const currentState = await input.dependencies.loadState();
-  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  const request = validateSignOffTenantLaunchInput(input.request);
+  const usePostgresAuthoritativePersistence =
+    assertTenantLaunchLifecyclePersistenceAuthority({
+      baseSnapshot: input.baseSnapshot,
+      operation: "sign-off",
+      persistTenantLaunchLifecycleToPostgres:
+        input.dependencies.persistTenantLaunchSignOffToPostgres
+    });
+  const currentState = usePostgresAuthoritativePersistence
+    ? undefined
+    : await input.dependencies.loadState();
+  const baselineSnapshot = input.baseSnapshot ?? currentState!.snapshot;
+  const baselineAuditLog = usePostgresAuthoritativePersistence
+    ? input.baseAuditLog ?? []
+    : currentState!.auditLog;
   input.dependencies.assertTenantScoped(input.actor, baselineSnapshot.tenant.id);
 
   const existingPacket = input.dependencies.buildEnterpriseLaunchEvidencePacket(
     baselineSnapshot,
-    currentState.auditLog
+    baselineAuditLog
   );
 
   if (existingPacket.ownerSignOff.status === "signed_off") {
-    return existingPacket;
+    return launchEvidencePacketWithSnapshot(existingPacket, baselineSnapshot);
   }
 
-  assertTenantLaunchSignOffAllowed(existingPacket, input.request);
+  assertTenantLaunchSignOffAllowed(existingPacket, request);
 
   const updatedAt = input.dependencies.now?.() ?? new Date().toISOString();
+
+  if (usePostgresAuthoritativePersistence) {
+    const snapshot = {
+      ...baselineSnapshot,
+      customerSuccessPlan: {
+        ...baselineSnapshot.customerSuccessPlan,
+        lifecycleStage: "adoption" as const,
+        updatedAt
+      }
+    };
+    const auditLog = [
+      input.dependencies.createAuditLogEntry(
+        input.actor,
+        "tenant.launch.signed_off",
+        "enterprise",
+        baselineSnapshot.tenant.id,
+        tenantLaunchSignOffAuditMetadata({
+          input: request,
+          lifecycleStage: "adoption",
+          packet: existingPacket
+        })
+      )
+    ];
+    const persistedSnapshot =
+      await input.dependencies.persistTenantLaunchSignOffToPostgres!({
+        auditLog,
+        snapshot
+      });
+
+    return launchEvidencePacketWithSnapshot(
+      input.dependencies.buildEnterpriseLaunchEvidencePacket(
+        persistedSnapshot,
+        [...auditLog, ...baselineAuditLog]
+      ),
+      persistedSnapshot
+    );
+  }
+
   const state = await input.dependencies.updateState((stateToUpdate) => {
     const liveSnapshot = input.baseSnapshot
       ? {
@@ -620,7 +735,7 @@ export async function runTenantLaunchSignOffWorkflow<
         : stateToUpdate;
     }
 
-    assertTenantLaunchSignOffAllowed(livePacket, input.request);
+    assertTenantLaunchSignOffAllowed(livePacket, request);
 
     return {
       ...stateToUpdate,
@@ -639,7 +754,7 @@ export async function runTenantLaunchSignOffWorkflow<
           "enterprise",
           liveSnapshot.tenant.id,
           tenantLaunchSignOffAuditMetadata({
-            input: input.request,
+            input: request,
             lifecycleStage: "adoption",
             packet: livePacket
           })
@@ -649,9 +764,12 @@ export async function runTenantLaunchSignOffWorkflow<
     };
   });
 
-  return input.dependencies.buildEnterpriseLaunchEvidencePacket(
-    state.snapshot,
-    state.auditLog
+  return launchEvidencePacketWithSnapshot(
+    input.dependencies.buildEnterpriseLaunchEvidencePacket(
+      state.snapshot,
+      state.auditLog
+    ),
+    state.snapshot
   );
 }
 
@@ -659,13 +777,26 @@ export async function runTenantLaunchActivationWorkflow<
   Actor extends TenantLaunchActivationActor
 >(input: {
   actor: Actor;
+  baseAuditLog?: AuditLogEntry[];
   baseSnapshot?: EnterpriseSnapshot;
   dependencies: TenantLaunchActivationWorkflowDependencies<Actor>;
   request?: ActivateTenantLaunchInput;
 }): Promise<EnterpriseSnapshot> {
-  const request = input.request ?? {};
-  const currentState = await input.dependencies.loadState();
-  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  const request = validateActivateTenantLaunchInput(input.request);
+  const usePostgresAuthoritativePersistence =
+    assertTenantLaunchLifecyclePersistenceAuthority({
+      baseSnapshot: input.baseSnapshot,
+      operation: "activation",
+      persistTenantLaunchLifecycleToPostgres:
+        input.dependencies.persistTenantLaunchActivationToPostgres
+    });
+  const currentState = usePostgresAuthoritativePersistence
+    ? undefined
+    : await input.dependencies.loadState();
+  const baselineSnapshot = input.baseSnapshot ?? currentState!.snapshot;
+  const baselineAuditLog = usePostgresAuthoritativePersistence
+    ? input.baseAuditLog ?? []
+    : currentState!.auditLog;
   input.dependencies.assertTenantScoped(input.actor, baselineSnapshot.tenant.id);
 
   if (baselineSnapshot.tenant.status === "active") {
@@ -679,6 +810,23 @@ export async function runTenantLaunchActivationWorkflow<
   });
 
   if (readinessGate.status !== "passed") {
+    if (usePostgresAuthoritativePersistence) {
+      await input.dependencies.persistTenantLaunchActivationToPostgres!({
+        auditLog: [
+          input.dependencies.createAuditLogEntry(
+            input.actor,
+            readinessGate.auditAction,
+            "enterprise",
+            baselineSnapshot.tenant.id,
+            readinessGate.auditMetadata
+          )
+        ],
+        snapshot: baselineSnapshot
+      });
+
+      throw new EnterpriseRepositoryError(409, readinessGate.message);
+    }
+
     await input.dependencies.updateState((stateToUpdate) => ({
       ...stateToUpdate,
       auditLog: [
@@ -702,7 +850,7 @@ export async function runTenantLaunchActivationWorkflow<
   const riskRemediationPlan = input.dependencies.buildRiskRemediationPlanFromAudit(
     baselineSnapshot,
     riskRegister,
-    currentState.auditLog
+    baselineAuditLog
   );
   const riskGate = evaluateTenantLaunchRiskGate({
     criticalRisks: riskRegister.critical,
@@ -711,6 +859,23 @@ export async function runTenantLaunchActivationWorkflow<
   });
 
   if (riskGate.status !== "passed") {
+    if (usePostgresAuthoritativePersistence) {
+      await input.dependencies.persistTenantLaunchActivationToPostgres!({
+        auditLog: [
+          input.dependencies.createAuditLogEntry(
+            input.actor,
+            riskGate.auditAction,
+            "enterprise",
+            baselineSnapshot.tenant.id,
+            riskGate.auditMetadata
+          )
+        ],
+        snapshot: baselineSnapshot
+      });
+
+      throw new EnterpriseRepositoryError(409, riskGate.message);
+    }
+
     await input.dependencies.updateState((stateToUpdate) => ({
       ...stateToUpdate,
       auditLog: [
@@ -726,6 +891,30 @@ export async function runTenantLaunchActivationWorkflow<
     }));
 
     throw new EnterpriseRepositoryError(409, riskGate.message);
+  }
+
+  if (usePostgresAuthoritativePersistence) {
+    const snapshot = applyTenantLaunchActivation(baselineSnapshot);
+    const auditLog = [
+      input.dependencies.createAuditLogEntry(
+        input.actor,
+        "tenant.launch.activated",
+        "enterprise",
+        baselineSnapshot.tenant.id,
+        tenantLaunchActivatedAuditMetadata({
+          readiness,
+          acknowledgeWarnings: request.acknowledgeWarnings,
+          criticalRisks: riskRegister.critical,
+          remediationActions: riskGate.remediationActions,
+          warningChecks: readinessGate.warningChecks
+        })
+      )
+    ];
+
+    return input.dependencies.persistTenantLaunchActivationToPostgres!({
+      auditLog,
+      snapshot
+    });
   }
 
   const state = await input.dependencies.updateState((stateToUpdate) => {

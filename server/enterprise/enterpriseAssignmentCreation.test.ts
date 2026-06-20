@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { enterpriseSnapshot } from "../../src/features/enterprise/mockEnterpriseData";
 import type {
   ApprovalRequest,
@@ -42,6 +42,10 @@ function resource(): GeneratedResource {
 }
 
 describe("enterprise direct assignment creation", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   it("builds direct assignment artifacts with readiness and audit metadata", () => {
     const classroom = enterpriseSnapshot.classrooms[0];
     const generatedResource = resource();
@@ -372,5 +376,239 @@ describe("enterprise direct assignment creation", () => {
         policyDecisionId: "decision_assignment_authoritative"
       }
     });
+  });
+
+  it("rejects malformed assignment creation input before state access", async () => {
+    const classroom = enterpriseSnapshot.classrooms[0];
+    const generatedResource = resource();
+    const actor = {
+      id: "teacher_unit",
+      name: "Teacher Unit",
+      roles: ["teacher" as const],
+      tenantId: enterpriseSnapshot.tenant.id
+    };
+    const loadState = vi.fn(async () => {
+      throw new Error("loadState should not run for invalid assignment input");
+    });
+    const updateState = vi.fn(async (mutator: (state: EnterpriseStateFile) => EnterpriseStateFile) =>
+      mutator({
+        auditLog: [],
+        schemaVersion: 1,
+        snapshot: enterpriseSnapshot as EnterpriseSnapshot,
+        updatedAt: "2026-06-15T12:00:00.000Z"
+      })
+    );
+    const applyPolicyDecision = vi.fn(async () => ({ allowed: true } as PolicyDecision));
+
+    await expect(
+      runDirectAssignmentCreationWorkflow({
+        actor,
+        dependencies: {
+          applyPolicyDecision,
+          assertPolicyAllowed: vi.fn(),
+          assertTenantScoped: vi.fn(),
+          assignmentIdFactory: vi.fn(() => "assign_invalid"),
+          computeAssignmentDeliveryReadiness: vi.fn(),
+          createAuditLogEntry: vi.fn(),
+          loadState,
+          resourceSafetyRiskForPolicy: vi.fn(),
+          resourceSafetyStatusForPolicy: vi.fn(),
+          updateState
+        },
+        request: {
+          classroomId: classroom.id,
+          dueAt: "not-a-date",
+          resource: generatedResource,
+          resourceType: "worksheet",
+          tenantId: "tenant_spoof",
+          title: "Water Cycle Practice"
+        } as never
+      })
+    ).rejects.toMatchObject({ status: 400 });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(applyPolicyDecision).not.toHaveBeenCalled();
+  });
+
+  it("persists production assignment creation through PostgreSQL authority without file state access", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const classroom = enterpriseSnapshot.classrooms[0];
+    const generatedResource = resource();
+    const approval = {
+      id: "approval_prod",
+      resource: generatedResource,
+      status: "approved",
+      tenantId: enterpriseSnapshot.tenant.id
+    } as ApprovalRequest;
+    const actor = {
+      id: "teacher_unit",
+      name: "Teacher Unit",
+      roles: ["teacher" as const],
+      tenantId: enterpriseSnapshot.tenant.id
+    };
+    const decision: PolicyDecision = {
+      action: "assignment.create",
+      actorId: actor.id,
+      actorName: actor.name,
+      allowed: true,
+      createdAt: "2026-06-15T12:00:00.000Z",
+      effect: "allow",
+      entityId: classroom.id,
+      entityType: "classroom",
+      id: "decision_assignment_prod",
+      reasons: [],
+      requiresApproval: false,
+      ruleIds: [],
+      tenantId: actor.tenantId
+    };
+    const baseSnapshot = {
+      ...enterpriseSnapshot,
+      approvals: [approval],
+      assignments: []
+    } as EnterpriseSnapshot;
+    const loadState = vi.fn(async (): Promise<EnterpriseStateFile> => {
+      throw new Error("Production assignment creation must not load JSON state.");
+    });
+    const updateState = vi.fn(
+      async (
+        _mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
+      ): Promise<EnterpriseStateFile> => {
+        throw new Error("Production assignment creation must not mutate JSON state.");
+      }
+    );
+    const persistAssignmentCreationToPostgres = vi.fn(
+      async ({
+        auditLog,
+        snapshot
+      }: {
+        auditLog: AuditLogEntry[];
+        snapshot: EnterpriseSnapshot;
+      }): Promise<EnterpriseSnapshot> => {
+        expect(auditLog.map((entry) => entry.action)).toEqual(["assignment.created"]);
+        expect(snapshot.assignments[0]).toMatchObject({
+          id: "assign_prod",
+          policyDecisionId: "decision_assignment_prod"
+        });
+        return snapshot;
+      }
+    );
+
+    const result = await runDirectAssignmentCreationWorkflow({
+      actor,
+      baseSnapshot,
+      dependencies: {
+        applyPolicyDecision: vi.fn(async () => decision),
+        assertPolicyAllowed: vi.fn(),
+        assertTenantScoped: vi.fn(),
+        assignmentIdFactory: () => "assign_prod",
+        computeAssignmentDeliveryReadiness: (_snapshot, assignment) => ({
+          approvalReady: assignment.approvalStatus === "approved",
+          blockers: [],
+          dueDateReady: true,
+          lmsReady: false,
+          recommendedActions: [],
+          resourceReady: Boolean(assignment.resource),
+          status: "ready",
+          studentVisible: false,
+          warnings: []
+        }),
+        createAuditLogEntry: (auditActor, action, entityType, entityId, metadata): AuditLogEntry => ({
+          action,
+          actorId: auditActor.id,
+          actorName: auditActor.name,
+          actorRoles: auditActor.roles,
+          createdAt: "2026-06-15T12:00:00.000Z",
+          entityId,
+          entityType,
+          id: "audit_assignment_prod",
+          metadata,
+          tenantId: auditActor.tenantId
+        }),
+        loadState,
+        persistAssignmentCreationToPostgres,
+        resourceSafetyRiskForPolicy: () => "low",
+        resourceSafetyStatusForPolicy: () => "cleared",
+        updateState
+      },
+      request: {
+        approvalId: approval.id,
+        classroomId: classroom.id,
+        dueAt: "2026-06-30T00:00:00.000Z",
+        resource: generatedResource,
+        resourceType: "worksheet",
+        title: "Water Cycle Practice"
+      }
+    });
+
+    expect(result.assignments[0]).toMatchObject({
+      id: "assign_prod",
+      approvalId: "approval_prod"
+    });
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(persistAssignmentCreationToPostgres).toHaveBeenCalledTimes(1);
+  });
+
+  it("requires PostgreSQL authority before production assignment creation state access", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const classroom = enterpriseSnapshot.classrooms[0];
+    const generatedResource = resource();
+    const actor = {
+      id: "teacher_unit",
+      name: "Teacher Unit",
+      roles: ["teacher" as const],
+      tenantId: enterpriseSnapshot.tenant.id
+    };
+    const loadState = vi.fn(async (): Promise<EnterpriseStateFile> => {
+      throw new Error("Production assignment creation must not load JSON state.");
+    });
+    const updateState = vi.fn(
+      async (
+        _mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
+      ): Promise<EnterpriseStateFile> => {
+        throw new Error("Production assignment creation must not mutate JSON state.");
+      }
+    );
+    const applyPolicyDecision = vi.fn();
+    const createAuditLogEntry = vi.fn();
+
+    await expect(
+      runDirectAssignmentCreationWorkflow({
+        actor,
+        dependencies: {
+          applyPolicyDecision,
+          assertPolicyAllowed: vi.fn(),
+          assertTenantScoped: vi.fn(),
+          assignmentIdFactory: () => "assign_prod",
+          computeAssignmentDeliveryReadiness: vi.fn(),
+          createAuditLogEntry,
+          loadState,
+          resourceSafetyRiskForPolicy: vi.fn(),
+          resourceSafetyStatusForPolicy: vi.fn(),
+          updateState
+        },
+        request: {
+          classroomId: classroom.id,
+          dueAt: "2026-06-30T00:00:00.000Z",
+          resource: generatedResource,
+          resourceType: "worksheet",
+          title: "Water Cycle Practice"
+        }
+      })
+    ).rejects.toMatchObject({
+      message:
+        "PostgreSQL-authoritative assignment creation requires a PostgreSQL-backed base snapshot and persistence dependency.",
+      status: 503
+    });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(applyPolicyDecision).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
   });
 });

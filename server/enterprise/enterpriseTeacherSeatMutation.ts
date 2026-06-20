@@ -9,8 +9,13 @@ import type {
 import { staffSeatCapacityViolation } from "./enterpriseCapacityLimits";
 import { EnterpriseRepositoryError } from "./enterpriseErrors";
 import { computePlanUsage } from "./enterprisePlanUsage";
+import {
+  isEnterpriseProductionRuntime,
+  shouldUsePostgresEnterpriseState
+} from "./enterpriseRuntimeBackend";
 import { normalizeStaffRoles } from "./enterpriseStaffRoleNormalization";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
+import { validateCreateTeacherSeatInput } from "./enterpriseTenantAdminValidation";
 
 export interface TeacherSeatMutationActor {
   id: string;
@@ -35,6 +40,10 @@ export interface TeacherSeatInvitationWorkflowDependencies<
     metadata?: AuditLogEntry["metadata"]
   ) => AuditLogEntry;
   loadState: () => Promise<EnterpriseStateFile>;
+  persistTeacherSeatInvitationToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
   resolveOrganizationUnitId: (
     snapshot: EnterpriseSnapshot,
     organizationUnitId?: string
@@ -121,6 +130,31 @@ export function teacherInvitedAuditMetadata(input: {
   };
 }
 
+function shouldUsePostgresAuthoritativeTeacherSeatPersistence(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+function assertTeacherSeatPersistenceAuthority(input: {
+  baseSnapshot?: EnterpriseSnapshot;
+  persistTeacherSeatInvitationToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
+}): boolean {
+  if (!shouldUsePostgresAuthoritativeTeacherSeatPersistence()) {
+    return false;
+  }
+
+  if (!input.baseSnapshot || !input.persistTeacherSeatInvitationToPostgres) {
+    throw new EnterpriseRepositoryError(
+      503,
+      "PostgreSQL-authoritative teacher seat invitation requires a PostgreSQL-backed base snapshot and persistence dependency."
+    );
+  }
+
+  return true;
+}
+
 export async function runTeacherSeatInvitationWorkflow<
   Actor extends TeacherSeatMutationActor
 >(input: {
@@ -129,13 +163,21 @@ export async function runTeacherSeatInvitationWorkflow<
   dependencies: TeacherSeatInvitationWorkflowDependencies<Actor>;
   request: CreateTeacherSeatInput;
 }): Promise<EnterpriseSnapshot> {
-  const currentState = await input.dependencies.loadState();
-  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
-  assertTeacherEmailAvailable(baselineSnapshot, input.request.email);
+  const request = validateCreateTeacherSeatInput(input.request);
+  const usePostgresAuthoritativePersistence = assertTeacherSeatPersistenceAuthority({
+    baseSnapshot: input.baseSnapshot,
+    persistTeacherSeatInvitationToPostgres:
+      input.dependencies.persistTeacherSeatInvitationToPostgres
+  });
+  const currentState = usePostgresAuthoritativePersistence
+    ? undefined
+    : await input.dependencies.loadState();
+  const baselineSnapshot = input.baseSnapshot ?? currentState!.snapshot;
+  assertTeacherEmailAvailable(baselineSnapshot, request.email);
 
   const organizationUnitId = input.dependencies.resolveOrganizationUnitId(
     baselineSnapshot,
-    input.request.organizationUnitId
+    request.organizationUnitId
   );
 
   await input.dependencies.assertStaffSeatCapacity(
@@ -144,6 +186,49 @@ export async function runTeacherSeatInvitationWorkflow<
     1,
     organizationUnitId
   );
+
+  if (usePostgresAuthoritativePersistence) {
+    assertLiveTeacherSeatCapacity({
+      organizationUnitId,
+      snapshot: baselineSnapshot
+    });
+    const teacher = buildTeacherSeatInvitation({
+      id: input.dependencies.teacherSeatIdFactory?.() ?? defaultTeacherSeatId(),
+      organizationUnitId,
+      request,
+      tenantId: input.actor.tenantId
+    });
+    const auditLog = [
+      input.dependencies.createAuditLogEntry(
+        input.actor,
+        "teacher.invited",
+        "teacher",
+        teacher.id,
+        teacherInvitedAuditMetadata({
+          request,
+          organizationUnitId,
+          teacher
+        })
+      )
+    ];
+    const persistedSnapshot =
+      await input.dependencies.persistTeacherSeatInvitationToPostgres!({
+        auditLog,
+        snapshot: {
+          ...baselineSnapshot,
+          teachers: [teacher, ...baselineSnapshot.teachers]
+        }
+      });
+    const persistedTeacher = persistedSnapshot.teachers.find(
+      (item) => item.id === teacher.id
+    );
+
+    if (!persistedTeacher) {
+      throw new EnterpriseRepositoryError(500, "Teacher seat invitation was not persisted.");
+    }
+
+    return persistedSnapshot;
+  }
 
   const state = await input.dependencies.updateState((stateToUpdate) => {
     const liveSnapshot = input.baseSnapshot
@@ -158,11 +243,11 @@ export async function runTeacherSeatInvitationWorkflow<
         }
       : stateToUpdate.snapshot;
 
-    assertTeacherEmailAvailable(liveSnapshot, input.request.email);
+    assertTeacherEmailAvailable(liveSnapshot, request.email);
 
     const liveOrganizationUnitId = input.dependencies.resolveOrganizationUnitId(
       liveSnapshot,
-      input.request.organizationUnitId
+      request.organizationUnitId
     );
 
     assertLiveTeacherSeatCapacity({
@@ -173,7 +258,7 @@ export async function runTeacherSeatInvitationWorkflow<
     const teacher = buildTeacherSeatInvitation({
       id: input.dependencies.teacherSeatIdFactory?.() ?? defaultTeacherSeatId(),
       organizationUnitId: liveOrganizationUnitId,
-      request: input.request,
+      request,
       tenantId: input.actor.tenantId
     });
 
@@ -190,7 +275,7 @@ export async function runTeacherSeatInvitationWorkflow<
           "teacher",
           teacher.id,
           teacherInvitedAuditMetadata({
-            request: input.request,
+            request,
             organizationUnitId: liveOrganizationUnitId,
             teacher
           })

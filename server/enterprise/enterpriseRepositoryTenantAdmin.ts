@@ -1,4 +1,5 @@
 import type {
+  AuditLogEntry,
   CreateClassroomInput,
   CreateOrganizationUnitInput,
   CreateStudentInput,
@@ -17,6 +18,7 @@ import type {
   UpsertSsoClaimMappingInput,
   WorkspaceMode
 } from "../../src/features/enterprise/types";
+import { withPostgresTransaction } from "../db/pool";
 import type { EnterpriseActor } from "./enterpriseActor";
 import { runClassroomGroupCreationWorkflow } from "./enterpriseClassroomGroupMutation";
 import {
@@ -51,11 +53,53 @@ import {
   runSchoolBrandingUpdateWorkflow,
   runWorkspaceModeUpdateWorkflow
 } from "./enterpriseWorkspaceSettingsMutation";
-import { maybeMirrorEnterpriseIdentitySnapshotToPostgres } from "./enterprisePostgresIdentityWrites";
-import { maybeMirrorTenantAdminSnapshotToPostgres } from "./enterprisePostgresTenantAdminWrites";
 import {
+  mirrorEnterpriseIdentityStateToPostgres,
+  maybeMirrorEnterpriseIdentitySnapshotToPostgres
+} from "./enterprisePostgresIdentityWrites";
+import {
+  mirrorTenantAdminSnapshotToPostgres,
+  maybeMirrorTenantAdminSnapshotToPostgres
+} from "./enterprisePostgresTenantAdminWrites";
+import {
+  mirrorEnterpriseOperationalStateToPostgres,
   maybeMirrorEnterpriseOperationalSnapshotToPostgres
 } from "./enterprisePostgresOperationalRecords";
+import {
+  isEnterpriseProductionRuntime,
+  shouldUsePostgresEnterpriseState
+} from "./enterpriseRuntimeBackend";
+
+function shouldUsePostgresAuthoritativeTenantAdminWrites(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+async function persistTenantAdminSettingsMutationToPostgres(input: {
+  auditLog: AuditLogEntry[];
+  snapshot: EnterpriseSnapshot;
+}): Promise<EnterpriseSnapshot> {
+  return withPostgresTransaction(async (client) => {
+    await mirrorTenantAdminSnapshotToPostgres(input.snapshot, client);
+    await mirrorEnterpriseIdentityStateToPostgres(input.snapshot, input.auditLog, client);
+    return input.snapshot;
+  });
+}
+
+async function persistTenantAdminIdentityMutationToPostgres(input: {
+  auditLog: AuditLogEntry[];
+  snapshot: EnterpriseSnapshot;
+}): Promise<EnterpriseSnapshot> {
+  await mirrorEnterpriseIdentityStateToPostgres(input.snapshot, input.auditLog);
+  return input.snapshot;
+}
+
+async function persistTenantAdminOperationalMutationToPostgres(input: {
+  auditLog: AuditLogEntry[];
+  snapshot: EnterpriseSnapshot;
+}): Promise<EnterpriseSnapshot> {
+  await mirrorEnterpriseOperationalStateToPostgres(input.snapshot, input.auditLog);
+  return input.snapshot;
+}
 
 export async function updateWorkspaceMode(
   mode: WorkspaceMode,
@@ -68,10 +112,16 @@ export async function updateWorkspaceMode(
     dependencies: {
       assertTenantScoped,
       createAuditLogEntry,
+      loadState,
+      persistWorkspaceModeUpdateToPostgres: persistTenantAdminSettingsMutationToPostgres,
       updateState
     },
     mode
   });
+  if (shouldUsePostgresAuthoritativeTenantAdminWrites()) {
+    return snapshot;
+  }
+
   return maybeMirrorTenantAdminSnapshotToPostgres(snapshot);
 }
 
@@ -80,16 +130,24 @@ export async function updateSsoConfiguration(
   actor: EnterpriseActor,
   baseSnapshot?: EnterpriseSnapshot
 ): Promise<EnterpriseSnapshot> {
-  return runSsoConfigurationUpdateWorkflow({
+  const snapshot = await runSsoConfigurationUpdateWorkflow({
     actor,
     baseSnapshot,
     dependencies: {
       assertTenantScoped,
       createAuditLogEntry,
+      loadState,
+      persistSsoConfigurationUpdateToPostgres:
+        persistTenantAdminSettingsMutationToPostgres,
       updateState
     },
     request: input
   });
+  if (shouldUsePostgresAuthoritativeTenantAdminWrites()) {
+    return snapshot;
+  }
+
+  return maybeMirrorTenantAdminSnapshotToPostgres(snapshot);
 }
 
 export async function upsertSsoClaimMapping(
@@ -103,10 +161,16 @@ export async function upsertSsoClaimMapping(
     dependencies: {
       assertTenantScoped,
       createAuditLogEntry,
+      persistSsoClaimMappingUpsertToPostgres:
+        persistTenantAdminOperationalMutationToPostgres,
       updateState
     },
     request: input
   });
+  if (shouldUsePostgresAuthoritativeTenantAdminWrites()) {
+    return snapshot;
+  }
+
   return maybeMirrorEnterpriseOperationalSnapshotToPostgres(snapshot);
 }
 
@@ -122,10 +186,16 @@ export async function evaluateSsoClaims(
       assertTenantScoped,
       createAuditLogEntry,
       loadState,
+      persistSsoClaimsEvaluationToPostgres:
+        persistTenantAdminOperationalMutationToPostgres,
       updateState
     },
     request: input
   });
+  if (shouldUsePostgresAuthoritativeTenantAdminWrites()) {
+    return evaluation;
+  }
+
   const state = await loadState({ bypassCache: true });
   await maybeMirrorEnterpriseOperationalSnapshotToPostgres(state.snapshot);
   return evaluation;
@@ -140,11 +210,19 @@ export async function updateTenantSecurityPolicy(
     actor,
     baseSnapshot,
     dependencies: {
+      assertTenantScoped,
       createAuditLogEntry,
+      loadState,
+      persistTenantSecurityPolicyUpdateToPostgres:
+        persistTenantAdminSettingsMutationToPostgres,
       updateState
     },
     request: input
   });
+  if (shouldUsePostgresAuthoritativeTenantAdminWrites()) {
+    return snapshot;
+  }
+
   return maybeMirrorTenantAdminSnapshotToPostgres(snapshot);
 }
 
@@ -157,12 +235,18 @@ export async function updateTenantPlan(
     actor,
     baseSnapshot,
     dependencies: {
+      assertTenantScoped,
       createAuditLogEntry,
       loadState,
+      persistTenantPlanUpdateToPostgres: persistTenantAdminSettingsMutationToPostgres,
       updateState
     },
     request: input
   });
+  if (shouldUsePostgresAuthoritativeTenantAdminWrites()) {
+    return snapshot;
+  }
+
   return maybeMirrorTenantAdminSnapshotToPostgres(snapshot);
 }
 
@@ -177,10 +261,17 @@ export async function updateSchoolBranding(
     dependencies: {
       assertTenantScoped,
       createAuditLogEntry,
+      loadState,
+      persistSchoolBrandingUpdateToPostgres:
+        persistTenantAdminSettingsMutationToPostgres,
       updateState
     },
     request: input
   });
+  if (shouldUsePostgresAuthoritativeTenantAdminWrites()) {
+    return snapshot;
+  }
+
   return maybeMirrorTenantAdminSnapshotToPostgres(snapshot);
 }
 
@@ -195,10 +286,17 @@ export async function updateTenantExportPolicy(
     dependencies: {
       assertTenantScoped,
       createAuditLogEntry,
+      loadState,
+      persistTenantExportPolicyUpdateToPostgres:
+        persistTenantAdminSettingsMutationToPostgres,
       updateState
     },
     request: input
   });
+  if (shouldUsePostgresAuthoritativeTenantAdminWrites()) {
+    return snapshot;
+  }
+
   return maybeMirrorTenantAdminSnapshotToPostgres(snapshot);
 }
 
@@ -215,10 +313,16 @@ export async function createOrganizationUnit(
       assertTenantScoped,
       createAuditLogEntry,
       loadState,
+      persistOrganizationUnitMutationToPostgres:
+        persistTenantAdminIdentityMutationToPostgres,
       updateState
     },
     request: input
   });
+  if (shouldUsePostgresAuthoritativeTenantAdminWrites()) {
+    return snapshot;
+  }
+
   return maybeMirrorEnterpriseIdentitySnapshotToPostgres(snapshot);
 }
 
@@ -235,10 +339,16 @@ export async function updateOrganizationUnit(
       assertTenantScoped,
       createAuditLogEntry,
       loadState,
+      persistOrganizationUnitMutationToPostgres:
+        persistTenantAdminIdentityMutationToPostgres,
       updateState
     },
     request: input
   });
+  if (shouldUsePostgresAuthoritativeTenantAdminWrites()) {
+    return snapshot;
+  }
+
   return maybeMirrorEnterpriseIdentitySnapshotToPostgres(snapshot);
 }
 
@@ -251,11 +361,18 @@ export async function updateRolePermissions(
     actor,
     baseSnapshot,
     dependencies: {
+      assertTenantScoped,
       createAuditLogEntry,
+      loadState,
+      persistRbacMutationToPostgres: persistTenantAdminIdentityMutationToPostgres,
       updateState
     },
     request: input
   });
+  if (shouldUsePostgresAuthoritativeTenantAdminWrites()) {
+    return snapshot;
+  }
+
   return maybeMirrorEnterpriseIdentitySnapshotToPostgres(snapshot);
 }
 
@@ -271,10 +388,15 @@ export async function updateUserRoles(
       assertTenantScoped,
       createAuditLogEntry,
       loadState,
+      persistRbacMutationToPostgres: persistTenantAdminIdentityMutationToPostgres,
       updateState
     },
     request: input
   });
+  if (shouldUsePostgresAuthoritativeTenantAdminWrites()) {
+    return snapshot;
+  }
+
   return maybeMirrorEnterpriseIdentitySnapshotToPostgres(snapshot);
 }
 
@@ -290,11 +412,17 @@ export async function inviteTeacherSeat(
       assertStaffSeatCapacity,
       createAuditLogEntry,
       loadState,
+      persistTeacherSeatInvitationToPostgres:
+        persistTenantAdminIdentityMutationToPostgres,
       resolveOrganizationUnitId,
       updateState
     },
     request: input
   });
+  if (shouldUsePostgresAuthoritativeTenantAdminWrites()) {
+    return snapshot;
+  }
+
   return maybeMirrorEnterpriseIdentitySnapshotToPostgres(snapshot);
 }
 
@@ -310,11 +438,17 @@ export async function createClassroomGroup(
       assertTenantScoped,
       createAuditLogEntry,
       loadState,
+      persistClassroomGroupCreationToPostgres:
+        persistTenantAdminIdentityMutationToPostgres,
       resolveOrganizationUnitId,
       updateState
     },
     request: input
   });
+  if (shouldUsePostgresAuthoritativeTenantAdminWrites()) {
+    return snapshot;
+  }
+
   return maybeMirrorEnterpriseIdentitySnapshotToPostgres(snapshot);
 }
 
@@ -331,10 +465,16 @@ export async function createStudentAccount(
       assertTenantScoped,
       createAuditLogEntry,
       loadState,
+      persistStudentAccountCreationToPostgres:
+        persistTenantAdminIdentityMutationToPostgres,
       resolveOrganizationUnitId,
       updateState
     },
     request: input
   });
+  if (shouldUsePostgresAuthoritativeTenantAdminWrites()) {
+    return snapshot;
+  }
+
   return maybeMirrorEnterpriseIdentitySnapshotToPostgres(snapshot);
 }

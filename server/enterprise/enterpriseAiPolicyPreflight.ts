@@ -18,6 +18,12 @@ import type {
 import { isCompliancePolicyRuleEnforceable } from "../../src/features/enterprise/enterpriseCompliancePolicyLifecycle";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
 import type { PolicyDecisionActor } from "./enterprisePolicyDecision";
+import { EnterpriseRepositoryError } from "./enterpriseErrors";
+import { validateAiGenerationPolicyPreflightResourceInput } from "./enterpriseAiPolicyPreflightValidation";
+import {
+  isEnterpriseProductionRuntime,
+  shouldUsePostgresEnterpriseState
+} from "./enterpriseRuntimeBackend";
 
 const blockBeforeGenerationFlagCodes = new Set([
   "copyright.permission_review",
@@ -44,6 +50,7 @@ interface AiGenerationPolicyPreflightBuild {
 export interface AiGenerationPolicyPreflightDependencies<
   Actor extends PolicyDecisionActor
 > {
+  assertTenantScoped: (actor: Actor, tenantId?: string) => void;
   createAuditLogEntry: (
     actor: Actor,
     action: AuditAction,
@@ -54,6 +61,48 @@ export interface AiGenerationPolicyPreflightDependencies<
   updateState: (
     mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
   ) => Promise<EnterpriseStateFile>;
+  persistAiGenerationPolicyPreflightToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
+}
+
+function shouldUsePostgresAuthoritativeAiGenerationPolicyPreflight(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+function assertPostgresAiGenerationPolicyPreflightAuthority<
+  Actor extends AiGenerationPolicyPreflightActor
+>(input: {
+  decisionSnapshot?: EnterpriseSnapshot;
+  dependencies: AiGenerationPolicyPreflightDependencies<Actor>;
+}): input is {
+  decisionSnapshot: EnterpriseSnapshot;
+  dependencies: AiGenerationPolicyPreflightDependencies<Actor> & {
+    persistAiGenerationPolicyPreflightToPostgres: NonNullable<
+      AiGenerationPolicyPreflightDependencies<Actor>["persistAiGenerationPolicyPreflightToPostgres"]
+    >;
+  };
+} {
+  if (!shouldUsePostgresAuthoritativeAiGenerationPolicyPreflight()) {
+    return false;
+  }
+
+  if (!input.decisionSnapshot) {
+    throw new EnterpriseRepositoryError(
+      503,
+      "PostgreSQL-authoritative AI generation policy preflight requires a PostgreSQL-backed decision snapshot."
+    );
+  }
+
+  if (!input.dependencies.persistAiGenerationPolicyPreflightToPostgres) {
+    throw new EnterpriseRepositoryError(
+      503,
+      "PostgreSQL-authoritative AI generation policy preflight requires a PostgreSQL persistence adapter."
+    );
+  }
+
+  return true;
 }
 
 function blocksGeneration(flag: ResourceGovernanceFlag): boolean {
@@ -191,6 +240,43 @@ function createAiGenerationPolicyViolation(input: {
   };
 }
 
+function applyAiGenerationPolicyPreflightSnapshotPatch(input: {
+  build: AiGenerationPolicyPreflightBuild;
+  snapshot: EnterpriseSnapshot;
+}): EnterpriseSnapshot {
+  const violation =
+    input.build.decision.effect === "block"
+      ? createAiGenerationPolicyViolation(input.build)
+      : undefined;
+
+  return {
+    ...input.snapshot,
+    policyDecisions: [input.build.decision, ...input.snapshot.policyDecisions],
+    policyViolations: violation
+      ? [violation, ...input.snapshot.policyViolations]
+      : input.snapshot.policyViolations
+  };
+}
+
+function aiGenerationPolicyPreflightAuditMetadata(input: {
+  build: AiGenerationPolicyPreflightBuild;
+  resourceInput: ResourceInput;
+}): AuditLogEntry["metadata"] {
+  return {
+    action: input.build.decision.action,
+    effect: input.build.decision.effect,
+    allowed: input.build.decision.allowed,
+    entityType: input.build.decision.entityType,
+    entityId: input.build.decision.entityId || null,
+    inputFingerprint: input.build.governance.provenance.inputFingerprint,
+    policyRuleIds: input.build.policyRules.map((rule) => rule.id).join(","),
+    promptPolicyVersion: input.build.governance.provenance.promptPolicyVersion,
+    resourceType: input.resourceInput.resourceType,
+    ruleIds: input.build.decision.ruleIds.join(","),
+    workflow: "ai.generation.preflight"
+  };
+}
+
 export function buildAiGenerationPolicyPreflightDecision(
   input: ResourceInput,
   actor: AiGenerationPolicyPreflightActor,
@@ -232,50 +318,79 @@ export async function runAiGenerationPolicyPreflightWorkflow<
   decisionSnapshot?: EnterpriseSnapshot;
   resourceInput: ResourceInput;
 }): Promise<AiGenerationPolicyPreflightResult> {
+  const resourceInput = validateAiGenerationPolicyPreflightResourceInput(input.resourceInput);
+  const usePostgresAuthoritativePersistence =
+    assertPostgresAiGenerationPolicyPreflightAuthority(input);
   let preflightBuild: AiGenerationPolicyPreflightBuild | undefined;
 
-  const state = await input.dependencies.updateState((currentState) => {
+  if (input.decisionSnapshot) {
+    input.dependencies.assertTenantScoped(input.actor, input.decisionSnapshot.tenant.id);
+  }
+
+  if (usePostgresAuthoritativePersistence) {
     const build = buildAiGenerationPolicyPreflightDecision(
-      input.resourceInput,
+      resourceInput,
+      input.actor,
+      {
+        snapshot: input.decisionSnapshot
+      }
+    );
+    const snapshot = applyAiGenerationPolicyPreflightSnapshotPatch({
+      build,
+      snapshot: input.decisionSnapshot
+    });
+    const auditLog = [
+      input.dependencies.createAuditLogEntry(
+        input.actor,
+        "policy.decision.recorded",
+        "policy",
+        build.decision.id,
+        aiGenerationPolicyPreflightAuditMetadata({
+          build,
+          resourceInput
+        })
+      )
+    ];
+    const persistedSnapshot = await input.dependencies.persistAiGenerationPolicyPreflightToPostgres({
+      auditLog,
+      snapshot
+    });
+    input.dependencies.assertTenantScoped(input.actor, persistedSnapshot.tenant.id);
+
+    return {
+      decision: build.decision,
+      governance: build.governance,
+      snapshot: persistedSnapshot
+    };
+  }
+
+  const state = await input.dependencies.updateState((currentState) => {
+    input.dependencies.assertTenantScoped(input.actor, currentState.snapshot.tenant.id);
+    const build = buildAiGenerationPolicyPreflightDecision(
+      resourceInput,
       input.actor,
       {
         snapshot: input.decisionSnapshot ?? currentState.snapshot
       }
     );
     preflightBuild = build;
-    const violation =
-      build.decision.effect === "block"
-        ? createAiGenerationPolicyViolation(build)
-        : undefined;
 
     return {
       ...currentState,
-      snapshot: {
-        ...currentState.snapshot,
-        policyDecisions: [build.decision, ...currentState.snapshot.policyDecisions],
-        policyViolations: violation
-          ? [violation, ...currentState.snapshot.policyViolations]
-          : currentState.snapshot.policyViolations
-      },
+      snapshot: applyAiGenerationPolicyPreflightSnapshotPatch({
+        build,
+        snapshot: currentState.snapshot
+      }),
       auditLog: [
         input.dependencies.createAuditLogEntry(
           input.actor,
           "policy.decision.recorded",
           "policy",
           build.decision.id,
-          {
-            action: build.decision.action,
-            effect: build.decision.effect,
-            allowed: build.decision.allowed,
-            entityType: build.decision.entityType,
-            entityId: build.decision.entityId || null,
-            inputFingerprint: build.governance.provenance.inputFingerprint,
-            policyRuleIds: build.policyRules.map((rule) => rule.id).join(","),
-            promptPolicyVersion: build.governance.provenance.promptPolicyVersion,
-            resourceType: input.resourceInput.resourceType,
-            ruleIds: build.decision.ruleIds.join(","),
-            workflow: "ai.generation.preflight"
-          }
+          aiGenerationPolicyPreflightAuditMetadata({
+            build,
+            resourceInput
+          })
         ),
         ...currentState.auditLog
       ]

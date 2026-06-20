@@ -1,7 +1,9 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
   AuditLogEntry,
-  EnterpriseSnapshot
+  EnterpriseSnapshot,
+  UpdateSchoolBrandingInput,
+  WorkspaceMode
 } from "../../src/features/enterprise/types";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
 import {
@@ -58,6 +60,10 @@ function createAuditLogEntry(
 }
 
 describe("enterprise workspace settings mutation", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   it("updates workspace mode with audit evidence", async () => {
     let state = stateFile();
 
@@ -69,6 +75,7 @@ describe("enterprise workspace settings mutation", () => {
           expect(tenantId).toBe(actor.tenantId);
         },
         createAuditLogEntry,
+        loadState: async () => state,
         updateState: async (mutator) => {
           state = mutator(state);
           return state;
@@ -102,6 +109,7 @@ describe("enterprise workspace settings mutation", () => {
           expect(tenantId).toBe(actor.tenantId);
         },
         createAuditLogEntry,
+        loadState: async () => state,
         updateState: async (mutator) => {
           state = mutator(state);
           return state;
@@ -149,6 +157,7 @@ describe("enterprise workspace settings mutation", () => {
           expect(tenantId).toBe(scopedActor.tenantId);
         },
         createAuditLogEntry,
+        loadState: vi.fn(async () => state),
         updateState: async (mutator) => {
           state = mutator(state);
           return state;
@@ -162,6 +171,212 @@ describe("enterprise workspace settings mutation", () => {
       id: "admin_unit",
       mode: "school"
     });
+  });
+
+  it("persists production workspace mode through PostgreSQL authority without file mutation", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const baseSnapshot = {
+      ...stateFile().snapshot,
+      tenant: {
+        id: "tenant_unit",
+        name: "Tenant Unit"
+      },
+      user: {
+        id: "admin_unit",
+        mode: "teacher"
+      }
+    } as EnterpriseSnapshot;
+    const loadState = vi.fn(async () => {
+      throw new Error("Production workspace mode update must not load JSON state.");
+    });
+    const updateState = vi.fn(async () => {
+      throw new Error("Production workspace mode update must not update JSON state.");
+    });
+    const persistWorkspaceModeUpdateToPostgres = vi.fn(
+      async ({ snapshot }) => snapshot
+    );
+
+    const result = await runWorkspaceModeUpdateWorkflow({
+      actor,
+      baseSnapshot,
+      dependencies: {
+        assertTenantScoped: (scopedActor, tenantId) => {
+          expect(scopedActor).toBe(actor);
+          expect(tenantId).toBe(actor.tenantId);
+        },
+        createAuditLogEntry,
+        loadState,
+        persistWorkspaceModeUpdateToPostgres,
+        updateState
+      },
+      mode: "school"
+    });
+
+    expect(result.user.mode).toBe("school");
+    expect(persistWorkspaceModeUpdateToPostgres).toHaveBeenCalledWith({
+      auditLog: [
+        expect.objectContaining({
+          action: "workspace.mode.updated",
+          entityId: actor.id,
+          tenantId: actor.tenantId
+        })
+      ],
+      snapshot: expect.objectContaining({
+        tenant: expect.objectContaining({
+          id: actor.tenantId
+        }),
+        user: expect.objectContaining({
+          id: actor.id,
+          mode: "school"
+        })
+      })
+    });
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+  });
+
+  it("persists production school branding through PostgreSQL authority without file mutation", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const baseSnapshot = {
+      ...stateFile().snapshot,
+      branding: normalizeBranding({
+        displayName: "Base Academy",
+        primaryColor: "#445566"
+      }),
+      tenant: {
+        id: "tenant_unit",
+        name: "Tenant Unit"
+      }
+    } as EnterpriseSnapshot;
+    const loadState = vi.fn(async () => {
+      throw new Error("Production school branding update must not load JSON state.");
+    });
+    const updateState = vi.fn(async () => {
+      throw new Error("Production school branding update must not update JSON state.");
+    });
+    const persistSchoolBrandingUpdateToPostgres = vi.fn(
+      async ({ snapshot }) => snapshot
+    );
+
+    const result = await runSchoolBrandingUpdateWorkflow({
+      actor,
+      baseSnapshot,
+      dependencies: {
+        assertTenantScoped: (scopedActor, tenantId) => {
+          expect(scopedActor).toBe(actor);
+          expect(tenantId).toBe(actor.tenantId);
+        },
+        createAuditLogEntry,
+        loadState,
+        persistSchoolBrandingUpdateToPostgres,
+        updateState
+      },
+      request: {
+        displayName: "  Northview Academy  ",
+        footerNote: "  Review before distribution.  ",
+        primaryColor: " #123ABC "
+      }
+    });
+
+    expect(result.branding).toMatchObject({
+      displayName: "Northview Academy",
+      footerNote: "Review before distribution.",
+      primaryColor: "#123abc"
+    });
+    expect(persistSchoolBrandingUpdateToPostgres).toHaveBeenCalledWith({
+      auditLog: [
+        expect.objectContaining({
+          action: "branding.updated",
+          entityId: "school-branding",
+          tenantId: actor.tenantId,
+          metadata: expect.objectContaining({
+            displayName: "Northview Academy",
+            primaryColor: "#123abc"
+          })
+        })
+      ],
+      snapshot: expect.objectContaining({
+        branding: expect.objectContaining({
+          displayName: "Northview Academy",
+          primaryColor: "#123abc"
+        }),
+        tenant: expect.objectContaining({
+          id: actor.tenantId
+        })
+      })
+    });
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+  });
+
+  it("requires a PostgreSQL-backed base snapshot for production workspace mode updates", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const loadState = vi.fn(async () => {
+      throw new Error("Production workspace mode update must not load JSON state.");
+    });
+    const updateState = vi.fn();
+
+    await expect(
+      runWorkspaceModeUpdateWorkflow({
+        actor,
+        dependencies: {
+          assertTenantScoped: vi.fn(),
+          createAuditLogEntry: vi.fn(),
+          loadState,
+          persistWorkspaceModeUpdateToPostgres: vi.fn(),
+          updateState
+        },
+        mode: "school"
+      })
+    ).rejects.toMatchObject({
+      status: 503,
+      message:
+        "PostgreSQL-authoritative workspace mode update requires a PostgreSQL-backed base snapshot."
+    });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+  });
+
+  it("requires a PostgreSQL-backed base snapshot for production school branding updates", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const loadState = vi.fn(async () => {
+      throw new Error("Production school branding update must not load JSON state.");
+    });
+    const updateState = vi.fn();
+
+    await expect(
+      runSchoolBrandingUpdateWorkflow({
+        actor,
+        dependencies: {
+          assertTenantScoped: vi.fn(),
+          createAuditLogEntry: vi.fn(),
+          loadState,
+          persistSchoolBrandingUpdateToPostgres: vi.fn(),
+          updateState
+        },
+        request: {
+          displayName: "Northview Academy",
+          footerNote: "Review before distribution.",
+          primaryColor: "#123abc"
+        }
+      })
+    ).rejects.toMatchObject({
+      status: 503,
+      message:
+        "PostgreSQL-authoritative school branding update requires a PostgreSQL-backed base snapshot."
+    });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
   });
 
   it("updates branding from the authoritative base snapshot when file state is stale", async () => {
@@ -180,6 +395,7 @@ describe("enterprise workspace settings mutation", () => {
           expect(tenantId).toBe(scopedActor.tenantId);
         },
         createAuditLogEntry,
+        loadState: vi.fn(async () => state),
         updateState: async (mutator) => {
           state = mutator(state);
           return state;
@@ -209,6 +425,7 @@ describe("enterprise workspace settings mutation", () => {
         dependencies: {
           assertTenantScoped: () => undefined,
           createAuditLogEntry: createAudit,
+          loadState: async () => state,
           updateState: async (mutator) => {
             state = mutator(state);
             return state;
@@ -221,6 +438,66 @@ describe("enterprise workspace settings mutation", () => {
         }
       })
     ).rejects.toThrow("Brand colors must use #RRGGBB hex format.");
+    expect(createAudit).not.toHaveBeenCalled();
+  });
+
+  it("rejects malformed workspace mode input before mutation state access", async () => {
+    const assertTenantScoped = vi.fn();
+    const loadState = vi.fn(async () => stateFile());
+    const updateState = vi.fn(async () => {
+      throw new Error("updateState should not run for invalid workspace mode input");
+    });
+    const createAudit = vi.fn(createAuditLogEntry);
+
+    await expect(
+      runWorkspaceModeUpdateWorkflow({
+        actor,
+        dependencies: {
+          assertTenantScoped,
+          createAuditLogEntry: createAudit,
+          loadState,
+          updateState
+        },
+        mode: "owner_console" as WorkspaceMode
+      })
+    ).rejects.toThrow("Enterprise workspace mode input is invalid");
+
+    expect(assertTenantScoped).not.toHaveBeenCalled();
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(createAudit).not.toHaveBeenCalled();
+  });
+
+  it("rejects malformed school branding input before mutation state access", async () => {
+    const assertTenantScoped = vi.fn();
+    const loadState = vi.fn(async () => stateFile());
+    const updateState = vi.fn(async () => {
+      throw new Error("updateState should not run for invalid school branding input");
+    });
+    const createAudit = vi.fn(createAuditLogEntry);
+
+    await expect(
+      runSchoolBrandingUpdateWorkflow({
+        actor,
+        dependencies: {
+          assertTenantScoped,
+          createAuditLogEntry: createAudit,
+          loadState,
+          updateState
+        },
+        request: {
+          displayName: "Northview\u0000Academy",
+          footerNote: "Review before distribution.",
+          logoUrl: "javascript:alert(1)",
+          primaryColor: "#123abc",
+          tenantId: "attacker_tenant"
+        } as unknown as UpdateSchoolBrandingInput
+      })
+    ).rejects.toThrow("Enterprise school branding input is invalid");
+
+    expect(assertTenantScoped).not.toHaveBeenCalled();
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
     expect(createAudit).not.toHaveBeenCalled();
   });
 
@@ -238,6 +515,7 @@ describe("enterprise workspace settings mutation", () => {
             }
           },
           createAuditLogEntry: createAudit,
+          loadState: async () => state,
           updateState: async (mutator) => {
             state = mutator(state);
             return state;
@@ -247,5 +525,151 @@ describe("enterprise workspace settings mutation", () => {
       })
     ).rejects.toThrow("Tenant mismatch");
     expect(createAudit).not.toHaveBeenCalled();
+  });
+
+  it("rejects cross-tenant workspace mode base snapshots before state access", async () => {
+    let state = stateFile();
+    const assertTenantScoped = vi.fn(() => {
+      throw new Error("cross-tenant workspace baseline rejected");
+    });
+    const loadState = vi.fn(async () => state);
+    const updateState = vi.fn(async (mutator: (state: EnterpriseStateFile) => EnterpriseStateFile) => {
+      state = mutator(state);
+      return state;
+    });
+    const createAudit = vi.fn(createAuditLogEntry);
+    const baseSnapshot = {
+      ...state.snapshot,
+      tenant: { id: "tenant_escape" }
+    } as EnterpriseSnapshot;
+
+    await expect(
+      runWorkspaceModeUpdateWorkflow({
+        actor,
+        baseSnapshot,
+        dependencies: {
+          assertTenantScoped,
+          createAuditLogEntry: createAudit,
+          loadState,
+          updateState
+        },
+        mode: "school"
+      })
+    ).rejects.toThrow("cross-tenant workspace baseline rejected");
+
+    expect(assertTenantScoped).toHaveBeenCalledWith(actor, "tenant_escape");
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(createAudit).not.toHaveBeenCalled();
+  });
+
+  it("rejects cross-tenant branding base snapshots before state access", async () => {
+    let state = stateFile();
+    const assertTenantScoped = vi.fn(() => {
+      throw new Error("cross-tenant branding baseline rejected");
+    });
+    const loadState = vi.fn(async () => state);
+    const updateState = vi.fn(async (mutator: (state: EnterpriseStateFile) => EnterpriseStateFile) => {
+      state = mutator(state);
+      return state;
+    });
+    const createAudit = vi.fn(createAuditLogEntry);
+    const baseSnapshot = {
+      ...state.snapshot,
+      tenant: { id: "tenant_escape" }
+    } as EnterpriseSnapshot;
+
+    await expect(
+      runSchoolBrandingUpdateWorkflow({
+        actor,
+        baseSnapshot,
+        dependencies: {
+          assertTenantScoped,
+          createAuditLogEntry: createAudit,
+          loadState,
+          updateState
+        },
+        request: {
+          displayName: "Northview Academy",
+          footerNote: "Review before distribution.",
+          primaryColor: "#123abc"
+        }
+      })
+    ).rejects.toThrow("cross-tenant branding baseline rejected");
+
+    expect(assertTenantScoped).toHaveBeenCalledWith(actor, "tenant_escape");
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(createAudit).not.toHaveBeenCalled();
+  });
+
+  it("rejects cross-tenant workspace live state before audit or persistence", async () => {
+    let state = stateFile();
+    const liveState = stateFile("tenant_escape");
+    const assertTenantScoped = vi.fn((_scopedActor, tenantId) => {
+      if (tenantId === "tenant_escape") {
+        throw new Error("cross-tenant workspace live state rejected");
+      }
+    });
+    const createAudit = vi.fn(createAuditLogEntry);
+
+    await expect(
+      runWorkspaceModeUpdateWorkflow({
+        actor,
+        dependencies: {
+          assertTenantScoped,
+          createAuditLogEntry: createAudit,
+          loadState: async () => state,
+          updateState: async (mutator) => {
+            state = mutator(liveState);
+            return state;
+          }
+        },
+        mode: "school"
+      })
+    ).rejects.toThrow("cross-tenant workspace live state rejected");
+
+    expect(assertTenantScoped).toHaveBeenNthCalledWith(1, actor, "tenant_unit");
+    expect(assertTenantScoped).toHaveBeenNthCalledWith(2, actor, "tenant_escape");
+    expect(createAudit).not.toHaveBeenCalled();
+    expect(liveState.snapshot.user.mode).toBe("teacher");
+    expect(liveState.auditLog).toEqual([]);
+  });
+
+  it("rejects cross-tenant branding live state before audit or persistence", async () => {
+    let state = stateFile();
+    const liveState = stateFile("tenant_escape");
+    const assertTenantScoped = vi.fn((_scopedActor, tenantId) => {
+      if (tenantId === "tenant_escape") {
+        throw new Error("cross-tenant branding live state rejected");
+      }
+    });
+    const createAudit = vi.fn(createAuditLogEntry);
+
+    await expect(
+      runSchoolBrandingUpdateWorkflow({
+        actor,
+        dependencies: {
+          assertTenantScoped,
+          createAuditLogEntry: createAudit,
+          loadState: async () => state,
+          updateState: async (mutator) => {
+            state = mutator(liveState);
+            return state;
+          }
+        },
+        request: {
+          displayName: "Northview Academy",
+          footerNote: "Review before distribution.",
+          primaryColor: "#123abc"
+        }
+      })
+    ).rejects.toThrow("cross-tenant branding live state rejected");
+
+    expect(assertTenantScoped).toHaveBeenNthCalledWith(1, actor, "tenant_unit");
+    expect(assertTenantScoped).toHaveBeenNthCalledWith(2, actor, "tenant_escape");
+    expect(createAudit).not.toHaveBeenCalled();
+    expect(liveState.snapshot.branding.displayName).not.toBe("Northview Academy");
+    expect(liveState.auditLog).toEqual([]);
   });
 });

@@ -5,7 +5,8 @@ import type {
   CustomerSuccessMilestone,
   CustomerSuccessPlan,
   EnterpriseSnapshot,
-  TenantHealthScore
+  TenantHealthScore,
+  UpdateCustomerSuccessMilestoneInput
 } from "../../src/features/enterprise/types";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
 import {
@@ -112,6 +113,7 @@ describe("enterprise customer success mutation", () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    vi.unstubAllEnvs();
   });
 
   it("builds reviewed tenant health, notifications, and audit metadata", () => {
@@ -275,6 +277,96 @@ describe("enterprise customer success mutation", () => {
     });
   });
 
+  it("persists production tenant health reviews through PostgreSQL authority without file mutation", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const baseSnapshot = snapshot({
+      tenantHealth: tenantHealth({
+        score: 38,
+        status: "critical"
+      })
+    });
+    const loadState = vi.fn(async () => {
+      throw new Error("Production tenant health review must not load JSON state.");
+    });
+    const updateState = vi.fn(async () => {
+      throw new Error("Production tenant health review must not mutate JSON state.");
+    });
+    const persistCustomerSuccessMutationToPostgres = vi.fn(async ({ auditLog, snapshot }) => {
+      expect(auditLog).toEqual([
+        expect.objectContaining({
+          action: "tenant.health.reviewed",
+          entityId: baseSnapshot.tenant.id,
+          tenantId: actor().tenantId
+        })
+      ]);
+      expect(snapshot.tenantHealth).toMatchObject({
+        reviewedByName: actor().name,
+        score: 38,
+        status: "critical"
+      });
+      expect(snapshot.adminNotifications[0]).toMatchObject({
+        id: "notification_postgres_health",
+        severity: "critical"
+      });
+      return snapshot;
+    });
+
+    const result = await runTenantHealthReviewWorkflow({
+      actor: actor(),
+      baseSnapshot,
+      dependencies: {
+        assertTenantScoped: (scopedActor, tenantId) => {
+          expect(tenantId).toBe(scopedActor.tenantId);
+        },
+        createAuditLogEntry: auditEntry,
+        loadState,
+        notificationIdFactory: () => "notification_postgres_health",
+        persistCustomerSuccessMutationToPostgres,
+        updateState
+      }
+    });
+
+    expect(result.tenantHealth).toMatchObject({
+      reviewedByName: actor().name,
+      status: "critical"
+    });
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(persistCustomerSuccessMutationToPostgres).toHaveBeenCalledTimes(1);
+  });
+
+  it("requires PostgreSQL authority before production tenant health review state access", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const loadState = vi.fn(async () => {
+      throw new Error("Production tenant health review must not load JSON state.");
+    });
+    const updateState = vi.fn(async () => {
+      throw new Error("Production tenant health review must not mutate JSON state.");
+    });
+
+    await expect(
+      runTenantHealthReviewWorkflow({
+        actor: actor(),
+        dependencies: {
+          assertTenantScoped: vi.fn(),
+          createAuditLogEntry: auditEntry,
+          loadState,
+          updateState
+        }
+      })
+    ).rejects.toMatchObject({
+      message: "PostgreSQL-authoritative tenant health review requires a PostgreSQL-backed base snapshot and persistence dependency.",
+      status: 503
+    });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+  });
+
   it("updates milestones and audit metadata", () => {
     const updated = applyCustomerSuccessMilestoneUpdate({
       milestone: milestone(),
@@ -349,5 +441,129 @@ describe("enterprise customer success mutation", () => {
 
     expect(state.snapshot.customerSuccessPlan.milestones).toHaveLength(0);
     expect(state.auditLog).toHaveLength(0);
+  });
+
+  it("rejects malformed customer success milestone input before state access", async () => {
+    const loadState = vi.fn(async (): Promise<EnterpriseStateFile> => {
+      throw new Error("loadState should not run for invalid customer success input");
+    });
+    const updateState = vi.fn(
+      async (
+        _mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
+      ): Promise<EnterpriseStateFile> => {
+        throw new Error("updateState should not run for invalid customer success input");
+      }
+    );
+
+    await expect(
+      runCustomerSuccessMilestoneUpdateWorkflow({
+        actor: actor(),
+        dependencies: {
+          assertTenantScoped: () => undefined,
+          createAuditLogEntry: auditEntry,
+          loadState,
+          updateState
+        },
+        request: {
+          id: "milestone_unit",
+          status: "done"
+        } as unknown as UpdateCustomerSuccessMilestoneInput
+      })
+    ).rejects.toMatchObject({
+      status: 400
+    });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+  });
+
+  it("persists production customer success milestone updates through PostgreSQL authority without file mutation", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const baseSnapshot = snapshot();
+    const loadState = vi.fn(async () => {
+      throw new Error("Production customer success milestone update must not load JSON state.");
+    });
+    const updateState = vi.fn(async () => {
+      throw new Error("Production customer success milestone update must not mutate JSON state.");
+    });
+    const persistCustomerSuccessMutationToPostgres = vi.fn(async ({ auditLog, snapshot }) => {
+      expect(auditLog).toEqual([
+        expect.objectContaining({
+          action: "success.milestone.updated",
+          entityId: "milestone_unit",
+          tenantId: actor().tenantId
+        })
+      ]);
+      expect(snapshot.customerSuccessPlan.milestones[0]).toMatchObject({
+        id: "milestone_unit",
+        note: "Completed from Postgres authority.",
+        status: "completed"
+      });
+      return snapshot;
+    });
+
+    const result = await runCustomerSuccessMilestoneUpdateWorkflow({
+      actor: actor(),
+      baseSnapshot,
+      dependencies: {
+        assertTenantScoped: (scopedActor, tenantId) => {
+          expect(tenantId).toBe(scopedActor.tenantId);
+        },
+        createAuditLogEntry: auditEntry,
+        loadState,
+        persistCustomerSuccessMutationToPostgres,
+        updateState
+      },
+      request: {
+        id: "milestone_unit",
+        note: "  Completed from Postgres authority. ",
+        status: "completed"
+      }
+    });
+
+    expect(result.customerSuccessPlan.milestones[0]).toMatchObject({
+      completedAt: now,
+      id: "milestone_unit",
+      status: "completed"
+    });
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(persistCustomerSuccessMutationToPostgres).toHaveBeenCalledTimes(1);
+  });
+
+  it("requires PostgreSQL authority before production customer success milestone state access", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const loadState = vi.fn(async () => {
+      throw new Error("Production customer success milestone update must not load JSON state.");
+    });
+    const updateState = vi.fn(async () => {
+      throw new Error("Production customer success milestone update must not mutate JSON state.");
+    });
+
+    await expect(
+      runCustomerSuccessMilestoneUpdateWorkflow({
+        actor: actor(),
+        dependencies: {
+          assertTenantScoped: vi.fn(),
+          createAuditLogEntry: auditEntry,
+          loadState,
+          updateState
+        },
+        request: {
+          id: "milestone_unit",
+          status: "completed"
+        }
+      })
+    ).rejects.toMatchObject({
+      message: "PostgreSQL-authoritative customer success milestone update requires a PostgreSQL-backed base snapshot and persistence dependency.",
+      status: 503
+    });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
   });
 });

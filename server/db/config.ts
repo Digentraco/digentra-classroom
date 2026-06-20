@@ -1,5 +1,7 @@
 export interface DatabaseRuntimeConfigEnv {
+  DATABASE_BACKUP_URL?: string;
   DATABASE_MIGRATION_URL?: string;
+  DATABASE_RESTORE_URL?: string;
   DATABASE_ROLE_DRILL_URL?: string;
   DATABASE_URL?: string;
   DATABASE_SSL?: string;
@@ -12,9 +14,11 @@ export interface DatabaseRuntimeConfigEnv {
   DB_MIGRATION_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS?: string;
   DB_MIGRATION_LOCK_TIMEOUT_MS?: string;
   DB_MIGRATION_STATEMENT_TIMEOUT_MS?: string;
+  DB_BACKUP_ROLE?: string;
   DB_MIGRATION_ROLE?: string;
   DB_OWNER_ROLE?: string;
   DB_POOL_MAX?: string;
+  DB_RESTORE_ROLE?: string;
   DB_RUNTIME_ROLE?: string;
   DB_STATEMENT_TIMEOUT_MS?: string;
 }
@@ -30,6 +34,8 @@ export interface DatabaseRuntimeConfig {
   ssl: false | { rejectUnauthorized: boolean };
   statementTimeoutMs: number;
 }
+
+type DatabaseConnectionPurpose = "backup" | "runtime" | "migration" | "role_drill";
 
 function parsePositiveIntegerEnv(
   env: DatabaseRuntimeConfigEnv,
@@ -65,8 +71,132 @@ function parseSslConfig(env: DatabaseRuntimeConfigEnv): DatabaseRuntimeConfig["s
   };
 }
 
+function postgresUrlUsername(databaseUrl: string): string | undefined {
+  try {
+    const parsed = new URL(databaseUrl);
+    return parsed.username ? decodeURIComponent(parsed.username) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function configuredRoleNames(env: DatabaseRuntimeConfigEnv): Record<string, string> {
+  return Object.fromEntries(
+    [
+      ["backup", env.DB_BACKUP_ROLE],
+      ["migration", env.DB_MIGRATION_ROLE],
+      ["owner", env.DB_OWNER_ROLE],
+      ["restore", env.DB_RESTORE_ROLE],
+      ["runtime", env.DB_RUNTIME_ROLE]
+    ].flatMap(([purpose, value]) => {
+      const roleName = value?.trim();
+      return roleName ? [[purpose, roleName]] : [];
+    })
+  );
+}
+
+function duplicateRoleAssignments(roleNames: Record<string, string>): string[] {
+  const assignments = new Map<string, string[]>();
+
+  for (const [purpose, roleName] of Object.entries(roleNames)) {
+    assignments.set(roleName, [...(assignments.get(roleName) ?? []), purpose]);
+  }
+
+  return Array.from(assignments.entries())
+    .filter(([, purposes]) => purposes.length > 1)
+    .map(([roleName, purposes]) => `${roleName} (${purposes.sort().join(", ")})`);
+}
+
+function rolePurposeLabel(purpose: DatabaseConnectionPurpose): string {
+  return purpose === "role_drill" ? "role drill" : purpose;
+}
+
+function connectionUrlLabel(purpose: DatabaseConnectionPurpose): string {
+  if (purpose === "backup") {
+    return "DATABASE_BACKUP_URL";
+  }
+
+  if (purpose === "migration") {
+    return "DATABASE_MIGRATION_URL";
+  }
+
+  if (purpose === "role_drill") {
+    return "DATABASE_ROLE_DRILL_URL";
+  }
+
+  return "DATABASE_URL";
+}
+
+function validateDatabaseRoleIsolation(input: {
+  databaseUrl: string;
+  env: DatabaseRuntimeConfigEnv;
+  errors: string[];
+  purpose: DatabaseConnectionPurpose;
+}): void {
+  if (!input.databaseUrl) {
+    return;
+  }
+
+  const roleNames = configuredRoleNames(input.env);
+  const duplicates = duplicateRoleAssignments(roleNames);
+
+  if (duplicates.length) {
+    input.errors.push(`DB role variables must be distinct: ${duplicates.join("; ")}.`);
+  }
+
+  const urlUsername = postgresUrlUsername(input.databaseUrl);
+
+  if (!urlUsername) {
+    input.errors.push(
+      `${connectionUrlLabel(input.purpose)} must include a PostgreSQL username for role isolation checks.`
+    );
+    return;
+  }
+
+  const expectedRoleByPurpose: Partial<Record<DatabaseConnectionPurpose, string | undefined>> = {
+    backup: roleNames.backup,
+    migration: roleNames.migration,
+    runtime: roleNames.runtime
+  };
+  const expectedRole = expectedRoleByPurpose[input.purpose];
+
+  if (expectedRole && urlUsername !== expectedRole) {
+    input.errors.push(
+      `${connectionUrlLabel(input.purpose)} must authenticate as ${expectedRole}.`
+    );
+  }
+
+  const forbiddenPurposes = Object.entries(roleNames)
+    .filter(([purpose]) => {
+      if (input.purpose === "runtime") {
+        return purpose !== "runtime";
+      }
+
+      if (input.purpose === "migration") {
+        return purpose !== "migration";
+      }
+
+      if (input.purpose === "backup") {
+        return purpose !== "backup";
+      }
+
+      return ["backup", "migration", "owner", "restore", "runtime"].includes(purpose);
+    })
+    .filter(([, roleName]) => roleName === urlUsername)
+    .map(([purpose]) => purpose);
+
+  if (forbiddenPurposes.length) {
+    input.errors.push(
+      `${connectionUrlLabel(input.purpose)} for ${rolePurposeLabel(
+        input.purpose
+      )} cannot authenticate as ${forbiddenPurposes.sort().join("/")} role ${urlUsername}.`
+    );
+  }
+}
+
 export function loadDatabaseRuntimeConfig(
-  env: NodeJS.ProcessEnv & DatabaseRuntimeConfigEnv = process.env
+  env: NodeJS.ProcessEnv & DatabaseRuntimeConfigEnv = process.env,
+  purpose: DatabaseConnectionPurpose = "runtime"
 ): DatabaseRuntimeConfig {
   const errors: string[] = [];
   const databaseUrl = env.DATABASE_URL?.trim();
@@ -102,6 +232,13 @@ export function loadDatabaseRuntimeConfig(
     )
   } satisfies DatabaseRuntimeConfig;
 
+  validateDatabaseRoleIsolation({
+    databaseUrl: config.databaseUrl,
+    env,
+    errors,
+    purpose
+  });
+
   if (errors.length > 0) {
     throw new Error(`Invalid database runtime configuration:\n- ${errors.join("\n- ")}`);
   }
@@ -127,7 +264,22 @@ export function loadDatabaseMigrationConfig(
     DB_LOCK_TIMEOUT_MS: env.DB_MIGRATION_LOCK_TIMEOUT_MS?.trim() || env.DB_LOCK_TIMEOUT_MS,
     DB_STATEMENT_TIMEOUT_MS:
       env.DB_MIGRATION_STATEMENT_TIMEOUT_MS?.trim() || env.DB_STATEMENT_TIMEOUT_MS
-  });
+  }, "migration");
+}
+
+export function loadDatabaseBackupConfig(
+  env: NodeJS.ProcessEnv & DatabaseRuntimeConfigEnv = process.env
+): DatabaseRuntimeConfig {
+  const backupUrl = env.DATABASE_BACKUP_URL?.trim() || env.DATABASE_URL?.trim();
+  const applicationName = env.DB_APPLICATION_NAME?.trim()
+    ? `${env.DB_APPLICATION_NAME.trim()}-backup-inventory`
+    : "digentra-classroom-api-backup-inventory";
+
+  return loadDatabaseRuntimeConfig({
+    ...env,
+    DATABASE_URL: backupUrl,
+    DB_APPLICATION_NAME: applicationName
+  }, "backup");
 }
 
 export function loadDatabaseRoleDrillConfig(
@@ -142,5 +294,5 @@ export function loadDatabaseRoleDrillConfig(
     ...env,
     DATABASE_URL: roleDrillUrl,
     DB_APPLICATION_NAME: applicationName
-  });
+  }, "role_drill");
 }

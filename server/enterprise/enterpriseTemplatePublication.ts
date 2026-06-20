@@ -14,6 +14,11 @@ import type { GeneratedResource } from "../../src/features/resource-generation/t
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
 import { EnterpriseRepositoryError } from "./enterpriseErrors";
 import type { PolicyContext } from "./enterprisePolicyDecision";
+import {
+  isEnterpriseProductionRuntime,
+  shouldUsePostgresEnterpriseState
+} from "./enterpriseRuntimeBackend";
+import { validatePublishTemplateInput } from "./enterpriseTemplateValidation";
 
 export interface TemplatePublicationActor {
   id: string;
@@ -84,6 +89,10 @@ export interface TemplatePublicationWorkflowDependencies<
   resourceSafetyStatusForPolicy: (
     resource: GeneratedResource | undefined
   ) => PolicyContext["resourceSafetyStatus"];
+  persistTemplatePublicationToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
   templateVersionIdFactory: (templateId: string, version: number) => string;
   updateState: (
     mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
@@ -242,6 +251,31 @@ export function templatePublishedAuditMetadata(input: {
   };
 }
 
+function shouldUsePostgresAuthoritativeTemplatePublicationPersistence(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+function assertTemplatePublicationPersistenceAuthority(input: {
+  baseSnapshot?: EnterpriseSnapshot;
+  persistTemplatePublicationToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
+}): boolean {
+  if (!shouldUsePostgresAuthoritativeTemplatePublicationPersistence()) {
+    return false;
+  }
+
+  if (!input.baseSnapshot || !input.persistTemplatePublicationToPostgres) {
+    throw new EnterpriseRepositoryError(
+      503,
+      "PostgreSQL-authoritative template publication requires a PostgreSQL-backed base snapshot and persistence dependency."
+    );
+  }
+
+  return true;
+}
+
 export async function runTemplateApprovalPublicationWorkflow<
   Actor extends TemplatePublicationActor
 >(input: {
@@ -250,10 +284,18 @@ export async function runTemplateApprovalPublicationWorkflow<
   dependencies: TemplatePublicationWorkflowDependencies<Actor>;
   request: PublishTemplateInput;
 }): Promise<EnterpriseSnapshot> {
-  const currentState = await input.dependencies.loadState();
-  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  const request = validatePublishTemplateInput(input.request);
+  const usePostgresAuthoritativePersistence = assertTemplatePublicationPersistenceAuthority({
+    baseSnapshot: input.baseSnapshot,
+    persistTemplatePublicationToPostgres:
+      input.dependencies.persistTemplatePublicationToPostgres
+  });
+  const currentState = usePostgresAuthoritativePersistence
+    ? undefined
+    : await input.dependencies.loadState();
+  const baselineSnapshot = input.baseSnapshot ?? currentState!.snapshot;
   const approval = baselineSnapshot.approvals.find(
-    (item) => item.id === input.request.approvalId
+    (item) => item.id === request.approvalId
   );
 
   if (!approval) {
@@ -263,7 +305,7 @@ export async function runTemplateApprovalPublicationWorkflow<
   input.dependencies.assertTenantScoped(input.actor, approval.tenantId);
 
   if (
-    input.request.visibility === "district" &&
+    request.visibility === "district" &&
     !input.dependencies.isTenantWideTemplateRole(input.actor)
   ) {
     throw new EnterpriseRepositoryError(
@@ -276,15 +318,15 @@ export async function runTemplateApprovalPublicationWorkflow<
     (unit) => unit.type === "district" && unit.status !== "archived"
   )?.id;
   const organizationUnitId =
-    input.request.visibility === "district"
+    request.visibility === "district"
       ? input.dependencies.resolveOrganizationUnitId(
           baselineSnapshot,
-          input.request.organizationUnitId ?? districtOrganizationUnitId
+          request.organizationUnitId ?? districtOrganizationUnitId
         )
       : input.dependencies.resolveScopedOrganizationUnitId(
           baselineSnapshot,
           input.actor,
-          input.request.organizationUnitId ?? approval.organizationUnitId
+          request.organizationUnitId ?? approval.organizationUnitId
         );
   const decision = await input.dependencies.applyPolicyDecision(
     "template.publish",
@@ -315,13 +357,74 @@ export async function runTemplateApprovalPublicationWorkflow<
   );
 
   const existingTemplate = baselineSnapshot.templates.find(
-    (item) => item.sourceApprovalId === input.request.approvalId
+    (item) => item.sourceApprovalId === request.approvalId
   );
   assertTemplateApprovalPublishable({
     approval,
     existingTemplate
   });
   const now = new Date().toISOString();
+
+  if (usePostgresAuthoritativePersistence) {
+    const organizationUnitName = input.dependencies.organizationUnitNameFor(
+      baselineSnapshot,
+      organizationUnitId
+    );
+    const complianceGateViolations = input.dependencies.assertOperationalPolicyGateClear(
+      baselineSnapshot,
+      {
+        label: "template publish",
+        actions: ["template.publish"],
+        entityType: "approval",
+        entityId: approval.id
+      }
+    );
+    const publishableApproval = assertTemplateApprovalPublishable({
+      approval,
+      existingTemplate
+    });
+    const { template: publishedTemplate } = buildTemplatePublicationArtifacts({
+      actor: input.actor,
+      approval: publishableApproval,
+      now,
+      organizationUnitId,
+      organizationUnitName,
+      publishInput: request,
+      templateVersionIdFactory: input.dependencies.templateVersionIdFactory
+    });
+    const auditEntry = input.dependencies.createAuditLogEntry(
+      input.actor,
+      "template.published",
+      "template",
+      publishedTemplate.id,
+      templatePublishedAuditMetadata({
+        approval: publishableApproval,
+        complianceGateViolations,
+        organizationUnitId,
+        policyDecisionId: decision.id,
+        publishInput: request
+      })
+    );
+    const persistedSnapshot =
+      await input.dependencies.persistTemplatePublicationToPostgres!({
+        auditLog: [auditEntry],
+        snapshot: applyTemplatePublicationSnapshotPatch(
+          baselineSnapshot,
+          publishedTemplate
+        )
+      });
+    const persistedTemplate = persistedSnapshot.templates.find(
+      (item) => item.id === publishedTemplate.id
+    );
+
+    if (!persistedTemplate) {
+      throw new EnterpriseRepositoryError(500, "Template publication was not persisted.");
+    }
+
+    input.dependencies.assertTenantScoped(input.actor, persistedTemplate.tenantId);
+
+    return persistedSnapshot;
+  }
 
   const state = await input.dependencies.updateState((stateToUpdate) => {
     const liveSnapshot = input.baseSnapshot
@@ -335,7 +438,7 @@ export async function runTemplateApprovalPublicationWorkflow<
         }
       : stateToUpdate.snapshot;
     const liveApproval = liveSnapshot.approvals.find(
-      (item) => item.id === input.request.approvalId
+      (item) => item.id === request.approvalId
     );
 
     if (!liveApproval) {
@@ -348,15 +451,15 @@ export async function runTemplateApprovalPublicationWorkflow<
       (unit) => unit.type === "district" && unit.status !== "archived"
     )?.id;
     const liveOrganizationUnitId =
-      input.request.visibility === "district"
+      request.visibility === "district"
         ? input.dependencies.resolveOrganizationUnitId(
             liveSnapshot,
-            input.request.organizationUnitId ?? liveDistrictOrganizationUnitId
+            request.organizationUnitId ?? liveDistrictOrganizationUnitId
           )
         : input.dependencies.resolveScopedOrganizationUnitId(
             liveSnapshot,
             input.actor,
-            input.request.organizationUnitId ?? liveApproval.organizationUnitId
+            request.organizationUnitId ?? liveApproval.organizationUnitId
           );
     const liveOrganizationUnitName = input.dependencies.organizationUnitNameFor(
       liveSnapshot,
@@ -372,7 +475,7 @@ export async function runTemplateApprovalPublicationWorkflow<
       }
     );
     const liveExistingTemplate = liveSnapshot.templates.find(
-      (item) => item.sourceApprovalId === input.request.approvalId
+      (item) => item.sourceApprovalId === request.approvalId
     );
     const livePublishableApproval = assertTemplateApprovalPublishable({
       approval: liveApproval,
@@ -384,7 +487,7 @@ export async function runTemplateApprovalPublicationWorkflow<
       now,
       organizationUnitId: liveOrganizationUnitId,
       organizationUnitName: liveOrganizationUnitName,
-      publishInput: input.request,
+      publishInput: request,
       templateVersionIdFactory: input.dependencies.templateVersionIdFactory
     });
     const liveAuditMetadata = templatePublishedAuditMetadata({
@@ -392,7 +495,7 @@ export async function runTemplateApprovalPublicationWorkflow<
       complianceGateViolations: livePolicyGateViolations,
       organizationUnitId: liveOrganizationUnitId,
       policyDecisionId: decision.id,
-      publishInput: input.request
+      publishInput: request
     });
     const auditEntry = input.dependencies.createAuditLogEntry(
       input.actor,

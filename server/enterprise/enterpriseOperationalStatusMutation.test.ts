@@ -4,7 +4,9 @@ import type {
   AdminNotification,
   AuditLogEntry,
   EnterpriseSnapshot,
-  RosterImportIssueQueueItem
+  RosterImportIssueQueueItem,
+  UpdateAdminNotificationInput,
+  UpdateRosterImportIssueInput
 } from "../../src/features/enterprise/types";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
 import {
@@ -106,6 +108,7 @@ describe("enterprise operational status mutation", () => {
   });
 
   afterEach(() => {
+    vi.unstubAllEnvs();
     vi.useRealTimers();
   });
 
@@ -250,6 +253,144 @@ describe("enterprise operational status mutation", () => {
     });
   });
 
+  it("persists production roster import issue updates through PostgreSQL authority without file state access", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const baseSnapshot = snapshot({
+      rosterImportIssueQueue: [rosterIssue({ id: "issue_base" })]
+    });
+    const loadState = vi.fn(async (): Promise<EnterpriseStateFile> => {
+      throw new Error("production roster import issue update must not load JSON state");
+    });
+    const updateState = vi.fn(async (): Promise<EnterpriseStateFile> => {
+      throw new Error("production roster import issue update must not write JSON state");
+    });
+    const persistRosterImportIssueStatusUpdateToPostgres = vi.fn(
+      async ({ snapshot }: { auditLog: AuditLogEntry[]; snapshot: EnterpriseSnapshot }) =>
+        snapshot
+    );
+
+    const result = await runRosterImportIssueStatusUpdateWorkflow({
+      actor: actor(),
+      baseSnapshot,
+      dependencies: {
+        assertTenantScoped: (scopedActor, tenantId) => {
+          expect(tenantId).toBe(scopedActor.tenantId);
+        },
+        createAuditLogEntry: auditEntry,
+        loadState,
+        persistRosterImportIssueStatusUpdateToPostgres,
+        updateState
+      },
+      request: {
+        id: "issue_base",
+        resolutionNote: "Resolved through production queue.",
+        status: "resolved"
+      }
+    });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(persistRosterImportIssueStatusUpdateToPostgres).toHaveBeenCalledTimes(1);
+    expect(persistRosterImportIssueStatusUpdateToPostgres).toHaveBeenCalledWith({
+      auditLog: [
+        expect.objectContaining({
+          action: "roster.import_issue.updated",
+          entityId: "issue_base",
+          entityType: "roster_import",
+          tenantId: "tenant_unit"
+        })
+      ],
+      snapshot: expect.objectContaining({
+        rosterImportIssueQueue: [
+          expect.objectContaining({
+            id: "issue_base",
+            status: "resolved"
+          })
+        ]
+      })
+    });
+    expect(result.rosterImportIssueQueue[0]).toMatchObject({
+      id: "issue_base",
+      status: "resolved"
+    });
+  });
+
+  it("requires PostgreSQL authority before production roster import issue state access", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const loadState = vi.fn(async (): Promise<EnterpriseStateFile> => {
+      throw new Error("loadState should not run without roster import issue authority.");
+    });
+    const updateState = vi.fn(async (): Promise<EnterpriseStateFile> => {
+      throw new Error("updateState should not run without roster import issue authority.");
+    });
+    const createAuditLogEntry = vi.fn(() => {
+      throw new Error("createAuditLogEntry should not run without roster import issue authority.");
+    });
+
+    await expect(
+      runRosterImportIssueStatusUpdateWorkflow({
+        actor: actor(),
+        dependencies: {
+          assertTenantScoped: () => undefined,
+          createAuditLogEntry,
+          loadState,
+          persistRosterImportIssueStatusUpdateToPostgres: vi.fn(),
+          updateState
+        },
+        request: {
+          id: "issue_unit",
+          status: "resolved"
+        }
+      })
+    ).rejects.toMatchObject({
+      message:
+        "PostgreSQL-authoritative roster import issue status update requires a PostgreSQL-backed base snapshot and persistence dependency.",
+      status: 503
+    });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
+  });
+
+  it("rejects malformed roster import issue input before state access", async () => {
+    const loadState = vi.fn(async (): Promise<EnterpriseStateFile> => {
+      throw new Error("loadState should not run for invalid roster issue input");
+    });
+    const updateState = vi.fn(
+      async (
+        _mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
+      ): Promise<EnterpriseStateFile> => {
+        throw new Error("updateState should not run for invalid roster issue input");
+      }
+    );
+
+    await expect(
+      runRosterImportIssueStatusUpdateWorkflow({
+        actor: actor(),
+        dependencies: {
+          assertTenantScoped: () => undefined,
+          createAuditLogEntry: auditEntry,
+          loadState,
+          updateState
+        },
+        request: {
+          id: "../issue_unit",
+          status: "open"
+        } as unknown as UpdateRosterImportIssueInput
+      })
+    ).rejects.toMatchObject({
+      status: 400
+    });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+  });
+
   it("audits live admin notification metadata during status writes", async () => {
     let state: EnterpriseStateFile = {
       auditLog: [],
@@ -348,5 +489,144 @@ describe("enterprise operational status mutation", () => {
       id: "notification_base",
       status: "read"
     });
+  });
+
+  it("persists production admin notification updates through PostgreSQL authority without file state access", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const baseSnapshot = snapshot({
+      adminNotifications: [notification({ id: "notification_base" })]
+    });
+    const loadState = vi.fn(async (): Promise<EnterpriseStateFile> => {
+      throw new Error("production admin notification update must not load JSON state");
+    });
+    const updateState = vi.fn(async (): Promise<EnterpriseStateFile> => {
+      throw new Error("production admin notification update must not write JSON state");
+    });
+    const persistAdminNotificationStatusUpdateToPostgres = vi.fn(
+      async ({ snapshot }: { auditLog: AuditLogEntry[]; snapshot: EnterpriseSnapshot }) =>
+        snapshot
+    );
+
+    const result = await runAdminNotificationStatusUpdateWorkflow({
+      actor: actor(),
+      baseSnapshot,
+      dependencies: {
+        assertTenantScoped: (scopedActor, tenantId) => {
+          expect(tenantId).toBe(scopedActor.tenantId);
+        },
+        createAuditLogEntry: auditEntry,
+        loadState,
+        persistAdminNotificationStatusUpdateToPostgres,
+        updateState
+      },
+      request: {
+        id: "notification_base",
+        status: "read"
+      }
+    });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(persistAdminNotificationStatusUpdateToPostgres).toHaveBeenCalledTimes(1);
+    expect(persistAdminNotificationStatusUpdateToPostgres).toHaveBeenCalledWith({
+      auditLog: [
+        expect.objectContaining({
+          action: "admin.notification.updated",
+          entityId: "notification_base",
+          entityType: "notification",
+          tenantId: "tenant_unit"
+        })
+      ],
+      snapshot: expect.objectContaining({
+        adminNotifications: [
+          expect.objectContaining({
+            id: "notification_base",
+            readAt: now,
+            status: "read"
+          })
+        ]
+      })
+    });
+    expect(result.adminNotifications[0]).toMatchObject({
+      id: "notification_base",
+      readAt: now,
+      status: "read"
+    });
+  });
+
+  it("requires PostgreSQL authority before production admin notification state access", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const loadState = vi.fn(async (): Promise<EnterpriseStateFile> => {
+      throw new Error("loadState should not run without admin notification authority.");
+    });
+    const updateState = vi.fn(async (): Promise<EnterpriseStateFile> => {
+      throw new Error("updateState should not run without admin notification authority.");
+    });
+    const createAuditLogEntry = vi.fn(() => {
+      throw new Error("createAuditLogEntry should not run without admin notification authority.");
+    });
+
+    await expect(
+      runAdminNotificationStatusUpdateWorkflow({
+        actor: actor(),
+        dependencies: {
+          assertTenantScoped: () => undefined,
+          createAuditLogEntry,
+          loadState,
+          persistAdminNotificationStatusUpdateToPostgres: vi.fn(),
+          updateState
+        },
+        request: {
+          id: "notification_unit",
+          status: "read"
+        }
+      })
+    ).rejects.toMatchObject({
+      message:
+        "PostgreSQL-authoritative admin notification status update requires a PostgreSQL-backed base snapshot and persistence dependency.",
+      status: 503
+    });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
+  });
+
+  it("rejects malformed admin notification input before state access", async () => {
+    const loadState = vi.fn(async (): Promise<EnterpriseStateFile> => {
+      throw new Error("loadState should not run for invalid admin notification input");
+    });
+    const updateState = vi.fn(
+      async (
+        _mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
+      ): Promise<EnterpriseStateFile> => {
+        throw new Error("updateState should not run for invalid admin notification input");
+      }
+    );
+
+    await expect(
+      runAdminNotificationStatusUpdateWorkflow({
+        actor: actor(),
+        dependencies: {
+          assertTenantScoped: () => undefined,
+          createAuditLogEntry: auditEntry,
+          loadState,
+          updateState
+        },
+        request: {
+          id: "notification_unit",
+          status: "unread"
+        } as unknown as UpdateAdminNotificationInput
+      })
+    ).rejects.toMatchObject({
+      status: 400
+    });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
   });
 });

@@ -9,6 +9,8 @@ import type {
   StudentAccount
 } from "../../src/features/enterprise/types";
 import { EnterpriseRepositoryError } from "./enterpriseErrors";
+import { validateCreateEnterpriseDemoSessionInput } from "./enterpriseIdentityAccessValidation";
+import { isEnterpriseProductionRuntime } from "./enterpriseRuntimeBackend";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
 
 export interface EnterpriseDemoSessionSubject {
@@ -141,6 +143,40 @@ export function resolveEnterpriseDemoSessionSubject(input: {
   return subject;
 }
 
+function assertEnterpriseDemoSessionSnapshotTenantScoped(
+  context: EnterpriseDemoSessionRequestContext,
+  snapshot: EnterpriseSnapshot
+): void {
+  if (snapshot.tenant.id !== context.tenantId) {
+    throw new EnterpriseRepositoryError(
+      403,
+      "Demo session snapshot is not scoped to the request tenant."
+    );
+  }
+}
+
+function assertEnterpriseDemoSessionRecordTenantScoped(
+  context: EnterpriseDemoSessionRequestContext,
+  record: Pick<EnterpriseSession, "tenantId">,
+  message: string
+): void {
+  if (record.tenantId !== context.tenantId) {
+    throw new EnterpriseRepositoryError(403, message);
+  }
+}
+
+function assertEnterpriseDemoSessionActorTenantScoped(
+  context: EnterpriseDemoSessionRequestContext,
+  actor: EnterpriseDemoSessionActor
+): void {
+  if (actor.tenantId !== context.tenantId) {
+    throw new EnterpriseRepositoryError(
+      403,
+      "Demo session actor is not scoped to the request tenant."
+    );
+  }
+}
+
 export function applyEnterpriseDemoSessionSnapshotPatch(
   snapshot: EnterpriseSnapshot,
   session: EnterpriseSession
@@ -162,6 +198,14 @@ export function enterpriseDemoSessionCreatedAuditMetadata(input: {
   };
 }
 
+function isEnterpriseDemoSessionCreationDisabled(): boolean {
+  return (
+    isEnterpriseProductionRuntime() ||
+    process.env.NODE_ENV === "production" ||
+    process.env.ALLOW_DEMO_GENERATION === "false"
+  );
+}
+
 export async function runEnterpriseDemoSessionCreationWorkflow<
   Actor extends EnterpriseDemoSessionActor
 >(input: {
@@ -170,16 +214,21 @@ export async function runEnterpriseDemoSessionCreationWorkflow<
   dependencies: EnterpriseDemoSessionWorkflowDependencies<Actor>;
   request: CreateEnterpriseDemoSessionInput;
 }): Promise<EnterpriseAuthResult> {
-  if (process.env.NODE_ENV === "production" || process.env.ALLOW_DEMO_GENERATION === "false") {
+  if (isEnterpriseDemoSessionCreationDisabled()) {
     throw new EnterpriseRepositoryError(403, "Demo session creation is disabled.");
   }
 
+  const request = validateCreateEnterpriseDemoSessionInput(input.request);
+  if (input.baseSnapshot) {
+    assertEnterpriseDemoSessionSnapshotTenantScoped(input.context, input.baseSnapshot);
+  }
   const currentState = await input.dependencies.loadState();
   const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  assertEnterpriseDemoSessionSnapshotTenantScoped(input.context, baselineSnapshot);
   const subject = resolveEnterpriseDemoSessionSubject({
     contextTenantId: input.context.tenantId,
     isActiveStudentAccount: input.dependencies.isActiveStudentAccount,
-    request: input.request,
+    request,
     snapshot: baselineSnapshot
   });
   const blockReason = input.dependencies.sessionPolicyBlockReason(baselineSnapshot, subject);
@@ -207,10 +256,11 @@ export async function runEnterpriseDemoSessionCreationWorkflow<
           user: input.baseSnapshot.user
         }
       : stateToUpdate.snapshot;
+    assertEnterpriseDemoSessionSnapshotTenantScoped(input.context, liveSnapshot);
     const liveSubject = resolveEnterpriseDemoSessionSubject({
       contextTenantId: input.context.tenantId,
       isActiveStudentAccount: input.dependencies.isActiveStudentAccount,
-      request: input.request,
+      request,
       snapshot: liveSnapshot
     });
     const liveBlockReason = input.dependencies.sessionPolicyBlockReason(
@@ -225,13 +275,19 @@ export async function runEnterpriseDemoSessionCreationWorkflow<
     const session = input.dependencies.createSessionRecord(
       input.context,
       liveSubject,
-      input.request.deviceName
+      request.deviceName
+    );
+    assertEnterpriseDemoSessionRecordTenantScoped(
+      input.context,
+      session,
+      "Demo session record is not scoped to the request tenant."
     );
     const actor = input.dependencies.actorFromSessionSubject(
       input.context,
       liveSubject,
       session.id
     );
+    assertEnterpriseDemoSessionActorTenantScoped(input.context, actor);
     createdSession = session;
 
     return {
@@ -256,6 +312,12 @@ export async function runEnterpriseDemoSessionCreationWorkflow<
   if (!createdSession) {
     throw new EnterpriseRepositoryError(500, "Demo session was not created.");
   }
+  assertEnterpriseDemoSessionRecordTenantScoped(
+    input.context,
+    createdSession,
+    "Demo session record is not scoped to the request tenant."
+  );
+  assertEnterpriseDemoSessionSnapshotTenantScoped(input.context, state.snapshot);
 
   return {
     snapshot: state.snapshot,

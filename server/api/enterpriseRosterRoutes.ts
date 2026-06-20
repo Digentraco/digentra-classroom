@@ -22,6 +22,7 @@ import {
   upsertRosterSyncJob
 } from "../enterprise/enterpriseRepository";
 import { getEnterpriseActorWithPermission } from "../enterprise/authorization";
+import { sanitizeEnterpriseSnapshotSecrets } from "../enterprise/enterpriseSnapshotScope";
 import {
   CreateClassroomInput,
   CreateStudentInput,
@@ -48,7 +49,9 @@ export function registerEnterpriseRosterRoutes(app: Express) {
   
       response.status(201).json({
         success: true,
-        snapshot: await inviteTeacherSeat(parsed.data as CreateTeacherSeatInput, actor, snapshot)
+        snapshot: sanitizeEnterpriseSnapshotSecrets(
+          await inviteTeacherSeat(parsed.data as CreateTeacherSeatInput, actor, snapshot)
+        )
       });
     } catch (error) {
       sendRouteError(response, error);
@@ -69,7 +72,9 @@ export function registerEnterpriseRosterRoutes(app: Express) {
   
       response.status(201).json({
         success: true,
-        snapshot: await createClassroomGroup(parsed.data as CreateClassroomInput, actor, snapshot)
+        snapshot: sanitizeEnterpriseSnapshotSecrets(
+          await createClassroomGroup(parsed.data as CreateClassroomInput, actor, snapshot)
+        )
       });
     } catch (error) {
       sendRouteError(response, error);
@@ -90,7 +95,9 @@ export function registerEnterpriseRosterRoutes(app: Express) {
   
       response.status(201).json({
         success: true,
-        snapshot: await createStudentAccount(parsed.data as CreateStudentInput, actor, snapshot)
+        snapshot: sanitizeEnterpriseSnapshotSecrets(
+          await createStudentAccount(parsed.data as CreateStudentInput, actor, snapshot)
+        )
       });
     } catch (error) {
       sendRouteError(response, error);
@@ -118,7 +125,7 @@ export function registerEnterpriseRosterRoutes(app: Express) {
           : 200
       ).json({
         success: true,
-        snapshot: result.snapshot,
+        snapshot: sanitizeEnterpriseSnapshotSecrets(result.snapshot),
         importRun: result.importRun
       });
     } catch (error) {
@@ -140,7 +147,9 @@ export function registerEnterpriseRosterRoutes(app: Express) {
   
       response.status(parsed.data.id ? 200 : 201).json({
         success: true,
-        snapshot: await upsertRosterSyncJob(parsed.data as UpsertRosterSyncJobInput, actor, snapshot)
+        snapshot: sanitizeEnterpriseSnapshotSecrets(
+          await upsertRosterSyncJob(parsed.data as UpsertRosterSyncJobInput, actor, snapshot)
+        )
       });
     } catch (error) {
       sendRouteError(response, error);
@@ -164,7 +173,7 @@ export function registerEnterpriseRosterRoutes(app: Express) {
   
       response.json({
         success: true,
-        snapshot: result.snapshot,
+        snapshot: sanitizeEnterpriseSnapshotSecrets(result.snapshot),
         syncRun: result.syncRun,
         importRun: result.importRun
       });
@@ -187,13 +196,15 @@ export function registerEnterpriseRosterRoutes(app: Express) {
   
       response.json({
         success: true,
-        snapshot: await updateRosterImportIssueStatus(
-          {
-            id: routeParam(request.params.id),
-            ...parsed.data
-          } as UpdateRosterImportIssueInput,
-          actor,
-          snapshot
+        snapshot: sanitizeEnterpriseSnapshotSecrets(
+          await updateRosterImportIssueStatus(
+            {
+              id: routeParam(request.params.id),
+              ...parsed.data
+            } as UpdateRosterImportIssueInput,
+            actor,
+            snapshot
+          )
         )
       });
     } catch (error) {
@@ -215,13 +226,15 @@ export function registerEnterpriseRosterRoutes(app: Express) {
   
       response.json({
         success: true,
-        snapshot: await updateAdminNotificationStatus(
-          {
-            id: routeParam(request.params.id),
-            ...parsed.data
-          } as UpdateAdminNotificationInput,
-          actor,
-          snapshot
+        snapshot: sanitizeEnterpriseSnapshotSecrets(
+          await updateAdminNotificationStatus(
+            {
+              id: routeParam(request.params.id),
+              ...parsed.data
+            } as UpdateAdminNotificationInput,
+            actor,
+            snapshot
+          )
         )
       });
     } catch (error) {

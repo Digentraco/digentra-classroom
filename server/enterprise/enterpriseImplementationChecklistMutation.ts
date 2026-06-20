@@ -6,6 +6,11 @@ import type {
   UpdateImplementationChecklistItemInput
 } from "../../src/features/enterprise/types";
 import { EnterpriseRepositoryError } from "./enterpriseErrors";
+import { validateUpdateImplementationChecklistItemInput } from "./enterpriseOperationsValidation";
+import {
+  isEnterpriseProductionRuntime,
+  shouldUsePostgresEnterpriseState
+} from "./enterpriseRuntimeBackend";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
 
 export interface ImplementationChecklistMutationActor {
@@ -26,6 +31,10 @@ export interface ImplementationChecklistItemUpdateWorkflowDependencies<
   ) => AuditLogEntry;
   loadState: () => Promise<EnterpriseStateFile>;
   now?: () => string;
+  persistImplementationChecklistUpdateToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
   updateState: (
     mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
   ) => Promise<EnterpriseStateFile>;
@@ -86,6 +95,31 @@ export function implementationChecklistItemUpdatedAuditMetadata(input: {
   };
 }
 
+function shouldUsePostgresAuthoritativeImplementationChecklistPersistence(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+function assertImplementationChecklistPersistenceAuthority(input: {
+  baseSnapshot?: EnterpriseSnapshot;
+  persistImplementationChecklistUpdateToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
+}): boolean {
+  if (!shouldUsePostgresAuthoritativeImplementationChecklistPersistence()) {
+    return false;
+  }
+
+  if (!input.baseSnapshot || !input.persistImplementationChecklistUpdateToPostgres) {
+    throw new EnterpriseRepositoryError(
+      503,
+      "PostgreSQL-authoritative implementation checklist update requires a PostgreSQL-backed base snapshot and persistence dependency."
+    );
+  }
+
+  return true;
+}
+
 export async function runImplementationChecklistItemUpdateWorkflow<
   Actor extends ImplementationChecklistMutationActor
 >(input: {
@@ -94,14 +128,68 @@ export async function runImplementationChecklistItemUpdateWorkflow<
   dependencies: ImplementationChecklistItemUpdateWorkflowDependencies<Actor>;
   request: UpdateImplementationChecklistItemInput;
 }): Promise<EnterpriseSnapshot> {
-  const currentState = await input.dependencies.loadState();
-  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  const request = validateUpdateImplementationChecklistItemInput(input.request);
+  const usePostgresAuthoritativePersistence =
+    assertImplementationChecklistPersistenceAuthority({
+      baseSnapshot: input.baseSnapshot,
+      persistImplementationChecklistUpdateToPostgres:
+        input.dependencies.persistImplementationChecklistUpdateToPostgres
+    });
+  const currentState = usePostgresAuthoritativePersistence
+    ? undefined
+    : await input.dependencies.loadState();
+  const baselineSnapshot = input.baseSnapshot ?? currentState!.snapshot;
   const existingItem = findImplementationChecklistItemOrThrow(
     baselineSnapshot,
-    input.request.id
+    request.id
   );
   input.dependencies.assertTenantScoped(input.actor, existingItem.tenantId);
   const now = input.dependencies.now?.() ?? new Date().toISOString();
+
+  if (usePostgresAuthoritativePersistence) {
+    const blockerNote = implementationChecklistBlockerNote({
+      existingItem,
+      request
+    });
+    const snapshot = {
+      ...baselineSnapshot,
+      implementationChecklist: baselineSnapshot.implementationChecklist.map((item) =>
+        item.id === request.id
+          ? applyImplementationChecklistItemUpdate({
+              blockerNote,
+              existingItem: item,
+              now,
+              request
+            })
+          : item
+      )
+    };
+    const auditLog = [
+      input.dependencies.createAuditLogEntry(
+        input.actor,
+        "implementation.step.updated",
+        "implementation_step",
+        request.id,
+        implementationChecklistItemUpdatedAuditMetadata({
+          blockerNote,
+          item: existingItem,
+          request
+        })
+      )
+    ];
+    const persistedSnapshot =
+      await input.dependencies.persistImplementationChecklistUpdateToPostgres!({
+        auditLog,
+        snapshot
+      });
+    const persistedItem = findImplementationChecklistItemOrThrow(
+      persistedSnapshot,
+      request.id
+    );
+    input.dependencies.assertTenantScoped(input.actor, persistedItem.tenantId);
+
+    return persistedSnapshot;
+  }
 
   const state = await input.dependencies.updateState((stateToUpdate) => {
     const liveSnapshot = input.baseSnapshot
@@ -112,12 +200,12 @@ export async function runImplementationChecklistItemUpdateWorkflow<
       : stateToUpdate.snapshot;
     const liveItem = findImplementationChecklistItemOrThrow(
       liveSnapshot,
-      input.request.id
+      request.id
     );
     input.dependencies.assertTenantScoped(input.actor, liveItem.tenantId);
     const blockerNote = implementationChecklistBlockerNote({
       existingItem: liveItem,
-      request: input.request
+      request
     });
 
     return {
@@ -125,12 +213,12 @@ export async function runImplementationChecklistItemUpdateWorkflow<
       snapshot: {
         ...liveSnapshot,
         implementationChecklist: liveSnapshot.implementationChecklist.map((item) =>
-          item.id === input.request.id
+          item.id === request.id
             ? applyImplementationChecklistItemUpdate({
                 blockerNote,
                 existingItem: item,
                 now,
-                request: input.request
+                request
               })
             : item
         )
@@ -140,11 +228,11 @@ export async function runImplementationChecklistItemUpdateWorkflow<
           input.actor,
           "implementation.step.updated",
           "implementation_step",
-          input.request.id,
+          request.id,
           implementationChecklistItemUpdatedAuditMetadata({
             blockerNote,
             item: liveItem,
-            request: input.request
+            request
           })
         ),
         ...stateToUpdate.auditLog

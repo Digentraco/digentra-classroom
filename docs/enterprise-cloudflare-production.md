@@ -9,6 +9,11 @@ assignments, media metadata, governance, and operational evidence.
 Production zones must keep Cloudflare-managed WAF rules enabled for common web
 application attacks, including OWASP-aligned managed rules, known bot controls,
 credential stuffing protections, and protocol anomaly checks.
+`cloudflare/enterprise-security-policy.json` is the local machine-readable
+contract for the Cloudflare managed WAF, API Shield, bot protection, and
+rate-limit posture. `npm run verify:cloudflare-deployment` fails if that policy
+is missing required route classes, managed controls, or privacy-safe counting
+characteristics.
 
 Edge routing is intentionally narrow:
 
@@ -18,6 +23,9 @@ Edge routing is intentionally narrow:
   reach the origin.
 - The Worker adds HSTS, frame, content-type, referrer, permissions, request id,
   release channel, and deployment provenance headers.
+- The Worker adds `X-Digentra-Edge-Security-Policy` from
+  `EDGE_SECURITY_POLICY_ID`; production edge routing fails closed if this policy
+  id is not configured.
 - WAF rules should challenge or block suspicious traffic before it reaches the
   origin. Do not move tenant data into WAF custom rules or logs.
 
@@ -37,7 +45,9 @@ AI budget controls run. Use separate policies by route class:
 | Admin/export routes | Lowest burst tolerance, require enterprise session and tenant permission checks. |
 
 Origin-side limits remain mandatory because Cloudflare rules are not a database
-or authorization boundary.
+or authorization boundary. The origin limiter remains process-local defense in
+depth only; production release requires `REQUIRE_CLOUDFLARE_WAF_RATE_LIMITS=true`
+and the Cloudflare security policy id must match the checked-in policy contract.
 
 ## Worker Preview Smoke
 
@@ -89,6 +99,37 @@ Every Cloudflare promotion must capture:
   Wrangler version
 - Worker version id, route/zone target, deploy actor, and rollback target
 - artifact bundle containing `work/*.json` readiness reports
+
+## Protected Deployment Evidence
+
+Cloudflare production promotion must run through the `cloudflare-production`
+GitHub protected environment. The manual workflow path requires a reviewed
+change ticket, an approved rollback Worker version id, environment reviewers,
+and a secret-free evidence manifest at
+`CLOUDFLARE_PROTECTED_DEPLOYMENT_EVIDENCE_PATH`.
+
+`npm run verify:cloudflare-protected-deployment` writes
+`work/cloudflare-protected-deployment-report.json`. Production or explicit
+Cloudflare deployment profiles fail closed unless
+`REQUIRE_CLOUDFLARE_PROTECTED_DEPLOYMENT_EVIDENCE=true` and the evidence path
+points to `work/cloudflare-protected-deployment-evidence.json` or another
+reviewed local `work/*.json` manifest.
+
+The evidence manifest must prove:
+
+- `npx wrangler@latest check --env production` completed before deploy work
+- `npx wrangler@latest versions upload cloudflare/edge-router.ts --env production --dry-run --outdir work/cloudflare-worker-dry-run` completed and produced a hashed dry-run bundle
+- `npx wrangler@latest deployments status --env production --json` was captured
+- `wrangler deployments status` output was archived as production state evidence
+- the GitHub environment was `cloudflare-production` with required reviewers and
+  self-review prevention
+- the Worker route is HTTPS, production-only, and tied to the checked-in
+  Cloudflare security policy id
+- signed artifact evidence includes the `cloudflare_worker` artifact
+- rollback is executable with `npx wrangler@latest rollback <VERSION_ID> --message cloudflare-production-rollback`
+- `wrangler rollback` remains the approved rollback command family
+- no API tokens, database URLs, provider keys, private keys, or session material
+  appear in the manifest
 
 Wrangler is intentionally not committed as a dev dependency while the current
 latest install introduces high-severity audit findings through its local

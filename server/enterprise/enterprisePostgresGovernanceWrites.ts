@@ -10,6 +10,7 @@ import type {
 } from "../../src/features/enterprise/types";
 import { loadState } from "./enterpriseRepositoryKernel";
 import { mirrorEnterpriseIdentityStateToPostgres } from "./enterprisePostgresIdentityWrites";
+import { withEnterprisePostgresMirrorDivergenceGuard } from "./enterprisePostgresMirrorDivergence";
 import { shouldUsePostgresEnterpriseState } from "./enterpriseRuntimeBackend";
 
 export interface GovernanceMirrorSummary {
@@ -96,14 +97,15 @@ async function syncIntegrations(
       `
         INSERT INTO enterprise_integrations (
           id, tenant_id, external_key, integration_type, provider_key, status,
-          config, created_at, updated_at
+          config, created_at, updated_at, deleted_at
         )
-        VALUES ($1, $2, $3, 'lms', $4, $5, $6, now(), now())
+        VALUES ($1, $2, $3, 'lms', $4, $5, $6, now(), now(), NULL)
         ON CONFLICT (tenant_id, integration_type, provider_key) DO UPDATE SET
           external_key = EXCLUDED.external_key,
           status = EXCLUDED.status,
           config = EXCLUDED.config,
-          updated_at = now()
+          updated_at = now(),
+          deleted_at = NULL
       `,
       [
         integrationUuid(integration.id),
@@ -118,9 +120,11 @@ async function syncIntegrations(
 
   await client.query(
     `
-      DELETE FROM enterprise_integrations
+      UPDATE enterprise_integrations
+      SET deleted_at = now(), updated_at = now()
       WHERE tenant_id = $1
         AND integration_type = 'lms'
+        AND deleted_at IS NULL
         AND NOT (id = ANY($2::uuid[]))
     `,
     [tenantId, databaseIds]
@@ -198,8 +202,6 @@ async function syncPolicyDecisions(
   tenantId: string,
   decisions: PolicyDecision[]
 ): Promise<void> {
-  const databaseIds = decisions.map((decision) => policyDecisionUuid(decision.id));
-
   for (const decision of decisions) {
     await client.query(
       `
@@ -241,14 +243,6 @@ async function syncPolicyDecisions(
       ]
     );
   }
-
-  await client.query(
-    `
-      DELETE FROM enterprise_policy_decisions
-      WHERE tenant_id = $1 AND NOT (id = ANY($2::uuid[]))
-    `,
-    [tenantId, databaseIds]
-  );
 }
 
 export function buildGovernanceMirrorSummary(
@@ -261,25 +255,45 @@ export function buildGovernanceMirrorSummary(
   };
 }
 
-export async function syncEnterpriseGovernanceSnapshotToPostgres(
+async function syncEnterpriseGovernanceSnapshotToPostgresWithClient(
+  client: PoolClient,
   snapshot: EnterpriseSnapshot
 ): Promise<void> {
-  await withPostgresTransaction(async (client) => {
-    const tenantId = await resolveTenantId(client, snapshot.tenant.id);
-    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
-    await syncIntegrations(client, tenantId, snapshot.integrations);
-    await syncAiSafetyEvaluations(client, tenantId, snapshot.aiSafetyEvaluations);
-    await syncPolicyDecisions(client, tenantId, snapshot.policyDecisions);
+  const tenantId = await resolveTenantId(client, snapshot.tenant.id);
+  await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
+  await syncIntegrations(client, tenantId, snapshot.integrations);
+  await syncAiSafetyEvaluations(client, tenantId, snapshot.aiSafetyEvaluations);
+  await syncPolicyDecisions(client, tenantId, snapshot.policyDecisions);
+}
+
+export async function syncEnterpriseGovernanceSnapshotToPostgres(
+  snapshot: EnterpriseSnapshot,
+  client?: PoolClient
+): Promise<void> {
+  if (client) {
+    await syncEnterpriseGovernanceSnapshotToPostgresWithClient(client, snapshot);
+    return;
+  }
+
+  await withPostgresTransaction(async (transactionClient) => {
+    await syncEnterpriseGovernanceSnapshotToPostgresWithClient(transactionClient, snapshot);
   }, getPostgresPool());
 }
 
 export async function mirrorEnterpriseGovernanceStateToPostgres(
   snapshot: EnterpriseSnapshot,
-  auditLog: AuditLogEntry[]
+  auditLog: AuditLogEntry[],
+  client?: PoolClient
 ): Promise<void> {
-  await withPostgresTransaction(async () => {
-    await mirrorEnterpriseIdentityStateToPostgres(snapshot, auditLog);
-    await syncEnterpriseGovernanceSnapshotToPostgres(snapshot);
+  if (client) {
+    await mirrorEnterpriseIdentityStateToPostgres(snapshot, auditLog, client);
+    await syncEnterpriseGovernanceSnapshotToPostgres(snapshot, client);
+    return;
+  }
+
+  await withPostgresTransaction(async (client) => {
+    await mirrorEnterpriseIdentityStateToPostgres(snapshot, auditLog, client);
+    await syncEnterpriseGovernanceSnapshotToPostgres(snapshot, client);
   }, getPostgresPool());
 }
 
@@ -290,9 +304,15 @@ export async function maybeMirrorEnterpriseGovernanceSnapshotToPostgres(
     return snapshot;
   }
 
-  const state = await loadState({ bypassCache: true });
-  await mirrorEnterpriseGovernanceStateToPostgres(snapshot, state.auditLog);
-  return snapshot;
+  return withEnterprisePostgresMirrorDivergenceGuard({
+    scope: "governance",
+    snapshot,
+    operation: async () => {
+      const state = await loadState({ bypassCache: true });
+      await mirrorEnterpriseGovernanceStateToPostgres(snapshot, state.auditLog);
+      return snapshot;
+    }
+  });
 }
 
 export async function maybeMirrorEnterpriseGovernanceResultToPostgres<

@@ -1,8 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type {
   AuditLogEntry,
+  EvaluateSsoClaimsInput,
   EnterpriseSnapshot,
-  SsoClaimMapping
+  SsoClaimMapping,
+  UpsertSsoClaimMappingInput
 } from "../../src/features/enterprise/types";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
 import {
@@ -456,5 +458,114 @@ describe("enterprise SSO claim mapping mutation", () => {
       entityId: "sso_map_base_eval",
       metadata: ssoClaimsEvaluatedAuditMetadata(result)
     });
+  });
+
+  it("rejects malformed SSO claim mapping upserts before mutation state access", async () => {
+    const updateState = vi.fn(async () => {
+      throw new Error("updateState should not run for invalid SSO claim mapping input");
+    });
+    const createAuditLogEntry = vi.fn(
+      (
+        workflowActor: { id: string; name: string; tenantId: string },
+        action: AuditLogEntry["action"],
+        entityType: AuditLogEntry["entityType"],
+        entityId?: string,
+        metadata?: AuditLogEntry["metadata"]
+      ): AuditLogEntry => ({
+        action,
+        actorId: workflowActor.id,
+        actorName: workflowActor.name,
+        actorRoles: ["school_admin"],
+        createdAt: NOW,
+        entityId,
+        entityType,
+        id: `audit_invalid_${action}_${entityId ?? "none"}`,
+        metadata,
+        tenantId: workflowActor.tenantId
+      })
+    );
+
+    await expect(
+      runSsoClaimMappingUpsertWorkflow({
+        actor: {
+          id: "admin_unit",
+          name: "Admin Unit",
+          tenantId: "tenant_unit"
+        },
+        dependencies: {
+          assertTenantScoped: vi.fn(),
+          createAuditLogEntry,
+          updateState
+        },
+        request: {
+          status: "enabled",
+          matchType: "claim",
+          claimKey: "department",
+          matchValue: "science",
+          assignedRoles: ["owner"],
+          allowStudentAccess: false,
+          privilegeEscalation: true
+        } as unknown as UpsertSsoClaimMappingInput
+      })
+    ).rejects.toThrow("Enterprise SSO claim mapping input is invalid");
+
+    expect(updateState).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
+  });
+
+  it("rejects oversized SSO claim evaluations before state access", async () => {
+    const loadState = vi.fn(async () => {
+      throw new Error("loadState should not run for invalid SSO claims input");
+    });
+    const updateState = vi.fn(async () => {
+      throw new Error("updateState should not run for invalid SSO claims input");
+    });
+    const createAuditLogEntry = vi.fn(
+      (
+        workflowActor: { id: string; name: string; tenantId: string },
+        action: AuditLogEntry["action"],
+        entityType: AuditLogEntry["entityType"],
+        entityId?: string,
+        metadata?: AuditLogEntry["metadata"]
+      ): AuditLogEntry => ({
+        action,
+        actorId: workflowActor.id,
+        actorName: workflowActor.name,
+        actorRoles: ["school_admin"],
+        createdAt: NOW,
+        entityId,
+        entityType,
+        id: `audit_invalid_${action}_${entityId ?? "none"}`,
+        metadata,
+        tenantId: workflowActor.tenantId
+      })
+    );
+
+    await expect(
+      runSsoClaimsEvaluationWorkflow({
+        actor: {
+          id: "admin_unit",
+          name: "Admin Unit",
+          tenantId: "tenant_unit"
+        },
+        dependencies: {
+          assertTenantScoped: vi.fn(),
+          createAuditLogEntry,
+          loadState,
+          updateState
+        },
+        request: {
+          email: "Teacher@Northview.Example",
+          claims: Object.fromEntries(
+            Array.from({ length: 51 }, (_, index) => [`claim_${index}`, "value"])
+          ),
+          privilegeEscalation: true
+        } as unknown as EvaluateSsoClaimsInput
+      })
+    ).rejects.toThrow("Enterprise SSO claims evaluation input is invalid");
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
   });
 });

@@ -14,7 +14,13 @@ import {
   normalizeDomain,
   uniqueRoles
 } from "./enterpriseIdentityNormalization";
+import { EnterpriseRepositoryError } from "./enterpriseErrors";
+import {
+  isEnterpriseProductionRuntime,
+  shouldUsePostgresEnterpriseState
+} from "./enterpriseRuntimeBackend";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
+import { validateHardenEnterpriseSsoInput } from "./enterpriseSsoValidation";
 
 export interface SsoReadinessMappingAuditPayload {
   entityId: string;
@@ -38,6 +44,7 @@ export interface SsoReadinessHardeningActor {
 export interface SsoReadinessHardeningWorkflowDependencies<
   Actor extends SsoReadinessHardeningActor
 > {
+  assertTenantScoped: (actor: Actor, tenantId?: string) => void;
   buildEnterpriseProcurementReadinessPacket: (
     snapshot: EnterpriseSnapshot,
     auditLog: AuditLogEntry[]
@@ -49,9 +56,39 @@ export interface SsoReadinessHardeningWorkflowDependencies<
     entityId?: string,
     metadata?: AuditLogEntry["metadata"]
   ) => AuditLogEntry;
+  loadState: () => Promise<EnterpriseStateFile>;
+  persistEnterpriseSsoReadinessToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
   updateState: (
     mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
   ) => Promise<EnterpriseStateFile>;
+}
+
+function shouldUsePostgresAuthoritativeSsoReadinessHardening(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+function assertSsoReadinessHardeningAuthority(input: {
+  baseSnapshot?: EnterpriseSnapshot;
+  persistEnterpriseSsoReadinessToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
+}): boolean {
+  if (!shouldUsePostgresAuthoritativeSsoReadinessHardening()) {
+    return false;
+  }
+
+  if (!input.baseSnapshot || !input.persistEnterpriseSsoReadinessToPostgres) {
+    throw new EnterpriseRepositoryError(
+      503,
+      "PostgreSQL-authoritative SSO readiness hardening requires a PostgreSQL-backed base snapshot and persistence dependency."
+    );
+  }
+
+  return true;
 }
 
 export function buildEnterpriseSsoReadinessSummary(
@@ -161,16 +198,17 @@ export function applyEnterpriseSsoReadinessHardening(input: {
   request: HardenEnterpriseSsoInput;
   snapshot: EnterpriseSnapshot;
 }): SsoReadinessHardeningApplication {
+  const request = validateHardenEnterpriseSsoInput(input.request);
   const organizationUnit = findSsoReadinessOrganizationUnit(
     input.snapshot,
-    input.request.organizationUnitId
+    request.organizationUnitId
   );
   const staffEmailDomain =
-    normalizeDomain(input.request.staffEmailDomain) ??
+    normalizeDomain(request.staffEmailDomain) ??
     input.snapshot.securityPolicy.allowedEmailDomains[0] ??
     "northview.edu";
-  const adminGroup = input.request.adminGroup?.trim() || "northview-admins";
-  const provider = input.request.provider ?? input.snapshot.sso.provider;
+  const adminGroup = request.adminGroup?.trim() || "northview-admins";
+  const provider = request.provider ?? input.snapshot.sso.provider;
   const nextMappings = [...input.snapshot.ssoClaimMappings];
   const mappingAuditPayloads: SsoReadinessMappingAuditPayload[] = [];
 
@@ -274,19 +312,83 @@ export async function runEnterpriseSsoReadinessHardeningWorkflow<
   Actor extends SsoReadinessHardeningActor
 >(input: {
   actor: Actor;
+  baseAuditLog?: AuditLogEntry[];
   baseSnapshot?: EnterpriseSnapshot;
   dependencies: SsoReadinessHardeningWorkflowDependencies<Actor>;
   now?: () => string;
   request: HardenEnterpriseSsoInput;
 }): Promise<HardenEnterpriseSsoResult> {
   const now = input.now ?? (() => new Date().toISOString());
-  const state = await input.dependencies.updateState((stateToUpdate) => {
-    const baselineSnapshot = input.baseSnapshot ?? stateToUpdate.snapshot;
+  const request = validateHardenEnterpriseSsoInput(input.request);
+  const usePostgresAuthoritativePersistence =
+    assertSsoReadinessHardeningAuthority({
+      baseSnapshot: input.baseSnapshot,
+      persistEnterpriseSsoReadinessToPostgres:
+        input.dependencies.persistEnterpriseSsoReadinessToPostgres
+    });
+  const currentState = usePostgresAuthoritativePersistence || input.baseSnapshot
+    ? undefined
+    : await input.dependencies.loadState();
+  const baselineSnapshot = input.baseSnapshot ?? currentState!.snapshot;
+  const baselineAuditLog = usePostgresAuthoritativePersistence
+    ? input.baseAuditLog ?? []
+    : currentState?.auditLog ?? [];
+  input.dependencies.assertTenantScoped(input.actor, baselineSnapshot.tenant.id);
+
+  if (usePostgresAuthoritativePersistence) {
     const application = applyEnterpriseSsoReadinessHardening({
       actorName: input.actor.name,
       now: now(),
-      request: input.request,
+      request,
       snapshot: baselineSnapshot
+    });
+    const auditLog = [
+      input.dependencies.createAuditLogEntry(
+        input.actor,
+        "sso.updated",
+        "enterprise",
+        "sso",
+        application.ssoUpdatedMetadata
+      ),
+      ...application.mappingAuditPayloads.map((payload) =>
+        input.dependencies.createAuditLogEntry(
+          input.actor,
+          "sso.claim_mapping.upserted",
+          "sso_claim_mapping",
+          payload.entityId,
+          payload.metadata
+        )
+      )
+    ];
+    const persistedSnapshot =
+      await input.dependencies.persistEnterpriseSsoReadinessToPostgres!({
+        auditLog,
+        snapshot: application.snapshot
+      });
+    const evidenceAuditLog = [...auditLog, ...baselineAuditLog];
+
+    return {
+      snapshot: persistedSnapshot,
+      ssoReadiness: buildEnterpriseSsoReadinessSummary(
+        persistedSnapshot,
+        evidenceAuditLog
+      ),
+      procurementReadiness: input.dependencies.buildEnterpriseProcurementReadinessPacket(
+        persistedSnapshot,
+        evidenceAuditLog
+      )
+    };
+  }
+
+  const state = await input.dependencies.updateState((stateToUpdate) => {
+    const liveSnapshot = input.baseSnapshot ?? stateToUpdate.snapshot;
+    input.dependencies.assertTenantScoped(input.actor, liveSnapshot.tenant.id);
+
+    const application = applyEnterpriseSsoReadinessHardening({
+      actorName: input.actor.name,
+      now: now(),
+      request,
+      snapshot: liveSnapshot
     });
 
     return {

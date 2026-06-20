@@ -12,6 +12,15 @@ import type {
   TeacherSeat
 } from "../../src/features/enterprise/types";
 import { EnterpriseRepositoryError } from "./enterpriseErrors";
+import {
+  validateAcceptEnterpriseInvitationInput,
+  validateCreateEnterpriseInvitationInput,
+  validateEnterpriseInvitationId
+} from "./enterpriseIdentityAccessValidation";
+import {
+  isEnterpriseProductionRuntime,
+  shouldUsePostgresEnterpriseState
+} from "./enterpriseRuntimeBackend";
 import { normalizeStaffRoles } from "./enterpriseStaffRoleNormalization";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
 
@@ -77,6 +86,9 @@ export interface InvitationAcceptanceWorkflowDependencies<
     deviceName: string
   ) => EnterpriseSession;
   loadState: () => Promise<EnterpriseStateFile>;
+  persistEnterpriseInvitationMutationToPostgres?: (
+    input: EnterpriseInvitationAuthoritativePersistenceInput
+  ) => Promise<EnterpriseSnapshot>;
   recordBlockedSessionAttempt: (input: {
     context: InvitationAcceptanceContext;
     reason: string;
@@ -100,6 +112,11 @@ export interface InvitationCreationWorkflowActor {
   tenantId: string;
 }
 
+export interface EnterpriseInvitationAuthoritativePersistenceInput {
+  auditLog: AuditLogEntry[];
+  snapshot: EnterpriseSnapshot;
+}
+
 export interface InvitationCreationWorkflowDependencies<
   Actor extends InvitationCreationWorkflowActor
 > {
@@ -120,6 +137,9 @@ export interface InvitationCreationWorkflowDependencies<
   ) => AuditLogEntry;
   isBillableSeatStatus: (status: TeacherSeat["status"]) => boolean;
   loadState: () => Promise<EnterpriseStateFile>;
+  persistEnterpriseInvitationMutationToPostgres?: (
+    input: EnterpriseInvitationAuthoritativePersistenceInput
+  ) => Promise<EnterpriseSnapshot>;
   resolveOrganizationUnitId: (
     snapshot: EnterpriseSnapshot,
     organizationUnitId?: string
@@ -143,6 +163,9 @@ export interface InvitationRevocationWorkflowDependencies<
     metadata?: AuditLogEntry["metadata"]
   ) => AuditLogEntry;
   loadState: () => Promise<EnterpriseStateFile>;
+  persistEnterpriseInvitationMutationToPostgres?: (
+    input: EnterpriseInvitationAuthoritativePersistenceInput
+  ) => Promise<EnterpriseSnapshot>;
   updateState: (
     mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
   ) => Promise<EnterpriseStateFile>;
@@ -193,6 +216,10 @@ export interface InvitationAcceptancePreflightBlock {
   statusCode: 403 | 404 | 409;
 }
 
+interface InvitationTenantScopeDependency<Actor extends InvitationCreationWorkflowActor> {
+  assertTenantScoped: (actor: Actor, tenantId?: string) => void;
+}
+
 function findEnterpriseInvitationOrThrow(
   snapshot: EnterpriseSnapshot,
   invitationId: string
@@ -209,6 +236,79 @@ function findEnterpriseInvitationOrThrow(
 function assertEnterpriseInvitationRevocable(invitation: EnterpriseInvitation): void {
   if (invitation.status !== "pending") {
     throw new EnterpriseRepositoryError(409, "Only pending invitations can be revoked.");
+  }
+}
+
+function assertInvitationSnapshotTenantScoped<Actor extends InvitationCreationWorkflowActor>(
+  dependencies: InvitationTenantScopeDependency<Actor>,
+  actor: Actor,
+  snapshot: EnterpriseSnapshot
+): void {
+  dependencies.assertTenantScoped(actor, snapshot.tenant.id);
+}
+
+function shouldUsePostgresAuthoritativeInvitationPersistence(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+function assertEnterpriseInvitationPersistenceAuthority(input: {
+  baseSnapshot?: EnterpriseSnapshot;
+  persistEnterpriseInvitationMutationToPostgres?: (
+    input: EnterpriseInvitationAuthoritativePersistenceInput
+  ) => Promise<EnterpriseSnapshot>;
+}): boolean {
+  if (!shouldUsePostgresAuthoritativeInvitationPersistence()) {
+    return false;
+  }
+
+  if (!input.baseSnapshot) {
+    throw new EnterpriseRepositoryError(
+      503,
+      "PostgreSQL-authoritative invitation mutation requires a PostgreSQL-backed base snapshot."
+    );
+  }
+
+  if (!input.persistEnterpriseInvitationMutationToPostgres) {
+    throw new EnterpriseRepositoryError(
+      503,
+      "PostgreSQL-authoritative invitation persistence is required before mutating enterprise invitations in production."
+    );
+  }
+
+  return true;
+}
+
+function assertInvitationAcceptanceSnapshotTenantScoped(
+  context: InvitationAcceptanceContext,
+  snapshot: EnterpriseSnapshot
+): void {
+  if (snapshot.tenant.id !== context.tenantId) {
+    throw new EnterpriseRepositoryError(
+      403,
+      "Invitation acceptance snapshot is not scoped to the request tenant."
+    );
+  }
+}
+
+function assertInvitationAcceptanceRecordTenantScoped(
+  context: InvitationAcceptanceContext,
+  record: Pick<EnterpriseInvitation | EnterpriseSession | TeacherSeat, "tenantId">,
+  message: string
+): void {
+  if (record.tenantId !== context.tenantId) {
+    throw new EnterpriseRepositoryError(403, message);
+  }
+}
+
+function assertInvitationAcceptanceActorTenantScoped(
+  context: InvitationAcceptanceContext,
+  actor: InvitationAcceptanceAuditActor
+): void {
+  if (actor.tenantId !== context.tenantId) {
+    throw new EnterpriseRepositoryError(
+      403,
+      "Invitation acceptance actor is not scoped to the request tenant."
+    );
   }
 }
 
@@ -272,10 +372,19 @@ export function preflightInvitationAcceptance(input: {
     };
   }
 
+  const currentTeacher = input.snapshot.teachers.find(
+    (teacher) => teacher.email.toLowerCase() === invitation.email.toLowerCase()
+  );
+
+  if (currentTeacher && currentTeacher.tenantId !== input.contextTenantId) {
+    return {
+      message: "Invitation subject is not scoped to the request tenant.",
+      statusCode: 403
+    };
+  }
+
   return {
-    currentTeacher: input.snapshot.teachers.find(
-      (teacher) => teacher.email.toLowerCase() === invitation.email.toLowerCase()
-    ),
+    currentTeacher,
     invitation
   };
 }
@@ -404,6 +513,55 @@ export function enterpriseInvitationCreatedAuditMetadata(input: {
   };
 }
 
+function buildEnterpriseInvitationCreationPersistenceArtifacts<
+  Actor extends InvitationCreationWorkflowActor
+>(input: {
+  actor: Actor;
+  dependencies: Pick<
+    InvitationCreationWorkflowDependencies<Actor>,
+    "codeFactory" | "createAuditLogEntry" | "invitationIdFactory" | "teacherIdFactory"
+  >;
+  email: string;
+  existingTeacher?: TeacherSeat;
+  now: string;
+  organizationUnitId?: string;
+  request: CreateEnterpriseInvitationInput;
+  roles: TeacherSeat["roles"];
+  snapshot: EnterpriseSnapshot;
+}): {
+  auditEntry: AuditLogEntry;
+  snapshot: EnterpriseSnapshot;
+} {
+  const { invitation, invitedTeacher } = buildEnterpriseInvitationCreationArtifacts({
+    actor: input.actor,
+    codeFactory: input.dependencies.codeFactory,
+    email: input.email,
+    existingTeacher: input.existingTeacher,
+    input: input.request,
+    invitationIdFactory: input.dependencies.invitationIdFactory,
+    now: input.now,
+    organizationUnitId: input.organizationUnitId,
+    roles: input.roles,
+    teacherIdFactory: input.dependencies.teacherIdFactory
+  });
+
+  return {
+    auditEntry: input.dependencies.createAuditLogEntry(
+      input.actor,
+      "invitation.created",
+      "invitation",
+      invitation.id,
+      enterpriseInvitationCreatedAuditMetadata({ invitation })
+    ),
+    snapshot: applyEnterpriseInvitationCreationSnapshotPatch({
+      existingTeacher: input.existingTeacher,
+      invitation,
+      invitedTeacher,
+      snapshot: input.snapshot
+    })
+  };
+}
+
 export async function runEnterpriseInvitationCreationWorkflow<
   Actor extends InvitationCreationWorkflowActor
 >(input: {
@@ -412,14 +570,31 @@ export async function runEnterpriseInvitationCreationWorkflow<
   dependencies: InvitationCreationWorkflowDependencies<Actor>;
   request: CreateEnterpriseInvitationInput;
 }): Promise<EnterpriseSnapshot> {
-  const currentState = await input.dependencies.loadState();
-  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
-  const email = input.request.email.trim().toLowerCase();
-  const roles = normalizeStaffRoles(input.request.roles, false);
+  const request = validateCreateEnterpriseInvitationInput(input.request);
+  if (input.baseSnapshot) {
+    assertInvitationSnapshotTenantScoped(
+      input.dependencies,
+      input.actor,
+      input.baseSnapshot
+    );
+  }
+  const usePostgresAuthoritativePersistence =
+    assertEnterpriseInvitationPersistenceAuthority({
+      baseSnapshot: input.baseSnapshot,
+      persistEnterpriseInvitationMutationToPostgres:
+        input.dependencies.persistEnterpriseInvitationMutationToPostgres
+    });
+  const currentState = usePostgresAuthoritativePersistence
+    ? undefined
+    : await input.dependencies.loadState();
+  const baselineSnapshot = input.baseSnapshot ?? currentState!.snapshot;
+  assertInvitationSnapshotTenantScoped(input.dependencies, input.actor, baselineSnapshot);
+  const email = request.email.trim().toLowerCase();
+  const roles = normalizeStaffRoles(request.roles, false);
 
   const organizationUnitId = input.dependencies.resolveOrganizationUnitId(
     baselineSnapshot,
-    input.request.organizationUnitId || input.actor.organizationUnitId
+    request.organizationUnitId || input.actor.organizationUnitId
   );
 
   assertEnterpriseInvitationEmailDomain(baselineSnapshot, email);
@@ -448,6 +623,38 @@ export async function runEnterpriseInvitationCreationWorkflow<
   );
 
   const now = new Date().toISOString();
+  if (usePostgresAuthoritativePersistence) {
+    const artifacts = buildEnterpriseInvitationCreationPersistenceArtifacts({
+      actor: input.actor,
+      dependencies: input.dependencies,
+      email,
+      existingTeacher,
+      now,
+      organizationUnitId,
+      request,
+      roles,
+      snapshot: baselineSnapshot
+    });
+    assertInvitationSnapshotTenantScoped(
+      input.dependencies,
+      input.actor,
+      artifacts.snapshot
+    );
+
+    const persistedSnapshot =
+      await input.dependencies.persistEnterpriseInvitationMutationToPostgres!({
+        auditLog: [artifacts.auditEntry],
+        snapshot: artifacts.snapshot
+      });
+    assertInvitationSnapshotTenantScoped(
+      input.dependencies,
+      input.actor,
+      persistedSnapshot
+    );
+
+    return persistedSnapshot;
+  }
+
   const state = await input.dependencies.updateState((stateToUpdate) => {
     const liveSnapshot = input.baseSnapshot
       ? {
@@ -460,6 +667,7 @@ export async function runEnterpriseInvitationCreationWorkflow<
           user: input.baseSnapshot.user
         }
       : stateToUpdate.snapshot;
+    assertInvitationSnapshotTenantScoped(input.dependencies, input.actor, liveSnapshot);
     const latestPendingInvitation = liveSnapshot.invitations.find(
       (invitation) => invitation.email === email && invitation.status === "pending"
     );
@@ -476,39 +684,29 @@ export async function runEnterpriseInvitationCreationWorkflow<
       input.dependencies.assertTenantScoped(input.actor, latestExistingTeacher.tenantId);
     }
 
-    const { invitation, invitedTeacher } = buildEnterpriseInvitationCreationArtifacts({
+    const artifacts = buildEnterpriseInvitationCreationPersistenceArtifacts({
       actor: input.actor,
-      codeFactory: input.dependencies.codeFactory,
+      dependencies: input.dependencies,
       email,
       existingTeacher: latestExistingTeacher,
-      input: input.request,
-      invitationIdFactory: input.dependencies.invitationIdFactory,
       now,
       organizationUnitId,
+      request,
       roles,
-      teacherIdFactory: input.dependencies.teacherIdFactory
+      snapshot: liveSnapshot
     });
 
     return {
       ...stateToUpdate,
-      snapshot: applyEnterpriseInvitationCreationSnapshotPatch({
-        existingTeacher: latestExistingTeacher,
-        invitation,
-        invitedTeacher,
-        snapshot: liveSnapshot
-      }),
+      snapshot: artifacts.snapshot,
       auditLog: [
-        input.dependencies.createAuditLogEntry(
-          input.actor,
-          "invitation.created",
-          "invitation",
-          invitation.id,
-          enterpriseInvitationCreatedAuditMetadata({ invitation })
-        ),
+        artifacts.auditEntry,
         ...stateToUpdate.auditLog
       ]
     };
   });
+
+  assertInvitationSnapshotTenantScoped(input.dependencies, input.actor, state.snapshot);
 
   return state.snapshot;
 }
@@ -612,6 +810,39 @@ export function applyInvitationAcceptanceStatePatch(
   };
 }
 
+function buildInvitationAcceptanceAuditEntries<Actor extends InvitationAcceptanceAuditActor>(
+  input: {
+    acceptedTeacher: TeacherSeat;
+    actor: Actor;
+    createAuditLogEntry: InvitationAcceptanceWorkflowDependencies<Actor>["createAuditLogEntry"];
+    invitation: EnterpriseInvitation;
+    session: EnterpriseSession;
+  }
+): AuditLogEntry[] {
+  return [
+    input.createAuditLogEntry(
+      input.actor,
+      "session.created",
+      "session",
+      input.session.id,
+      invitationSessionCreatedAuditMetadata({
+        deviceName: input.session.deviceName,
+        teacherId: input.acceptedTeacher.id
+      })
+    ),
+    input.createAuditLogEntry(
+      input.actor,
+      "invitation.accepted",
+      "invitation",
+      input.invitation.id,
+      invitationAcceptedAuditMetadata({
+        invitation: input.invitation,
+        teacherId: input.acceptedTeacher.id
+      })
+    )
+  ];
+}
+
 export async function runInvitationAcceptanceWorkflow<
   Actor extends InvitationAcceptanceAuditActor
 >(input: {
@@ -620,10 +851,23 @@ export async function runInvitationAcceptanceWorkflow<
   context: InvitationAcceptanceContext;
   dependencies: InvitationAcceptanceWorkflowDependencies<Actor>;
 }): Promise<EnterpriseAuthResult> {
-  const currentState = await input.dependencies.loadState();
-  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  const acceptance = validateAcceptEnterpriseInvitationInput(input.acceptance);
+  if (input.baseSnapshot) {
+    assertInvitationAcceptanceSnapshotTenantScoped(input.context, input.baseSnapshot);
+  }
+  const usePostgresAuthoritativePersistence =
+    assertEnterpriseInvitationPersistenceAuthority({
+      baseSnapshot: input.baseSnapshot,
+      persistEnterpriseInvitationMutationToPostgres:
+        input.dependencies.persistEnterpriseInvitationMutationToPostgres
+    });
+  const currentState = usePostgresAuthoritativePersistence
+    ? undefined
+    : await input.dependencies.loadState();
+  const baselineSnapshot = input.baseSnapshot ?? currentState!.snapshot;
+  assertInvitationAcceptanceSnapshotTenantScoped(input.context, baselineSnapshot);
   const preflight = preflightInvitationAcceptance({
-    acceptance: input.acceptance,
+    acceptance,
     contextTenantId: input.context.tenantId,
     snapshot: baselineSnapshot
   });
@@ -632,28 +876,52 @@ export async function runInvitationAcceptanceWorkflow<
     const expiredInvitationId = preflight.expiredInvitationId;
 
     if (expiredInvitationId) {
-      await input.dependencies.updateState((stateToUpdate) => {
-        const liveSnapshot = input.baseSnapshot
-          ? {
-              ...stateToUpdate.snapshot,
-              invitations: input.baseSnapshot.invitations
-            }
-          : stateToUpdate.snapshot;
+      if (usePostgresAuthoritativePersistence) {
+        const expiredSnapshot = applyExpiredInvitationAcceptance(
+          baselineSnapshot,
+          expiredInvitationId
+        );
+        assertInvitationAcceptanceSnapshotTenantScoped(input.context, expiredSnapshot);
+        await input.dependencies.persistEnterpriseInvitationMutationToPostgres!({
+          auditLog: [],
+          snapshot: expiredSnapshot
+        });
+      } else {
+        await input.dependencies.updateState((stateToUpdate) => {
+          const liveSnapshot = input.baseSnapshot
+            ? {
+                ...stateToUpdate.snapshot,
+                invitations: input.baseSnapshot.invitations
+              }
+            : stateToUpdate.snapshot;
 
-        return {
-          ...stateToUpdate,
-          snapshot: applyExpiredInvitationAcceptance(
-            liveSnapshot,
-            expiredInvitationId
-          )
-        };
-      });
+          return {
+            ...stateToUpdate,
+            snapshot: applyExpiredInvitationAcceptance(
+              liveSnapshot,
+              expiredInvitationId
+            )
+          };
+        });
+      }
     }
 
     throw new EnterpriseRepositoryError(preflight.statusCode, preflight.message);
   }
 
   const { currentTeacher, invitation } = preflight;
+  assertInvitationAcceptanceRecordTenantScoped(
+    input.context,
+    invitation,
+    "Invitation is not scoped to the request tenant."
+  );
+  if (currentTeacher) {
+    assertInvitationAcceptanceRecordTenantScoped(
+      input.context,
+      currentTeacher,
+      "Invitation subject is not scoped to the request tenant."
+    );
+  }
   const now = new Date().toISOString();
   const { acceptedTeacher, subject: acceptedSubject } = buildInvitationAcceptanceArtifacts({
     contextTenantId: input.context.tenantId,
@@ -685,13 +953,48 @@ export async function runInvitationAcceptanceWorkflow<
       email: acceptedSubject.email,
       roles: acceptedSubject.roles
     },
-    input.acceptance.deviceName
+    acceptance.deviceName
+  );
+  assertInvitationAcceptanceRecordTenantScoped(
+    input.context,
+    session,
+    "Invitation session is not scoped to the request tenant."
   );
   const actor = input.dependencies.actorFromSessionSubject(
     input.context,
     acceptedSubject,
     session.id
   );
+  assertInvitationAcceptanceActorTenantScoped(input.context, actor);
+
+  if (usePostgresAuthoritativePersistence) {
+    const auditEntries = buildInvitationAcceptanceAuditEntries({
+      acceptedTeacher,
+      actor,
+      createAuditLogEntry: input.dependencies.createAuditLogEntry,
+      invitation,
+      session
+    });
+    const persistedSnapshot =
+      await input.dependencies.persistEnterpriseInvitationMutationToPostgres!({
+        auditLog: auditEntries,
+        snapshot: applyInvitationAcceptance({
+          acceptedAt: now,
+          acceptedTeacher,
+          currentTeacher,
+          invitationId: invitation.id,
+          session,
+          snapshot: baselineSnapshot
+        })
+      });
+    assertInvitationAcceptanceSnapshotTenantScoped(input.context, persistedSnapshot);
+
+    return {
+      snapshot: persistedSnapshot,
+      session
+    };
+  }
+
   const state = await input.dependencies.updateState((stateToUpdate) => {
     const liveSnapshot = input.baseSnapshot
       ? {
@@ -702,32 +1005,19 @@ export async function runInvitationAcceptanceWorkflow<
           tenant: input.baseSnapshot.tenant
         }
       : stateToUpdate.snapshot;
+    assertInvitationAcceptanceSnapshotTenantScoped(input.context, liveSnapshot);
+    const auditEntries = buildInvitationAcceptanceAuditEntries({
+      acceptedTeacher,
+      actor,
+      createAuditLogEntry: input.dependencies.createAuditLogEntry,
+      invitation,
+      session
+    });
 
     return applyInvitationAcceptanceStatePatch({
       acceptedAt: now,
       acceptedTeacher,
-      auditEntries: [
-        input.dependencies.createAuditLogEntry(
-          actor,
-          "session.created",
-          "session",
-          session.id,
-          invitationSessionCreatedAuditMetadata({
-            deviceName: session.deviceName,
-            teacherId: acceptedTeacher.id
-          })
-        ),
-        input.dependencies.createAuditLogEntry(
-          actor,
-          "invitation.accepted",
-          "invitation",
-          invitation.id,
-          invitationAcceptedAuditMetadata({
-            invitation,
-            teacherId: acceptedTeacher.id
-          })
-        )
-      ],
+      auditEntries,
       currentTeacher,
       invitationId: invitation.id,
       session,
@@ -737,6 +1027,7 @@ export async function runInvitationAcceptanceWorkflow<
       }
     });
   });
+  assertInvitationAcceptanceSnapshotTenantScoped(input.context, state.snapshot);
 
   return {
     snapshot: state.snapshot,
@@ -752,31 +1043,40 @@ export async function runEnterpriseInvitationRevocationWorkflow<
   dependencies: InvitationRevocationWorkflowDependencies<Actor>;
   invitationId: string;
 }): Promise<EnterpriseSnapshot> {
-  const currentState = await input.dependencies.loadState();
-  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  const invitationId = validateEnterpriseInvitationId(input.invitationId);
+  if (input.baseSnapshot) {
+    assertInvitationSnapshotTenantScoped(
+      input.dependencies,
+      input.actor,
+      input.baseSnapshot
+    );
+  }
+  const usePostgresAuthoritativePersistence =
+    assertEnterpriseInvitationPersistenceAuthority({
+      baseSnapshot: input.baseSnapshot,
+      persistEnterpriseInvitationMutationToPostgres:
+        input.dependencies.persistEnterpriseInvitationMutationToPostgres
+    });
+  const currentState = usePostgresAuthoritativePersistence
+    ? undefined
+    : await input.dependencies.loadState();
+  const baselineSnapshot = input.baseSnapshot ?? currentState!.snapshot;
+  assertInvitationSnapshotTenantScoped(input.dependencies, input.actor, baselineSnapshot);
   const invitation = findEnterpriseInvitationOrThrow(
     baselineSnapshot,
-    input.invitationId
+    invitationId
   );
 
   input.dependencies.assertTenantScoped(input.actor, invitation.tenantId);
   assertEnterpriseInvitationRevocable(invitation);
 
-  const state = await input.dependencies.updateState((stateToUpdate) => {
-    const liveSnapshot = input.baseSnapshot
-      ? {
-          ...stateToUpdate.snapshot,
-          invitations: input.baseSnapshot.invitations
-        }
-      : stateToUpdate.snapshot;
-    const liveInvitation = findEnterpriseInvitationOrThrow(
-      liveSnapshot,
-      input.invitationId
-    );
-
-    input.dependencies.assertTenantScoped(input.actor, liveInvitation.tenantId);
-    assertEnterpriseInvitationRevocable(liveInvitation);
-
+  const buildRevocationArtifacts = (
+    liveInvitation: EnterpriseInvitation,
+    liveSnapshot: EnterpriseSnapshot
+  ): {
+    auditEntry: AuditLogEntry;
+    snapshot: EnterpriseSnapshot;
+  } => {
     const revokedAt = new Date().toISOString();
     const revokedInvitation = revokeEnterpriseInvitationState({
       actorName: input.actor.name,
@@ -785,25 +1085,73 @@ export async function runEnterpriseInvitationRevocationWorkflow<
     });
 
     return {
-      ...stateToUpdate,
+      auditEntry: input.dependencies.createAuditLogEntry(
+        input.actor,
+        "invitation.revoked",
+        "invitation",
+        invitationId,
+        invitationRevokedAuditMetadata(liveInvitation)
+      ),
       snapshot: {
         ...liveSnapshot,
         invitations: liveSnapshot.invitations.map((item) =>
-          item.id === input.invitationId ? revokedInvitation : item
+          item.id === invitationId ? revokedInvitation : item
         )
-      },
+      }
+    };
+  };
+
+  if (usePostgresAuthoritativePersistence) {
+    const artifacts = buildRevocationArtifacts(invitation, baselineSnapshot);
+    assertInvitationSnapshotTenantScoped(
+      input.dependencies,
+      input.actor,
+      artifacts.snapshot
+    );
+
+    const persistedSnapshot =
+      await input.dependencies.persistEnterpriseInvitationMutationToPostgres!({
+        auditLog: [artifacts.auditEntry],
+        snapshot: artifacts.snapshot
+      });
+    assertInvitationSnapshotTenantScoped(
+      input.dependencies,
+      input.actor,
+      persistedSnapshot
+    );
+
+    return persistedSnapshot;
+  }
+
+  const state = await input.dependencies.updateState((stateToUpdate) => {
+    const liveSnapshot = input.baseSnapshot
+      ? {
+          ...stateToUpdate.snapshot,
+          invitations: input.baseSnapshot.invitations
+        }
+      : stateToUpdate.snapshot;
+    assertInvitationSnapshotTenantScoped(input.dependencies, input.actor, liveSnapshot);
+    const liveInvitation = findEnterpriseInvitationOrThrow(
+      liveSnapshot,
+      invitationId
+    );
+
+    input.dependencies.assertTenantScoped(input.actor, liveInvitation.tenantId);
+    assertEnterpriseInvitationRevocable(liveInvitation);
+
+    const artifacts = buildRevocationArtifacts(liveInvitation, liveSnapshot);
+
+    return {
+      ...stateToUpdate,
+      snapshot: artifacts.snapshot,
       auditLog: [
-        input.dependencies.createAuditLogEntry(
-          input.actor,
-          "invitation.revoked",
-          "invitation",
-          input.invitationId,
-          invitationRevokedAuditMetadata(liveInvitation)
-        ),
+        artifacts.auditEntry,
         ...stateToUpdate.auditLog
       ]
     };
   });
+
+  assertInvitationSnapshotTenantScoped(input.dependencies, input.actor, state.snapshot);
 
   return state.snapshot;
 }

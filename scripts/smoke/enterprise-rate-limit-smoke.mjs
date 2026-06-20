@@ -18,14 +18,15 @@ const resourceInput = {
   topic: "The water cycle"
 };
 
-async function generateResource(baseUrl) {
+async function generateResource(baseUrl, headers = {}) {
   const response = await fetch(`${baseUrl}/api/generate-resource`, {
     method: "POST",
     headers: {
       "content-type": "application/json",
       "x-digentra-tenant-id": "tenant_northview",
       "x-digentra-user-id": "user_001",
-      "x-digentra-request-id": `rate_limit_smoke_${Date.now()}`
+      "x-digentra-request-id": `rate_limit_smoke_${Date.now()}`,
+      ...headers
     },
     body: JSON.stringify(resourceInput)
   });
@@ -45,7 +46,12 @@ async function main() {
   try {
     const first = await generateResource(api.baseUrl);
     const second = await generateResource(api.baseUrl);
-    const third = await generateResource(api.baseUrl);
+    const third = await generateResource(api.baseUrl, {
+      "x-digentra-tenant-id": "tenant_spoofed",
+      "x-digentra-user-id": "user_spoofed",
+      "x-forwarded-for": "192.0.2.99",
+      "x-digentra-request-id": `rate_limit_spoof_${Date.now()}`
+    });
 
     assert(first.response.status === 200, `First request expected 200, got ${first.response.status}.`);
     assert(second.response.status === 200, `Second request expected 200, got ${second.response.status}.`);
@@ -67,7 +73,7 @@ async function main() {
       "Rate limit response should include a clear error message."
     );
     assert(
-      third.payload.requestId?.startsWith("rate_limit_smoke_"),
+      third.payload.requestId?.startsWith("rate_limit_spoof_"),
       "Rate limit response should echo the request id."
     );
     assert(

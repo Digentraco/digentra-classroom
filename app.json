@@ -11,7 +11,22 @@
       "policy": "appVersion"
     },
     "plugins": [
-      "expo-router"
+      "expo-router",
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "usesCleartextTraffic": false
+          }
+        }
+      ],
+      [
+        "expo-secure-store",
+        {
+          "configureAndroidBackup": true,
+          "faceIDPermission": "Allow Digentra Classroom to protect enterprise session credentials with Face ID."
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true
@@ -20,7 +35,12 @@
       "bundleIdentifier": "com.digentra.classroom",
       "buildNumber": "1",
       "infoPlist": {
-        "ITSAppUsesNonExemptEncryption": false
+        "ITSAppUsesNonExemptEncryption": false,
+        "NSAppTransportSecurity": {
+          "NSAllowsArbitraryLoads": false,
+          "NSAllowsLocalNetworking": false,
+          "NSExceptionDomains": {}
+        }
       },
       "supportsTablet": true
     },
@@ -39,7 +59,7 @@
     "extra": {
       "enterprise": {
         "apiBaseUrlEnv": "EXPO_PUBLIC_API_BASE_URL",
-        "mobileReleaseContract": "2026-06-17"
+        "mobileReleaseContract": "2026-06-20"
       }
     }
   }

@@ -3,6 +3,9 @@ import type {
   AuditLogEntry,
   EnterpriseSnapshot,
   LaunchOperationsPolicy,
+  ReviewLaunchWorkOrderSlaInput,
+  RunLaunchSlaMonitorInput,
+  UpdateLaunchOperationsPolicyInput,
   LaunchWorkOrderSlaReviewResult,
   LaunchWorkOrder,
   OrganizationUnit
@@ -121,6 +124,7 @@ describe("enterprise launch operations", () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    vi.unstubAllEnvs();
   });
 
   it("normalizes launch operations policy with bounded SLA thresholds", () => {
@@ -182,6 +186,7 @@ describe("enterprise launch operations", () => {
           metadata,
           tenantId: auditActor.tenantId
         }),
+        loadState: async () => state,
         updateState: async (mutator) => {
           state = mutator(state);
           return state;
@@ -189,8 +194,8 @@ describe("enterprise launch operations", () => {
       },
       request: {
         autoReviewEnabled: false,
-        dueSoonHours: 999,
-        escalateOverdueHours: -5,
+        dueSoonHours: 24,
+        escalateOverdueHours: 96,
         notifyOnDueSoon: false,
         notifyOnOverdue: true
       }
@@ -198,8 +203,8 @@ describe("enterprise launch operations", () => {
 
     expect(result.launchOperationsPolicy).toMatchObject({
       autoReviewEnabled: false,
-      dueSoonHours: 168,
-      escalateOverdueHours: 1,
+      dueSoonHours: 24,
+      escalateOverdueHours: 96,
       notifyOnDueSoon: false,
       notifyOnOverdue: true,
       updatedAt: now.toISOString()
@@ -260,6 +265,7 @@ describe("enterprise launch operations", () => {
           metadata,
           tenantId: auditActor.tenantId
         }),
+        loadState: vi.fn(async () => state),
         updateState: async (mutator) => {
           state = mutator(state);
           return state;
@@ -280,6 +286,141 @@ describe("enterprise launch operations", () => {
       dueSoonHours: 24,
       escalateOverdueHours: 96
     });
+  });
+
+  it("persists production launch operations policy through PostgreSQL authority without file mutation", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const workflowActor: LaunchOperationsActor = {
+      id: "admin_unit",
+      name: "Admin Unit",
+      organizationUnitId: "district",
+      roles: ["school_admin"],
+      tenantId: "tenant_unit"
+    };
+    const baseSnapshot = snapshotFixture();
+    const loadState = vi.fn(async () => {
+      throw new Error("Production launch operations policy update must not load JSON state.");
+    });
+    const updateState = vi.fn(async () => {
+      throw new Error("Production launch operations policy update must not update JSON state.");
+    });
+    const persistLaunchOperationsPolicyUpdateToPostgres = vi.fn(
+      async ({ snapshot }) => snapshot
+    );
+
+    const result = await runLaunchOperationsPolicyUpdateWorkflow({
+      actor: workflowActor,
+      baseSnapshot,
+      dependencies: {
+        assertTenantScoped: (actor, tenantId) => {
+          expect(actor).toBe(workflowActor);
+          expect(tenantId).toBe(actor.tenantId);
+        },
+        createAuditLogEntry: (
+          auditActor,
+          action,
+          entityType,
+          entityId,
+          metadata
+        ): AuditLogEntry => ({
+          action,
+          actorId: auditActor.id,
+          actorName: auditActor.name,
+          actorRoles: auditActor.roles,
+          createdAt: now.toISOString(),
+          entityId,
+          entityType,
+          id: "audit_launch_policy_postgres",
+          metadata,
+          tenantId: auditActor.tenantId
+        }),
+        loadState,
+        persistLaunchOperationsPolicyUpdateToPostgres,
+        updateState
+      },
+      request: {
+        autoReviewEnabled: false,
+        dueSoonHours: 24,
+        escalateOverdueHours: 96,
+        notifyOnDueSoon: false,
+        notifyOnOverdue: true
+      }
+    });
+
+    expect(result.launchOperationsPolicy).toMatchObject({
+      autoReviewEnabled: false,
+      dueSoonHours: 24,
+      escalateOverdueHours: 96,
+      notifyOnDueSoon: false,
+      notifyOnOverdue: true,
+      updatedAt: now.toISOString()
+    });
+    expect(persistLaunchOperationsPolicyUpdateToPostgres).toHaveBeenCalledWith({
+      auditLog: [
+        expect.objectContaining({
+          action: "launch.operations_policy.updated",
+          entityId: "launch-operations-policy",
+          tenantId: workflowActor.tenantId
+        })
+      ],
+      snapshot: expect.objectContaining({
+        launchOperationsPolicy: expect.objectContaining({
+          dueSoonHours: 24,
+          escalateOverdueHours: 96
+        }),
+        tenant: expect.objectContaining({
+          id: workflowActor.tenantId
+        })
+      })
+    });
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+  });
+
+  it("requires a PostgreSQL-backed base snapshot for production launch operations policy updates", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const workflowActor: LaunchOperationsActor = {
+      id: "admin_unit",
+      name: "Admin Unit",
+      organizationUnitId: "district",
+      roles: ["school_admin"],
+      tenantId: "tenant_unit"
+    };
+    const loadState = vi.fn(async () => {
+      throw new Error("Production launch operations policy update must not load JSON state.");
+    });
+    const updateState = vi.fn();
+
+    await expect(
+      runLaunchOperationsPolicyUpdateWorkflow({
+        actor: workflowActor,
+        dependencies: {
+          assertTenantScoped: vi.fn(),
+          createAuditLogEntry: vi.fn(),
+          loadState,
+          persistLaunchOperationsPolicyUpdateToPostgres: vi.fn(),
+          updateState
+        },
+        request: {
+          autoReviewEnabled: false,
+          dueSoonHours: 24,
+          escalateOverdueHours: 96,
+          notifyOnDueSoon: false,
+          notifyOnOverdue: true
+        }
+      })
+    ).rejects.toMatchObject({
+      status: 503,
+      message:
+        "PostgreSQL-authoritative launch operations policy update requires a PostgreSQL-backed base snapshot."
+    });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
   });
 
   it("rejects launch operations policy updates outside tenant scope", async () => {
@@ -308,6 +449,7 @@ describe("enterprise launch operations", () => {
             }
           },
           createAuditLogEntry,
+          loadState: async () => state,
           updateState: async (mutator) => {
             state = mutator(state);
             return state;
@@ -323,6 +465,163 @@ describe("enterprise launch operations", () => {
       })
     ).rejects.toThrow("Tenant mismatch");
     expect(createAuditLogEntry).not.toHaveBeenCalled();
+  });
+
+  it("rejects malformed launch policy input before mutation state access", async () => {
+    const workflowActor: LaunchOperationsActor = {
+      id: "admin_unit",
+      name: "Admin Unit",
+      organizationUnitId: "district",
+      roles: ["school_admin"],
+      tenantId: "tenant_unit"
+    };
+    const assertTenantScoped = vi.fn();
+    const loadState = vi.fn(async (): Promise<EnterpriseStateFile> => ({
+      auditLog: [],
+      schemaVersion: 1,
+      snapshot: snapshotFixture(),
+      updatedAt: now.toISOString()
+    }));
+    const updateState = vi.fn(async () => {
+      throw new Error("updateState should not run for invalid launch policy input");
+    });
+    const createAuditLogEntry = vi.fn();
+
+    await expect(
+      runLaunchOperationsPolicyUpdateWorkflow({
+        actor: workflowActor,
+        dependencies: {
+          assertTenantScoped,
+          createAuditLogEntry,
+          loadState,
+          updateState
+        },
+        request: {
+          autoReviewEnabled: true,
+          dueSoonHours: 999,
+          escalateOverdueHours: 48,
+          notifyOnDueSoon: true,
+          notifyOnOverdue: true,
+          tenantId: "attacker_tenant"
+        } as unknown as UpdateLaunchOperationsPolicyInput
+      })
+    ).rejects.toThrow("Enterprise launch operations policy input is invalid");
+
+    expect(assertTenantScoped).not.toHaveBeenCalled();
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
+  });
+
+  it("rejects cross-tenant launch operations policy base snapshots before state access", async () => {
+    const workflowActor: LaunchOperationsActor = {
+      id: "admin_unit",
+      name: "Admin Unit",
+      organizationUnitId: "district",
+      roles: ["school_admin"],
+      tenantId: "tenant_unit"
+    };
+    let state: EnterpriseStateFile = {
+      auditLog: [],
+      schemaVersion: 1,
+      snapshot: snapshotFixture(),
+      updatedAt: now.toISOString()
+    };
+    const assertTenantScoped = vi.fn(() => {
+      throw new Error("cross-tenant launch policy baseline rejected");
+    });
+    const loadState = vi.fn(async () => state);
+    const updateState = vi.fn(async (mutator: (state: EnterpriseStateFile) => EnterpriseStateFile) => {
+      state = mutator(state);
+      return state;
+    });
+    const createAuditLogEntry = vi.fn();
+    const baseSnapshot = {
+      ...snapshotFixture(),
+      tenant: { id: "tenant_escape" }
+    } as EnterpriseSnapshot;
+
+    await expect(
+      runLaunchOperationsPolicyUpdateWorkflow({
+        actor: workflowActor,
+        baseSnapshot,
+        dependencies: {
+          assertTenantScoped,
+          createAuditLogEntry,
+          loadState,
+          updateState
+        },
+        request: {
+          autoReviewEnabled: true,
+          dueSoonHours: 12,
+          escalateOverdueHours: 48,
+          notifyOnDueSoon: true,
+          notifyOnOverdue: true
+        }
+      })
+    ).rejects.toThrow("cross-tenant launch policy baseline rejected");
+
+    expect(assertTenantScoped).toHaveBeenCalledWith(workflowActor, "tenant_escape");
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
+  });
+
+  it("rejects cross-tenant launch operations policy live state before audit or persistence", async () => {
+    const workflowActor: LaunchOperationsActor = {
+      id: "admin_unit",
+      name: "Admin Unit",
+      organizationUnitId: "district",
+      roles: ["school_admin"],
+      tenantId: "tenant_unit"
+    };
+    let state: EnterpriseStateFile = {
+      auditLog: [],
+      schemaVersion: 1,
+      snapshot: snapshotFixture(),
+      updatedAt: now.toISOString()
+    };
+    const liveState: EnterpriseStateFile = {
+      ...state,
+      snapshot: {
+        ...snapshotFixture(),
+        tenant: { id: "tenant_escape" }
+      } as EnterpriseSnapshot
+    };
+    const assertTenantScoped = vi.fn((_scopedActor, tenantId) => {
+      if (tenantId === "tenant_escape") {
+        throw new Error("cross-tenant launch policy live state rejected");
+      }
+    });
+    const createAuditLogEntry = vi.fn();
+
+    await expect(
+      runLaunchOperationsPolicyUpdateWorkflow({
+        actor: workflowActor,
+        dependencies: {
+          assertTenantScoped,
+          createAuditLogEntry,
+          loadState: async () => state,
+          updateState: async (mutator) => {
+            state = mutator(liveState);
+            return state;
+          }
+        },
+        request: {
+          autoReviewEnabled: false,
+          dueSoonHours: 24,
+          escalateOverdueHours: 96,
+          notifyOnDueSoon: false,
+          notifyOnOverdue: true
+        }
+      })
+    ).rejects.toThrow("cross-tenant launch policy live state rejected");
+
+    expect(assertTenantScoped).toHaveBeenNthCalledWith(1, workflowActor, "tenant_unit");
+    expect(assertTenantScoped).toHaveBeenNthCalledWith(2, workflowActor, "tenant_escape");
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
+    expect(liveState.snapshot.launchOperationsPolicy?.dueSoonHours).toBe(12);
+    expect(liveState.auditLog).toEqual([]);
   });
 
   it("summarizes launch work-order queues by actor scope and SLA status", () => {
@@ -775,6 +1074,73 @@ describe("enterprise launch operations", () => {
     });
   });
 
+  it("rejects malformed launch work-order SLA review input before state access", async () => {
+    const workflowActor: LaunchOperationsActor = {
+      id: "actor_school_a",
+      name: "School A Admin",
+      organizationUnitId: "school_a",
+      roles: ["school_admin"],
+      tenantId: "tenant_unit"
+    };
+    const assertTenantScoped = vi.fn();
+    const createAuditLogEntry = vi.fn(
+      (actor, action, entityType, entityId, metadata): AuditLogEntry => ({
+        action,
+        actorId: actor.id,
+        actorName: actor.name,
+        actorRoles: actor.roles,
+        createdAt: now.toISOString(),
+        entityId,
+        entityType,
+        id: "audit_launch_sla_review_invalid",
+        metadata,
+        tenantId: actor.tenantId
+      })
+    );
+    const loadState = vi.fn(async (): Promise<EnterpriseStateFile> => ({
+      auditLog: [],
+      schemaVersion: 1,
+      snapshot: snapshotFixture() as EnterpriseSnapshot,
+      updatedAt: now.toISOString()
+    }));
+    const updateState = vi.fn(
+      async (mutator: (state: EnterpriseStateFile) => EnterpriseStateFile) =>
+        mutator({
+          auditLog: [],
+          schemaVersion: 1,
+          snapshot: snapshotFixture() as EnterpriseSnapshot,
+          updatedAt: now.toISOString()
+        })
+    );
+
+    await expect(
+      runLaunchWorkOrderSlaReviewWorkflow({
+        actor: workflowActor,
+        dependencies: {
+          assertTenantScoped,
+          createAuditLogEntry,
+          loadState,
+          nowMs: () => now.getTime(),
+          updateState
+        },
+        request: {
+          dueSoonHours: "soon",
+          escalateOverdueHours: 0,
+          note: "Unsafe\u0000SLA review note",
+          tenantId: "tenant_escape"
+        } as unknown as ReviewLaunchWorkOrderSlaInput
+      })
+    ).rejects.toMatchObject({
+      message: expect.stringContaining("Enterprise launch work-order SLA review input is invalid"),
+      status: 400
+    });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(assertTenantScoped).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
+  });
+
   it("runs launch work-order SLA review from the authoritative base snapshot when file state is stale", async () => {
     const workflowActor: LaunchOperationsActor = {
       id: "actor_school_a",
@@ -838,6 +1204,308 @@ describe("enterprise launch operations", () => {
       slaStatus: "due_soon"
     });
     expect(state.snapshot.launchWorkOrders).toHaveLength(baseSnapshot.launchWorkOrders.length);
+  });
+
+  it("persists production launch work-order SLA review through PostgreSQL authority without file mutation", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const workflowActor: LaunchOperationsActor = {
+      id: "actor_school_a",
+      name: "School A Admin",
+      organizationUnitId: "school_a",
+      roles: ["school_admin"],
+      tenantId: "tenant_unit"
+    };
+    const baseSnapshot = {
+      ...snapshotFixture(),
+      adminNotifications: []
+    } as EnterpriseSnapshot;
+    const loadState = vi.fn(async () => {
+      throw new Error("Production launch SLA review must not load JSON state.");
+    });
+    const updateState = vi.fn(async () => {
+      throw new Error("Production launch SLA review must not update JSON state.");
+    });
+    const persistLaunchWorkOrderSlaReviewToPostgres = vi.fn(
+      async ({ snapshot }) => snapshot
+    );
+
+    const result = await runLaunchWorkOrderSlaReviewWorkflow({
+      actor: workflowActor,
+      baseSnapshot,
+      dependencies: {
+        assertTenantScoped: (actor, tenantId) => {
+          expect(actor).toBe(workflowActor);
+          expect(tenantId).toBe(actor.tenantId);
+        },
+        createAuditLogEntry: (actor, action, entityType, entityId, metadata): AuditLogEntry => ({
+          action,
+          actorId: actor.id,
+          actorName: actor.name,
+          actorRoles: actor.roles,
+          createdAt: now.toISOString(),
+          entityId,
+          entityType,
+          id: "audit_launch_sla_review_postgres",
+          metadata,
+          tenantId: actor.tenantId
+        }),
+        loadState,
+        nowMs: () => now.getTime(),
+        persistLaunchWorkOrderSlaReviewToPostgres,
+        updateState
+      },
+      request: {
+        note: "Production SLA review"
+      }
+    });
+
+    expect(result).toMatchObject({
+      escalated: 0,
+      eventsCreated: 2,
+      notificationsCreated: 2,
+      reviewedAt: now.toISOString()
+    });
+    expect(persistLaunchWorkOrderSlaReviewToPostgres).toHaveBeenCalledWith({
+      auditLog: [
+        expect.objectContaining({
+          action: "launch.work_order.sla_reviewed",
+          entityId: "tenant_unit",
+          tenantId: workflowActor.tenantId
+        })
+      ],
+      snapshot: expect.objectContaining({
+        adminNotifications: expect.arrayContaining([
+          expect.objectContaining({ tenantId: workflowActor.tenantId })
+        ]),
+        launchWorkOrders: expect.arrayContaining([
+          expect.objectContaining({
+            id: "open_due_soon",
+            slaStatus: "due_soon"
+          })
+        ]),
+        tenant: expect.objectContaining({ id: workflowActor.tenantId })
+      })
+    });
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+  });
+
+  it("persists production launch SLA monitor digest through PostgreSQL authority without file mutation", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const workflowActor: LaunchOperationsActor = {
+      id: "owner",
+      name: "Owner",
+      roles: ["owner"],
+      tenantId: "tenant_unit"
+    };
+    const baseSnapshot = {
+      ...snapshotFixture(),
+      launchOperationsPolicy: {
+        ...snapshotFixture().launchOperationsPolicy,
+        autoReviewEnabled: false
+      },
+      launchSlaDigests: []
+    } as EnterpriseSnapshot;
+    const loadState = vi.fn(async () => {
+      throw new Error("Production launch SLA monitor must not load JSON state.");
+    });
+    const updateState = vi.fn(async () => {
+      throw new Error("Production launch SLA monitor must not update JSON state.");
+    });
+    const reviewLaunchWorkOrderSla = vi.fn(async () => {
+      throw new Error("Production scheduled paused monitor must not review work orders.");
+    });
+    const persistLaunchSlaMonitorRunToPostgres = vi.fn(
+      async ({ snapshot }) => snapshot
+    );
+
+    const result = await runLaunchSlaMonitorWorkflow({
+      actor: workflowActor,
+      baseSnapshot,
+      dependencies: {
+        assertTenantScoped: (actor, tenantId) => {
+          expect(actor).toBe(workflowActor);
+          expect(tenantId).toBe(actor.tenantId);
+        },
+        createAuditLogEntry: (actor, action, entityType, entityId, metadata): AuditLogEntry => ({
+          action,
+          actorId: actor.id,
+          actorName: actor.name,
+          actorRoles: actor.roles,
+          createdAt: now.toISOString(),
+          entityId,
+          entityType,
+          id: "audit_launch_monitor_postgres",
+          metadata,
+          tenantId: actor.tenantId
+        }),
+        loadState,
+        nowMs: () => now.getTime(),
+        persistLaunchSlaMonitorRunToPostgres,
+        reviewLaunchWorkOrderSla,
+        updateState
+      },
+      request: { trigger: "scheduled" }
+    });
+
+    expect(result.digest).toMatchObject({
+      status: "skipped",
+      trigger: "scheduled",
+      note: "Launch SLA auto review is paused."
+    });
+    expect(persistLaunchSlaMonitorRunToPostgres).toHaveBeenCalledWith({
+      auditLog: [
+        expect.objectContaining({
+          action: "launch.sla_monitor.run",
+          entityId: "tenant_unit",
+          tenantId: workflowActor.tenantId
+        })
+      ],
+      snapshot: expect.objectContaining({
+        launchSlaDigests: [
+          expect.objectContaining({
+            status: "skipped",
+            trigger: "scheduled"
+          })
+        ],
+        tenant: expect.objectContaining({ id: workflowActor.tenantId })
+      })
+    });
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(reviewLaunchWorkOrderSla).not.toHaveBeenCalled();
+  });
+
+  it("requires PostgreSQL authority before production launch SLA mutations", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const workflowActor: LaunchOperationsActor = {
+      id: "owner",
+      name: "Owner",
+      roles: ["owner"],
+      tenantId: "tenant_unit"
+    };
+    const baseSnapshot = snapshotFixture();
+    const loadState = vi.fn(async () => {
+      throw new Error("Production launch SLA mutation must not load JSON state.");
+    });
+    const updateState = vi.fn();
+    const createAuditLogEntry = vi.fn();
+
+    await expect(
+      runLaunchWorkOrderSlaReviewWorkflow({
+        actor: workflowActor,
+        dependencies: {
+          assertTenantScoped: vi.fn(),
+          createAuditLogEntry,
+          loadState,
+          updateState
+        },
+        request: {
+          note: "Production review without authority"
+        }
+      })
+    ).rejects.toThrow(
+      "PostgreSQL-authoritative launch SLA review requires a PostgreSQL-backed base snapshot."
+    );
+
+    await expect(
+      runLaunchSlaMonitorWorkflow({
+        actor: workflowActor,
+        baseSnapshot,
+        dependencies: {
+          assertTenantScoped: vi.fn(),
+          createAuditLogEntry,
+          loadState,
+          reviewLaunchWorkOrderSla: vi.fn(),
+          updateState
+        },
+        request: {
+          trigger: "scheduled"
+        }
+      })
+    ).rejects.toThrow(
+      "PostgreSQL-authoritative launch SLA persistence is required before launch SLA monitor in production."
+    );
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
+  });
+
+  it("rejects malformed launch SLA monitor input before state access", async () => {
+    const workflowActor: LaunchOperationsActor = {
+      id: "owner",
+      name: "Owner",
+      roles: ["owner"],
+      tenantId: "tenant_unit"
+    };
+    const assertTenantScoped = vi.fn();
+    const createAuditLogEntry = vi.fn(
+      (actor, action, entityType, entityId, metadata): AuditLogEntry => ({
+        action,
+        actorId: actor.id,
+        actorName: actor.name,
+        actorRoles: actor.roles,
+        createdAt: now.toISOString(),
+        entityId,
+        entityType,
+        id: "audit_launch_sla_monitor_invalid",
+        metadata,
+        tenantId: actor.tenantId
+      })
+    );
+    const loadState = vi.fn(async (): Promise<EnterpriseStateFile> => ({
+      auditLog: [],
+      schemaVersion: 1,
+      snapshot: snapshotFixture() as EnterpriseSnapshot,
+      updatedAt: now.toISOString()
+    }));
+    const reviewLaunchWorkOrderSla = vi.fn(async () => {
+      throw new Error("SLA review should not run for invalid monitor input");
+    });
+    const updateState = vi.fn(
+      async (mutator: (state: EnterpriseStateFile) => EnterpriseStateFile) =>
+        mutator({
+          auditLog: [],
+          schemaVersion: 1,
+          snapshot: snapshotFixture() as EnterpriseSnapshot,
+          updatedAt: now.toISOString()
+        })
+    );
+
+    await expect(
+      runLaunchSlaMonitorWorkflow({
+        actor: workflowActor,
+        dependencies: {
+          assertTenantScoped,
+          createAuditLogEntry,
+          loadState,
+          reviewLaunchWorkOrderSla,
+          nowMs: () => now.getTime(),
+          updateState
+        },
+        request: {
+          note: "Unsafe\u0000SLA monitor note",
+          tenantId: "tenant_escape",
+          trigger: "external"
+        } as unknown as RunLaunchSlaMonitorInput
+      })
+    ).rejects.toMatchObject({
+      message: expect.stringContaining("Enterprise launch SLA monitor input is invalid"),
+      status: 400
+    });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(assertTenantScoped).not.toHaveBeenCalled();
+    expect(reviewLaunchWorkOrderSla).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
   });
 
   it("skips scheduled launch SLA monitor workflow when auto review is paused", async () => {

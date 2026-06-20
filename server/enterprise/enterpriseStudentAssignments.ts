@@ -8,6 +8,7 @@ import type {
   StudentAccount
 } from "../../src/features/enterprise/types";
 import { EnterpriseRepositoryError } from "./enterpriseErrors";
+import { validateReadStudentAssignmentsInput } from "./enterpriseLearningValidation";
 import type { PolicyContext } from "./enterprisePolicyDecision";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
 
@@ -89,9 +90,12 @@ export async function runStudentAssignmentsReadWorkflow<
   dependencies: StudentAssignmentsWorkflowDependencies<Actor>;
   studentId: string;
 }): Promise<Assignment[]> {
+  const request = validateReadStudentAssignmentsInput({
+    studentId: input.studentId
+  });
   const currentState = await input.dependencies.loadState();
   const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
-  const student = baselineSnapshot.students.find((item) => item.id === input.studentId);
+  const student = baselineSnapshot.students.find((item) => item.id === request.studentId);
 
   if (!student) {
     throw new EnterpriseRepositoryError(404, "Student account was not found.");
@@ -127,7 +131,7 @@ export async function runStudentAssignmentsReadWorkflow<
           students: input.baseSnapshot.students
         }
       : stateToUpdate.snapshot;
-    const liveStudent = liveSnapshot.students.find((item) => item.id === input.studentId);
+    const liveStudent = liveSnapshot.students.find((item) => item.id === request.studentId);
 
     if (!liveStudent) {
       throw new EnterpriseRepositoryError(404, "Student account was not found.");
@@ -154,7 +158,7 @@ export async function runStudentAssignmentsReadWorkflow<
           input.actor,
           "student.assignments.read",
           "student",
-          input.studentId,
+          request.studentId,
           {
             classroomId: liveStudent.classroomId,
             organizationUnitId: liveStudent.organizationUnitId || null,

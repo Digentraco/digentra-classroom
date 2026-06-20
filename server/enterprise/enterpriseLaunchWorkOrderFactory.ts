@@ -23,6 +23,15 @@ import type { EnterpriseStateFile } from "./enterpriseStateTypes";
 import { EnterpriseRepositoryError } from "./enterpriseErrors";
 import { buildDistrictLaunchConsole } from "./enterpriseDistrictLaunchConsole";
 import { buildLaunchWorkOrderQueueSummary } from "./enterpriseLaunchOperations";
+import {
+  isEnterpriseProductionRuntime,
+  shouldUsePostgresEnterpriseState
+} from "./enterpriseRuntimeBackend";
+import {
+  validateCreateLaunchApprovalWorkOrdersInput,
+  validateCreatePolicyViolationWorkOrdersInput,
+  validateDistrictLaunchUnitActionInput
+} from "./enterpriseLaunchWorkOrderValidation";
 
 export interface LaunchWorkOrderFactoryActor {
   id: string;
@@ -52,6 +61,10 @@ export interface LaunchApprovalWorkOrderWorkflowDependencies<
     metadata?: AuditLogEntry["metadata"]
   ) => AuditLogEntry;
   loadState: () => Promise<EnterpriseStateFile>;
+  persistLaunchWorkOrderCreationToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
   updateState: (
     mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
   ) => Promise<EnterpriseStateFile>;
@@ -70,6 +83,10 @@ export interface PolicyViolationWorkOrderWorkflowDependencies<
     metadata?: AuditLogEntry["metadata"]
   ) => AuditLogEntry;
   loadState: () => Promise<EnterpriseStateFile>;
+  persistLaunchWorkOrderCreationToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
   updateState: (
     mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
   ) => Promise<EnterpriseStateFile>;
@@ -87,9 +104,78 @@ export interface DistrictLaunchUnitActionWorkflowDependencies<
     metadata?: AuditLogEntry["metadata"]
   ) => AuditLogEntry;
   loadState: () => Promise<EnterpriseStateFile>;
+  persistDistrictLaunchUnitActionToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
   updateState: (
     mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
   ) => Promise<EnterpriseStateFile>;
+}
+
+function shouldUsePostgresAuthoritativeDistrictLaunchUnitActionPersistence(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+function assertDistrictLaunchUnitActionPersistenceAuthority(input: {
+  baseSnapshot?: EnterpriseSnapshot;
+  persistDistrictLaunchUnitActionToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
+}): boolean {
+  if (!shouldUsePostgresAuthoritativeDistrictLaunchUnitActionPersistence()) {
+    return false;
+  }
+
+  if (!input.baseSnapshot) {
+    throw new EnterpriseRepositoryError(
+      503,
+      "PostgreSQL-authoritative district launch unit action requires a PostgreSQL-backed base snapshot."
+    );
+  }
+
+  if (!input.persistDistrictLaunchUnitActionToPostgres) {
+    throw new EnterpriseRepositoryError(
+      503,
+      "PostgreSQL-authoritative district launch unit action persistence is required in production."
+    );
+  }
+
+  return true;
+}
+
+function shouldUsePostgresAuthoritativeLaunchWorkOrderCreationPersistence(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+function assertLaunchWorkOrderCreationPersistenceAuthority(input: {
+  baseSnapshot?: EnterpriseSnapshot;
+  operation: "approval" | "policy_violation";
+  persistLaunchWorkOrderCreationToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
+}): boolean {
+  if (!shouldUsePostgresAuthoritativeLaunchWorkOrderCreationPersistence()) {
+    return false;
+  }
+
+  if (!input.baseSnapshot) {
+    throw new EnterpriseRepositoryError(
+      503,
+      `PostgreSQL-authoritative launch work-order ${input.operation} creation requires a PostgreSQL-backed base snapshot.`
+    );
+  }
+
+  if (!input.persistLaunchWorkOrderCreationToPostgres) {
+    throw new EnterpriseRepositoryError(
+      503,
+      `PostgreSQL-authoritative launch work-order persistence is required before ${input.operation} work-order creation in production.`
+    );
+  }
+
+  return true;
 }
 
 export function incidentPriority(severity: EnterpriseIncident["severity"]): LaunchWorkOrder["priority"] {
@@ -362,10 +448,19 @@ export async function runDistrictLaunchUnitActionWorkflow<
   dependencies: DistrictLaunchUnitActionWorkflowDependencies<Actor>;
   request: DistrictLaunchUnitActionInput;
 }): Promise<DistrictLaunchUnitActionResult> {
-  const currentState = await input.dependencies.loadState();
-  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  const request = validateDistrictLaunchUnitActionInput(input.request);
+  const usePostgresAuthoritativePersistence =
+    assertDistrictLaunchUnitActionPersistenceAuthority({
+      baseSnapshot: input.baseSnapshot,
+      persistDistrictLaunchUnitActionToPostgres:
+        input.dependencies.persistDistrictLaunchUnitActionToPostgres
+    });
+  const currentState = usePostgresAuthoritativePersistence
+    ? undefined
+    : await input.dependencies.loadState();
+  const baselineSnapshot = input.baseSnapshot ?? currentState!.snapshot;
   const unit = baselineSnapshot.organizationUnits.find(
-    (organizationUnit) => organizationUnit.id === input.request.organizationUnitId
+    (organizationUnit) => organizationUnit.id === request.organizationUnitId
   );
 
   if (!unit) {
@@ -375,20 +470,69 @@ export async function runDistrictLaunchUnitActionWorkflow<
   input.dependencies.assertTenantScoped(input.actor, unit.tenantId);
 
   const now = new Date().toISOString();
-  const nextStatus = districtLaunchUnitActionNextStatus(input.request.action);
+  const nextStatus = districtLaunchUnitActionNextStatus(request.action);
   const notification = buildDistrictLaunchUnitActionNotification({
-    actionInput: input.request,
+    actionInput: request,
     actor: input.actor,
     now,
     unit
   });
   const workOrder = buildLaunchWorkOrderForUnitAction(
-    input.request,
+    request,
     unit,
     input.actor,
     now,
     notification?.id
   );
+
+  if (usePostgresAuthoritativePersistence) {
+    const snapshot = applyDistrictLaunchUnitActionSnapshotPatch({
+      nextStatus,
+      notification,
+      now,
+      snapshot: baselineSnapshot,
+      unitId: unit.id,
+      workOrder
+    });
+    const auditLog = [
+      input.dependencies.createAuditLogEntry(
+        input.actor,
+        "district_launch.unit_action",
+        "organization_unit",
+        unit.id,
+        districtLaunchUnitActionAuditMetadata({
+          actionInput: request,
+          nextStatus,
+          notification,
+          previousStatus: unit.status,
+          unit,
+          workOrder
+        })
+      ),
+      input.dependencies.createAuditLogEntry(
+        input.actor,
+        "launch.work_order.created",
+        "launch_work_order",
+        workOrder.id,
+        districtLaunchWorkOrderCreatedAuditMetadata({
+          actionInput: request,
+          unit,
+          workOrder
+        })
+      )
+    ];
+    const persistedSnapshot =
+      await input.dependencies.persistDistrictLaunchUnitActionToPostgres!({
+        auditLog,
+        snapshot
+      });
+
+    return {
+      snapshot: persistedSnapshot,
+      console: buildDistrictLaunchConsole(persistedSnapshot) as DistrictLaunchConsole,
+      workOrder
+    };
+  }
 
   const state = await input.dependencies.updateState((stateToUpdate) => {
     const liveSnapshot = input.baseSnapshot
@@ -418,7 +562,7 @@ export async function runDistrictLaunchUnitActionWorkflow<
           "organization_unit",
           unit.id,
           districtLaunchUnitActionAuditMetadata({
-            actionInput: input.request,
+            actionInput: request,
             nextStatus,
             notification,
             previousStatus: unit.status,
@@ -429,13 +573,13 @@ export async function runDistrictLaunchUnitActionWorkflow<
         input.dependencies.createAuditLogEntry(
           input.actor,
           "launch.work_order.created",
-          "launch_work_order",
-          workOrder.id,
-          districtLaunchWorkOrderCreatedAuditMetadata({
-            actionInput: input.request,
-            unit,
-            workOrder
-          })
+            "launch_work_order",
+            workOrder.id,
+            districtLaunchWorkOrderCreatedAuditMetadata({
+              actionInput: request,
+              unit,
+              workOrder
+            })
         ),
         ...stateToUpdate.auditLog
       ]
@@ -764,12 +908,24 @@ export async function runLaunchApprovalWorkOrderCreationWorkflow<
   Actor extends LaunchApprovalWorkOrderWorkflowActor
 >(input: {
   actor: Actor;
+  baseAuditLog?: AuditLogEntry[];
   baseSnapshot?: EnterpriseSnapshot;
   dependencies: LaunchApprovalWorkOrderWorkflowDependencies<Actor>;
   request: CreateLaunchApprovalWorkOrdersInput;
 }): Promise<LaunchApprovalWorkOrderResult> {
-  const currentState = await input.dependencies.loadState();
-  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  const request = validateCreateLaunchApprovalWorkOrdersInput(input.request);
+  const usePostgresAuthoritativePersistence =
+    assertLaunchWorkOrderCreationPersistenceAuthority({
+      baseSnapshot: input.baseSnapshot,
+      operation: "approval",
+      persistLaunchWorkOrderCreationToPostgres:
+        input.dependencies.persistLaunchWorkOrderCreationToPostgres
+    });
+  const currentState = usePostgresAuthoritativePersistence
+    ? undefined
+    : await input.dependencies.loadState();
+  const baselineSnapshot = input.baseSnapshot ?? currentState!.snapshot;
+  const baselineAuditLog = input.baseAuditLog ?? currentState?.auditLog ?? [];
   input.dependencies.assertTenantScoped(input.actor, baselineSnapshot.tenant.id);
 
   if (!input.dependencies.canManageAllLaunchWorkOrders(input.actor)) {
@@ -781,7 +937,7 @@ export async function runLaunchApprovalWorkOrderCreationWorkflow<
 
   const packet = input.dependencies.buildEnterpriseLaunchEvidencePacket(
     baselineSnapshot,
-    currentState.auditLog
+    baselineAuditLog
   );
   const { requirementsToCreate, skippedRequirementIds } =
     selectLaunchApprovalRequirementsForWorkOrders({
@@ -802,11 +958,58 @@ export async function runLaunchApprovalWorkOrderCreationWorkflow<
   const now = new Date().toISOString();
   const { notifications, workOrders } = buildLaunchApprovalWorkOrderArtifacts({
     actor: input.actor,
-    note: input.request.note,
+    note: request.note,
     now,
     requirements: requirementsToCreate,
     snapshot: baselineSnapshot
   });
+
+  if (usePostgresAuthoritativePersistence) {
+    const snapshot = applyLaunchWorkOrderCreationSnapshotPatch({
+      notifications,
+      snapshot: baselineSnapshot,
+      workOrders
+    });
+    const auditLog = [
+      input.dependencies.createAuditLogEntry(
+        input.actor,
+        "launch.approval_work_orders.created",
+        "enterprise",
+        baselineSnapshot.tenant.id,
+        launchApprovalWorkOrdersCreatedAuditMetadata({
+          approvalGateStatus: packet.approvalGate.status,
+          requirementsToCreate,
+          skippedRequirementIds,
+          workOrders
+        })
+      ),
+      ...workOrders.map((workOrder) =>
+        input.dependencies.createAuditLogEntry(
+          input.actor,
+          "launch.work_order.created",
+          "launch_work_order",
+          workOrder.id,
+          launchApprovalWorkOrderCreatedAuditMetadata(workOrder)
+        )
+      )
+    ];
+    const persistedSnapshot =
+      await input.dependencies.persistLaunchWorkOrderCreationToPostgres!({
+        auditLog,
+        snapshot
+      });
+
+    return {
+      snapshot: persistedSnapshot,
+      packet: input.dependencies.buildEnterpriseLaunchEvidencePacket(
+        persistedSnapshot,
+        [...auditLog, ...baselineAuditLog]
+      ),
+      queue: buildLaunchWorkOrderQueueSummary(persistedSnapshot, input.actor),
+      workOrders,
+      skippedRequirementIds
+    };
+  }
 
   const state = await input.dependencies.updateState((stateToUpdate) => {
     const liveSnapshot = input.baseSnapshot
@@ -885,8 +1088,18 @@ export async function runPolicyViolationWorkOrderCreationWorkflow<
   dependencies: PolicyViolationWorkOrderWorkflowDependencies<Actor>;
   request: CreatePolicyViolationWorkOrdersInput;
 }): Promise<PolicyViolationWorkOrderResult> {
-  const currentState = await input.dependencies.loadState();
-  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  const request = validateCreatePolicyViolationWorkOrdersInput(input.request);
+  const usePostgresAuthoritativePersistence =
+    assertLaunchWorkOrderCreationPersistenceAuthority({
+      baseSnapshot: input.baseSnapshot,
+      operation: "policy_violation",
+      persistLaunchWorkOrderCreationToPostgres:
+        input.dependencies.persistLaunchWorkOrderCreationToPostgres
+    });
+  const currentState = usePostgresAuthoritativePersistence
+    ? undefined
+    : await input.dependencies.loadState();
+  const baselineSnapshot = input.baseSnapshot ?? currentState!.snapshot;
   input.dependencies.assertTenantScoped(input.actor, baselineSnapshot.tenant.id);
 
   if (!input.dependencies.canManageAllLaunchWorkOrders(input.actor)) {
@@ -896,7 +1109,7 @@ export async function runPolicyViolationWorkOrderCreationWorkflow<
     );
   }
 
-  const requestedViolationIds = new Set(input.request.violationIds?.filter(Boolean) ?? []);
+  const requestedViolationIds = new Set(request.violationIds?.filter(Boolean) ?? []);
   const { skippedViolationIds, violationsToCreate } = selectPolicyViolationsForWorkOrders({
     existingWorkOrders: baselineSnapshot.launchWorkOrders,
     requestedViolationIds,
@@ -915,11 +1128,53 @@ export async function runPolicyViolationWorkOrderCreationWorkflow<
   const now = new Date().toISOString();
   const { notifications, workOrders } = buildPolicyViolationWorkOrderArtifacts({
     actor: input.actor,
-    note: input.request.note,
+    note: request.note,
     now,
     snapshot: baselineSnapshot,
     violations: violationsToCreate
   });
+
+  if (usePostgresAuthoritativePersistence) {
+    const snapshot = applyLaunchWorkOrderCreationSnapshotPatch({
+      notifications,
+      snapshot: baselineSnapshot,
+      workOrders
+    });
+    const auditLog = [
+      input.dependencies.createAuditLogEntry(
+        input.actor,
+        "policy.violation.work_orders.created",
+        "enterprise",
+        baselineSnapshot.tenant.id,
+        policyViolationWorkOrdersCreatedAuditMetadata({
+          skippedViolationIds,
+          violationsToCreate,
+          workOrders
+        })
+      ),
+      ...workOrders.map((workOrder) =>
+        input.dependencies.createAuditLogEntry(
+          input.actor,
+          "launch.work_order.created",
+          "launch_work_order",
+          workOrder.id,
+          policyViolationWorkOrderCreatedAuditMetadata(workOrder)
+        )
+      )
+    ];
+    const persistedSnapshot =
+      await input.dependencies.persistLaunchWorkOrderCreationToPostgres!({
+        auditLog,
+        snapshot
+      });
+
+    return {
+      snapshot: persistedSnapshot,
+      queue: buildLaunchWorkOrderQueueSummary(persistedSnapshot, input.actor),
+      workOrders,
+      skippedViolationIds
+    };
+  }
 
   const state = await input.dependencies.updateState((stateToUpdate) => {
     const liveSnapshot = input.baseSnapshot

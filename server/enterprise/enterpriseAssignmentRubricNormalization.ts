@@ -11,6 +11,11 @@ import type {
 } from "../../src/features/enterprise/types";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
 import { EnterpriseRepositoryError } from "./enterpriseErrors";
+import { validateUpsertAssignmentRubricInput } from "./enterpriseLearningValidation";
+import {
+  isEnterpriseProductionRuntime,
+  shouldUsePostgresEnterpriseState
+} from "./enterpriseRuntimeBackend";
 
 export interface NormalizeEnterpriseAssignmentsInput {
   assignments: Assignment[];
@@ -52,6 +57,10 @@ export interface AssignmentRubricUpsertWorkflowDependencies<
   ) => AuditLogEntry;
   loadState: () => Promise<EnterpriseStateFile>;
   now?: () => string;
+  persistAssignmentRubricMutationToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
   rubricIdFactory?: () => string;
   updateState: (
     mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
@@ -174,6 +183,31 @@ function assertAssignmentRubricUpsertAllowed(input: {
   }
 }
 
+function shouldUsePostgresAuthoritativeAssignmentRubricPersistence(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+function assertAssignmentRubricPersistenceAuthority(input: {
+  baseSnapshot?: EnterpriseSnapshot;
+  persistAssignmentRubricMutationToPostgres?: (input: {
+    auditLog: AuditLogEntry[];
+    snapshot: EnterpriseSnapshot;
+  }) => Promise<EnterpriseSnapshot>;
+}): boolean {
+  if (!shouldUsePostgresAuthoritativeAssignmentRubricPersistence()) {
+    return false;
+  }
+
+  if (!input.baseSnapshot || !input.persistAssignmentRubricMutationToPostgres) {
+    throw new EnterpriseRepositoryError(
+      503,
+      "PostgreSQL-authoritative assignment rubric upsert requires a PostgreSQL-backed base snapshot and persistence dependency."
+    );
+  }
+
+  return true;
+}
+
 export async function runAssignmentRubricUpsertWorkflow<
   Actor extends AssignmentRubricUpsertActor
 >(input: {
@@ -182,10 +216,18 @@ export async function runAssignmentRubricUpsertWorkflow<
   dependencies: AssignmentRubricUpsertWorkflowDependencies<Actor>;
   request: UpsertAssignmentRubricInput;
 }): Promise<EnterpriseSnapshot> {
-  const currentState = await input.dependencies.loadState();
-  const baselineSnapshot = input.baseSnapshot ?? currentState.snapshot;
+  const request = validateUpsertAssignmentRubricInput(input.request);
+  const usePostgresAuthoritativePersistence = assertAssignmentRubricPersistenceAuthority({
+    baseSnapshot: input.baseSnapshot,
+    persistAssignmentRubricMutationToPostgres:
+      input.dependencies.persistAssignmentRubricMutationToPostgres
+  });
+  const currentState = usePostgresAuthoritativePersistence
+    ? undefined
+    : await input.dependencies.loadState();
+  const baselineSnapshot = input.baseSnapshot ?? currentState!.snapshot;
   const assignment = baselineSnapshot.assignments.find(
-    (item) => item.id === input.request.assignmentId
+    (item) => item.id === request.assignmentId
   );
 
   if (!assignment) {
@@ -199,7 +241,7 @@ export async function runAssignmentRubricUpsertWorkflow<
     snapshot: baselineSnapshot
   });
 
-  const requestedStandardIds = assignmentRubricRequestedStandardIds(input.request);
+  const requestedStandardIds = assignmentRubricRequestedStandardIds(request);
   assertKnownAssignmentRubricStandards({
     curriculumStandards: baselineSnapshot.curriculumStandards,
     requestedStandardIds
@@ -207,6 +249,48 @@ export async function runAssignmentRubricUpsertWorkflow<
 
   const now = input.dependencies.now?.() ?? new Date().toISOString();
   let savedRubric: AssignmentRubric | undefined;
+
+  if (usePostgresAuthoritativePersistence) {
+    const rubric = buildAssignmentRubric({
+      assignment,
+      input: request,
+      now,
+      requestedStandardIds,
+      rubricIdFactory:
+        input.dependencies.rubricIdFactory ??
+        (() => `rubric_${Date.now()}_${randomUUID().slice(0, 8)}`),
+      tenantId: input.actor.tenantId
+    });
+    const auditLog = [
+      input.dependencies.createAuditLogEntry(
+        input.actor,
+        "assignment.rubric.updated",
+        "assignment",
+        assignment.id,
+        assignmentRubricUpdatedAuditMetadata(rubric)
+      )
+    ];
+    const persistedSnapshot =
+      await input.dependencies.persistAssignmentRubricMutationToPostgres!({
+        auditLog,
+        snapshot: applyAssignmentRubricSnapshotPatch({
+          assignmentId: assignment.id,
+          rubric,
+          snapshot: baselineSnapshot
+        })
+      });
+    const persistedAssignment = persistedSnapshot.assignments.find(
+      (item) => item.id === assignment.id
+    );
+
+    if (!persistedAssignment?.rubric) {
+      throw new EnterpriseRepositoryError(500, "Assignment rubric was not persisted.");
+    }
+
+    input.dependencies.assertTenantScoped(input.actor, persistedAssignment.tenantId);
+
+    return persistedSnapshot;
+  }
 
   const state = await input.dependencies.updateState((stateToUpdate) => {
     const liveSnapshot = input.baseSnapshot
@@ -218,7 +302,7 @@ export async function runAssignmentRubricUpsertWorkflow<
         }
       : stateToUpdate.snapshot;
     const liveAssignment = liveSnapshot.assignments.find(
-      (item) => item.id === input.request.assignmentId
+      (item) => item.id === request.assignmentId
     );
 
     if (!liveAssignment) {
@@ -238,7 +322,7 @@ export async function runAssignmentRubricUpsertWorkflow<
 
     const rubric = buildAssignmentRubric({
       assignment: liveAssignment,
-      input: input.request,
+      input: request,
       now,
       requestedStandardIds,
       rubricIdFactory:

@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { EnterpriseSnapshot } from "../../src/features/enterprise/types";
-import { buildIdentityUserMirrorRows } from "./enterprisePostgresIdentityWrites";
+import {
+  buildIdentityUserMirrorRows,
+  resolveInvitationTokenPreview
+} from "./enterprisePostgresIdentityWrites";
 
 describe("buildIdentityUserMirrorRows", () => {
   it("keeps duplicate staff emails canonical while preserving teacher identity metadata", () => {
@@ -47,5 +50,21 @@ describe("buildIdentityUserMirrorRows", () => {
       duplicateEmailOwnerId: "user_001",
       originalEmail: "aylin.demir@northview.edu"
     });
+  });
+});
+
+describe("resolveInvitationTokenPreview", () => {
+  it("preserves explicit invitation token previews for live acceptance flows", () => {
+    expect(resolveInvitationTokenPreview({
+      id: "invite_unit",
+      tokenPreview: " ABC123 "
+    })).toBe("ABC123");
+  });
+
+  it("derives a non-null legacy preview when stale snapshot invitations lack token previews", () => {
+    expect(resolveInvitationTokenPreview({
+      id: "invite_stale",
+      tokenPreview: undefined as unknown as string
+    })).toBe("legacy:invite_stale");
   });
 });

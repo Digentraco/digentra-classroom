@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { enterpriseSnapshot } from "../../src/features/enterprise/mockEnterpriseData";
 import type {
   AuditLogEntry,
@@ -34,6 +34,8 @@ import {
   runRosterSyncJobWorkflow,
   rosterSyncJobScheduledAuditMetadata,
   rosterSyncRunAuditMetadata,
+  validateRunRosterImportInput,
+  validateUpsertRosterSyncJobInput,
   type RosterImportDependencies,
   type RosterImportWorkflowDependencies,
   type RosterSyncJobUpsertWorkflowDependencies
@@ -135,6 +137,27 @@ function actor() {
   };
 }
 
+function auditEntry(
+  auditActor: ReturnType<typeof actor>,
+  action: AuditLogEntry["action"],
+  entityType: AuditLogEntry["entityType"],
+  entityId?: string,
+  metadata?: AuditLogEntry["metadata"]
+): AuditLogEntry {
+  return {
+    action,
+    actorId: auditActor.id,
+    actorName: auditActor.name,
+    actorRoles: ["school_admin"],
+    createdAt: "2026-06-15T12:00:00.000Z",
+    entityId,
+    entityType,
+    id: `audit_${action}_${entityId ?? "none"}`,
+    metadata,
+    tenantId: auditActor.tenantId
+  };
+}
+
 function rosterSyncJob(overrides: Partial<RosterSyncJob> = {}): RosterSyncJob {
   return {
     enabled: true,
@@ -156,6 +179,10 @@ function rosterSyncJob(overrides: Partial<RosterSyncJob> = {}): RosterSyncJob {
 }
 
 describe("enterprise roster import", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   it("guards empty imports and idempotent replay conflicts", () => {
     expect(() =>
       assertRosterImportHasRows({
@@ -227,6 +254,182 @@ describe("enterprise roster import", () => {
         idempotentReplayOf: prepared.run.id
       }
     });
+  });
+
+  it("validates non-route roster import payloads with a strict boundary contract", () => {
+    const validated = validateRunRosterImportInput({
+      source: "manual",
+      mode: "dry_run",
+      teachers: [
+        {
+          name: " Ada Lovelace ",
+          email: " Ada@School.EXAMPLE ",
+          roles: ["teacher"]
+        }
+      ],
+      classrooms: [],
+      students: []
+    });
+
+    expect(validated).toMatchObject({
+      source: "manual",
+      mode: "dry_run",
+      teachers: [
+        {
+          name: "Ada Lovelace",
+          email: "Ada@School.EXAMPLE",
+          roles: ["teacher"]
+        }
+      ]
+    });
+  });
+
+  it("rejects unknown non-route roster import fields before state access", async () => {
+    const loadState = vi.fn(async () => {
+      throw new Error("loadState should not run for invalid roster import payloads.");
+    });
+    const updateState = vi.fn();
+
+    await expect(
+      runRosterImportWorkflow({
+        actor: actor(),
+        dependencies: {
+          ...dependencies(),
+          assertTenantScoped: vi.fn(),
+          createAuditLogEntry: vi.fn(),
+          loadState,
+          updateState
+        },
+        request: {
+          source: "manual",
+          mode: "dry_run",
+          tenantId: "tenant_other",
+          teachers: [
+            {
+              name: "Ada Lovelace",
+              email: "ada@school.example",
+              roles: ["teacher"],
+              systemRole: "owner"
+            }
+          ],
+          classrooms: [],
+          students: []
+        } as never
+      })
+    ).rejects.toMatchObject({
+      message: expect.stringContaining("Invalid roster import input"),
+      status: 400
+    });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+  });
+
+  it("validates roster sync job sample payloads before persistence", () => {
+    const validated = validateUpsertRosterSyncJobInput({
+      enabled: true,
+      frequency: "daily",
+      mode: "apply",
+      providerName: " SIS ",
+      samplePayload: {
+        teachers: [
+          {
+            name: " Ada Lovelace ",
+            email: " ada@school.example ",
+            roles: ["teacher"]
+          }
+        ]
+      },
+      source: "sis"
+    });
+
+    expect(validated).toMatchObject({
+      enabled: true,
+      providerName: "SIS",
+      samplePayload: {
+        teachers: [
+          {
+            name: "Ada Lovelace",
+            email: "ada@school.example"
+          }
+        ]
+      }
+    });
+  });
+
+  it("rejects unknown roster sync job sample fields before state access", async () => {
+    const loadState = vi.fn(async () => {
+      throw new Error("loadState should not run for invalid roster sync job payloads.");
+    });
+    const updateState = vi.fn();
+
+    await expect(
+      runRosterSyncJobUpsertWorkflow({
+        actor: actor(),
+        dependencies: {
+          assertTenantScoped: vi.fn(),
+          createAuditLogEntry: vi.fn(),
+          loadState,
+          updateState
+        },
+        request: {
+          enabled: true,
+          frequency: "daily",
+          mode: "apply",
+          providerName: "SIS",
+          samplePayload: {
+            teachers: [
+              {
+                name: "Ada Lovelace",
+                email: "ada@school.example",
+                roles: ["teacher"],
+                systemRole: "owner"
+              }
+            ]
+          },
+          source: "sis"
+        } as never
+      })
+    ).rejects.toMatchObject({
+      message: expect.stringContaining("Invalid roster sync job input"),
+      status: 400
+    });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+  });
+
+  it("rejects malformed roster sync job run input before state access", async () => {
+    const loadState = vi.fn(async () => {
+      throw new Error("loadState should not run for invalid roster sync job run input.");
+    });
+    const updateState = vi.fn();
+    const assertTenantScoped = vi.fn();
+    const createAuditLogEntry = vi.fn();
+
+    await expect(
+      runRosterSyncJobWorkflow({
+        actor: actor(),
+        dependencies: {
+          ...dependencies(),
+          assertTenantScoped,
+          createAuditLogEntry,
+          loadState,
+          updateState
+        },
+        request: {
+          jobId: "../roster_sync_job\u0000"
+        }
+      })
+    ).rejects.toMatchObject({
+      message: expect.stringContaining("Invalid roster sync job run input"),
+      status: 400
+    });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(assertTenantScoped).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
   });
 
   it("prepares an applied roster import with linked teachers, classrooms, and students", () => {
@@ -1263,5 +1466,228 @@ describe("enterprise roster import", () => {
     });
 
     expect(firstHash).toBe(secondHash);
+  });
+
+  it("persists production roster imports through PostgreSQL authority without file state access", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const workflowActor = actor();
+    const baseSnapshot = testSnapshot({
+      adminNotifications: [],
+      rosterImportIssueQueue: [],
+      rosterImportRuns: []
+    });
+    const loadState = vi.fn(async () => {
+      throw new Error("production roster import must not load JSON state");
+    });
+    const updateState = vi.fn(async () => {
+      throw new Error("production roster import must not write JSON state");
+    });
+    const persistRosterImportToPostgres = vi.fn(
+      async ({ snapshot }: { auditLog: AuditLogEntry[]; snapshot: EnterpriseSnapshot }) =>
+        snapshot
+    );
+
+    const result = await runRosterImportWorkflow({
+      actor: workflowActor,
+      baseSnapshot,
+      dependencies: {
+        ...dependencies(),
+        assertTenantScoped: vi.fn(),
+        createAuditLogEntry: auditEntry,
+        loadState,
+        persistRosterImportToPostgres,
+        updateState
+      },
+      request: {
+        source: "manual",
+        mode: "apply",
+        teachers: [
+          {
+            name: "Ada Lovelace",
+            email: "ada@school.example",
+            organizationUnitId: "school_unit",
+            roles: ["teacher"]
+          }
+        ],
+        classrooms: [],
+        students: []
+      }
+    });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(persistRosterImportToPostgres).toHaveBeenCalledTimes(1);
+    expect(persistRosterImportToPostgres).toHaveBeenCalledWith({
+      auditLog: [
+        expect.objectContaining({
+          action: "roster.import.applied",
+          entityType: "roster_import",
+          tenantId: workflowActor.tenantId
+        })
+      ],
+      snapshot: expect.objectContaining({
+        teachers: expect.arrayContaining([
+          expect.objectContaining({
+            email: "ada@school.example",
+            name: "Ada Lovelace"
+          })
+        ])
+      })
+    });
+    expect(result.importRun.status).toBe("applied");
+  });
+
+  it("persists production roster sync job upserts through PostgreSQL authority without file state access", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const workflowActor = actor();
+    const baseSnapshot = testSnapshot({ rosterSyncJobs: [] });
+    const loadState = vi.fn(async () => {
+      throw new Error("production roster sync job upsert must not load JSON state");
+    });
+    const updateState = vi.fn(async () => {
+      throw new Error("production roster sync job upsert must not write JSON state");
+    });
+    const persistRosterSyncJobUpsertToPostgres = vi.fn(
+      async ({ snapshot }: { auditLog: AuditLogEntry[]; snapshot: EnterpriseSnapshot }) =>
+        snapshot
+    );
+
+    const result = await runRosterSyncJobUpsertWorkflow({
+      actor: workflowActor,
+      baseSnapshot,
+      dependencies: {
+        assertTenantScoped: vi.fn(),
+        createAuditLogEntry: auditEntry,
+        loadState,
+        now: () => "2026-06-15T12:00:00.000Z",
+        persistRosterSyncJobUpsertToPostgres,
+        rosterSyncJobIdFactory: () => "sync_pg_unit",
+        updateState
+      },
+      request: {
+        source: "sis",
+        providerName: "SIS Provider",
+        enabled: true,
+        frequency: "daily",
+        mode: "dry_run",
+        samplePayload: {
+          teachers: [{ name: "Ada", email: "ada@school.example" }],
+          classrooms: [],
+          students: []
+        }
+      }
+    });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(persistRosterSyncJobUpsertToPostgres).toHaveBeenCalledTimes(1);
+    expect(result.rosterSyncJobs[0]).toMatchObject({
+      id: "sync_pg_unit",
+      tenantId: workflowActor.tenantId,
+      status: "scheduled"
+    });
+  });
+
+  it("persists production roster sync job runs through PostgreSQL authority without file state access", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const workflowActor = actor();
+    const job = rosterSyncJob({
+      samplePayload: {
+        teachers: [{ name: "Ada", email: "ada@school.example", roles: ["teacher"] }],
+        classrooms: [],
+        students: []
+      }
+    });
+    const baseSnapshot = testSnapshot({
+      adminNotifications: [],
+      rosterImportIssueQueue: [],
+      rosterImportRuns: [],
+      rosterSyncJobs: [job],
+      rosterSyncRuns: []
+    });
+    const loadState = vi.fn(async () => {
+      throw new Error("production roster sync job run must not load JSON state");
+    });
+    const updateState = vi.fn(async () => {
+      throw new Error("production roster sync job run must not write JSON state");
+    });
+    const persistRosterSyncJobRunToPostgres = vi.fn(
+      async ({ snapshot }: { auditLog: AuditLogEntry[]; snapshot: EnterpriseSnapshot }) =>
+        snapshot
+    );
+
+    const result = await runRosterSyncJobWorkflow({
+      actor: workflowActor,
+      baseSnapshot,
+      dependencies: {
+        ...dependencies(),
+        assertTenantScoped: vi.fn(),
+        createAuditLogEntry: auditEntry,
+        loadState,
+        now: () => "2026-06-15T12:00:00.000Z",
+        persistRosterSyncJobRunToPostgres,
+        rosterSyncRunIdFactory: () => "roster_sync_run_pg",
+        updateState
+      },
+      request: {
+        jobId: job.id
+      }
+    });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(persistRosterSyncJobRunToPostgres).toHaveBeenCalledTimes(1);
+    expect(result.syncRun).toMatchObject({
+      id: "roster_sync_run_pg",
+      jobId: job.id,
+      status: "completed"
+    });
+    expect(result.importRun.status).toBe("applied");
+  });
+
+  it("requires PostgreSQL authority before production roster state access", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const loadState = vi.fn(async () => {
+      throw new Error("loadState should not run without roster authority");
+    });
+    const updateState = vi.fn(async () => {
+      throw new Error("updateState should not run without roster authority");
+    });
+
+    await expect(
+      runRosterImportWorkflow({
+        actor: actor(),
+        dependencies: {
+          ...dependencies(),
+          assertTenantScoped: vi.fn(),
+          createAuditLogEntry: auditEntry,
+          loadState,
+          persistRosterImportToPostgres: vi.fn(),
+          updateState
+        },
+        request: {
+          source: "manual",
+          mode: "apply",
+          teachers: [{ name: "Ada", email: "ada@school.example" }],
+          classrooms: [],
+          students: []
+        }
+      })
+    ).rejects.toMatchObject({
+      message:
+        "PostgreSQL-authoritative roster import requires a PostgreSQL-backed base snapshot and persistence dependency.",
+      status: 503
+    });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
   });
 });

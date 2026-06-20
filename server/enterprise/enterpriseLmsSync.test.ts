@@ -5,7 +5,9 @@ import type {
   ClassroomGroup,
   EnterpriseSnapshot,
   LmsIntegration,
-  LmsSyncRun
+  LmsSyncRun,
+  RetryLmsSyncRunInput,
+  SyncAssignmentToLmsInput
 } from "../../src/features/enterprise/types";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
 import {
@@ -137,6 +139,7 @@ describe("enterprise LMS sync", () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    vi.unstubAllEnvs();
   });
 
   it("normalizes LMS sync run defaults from assignment, classroom, and integration relations", () => {
@@ -414,6 +417,100 @@ describe("enterprise LMS sync", () => {
     expect(state.snapshot.lmsSyncRuns[0]).toBe(syncRun);
   });
 
+  it("rejects malformed direct LMS sync input before state access", async () => {
+    const actor = {
+      id: "teacher_unit",
+      name: "Teacher Unit",
+      roles: ["teacher" as const],
+      tenantId: "tenant_unit"
+    };
+    const loadState = vi.fn(async (): Promise<EnterpriseStateFile> => ({
+      auditLog: [],
+      schemaVersion: 1,
+      snapshot: snapshot({ runs: [] }),
+      updatedAt: now.toISOString()
+    }));
+    const updateState = vi.fn(
+      async (
+        mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
+      ): Promise<EnterpriseStateFile> => mutator(await loadState())
+    );
+    const assertTenantScoped = vi.fn();
+    const createAuditLogEntry = vi.fn();
+
+    await expect(
+      runAssignmentLmsSyncWorkflow({
+        actor,
+        dependencies: {
+          assertTenantScoped,
+          createAuditLogEntry,
+          loadState,
+          updateState
+        },
+        request: {
+          assignmentId: "../assignment_unit",
+          integrationId: "integration_unit",
+          tenantId: "tenant_escape"
+        } as unknown as SyncAssignmentToLmsInput
+      })
+    ).rejects.toMatchObject({
+      message: expect.stringContaining("Enterprise LMS assignment sync input is invalid"),
+      status: 400
+    });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(assertTenantScoped).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
+  });
+
+  it("rejects malformed LMS sync retry input before state access", async () => {
+    const actor = {
+      id: "teacher_unit",
+      name: "Teacher Unit",
+      roles: ["teacher" as const],
+      tenantId: "tenant_unit"
+    };
+    const loadState = vi.fn(async (): Promise<EnterpriseStateFile> => ({
+      auditLog: [],
+      schemaVersion: 1,
+      snapshot: snapshot({ runs: [] }),
+      updatedAt: now.toISOString()
+    }));
+    const updateState = vi.fn(
+      async (
+        mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
+      ): Promise<EnterpriseStateFile> => mutator(await loadState())
+    );
+    const assertTenantScoped = vi.fn();
+    const createAuditLogEntry = vi.fn();
+
+    await expect(
+      runLmsSyncRetryWorkflow({
+        actor,
+        dependencies: {
+          assertTenantScoped,
+          createAuditLogEntry,
+          loadState,
+          updateState
+        },
+        request: {
+          integrationId: "../integration_unit",
+          runId: "../lms_run_unit",
+          tenantId: "tenant_escape"
+        } as unknown as RetryLmsSyncRunInput
+      })
+    ).rejects.toMatchObject({
+      message: expect.stringContaining("Enterprise LMS sync retry input is invalid"),
+      status: 400
+    });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(assertTenantScoped).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
+  });
+
   it("runs direct assignment LMS sync workflow with audit evidence", async () => {
     const actor = {
       id: "teacher_unit",
@@ -688,6 +785,118 @@ describe("enterprise LMS sync", () => {
       id: failedRun.id,
       status: "synced"
     });
+  });
+
+  it("persists production direct LMS sync through PostgreSQL authority without file mutation", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const actor = {
+      id: "teacher_unit",
+      name: "Teacher Unit",
+      roles: ["teacher" as const],
+      tenantId: "tenant_unit"
+    };
+    const connectedIntegration = integration({ id: "integration_unit" });
+    const targetAssignment = assignment({ id: "assignment_unit", lmsSyncStatus: "not_synced" });
+    const baseSnapshot = snapshot({
+      assignments: [targetAssignment],
+      integrations: [connectedIntegration],
+      runs: []
+    });
+    const loadState = vi.fn(async () => {
+      throw new Error("Production LMS direct sync must not load JSON state.");
+    });
+    const updateState = vi.fn(async () => {
+      throw new Error("Production LMS direct sync must not mutate JSON state.");
+    });
+    const persistLmsSyncMutationToPostgres = vi.fn(async ({ auditLog, snapshot }) => {
+      expect(auditLog).toEqual([
+        expect.objectContaining({
+          action: "assignment.lms_synced",
+          entityId: targetAssignment.id,
+          tenantId: actor.tenantId
+        })
+      ]);
+      expect(snapshot.assignments[0]).toMatchObject({
+        id: targetAssignment.id,
+        lmsIntegrationId: connectedIntegration.id,
+        lmsSyncStatus: "synced"
+      });
+      return snapshot;
+    });
+
+    const result = await runAssignmentLmsSyncWorkflow({
+      actor,
+      baseSnapshot,
+      dependencies: {
+        assertTenantScoped: () => undefined,
+        createAuditLogEntry: (auditActor, action, entityType, entityId, metadata): AuditLogEntry => ({
+          action,
+          actorId: auditActor.id,
+          actorName: auditActor.name,
+          actorRoles: auditActor.roles,
+          createdAt: now.toISOString(),
+          entityId,
+          entityType,
+          id: `audit_${action}`,
+          metadata,
+          tenantId: auditActor.tenantId
+        }),
+        loadState,
+        persistLmsSyncMutationToPostgres,
+        syncRunIdFactory: () => "run_prod_direct",
+        updateState
+      },
+      request: {
+        assignmentId: targetAssignment.id,
+        integrationId: connectedIntegration.id
+      }
+    });
+
+    expect(result.assignments[0]).toMatchObject({
+      id: targetAssignment.id,
+      lmsSyncStatus: "synced"
+    });
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(persistLmsSyncMutationToPostgres).toHaveBeenCalledTimes(1);
+  });
+
+  it("requires PostgreSQL authority before production LMS sync state access", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const actor = {
+      id: "teacher_unit",
+      name: "Teacher Unit",
+      roles: ["teacher" as const],
+      tenantId: "tenant_unit"
+    };
+    const loadState = vi.fn(async () => {
+      throw new Error("Production LMS direct sync must not load JSON state.");
+    });
+
+    await expect(
+      runAssignmentLmsSyncWorkflow({
+        actor,
+        dependencies: {
+          assertTenantScoped: vi.fn(),
+          createAuditLogEntry: vi.fn(),
+          loadState,
+          updateState: vi.fn()
+        },
+        request: {
+          assignmentId: "assignment_unit",
+          integrationId: "integration_unit"
+        }
+      })
+    ).rejects.toMatchObject({
+      message: "PostgreSQL-authoritative LMS assignment sync requires a PostgreSQL-backed base snapshot and persistence dependency.",
+      status: 503
+    });
+
+    expect(loadState).not.toHaveBeenCalled();
   });
 
   it("rechecks live LMS integration state before direct sync writes", async () => {
