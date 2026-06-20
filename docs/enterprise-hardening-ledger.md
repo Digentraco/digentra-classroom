@@ -131,8 +131,22 @@ context compaction.
 | M48 | Closed | Enterprise incident mutations could trust malformed actors or cross-tenant snapshots before audit writes | Enterprise incident creation and update now validate actor id/name/tenant context before state access, reject cross-tenant base/baseline snapshots before owner lookup or persistence work, reject cross-tenant live snapshots before incident audit mutation, re-read live incidents before update audit creation, and reject cross-tenant persisted PostgreSQL snapshots or returned incident/work-order records before success. Focused negative tests plus object-authorization and database-completion gates pin the incident actor, snapshot, and returned-record tenant-authority invariant. |
 | M49 | Closed | Organization unit mutations could trust malformed actors or cross-tenant snapshots before audit writes | Organization unit creation and update now validate actor id/name/tenant context before state access, reject cross-tenant base/baseline snapshots before unit normalization, capacity checks, or persistence work, reject cross-tenant live snapshots before organization-unit audit mutation, and reject cross-tenant persisted PostgreSQL snapshots or returned organization-unit records before success. Focused negative tests plus object-authorization and database-completion gates pin the tenant-admin actor, snapshot, and returned-record tenant-authority invariant. |
 | M50 | Closed | Session revocation could trust malformed actors or cross-tenant persisted session evidence | Enterprise session revocation now validates actor id/name/tenant context before state access, rejects cross-tenant base/baseline/live/final/persisted snapshots before session lookup, audit persistence, or success returns, and rejects cross-tenant baseline/live/persisted/final session records before revocation evidence can be accepted. Focused negative tests plus object-authorization and database-completion gates pin the session revocation actor, snapshot, and returned-record tenant-authority invariant. |
+| M51 | Closed | Supertest HTTP boundary tests could pass without exercising the route boundary | The identity/auth Supertest harness no longer probes for socket support and returns early as a passing test. Malformed demo-session validation and SSO session redaction now always execute through real Express JSON parsing and Supertest request/response assertions, so socket or HTTP-boundary failures are red instead of hidden as successful unit tests. Focused and neighbor route tests pin the fail-fast HTTP-boundary evidence. |
 
 ## Work Log
+
+- 2026-06-21: Hardened the identity/auth Supertest HTTP boundary harness so
+  it can no longer silently pass when the local socket boundary is unavailable.
+  Removed the socket probe and early-return skip path from
+  `enterpriseIdentityAccessRoutes.supertest.test.ts`; malformed demo-session
+  rejection before repository access and SSO normalized-claims redaction now
+  must execute over real Express JSON parsing and Supertest request/response
+  assertions. Verification:
+  `npm exec -- vitest run server/api/enterpriseIdentityAccessRoutes.supertest.test.ts --reporter=dot`
+  passed 1 file / 2 tests with no skips, and
+  `npm exec -- vitest run server/api/enterpriseIdentityAccessRoutes.test.ts server/api/enterpriseIdentityAccessRoutes.supertest.test.ts --reporter=dot`
+  passed 2 files / 11 tests with no skips. `git diff --check` returned no
+  whitespace errors. Code commit: `d10219f`.
 
 - 2026-06-21: Hardened enterprise session revocation tenant authority. The
   workflow now validates the revocation actor before state access, uses

@@ -10,7 +10,7 @@ const reportPath = path.join(rootDir, "work", "enterprise-security-baseline-cont
 
 const docRequiredTokens = [
   "Enterprise Delivery Ledger and Security Baseline",
-  "Last reviewed: 2026-06-20.",
+  "Last reviewed: 2026-06-21.",
   "Update Rule",
   "Active Resume Protocol",
   "`git status --short`",
