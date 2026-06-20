@@ -37,8 +37,35 @@ function localRuntimeApiBaseUrlOverride() {
 
 const configuredApiBaseUrl =
   localRuntimeApiBaseUrlOverride() ||
-  process.env.EXPO_PUBLIC_API_BASE_URL?.replace(/\/$/, "") ||
+  normalizeConfiguredApiBaseUrl(process.env.EXPO_PUBLIC_API_BASE_URL) ||
   "";
+
+function isLocalApiHostname(hostname: string) {
+  return ["127.0.0.1", "localhost", "[::1]", "::1"].includes(hostname);
+}
+
+function isProductionHttpsApiBaseUrl(value: string) {
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === "https:" && !isLocalApiHostname(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
+
+function normalizeConfiguredApiBaseUrl(value: string | undefined) {
+  const normalizedValue = value?.trim().replace(/\/$/, "") || "";
+
+  if (!normalizedValue) {
+    return "";
+  }
+
+  if (isProductionBuild && !localWebPreviewHost && !isProductionHttpsApiBaseUrl(normalizedValue)) {
+    return "";
+  }
+
+  return normalizedValue;
+}
 
 function isFrontendDevelopmentOrigin(url: string) {
   if (!url) {

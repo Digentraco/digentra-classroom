@@ -66,6 +66,35 @@ function isBrowserRuntime(): boolean {
   return typeof window !== "undefined" && typeof document !== "undefined";
 }
 
+function isLocalPreviewHostname(hostname: string | undefined): boolean {
+  return Boolean(
+    hostname &&
+      ["127.0.0.1", "localhost", "[::1]", "::1"].includes(hostname)
+  );
+}
+
+function isLocalWebPreviewRuntime(): boolean {
+  return isBrowserRuntime() && isLocalPreviewHostname(window.location?.hostname);
+}
+
+function assertEnterpriseRequestTransportAllowed(url: string) {
+  if (process.env.NODE_ENV !== "production" || isLocalWebPreviewRuntime()) {
+    return;
+  }
+
+  try {
+    const parsed = new URL(url);
+
+    if (parsed.protocol === "https:") {
+      return;
+    }
+  } catch {
+    // Malformed production URLs are blocked with the same fail-closed transport error.
+  }
+
+  throw new Error("Enterprise API transport blocked: production enterprise requests must use HTTPS.");
+}
+
 function shouldSendSessionTokenHeader(): boolean {
   return !isBrowserRuntime();
 }
@@ -499,6 +528,8 @@ async function bootstrapEnterpriseDemoSession() {
 }
 
 export async function enterpriseFetch(url: string, init?: RequestInit): Promise<Response> {
+  assertEnterpriseRequestTransportAllowed(url);
+
   const response = await globalThis.fetch(url, withEnterpriseCookieCredentials(init));
   const payload = await response
     .clone()

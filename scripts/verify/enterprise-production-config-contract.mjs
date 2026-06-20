@@ -7,6 +7,22 @@ const productionExamplePath = path.join(rootDir, ".env.production.example");
 const reportPath = path.join(rootDir, "work", "enterprise-production-config-contract-report.json");
 const runtimeConfigPath = path.join(rootDir, "server", "config", "runtimeConfig.ts");
 const runtimeConfigTestPath = path.join(rootDir, "server", "config", "runtimeConfig.test.ts");
+const appConfigPath = path.join(rootDir, "src", "config", "appConfig.ts");
+const appConfigTestPath = path.join(rootDir, "src", "config", "appConfig.test.ts");
+const enterpriseApiRuntimePath = path.join(
+  rootDir,
+  "src",
+  "features",
+  "enterprise",
+  "enterpriseApiRuntime.ts"
+);
+const enterpriseApiRuntimeTestPath = path.join(
+  rootDir,
+  "src",
+  "features",
+  "enterprise",
+  "enterpriseApiRuntime.test.ts"
+);
 const runtimeBackendPath = path.join(
   rootDir,
   "server",
@@ -1484,6 +1500,70 @@ async function validateCloudflareRateLimitProductionGuard(results) {
   );
 }
 
+async function validateFrontendRuntimeTransportGuard(results) {
+  const [appConfigSource, appConfigTestSource, apiRuntimeSource, apiRuntimeTestSource] =
+    await Promise.all([
+      fs.readFile(appConfigPath, "utf8"),
+      fs.readFile(appConfigTestPath, "utf8"),
+      fs.readFile(enterpriseApiRuntimePath, "utf8"),
+      fs.readFile(enterpriseApiRuntimeTestPath, "utf8")
+    ]);
+  const requiredAppConfigFragments = [
+    "normalizeConfiguredApiBaseUrl",
+    "isProductionHttpsApiBaseUrl",
+    "isProductionBuild && !localWebPreviewHost",
+    "EXPO_PUBLIC_API_BASE_URL"
+  ];
+  const requiredAppConfigTestFragments = [
+    "fails closed instead of using non-HTTPS production API origins",
+    "fails closed instead of using local production API origins outside local preview",
+    "does not allow runtime API overrides to replace the production local-preview fallback"
+  ];
+  const requiredApiRuntimeFragments = [
+    "assertEnterpriseRequestTransportAllowed",
+    "isLocalWebPreviewRuntime",
+    "production enterprise requests must use HTTPS",
+    "assertEnterpriseRequestTransportAllowed(url);"
+  ];
+  const requiredApiRuntimeTestFragments = [
+    "fails closed before sending non-HTTPS production enterprise requests",
+    "allows non-HTTPS enterprise requests only for local production web previews",
+    "expect(globalThis.fetch).not.toHaveBeenCalled()"
+  ];
+  const missingAppConfigFragments = requiredAppConfigFragments.filter(
+    (fragment) => !appConfigSource.includes(fragment)
+  );
+  const missingAppConfigTestFragments = requiredAppConfigTestFragments.filter(
+    (fragment) => !appConfigTestSource.includes(fragment)
+  );
+  const missingApiRuntimeFragments = requiredApiRuntimeFragments.filter(
+    (fragment) => !apiRuntimeSource.includes(fragment)
+  );
+  const missingApiRuntimeTestFragments = requiredApiRuntimeTestFragments.filter(
+    (fragment) => !apiRuntimeTestSource.includes(fragment)
+  );
+
+  pushResult(
+    results,
+    "frontend-runtime-https-transport-guard",
+    "Frontend and mobile runtime fails closed before production enterprise API calls use non-HTTPS transport",
+    missingAppConfigFragments.length === 0 &&
+      missingAppConfigTestFragments.length === 0 &&
+      missingApiRuntimeFragments.length === 0 &&
+      missingApiRuntimeTestFragments.length === 0,
+    {
+      appConfigFile: "src/config/appConfig.ts",
+      appConfigTestFile: "src/config/appConfig.test.ts",
+      apiRuntimeFile: "src/features/enterprise/enterpriseApiRuntime.ts",
+      apiRuntimeTestFile: "src/features/enterprise/enterpriseApiRuntime.test.ts",
+      missingApiRuntimeFragments,
+      missingApiRuntimeTestFragments,
+      missingAppConfigFragments,
+      missingAppConfigTestFragments
+    }
+  );
+}
+
 async function main() {
   const results = [];
   const localExample = await readEnvFile(localExamplePath);
@@ -1496,6 +1576,7 @@ async function main() {
   await validateRateLimitHeaderSpoofingGuard(results);
   await validateAuthorizationIpHeaderSpoofingGuard(results);
   await validateCloudflareRateLimitProductionGuard(results);
+  await validateFrontendRuntimeTransportGuard(results);
 
   if (checkCurrentEnv) {
     validateProductionPolicy(results, process.env, {

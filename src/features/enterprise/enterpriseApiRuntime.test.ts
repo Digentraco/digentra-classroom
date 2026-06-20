@@ -292,6 +292,42 @@ describe("enterprise API runtime", () => {
     expect(globalThis.fetch).toHaveBeenCalledTimes(1);
   });
 
+  it("fails closed before sending non-HTTPS production enterprise requests", async () => {
+    process.env.NODE_ENV = "production";
+    restoreWindow();
+    restoreDocument();
+    vi.resetModules();
+    const runtime = await import("./enterpriseApiRuntime");
+    globalThis.fetch = vi.fn(async () =>
+      Response.json({ success: true }, { status: 200 })
+    ) as typeof globalThis.fetch;
+
+    await expect(
+      runtime.enterpriseFetch("http://api.digentra.example/api/enterprise/snapshot", {
+        headers: runtime.enterpriseHeaders(true)
+      })
+    ).rejects.toThrow("production enterprise requests must use HTTPS");
+
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+  });
+
+  it("allows non-HTTPS enterprise requests only for local production web previews", async () => {
+    process.env.NODE_ENV = "production";
+    installWindowStorage();
+    vi.resetModules();
+    const runtime = await import("./enterpriseApiRuntime");
+    globalThis.fetch = vi.fn(async () =>
+      Response.json({ success: true }, { status: 200 })
+    ) as typeof globalThis.fetch;
+
+    const response = await runtime.enterpriseFetch("http://127.0.0.1:8787/api/enterprise/snapshot", {
+      headers: runtime.enterpriseHeaders(true)
+    });
+
+    expect(response.status).toBe(200);
+    expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+  });
+
   it("clears stale runtime sessions when production rejects an expired enterprise session", async () => {
     process.env.NODE_ENV = "production";
     installWindowStorage();
