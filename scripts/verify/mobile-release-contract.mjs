@@ -1,4 +1,5 @@
 import fs from "node:fs/promises";
+import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -43,6 +44,11 @@ const defaultStoreReleaseEvidencePath = path.join(
   "mobile-store-release-evidence.json"
 );
 const storeReleaseEvidenceSchema = "digentra-mobile-store-release-evidence-v1";
+const mobileReleaseBehaviorTestFiles = [
+  "src/config/appConfig.test.ts",
+  "src/features/enterprise/enterpriseMobileReleaseReadiness.test.ts",
+  "src/features/enterprise/enterpriseApiRuntime.test.ts"
+];
 
 const forbiddenEnvKeys = new Set([
   "DATABASE_MIGRATION_URL",
@@ -71,6 +77,40 @@ function failed(name, details = {}) {
     name,
     required: true,
     status: "failed"
+  };
+}
+
+function outputTail(output, maxLines = 80) {
+  return output
+    .trim()
+    .split(/\r?\n/u)
+    .slice(-maxLines)
+    .join("\n");
+}
+
+function runVitestBehaviorTests(testFiles) {
+  const command = process.platform === "win32" ? "npm.cmd" : "npm";
+  const args = ["exec", "--", "vitest", "run", ...testFiles, "--reporter=dot"];
+  const startedAt = Date.now();
+  const result = spawnSync(command, args, {
+    cwd: rootDir,
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      CI: "true"
+    },
+    maxBuffer: 1024 * 1024 * 10
+  });
+  const output = [result.stdout, result.stderr].filter(Boolean).join("\n");
+
+  return {
+    command: [command, ...args].join(" "),
+    durationMs: Date.now() - startedAt,
+    error: result.error?.message,
+    exitCode: result.status,
+    outputTail: outputTail(output),
+    signal: result.signal,
+    testFiles
   };
 }
 
@@ -905,18 +945,22 @@ async function main() {
   const appConfig = JSON.parse(appJsonSource);
   const easConfig = JSON.parse(easJsonSource);
   const packageJson = JSON.parse(packageJsonSource);
+  const behaviorTestRun = runVitestBehaviorTests(mobileReleaseBehaviorTestFiles);
   const checks = [
     checkAppConfig(appConfig),
     checkEasConfig(easConfig),
     checkDocsAndAutomation(packageJson, readinessSource, mobileDocSource),
-	    checkMobileRuntimeHardening(
-	      mobileReadinessSource,
-	      mobileReadinessTestSource,
-	      apiRuntimeSource,
-	      apiRuntimeTestSource
-	    ),
-	    await checkMobileStoreReleaseEvidence()
-	  ];
+    checkMobileRuntimeHardening(
+      mobileReadinessSource,
+      mobileReadinessTestSource,
+      apiRuntimeSource,
+      apiRuntimeTestSource
+    ),
+    behaviorTestRun.exitCode === 0 && !behaviorTestRun.signal && !behaviorTestRun.error
+      ? passed("mobile-runtime-behavior-tests", behaviorTestRun)
+      : failed("mobile-runtime-behavior-tests", behaviorTestRun),
+    await checkMobileStoreReleaseEvidence()
+  ];
   const failedChecks = checks.filter((check) => check.status !== "passed");
   const report = {
     checks,
