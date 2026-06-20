@@ -66,7 +66,7 @@ const sourceContracts = [
           "\"db:verify\": \"npm run typecheck && node --import tsx server/db/verifyEnterpriseDatabase.ts\"",
           "\"db:verify:live\": \"npm run typecheck && node --import tsx server/db/verifyEnterpriseDatabase.ts --require-live --apply-migrations --include-restore-drill --include-import-idempotency\"",
           "\"verify:enterprise-db\": \"npm run db:verify && npm run verify:enterprise-database-completion\"",
-          "\"verify:enterprise:postgres\": \"npm run test:unit && ENTERPRISE_STATE_BACKEND=postgres node scripts/verify/enterprise-production-readiness.mjs --include-postgres\"",
+          "\"verify:enterprise:postgres\": \"ENTERPRISE_STATE_BACKEND=file npm run test:unit && ENTERPRISE_STATE_BACKEND=file npm run smoke:enterprise && ENTERPRISE_STATE_BACKEND=postgres node scripts/verify/enterprise-production-readiness.mjs --include-postgres\"",
           "\"db:backup:encrypted\": \"node scripts/db/create-logical-backup.mjs --require-encryption\"",
           "\"db:restore-drill\": \"node scripts/db/run-logical-restore-drill.mjs --create-backup\"",
           "\"db:archive-ops-evidence\": \"tsx scripts/db/archiveDatabaseOperationsEvidence.ts\"",

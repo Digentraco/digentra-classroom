@@ -3,6 +3,8 @@ import { defaultResourceInput } from "./options";
 import type { GeneratedResource } from "./types";
 
 const originalFetch = globalThis.fetch;
+const originalApiBaseUrl = process.env.EXPO_PUBLIC_API_BASE_URL;
+const testApiBaseUrl = "http://127.0.0.1:8787";
 
 const generatedResource: GeneratedResource = {
   id: "resource_remote_001",
@@ -18,11 +20,17 @@ const generatedResource: GeneratedResource = {
 describe("resource API", () => {
   afterEach(() => {
     globalThis.fetch = originalFetch;
+    if (originalApiBaseUrl === undefined) {
+      delete process.env.EXPO_PUBLIC_API_BASE_URL;
+    } else {
+      process.env.EXPO_PUBLIC_API_BASE_URL = originalApiBaseUrl;
+    }
     vi.restoreAllMocks();
     vi.resetModules();
   });
 
   it("fetches generated resource history from the enterprise API with tenant headers", async () => {
+    process.env.EXPO_PUBLIC_API_BASE_URL = testApiBaseUrl;
     vi.resetModules();
     const requests: { headers: Headers; url: string }[] = [];
 
@@ -51,6 +59,7 @@ describe("resource API", () => {
   });
 
   it("surfaces structured enterprise API errors while loading generated resource history", async () => {
+    process.env.EXPO_PUBLIC_API_BASE_URL = testApiBaseUrl;
     vi.resetModules();
     globalThis.fetch = vi.fn(async () =>
       Response.json(
