@@ -5583,3 +5583,34 @@ context compaction.
   `npm run verify:enterprise-production-config` passed 73/73 and recorded 6
   behavior test files with 65/65 tests passed; `npm run typecheck` passed; and
   `git diff --check` passed.
+
+- 2026-06-21: Hardened the local live PostgreSQL gate wrapper without putting
+  secrets into `.env`. Commit `09c9013` first recorded the focused reproducer
+  for the documented local bootstrap gap. Commit `9e422aa` makes
+  `scripts/dev/run-with-local-postgres-env.mjs` materialize localhost-only role
+  passwords and the local backup encryption key into child process environment
+  variables, rewrites the runtime/migration/backup/restore/role-drill URLs with
+  those process-only passwords, and guards CLI execution so the helper is
+  importable by tests. This keeps the checked-in local `.env` passwordless for
+  secret-scan hygiene while the documented local bootstrap command can reconcile
+  `digentra_app`, `digentra_migrator`, `digentra_backup`, and
+  `digentra_restore` before live verification. Verification:
+  `npm run test:unit -- server/db/localPostgresEnvWrapper.test.ts` passed 1/1;
+  `node scripts/dev/run-with-local-postgres-env.mjs -- node
+  scripts/dev/bootstrap-local-postgres-role-passwords.mjs` returned ok for all
+  four managed roles; `node scripts/dev/run-with-local-postgres-env.mjs -- npm
+  run db:verify:live` passed 77/77 with zero skips against live user
+  `digentra_app`; `npm run typecheck` passed; and `git diff --check` passed.
+
+- 2026-06-21: Moved mobile release runtime hardening from static source-token
+  evidence to executable behavior proof. Commit `3499875` adds
+  `mobile-runtime-behavior-tests` to `npm run verify:mobile-release`, so app
+  config production URL policy, mobile release readiness, native SecureStore
+  session persistence/recovery, bounded header-safe session values, malformed
+  SecureStore cleanup, and bearer-token localStorage rejection execute before
+  the mobile release contract can pass. The generated
+  `work/mobile-release-contract-report.json` records command, exit code,
+  duration, selected test files, and output tail. Verification:
+  `npm run verify:mobile-release` passed 6/6 and recorded 3 test files with
+  30/30 tests passed; `npm run typecheck` passed; and `git diff --check`
+  passed.
