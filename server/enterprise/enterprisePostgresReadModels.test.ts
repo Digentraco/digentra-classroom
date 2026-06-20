@@ -1435,6 +1435,26 @@ describe("PostgreSQL submission hydration source authority", () => {
     expect(source).toContain("studentName: studentNameAuthority");
     expect(source).toContain("reviewedByName: reviewerNameAuthority");
   });
+
+  it("fails closed instead of hydrating deleted submission relationship authority", () => {
+    const source = readFileSync(
+      new URL("./enterprisePostgresReadModels.ts", import.meta.url),
+      "utf8"
+    );
+
+    expect(source).toContain("LEFT JOIN enterprise_assignments assignments");
+    expect(source).toContain("AND assignments.tenant_id = submissions.tenant_id");
+    expect(source).toContain("AND assignments.deleted_at IS NULL");
+    expect(source).toContain("LEFT JOIN enterprise_users students");
+    expect(source).toContain("AND students.tenant_id = submissions.tenant_id");
+    expect(source).toContain("AND students.deleted_at IS NULL");
+    expect(source).toContain("LEFT JOIN enterprise_users reviewers");
+    expect(source).toContain("AND reviewers.tenant_id = submissions.tenant_id");
+    expect(source).toContain("AND reviewers.deleted_at IS NULL");
+    expect(source).toContain("assignmentId: assignmentAuthority");
+    expect(source).toContain("studentId: studentAuthority");
+    expect(source).toContain("reviewedById: reviewerAuthority");
+  });
 });
 
 describe("PostgreSQL template owner hydration source authority", () => {

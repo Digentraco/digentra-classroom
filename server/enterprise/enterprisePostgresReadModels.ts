@@ -2846,9 +2846,18 @@ async function readStudentSubmissions(
         submissions.submitted_at, submissions.reviewed_at,
         submissions.created_at, submissions.updated_at
       FROM enterprise_student_submissions submissions
-      LEFT JOIN enterprise_assignments assignments ON assignments.id = submissions.assignment_id
-      LEFT JOIN enterprise_users students ON students.id = submissions.student_user_id
-      LEFT JOIN enterprise_users reviewers ON reviewers.id = submissions.reviewed_by_user_id
+      LEFT JOIN enterprise_assignments assignments
+        ON assignments.id = submissions.assignment_id
+        AND assignments.tenant_id = submissions.tenant_id
+        AND assignments.deleted_at IS NULL
+      LEFT JOIN enterprise_users students
+        ON students.id = submissions.student_user_id
+        AND students.tenant_id = submissions.tenant_id
+        AND students.deleted_at IS NULL
+      LEFT JOIN enterprise_users reviewers
+        ON reviewers.id = submissions.reviewed_by_user_id
+        AND reviewers.tenant_id = submissions.tenant_id
+        AND reviewers.deleted_at IS NULL
       WHERE submissions.tenant_id = $1 AND submissions.deleted_at IS NULL
       ORDER BY submissions.submitted_at DESC NULLS LAST, submissions.created_at DESC
     `,
