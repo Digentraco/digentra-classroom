@@ -483,11 +483,26 @@ export const objectAuthorizationSurfaces = [
       {
         name: "organization-unit-baseline-and-live-check",
         tokens: [
+          "runOrganizationUnitCreationWorkflow",
           "runOrganizationUnitUpdateWorkflow",
+          "const actor = validateOrganizationUnitMutationActor(input.actor);",
+          "function assertOrganizationUnitSnapshotTenantScoped",
+          "function assertOrganizationUnitRecordTenantScoped",
+          "Organization unit creation baseline snapshot",
+          "Organization unit creation live snapshot",
+          "Persisted organization unit creation snapshot",
+          "Persisted organization unit creation record",
+          "Organization unit update baseline snapshot",
+          "Organization unit update live snapshot",
+          "Organization unit update final record",
+          "Persisted organization unit update snapshot",
+          "Persisted organization unit update record",
           "const existingUnit = findOrganizationUnitOrThrow(baselineSnapshot, request.id)",
           "existingUnit.tenantId ?? baselineSnapshot.tenant.id",
           "const liveUnit = findOrganizationUnitOrThrow(liveSnapshot, request.id)",
-          "liveUnit.tenantId ?? liveSnapshot.tenant.id"
+          "liveUnit.tenantId ?? liveSnapshot.tenant.id",
+          "assertOrganizationUnitSnapshotTenantScoped({",
+          "assertOrganizationUnitRecordTenantScoped({"
         ]
       },
       {

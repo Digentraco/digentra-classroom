@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { enterpriseSnapshot } from "../../src/features/enterprise/mockEnterpriseData";
 import type {
   AuditAction,
@@ -18,8 +18,13 @@ import {
 
 const actor = {
   id: "user_org",
+  name: "Organization Admin",
   tenantId: "tenant_unit"
 };
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
 
 function organizationUnit(overrides: Partial<OrganizationUnit> = {}): OrganizationUnit {
   return {
@@ -239,6 +244,79 @@ describe("enterprise organization unit mutation", () => {
     expect(createAuditLogEntry).not.toHaveBeenCalled();
   });
 
+  it("rejects malformed organization unit creation actors before mutation state access", async () => {
+    const stateRef = { state: stateFile(snapshotFixture()) };
+    const updateState = vi.fn(async (mutator: (stateToUpdate: EnterpriseStateFile) => EnterpriseStateFile) => {
+      stateRef.state = mutator(stateRef.state);
+      return stateRef.state;
+    });
+    const createAuditLogEntry = vi.fn();
+
+    await expect(runOrganizationUnitCreationWorkflow({
+      actor: {
+        ...actor,
+        name: "Organization\u0000Admin"
+      },
+      dependencies: {
+        ...workflowDependencies(stateRef),
+        createAuditLogEntry,
+        updateState
+      },
+      request: {
+        adminUserIds: [],
+        gradeBands: ["Grade 5"],
+        name: "New School",
+        studentLimit: 120,
+        teacherSeatLimit: 12,
+        type: "school"
+      }
+    })).rejects.toMatchObject({
+      message: expect.stringContaining("Enterprise organization unit actor is invalid"),
+      status: 400
+    });
+
+    expect(updateState).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
+  });
+
+  it("rejects cross-tenant organization unit creation base snapshots before mutation state access", async () => {
+    const stateRef = { state: stateFile(snapshotFixture()) };
+    const updateState = vi.fn(async (mutator: (stateToUpdate: EnterpriseStateFile) => EnterpriseStateFile) => {
+      stateRef.state = mutator(stateRef.state);
+      return stateRef.state;
+    });
+    const createAuditLogEntry = vi.fn();
+
+    await expect(runOrganizationUnitCreationWorkflow({
+      actor,
+      baseSnapshot: snapshotFixture({
+        tenant: {
+          ...enterpriseSnapshot.tenant,
+          id: "tenant_other"
+        }
+      }),
+      dependencies: {
+        ...workflowDependencies(stateRef),
+        createAuditLogEntry,
+        updateState
+      },
+      request: {
+        adminUserIds: [],
+        gradeBands: ["Grade 5"],
+        name: "New School",
+        studentLimit: 120,
+        teacherSeatLimit: 12,
+        type: "school"
+      }
+    })).rejects.toMatchObject({
+      message: "Organization unit creation base snapshot is not scoped to the acting tenant.",
+      status: 403
+    });
+
+    expect(updateState).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
+  });
+
   it("creates organization units from the authoritative base snapshot when file state is stale", async () => {
     const stateRef = {
       state: stateFile(snapshotFixture({
@@ -270,6 +348,44 @@ describe("enterprise organization unit mutation", () => {
       name: "New School",
       parentId: "org_district"
     });
+  });
+
+  it("rejects cross-tenant organization unit creation live snapshots before audit persistence", async () => {
+    const stateRef = { state: stateFile(snapshotFixture()) };
+    const createAuditLogEntry = vi.fn();
+    const dependencies = {
+      ...workflowDependencies(stateRef),
+      createAuditLogEntry,
+      updateState: async (mutator: (state: EnterpriseStateFile) => EnterpriseStateFile) => {
+        stateRef.state = stateFile(snapshotFixture({
+          tenant: {
+            ...enterpriseSnapshot.tenant,
+            id: "tenant_other"
+          }
+        }));
+        stateRef.state = mutator(stateRef.state);
+        return stateRef.state;
+      }
+    };
+
+    await expect(runOrganizationUnitCreationWorkflow({
+      actor,
+      dependencies,
+      request: {
+        adminUserIds: [],
+        gradeBands: ["Grade 5"],
+        name: "New School",
+        studentLimit: 120,
+        teacherSeatLimit: 12,
+        type: "school"
+      }
+    })).rejects.toMatchObject({
+      message: "Organization unit creation live snapshot is not scoped to the acting tenant.",
+      status: 403
+    });
+
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
+    expect(stateRef.state.auditLog).toEqual([]);
   });
 
   it("updates organization units using live parent fallback metadata", async () => {
@@ -365,6 +481,93 @@ describe("enterprise organization unit mutation", () => {
     expect(createAuditLogEntry).not.toHaveBeenCalled();
   });
 
+  it("rejects malformed organization unit update actors before state access", async () => {
+    const stateRef = { state: stateFile(snapshotFixture()) };
+    const loadState = vi.fn(async () => {
+      throw new Error("loadState should not run for invalid organization unit update actor");
+    });
+    const updateState = vi.fn(async (mutator: (stateToUpdate: EnterpriseStateFile) => EnterpriseStateFile) => {
+      stateRef.state = mutator(stateRef.state);
+      return stateRef.state;
+    });
+    const createAuditLogEntry = vi.fn();
+
+    await expect(runOrganizationUnitUpdateWorkflow({
+      actor: {
+        ...actor,
+        name: "Organization\u0000Admin"
+      },
+      dependencies: {
+        ...workflowDependencies(stateRef),
+        createAuditLogEntry,
+        loadState,
+        updateState
+      },
+      request: {
+        adminUserIds: [],
+        gradeBands: ["Grade 6"],
+        id: "org_school",
+        name: "Updated School",
+        status: "active",
+        studentLimit: 100,
+        teacherSeatLimit: 10,
+        type: "school"
+      }
+    })).rejects.toMatchObject({
+      message: expect.stringContaining("Enterprise organization unit actor is invalid"),
+      status: 400
+    });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
+  });
+
+  it("rejects cross-tenant organization unit update base snapshots before state access", async () => {
+    const stateRef = { state: stateFile(snapshotFixture()) };
+    const loadState = vi.fn(async () => {
+      throw new Error("loadState should not run for cross-tenant organization unit update baseline");
+    });
+    const updateState = vi.fn(async (mutator: (stateToUpdate: EnterpriseStateFile) => EnterpriseStateFile) => {
+      stateRef.state = mutator(stateRef.state);
+      return stateRef.state;
+    });
+    const createAuditLogEntry = vi.fn();
+
+    await expect(runOrganizationUnitUpdateWorkflow({
+      actor,
+      baseSnapshot: snapshotFixture({
+        tenant: {
+          ...enterpriseSnapshot.tenant,
+          id: "tenant_other"
+        }
+      }),
+      dependencies: {
+        ...workflowDependencies(stateRef),
+        createAuditLogEntry,
+        loadState,
+        updateState
+      },
+      request: {
+        adminUserIds: [],
+        gradeBands: ["Grade 6"],
+        id: "org_school",
+        name: "Updated School",
+        status: "active",
+        studentLimit: 100,
+        teacherSeatLimit: 10,
+        type: "school"
+      }
+    })).rejects.toMatchObject({
+      message: "Organization unit update base snapshot is not scoped to the acting tenant.",
+      status: 403
+    });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
+  });
+
   it("updates organization units from the authoritative base snapshot when file state is stale", async () => {
     const stateRef = {
       state: stateFile(snapshotFixture({
@@ -434,5 +637,273 @@ describe("enterprise organization unit mutation", () => {
       status: 409
     });
     expect(stateRef.state.auditLog).toEqual([]);
+  });
+
+  it("rejects cross-tenant organization unit update live snapshots before audit persistence", async () => {
+    const stateRef = { state: stateFile(snapshotFixture()) };
+    const createAuditLogEntry = vi.fn();
+    const dependencies = {
+      ...workflowDependencies(stateRef),
+      createAuditLogEntry,
+      updateState: async (mutator: (state: EnterpriseStateFile) => EnterpriseStateFile) => {
+        stateRef.state = stateFile(snapshotFixture({
+          tenant: {
+            ...enterpriseSnapshot.tenant,
+            id: "tenant_other"
+          }
+        }));
+        stateRef.state = mutator(stateRef.state);
+        return stateRef.state;
+      }
+    };
+
+    await expect(runOrganizationUnitUpdateWorkflow({
+      actor,
+      dependencies,
+      request: {
+        adminUserIds: [],
+        gradeBands: ["Grade 6"],
+        id: "org_school",
+        name: "Updated School",
+        status: "active",
+        studentLimit: 100,
+        teacherSeatLimit: 10,
+        type: "school"
+      }
+    })).rejects.toMatchObject({
+      message: "Organization unit update live snapshot is not scoped to the acting tenant.",
+      status: 403
+    });
+
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
+    expect(stateRef.state.auditLog).toEqual([]);
+  });
+
+  it("rejects cross-tenant persisted production organization unit creation snapshots", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+    const stateRef = { state: stateFile(snapshotFixture()) };
+    const loadState = vi.fn(async () => {
+      throw new Error("Production organization unit creation must not load JSON state.");
+    });
+    const updateState = vi.fn(async () => {
+      throw new Error("Production organization unit creation must not mutate JSON state.");
+    });
+    const createAuditLogEntry = vi.fn((
+      _auditActor: typeof actor,
+      action: AuditAction,
+      entityType: AuditLogEntry["entityType"],
+      entityId?: string,
+      metadata?: AuditLogEntry["metadata"]
+    ) =>
+      auditEntry({
+        action,
+        entityId,
+        entityType,
+        metadata
+      })
+    );
+    const persistOrganizationUnitMutationToPostgres = vi.fn(async (input: {
+      auditLog: AuditLogEntry[];
+      snapshot: EnterpriseSnapshot;
+    }): Promise<EnterpriseSnapshot> => ({
+      ...input.snapshot,
+      tenant: {
+        ...input.snapshot.tenant,
+        id: "tenant_other"
+      }
+    }));
+
+    await expect(runOrganizationUnitCreationWorkflow({
+      actor,
+      baseSnapshot: snapshotFixture(),
+      dependencies: {
+        ...workflowDependencies(stateRef),
+        createAuditLogEntry,
+        loadState,
+        persistOrganizationUnitMutationToPostgres,
+        updateState
+      },
+      request: {
+        adminUserIds: [],
+        gradeBands: ["Grade 5"],
+        name: "New School",
+        studentLimit: 120,
+        teacherSeatLimit: 12,
+        type: "school"
+      }
+    })).rejects.toMatchObject({
+      message: "Persisted organization unit creation snapshot is not scoped to the acting tenant.",
+      status: 403
+    });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).toHaveBeenCalledTimes(1);
+    expect(persistOrganizationUnitMutationToPostgres).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects cross-tenant persisted production organization unit creation records", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+    const stateRef = { state: stateFile(snapshotFixture()) };
+    const createAuditLogEntry = vi.fn((
+      _auditActor: typeof actor,
+      action: AuditAction,
+      entityType: AuditLogEntry["entityType"],
+      entityId?: string,
+      metadata?: AuditLogEntry["metadata"]
+    ) =>
+      auditEntry({
+        action,
+        entityId,
+        entityType,
+        metadata
+      })
+    );
+    const persistOrganizationUnitMutationToPostgres = vi.fn(async (input: {
+      auditLog: AuditLogEntry[];
+      snapshot: EnterpriseSnapshot;
+    }): Promise<EnterpriseSnapshot> => ({
+      ...input.snapshot,
+      organizationUnits: input.snapshot.organizationUnits.map((unit) =>
+        unit.id === "org_new" ? { ...unit, tenantId: "tenant_other" } : unit
+      )
+    }));
+
+    await expect(runOrganizationUnitCreationWorkflow({
+      actor,
+      baseSnapshot: snapshotFixture(),
+      dependencies: {
+        ...workflowDependencies(stateRef),
+        createAuditLogEntry,
+        persistOrganizationUnitMutationToPostgres
+      },
+      request: {
+        adminUserIds: [],
+        gradeBands: ["Grade 5"],
+        name: "New School",
+        studentLimit: 120,
+        teacherSeatLimit: 12,
+        type: "school"
+      }
+    })).rejects.toMatchObject({
+      message: "Persisted organization unit creation record is not scoped to the acting tenant.",
+      status: 403
+    });
+
+    expect(createAuditLogEntry).toHaveBeenCalledTimes(1);
+    expect(persistOrganizationUnitMutationToPostgres).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects cross-tenant persisted production organization unit update snapshots", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+    const stateRef = { state: stateFile(snapshotFixture()) };
+    const createAuditLogEntry = vi.fn((
+      _auditActor: typeof actor,
+      action: AuditAction,
+      entityType: AuditLogEntry["entityType"],
+      entityId?: string,
+      metadata?: AuditLogEntry["metadata"]
+    ) =>
+      auditEntry({
+        action,
+        entityId,
+        entityType,
+        metadata
+      })
+    );
+    const persistOrganizationUnitMutationToPostgres = vi.fn(async (input: {
+      auditLog: AuditLogEntry[];
+      snapshot: EnterpriseSnapshot;
+    }): Promise<EnterpriseSnapshot> => ({
+      ...input.snapshot,
+      tenant: {
+        ...input.snapshot.tenant,
+        id: "tenant_other"
+      }
+    }));
+
+    await expect(runOrganizationUnitUpdateWorkflow({
+      actor,
+      baseSnapshot: snapshotFixture(),
+      dependencies: {
+        ...workflowDependencies(stateRef),
+        createAuditLogEntry,
+        persistOrganizationUnitMutationToPostgres
+      },
+      request: {
+        adminUserIds: [],
+        gradeBands: ["Grade 6"],
+        id: "org_school",
+        name: "Updated School",
+        status: "active",
+        studentLimit: 100,
+        teacherSeatLimit: 10,
+        type: "school"
+      }
+    })).rejects.toMatchObject({
+      message: "Persisted organization unit update snapshot is not scoped to the acting tenant.",
+      status: 403
+    });
+
+    expect(createAuditLogEntry).toHaveBeenCalledTimes(1);
+    expect(persistOrganizationUnitMutationToPostgres).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects cross-tenant persisted production organization unit update records", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+    const stateRef = { state: stateFile(snapshotFixture()) };
+    const createAuditLogEntry = vi.fn((
+      _auditActor: typeof actor,
+      action: AuditAction,
+      entityType: AuditLogEntry["entityType"],
+      entityId?: string,
+      metadata?: AuditLogEntry["metadata"]
+    ) =>
+      auditEntry({
+        action,
+        entityId,
+        entityType,
+        metadata
+      })
+    );
+    const persistOrganizationUnitMutationToPostgres = vi.fn(async (input: {
+      auditLog: AuditLogEntry[];
+      snapshot: EnterpriseSnapshot;
+    }): Promise<EnterpriseSnapshot> => ({
+      ...input.snapshot,
+      organizationUnits: input.snapshot.organizationUnits.map((unit) =>
+        unit.id === "org_school" ? { ...unit, tenantId: "tenant_other" } : unit
+      )
+    }));
+
+    await expect(runOrganizationUnitUpdateWorkflow({
+      actor,
+      baseSnapshot: snapshotFixture(),
+      dependencies: {
+        ...workflowDependencies(stateRef),
+        createAuditLogEntry,
+        persistOrganizationUnitMutationToPostgres
+      },
+      request: {
+        adminUserIds: [],
+        gradeBands: ["Grade 6"],
+        id: "org_school",
+        name: "Updated School",
+        status: "active",
+        studentLimit: 100,
+        teacherSeatLimit: 10,
+        type: "school"
+      }
+    })).rejects.toMatchObject({
+      message: "Persisted organization unit update record is not scoped to the acting tenant.",
+      status: 403
+    });
+
+    expect(createAuditLogEntry).toHaveBeenCalledTimes(1);
+    expect(persistOrganizationUnitMutationToPostgres).toHaveBeenCalledTimes(1);
   });
 });

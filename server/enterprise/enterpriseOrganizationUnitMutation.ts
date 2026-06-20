@@ -18,11 +18,13 @@ import {
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
 import {
   validateCreateOrganizationUnitInput,
+  validateTenantAdminActor,
   validateUpdateOrganizationUnitInput
 } from "./enterpriseTenantAdminValidation";
 
 export interface OrganizationUnitMutationActor {
   id: string;
+  name: string;
   tenantId: string;
 }
 
@@ -156,6 +158,49 @@ function assertOrganizationUnitPersistenceAuthority(input: {
   return true;
 }
 
+function validateOrganizationUnitMutationActor<
+  Actor extends OrganizationUnitMutationActor
+>(actor: Actor): Actor {
+  const validatedActor = validateTenantAdminActor(
+    actor,
+    "Enterprise organization unit actor is invalid"
+  );
+
+  return {
+    ...actor,
+    id: validatedActor.id,
+    name: validatedActor.name,
+    tenantId: validatedActor.tenantId
+  };
+}
+
+function assertOrganizationUnitSnapshotTenantScoped(input: {
+  actor: OrganizationUnitMutationActor;
+  label: string;
+  snapshot: EnterpriseSnapshot;
+}): void {
+  if (input.snapshot.tenant.id !== input.actor.tenantId) {
+    throw new EnterpriseRepositoryError(
+      403,
+      `${input.label} is not scoped to the acting tenant.`
+    );
+  }
+}
+
+function assertOrganizationUnitRecordTenantScoped(input: {
+  actor: OrganizationUnitMutationActor;
+  label: string;
+  tenantId: string;
+  unit: OrganizationUnit;
+}): void {
+  if ((input.unit.tenantId ?? input.tenantId) !== input.actor.tenantId) {
+    throw new EnterpriseRepositoryError(
+      403,
+      `${input.label} is not scoped to the acting tenant.`
+    );
+  }
+}
+
 export async function runOrganizationUnitCreationWorkflow<
   Actor extends OrganizationUnitMutationActor
 >(input: {
@@ -165,6 +210,7 @@ export async function runOrganizationUnitCreationWorkflow<
   request: CreateOrganizationUnitInput;
 }): Promise<EnterpriseSnapshot> {
   const request = validateCreateOrganizationUnitInput(input.request);
+  const actor = validateOrganizationUnitMutationActor(input.actor);
   const now = input.dependencies.now?.() ?? new Date().toISOString();
   const usePostgresAuthoritativePersistence = assertOrganizationUnitPersistenceAuthority({
     baseSnapshot: input.baseSnapshot,
@@ -172,19 +218,38 @@ export async function runOrganizationUnitCreationWorkflow<
       input.dependencies.persistOrganizationUnitMutationToPostgres
   });
 
+  if (input.baseSnapshot) {
+    assertOrganizationUnitSnapshotTenantScoped({
+      actor,
+      label: "Organization unit creation base snapshot",
+      snapshot: input.baseSnapshot
+    });
+  }
+
   if (usePostgresAuthoritativePersistence) {
     const snapshot = input.baseSnapshot!;
-    input.dependencies.assertTenantScoped(input.actor, snapshot.tenant.id);
+    assertOrganizationUnitSnapshotTenantScoped({
+      actor,
+      label: "Organization unit creation baseline snapshot",
+      snapshot
+    });
+    input.dependencies.assertTenantScoped(actor, snapshot.tenant.id);
     const organizationUnit = buildOrganizationUnit({
       id: input.dependencies.organizationUnitIdFactory?.() ?? defaultOrganizationUnitId(),
       now,
       request,
       snapshot,
-      tenantId: input.actor.tenantId
+      tenantId: actor.tenantId
+    });
+    assertOrganizationUnitRecordTenantScoped({
+      actor,
+      label: "Organization unit creation record",
+      tenantId: snapshot.tenant.id,
+      unit: organizationUnit
     });
     const auditLog = [
       input.dependencies.createAuditLogEntry(
-        input.actor,
+        actor,
         "organization_unit.created",
         "organization_unit",
         organizationUnit.id,
@@ -207,19 +272,41 @@ export async function runOrganizationUnitCreationWorkflow<
       throw new EnterpriseRepositoryError(500, "Organization unit was not persisted.");
     }
 
-    input.dependencies.assertTenantScoped(input.actor, persistedUnit.tenantId);
+    assertOrganizationUnitSnapshotTenantScoped({
+      actor,
+      label: "Persisted organization unit creation snapshot",
+      snapshot: persistedSnapshot
+    });
+    assertOrganizationUnitRecordTenantScoped({
+      actor,
+      label: "Persisted organization unit creation record",
+      tenantId: persistedSnapshot.tenant.id,
+      unit: persistedUnit
+    });
+    input.dependencies.assertTenantScoped(actor, persistedUnit.tenantId);
 
     return persistedSnapshot;
   }
 
   const state = await input.dependencies.updateState((stateToUpdate) => {
     const liveSnapshot = input.baseSnapshot ?? stateToUpdate.snapshot;
+    assertOrganizationUnitSnapshotTenantScoped({
+      actor,
+      label: "Organization unit creation live snapshot",
+      snapshot: liveSnapshot
+    });
     const organizationUnit = buildOrganizationUnit({
       id: input.dependencies.organizationUnitIdFactory?.() ?? defaultOrganizationUnitId(),
       now,
       request,
       snapshot: liveSnapshot,
-      tenantId: input.actor.tenantId
+      tenantId: actor.tenantId
+    });
+    assertOrganizationUnitRecordTenantScoped({
+      actor,
+      label: "Organization unit creation record",
+      tenantId: liveSnapshot.tenant.id,
+      unit: organizationUnit
     });
 
     return {
@@ -230,7 +317,7 @@ export async function runOrganizationUnitCreationWorkflow<
       },
       auditLog: [
         input.dependencies.createAuditLogEntry(
-          input.actor,
+          actor,
           "organization_unit.created",
           "organization_unit",
           organizationUnit.id,
@@ -239,6 +326,12 @@ export async function runOrganizationUnitCreationWorkflow<
         ...stateToUpdate.auditLog
       ]
     };
+  });
+
+  assertOrganizationUnitSnapshotTenantScoped({
+    actor,
+    label: "Organization unit creation final snapshot",
+    snapshot: state.snapshot
   });
 
   return state.snapshot;
@@ -253,20 +346,41 @@ export async function runOrganizationUnitUpdateWorkflow<
   request: UpdateOrganizationUnitInput;
 }): Promise<EnterpriseSnapshot> {
   const request = validateUpdateOrganizationUnitInput(input.request);
+  const actor = validateOrganizationUnitMutationActor(input.actor);
   const usePostgresAuthoritativePersistence = assertOrganizationUnitPersistenceAuthority({
     baseSnapshot: input.baseSnapshot,
     persistOrganizationUnitMutationToPostgres:
       input.dependencies.persistOrganizationUnitMutationToPostgres
   });
+
+  if (input.baseSnapshot) {
+    assertOrganizationUnitSnapshotTenantScoped({
+      actor,
+      label: "Organization unit update base snapshot",
+      snapshot: input.baseSnapshot
+    });
+  }
+
   const currentState = usePostgresAuthoritativePersistence
     ? undefined
     : await input.dependencies.loadState();
   const baselineSnapshot = input.baseSnapshot ?? currentState!.snapshot;
+  assertOrganizationUnitSnapshotTenantScoped({
+    actor,
+    label: "Organization unit update baseline snapshot",
+    snapshot: baselineSnapshot
+  });
   const existingUnit = findOrganizationUnitOrThrow(baselineSnapshot, request.id);
   input.dependencies.assertTenantScoped(
-    input.actor,
+    actor,
     existingUnit.tenantId ?? baselineSnapshot.tenant.id
   );
+  assertOrganizationUnitRecordTenantScoped({
+    actor,
+    label: "Organization unit update baseline record",
+    tenantId: baselineSnapshot.tenant.id,
+    unit: existingUnit
+  });
   const unitDetails = normalizeOrganizationUnitInput(
     request,
     baselineSnapshot,
@@ -275,7 +389,7 @@ export async function runOrganizationUnitUpdateWorkflow<
 
   await input.dependencies.assertOrganizationPlanCapacity(
     baselineSnapshot,
-    input.actor,
+    actor,
     existingUnit.id,
     unitDetails.teacherSeatLimit,
     unitDetails.studentLimit
@@ -290,7 +404,7 @@ export async function runOrganizationUnitUpdateWorkflow<
     });
     const auditLog = [
       input.dependencies.createAuditLogEntry(
-        input.actor,
+        actor,
         "organization_unit.updated",
         "organization_unit",
         request.id,
@@ -314,8 +428,19 @@ export async function runOrganizationUnitUpdateWorkflow<
       });
     const persistedUnit = findOrganizationUnitOrThrow(persistedSnapshot, request.id);
 
+    assertOrganizationUnitSnapshotTenantScoped({
+      actor,
+      label: "Persisted organization unit update snapshot",
+      snapshot: persistedSnapshot
+    });
+    assertOrganizationUnitRecordTenantScoped({
+      actor,
+      label: "Persisted organization unit update record",
+      tenantId: persistedSnapshot.tenant.id,
+      unit: persistedUnit
+    });
     input.dependencies.assertTenantScoped(
-      input.actor,
+      actor,
       persistedUnit.tenantId ?? persistedSnapshot.tenant.id
     );
 
@@ -324,11 +449,22 @@ export async function runOrganizationUnitUpdateWorkflow<
 
   const state = await input.dependencies.updateState((stateToUpdate) => {
     const liveSnapshot = input.baseSnapshot ?? stateToUpdate.snapshot;
+    assertOrganizationUnitSnapshotTenantScoped({
+      actor,
+      label: "Organization unit update live snapshot",
+      snapshot: liveSnapshot
+    });
     const liveUnit = findOrganizationUnitOrThrow(liveSnapshot, request.id);
     input.dependencies.assertTenantScoped(
-      input.actor,
+      actor,
       liveUnit.tenantId ?? liveSnapshot.tenant.id
     );
+    assertOrganizationUnitRecordTenantScoped({
+      actor,
+      label: "Organization unit update live record",
+      tenantId: liveSnapshot.tenant.id,
+      unit: liveUnit
+    });
     const liveUnitDetails = normalizeOrganizationUnitInput(
       request,
       liveSnapshot,
@@ -356,7 +492,7 @@ export async function runOrganizationUnitUpdateWorkflow<
       },
       auditLog: [
         input.dependencies.createAuditLogEntry(
-          input.actor,
+          actor,
           "organization_unit.updated",
           "organization_unit",
           request.id,
@@ -365,6 +501,18 @@ export async function runOrganizationUnitUpdateWorkflow<
         ...stateToUpdate.auditLog
       ]
     };
+  });
+
+  assertOrganizationUnitSnapshotTenantScoped({
+    actor,
+    label: "Organization unit update final snapshot",
+    snapshot: state.snapshot
+  });
+  assertOrganizationUnitRecordTenantScoped({
+    actor,
+    label: "Organization unit update final record",
+    tenantId: state.snapshot.tenant.id,
+    unit: findOrganizationUnitOrThrow(state.snapshot, request.id)
   });
 
   return state.snapshot;

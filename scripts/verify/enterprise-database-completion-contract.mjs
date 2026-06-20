@@ -3472,13 +3472,30 @@ const sourceContracts = [
   },
   {
     file: "server/enterprise/enterpriseOrganizationUnitMutation.ts",
-    title: "Organization unit workflows use validated tenant-admin request input",
+    title: "Organization unit workflows use validated tenant-admin actor/request input and tenant authority",
     checks: [
       {
         name: "organization-unit-validation-before-state-access",
         tokens: [
           "const request = validateCreateOrganizationUnitInput(input.request);",
           "const request = validateUpdateOrganizationUnitInput(input.request);",
+          "const actor = validateOrganizationUnitMutationActor(input.actor);",
+          "function validateOrganizationUnitMutationActor",
+          "Enterprise organization unit actor is invalid",
+          "function assertOrganizationUnitSnapshotTenantScoped",
+          "function assertOrganizationUnitRecordTenantScoped",
+          "Organization unit creation base snapshot",
+          "Organization unit creation baseline snapshot",
+          "Organization unit creation live snapshot",
+          "Persisted organization unit creation snapshot",
+          "Persisted organization unit creation record",
+          "Organization unit update base snapshot",
+          "Organization unit update baseline snapshot",
+          "Organization unit update live snapshot",
+          "Organization unit update final snapshot",
+          "Organization unit update final record",
+          "Persisted organization unit update snapshot",
+          "Persisted organization unit update record",
           "persistOrganizationUnitMutationToPostgres?: (input: {",
           "function shouldUsePostgresAuthoritativeOrganizationUnitPersistence",
           "function assertOrganizationUnitPersistenceAuthority",
@@ -3488,6 +3505,8 @@ const sourceContracts = [
           "findOrganizationUnitOrThrow(baselineSnapshot, request.id)",
           "normalizeOrganizationUnitInput(",
           "await input.dependencies.persistOrganizationUnitMutationToPostgres!({",
+          "assertOrganizationUnitSnapshotTenantScoped({",
+          "assertOrganizationUnitRecordTenantScoped({",
           "request,"
         ]
       }
@@ -3572,8 +3591,27 @@ const sourceContracts = [
         name: "organization-unit-validation-tests",
         tokens: [
           "rejects malformed organization unit creation input before mutation state access",
+          "rejects malformed organization unit creation actors before mutation state access",
+          "rejects cross-tenant organization unit creation base snapshots before mutation state access",
+          "rejects cross-tenant organization unit creation live snapshots before audit persistence",
           "rejects malformed organization unit update input before state access",
+          "rejects malformed organization unit update actors before state access",
+          "rejects cross-tenant organization unit update base snapshots before state access",
+          "rejects cross-tenant organization unit update live snapshots before audit persistence",
+          "rejects cross-tenant persisted production organization unit creation snapshots",
+          "rejects cross-tenant persisted production organization unit creation records",
+          "rejects cross-tenant persisted production organization unit update snapshots",
+          "rejects cross-tenant persisted production organization unit update records",
           "loadState should not run for invalid organization unit update input",
+          "Enterprise organization unit actor is invalid",
+          "Organization unit creation base snapshot is not scoped to the acting tenant.",
+          "Organization unit creation live snapshot is not scoped to the acting tenant.",
+          "Organization unit update base snapshot is not scoped to the acting tenant.",
+          "Organization unit update live snapshot is not scoped to the acting tenant.",
+          "Persisted organization unit creation snapshot is not scoped to the acting tenant.",
+          "Persisted organization unit creation record is not scoped to the acting tenant.",
+          "Persisted organization unit update snapshot is not scoped to the acting tenant.",
+          "Persisted organization unit update record is not scoped to the acting tenant.",
           "expect(loadState).not.toHaveBeenCalled()",
           "expect(updateState).not.toHaveBeenCalled()"
         ]
