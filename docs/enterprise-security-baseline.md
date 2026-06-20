@@ -67,6 +67,8 @@ protocol before selecting the next enterprise slice:
 
 | Commit / slice | Area | Enterprise control added |
 | --- | --- | --- |
+| Uncommitted | Backend live response redaction evidence | Added `verify:enterprise-live-response-redaction` and `verify:enterprise-live-response-redaction:env` so production response review cannot rely on static redaction tests alone; production/cutover profiles now require a secret-free `digentra-live-response-redaction-evidence-v1` manifest under `work/` with endpoint-family coverage, digest-only samples, reviewer approval, and no raw response bodies or headers. |
+| `c77d630` | Enterprise production readiness checkpoint | Committed the broad enterprise hardening checkpoint covering production readiness, PostgreSQL authority, route/session authorization, response redaction, Cloudflare/mobile release gates, migrations, security baseline, and full verification evidence: database completion 758/758, promotion evidence 70/70, production readiness 59/59 with zero skips, security baseline 87/87, continuity 6/6, and smoke 45/45. |
 | Uncommitted | Frontend/mobile API error redaction | Hardened the shared enterprise API response parser so UI/mobile exceptions redact server-supplied error messages, validation details, unsafe request ids, cookie/header diagnostics, OAuth/JWT/SAML/session/CSRF material, vault refs, hashes, URLs, and private-key blocks before they can render or be logged client-side. |
 | Uncommitted | URL-encoded response secret redaction | Hardened backend route diagnostics and shared web/mobile API exception parsing so URL-encoded nested callback/query material such as `%3Faccess_token%3D...`, `%26clientSecret%3D...`, `%3FsessionId%3D...`, and `%26setCookie%3D...` redacts both secret-bearing field names and values before responses, logs, UI, or mobile exceptions. |
 | Uncommitted | Route auth transport diagnostic redaction | Extended route error/log redaction so auth transport diagnostics such as `authorizationHeader`, authorization codes, `Cookie`, `Set-Cookie`, `sessionId`, JWT/SAML assertions, OAuth codes, and CSRF/XSRF tokens are stripped before response or console output, including multi-value cookie header lines. |
@@ -351,6 +353,9 @@ These commands are the current enterprise release gates:
 - `npm run verify:enterprise-sso-live-evidence`
 - `npm run verify:enterprise-sso-live-evidence:env` against the actual loaded
   production IdP/JWKS environment before SSO cutover
+- `npm run verify:enterprise-live-response-redaction`
+- `npm run verify:enterprise-live-response-redaction:env` against the actual
+  production response review evidence before response-redaction sign-off
 - `npm run verify:enterprise-idempotency-keys`
 - `npm run verify:enterprise-database-completion`
 - `npm run verify:enterprise-database-promotion-evidence`

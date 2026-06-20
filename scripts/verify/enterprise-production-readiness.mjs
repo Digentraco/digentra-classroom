@@ -246,6 +246,12 @@ const baseChecks = [
     title: "Enterprise SSO live IdP/JWKS evidence contract"
   },
   {
+    command: ["run", "verify:enterprise-live-response-redaction"],
+    name: "enterprise-live-response-redaction",
+    required: true,
+    title: "Enterprise live response redaction evidence contract"
+  },
+  {
     command: ["run", "verify:enterprise-idempotency-keys"],
     name: "enterprise-idempotency-keys",
     required: true,
@@ -319,6 +325,13 @@ const ssoLiveEvidenceEnvCheck = {
   name: "enterprise-sso-live-evidence-env",
   required: true,
   title: "Enterprise SSO current-environment IdP/JWKS evidence"
+};
+
+const liveResponseRedactionEvidenceEnvCheck = {
+  command: ["run", "verify:enterprise-live-response-redaction:env"],
+  name: "enterprise-live-response-redaction-env",
+  required: true,
+  title: "Enterprise current-environment live response redaction evidence"
 };
 
 const promotionEvidenceCheck = {
@@ -471,10 +484,26 @@ export function shouldRequireSsoLiveEvidenceEnvCheck(env = process.env) {
   );
 }
 
+export function shouldRequireLiveResponseRedactionEvidenceEnvCheck(env = process.env) {
+  return (
+    envFlagEnabled(env.REQUIRE_ENTERPRISE_LIVE_RESPONSE_REDACTION_EVIDENCE) ||
+    env.APP_ENV?.trim().toLowerCase() === "production" ||
+    env.NODE_ENV?.trim().toLowerCase() === "production" ||
+    env.CLOUDFLARE_ENV?.trim().toLowerCase() === "production" ||
+    ["production", "cloudflare-production"].includes(
+      env.DEPLOYMENT_TARGET?.trim().toLowerCase() ?? ""
+    )
+  );
+}
+
 export function buildProductionReadinessChecks(env = process.env) {
-  return shouldRequireSsoLiveEvidenceEnvCheck(env)
-    ? [...baseChecks, ssoLiveEvidenceEnvCheck]
-    : [...baseChecks];
+  return [
+    ...baseChecks,
+    ...(shouldRequireSsoLiveEvidenceEnvCheck(env) ? [ssoLiveEvidenceEnvCheck] : []),
+    ...(shouldRequireLiveResponseRedactionEvidenceEnvCheck(env)
+      ? [liveResponseRedactionEvidenceEnvCheck]
+      : [])
+  ];
 }
 
 function promotionEvidenceCheckItems(result) {

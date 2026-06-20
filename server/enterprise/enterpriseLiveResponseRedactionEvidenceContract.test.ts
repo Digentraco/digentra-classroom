@@ -1,0 +1,158 @@
+import fs from "node:fs/promises";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+import {
+  analyzeEnterpriseLiveResponseRedactionEvidence,
+  analyzeEnterpriseLiveResponseRedactionStaticContract,
+  verifyEnterpriseLiveResponseRedactionEvidence
+} from "../../scripts/verify/enterprise-live-response-redaction-contract.mjs";
+
+const rootDir = process.cwd();
+const evidencePath = "work/unit-live-response-redaction-evidence.json";
+
+function sha(value: string): string {
+  return `sha256:${"a".repeat(63)}${value}`;
+}
+
+function endpoint(category: string, index: number) {
+  return {
+    assertions: [
+      "field-names-redacted",
+      "values-redacted",
+      "no-raw-response-stored",
+      "request-id-sanitized"
+    ],
+    category,
+    containsRawSecretCanaries: false,
+    headerSha256: sha(String(index % 10)),
+    method: index % 2 === 0 ? "GET" : "POST",
+    name: `${category}-sample`,
+    path: `/api/enterprise/${category.replaceAll("_", "-")}`,
+    rawResponseStored: false,
+    responseSha256: sha(String((index + 1) % 10)),
+    status: index % 3 === 0 ? 403 : 200
+  };
+}
+
+function validEvidence() {
+  const categories = [
+    "route_diagnostics",
+    "api_error",
+    "validation_error",
+    "sso",
+    "identity_access",
+    "governance",
+    "data_governance",
+    "learning",
+    "ai_provider_credentials",
+    "web_mobile_client_exception"
+  ];
+
+  return {
+    baseUrl: "https://api.digentra.example",
+    capturedAt: new Date().toISOString(),
+    endpoints: categories.map(endpoint),
+    environment: "production",
+    reviewTicket: "CHG-2401",
+    reviewedBy: "security-owner",
+    schema: "digentra-live-response-redaction-evidence-v1"
+  };
+}
+
+describe("enterprise live response redaction evidence contract", () => {
+  it("accepts secret-free live response digest evidence", async () => {
+    const evidence = validEvidence();
+    const analysis = analyzeEnterpriseLiveResponseRedactionEvidence(evidence);
+
+    expect(analysis.ok).toBe(true);
+
+    await fs.mkdir(path.join(rootDir, "work"), { recursive: true });
+    await fs.writeFile(path.join(rootDir, evidencePath), `${JSON.stringify(evidence, null, 2)}\n`);
+
+    const verified = await verifyEnterpriseLiveResponseRedactionEvidence({
+      ENTERPRISE_LIVE_RESPONSE_REDACTION_EVIDENCE_PATH: evidencePath,
+      NODE_ENV: "test"
+    });
+
+    expect(verified).toMatchObject({
+      endpointCount: 10,
+      environment: "production",
+      reviewTicket: "CHG-2401",
+      schema: "digentra-live-response-redaction-evidence-v1"
+    });
+    expect(verified.endpointEvidenceDigest).toMatch(/^sha256:[a-f0-9]{64}$/u);
+    expect(JSON.stringify(verified)).not.toContain("responseSha256");
+  });
+
+  it("rejects evidence that stores raw response headers or secret canaries", () => {
+    const evidence = {
+      ...validEvidence(),
+      endpoints: [
+        {
+          ...validEvidence().endpoints[0],
+          containsRawSecretCanaries: true,
+          responseHeaders: {
+            "set-cookie": "sessionId=raw-url-session-id"
+          }
+        },
+        ...validEvidence().endpoints.slice(1)
+      ]
+    };
+    const analysis = analyzeEnterpriseLiveResponseRedactionEvidence(evidence);
+
+    expect(analysis.ok).toBe(false);
+    expect(analysis.results).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          name: "endpoint-evidence-shape",
+          status: "failed"
+        }),
+        expect.objectContaining({
+          name: "evidence-secret-free",
+          status: "failed"
+        })
+      ])
+    );
+  });
+
+  it("rejects incomplete endpoint-family coverage", () => {
+    const evidence = {
+      ...validEvidence(),
+      endpoints: validEvidence().endpoints.filter(
+        (item) => item.category !== "web_mobile_client_exception"
+      )
+    };
+    const analysis = analyzeEnterpriseLiveResponseRedactionEvidence(evidence);
+
+    expect(analysis.ok).toBe(false);
+    expect(analysis.results).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          details: expect.objectContaining({
+            missingCategories: ["web_mobile_client_exception"]
+          }),
+          name: "endpoint-category-coverage",
+          status: "failed"
+        })
+      ])
+    );
+  });
+
+  it("keeps the static live response redaction production contract wired", async () => {
+    const analysis = await analyzeEnterpriseLiveResponseRedactionStaticContract();
+
+    expect(analysis.ok).toBe(true);
+    expect(analysis.results).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          name: "package-script-verify:enterprise-live-response-redaction",
+          status: "passed"
+        }),
+        expect.objectContaining({
+          name: "source-contract-docs/enterprise-security-baseline.md",
+          status: "passed"
+        })
+      ])
+    );
+  });
+});

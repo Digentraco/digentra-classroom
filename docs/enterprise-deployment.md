@@ -319,6 +319,15 @@ Production deployments must satisfy `.env.production.example`:
   `REQUIRE_ENTERPRISE_SSO_LIVE_EVIDENCE=true`, `npm run verify:enterprise`
   includes `enterprise-sso-live-evidence-env` and fails closed unless the
   current loaded environment can validate that short-lived live IdP JWT.
+- Before production response-redaction sign-off, set
+  `REQUIRE_ENTERPRISE_LIVE_RESPONSE_REDACTION_EVIDENCE=true` and point
+  `ENTERPRISE_LIVE_RESPONSE_REDACTION_EVIDENCE_PATH` at a reviewed
+  `work/enterprise-live-response-redaction-evidence.json` manifest using schema
+  `digentra-live-response-redaction-evidence-v1`, then run
+  `npm run verify:enterprise-live-response-redaction:env`. The manifest must
+  cover route diagnostics, API errors, validation errors, SSO, identity access,
+  governance, data governance, learning, AI provider credentials, and shared
+  web/mobile client exceptions with digest-only samples; raw response bodies or headers are never written.
 - `ENTERPRISE_RUNTIME_TENANT_ID` is set server-side for PostgreSQL read-model
   tenant authority; server code must not use `EXPO_PUBLIC_*` tenant identifiers
   to select database rows.
@@ -358,6 +367,11 @@ Production deployments must satisfy `.env.production.example`:
   HTTP request logs do not read spoofable `x-digentra-tenant-id` or
   `x-digentra-user-id` headers. Tenant and user attribution for investigations
   must come from signed route authorization and the enterprise audit log.
+- `npm run verify:enterprise-live-response-redaction` checks the static
+  production wiring for live response-redaction evidence. In production,
+  `npm run verify:enterprise-live-response-redaction:env` validates the currently
+  loaded `digentra-live-response-redaction-evidence-v1` manifest and persists
+  only endpoint counts, hashes, reviewer, ticket, and digest metadata.
 - `npm run verify:enterprise-continuity-ledger` checks the cold-context resume
   protocol, validates that recent material enterprise commits are recorded in
   the delivery ledger, and writes

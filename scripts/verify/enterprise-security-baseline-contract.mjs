@@ -36,6 +36,8 @@ const docRequiredTokens = [
   "npm run smoke:enterprise-route-auth-boundary",
   "npm run verify:enterprise-sso-live-evidence",
   "npm run verify:enterprise-sso-live-evidence:env",
+  "npm run verify:enterprise-live-response-redaction",
+  "npm run verify:enterprise-live-response-redaction:env",
   "npm run verify:enterprise-access-control-ui",
   "npm run verify:enterprise-roster-management-ui",
   "npm run verify:enterprise-security-settings-ui",
@@ -115,6 +117,7 @@ const docRequiredTokens = [
   "Cache-Control: no-store",
   "strict signed-session denial",
   "Backend SSO live IdP/JWKS evidence",
+  "Backend live response redaction evidence",
   "Backend integration allowlist",
   "Backend provider resilience",
   "Backend provider observability",
@@ -240,6 +243,14 @@ const packageRequiredScripts = new Map([
   [
     "verify:enterprise-sso-live-evidence:env",
     "node --import tsx scripts/verify/enterprise-sso-live-evidence-contract.mjs --current-env"
+  ],
+  [
+    "verify:enterprise-live-response-redaction",
+    "node scripts/verify/enterprise-live-response-redaction-contract.mjs"
+  ],
+  [
+    "verify:enterprise-live-response-redaction:env",
+    "node scripts/verify/enterprise-live-response-redaction-contract.mjs --current-env"
   ],
   [
     "verify:enterprise-security-baseline",
@@ -582,6 +593,21 @@ async function main() {
         readiness.includes("verify:enterprise-sso-live-evidence:env") &&
         readiness.includes("enterprise-sso-live-evidence") &&
         readiness.includes("enterprise-sso-live-evidence-env")
+    ),
+    {
+      path: readinessPath
+    }
+  );
+
+  pushResult(
+    results,
+    "production-readiness-requires-live-response-redaction",
+    "Production readiness gate runs static and current-env enterprise live response redaction evidence contracts",
+    Boolean(
+      readiness?.includes("verify:enterprise-live-response-redaction") &&
+        readiness.includes("verify:enterprise-live-response-redaction:env") &&
+        readiness.includes("enterprise-live-response-redaction") &&
+        readiness.includes("enterprise-live-response-redaction-env")
     ),
     {
       path: readinessPath
