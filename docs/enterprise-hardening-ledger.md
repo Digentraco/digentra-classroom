@@ -132,8 +132,41 @@ context compaction.
 | M49 | Closed | Organization unit mutations could trust malformed actors or cross-tenant snapshots before audit writes | Organization unit creation and update now validate actor id/name/tenant context before state access, reject cross-tenant base/baseline snapshots before unit normalization, capacity checks, or persistence work, reject cross-tenant live snapshots before organization-unit audit mutation, and reject cross-tenant persisted PostgreSQL snapshots or returned organization-unit records before success. Focused negative tests plus object-authorization and database-completion gates pin the tenant-admin actor, snapshot, and returned-record tenant-authority invariant. |
 | M50 | Closed | Session revocation could trust malformed actors or cross-tenant persisted session evidence | Enterprise session revocation now validates actor id/name/tenant context before state access, rejects cross-tenant base/baseline/live/final/persisted snapshots before session lookup, audit persistence, or success returns, and rejects cross-tenant baseline/live/persisted/final session records before revocation evidence can be accepted. Focused negative tests plus object-authorization and database-completion gates pin the session revocation actor, snapshot, and returned-record tenant-authority invariant. |
 | M51 | Closed | Supertest HTTP boundary tests could pass without exercising the route boundary | The identity/auth Supertest harness no longer probes for socket support and returns early as a passing test. Malformed demo-session validation and SSO session redaction now always execute through real Express JSON parsing and Supertest request/response assertions, so socket or HTTP-boundary failures are red instead of hidden as successful unit tests. Focused and neighbor route tests pin the fail-fast HTTP-boundary evidence. |
+| M52 | Closed | State import temporal garbage could reach PostgreSQL projection work | `validateEnterpriseStateImportInput` now validates import temporal integrity before migration or transaction work: future `state.updatedAt` and generated-resource creation timestamps fail closed, organization-unit `updatedAt < createdAt` fails closed, and session `lastSeenAt < createdAt` fails closed. The database-completion contract pins the helper and negative tests so import temporal checks cannot regress to source-only theater. |
+| M53 | Closed | Production SSO session persistence was wired to operational mirror instead of identity mirror | Production/PostgreSQL SSO session creation now persists through `mirrorEnterpriseIdentityStateToPostgres(snapshot, auditLog, client)` inside the active `withPostgresTransaction` callback and bypasses JSON mirror fallback. Focused repository coverage and the database-completion contract pin the exact SSO identity-mirror transaction wiring so operational-record mirror calls cannot masquerade as session authority. |
 
 ## Work Log
+
+- 2026-06-21: Fixed the production SSO PostgreSQL mirror mis-wire reported in
+  `enterpriseRepositoryIdentityAccess.ts`. Production SSO session persistence
+  now calls `mirrorEnterpriseIdentityStateToPostgres(snapshot, auditLog,
+  client)` inside `withPostgresTransaction` instead of writing the SSO snapshot
+  through the operational-record mirror without the active transaction client.
+  Updated the repository unit test to require identity authority, a transaction
+  client, no JSON load/update, and no JSON mirror fallback; updated the
+  database-completion contract with an exact SSO writer snippet so this cannot
+  pass by finding an identity mirror token elsewhere in the file. Verification:
+  `npm exec -- vitest run server/enterprise/enterpriseRepositoryIdentityAccess.test.ts --reporter=dot`
+  passed 1 file / 6 tests; `npm run typecheck` passed;
+  `npm run verify:enterprise-database-completion` passed 772/772 checks; and
+  `git diff --check` returned no whitespace errors. Code commit: `fb2250b`.
+
+- 2026-06-21: Hardened enterprise state import temporal validation before
+  database work. `validateEnterpriseStateImportInput` now runs
+  `assertImportTemporalIntegrity` after schema/coverage/tenant checks and
+  rejects future state update/resource creation timestamps, organization-unit
+  updates before creation, session last-seen values before creation, and other
+  import-side created/check/audit timestamps before migrations or PostgreSQL
+  transactions can start. Added focused negative tests and pinned the helper
+  and test names in the database-completion contract. Reproduction evidence:
+  the new tests failed before the fix with 3 failing assertions. Verification
+  after the fix:
+  `npm exec -- vitest run server/db/importEnterpriseState.test.ts --reporter=dot`
+  passed 1 file / 12 tests;
+  `npm exec -- vitest run server/enterprise/enterpriseTemporalValidation.test.ts server/enterprise/enterprisePostgresLearningWrites.test.ts server/db/importEnterpriseState.test.ts --reporter=dot`
+  passed 3 files / 20 tests; `npm run typecheck` passed;
+  `npm run verify:enterprise-database-completion` passed 772/772 checks; and
+  `git diff --check` returned no whitespace errors. Code commit: `108e81d`.
 
 - 2026-06-21: Hardened the identity/auth Supertest HTTP boundary harness so
   it can no longer silently pass when the local socket boundary is unavailable.
