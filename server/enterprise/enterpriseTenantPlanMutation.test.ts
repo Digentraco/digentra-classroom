@@ -228,7 +228,7 @@ describe("enterprise tenant plan mutation", () => {
       baseSnapshot,
       dependencies: {
         assertTenantScoped: (scopedActor, tenantId) => {
-          expect(scopedActor).toBe(actor);
+          expect(scopedActor).toMatchObject(actor);
           expect(tenantId).toBe(actor.tenantId);
         },
         createAuditLogEntry: dependencies({ state: stateFile() }).createAuditLogEntry,
@@ -418,6 +418,30 @@ describe("enterprise tenant plan mutation", () => {
     expect(deps.createAuditLogEntry).not.toHaveBeenCalled();
   });
 
+  it("rejects malformed tenant plan actors before state access", async () => {
+    const stateRef = { state: stateFile() };
+    const deps = dependencies(stateRef);
+
+    await expect(
+      runTenantPlanUpdateWorkflow({
+        actor: {
+          ...actor,
+          name: "Admin\u0000Unit"
+        },
+        dependencies: deps,
+        request: planInput()
+      })
+    ).rejects.toMatchObject({
+      message: expect.stringContaining("Enterprise tenant plan actor is invalid"),
+      status: 400
+    });
+
+    expect(deps.assertTenantScoped).not.toHaveBeenCalled();
+    expect(deps.loadState).not.toHaveBeenCalled();
+    expect(deps.updateState).not.toHaveBeenCalled();
+    expect(deps.createAuditLogEntry).not.toHaveBeenCalled();
+  });
+
   it("rejects cross-tenant tenant plan base snapshots before state access", async () => {
     const stateRef = { state: stateFile() };
     const deps = dependencies(stateRef);
@@ -427,9 +451,6 @@ describe("enterprise tenant plan mutation", () => {
         id: "tenant_escape"
       }
     }).snapshot;
-    deps.assertTenantScoped.mockImplementationOnce(() => {
-      throw new Error("cross-tenant tenant plan baseline rejected");
-    });
 
     await expect(
       runTenantPlanUpdateWorkflow({
@@ -438,13 +459,66 @@ describe("enterprise tenant plan mutation", () => {
         dependencies: deps,
         request: planInput()
       })
-    ).rejects.toThrow("cross-tenant tenant plan baseline rejected");
+    ).rejects.toMatchObject({
+      message: "Tenant plan base snapshot is not scoped to the acting tenant.",
+      status: 403
+    });
 
-    expect(deps.assertTenantScoped).toHaveBeenCalledWith(actor, "tenant_escape");
+    expect(deps.assertTenantScoped).not.toHaveBeenCalled();
     expect(deps.loadState).not.toHaveBeenCalled();
     expect(deps.updateState).not.toHaveBeenCalled();
     expect(deps.createAuditLogEntry).not.toHaveBeenCalled();
     expect(stateRef.state.snapshot.planLimitEvents).toEqual([]);
+  });
+
+  it("rejects cross-tenant persisted production tenant plan snapshots", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const baseSnapshot = stateFile().snapshot;
+    const loadState = vi.fn(async () => {
+      throw new Error("Production tenant plan update must not load JSON state.");
+    });
+    const updateState = vi.fn(async () => {
+      throw new Error("Production tenant plan update must not update JSON state.");
+    });
+    const createAuditLogEntry = dependencies({ state: stateFile() }).createAuditLogEntry;
+    const persistTenantPlanUpdateToPostgres = vi.fn(async (input: {
+      auditLog: AuditLogEntry[];
+      snapshot: EnterpriseSnapshot;
+    }): Promise<EnterpriseSnapshot> => ({
+      ...input.snapshot,
+      tenant: {
+        ...input.snapshot.tenant,
+        id: "tenant_escape"
+      }
+    }));
+
+    await expect(
+      runTenantPlanUpdateWorkflow({
+        actor,
+        baseSnapshot,
+        dependencies: {
+          assertTenantScoped: vi.fn(),
+          createAuditLogEntry,
+          loadState,
+          persistTenantPlanUpdateToPostgres,
+          updateState
+        },
+        request: planInput({
+          seatLimit: 10,
+          studentLimit: 100
+        })
+      })
+    ).rejects.toMatchObject({
+      message: "Persisted tenant plan snapshot is not scoped to the acting tenant.",
+      status: 403
+    });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).toHaveBeenCalledTimes(1);
+    expect(persistTenantPlanUpdateToPostgres).toHaveBeenCalledTimes(1);
   });
 
   it("rejects cross-tenant tenant plan live state before audit or persistence", async () => {
@@ -457,11 +531,6 @@ describe("enterprise tenant plan mutation", () => {
     });
     const stateRef = { state: baselineState };
     const deps = dependencies(stateRef);
-    deps.assertTenantScoped.mockImplementation((_scopedActor, tenantId) => {
-      if (tenantId === "tenant_escape") {
-        throw new Error("cross-tenant tenant plan live state rejected");
-      }
-    });
     deps.updateState.mockImplementationOnce(async (mutator) => {
       stateRef.state = mutator(liveState);
       return stateRef.state;
@@ -473,10 +542,13 @@ describe("enterprise tenant plan mutation", () => {
         dependencies: deps,
         request: planInput()
       })
-    ).rejects.toThrow("cross-tenant tenant plan live state rejected");
+    ).rejects.toMatchObject({
+      message: "Tenant plan live snapshot is not scoped to the acting tenant.",
+      status: 403
+    });
 
-    expect(deps.assertTenantScoped).toHaveBeenNthCalledWith(1, actor, "tenant_unit");
-    expect(deps.assertTenantScoped).toHaveBeenNthCalledWith(2, actor, "tenant_escape");
+    expect(deps.assertTenantScoped).toHaveBeenCalledTimes(1);
+    expect(deps.assertTenantScoped).toHaveBeenNthCalledWith(1, expect.objectContaining(actor), "tenant_unit");
     expect(deps.createAuditLogEntry).not.toHaveBeenCalled();
     expect(liveState.snapshot.tenant.plan).toBe("school");
     expect(liveState.snapshot.planLimitEvents).toEqual([]);

@@ -7199,12 +7199,20 @@ const sourceContracts = [
   },
   {
     file: "server/enterprise/enterpriseTenantPlanMutation.ts",
-    title: "Tenant plan workflow validates input and tenant scope before billing mutation",
+    title: "Tenant plan workflow validates actor/input and tenant authority before billing mutation",
     checks: [
       {
         name: "tenant-plan-validation-and-tenant-scope",
         tokens: [
           "const request = validateUpdateTenantPlanInput(input.request);",
+          "const actor = validateTenantPlanUpdateActor(input.actor);",
+          "function validateTenantPlanUpdateActor",
+          "Enterprise tenant plan actor is invalid",
+          "function assertTenantPlanSnapshotTenantScoped",
+          "Tenant plan base snapshot",
+          "Tenant plan baseline snapshot",
+          "Tenant plan live snapshot",
+          "Persisted tenant plan snapshot",
           "assertTenantScoped: (actor: Actor, tenantId?: string) => void;",
           "persistTenantPlanUpdateToPostgres",
           "function shouldUsePostgresAuthoritativeTenantPlanPersistence",
@@ -7213,10 +7221,11 @@ const sourceContracts = [
           "PostgreSQL-authoritative tenant plan persistence is required before updating tenant plans in production.",
           "const usePostgresAuthoritativePersistence =",
           ": await input.dependencies.loadState();",
-          "input.dependencies.assertTenantScoped(input.actor, baselineSnapshot.tenant.id);",
+          "assertTenantPlanSnapshotTenantScoped({",
+          "input.dependencies.assertTenantScoped(actor, baselineSnapshot.tenant.id);",
           "assertLiveTenantPlanCapacity(baselineSnapshot, request)",
           "await input.dependencies.persistTenantPlanUpdateToPostgres!",
-          "input.dependencies.assertTenantScoped(input.actor, liveSnapshot.tenant.id);",
+          "input.dependencies.assertTenantScoped(actor, liveSnapshot.tenant.id);",
           "assertLiveTenantPlanCapacity(liveSnapshot, request)",
           "tenantPlanUpdatedAuditMetadata(request, billingEmail)"
         ]
@@ -7367,6 +7376,7 @@ const sourceContracts = [
         name: "tenant-plan-validation-tests",
         tokens: [
           "rejects malformed tenant plan input before state access",
+          "rejects malformed tenant plan actors before state access",
           "persists production tenant plan through PostgreSQL authority without file mutation",
           "requires a PostgreSQL-backed base snapshot for production tenant plan updates",
           "rejects production tenant plan capacity violations without JSON mutation",
@@ -7375,6 +7385,7 @@ const sourceContracts = [
           "Production tenant plan capacity block must not update JSON state.",
           "PostgreSQL-authoritative tenant plan update requires a PostgreSQL-backed base snapshot.",
           "persistTenantPlanUpdateToPostgres",
+          "Enterprise tenant plan actor is invalid",
           "expect(deps.assertTenantScoped).not.toHaveBeenCalled()",
           "expect(deps.loadState).not.toHaveBeenCalled()",
           "expect(deps.updateState).not.toHaveBeenCalled()",
@@ -7385,13 +7396,14 @@ const sourceContracts = [
         name: "tenant-plan-tenant-authorization-tests",
         tokens: [
           "rejects cross-tenant tenant plan base snapshots before state access",
-          "cross-tenant tenant plan baseline rejected",
-          "expect(deps.assertTenantScoped).toHaveBeenCalledWith(actor, \"tenant_escape\")",
+          "Tenant plan base snapshot is not scoped to the acting tenant.",
           "expect(deps.loadState).not.toHaveBeenCalled()",
           "expect(deps.updateState).not.toHaveBeenCalled()",
+          "rejects cross-tenant persisted production tenant plan snapshots",
+          "Persisted tenant plan snapshot is not scoped to the acting tenant.",
           "rejects cross-tenant tenant plan live state before audit or persistence",
-          "cross-tenant tenant plan live state rejected",
-          "expect(deps.assertTenantScoped).toHaveBeenNthCalledWith(2, actor, \"tenant_escape\")",
+          "Tenant plan live snapshot is not scoped to the acting tenant.",
+          "expect(deps.assertTenantScoped).toHaveBeenCalledTimes(1)",
           "expect(deps.createAuditLogEntry).not.toHaveBeenCalled()",
           "expect(liveState.snapshot.tenant.plan).toBe(\"school\")"
         ]
