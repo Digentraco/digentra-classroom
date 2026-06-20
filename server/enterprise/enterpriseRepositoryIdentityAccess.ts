@@ -184,8 +184,10 @@ export async function createEnterpriseSsoSession(
       createSessionRecord,
       loadState,
       persistSsoSessionCreationToPostgres: async ({ auditLog, snapshot }) => {
-        await mirrorEnterpriseOperationalStateToPostgres(snapshot, auditLog);
-        return snapshot;
+        return withPostgresTransaction(async (client) => {
+          await mirrorEnterpriseIdentityStateToPostgres(snapshot, auditLog, client);
+          return snapshot;
+        });
       },
       recordBlockedSessionAttempt,
       resolveOrganizationUnitId,

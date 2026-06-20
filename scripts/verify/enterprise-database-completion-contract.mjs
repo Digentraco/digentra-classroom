@@ -6073,7 +6073,7 @@ const sourceContracts = [
           "persistEnterpriseInvitationMutationToPostgres: async ({ auditLog, snapshot }) =>",
           "await mirrorEnterpriseIdentityStateToPostgres(snapshot, auditLog);",
           "persistSsoSessionCreationToPostgres: async ({ auditLog, snapshot }) =>",
-          "await mirrorEnterpriseOperationalStateToPostgres(snapshot, auditLog);",
+          "persistSsoSessionCreationToPostgres: async ({ auditLog, snapshot }) => {\n        return withPostgresTransaction(async (client) => {\n          await mirrorEnterpriseIdentityStateToPostgres(snapshot, auditLog, client);",
           "persistEnterpriseSessionRevocationToPostgres: async ({ auditLog, snapshot }) =>",
           "await mirrorEnterpriseIdentityStateToPostgres(snapshot, auditLog);",
           "persistEnterpriseUserDeprovisioningToPostgres: async ({ auditLog, snapshot }) =>",
@@ -6357,7 +6357,7 @@ const sourceContracts = [
       {
         name: "sso-session-repository-postgres-authoritative-writer-tests",
         tokens: [
-          "writes production SSO sessions through PostgreSQL operational authority without JSON mutation",
+          "writes production SSO sessions through PostgreSQL identity authority without JSON mutation",
           "blocks production demo session creation before JSON state or mirror fallback",
           "writes production user deprovisioning through PostgreSQL identity and operational authority without JSON mutation",
           "writes production session revocation through PostgreSQL identity authority without JSON mutation",
@@ -6382,6 +6382,9 @@ const sourceContracts = [
           "Production invitation acceptance must not load JSON state.",
           "Production invitation acceptance must not update JSON state.",
           "Production invitation acceptance must not use JSON mirror fallback.",
+          "expect(withPostgresTransaction).toHaveBeenCalledTimes(1);",
+          "expect(mirrorEnterpriseIdentityStateToPostgres).toHaveBeenCalledWith(",
+          "transactionClient",
           "mirrorEnterpriseOperationalStateToPostgres",
           "mirrorEnterpriseIdentityStateToPostgres",
           "maybeMirrorEnterpriseIdentityResultToPostgres",

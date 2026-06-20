@@ -141,28 +141,40 @@ describe("enterprise repository identity access PostgreSQL authority", () => {
     vi.restoreAllMocks();
   });
 
-  it("writes production SSO sessions through PostgreSQL operational authority without JSON mutation", async () => {
+  it("writes production SSO sessions through PostgreSQL identity authority without JSON mutation", async () => {
     vi.stubEnv("APP_ENV", "production");
     vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
 
     const baseSnapshot = ssoSnapshot();
+    const transactionClient = { query: vi.fn() };
+    const withPostgresTransaction = vi.fn(async (callback) =>
+      callback(transactionClient)
+    );
     const loadState = vi.fn(async (): Promise<EnterpriseStateFile> => {
       throw new Error("Production SSO session creation must not load JSON state.");
     });
     const updateState = vi.fn(async () => {
       throw new Error("Production SSO session creation must not update JSON state.");
     });
-    const mirrorEnterpriseOperationalStateToPostgres = vi.fn(
-      async (_snapshot: EnterpriseSnapshot, _auditLog: AuditLogEntry[]) => ({
-        collections: 0,
-        records: 0,
-        singletons: 0
-      })
+    const mirrorEnterpriseIdentityStateToPostgres = vi.fn(
+      async (
+        _snapshot: EnterpriseSnapshot,
+        _auditLog: AuditLogEntry[],
+        _client: unknown
+      ) => undefined
     );
     const maybeMirrorEnterpriseIdentityResultToPostgres = vi.fn(async () => {
       throw new Error("Production SSO session creation must not use JSON mirror fallback.");
     });
 
+    vi.doMock("../db/pool", async (importOriginal) => {
+      const original = await importOriginal<typeof import("../db/pool")>();
+
+      return {
+        ...original,
+        withPostgresTransaction
+      };
+    });
     vi.doMock("./enterpriseRepositoryKernel", async (importOriginal) => {
       const original =
         await importOriginal<typeof import("./enterpriseRepositoryKernel")>();
@@ -217,21 +229,13 @@ describe("enterprise repository identity access PostgreSQL authority", () => {
         updateState
       };
     });
-    vi.doMock("./enterprisePostgresOperationalRecords", async (importOriginal) => {
-      const original =
-        await importOriginal<typeof import("./enterprisePostgresOperationalRecords")>();
-
-      return {
-        ...original,
-        mirrorEnterpriseOperationalStateToPostgres
-      };
-    });
     vi.doMock("./enterprisePostgresIdentityWrites", async (importOriginal) => {
       const original =
         await importOriginal<typeof import("./enterprisePostgresIdentityWrites")>();
 
       return {
         ...original,
+        mirrorEnterpriseIdentityStateToPostgres,
         maybeMirrorEnterpriseIdentityResultToPostgres
       };
     });
@@ -257,7 +261,8 @@ describe("enterprise repository identity access PostgreSQL authority", () => {
 
     expect(auth.session.id).toBe("session_repo_postgres");
     expect(auth.sessionToken).toMatch(/^dst1\./);
-    expect(mirrorEnterpriseOperationalStateToPostgres).toHaveBeenCalledWith(
+    expect(withPostgresTransaction).toHaveBeenCalledTimes(1);
+    expect(mirrorEnterpriseIdentityStateToPostgres).toHaveBeenCalledWith(
       expect.objectContaining({
         sessions: [expect.objectContaining({ id: "session_repo_postgres" })],
         tenant: expect.objectContaining({ id: baseSnapshot.tenant.id })
@@ -265,7 +270,8 @@ describe("enterprise repository identity access PostgreSQL authority", () => {
       expect.arrayContaining([
         expect.objectContaining({ action: "session.created" }),
         expect.objectContaining({ action: "sso.claims.evaluated" })
-      ])
+      ]),
+      transactionClient
     );
     expect(loadState).not.toHaveBeenCalled();
     expect(updateState).not.toHaveBeenCalled();
