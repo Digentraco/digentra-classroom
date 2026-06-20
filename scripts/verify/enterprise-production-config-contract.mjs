@@ -1,4 +1,5 @@
 import fs from "node:fs/promises";
+import { spawnSync } from "node:child_process";
 import path from "node:path";
 
 const rootDir = process.cwd();
@@ -46,6 +47,14 @@ const authorizationTestPath = path.join(rootDir, "server", "enterprise", "author
 const rateLimitMiddlewarePath = path.join(rootDir, "server", "middleware", "rateLimit.ts");
 const rateLimitMiddlewareTestPath = path.join(rootDir, "server", "middleware", "rateLimit.test.ts");
 const checkCurrentEnv = process.argv.includes("--current-env");
+const productionConfigBehaviorTestFiles = [
+  "src/config/appConfig.test.ts",
+  "src/features/enterprise/enterpriseApiRuntime.test.ts",
+  "server/config/runtimeConfig.test.ts",
+  "server/middleware/rateLimit.test.ts",
+  "server/enterprise/enterpriseStateStore.test.ts",
+  "server/enterprise/authorization.test.ts"
+];
 
 const requiredDocumentedKeys = [
   "AI_DEFAULT_MEDIA_PROVIDER",
@@ -506,6 +515,40 @@ function pushResult(results, name, title, passed, details = {}) {
     status: passed ? "passed" : "failed",
     title
   });
+}
+
+function outputTail(output, maxLines = 80) {
+  return output
+    .trim()
+    .split(/\r?\n/u)
+    .slice(-maxLines)
+    .join("\n");
+}
+
+function runVitestBehaviorTests(testFiles) {
+  const command = process.platform === "win32" ? "npm.cmd" : "npm";
+  const args = ["exec", "--", "vitest", "run", ...testFiles, "--reporter=dot"];
+  const startedAt = Date.now();
+  const result = spawnSync(command, args, {
+    cwd: rootDir,
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      CI: "true"
+    },
+    maxBuffer: 1024 * 1024 * 10
+  });
+  const output = [result.stdout, result.stderr].filter(Boolean).join("\n");
+
+  return {
+    command: [command, ...args].join(" "),
+    durationMs: Date.now() - startedAt,
+    error: result.error?.message,
+    exitCode: result.status,
+    outputTail: outputTail(output),
+    signal: result.signal,
+    testFiles
+  };
 }
 
 function nonEmpty(env, key) {
@@ -1566,6 +1609,16 @@ async function validateFrontendRuntimeTransportGuard(results) {
 
 async function main() {
   const results = [];
+  const behaviorTestRun = runVitestBehaviorTests(productionConfigBehaviorTestFiles);
+
+  pushResult(
+    results,
+    "production-config-runtime-behavior-tests",
+    "Production configuration contract executes frontend, mobile, API, rate-limit, state-store, and authorization runtime behavior tests",
+    behaviorTestRun.exitCode === 0 && !behaviorTestRun.signal && !behaviorTestRun.error,
+    behaviorTestRun
+  );
+
   const localExample = await readEnvFile(localExamplePath);
 
   validateDocumentedKeys(results, localExample, "local-example");
