@@ -5555,3 +5555,17 @@ context compaction.
   behavior tests fail. Verification: `npm run verify:enterprise-database-completion`
   passed 773/773 and recorded 3 test files with 200/200 behavior
   tests passed; `npm run typecheck` passed; and `git diff --check` passed.
+
+- 2026-06-21: Extended database-completion executable behavior proof into
+  data-governance and privacy workflows. Commit `f708177` adds
+  `database-completion-data-governance-privacy-behavior-tests` to `npm run
+  verify:enterprise-database-completion`, so export, retention, data-subject
+  request, governance readiness, repository persistence, and API response
+  redaction behavior must execute before the database completion gate can pass.
+  This moves those privacy controls beyond source-token assertions for
+  malformed input rejection, cross-tenant denial, PostgreSQL-authoritative
+  persistence, JSON-state bypass prevention, and secret redaction. Verification:
+  `npm run verify:enterprise-database-completion` passed 774/774 and recorded
+  the existing 200/200 critical behavior tests plus 6 privacy test files with
+  43/43 behavior tests passed; `npm run typecheck` passed; and `git diff --check`
+  passed.
