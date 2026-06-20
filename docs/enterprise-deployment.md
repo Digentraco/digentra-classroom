@@ -418,8 +418,9 @@ Production deployments must satisfy `.env.production.example`:
   `digentra-enterprise-eslint-sast`.
 - `npm run verify:enterprise-signed-artifacts` writes
   `work/enterprise-signed-artifacts-report.json` and checks the GitHub
-  `actions/attest@v4` wiring for signed deployment artifact evidence. Production
-  releases must set `REQUIRE_ENTERPRISE_SIGNED_ARTIFACTS=true` and
+  `actions/attest@v4` wiring plus the follow-up `gh attestation verify`
+  step that emits `work/enterprise-signed-artifacts-report-attestation.json`.
+  Production releases must set `REQUIRE_ENTERPRISE_SIGNED_ARTIFACTS=true` and
   `ENTERPRISE_SIGNED_ARTIFACT_EVIDENCE_PATH=work/enterprise-signed-artifacts-evidence.json`
   or another reviewed `work/*.json` evidence manifest covering API, web,
   Cloudflare Worker, mobile, and database migration artifacts.

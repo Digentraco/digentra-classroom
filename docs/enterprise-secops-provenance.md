@@ -114,10 +114,15 @@ digest, a local attestation bundle path, and `gh attestation verify` evidence.
 The enterprise readiness workflow has a least-privilege signed-artifacts job
 with `contents: read`, `id-token: write`, and `attestations: write`; it runs the
 verifier, signs `work/enterprise-signed-artifacts-report.json` through
-`actions/attest@v4`, and preserves `enterprise-signed-artifact-reports`. The
-local verifier skips manifest validation only for non-production local runs where
-no evidence path is configured. Production profiles must fail closed rather than
-shipping unsigned or unverifiable deployment artifacts.
+`actions/attest@v4`, then verifies the resulting GitHub/Sigstore attestation via
+`gh attestation verify` bound to the repository, GitHub OIDC issuer, and SLSA
+provenance predicate. The job preserves both
+`work/enterprise-signed-artifacts-report.json` and
+`work/enterprise-signed-artifacts-report-attestation.json` under
+`enterprise-signed-artifact-reports`. The local verifier skips manifest
+validation only for non-production local runs where no evidence path is
+configured. Production profiles must fail closed rather than shipping unsigned
+or unverifiable deployment artifacts.
 
 ## Cloudflare Protected Deployment Evidence
 
