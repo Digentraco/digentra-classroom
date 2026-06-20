@@ -17,9 +17,11 @@ import {
   validateUpdateSchoolBrandingInput,
   validateWorkspaceModeInput
 } from "./enterpriseTenantSettingsValidation";
+import { validateTenantAdminActor } from "./enterpriseTenantAdminValidation";
 
 export interface WorkspaceSettingsMutationActor {
   id: string;
+  name: string;
   tenantId: string;
 }
 
@@ -112,6 +114,35 @@ function assertSchoolBrandingPersistenceAuthority(input: {
   return true;
 }
 
+function validateWorkspaceSettingsActor<Actor extends WorkspaceSettingsMutationActor>(
+  actor: Actor
+): Actor {
+  const validatedActor = validateTenantAdminActor(
+    actor,
+    "Enterprise workspace settings actor is invalid"
+  );
+
+  return {
+    ...actor,
+    id: validatedActor.id,
+    name: validatedActor.name,
+    tenantId: validatedActor.tenantId
+  };
+}
+
+function assertWorkspaceSettingsSnapshotTenantScoped(input: {
+  actor: WorkspaceSettingsMutationActor;
+  label: string;
+  snapshot: EnterpriseSnapshot;
+}): void {
+  if (input.snapshot.tenant.id !== input.actor.tenantId) {
+    throw new EnterpriseRepositoryError(
+      403,
+      `${input.label} is not scoped to the acting tenant.`
+    );
+  }
+}
+
 export function normalizeHexColor(value: string | undefined, fallback: string): string {
   const color = value?.trim();
 
@@ -185,8 +216,14 @@ export async function runWorkspaceModeUpdateWorkflow<
   mode: WorkspaceMode;
 }): Promise<EnterpriseSnapshot> {
   const mode = validateWorkspaceModeInput(input.mode);
+  const actor = validateWorkspaceSettingsActor(input.actor);
   if (input.baseSnapshot) {
-    input.dependencies.assertTenantScoped(input.actor, input.baseSnapshot.tenant.id);
+    assertWorkspaceSettingsSnapshotTenantScoped({
+      actor,
+      label: "Workspace mode base snapshot",
+      snapshot: input.baseSnapshot
+    });
+    input.dependencies.assertTenantScoped(actor, input.baseSnapshot.tenant.id);
   }
   const usePostgresAuthoritativePersistence =
     assertWorkspaceModePersistenceAuthority({
@@ -198,7 +235,12 @@ export async function runWorkspaceModeUpdateWorkflow<
     ? undefined
     : await input.dependencies.loadState();
   const baselineSnapshot = input.baseSnapshot ?? currentState!.snapshot;
-  input.dependencies.assertTenantScoped(input.actor, baselineSnapshot.tenant.id);
+  assertWorkspaceSettingsSnapshotTenantScoped({
+    actor,
+    label: "Workspace mode baseline snapshot",
+    snapshot: baselineSnapshot
+  });
+  input.dependencies.assertTenantScoped(actor, baselineSnapshot.tenant.id);
 
   if (usePostgresAuthoritativePersistence) {
     const snapshot = {
@@ -208,16 +250,21 @@ export async function runWorkspaceModeUpdateWorkflow<
         mode
       }
     };
-    input.dependencies.assertTenantScoped(input.actor, snapshot.tenant.id);
+    assertWorkspaceSettingsSnapshotTenantScoped({
+      actor,
+      label: "Workspace mode persistence snapshot",
+      snapshot
+    });
+    input.dependencies.assertTenantScoped(actor, snapshot.tenant.id);
 
     const persistedSnapshot =
       await input.dependencies.persistWorkspaceModeUpdateToPostgres!({
         auditLog: [
           input.dependencies.createAuditLogEntry(
-            input.actor,
+            actor,
             "workspace.mode.updated",
             "workspace",
-            input.actor.id,
+            actor.id,
             workspaceModeUpdatedAuditMetadata({
               mode,
               previousMode: baselineSnapshot.user.mode,
@@ -228,7 +275,12 @@ export async function runWorkspaceModeUpdateWorkflow<
         ],
         snapshot
       });
-    input.dependencies.assertTenantScoped(input.actor, persistedSnapshot.tenant.id);
+    assertWorkspaceSettingsSnapshotTenantScoped({
+      actor,
+      label: "Persisted workspace mode snapshot",
+      snapshot: persistedSnapshot
+    });
+    input.dependencies.assertTenantScoped(actor, persistedSnapshot.tenant.id);
 
     return persistedSnapshot;
   }
@@ -241,7 +293,12 @@ export async function runWorkspaceModeUpdateWorkflow<
           user: input.baseSnapshot.user
         }
       : stateToUpdate.snapshot;
-    input.dependencies.assertTenantScoped(input.actor, liveSnapshot.tenant.id);
+    assertWorkspaceSettingsSnapshotTenantScoped({
+      actor,
+      label: "Workspace mode live snapshot",
+      snapshot: liveSnapshot
+    });
+    input.dependencies.assertTenantScoped(actor, liveSnapshot.tenant.id);
 
     return {
       ...stateToUpdate,
@@ -254,10 +311,10 @@ export async function runWorkspaceModeUpdateWorkflow<
       },
       auditLog: [
         input.dependencies.createAuditLogEntry(
-          input.actor,
+          actor,
           "workspace.mode.updated",
           "workspace",
-          input.actor.id,
+          actor.id,
           workspaceModeUpdatedAuditMetadata({
             mode,
             previousMode: liveSnapshot.user.mode,
@@ -282,8 +339,14 @@ export async function runSchoolBrandingUpdateWorkflow<
   request: UpdateSchoolBrandingInput;
 }): Promise<EnterpriseSnapshot> {
   const request = validateUpdateSchoolBrandingInput(input.request);
+  const actor = validateWorkspaceSettingsActor(input.actor);
   if (input.baseSnapshot) {
-    input.dependencies.assertTenantScoped(input.actor, input.baseSnapshot.tenant.id);
+    assertWorkspaceSettingsSnapshotTenantScoped({
+      actor,
+      label: "School branding base snapshot",
+      snapshot: input.baseSnapshot
+    });
+    input.dependencies.assertTenantScoped(actor, input.baseSnapshot.tenant.id);
   }
   const usePostgresAuthoritativePersistence =
     assertSchoolBrandingPersistenceAuthority({
@@ -295,7 +358,12 @@ export async function runSchoolBrandingUpdateWorkflow<
     ? undefined
     : await input.dependencies.loadState();
   const baselineSnapshot = input.baseSnapshot ?? currentState!.snapshot;
-  input.dependencies.assertTenantScoped(input.actor, baselineSnapshot.tenant.id);
+  assertWorkspaceSettingsSnapshotTenantScoped({
+    actor,
+    label: "School branding baseline snapshot",
+    snapshot: baselineSnapshot
+  });
+  input.dependencies.assertTenantScoped(actor, baselineSnapshot.tenant.id);
 
   const branding = normalizeBranding(request);
   if (usePostgresAuthoritativePersistence) {
@@ -303,13 +371,18 @@ export async function runSchoolBrandingUpdateWorkflow<
       ...baselineSnapshot,
       branding
     };
-    input.dependencies.assertTenantScoped(input.actor, snapshot.tenant.id);
+    assertWorkspaceSettingsSnapshotTenantScoped({
+      actor,
+      label: "School branding persistence snapshot",
+      snapshot
+    });
+    input.dependencies.assertTenantScoped(actor, snapshot.tenant.id);
 
     const persistedSnapshot =
       await input.dependencies.persistSchoolBrandingUpdateToPostgres!({
         auditLog: [
           input.dependencies.createAuditLogEntry(
-            input.actor,
+            actor,
             "branding.updated",
             "branding",
             "school-branding",
@@ -318,7 +391,12 @@ export async function runSchoolBrandingUpdateWorkflow<
         ],
         snapshot
       });
-    input.dependencies.assertTenantScoped(input.actor, persistedSnapshot.tenant.id);
+    assertWorkspaceSettingsSnapshotTenantScoped({
+      actor,
+      label: "Persisted school branding snapshot",
+      snapshot: persistedSnapshot
+    });
+    input.dependencies.assertTenantScoped(actor, persistedSnapshot.tenant.id);
 
     return persistedSnapshot;
   }
@@ -331,7 +409,12 @@ export async function runSchoolBrandingUpdateWorkflow<
           tenant: input.baseSnapshot.tenant
         }
       : stateToUpdate.snapshot;
-    input.dependencies.assertTenantScoped(input.actor, liveSnapshot.tenant.id);
+    assertWorkspaceSettingsSnapshotTenantScoped({
+      actor,
+      label: "School branding live snapshot",
+      snapshot: liveSnapshot
+    });
+    input.dependencies.assertTenantScoped(actor, liveSnapshot.tenant.id);
 
     return {
       ...stateToUpdate,
@@ -341,7 +424,7 @@ export async function runSchoolBrandingUpdateWorkflow<
       },
       auditLog: [
         input.dependencies.createAuditLogEntry(
-          input.actor,
+          actor,
           "branding.updated",
           "branding",
           "school-branding",
