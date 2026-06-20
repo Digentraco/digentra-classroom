@@ -67,6 +67,7 @@ protocol before selecting the next enterprise slice:
 
 | Commit / slice | Area | Enterprise control added |
 | --- | --- | --- |
+| `2ab9500` | Tenant plan tenant authority | Validates tenant plan update actor id/name/tenant context and rejects cross-tenant base, baseline, live, or persisted PostgreSQL snapshots before plan-capacity checks, plan-limit events, billing persistence, audit writes, or success returns. |
 | `464463f` | Tenant security policy tenant authority | Validates tenant security policy update actor id/name/tenant context and rejects cross-tenant base, baseline, live, or persisted PostgreSQL snapshots before legal-hold/security-policy persistence, audit writes, or success returns. |
 | `ce94987` | Tenant export policy tenant authority | Validates tenant export policy update actor id/name/tenant context and rejects cross-tenant base, baseline, live, or persisted PostgreSQL snapshots before export-policy persistence, audit writes, or success returns. |
 | `ab61d9c` | Student account tenant authority | Validates student account creation actor id/name/tenant context and rejects cross-tenant base, baseline, live, or persisted PostgreSQL snapshots, student records, or classroom records before capacity checks, audit writes, or success returns. |
