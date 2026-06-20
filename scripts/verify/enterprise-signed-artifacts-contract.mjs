@@ -26,8 +26,14 @@ const requiredWorkflowTokens = [
   "attestations: write",
   "contents: read",
   "subject-path: work/enterprise-signed-artifacts-report.json",
+  "gh attestation verify work/enterprise-signed-artifacts-report.json",
+  "--repo \"$GITHUB_REPOSITORY\"",
+  "--cert-oidc-issuer https://token.actions.githubusercontent.com",
+  "--predicate-type https://slsa.dev/provenance/v1",
+  "--format=json > work/enterprise-signed-artifacts-report-attestation.json",
   "enterprise-signed-artifact-reports",
-  "work/enterprise-signed-artifacts-report.json"
+  "work/enterprise-signed-artifacts-report.json",
+  "work/enterprise-signed-artifacts-report-attestation.json"
 ];
 const requiredSourceReports = [
   "work/enterprise-production-readiness-report.json",

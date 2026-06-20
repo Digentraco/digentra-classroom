@@ -165,15 +165,50 @@ jobs:
       - uses: actions/attest@v4
         with:
           subject-path: work/enterprise-signed-artifacts-report.json
+      - run: |
+          gh attestation verify work/enterprise-signed-artifacts-report.json \\
+            --repo "$GITHUB_REPOSITORY" \\
+            --cert-oidc-issuer https://token.actions.githubusercontent.com \\
+            --predicate-type https://slsa.dev/provenance/v1 \\
+            --format=json > work/enterprise-signed-artifacts-report-attestation.json
       - uses: actions/upload-artifact@v4
         with:
           name: enterprise-signed-artifact-reports
-          path: work/enterprise-signed-artifacts-report.json
+          path: |
+            work/enterprise-signed-artifacts-report.json
+            work/enterprise-signed-artifacts-report-attestation.json
 `;
 
     expect(validateSignedArtifactWorkflow(validWorkflow)).toEqual({
       missing: [],
       valid: true
+    });
+    expect(
+      validateSignedArtifactWorkflow(`
+permissions:
+  contents: read
+  id-token: write
+  attestations: write
+jobs:
+  signed-artifacts:
+    steps:
+      - run: npm run verify:enterprise-signed-artifacts
+      - uses: actions/attest@v4
+        with:
+          subject-path: work/enterprise-signed-artifacts-report.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: enterprise-signed-artifact-reports
+          path: work/enterprise-signed-artifacts-report.json
+`)
+    ).toMatchObject({
+      missing: expect.arrayContaining([
+        "gh attestation verify work/enterprise-signed-artifacts-report.json",
+        "--cert-oidc-issuer https://token.actions.githubusercontent.com",
+        "--predicate-type https://slsa.dev/provenance/v1",
+        "work/enterprise-signed-artifacts-report-attestation.json"
+      ]),
+      valid: false
     });
     expect(validateSignedArtifactWorkflow("jobs: {}")).toMatchObject({
       valid: false

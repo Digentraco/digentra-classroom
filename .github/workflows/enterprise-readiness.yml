@@ -283,6 +283,17 @@ jobs:
         with:
           subject-path: work/enterprise-signed-artifacts-report.json
 
+      - name: Verify enterprise signed artifact report attestation
+        if: always() && hashFiles('work/enterprise-signed-artifacts-report.json') != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh attestation verify work/enterprise-signed-artifacts-report.json \
+            --repo "$GITHUB_REPOSITORY" \
+            --cert-oidc-issuer https://token.actions.githubusercontent.com \
+            --predicate-type https://slsa.dev/provenance/v1 \
+            --format=json > work/enterprise-signed-artifacts-report-attestation.json
+
       - name: Upload enterprise signed artifact reports
         if: always()
         uses: actions/upload-artifact@v4
@@ -290,6 +301,7 @@ jobs:
           name: enterprise-signed-artifact-reports
           path: |
             work/enterprise-signed-artifacts-report.json
+            work/enterprise-signed-artifacts-report-attestation.json
             work/enterprise-signed-artifacts-evidence.json
           if-no-files-found: warn
 
