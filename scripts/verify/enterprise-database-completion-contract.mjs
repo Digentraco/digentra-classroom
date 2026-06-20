@@ -4365,10 +4365,18 @@ const sourceContracts = [
       {
         name: "policy-domain-validation-boundaries",
         tokens: [
+          "validatePolicyDecisionActor",
+          "validatePolicyAction",
+          "validatePolicyContext",
+          "validatePolicyDecision",
           "validatePolicyViolationId",
           "validateUpdatePolicyViolationStatusInput",
           "validateUpdateCompliancePolicyRuleInput",
           "validateHardenEnterprisePolicyReadinessInput",
+          "Enterprise policy decision actor is invalid",
+          "Enterprise policy action is invalid",
+          "Enterprise policy context is invalid",
+          "Enterprise policy decision is invalid",
           "Enterprise policy violation identifier is invalid",
           "Enterprise policy violation status input is invalid",
           "Enterprise compliance policy rule input is invalid",
@@ -4376,6 +4384,47 @@ const sourceContracts = [
           "Policy identifiers must be stable safe identifiers.",
           "Policy timestamp must be a valid ISO datetime.",
           "Policy text cannot contain unsafe control characters."
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/enterprise/enterprisePolicyDecision.ts",
+    title: "Policy decision core validates action context and tenant authority before state mutation",
+    checks: [
+      {
+        name: "policy-decision-core-validation-and-tenant-authority",
+        tokens: [
+          "const policyActor = validatePolicyDecisionActor(input.actor);",
+          "const policyAction = validatePolicyAction(input.action);",
+          "const policyContext = validatePolicyContext(input.context);",
+          "const currentState = await input.dependencies.loadState();",
+          "Cross-tenant policy decision state access rejected.",
+          "const policyDecision = validatePolicyDecision(input.decision);",
+          "Cross-tenant policy decision write rejected.",
+          "Cross-tenant policy decision state rejected.",
+          "createPolicyViolation(policyDecision, currentState.snapshot)",
+          "function assertPolicyTenantAuthority(input:"
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/enterprise/enterprisePolicyDecision.test.ts",
+    title: "Policy decision core boundary validation has fail-closed unit coverage",
+    checks: [
+      {
+        name: "policy-decision-core-validation-tests",
+        tokens: [
+          "rejects malformed policy actions before state access",
+          "rejects cross-tenant live state before policy decision writes",
+          "rejects externally supplied cross-tenant policy decisions before state mutation",
+          "resource.delete",
+          "Enterprise policy action is invalid",
+          "Cross-tenant policy decision state access rejected.",
+          "Cross-tenant policy decision write rejected.",
+          "expect(loadState).not.toHaveBeenCalled()",
+          "expect(updateState).not.toHaveBeenCalled()"
         ]
       }
     ]

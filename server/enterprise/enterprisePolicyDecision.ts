@@ -14,7 +14,14 @@ import type {
   PolicyViolation
 } from "../../src/features/enterprise/types";
 import { isCompliancePolicyRuleEnforceable } from "../../src/features/enterprise/enterpriseCompliancePolicyLifecycle";
+import { EnterpriseRepositoryError } from "./enterpriseErrors";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
+import {
+  validatePolicyAction,
+  validatePolicyContext,
+  validatePolicyDecision,
+  validatePolicyDecisionActor
+} from "./enterprisePolicyValidation";
 
 export interface PolicyDecisionActor {
   id: string;
@@ -64,7 +71,15 @@ export function evaluatePolicyDecision(
   action: PolicyAction,
   context: PolicyContext
 ): PolicyDecision {
-  const rules = matchingPolicyRules(snapshot, action, context);
+  const policyActor = validatePolicyDecisionActor(actor);
+  const policyAction = validatePolicyAction(action);
+  const policyContext = validatePolicyContext(context);
+  assertPolicyTenantAuthority({
+    actorTenantId: policyActor.tenantId,
+    decisionTenantId: snapshot.tenant.id,
+    message: "Cross-tenant policy decision evaluation rejected."
+  });
+  const rules = matchingPolicyRules(snapshot, policyAction, policyContext);
   const effects: PolicyEffectCandidate[] = [];
   const addEffect = (fallbackEffect: PolicyRuleEffect, reason: string) => {
     const rule = preferredPolicyRule(rules, fallbackEffect);
@@ -75,14 +90,14 @@ export function evaluatePolicyDecision(
     });
   };
 
-  if (action === "resource.share" && snapshot.securityPolicy.requireApprovalBeforeSharing) {
+  if (policyAction === "resource.share" && snapshot.securityPolicy.requireApprovalBeforeSharing) {
     addEffect(
       "require_approval",
       "Tenant policy requires curriculum approval before school-wide sharing."
     );
   }
 
-  if (action === "source.import") {
+  if (policyAction === "source.import") {
     addEffect(
       "require_approval",
       "Imported source material must be owned, public domain, or used with permission."
@@ -90,16 +105,16 @@ export function evaluatePolicyDecision(
   }
 
   if (
-    action === "student.access" &&
-    actor.roles.includes("student") &&
+    policyAction === "student.access" &&
+    policyActor.roles.includes("student") &&
     !snapshot.securityPolicy.allowStudentSelfAccess
   ) {
     addEffect("block", "Student self-access is disabled for this tenant.");
   }
 
-  if (action === "assignment.create") {
+  if (policyAction === "assignment.create") {
     const organizationUnit = snapshot.organizationUnits.find(
-      (unit) => unit.id === context.organizationUnitId
+      (unit) => unit.id === policyContext.organizationUnitId
     );
 
     if (organizationUnit?.status === "archived") {
@@ -111,7 +126,7 @@ export function evaluatePolicyDecision(
 
     if (
       snapshot.securityPolicy.requireApprovalBeforeSharing &&
-      context.approvalStatus !== "approved"
+      policyContext.approvalStatus !== "approved"
     ) {
       addEffect(
         "require_approval",
@@ -119,7 +134,7 @@ export function evaluatePolicyDecision(
       );
     }
 
-    if (context.resourceSafetyStatus === "blocked") {
+    if (policyContext.resourceSafetyStatus === "blocked") {
       addEffect(
         "block",
         "AI safety evaluation blocked this resource for classroom assignment."
@@ -127,8 +142,8 @@ export function evaluatePolicyDecision(
     }
 
     if (
-      context.resourceSafetyStatus === "needs_review" &&
-      context.approvalStatus !== "approved"
+      policyContext.resourceSafetyStatus === "needs_review" &&
+      policyContext.approvalStatus !== "approved"
     ) {
       addEffect(
         "require_approval",
@@ -137,9 +152,9 @@ export function evaluatePolicyDecision(
     }
   }
 
-  if (action === "assignment.deliver") {
+  if (policyAction === "assignment.deliver") {
     const organizationUnit = snapshot.organizationUnits.find(
-      (unit) => unit.id === context.organizationUnitId
+      (unit) => unit.id === policyContext.organizationUnitId
     );
 
     if (organizationUnit?.status === "archived") {
@@ -149,13 +164,13 @@ export function evaluatePolicyDecision(
       );
     }
 
-    if (context.hasResource === false) {
+    if (policyContext.hasResource === false) {
       addEffect("block", "Assignment must include an attached resource before student delivery.");
     }
 
     if (
       snapshot.securityPolicy.requireApprovalBeforeSharing &&
-      context.approvalStatus !== "approved"
+      policyContext.approvalStatus !== "approved"
     ) {
       addEffect(
         "block",
@@ -163,13 +178,13 @@ export function evaluatePolicyDecision(
       );
     }
 
-    if (context.resourceSafetyStatus === "blocked") {
+    if (policyContext.resourceSafetyStatus === "blocked") {
       addEffect("block", "AI safety evaluation blocked this assignment from student delivery.");
     }
 
     if (
-      context.resourceSafetyStatus === "needs_review" &&
-      context.approvalStatus !== "approved"
+      policyContext.resourceSafetyStatus === "needs_review" &&
+      policyContext.approvalStatus !== "approved"
     ) {
       addEffect(
         "block",
@@ -182,22 +197,22 @@ export function evaluatePolicyDecision(
     }
   }
 
-  if (action === "template.publish") {
-    if (context.approvalStatus !== "approved") {
+  if (policyAction === "template.publish") {
+    if (policyContext.approvalStatus !== "approved") {
       addEffect("block", "Only approved resources can be published to the template library.");
     }
 
-    if (context.hasResource === false) {
+    if (policyContext.hasResource === false) {
       addEffect("block", "Approval must include an attached resource before publishing.");
     }
 
-    if (context.resourceSafetyStatus === "blocked") {
+    if (policyContext.resourceSafetyStatus === "blocked") {
       addEffect("block", "AI safety evaluation blocked this resource from template publishing.");
     }
 
     if (
-      context.resourceSafetyStatus === "needs_review" &&
-      context.approvalStatus !== "approved"
+      policyContext.resourceSafetyStatus === "needs_review" &&
+      policyContext.approvalStatus !== "approved"
     ) {
       addEffect(
         "block",
@@ -210,16 +225,16 @@ export function evaluatePolicyDecision(
 
   return {
     id: `policy_decision_${Date.now()}_${randomUUID().slice(0, 8)}`,
-    tenantId: actor.tenantId,
-    requestId: actor.requestId,
-    action,
+    tenantId: policyActor.tenantId,
+    requestId: policyActor.requestId,
+    action: policyAction,
     effect,
     allowed: effect === "allow",
     requiresApproval: effect === "require_approval",
-    actorId: actor.id,
-    actorName: actor.name,
-    entityType: context.entityType,
-    entityId: context.entityId,
+    actorId: policyActor.id,
+    actorName: policyActor.name,
+    entityType: policyContext.entityType,
+    entityId: policyContext.entityId,
     ruleIds: Array.from(
       new Set(effects.map((candidate) => candidate.rule?.id).filter(Boolean) as string[])
     ),
@@ -234,23 +249,29 @@ export function createPolicyViolation(
   decision: PolicyDecision,
   snapshot: EnterpriseSnapshot
 ): PolicyViolation {
-  const policyRules = decision.ruleIds
+  const policyDecision = validatePolicyDecision(decision);
+  assertPolicyTenantAuthority({
+    actorTenantId: policyDecision.tenantId,
+    decisionTenantId: snapshot.tenant.id,
+    message: "Cross-tenant policy violation creation rejected."
+  });
+  const policyRules = policyDecision.ruleIds
     .map((ruleId) => snapshot.compliancePolicies.find((rule) => rule.id === ruleId))
     .filter(Boolean) as CompliancePolicyRule[];
 
   return {
     id: `policy_violation_${Date.now()}_${randomUUID().slice(0, 8)}`,
-    tenantId: decision.tenantId,
-    decisionId: decision.id,
-    action: decision.action,
+    tenantId: policyDecision.tenantId,
+    decisionId: policyDecision.id,
+    action: policyDecision.action,
     severity: highestSeverity(policyRules),
     status: "open",
-    actorId: decision.actorId,
-    actorName: decision.actorName,
-    entityType: decision.entityType,
-    entityId: decision.entityId,
-    reasons: decision.reasons,
-    createdAt: decision.createdAt
+    actorId: policyDecision.actorId,
+    actorName: policyDecision.actorName,
+    entityType: policyDecision.entityType,
+    entityId: policyDecision.entityId,
+    reasons: policyDecision.reasons,
+    createdAt: policyDecision.createdAt
   };
 }
 
@@ -264,34 +285,46 @@ export async function recordEnterprisePolicyDecision<
     "createAuditLogEntry" | "updateState"
   >;
 }): Promise<void> {
+  const policyActor = validatePolicyDecisionActor(input.actor);
+  const policyDecision = validatePolicyDecision(input.decision);
+  assertPolicyTenantAuthority({
+    actorTenantId: policyActor.tenantId,
+    decisionTenantId: policyDecision.tenantId,
+    message: "Cross-tenant policy decision write rejected."
+  });
   await input.dependencies.updateState((currentState) => {
+    assertPolicyTenantAuthority({
+      actorTenantId: policyActor.tenantId,
+      decisionTenantId: currentState.snapshot.tenant.id,
+      message: "Cross-tenant policy decision state rejected."
+    });
     const violation =
-      input.decision.effect === "block"
-        ? createPolicyViolation(input.decision, currentState.snapshot)
+      policyDecision.effect === "block"
+        ? createPolicyViolation(policyDecision, currentState.snapshot)
         : undefined;
 
     return {
       ...currentState,
       snapshot: {
         ...currentState.snapshot,
-        policyDecisions: [input.decision, ...currentState.snapshot.policyDecisions],
+        policyDecisions: [policyDecision, ...currentState.snapshot.policyDecisions],
         policyViolations: violation
           ? [violation, ...currentState.snapshot.policyViolations]
           : currentState.snapshot.policyViolations
       },
       auditLog: [
         input.dependencies.createAuditLogEntry(
-          input.actor,
+          policyActor as Actor,
           "policy.decision.recorded",
           "policy",
-          input.decision.id,
+          policyDecision.id,
           {
-            action: input.decision.action,
-            effect: input.decision.effect,
-            allowed: input.decision.allowed,
-            entityType: input.decision.entityType,
-            entityId: input.decision.entityId || null,
-            ruleIds: input.decision.ruleIds.join(",")
+            action: policyDecision.action,
+            effect: policyDecision.effect,
+            allowed: policyDecision.allowed,
+            entityType: policyDecision.entityType,
+            entityId: policyDecision.entityId || null,
+            ruleIds: policyDecision.ruleIds.join(",")
           }
         ),
         ...currentState.auditLog
@@ -308,19 +341,37 @@ export async function applyEnterprisePolicyDecision<
   context: PolicyContext;
   dependencies: PolicyDecisionWorkflowDependencies<Actor>;
 }): Promise<PolicyDecision> {
+  const policyActor = validatePolicyDecisionActor(input.actor);
+  const policyAction = validatePolicyAction(input.action);
+  const policyContext = validatePolicyContext(input.context);
   const currentState = await input.dependencies.loadState();
+  assertPolicyTenantAuthority({
+    actorTenantId: policyActor.tenantId,
+    decisionTenantId: currentState.snapshot.tenant.id,
+    message: "Cross-tenant policy decision state access rejected."
+  });
   const decision = evaluatePolicyDecision(
     currentState.snapshot,
-    input.actor,
-    input.action,
-    input.context
+    policyActor,
+    policyAction,
+    policyContext
   );
   await recordEnterprisePolicyDecision({
-    actor: input.actor,
+    actor: policyActor as Actor,
     decision,
     dependencies: input.dependencies
   });
   return decision;
+}
+
+function assertPolicyTenantAuthority(input: {
+  actorTenantId: string;
+  decisionTenantId?: string;
+  message: string;
+}): void {
+  if (input.decisionTenantId !== input.actorTenantId) {
+    throw new EnterpriseRepositoryError(403, input.message);
+  }
 }
 
 function isPolicyRuleInScope(rule: CompliancePolicyRule, context: PolicyContext): boolean {

@@ -10,6 +10,7 @@ import {
   applyEnterprisePolicyDecision,
   createPolicyViolation,
   evaluatePolicyDecision,
+  recordEnterprisePolicyDecision,
   type PolicyDecisionActor
 } from "./enterprisePolicyDecision";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
@@ -33,7 +34,7 @@ function actor(overrides: Partial<PolicyDecisionActor> = {}): PolicyDecisionActo
     name: "Unit Teacher",
     requestId: "request_unit",
     roles: ["teacher"],
-    tenantId: "tenant_unit",
+    tenantId: enterpriseSnapshot.tenant.id,
     ...overrides
   };
 }
@@ -47,7 +48,7 @@ function rule(overrides: Partial<CompliancePolicyRule> = {}): CompliancePolicyRu
     name: "Unit policy",
     severity: "critical",
     status: "enabled",
-    tenantId: "tenant_unit",
+    tenantId: enterpriseSnapshot.tenant.id,
     ...overrides
   };
 }
@@ -327,5 +328,117 @@ describe("enterprise policy decision", () => {
         ruleIds: "policy_delivery_resource_required"
       }
     });
+  });
+
+  it("rejects malformed policy actions before state access", async () => {
+    const loadState = vi.fn(async () => {
+      throw new Error("policy decision state should not be loaded for malformed input");
+    });
+    const updateState = vi.fn();
+
+    await expect(
+      applyEnterprisePolicyDecision({
+        action: "resource.delete" as never,
+        actor: actor(),
+        context: {
+          entityType: "resource",
+          entityId: "resource_unit"
+        },
+        dependencies: {
+          createAuditLogEntry: (
+            entryActor,
+            action,
+            entityType,
+            entityId,
+            metadata
+          ) => auditEntry({ actor: entryActor, action, entityType, entityId, metadata }),
+          loadState,
+          updateState
+        }
+      })
+    ).rejects.toMatchObject({
+      status: 400,
+      message: expect.stringContaining("Enterprise policy action is invalid")
+    });
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+  });
+
+  it("rejects cross-tenant live state before policy decision writes", async () => {
+    const currentState: EnterpriseStateFile = {
+      schemaVersion: 1,
+      updatedAt: now.toISOString(),
+      snapshot: snapshot({
+        tenant: {
+          ...enterpriseSnapshot.tenant,
+          id: "tenant_other"
+        }
+      }),
+      auditLog: []
+    };
+    const updateState = vi.fn();
+
+    await expect(
+      applyEnterprisePolicyDecision({
+        action: "student.access",
+        actor: actor(),
+        context: {
+          entityType: "student",
+          entityId: "student_unit"
+        },
+        dependencies: {
+          createAuditLogEntry: (
+            entryActor,
+            action,
+            entityType,
+            entityId,
+            metadata
+          ) => auditEntry({ actor: entryActor, action, entityType, entityId, metadata }),
+          loadState: async () => currentState,
+          updateState
+        }
+      })
+    ).rejects.toMatchObject({
+      status: 403,
+      message: "Cross-tenant policy decision state access rejected."
+    });
+    expect(updateState).not.toHaveBeenCalled();
+  });
+
+  it("rejects externally supplied cross-tenant policy decisions before state mutation", async () => {
+    const decision = {
+      ...evaluatePolicyDecision(
+        snapshot(),
+        actor(),
+        "student.access",
+        {
+          entityType: "student",
+          entityId: "student_unit"
+        }
+      ),
+      tenantId: "tenant_other"
+    };
+    const updateState = vi.fn();
+
+    await expect(
+      recordEnterprisePolicyDecision({
+        actor: actor(),
+        decision,
+        dependencies: {
+          createAuditLogEntry: (
+            entryActor,
+            action,
+            entityType,
+            entityId,
+            metadata
+          ) => auditEntry({ actor: entryActor, action, entityType, entityId, metadata }),
+          updateState
+        }
+      })
+    ).rejects.toMatchObject({
+      status: 403,
+      message: "Cross-tenant policy decision write rejected."
+    });
+    expect(updateState).not.toHaveBeenCalled();
   });
 });
