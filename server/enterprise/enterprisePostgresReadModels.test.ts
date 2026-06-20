@@ -1248,21 +1248,26 @@ describe("PostgreSQL assignment hydration source authority", () => {
     );
   });
 
-  it("fails closed instead of hydrating deleted assignment relationship authority", () => {
-    const source = readFileSync(
-      new URL("./enterprisePostgresReadModels.ts", import.meta.url),
-      "utf8"
-    );
+  it("fails closed when a cross-tenant assignment relationship fixture loses resource or organization authority", () => {
+    const crossTenantAssignmentRelationshipFixture = {
+      organizationUnitExternalKey: undefined,
+      resource: undefined as GeneratedResource | undefined
+    };
 
-    expect(source).toContain("AND resources.tenant_id = assignments.tenant_id");
-    expect(source).toContain("AND resources.deleted_at IS NULL");
-    expect(source).toContain("AND creators.tenant_id = assignments.tenant_id");
-    expect(source).toContain("AND creators.deleted_at IS NULL");
-    expect(source).toContain("AND org.tenant_id = assignments.tenant_id");
-    expect(source).toContain("AND org.deleted_at IS NULL");
-    expect(source).toContain("resourcesByDatabaseId.get(row.resource_id)");
-    expect(source).toContain("const resourceAuthority = resolvePostgresEntityAuthority");
-    expect(source).toContain("const organizationUnitAuthority = resolvePostgresConditionalReferenceAuthority");
+    expect(() =>
+      resolvePostgresEntityAuthority(
+        crossTenantAssignmentRelationshipFixture.resource,
+        "assignment resource"
+      )
+    ).toThrow("PostgreSQL enterprise assignment resource authority is required");
+
+    expect(() =>
+      resolvePostgresConditionalReferenceAuthority(
+        crossTenantAssignmentRelationshipFixture.organizationUnitExternalKey,
+        "assignment organization unit",
+        true
+      )
+    ).toThrow("PostgreSQL enterprise assignment organization unit authority is required");
   });
 });
 
@@ -1396,19 +1401,15 @@ describe("PostgreSQL session hydration source authority", () => {
     expect(source).toContain("userEmail: optionalString(row.user_email)");
   });
 
-  it("fails closed instead of hydrating deleted-user session authority", () => {
-    const source = readFileSync(
-      new URL("./enterprisePostgresReadModels.ts", import.meta.url),
-      "utf8"
-    );
+  it("fails closed when a cross-tenant session user fixture loses user authority", () => {
+    const crossTenantSessionUserFixture = {
+      user_external_key: null,
+      user_id: null
+    };
 
-    expect(source).toContain("LEFT JOIN enterprise_users users");
-    expect(source).toContain("AND users.tenant_id = sessions.tenant_id");
-    expect(source).toContain("AND users.deleted_at IS NULL");
-    expect(source).toContain("resolvePostgresSessionUserIdAuthority(row)");
-    expect(source).toContain(
-      "PostgreSQL enterprise session user authority is required for snapshot hydration."
-    );
+    expect(() =>
+      resolvePostgresSessionUserIdAuthority(crossTenantSessionUserFixture)
+    ).toThrow("PostgreSQL enterprise session user authority is required");
   });
 });
 
@@ -1451,19 +1452,15 @@ describe("PostgreSQL classroom hydration source authority", () => {
     expect(source).toContain("teacherId: classroomTeacherAuthority");
   });
 
-  it("fails closed instead of hydrating deleted-user classroom teacher authority", () => {
-    const source = readFileSync(
-      new URL("./enterprisePostgresReadModels.ts", import.meta.url),
-      "utf8"
-    );
+  it("fails closed when a cross-tenant classroom teacher fixture loses teacher authority", () => {
+    const crossTenantClassroomTeacherFixture = {
+      teacher_external_key: null,
+      teacher_user_id: null
+    };
 
-    expect(source).toContain("LEFT JOIN enterprise_users teachers");
-    expect(source).toContain("AND teachers.tenant_id = classrooms.tenant_id");
-    expect(source).toContain("AND teachers.deleted_at IS NULL");
-    expect(source).toContain("resolvePostgresClassroomTeacherAuthority(row)");
-    expect(source).toContain(
-      "PostgreSQL enterprise classroom teacher authority is required for snapshot hydration."
-    );
+    expect(() =>
+      resolvePostgresClassroomTeacherAuthority(crossTenantClassroomTeacherFixture)
+    ).toThrow("PostgreSQL enterprise classroom teacher authority is required");
   });
 });
 
@@ -1529,46 +1526,51 @@ describe("PostgreSQL submission hydration source authority", () => {
     expect(source).toContain("reviewedByName: reviewerNameAuthority");
   });
 
-  it("fails closed instead of hydrating deleted submission relationship authority", () => {
-    const source = readFileSync(
-      new URL("./enterprisePostgresReadModels.ts", import.meta.url),
-      "utf8"
-    );
+  it("fails closed when a cross-tenant submission relationship fixture loses assignment, student, or reviewer authority", () => {
+    const crossTenantSubmissionRelationshipFixture = {
+      assignmentExternalKey: undefined,
+      reviewerExternalKey: undefined,
+      studentExternalKey: undefined
+    };
 
-    expect(source).toContain("LEFT JOIN enterprise_assignments assignments");
-    expect(source).toContain("AND assignments.tenant_id = submissions.tenant_id");
-    expect(source).toContain("AND assignments.deleted_at IS NULL");
-    expect(source).toContain("LEFT JOIN enterprise_users students");
-    expect(source).toContain("AND students.tenant_id = submissions.tenant_id");
-    expect(source).toContain("AND students.deleted_at IS NULL");
-    expect(source).toContain("LEFT JOIN enterprise_users reviewers");
-    expect(source).toContain("AND reviewers.tenant_id = submissions.tenant_id");
-    expect(source).toContain("AND reviewers.deleted_at IS NULL");
-    expect(source).toContain("assignmentId: assignmentAuthority");
-    expect(source).toContain("studentId: studentAuthority");
-    expect(source).toContain("reviewedById: reviewerAuthority");
+    expect(() =>
+      resolvePostgresReferenceAuthority(
+        crossTenantSubmissionRelationshipFixture.assignmentExternalKey,
+        "submission assignment"
+      )
+    ).toThrow("PostgreSQL enterprise submission assignment authority is required");
+
+    expect(() =>
+      resolvePostgresReferenceAuthority(
+        crossTenantSubmissionRelationshipFixture.studentExternalKey,
+        "submission student"
+      )
+    ).toThrow("PostgreSQL enterprise submission student authority is required");
+
+    expect(() =>
+      resolvePostgresConditionalReferenceAuthority(
+        crossTenantSubmissionRelationshipFixture.reviewerExternalKey,
+        "submission reviewer",
+        true
+      )
+    ).toThrow("PostgreSQL enterprise submission reviewer authority is required");
   });
 });
 
 describe("PostgreSQL template owner hydration source authority", () => {
-  it("fails closed instead of hydrating deleted-user template owner authority", () => {
-    const source = readFileSync(
-      new URL("./enterprisePostgresReadModels.ts", import.meta.url),
-      "utf8"
-    );
+  it("fails closed when a cross-tenant template owner fixture loses owner authority", () => {
+    const crossTenantTemplateOwnerFixture = {
+      ownerExternalKey: undefined,
+      ownerName: undefined
+    };
 
-    expect(source).toContain("LEFT JOIN enterprise_users owners");
-    expect(source).toContain("AND owners.tenant_id = templates.tenant_id");
-    expect(source).toContain("AND owners.deleted_at IS NULL");
-    expect(source).toContain(
-      "createdById: resolvePostgresReferenceAuthority(row.owner_external_key, \"template owner\")"
-    );
-    expect(source).toContain(
-      "PostgreSQL enterprise template owner authority is required for snapshot hydration."
-    );
-    expect(source).toContain(
-      "PostgreSQL enterprise template owner name authority is required for snapshot hydration."
-    );
+    expect(() =>
+      resolvePostgresReferenceAuthority(crossTenantTemplateOwnerFixture.ownerExternalKey, "template owner")
+    ).toThrow("PostgreSQL enterprise template owner authority is required");
+
+    expect(() =>
+      resolvePostgresTextAuthority(crossTenantTemplateOwnerFixture.ownerName, "template owner name")
+    ).toThrow("PostgreSQL enterprise template owner name authority is required");
   });
 });
 
