@@ -7249,12 +7249,20 @@ const sourceContracts = [
   },
   {
     file: "server/enterprise/enterpriseTenantExportPolicyMutation.ts",
-    title: "Tenant export policy workflow uses validated tenant-settings request input",
+    title: "Tenant export policy workflow uses validated tenant-settings actor/request input and tenant authority",
     checks: [
       {
         name: "tenant-export-policy-validation-before-state-access",
         tokens: [
           "const request = validateUpdateTenantExportPolicyInput(input.request);",
+          "const actor = validateTenantExportPolicyMutationActor(input.actor);",
+          "function validateTenantExportPolicyMutationActor",
+          "Enterprise tenant export policy actor is invalid",
+          "function assertTenantExportPolicySnapshotTenantScoped",
+          "Tenant export policy base snapshot",
+          "Tenant export policy baseline snapshot",
+          "Tenant export policy live snapshot",
+          "Persisted tenant export policy snapshot",
           "loadState: () => Promise<EnterpriseStateFile>;",
           "persistTenantExportPolicyUpdateToPostgres",
           "function shouldUsePostgresAuthoritativeTenantExportPolicyPersistence",
@@ -7264,11 +7272,12 @@ const sourceContracts = [
           "const usePostgresAuthoritativePersistence =",
           ": await input.dependencies.loadState();",
           "await input.dependencies.persistTenantExportPolicyUpdateToPostgres!",
-          "input.dependencies.assertTenantScoped(input.actor, baselineSnapshot.tenant.id);",
+          "assertTenantExportPolicySnapshotTenantScoped({",
+          "input.dependencies.assertTenantScoped(actor, baselineSnapshot.tenant.id);",
           "const exportPolicy = normalizeExportPolicy({",
           "...request,",
           "const state = await input.dependencies.updateState((stateToUpdate) =>",
-          "input.dependencies.assertTenantScoped(input.actor, liveSnapshot.tenant.id);"
+          "input.dependencies.assertTenantScoped(actor, liveSnapshot.tenant.id);"
         ]
       }
     ]
@@ -7432,15 +7441,18 @@ const sourceContracts = [
         name: "tenant-export-policy-validation-tests",
         tokens: [
           "rejects malformed export policy input before mutation state access",
+          "rejects malformed tenant export policy actors before state access",
           "persists production tenant export policy through PostgreSQL authority without file mutation",
           "requires a PostgreSQL-backed base snapshot for production tenant export policy updates",
           "Production tenant export policy update must not load JSON state.",
           "Production tenant export policy update must not update JSON state.",
           "PostgreSQL-authoritative tenant export policy update requires a PostgreSQL-backed base snapshot.",
           "persistTenantExportPolicyUpdateToPostgres",
+          "Enterprise tenant export policy actor is invalid",
           "expect(assertTenantScoped).not.toHaveBeenCalled()",
           "expect(loadState).not.toHaveBeenCalled()",
           "updateState should not run for invalid export policy input",
+          "updateState should not run for invalid export policy actor",
           "expect(updateState).not.toHaveBeenCalled()",
           "expect(createAudit).not.toHaveBeenCalled()"
         ]
@@ -7449,13 +7461,14 @@ const sourceContracts = [
         name: "tenant-export-policy-tenant-authorization-tests",
         tokens: [
           "rejects cross-tenant tenant export policy base snapshots before state access",
-          "cross-tenant export policy baseline rejected",
-          "expect(assertTenantScoped).toHaveBeenCalledWith(actor, \"tenant_escape\")",
+          "Tenant export policy base snapshot is not scoped to the acting tenant.",
           "expect(loadState).not.toHaveBeenCalled()",
           "expect(updateState).not.toHaveBeenCalled()",
+          "rejects cross-tenant persisted production tenant export policy snapshots",
+          "Persisted tenant export policy snapshot is not scoped to the acting tenant.",
           "rejects cross-tenant tenant export policy live state before audit or persistence",
-          "cross-tenant export policy live state rejected",
-          "expect(assertTenantScoped).toHaveBeenNthCalledWith(2, actor, \"tenant_escape\")",
+          "Tenant export policy live snapshot is not scoped to the acting tenant.",
+          "expect(assertTenantScoped).toHaveBeenCalledTimes(1)",
           "expect(createAudit).not.toHaveBeenCalled()",
           "expect(liveState.auditLog).toEqual([])"
         ]

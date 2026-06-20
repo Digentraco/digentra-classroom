@@ -12,10 +12,12 @@ import {
   shouldUsePostgresEnterpriseState
 } from "./enterpriseRuntimeBackend";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
+import { validateTenantAdminActor } from "./enterpriseTenantAdminValidation";
 import { validateUpdateTenantExportPolicyInput } from "./enterpriseTenantSettingsValidation";
 
 export interface TenantExportPolicyMutationActor {
   id: string;
+  name: string;
   tenantId: string;
 }
 
@@ -72,6 +74,35 @@ function assertTenantExportPolicyPersistenceAuthority(input: {
   return true;
 }
 
+function validateTenantExportPolicyMutationActor<
+  Actor extends TenantExportPolicyMutationActor
+>(actor: Actor): Actor {
+  const validatedActor = validateTenantAdminActor(
+    actor,
+    "Enterprise tenant export policy actor is invalid"
+  );
+
+  return {
+    ...actor,
+    id: validatedActor.id,
+    name: validatedActor.name,
+    tenantId: validatedActor.tenantId
+  };
+}
+
+function assertTenantExportPolicySnapshotTenantScoped(input: {
+  actor: TenantExportPolicyMutationActor;
+  label: string;
+  snapshot: EnterpriseSnapshot;
+}): void {
+  if (input.snapshot.tenant.id !== input.actor.tenantId) {
+    throw new EnterpriseRepositoryError(
+      403,
+      `${input.label} is not scoped to the acting tenant.`
+    );
+  }
+}
+
 export function normalizeExportPolicy(
   policy: Partial<TenantExportPolicy> | undefined
 ): TenantExportPolicy {
@@ -115,8 +146,14 @@ export async function runTenantExportPolicyUpdateWorkflow<
   request: UpdateTenantExportPolicyInput;
 }): Promise<EnterpriseSnapshot> {
   const request = validateUpdateTenantExportPolicyInput(input.request);
+  const actor = validateTenantExportPolicyMutationActor(input.actor);
   if (input.baseSnapshot) {
-    input.dependencies.assertTenantScoped(input.actor, input.baseSnapshot.tenant.id);
+    assertTenantExportPolicySnapshotTenantScoped({
+      actor,
+      label: "Tenant export policy base snapshot",
+      snapshot: input.baseSnapshot
+    });
+    input.dependencies.assertTenantScoped(actor, input.baseSnapshot.tenant.id);
   }
   const usePostgresAuthoritativePersistence =
     assertTenantExportPolicyPersistenceAuthority({
@@ -128,7 +165,12 @@ export async function runTenantExportPolicyUpdateWorkflow<
     ? undefined
     : await input.dependencies.loadState();
   const baselineSnapshot = input.baseSnapshot ?? currentState!.snapshot;
-  input.dependencies.assertTenantScoped(input.actor, baselineSnapshot.tenant.id);
+  assertTenantExportPolicySnapshotTenantScoped({
+    actor,
+    label: "Tenant export policy baseline snapshot",
+    snapshot: baselineSnapshot
+  });
+  input.dependencies.assertTenantScoped(actor, baselineSnapshot.tenant.id);
 
   const exportPolicy = normalizeExportPolicy({
     ...request,
@@ -139,13 +181,18 @@ export async function runTenantExportPolicyUpdateWorkflow<
       ...baselineSnapshot,
       exportPolicy
     };
-    input.dependencies.assertTenantScoped(input.actor, snapshot.tenant.id);
+    assertTenantExportPolicySnapshotTenantScoped({
+      actor,
+      label: "Tenant export policy persistence snapshot",
+      snapshot
+    });
+    input.dependencies.assertTenantScoped(actor, snapshot.tenant.id);
 
     const persistedSnapshot =
       await input.dependencies.persistTenantExportPolicyUpdateToPostgres!({
         auditLog: [
           input.dependencies.createAuditLogEntry(
-            input.actor,
+            actor,
             "export.policy.updated",
             "export_policy",
             "tenant-export-policy",
@@ -154,7 +201,12 @@ export async function runTenantExportPolicyUpdateWorkflow<
         ],
         snapshot
       });
-    input.dependencies.assertTenantScoped(input.actor, persistedSnapshot.tenant.id);
+    assertTenantExportPolicySnapshotTenantScoped({
+      actor,
+      label: "Persisted tenant export policy snapshot",
+      snapshot: persistedSnapshot
+    });
+    input.dependencies.assertTenantScoped(actor, persistedSnapshot.tenant.id);
 
     return persistedSnapshot;
   }
@@ -167,7 +219,12 @@ export async function runTenantExportPolicyUpdateWorkflow<
           tenant: input.baseSnapshot.tenant
         }
       : stateToUpdate.snapshot;
-    input.dependencies.assertTenantScoped(input.actor, liveSnapshot.tenant.id);
+    assertTenantExportPolicySnapshotTenantScoped({
+      actor,
+      label: "Tenant export policy live snapshot",
+      snapshot: liveSnapshot
+    });
+    input.dependencies.assertTenantScoped(actor, liveSnapshot.tenant.id);
 
     return {
       ...stateToUpdate,
@@ -177,7 +234,7 @@ export async function runTenantExportPolicyUpdateWorkflow<
       },
       auditLog: [
         input.dependencies.createAuditLogEntry(
-          input.actor,
+          actor,
           "export.policy.updated",
           "export_policy",
           "tenant-export-policy",
