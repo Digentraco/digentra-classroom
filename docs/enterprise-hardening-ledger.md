@@ -130,9 +130,31 @@ context compaction.
 | M47 | Closed | Launch work-order updates could trust malformed actors or cross-tenant snapshots before audit writes | Launch work-order updates now validate actor id/name/tenant context before state access, reject cross-tenant base/baseline snapshots before work-order lookup or persistence work, reject cross-tenant live snapshots before launch audit or policy-remediation mutation, and reject cross-tenant persisted PostgreSQL snapshots before returning success. Focused negative tests plus object-authorization and database-completion gates pin the launch work-order actor and tenant-authority invariant. |
 | M48 | Closed | Enterprise incident mutations could trust malformed actors or cross-tenant snapshots before audit writes | Enterprise incident creation and update now validate actor id/name/tenant context before state access, reject cross-tenant base/baseline snapshots before owner lookup or persistence work, reject cross-tenant live snapshots before incident audit mutation, re-read live incidents before update audit creation, and reject cross-tenant persisted PostgreSQL snapshots or returned incident/work-order records before success. Focused negative tests plus object-authorization and database-completion gates pin the incident actor, snapshot, and returned-record tenant-authority invariant. |
 | M49 | Closed | Organization unit mutations could trust malformed actors or cross-tenant snapshots before audit writes | Organization unit creation and update now validate actor id/name/tenant context before state access, reject cross-tenant base/baseline snapshots before unit normalization, capacity checks, or persistence work, reject cross-tenant live snapshots before organization-unit audit mutation, and reject cross-tenant persisted PostgreSQL snapshots or returned organization-unit records before success. Focused negative tests plus object-authorization and database-completion gates pin the tenant-admin actor, snapshot, and returned-record tenant-authority invariant. |
+| M50 | Closed | Session revocation could trust malformed actors or cross-tenant persisted session evidence | Enterprise session revocation now validates actor id/name/tenant context before state access, rejects cross-tenant base/baseline/live/final/persisted snapshots before session lookup, audit persistence, or success returns, and rejects cross-tenant baseline/live/persisted/final session records before revocation evidence can be accepted. Focused negative tests plus object-authorization and database-completion gates pin the session revocation actor, snapshot, and returned-record tenant-authority invariant. |
 
 ## Work Log
 
+- 2026-06-21: Hardened enterprise session revocation tenant authority. The
+  workflow now validates the revocation actor before state access, uses
+  domain-labelled tenant checks for base, baseline, live, next, final, and
+  persisted snapshots, and rejects baseline/live/persisted/final session record
+  tenant drift before audit or success evidence can be returned. The
+  database-completion and object-authorization gates now require the actor
+  validator, snapshot/record helper labels, and the new negative tests. Focused
+  verification:
+  `npm exec vitest run server/enterprise/enterpriseSessionRevocation.test.ts -- --reporter=dot`
+  (1 passed file, 14 passed tests);
+  `npm exec vitest run server/enterprise/enterpriseDemoSession.test.ts server/enterprise/enterpriseSessionRevocation.test.ts server/enterprise/enterpriseSsoSessionPipeline.test.ts -- --reporter=dot`
+  (3 passed files, 48 passed tests). Broader verification: `npm run typecheck`;
+  `npm run lint`; `npm run test:unit -- --reporter=dot` (332 passed files,
+  1994 passed tests); `npm run verify:enterprise-database-completion` (772
+  passed, 0 failed); `npm run verify:enterprise-object-auth` (54 passed, 0
+  failed); `npm run verify:enterprise-security-baseline` (96 passed, 0 failed);
+  `npm run verify:enterprise-continuity-ledger` (6 passed, 0 failed);
+  `npm run smoke:enterprise` (45 passed, 0 failed); `npm run verify:enterprise`
+  (48 passed, 2 expected live-Postgres/promotion-evidence skips, 0 required
+  failures); `npm audit --audit-level=moderate` (0 vulnerabilities);
+  `git diff --check`.
 - 2026-06-21: Hardened organization unit creation/update tenant authority.
   The workflow now validates tenant-admin actor id/name/tenant context before
   state access, rejects cross-tenant base/baseline/live/final/persisted

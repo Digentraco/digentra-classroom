@@ -64,6 +64,7 @@ function snapshotWithTenant(
 function actor(): EnterpriseSessionRevocationActor {
   return {
     id: "admin_unit",
+    name: "Admin Unit",
     tenantId: "tenant_unit"
   };
 }
@@ -292,6 +293,39 @@ describe("enterprise session revocation", () => {
     expect(createAuditLogEntry).not.toHaveBeenCalled();
   });
 
+  it("rejects malformed session revocation actors before state access", async () => {
+    const scopedAssertion = vi.fn(assertTenantScoped);
+    const createAuditLogEntry = vi.fn(auditEntry);
+    const loadState = vi.fn(async () => {
+      throw new Error("loadState should not run for invalid session revocation actor.");
+    });
+    const updateState = vi.fn();
+
+    await expect(
+      runEnterpriseSessionRevocationWorkflow({
+        actor: {
+          ...actor(),
+          name: "Admin\u0000Unit"
+        },
+        dependencies: {
+          assertTenantScoped: scopedAssertion,
+          createAuditLogEntry,
+          loadState,
+          updateState
+        },
+        sessionId: "session_unit"
+      })
+    ).rejects.toMatchObject({
+      status: 400,
+      message: expect.stringContaining("Enterprise session revocation actor is invalid")
+    });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(scopedAssertion).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
+  });
+
   it("persists production session revocation through PostgreSQL authority without file mutation", async () => {
     vi.stubEnv("APP_ENV", "production");
     vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
@@ -348,6 +382,92 @@ describe("enterprise session revocation", () => {
     expect(updateState).not.toHaveBeenCalled();
   });
 
+  it("rejects cross-tenant persisted production session revocation snapshots", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const baseSnapshot = snapshot();
+    const loadState = vi.fn(async () => {
+      throw new Error("Production session revocation must not load JSON state.");
+    });
+    const updateState = vi.fn(async () => {
+      throw new Error("Production session revocation must not update JSON state.");
+    });
+    const createAuditLogEntry = vi.fn(auditEntry);
+    const persistEnterpriseSessionRevocationToPostgres = vi.fn(
+      async ({ snapshot: persistedSnapshot }) =>
+        snapshotWithTenant(persistedSnapshot, "tenant_escape")
+    );
+
+    await expect(
+      runEnterpriseSessionRevocationWorkflow({
+        actor: actor(),
+        baseSnapshot,
+        dependencies: {
+          assertTenantScoped,
+          createAuditLogEntry,
+          loadState,
+          persistEnterpriseSessionRevocationToPostgres,
+          updateState
+        },
+        sessionId: "session_unit"
+      })
+    ).rejects.toMatchObject({
+      status: 403,
+      message: "Persisted session revocation snapshot is not scoped to the acting tenant."
+    });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).toHaveBeenCalledTimes(1);
+    expect(persistEnterpriseSessionRevocationToPostgres).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects cross-tenant persisted production session revocation records", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const baseSnapshot = snapshot();
+    const loadState = vi.fn(async () => {
+      throw new Error("Production session revocation must not load JSON state.");
+    });
+    const updateState = vi.fn(async () => {
+      throw new Error("Production session revocation must not update JSON state.");
+    });
+    const createAuditLogEntry = vi.fn(auditEntry);
+    const persistEnterpriseSessionRevocationToPostgres = vi.fn(
+      async ({ snapshot: persistedSnapshot }: { snapshot: EnterpriseSnapshot }) => ({
+        ...persistedSnapshot,
+        sessions: persistedSnapshot.sessions.map((item) =>
+          item.id === "session_unit" ? { ...item, tenantId: "tenant_escape" } : item
+        )
+      })
+    );
+
+    await expect(
+      runEnterpriseSessionRevocationWorkflow({
+        actor: actor(),
+        baseSnapshot,
+        dependencies: {
+          assertTenantScoped,
+          createAuditLogEntry,
+          loadState,
+          persistEnterpriseSessionRevocationToPostgres,
+          updateState
+        },
+        sessionId: "session_unit"
+      })
+    ).rejects.toMatchObject({
+      status: 403,
+      message: "Persisted session revocation record is not scoped to the acting tenant."
+    });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).toHaveBeenCalledTimes(1);
+    expect(persistEnterpriseSessionRevocationToPostgres).toHaveBeenCalledTimes(1);
+  });
+
   it("requires a PostgreSQL-backed base snapshot for production session revocation", async () => {
     vi.stubEnv("APP_ENV", "production");
     vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
@@ -398,10 +518,14 @@ describe("enterprise session revocation", () => {
         },
         sessionId: "session_unit"
       })
-    ).rejects.toThrow("Tenant mismatch");
+    ).rejects.toMatchObject({
+      status: 403,
+      message: "Session revocation base snapshot is not scoped to the acting tenant."
+    });
 
     expect(loadState).not.toHaveBeenCalled();
     expect(updateState).not.toHaveBeenCalled();
+    expect(scopedAssertion).not.toHaveBeenCalled();
     expect(createAuditLogEntry).not.toHaveBeenCalled();
   });
 
@@ -427,9 +551,13 @@ describe("enterprise session revocation", () => {
         },
         sessionId: "session_unit"
       })
-    ).rejects.toThrow("Tenant mismatch");
+    ).rejects.toMatchObject({
+      status: 403,
+      message: "Session revocation baseline snapshot is not scoped to the acting tenant."
+    });
 
     expect(updateState).not.toHaveBeenCalled();
+    expect(scopedAssertion).not.toHaveBeenCalled();
     expect(createAuditLogEntry).not.toHaveBeenCalled();
   });
 
@@ -464,9 +592,13 @@ describe("enterprise session revocation", () => {
         },
         sessionId: "session_unit"
       })
-    ).rejects.toThrow("Tenant mismatch");
+    ).rejects.toMatchObject({
+      status: 403,
+      message: "Session revocation live snapshot is not scoped to the acting tenant."
+    });
 
     expect(state.auditLog).toHaveLength(0);
+    expect(scopedAssertion).toHaveBeenCalledTimes(2);
     expect(createAuditLogEntry).not.toHaveBeenCalled();
   });
 
@@ -498,7 +630,10 @@ describe("enterprise session revocation", () => {
         },
         sessionId: "session_unit"
       })
-    ).rejects.toThrow("Tenant mismatch");
+    ).rejects.toMatchObject({
+      status: 403,
+      message: "Session revocation final snapshot is not scoped to the acting tenant."
+    });
 
     expect(createAuditLogEntry).toHaveBeenCalledTimes(1);
   });

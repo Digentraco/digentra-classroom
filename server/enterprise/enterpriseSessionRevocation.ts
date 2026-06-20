@@ -11,9 +11,11 @@ import {
   shouldUsePostgresEnterpriseState
 } from "./enterpriseRuntimeBackend";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
+import { validateTenantAdminActor } from "./enterpriseTenantAdminValidation";
 
 export interface EnterpriseSessionRevocationActor {
   id: string;
+  name: string;
   tenantId: string;
 }
 
@@ -61,17 +63,47 @@ function assertEnterpriseSessionRevocable(session: EnterpriseSession): void {
   }
 }
 
-function assertEnterpriseSessionRevocationSnapshotTenantScoped<
+function validateEnterpriseSessionRevocationActor<
   Actor extends EnterpriseSessionRevocationActor
->(
-  dependencies: Pick<
-    EnterpriseSessionRevocationWorkflowDependencies<Actor>,
-    "assertTenantScoped"
-  >,
-  actor: Actor,
-  snapshot: EnterpriseSnapshot
-): void {
-  dependencies.assertTenantScoped(actor, snapshot.tenant.id);
+>(actor: Actor): Actor {
+  const validatedActor = validateTenantAdminActor(
+    actor,
+    "Enterprise session revocation actor is invalid"
+  );
+
+  return {
+    ...actor,
+    id: validatedActor.id,
+    name: validatedActor.name,
+    tenantId: validatedActor.tenantId
+  };
+}
+
+function assertEnterpriseSessionRevocationSnapshotTenantScoped(input: {
+  actor: EnterpriseSessionRevocationActor;
+  label: string;
+  snapshot: EnterpriseSnapshot;
+}): void {
+  if (input.snapshot.tenant.id !== input.actor.tenantId) {
+    throw new EnterpriseRepositoryError(
+      403,
+      `${input.label} is not scoped to the acting tenant.`
+    );
+  }
+}
+
+function assertEnterpriseSessionRevocationRecordTenantScoped(input: {
+  actor: EnterpriseSessionRevocationActor;
+  label: string;
+  session: EnterpriseSession;
+  tenantId: string;
+}): void {
+  if ((input.session.tenantId ?? input.tenantId) !== input.actor.tenantId) {
+    throw new EnterpriseRepositoryError(
+      403,
+      `${input.label} is not scoped to the acting tenant.`
+    );
+  }
 }
 
 function shouldUsePostgresAuthoritativeSessionRevocationPersistence(): boolean {
@@ -172,13 +204,14 @@ export async function runEnterpriseSessionRevocationWorkflow<
   sessionId: string;
 }): Promise<EnterpriseSnapshot> {
   const sessionId = validateEnterpriseSessionId(input.sessionId);
+  const actor = validateEnterpriseSessionRevocationActor(input.actor);
 
   if (input.baseSnapshot) {
-    assertEnterpriseSessionRevocationSnapshotTenantScoped(
-      input.dependencies,
-      input.actor,
-      input.baseSnapshot
-    );
+    assertEnterpriseSessionRevocationSnapshotTenantScoped({
+      actor,
+      label: "Session revocation base snapshot",
+      snapshot: input.baseSnapshot
+    });
   }
 
   const usePostgresAuthoritativePersistence =
@@ -191,31 +224,44 @@ export async function runEnterpriseSessionRevocationWorkflow<
     ? undefined
     : await input.dependencies.loadState();
   const baselineSnapshot = input.baseSnapshot ?? currentState!.snapshot;
-  assertEnterpriseSessionRevocationSnapshotTenantScoped(
-    input.dependencies,
-    input.actor,
-    baselineSnapshot
-  );
+  assertEnterpriseSessionRevocationSnapshotTenantScoped({
+    actor,
+    label: "Session revocation baseline snapshot",
+    snapshot: baselineSnapshot
+  });
+  input.dependencies.assertTenantScoped(actor, baselineSnapshot.tenant.id);
 
   const session = findEnterpriseSessionOrThrow(baselineSnapshot, sessionId);
 
-  input.dependencies.assertTenantScoped(input.actor, session.tenantId);
+  assertEnterpriseSessionRevocationRecordTenantScoped({
+    actor,
+    label: "Session revocation baseline session",
+    session,
+    tenantId: baselineSnapshot.tenant.id
+  });
+  input.dependencies.assertTenantScoped(actor, session.tenantId);
   assertEnterpriseSessionRevocable(session);
 
   if (usePostgresAuthoritativePersistence) {
     const artifacts = buildEnterpriseSessionRevocationArtifacts({
-      actor: input.actor,
+      actor,
       dependencies: input.dependencies,
       session,
       sessionId,
       snapshot: baselineSnapshot
     });
 
-    assertEnterpriseSessionRevocationSnapshotTenantScoped(
-      input.dependencies,
-      input.actor,
-      artifacts.snapshot
-    );
+    assertEnterpriseSessionRevocationSnapshotTenantScoped({
+      actor,
+      label: "Session revocation persistence snapshot",
+      snapshot: artifacts.snapshot
+    });
+    assertEnterpriseSessionRevocationRecordTenantScoped({
+      actor,
+      label: "Session revocation persistence session",
+      session: findEnterpriseSessionOrThrow(artifacts.snapshot, sessionId),
+      tenantId: artifacts.snapshot.tenant.id
+    });
 
     const persistedSnapshot =
       await input.dependencies.persistEnterpriseSessionRevocationToPostgres!({
@@ -223,11 +269,18 @@ export async function runEnterpriseSessionRevocationWorkflow<
         snapshot: artifacts.snapshot
       });
 
-    assertEnterpriseSessionRevocationSnapshotTenantScoped(
-      input.dependencies,
-      input.actor,
-      persistedSnapshot
-    );
+    assertEnterpriseSessionRevocationSnapshotTenantScoped({
+      actor,
+      label: "Persisted session revocation snapshot",
+      snapshot: persistedSnapshot
+    });
+    assertEnterpriseSessionRevocationRecordTenantScoped({
+      actor,
+      label: "Persisted session revocation record",
+      session: findEnterpriseSessionOrThrow(persistedSnapshot, sessionId),
+      tenantId: persistedSnapshot.tenant.id
+    });
+    input.dependencies.assertTenantScoped(actor, persistedSnapshot.tenant.id);
 
     return persistedSnapshot;
   }
@@ -239,22 +292,29 @@ export async function runEnterpriseSessionRevocationWorkflow<
           sessions: input.baseSnapshot.sessions
         }
       : stateToUpdate.snapshot;
-    assertEnterpriseSessionRevocationSnapshotTenantScoped(
-      input.dependencies,
-      input.actor,
-      liveSnapshot
-    );
+    assertEnterpriseSessionRevocationSnapshotTenantScoped({
+      actor,
+      label: "Session revocation live snapshot",
+      snapshot: liveSnapshot
+    });
+    input.dependencies.assertTenantScoped(actor, liveSnapshot.tenant.id);
 
     const liveSession = findEnterpriseSessionOrThrow(
       liveSnapshot,
       sessionId
     );
 
-    input.dependencies.assertTenantScoped(input.actor, liveSession.tenantId);
+    assertEnterpriseSessionRevocationRecordTenantScoped({
+      actor,
+      label: "Session revocation live session",
+      session: liveSession,
+      tenantId: liveSnapshot.tenant.id
+    });
+    input.dependencies.assertTenantScoped(actor, liveSession.tenantId);
     assertEnterpriseSessionRevocable(liveSession);
 
     const artifacts = buildEnterpriseSessionRevocationArtifacts({
-      actor: input.actor,
+      actor,
       dependencies: input.dependencies,
       session: liveSession,
       sessionId,
@@ -270,20 +330,33 @@ export async function runEnterpriseSessionRevocationWorkflow<
       ]
     };
 
-    assertEnterpriseSessionRevocationSnapshotTenantScoped(
-      input.dependencies,
-      input.actor,
-      nextState.snapshot
-    );
+    assertEnterpriseSessionRevocationSnapshotTenantScoped({
+      actor,
+      label: "Session revocation next snapshot",
+      snapshot: nextState.snapshot
+    });
+    assertEnterpriseSessionRevocationRecordTenantScoped({
+      actor,
+      label: "Session revocation next record",
+      session: findEnterpriseSessionOrThrow(nextState.snapshot, sessionId),
+      tenantId: nextState.snapshot.tenant.id
+    });
 
     return nextState;
   });
 
-  assertEnterpriseSessionRevocationSnapshotTenantScoped(
-    input.dependencies,
-    input.actor,
-    state.snapshot
-  );
+  assertEnterpriseSessionRevocationSnapshotTenantScoped({
+    actor,
+    label: "Session revocation final snapshot",
+    snapshot: state.snapshot
+  });
+  assertEnterpriseSessionRevocationRecordTenantScoped({
+    actor,
+    label: "Session revocation final record",
+    session: findEnterpriseSessionOrThrow(state.snapshot, sessionId),
+    tenantId: state.snapshot.tenant.id
+  });
+  input.dependencies.assertTenantScoped(actor, state.snapshot.tenant.id);
 
   return state.snapshot;
 }
