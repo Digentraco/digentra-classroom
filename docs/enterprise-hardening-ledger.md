@@ -124,6 +124,7 @@ context compaction.
 | M41 | Closed | Tenant plan updates could trust malformed actors or cross-tenant snapshots before billing audit writes | Tenant plan updates now validate actor id/name/tenant context before state access, reject cross-tenant base/baseline snapshots before plan-capacity checks or billing persistence work, reject cross-tenant live snapshots before audit mutation or plan-limit event writes, and reject cross-tenant persisted PostgreSQL snapshots before returning success. Focused negative tests and the database-completion gate pin the tenant plan actor and tenant-authority invariant. |
 | M42 | Closed | Workspace settings updates could trust malformed actors or cross-tenant snapshots before audit writes | Workspace mode and school branding updates now validate actor id/name/tenant context before state access, reject cross-tenant base/baseline snapshots before workspace or branding persistence work, reject cross-tenant live snapshots before audit mutation, and reject cross-tenant persisted PostgreSQL snapshots before returning success. Focused negative tests and the database-completion gate pin the workspace settings actor and tenant-authority invariant. |
 | M43 | Closed | Launch operations policy updates could trust malformed actors or cross-tenant snapshots before audit writes | Launch operations policy updates now validate actor id/name/tenant context before state access, reject cross-tenant base/baseline snapshots before policy persistence work, reject cross-tenant live snapshots before audit mutation, and reject cross-tenant persisted PostgreSQL snapshots before returning success. Focused negative tests and the database-completion gate pin the launch operations policy actor and tenant-authority invariant. |
+| M44 | Closed | Compliance policy rule updates could trust malformed actors or cross-tenant snapshots before audit writes | Compliance policy rule updates now validate actor id/name/tenant context before state access, reject cross-tenant base/baseline snapshots before rule lookup or persistence work, reject cross-tenant live snapshots before audit mutation, and reject cross-tenant persisted PostgreSQL snapshots before returning success. Focused negative tests plus object-authorization and database-completion gates pin the compliance policy actor and tenant-authority invariant. |
 
 ## Work Log
 
@@ -5228,3 +5229,34 @@ context compaction.
   approved without live PostgreSQL/restore/UI evidence; `npm run typecheck`;
   `npm run lint`; `npm audit --audit-level=high` found 0 vulnerabilities; and
   `git diff --check` passed.
+
+- 2026-06-20: Extended H2 fail-closed validation into compliance policy rule
+  update actor and tenant authority. `runCompliancePolicyRuleUpdateWorkflow`
+  now validates the actor before state access, rejects cross-tenant base and
+  baseline snapshots before rule lookup or persistence work, rejects
+  cross-tenant live snapshots before policy audit mutation, and rejects
+  cross-tenant persisted PostgreSQL snapshots before returning success.
+  Negative coverage proves malformed compliance policy actors fail before
+  `loadState`, cross-tenant base snapshots fail before state access,
+  cross-tenant live snapshots fail before audit persistence, and cross-tenant
+  production persistence results fail after the adapter returns. Object
+  authorization and database completion gates pin the compliance policy actor,
+  snapshot tenant authority, persisted snapshot rejection, and regression tests.
+  Verification: `npm exec -- vitest run
+  server/enterprise/enterpriseCompliancePolicyMutation.test.ts --reporter=dot`
+  passed 11/11; `npm exec -- vitest run
+  server/enterprise/enterpriseCompliancePolicyMutation.test.ts
+  server/enterprise/enterpriseLaunchOperations.test.ts
+  server/enterprise/enterpriseWorkspaceSettingsMutation.test.ts
+  server/enterprise/enterpriseTenantPlanMutation.test.ts
+  server/enterprise/enterpriseTenantSecurityPolicyMutation.test.ts
+  server/enterprise/enterpriseTenantExportPolicyMutation.test.ts --reporter=dot`
+  passed 6 files and 89 tests; `npm run verify:enterprise-object-auth`
+  passed 44/44; `npm run verify:enterprise-database-completion` passed 771/771;
+  `npm run test:unit -- --reporter=dot` passed 332 files and 1956 tests;
+  `npm run verify:enterprise-security-baseline` passed 96/96; `npm run
+  smoke:enterprise` passed 45/45; `npm run verify:enterprise` exited 0 with
+  48/50 production-readiness gates passed, 0 required failures, and database
+  promotion correctly not approved without live PostgreSQL/restore/UI evidence;
+  `npm run typecheck`; `npm run lint`; `npm audit --audit-level=high` found 0
+  vulnerabilities; and `git diff --check` passed.

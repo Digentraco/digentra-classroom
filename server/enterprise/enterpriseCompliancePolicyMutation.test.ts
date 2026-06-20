@@ -458,6 +458,154 @@ describe("enterprise compliance policy mutation", () => {
     expect(createAuditLogEntry).not.toHaveBeenCalled();
   });
 
+  it("rejects malformed compliance policy actors before state access", async () => {
+    const stateRef = {
+      state: stateFile()
+    };
+    const loadState = vi.fn(async () => {
+      throw new Error("loadState should not run for invalid compliance policy actor.");
+    });
+    const updateState = vi.fn(async () => {
+      throw new Error("updateState should not run for invalid compliance policy actor.");
+    });
+    const createAuditLogEntry = vi.fn(() => {
+      throw new Error("createAuditLogEntry should not run for invalid compliance policy actor.");
+    });
+
+    await expect(
+      runCompliancePolicyRuleUpdateWorkflow({
+        actor: {
+          id: "../admin_unit",
+          name: "",
+          tenantId: "tenant_unit"
+        } as CompliancePolicyMutationActor,
+        dependencies: dependencies(stateRef, {
+          createAuditLogEntry,
+          loadState,
+          updateState
+        }),
+        request: {
+          id: "policy_rule_unit",
+          effect: "block",
+          severity: "critical",
+          status: "enabled"
+        }
+      })
+    ).rejects.toMatchObject({
+      message: expect.stringContaining("Enterprise compliance policy rule actor is invalid"),
+      status: 400
+    });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
+  });
+
+  it("rejects cross-tenant compliance policy rule base snapshots before state access", async () => {
+    const stateRef = {
+      state: stateFile()
+    };
+    const baseSnapshot = stateFile({
+      tenant: {
+        ...stateRef.state.snapshot.tenant,
+        id: "tenant_escape"
+      }
+    }).snapshot;
+    const assertTenantScoped = vi.fn();
+    const loadState = vi.fn(async () => {
+      throw new Error("loadState should not run for cross-tenant compliance policy base.");
+    });
+    const updateState = vi.fn(async () => {
+      throw new Error("updateState should not run for cross-tenant compliance policy base.");
+    });
+    const createAuditLogEntry = vi.fn(() => {
+      throw new Error("createAuditLogEntry should not run for cross-tenant compliance policy base.");
+    });
+
+    await expect(
+      runCompliancePolicyRuleUpdateWorkflow({
+        actor: actor(),
+        baseSnapshot,
+        dependencies: dependencies(stateRef, {
+          assertTenantScoped,
+          createAuditLogEntry,
+          loadState,
+          updateState
+        }),
+        request: {
+          id: "policy_rule_unit",
+          effect: "block",
+          severity: "critical",
+          status: "enabled"
+        }
+      })
+    ).rejects.toMatchObject({
+      message: "Compliance policy rule base snapshot is not scoped to the acting tenant.",
+      status: 403
+    });
+
+    expect(assertTenantScoped).not.toHaveBeenCalled();
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
+  });
+
+  it("rejects cross-tenant persisted production compliance policy rule snapshots", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const stateRef = {
+      state: stateFile()
+    };
+    const baseSnapshot = stateFile({
+      compliancePolicies: [
+        policyRule({
+          version: 7
+        })
+      ]
+    }).snapshot;
+    const loadState = vi.fn(async () => {
+      throw new Error("production compliance policy update must not load JSON state");
+    });
+    const updateState = vi.fn(async () => {
+      throw new Error("production compliance policy update must not write JSON state");
+    });
+    const persistCompliancePolicyRuleUpdateToPostgres = vi.fn(
+      async ({ snapshot }: { auditLog: AuditLogEntry[]; snapshot: EnterpriseSnapshot }) => ({
+        ...snapshot,
+        tenant: {
+          ...snapshot.tenant,
+          id: "tenant_escape"
+        }
+      })
+    );
+
+    await expect(
+      runCompliancePolicyRuleUpdateWorkflow({
+        actor: actor(),
+        baseSnapshot,
+        dependencies: dependencies(stateRef, {
+          loadState,
+          persistCompliancePolicyRuleUpdateToPostgres,
+          updateState
+        }),
+        request: {
+          id: "policy_rule_unit",
+          effect: "block",
+          severity: "critical",
+          status: "enabled"
+        }
+      })
+    ).rejects.toMatchObject({
+      message: "Persisted compliance policy rule snapshot is not scoped to the acting tenant.",
+      status: 403
+    });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(persistCompliancePolicyRuleUpdateToPostgres).toHaveBeenCalledTimes(1);
+  });
+
   it("rechecks live organization unit scope before writing policy audit", async () => {
     const stateRef = {
       state: stateFile()
@@ -503,6 +651,48 @@ describe("enterprise compliance policy mutation", () => {
         }
       })
     ).rejects.toThrow("One or more organization units were not found.");
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
+  });
+
+  it("rejects cross-tenant compliance policy rule live state before audit or persistence", async () => {
+    const stateRef = {
+      state: stateFile()
+    };
+    const createAuditLogEntry = vi.fn(() => {
+      throw new Error("createAuditLogEntry should not run for cross-tenant compliance policy live state.");
+    });
+
+    await expect(
+      runCompliancePolicyRuleUpdateWorkflow({
+        actor: actor(),
+        dependencies: dependencies(stateRef, {
+          createAuditLogEntry,
+          updateState: async (mutator) => {
+            stateRef.state = {
+              ...stateRef.state,
+              snapshot: {
+                ...stateRef.state.snapshot,
+                tenant: {
+                  ...stateRef.state.snapshot.tenant,
+                  id: "tenant_escape"
+                }
+              } as EnterpriseSnapshot
+            };
+            stateRef.state = mutator(stateRef.state);
+            return stateRef.state;
+          }
+        }),
+        request: {
+          id: "policy_rule_unit",
+          effect: "block",
+          severity: "critical",
+          status: "enabled"
+        }
+      })
+    ).rejects.toMatchObject({
+      message: "Compliance policy rule live snapshot is not scoped to the acting tenant.",
+      status: 403
+    });
     expect(createAuditLogEntry).not.toHaveBeenCalled();
   });
 });

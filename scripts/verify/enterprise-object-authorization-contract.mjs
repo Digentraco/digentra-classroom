@@ -362,10 +362,14 @@ export const objectAuthorizationSurfaces = [
         name: "compliance-policy-rule-baseline-and-live-check",
         tokens: [
           "runCompliancePolicyRuleUpdateWorkflow",
+          "const actor = validateCompliancePolicyRuleUpdateActor(input.actor);",
+          "function assertCompliancePolicyRuleSnapshotTenantScoped",
+          "Compliance policy rule baseline snapshot",
           "const existingRule = baselineSnapshot.compliancePolicies.find",
-          "input.dependencies.assertTenantScoped(input.actor, existingRule.tenantId)",
+          "input.dependencies.assertTenantScoped(actor, existingRule.tenantId)",
+          "Compliance policy rule live snapshot",
           "const liveRule = liveSnapshot.compliancePolicies.find",
-          "input.dependencies.assertTenantScoped(input.actor, liveRule.tenantId)"
+          "input.dependencies.assertTenantScoped(actor, liveRule.tenantId)"
         ]
       }
     ]

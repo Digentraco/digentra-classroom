@@ -17,11 +17,12 @@ import {
   shouldUsePostgresEnterpriseState
 } from "./enterpriseRuntimeBackend";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
+import { validateTenantAdminActor } from "./enterpriseTenantAdminValidation";
 
 export interface CompliancePolicyMutationActor {
   id: string;
   tenantId: string;
-  name?: string;
+  name: string;
 }
 
 export interface CompliancePolicyRuleUpdateWorkflowDependencies<
@@ -138,6 +139,35 @@ function assertCompliancePolicyRuleUpdateAuthority(input: {
   return true;
 }
 
+function validateCompliancePolicyRuleUpdateActor<
+  Actor extends CompliancePolicyMutationActor
+>(actor: Actor): Actor {
+  const validatedActor = validateTenantAdminActor(
+    actor,
+    "Enterprise compliance policy rule actor is invalid"
+  );
+
+  return {
+    ...actor,
+    id: validatedActor.id,
+    name: validatedActor.name,
+    tenantId: validatedActor.tenantId
+  };
+}
+
+function assertCompliancePolicyRuleSnapshotTenantScoped(input: {
+  actor: CompliancePolicyMutationActor;
+  label: string;
+  snapshot: EnterpriseSnapshot;
+}): void {
+  if (input.snapshot.tenant.id !== input.actor.tenantId) {
+    throw new EnterpriseRepositoryError(
+      403,
+      `${input.label} is not scoped to the acting tenant.`
+    );
+  }
+}
+
 export async function runCompliancePolicyRuleUpdateWorkflow<
   Actor extends CompliancePolicyMutationActor
 >(input: {
@@ -147,6 +177,15 @@ export async function runCompliancePolicyRuleUpdateWorkflow<
   request: UpdateCompliancePolicyRuleInput;
 }): Promise<EnterpriseSnapshot> {
   const request = validateUpdateCompliancePolicyRuleInput(input.request);
+  const actor = validateCompliancePolicyRuleUpdateActor(input.actor);
+  if (input.baseSnapshot) {
+    assertCompliancePolicyRuleSnapshotTenantScoped({
+      actor,
+      label: "Compliance policy rule base snapshot",
+      snapshot: input.baseSnapshot
+    });
+    input.dependencies.assertTenantScoped(actor, input.baseSnapshot.tenant.id);
+  }
   const usePostgresAuthoritativePersistence = assertCompliancePolicyRuleUpdateAuthority({
     baseSnapshot: input.baseSnapshot,
     persistCompliancePolicyRuleUpdateToPostgres:
@@ -156,6 +195,12 @@ export async function runCompliancePolicyRuleUpdateWorkflow<
     ? undefined
     : await input.dependencies.loadState();
   const baselineSnapshot = input.baseSnapshot ?? currentState!.snapshot;
+  assertCompliancePolicyRuleSnapshotTenantScoped({
+    actor,
+    label: "Compliance policy rule baseline snapshot",
+    snapshot: baselineSnapshot
+  });
+  input.dependencies.assertTenantScoped(actor, baselineSnapshot.tenant.id);
   const existingRule = baselineSnapshot.compliancePolicies.find(
     (rule) => rule.id === request.id
   );
@@ -164,7 +209,7 @@ export async function runCompliancePolicyRuleUpdateWorkflow<
     throw new EnterpriseRepositoryError(404, "Compliance policy rule was not found.");
   }
 
-  input.dependencies.assertTenantScoped(input.actor, existingRule.tenantId);
+  input.dependencies.assertTenantScoped(actor, existingRule.tenantId);
   const organizationUnitIds = normalizedOrganizationUnitIds(request);
   const updatedAt = input.dependencies.now?.() ?? new Date().toISOString();
   const rollbackTarget = rollbackTargetOrThrow({
@@ -179,7 +224,7 @@ export async function runCompliancePolicyRuleUpdateWorkflow<
 
   if (usePostgresAuthoritativePersistence) {
     const updatedRule = applyCompliancePolicyRuleLifecycleUpdate({
-      actorName: input.actor.name,
+      actorName: actor.name,
       existingRule,
       organizationUnitIds,
       request,
@@ -192,9 +237,15 @@ export async function runCompliancePolicyRuleUpdateWorkflow<
         rule.id === request.id ? updatedRule : rule
       )
     };
+    assertCompliancePolicyRuleSnapshotTenantScoped({
+      actor,
+      label: "Compliance policy rule persistence snapshot",
+      snapshot: nextSnapshot
+    });
+    input.dependencies.assertTenantScoped(actor, nextSnapshot.tenant.id);
     const auditLog = [
       input.dependencies.createAuditLogEntry(
-        input.actor,
+        actor,
         "policy.rule.updated",
         "policy",
         request.id,
@@ -211,7 +262,12 @@ export async function runCompliancePolicyRuleUpdateWorkflow<
         auditLog,
         snapshot: nextSnapshot
       });
-    input.dependencies.assertTenantScoped(input.actor, persistedSnapshot.tenant.id);
+    assertCompliancePolicyRuleSnapshotTenantScoped({
+      actor,
+      label: "Persisted compliance policy rule snapshot",
+      snapshot: persistedSnapshot
+    });
+    input.dependencies.assertTenantScoped(actor, persistedSnapshot.tenant.id);
     return persistedSnapshot;
   }
 
@@ -223,6 +279,12 @@ export async function runCompliancePolicyRuleUpdateWorkflow<
           organizationUnits: input.baseSnapshot.organizationUnits
         }
       : stateToUpdate.snapshot;
+    assertCompliancePolicyRuleSnapshotTenantScoped({
+      actor,
+      label: "Compliance policy rule live snapshot",
+      snapshot: liveSnapshot
+    });
+    input.dependencies.assertTenantScoped(actor, liveSnapshot.tenant.id);
     const liveRule = liveSnapshot.compliancePolicies.find(
       (rule) => rule.id === request.id
     );
@@ -231,7 +293,7 @@ export async function runCompliancePolicyRuleUpdateWorkflow<
       throw new EnterpriseRepositoryError(404, "Compliance policy rule was not found.");
     }
 
-    input.dependencies.assertTenantScoped(input.actor, liveRule.tenantId);
+    input.dependencies.assertTenantScoped(actor, liveRule.tenantId);
     const liveRollbackTarget = rollbackTargetOrThrow({
       existingRule: liveRule,
       request,
@@ -242,7 +304,7 @@ export async function runCompliancePolicyRuleUpdateWorkflow<
       snapshot: liveSnapshot
     });
     const updatedRule = applyCompliancePolicyRuleLifecycleUpdate({
-      actorName: input.actor.name,
+      actorName: actor.name,
       existingRule: liveRule,
       organizationUnitIds,
       request,
@@ -260,7 +322,7 @@ export async function runCompliancePolicyRuleUpdateWorkflow<
       },
       auditLog: [
         input.dependencies.createAuditLogEntry(
-          input.actor,
+          actor,
           "policy.rule.updated",
           "policy",
           request.id,

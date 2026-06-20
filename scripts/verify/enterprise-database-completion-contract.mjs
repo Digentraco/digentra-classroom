@@ -4576,12 +4576,20 @@ const sourceContracts = [
   },
   {
     file: "server/enterprise/enterpriseCompliancePolicyMutation.ts",
-    title: "Compliance policy rule updates use validated request input and PostgreSQL-authoritative production persistence",
+    title: "Compliance policy rule updates use validated actor/request input and PostgreSQL-authoritative production persistence",
     checks: [
       {
         name: "compliance-policy-rule-validation-before-state-access",
         tokens: [
           "const request = validateUpdateCompliancePolicyRuleInput(input.request);",
+          "const actor = validateCompliancePolicyRuleUpdateActor(input.actor);",
+          "function validateCompliancePolicyRuleUpdateActor",
+          "Enterprise compliance policy rule actor is invalid",
+          "function assertCompliancePolicyRuleSnapshotTenantScoped",
+          "Compliance policy rule base snapshot",
+          "Compliance policy rule baseline snapshot",
+          "Compliance policy rule live snapshot",
+          "Persisted compliance policy rule snapshot",
           "persistCompliancePolicyRuleUpdateToPostgres?: (input: {",
           "function shouldUsePostgresAuthoritativeCompliancePolicyRuleUpdate",
           "function assertCompliancePolicyRuleUpdateAuthority",
@@ -4590,6 +4598,8 @@ const sourceContracts = [
           "const currentState = usePostgresAuthoritativePersistence",
           "await input.dependencies.persistCompliancePolicyRuleUpdateToPostgres!({",
           "(rule) => rule.id === request.id",
+          "input.dependencies.assertTenantScoped(actor, existingRule.tenantId);",
+          "input.dependencies.assertTenantScoped(actor, liveRule.tenantId);",
           "const organizationUnitIds = normalizedOrganizationUnitIds(request);",
           "request,",
           "rule.id === request.id ? updatedRule : rule"
@@ -4613,6 +4623,21 @@ const sourceContracts = [
           "expect(loadState).not.toHaveBeenCalled()",
           "expect(updateState).not.toHaveBeenCalled()",
           "expect(createAuditLogEntry).not.toHaveBeenCalled()"
+        ]
+      },
+      {
+        name: "compliance-policy-rule-actor-and-tenant-authority-tests",
+        tokens: [
+          "rejects malformed compliance policy actors before state access",
+          "Enterprise compliance policy rule actor is invalid",
+          "loadState should not run for invalid compliance policy actor",
+          "rejects cross-tenant compliance policy rule base snapshots before state access",
+          "Compliance policy rule base snapshot is not scoped to the acting tenant.",
+          "expect(assertTenantScoped).not.toHaveBeenCalled()",
+          "rejects cross-tenant persisted production compliance policy rule snapshots",
+          "Persisted compliance policy rule snapshot is not scoped to the acting tenant.",
+          "rejects cross-tenant compliance policy rule live state before audit or persistence",
+          "Compliance policy rule live snapshot is not scoped to the acting tenant."
         ]
       },
       {
