@@ -1,6 +1,6 @@
 # Digentra Enterprise Hardening Ledger
 
-Updated: 2026-06-20
+Updated: 2026-06-21
 
 This file is the durable work ledger for moving Digentra Classroom from pilot/demo
 state toward enterprise production readiness. Keep it current after every material
@@ -134,8 +134,22 @@ context compaction.
 | M51 | Closed | Supertest HTTP boundary tests could pass without exercising the route boundary | The identity/auth Supertest harness no longer probes for socket support and returns early as a passing test. Malformed demo-session validation and SSO session redaction now always execute through real Express JSON parsing and Supertest request/response assertions, so socket or HTTP-boundary failures are red instead of hidden as successful unit tests. Focused and neighbor route tests pin the fail-fast HTTP-boundary evidence. |
 | M52 | Closed | State import temporal garbage could reach PostgreSQL projection work | `validateEnterpriseStateImportInput` now validates import temporal integrity before migration or transaction work: future `state.updatedAt` and generated-resource creation timestamps fail closed, organization-unit `updatedAt < createdAt` fails closed, and session `lastSeenAt < createdAt` fails closed. The database-completion contract pins the helper and negative tests so import temporal checks cannot regress to source-only theater. |
 | M53 | Closed | Production SSO session persistence was wired to operational mirror instead of identity mirror | Production/PostgreSQL SSO session creation now persists through `mirrorEnterpriseIdentityStateToPostgres(snapshot, auditLog, client)` inside the active `withPostgresTransaction` callback and bypasses JSON mirror fallback. Focused repository coverage and the database-completion contract pin the exact SSO identity-mirror transaction wiring so operational-record mirror calls cannot masquerade as session authority. |
+| M54 | Closed | Live PostgreSQL verifier could be hidden behind release-gate indirection instead of a daily CI signal | `.github/workflows/enterprise-readiness.yml` now runs on a daily cron and exposes `npm run db:verify:live` as its own visible CI step before `npm run verify:enterprise:postgres`, with live migration, backup, restore, role-drill, PITR, WAL, timeout, pool, and PostgreSQL backend environment wired explicitly. The security-baseline contract now fails if the schedule, live verifier step, role-drill URLs, PostgreSQL backend flag, or ordering before release promotion is removed. |
 
 ## Work Log
+
+- 2026-06-21: Wired the live PostgreSQL verifier into CI as a first-class
+  daily signal. The Enterprise Readiness GitHub Actions workflow now has a
+  daily `17 3 * * *` cron and a visible `Run live PostgreSQL verifier` step
+  that runs `npm run db:verify:live` with the same separated runtime,
+  migration, backup, restore, and role-drill URLs used by the PostgreSQL
+  release profile. `enterprise-security-baseline-contract.mjs` now pins the
+  workflow schedule, explicit verifier step, role-drill wiring,
+  `ENTERPRISE_STATE_BACKEND=postgres`, and the ordering that requires live DB
+  verification before `npm run verify:enterprise:postgres`. Verification:
+  `npm run verify:enterprise-security-baseline` passed 99/99 checks with the
+  three new workflow controls green; `npm run typecheck` passed; and
+  `git diff --check` returned no whitespace errors. Code commit: `a09c518`.
 
 - 2026-06-21: Fixed the production SSO PostgreSQL mirror mis-wire reported in
   `enterpriseRepositoryIdentityAccess.ts`. Production SSO session persistence
