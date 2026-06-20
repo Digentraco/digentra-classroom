@@ -18,6 +18,11 @@ const dataGovernancePrivacyBehaviorTestFiles = [
   "server/enterprise/enterpriseRepositoryDataGovernance.test.ts",
   "server/api/enterpriseDataGovernanceRoutes.test.ts"
 ];
+const releaseSecurityBehaviorTestFiles = [
+  "server/enterprise/enterpriseSignedArtifactsContract.test.ts",
+  "server/enterprise/cloudflareProtectedDeploymentContract.test.ts",
+  "src/features/enterprise/enterpriseApiRuntime.test.ts"
+];
 
 const requiredFiles = [
   "server/db/config.ts",
@@ -183,6 +188,11 @@ const requiredFiles = [
   "scripts/db/backfillOperationalRecordPayloadDigests.ts",
   "scripts/db/pruneApiIdempotencyKeys.ts",
   "scripts/verify/enterprise-database-promotion-evidence-contract.mjs",
+  "scripts/verify/enterprise-signed-artifacts-contract.mjs",
+  "server/enterprise/enterpriseSignedArtifactsContract.test.ts",
+  "server/enterprise/cloudflareProtectedDeploymentContract.test.ts",
+  "src/features/enterprise/enterpriseApiRuntime.ts",
+  "src/features/enterprise/enterpriseApiRuntime.test.ts",
   ".github/workflows/enterprise-readiness.yml",
   "docs/enterprise-postgres-foundation.md",
   "docs/enterprise-deployment.md",
@@ -8547,6 +8557,7 @@ async function main() {
   const results = [];
   const behaviorTestRun = runVitestBehaviorTests(databaseCompletionBehaviorTestFiles);
   const privacyBehaviorTestRun = runVitestBehaviorTests(dataGovernancePrivacyBehaviorTestFiles);
+  const releaseSecurityBehaviorTestRun = runVitestBehaviorTests(releaseSecurityBehaviorTestFiles);
 
   pushResult(
     results,
@@ -8563,6 +8574,15 @@ async function main() {
       !privacyBehaviorTestRun.signal &&
       !privacyBehaviorTestRun.error,
     privacyBehaviorTestRun
+  );
+  pushResult(
+    results,
+    "database-completion-release-security-behavior-tests",
+    "Database completion contract executes signed-artifact, protected deployment, and runtime transport behavior tests",
+    releaseSecurityBehaviorTestRun.exitCode === 0 &&
+      !releaseSecurityBehaviorTestRun.signal &&
+      !releaseSecurityBehaviorTestRun.error,
+    releaseSecurityBehaviorTestRun
   );
 
   for (const relativePath of requiredFiles) {

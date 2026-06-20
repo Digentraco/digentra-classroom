@@ -5614,3 +5614,17 @@ context compaction.
   `npm run verify:mobile-release` passed 6/6 and recorded 3 test files with
   30/30 tests passed; `npm run typecheck` passed; and `git diff --check`
   passed.
+
+- 2026-06-21: Extended database-completion executable behavior proof into
+  release-security controls. The completion gate now runs
+  `database-completion-release-security-behavior-tests`, covering signed
+  artifact evidence, Cloudflare protected deployment evidence, and enterprise
+  API runtime transport/session behavior before the database completion report
+  can pass. This reduces the remaining symbol-presence surface for the
+  signing/transport part of the hardening plan by requiring the verifier to
+  execute the relevant Vitest contracts and record command, exit code, duration,
+  selected files, and output tail. Verification: focused Vitest release-security
+  behavior tests passed 3/3 files and 28/28 tests; `npm run
+  verify:enterprise-database-completion` passed 782/782 and recorded
+  `database-completion-release-security-behavior-tests` with exitCode 0; `npm
+  run typecheck` passed; and `git diff --check` passed.
