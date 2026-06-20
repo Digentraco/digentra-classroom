@@ -1,7 +1,6 @@
 import express from "express";
-import { createServer } from "node:http";
 import supertest from "supertest";
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createEnterpriseDemoSession,
   createEnterpriseSsoSession,
@@ -50,25 +49,6 @@ const authMocks = vi.hoisted(() => ({
 vi.mock("../enterprise/enterpriseRepository", () => repositoryMocks);
 vi.mock("../enterprise/authorization", () => authMocks);
 
-let localSocketListenAllowed = false;
-
-async function canOpenLocalSocket(): Promise<boolean> {
-  return new Promise((resolve) => {
-    const server = createServer((_request, response) => {
-      response.end("ok");
-    });
-
-    server.once("error", () => {
-      resolve(false);
-    });
-    server.listen(0, "127.0.0.1", () => {
-      server.close(() => {
-        resolve(true);
-      });
-    });
-  });
-}
-
 function createHttpApp() {
   const app = express();
 
@@ -101,10 +81,6 @@ describe("enterprise identity access routes HTTP boundary", () => {
     userName: "Teacher Supertest"
   };
 
-  beforeAll(async () => {
-    localSocketListenAllowed = await canOpenLocalSocket();
-  });
-
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(getEnterpriseSnapshot).mockResolvedValue(snapshot as never);
@@ -112,11 +88,6 @@ describe("enterprise identity access routes HTTP boundary", () => {
   });
 
   it("rejects malformed demo-session JSON before repository access", async () => {
-    if (!localSocketListenAllowed) {
-      console.warn("Skipping Supertest HTTP boundary: local socket listen is sandbox-blocked.");
-      return;
-    }
-
     const response = await supertest(createHttpApp())
       .post("/api/enterprise/auth/demo-session")
       .set("x-digentra-request-id", "req_supertest_invalid")
@@ -142,11 +113,6 @@ describe("enterprise identity access routes HTTP boundary", () => {
   });
 
   it("creates SSO sessions over HTTP and redacts normalized SSO claims", async () => {
-    if (!localSocketListenAllowed) {
-      console.warn("Skipping Supertest HTTP boundary: local socket listen is sandbox-blocked.");
-      return;
-    }
-
     vi.mocked(createEnterpriseSsoSession).mockResolvedValue({
       session,
       sessionToken: "dst1.client-session-token",
