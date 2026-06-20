@@ -109,6 +109,7 @@ context compaction.
 | M26 | Closed | Web/mobile runtime sign-off could pass on static contracts without real runtime E2E evidence | Added static/current-env runtime E2E evidence gates so production, Cloudflare production, mobile production release, and explicit cutover profiles require a secret-free `digentra-enterprise-runtime-e2e-evidence-v1` manifest under `work/` covering desktop web admin, mobile viewport web, native iOS, native Android, role journey, cross-workflow, session/tenant operation, and PostgreSQL read-model authority with artifact paths and SHA-256 digests instead of raw screenshots, videos, browser storage, cookies, headers, or API responses. |
 | M27 | Closed | PostgreSQL session hydration could preserve deleted-user session authority | Tightened `enterprise_sessions` read-model hydration so session authority joins only same-tenant, non-deleted users. A session linked to a deleted, missing, or cross-tenant user now lacks joined user authority and fails closed through `resolvePostgresSessionUserIdAuthority`/role authority instead of hydrating stale session identity from PostgreSQL or metadata fallback. |
 | M28 | Closed | PostgreSQL classroom hydration could preserve deleted-user teacher authority | Tightened classroom read-model hydration so `enterprise_classrooms.teacher_user_id` joins only same-tenant, non-deleted users. A classroom linked to a deleted, missing, or cross-tenant teacher now lacks joined teacher authority and fails closed through `resolvePostgresClassroomTeacherAuthority` instead of hydrating stale teacher identity. |
+| M29 | Closed | PostgreSQL template hydration could preserve deleted-user owner authority | Tightened template read-model hydration so `enterprise_resource_templates.owner_user_id` joins only same-tenant, non-deleted users. An active template linked to a deleted, missing, or cross-tenant owner now lacks joined owner authority and fails closed through template owner/name authority instead of hydrating stale owner identity. |
 
 ## Work Log
 
@@ -4816,6 +4817,23 @@ context compaction.
   --reporter=dot` passed 169/169; `npm run
   verify:enterprise-database-completion` passed 758/758 and includes the
   deleted-user classroom teacher authority invariant; `npm run
+  verify:enterprise-security-baseline` passed 96/96; `npm run
+  verify:enterprise-continuity-ledger` passed 6/6; `npm run typecheck`,
+  `npm run lint`, and `git diff --check` passed; `npm run smoke:enterprise`
+  passed 45/45; and the helper-backed PostgreSQL production readiness gate with
+  audit passed 62/62, zero skipped checks, and database promotion eligibility
+  approved.
+
+- 2026-06-20: Closed PostgreSQL deleted-user template owner authority
+  hardening. Template read-model hydration now joins `enterprise_users owners`
+  only when the owner belongs to the same tenant and `owners.deleted_at IS NULL`,
+  so active templates linked to deleted, missing, or cross-tenant owners cannot
+  hydrate stale owner identity. The existing template owner and owner-name
+  fail-closed authority checks remain the boundary when joined owner authority
+  is absent. Verification for this slice: `npm exec -- vitest run
+  server/enterprise/enterprisePostgresReadModels.test.ts --reporter=dot` passed
+  170/170; `npm run verify:enterprise-database-completion` passed 758/758 and
+  includes the deleted-user template owner authority invariant; `npm run
   verify:enterprise-security-baseline` passed 96/96; `npm run
   verify:enterprise-continuity-ledger` passed 6/6; `npm run typecheck`,
   `npm run lint`, and `git diff --check` passed; `npm run smoke:enterprise`

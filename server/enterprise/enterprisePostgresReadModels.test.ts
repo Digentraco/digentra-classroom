@@ -1437,6 +1437,28 @@ describe("PostgreSQL submission hydration source authority", () => {
   });
 });
 
+describe("PostgreSQL template owner hydration source authority", () => {
+  it("fails closed instead of hydrating deleted-user template owner authority", () => {
+    const source = readFileSync(
+      new URL("./enterprisePostgresReadModels.ts", import.meta.url),
+      "utf8"
+    );
+
+    expect(source).toContain("LEFT JOIN enterprise_users owners");
+    expect(source).toContain("AND owners.tenant_id = templates.tenant_id");
+    expect(source).toContain("AND owners.deleted_at IS NULL");
+    expect(source).toContain(
+      "createdById: resolvePostgresReferenceAuthority(row.owner_external_key, \"template owner\")"
+    );
+    expect(source).toContain(
+      "PostgreSQL enterprise template owner authority is required for snapshot hydration."
+    );
+    expect(source).toContain(
+      "PostgreSQL enterprise template owner name authority is required for snapshot hydration."
+    );
+  });
+});
+
 describe("PostgreSQL tenant and root-user hydration source authority", () => {
   it("does not use JSON tenant/root-user fallback payloads in PostgreSQL hydration", () => {
     const source = readFileSync(

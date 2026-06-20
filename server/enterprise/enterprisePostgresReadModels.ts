@@ -2791,7 +2791,10 @@ async function readTemplates(client: PoolClient, tenantId: string): Promise<Temp
         templates.current_version, templates.template, templates.governance,
         templates.created_at, templates.updated_at
       FROM enterprise_resource_templates templates
-      LEFT JOIN enterprise_users owners ON owners.id = templates.owner_user_id
+      LEFT JOIN enterprise_users owners
+        ON owners.id = templates.owner_user_id
+        AND owners.tenant_id = templates.tenant_id
+        AND owners.deleted_at IS NULL
       WHERE templates.tenant_id = $1 AND templates.deleted_at IS NULL
       ORDER BY templates.updated_at DESC, templates.name
     `,
