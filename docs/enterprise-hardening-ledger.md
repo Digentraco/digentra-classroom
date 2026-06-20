@@ -5527,3 +5527,18 @@ context compaction.
   server/enterprise/enterprisePostgresReadModels.test.ts --reporter=dot`
   passed 174/174; `npm run verify:enterprise-database-completion` passed
   772/772; `npm run typecheck` passed; and `git diff --check` passed.
+
+- 2026-06-21: Replaced production API transport advisory coverage with runtime
+  HTTPS enforcement. Commit `9868f4d` makes `src/config/appConfig.ts` drop
+  non-HTTPS or local `EXPO_PUBLIC_API_BASE_URL` values in production outside
+  local web preview, and `src/features/enterprise/enterpriseApiRuntime.ts`
+  now calls `assertEnterpriseRequestTransportAllowed(url)` before `fetch` so
+  production enterprise API requests over HTTP or malformed URLs fail closed
+  before any network call leaves the client. Local production web preview
+  remains explicitly allowed for E2E/dev preview only. The production-config
+  contract now pins the app config guard, runtime fetch guard, and regression
+  tests through `frontend-runtime-https-transport-guard`. Verification: `npm
+  exec -- vitest run src/config/appConfig.test.ts
+  src/features/enterprise/enterpriseApiRuntime.test.ts --reporter=dot` passed
+  27/27; `npm run verify:enterprise-production-config` passed 72/72; `npm run
+  typecheck` passed; and `git diff --check` passed.

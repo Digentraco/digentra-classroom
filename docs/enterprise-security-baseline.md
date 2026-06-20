@@ -67,6 +67,7 @@ protocol before selecting the next enterprise slice:
 
 | Commit / slice | Area | Enterprise control added |
 | --- | --- | --- |
+| `9868f4d` | Runtime API HTTPS transport enforcement | Production frontend/mobile runtime now fails closed before enterprise API calls use non-HTTPS transport: `appConfig` drops non-HTTPS or local production `EXPO_PUBLIC_API_BASE_URL` values outside local preview, `enterpriseFetch` blocks production HTTP/malformed URLs before `fetch`, and `verify:enterprise-production-config` pins the runtime guard and regression tests. |
 | `902215b` | Read-model fixture ledger evidence | Recorded the PostgreSQL read-model cross-tenant fixture proof in the hardening ledger and security baseline so cold-context continuity can trace `0b80a2e` and the completion-contract evidence that replaced relationship fail-close source-string theater. |
 | `0b80a2e` | PostgreSQL read-model cross-tenant fixture proof | Replaced relationship fail-close source-string assertions with runtime cross-tenant fixtures for assignment resources/org units, session users, classroom teachers, submission assignment/student/reviewer authority, and template owners; the database-completion contract now pins those fixture tests while the parser-backed SQL join-scope gate remains as static coverage. |
 | `3aadd7c` | Signed artifact verification ledger evidence | Recorded the signed artifact attestation verification gate in the hardening ledger, SecOps provenance runbook, deployment guide, and security baseline so cold-context continuity can trace `30edee7` and M55. |
