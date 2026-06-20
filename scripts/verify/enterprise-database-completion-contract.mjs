@@ -1,9 +1,15 @@
 import fs from "node:fs/promises";
+import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { buildReleaseProvenance } from "../lib/releaseProvenance.mjs";
 
 const rootDir = process.cwd();
 const reportPath = path.join(rootDir, "work", "enterprise-database-completion-report.json");
+const databaseCompletionBehaviorTestFiles = [
+  "server/enterprise/enterprisePostgresReadModels.test.ts",
+  "server/enterprise/enterpriseRepositoryIdentityAccess.test.ts",
+  "server/enterprise/authorization.test.ts"
+];
 
 const requiredFiles = [
   "server/db/config.ts",
@@ -8447,6 +8453,47 @@ function pushResult(results, name, title, passed, details = {}) {
   });
 }
 
+function outputTail(output, maxLines = 80) {
+  return output
+    .trim()
+    .split(/\r?\n/u)
+    .slice(-maxLines)
+    .join("\n");
+}
+
+function runDatabaseCompletionBehaviorTests() {
+  const command = process.platform === "win32" ? "npm.cmd" : "npm";
+  const args = [
+    "exec",
+    "--",
+    "vitest",
+    "run",
+    ...databaseCompletionBehaviorTestFiles,
+    "--reporter=dot"
+  ];
+  const startedAt = Date.now();
+  const result = spawnSync(command, args, {
+    cwd: rootDir,
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      CI: "true"
+    },
+    maxBuffer: 1024 * 1024 * 10
+  });
+  const output = [result.stdout, result.stderr].filter(Boolean).join("\n");
+
+  return {
+    command: [command, ...args].join(" "),
+    durationMs: Date.now() - startedAt,
+    error: result.error?.message,
+    exitCode: result.status,
+    outputTail: outputTail(output),
+    signal: result.signal,
+    testFiles: databaseCompletionBehaviorTestFiles
+  };
+}
+
 async function readText(filePath) {
   try {
     return await fs.readFile(filePath, "utf8");
@@ -8473,6 +8520,15 @@ async function main() {
   await fs.mkdir(path.dirname(reportPath), { recursive: true });
 
   const results = [];
+  const behaviorTestRun = runDatabaseCompletionBehaviorTests();
+
+  pushResult(
+    results,
+    "database-completion-critical-behavior-tests",
+    "Database completion contract executes critical auth, SSO, and read-model behavior tests",
+    behaviorTestRun.exitCode === 0 && !behaviorTestRun.signal && !behaviorTestRun.error,
+    behaviorTestRun
+  );
 
   for (const relativePath of requiredFiles) {
     const absolutePath = path.join(rootDir, relativePath);
