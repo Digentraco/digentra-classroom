@@ -19,6 +19,20 @@ import type {
   UpsertIdentityProviderDirectorySyncJobInput
 } from "../../src/features/enterprise/types";
 import { EnterpriseRepositoryError } from "./enterpriseErrors";
+import type {
+  BlockedSessionAttemptInput,
+  EnterpriseSessionRequestContext,
+  EnterpriseSessionSubject
+} from "./enterpriseSessionPolicy";
+
+const enterpriseRoleValues = [
+  "owner",
+  "school_admin",
+  "curriculum_lead",
+  "teacher",
+  "student",
+  "reviewer"
+] as const satisfies readonly EnterpriseRole[];
 
 const invitationRoleValues = [
   "school_admin",
@@ -48,12 +62,60 @@ const safeIdentityAccessIdSchema = z
     "Identity access identifiers must be stable safe identifiers."
   );
 
+const safeSessionSubjectIdSchema = z.union([
+  safeIdentityAccessIdSchema,
+  z.string().trim().toLowerCase().email().max(160)
+]);
+
 const safeDeviceNameSchema = z
   .string()
   .trim()
   .min(1)
   .max(100)
   .regex(/^[^\u0000-\u001F\u007F]+$/, "Device names cannot contain control characters.");
+
+const sessionContextSchema: z.ZodType<EnterpriseSessionRequestContext> = identityAccessObject({
+  tenantId: safeIdentityAccessIdSchema,
+  requestId: safeIdentityAccessIdSchema.optional(),
+  ipAddress: safeIdentityAccessTextSchema.min(1).max(128).optional(),
+  userAgent: safeIdentityAccessTextSchema.min(1).max(512).optional()
+});
+
+const sessionSubjectSchema: z.ZodType<EnterpriseSessionSubject> = identityAccessObject({
+  id: safeSessionSubjectIdSchema,
+  name: safeIdentityAccessTextSchema.min(1).max(100),
+  email: z.string().trim().toLowerCase().email().max(160).optional(),
+  roles: z.array(z.enum(enterpriseRoleValues)).min(1).max(6),
+  organizationUnitId: safeIdentityAccessIdSchema.optional()
+}).superRefine((subject, context) => {
+  if (new Set(subject.roles).size !== subject.roles.length) {
+    context.addIssue({
+      code: "custom",
+      message: "Enterprise session subject roles must be unique.",
+      path: ["roles"]
+    });
+  }
+});
+
+const sessionPolicySubjectSchema = z
+  .object({
+    email: z.string().trim().toLowerCase().email().max(160).optional(),
+    roles: z.array(z.enum(enterpriseRoleValues)).min(1).max(6)
+  })
+  .passthrough()
+  .superRefine((subject, context) => {
+    if (new Set(subject.roles).size !== subject.roles.length) {
+      context.addIssue({
+        code: "custom",
+        message: "Enterprise session policy roles must be unique.",
+        path: ["roles"]
+      });
+    }
+  });
+
+const blockedSessionReasonSchema = safeIdentityAccessTextSchema.min(3).max(500);
+
+const blockedSessionSourceSchema = z.enum(["invitation", "demo", "sso"]);
 
 const accessReviewPeriodShape = {
   periodStart: z.string().datetime().optional(),
@@ -326,6 +388,60 @@ export function validateEnterpriseSessionId(value: unknown): string {
     safeIdentityAccessIdSchema,
     value,
     "Enterprise session id input is invalid"
+  );
+}
+
+export function validateEnterpriseSessionRequestContext(
+  value: unknown
+): EnterpriseSessionRequestContext {
+  return parseIdentityAccessInput(
+    sessionContextSchema,
+    value,
+    "Enterprise session context is invalid"
+  );
+}
+
+export function validateEnterpriseSessionSubject(value: unknown): EnterpriseSessionSubject {
+  return parseIdentityAccessInput(
+    sessionSubjectSchema,
+    value,
+    "Enterprise session subject is invalid"
+  );
+}
+
+export function validateEnterpriseSessionPolicySubject(
+  value: unknown
+): Pick<EnterpriseSessionSubject, "email" | "roles"> {
+  return parseIdentityAccessInput(
+    sessionPolicySubjectSchema,
+    value,
+    "Enterprise session policy subject is invalid"
+  );
+}
+
+export function validateEnterpriseSessionDeviceName(value: unknown): string {
+  return parseIdentityAccessInput(
+    safeDeviceNameSchema,
+    value,
+    "Enterprise session device name is invalid"
+  );
+}
+
+export function validateBlockedSessionReason(value: unknown): string {
+  return parseIdentityAccessInput(
+    blockedSessionReasonSchema,
+    value,
+    "Enterprise blocked session reason is invalid"
+  );
+}
+
+export function validateBlockedSessionSource(
+  value: unknown
+): BlockedSessionAttemptInput["source"] {
+  return parseIdentityAccessInput(
+    blockedSessionSourceSchema,
+    value,
+    "Enterprise blocked session source is invalid"
   );
 }
 

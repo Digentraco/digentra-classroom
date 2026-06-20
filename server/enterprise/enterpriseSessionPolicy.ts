@@ -11,6 +11,16 @@ import {
   buildBlockedSessionNotification
 } from "./enterpriseBlockedSessionAttempt";
 import { enterpriseDeviceTrustLevelFromDeviceName } from "../../src/features/enterprise/enterpriseSessionSecurityPolicy";
+import { EnterpriseRepositoryError } from "./enterpriseErrors";
+import {
+  validateBlockedSessionReason,
+  validateBlockedSessionSource,
+  validateEnterpriseSessionDeviceName,
+  validateEnterpriseSessionId,
+  validateEnterpriseSessionPolicySubject,
+  validateEnterpriseSessionRequestContext,
+  validateEnterpriseSessionSubject
+} from "./enterpriseIdentityAccessValidation";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
 
 export interface EnterpriseSessionRequestContext {
@@ -62,20 +72,22 @@ export function createSessionRecord(
   subject: Pick<EnterpriseSessionSubject, "email" | "id" | "name" | "roles">,
   deviceName: string
 ): EnterpriseSession {
+  const sessionContext = validateEnterpriseSessionRequestContext(context);
+  const sessionSubject = validateEnterpriseSessionSubject(subject);
   const now = new Date().toISOString();
   const nowMs = Date.now();
-  const normalizedDeviceName = deviceName.trim() || "Unknown device";
+  const normalizedDeviceName = validateEnterpriseSessionDeviceName(deviceName);
 
   return {
     id: `session_${Date.now()}_${randomUUID().slice(0, 8)}`,
-    tenantId: context.tenantId,
-    userId: subject.id,
-    userName: subject.name,
-    userEmail: subject.email,
-    roles: subject.roles,
+    tenantId: sessionContext.tenantId,
+    userId: sessionSubject.id,
+    userName: sessionSubject.name,
+    userEmail: sessionSubject.email,
+    roles: sessionSubject.roles,
     deviceName: normalizedDeviceName,
     deviceTrustLevel: enterpriseDeviceTrustLevelFromDeviceName(normalizedDeviceName),
-    ipAddress: context.ipAddress || "0.0.0.0",
+    ipAddress: sessionContext.ipAddress || "0.0.0.0",
     status: "active",
     createdAt: now,
     lastSeenAt: now,
@@ -89,17 +101,21 @@ export function actorFromSessionSubject(
   subject: EnterpriseSessionSubject,
   sessionId?: string
 ): EnterpriseSessionActor {
+  const sessionContext = validateEnterpriseSessionRequestContext(context);
+  const sessionSubject = validateEnterpriseSessionSubject(subject);
+  const validatedSessionId = sessionId ? validateEnterpriseSessionId(sessionId) : undefined;
+
   return {
-    id: subject.id,
-    tenantId: context.tenantId,
-    name: subject.name,
-    email: subject.email,
-    roles: subject.roles,
-    organizationUnitId: subject.organizationUnitId,
-    sessionId,
-    requestId: context.requestId,
-    ipAddress: context.ipAddress,
-    userAgent: context.userAgent
+    id: sessionSubject.id,
+    tenantId: sessionContext.tenantId,
+    name: sessionSubject.name,
+    email: sessionSubject.email,
+    roles: sessionSubject.roles,
+    organizationUnitId: sessionSubject.organizationUnitId,
+    sessionId: validatedSessionId,
+    requestId: sessionContext.requestId,
+    ipAddress: sessionContext.ipAddress,
+    userAgent: sessionContext.userAgent
   };
 }
 
@@ -111,11 +127,12 @@ export function sessionPolicyBlockReason(
   snapshot: EnterpriseSnapshot,
   subject: Pick<EnterpriseSessionSubject, "email" | "roles">
 ): string | undefined {
-  const isStaff = isStaffSessionSubject(subject);
-  const isOwnerRecovery = subject.roles.includes("owner");
+  const policySubject = validateEnterpriseSessionPolicySubject(subject);
+  const isStaff = isStaffSessionSubject(policySubject);
+  const isOwnerRecovery = policySubject.roles.includes("owner");
 
   if (isStaff) {
-    const emailDomain = subject.email?.split("@")[1]?.toLowerCase();
+    const emailDomain = policySubject.email?.split("@")[1]?.toLowerCase();
 
     if (
       emailDomain &&
@@ -146,35 +163,62 @@ export async function recordBlockedSessionAttempt(
     dependencies: BlockedSessionAttemptDependencies;
   }
 ): Promise<void> {
-  const actor = actorFromSessionSubject(input.context, input.subject);
+  const context = validateEnterpriseSessionRequestContext(input.context);
+  const subject = validateEnterpriseSessionSubject(input.subject);
+  const reason = validateBlockedSessionReason(input.reason);
+  const source = validateBlockedSessionSource(input.source);
+  assertSessionPolicyTenantAuthority({
+    actualTenantId: input.snapshot.tenant.id,
+    expectedTenantId: context.tenantId,
+    message: "Cross-tenant blocked session attempt snapshot rejected."
+  });
+  const actor = actorFromSessionSubject(context, subject);
   const now = new Date().toISOString();
   const notification = buildBlockedSessionNotification({
-    tenantId: input.context.tenantId,
-    subject: input.subject,
-    reason: input.reason,
+    tenantId: context.tenantId,
+    subject,
+    reason,
     now,
     idSuffix: `${Date.now()}_${randomUUID().slice(0, 8)}`
   });
 
-  await input.dependencies.updateState((stateToUpdate) => ({
-    ...stateToUpdate,
-    snapshot: {
-      ...stateToUpdate.snapshot,
-      adminNotifications: [notification, ...stateToUpdate.snapshot.adminNotifications]
-    },
-    auditLog: [
-      input.dependencies.createAuditLogEntry(
-        actor,
-        "session.blocked",
-        "session",
-        input.subject.id,
-        blockedSessionAuditMetadata({
-          source: input.source,
-          reason: input.reason,
-          roles: input.subject.roles
-        })
-      ),
-      ...stateToUpdate.auditLog
-    ]
-  }));
+  await input.dependencies.updateState((stateToUpdate) => {
+    assertSessionPolicyTenantAuthority({
+      actualTenantId: stateToUpdate.snapshot.tenant.id,
+      expectedTenantId: context.tenantId,
+      message: "Cross-tenant blocked session attempt state rejected."
+    });
+
+    return {
+      ...stateToUpdate,
+      snapshot: {
+        ...stateToUpdate.snapshot,
+        adminNotifications: [notification, ...stateToUpdate.snapshot.adminNotifications]
+      },
+      auditLog: [
+        input.dependencies.createAuditLogEntry(
+          actor,
+          "session.blocked",
+          "session",
+          subject.id,
+          blockedSessionAuditMetadata({
+            source,
+            reason,
+            roles: subject.roles
+          })
+        ),
+        ...stateToUpdate.auditLog
+      ]
+    };
+  });
+}
+
+function assertSessionPolicyTenantAuthority(input: {
+  actualTenantId?: string;
+  expectedTenantId: string;
+  message: string;
+}): void {
+  if (input.actualTenantId !== input.expectedTenantId) {
+    throw new EnterpriseRepositoryError(403, input.message);
+  }
 }

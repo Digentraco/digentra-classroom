@@ -125,6 +125,8 @@ const requiredFiles = [
   "server/enterprise/enterpriseSessionTokens.ts",
   "server/enterprise/enterpriseSessionTokens.test.ts",
   "server/enterprise/enterpriseSessionAuthority.ts",
+  "server/enterprise/enterpriseSessionPolicy.ts",
+  "server/enterprise/enterpriseSessionPolicy.test.ts",
   "server/enterprise/enterprisePostgresReadModels.ts",
   "server/enterprise/enterprisePostgresReadModels.test.ts",
   "server/enterprise/enterpriseDataGovernanceValidation.ts",
@@ -3692,6 +3694,13 @@ const sourceContracts = [
           "validateCreateEnterpriseDemoSessionInput",
           "validateCreateEnterpriseSsoSessionInput",
           "validateEnterpriseSessionId",
+          "validateEnterpriseSessionRequestContext",
+          "validateEnterpriseSessionSubject",
+          "validateEnterpriseSessionPolicySubject",
+          "validateEnterpriseSessionDeviceName",
+          "validateBlockedSessionReason",
+          "validateBlockedSessionSource",
+          "safeSessionSubjectIdSchema",
           "validateDeprovisionEnterpriseUserInput",
           "validateCreateAccessReviewInput",
           "validateCompleteAccessReviewInput",
@@ -3709,6 +3718,12 @@ const sourceContracts = [
           "Enterprise demo session input is invalid",
           "Enterprise SSO session input is invalid",
           "Enterprise session id input is invalid",
+          "Enterprise session context is invalid",
+          "Enterprise session subject is invalid",
+          "Enterprise session policy subject is invalid",
+          "Enterprise session device name is invalid",
+          "Enterprise blocked session reason is invalid",
+          "Enterprise blocked session source is invalid",
           "Enterprise user deprovisioning input is invalid",
           "Enterprise SSO id tokens must be compact JWTs.",
           "Enterprise access review creation input is invalid",
@@ -3743,6 +3758,55 @@ const sourceContracts = [
           "ensureIdentityProviderDirectorySyncJobInput(request, latestExistingJob);",
           "request,",
           "webhookSecretPreview: input.dependencies.webhookSecretPreview"
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/enterprise/enterpriseSessionPolicy.ts",
+    title: "Session policy core validates session identity and tenant authority before audit mutation",
+    checks: [
+      {
+        name: "session-policy-core-validation-and-tenant-authority",
+        tokens: [
+          "const sessionContext = validateEnterpriseSessionRequestContext(context);",
+          "const sessionSubject = validateEnterpriseSessionSubject(subject);",
+          "const normalizedDeviceName = validateEnterpriseSessionDeviceName(deviceName);",
+          "const policySubject = validateEnterpriseSessionPolicySubject(subject);",
+          "const context = validateEnterpriseSessionRequestContext(input.context);",
+          "const reason = validateBlockedSessionReason(input.reason);",
+          "const source = validateBlockedSessionSource(input.source);",
+          "Cross-tenant blocked session attempt snapshot rejected.",
+          "Cross-tenant blocked session attempt state rejected.",
+          "function assertSessionPolicyTenantAuthority(input:"
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/enterprise/enterpriseSessionPolicy.test.ts",
+    title: "Session policy core boundary validation has fail-closed unit coverage",
+    checks: [
+      {
+        name: "session-policy-core-validation-tests",
+        tokens: [
+          "rejects malformed session records before returning spoofable identity",
+          "New.Teacher@Northview.edu",
+          "userId: \"new.teacher@northview.edu\"",
+          "validates actor derivation and session policy subjects",
+          "rejects malformed blocked session attempts before state or audit work",
+          "rejects blocked session attempts for cross-tenant snapshots before state access",
+          "rejects blocked session attempts for cross-tenant live state before audit persistence",
+          "Enterprise session context is invalid",
+          "Enterprise session subject is invalid",
+          "Enterprise session device name is invalid",
+          "Enterprise session id input is invalid",
+          "Enterprise session policy subject is invalid",
+          "Enterprise blocked session reason is invalid",
+          "Cross-tenant blocked session attempt snapshot rejected.",
+          "Cross-tenant blocked session attempt state rejected.",
+          "expect(updateState).not.toHaveBeenCalled()",
+          "expect(createAuditLogEntry).not.toHaveBeenCalled()"
         ]
       }
     ]
