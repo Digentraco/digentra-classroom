@@ -356,7 +356,7 @@ describe("enterprise incident mutation", () => {
       baseSnapshot,
       dependencies: {
         assertTenantScoped: (scopedActor, tenantId) => {
-          expect(scopedActor).toBe(actor);
+          expect(scopedActor).toMatchObject(actor);
           expect(tenantId).toBe(actor.tenantId);
         },
         createAuditLogEntry: (
@@ -409,9 +409,11 @@ describe("enterprise incident mutation", () => {
       launchWorkOrders: [
         {
           id: "work_order_incident",
+          tenantId: "tenant_unit",
           status: "open"
         }
-      ]
+      ],
+      tenant: { ...enterpriseSnapshot.tenant, id: "tenant_unit" }
     } as EnterpriseSnapshot;
     let state: EnterpriseStateFile = {
       auditLog: [],
@@ -437,7 +439,7 @@ describe("enterprise incident mutation", () => {
       baseSnapshot,
       dependencies: {
         assertTenantScoped: (scopedActor, tenantId) => {
-          expect(scopedActor).toBe(actor);
+          expect(scopedActor).toMatchObject(actor);
           expect(tenantId).toBe(scopedActor.tenantId);
         },
         createAuditLogEntry: (
@@ -550,6 +552,382 @@ describe("enterprise incident mutation", () => {
     expect(dependencies.loadState).not.toHaveBeenCalled();
     expect(dependencies.updateState).not.toHaveBeenCalled();
     expect(dependencies.createAuditLogEntry).not.toHaveBeenCalled();
+  });
+
+  it("rejects malformed incident creation actors before state access", async () => {
+    const stateRef = {
+      state: {
+        auditLog: [],
+        schemaVersion: 1,
+        snapshot: {
+          ...enterpriseSnapshot,
+          tenant: { ...enterpriseSnapshot.tenant, id: workflowActor.tenantId }
+        },
+        updatedAt: now
+      } as EnterpriseStateFile
+    };
+    const dependencies = workflowDependencies(stateRef);
+
+    await expect(
+      runEnterpriseIncidentCreationWorkflow({
+        actor: {
+          ...workflowActor,
+          tenantId: "tenant\nunit"
+        } as typeof workflowActor,
+        dependencies,
+        request: {
+          category: "availability",
+          description: "Roster sync outage.",
+          severity: "sev2",
+          title: "Roster sync outage"
+        }
+      })
+    ).rejects.toMatchObject({
+      message: expect.stringContaining("Enterprise incident workflow actor is invalid"),
+      status: 400
+    });
+
+    expect(dependencies.loadState).not.toHaveBeenCalled();
+    expect(dependencies.updateState).not.toHaveBeenCalled();
+    expect(dependencies.createAuditLogEntry).not.toHaveBeenCalled();
+  });
+
+  it("rejects malformed incident update actors before state access", async () => {
+    const stateRef = {
+      state: {
+        auditLog: [],
+        schemaVersion: 1,
+        snapshot: {
+          ...enterpriseSnapshot,
+          enterpriseIncidents: [incident({ tenantId: workflowActor.tenantId })],
+          tenant: { ...enterpriseSnapshot.tenant, id: workflowActor.tenantId }
+        },
+        updatedAt: now
+      } as EnterpriseStateFile
+    };
+    const dependencies = workflowDependencies(stateRef);
+
+    await expect(
+      runEnterpriseIncidentUpdateWorkflow({
+        actor: {
+          ...workflowActor,
+          tenantId: "tenant\nunit"
+        } as typeof workflowActor,
+        dependencies,
+        request: {
+          id: "incident_unit",
+          status: "triaging"
+        }
+      })
+    ).rejects.toMatchObject({
+      message: expect.stringContaining("Enterprise incident workflow actor is invalid"),
+      status: 400
+    });
+
+    expect(dependencies.loadState).not.toHaveBeenCalled();
+    expect(dependencies.updateState).not.toHaveBeenCalled();
+    expect(dependencies.createAuditLogEntry).not.toHaveBeenCalled();
+  });
+
+  it("rejects cross-tenant incident creation base snapshots before state access", async () => {
+    const stateRef = {
+      state: {
+        auditLog: [],
+        schemaVersion: 1,
+        snapshot: {
+          ...enterpriseSnapshot,
+          tenant: { ...enterpriseSnapshot.tenant, id: workflowActor.tenantId }
+        },
+        updatedAt: now
+      } as EnterpriseStateFile
+    };
+    const dependencies = workflowDependencies(stateRef);
+
+    await expect(
+      runEnterpriseIncidentCreationWorkflow({
+        actor: workflowActor,
+        baseSnapshot: {
+          ...enterpriseSnapshot,
+          tenant: { ...enterpriseSnapshot.tenant, id: "tenant_other" }
+        },
+        dependencies,
+        request: {
+          category: "availability",
+          description: "Roster sync outage.",
+          severity: "sev2",
+          title: "Roster sync outage"
+        }
+      })
+    ).rejects.toMatchObject({
+      message: "Enterprise incident creation base snapshot is not scoped to the acting tenant.",
+      status: 403
+    });
+
+    expect(dependencies.loadState).not.toHaveBeenCalled();
+    expect(dependencies.updateState).not.toHaveBeenCalled();
+    expect(dependencies.createAuditLogEntry).not.toHaveBeenCalled();
+  });
+
+  it("rejects cross-tenant incident update base snapshots before state access", async () => {
+    const stateRef = {
+      state: {
+        auditLog: [],
+        schemaVersion: 1,
+        snapshot: {
+          ...enterpriseSnapshot,
+          enterpriseIncidents: [incident({ tenantId: workflowActor.tenantId })],
+          tenant: { ...enterpriseSnapshot.tenant, id: workflowActor.tenantId }
+        },
+        updatedAt: now
+      } as EnterpriseStateFile
+    };
+    const dependencies = workflowDependencies(stateRef);
+
+    await expect(
+      runEnterpriseIncidentUpdateWorkflow({
+        actor: workflowActor,
+        baseSnapshot: {
+          ...enterpriseSnapshot,
+          enterpriseIncidents: [incident({ tenantId: workflowActor.tenantId })],
+          tenant: { ...enterpriseSnapshot.tenant, id: "tenant_other" }
+        },
+        dependencies,
+        request: {
+          id: "incident_unit",
+          status: "triaging"
+        }
+      })
+    ).rejects.toMatchObject({
+      message: "Enterprise incident update base snapshot is not scoped to the acting tenant.",
+      status: 403
+    });
+
+    expect(dependencies.loadState).not.toHaveBeenCalled();
+    expect(dependencies.updateState).not.toHaveBeenCalled();
+    expect(dependencies.createAuditLogEntry).not.toHaveBeenCalled();
+  });
+
+  it("rejects cross-tenant incident creation live state before audit writes", async () => {
+    const stateRef = {
+      state: {
+        auditLog: [],
+        schemaVersion: 1,
+        snapshot: {
+          ...enterpriseSnapshot,
+          enterpriseIncidents: [],
+          tenant: { ...enterpriseSnapshot.tenant, id: workflowActor.tenantId }
+        },
+        updatedAt: now
+      } as EnterpriseStateFile
+    };
+    const dependencies = workflowDependencies(stateRef);
+    const updateState = dependencies.updateState as unknown as {
+      mockImplementationOnce: (
+        implementation: (
+          mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
+        ) => Promise<EnterpriseStateFile>
+      ) => void;
+    };
+    updateState.mockImplementationOnce(async (mutator) => {
+      stateRef.state = {
+        ...stateRef.state,
+        snapshot: {
+          ...stateRef.state.snapshot,
+          tenant: { ...stateRef.state.snapshot.tenant, id: "tenant_other" }
+        }
+      };
+      stateRef.state = mutator(stateRef.state);
+      return stateRef.state;
+    });
+
+    await expect(
+      runEnterpriseIncidentCreationWorkflow({
+        actor: workflowActor,
+        dependencies,
+        request: {
+          category: "availability",
+          description: "Roster sync outage.",
+          severity: "sev2",
+          title: "Roster sync outage"
+        }
+      })
+    ).rejects.toMatchObject({
+      message: "Enterprise incident creation live snapshot is not scoped to the acting tenant.",
+      status: 403
+    });
+
+    expect(dependencies.updateState).toHaveBeenCalledTimes(1);
+    expect(dependencies.createAuditLogEntry).not.toHaveBeenCalled();
+  });
+
+  it("rejects cross-tenant incident update live state before audit writes", async () => {
+    const stateRef = {
+      state: {
+        auditLog: [],
+        schemaVersion: 1,
+        snapshot: {
+          ...enterpriseSnapshot,
+          enterpriseIncidents: [incident({ tenantId: workflowActor.tenantId })],
+          tenant: { ...enterpriseSnapshot.tenant, id: workflowActor.tenantId }
+        },
+        updatedAt: now
+      } as EnterpriseStateFile
+    };
+    const dependencies = workflowDependencies(stateRef);
+    const updateState = dependencies.updateState as unknown as {
+      mockImplementationOnce: (
+        implementation: (
+          mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
+        ) => Promise<EnterpriseStateFile>
+      ) => void;
+    };
+    updateState.mockImplementationOnce(async (mutator) => {
+      stateRef.state = {
+        ...stateRef.state,
+        snapshot: {
+          ...stateRef.state.snapshot,
+          tenant: { ...stateRef.state.snapshot.tenant, id: "tenant_other" }
+        }
+      };
+      stateRef.state = mutator(stateRef.state);
+      return stateRef.state;
+    });
+
+    await expect(
+      runEnterpriseIncidentUpdateWorkflow({
+        actor: workflowActor,
+        dependencies,
+        request: {
+          id: "incident_unit",
+          status: "triaging"
+        }
+      })
+    ).rejects.toMatchObject({
+      message: "Enterprise incident update live snapshot is not scoped to the acting tenant.",
+      status: 403
+    });
+
+    expect(dependencies.updateState).toHaveBeenCalledTimes(1);
+    expect(dependencies.createAuditLogEntry).not.toHaveBeenCalled();
+  });
+
+  it("rejects cross-tenant persisted production incident creation snapshots", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const baseSnapshot: EnterpriseSnapshot = {
+      ...enterpriseSnapshot,
+      adminNotifications: [],
+      enterpriseIncidents: [],
+      launchWorkOrders: [],
+      tenant: { ...enterpriseSnapshot.tenant, id: workflowActor.tenantId }
+    };
+    const stateRef = {
+      state: {
+        auditLog: [],
+        schemaVersion: 1,
+        snapshot: baseSnapshot,
+        updatedAt: now
+      } as EnterpriseStateFile
+    };
+    const dependencies = workflowDependencies(stateRef);
+    dependencies.loadState = vi.fn(async () => {
+      throw new Error("Production incident create must not load JSON state.");
+    });
+    dependencies.updateState = vi.fn(async () => {
+      throw new Error("Production incident create must not update JSON state.");
+    });
+    dependencies.persistEnterpriseIncidentMutationToPostgres = vi.fn(
+      async (input: {
+        auditLog: AuditLogEntry[];
+        snapshot: EnterpriseSnapshot;
+      }): Promise<EnterpriseSnapshot> => ({
+        ...input.snapshot,
+        tenant: { ...input.snapshot.tenant, id: "tenant_other" }
+      })
+    );
+
+    await expect(
+      runEnterpriseIncidentCreationWorkflow({
+        actor: workflowActor,
+        baseSnapshot,
+        dependencies,
+        request: {
+          category: "availability",
+          createWorkOrder: false,
+          description: "Production roster sync outage.",
+          severity: "sev2",
+          title: "Roster sync outage"
+        }
+      })
+    ).rejects.toMatchObject({
+      message: "Persisted enterprise incident creation snapshot is not scoped to the acting tenant.",
+      status: 403
+    });
+
+    expect(dependencies.persistEnterpriseIncidentMutationToPostgres).toHaveBeenCalledTimes(1);
+    expect(dependencies.loadState).not.toHaveBeenCalled();
+    expect(dependencies.updateState).not.toHaveBeenCalled();
+  });
+
+  it("rejects cross-tenant persisted production incident update records", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const previousIncident = incident({ tenantId: workflowActor.tenantId });
+    const baseSnapshot: EnterpriseSnapshot = {
+      ...enterpriseSnapshot,
+      enterpriseIncidents: [previousIncident],
+      launchWorkOrders: [],
+      tenant: { ...enterpriseSnapshot.tenant, id: workflowActor.tenantId }
+    };
+    const stateRef = {
+      state: {
+        auditLog: [],
+        schemaVersion: 1,
+        snapshot: baseSnapshot,
+        updatedAt: now
+      } as EnterpriseStateFile
+    };
+    const dependencies = workflowDependencies(stateRef);
+    dependencies.loadState = vi.fn(async () => {
+      throw new Error("Production incident update must not load JSON state.");
+    });
+    dependencies.updateState = vi.fn(async () => {
+      throw new Error("Production incident update must not update JSON state.");
+    });
+    dependencies.persistEnterpriseIncidentMutationToPostgres = vi.fn(
+      async (input: {
+        auditLog: AuditLogEntry[];
+        snapshot: EnterpriseSnapshot;
+      }): Promise<EnterpriseSnapshot> => ({
+        ...input.snapshot,
+        enterpriseIncidents: input.snapshot.enterpriseIncidents.map((item) =>
+          item.id === previousIncident.id
+            ? { ...item, tenantId: "tenant_other" }
+            : item
+        )
+      })
+    );
+
+    await expect(
+      runEnterpriseIncidentUpdateWorkflow({
+        actor: workflowActor,
+        baseSnapshot,
+        dependencies,
+        request: {
+          id: previousIncident.id,
+          status: "triaging"
+        }
+      })
+    ).rejects.toMatchObject({
+      message: "Enterprise incident record is not scoped to the acting tenant.",
+      status: 403
+    });
+
+    expect(dependencies.persistEnterpriseIncidentMutationToPostgres).toHaveBeenCalledTimes(1);
+    expect(dependencies.loadState).not.toHaveBeenCalled();
+    expect(dependencies.updateState).not.toHaveBeenCalled();
   });
 
   it("persists production incident creation through PostgreSQL authority without file mutation", async () => {

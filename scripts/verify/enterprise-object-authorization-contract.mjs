@@ -320,6 +320,30 @@ export const objectAuthorizationSurfaces = [
     ]
   },
   {
+    file: "server/enterprise/enterpriseIncidentMutation.ts",
+    title: "Incident mutations re-authorize root snapshots and records",
+    checks: [
+      {
+        name: "incident-create-update-actor-baseline-live-final-check",
+        tokens: [
+          "runEnterpriseIncidentCreationWorkflow",
+          "runEnterpriseIncidentUpdateWorkflow",
+          "const actor = validateEnterpriseIncidentWorkflowActor(input.actor);",
+          "Enterprise incident creation baseline snapshot",
+          "Enterprise incident creation live snapshot",
+          "Persisted enterprise incident creation snapshot",
+          "Enterprise incident update baseline snapshot",
+          "input.dependencies.assertTenantScoped(actor, incident.tenantId);",
+          "Enterprise incident update live snapshot",
+          "input.dependencies.assertTenantScoped(actor, liveIncident.tenantId);",
+          "Persisted enterprise incident update snapshot",
+          "assertEnterpriseIncidentRecordTenantScoped({",
+          "assertEnterpriseIncidentWorkOrderTenantScoped({"
+        ]
+      }
+    ]
+  },
+  {
     file: "server/enterprise/enterpriseInvitationAcceptance.ts",
     title: "Invitation workflows re-authorize tenant, invitation, subject, and session ownership",
     checks: [

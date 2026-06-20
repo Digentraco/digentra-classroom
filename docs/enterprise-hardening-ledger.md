@@ -128,6 +128,7 @@ context compaction.
 | M45 | Closed | Operational status updates could trust malformed actors or cross-tenant snapshots before audit writes | Roster import issue and admin notification status updates now validate actor id/name/tenant context before state access, reject cross-tenant base/baseline snapshots before record lookup or persistence work, reject cross-tenant live snapshots before audit mutation, and reject cross-tenant persisted PostgreSQL snapshots before returning success. Focused negative tests plus object-authorization and database-completion gates pin the operational status actor and tenant-authority invariant. |
 | M46 | Closed | Policy violation status updates could trust malformed actors or cross-tenant snapshots before audit writes | Policy violation status updates now validate actor id/name/tenant context before state access, reject cross-tenant base/baseline snapshots before violation lookup or persistence work, reject cross-tenant live snapshots before policy audit mutation, and reject cross-tenant persisted PostgreSQL snapshots before returning success. Policy readiness hardening also validates the actor before state or child workflow access. Focused negative tests plus object-authorization and database-completion gates pin the policy violation actor and tenant-authority invariant. |
 | M47 | Closed | Launch work-order updates could trust malformed actors or cross-tenant snapshots before audit writes | Launch work-order updates now validate actor id/name/tenant context before state access, reject cross-tenant base/baseline snapshots before work-order lookup or persistence work, reject cross-tenant live snapshots before launch audit or policy-remediation mutation, and reject cross-tenant persisted PostgreSQL snapshots before returning success. Focused negative tests plus object-authorization and database-completion gates pin the launch work-order actor and tenant-authority invariant. |
+| M48 | Closed | Enterprise incident mutations could trust malformed actors or cross-tenant snapshots before audit writes | Enterprise incident creation and update now validate actor id/name/tenant context before state access, reject cross-tenant base/baseline snapshots before owner lookup or persistence work, reject cross-tenant live snapshots before incident audit mutation, re-read live incidents before update audit creation, and reject cross-tenant persisted PostgreSQL snapshots or returned incident/work-order records before success. Focused negative tests plus object-authorization and database-completion gates pin the incident actor, snapshot, and returned-record tenant-authority invariant. |
 
 ## Work Log
 
@@ -5351,6 +5352,38 @@ context compaction.
   passed 5 files and 83 tests; `npm run test:unit -- --reporter=dot` passed
   332 files and 1973 tests; `npm run verify:enterprise-database-completion`
   passed 772/772; `npm run verify:enterprise-object-auth` passed 52/52; `npm
+  run verify:enterprise-security-baseline` passed 96/96; `npm run
+  verify:enterprise-continuity-ledger` passed 6/6; `npm run smoke:enterprise`
+  passed 45/45; `npm run verify:enterprise` exited 0 with 48/50
+  production-readiness gates passed, 0 required failures, and database
+  promotion correctly not approved without live PostgreSQL/restore/UI evidence;
+  `npm run typecheck`; `npm run lint`; `npm audit --audit-level=high` found 0
+  vulnerabilities; and `git diff --check` passed.
+
+- 2026-06-21: Extended H2 fail-closed validation into enterprise incident
+  mutation actor and tenant authority. `runEnterpriseIncidentCreationWorkflow`
+  and `runEnterpriseIncidentUpdateWorkflow` now validate the actor before state
+  access, reject cross-tenant base and baseline snapshots before owner lookup,
+  incident lookup, or persistence work, reject cross-tenant live snapshots
+  before incident audit mutation, and reject cross-tenant persisted PostgreSQL
+  snapshots or returned incident/work-order records before success. Incident
+  update now re-reads the live incident and live owner candidates inside the
+  mutation boundary before audit creation, so stale baseline evidence cannot
+  create incident response audit records. Negative coverage proves malformed
+  incident actors fail before `loadState`, cross-tenant base snapshots fail
+  before state access, cross-tenant live snapshots fail before audit writes,
+  cross-tenant production persistence snapshots fail after the adapter returns,
+  and cross-tenant returned incident records fail before success. Verification:
+  `npm test -- --run server/enterprise/enterpriseIncidentMutation.test.ts`
+  passed 19/19; `npm exec -- vitest run
+  server/enterprise/enterpriseIncidentMutation.test.ts
+  server/enterprise/enterpriseRepositoryIncidents.test.ts
+  server/enterprise/enterpriseIncidentReadModel.test.ts
+  server/enterprise/enterpriseIncidentRunbook.test.ts
+  server/enterprise/enterpriseLaunchWorkOrderMutation.test.ts --reporter=dot`
+  passed 5 files and 39 tests; `npm run test:unit -- --reporter=dot` passed
+  332 files and 1981 tests; `npm run verify:enterprise-database-completion`
+  passed 772/772; `npm run verify:enterprise-object-auth` passed 54/54; `npm
   run verify:enterprise-security-baseline` passed 96/96; `npm run
   verify:enterprise-continuity-ledger` passed 6/6; `npm run smoke:enterprise`
   passed 45/45; `npm run verify:enterprise` exited 0 with 48/50

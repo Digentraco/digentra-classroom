@@ -32,6 +32,7 @@ import {
   shouldUsePostgresEnterpriseState
 } from "./enterpriseRuntimeBackend";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
+import { validateTenantAdminActor } from "./enterpriseTenantAdminValidation";
 
 export interface EnterpriseIncidentMutationActor {
   id: string;
@@ -128,6 +129,79 @@ function assertEnterpriseIncidentPersistenceAuthority(input: {
   }
 
   return true;
+}
+
+function validateEnterpriseIncidentWorkflowActor<
+  Actor extends EnterpriseIncidentWorkflowActor
+>(actor: Actor): Actor {
+  const validatedActor = validateTenantAdminActor(
+    actor,
+    "Enterprise incident workflow actor is invalid"
+  );
+
+  return {
+    ...actor,
+    id: validatedActor.id,
+    name: validatedActor.name,
+    tenantId: validatedActor.tenantId
+  };
+}
+
+function assertEnterpriseIncidentSnapshotTenantScoped(input: {
+  actor: EnterpriseIncidentWorkflowActor;
+  label: string;
+  snapshot: EnterpriseSnapshot;
+}): void {
+  if (input.snapshot.tenant.id !== input.actor.tenantId) {
+    throw new EnterpriseRepositoryError(
+      403,
+      `${input.label} is not scoped to the acting tenant.`
+    );
+  }
+}
+
+function assertEnterpriseIncidentRecordTenantScoped<
+  Actor extends EnterpriseIncidentWorkflowActor
+>(input: {
+  actor: Actor;
+  incident: EnterpriseIncident;
+  label?: string;
+  dependencies: Pick<
+    EnterpriseIncidentWorkflowDependencies<Actor>,
+    "assertTenantScoped"
+  >;
+}): void {
+  if (input.incident.tenantId !== input.actor.tenantId) {
+    throw new EnterpriseRepositoryError(
+      403,
+      `${input.label ?? "Enterprise incident record"} is not scoped to the acting tenant.`
+    );
+  }
+
+  input.dependencies.assertTenantScoped(input.actor, input.incident.tenantId);
+}
+
+function assertEnterpriseIncidentWorkOrderTenantScoped<
+  Actor extends EnterpriseIncidentWorkflowActor
+>(input: {
+  actor: Actor;
+  label?: string;
+  workOrder?: LaunchWorkOrder;
+  dependencies: Pick<
+    EnterpriseIncidentWorkflowDependencies<Actor>,
+    "assertTenantScoped"
+  >;
+}): void {
+  if (input.workOrder) {
+    if (input.workOrder.tenantId !== input.actor.tenantId) {
+      throw new EnterpriseRepositoryError(
+        403,
+        `${input.label ?? "Enterprise incident work order"} is not scoped to the acting tenant.`
+      );
+    }
+
+    input.dependencies.assertTenantScoped(input.actor, input.workOrder.tenantId);
+  }
 }
 
 export interface BuildEnterpriseIncidentCreationArtifactsInput {
@@ -431,6 +505,15 @@ export async function runEnterpriseIncidentCreationWorkflow<
   request: CreateEnterpriseIncidentInput;
 }): Promise<EnterpriseIncidentMutationResult> {
   const request = validateCreateEnterpriseIncidentInput(input.request);
+  const actor = validateEnterpriseIncidentWorkflowActor(input.actor);
+  if (input.baseSnapshot) {
+    assertEnterpriseIncidentSnapshotTenantScoped({
+      actor,
+      label: "Enterprise incident creation base snapshot",
+      snapshot: input.baseSnapshot
+    });
+    input.dependencies.assertTenantScoped(actor, input.baseSnapshot.tenant.id);
+  }
   const usePostgresAuthoritativePersistence =
     assertEnterpriseIncidentPersistenceAuthority({
       baseSnapshot: input.baseSnapshot,
@@ -442,16 +525,21 @@ export async function runEnterpriseIncidentCreationWorkflow<
     ? undefined
     : await input.dependencies.loadState();
   const baselineSnapshot = input.baseSnapshot ?? currentState!.snapshot;
-  input.dependencies.assertTenantScoped(input.actor, baselineSnapshot.tenant.id);
+  assertEnterpriseIncidentSnapshotTenantScoped({
+    actor,
+    label: "Enterprise incident creation baseline snapshot",
+    snapshot: baselineSnapshot
+  });
+  input.dependencies.assertTenantScoped(actor, baselineSnapshot.tenant.id);
 
   const now = new Date().toISOString();
   const owner = resolveEnterpriseIncidentOwner({
-    actor: input.actor,
+    actor,
     ownerUserId: request.ownerUserId,
     teachers: baselineSnapshot.teachers
   });
   const { incident, notification, workOrder } = buildEnterpriseIncidentCreationArtifacts({
-    actor: input.actor,
+    actor,
     input: request,
     now,
     owner,
@@ -465,11 +553,27 @@ export async function runEnterpriseIncidentCreationWorkflow<
       snapshot: baselineSnapshot,
       workOrder
     });
+    assertEnterpriseIncidentSnapshotTenantScoped({
+      actor,
+      label: "Enterprise incident creation persistence snapshot",
+      snapshot
+    });
+    input.dependencies.assertTenantScoped(actor, snapshot.tenant.id);
+    assertEnterpriseIncidentRecordTenantScoped({
+      actor,
+      dependencies: input.dependencies,
+      incident
+    });
+    assertEnterpriseIncidentWorkOrderTenantScoped({
+      actor,
+      dependencies: input.dependencies,
+      workOrder
+    });
     const auditLog = [
       ...(workOrder
         ? [
             input.dependencies.createAuditLogEntry(
-              input.actor,
+              actor,
               "incident.work_order.created",
               "launch_work_order",
               workOrder.id,
@@ -478,7 +582,7 @@ export async function runEnterpriseIncidentCreationWorkflow<
           ]
         : []),
       input.dependencies.createAuditLogEntry(
-        input.actor,
+        actor,
         "incident.created",
         "enterprise_incident",
         incident.id,
@@ -490,23 +594,56 @@ export async function runEnterpriseIncidentCreationWorkflow<
         auditLog,
         snapshot
       });
+    assertEnterpriseIncidentSnapshotTenantScoped({
+      actor,
+      label: "Persisted enterprise incident creation snapshot",
+      snapshot: persistedSnapshot
+    });
+    input.dependencies.assertTenantScoped(actor, persistedSnapshot.tenant.id);
     const nextIncident =
       persistedSnapshot.enterpriseIncidents.find((item) => item.id === incident.id) ??
       incident;
+    assertEnterpriseIncidentRecordTenantScoped({
+      actor,
+      dependencies: input.dependencies,
+      incident: nextIncident
+    });
+    const persistedWorkOrder = workOrder
+      ? persistedSnapshot.launchWorkOrders.find((item) => item.id === workOrder.id) ??
+        workOrder
+      : undefined;
+    assertEnterpriseIncidentWorkOrderTenantScoped({
+      actor,
+      dependencies: input.dependencies,
+      workOrder: persistedWorkOrder
+    });
 
     return {
       snapshot: persistedSnapshot,
       incident: nextIncident,
       queue: buildEnterpriseIncidentQueueSummary(persistedSnapshot),
-      workOrder: workOrder
-        ? persistedSnapshot.launchWorkOrders.find((item) => item.id === workOrder.id) ??
-          workOrder
-        : undefined
+      workOrder: persistedWorkOrder
     };
   }
 
   const state = await input.dependencies.updateState((stateToUpdate) => {
     const liveSnapshot = input.baseSnapshot ?? stateToUpdate.snapshot;
+    assertEnterpriseIncidentSnapshotTenantScoped({
+      actor,
+      label: "Enterprise incident creation live snapshot",
+      snapshot: liveSnapshot
+    });
+    input.dependencies.assertTenantScoped(actor, liveSnapshot.tenant.id);
+    assertEnterpriseIncidentRecordTenantScoped({
+      actor,
+      dependencies: input.dependencies,
+      incident
+    });
+    assertEnterpriseIncidentWorkOrderTenantScoped({
+      actor,
+      dependencies: input.dependencies,
+      workOrder
+    });
 
     return {
       ...stateToUpdate,
@@ -520,7 +657,7 @@ export async function runEnterpriseIncidentCreationWorkflow<
         ...(workOrder
           ? [
               input.dependencies.createAuditLogEntry(
-                input.actor,
+                actor,
                 "incident.work_order.created",
                 "launch_work_order",
                 workOrder.id,
@@ -529,7 +666,7 @@ export async function runEnterpriseIncidentCreationWorkflow<
             ]
           : []),
         input.dependencies.createAuditLogEntry(
-          input.actor,
+          actor,
           "incident.created",
           "enterprise_incident",
           incident.id,
@@ -539,14 +676,33 @@ export async function runEnterpriseIncidentCreationWorkflow<
       ]
     };
   });
+  assertEnterpriseIncidentSnapshotTenantScoped({
+    actor,
+    label: "Enterprise incident creation final snapshot",
+    snapshot: state.snapshot
+  });
+  input.dependencies.assertTenantScoped(actor, state.snapshot.tenant.id);
   const nextIncident =
     state.snapshot.enterpriseIncidents.find((item) => item.id === incident.id) ?? incident;
+  assertEnterpriseIncidentRecordTenantScoped({
+    actor,
+    dependencies: input.dependencies,
+    incident: nextIncident
+  });
+  const savedWorkOrder = workOrder
+    ? state.snapshot.launchWorkOrders.find((item) => item.id === workOrder.id) ?? workOrder
+    : undefined;
+  assertEnterpriseIncidentWorkOrderTenantScoped({
+    actor,
+    dependencies: input.dependencies,
+    workOrder: savedWorkOrder
+  });
 
   return {
     snapshot: state.snapshot,
     incident: nextIncident,
     queue: buildEnterpriseIncidentQueueSummary(state.snapshot),
-    workOrder
+    workOrder: savedWorkOrder
   };
 }
 
@@ -559,6 +715,15 @@ export async function runEnterpriseIncidentUpdateWorkflow<
   request: UpdateEnterpriseIncidentInput;
 }): Promise<EnterpriseIncidentMutationResult> {
   const request = validateUpdateEnterpriseIncidentInput(input.request);
+  const actor = validateEnterpriseIncidentWorkflowActor(input.actor);
+  if (input.baseSnapshot) {
+    assertEnterpriseIncidentSnapshotTenantScoped({
+      actor,
+      label: "Enterprise incident update base snapshot",
+      snapshot: input.baseSnapshot
+    });
+    input.dependencies.assertTenantScoped(actor, input.baseSnapshot.tenant.id);
+  }
   const usePostgresAuthoritativePersistence =
     assertEnterpriseIncidentPersistenceAuthority({
       baseSnapshot: input.baseSnapshot,
@@ -570,6 +735,12 @@ export async function runEnterpriseIncidentUpdateWorkflow<
     ? undefined
     : await input.dependencies.loadState();
   const baselineSnapshot = input.baseSnapshot ?? currentState!.snapshot;
+  assertEnterpriseIncidentSnapshotTenantScoped({
+    actor,
+    label: "Enterprise incident update baseline snapshot",
+    snapshot: baselineSnapshot
+  });
+  input.dependencies.assertTenantScoped(actor, baselineSnapshot.tenant.id);
   const incident = baselineSnapshot.enterpriseIncidents.find(
     (item) => item.id === request.id
   );
@@ -578,11 +749,11 @@ export async function runEnterpriseIncidentUpdateWorkflow<
     throw new EnterpriseRepositoryError(404, "Enterprise incident was not found.");
   }
 
-  input.dependencies.assertTenantScoped(input.actor, incident.tenantId);
+  input.dependencies.assertTenantScoped(actor, incident.tenantId);
 
   const now = new Date().toISOString();
   const owner = resolveEnterpriseIncidentOwner({
-    actor: input.actor,
+    actor,
     ownerUserId: request.ownerUserId,
     teachers: baselineSnapshot.teachers
   });
@@ -590,7 +761,7 @@ export async function runEnterpriseIncidentUpdateWorkflow<
     incident: nextIncident,
     runbookStepUpdated
   } = buildUpdatedEnterpriseIncident({
-    actor: input.actor,
+    actor,
     incident,
     input: request,
     now,
@@ -605,11 +776,22 @@ export async function runEnterpriseIncidentUpdateWorkflow<
       previousIncident: incident,
       snapshot: baselineSnapshot
     });
+    assertEnterpriseIncidentSnapshotTenantScoped({
+      actor,
+      label: "Enterprise incident update persistence snapshot",
+      snapshot
+    });
+    input.dependencies.assertTenantScoped(actor, snapshot.tenant.id);
+    assertEnterpriseIncidentRecordTenantScoped({
+      actor,
+      dependencies: input.dependencies,
+      incident: nextIncident
+    });
     const auditLog = [
       ...(runbookStepUpdated
         ? [
             input.dependencies.createAuditLogEntry(
-              input.actor,
+              actor,
               "incident.runbook_step.updated",
               "enterprise_incident",
               request.id,
@@ -618,7 +800,7 @@ export async function runEnterpriseIncidentUpdateWorkflow<
           ]
         : []),
       input.dependencies.createAuditLogEntry(
-        input.actor,
+        actor,
         "incident.updated",
         "enterprise_incident",
         request.id,
@@ -630,39 +812,91 @@ export async function runEnterpriseIncidentUpdateWorkflow<
         auditLog,
         snapshot
       });
+    assertEnterpriseIncidentSnapshotTenantScoped({
+      actor,
+      label: "Persisted enterprise incident update snapshot",
+      snapshot: persistedSnapshot
+    });
+    input.dependencies.assertTenantScoped(actor, persistedSnapshot.tenant.id);
     const savedIncident =
       persistedSnapshot.enterpriseIncidents.find((item) => item.id === request.id) ??
       nextIncident;
+    assertEnterpriseIncidentRecordTenantScoped({
+      actor,
+      dependencies: input.dependencies,
+      incident: savedIncident
+    });
+    const persistedWorkOrder = savedIncident.workOrderId
+      ? persistedSnapshot.launchWorkOrders.find(
+          (item) => item.id === savedIncident.workOrderId
+        )
+      : undefined;
+    assertEnterpriseIncidentWorkOrderTenantScoped({
+      actor,
+      dependencies: input.dependencies,
+      workOrder: persistedWorkOrder
+    });
 
     return {
       snapshot: persistedSnapshot,
       incident: savedIncident,
       queue: buildEnterpriseIncidentQueueSummary(persistedSnapshot),
-      workOrder: savedIncident.workOrderId
-        ? persistedSnapshot.launchWorkOrders.find(
-            (item) => item.id === savedIncident.workOrderId
-          )
-        : undefined
+      workOrder: persistedWorkOrder
     };
   }
 
   const state = await input.dependencies.updateState((stateToUpdate) => {
     const liveSnapshot = input.baseSnapshot ?? stateToUpdate.snapshot;
+    assertEnterpriseIncidentSnapshotTenantScoped({
+      actor,
+      label: "Enterprise incident update live snapshot",
+      snapshot: liveSnapshot
+    });
+    input.dependencies.assertTenantScoped(actor, liveSnapshot.tenant.id);
+    const liveIncident = liveSnapshot.enterpriseIncidents.find(
+      (item) => item.id === request.id
+    );
+
+    if (!liveIncident) {
+      throw new EnterpriseRepositoryError(404, "Enterprise incident was not found.");
+    }
+
+    input.dependencies.assertTenantScoped(actor, liveIncident.tenantId);
+    const liveOwner = resolveEnterpriseIncidentOwner({
+      actor,
+      ownerUserId: request.ownerUserId,
+      teachers: liveSnapshot.teachers
+    });
+    const {
+      incident: liveNextIncident,
+      runbookStepUpdated: liveRunbookStepUpdated
+    } = buildUpdatedEnterpriseIncident({
+      actor,
+      incident: liveIncident,
+      input: request,
+      now,
+      owner: liveOwner
+    });
+    assertEnterpriseIncidentRecordTenantScoped({
+      actor,
+      dependencies: input.dependencies,
+      incident: liveNextIncident
+    });
 
     return {
       ...stateToUpdate,
       snapshot: applyEnterpriseIncidentSnapshotPatch({
         incidentId: request.id,
-        nextIncident,
+        nextIncident: liveNextIncident,
         now,
-        previousIncident: incident,
+        previousIncident: liveIncident,
         snapshot: liveSnapshot
       }),
       auditLog: [
-        ...(runbookStepUpdated
+        ...(liveRunbookStepUpdated
           ? [
               input.dependencies.createAuditLogEntry(
-                input.actor,
+                actor,
                 "incident.runbook_step.updated",
                 "enterprise_incident",
                 request.id,
@@ -671,26 +905,43 @@ export async function runEnterpriseIncidentUpdateWorkflow<
             ]
           : []),
         input.dependencies.createAuditLogEntry(
-          input.actor,
+          actor,
           "incident.updated",
           "enterprise_incident",
           request.id,
-          enterpriseIncidentUpdateAuditMetadata(nextIncident)
+          enterpriseIncidentUpdateAuditMetadata(liveNextIncident)
         ),
         ...stateToUpdate.auditLog
       ]
     };
   });
+  assertEnterpriseIncidentSnapshotTenantScoped({
+    actor,
+    label: "Enterprise incident update final snapshot",
+    snapshot: state.snapshot
+  });
+  input.dependencies.assertTenantScoped(actor, state.snapshot.tenant.id);
   const savedIncident =
     state.snapshot.enterpriseIncidents.find((item) => item.id === request.id) ?? nextIncident;
+  assertEnterpriseIncidentRecordTenantScoped({
+    actor,
+    dependencies: input.dependencies,
+    incident: savedIncident
+  });
+  const savedWorkOrder = savedIncident.workOrderId
+    ? state.snapshot.launchWorkOrders.find((item) => item.id === savedIncident.workOrderId)
+    : undefined;
+  assertEnterpriseIncidentWorkOrderTenantScoped({
+    actor,
+    dependencies: input.dependencies,
+    workOrder: savedWorkOrder
+  });
 
   return {
     snapshot: state.snapshot,
     incident: savedIncident,
     queue: buildEnterpriseIncidentQueueSummary(state.snapshot),
-    workOrder: savedIncident.workOrderId
-      ? state.snapshot.launchWorkOrders.find((item) => item.id === savedIncident.workOrderId)
-      : undefined
+    workOrder: savedWorkOrder
   };
 }
 
