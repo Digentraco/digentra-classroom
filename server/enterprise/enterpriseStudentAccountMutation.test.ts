@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { enterpriseSnapshot } from "../../src/features/enterprise/mockEnterpriseData";
 import type {
   AuditAction,
@@ -74,6 +74,10 @@ function stateFile(snapshot: EnterpriseSnapshot): EnterpriseStateFile {
   };
 }
 
+function actor() {
+  return { id: "user_owner", name: "Owner", tenantId: "tenant_unit" };
+}
+
 function auditEntry(input: {
   action: AuditAction;
   actor: { id: string; name: string; tenantId: string };
@@ -132,6 +136,10 @@ function workflowDependencies(stateRef: { state: EnterpriseStateFile }) {
 }
 
 describe("enterprise student account mutation", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   it("builds student accounts with trimmed names and live assignment counts", () => {
     const snapshot = snapshotFixture();
     const student = buildStudentAccount({
@@ -170,11 +178,10 @@ describe("enterprise student account mutation", () => {
   });
 
   it("creates a student, increments the classroom count, and writes audit evidence", async () => {
-    const actor = { id: "user_owner", name: "Owner", tenantId: "tenant_unit" };
     const stateRef = { state: stateFile(snapshotFixture()) };
 
     const snapshot = await runStudentAccountCreationWorkflow({
-      actor,
+      actor: actor(),
       dependencies: workflowDependencies(stateRef),
       request: {
         classroomId: "class_unit",
@@ -206,7 +213,6 @@ describe("enterprise student account mutation", () => {
   });
 
   it("rejects malformed student account input before state access", async () => {
-    const actor = { id: "user_owner", name: "Owner", tenantId: "tenant_unit" };
     const stateRef = { state: stateFile(snapshotFixture()) };
     const loadState = vi.fn(async () => {
       throw new Error("loadState should not run for invalid student account input");
@@ -218,7 +224,7 @@ describe("enterprise student account mutation", () => {
     const createAuditLogEntry = vi.fn();
 
     await expect(runStudentAccountCreationWorkflow({
-      actor,
+      actor: actor(),
       dependencies: {
         ...workflowDependencies(stateRef),
         createAuditLogEntry,
@@ -238,8 +244,84 @@ describe("enterprise student account mutation", () => {
     expect(createAuditLogEntry).not.toHaveBeenCalled();
   });
 
+  it("rejects malformed student account actors before state access", async () => {
+    const stateRef = { state: stateFile(snapshotFixture()) };
+    const loadState = vi.fn(async () => stateRef.state);
+    const updateState = vi.fn(async (mutator: (stateToUpdate: EnterpriseStateFile) => EnterpriseStateFile) => {
+      stateRef.state = mutator(stateRef.state);
+      return stateRef.state;
+    });
+    const assertStudentCapacity = vi.fn(async () => undefined);
+    const createAuditLogEntry = vi.fn();
+
+    await expect(runStudentAccountCreationWorkflow({
+      actor: { id: "user_owner", name: "Owner\u0000", tenantId: "tenant_unit" },
+      dependencies: {
+        ...workflowDependencies(stateRef),
+        assertStudentCapacity,
+        createAuditLogEntry,
+        loadState,
+        updateState
+      },
+      request: {
+        classroomId: "class_unit",
+        gradeLevel: "Grade 4",
+        name: "Ada Lovelace"
+      }
+    })).rejects.toMatchObject({
+      message: expect.stringContaining("Enterprise student account actor is invalid"),
+      status: 400
+    });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(assertStudentCapacity).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
+  });
+
+  it("rejects cross-tenant base snapshots before student account state access", async () => {
+    const stateRef = { state: stateFile(snapshotFixture()) };
+    const loadState = vi.fn(async () => stateRef.state);
+    const updateState = vi.fn(async (mutator: (stateToUpdate: EnterpriseStateFile) => EnterpriseStateFile) => {
+      stateRef.state = mutator(stateRef.state);
+      return stateRef.state;
+    });
+    const assertStudentCapacity = vi.fn(async () => undefined);
+    const createAuditLogEntry = vi.fn();
+
+    await expect(runStudentAccountCreationWorkflow({
+      actor: actor(),
+      baseSnapshot: snapshotFixture({
+        tenant: {
+          ...enterpriseSnapshot.tenant,
+          id: "tenant_other",
+          studentLimit: 10
+        }
+      }),
+      dependencies: {
+        ...workflowDependencies(stateRef),
+        assertStudentCapacity,
+        createAuditLogEntry,
+        loadState,
+        updateState
+      },
+      request: {
+        classroomId: "class_unit",
+        gradeLevel: "Grade 4",
+        name: "Ada Lovelace"
+      }
+    })).rejects.toMatchObject({
+      message: "Student account base snapshot is not scoped to the acting tenant.",
+      status: 403
+    });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(assertStudentCapacity).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
+  });
+
   it("uses authoritative base snapshot when file state is stale during student creation", async () => {
-    const actor = { id: "user_owner", name: "Owner", tenantId: "tenant_unit" };
     const stateRef = {
       state: stateFile(
         snapshotFixture({
@@ -252,7 +334,7 @@ describe("enterprise student account mutation", () => {
     };
 
     const snapshot = await runStudentAccountCreationWorkflow({
-      actor,
+      actor: actor(),
       baseSnapshot: snapshotFixture(),
       dependencies: workflowDependencies(stateRef),
       request: {
@@ -279,7 +361,6 @@ describe("enterprise student account mutation", () => {
   });
 
   it("rejects creation when the classroom disappears before the locked write", async () => {
-    const actor = { id: "user_owner", name: "Owner", tenantId: "tenant_unit" };
     const stateRef = { state: stateFile(snapshotFixture()) };
     const dependencies = {
       ...workflowDependencies(stateRef),
@@ -297,7 +378,7 @@ describe("enterprise student account mutation", () => {
     };
 
     await expect(runStudentAccountCreationWorkflow({
-      actor,
+      actor: actor(),
       dependencies,
       request: {
         classroomId: "class_unit",
@@ -311,7 +392,6 @@ describe("enterprise student account mutation", () => {
   });
 
   it("blocks creation when live capacity is exhausted after preflight", async () => {
-    const actor = { id: "user_owner", name: "Owner", tenantId: "tenant_unit" };
     const stateRef = { state: stateFile(snapshotFixture()) };
     const dependencies = {
       ...workflowDependencies(stateRef),
@@ -332,7 +412,7 @@ describe("enterprise student account mutation", () => {
     };
 
     await expect(runStudentAccountCreationWorkflow({
-      actor,
+      actor: actor(),
       dependencies,
       request: {
         classroomId: "class_unit",
@@ -343,5 +423,164 @@ describe("enterprise student account mutation", () => {
       status: 409
     });
     expect(stateRef.state.auditLog).toEqual([]);
+  });
+
+  it("rejects cross-tenant live snapshots before student account audit persistence", async () => {
+    const stateRef = { state: stateFile(snapshotFixture()) };
+    const assertStudentCapacity = vi.fn(async () => undefined);
+    const createAuditLogEntry = vi.fn();
+    const dependencies = {
+      ...workflowDependencies(stateRef),
+      assertStudentCapacity,
+      createAuditLogEntry,
+      updateState: async (mutator: (state: EnterpriseStateFile) => EnterpriseStateFile) => {
+        stateRef.state = stateFile(snapshotFixture({
+          tenant: {
+            ...enterpriseSnapshot.tenant,
+            id: "tenant_other",
+            studentLimit: 10
+          }
+        }));
+        stateRef.state = mutator(stateRef.state);
+        return stateRef.state;
+      }
+    };
+
+    await expect(runStudentAccountCreationWorkflow({
+      actor: actor(),
+      dependencies,
+      request: {
+        classroomId: "class_unit",
+        gradeLevel: "Grade 4",
+        name: "Ada Lovelace"
+      }
+    })).rejects.toMatchObject({
+      message: "Student account live snapshot is not scoped to the acting tenant.",
+      status: 403
+    });
+
+    expect(assertStudentCapacity).toHaveBeenCalledTimes(1);
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
+    expect(stateRef.state.auditLog).toEqual([]);
+  });
+
+  it("rejects cross-tenant persisted production student account snapshots", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+    const stateRef = { state: stateFile(snapshotFixture()) };
+    const loadState = vi.fn(async () => {
+      throw new Error("Production student account creation must not load JSON state.");
+    });
+    const updateState = vi.fn(async () => {
+      throw new Error("Production student account creation must not mutate JSON state.");
+    });
+    const assertStudentCapacity = vi.fn(async () => undefined);
+    const createAuditLogEntry = vi.fn((
+      auditActor: ReturnType<typeof actor>,
+      action: AuditAction,
+      entityType: AuditLogEntry["entityType"],
+      entityId?: string,
+      metadata?: AuditLogEntry["metadata"]
+    ) =>
+      auditEntry({
+        action,
+        actor: auditActor,
+        entityId,
+        entityType,
+        metadata
+      })
+    );
+    const persistStudentAccountCreationToPostgres = vi.fn(async (input: {
+      auditLog: AuditLogEntry[];
+      snapshot: EnterpriseSnapshot;
+    }): Promise<EnterpriseSnapshot> => ({
+      ...input.snapshot,
+      tenant: {
+        ...input.snapshot.tenant,
+        id: "tenant_other"
+      }
+    }));
+
+    await expect(runStudentAccountCreationWorkflow({
+      actor: actor(),
+      baseSnapshot: snapshotFixture(),
+      dependencies: {
+        ...workflowDependencies(stateRef),
+        assertStudentCapacity,
+        createAuditLogEntry,
+        loadState,
+        persistStudentAccountCreationToPostgres,
+        updateState
+      },
+      request: {
+        classroomId: "class_unit",
+        gradeLevel: "Grade 4",
+        name: "Ada Lovelace"
+      }
+    })).rejects.toMatchObject({
+      message: "Persisted student account snapshot is not scoped to the acting tenant.",
+      status: 403
+    });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(assertStudentCapacity).toHaveBeenCalledTimes(1);
+    expect(createAuditLogEntry).toHaveBeenCalledTimes(1);
+    expect(persistStudentAccountCreationToPostgres).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects cross-tenant persisted production student records", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+    const stateRef = { state: stateFile(snapshotFixture()) };
+    const assertStudentCapacity = vi.fn(async () => undefined);
+    const createAuditLogEntry = vi.fn((
+      auditActor: ReturnType<typeof actor>,
+      action: AuditAction,
+      entityType: AuditLogEntry["entityType"],
+      entityId?: string,
+      metadata?: AuditLogEntry["metadata"]
+    ) =>
+      auditEntry({
+        action,
+        actor: auditActor,
+        entityId,
+        entityType,
+        metadata
+      })
+    );
+    const persistStudentAccountCreationToPostgres = vi.fn(async (input: {
+      auditLog: AuditLogEntry[];
+      snapshot: EnterpriseSnapshot;
+    }): Promise<EnterpriseSnapshot> => ({
+      ...input.snapshot,
+      students: input.snapshot.students.map((student, index) =>
+        index === 0 ? { ...student, tenantId: "tenant_other" } : student
+      )
+    }));
+
+    await expect(runStudentAccountCreationWorkflow({
+      actor: actor(),
+      baseSnapshot: snapshotFixture(),
+      dependencies: {
+        ...workflowDependencies(stateRef),
+        assertStudentCapacity,
+        assertTenantScoped: vi.fn(),
+        createAuditLogEntry,
+        persistStudentAccountCreationToPostgres
+      },
+      request: {
+        classroomId: "class_unit",
+        gradeLevel: "Grade 4",
+        name: "Ada Lovelace"
+      }
+    })).rejects.toMatchObject({
+      message: "Persisted student account is not scoped to the acting tenant.",
+      status: 403
+    });
+
+    expect(assertStudentCapacity).toHaveBeenCalledTimes(1);
+    expect(createAuditLogEntry).toHaveBeenCalledTimes(1);
+    expect(persistStudentAccountCreationToPostgres).toHaveBeenCalledTimes(1);
   });
 });

@@ -3401,12 +3401,23 @@ const sourceContracts = [
   },
   {
     file: "server/enterprise/enterpriseStudentAccountMutation.ts",
-    title: "Student account workflow uses validated tenant-admin request input",
+    title: "Student account workflow uses validated tenant-admin actor/request input and tenant authority",
     checks: [
       {
         name: "student-account-validation-before-state-access",
         tokens: [
           "const request = validateCreateStudentInput(input.request);",
+          "const actor = validateStudentAccountMutationActor(input.actor);",
+          "function validateStudentAccountMutationActor",
+          "Enterprise student account actor is invalid",
+          "function assertStudentAccountSnapshotTenantScoped",
+          "function assertStudentAccountRecordTenantScoped",
+          "Student account base snapshot",
+          "Student account baseline snapshot",
+          "Student account live snapshot",
+          "Persisted student account snapshot",
+          "Persisted student account",
+          "Persisted student classroom",
           "persistStudentAccountCreationToPostgres?: (input: {",
           "function shouldUsePostgresAuthoritativeStudentAccountPersistence",
           "function assertStudentAccountPersistenceAuthority",
@@ -3416,6 +3427,8 @@ const sourceContracts = [
           "findClassroomOrThrow(baselineSnapshot, request.classroomId)",
           "request.organizationUnitId || classroom.organizationUnitId",
           "await input.dependencies.persistStudentAccountCreationToPostgres!({",
+          "assertStudentAccountSnapshotTenantScoped({",
+          "assertStudentAccountRecordTenantScoped({",
           "studentCreatedAuditMetadata({"
         ]
       }
@@ -3498,7 +3511,17 @@ const sourceContracts = [
         name: "student-account-validation-tests",
         tokens: [
           "rejects malformed student account input before state access",
+          "rejects malformed student account actors before state access",
+          "rejects cross-tenant base snapshots before student account state access",
+          "rejects cross-tenant live snapshots before student account audit persistence",
+          "rejects cross-tenant persisted production student account snapshots",
+          "rejects cross-tenant persisted production student records",
           "loadState should not run for invalid student account input",
+          "Enterprise student account actor is invalid",
+          "Student account base snapshot is not scoped to the acting tenant.",
+          "Student account live snapshot is not scoped to the acting tenant.",
+          "Persisted student account snapshot is not scoped to the acting tenant.",
+          "Persisted student account is not scoped to the acting tenant.",
           "expect(loadState).not.toHaveBeenCalled()",
           "expect(updateState).not.toHaveBeenCalled()"
         ]

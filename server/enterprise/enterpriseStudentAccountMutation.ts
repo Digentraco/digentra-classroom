@@ -15,10 +15,14 @@ import {
   shouldUsePostgresEnterpriseState
 } from "./enterpriseRuntimeBackend";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
-import { validateCreateStudentInput } from "./enterpriseTenantAdminValidation";
+import {
+  validateCreateStudentInput,
+  validateTenantAdminActor
+} from "./enterpriseTenantAdminValidation";
 
 export interface StudentAccountMutationActor {
   id: string;
+  name: string;
   tenantId: string;
 }
 
@@ -145,6 +149,49 @@ function assertStudentAccountPersistenceAuthority(input: {
   return true;
 }
 
+function validateStudentAccountMutationActor<Actor extends StudentAccountMutationActor>(
+  actor: Actor
+): Actor {
+  const validatedActor = validateTenantAdminActor(
+    actor,
+    "Enterprise student account actor is invalid"
+  );
+
+  return {
+    ...actor,
+    id: validatedActor.id,
+    name: validatedActor.name,
+    tenantId: validatedActor.tenantId
+  };
+}
+
+function assertStudentAccountSnapshotTenantScoped(input: {
+  actor: StudentAccountMutationActor;
+  label: string;
+  snapshot: EnterpriseSnapshot;
+}): void {
+  if (input.snapshot.tenant.id !== input.actor.tenantId) {
+    throw new EnterpriseRepositoryError(
+      403,
+      `${input.label} is not scoped to the acting tenant.`
+    );
+  }
+}
+
+function assertStudentAccountRecordTenantScoped(input: {
+  actor: StudentAccountMutationActor;
+  label: string;
+  record: Pick<StudentAccount | ClassroomGroup, "tenantId">;
+  tenantId: string;
+}): void {
+  if ((input.record.tenantId ?? input.tenantId) !== input.actor.tenantId) {
+    throw new EnterpriseRepositoryError(
+      403,
+      `${input.label} is not scoped to the acting tenant.`
+    );
+  }
+}
+
 export async function runStudentAccountCreationWorkflow<
   Actor extends StudentAccountMutationActor
 >(input: {
@@ -154,19 +201,36 @@ export async function runStudentAccountCreationWorkflow<
   request: CreateStudentInput;
 }): Promise<EnterpriseSnapshot> {
   const request = validateCreateStudentInput(input.request);
+  const actor = validateStudentAccountMutationActor(input.actor);
   const usePostgresAuthoritativePersistence = assertStudentAccountPersistenceAuthority({
     baseSnapshot: input.baseSnapshot,
     persistStudentAccountCreationToPostgres:
       input.dependencies.persistStudentAccountCreationToPostgres
   });
+
+  if (input.baseSnapshot) {
+    assertStudentAccountSnapshotTenantScoped({
+      actor,
+      label: "Student account base snapshot",
+      snapshot: input.baseSnapshot
+    });
+  }
+
   const currentState = usePostgresAuthoritativePersistence
     ? undefined
     : await input.dependencies.loadState();
   const baselineSnapshot = input.baseSnapshot ?? currentState!.snapshot;
+
+  assertStudentAccountSnapshotTenantScoped({
+    actor,
+    label: "Student account baseline snapshot",
+    snapshot: baselineSnapshot
+  });
+
   const classroom = findClassroomOrThrow(baselineSnapshot, request.classroomId);
 
   input.dependencies.assertTenantScoped(
-    input.actor,
+    actor,
     classroom.tenantId ?? baselineSnapshot.tenant.id
   );
   const organizationUnitId = input.dependencies.resolveOrganizationUnitId(
@@ -176,7 +240,7 @@ export async function runStudentAccountCreationWorkflow<
 
   await input.dependencies.assertStudentCapacity(
     baselineSnapshot,
-    input.actor,
+    actor,
     1,
     organizationUnitId
   );
@@ -191,11 +255,11 @@ export async function runStudentAccountCreationWorkflow<
       request,
       organizationUnitId,
       snapshot: baselineSnapshot,
-      tenantId: input.actor.tenantId
+      tenantId: actor.tenantId
     });
     const auditLog = [
       input.dependencies.createAuditLogEntry(
-        input.actor,
+        actor,
         "student.created",
         "student",
         student.id,
@@ -221,15 +285,43 @@ export async function runStudentAccountCreationWorkflow<
     const persistedStudent = persistedSnapshot.students.find(
       (item) => item.id === student.id
     );
+    const persistedClassroom = persistedSnapshot.classrooms.find(
+      (item) => item.id === request.classroomId
+    );
 
     if (!persistedStudent) {
       throw new EnterpriseRepositoryError(500, "Student account was not persisted.");
     }
 
+    if (!persistedClassroom) {
+      throw new EnterpriseRepositoryError(500, "Student account classroom was not persisted.");
+    }
+
     input.dependencies.assertTenantScoped(
-      input.actor,
+      actor,
       persistedStudent.tenantId ?? persistedSnapshot.tenant.id
     );
+    input.dependencies.assertTenantScoped(
+      actor,
+      persistedClassroom.tenantId ?? persistedSnapshot.tenant.id
+    );
+    assertStudentAccountSnapshotTenantScoped({
+      actor,
+      label: "Persisted student account snapshot",
+      snapshot: persistedSnapshot
+    });
+    assertStudentAccountRecordTenantScoped({
+      actor,
+      label: "Persisted student account",
+      record: persistedStudent,
+      tenantId: persistedSnapshot.tenant.id
+    });
+    assertStudentAccountRecordTenantScoped({
+      actor,
+      label: "Persisted student classroom",
+      record: persistedClassroom,
+      tenantId: persistedSnapshot.tenant.id
+    });
 
     return persistedSnapshot;
   }
@@ -245,13 +337,20 @@ export async function runStudentAccountCreationWorkflow<
           tenant: input.baseSnapshot.tenant
         }
       : stateToUpdate.snapshot;
+
+    assertStudentAccountSnapshotTenantScoped({
+      actor,
+      label: "Student account live snapshot",
+      snapshot: liveSnapshot
+    });
+
     const liveClassroom = findClassroomOrThrow(
       liveSnapshot,
       request.classroomId
     );
 
     input.dependencies.assertTenantScoped(
-      input.actor,
+      actor,
       liveClassroom.tenantId ?? liveSnapshot.tenant.id
     );
     const liveOrganizationUnitId = input.dependencies.resolveOrganizationUnitId(
@@ -268,7 +367,7 @@ export async function runStudentAccountCreationWorkflow<
       request,
       organizationUnitId: liveOrganizationUnitId,
       snapshot: liveSnapshot,
-      tenantId: input.actor.tenantId
+      tenantId: actor.tenantId
     });
 
     return {
@@ -284,7 +383,7 @@ export async function runStudentAccountCreationWorkflow<
       },
       auditLog: [
         input.dependencies.createAuditLogEntry(
-          input.actor,
+          actor,
           "student.created",
           "student",
           student.id,
