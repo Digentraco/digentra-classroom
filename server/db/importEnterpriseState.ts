@@ -228,6 +228,62 @@ function createdTimestamp(value: unknown, fieldName: string): string {
   });
 }
 
+function hasImportTimestamp(value: unknown): boolean {
+  return value !== undefined && value !== null && value !== "";
+}
+
+function assertImportCreatedTimestamp(value: unknown, fieldName: string): string {
+  return normalizeEnterpriseCreatedAt(value, {
+    fieldName
+  });
+}
+
+function assertImportTimestamp(
+  value: unknown,
+  options: {
+    allowFuture?: boolean;
+    fieldName: string;
+    min?: string;
+    minFieldName?: string;
+  }
+): string {
+  return normalizeEnterpriseTimestamp(value, {
+    allowFuture: options.allowFuture ?? false,
+    fieldName: options.fieldName,
+    min: options.min,
+    minFieldName: options.minFieldName
+  });
+}
+
+function assertOptionalImportCreatedTimestamp(
+  record: JsonObject,
+  field: string,
+  fieldName: string
+): string | undefined {
+  if (!hasImportTimestamp(record[field])) {
+    return undefined;
+  }
+
+  return assertImportCreatedTimestamp(record[field], fieldName);
+}
+
+function assertOptionalImportTimestamp(
+  record: JsonObject,
+  field: string,
+  options: {
+    allowFuture?: boolean;
+    fieldName: string;
+    min?: string;
+    minFieldName?: string;
+  }
+): string | undefined {
+  if (!hasImportTimestamp(record[field])) {
+    return undefined;
+  }
+
+  return assertImportTimestamp(record[field], options);
+}
+
 async function readStateForImport(stateFilePath: string) {
   if (path.resolve(stateFilePath) === path.resolve(repositoryStateFilePath)) {
     return loadState({ bypassCache: true });
@@ -256,7 +312,127 @@ export function validateEnterpriseStateImportInput(state: EnterpriseStateFile): 
   }
 
   assertImportTenantScope(state);
+  assertImportTemporalIntegrity(state);
   return state;
+}
+
+function assertImportTemporalIntegrity(state: EnterpriseStateFile): void {
+  const issues: string[] = [];
+  const capture = (validate: () => void) => {
+    try {
+      validate();
+    } catch (error) {
+      issues.push(error instanceof Error ? error.message : String(error));
+    }
+  };
+
+  capture(() => {
+    assertImportCreatedTimestamp(state.updatedAt, "state.updatedAt");
+  });
+
+  state.snapshot.organizationUnits.forEach((unit, index) => {
+    const record = unit as unknown as JsonObject;
+    let createdAt: string | undefined;
+
+    capture(() => {
+      createdAt = assertOptionalImportCreatedTimestamp(
+        record,
+        "createdAt",
+        `snapshot.organizationUnits.${index}.createdAt`
+      );
+    });
+    capture(() => {
+      assertOptionalImportTimestamp(record, "updatedAt", {
+        fieldName: `snapshot.organizationUnits.${index}.updatedAt`,
+        min: createdAt,
+        minFieldName: createdAt
+          ? `snapshot.organizationUnits.${index}.createdAt`
+          : undefined
+      });
+    });
+  });
+
+  state.snapshot.sessions.forEach((session, index) => {
+    let createdAt = "";
+
+    capture(() => {
+      createdAt = assertImportCreatedTimestamp(
+        session.createdAt,
+        `snapshot.sessions.${index}.createdAt`
+      );
+    });
+    capture(() => {
+      assertImportTimestamp(session.lastSeenAt, {
+        fieldName: `snapshot.sessions.${index}.lastSeenAt`,
+        min: createdAt,
+        minFieldName: `snapshot.sessions.${index}.createdAt`
+      });
+    });
+    capture(() => {
+      assertImportTimestamp(session.expiresAt, {
+        allowFuture: true,
+        fieldName: `snapshot.sessions.${index}.expiresAt`,
+        min: createdAt,
+        minFieldName: `snapshot.sessions.${index}.createdAt`
+      });
+    });
+    capture(() => {
+      assertOptionalImportTimestamp(session as unknown as JsonObject, "revokedAt", {
+        fieldName: `snapshot.sessions.${index}.revokedAt`,
+        min: createdAt,
+        minFieldName: `snapshot.sessions.${index}.createdAt`
+      });
+    });
+  });
+
+  collectResources(state.snapshot).forEach(({ resource }, index) => {
+    capture(() => {
+      assertImportCreatedTimestamp(resource.createdAt, `snapshot.resources.${index}.createdAt`);
+    });
+  });
+
+  state.snapshot.templates.forEach((template, index) => {
+    const record = template as unknown as JsonObject;
+
+    capture(() => {
+      assertOptionalImportCreatedTimestamp(record, "createdAt", `snapshot.templates.${index}.createdAt`);
+    });
+    capture(() => {
+      assertOptionalImportTimestamp(record, "versionCreatedAt", {
+        fieldName: `snapshot.templates.${index}.versionCreatedAt`
+      });
+    });
+  });
+
+  state.snapshot.aiSafetyEvaluations.forEach((evaluation, index) => {
+    capture(() => {
+      assertImportCreatedTimestamp(
+        evaluation.checkedAt,
+        `snapshot.aiSafetyEvaluations.${index}.checkedAt`
+      );
+    });
+  });
+
+  (state.snapshot.policyDecisions ?? []).forEach((decision, index) => {
+    capture(() => {
+      assertImportCreatedTimestamp(
+        decision.createdAt,
+        `snapshot.policyDecisions.${index}.createdAt`
+      );
+    });
+  });
+
+  state.auditLog.forEach((entry, index) => {
+    capture(() => {
+      assertImportCreatedTimestamp(entry.createdAt, `auditLog.${index}.createdAt`);
+    });
+  });
+
+  if (issues.length) {
+    throw new Error(
+      `Enterprise state import temporal integrity is invalid: ${issues.slice(0, 5).join("; ")}.`
+    );
+  }
 }
 
 function assertImportTenantScope(state: EnterpriseStateFile): void {

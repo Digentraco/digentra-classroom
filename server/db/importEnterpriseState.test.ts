@@ -86,6 +86,61 @@ describe("enterprise state import validation", () => {
     );
   });
 
+  it("rejects future snapshot update timestamps before import migration or transaction work", () => {
+    const state = stateForImport();
+    state.updatedAt = "2099-01-01T00:00:00.000Z";
+
+    expect(() => validateEnterpriseStateImportInput(state)).toThrow(
+      "Enterprise state import temporal integrity is invalid"
+    );
+  });
+
+  it("rejects organization-unit updates before creation before import transaction work", () => {
+    const state = stateForImport();
+    state.snapshot.organizationUnits[0] = {
+      ...state.snapshot.organizationUnits[0],
+      createdAt: "2026-06-10T00:00:00.000Z",
+      updatedAt: "2026-06-09T23:59:59.000Z"
+    } as never;
+
+    expect(() => validateEnterpriseStateImportInput(state)).toThrow(
+      "snapshot.organizationUnits.0.updatedAt"
+    );
+  });
+
+  it("rejects session last-seen timestamps before creation before import SQL work", () => {
+    const state = stateForImport();
+    state.snapshot.sessions[0] = {
+      ...state.snapshot.sessions[0],
+      createdAt: "2026-06-13T09:15:00.000Z",
+      lastSeenAt: "2026-06-13T09:14:59.000Z"
+    };
+
+    expect(() => validateEnterpriseStateImportInput(state)).toThrow(
+      "snapshot.sessions.0.lastSeenAt"
+    );
+  });
+
+  it("rejects future generated-resource creation timestamps before import SQL work", () => {
+    const state = stateForImport();
+    state.snapshot.assignments[0] = {
+      ...state.snapshot.assignments[0],
+      resource: {
+        createdAt: "2099-01-01T00:00:00.000Z",
+        gradeLevel: "Grade 6",
+        id: "resource_future_import",
+        resourceType: "quiz",
+        sections: [],
+        subject: "science",
+        title: "Future Resource"
+      }
+    } as never;
+
+    expect(() => validateEnterpriseStateImportInput(state)).toThrow(
+      "snapshot.resources.0.createdAt"
+    );
+  });
+
   it("collects active database ids for full-snapshot import reconciliation", () => {
     const state = stateForImport();
     const activeIds = collectSnapshotImportActiveDatabaseIds(state.snapshot);

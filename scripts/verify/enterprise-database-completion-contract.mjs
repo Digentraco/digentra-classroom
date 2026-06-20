@@ -1794,8 +1794,12 @@ const sourceContracts = [
           "enterpriseStateImportBoundarySchema",
           "enterpriseSnapshotPartitionCoverage",
           "assertImportTenantScope",
+          "assertImportTemporalIntegrity",
+          "assertImportCreatedTimestamp",
+          "assertImportTimestamp",
           "Enterprise state import input is invalid",
           "Enterprise state import tenant scope is invalid",
+          "Enterprise state import temporal integrity is invalid",
           "const state = validateEnterpriseStateImportInput(await readStateForImport(stateFilePath));",
           "await migrateToLatest();"
         ]
@@ -1829,6 +1833,10 @@ const sourceContracts = [
           "rejects unexpected root import fields before database work",
           "rejects unexpected nested identity fields before projection writes",
           "rejects cross-tenant scoped rows before import migration or transaction work",
+          "rejects future snapshot update timestamps before import migration or transaction work",
+          "rejects organization-unit updates before creation before import transaction work",
+          "rejects session last-seen timestamps before creation before import SQL work",
+          "rejects future generated-resource creation timestamps before import SQL work",
           "collects active database ids for full-snapshot import reconciliation",
           "soft-deletes current-state rows missing from a full snapshot import",
           "does not use assignment due dates as placeholder resource creation timestamps",
