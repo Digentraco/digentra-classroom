@@ -1,0 +1,213 @@
+import fs from "node:fs/promises";
+import { describe, expect, it } from "vitest";
+import {
+  analyzeRuntimeE2eEvidenceStaticContract,
+  runtimeE2eEvidenceRequired,
+  validateRuntimeE2eEvidenceManifest,
+  verifyRuntimeE2eEvidence
+} from "../../scripts/verify/enterprise-runtime-e2e-evidence-contract.mjs";
+
+const runtimeSurfaces = [
+  "web-admin-desktop",
+  "web-mobile-viewport",
+  "native-ios",
+  "native-android",
+  "role-journey",
+  "cross-workflow",
+  "session-tenant-operation",
+  "postgres-read-model"
+];
+
+const runtimeAssertions = [
+  "signed-session-auth",
+  "tenant-isolation",
+  "network-recovery",
+  "accessibility-smoke",
+  "no-public-secrets",
+  "screenshot-or-video-evidence",
+  "postgres-authority"
+];
+
+function digest(seed: string) {
+  return `sha256:${seed.repeat(64).slice(0, 64)}`;
+}
+
+function validRuntimeE2eEvidence(now = new Date().toISOString()) {
+  return {
+    approvals: {
+      changeTicket: "CHG-5120",
+      preventSelfReview: true,
+      reviewedAt: now,
+      reviewedBy: "security-release-reviewer",
+      reviewerCount: 2
+    },
+    capturedAt: now,
+    environment: "cloudflare-production",
+    runs: runtimeSurfaces.map((surface, index) => ({
+      assertions: runtimeAssertions,
+      completedAt: now,
+      evidenceArtifacts: [
+        {
+          kind: index % 2 === 0 ? "screenshot" : "json-report",
+          path: `work/e2e/${surface}-${index % 2 === 0 ? "screenshot.png" : "report.json"}`,
+          sha256: digest(String(index + 1))
+        }
+      ],
+      runtimeDigest: digest(["a", "b", "c", "d", "e", "f", "0", "1"][index]),
+      status: "passed",
+      surface
+    })),
+    schema: "digentra-enterprise-runtime-e2e-evidence-v1",
+    sourceReports: [
+      "work/enterprise-production-readiness-report.json",
+      "work/enterprise-readiness-report.json",
+      "work/enterprise-security-baseline-contract-report.json",
+      "work/mobile-release-contract-report.json"
+    ]
+  };
+}
+
+describe("enterprise runtime E2E evidence contract", () => {
+  it("accepts secret-free web, mobile, role, workflow, session, and Postgres runtime evidence", () => {
+    const now = "2026-06-20T12:00:00.000Z";
+    const validation = validateRuntimeE2eEvidenceManifest(validRuntimeE2eEvidence(now), {
+      now
+    });
+
+    expect(validation).toMatchObject({
+      invalidRuns: [],
+      missingSurfaces: [],
+      secretFindings: [],
+      valid: true,
+      violations: []
+    });
+  });
+
+  it("verifies a reviewed runtime E2E evidence manifest from the configured path", async () => {
+    const evidencePath = "work/unit-runtime-e2e-evidence.json";
+
+    await fs.mkdir("work", { recursive: true });
+    await fs.writeFile(
+      evidencePath,
+      JSON.stringify(validRuntimeE2eEvidence(new Date().toISOString()), null, 2)
+    );
+
+    const verified = await verifyRuntimeE2eEvidence({
+      ENTERPRISE_RUNTIME_E2E_EVIDENCE_PATH: evidencePath,
+      NODE_ENV: "test"
+    });
+
+    expect(verified).toMatchObject({
+      environment: "cloudflare-production",
+      reviewTicket: "CHG-5120",
+      reviewedBy: "security-release-reviewer",
+      runCount: runtimeSurfaces.length,
+      schema: "digentra-enterprise-runtime-e2e-evidence-v1"
+    });
+    expect(verified.evidenceDigest).toMatch(/^sha256:[a-f0-9]{64}$/u);
+  });
+
+  it("requires runtime E2E evidence for production, Cloudflare production, mobile release, or explicit cutover", () => {
+    expect(
+      runtimeE2eEvidenceRequired({
+        APP_ENV: "production",
+        NODE_ENV: "test"
+      })
+    ).toBe(true);
+    expect(
+      runtimeE2eEvidenceRequired({
+        CLOUDFLARE_ENV: "production",
+        NODE_ENV: "test"
+      })
+    ).toBe(true);
+    expect(
+      runtimeE2eEvidenceRequired({
+        DEPLOYMENT_TARGET: "cloudflare-production",
+        NODE_ENV: "test"
+      })
+    ).toBe(true);
+    expect(
+      runtimeE2eEvidenceRequired({
+        MOBILE_RELEASE_CHANNEL: "production",
+        NODE_ENV: "test"
+      })
+    ).toBe(true);
+    expect(
+      runtimeE2eEvidenceRequired({
+        NODE_ENV: "test",
+        REQUIRE_ENTERPRISE_RUNTIME_E2E_EVIDENCE: "true"
+      })
+    ).toBe(true);
+    expect(
+      runtimeE2eEvidenceRequired({
+        APP_ENV: "development",
+        CLOUDFLARE_ENV: "local",
+        DEPLOYMENT_TARGET: "local",
+        MOBILE_RELEASE_CHANNEL: "preview",
+        NODE_ENV: "test",
+        REQUIRE_ENTERPRISE_RUNTIME_E2E_EVIDENCE: "false"
+      })
+    ).toBe(false);
+  });
+
+  it("rejects missing surfaces, failed runs, missing assertions, raw evidence, or secret-like keys", () => {
+    const now = "2026-06-20T12:00:00.000Z";
+    const invalid = JSON.parse(JSON.stringify(validRuntimeE2eEvidence(now)));
+
+    invalid.runs = invalid.runs.slice(1);
+    invalid.runs[0].status = "failed";
+    invalid.runs[0].assertions = invalid.runs[0].assertions.filter(
+      (assertion: string) => assertion !== "postgres-authority"
+    );
+    invalid.runs[0].rawScreenshot = "<png bytes>";
+    invalid.runs[1].evidenceMetadata = {
+      enterpriseSessionToken: "fixture-redacted-value"
+    };
+
+    const validation = validateRuntimeE2eEvidenceManifest(invalid, { now });
+
+    expect(validation.valid).toBe(false);
+    expect(validation.violations).toEqual(
+      expect.arrayContaining([
+        "runtime_e2e_surface_coverage_missing",
+        "runtime_e2e_run_evidence_invalid",
+        "runtime_e2e_evidence_must_not_contain_secret_material"
+      ])
+    );
+    expect(validation.secretFindings).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          reason: "raw-runtime-evidence-key"
+        }),
+        expect.objectContaining({
+          reason: "secret-like-key"
+        })
+      ])
+    );
+  });
+
+  it("keeps the static web and mobile runtime E2E production contract wired", async () => {
+    const analysis = await analyzeRuntimeE2eEvidenceStaticContract();
+
+    expect(analysis.ok).toBe(true);
+    expect(analysis.results).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          name: "package-script-verify:enterprise-runtime-e2e-evidence"
+        }),
+        expect.objectContaining({
+          name: "package-script-verify:enterprise-runtime-e2e-evidence:env"
+        }),
+        expect.objectContaining({
+          name: "source-contract-scripts/verify/enterprise-production-readiness.mjs"
+        }),
+        expect.objectContaining({
+          name: "source-contract-docs/enterprise-deployment.md"
+        }),
+        expect.objectContaining({
+          name: "source-contract-docs/enterprise-security-baseline.md"
+        })
+      ])
+    );
+  });
+});

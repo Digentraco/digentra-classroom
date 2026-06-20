@@ -252,6 +252,12 @@ const baseChecks = [
     title: "Enterprise live response redaction evidence contract"
   },
   {
+    command: ["run", "verify:enterprise-runtime-e2e-evidence"],
+    name: "enterprise-runtime-e2e-evidence",
+    required: true,
+    title: "Enterprise web and mobile runtime E2E evidence contract"
+  },
+  {
     command: ["run", "verify:enterprise-idempotency-keys"],
     name: "enterprise-idempotency-keys",
     required: true,
@@ -345,6 +351,13 @@ const cloudflareLiveEdgeEvidenceEnvCheck = {
   name: "cloudflare-live-edge-evidence-env",
   required: true,
   title: "Cloudflare current-environment live edge evidence"
+};
+
+const runtimeE2eEvidenceEnvCheck = {
+  command: ["run", "verify:enterprise-runtime-e2e-evidence:env"],
+  name: "enterprise-runtime-e2e-evidence-env",
+  required: true,
+  title: "Enterprise current-environment web and mobile runtime E2E evidence"
 };
 
 const promotionEvidenceCheck = {
@@ -527,6 +540,17 @@ export function shouldRequireCloudflareLiveEdgeEvidenceEnvCheck(env = process.en
   );
 }
 
+export function shouldRequireRuntimeE2eEvidenceEnvCheck(env = process.env) {
+  return (
+    envFlagEnabled(env.REQUIRE_ENTERPRISE_RUNTIME_E2E_EVIDENCE) ||
+    env.APP_ENV?.trim().toLowerCase() === "production" ||
+    env.NODE_ENV?.trim().toLowerCase() === "production" ||
+    env.CLOUDFLARE_ENV?.trim().toLowerCase() === "production" ||
+    env.DEPLOYMENT_TARGET?.trim().toLowerCase() === "cloudflare-production" ||
+    env.MOBILE_RELEASE_CHANNEL?.trim().toLowerCase() === "production"
+  );
+}
+
 export function buildProductionReadinessChecks(env = process.env) {
   return [
     ...baseChecks,
@@ -536,6 +560,9 @@ export function buildProductionReadinessChecks(env = process.env) {
       : []),
     ...(shouldRequireCloudflareLiveEdgeEvidenceEnvCheck(env)
       ? [cloudflareLiveEdgeEvidenceEnvCheck]
+      : []),
+    ...(shouldRequireRuntimeE2eEvidenceEnvCheck(env)
+      ? [runtimeE2eEvidenceEnvCheck]
       : [])
   ];
 }

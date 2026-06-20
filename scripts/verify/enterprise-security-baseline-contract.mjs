@@ -38,6 +38,8 @@ const docRequiredTokens = [
   "npm run verify:enterprise-sso-live-evidence:env",
   "npm run verify:enterprise-live-response-redaction",
   "npm run verify:enterprise-live-response-redaction:env",
+  "npm run verify:enterprise-runtime-e2e-evidence",
+  "npm run verify:enterprise-runtime-e2e-evidence:env",
   "npm run verify:enterprise-access-control-ui",
   "npm run verify:enterprise-roster-management-ui",
   "npm run verify:enterprise-security-settings-ui",
@@ -120,6 +122,7 @@ const docRequiredTokens = [
   "strict signed-session denial",
   "Backend SSO live IdP/JWKS evidence",
   "Backend live response redaction evidence",
+  "Web/mobile runtime E2E evidence",
   "Backend integration allowlist",
   "Backend provider resilience",
   "Backend provider observability",
@@ -254,6 +257,14 @@ const packageRequiredScripts = new Map([
   [
     "verify:enterprise-live-response-redaction:env",
     "node scripts/verify/enterprise-live-response-redaction-contract.mjs --current-env"
+  ],
+  [
+    "verify:enterprise-runtime-e2e-evidence",
+    "node scripts/verify/enterprise-runtime-e2e-evidence-contract.mjs"
+  ],
+  [
+    "verify:enterprise-runtime-e2e-evidence:env",
+    "node scripts/verify/enterprise-runtime-e2e-evidence-contract.mjs --current-env"
   ],
   [
     "verify:enterprise-security-baseline",
@@ -619,6 +630,21 @@ async function main() {
         readiness.includes("verify:enterprise-live-response-redaction:env") &&
         readiness.includes("enterprise-live-response-redaction") &&
         readiness.includes("enterprise-live-response-redaction-env")
+    ),
+    {
+      path: readinessPath
+    }
+  );
+
+  pushResult(
+    results,
+    "production-readiness-requires-runtime-e2e-evidence",
+    "Production readiness gate runs static and current-env web/mobile runtime E2E evidence contracts",
+    Boolean(
+      readiness?.includes("verify:enterprise-runtime-e2e-evidence") &&
+        readiness.includes("verify:enterprise-runtime-e2e-evidence:env") &&
+        readiness.includes("enterprise-runtime-e2e-evidence") &&
+        readiness.includes("enterprise-runtime-e2e-evidence-env")
     ),
     {
       path: readinessPath

@@ -106,6 +106,7 @@ context compaction.
 | M23 | Closed | URL-encoded callback/query secrets could bypass response redaction | Backend route diagnostics and shared web/mobile API exception parsing now redact URL-encoded nested secret assignments such as `%3Faccess_token%3D...`, `%26clientSecret%3D...`, `%3FsessionId%3D...`, and `%26setCookie%3D...`, replacing both the encoded secret-bearing field and its value. Focused backend/client tests and the database completion contract pin the invariant. |
 | M24 | Closed | Live response redaction review could be skipped during production cutover | Added a static/current-env live response redaction evidence contract and production-readiness gate. Production, Cloudflare production, and explicit cutover profiles now require `verify:enterprise-live-response-redaction:env` plus a secret-free `digentra-live-response-redaction-evidence-v1` manifest under `work/` covering route diagnostics, API errors, validation errors, SSO, identity access, governance, data governance, learning, AI provider credentials, and shared web/mobile client exceptions with digest-only samples. |
 | M25 | Closed | Cloudflare production could pass with deploy evidence but no live edge observation | Added static/current-env Cloudflare live edge evidence gates. Production, Cloudflare production, and explicit cutover profiles now require `verify:cloudflare-live-edge-evidence:env` plus a secret-free `digentra-cloudflare-live-edge-evidence-v1` manifest under `work/` covering authoritative proxied DNS, TLS/HSTS/certificate freshness, WAF/rate-limit/bot/API Shield posture, required security/provenance response headers, active Worker version, rollback version, source reports, reviewer approval, and no raw response bodies or full headers. |
+| M26 | Closed | Web/mobile runtime sign-off could pass on static contracts without real runtime E2E evidence | Added static/current-env runtime E2E evidence gates so production, Cloudflare production, mobile production release, and explicit cutover profiles require a secret-free `digentra-enterprise-runtime-e2e-evidence-v1` manifest under `work/` covering desktop web admin, mobile viewport web, native iOS, native Android, role journey, cross-workflow, session/tenant operation, and PostgreSQL read-model authority with artifact paths and SHA-256 digests instead of raw screenshots, videos, browser storage, cookies, headers, or API responses. |
 
 ## Work Log
 
@@ -4760,3 +4761,27 @@ context compaction.
   verify:enterprise-continuity-ledger` at 6/6, `npm run smoke:enterprise` at
   45/45, and the helper-backed PostgreSQL production readiness gate with audit
   at 61/61, zero skipped checks, and database promotion eligibility approved.
+
+- 2026-06-20: Closed web/mobile runtime E2E evidence gate hardening. This
+  slice adds a static `verify:enterprise-runtime-e2e-evidence` gate and a
+  fail-closed current-environment
+  `verify:enterprise-runtime-e2e-evidence:env` gate for production, Cloudflare
+  production, mobile production release channels, or explicit
+  `REQUIRE_ENTERPRISE_RUNTIME_E2E_EVIDENCE=true` profiles. The target manifest
+  schema is `digentra-enterprise-runtime-e2e-evidence-v1`; it must cover web
+  admin desktop, web mobile viewport, native iOS, native Android, role journey,
+  cross-workflow, session/tenant operation, and PostgreSQL read-model authority
+  with reviewer approval, source reports, artifact paths, and SHA-256 digests
+  instead of raw screenshots, videos, browser storage, cookies, headers, or API
+  responses. Verification for this slice: `npm exec -- vitest run
+  server/enterprise/enterpriseRuntimeE2eEvidenceContract.test.ts
+  server/db/enterpriseProductionReadinessReport.test.ts --reporter=dot` passed
+  17/17; `npm run verify:enterprise-runtime-e2e-evidence` passed 8/8; `npm run
+  verify:enterprise-production-config` passed 71/71; `npm run
+  verify:enterprise-security-baseline` passed 96/96; and `npm run
+  verify:enterprise-continuity-ledger` passed 6/6. The wider checkpoint also
+  passed `npm run typecheck`, `npm run lint`, `git diff --check`,
+  `npm run verify:enterprise-sast-sarif` with 0 SARIF findings and 0 secret
+  findings, `npm run smoke:enterprise` at 45/45, and the helper-backed
+  PostgreSQL production readiness gate with audit at 62/62, zero skipped checks,
+  and database promotion eligibility approved.

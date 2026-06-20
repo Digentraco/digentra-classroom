@@ -328,6 +328,20 @@ Production deployments must satisfy `.env.production.example`:
   cover route diagnostics, API errors, validation errors, SSO, identity access,
   governance, data governance, learning, AI provider credentials, and shared
   web/mobile client exceptions with digest-only samples; raw response bodies or headers are never written.
+- Before production web/mobile runtime sign-off, set
+  `REQUIRE_ENTERPRISE_RUNTIME_E2E_EVIDENCE=true` and point
+  `ENTERPRISE_RUNTIME_E2E_EVIDENCE_PATH` at a reviewed
+  `work/enterprise-runtime-e2e-evidence.json` manifest using schema
+  `digentra-enterprise-runtime-e2e-evidence-v1`, then run
+  `npm run verify:enterprise-runtime-e2e-evidence:env`. The manifest must cover
+  desktop admin web, mobile viewport web, native iOS, native Android,
+  role-journey, cross-workflow, session/tenant operation, and PostgreSQL
+  read-model surfaces with signed-session auth, tenant isolation,
+  network-recovery, accessibility, no-public-secrets, screenshot/video artifact,
+  and Postgres-authority assertions. Raw screenshots, videos, browser storage,
+  cookies, headers, or API responses are never embedded; the manifest carries
+  only `work/` artifact paths, SHA-256 digests, reviewer approval, and source
+  report references.
 - `ENTERPRISE_RUNTIME_TENANT_ID` is set server-side for PostgreSQL read-model
   tenant authority; server code must not use `EXPO_PUBLIC_*` tenant identifiers
   to select database rows.
@@ -372,6 +386,13 @@ Production deployments must satisfy `.env.production.example`:
   `npm run verify:enterprise-live-response-redaction:env` validates the currently
   loaded `digentra-live-response-redaction-evidence-v1` manifest and persists
   only endpoint counts, hashes, reviewer, ticket, and digest metadata.
+- `npm run verify:enterprise-runtime-e2e-evidence` checks the static production
+  wiring for web/mobile runtime E2E evidence. In production, Cloudflare
+  production, or mobile production release channels,
+  `npm run verify:enterprise-runtime-e2e-evidence:env` validates the currently
+  loaded `digentra-enterprise-runtime-e2e-evidence-v1` manifest and persists
+  only run counts, surface coverage, artifact digests, reviewer, ticket, and
+  evidence digest metadata. The evidence rule is exact: raw screenshots, videos, browser storage, cookies, headers, or API responses are never embedded.
 - `npm run verify:cloudflare-live-edge-evidence` checks the static Cloudflare
   live-edge evidence wiring. In Cloudflare production,
   `npm run verify:cloudflare-live-edge-evidence:env` validates the currently

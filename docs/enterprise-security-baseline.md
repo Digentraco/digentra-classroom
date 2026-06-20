@@ -67,7 +67,8 @@ protocol before selecting the next enterprise slice:
 
 | Commit / slice | Area | Enterprise control added |
 | --- | --- | --- |
-| Uncommitted | Cloudflare live edge evidence | Added `verify:cloudflare-live-edge-evidence` and `verify:cloudflare-live-edge-evidence:env` so production Cloudflare sign-off requires secret-free live DNS, TLS, WAF/rate-limit, security-header, Worker version, rollback, and reviewer evidence from the actual edge, not only local Worker preview or Wrangler dry-run output. |
+| Uncommitted | Web/mobile runtime E2E evidence | Adds `verify:enterprise-runtime-e2e-evidence` and `verify:enterprise-runtime-e2e-evidence:env` so production web, mobile viewport, native iOS, native Android, role-journey, cross-workflow, session/tenant-operation, and PostgreSQL read-model sign-off requires secret-free runtime artifact digest evidence, not static UI contracts alone. |
+| `c5b90f3` | Cloudflare live edge evidence | Added `verify:cloudflare-live-edge-evidence` and `verify:cloudflare-live-edge-evidence:env` so production Cloudflare sign-off requires secret-free live DNS, TLS, WAF/rate-limit, security-header, Worker version, rollback, and reviewer evidence from the actual edge, not only local Worker preview or Wrangler dry-run output. |
 | `a231694` | Backend live response redaction evidence | Added `verify:enterprise-live-response-redaction` and `verify:enterprise-live-response-redaction:env` so production response review cannot rely on static redaction tests alone; production/cutover profiles now require a secret-free `digentra-live-response-redaction-evidence-v1` manifest under `work/` with endpoint-family coverage, digest-only samples, reviewer approval, and no raw response bodies or headers. |
 | `c77d630` | Enterprise production readiness checkpoint | Committed the broad enterprise hardening checkpoint covering production readiness, PostgreSQL authority, route/session authorization, response redaction, Cloudflare/mobile release gates, migrations, security baseline, and full verification evidence: database completion 758/758, promotion evidence 70/70, production readiness 59/59 with zero skips, security baseline 87/87, continuity 6/6, and smoke 45/45. |
 | Uncommitted | Frontend/mobile API error redaction | Hardened the shared enterprise API response parser so UI/mobile exceptions redact server-supplied error messages, validation details, unsafe request ids, cookie/header diagnostics, OAuth/JWT/SAML/session/CSRF material, vault refs, hashes, URLs, and private-key blocks before they can render or be logged client-side. |
@@ -357,6 +358,9 @@ These commands are the current enterprise release gates:
 - `npm run verify:enterprise-live-response-redaction`
 - `npm run verify:enterprise-live-response-redaction:env` against the actual
   production response review evidence before response-redaction sign-off
+- `npm run verify:enterprise-runtime-e2e-evidence`
+- `npm run verify:enterprise-runtime-e2e-evidence:env` against the actual
+  production runtime manifest before web/mobile sign-off
 - `npm run verify:enterprise-idempotency-keys`
 - `npm run verify:enterprise-database-completion`
 - `npm run verify:enterprise-database-promotion-evidence`
