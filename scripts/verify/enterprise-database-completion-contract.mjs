@@ -10,6 +10,14 @@ const databaseCompletionBehaviorTestFiles = [
   "server/enterprise/enterpriseRepositoryIdentityAccess.test.ts",
   "server/enterprise/authorization.test.ts"
 ];
+const dataGovernancePrivacyBehaviorTestFiles = [
+  "server/enterprise/enterpriseDataExportWorkflow.test.ts",
+  "server/enterprise/enterpriseDataRetentionWorkflow.test.ts",
+  "server/enterprise/enterpriseDataSubjectRequestMutation.test.ts",
+  "server/enterprise/enterpriseDataGovernanceReadiness.test.ts",
+  "server/enterprise/enterpriseRepositoryDataGovernance.test.ts",
+  "server/api/enterpriseDataGovernanceRoutes.test.ts"
+];
 
 const requiredFiles = [
   "server/db/config.ts",
@@ -8461,14 +8469,14 @@ function outputTail(output, maxLines = 80) {
     .join("\n");
 }
 
-function runDatabaseCompletionBehaviorTests() {
+function runVitestBehaviorTests(testFiles) {
   const command = process.platform === "win32" ? "npm.cmd" : "npm";
   const args = [
     "exec",
     "--",
     "vitest",
     "run",
-    ...databaseCompletionBehaviorTestFiles,
+    ...testFiles,
     "--reporter=dot"
   ];
   const startedAt = Date.now();
@@ -8490,7 +8498,7 @@ function runDatabaseCompletionBehaviorTests() {
     exitCode: result.status,
     outputTail: outputTail(output),
     signal: result.signal,
-    testFiles: databaseCompletionBehaviorTestFiles
+    testFiles
   };
 }
 
@@ -8520,7 +8528,8 @@ async function main() {
   await fs.mkdir(path.dirname(reportPath), { recursive: true });
 
   const results = [];
-  const behaviorTestRun = runDatabaseCompletionBehaviorTests();
+  const behaviorTestRun = runVitestBehaviorTests(databaseCompletionBehaviorTestFiles);
+  const privacyBehaviorTestRun = runVitestBehaviorTests(dataGovernancePrivacyBehaviorTestFiles);
 
   pushResult(
     results,
@@ -8528,6 +8537,15 @@ async function main() {
     "Database completion contract executes critical auth, SSO, and read-model behavior tests",
     behaviorTestRun.exitCode === 0 && !behaviorTestRun.signal && !behaviorTestRun.error,
     behaviorTestRun
+  );
+  pushResult(
+    results,
+    "database-completion-data-governance-privacy-behavior-tests",
+    "Database completion contract executes data governance and privacy workflow behavior tests",
+    privacyBehaviorTestRun.exitCode === 0 &&
+      !privacyBehaviorTestRun.signal &&
+      !privacyBehaviorTestRun.error,
+    privacyBehaviorTestRun
   );
 
   for (const relativePath of requiredFiles) {
