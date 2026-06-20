@@ -67,6 +67,7 @@ protocol before selecting the next enterprise slice:
 
 | Commit / slice | Area | Enterprise control added |
 | --- | --- | --- |
+| `109da03` | Launch operations policy tenant authority | Validates launch operations policy actor id/name/tenant context and rejects cross-tenant base, baseline, live, or persisted PostgreSQL snapshots before policy persistence, audit writes, or success returns. |
 | `bdd2e07` | Workspace settings tenant authority | Validates workspace settings actor id/name/tenant context and rejects cross-tenant workspace mode or school branding base, baseline, live, or persisted PostgreSQL snapshots before settings persistence, audit writes, or success returns. |
 | `2ab9500` | Tenant plan tenant authority | Validates tenant plan update actor id/name/tenant context and rejects cross-tenant base, baseline, live, or persisted PostgreSQL snapshots before plan-capacity checks, plan-limit events, billing persistence, audit writes, or success returns. |
 | `464463f` | Tenant security policy tenant authority | Validates tenant security policy update actor id/name/tenant context and rejects cross-tenant base, baseline, live, or persisted PostgreSQL snapshots before legal-hold/security-policy persistence, audit writes, or success returns. |
