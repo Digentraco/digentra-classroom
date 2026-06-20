@@ -2644,7 +2644,10 @@ async function readSessions(client: PoolClient, tenantId: string): Promise<Sessi
         sessions.created_at, sessions.last_seen_at, sessions.expires_at,
         sessions.revoked_at, sessions.token_hash, sessions.metadata
       FROM enterprise_sessions sessions
-      LEFT JOIN enterprise_users users ON users.id = sessions.user_id
+      LEFT JOIN enterprise_users users
+        ON users.id = sessions.user_id
+        AND users.tenant_id = sessions.tenant_id
+        AND users.deleted_at IS NULL
       LEFT JOIN enterprise_user_roles roles ON roles.user_id = users.id AND roles.tenant_id = sessions.tenant_id
       WHERE sessions.tenant_id = $1
       GROUP BY sessions.id, sessions.external_key, users.id, users.external_key, users.email, users.name

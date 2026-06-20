@@ -1291,6 +1291,9 @@ describe("PostgreSQL session hydration source authority", () => {
     expect(source).toContain("id: sessionExternalKeyAuthority");
     expect(source).toContain("sessionId: sessionExternalKeyAuthority");
     expect(source).toContain("users.id::text AS user_id");
+    expect(source).toContain("LEFT JOIN enterprise_users users");
+    expect(source).toContain("AND users.tenant_id = sessions.tenant_id");
+    expect(source).toContain("AND users.deleted_at IS NULL");
     expect(source).toContain(
       "GROUP BY sessions.id, sessions.external_key, users.id, users.external_key, users.email, users.name"
     );
@@ -1298,6 +1301,21 @@ describe("PostgreSQL session hydration source authority", () => {
     expect(source).toContain("userId: sessionUserIdAuthority");
     expect(source).toContain("userName: resolvePostgresTextAuthority(row.user_name, \"session user name\")");
     expect(source).toContain("userEmail: optionalString(row.user_email)");
+  });
+
+  it("fails closed instead of hydrating deleted-user session authority", () => {
+    const source = readFileSync(
+      new URL("./enterprisePostgresReadModels.ts", import.meta.url),
+      "utf8"
+    );
+
+    expect(source).toContain("LEFT JOIN enterprise_users users");
+    expect(source).toContain("AND users.tenant_id = sessions.tenant_id");
+    expect(source).toContain("AND users.deleted_at IS NULL");
+    expect(source).toContain("resolvePostgresSessionUserIdAuthority(row)");
+    expect(source).toContain(
+      "PostgreSQL enterprise session user authority is required for snapshot hydration."
+    );
   });
 });
 
