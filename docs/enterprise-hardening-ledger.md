@@ -5542,3 +5542,16 @@ context compaction.
   src/features/enterprise/enterpriseApiRuntime.test.ts --reporter=dot` passed
   27/27; `npm run verify:enterprise-production-config` passed 72/72; `npm run
   typecheck` passed; and `git diff --check` passed.
+
+- 2026-06-21: Moved the database-completion contract from critical symbol
+  presence toward executable behavior proof. Commit `b883766` makes `npm run
+  verify:enterprise-database-completion` run a focused Vitest suite before
+  approving completion: PostgreSQL read-model cross-tenant/lifecycle fixtures,
+  production SSO identity-access persistence wiring, and signed/PostgreSQL
+  session authorization authority now execute as part of the completion gate.
+  The generated `work/enterprise-database-completion-report.json` records the
+  behavior command, exit code, duration, selected test files, and output tail,
+  so a token-only contract can no longer approve these critical controls if the
+  behavior tests fail. Verification: `npm run verify:enterprise-database-completion`
+  passed 773/773 and recorded 3 test files with 200/200 behavior
+  tests passed; `npm run typecheck` passed; and `git diff --check` passed.
