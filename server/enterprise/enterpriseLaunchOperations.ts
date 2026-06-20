@@ -35,6 +35,7 @@ import {
   isEnterpriseProductionRuntime,
   shouldUsePostgresEnterpriseState
 } from "./enterpriseRuntimeBackend";
+import { validateTenantAdminActor } from "./enterpriseTenantAdminValidation";
 import { validateUpdateLaunchOperationsPolicyInput } from "./enterpriseTenantSettingsValidation";
 
 const DEFAULT_LAUNCH_SLA_MONITOR_TIMEOUT_MS = 45_000;
@@ -132,6 +133,35 @@ function assertLaunchOperationsPolicyPersistenceAuthority(input: {
   return true;
 }
 
+function validateLaunchOperationsPolicyActor<Actor extends LaunchOperationsActor>(
+  actor: Actor
+): Actor {
+  const validatedActor = validateTenantAdminActor(
+    actor,
+    "Enterprise launch operations policy actor is invalid"
+  );
+
+  return {
+    ...actor,
+    id: validatedActor.id,
+    name: validatedActor.name,
+    tenantId: validatedActor.tenantId
+  };
+}
+
+function assertLaunchOperationsPolicySnapshotTenantScoped(input: {
+  actor: LaunchOperationsActor;
+  label: string;
+  snapshot: EnterpriseSnapshot;
+}): void {
+  if (input.snapshot.tenant.id !== input.actor.tenantId) {
+    throw new EnterpriseRepositoryError(
+      403,
+      `${input.label} is not scoped to the acting tenant.`
+    );
+  }
+}
+
 export function normalizeLaunchOperationsPolicy(
   policy: Partial<LaunchOperationsPolicy> | undefined
 ): LaunchOperationsPolicy {
@@ -179,8 +209,14 @@ export async function runLaunchOperationsPolicyUpdateWorkflow<
   request: UpdateLaunchOperationsPolicyInput;
 }): Promise<EnterpriseSnapshot> {
   const request = validateUpdateLaunchOperationsPolicyInput(input.request);
+  const actor = validateLaunchOperationsPolicyActor(input.actor);
   if (input.baseSnapshot) {
-    input.dependencies.assertTenantScoped(input.actor, input.baseSnapshot.tenant.id);
+    assertLaunchOperationsPolicySnapshotTenantScoped({
+      actor,
+      label: "Launch operations policy base snapshot",
+      snapshot: input.baseSnapshot
+    });
+    input.dependencies.assertTenantScoped(actor, input.baseSnapshot.tenant.id);
   }
   const usePostgresAuthoritativePersistence =
     assertLaunchOperationsPolicyPersistenceAuthority({
@@ -192,7 +228,12 @@ export async function runLaunchOperationsPolicyUpdateWorkflow<
     ? undefined
     : await input.dependencies.loadState();
   const baselineSnapshot = input.baseSnapshot ?? currentState!.snapshot;
-  input.dependencies.assertTenantScoped(input.actor, baselineSnapshot.tenant.id);
+  assertLaunchOperationsPolicySnapshotTenantScoped({
+    actor,
+    label: "Launch operations policy baseline snapshot",
+    snapshot: baselineSnapshot
+  });
+  input.dependencies.assertTenantScoped(actor, baselineSnapshot.tenant.id);
 
   const launchOperationsPolicy = normalizeLaunchOperationsPolicy({
     ...request,
@@ -203,13 +244,18 @@ export async function runLaunchOperationsPolicyUpdateWorkflow<
       ...baselineSnapshot,
       launchOperationsPolicy
     };
-    input.dependencies.assertTenantScoped(input.actor, snapshot.tenant.id);
+    assertLaunchOperationsPolicySnapshotTenantScoped({
+      actor,
+      label: "Launch operations policy persistence snapshot",
+      snapshot
+    });
+    input.dependencies.assertTenantScoped(actor, snapshot.tenant.id);
 
     const persistedSnapshot =
       await input.dependencies.persistLaunchOperationsPolicyUpdateToPostgres!({
         auditLog: [
           input.dependencies.createAuditLogEntry(
-            input.actor,
+            actor,
             "launch.operations_policy.updated",
             "enterprise",
             "launch-operations-policy",
@@ -218,14 +264,24 @@ export async function runLaunchOperationsPolicyUpdateWorkflow<
         ],
         snapshot
       });
-    input.dependencies.assertTenantScoped(input.actor, persistedSnapshot.tenant.id);
+    assertLaunchOperationsPolicySnapshotTenantScoped({
+      actor,
+      label: "Persisted launch operations policy snapshot",
+      snapshot: persistedSnapshot
+    });
+    input.dependencies.assertTenantScoped(actor, persistedSnapshot.tenant.id);
 
     return persistedSnapshot;
   }
 
   const state = await input.dependencies.updateState((stateToUpdate) => {
     const liveSnapshot = input.baseSnapshot ?? stateToUpdate.snapshot;
-    input.dependencies.assertTenantScoped(input.actor, liveSnapshot.tenant.id);
+    assertLaunchOperationsPolicySnapshotTenantScoped({
+      actor,
+      label: "Launch operations policy live snapshot",
+      snapshot: liveSnapshot
+    });
+    input.dependencies.assertTenantScoped(actor, liveSnapshot.tenant.id);
 
     return {
       ...stateToUpdate,
@@ -235,7 +291,7 @@ export async function runLaunchOperationsPolicyUpdateWorkflow<
       },
       auditLog: [
         input.dependencies.createAuditLogEntry(
-          input.actor,
+          actor,
           "launch.operations_policy.updated",
           "enterprise",
           "launch-operations-policy",

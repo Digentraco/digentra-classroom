@@ -165,7 +165,7 @@ describe("enterprise launch operations", () => {
       actor: workflowActor,
       dependencies: {
         assertTenantScoped: (actor, tenantId) => {
-          expect(actor).toBe(workflowActor);
+          expect(actor).toMatchObject(workflowActor);
           expect(tenantId).toBe(actor.tenantId);
         },
         createAuditLogEntry: (
@@ -244,7 +244,7 @@ describe("enterprise launch operations", () => {
       baseSnapshot,
       dependencies: {
         assertTenantScoped: (actor, tenantId) => {
-          expect(actor).toBe(workflowActor);
+          expect(actor).toMatchObject(workflowActor);
           expect(tenantId).toBe(actor.tenantId);
         },
         createAuditLogEntry: (
@@ -315,7 +315,7 @@ describe("enterprise launch operations", () => {
       baseSnapshot,
       dependencies: {
         assertTenantScoped: (actor, tenantId) => {
-          expect(actor).toBe(workflowActor);
+          expect(actor).toMatchObject(workflowActor);
           expect(tenantId).toBe(actor.tenantId);
         },
         createAuditLogEntry: (
@@ -379,6 +379,84 @@ describe("enterprise launch operations", () => {
     expect(updateState).not.toHaveBeenCalled();
   });
 
+  it("rejects cross-tenant persisted production launch operations policy snapshots", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const workflowActor: LaunchOperationsActor = {
+      id: "admin_unit",
+      name: "Admin Unit",
+      organizationUnitId: "district",
+      roles: ["school_admin"],
+      tenantId: "tenant_unit"
+    };
+    const baseSnapshot = snapshotFixture();
+    const loadState = vi.fn(async () => {
+      throw new Error("Production launch operations policy update must not load JSON state.");
+    });
+    const updateState = vi.fn(async () => {
+      throw new Error("Production launch operations policy update must not update JSON state.");
+    });
+    const createAuditLogEntry = vi.fn(
+      (
+        auditActor,
+        action,
+        entityType,
+        entityId,
+        metadata
+      ): AuditLogEntry => ({
+        action,
+        actorId: auditActor.id,
+        actorName: auditActor.name,
+        actorRoles: auditActor.roles,
+        createdAt: now.toISOString(),
+        entityId,
+        entityType,
+        id: "audit_launch_policy_cross_tenant_postgres",
+        metadata,
+        tenantId: auditActor.tenantId
+      })
+    );
+    const persistLaunchOperationsPolicyUpdateToPostgres = vi.fn(
+      async ({ snapshot }: { auditLog: AuditLogEntry[]; snapshot: EnterpriseSnapshot }) => ({
+        ...snapshot,
+        tenant: {
+          ...snapshot.tenant,
+          id: "tenant_escape"
+        }
+      })
+    );
+
+    await expect(
+      runLaunchOperationsPolicyUpdateWorkflow({
+        actor: workflowActor,
+        baseSnapshot,
+        dependencies: {
+          assertTenantScoped: vi.fn(),
+          createAuditLogEntry,
+          loadState,
+          persistLaunchOperationsPolicyUpdateToPostgres,
+          updateState
+        },
+        request: {
+          autoReviewEnabled: false,
+          dueSoonHours: 24,
+          escalateOverdueHours: 96,
+          notifyOnDueSoon: false,
+          notifyOnOverdue: true
+        }
+      })
+    ).rejects.toMatchObject({
+      message: "Persisted launch operations policy snapshot is not scoped to the acting tenant.",
+      status: 403
+    });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).toHaveBeenCalledTimes(1);
+    expect(persistLaunchOperationsPolicyUpdateToPostgres).toHaveBeenCalledTimes(1);
+  });
+
   it("requires a PostgreSQL-backed base snapshot for production launch operations policy updates", async () => {
     vi.stubEnv("APP_ENV", "production");
     vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
@@ -431,6 +509,11 @@ describe("enterprise launch operations", () => {
       roles: ["school_admin"],
       tenantId: "other_tenant"
     };
+    const assertTenantScoped = vi.fn((actor, tenantId) => {
+      if (tenantId !== actor.tenantId) {
+        throw new Error("Tenant mismatch");
+      }
+    });
     let state: EnterpriseStateFile = {
       auditLog: [],
       schemaVersion: 1,
@@ -443,11 +526,7 @@ describe("enterprise launch operations", () => {
       runLaunchOperationsPolicyUpdateWorkflow({
         actor: workflowActor,
         dependencies: {
-          assertTenantScoped: (actor, tenantId) => {
-            if (tenantId !== actor.tenantId) {
-              throw new Error("Tenant mismatch");
-            }
-          },
+          assertTenantScoped,
           createAuditLogEntry,
           loadState: async () => state,
           updateState: async (mutator) => {
@@ -463,7 +542,11 @@ describe("enterprise launch operations", () => {
           notifyOnOverdue: true
         }
       })
-    ).rejects.toThrow("Tenant mismatch");
+    ).rejects.toMatchObject({
+      message: "Launch operations policy baseline snapshot is not scoped to the acting tenant.",
+      status: 403
+    });
+    expect(assertTenantScoped).not.toHaveBeenCalled();
     expect(createAuditLogEntry).not.toHaveBeenCalled();
   });
 
@@ -513,6 +596,54 @@ describe("enterprise launch operations", () => {
     expect(createAuditLogEntry).not.toHaveBeenCalled();
   });
 
+  it("rejects malformed launch operations policy actors before state access", async () => {
+    const workflowActor: LaunchOperationsActor = {
+      id: "admin_unit",
+      name: "Admin\u0000Unit",
+      organizationUnitId: "district",
+      roles: ["school_admin"],
+      tenantId: "tenant_unit"
+    };
+    const assertTenantScoped = vi.fn();
+    const loadState = vi.fn(async (): Promise<EnterpriseStateFile> => ({
+      auditLog: [],
+      schemaVersion: 1,
+      snapshot: snapshotFixture(),
+      updatedAt: now.toISOString()
+    }));
+    const updateState = vi.fn(async () => {
+      throw new Error("updateState should not run for invalid launch policy actor");
+    });
+    const createAuditLogEntry = vi.fn();
+
+    await expect(
+      runLaunchOperationsPolicyUpdateWorkflow({
+        actor: workflowActor,
+        dependencies: {
+          assertTenantScoped,
+          createAuditLogEntry,
+          loadState,
+          updateState
+        },
+        request: {
+          autoReviewEnabled: true,
+          dueSoonHours: 12,
+          escalateOverdueHours: 48,
+          notifyOnDueSoon: true,
+          notifyOnOverdue: true
+        }
+      })
+    ).rejects.toMatchObject({
+      message: expect.stringContaining("Enterprise launch operations policy actor is invalid"),
+      status: 400
+    });
+
+    expect(assertTenantScoped).not.toHaveBeenCalled();
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
+  });
+
   it("rejects cross-tenant launch operations policy base snapshots before state access", async () => {
     const workflowActor: LaunchOperationsActor = {
       id: "admin_unit",
@@ -527,9 +658,7 @@ describe("enterprise launch operations", () => {
       snapshot: snapshotFixture(),
       updatedAt: now.toISOString()
     };
-    const assertTenantScoped = vi.fn(() => {
-      throw new Error("cross-tenant launch policy baseline rejected");
-    });
+    const assertTenantScoped = vi.fn();
     const loadState = vi.fn(async () => state);
     const updateState = vi.fn(async (mutator: (state: EnterpriseStateFile) => EnterpriseStateFile) => {
       state = mutator(state);
@@ -559,9 +688,12 @@ describe("enterprise launch operations", () => {
           notifyOnOverdue: true
         }
       })
-    ).rejects.toThrow("cross-tenant launch policy baseline rejected");
+    ).rejects.toMatchObject({
+      message: "Launch operations policy base snapshot is not scoped to the acting tenant.",
+      status: 403
+    });
 
-    expect(assertTenantScoped).toHaveBeenCalledWith(workflowActor, "tenant_escape");
+    expect(assertTenantScoped).not.toHaveBeenCalled();
     expect(loadState).not.toHaveBeenCalled();
     expect(updateState).not.toHaveBeenCalled();
     expect(createAuditLogEntry).not.toHaveBeenCalled();
@@ -588,11 +720,7 @@ describe("enterprise launch operations", () => {
         tenant: { id: "tenant_escape" }
       } as EnterpriseSnapshot
     };
-    const assertTenantScoped = vi.fn((_scopedActor, tenantId) => {
-      if (tenantId === "tenant_escape") {
-        throw new Error("cross-tenant launch policy live state rejected");
-      }
-    });
+    const assertTenantScoped = vi.fn();
     const createAuditLogEntry = vi.fn();
 
     await expect(
@@ -615,10 +743,13 @@ describe("enterprise launch operations", () => {
           notifyOnOverdue: true
         }
       })
-    ).rejects.toThrow("cross-tenant launch policy live state rejected");
+    ).rejects.toMatchObject({
+      message: "Launch operations policy live snapshot is not scoped to the acting tenant.",
+      status: 403
+    });
 
-    expect(assertTenantScoped).toHaveBeenNthCalledWith(1, workflowActor, "tenant_unit");
-    expect(assertTenantScoped).toHaveBeenNthCalledWith(2, workflowActor, "tenant_escape");
+    expect(assertTenantScoped).toHaveBeenCalledTimes(1);
+    expect(assertTenantScoped).toHaveBeenNthCalledWith(1, expect.objectContaining(workflowActor), "tenant_unit");
     expect(createAuditLogEntry).not.toHaveBeenCalled();
     expect(liveState.snapshot.launchOperationsPolicy?.dueSoonHours).toBe(12);
     expect(liveState.auditLog).toEqual([]);

@@ -7315,12 +7315,20 @@ const sourceContracts = [
   },
   {
     file: "server/enterprise/enterpriseLaunchOperations.ts",
-    title: "Launch operations policy workflow uses validated tenant-settings request input",
+    title: "Launch operations policy workflow uses validated actor/request input and tenant authority",
     checks: [
       {
         name: "launch-operations-policy-validation-before-state-access",
         tokens: [
           "const request = validateUpdateLaunchOperationsPolicyInput(input.request);",
+          "const actor = validateLaunchOperationsPolicyActor(input.actor);",
+          "function validateLaunchOperationsPolicyActor",
+          "Enterprise launch operations policy actor is invalid",
+          "function assertLaunchOperationsPolicySnapshotTenantScoped",
+          "Launch operations policy base snapshot",
+          "Launch operations policy baseline snapshot",
+          "Launch operations policy live snapshot",
+          "Persisted launch operations policy snapshot",
           "loadState: () => Promise<EnterpriseStateFile>;",
           "persistLaunchOperationsPolicyUpdateToPostgres",
           "function shouldUsePostgresAuthoritativeLaunchOperationsPolicyPersistence",
@@ -7330,11 +7338,12 @@ const sourceContracts = [
           "const usePostgresAuthoritativePersistence =",
           ": await input.dependencies.loadState();",
           "await input.dependencies.persistLaunchOperationsPolicyUpdateToPostgres!",
-          "input.dependencies.assertTenantScoped(input.actor, baselineSnapshot.tenant.id);",
+          "assertLaunchOperationsPolicySnapshotTenantScoped({",
+          "input.dependencies.assertTenantScoped(actor, baselineSnapshot.tenant.id);",
           "const launchOperationsPolicy = normalizeLaunchOperationsPolicy({",
           "...request,",
           "const state = await input.dependencies.updateState((stateToUpdate) =>",
-          "input.dependencies.assertTenantScoped(input.actor, liveSnapshot.tenant.id);"
+          "input.dependencies.assertTenantScoped(actor, liveSnapshot.tenant.id);"
         ]
       }
     ]
@@ -7529,15 +7538,18 @@ const sourceContracts = [
         name: "launch-operations-policy-validation-tests",
         tokens: [
           "rejects malformed launch policy input before mutation state access",
+          "rejects malformed launch operations policy actors before state access",
           "persists production launch operations policy through PostgreSQL authority without file mutation",
           "requires a PostgreSQL-backed base snapshot for production launch operations policy updates",
           "Production launch operations policy update must not load JSON state.",
           "Production launch operations policy update must not update JSON state.",
           "PostgreSQL-authoritative launch operations policy update requires a PostgreSQL-backed base snapshot.",
           "persistLaunchOperationsPolicyUpdateToPostgres",
+          "Enterprise launch operations policy actor is invalid",
           "expect(assertTenantScoped).not.toHaveBeenCalled()",
           "expect(loadState).not.toHaveBeenCalled()",
           "updateState should not run for invalid launch policy input",
+          "updateState should not run for invalid launch policy actor",
           "expect(updateState).not.toHaveBeenCalled()",
           "expect(createAuditLogEntry).not.toHaveBeenCalled()"
         ]
@@ -7546,13 +7558,14 @@ const sourceContracts = [
         name: "launch-operations-policy-tenant-authorization-tests",
         tokens: [
           "rejects cross-tenant launch operations policy base snapshots before state access",
-          "cross-tenant launch policy baseline rejected",
-          "expect(assertTenantScoped).toHaveBeenCalledWith(workflowActor, \"tenant_escape\")",
+          "Launch operations policy base snapshot is not scoped to the acting tenant.",
           "expect(loadState).not.toHaveBeenCalled()",
           "expect(updateState).not.toHaveBeenCalled()",
+          "rejects cross-tenant persisted production launch operations policy snapshots",
+          "Persisted launch operations policy snapshot is not scoped to the acting tenant.",
           "rejects cross-tenant launch operations policy live state before audit or persistence",
-          "cross-tenant launch policy live state rejected",
-          "expect(assertTenantScoped).toHaveBeenNthCalledWith(2, workflowActor, \"tenant_escape\")",
+          "Launch operations policy live snapshot is not scoped to the acting tenant.",
+          "expect(assertTenantScoped).toHaveBeenCalledTimes(1)",
           "expect(createAuditLogEntry).not.toHaveBeenCalled()",
           "expect(liveState.auditLog).toEqual([])"
         ]
