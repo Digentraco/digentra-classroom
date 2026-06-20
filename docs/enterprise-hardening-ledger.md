@@ -105,6 +105,7 @@ context compaction.
 | M22 | Closed | SSO callback URL cleanup depended on secret deny-list coverage | Production SSO callback browser-history cleanup now keeps only canonical `request_id` and `tenant_id`, normalizes camelCase aliases, drops unknown provider/redirect/login/error parameters and all fragments, and fails closed to `/sso-callback` for non-HTTP callback URLs. Focused parser tests and the session-tenant-operation UI contract pin the allow-list invariant. |
 | M23 | Closed | URL-encoded callback/query secrets could bypass response redaction | Backend route diagnostics and shared web/mobile API exception parsing now redact URL-encoded nested secret assignments such as `%3Faccess_token%3D...`, `%26clientSecret%3D...`, `%3FsessionId%3D...`, and `%26setCookie%3D...`, replacing both the encoded secret-bearing field and its value. Focused backend/client tests and the database completion contract pin the invariant. |
 | M24 | Closed | Live response redaction review could be skipped during production cutover | Added a static/current-env live response redaction evidence contract and production-readiness gate. Production, Cloudflare production, and explicit cutover profiles now require `verify:enterprise-live-response-redaction:env` plus a secret-free `digentra-live-response-redaction-evidence-v1` manifest under `work/` covering route diagnostics, API errors, validation errors, SSO, identity access, governance, data governance, learning, AI provider credentials, and shared web/mobile client exceptions with digest-only samples. |
+| M25 | Closed | Cloudflare production could pass with deploy evidence but no live edge observation | Added static/current-env Cloudflare live edge evidence gates. Production, Cloudflare production, and explicit cutover profiles now require `verify:cloudflare-live-edge-evidence:env` plus a secret-free `digentra-cloudflare-live-edge-evidence-v1` manifest under `work/` covering authoritative proxied DNS, TLS/HSTS/certificate freshness, WAF/rate-limit/bot/API Shield posture, required security/provenance response headers, active Worker version, rollback version, source reports, reviewer approval, and no raw response bodies or full headers. |
 
 ## Work Log
 
@@ -4737,3 +4738,25 @@ context compaction.
   `npm run smoke:enterprise` at 45/45, and the helper-backed PostgreSQL
   production readiness gate with audit at 60/60, zero skipped checks, and
   database promotion eligibility approved.
+
+- 2026-06-20: Closed Cloudflare live edge evidence gate drift. Protected
+  deployment evidence already proved approval, Wrangler check/dry-run/status,
+  signed Worker artifact, and rollback intent; this slice adds live edge
+  observation evidence for actual Cloudflare production traffic. Production,
+  Cloudflare production, and explicit `REQUIRE_CLOUDFLARE_LIVE_EDGE_EVIDENCE`
+  profiles now fail closed unless `verify:cloudflare-live-edge-evidence:env`
+  validates a `digentra-cloudflare-live-edge-evidence-v1` manifest under
+  `work/` with authoritative proxied DNS, TLS/HSTS/certificate freshness,
+  WAF/rate-limit/bot/API Shield controls, required security/provenance response
+  headers, active Worker and rollback version ids, source reports, reviewer
+  approval, and no raw response bodies, full headers, cookies, tokens, or
+  secret-like values. Verification for this slice:
+  `npm exec -- vitest run server/enterprise/cloudflareLiveEdgeEvidenceContract.test.ts
+  server/db/enterpriseProductionReadinessReport.test.ts --reporter=dot` passed
+  15/15; `npm run verify:cloudflare-live-edge-evidence` passed 7/7; `npm run
+  verify:enterprise-production-config` passed 70/70; and `npm run
+  verify:enterprise-security-baseline` passed 93/93. The wider checkpoint also
+  passed `npm run typecheck`, `npm run lint`, `git diff --check`, `npm run
+  verify:enterprise-continuity-ledger` at 6/6, `npm run smoke:enterprise` at
+  45/45, and the helper-backed PostgreSQL production readiness gate with audit
+  at 61/61, zero skipped checks, and database promotion eligibility approved.

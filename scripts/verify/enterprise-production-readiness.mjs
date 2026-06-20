@@ -313,6 +313,12 @@ const baseChecks = [
     title: "Cloudflare protected production deployment evidence"
   },
   {
+    command: ["run", "verify:cloudflare-live-edge-evidence"],
+    name: "cloudflare-live-edge-evidence",
+    required: true,
+    title: "Cloudflare live edge DNS, TLS, WAF, and Worker evidence contract"
+  },
+  {
     command: ["run", "verify:mobile-release"],
     name: "mobile-release",
     required: true,
@@ -332,6 +338,13 @@ const liveResponseRedactionEvidenceEnvCheck = {
   name: "enterprise-live-response-redaction-env",
   required: true,
   title: "Enterprise current-environment live response redaction evidence"
+};
+
+const cloudflareLiveEdgeEvidenceEnvCheck = {
+  command: ["run", "verify:cloudflare-live-edge-evidence:env"],
+  name: "cloudflare-live-edge-evidence-env",
+  required: true,
+  title: "Cloudflare current-environment live edge evidence"
 };
 
 const promotionEvidenceCheck = {
@@ -496,12 +509,33 @@ export function shouldRequireLiveResponseRedactionEvidenceEnvCheck(env = process
   );
 }
 
+export function shouldRequireCloudflareLiveEdgeEvidenceEnvCheck(env = process.env) {
+  return (
+    envFlagEnabled(env.REQUIRE_CLOUDFLARE_LIVE_EDGE_EVIDENCE) ||
+    env.APP_ENV?.trim().toLowerCase() === "production" ||
+    env.NODE_ENV?.trim().toLowerCase() === "production" ||
+    env.CLOUDFLARE_ENV?.trim().toLowerCase() === "production" ||
+    (
+      env.DEPLOYMENT_TARGET?.trim().toLowerCase() === "cloudflare" &&
+      (
+        env.APP_ENV?.trim().toLowerCase() === "production" ||
+        env.NODE_ENV?.trim().toLowerCase() === "production" ||
+        env.CLOUDFLARE_ENV?.trim().toLowerCase() === "production"
+      )
+    ) ||
+    env.DEPLOYMENT_TARGET?.trim().toLowerCase() === "cloudflare-production"
+  );
+}
+
 export function buildProductionReadinessChecks(env = process.env) {
   return [
     ...baseChecks,
     ...(shouldRequireSsoLiveEvidenceEnvCheck(env) ? [ssoLiveEvidenceEnvCheck] : []),
     ...(shouldRequireLiveResponseRedactionEvidenceEnvCheck(env)
       ? [liveResponseRedactionEvidenceEnvCheck]
+      : []),
+    ...(shouldRequireCloudflareLiveEdgeEvidenceEnvCheck(env)
+      ? [cloudflareLiveEdgeEvidenceEnvCheck]
       : [])
   ];
 }

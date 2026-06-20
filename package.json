@@ -72,6 +72,8 @@
     "verify:enterprise-production-config:env": "node scripts/verify/enterprise-production-config-contract.mjs --current-env",
     "verify:cloudflare-deployment": "node scripts/verify/cloudflare-deployment-contract.mjs",
     "verify:cloudflare-protected-deployment": "node scripts/verify/cloudflare-protected-deployment-contract.mjs",
+    "verify:cloudflare-live-edge-evidence": "node scripts/verify/cloudflare-live-edge-evidence-contract.mjs",
+    "verify:cloudflare-live-edge-evidence:env": "node scripts/verify/cloudflare-live-edge-evidence-contract.mjs --current-env",
     "verify:mobile-release": "node scripts/verify/mobile-release-contract.mjs",
     "test": "npm run test:unit",
     "test:unit": "vitest run",

@@ -3,6 +3,7 @@ import {
   buildDatabasePromotionEligibility,
   buildProductionReadinessChecks,
   createEnvironmentCheckResult,
+  shouldRequireCloudflareLiveEdgeEvidenceEnvCheck,
   shouldRequireLiveResponseRedactionEvidenceEnvCheck,
   shouldRequireSsoLiveEvidenceEnvCheck
 } from "../../scripts/verify/enterprise-production-readiness.mjs";
@@ -261,20 +262,25 @@ describe("enterprise production readiness SSO live evidence gating", () => {
 
     expect(shouldRequireSsoLiveEvidenceEnvCheck(env)).toBe(false);
     expect(shouldRequireLiveResponseRedactionEvidenceEnvCheck(env)).toBe(false);
+    expect(shouldRequireCloudflareLiveEdgeEvidenceEnvCheck(env)).toBe(false);
     expect(buildProductionReadinessChecks(env).map((check) => check.name)).not.toContain(
       "enterprise-sso-live-evidence-env"
     );
     expect(buildProductionReadinessChecks(env).map((check) => check.name)).not.toContain(
       "enterprise-live-response-redaction-env"
     );
+    expect(buildProductionReadinessChecks(env).map((check) => check.name)).not.toContain(
+      "cloudflare-live-edge-evidence-env"
+    );
   });
 
-  it("requires current-env SSO and live response evidence for production and explicit cutover profiles", () => {
+  it("requires current-env SSO, live response, and Cloudflare edge evidence for production and explicit cutover profiles", () => {
     for (const env of [
       { APP_ENV: "production", NODE_ENV: "test" },
       { CLOUDFLARE_ENV: "production", NODE_ENV: "test" },
       { DEPLOYMENT_TARGET: "cloudflare-production", NODE_ENV: "test" },
       {
+        REQUIRE_CLOUDFLARE_LIVE_EDGE_EVIDENCE: "true",
         NODE_ENV: "test",
         REQUIRE_ENTERPRISE_LIVE_RESPONSE_REDACTION_EVIDENCE: "true",
         REQUIRE_ENTERPRISE_SSO_LIVE_EVIDENCE: "true"
@@ -282,12 +288,15 @@ describe("enterprise production readiness SSO live evidence gating", () => {
     ] satisfies NodeJS.ProcessEnv[]) {
       expect(shouldRequireSsoLiveEvidenceEnvCheck(env)).toBe(true);
       expect(shouldRequireLiveResponseRedactionEvidenceEnvCheck(env)).toBe(true);
+      expect(shouldRequireCloudflareLiveEdgeEvidenceEnvCheck(env)).toBe(true);
       expect(buildProductionReadinessChecks(env).map((check) => check.name)).toEqual(
         expect.arrayContaining([
           "enterprise-sso-live-evidence",
           "enterprise-sso-live-evidence-env",
           "enterprise-live-response-redaction",
-          "enterprise-live-response-redaction-env"
+          "enterprise-live-response-redaction-env",
+          "cloudflare-live-edge-evidence",
+          "cloudflare-live-edge-evidence-env"
         ])
       );
     }

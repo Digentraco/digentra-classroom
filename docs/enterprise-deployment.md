@@ -372,6 +372,12 @@ Production deployments must satisfy `.env.production.example`:
   `npm run verify:enterprise-live-response-redaction:env` validates the currently
   loaded `digentra-live-response-redaction-evidence-v1` manifest and persists
   only endpoint counts, hashes, reviewer, ticket, and digest metadata.
+- `npm run verify:cloudflare-live-edge-evidence` checks the static Cloudflare
+  live-edge evidence wiring. In Cloudflare production,
+  `npm run verify:cloudflare-live-edge-evidence:env` validates the currently
+  loaded `digentra-cloudflare-live-edge-evidence-v1` manifest for DNS, TLS,
+  WAF/rate-limit, security headers, active Worker, rollback, and approval
+  evidence without writing raw response bodies or full headers.
 - `npm run verify:enterprise-continuity-ledger` checks the cold-context resume
   protocol, validates that recent material enterprise commits are recorded in
   the delivery ledger, and writes

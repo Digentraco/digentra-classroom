@@ -75,6 +75,8 @@ const docRequiredTokens = [
   "npm run smoke:cloudflare-edge-preview",
   "npm run verify:cloudflare-deployment",
   "npm run verify:cloudflare-protected-deployment",
+  "npm run verify:cloudflare-live-edge-evidence",
+  "npm run verify:cloudflare-live-edge-evidence:env",
   "npm run verify:enterprise",
   "npm run verify:enterprise:postgres",
   "npm run db:archive-ai-ops-evidence",
@@ -198,6 +200,7 @@ const docRequiredTokens = [
 	  "Cloudflare production",
   "Cloudflare production hardening",
   "Cloudflare protected production deployment evidence",
+  "Cloudflare live edge evidence",
   "WAF/rate-limit policy",
   "Worker preview smoke",
   "Hyperdrive decision record",
@@ -271,6 +274,14 @@ const packageRequiredScripts = new Map([
   [
     "verify:cloudflare-protected-deployment",
     "node scripts/verify/cloudflare-protected-deployment-contract.mjs"
+  ],
+  [
+    "verify:cloudflare-live-edge-evidence",
+    "node scripts/verify/cloudflare-live-edge-evidence-contract.mjs"
+  ],
+  [
+    "verify:cloudflare-live-edge-evidence:env",
+    "node scripts/verify/cloudflare-live-edge-evidence-contract.mjs --current-env"
   ],
   [
     "verify:enterprise-access-control-ui",
@@ -999,6 +1010,21 @@ async function main() {
       readiness?.includes("verify:cloudflare-protected-deployment") &&
         readiness.includes("cloudflare-protected-deployment") &&
         readiness.includes("Cloudflare protected production deployment evidence")
+    ),
+    {
+      path: readinessPath
+    }
+  );
+
+  pushResult(
+    results,
+    "production-readiness-requires-cloudflare-live-edge-evidence",
+    "Production readiness gate runs static and current-env Cloudflare live edge evidence contracts",
+    Boolean(
+      readiness?.includes("verify:cloudflare-live-edge-evidence") &&
+        readiness.includes("verify:cloudflare-live-edge-evidence:env") &&
+        readiness.includes("cloudflare-live-edge-evidence") &&
+        readiness.includes("cloudflare-live-edge-evidence-env")
     ),
     {
       path: readinessPath

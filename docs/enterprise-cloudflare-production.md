@@ -136,3 +136,30 @@ latest install introduces high-severity audit findings through its local
 development transitive dependencies. Add it only when the selected version keeps
 `npm run audit` green, or run it in an isolated deployment image whose SBOM and
 audit report are attached to the release evidence.
+
+## Live Edge Evidence
+
+Protected deployment evidence proves the planned Worker artifact, approval, and
+rollback path. Production traffic sign-off also needs live edge observation from
+the actual Cloudflare route.
+
+Set `REQUIRE_CLOUDFLARE_LIVE_EDGE_EVIDENCE=true` and
+`CLOUDFLARE_LIVE_EDGE_EVIDENCE_PATH=work/cloudflare-live-edge-evidence.json`,
+then run `npm run verify:cloudflare-live-edge-evidence:env`. The manifest schema
+is `digentra-cloudflare-live-edge-evidence-v1`.
+
+The live edge manifest must prove:
+
+- DNS is authoritative, proxied through Cloudflare, and represented only by a
+  SHA-256 record-set digest
+- TLS is HTTPS-only, uses TLS 1.2 or 1.3, has HSTS preload behavior, and the
+  observed certificate is not near expiry
+- WAF managed rules, rate limits, bot protection, and API Shield are enabled for
+  the checked-in `digentra-cloudflare-enterprise-security-2026-06-19` policy
+- the live response carries the expected security and provenance headers,
+  including `X-Digentra-Edge-Security-Policy` and production release channel
+- the active Worker version, rollback Worker version, signed bundle digest, and
+  source reports are recorded
+- a protected reviewer and change ticket approved the live-edge observation
+
+Live evidence keeps the rule that raw response bodies or full headers are never written. Store only explicit safe header assertions, SHA-256 digests, Worker ids, reviewer metadata, and source report paths under `work/`.
