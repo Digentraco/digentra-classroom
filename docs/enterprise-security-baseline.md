@@ -67,6 +67,7 @@ protocol before selecting the next enterprise slice:
 
 | Commit / slice | Area | Enterprise control added |
 | --- | --- | --- |
+| `ab61d9c` | Student account tenant authority | Validates student account creation actor id/name/tenant context and rejects cross-tenant base, baseline, live, or persisted PostgreSQL snapshots, student records, or classroom records before capacity checks, audit writes, or success returns. |
 | `9b264ca` | Classroom creation tenant authority | Validates classroom creation actor id/name/tenant context and rejects cross-tenant base, baseline, live, or persisted PostgreSQL snapshots before teacher lookup, audit writes, or success returns. |
 | `8f105bc` | Teacher-seat invitation tenant authority | Validates teacher-seat invite actor id/name/tenant context and rejects cross-tenant base, baseline, live, or persisted PostgreSQL snapshots before invite capacity checks, audit writes, or success returns. |
 | `c9fbb5a` | Risk remediation tenant authority | Validates risk remediation actor id/name/tenant context and rejects cross-tenant base, live, or persisted PostgreSQL snapshots before risk-register/audit success can be recorded. |
