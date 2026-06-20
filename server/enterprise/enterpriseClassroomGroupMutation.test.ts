@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { enterpriseSnapshot } from "../../src/features/enterprise/mockEnterpriseData";
 import type {
   AuditLogEntry,
@@ -74,6 +74,7 @@ function snapshot(overrides: Partial<EnterpriseSnapshot> = {}): EnterpriseSnapsh
 function actor(): ClassroomGroupMutationActor {
   return {
     id: "admin_unit",
+    name: "Admin Unit",
     tenantId: "tenant_unit"
   };
 }
@@ -110,6 +111,10 @@ function auditEntry(
 }
 
 describe("enterprise classroom group mutation", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   it("builds classroom groups and audit metadata", () => {
     const classroom = buildClassroomGroup({
       id: "class_new",
@@ -226,6 +231,88 @@ describe("enterprise classroom group mutation", () => {
     expect(createAuditLogEntry).not.toHaveBeenCalled();
   });
 
+  it("rejects malformed classroom actors before state access", async () => {
+    const state: EnterpriseStateFile = {
+      auditLog: [],
+      schemaVersion: 1,
+      snapshot: snapshot(),
+      updatedAt: now
+    };
+    const loadState = vi.fn(async () => state);
+    const updateState = vi.fn(async (mutator: (stateToUpdate: EnterpriseStateFile) => EnterpriseStateFile) =>
+      mutator(state)
+    );
+    const createAuditLogEntry = vi.fn();
+
+    await expect(
+      runClassroomGroupCreationWorkflow({
+        actor: {
+          id: "admin_unit",
+          name: "Admin\u0000Unit",
+          tenantId: "tenant_unit"
+        },
+        dependencies: {
+          assertTenantScoped: vi.fn(),
+          classroomGroupIdFactory: () => "class_invalid_actor",
+          createAuditLogEntry,
+          loadState,
+          resolveOrganizationUnitId,
+          updateState
+        },
+        request: request()
+      })
+    ).rejects.toMatchObject({
+      message: expect.stringContaining("Enterprise classroom group actor is invalid"),
+      status: 400
+    });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
+  });
+
+  it("rejects cross-tenant base snapshots before classroom state access", async () => {
+    const state: EnterpriseStateFile = {
+      auditLog: [],
+      schemaVersion: 1,
+      snapshot: snapshot(),
+      updatedAt: now
+    };
+    const loadState = vi.fn(async () => state);
+    const updateState = vi.fn(async (mutator: (stateToUpdate: EnterpriseStateFile) => EnterpriseStateFile) =>
+      mutator(state)
+    );
+    const createAuditLogEntry = vi.fn();
+
+    await expect(
+      runClassroomGroupCreationWorkflow({
+        actor: actor(),
+        baseSnapshot: snapshot({
+          tenant: {
+            ...enterpriseSnapshot.tenant,
+            id: "tenant_other"
+          }
+        }),
+        dependencies: {
+          assertTenantScoped: vi.fn(),
+          classroomGroupIdFactory: () => "class_cross_tenant",
+          createAuditLogEntry,
+          loadState,
+          resolveOrganizationUnitId,
+          updateState
+        },
+        request: request()
+      })
+    ).rejects.toMatchObject({
+      message: "Classroom group base snapshot is not scoped to the acting tenant.",
+      status: 403
+    });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
+  });
+
   it("uses authoritative base snapshot when file state is stale during classroom creation", async () => {
     let state: EnterpriseStateFile = {
       auditLog: [],
@@ -264,6 +351,102 @@ describe("enterprise classroom group mutation", () => {
       action: "classroom.created",
       entityId: "class_authoritative"
     });
+  });
+
+  it("rejects cross-tenant live snapshots before classroom audit persistence", async () => {
+    let state: EnterpriseStateFile = {
+      auditLog: [],
+      schemaVersion: 1,
+      snapshot: snapshot(),
+      updatedAt: now
+    };
+    let firstWrite = true;
+    const createAuditLogEntry = vi.fn(auditEntry);
+
+    await expect(
+      runClassroomGroupCreationWorkflow({
+        actor: actor(),
+        dependencies: {
+          assertTenantScoped: vi.fn(),
+          classroomGroupIdFactory: () => "class_cross_live",
+          createAuditLogEntry,
+          loadState: async () => state,
+          resolveOrganizationUnitId,
+          updateState: async (mutator) => {
+            if (firstWrite) {
+              firstWrite = false;
+              state = {
+                ...state,
+                snapshot: snapshot({
+                  tenant: {
+                    ...enterpriseSnapshot.tenant,
+                    id: "tenant_other"
+                  }
+                })
+              };
+            }
+
+            state = mutator(state);
+            return state;
+          }
+        },
+        request: request()
+      })
+    ).rejects.toMatchObject({
+      message: "Classroom group live snapshot is not scoped to the acting tenant.",
+      status: 403
+    });
+
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
+    expect(state.auditLog).toHaveLength(0);
+  });
+
+  it("rejects cross-tenant persisted production classroom snapshots", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+    const baseSnapshot = snapshot();
+    const loadState = vi.fn(async () => {
+      throw new Error("Production classroom creation must not load JSON state.");
+    });
+    const updateState = vi.fn(async () => {
+      throw new Error("Production classroom creation must not mutate JSON state.");
+    });
+    const createAuditLogEntry = vi.fn(auditEntry);
+    const persistClassroomGroupCreationToPostgres = vi.fn(async (input: {
+      auditLog: AuditLogEntry[];
+      snapshot: EnterpriseSnapshot;
+    }): Promise<EnterpriseSnapshot> => ({
+      ...input.snapshot,
+      tenant: {
+        ...input.snapshot.tenant,
+        id: "tenant_other"
+      }
+    }));
+
+    await expect(
+      runClassroomGroupCreationWorkflow({
+        actor: actor(),
+        baseSnapshot,
+        dependencies: {
+          assertTenantScoped: vi.fn(),
+          classroomGroupIdFactory: () => "class_cross_persisted",
+          createAuditLogEntry,
+          loadState,
+          persistClassroomGroupCreationToPostgres,
+          resolveOrganizationUnitId,
+          updateState
+        },
+        request: request()
+      })
+    ).rejects.toMatchObject({
+      message: "Persisted classroom group snapshot is not scoped to the acting tenant.",
+      status: 403
+    });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).toHaveBeenCalledTimes(1);
+    expect(persistClassroomGroupCreationToPostgres).toHaveBeenCalledTimes(1);
   });
 
   it("rejects classroom writes when the live teacher disappears", async () => {

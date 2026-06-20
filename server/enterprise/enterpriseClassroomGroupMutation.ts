@@ -13,10 +13,14 @@ import {
   shouldUsePostgresEnterpriseState
 } from "./enterpriseRuntimeBackend";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
-import { validateCreateClassroomInput } from "./enterpriseTenantAdminValidation";
+import {
+  validateCreateClassroomInput,
+  validateTenantAdminActor
+} from "./enterpriseTenantAdminValidation";
 
 export interface ClassroomGroupMutationActor {
   id: string;
+  name: string;
   tenantId: string;
 }
 
@@ -117,6 +121,49 @@ function assertClassroomGroupPersistenceAuthority(input: {
   return true;
 }
 
+function validateClassroomGroupMutationActor<Actor extends ClassroomGroupMutationActor>(
+  actor: Actor
+): Actor {
+  const validatedActor = validateTenantAdminActor(
+    actor,
+    "Enterprise classroom group actor is invalid"
+  );
+
+  return {
+    ...actor,
+    id: validatedActor.id,
+    name: validatedActor.name,
+    tenantId: validatedActor.tenantId
+  };
+}
+
+function assertClassroomGroupSnapshotTenantScoped(input: {
+  actor: ClassroomGroupMutationActor;
+  label: string;
+  snapshot: EnterpriseSnapshot;
+}): void {
+  if (input.snapshot.tenant.id !== input.actor.tenantId) {
+    throw new EnterpriseRepositoryError(
+      403,
+      `${input.label} is not scoped to the acting tenant.`
+    );
+  }
+}
+
+function assertClassroomGroupRecordTenantScoped(input: {
+  actor: ClassroomGroupMutationActor;
+  classroom: ClassroomGroup;
+  label: string;
+  tenantId: string;
+}): void {
+  if ((input.classroom.tenantId ?? input.tenantId) !== input.actor.tenantId) {
+    throw new EnterpriseRepositoryError(
+      403,
+      `${input.label} is not scoped to the acting tenant.`
+    );
+  }
+}
+
 export async function runClassroomGroupCreationWorkflow<
   Actor extends ClassroomGroupMutationActor
 >(input: {
@@ -126,19 +173,36 @@ export async function runClassroomGroupCreationWorkflow<
   request: CreateClassroomInput;
 }): Promise<EnterpriseSnapshot> {
   const request = validateCreateClassroomInput(input.request);
+  const actor = validateClassroomGroupMutationActor(input.actor);
   const usePostgresAuthoritativePersistence = assertClassroomGroupPersistenceAuthority({
     baseSnapshot: input.baseSnapshot,
     persistClassroomGroupCreationToPostgres:
       input.dependencies.persistClassroomGroupCreationToPostgres
   });
+
+  if (input.baseSnapshot) {
+    assertClassroomGroupSnapshotTenantScoped({
+      actor,
+      label: "Classroom group base snapshot",
+      snapshot: input.baseSnapshot
+    });
+  }
+
   const currentState = usePostgresAuthoritativePersistence
     ? undefined
     : await input.dependencies.loadState();
   const baselineSnapshot = input.baseSnapshot ?? currentState!.snapshot;
+
+  assertClassroomGroupSnapshotTenantScoped({
+    actor,
+    label: "Classroom group baseline snapshot",
+    snapshot: baselineSnapshot
+  });
+
   const teacher = findTeacherSeatOrThrow(baselineSnapshot, request.teacherId);
 
   input.dependencies.assertTenantScoped(
-    input.actor,
+    actor,
     teacher.tenantId ?? baselineSnapshot.tenant.id
   );
   input.dependencies.resolveOrganizationUnitId(
@@ -155,11 +219,11 @@ export async function runClassroomGroupCreationWorkflow<
       id: input.dependencies.classroomGroupIdFactory?.() ?? defaultClassroomGroupId(),
       organizationUnitId,
       request,
-      tenantId: input.actor.tenantId
+      tenantId: actor.tenantId
     });
     const auditLog = [
       input.dependencies.createAuditLogEntry(
-        input.actor,
+        actor,
         "classroom.created",
         "classroom",
         classroom.id,
@@ -186,9 +250,20 @@ export async function runClassroomGroupCreationWorkflow<
     }
 
     input.dependencies.assertTenantScoped(
-      input.actor,
+      actor,
       persistedClassroom.tenantId ?? persistedSnapshot.tenant.id
     );
+    assertClassroomGroupSnapshotTenantScoped({
+      actor,
+      label: "Persisted classroom group snapshot",
+      snapshot: persistedSnapshot
+    });
+    assertClassroomGroupRecordTenantScoped({
+      actor,
+      classroom: persistedClassroom,
+      label: "Persisted classroom group",
+      tenantId: persistedSnapshot.tenant.id
+    });
 
     return persistedSnapshot;
   }
@@ -203,13 +278,20 @@ export async function runClassroomGroupCreationWorkflow<
           tenant: input.baseSnapshot.tenant
         }
       : stateToUpdate.snapshot;
+
+    assertClassroomGroupSnapshotTenantScoped({
+      actor,
+      label: "Classroom group live snapshot",
+      snapshot: liveSnapshot
+    });
+
     const liveTeacher = findTeacherSeatOrThrow(
       liveSnapshot,
       request.teacherId
     );
 
     input.dependencies.assertTenantScoped(
-      input.actor,
+      actor,
       liveTeacher.tenantId ?? liveSnapshot.tenant.id
     );
 
@@ -221,7 +303,7 @@ export async function runClassroomGroupCreationWorkflow<
       id: input.dependencies.classroomGroupIdFactory?.() ?? defaultClassroomGroupId(),
       organizationUnitId: liveOrganizationUnitId,
       request,
-      tenantId: input.actor.tenantId
+      tenantId: actor.tenantId
     });
 
     return {
@@ -232,7 +314,7 @@ export async function runClassroomGroupCreationWorkflow<
       },
       auditLog: [
         input.dependencies.createAuditLogEntry(
-          input.actor,
+          actor,
           "classroom.created",
           "classroom",
           classroom.id,

@@ -3367,12 +3367,22 @@ const sourceContracts = [
   },
   {
     file: "server/enterprise/enterpriseClassroomGroupMutation.ts",
-    title: "Classroom creation workflow uses validated tenant-admin request input",
+    title: "Classroom creation workflow uses validated tenant-admin actor/request input and tenant authority",
     checks: [
       {
         name: "classroom-creation-validation-before-state-access",
         tokens: [
           "const request = validateCreateClassroomInput(input.request);",
+          "const actor = validateClassroomGroupMutationActor(input.actor);",
+          "function validateClassroomGroupMutationActor",
+          "Enterprise classroom group actor is invalid",
+          "function assertClassroomGroupSnapshotTenantScoped",
+          "function assertClassroomGroupRecordTenantScoped",
+          "Classroom group base snapshot",
+          "Classroom group baseline snapshot",
+          "Classroom group live snapshot",
+          "Persisted classroom group snapshot",
+          "Persisted classroom group",
           "persistClassroomGroupCreationToPostgres?: (input: {",
           "function shouldUsePostgresAuthoritativeClassroomGroupPersistence",
           "function assertClassroomGroupPersistenceAuthority",
@@ -3382,6 +3392,8 @@ const sourceContracts = [
           "findTeacherSeatOrThrow(baselineSnapshot, request.teacherId)",
           "request.organizationUnitId || teacher.organizationUnitId",
           "await input.dependencies.persistClassroomGroupCreationToPostgres!({",
+          "assertClassroomGroupSnapshotTenantScoped({",
+          "assertClassroomGroupRecordTenantScoped({",
           "request,"
         ]
       }
@@ -3463,7 +3475,15 @@ const sourceContracts = [
         name: "classroom-validation-tests",
         tokens: [
           "rejects malformed classroom input before state access",
+          "rejects malformed classroom actors before state access",
+          "rejects cross-tenant base snapshots before classroom state access",
+          "rejects cross-tenant live snapshots before classroom audit persistence",
+          "rejects cross-tenant persisted production classroom snapshots",
           "loadState should not run for invalid classroom input",
+          "Enterprise classroom group actor is invalid",
+          "Classroom group base snapshot is not scoped to the acting tenant.",
+          "Classroom group live snapshot is not scoped to the acting tenant.",
+          "Persisted classroom group snapshot is not scoped to the acting tenant.",
           "expect(loadState).not.toHaveBeenCalled()",
           "expect(updateState).not.toHaveBeenCalled()"
         ]
