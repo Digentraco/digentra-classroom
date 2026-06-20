@@ -33,6 +33,7 @@ import {
   isEnterpriseProductionRuntime,
   shouldUsePostgresEnterpriseState
 } from "./enterpriseRuntimeBackend";
+import { validateTenantAdminActor } from "./enterpriseTenantAdminValidation";
 
 export interface PolicyViolationWorkflowActor {
   id: string;
@@ -186,6 +187,35 @@ function updatedPolicyViolation(
   };
 }
 
+function validatePolicyViolationWorkflowActor<
+  Actor extends PolicyViolationWorkflowActor
+>(actor: Actor): Actor {
+  const validatedActor = validateTenantAdminActor(
+    actor,
+    "Enterprise policy violation workflow actor is invalid"
+  );
+
+  return {
+    ...actor,
+    id: validatedActor.id,
+    name: validatedActor.name,
+    tenantId: validatedActor.tenantId
+  };
+}
+
+function assertPolicyViolationStatusSnapshotTenantScoped(input: {
+  actor: PolicyViolationWorkflowActor;
+  label: string;
+  snapshot: EnterpriseSnapshot;
+}): void {
+  if (input.snapshot.tenant.id !== input.actor.tenantId) {
+    throw new EnterpriseRepositoryError(
+      403,
+      `${input.label} is not scoped to the acting tenant.`
+    );
+  }
+}
+
 export async function runPolicyViolationStatusUpdateWorkflow<
   Actor extends PolicyViolationWorkflowActor
 >(input: {
@@ -197,6 +227,15 @@ export async function runPolicyViolationStatusUpdateWorkflow<
 }): Promise<EnterpriseSnapshot> {
   const violationId = validatePolicyViolationId(input.violationId);
   const request = validateUpdatePolicyViolationStatusInput(input.request);
+  const actor = validatePolicyViolationWorkflowActor(input.actor);
+  if (input.baseSnapshot) {
+    assertPolicyViolationStatusSnapshotTenantScoped({
+      actor,
+      label: "Policy violation status base snapshot",
+      snapshot: input.baseSnapshot
+    });
+    input.dependencies.assertTenantScoped(actor, input.baseSnapshot.tenant.id);
+  }
   const usePostgresAuthoritativePersistence =
     assertPolicyViolationStatusPersistenceAuthority({
       baseSnapshot: input.baseSnapshot,
@@ -207,6 +246,12 @@ export async function runPolicyViolationStatusUpdateWorkflow<
     ? undefined
     : await input.dependencies.loadState();
   const baselineSnapshot = input.baseSnapshot ?? currentState!.snapshot;
+  assertPolicyViolationStatusSnapshotTenantScoped({
+    actor,
+    label: "Policy violation status baseline snapshot",
+    snapshot: baselineSnapshot
+  });
+  input.dependencies.assertTenantScoped(actor, baselineSnapshot.tenant.id);
   const violation = baselineSnapshot.policyViolations.find(
     (item) => item.id === violationId
   );
@@ -215,7 +260,7 @@ export async function runPolicyViolationStatusUpdateWorkflow<
     throw new EnterpriseRepositoryError(404, "Policy violation was not found.");
   }
 
-  input.dependencies.assertTenantScoped(input.actor, violation.tenantId);
+  input.dependencies.assertTenantScoped(actor, violation.tenantId);
   assertPolicyViolationStatusUpdateAllowed(violation, request);
 
   const updatedAt = new Date().toISOString();
@@ -226,13 +271,19 @@ export async function runPolicyViolationStatusUpdateWorkflow<
       ...baselineSnapshot,
       policyViolations: baselineSnapshot.policyViolations.map((item) =>
         item.id === violationId
-          ? updatedPolicyViolation(item, request, input.actor, updatedAt)
+          ? updatedPolicyViolation(item, request, actor, updatedAt)
           : item
       )
     };
+    assertPolicyViolationStatusSnapshotTenantScoped({
+      actor,
+      label: "Policy violation status persistence snapshot",
+      snapshot
+    });
+    input.dependencies.assertTenantScoped(actor, snapshot.tenant.id);
     const auditLog = [
       input.dependencies.createAuditLogEntry(
-        input.actor,
+        actor,
         action,
         "policy_violation",
         violationId,
@@ -245,10 +296,18 @@ export async function runPolicyViolationStatusUpdateWorkflow<
       )
     ];
 
-    return input.dependencies.persistPolicyViolationStatusUpdateToPostgres!({
-      auditLog,
-      snapshot
+    const persistedSnapshot =
+      await input.dependencies.persistPolicyViolationStatusUpdateToPostgres!({
+        auditLog,
+        snapshot
+      });
+    assertPolicyViolationStatusSnapshotTenantScoped({
+      actor,
+      label: "Persisted policy violation status snapshot",
+      snapshot: persistedSnapshot
     });
+    input.dependencies.assertTenantScoped(actor, persistedSnapshot.tenant.id);
+    return persistedSnapshot;
   }
 
   const state = await input.dependencies.updateState((stateToUpdate) => {
@@ -258,6 +317,12 @@ export async function runPolicyViolationStatusUpdateWorkflow<
           policyViolations: input.baseSnapshot.policyViolations
         }
       : stateToUpdate.snapshot;
+    assertPolicyViolationStatusSnapshotTenantScoped({
+      actor,
+      label: "Policy violation status live snapshot",
+      snapshot: liveSnapshot
+    });
+    input.dependencies.assertTenantScoped(actor, liveSnapshot.tenant.id);
     const liveViolation = liveSnapshot.policyViolations.find(
       (item) => item.id === violationId
     );
@@ -266,7 +331,7 @@ export async function runPolicyViolationStatusUpdateWorkflow<
       throw new EnterpriseRepositoryError(404, "Policy violation was not found.");
     }
 
-    input.dependencies.assertTenantScoped(input.actor, liveViolation.tenantId);
+    input.dependencies.assertTenantScoped(actor, liveViolation.tenantId);
     assertPolicyViolationStatusUpdateAllowed(liveViolation, request);
 
     return {
@@ -275,13 +340,13 @@ export async function runPolicyViolationStatusUpdateWorkflow<
         ...stateToUpdate.snapshot,
         policyViolations: liveSnapshot.policyViolations.map((item) =>
           item.id === violationId
-            ? updatedPolicyViolation(item, request, input.actor, updatedAt)
+            ? updatedPolicyViolation(item, request, actor, updatedAt)
             : item
         )
       },
       auditLog: [
         input.dependencies.createAuditLogEntry(
-          input.actor,
+          actor,
           action,
           "policy_violation",
           violationId,
@@ -324,7 +389,8 @@ export async function runPolicyReadinessHardeningWorkflow<
   request: HardenEnterprisePolicyReadinessInput;
 }): Promise<HardenEnterprisePolicyReadinessResult> {
   const request = validateHardenEnterprisePolicyReadinessInput(input.request);
-  const note = request.note?.trim() || defaultPolicyReadinessNote(input.actor);
+  const actor = validatePolicyViolationWorkflowActor(input.actor);
+  const note = request.note?.trim() || defaultPolicyReadinessNote(actor);
   const usePostgresAuthoritativePersistence =
     assertPolicyReadinessHardeningAuthority({
       baseSnapshot: input.baseSnapshot
@@ -333,18 +399,18 @@ export async function runPolicyReadinessHardeningWorkflow<
     input.baseSnapshot ?? (await input.dependencies.loadState()).snapshot;
   assertPolicyReadinessSnapshotTenantScoped(
     input.dependencies,
-    input.actor,
+    actor,
     baselineSnapshot
   );
   const createdResult = await input.dependencies.createPolicyViolationWorkOrders(
     { note },
-    input.actor,
+    actor,
     usePostgresAuthoritativePersistence ? baselineSnapshot : input.baseSnapshot
   );
   const createdSnapshot = createdResult.snapshot ?? baselineSnapshot;
   assertPolicyReadinessSnapshotTenantScoped(
     input.dependencies,
-    input.actor,
+    actor,
     createdSnapshot
   );
 
@@ -359,12 +425,12 @@ export async function runPolicyReadinessHardeningWorkflow<
     for (const workOrder of activePolicyWorkOrders) {
       const updatedSnapshot = await input.dependencies.updateLaunchWorkOrder(
         buildPolicyReadinessWorkOrderCompletionInput(workOrder, note),
-        input.actor,
+        actor,
         currentSnapshot
       );
       assertPolicyReadinessSnapshotTenantScoped(
         input.dependencies,
-        input.actor,
+        actor,
         updatedSnapshot
       );
       completedWorkOrderIds.push(workOrder.id);
@@ -379,12 +445,12 @@ export async function runPolicyReadinessHardeningWorkflow<
       const updatedSnapshot = await input.dependencies.updatePolicyViolationStatus(
         violation.id,
         buildPolicyViolationResolutionInput(note),
-        input.actor,
+        actor,
         currentSnapshot
       );
       assertPolicyReadinessSnapshotTenantScoped(
         input.dependencies,
-        input.actor,
+        actor,
         updatedSnapshot
       );
       directlyResolvedViolationIds.push(violation.id);
@@ -393,7 +459,7 @@ export async function runPolicyReadinessHardeningWorkflow<
 
     assertPolicyReadinessSnapshotTenantScoped(
       input.dependencies,
-      input.actor,
+      actor,
       currentSnapshot
     );
     const evidenceAuditLog = input.baseAuditLog ?? [];
@@ -430,7 +496,7 @@ export async function runPolicyReadinessHardeningWorkflow<
   };
   assertPolicyReadinessSnapshotTenantScoped(
     input.dependencies,
-    input.actor,
+    actor,
     currentState.snapshot
   );
 
@@ -442,12 +508,12 @@ export async function runPolicyReadinessHardeningWorkflow<
   for (const workOrder of activePolicyWorkOrders) {
     const updatedSnapshot = await input.dependencies.updateLaunchWorkOrder(
       buildPolicyReadinessWorkOrderCompletionInput(workOrder, note),
-      input.actor,
+      actor,
       currentState.snapshot
     );
     assertPolicyReadinessSnapshotTenantScoped(
       input.dependencies,
-      input.actor,
+      actor,
       updatedSnapshot
     );
     completedWorkOrderIds.push(workOrder.id);
@@ -457,7 +523,7 @@ export async function runPolicyReadinessHardeningWorkflow<
     };
     assertPolicyReadinessSnapshotTenantScoped(
       input.dependencies,
-      input.actor,
+      actor,
       currentState.snapshot
     );
   }
@@ -468,7 +534,7 @@ export async function runPolicyReadinessHardeningWorkflow<
   };
   assertPolicyReadinessSnapshotTenantScoped(
     input.dependencies,
-    input.actor,
+    actor,
     currentState.snapshot
   );
 
@@ -481,12 +547,12 @@ export async function runPolicyReadinessHardeningWorkflow<
     const updatedSnapshot = await input.dependencies.updatePolicyViolationStatus(
       violation.id,
       buildPolicyViolationResolutionInput(note),
-      input.actor,
+      actor,
       currentState.snapshot
     );
     assertPolicyReadinessSnapshotTenantScoped(
       input.dependencies,
-      input.actor,
+      actor,
       updatedSnapshot
     );
     directlyResolvedViolationIds.push(violation.id);
@@ -496,7 +562,7 @@ export async function runPolicyReadinessHardeningWorkflow<
     };
     assertPolicyReadinessSnapshotTenantScoped(
       input.dependencies,
-      input.actor,
+      actor,
       currentState.snapshot
     );
   }
@@ -507,7 +573,7 @@ export async function runPolicyReadinessHardeningWorkflow<
   };
   assertPolicyReadinessSnapshotTenantScoped(
     input.dependencies,
-    input.actor,
+    actor,
     finalState.snapshot
   );
   const resolvedViolationIds = resolvedPolicyReadinessViolationIds({

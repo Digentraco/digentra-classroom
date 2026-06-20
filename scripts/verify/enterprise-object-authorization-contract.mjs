@@ -272,6 +272,36 @@ export const objectAuthorizationSurfaces = [
     ]
   },
   {
+    file: "server/enterprise/enterprisePolicyViolationWorkflow.ts",
+    title: "Policy violation mutations re-authorize root snapshots and records",
+    checks: [
+      {
+        name: "policy-violation-status-baseline-live-final-check",
+        tokens: [
+          "runPolicyViolationStatusUpdateWorkflow",
+          "const actor = validatePolicyViolationWorkflowActor(input.actor);",
+          "Policy violation status baseline snapshot",
+          "input.dependencies.assertTenantScoped(actor, violation.tenantId);",
+          "Policy violation status live snapshot",
+          "input.dependencies.assertTenantScoped(actor, liveViolation.tenantId);",
+          "Persisted policy violation status snapshot"
+        ]
+      },
+      {
+        name: "policy-readiness-actor-and-child-snapshot-check",
+        tokens: [
+          "runPolicyReadinessHardeningWorkflow",
+          "const actor = validatePolicyViolationWorkflowActor(input.actor);",
+          "const note = request.note?.trim() || defaultPolicyReadinessNote(actor);",
+          "input.dependencies.createPolicyViolationWorkOrders(",
+          "assertPolicyReadinessSnapshotTenantScoped(",
+          "updatedSnapshot",
+          "finalState.snapshot"
+        ]
+      }
+    ]
+  },
+  {
     file: "server/enterprise/enterpriseInvitationAcceptance.ts",
     title: "Invitation workflows re-authorize tenant, invitation, subject, and session ownership",
     checks: [

@@ -470,6 +470,172 @@ describe("enterprise policy violation workflow", () => {
     expect(workflowDependencies.createAuditLogEntry).not.toHaveBeenCalled();
   });
 
+  it("rejects malformed policy violation actors before status state access", async () => {
+    const stateRef = { state: stateWithViolation(violation()) };
+    const workflowDependencies = dependencies(stateRef);
+
+    await expect(
+      runPolicyViolationStatusUpdateWorkflow({
+        actor: {
+          id: "../admin_unit",
+          name: "",
+          tenantId: enterpriseSnapshot.tenant.id
+        } as PolicyViolationWorkflowActor,
+        dependencies: workflowDependencies,
+        request: { status: "acknowledged" },
+        violationId: "policy_violation_unit"
+      })
+    ).rejects.toMatchObject({
+      message: expect.stringContaining("Enterprise policy violation workflow actor is invalid"),
+      status: 400
+    });
+
+    expect(workflowDependencies.loadState).not.toHaveBeenCalled();
+    expect(workflowDependencies.updateState).not.toHaveBeenCalled();
+    expect(workflowDependencies.createAuditLogEntry).not.toHaveBeenCalled();
+  });
+
+  it("rejects cross-tenant policy violation status base snapshots before state access", async () => {
+    const stateRef = { state: stateWithViolation(violation()) };
+    const workflowDependencies = dependencies(stateRef);
+    const crossTenantSnapshot = {
+      ...stateRef.state.snapshot,
+      tenant: {
+        ...stateRef.state.snapshot.tenant,
+        id: "tenant_escape"
+      }
+    } as EnterpriseSnapshot;
+    workflowDependencies.assertTenantScoped = vi.fn();
+
+    await expect(
+      runPolicyViolationStatusUpdateWorkflow({
+        actor: actor(),
+        baseSnapshot: crossTenantSnapshot,
+        dependencies: workflowDependencies,
+        request: { status: "acknowledged" },
+        violationId: "policy_violation_unit"
+      })
+    ).rejects.toMatchObject({
+      message: "Policy violation status base snapshot is not scoped to the acting tenant.",
+      status: 403
+    });
+
+    expect(workflowDependencies.assertTenantScoped).not.toHaveBeenCalled();
+    expect(workflowDependencies.loadState).not.toHaveBeenCalled();
+    expect(workflowDependencies.updateState).not.toHaveBeenCalled();
+    expect(workflowDependencies.createAuditLogEntry).not.toHaveBeenCalled();
+  });
+
+  it("rejects cross-tenant persisted production policy violation status snapshots", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const stateRef = { state: stateWithViolation(violation({ status: "open" })) };
+    const workflowDependencies = dependencies(stateRef);
+    workflowDependencies.loadState = vi.fn(async () => {
+      throw new Error("Production policy violation status update must not load JSON state.");
+    });
+    workflowDependencies.updateState = vi.fn(async () => {
+      throw new Error("Production policy violation status update must not update JSON state.");
+    });
+    const persistPolicyViolationStatusUpdateToPostgres = vi.fn(
+      async ({ snapshot }: { auditLog: AuditLogEntry[]; snapshot: EnterpriseSnapshot }) => ({
+        ...snapshot,
+        tenant: {
+          ...snapshot.tenant,
+          id: "tenant_escape"
+        }
+      })
+    );
+    workflowDependencies.persistPolicyViolationStatusUpdateToPostgres =
+      persistPolicyViolationStatusUpdateToPostgres;
+
+    await expect(
+      runPolicyViolationStatusUpdateWorkflow({
+        actor: actor(),
+        baseSnapshot: stateRef.state.snapshot,
+        dependencies: workflowDependencies,
+        request: {
+          resolutionNote: "Production remediation evidence attached.",
+          status: "resolved"
+        },
+        violationId: "policy_violation_unit"
+      })
+    ).rejects.toMatchObject({
+      message: "Persisted policy violation status snapshot is not scoped to the acting tenant.",
+      status: 403
+    });
+
+    expect(workflowDependencies.loadState).not.toHaveBeenCalled();
+    expect(workflowDependencies.updateState).not.toHaveBeenCalled();
+    expect(persistPolicyViolationStatusUpdateToPostgres).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects cross-tenant policy violation status live state before audit or persistence", async () => {
+    let state = stateWithViolation(violation({ status: "open" }));
+    const workflowDependencies = dependencies({ state });
+    workflowDependencies.loadState = vi.fn(async () => state);
+    workflowDependencies.updateState = vi.fn(async (mutator) => {
+      const crossTenantState = {
+        ...state,
+        snapshot: {
+          ...state.snapshot,
+          tenant: {
+            ...state.snapshot.tenant,
+            id: "tenant_escape"
+          }
+        }
+      };
+      state = mutator(crossTenantState);
+      return state;
+    });
+
+    await expect(
+      runPolicyViolationStatusUpdateWorkflow({
+        actor: actor(),
+        dependencies: workflowDependencies,
+        request: { status: "acknowledged" },
+        violationId: "policy_violation_unit"
+      })
+    ).rejects.toMatchObject({
+      message: "Policy violation status live snapshot is not scoped to the acting tenant.",
+      status: 403
+    });
+
+    expect(workflowDependencies.createAuditLogEntry).not.toHaveBeenCalled();
+  });
+
+  it("rejects malformed policy violation actors before policy readiness state access", async () => {
+    const stateRef = {
+      state: stateWithPolicyReadiness({
+        policyViolations: [violation({ id: "policy_violation_unit", status: "open" })]
+      })
+    };
+    const workflowDependencies = readinessDependencies(stateRef);
+
+    await expect(
+      runPolicyReadinessHardeningWorkflow({
+        actor: {
+          id: "../admin_unit",
+          name: "",
+          tenantId: enterpriseSnapshot.tenant.id
+        } as PolicyViolationWorkflowActor,
+        dependencies: workflowDependencies,
+        request: { note: "Policy remediation complete." }
+      })
+    ).rejects.toMatchObject({
+      message: expect.stringContaining("Enterprise policy violation workflow actor is invalid"),
+      status: 400
+    });
+
+    expect(workflowDependencies.createPolicyViolationWorkOrders).not.toHaveBeenCalled();
+    expect(workflowDependencies.loadState).not.toHaveBeenCalled();
+    expect(workflowDependencies.updateLaunchWorkOrder).not.toHaveBeenCalled();
+    expect(workflowDependencies.updatePolicyViolationStatus).not.toHaveBeenCalled();
+    expect(workflowDependencies.buildEnterpriseProcurementReadinessPacket).not.toHaveBeenCalled();
+    expect(workflowDependencies.buildEnterpriseTrustEvidencePacket).not.toHaveBeenCalled();
+  });
+
   it("hardens policy readiness through work orders and direct violation resolution", async () => {
     const stateRef = {
       state: stateWithPolicyReadiness({
@@ -654,7 +820,7 @@ describe("enterprise policy violation workflow", () => {
     workflowDependencies.createPolicyViolationWorkOrders = vi.fn(
       async (request, scopedActor, childBaseSnapshot) => {
         expect(request).toEqual({ note: "Launch policy remediation complete." });
-        expect(scopedActor).toBe(workflowActor);
+        expect(scopedActor).toEqual(workflowActor);
         expect(childBaseSnapshot).toBe(baseSnapshot);
 
         return {
@@ -672,7 +838,7 @@ describe("enterprise policy violation workflow", () => {
           note: "Launch policy remediation complete.",
           status: "completed"
         });
-        expect(scopedActor).toBe(workflowActor);
+        expect(scopedActor).toEqual(workflowActor);
         expect(childBaseSnapshot).toBe(createdSnapshot);
 
         return afterWorkOrderSnapshot;
@@ -685,7 +851,7 @@ describe("enterprise policy violation workflow", () => {
           resolutionNote: "Launch policy remediation complete.",
           status: "resolved"
         });
-        expect(scopedActor).toBe(workflowActor);
+        expect(scopedActor).toEqual(workflowActor);
         expect(childBaseSnapshot).toBe(afterWorkOrderSnapshot);
 
         return finalSnapshot;
