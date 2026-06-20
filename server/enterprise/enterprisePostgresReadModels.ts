@@ -2817,9 +2817,18 @@ async function readAssignments(client: PoolClient, tenantId: string): Promise<As
         assignments.due_at, assignments.settings,
         assignments.created_at, assignments.updated_at
       FROM enterprise_assignments assignments
-      LEFT JOIN enterprise_resources resources ON resources.id = assignments.resource_id
-      LEFT JOIN enterprise_users creators ON creators.id = assignments.created_by_user_id
-      LEFT JOIN enterprise_organization_units org ON org.id = assignments.organization_unit_id
+      LEFT JOIN enterprise_resources resources
+        ON resources.id = assignments.resource_id
+        AND resources.tenant_id = assignments.tenant_id
+        AND resources.deleted_at IS NULL
+      LEFT JOIN enterprise_users creators
+        ON creators.id = assignments.created_by_user_id
+        AND creators.tenant_id = assignments.tenant_id
+        AND creators.deleted_at IS NULL
+      LEFT JOIN enterprise_organization_units org
+        ON org.id = assignments.organization_unit_id
+        AND org.tenant_id = assignments.tenant_id
+        AND org.deleted_at IS NULL
       WHERE assignments.tenant_id = $1 AND assignments.deleted_at IS NULL
       ORDER BY assignments.due_at ASC NULLS LAST, assignments.created_at DESC
     `,

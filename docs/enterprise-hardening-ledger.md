@@ -111,6 +111,7 @@ context compaction.
 | M28 | Closed | PostgreSQL classroom hydration could preserve deleted-user teacher authority | Tightened classroom read-model hydration so `enterprise_classrooms.teacher_user_id` joins only same-tenant, non-deleted users. A classroom linked to a deleted, missing, or cross-tenant teacher now lacks joined teacher authority and fails closed through `resolvePostgresClassroomTeacherAuthority` instead of hydrating stale teacher identity. |
 | M29 | Closed | PostgreSQL template hydration could preserve deleted-user owner authority | Tightened template read-model hydration so `enterprise_resource_templates.owner_user_id` joins only same-tenant, non-deleted users. An active template linked to a deleted, missing, or cross-tenant owner now lacks joined owner authority and fails closed through template owner/name authority instead of hydrating stale owner identity. |
 | M30 | Closed | PostgreSQL submission hydration could preserve deleted relationship authority | Tightened student-submission read-model hydration so assignment, student, and reviewer joins require same-tenant, non-deleted current rows. Submissions linked to deleted, missing, or cross-tenant assignments/users now lack joined relationship authority and fail closed through existing submission assignment/student/reviewer authority checks. |
+| M31 | Closed | PostgreSQL assignment hydration could preserve deleted relationship authority | Tightened assignment read-model hydration so resource, creator, and organization-unit joins require same-tenant, non-deleted current rows. Assignments linked to deleted, missing, or cross-tenant resources/users/org units now lack joined relationship authority and fail closed through existing assignment resource and organization-unit authority checks. |
 
 ## Work Log
 
@@ -4854,6 +4855,24 @@ context compaction.
   verify:enterprise-database-completion` passed 758/758 and includes the
   deleted submission relationship authority invariant; `npm run
   verify:enterprise-security-baseline` passed 96/96; `npm run
+  verify:enterprise-continuity-ledger` passed 6/6; `npm run typecheck`,
+  `npm run lint`, and `git diff --check` passed; `npm run smoke:enterprise`
+  passed 45/45; and the helper-backed PostgreSQL production readiness gate with
+  audit passed 62/62, zero skipped checks, and database promotion eligibility
+  approved.
+
+- 2026-06-20: Closed PostgreSQL deleted relationship authority hardening for
+  assignments. Assignment read-model hydration now joins resources, creators,
+  and organization units only when each joined row belongs to the same tenant
+  and is not soft-deleted, so assignments cannot hydrate stale resource,
+  creator, or organization-unit authority from deleted, missing, or cross-tenant
+  rows. The existing assignment resource and organization-unit fail-closed
+  authority checks remain the boundary when joined relationship authority is
+  absent. Verification: `npm exec -- vitest run
+  server/enterprise/enterprisePostgresReadModels.test.ts --reporter=dot`
+  passed 172/172; `npm run verify:enterprise-database-completion` passed
+  758/758 and includes the deleted assignment relationship authority invariant;
+  `npm run verify:enterprise-security-baseline` passed 96/96; `npm run
   verify:enterprise-continuity-ledger` passed 6/6; `npm run typecheck`,
   `npm run lint`, and `git diff --check` passed; `npm run smoke:enterprise`
   passed 45/45; and the helper-backed PostgreSQL production readiness gate with

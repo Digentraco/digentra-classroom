@@ -1247,6 +1247,23 @@ describe("PostgreSQL assignment hydration source authority", () => {
       "deliveryStatus: resolvePostgresAssignmentDeliveryStatusAuthority(row.delivery_status)"
     );
   });
+
+  it("fails closed instead of hydrating deleted assignment relationship authority", () => {
+    const source = readFileSync(
+      new URL("./enterprisePostgresReadModels.ts", import.meta.url),
+      "utf8"
+    );
+
+    expect(source).toContain("AND resources.tenant_id = assignments.tenant_id");
+    expect(source).toContain("AND resources.deleted_at IS NULL");
+    expect(source).toContain("AND creators.tenant_id = assignments.tenant_id");
+    expect(source).toContain("AND creators.deleted_at IS NULL");
+    expect(source).toContain("AND org.tenant_id = assignments.tenant_id");
+    expect(source).toContain("AND org.deleted_at IS NULL");
+    expect(source).toContain("resourcesByDatabaseId.get(row.resource_id)");
+    expect(source).toContain("const resourceAuthority = resolvePostgresEntityAuthority");
+    expect(source).toContain("const organizationUnitAuthority = resolvePostgresConditionalReferenceAuthority");
+  });
 });
 
 describe("PostgreSQL roster hydration source authority", () => {
