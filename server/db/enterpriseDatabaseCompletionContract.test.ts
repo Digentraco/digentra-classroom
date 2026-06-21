@@ -249,6 +249,30 @@ describe("enterprise database completion contract", () => {
     expect(source).toContain("\"test:e2e:enterprise-ui\"");
   });
 
+  it("runs Billing UI verification as executable completion evidence", () => {
+    const source = readFileSync(
+      new URL("../../scripts/verify/enterprise-database-completion-contract.mjs", import.meta.url),
+      "utf8"
+    );
+
+    expect(source).toContain("runPackageScript(\"verify:enterprise-billing-ui\")");
+    expect(source).toContain("\"database-completion-enterprise-billing-ui\"");
+    expect(source).toContain("enterpriseBillingUiRun.exitCode === 0");
+    expect(source).toContain("\"verify:enterprise-billing-ui\"");
+  });
+
+  it("requires the Billing UI verifier to execute the read-model smoke E2E", () => {
+    const source = readFileSync(
+      new URL("../../scripts/verify/enterprise-billing-ui-contract.mjs", import.meta.url),
+      "utf8"
+    );
+
+    expect(source).toContain("runPackageScript(\"test:e2e:enterprise-ui\")");
+    expect(source).toContain("\"billing-ui-read-model-smoke-e2e\"");
+    expect(source).toContain("billingUiReadModelSmokeRun.exitCode === 0");
+    expect(source).toContain("\"test:e2e:enterprise-ui\"");
+  });
+
   it("runs Security Settings UI verification as executable completion evidence", () => {
     const source = readFileSync(
       new URL("../../scripts/verify/enterprise-database-completion-contract.mjs", import.meta.url),

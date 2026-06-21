@@ -8801,6 +8801,7 @@ async function main() {
   const enterpriseAssignmentManagementUiRun = runPackageScript("verify:enterprise-assignment-management-ui");
   const enterpriseDataGovernanceUiRun = runPackageScript("verify:enterprise-data-governance-ui");
   const enterpriseReportsUiRun = runPackageScript("verify:enterprise-reports-ui");
+  const enterpriseBillingUiRun = runPackageScript("verify:enterprise-billing-ui");
   const enterpriseCompliancePolicyUiRun = runPackageScript("verify:enterprise-compliance-policy-ui");
   const enterpriseAdminCommandCenterUiRun = runPackageScript("verify:enterprise-admin-command-center-ui");
   const enterpriseSecuritySettingsUiRun = runPackageScript("verify:enterprise-security-settings-ui");
@@ -9272,6 +9273,18 @@ async function main() {
     {
       ...enterpriseReportsUiRun,
       requiredScript: "verify:enterprise-reports-ui"
+    }
+  );
+  pushResult(
+    results,
+    "database-completion-enterprise-billing-ui",
+    "Database completion contract executes the Billing UI verifier for plan recovery, capacity controls, limit-event evidence, and screenshot evidence",
+    enterpriseBillingUiRun.exitCode === 0 &&
+      !enterpriseBillingUiRun.signal &&
+      !enterpriseBillingUiRun.error,
+    {
+      ...enterpriseBillingUiRun,
+      requiredScript: "verify:enterprise-billing-ui"
     }
   );
   pushResult(
