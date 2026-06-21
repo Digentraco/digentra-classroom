@@ -1139,6 +1139,25 @@ context compaction.
   typecheck`; `npm run lint`; `npm run audit` found 0 vulnerabilities; and
   `git diff --check` passed.
 
+- 2026-06-22: Hardened enterprise completion gate process lifecycle. Code
+  commit `28b5f66` makes `startEnterpriseApi` launch `server:once` in a POSIX
+  process group and makes `stopEnterpriseApi` signal that process group, close
+  stdio pipes, and force-kill the group after a bounded grace period. This
+  closes the operations-quality gap where `verify:enterprise-database-completion`
+  could write a green report while an API child/grandchild process such as
+  `tsx server/api/generate-resource.ts` kept the CI command open. Verification:
+  the new real process-lifecycle regression first failed because the grandchild
+  process remained alive after stop, then `npx vitest run
+  server/enterprise/enterpriseSmokeUtilsProcessLifecycle.test.ts --reporter=dot`
+  passed 1/1; the completion-contract focused test first failed until the new
+  lifecycle test was wired into the database-completion behavior set, then the
+  two-file focused suite passed 58/58; `npm run typecheck`, `npm run lint`, and
+  `npm run audit` found 0 vulnerabilities; current-state `npm run
+  verify:enterprise-database-completion` exited 0 with 886/886 checks and
+  `database-completion-enterprise-smoke-utils-process-lifecycle` passed; a
+  post-run process check found no lingering `server/api/generate-resource.ts` or
+  completion verifier process; and `git diff --check` passed.
+
 - 2026-06-22: Hardened Cloudflare protected deployment evidence signed Worker
   digest binding. Code commit `f985147` makes the protected deployment verifier
   load the signed artifact evidence file and reject a production deployment
