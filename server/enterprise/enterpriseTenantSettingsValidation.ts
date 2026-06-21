@@ -38,9 +38,13 @@ const emailDomainSchema = z
 const hexColorSchema = z
   .string()
   .trim()
-  .regex(/^#[0-9a-f]{6}$/i, "Brand colors must use #RRGGBB hex format.");
+  .regex(/^#[0-9a-f]{6}$/i, "Brand colors must use #RRGGBB hex format.")
+  .transform((color) => color.toLowerCase());
 
-const workspaceModeSchema = z.enum(["teacher", "student", "school", "creator"]);
+const workspaceModeSchema = z.preprocess(
+  (value) => (typeof value === "string" ? value.trim() : value),
+  z.enum(["teacher", "student", "school", "creator"])
+);
 
 const updateTenantSecurityBoundarySchema = tenantSettingsObject({
     allowedEmailDomains: z.array(emailDomainSchema).min(1).max(12),
@@ -64,7 +68,7 @@ const updateTenantSecurityBoundarySchema = tenantSettingsObject({
 const updateTenantPlanBoundarySchema = tenantSettingsObject({
   plan: z.enum(["pilot", "school", "district", "enterprise"]),
   billingStatus: z.enum(["trialing", "active", "past_due", "paused"]),
-  billingEmail: z.string().trim().email().max(160).optional().or(z.literal("")),
+  billingEmail: z.string().trim().toLowerCase().email().max(160).optional().or(z.literal("")),
   seatLimit: z.number().int().min(1).max(200000),
   studentLimit: z.number().int().min(1).max(5000000),
   renewalAt: z.string().datetime()
