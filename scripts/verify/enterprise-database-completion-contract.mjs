@@ -8864,6 +8864,10 @@ async function main() {
     "src/features/enterprise/enterpriseApiRuntime.test.ts",
     "fails closed before sending non-HTTPS production enterprise requests"
   );
+  const cloudflareLiveEdgeRouteBindingBehaviorRun = runVitestNamedBehaviorTest(
+    "server/enterprise/cloudflareLiveEdgeEvidenceContract.test.ts",
+    "rejects live edge observations that are not bound to the production route host"
+  );
   const postgresReadModelCrossTenantBehaviorRun = runVitestNamedBehaviorTest(
     "server/enterprise/enterprisePostgresReadModels.test.ts",
     "fails closed when a cross-tenant session user fixture loses user authority"
@@ -9624,6 +9628,15 @@ async function main() {
       !runtimeHttpsEnforcementBehaviorRun.signal &&
       !runtimeHttpsEnforcementBehaviorRun.error,
     runtimeHttpsEnforcementBehaviorRun
+  );
+  pushResult(
+    results,
+    "database-completion-cloudflare-live-edge-route-binding-behavior",
+    "Database completion contract executes the Cloudflare live edge route binding behavior test",
+    cloudflareLiveEdgeRouteBindingBehaviorRun.exitCode === 0 &&
+      !cloudflareLiveEdgeRouteBindingBehaviorRun.signal &&
+      !cloudflareLiveEdgeRouteBindingBehaviorRun.error,
+    cloudflareLiveEdgeRouteBindingBehaviorRun
   );
   pushResult(
     results,

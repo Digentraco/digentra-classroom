@@ -203,6 +203,46 @@ function isHttpsUrl(value) {
   }
 }
 
+function parseHttpsUrl(value) {
+  try {
+    const parsed = new URL(value);
+
+    if (parsed.protocol !== "https:" || ["localhost", "127.0.0.1", "::1"].includes(parsed.hostname)) {
+      return undefined;
+    }
+
+    return parsed;
+  } catch {
+    return undefined;
+  }
+}
+
+function routeHostBelongsToZone(routeHost, zoneName) {
+  if (!isDnsName(routeHost) || !isDnsName(zoneName)) {
+    return false;
+  }
+
+  const normalizedRouteHost = routeHost.trim().toLowerCase();
+  const normalizedZoneName = zoneName.trim().toLowerCase();
+
+  return (
+    normalizedRouteHost === normalizedZoneName ||
+    normalizedRouteHost.endsWith(`.${normalizedZoneName}`)
+  );
+}
+
+function routePatternMatchesHost(routePattern, routeHost) {
+  const parsed = parseHttpsUrl(routePattern);
+
+  return Boolean(parsed && isDnsName(routeHost) && parsed.hostname === routeHost.trim().toLowerCase());
+}
+
+function edgeResponseUrlMatchesHost(url, routeHost) {
+  const parsed = parseHttpsUrl(url);
+
+  return Boolean(parsed && isDnsName(routeHost) && parsed.hostname === routeHost.trim().toLowerCase());
+}
+
 function isEvidencePath(value) {
   if (!nonEmptyString(value)) {
     return false;
@@ -309,6 +349,15 @@ export function validateCloudflareLiveEdgeEvidenceManifest(manifest, options = {
   ) {
     violations.push("cloudflare_live_edge_environment_invalid");
   }
+  if (
+    isRecord(environment) &&
+    (
+      !routeHostBelongsToZone(environment.routeHost, environment.zoneName) ||
+      !routePatternMatchesHost(environment.routePattern, environment.routeHost)
+    )
+  ) {
+    violations.push("cloudflare_live_edge_route_binding_required");
+  }
 
   const dns = manifest?.dns;
   if (
@@ -372,6 +421,13 @@ export function validateCloudflareLiveEdgeEvidenceManifest(manifest, options = {
     missingHeaders.length > 0
   ) {
     violations.push("cloudflare_live_edge_response_evidence_invalid");
+  }
+  if (
+    isRecord(edgeResponse) &&
+    isRecord(environment) &&
+    !edgeResponseUrlMatchesHost(edgeResponse.url, environment.routeHost)
+  ) {
+    violations.push("cloudflare_live_edge_response_target_mismatch");
   }
 
   const worker = manifest?.worker;

@@ -158,6 +158,22 @@ describe("Cloudflare live edge evidence contract", () => {
     );
   });
 
+  it("rejects live edge observations that are not bound to the production route host", () => {
+    const invalid = JSON.parse(JSON.stringify(validCloudflareLiveEdgeEvidence()));
+    invalid.environment.routePattern = "https://shadow.example/*";
+    invalid.edgeResponse.url = "https://shadow.example/healthz";
+
+    const validation = validateCloudflareLiveEdgeEvidenceManifest(invalid, { now });
+
+    expect(validation.valid).toBe(false);
+    expect(validation.violations).toEqual(
+      expect.arrayContaining([
+        "cloudflare_live_edge_route_binding_required",
+        "cloudflare_live_edge_response_target_mismatch"
+      ])
+    );
+  });
+
   it("keeps the static live edge production contract wired", async () => {
     const analysis = await analyzeCloudflareLiveEdgeEvidenceStaticContract();
 
