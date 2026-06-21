@@ -164,8 +164,25 @@ context compaction.
 | M81 | Closed | Frontend/mobile AI credential response redaction could rely on TypeScript DTO shape and source-contract evidence | `enterpriseApiAiJobs.ts` now allow-lists AI provider credential response fields at runtime before web/mobile state receives them. The client strips `secretHash`, raw `vault://` references, secret metadata, and unknown secret-bearing fields, fails closed on malformed provider/status/type enums, and keeps only safe configured references. `verify:enterprise-database-completion` now executes `enterpriseApiAiJobs.test.ts` through `database-completion-frontend-credential-redaction-behavior-tests`, so frontend/mobile credential redaction cannot regress behind TypeScript-only DTO evidence. |
 | M82 | Closed | Frontend/mobile IdP webhook secret hashes and previews could survive outside route snapshot sanitizers | Local IdP directory job upsert no longer writes raw webhook secrets, hashes, or previews into web/mobile fallback state; shared snapshot defaults strip legacy IdP webhook secret material before client state hydration; and IdP directory run/retry response normalizers sanitize standalone `job` payloads in addition to snapshots. `verify:enterprise-database-completion` now executes `database-completion-frontend-idp-webhook-secret-redaction-behavior-tests` across five frontend/mobile IdP files, so raw webhook secret, hash, and preview material cannot regress behind UI-only or source-token evidence. |
 | M83 | Closed | SAST, SecOps provenance, tabletop drill, and Cloudflare live-edge evidence could remain outside database-completion behavior proof | `verify:enterprise-database-completion` now executes `database-completion-secops-evidence-behavior-tests`. The suite runs SAST/SARIF contract, SecOps secret-provenance scanning, tabletop incident drill evidence, and Cloudflare live-edge evidence tests so production/SecOps evidence controls cannot regress behind package-script or source-token checks while still allowing real production evidence manifests to remain environment-gated. |
+| M84 | Closed | Mobile release runtime and store evidence controls could remain isolated from the main enterprise completion proof | `verify:enterprise-database-completion` now executes `database-completion-mobile-release-behavior-tests`. The suite runs app config production URL policy, mobile release readiness, enterprise API runtime transport/session behavior, and mobile store release evidence manifest tests so mobile production transport, SecureStore/session posture, bundled identity rejection, owner-approved store evidence, and secret-free release manifests cannot regress outside the main completion report. |
 
 ## Work Log
+
+- 2026-06-21: Moved mobile runtime and store release evidence into the main
+  enterprise database-completion behavior proof. Code commit `f4a9c0d` adds
+  `database-completion-mobile-release-behavior-tests` to
+  `verify:enterprise-database-completion`, executing app config production URL
+  policy, mobile release readiness, enterprise API runtime transport/session
+  behavior, and mobile store release evidence manifest tests before the
+  completion report can pass. Verification: `npm exec -- vitest run
+  src/config/appConfig.test.ts
+  src/features/enterprise/enterpriseMobileReleaseReadiness.test.ts
+  src/features/enterprise/enterpriseApiRuntime.test.ts
+  server/db/mobileReleaseEvidenceContract.test.ts --reporter=dot` passed 4/4
+  files and 34/34 tests; `npm run verify:enterprise-database-completion`
+  passed 846/846 and recorded the new behavior gate; `npm run typecheck`;
+  `npm run lint`; `npm audit --audit-level=moderate` found 0 vulnerabilities;
+  and `git diff --check` passed.
 
 - 2026-06-21: Moved production/SecOps evidence controls further into
   executable database-completion behavior. Code commit `5c42f1d` adds
