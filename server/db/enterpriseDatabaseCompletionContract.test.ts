@@ -13,4 +13,16 @@ describe("enterprise database completion contract", () => {
     expect(source).toContain("webUiReadModelSmokeRun.exitCode === 0");
     expect(source).toContain("\"test:e2e:enterprise-ui\"");
   });
+
+  it("runs the web UI cross-workflow recovery smoke as executable completion evidence", () => {
+    const source = readFileSync(
+      new URL("../../scripts/verify/enterprise-database-completion-contract.mjs", import.meta.url),
+      "utf8"
+    );
+
+    expect(source).toContain("runPackageScript(\"test:e2e:enterprise-ui-cross-workflow\")");
+    expect(source).toContain("\"database-completion-web-ui-cross-workflow-e2e\"");
+    expect(source).toContain("webUiCrossWorkflowRun.exitCode === 0");
+    expect(source).toContain("\"test:e2e:enterprise-ui-cross-workflow\"");
+  });
 });
