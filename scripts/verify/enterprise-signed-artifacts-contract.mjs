@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { createReadStream } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -152,6 +154,54 @@ function isArtifactUri(value) {
   );
 }
 
+function isLocalArtifactUri(value) {
+  if (!nonEmptyString(value)) {
+    return false;
+  }
+
+  const normalized = value.replaceAll("\\", "/");
+
+  return (
+    !normalized.startsWith("oci://") &&
+    !path.isAbsolute(normalized) &&
+    !normalized.includes("..") &&
+    !/^[a-z][a-z0-9+.-]*:/iu.test(normalized) &&
+    normalized.startsWith("work/deployment-artifacts/")
+  );
+}
+
+function resolveWorkArtifactPath(rootDir, artifactPath) {
+  const normalized = artifactPath.replaceAll("\\", "/");
+  const resolved = path.resolve(rootDir, normalized);
+  const workRoot = path.resolve(rootDir, "work");
+
+  if (!resolved.startsWith(`${workRoot}${path.sep}`)) {
+    return undefined;
+  }
+
+  return resolved;
+}
+
+async function fileSha256(filePath) {
+  return new Promise((resolve, reject) => {
+    const hash = createHash("sha256");
+    const stream = createReadStream(filePath);
+    let byteSize = 0;
+
+    stream.on("data", (chunk) => {
+      byteSize += chunk.byteLength;
+      hash.update(chunk);
+    });
+    stream.on("error", reject);
+    stream.on("end", () => {
+      resolve({
+        byteSize,
+        sha256: `sha256:${hash.digest("hex")}`
+      });
+    });
+  });
+}
+
 function collectSecretFindings(value, prefix = "$", findings = []) {
   if (Array.isArray(value)) {
     value.forEach((entry, index) => collectSecretFindings(entry, `${prefix}[${index}]`, findings));
@@ -288,6 +338,14 @@ function validateArtifact(artifact, manifest, violations, seen, now) {
 
   if (!hasSha256(artifact.sha256)) {
     violations.push("signed_artifact_sha256_invalid");
+  }
+
+  if (typeof artifact.artifactUri === "string" && artifact.artifactUri.startsWith("oci://")) {
+    const digest = artifact.artifactUri.match(/@sha256:([a-f0-9]{64})$/u)?.[1];
+
+    if (digest && `sha256:${digest}` !== artifact.sha256) {
+      violations.push("signed_artifact_oci_digest_mismatch");
+    }
   }
 
   if (!Number.isInteger(artifact.byteSize) || artifact.byteSize <= 0) {
@@ -482,6 +540,147 @@ export function validateSignedArtifactEvidenceManifest(manifest, options = {}) {
   };
 }
 
+export async function validateSignedArtifactLocalArtifactIntegrity(manifest, options = {}) {
+  const rootDirForArtifacts = options.rootDir ?? rootDir;
+  const checks = [];
+  const violations = [];
+
+  if (!Array.isArray(manifest?.artifacts)) {
+    return {
+      checks,
+      valid: true,
+      violations
+    };
+  }
+
+  for (const artifact of manifest.artifacts) {
+    if (!isRecord(artifact)) {
+      continue;
+    }
+
+    const check = {
+      artifactUri: artifact.artifactUri,
+      byteSize: artifact.byteSize,
+      id: artifact.id,
+      kind: artifact.kind,
+      sha256: artifact.sha256,
+      status: "skipped"
+    };
+
+    if (typeof artifact.artifactUri === "string" && artifact.artifactUri.startsWith("oci://")) {
+      const digest = artifact.artifactUri.match(/@sha256:([a-f0-9]{64})$/u)?.[1];
+      check.status = digest && `sha256:${digest}` === artifact.sha256 ? "passed" : "failed";
+
+      if (check.status === "failed") {
+        violations.push("signed_artifact_oci_digest_mismatch");
+      }
+
+      checks.push(check);
+      continue;
+    }
+
+    if (!isLocalArtifactUri(artifact.artifactUri)) {
+      checks.push(check);
+      continue;
+    }
+
+    const artifactPath = resolveWorkArtifactPath(rootDirForArtifacts, artifact.artifactUri);
+    if (!artifactPath) {
+      check.status = "failed";
+      violations.push("signed_artifact_local_artifact_path_invalid");
+      checks.push(check);
+      continue;
+    }
+
+    try {
+      const digest = await fileSha256(artifactPath);
+
+      check.actualByteSize = digest.byteSize;
+      check.actualSha256 = digest.sha256;
+      check.status = digest.sha256 === artifact.sha256 && digest.byteSize === artifact.byteSize
+        ? "passed"
+        : "failed";
+
+      if (digest.sha256 !== artifact.sha256) {
+        violations.push("signed_artifact_local_artifact_sha256_mismatch");
+      }
+
+      if (digest.byteSize !== artifact.byteSize) {
+        violations.push("signed_artifact_local_artifact_byte_size_mismatch");
+      }
+    } catch {
+      check.status = "failed";
+      violations.push("signed_artifact_local_artifact_missing");
+    }
+
+    checks.push(check);
+  }
+
+  for (const artifact of manifest.artifacts) {
+    if (!isRecord(artifact) || !isRecord(artifact.attestation)) {
+      continue;
+    }
+
+    const bundlePath = artifact.attestation.bundlePath;
+    if (!isEvidencePath(bundlePath, { allowBundle: true })) {
+      continue;
+    }
+
+    const resolvedBundlePath = resolveWorkArtifactPath(rootDirForArtifacts, bundlePath);
+    const check = {
+      artifactId: artifact.id,
+      bundlePath,
+      status: "failed"
+    };
+
+    if (!resolvedBundlePath) {
+      violations.push("signed_artifact_attestation_bundle_path_invalid");
+      checks.push(check);
+      continue;
+    }
+
+    try {
+      const stats = await fs.stat(resolvedBundlePath);
+      check.byteSize = stats.size;
+      check.status = stats.isFile() && stats.size > 0 ? "passed" : "failed";
+
+      if (check.status === "failed") {
+        violations.push("signed_artifact_attestation_bundle_empty");
+      }
+    } catch {
+      violations.push("signed_artifact_attestation_bundle_missing");
+    }
+
+    checks.push(check);
+  }
+
+  return {
+    checks,
+    valid: violations.length === 0,
+    violations: [...new Set(violations)]
+  };
+}
+
+export async function validateSignedArtifactEvidenceManifestWithLocalIntegrity(
+  manifest,
+  options = {}
+) {
+  const manifestValidation = validateSignedArtifactEvidenceManifest(manifest, options);
+  const localArtifactIntegrity =
+    await validateSignedArtifactLocalArtifactIntegrity(manifest, options);
+  const violations = [
+    ...manifestValidation.violations,
+    ...localArtifactIntegrity.violations
+  ];
+
+  return {
+    ...manifestValidation,
+    localArtifactIntegrity,
+    valid: manifestValidation.valid && localArtifactIntegrity.valid,
+    violations: [...new Set(violations)]
+  };
+}
+
 async function readText(filePath) {
   try {
     return await fs.readFile(filePath, "utf8");
@@ -544,8 +743,9 @@ async function main() {
       };
     } else {
       try {
-        manifestValidation = validateSignedArtifactEvidenceManifest(
-          await readJson(resolvedEvidencePath)
+        manifestValidation = await validateSignedArtifactEvidenceManifestWithLocalIntegrity(
+          await readJson(resolvedEvidencePath),
+          { rootDir }
         );
       } catch (error) {
         manifestValidation = {

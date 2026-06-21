@@ -569,7 +569,8 @@ gate before implementation proceeds.
   and the recurring tabletop incident drill record are now production-readiness/
   SecOps evidence gates. The protected production release path now explicitly
   sets signed-artifact evidence requirements and runs that gate before release
-  or Cloudflare deployment evidence can be claimed. Remaining work is collecting
-  real signed artifact manifests from the final protected API, web, Cloudflare
-  Worker, mobile, and database migration deployment targets once those targets
-  are fixed.
+  or Cloudflare deployment evidence can be claimed, and local artifact entries
+  must match real `work/deployment-artifacts/` file digests and byte sizes.
+  Remaining work is collecting real signed artifact manifests from the final
+  protected API, web, Cloudflare Worker, mobile, and database migration
+  deployment targets once those targets are fixed.

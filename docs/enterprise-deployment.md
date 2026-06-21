@@ -427,7 +427,9 @@ Production deployments must satisfy `.env.production.example`:
   The protected `cloudflare-production` workflow path sets those variables and
   runs the signed-artifact verifier before the broader release gate or
   Cloudflare deployment evidence builder can claim production promotion
-  readiness.
+  readiness. Local artifact URIs under `work/deployment-artifacts/` are opened
+  by the verifier and must match the manifest SHA-256 digest and byte size; OCI
+  artifact URIs must embed the same digest declared in the manifest.
 - `npm run verify:enterprise-tabletop-incident-drill` writes
   `work/enterprise-tabletop-incident-drill-report.json` and verifies the current
   quarterly tabletop drill manifest in `docs/enterprise-tabletop-incident-drill.json`

@@ -4233,6 +4233,27 @@ context compaction.
   plus `npm run verify:enterprise-signed-artifacts` failed closed with exit 1
   when no manifest path was supplied.
 
+- 2026-06-21: Hardened signed artifact manifests against hand-written checksum
+  theater. `verify:enterprise-signed-artifacts` now performs local artifact
+  integrity validation whenever an evidence manifest is supplied: each
+  `work/deployment-artifacts/*` artifact URI is opened from disk, its SHA-256
+  digest and byte size are recomputed, and both must match the manifest before
+  the signed artifact evidence can pass. Referenced attestation bundle files
+  must exist and be non-empty, and OCI artifact URIs must embed the same digest
+  declared in the artifact record. Focused regression coverage writes real
+  temporary artifact and attestation files, proves the valid manifest passes,
+  then tampers with an artifact and removes a bundle to prove byte-size,
+  SHA-256, and bundle-missing violations fail closed. Verification:
+  `npm exec -- vitest run server/enterprise/enterpriseSignedArtifactsContract.test.ts
+  --reporter=dot` passed 1/1 file and 6/6 tests; local
+  `npm run verify:enterprise-signed-artifacts` still passed non-production
+  workflow checks with manifest validation skipped; a production fixture with
+  six real local artifact files and six attestation bundles passed
+  `npm run verify:enterprise-signed-artifacts` under
+  `REQUIRE_ENTERPRISE_SIGNED_ARTIFACTS=true` and
+  `ENTERPRISE_SIGNED_ARTIFACT_EVIDENCE_PATH=work/signed-artifact-integrity-fixture.json`
+  with 5/5 checks and zero skipped manifest validation.
+
 - 2026-06-20: Added enterprise SAST/SARIF code scanning enforcement to the
   CI/CD SecOps release path. `verify:enterprise-sast-sarif` now runs the local
   ESLint binary with `@microsoft/eslint-formatter-sarif`, writes

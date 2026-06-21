@@ -1,6 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { createHash } from "node:crypto";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
 import {
   enterpriseSignedArtifactsRequired,
+  validateSignedArtifactEvidenceManifestWithLocalIntegrity,
   validateSignedArtifactEvidenceManifest,
   validateSignedArtifactProtectedReleaseWorkflow,
   validateSignedArtifactWorkflow
@@ -16,9 +21,33 @@ const artifactKinds = [
   "database_migration_bundle"
 ];
 const hexChars = ["a", "b", "c", "d", "e", "f"];
+const tempRoots: string[] = [];
+
+afterEach(async () => {
+  await Promise.all(tempRoots.splice(0).map((root) => rm(root, {
+    force: true,
+    recursive: true
+  })));
+});
 
 function sha256(char: string) {
   return `sha256:${char.repeat(64)}`;
+}
+
+function contentDigest(contents: string) {
+  return {
+    byteSize: Buffer.byteLength(contents),
+    sha256: `sha256:${createHash("sha256").update(contents).digest("hex")}`
+  };
+}
+
+async function writeFixtureFile(rootDir: string, relativePath: string, contents: string) {
+  const resolved = path.join(rootDir, relativePath);
+
+  await mkdir(path.dirname(resolved), { recursive: true });
+  await writeFile(resolved, contents, "utf8");
+
+  return contentDigest(contents);
 }
 
 function validSignedArtifactEvidence() {
@@ -100,6 +129,62 @@ describe("enterprise signed deployment artifact contract", () => {
     expect(validation.artifactKinds).toEqual(artifactKinds);
   });
 
+  it("verifies local artifact bytes and attestation bundle files before accepting manifest evidence", async () => {
+    const rootDir = await mkdtemp(path.join(tmpdir(), "digentra-signed-artifacts-"));
+    tempRoots.push(rootDir);
+    const manifest = validSignedArtifactEvidence();
+
+    for (const artifact of manifest.artifacts) {
+      const artifactUri = `work/deployment-artifacts/${artifact.kind}.zip`;
+      const digest = await writeFixtureFile(
+        rootDir,
+        artifactUri,
+        `artifact:${artifact.kind}`
+      );
+
+      artifact.artifactUri = artifactUri;
+      artifact.byteSize = digest.byteSize;
+      artifact.sha256 = digest.sha256;
+      artifact.attestation.bundlePath = `work/attestations/${artifact.kind}.intoto.jsonl`;
+      artifact.attestation.subjectDigest = digest.sha256;
+      await writeFixtureFile(
+        rootDir,
+        artifact.attestation.bundlePath,
+        `attestation:${artifact.kind}`
+      );
+    }
+
+    const validation = await validateSignedArtifactEvidenceManifestWithLocalIntegrity(
+      manifest,
+      { now, rootDir }
+    );
+
+    expect(validation.valid).toBe(true);
+    expect(validation.localArtifactIntegrity.violations).toEqual([]);
+    expect(
+      validation.localArtifactIntegrity.checks.every((check: { status: string }) =>
+        check.status === "passed"
+      )
+    ).toBe(true);
+
+    await writeFixtureFile(rootDir, manifest.artifacts[1].artifactUri, "tampered-web");
+    await rm(path.join(rootDir, manifest.artifacts[2].attestation.bundlePath));
+
+    const invalid = await validateSignedArtifactEvidenceManifestWithLocalIntegrity(
+      manifest,
+      { now, rootDir }
+    );
+
+    expect(invalid.valid).toBe(false);
+    expect(invalid.violations).toEqual(
+      expect.arrayContaining([
+        "signed_artifact_attestation_bundle_missing",
+        "signed_artifact_local_artifact_byte_size_mismatch",
+        "signed_artifact_local_artifact_sha256_mismatch"
+      ])
+    );
+  });
+
   it("requires signed artifact evidence for production release surfaces", () => {
     expect(
       enterpriseSignedArtifactsRequired({
@@ -137,6 +222,8 @@ describe("enterprise signed deployment artifact contract", () => {
     invalid.artifacts = invalid.artifacts.slice(0, -1);
     invalid.artifacts[0].attestation.verified = false;
     invalid.artifacts[1].attestation.subjectDigest = sha256("0");
+    invalid.artifacts[2].artifactUri =
+      `oci://registry.example.com/digentra/${invalid.artifacts[2].kind}@${sha256("0")}`;
 
     const validation = validateSignedArtifactEvidenceManifest(invalid, { now });
 
@@ -148,6 +235,7 @@ describe("enterprise signed deployment artifact contract", () => {
         "signed_artifact_evidence_must_not_contain_secret_material",
         "signed_artifact_evidence_stale",
         "signed_artifact_evidence_validity_window_too_long",
+        "signed_artifact_oci_digest_mismatch",
         "signed_artifact_required_artifacts_missing"
       ])
     );

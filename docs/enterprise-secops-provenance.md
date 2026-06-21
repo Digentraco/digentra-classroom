@@ -110,6 +110,11 @@ build command, size, artifact URI, and a verified GitHub artifact attestation
 with `actions/attest@v4`, issuer `https://token.actions.githubusercontent.com`,
 SLSA provenance predicate, matching source repository/workflow, matching subject
 digest, a local attestation bundle path, and `gh attestation verify` evidence.
+For local `work/deployment-artifacts/*` URIs, the verifier opens the artifact
+file and recomputes its SHA-256 digest and byte size before accepting the
+manifest. The referenced attestation bundle must also exist and be non-empty.
+For OCI artifact URIs, the digest embedded in the URI must match the manifest
+artifact digest.
 
 The enterprise readiness workflow has a least-privilege signed-artifacts job
 with `contents: read`, `id-token: write`, and `attestations: write`; it runs the
