@@ -445,6 +445,42 @@ describe("enterprise signed deployment artifact contract", () => {
     );
   });
 
+  it("rejects verifier output whose transparency timestamp is malformed or in the future", async () => {
+    const rootDir = await mkdtemp(path.join(tmpdir(), "digentra-signed-artifacts-"));
+    tempRoots.push(rootDir);
+    const manifest = validSignedArtifactEvidence();
+    await writeLocalSignedArtifactFixture(rootDir, manifest);
+    const artifact = manifest.artifacts[0];
+    const verifierOutput = JSON.parse(verificationResultForArtifact(manifest, artifact));
+
+    verifierOutput[0].verificationResult.verifiedTimestamps = [
+      {
+        source: "sigstore-transparency-log",
+        timestamp: "2099-06-20T10:35:00.000Z"
+      },
+      {
+        source: "sigstore-transparency-log",
+        timestamp: "not-a-date"
+      }
+    ];
+
+    await writeFixtureFile(
+      rootDir,
+      artifact.attestation.verificationResultPath,
+      JSON.stringify(verifierOutput, null, 2)
+    );
+
+    const validation = await validateSignedArtifactEvidenceManifestWithLocalIntegrity(
+      manifest,
+      { now, rootDir }
+    );
+
+    expect(validation.valid).toBe(false);
+    expect(validation.violations).toContain(
+      "signed_artifact_attestation_verification_timestamp_invalid"
+    );
+  });
+
   it("rejects artifacts whose URI target does not match the declared artifact kind", () => {
     const invalid = validSignedArtifactEvidence();
     const cloudflare = invalid.artifacts.find((artifact) => artifact.kind === "cloudflare_worker");

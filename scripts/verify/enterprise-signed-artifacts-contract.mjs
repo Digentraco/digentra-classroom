@@ -67,6 +67,10 @@ const secretValuePatterns = [
 ];
 const forbiddenKeyPattern =
   /(?:api[_-]?key|authorization|bearer|client[_-]?secret|credential|database[_-]?url|password|private[_-]?key|secret|session[_-]?token|token|webhook[_-]?secret)/iu;
+const isoTimestampPattern =
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/u;
+const timestampCandidateKeyPattern =
+  /^(?:integratedTime|logTimestamp|time|timestamp|verifiedAt)$/iu;
 
 function isRecord(value) {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
@@ -91,8 +95,28 @@ function parseTimestamp(value) {
   return Number.isFinite(parsed) ? parsed : undefined;
 }
 
+function parseIsoTimestamp(value) {
+  if (!nonEmptyString(value) || !isoTimestampPattern.test(value)) {
+    return undefined;
+  }
+
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? parsed : undefined;
+}
+
 function isNotFutureTimestamp(value, now) {
   const parsed = parseTimestamp(value);
+  const nowMs = parseTimestamp(now);
+
+  return (
+    parsed !== undefined &&
+    nowMs !== undefined &&
+    parsed - nowMs <= maxFutureSkewMinutes * 60_000
+  );
+}
+
+function isNotFutureIsoTimestamp(value, now) {
+  const parsed = parseIsoTimestamp(value);
   const nowMs = parseTimestamp(now);
 
   return (
@@ -551,6 +575,37 @@ function certificateHasExactString(certificate, expected) {
   return collectStringValues(certificate).some((value) => value === expected);
 }
 
+function collectTimestampCandidates(value, candidates = []) {
+  if (typeof value === "string") {
+    candidates.push(value);
+    return candidates;
+  }
+
+  if (Array.isArray(value)) {
+    value.forEach((entry) => collectTimestampCandidates(entry, candidates));
+    return candidates;
+  }
+
+  if (isRecord(value)) {
+    Object.entries(value).forEach(([key, entryValue]) => {
+      if (timestampCandidateKeyPattern.test(key)) {
+        collectTimestampCandidates(entryValue, candidates);
+      }
+    });
+  }
+
+  return candidates;
+}
+
+function verifiedTimestampValid(verifiedTimestamps, now) {
+  return (
+    Array.isArray(verifiedTimestamps) &&
+    collectTimestampCandidates(verifiedTimestamps).some((timestamp) =>
+      isNotFutureIsoTimestamp(timestamp, now)
+    )
+  );
+}
+
 function verificationCheckPassed(check) {
   return Object.values(check).every(Boolean);
 }
@@ -565,11 +620,17 @@ function verificationEvidenceSplitAcrossEntries(checks) {
     checks.some((check) => check.subjectDigestMatches) &&
     checks.some((check) => check.subjectIdentityMatches) &&
     checks.some((check) => check.subjectNameMatches) &&
-    checks.some((check) => check.timestampPresent)
+    checks.some((check) => check.timestampValid)
   );
 }
 
-function validateAttestationVerificationResultPayload(payload, artifact, manifest, attestation) {
+function validateAttestationVerificationResultPayload(
+  payload,
+  artifact,
+  manifest,
+  attestation,
+  now
+) {
   const entries = Array.isArray(payload) ? payload : [payload];
   const violations = [];
 
@@ -597,7 +658,8 @@ function validateAttestationVerificationResultPayload(payload, artifact, manifes
         subjectDigestMatches: subjects.some((subject) => subjectDigestMatches(subject, artifact)),
         subjectIdentityMatches: subjects.some((subject) => subjectIdentityMatches(subject, artifact)),
         subjectNameMatches: subjects.some((subject) => subjectNameMatches(subject, artifact)),
-        timestampPresent: Array.isArray(verifiedTimestamps) && verifiedTimestamps.length > 0
+        timestampPresent: Array.isArray(verifiedTimestamps) && verifiedTimestamps.length > 0,
+        timestampValid: verifiedTimestampValid(verifiedTimestamps, now)
       };
     });
 
@@ -643,6 +705,13 @@ function validateAttestationVerificationResultPayload(payload, artifact, manifes
 
   if (!checks.some((check) => check.timestampPresent)) {
     violations.push("signed_artifact_attestation_verification_timestamp_required");
+  }
+
+  if (
+    checks.some((check) => check.timestampPresent) &&
+    !checks.some((check) => check.timestampValid)
+  ) {
+    violations.push("signed_artifact_attestation_verification_timestamp_invalid");
   }
 
   if (verificationEvidenceSplitAcrossEntries(checks)) {
@@ -778,6 +847,7 @@ export function validateSignedArtifactEvidenceManifest(manifest, options = {}) {
 
 export async function validateSignedArtifactLocalArtifactIntegrity(manifest, options = {}) {
   const rootDirForArtifacts = options.rootDir ?? rootDir;
+  const now = options.now ?? new Date().toISOString();
   const checks = [];
   const violations = [];
 
@@ -920,7 +990,8 @@ export async function validateSignedArtifactLocalArtifactIntegrity(manifest, opt
         payload,
         artifact,
         manifest,
-        artifact.attestation
+        artifact.attestation,
+        now
       );
 
       check.status = verificationViolations.length === 0 ? "passed" : "failed";
