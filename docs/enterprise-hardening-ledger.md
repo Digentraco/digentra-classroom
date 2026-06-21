@@ -155,8 +155,32 @@ context compaction.
 | M72 | Closed | AI safety validation and clearance could still rely on source-token evidence and default review notes | `enterpriseAiSafetyValidation.test.ts` now directly pins AI safety hardening and generated-resource evaluation boundaries for strict object input, spoofed tenant fields, unsafe control characters, invalid generated-resource identifiers, invalid governance status, and oversized or blank review notes before AI safety work. Flagged AI safety clearance now requires an explicit nonblank review note across the backend workflow, HTTP schema, and local web/mobile fallback helper, while no-op evidence reads remain allowed when no evaluations are flagged. `verify:enterprise-database-completion` runs this helper suite and emits `database-completion-ai-safety-validation-helper-behavior-coverage`, so AI safety validation cannot regress behind source-token checks or auto-generated review evidence. |
 | M73 | Closed | Report export validation could allow one-sided evidence periods and remain source-token evidence only | `enterpriseReportValidation.test.ts` now directly pins report export boundary behavior for canonical date trimming, strict object rejection, invalid report types/formats, invalid datetimes, reversed periods, and one-sided `periodStart`/`periodEnd` payloads before evidence workflows run. `validateCreateEnterpriseReportExportInput` now requires report periods to be omitted together or supplied together, preventing non-period report exports from producing misleading `periodStart=now` plus caller-supplied historical `periodEnd` metadata. `verify:enterprise-database-completion` runs this helper suite and emits `database-completion-report-validation-helper-behavior-coverage`, so report validation cannot regress behind source-token checks. |
 | M74 | Closed | Incident updates could create no-op audit/persistence evidence and remain source-token evidence only | `enterpriseIncidentValidation.test.ts` now directly pins incident creation/update boundary behavior for canonical trimming plus fail-closed rejection of spoofed tenant fields, unsafe control characters, unsafe identifiers, no-op updates, and incomplete runbook updates before incident workflows run. Incident update validation now requires at least one real incident change and requires runbook step id/status to be supplied together across the domain helper, HTTP API schema, backend workflow, and local web/mobile fallback path. `verify:enterprise-database-completion` runs this helper suite and emits `database-completion-incident-validation-helper-behavior-coverage`, so incident validation cannot regress behind source-token checks or no-op operational evidence. |
+| M75 | Closed | Launch work-order updates could create no-op audit/persistence evidence and remain source-token evidence only | `enterpriseLaunchWorkOrderValidation.test.ts` now directly pins launch work-order update boundary behavior for canonical id/note/dueAt trimming and fail-closed rejection of id-only, note-only, and owner-name-only updates before workflow state access. Launch work-order updates now require a real status, priority, owner id, or due-date change across the domain helper, HTTP API schema/route, backend workflow, and local web/mobile fallback path. `verify:enterprise-database-completion` runs this helper suite and emits `database-completion-launch-work-order-validation-helper-behavior-coverage`, so launch work-order validation cannot regress behind source-token checks or no-op operational evidence. |
 
 ## Work Log
+
+- 2026-06-21: Added direct launch work-order validation helper behavior coverage
+  for H2/no-op operational evidence. Code commit `994455b` added
+  `enterpriseLaunchWorkOrderValidation.test.ts` and fail-closed no-op update
+  rejection across the domain helper, backend workflow, HTTP API schema/route,
+  and local web/mobile fallback helper. Launch work-order updates now require a
+  real status, priority, owner id, or due-date change before audit/persistence
+  evidence can be created; `note` remains supporting evidence rather than a
+  standalone mutation. The database-completion contract now includes the helper
+  suite in `databaseCompletionBehaviorTestFiles`, requires the test file, and
+  emits
+  `database-completion-launch-work-order-validation-helper-behavior-coverage`.
+  Verification: `npm exec -- vitest run
+  server/enterprise/enterpriseLaunchWorkOrderValidation.test.ts
+  server/enterprise/enterpriseLaunchWorkOrderMutation.test.ts
+  server/api/enterpriseApiSchemas.test.ts
+  server/api/enterpriseLaunchOperationsRoutes.test.ts
+  src/features/enterprise/enterpriseLocalLaunchWorkOrderUpdates.test.ts
+  --reporter=dot` passed 5 files / 37 tests; `npm run
+  verify:enterprise-database-completion` passed with the new launch work-order
+  helper behavior check green; `npm run typecheck` passed; `npm run lint`
+  passed; `npm audit --audit-level=moderate` found 0 vulnerabilities; and
+  `git diff --check` returned no whitespace errors.
 
 - 2026-06-21: Added direct incident validation helper behavior coverage for H2
   and operational evidence integrity. Code commit `566e27e` added
