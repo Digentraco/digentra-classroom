@@ -8,6 +8,7 @@ const reportPath = path.join(rootDir, "work", "enterprise-database-completion-re
 const databaseCompletionBehaviorTestFiles = [
   "server/db/verifyEnterpriseDatabase.test.ts",
   "server/enterprise/enterpriseApprovalValidation.test.ts",
+  "server/enterprise/enterpriseAiPolicyPreflightValidation.test.ts",
   "server/enterprise/enterpriseAiSafetyValidation.test.ts",
   "server/enterprise/enterpriseDataGovernanceValidation.test.ts",
   "server/enterprise/enterprisePostgresReadModels.test.ts",
@@ -214,6 +215,7 @@ const requiredFiles = [
   "server/enterprise/enterpriseSsoSessionPipeline.ts",
   "server/enterprise/enterpriseSsoSessionPipeline.test.ts",
   "server/enterprise/enterpriseAiPolicyPreflightValidation.ts",
+  "server/enterprise/enterpriseAiPolicyPreflightValidation.test.ts",
   "server/enterprise/enterpriseIdpDirectoryReadinessWorkflow.ts",
   "server/enterprise/enterpriseIdpDirectoryReadinessWorkflow.test.ts",
   "server/enterprise/enterpriseLaunchReadinessValidation.ts",
@@ -8706,6 +8708,16 @@ async function main() {
     behaviorTestRun.testFiles.includes("server/enterprise/enterpriseApprovalValidation.test.ts"),
     {
       requiredTestFile: "server/enterprise/enterpriseApprovalValidation.test.ts",
+      testFiles: behaviorTestRun.testFiles
+    }
+  );
+  pushResult(
+    results,
+    "database-completion-ai-policy-preflight-validation-helper-behavior-coverage",
+    "Database completion contract runs AI policy preflight validation helper tests as behavior evidence",
+    behaviorTestRun.testFiles.includes("server/enterprise/enterpriseAiPolicyPreflightValidation.test.ts"),
+    {
+      requiredTestFile: "server/enterprise/enterpriseAiPolicyPreflightValidation.test.ts",
       testFiles: behaviorTestRun.testFiles
     }
   );
