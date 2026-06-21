@@ -273,6 +273,30 @@ describe("enterprise database completion contract", () => {
     expect(source).toContain("\"test:e2e:enterprise-ui\"");
   });
 
+  it("runs District Launch UI verification as executable completion evidence", () => {
+    const source = readFileSync(
+      new URL("../../scripts/verify/enterprise-database-completion-contract.mjs", import.meta.url),
+      "utf8"
+    );
+
+    expect(source).toContain("runPackageScript(\"verify:enterprise-district-launch-ui\")");
+    expect(source).toContain("\"database-completion-enterprise-district-launch-ui\"");
+    expect(source).toContain("enterpriseDistrictLaunchUiRun.exitCode === 0");
+    expect(source).toContain("\"verify:enterprise-district-launch-ui\"");
+  });
+
+  it("requires the District Launch UI verifier to execute the read-model smoke E2E", () => {
+    const source = readFileSync(
+      new URL("../../scripts/verify/enterprise-district-launch-ui-contract.mjs", import.meta.url),
+      "utf8"
+    );
+
+    expect(source).toContain("runPackageScript(\"test:e2e:enterprise-ui\")");
+    expect(source).toContain("\"district-launch-ui-read-model-smoke-e2e\"");
+    expect(source).toContain("districtLaunchUiReadModelSmokeRun.exitCode === 0");
+    expect(source).toContain("\"test:e2e:enterprise-ui\"");
+  });
+
   it("runs Security Settings UI verification as executable completion evidence", () => {
     const source = readFileSync(
       new URL("../../scripts/verify/enterprise-database-completion-contract.mjs", import.meta.url),

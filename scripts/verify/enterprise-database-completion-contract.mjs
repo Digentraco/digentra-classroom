@@ -8802,6 +8802,7 @@ async function main() {
   const enterpriseDataGovernanceUiRun = runPackageScript("verify:enterprise-data-governance-ui");
   const enterpriseReportsUiRun = runPackageScript("verify:enterprise-reports-ui");
   const enterpriseBillingUiRun = runPackageScript("verify:enterprise-billing-ui");
+  const enterpriseDistrictLaunchUiRun = runPackageScript("verify:enterprise-district-launch-ui");
   const enterpriseCompliancePolicyUiRun = runPackageScript("verify:enterprise-compliance-policy-ui");
   const enterpriseAdminCommandCenterUiRun = runPackageScript("verify:enterprise-admin-command-center-ui");
   const enterpriseSecuritySettingsUiRun = runPackageScript("verify:enterprise-security-settings-ui");
@@ -9285,6 +9286,18 @@ async function main() {
     {
       ...enterpriseBillingUiRun,
       requiredScript: "verify:enterprise-billing-ui"
+    }
+  );
+  pushResult(
+    results,
+    "database-completion-enterprise-district-launch-ui",
+    "Database completion contract executes the District Launch UI verifier for pagination-safe long queues, retry recovery, launch work orders, and screenshot evidence",
+    enterpriseDistrictLaunchUiRun.exitCode === 0 &&
+      !enterpriseDistrictLaunchUiRun.signal &&
+      !enterpriseDistrictLaunchUiRun.error,
+    {
+      ...enterpriseDistrictLaunchUiRun,
+      requiredScript: "verify:enterprise-district-launch-ui"
     }
   );
   pushResult(
