@@ -55,7 +55,23 @@ const updateTemplateGovernanceBoundarySchema = templateObject({
   organizationUnitId: templateIdSchema.optional(),
   governanceNote: templateTextSchema.max(500).optional().or(z.literal("")),
   tags: z.array(templateTagSchema).max(24).optional(),
-  reviewDueAt: z.string().datetime().optional()
+  reviewDueAt: z.string().trim().datetime().optional()
+}).superRefine((input, context) => {
+  const hasGovernanceChange =
+    input.visibility !== undefined ||
+    input.lifecycleStatus !== undefined ||
+    input.governanceStatus !== undefined ||
+    input.organizationUnitId !== undefined ||
+    Boolean(input.governanceNote?.trim()) ||
+    Boolean(input.tags?.length) ||
+    input.reviewDueAt !== undefined;
+
+  if (!hasGovernanceChange) {
+    context.addIssue({
+      code: "custom",
+      message: "Template governance updates require at least one governance change."
+    });
+  }
 });
 
 const createTemplateVersionBoundarySchema = templateObject({
@@ -63,7 +79,7 @@ const createTemplateVersionBoundarySchema = templateObject({
   title: templateTextSchema.min(1).max(120).optional(),
   governanceNote: templateTextSchema.max(500).optional().or(z.literal("")),
   tags: z.array(templateTagSchema).max(24).optional(),
-  reviewDueAt: z.string().datetime().optional(),
+  reviewDueAt: z.string().trim().datetime().optional(),
   changeSummary: templateTextSchema.min(1).max(500)
 });
 
@@ -76,7 +92,7 @@ const rollbackTemplateVersionBoundarySchema = templateObject({
 const templateAssignmentPipelineBoundarySchema = templateObject({
   templateId: templateIdSchema,
   classroomId: templateIdSchema,
-  dueAt: z.string().datetime(),
+  dueAt: z.string().trim().datetime(),
   title: templateTextSchema.min(1).max(120).optional(),
   attachRubric: z.boolean(),
   publishImmediately: z.boolean().optional(),

@@ -16,6 +16,7 @@ const databaseCompletionBehaviorTestFiles = [
   "server/enterprise/enterpriseSessionAuthority.test.ts",
   "server/enterprise/enterpriseTenantAdminValidation.test.ts",
   "server/enterprise/enterpriseTenantSettingsValidation.test.ts",
+  "server/enterprise/enterpriseTemplateValidation.test.ts",
   "server/enterprise/authorization.test.ts"
 ];
 const dataGovernancePrivacyBehaviorTestFiles = [
@@ -181,6 +182,7 @@ const requiredFiles = [
   "server/enterprise/enterpriseApprovalValidation.ts",
   "server/enterprise/enterpriseApprovalValidation.test.ts",
   "server/enterprise/enterpriseTemplateValidation.ts",
+  "server/enterprise/enterpriseTemplateValidation.test.ts",
   "server/enterprise/enterpriseOperationsValidation.ts",
   "server/enterprise/enterpriseTenantAdminValidation.ts",
   "server/enterprise/enterpriseTenantAdminValidation.test.ts",
@@ -8677,6 +8679,16 @@ async function main() {
     behaviorTestRun.testFiles.includes("server/enterprise/enterpriseTenantSettingsValidation.test.ts"),
     {
       requiredTestFile: "server/enterprise/enterpriseTenantSettingsValidation.test.ts",
+      testFiles: behaviorTestRun.testFiles
+    }
+  );
+  pushResult(
+    results,
+    "database-completion-template-validation-helper-behavior-coverage",
+    "Database completion contract runs template validation helper tests as behavior evidence",
+    behaviorTestRun.testFiles.includes("server/enterprise/enterpriseTemplateValidation.test.ts"),
+    {
+      requiredTestFile: "server/enterprise/enterpriseTemplateValidation.test.ts",
       testFiles: behaviorTestRun.testFiles
     }
   );
