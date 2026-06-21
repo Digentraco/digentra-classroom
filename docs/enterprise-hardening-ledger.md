@@ -177,8 +177,34 @@ context compaction.
 | M94 | Closed | AI provider observability completion evidence could remain source-token only | `verify:enterprise-ai-provider-observability` now executes the real provider observability and route behavior suite covering SLA breach status, cost anomaly detection, tenant/security-scope route isolation, and model rollback/recovery evidence before the verifier can pass. `verify:enterprise-database-completion` now runs that verifier as `database-completion-enterprise-ai-provider-observability`, so backend/API AI provider observability cannot regress behind source-token checks. |
 | M95 | Closed | AI eval failover completion evidence could remain source-token only | `verify:enterprise-ai-eval-failover` now executes the real AI evaluation regression, AI job provider failover, AI route evidence, and incident runbook behavior suite before the verifier can pass. `verify:enterprise-database-completion` now runs that verifier as `database-completion-enterprise-ai-eval-failover`, so backend/API AI evaluation and provider failover controls cannot regress behind source-token checks. |
 | M96 | Closed | AI operations evidence archive/access completion evidence could remain source-token only | `verify:enterprise-ai-ops-evidence-archive` now executes real PostgreSQL archival, tenant-authority, and database verifier behavior tests, and `verify:enterprise-ai-ops-evidence-access` now executes real route security-scope and export bundle behavior tests before either verifier can pass. `verify:enterprise-database-completion` now runs both verifiers as executable gates, so AI operations evidence archive/access controls cannot regress behind source-token checks. |
+| M97 | Closed | Security Settings UI completion evidence could remain source-token only | `verify:enterprise-security-settings-ui` now executes the real enterprise UI read-model smoke E2E before the verifier can pass. `verify:enterprise-database-completion` runs that verifier as `database-completion-enterprise-security-settings-ui`, so retryable identity controls, keyboard/focus labels, SSO/IdP/security policy surfaces, webhook secret configured/not-configured redaction, and screenshot evidence cannot regress behind source-token checks. |
 
 ## Work Log
+
+- 2026-06-21: Promoted Security Settings UI verification from source-token
+  evidence to executable browser behavior evidence. Code commit `406235f`
+  makes `verify:enterprise-security-settings-ui` run
+  `test:e2e:enterprise-ui`, then records the run as
+  `security-settings-ui-read-model-smoke-e2e` in
+  `work/enterprise-security-settings-ui-report.json`. The database completion
+  contract now executes that verifier as
+  `database-completion-enterprise-security-settings-ui`, so retryable identity
+  controls, keyboard/focus labels, SSO/IdP/security policy forms, webhook
+  secret configured/not-configured redaction, and screenshot-backed evidence
+  must actually pass before the enterprise completion report can pass.
+  Verification: focused contract tests first failed because the verifier and
+  completion gate only exposed source/token wiring; after the behavior gate fix,
+  `npm exec -- vitest run server/db/enterpriseDatabaseCompletionContract.test.ts
+  -t "Security Settings UI" --reporter=verbose` passed 2/2; the full
+  `server/db/enterpriseDatabaseCompletionContract.test.ts` suite passed 19/19;
+  `npm run verify:enterprise-security-settings-ui` passed 13/13 and recorded
+  `security-settings-ui-read-model-smoke-e2e` with `test:e2e:enterprise-ui`
+  exit code 0; `npm run verify:enterprise-database-completion` passed 862/862
+  and recorded `database-completion-enterprise-security-settings-ui` with
+  `verify:enterprise-security-settings-ui` exit code 0; screenshot artifact
+  `work/e2e/enterprise-ui-read-model-security-settings-desktop.png` existed at
+  118595 bytes; `npm run typecheck`; `npm run lint`; `npm run audit` found 0
+  vulnerabilities; and `git diff --check` passed.
 
 - 2026-06-21: Promoted AI operations evidence archive/access verification
   from source-token evidence to executable behavior evidence. Code commit
