@@ -6407,3 +6407,21 @@ context compaction.
   `database-completion-web-ui-cross-workflow-e2e` with exitCode 0; `npm run
   typecheck`, `npm run lint`, `npm audit --audit-level=high`, and `git diff
   --check` passed.
+
+- 2026-06-21: Extended database-completion executable behavior proof into the
+  web role-journey sweep. Commit `87d6ac9` adds
+  `database-completion-web-ui-role-journey-e2e` to `npm run
+  verify:enterprise-database-completion`, so completion now runs the
+  launch-owner, teacher, school-admin, and district-admin browser journeys
+  before the database/backend/frontend/mobile gate can pass. The contract
+  regression test pins the package-script runner and named report check so
+  persona-journey coverage cannot regress to source-token presence. Verification:
+  the new regression expectation first failed on missing
+  `runPackageScript("test:e2e:enterprise-role-journey")`, then passed 3/3 after
+  the fix; `npm run test:e2e:enterprise-role-journey` passed with `ok=true`, 4
+  persona journeys, screenshot evidence for each role, and zero unexpected error
+  lines; `npm run verify:enterprise-database-completion` passed 850/850 and
+  recorded `database-completion-web-ui-role-journey-e2e` with exitCode 0; `npm
+  run typecheck`, `npm run lint`, `npm run audit`,
+  `npm run verify:enterprise-security-baseline`, and
+  `npm run verify:enterprise-continuity-ledger` passed.
