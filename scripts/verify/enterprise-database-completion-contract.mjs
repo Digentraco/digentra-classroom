@@ -8813,6 +8813,7 @@ async function main() {
   const enterpriseWebhookReplayRun = runPackageScript("verify:enterprise-webhook-replay");
   const enterpriseIdempotencyKeysRun = runPackageScript("verify:enterprise-idempotency-keys");
   const enterpriseProviderCredentialRotationRun = runPackageScript("verify:enterprise-provider-credential-rotation");
+  const enterpriseIntegrationAllowlistRun = runPackageScript("verify:enterprise-integration-allowlist");
   const enterpriseWebSessionCookieRun = runPackageScript("verify:enterprise-web-session-cookie");
   const enterpriseHttpSecurityHeadersRun = runPackageScript("verify:enterprise-http-security-headers");
   const enterpriseObservabilityPrivacyRun = runPackageScript("verify:enterprise-observability-privacy");
@@ -9424,6 +9425,18 @@ async function main() {
     {
       ...enterpriseProviderCredentialRotationRun,
       requiredScript: "verify:enterprise-provider-credential-rotation"
+    }
+  );
+  pushResult(
+    results,
+    "database-completion-enterprise-integration-allowlist",
+    "Database completion contract executes the integration allowlist verifier across outbound URL, provider webhook, outbox delivery, and safe route-error behavior",
+    enterpriseIntegrationAllowlistRun.exitCode === 0 &&
+      !enterpriseIntegrationAllowlistRun.signal &&
+      !enterpriseIntegrationAllowlistRun.error,
+    {
+      ...enterpriseIntegrationAllowlistRun,
+      requiredScript: "verify:enterprise-integration-allowlist"
     }
   );
   pushResult(

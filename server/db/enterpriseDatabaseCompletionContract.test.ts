@@ -496,6 +496,33 @@ describe("enterprise database completion contract", () => {
     expect(source).toContain("\"src/features/enterprise/enterpriseApiAiJobs.test.ts\"");
   });
 
+  it("runs integration allowlist verification as executable completion evidence", () => {
+    const source = readFileSync(
+      new URL("../../scripts/verify/enterprise-database-completion-contract.mjs", import.meta.url),
+      "utf8"
+    );
+
+    expect(source).toContain("runPackageScript(\"verify:enterprise-integration-allowlist\")");
+    expect(source).toContain("\"database-completion-enterprise-integration-allowlist\"");
+    expect(source).toContain("enterpriseIntegrationAllowlistRun.exitCode === 0");
+    expect(source).toContain("\"verify:enterprise-integration-allowlist\"");
+  });
+
+  it("requires the integration allowlist verifier to execute outbound integration behavior tests", () => {
+    const source = readFileSync(
+      new URL("../../scripts/verify/enterprise-integration-allowlist-contract.mjs", import.meta.url),
+      "utf8"
+    );
+
+    expect(source).toContain("runVitestBehaviorTests(integrationAllowlistBehaviorTestFiles)");
+    expect(source).toContain("\"integration-allowlist-behavior-tests\"");
+    expect(source).toContain("integrationAllowlistBehaviorTestRun.exitCode === 0");
+    expect(source).toContain("\"server/enterprise/enterpriseIntegrationAllowlist.test.ts\"");
+    expect(source).toContain("\"server/ai/aiJobPipeline.test.ts\"");
+    expect(source).toContain("\"server/ai/aiOutboxHttpDelivery.test.ts\"");
+    expect(source).toContain("\"server/api/enterpriseAiRoutes.test.ts\"");
+  });
+
   it("runs web transport and observability privacy verifiers as executable completion evidence", () => {
     const source = readFileSync(
       new URL("../../scripts/verify/enterprise-database-completion-contract.mjs", import.meta.url),
