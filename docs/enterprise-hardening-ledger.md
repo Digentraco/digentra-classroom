@@ -166,8 +166,29 @@ context compaction.
 | M83 | Closed | SAST, SecOps provenance, tabletop drill, and Cloudflare live-edge evidence could remain outside database-completion behavior proof | `verify:enterprise-database-completion` now executes `database-completion-secops-evidence-behavior-tests`. The suite runs SAST/SARIF contract, SecOps secret-provenance scanning, tabletop incident drill evidence, and Cloudflare live-edge evidence tests so production/SecOps evidence controls cannot regress behind package-script or source-token checks while still allowing real production evidence manifests to remain environment-gated. |
 | M84 | Closed | Mobile release runtime and store evidence controls could remain isolated from the main enterprise completion proof | `verify:enterprise-database-completion` now executes `database-completion-mobile-release-behavior-tests`. The suite runs app config production URL policy, mobile release readiness, enterprise API runtime transport/session behavior, and mobile store release evidence manifest tests so mobile production transport, SecureStore/session posture, bundled identity rejection, owner-approved store evidence, and secret-free release manifests cannot regress outside the main completion report. |
 | M85 | Closed | Signed artifact manifests could point a declared artifact kind at another deployment target URI | `enterprise-signed-artifacts-contract.mjs` now fails closed when `artifact.kind` does not match the artifact URI target for local `work/deployment-artifacts/` entries or OCI `digentra/<kind>@sha256:` references. Focused negative coverage proves `cloudflare_worker` cannot point at `web_bundle` and `mobile_ios` cannot point at a generic mobile build while still passing signed-artifact evidence. `verify:enterprise-database-completion` continues to execute the signed artifact contract through `database-completion-release-security-behavior-tests`, so deployment evidence target binding cannot regress behind a syntactic manifest check. |
+| M86 | Closed | Sigstore/GitHub verifier output could prove a digest while naming a different artifact subject | Parsed attestation verification output now requires `statement.subject[].name` to exactly match the manifest `artifactUri` in addition to the subject digest, SLSA predicate, certificate repository, signer workflow, and timestamp evidence. Focused negative coverage proves a matching digest with a mismatched artifact subject name fails closed, and `database-completion-release-security-behavior-tests` keeps the signed-artifacts contract executable inside the main completion report. |
 
 ## Work Log
+
+- 2026-06-21: Hardened signed artifact attestation verifier subject binding.
+  Code commit `c370379` makes parsed Sigstore/GitHub verifier output fail closed
+  unless `statement.subject[].name` exactly matches the manifest
+  `artifactUri`, in addition to the existing subject digest, predicate,
+  certificate repository, signer workflow, and timestamp checks. This prevents
+  a verification result from proving the right bytes while naming a different
+  signed artifact target. Verification: the focused test first failed because a
+  matching digest with `subject.name=work/deployment-artifacts/web_bundle.zip`
+  was accepted for the API artifact; after the validator fix, `npm exec --
+  vitest run server/enterprise/enterpriseSignedArtifactsContract.test.ts -t
+  "rejects verifier output whose subject name does not match the artifact URI"
+  --reporter=dot` passed; the full
+  `server/enterprise/enterpriseSignedArtifactsContract.test.ts` suite passed
+  10/10; `npm run verify:enterprise-signed-artifacts` passed local policy
+  checks; `npm run verify:enterprise-database-completion` passed 856/856 and
+  recorded `database-completion-release-security-behavior-tests` with
+  `server/enterprise/enterpriseSignedArtifactsContract.test.ts`, 3 files, 35
+  tests, and exit code 0; `npm run typecheck`; `npm run lint`; `npm run audit`
+  found 0 vulnerabilities; and `git diff --check` passed.
 
 - 2026-06-21: Hardened signed artifact URI-kind target binding. Code commit
   `23aaad6` makes the signed-artifacts verifier reject artifact evidence whose

@@ -67,6 +67,7 @@ protocol before selecting the next enterprise slice:
 
 | Commit / slice | Area | Enterprise control added |
 | --- | --- | --- |
+| `c370379` | Signed artifact attestation subject binding | Parsed Sigstore/GitHub verifier output must now prove both the artifact digest and the verifier subject name for the exact manifest `artifactUri`. A verifier result whose digest matches but whose `statement.subject[].name` points at another artifact now fails closed with `signed_artifact_attestation_verification_subject_name_mismatch`; the focused test went red before the fix and green after it, the full signed-artifacts suite passed 10/10, `verify:enterprise-signed-artifacts` passed local policy checks, `verify:enterprise-database-completion` passed 856/856 with the release-security behavior gate executing `server/enterprise/enterpriseSignedArtifactsContract.test.ts`, and typecheck/lint/audit/diff-check passed. |
 | `61448b2` | Signed artifact URI-kind ledger evidence | Recorded `23aaad6` in the hardening ledger and delivery baseline so cold-context continuity can trace signed artifact URI-kind target binding, focused red-green proof, signed-artifacts verifier evidence, 856/856 database-completion evidence, and typecheck/lint/audit results without treating the docs update as untracked enterprise work. |
 | `23aaad6` | Signed artifact URI-kind binding | Signed deployment artifact manifests now fail closed when an artifact URI target does not match its declared artifact kind, so `cloudflare_worker`, `mobile_ios`, `mobile_android`, API, web, and database migration evidence cannot point at another deployment artifact while still looking signed. The focused test first went red because mismatched URI-kind evidence was accepted, then green after the verifier fix; `verify:enterprise-signed-artifacts` passed local policy checks, `verify:enterprise-database-completion` passed 856/856 with `database-completion-release-security-behavior-tests` executing `server/enterprise/enterpriseSignedArtifactsContract.test.ts`, and typecheck/lint/audit/diff-check passed. |
 | `6efec26` | Mobile app identity ledger evidence | Recorded `99eeda0` and linked the prior Cloudflare ledger commit `f30cf69` in the hardening ledger and delivery baseline so cold-context continuity can trace mobile store evidence app-identity binding, focused red-green proof, mobile release verifier evidence, 856/856 database-completion evidence, and typecheck/lint/audit results without treating the docs update as untracked enterprise work. |
@@ -665,7 +666,9 @@ gate before implementation proceeds.
   or Cloudflare deployment evidence can be claimed, and local artifact entries
   must match real `work/deployment-artifacts/` file digests and byte sizes.
   Signed artifact URIs are now bound to their declared artifact kind so one
-  target cannot borrow another target's signed evidence.
+  target cannot borrow another target's signed evidence, and parsed verifier
+  output must bind `statement.subject[].name` back to the exact manifest
+  `artifactUri` as well as the artifact digest.
   Remaining work is collecting real signed artifact manifests from the final
   protected API, web, Cloudflare Worker, mobile, and database migration
   deployment targets once those targets are fixed.
