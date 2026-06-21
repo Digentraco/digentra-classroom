@@ -153,8 +153,29 @@ context compaction.
 | M70 | Closed | Data governance validation helper boundaries could remain source-token evidence only | `enterpriseDataGovernanceValidation.test.ts` now directly pins export, retention, data-subject request creation/update, and readiness hardening boundary validation for canonical trimming plus fail-closed rejection of spoofed tenant fields, unsafe identifiers/control characters, invalid export scopes/formats, invalid retention modes, invalid DSR request/status values, resolver injection, and missing readiness terminal status before privacy workflow work. Data-governance readiness now requires an explicit `subjectRequestStatus` and no longer defaults omitted input to fulfilled across server, API, shared frontend, and local fallback paths. `verify:enterprise-database-completion` runs this helper suite with `database-completion-data-governance-validation-helper-behavior-coverage`, so data-governance validation cannot regress behind source-token checks. |
 | M71 | Closed | SSO validation helper boundaries could remain source-token evidence only | `enterpriseSsoValidation.test.ts` now directly pins SSO configuration, claim mapping, claims evaluation, and readiness hardening boundary validation for canonical trimming/lowercasing plus fail-closed rejection of spoofed tenant fields, unsupported providers, unsafe identifiers/control characters, invalid email domains, missing claim keys, owner role assignment, duplicate assigned roles, student role assignment without explicit student access, oversized claims payloads, raw-claims injection, and invalid readiness hardening fields before identity-provider workflow work. API route schemas now reject unsafe SSO role assignment payloads at the HTTP boundary as well as the domain helper boundary. `verify:enterprise-database-completion` runs this helper suite with `database-completion-sso-validation-helper-behavior-coverage`, so SSO validation cannot regress behind source-token checks. |
 | M72 | Closed | AI safety validation and clearance could still rely on source-token evidence and default review notes | `enterpriseAiSafetyValidation.test.ts` now directly pins AI safety hardening and generated-resource evaluation boundaries for strict object input, spoofed tenant fields, unsafe control characters, invalid generated-resource identifiers, invalid governance status, and oversized or blank review notes before AI safety work. Flagged AI safety clearance now requires an explicit nonblank review note across the backend workflow, HTTP schema, and local web/mobile fallback helper, while no-op evidence reads remain allowed when no evaluations are flagged. `verify:enterprise-database-completion` runs this helper suite and emits `database-completion-ai-safety-validation-helper-behavior-coverage`, so AI safety validation cannot regress behind source-token checks or auto-generated review evidence. |
+| M73 | Closed | Report export validation could allow one-sided evidence periods and remain source-token evidence only | `enterpriseReportValidation.test.ts` now directly pins report export boundary behavior for canonical date trimming, strict object rejection, invalid report types/formats, invalid datetimes, reversed periods, and one-sided `periodStart`/`periodEnd` payloads before evidence workflows run. `validateCreateEnterpriseReportExportInput` now requires report periods to be omitted together or supplied together, preventing non-period report exports from producing misleading `periodStart=now` plus caller-supplied historical `periodEnd` metadata. `verify:enterprise-database-completion` runs this helper suite and emits `database-completion-report-validation-helper-behavior-coverage`, so report validation cannot regress behind source-token checks. |
 
 ## Work Log
+
+- 2026-06-21: Added direct report export validation helper behavior coverage for
+  H2 evidence integrity. Code commit `20ce77d` added
+  `enterpriseReportValidation.test.ts` to prove canonical report export payloads
+  normalize period datetimes and malformed payloads fail closed before evidence
+  or state work. `validateCreateEnterpriseReportExportInput` now requires
+  `periodStart` and `periodEnd` to be provided together and still rejects
+  reversed periods, preventing one-sided report inputs from creating misleading
+  export evidence metadata. The database-completion contract now includes the
+  helper suite in `databaseCompletionBehaviorTestFiles`, requires the test file,
+  and emits
+  `database-completion-report-validation-helper-behavior-coverage`.
+  Verification: `npm exec -- vitest run
+  server/enterprise/enterpriseReportValidation.test.ts
+  server/enterprise/enterpriseReportExport.test.ts --reporter=dot` passed 2
+  files / 12 tests; `npm run verify:enterprise-database-completion` passed
+  829/829 with the new report validation helper behavior check green; `npm run
+  typecheck` passed; `npm run lint` passed; `npm audit --audit-level=moderate`
+  found 0 vulnerabilities; and `git diff --check` returned no whitespace
+  errors.
 
 - 2026-06-21: Added direct AI safety validation helper behavior coverage for
   H2/LLM safety readiness. Code commit `576a20f` added
