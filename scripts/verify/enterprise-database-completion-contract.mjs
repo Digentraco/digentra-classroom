@@ -8810,6 +8810,7 @@ async function main() {
   const enterpriseAdminCommandCenterUiRun = runPackageScript("verify:enterprise-admin-command-center-ui");
   const enterpriseSecuritySettingsUiRun = runPackageScript("verify:enterprise-security-settings-ui");
   const enterpriseRouteAuthCoverageRun = runPackageScript("verify:enterprise-route-auth");
+  const enterpriseWebhookReplayRun = runPackageScript("verify:enterprise-webhook-replay");
   const enterpriseWebSessionCookieRun = runPackageScript("verify:enterprise-web-session-cookie");
   const enterpriseHttpSecurityHeadersRun = runPackageScript("verify:enterprise-http-security-headers");
   const enterpriseObservabilityPrivacyRun = runPackageScript("verify:enterprise-observability-privacy");
@@ -9385,6 +9386,18 @@ async function main() {
     {
       ...enterpriseRouteAuthCoverageRun,
       requiredScript: "verify:enterprise-route-auth"
+    }
+  );
+  pushResult(
+    results,
+    "database-completion-enterprise-webhook-replay",
+    "Database completion contract executes the webhook replay verifier across fal.ai and IdP signed-envelope replay behavior",
+    enterpriseWebhookReplayRun.exitCode === 0 &&
+      !enterpriseWebhookReplayRun.signal &&
+      !enterpriseWebhookReplayRun.error,
+    {
+      ...enterpriseWebhookReplayRun,
+      requiredScript: "verify:enterprise-webhook-replay"
     }
   );
   pushResult(

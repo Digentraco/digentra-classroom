@@ -411,6 +411,32 @@ describe("enterprise database completion contract", () => {
     expect(source).toContain("\"verify:enterprise-route-auth\"");
   });
 
+  it("runs webhook replay verification as executable completion evidence", () => {
+    const source = readFileSync(
+      new URL("../../scripts/verify/enterprise-database-completion-contract.mjs", import.meta.url),
+      "utf8"
+    );
+
+    expect(source).toContain("runPackageScript(\"verify:enterprise-webhook-replay\")");
+    expect(source).toContain("\"database-completion-enterprise-webhook-replay\"");
+    expect(source).toContain("enterpriseWebhookReplayRun.exitCode === 0");
+    expect(source).toContain("\"verify:enterprise-webhook-replay\"");
+  });
+
+  it("requires the webhook replay verifier to execute webhook replay behavior tests", () => {
+    const source = readFileSync(
+      new URL("../../scripts/verify/enterprise-webhook-replay-contract.mjs", import.meta.url),
+      "utf8"
+    );
+
+    expect(source).toContain("runVitestBehaviorTests(webhookReplayBehaviorTestFiles)");
+    expect(source).toContain("\"webhook-replay-behavior-tests\"");
+    expect(source).toContain("webhookReplayBehaviorTestRun.exitCode === 0");
+    expect(source).toContain("\"server/api/enterpriseAiRoutes.test.ts\"");
+    expect(source).toContain("\"server/enterprise/enterpriseIdpDirectoryEvents.test.ts\"");
+    expect(source).toContain("\"server/enterprise/enterpriseIdpDirectoryEventLifecycle.test.ts\"");
+  });
+
   it("runs web transport and observability privacy verifiers as executable completion evidence", () => {
     const source = readFileSync(
       new URL("../../scripts/verify/enterprise-database-completion-contract.mjs", import.meta.url),
