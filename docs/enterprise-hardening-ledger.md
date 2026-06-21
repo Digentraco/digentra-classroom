@@ -179,8 +179,34 @@ context compaction.
 | M96 | Closed | AI operations evidence archive/access completion evidence could remain source-token only | `verify:enterprise-ai-ops-evidence-archive` now executes real PostgreSQL archival, tenant-authority, and database verifier behavior tests, and `verify:enterprise-ai-ops-evidence-access` now executes real route security-scope and export bundle behavior tests before either verifier can pass. `verify:enterprise-database-completion` now runs both verifiers as executable gates, so AI operations evidence archive/access controls cannot regress behind source-token checks. |
 | M97 | Closed | Security Settings UI completion evidence could remain source-token only | `verify:enterprise-security-settings-ui` now executes the real enterprise UI read-model smoke E2E before the verifier can pass. `verify:enterprise-database-completion` runs that verifier as `database-completion-enterprise-security-settings-ui`, so retryable identity controls, keyboard/focus labels, SSO/IdP/security policy surfaces, webhook secret configured/not-configured redaction, and screenshot evidence cannot regress behind source-token checks. |
 | M98 | Closed | Access Control UI completion evidence could remain source-token only | `verify:enterprise-access-control-ui` now executes the real enterprise UI read-model smoke E2E before the verifier can pass. `verify:enterprise-database-completion` runs that verifier as `database-completion-enterprise-access-control-ui`, so destructive-action review guards, retry recovery, accessible labels, and screenshot evidence cannot regress behind source-token checks. |
+| M99 | Closed | Roster Management UI completion evidence could remain source-token only | `verify:enterprise-roster-management-ui` now executes the real enterprise UI read-model smoke E2E before the verifier can pass. `verify:enterprise-database-completion` runs that verifier as `database-completion-enterprise-roster-management-ui`, so retryable roster operations, idempotent import proof, deprovision controls, and screenshot evidence cannot regress behind source-token checks. |
 
 ## Work Log
+
+- 2026-06-21: Promoted Roster Management UI verification from source-token
+  evidence to executable browser behavior evidence. Code commit `e56ba98`
+  makes `verify:enterprise-roster-management-ui` run
+  `test:e2e:enterprise-ui`, then records the run as
+  `roster-management-ui-read-model-smoke-e2e` in
+  `work/enterprise-roster-management-ui-report.json`. The database completion
+  contract now executes that verifier as
+  `database-completion-enterprise-roster-management-ui`, so retryable roster
+  operations, idempotent import proof, deprovision controls, and
+  screenshot-backed evidence must actually pass before the enterprise
+  completion report can pass. Verification: focused contract tests first failed
+  because the verifier and completion gate only exposed source/token wiring;
+  after the behavior gate fix, `npm exec -- vitest run
+  server/db/enterpriseDatabaseCompletionContract.test.ts -t "Roster Management
+  UI" --reporter=verbose` passed 2/2; the full
+  `server/db/enterpriseDatabaseCompletionContract.test.ts` suite passed 23/23;
+  `npm run verify:enterprise-roster-management-ui` passed 12/12 and recorded
+  `roster-management-ui-read-model-smoke-e2e` with `test:e2e:enterprise-ui`
+  exit code 0; `npm run verify:enterprise-database-completion` passed 864/864
+  and recorded `database-completion-enterprise-roster-management-ui` with
+  `verify:enterprise-roster-management-ui` exit code 0; screenshot artifact
+  `work/e2e/enterprise-ui-read-model-roster-management-desktop.png` existed at
+  106094 bytes; `npm run typecheck`; `npm run lint`; `npm run audit` found 0
+  vulnerabilities; and `git diff --check` passed.
 
 - 2026-06-21: Promoted Access Control UI verification from source-token
   evidence to executable browser behavior evidence. Code commit `3be5d65`
