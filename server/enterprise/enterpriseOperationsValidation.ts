@@ -66,7 +66,7 @@ const enterpriseOperationsActorBoundarySchema = z.object({
   id: operationsIdSchema,
   name: operationsTextSchema.min(1).max(160),
   tenantId: operationsIdSchema
-}).passthrough();
+}).strict();
 
 const createCurriculumStandardBoundarySchema = operationsObject({
   code: operationsIdSchema.max(80),
