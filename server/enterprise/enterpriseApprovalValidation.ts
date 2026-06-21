@@ -3,7 +3,10 @@ import type {
   ApprovalStatus,
   CreateApprovalRequestInput
 } from "../../src/features/enterprise/types";
-import { generatedResourceSchema } from "../schemas/generatedResourceSchema";
+import {
+  generatedResourceSchema,
+  resourceInputSchema
+} from "../schemas/generatedResourceSchema";
 import { EnterpriseRepositoryError } from "./enterpriseErrors";
 
 const approvalObject = <Shape extends z.ZodRawShape>(shape: Shape) =>
@@ -56,7 +59,8 @@ const approvalGeneratedResourceSchema = generatedResourceSchema.strict().extend(
   gradeLevel: approvalTextSchema.min(1).max(80),
   subject: approvalTextSchema.min(1).max(120),
   resourceType: approvalTextSchema.min(1).max(80),
-  createdAt: z.string().datetime()
+  createdAt: z.string().trim().datetime(),
+  input: resourceInputSchema
 });
 
 const createApprovalRequestBoundarySchema = approvalObject({

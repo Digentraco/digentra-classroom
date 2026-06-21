@@ -7,6 +7,7 @@ const rootDir = process.cwd();
 const reportPath = path.join(rootDir, "work", "enterprise-database-completion-report.json");
 const databaseCompletionBehaviorTestFiles = [
   "server/db/verifyEnterpriseDatabase.test.ts",
+  "server/enterprise/enterpriseApprovalValidation.test.ts",
   "server/enterprise/enterprisePostgresReadModels.test.ts",
   "server/enterprise/enterpriseIdentityAccessValidation.test.ts",
   "server/enterprise/enterpriseLearningValidation.test.ts",
@@ -178,6 +179,7 @@ const requiredFiles = [
   "server/enterprise/enterpriseLearningValidation.ts",
   "server/enterprise/enterpriseLearningValidation.test.ts",
   "server/enterprise/enterpriseApprovalValidation.ts",
+  "server/enterprise/enterpriseApprovalValidation.test.ts",
   "server/enterprise/enterpriseTemplateValidation.ts",
   "server/enterprise/enterpriseOperationsValidation.ts",
   "server/enterprise/enterpriseTenantAdminValidation.ts",
@@ -8605,6 +8607,16 @@ async function main() {
     behaviorTestRun.testFiles.includes("server/db/verifyEnterpriseDatabase.test.ts"),
     {
       requiredTestFile: "server/db/verifyEnterpriseDatabase.test.ts",
+      testFiles: behaviorTestRun.testFiles
+    }
+  );
+  pushResult(
+    results,
+    "database-completion-approval-validation-helper-behavior-coverage",
+    "Database completion contract runs approval validation helper tests as behavior evidence",
+    behaviorTestRun.testFiles.includes("server/enterprise/enterpriseApprovalValidation.test.ts"),
+    {
+      requiredTestFile: "server/enterprise/enterpriseApprovalValidation.test.ts",
       testFiles: behaviorTestRun.testFiles
     }
   );
