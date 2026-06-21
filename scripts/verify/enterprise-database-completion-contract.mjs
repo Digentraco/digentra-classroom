@@ -9,6 +9,7 @@ const databaseCompletionBehaviorTestFiles = [
   "server/db/verifyEnterpriseDatabase.test.ts",
   "server/enterprise/enterprisePostgresReadModels.test.ts",
   "server/enterprise/enterpriseRepositoryIdentityAccess.test.ts",
+  "server/enterprise/enterpriseSessionAuthority.test.ts",
   "server/enterprise/authorization.test.ts"
 ];
 const dataGovernancePrivacyBehaviorTestFiles = [
@@ -159,6 +160,7 @@ const requiredFiles = [
   "server/enterprise/enterpriseSessionTokens.ts",
   "server/enterprise/enterpriseSessionTokens.test.ts",
   "server/enterprise/enterpriseSessionAuthority.ts",
+  "server/enterprise/enterpriseSessionAuthority.test.ts",
   "server/enterprise/enterpriseSessionPolicy.ts",
   "server/enterprise/enterpriseSessionPolicy.test.ts",
   "server/enterprise/enterprisePostgresReadModels.ts",
@@ -8593,6 +8595,16 @@ async function main() {
     behaviorTestRun.testFiles.includes("server/db/verifyEnterpriseDatabase.test.ts"),
     {
       requiredTestFile: "server/db/verifyEnterpriseDatabase.test.ts",
+      testFiles: behaviorTestRun.testFiles
+    }
+  );
+  pushResult(
+    results,
+    "database-completion-session-authority-helper-behavior-coverage",
+    "Database completion contract runs PostgreSQL session authority helper tests as behavior evidence",
+    behaviorTestRun.testFiles.includes("server/enterprise/enterpriseSessionAuthority.test.ts"),
+    {
+      requiredTestFile: "server/enterprise/enterpriseSessionAuthority.test.ts",
       testFiles: behaviorTestRun.testFiles
     }
   );
