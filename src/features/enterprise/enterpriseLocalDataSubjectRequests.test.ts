@@ -155,6 +155,7 @@ describe("enterprise local data subject requests", () => {
 
   it("hardens data governance by resolving active subject requests with audit evidence", () => {
     const result = runLocalDataGovernanceHardening({
+      input: { subjectRequestStatus: "fulfilled" },
       snapshot: snapshot(),
       auditLog: [],
       now,

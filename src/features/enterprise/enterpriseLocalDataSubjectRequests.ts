@@ -42,7 +42,7 @@ export interface RunLocalDataSubjectRequestMutationResult {
 }
 
 export interface RunLocalDataGovernanceHardeningInput {
-  input?: HardenEnterpriseDataGovernanceInput;
+  input: HardenEnterpriseDataGovernanceInput;
   snapshot: EnterpriseSnapshot;
   auditLog: AuditLogEntry[];
   now?: string;
@@ -143,13 +143,13 @@ export function runLocalDataSubjectRequestUpdate({
 }
 
 export function runLocalDataGovernanceHardening({
-  input = {},
+  input,
   snapshot,
   auditLog,
   now = new Date().toISOString(),
   createAuditLogEntry
 }: RunLocalDataGovernanceHardeningInput): RunLocalDataGovernanceHardeningResult {
-  const status = input.subjectRequestStatus ?? "fulfilled";
+  const status = input.subjectRequestStatus;
   const activeRequests = snapshot.dataSubjectRequests.filter(
     (request) => request.status === "open" || request.status === "in_review"
   );

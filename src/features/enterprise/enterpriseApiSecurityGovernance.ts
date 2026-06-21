@@ -336,7 +336,7 @@ export async function runEnterpriseDataRetention(
 }
 
 export async function hardenEnterpriseDataGovernanceReadiness(
-  input: HardenEnterpriseDataGovernanceInput = {}
+  input: HardenEnterpriseDataGovernanceInput
 ): Promise<HardenEnterpriseDataGovernanceResult> {
   if (!API_BASE_URL) {
     const result = runLocalDataGovernanceHardening({

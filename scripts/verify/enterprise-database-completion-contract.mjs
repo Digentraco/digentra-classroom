@@ -8,6 +8,7 @@ const reportPath = path.join(rootDir, "work", "enterprise-database-completion-re
 const databaseCompletionBehaviorTestFiles = [
   "server/db/verifyEnterpriseDatabase.test.ts",
   "server/enterprise/enterpriseApprovalValidation.test.ts",
+  "server/enterprise/enterpriseDataGovernanceValidation.test.ts",
   "server/enterprise/enterprisePostgresReadModels.test.ts",
   "server/enterprise/enterpriseIdentityAccessValidation.test.ts",
   "server/enterprise/enterpriseLearningValidation.test.ts",
@@ -176,6 +177,7 @@ const requiredFiles = [
   "server/enterprise/enterprisePostgresReadModels.ts",
   "server/enterprise/enterprisePostgresReadModels.test.ts",
   "server/enterprise/enterpriseDataGovernanceValidation.ts",
+  "server/enterprise/enterpriseDataGovernanceValidation.test.ts",
   "server/enterprise/enterpriseDataGovernanceReadiness.ts",
   "server/enterprise/enterpriseDataGovernanceReadiness.test.ts",
   "server/enterprise/enterpriseRepositoryDataGovernance.ts",
@@ -7924,7 +7926,7 @@ const sourceContracts = [
           "baseAuditLog?: AuditLogEntry[];",
           "let evidenceAuditLog = input.baseAuditLog ?? currentState?.auditLog ?? [];",
           "assertDataGovernanceReadinessSnapshotTenantScoped(",
-          "const status = request.subjectRequestStatus ?? \"fulfilled\";",
+          "const status = request.subjectRequestStatus;",
           "if (usePostgresAuthoritativePersistence) {",
           "await input.dependencies.persistDataGovernanceReadinessMutationToPostgres!",
           "evidenceAuditLog = [...auditLog, ...evidenceAuditLog];",
@@ -8623,6 +8625,16 @@ async function main() {
     behaviorTestRun.testFiles.includes("server/enterprise/enterpriseApprovalValidation.test.ts"),
     {
       requiredTestFile: "server/enterprise/enterpriseApprovalValidation.test.ts",
+      testFiles: behaviorTestRun.testFiles
+    }
+  );
+  pushResult(
+    results,
+    "database-completion-data-governance-validation-helper-behavior-coverage",
+    "Database completion contract runs data-governance validation helper tests as behavior evidence",
+    behaviorTestRun.testFiles.includes("server/enterprise/enterpriseDataGovernanceValidation.test.ts"),
+    {
+      requiredTestFile: "server/enterprise/enterpriseDataGovernanceValidation.test.ts",
       testFiles: behaviorTestRun.testFiles
     }
   );

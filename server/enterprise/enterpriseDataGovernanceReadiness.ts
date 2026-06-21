@@ -118,7 +118,7 @@ export async function runDataGovernanceReadinessHardeningWorkflow<
     baselineSnapshot
   );
 
-  const status = request.subjectRequestStatus ?? "fulfilled";
+  const status = request.subjectRequestStatus;
   const openRequests = baselineSnapshot.dataSubjectRequests.filter(
     (request) => request.status === "open" || request.status === "in_review"
   );

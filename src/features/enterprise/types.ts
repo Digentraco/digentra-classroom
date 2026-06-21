@@ -3103,7 +3103,7 @@ export interface UpdateDataSubjectRequestInput {
 }
 
 export interface HardenEnterpriseDataGovernanceInput {
-  subjectRequestStatus?: Extract<DataSubjectRequestStatus, "fulfilled" | "rejected">;
+  subjectRequestStatus: Extract<DataSubjectRequestStatus, "fulfilled" | "rejected">;
 }
 
 export interface HardenEnterpriseDataGovernanceResult {

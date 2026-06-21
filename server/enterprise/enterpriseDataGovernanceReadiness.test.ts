@@ -611,7 +611,7 @@ describe("enterprise data governance readiness", () => {
         persistDataGovernanceReadinessMutationToPostgres,
         updateState
       },
-      request: {}
+      request: { subjectRequestStatus: "fulfilled" }
     });
 
     expect(result.updatedRequestIds).toEqual([]);
@@ -766,7 +766,7 @@ describe("enterprise data governance readiness", () => {
     const result = await runDataGovernanceReadinessHardeningWorkflow({
       actor: actor(),
       dependencies: readinessDependencies(stateRef),
-      request: {}
+      request: { subjectRequestStatus: "fulfilled" }
     });
 
     expect(result.updatedRequestIds).toEqual([]);

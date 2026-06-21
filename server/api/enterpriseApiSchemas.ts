@@ -413,7 +413,7 @@ export const updateDataSubjectRequestSchema = enterpriseApiObject({
 });
 
 export const hardenDataGovernanceReadinessSchema = enterpriseApiObject({
-  subjectRequestStatus: z.enum(["fulfilled", "rejected"]).optional()
+  subjectRequestStatus: z.enum(["fulfilled", "rejected"])
 });
 
 export const hardenAiSafetyReadinessSchema = enterpriseApiObject({

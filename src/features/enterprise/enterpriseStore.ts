@@ -255,7 +255,7 @@ export interface EnterpriseState {
   ) => Promise<IdentityProviderDirectorySyncResult>;
   createDataSubjectRequest: (input: CreateDataSubjectRequestInput) => Promise<void>;
   updateDataSubjectRequest: (input: UpdateDataSubjectRequestInput) => Promise<void>;
-  hardenDataGovernanceReadiness: (input?: HardenEnterpriseDataGovernanceInput) => Promise<void>;
+  hardenDataGovernanceReadiness: (input: HardenEnterpriseDataGovernanceInput) => Promise<void>;
   updateImplementationStep: (input: UpdateImplementationChecklistItemInput) => Promise<void>;
   activateTenantLaunch: (input?: ActivateTenantLaunchInput) => Promise<void>;
   signOffTenantLaunch: (input: SignOffTenantLaunchInput) => Promise<void>;

@@ -763,7 +763,7 @@ export function createEnterpriseStoreTenantActions(
         throw error;
       }
     },
-    hardenDataGovernanceReadiness: async (input = {}) => {
+    hardenDataGovernanceReadiness: async (input) => {
       const previousSnapshot = get().snapshot;
 
       set({ isSaving: true, error: undefined });

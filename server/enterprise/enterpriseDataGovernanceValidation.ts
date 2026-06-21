@@ -71,7 +71,7 @@ const updateDataSubjectRequestBoundarySchema = dataGovernanceObject({
 });
 
 const hardenEnterpriseDataGovernanceBoundarySchema = dataGovernanceObject({
-  subjectRequestStatus: z.enum(["fulfilled", "rejected"]).optional()
+  subjectRequestStatus: z.enum(["fulfilled", "rejected"])
 });
 
 function parseDataGovernanceInput<Output>(
