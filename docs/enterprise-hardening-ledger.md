@@ -193,8 +193,36 @@ context compaction.
 | M110 | Closed | Webhook replay verifier completion evidence could remain source-token only | `verify:enterprise-webhook-replay` now executes real fal.ai route replay and IdP signed-envelope replay behavior tests before the verifier can pass. `verify:enterprise-database-completion` runs that verifier as `database-completion-enterprise-webhook-replay`, so webhook replay, signed-envelope dedupe, queue ordering, and replay gate behavior cannot regress behind source-token checks. |
 | M111 | Closed | API idempotency key verifier completion evidence could remain source-token only | `verify:enterprise-idempotency-keys` now executes real helper, AI route, roster workflow, frontend/mobile local client, and retention-prune behavior tests before the verifier can pass. `verify:enterprise-database-completion` runs that verifier as `database-completion-enterprise-idempotency-keys`, so idempotency header validation, request hashing, replay/conflict behavior, workflow replay, client header emission, and retention pruning cannot regress behind source-token checks. |
 | M112 | Closed | Provider credential rotation verifier completion evidence could remain source-token only | `verify:enterprise-provider-credential-rotation` now executes real AI repository, secured route, and frontend/mobile client DTO behavior tests before the verifier can pass. `verify:enterprise-database-completion` runs that verifier as `database-completion-enterprise-provider-credential-rotation`, so credential rotation metadata, repository secret redaction, route allow-listing/redaction, tenant-scoped rotation, and frontend/mobile credential sanitization cannot regress behind source-token checks. |
+| M113 | Closed | Integration allowlist verifier completion evidence could remain source-token only | `verify:enterprise-integration-allowlist` now executes real outbound URL allowlist, AI provider webhook preflight, signed outbox delivery, and route safe-error behavior tests before the verifier can pass. `verify:enterprise-database-completion` runs that verifier as `database-completion-enterprise-integration-allowlist`, so SSRF defenses, non-HTTPS/local/IP/credentialed URL rejection, local-dev exceptions, provider webhook preflight, outbox fetch denial, and safe route error reporting cannot regress behind source-token checks. |
 
 ## Work Log
+
+- 2026-06-21: Promoted integration allowlist verification from source-token
+  evidence to executable outbound integration, provider webhook, outbox delivery,
+  and route safe-error behavior evidence. Code commit `a502bd6` makes
+  `verify:enterprise-integration-allowlist` run behavior tests in
+  `server/enterprise/enterpriseIntegrationAllowlist.test.ts`,
+  `server/ai/aiJobPipeline.test.ts`, `server/ai/aiOutboxHttpDelivery.test.ts`,
+  and `server/api/enterpriseAiRoutes.test.ts`, then records the run as
+  `integration-allowlist-behavior-tests` in
+  `work/enterprise-integration-allowlist-report.json`. The database completion
+  contract now executes that verifier as
+  `database-completion-enterprise-integration-allowlist`, so SSRF blocking,
+  non-HTTPS/local/IP/credentialed URL rejection, wildcard and non-default-port
+  allowlist semantics, explicit local-dev exceptions, AI provider webhook
+  preflight, signed outbox delivery denial before fetch, and route safe-error
+  reporting must actually pass before the enterprise completion report can pass.
+  Verification: focused contract tests first failed because the verifier and
+  completion gate only exposed source/token wiring; after the behavior gate fix,
+  `npm exec -- vitest run server/db/enterpriseDatabaseCompletionContract.test.ts
+  -t "integration allowlist" --reporter=verbose` passed 2/2; the full
+  `server/db/enterpriseDatabaseCompletionContract.test.ts` suite passed 51/51;
+  `npm run verify:enterprise-integration-allowlist` passed 23/23 and recorded
+  `integration-allowlist-behavior-tests` with 4 behavior files, 29 tests, and
+  exit code 0; `npm run verify:enterprise-database-completion` passed 878/878
+  and recorded `database-completion-enterprise-integration-allowlist` with
+  `verify:enterprise-integration-allowlist` exit code 0; `npm run typecheck`,
+  `npm run lint`, `npm run audit`, and `git diff --check` all passed.
 
 - 2026-06-21: Promoted provider credential rotation verification from
   source-token evidence to executable AI repository, API route, and
