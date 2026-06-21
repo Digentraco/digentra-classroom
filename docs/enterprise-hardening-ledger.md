@@ -6374,3 +6374,19 @@ context compaction.
   boundary behavior tests passed 7/7 files and 47/47 tests; `npm run
   verify:enterprise-database-completion` passed 792/792 and recorded
   `database-completion-api-boundary-behavior-tests` with exitCode 0.
+
+- 2026-06-21: Extended database-completion executable behavior proof into the
+  web enterprise read-model UI. Commit `27d9efb` adds
+  `database-completion-web-ui-read-model-smoke-e2e` to `npm run
+  verify:enterprise-database-completion`, so completion now launches the local
+  enterprise API/web runtime and validates the screenshot-backed read-model
+  smoke across 12 enterprise pages before the database/backend/frontend/mobile
+  gate can pass. A new contract regression test pins the package-script runner
+  and named report check so this web UI evidence cannot silently fall back to
+  source-token presence. Verification: the new regression test first failed on
+  missing `runPackageScript("test:e2e:enterprise-ui")`, then passed 1/1 after
+  the fix; `npm run test:e2e:enterprise-ui` passed with `ok=true`, 12 page
+  checks, and zero error lines; `npm run verify:enterprise-database-completion`
+  passed 848/848 and recorded `database-completion-web-ui-read-model-smoke-e2e`
+  with exitCode 0; `npm run typecheck`, `npm run lint`, `npm audit
+  --audit-level=high`, and `git diff --check` passed.
