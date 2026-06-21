@@ -161,8 +161,27 @@ context compaction.
 | M78 | Closed | Temporal validation helper coverage could remain detached from completion evidence | `enterpriseTemporalValidation.test.ts` now runs inside `verify:enterprise-database-completion` and the completion report emits `database-completion-temporal-validation-helper-behavior-coverage`. The gate pins ISO timestamp parsing, non-ISO rejection, future-bound rejection, and allowed clock skew so state import/mirror temporal integrity cannot regress behind detached helper tests or source-token evidence. |
 | M79 | Closed | Route and snapshot secret-redaction tests could remain source-contract evidence only | `verify:enterprise-database-completion` now executes the route/snapshot secret-redaction behavior suite and emits `database-completion-route-secret-redaction-behavior-tests`. The suite runs snapshot sanitizer, AI credential, governance, identity access, roster, data governance, launch operations, template, overview, and learning route tests so H4 response allow-list/redaction coverage cannot regress behind source-token checks. |
 | M80 | Closed | Database operations evidence, backup, restore, readiness, and tenant-authority tests could remain source-contract evidence only | `verify:enterprise-database-completion` now executes `database-completion-operations-evidence-behavior-tests`. The suite runs database promotion evidence, production readiness promotion eligibility, logical backup safety, logical restore drill safety, runtime database readiness, database operations evidence archival redaction, server-side evidence tenant authority, and AI operations evidence tenant-authority tests so DB operations redaction, restore safety, promotion semantics, and tenant authority cannot regress behind source-token checks. |
+| M81 | Closed | Frontend/mobile AI credential response redaction could rely on TypeScript DTO shape and source-contract evidence | `enterpriseApiAiJobs.ts` now allow-lists AI provider credential response fields at runtime before web/mobile state receives them. The client strips `secretHash`, raw `vault://` references, secret metadata, and unknown secret-bearing fields, fails closed on malformed provider/status/type enums, and keeps only safe configured references. `verify:enterprise-database-completion` now executes `enterpriseApiAiJobs.test.ts` through `database-completion-frontend-credential-redaction-behavior-tests`, so frontend/mobile credential redaction cannot regress behind TypeScript-only DTO evidence. |
 
 ## Work Log
+
+- 2026-06-21: Hardened frontend/mobile AI provider credential response
+  handling against server-side redaction regressions. Code commit `4f0061f`
+  adds runtime allow-listing in `enterpriseApiAiJobs.ts` so provider credential
+  list/upsert responses strip secret hashes, raw secret references, secret
+  metadata, unknown secret-bearing fields, and malformed enums before data
+  enters web/mobile state. New `enterpriseApiAiJobs.test.ts` proves list,
+  upsert, and malformed-response fail-closed behavior, and
+  `verify:enterprise-database-completion` now emits
+  `database-completion-frontend-credential-redaction-behavior-tests`.
+  Verification: `npm exec -- vitest run
+  src/features/enterprise/enterpriseApiAiJobs.test.ts
+  src/features/enterprise/enterpriseApiResponse.test.ts
+  server/api/enterpriseAiRoutes.test.ts --reporter=dot` passed 3 files / 29
+  tests; `npm run verify:enterprise-database-completion` passed 843/843 and
+  recorded the new behavior check; `npm run typecheck` passed; `npm run lint`
+  passed; `npm audit --audit-level=moderate` found 0 vulnerabilities; and `git
+  diff --check` returned no whitespace errors.
 
 - 2026-06-21: Moved database operations evidence controls from
   source-contract presence into executable database-completion behavior. Code
