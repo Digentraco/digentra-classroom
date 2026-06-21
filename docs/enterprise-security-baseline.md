@@ -67,6 +67,7 @@ protocol before selecting the next enterprise slice:
 
 | Commit / slice | Area | Enterprise control added |
 | --- | --- | --- |
+| `8065161` | Trusted attestation timestamp source binding | Parsed Sigstore/GitHub verifier output now requires verifier timestamp proof to come from a trusted Sigstore/Rekor/transparency-log source as well as carrying a valid non-future timestamp. A valid timestamp from an unrelated source such as an internal build log now fails with `signed_artifact_attestation_verification_timestamp_source_untrusted`; the focused test went red because the old validator accepted the untrusted source, then green after the source binding fix; the full signed-artifacts suite passed 15/15, `verify:enterprise-signed-artifacts` passed local policy checks, `verify:enterprise-database-completion` passed 856/856 with 40 release-security tests, and typecheck/lint/audit/diff-check passed. |
 | `ff8c395` | Attestation verifier timestamp ledger evidence | Recorded `49518bc` in the hardening ledger and delivery baseline so cold-context continuity can trace verifier timestamp validity binding, focused red-green proof, signed-artifacts verifier evidence, 856/856 database-completion evidence, and typecheck/lint/audit results without treating the docs update as untracked enterprise work. |
 | `49518bc` | Attestation verifier timestamp validation | Parsed Sigstore/GitHub verifier output now treats `verifiedTimestamps` as real temporal evidence instead of accepting any non-empty array. At least one verifier timestamp candidate must be ISO-like and not future-dated relative to the validation clock; malformed or future transparency timestamps now fail with `signed_artifact_attestation_verification_timestamp_invalid`. The focused test went red because future/malformed verifier timestamps were accepted, then green after the timestamp parser fix; the full signed-artifacts suite passed 14/14, `verify:enterprise-signed-artifacts` passed local policy checks, `verify:enterprise-database-completion` passed 856/856 with 39 release-security tests, and typecheck/lint/audit/diff-check passed. |
 | `22c2f62` | Complete attestation verifier entry ledger evidence | Recorded `5fe32c9` in the hardening ledger and delivery baseline so cold-context continuity can trace complete verifier-entry certificate/subject binding, focused red-green proof, signed-artifacts verifier evidence, 856/856 database-completion evidence, and typecheck/lint/audit results without treating the docs update as untracked enterprise work. |
@@ -686,6 +687,8 @@ gate before implementation proceeds.
   verification entry rather than spreading the proof across entries. Verifier
   transparency timestamps must be parseable ISO-like values and not future-dated
   relative to the validation clock; a non-empty timestamp array is not enough.
+  Timestamp proof must also be backed by a trusted Sigstore/Rekor/transparency
+  source instead of an unrelated build or deployment log.
   Remaining work is collecting real signed artifact manifests from the final
   protected API, web, Cloudflare Worker, mobile, and database migration
   deployment targets once those targets are fixed.

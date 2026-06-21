@@ -171,8 +171,29 @@ context compaction.
 | M88 | Closed | Sigstore/GitHub verifier certificates could pass when expected repository or workflow only appeared as a substring | Parsed attestation verification certificates now require exact string matches for the expected GitHub repository and signer workflow instead of substring containment. Focused negative coverage proves fork-like `evil/digentra/classroom-fork` and untrusted workflow suffix values fail closed with certificate repository/workflow mismatch violations, and the signed-artifacts contract remains executable inside `database-completion-release-security-behavior-tests`. |
 | M89 | Closed | Sigstore/GitHub verifier output could stitch subject identity and certificate trust across separate entries | Parsed attestation verification output now requires one verification entry to satisfy certificate presence, exact repository, exact signer workflow, SLSA predicate, subject digest, subject name, subject identity, and timestamp evidence together. Focused negative coverage proves subject-valid evidence plus certificate-valid evidence from separate entries fails closed with `signed_artifact_attestation_verification_entry_mismatch`, and `database-completion-release-security-behavior-tests` keeps the complete-entry requirement executable in the main completion report. |
 | M90 | Closed | Sigstore/GitHub verifier output could satisfy timestamp proof with malformed or future transparency timestamps | Parsed attestation verification output now requires at least one verifier timestamp candidate to be an ISO-like timestamp and not future-dated relative to the validation clock. Focused negative coverage proves a non-empty `verifiedTimestamps` array containing only future or malformed timestamp values fails closed with `signed_artifact_attestation_verification_timestamp_invalid`, and `database-completion-release-security-behavior-tests` keeps the timestamp integrity requirement executable in the main completion report. |
+| M91 | Closed | Sigstore/GitHub verifier output could satisfy timestamp proof with an unrelated timestamp source | Parsed attestation verification output now requires timestamp proof to come from a trusted Sigstore/Rekor/transparency-log source in the same verifier timestamp evidence that carries a valid non-future timestamp. Focused negative coverage proves a valid timestamp from `internal-build-log` fails closed with `signed_artifact_attestation_verification_timestamp_source_untrusted`, and `database-completion-release-security-behavior-tests` keeps the trusted-source requirement executable in the main completion report. |
 
 ## Work Log
+
+- 2026-06-21: Hardened signed artifact verifier timestamp-source trust.
+  Code commit `8065161` requires parsed Sigstore/GitHub verifier timestamps to
+  be backed by a trusted Sigstore/Rekor/transparency-log source instead of
+  accepting a valid timestamp from any object in `verifiedTimestamps`. This
+  prevents unrelated build/deployment logs from satisfying release artifact
+  attestation time proof. Verification: the focused test first failed because a
+  valid `internal-build-log` timestamp was accepted; after the source-binding
+  fix, `npm exec -- vitest run
+  server/enterprise/enterpriseSignedArtifactsContract.test.ts -t "rejects
+  verifier timestamps that are not backed by a trusted transparency source"
+  --reporter=dot` passed; the full
+  `server/enterprise/enterpriseSignedArtifactsContract.test.ts` suite passed
+  15/15; `npm run verify:enterprise-signed-artifacts` passed local policy
+  checks with the expected local signed-artifact evidence skip; `npm run
+  verify:enterprise-database-completion` passed 856/856 and recorded
+  `database-completion-release-security-behavior-tests` with
+  `server/enterprise/enterpriseSignedArtifactsContract.test.ts`, 3 files, 40
+  tests, and exit code 0; `npm run typecheck`; `npm run lint`; `npm run audit`
+  found 0 vulnerabilities; and `git diff --check` passed.
 
 - 2026-06-21: Hardened signed artifact verifier transparency timestamp
   validation. Code commit `49518bc` stops treating a non-empty
