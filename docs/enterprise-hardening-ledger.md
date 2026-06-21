@@ -159,8 +159,36 @@ context compaction.
 | M76 | Closed | Launch readiness validation helper boundaries could remain source-token evidence only | `enterpriseLaunchReadinessValidation.test.ts` now directly pins launch sign-off, activation, launch/adoption/renewal hardening, and workflow-note boundary behavior for canonical trimming plus fail-closed rejection of spoofed tenant fields, unsafe control characters, invalid booleans, unsafe LMS integration identifiers, invalid renewal export formats, and oversized notes before launch-readiness workflows run. `verify:enterprise-database-completion` runs this helper suite and emits `database-completion-launch-readiness-validation-helper-behavior-coverage`, so launch readiness validation cannot regress behind source-token checks while existing workflow tests continue to cover tenant-authority and PostgreSQL persistence ordering. |
 | M77 | Closed | AI policy preflight validation helper boundaries could remain source-token evidence only | `enterpriseAiPolicyPreflightValidation.test.ts` now directly pins resource-generation preflight boundary behavior for canonical trimming plus fail-closed rejection of spoofed tenant fields, unsafe control characters, invalid question counts, unsupported resource types, and missing grade levels before AI policy decision work. `verify:enterprise-database-completion` runs this helper suite and emits `database-completion-ai-policy-preflight-validation-helper-behavior-coverage`, so AI policy preflight validation cannot regress behind source-token checks while existing workflow tests continue to cover tenant-authority and PostgreSQL persistence ordering. |
 | M78 | Closed | Temporal validation helper coverage could remain detached from completion evidence | `enterpriseTemporalValidation.test.ts` now runs inside `verify:enterprise-database-completion` and the completion report emits `database-completion-temporal-validation-helper-behavior-coverage`. The gate pins ISO timestamp parsing, non-ISO rejection, future-bound rejection, and allowed clock skew so state import/mirror temporal integrity cannot regress behind detached helper tests or source-token evidence. |
+| M79 | Closed | Route and snapshot secret-redaction tests could remain source-contract evidence only | `verify:enterprise-database-completion` now executes the route/snapshot secret-redaction behavior suite and emits `database-completion-route-secret-redaction-behavior-tests`. The suite runs snapshot sanitizer, AI credential, governance, identity access, roster, data governance, launch operations, template, overview, and learning route tests so H4 response allow-list/redaction coverage cannot regress behind source-token checks. |
 
 ## Work Log
+
+- 2026-06-21: Moved route and snapshot secret-redaction evidence from
+  source-contract presence into executable database-completion behavior for H4.
+  Code commit `0c46b6e` adds a dedicated
+  `routeSecretRedactionBehaviorTestFiles` suite to
+  `verify:enterprise-database-completion` and emits
+  `database-completion-route-secret-redaction-behavior-tests`. The suite runs
+  snapshot sanitizer, AI credential, governance, identity access, roster, data
+  governance, launch operations, template, overview, and learning route tests,
+  covering raw IdP webhook secrets, SSO claims, provider credential refs/hashes,
+  nested snapshot references, and route result DTO redaction at runtime.
+  Verification: `npm exec -- vitest run
+  server/enterprise/enterpriseSnapshotScope.test.ts
+  server/api/enterpriseAiRoutes.test.ts
+  server/api/enterpriseGovernanceRoutes.test.ts
+  server/api/enterpriseIdentityAccessRoutes.test.ts
+  server/api/enterpriseRosterRoutes.test.ts
+  server/api/enterpriseDataGovernanceRoutes.test.ts
+  server/api/enterpriseLaunchOperationsRoutes.test.ts
+  server/api/enterpriseTemplateRoutes.test.ts
+  server/api/enterpriseOverviewRoutes.test.ts
+  server/api/enterpriseLearningOperationsRoutes.test.ts --reporter=dot`
+  passed 10 files / 66 tests; `npm run
+  verify:enterprise-database-completion` passed 841/841 with the new route
+  secret-redaction behavior check green; `npm run typecheck` passed; `npm run
+  lint` passed; `npm audit --audit-level=moderate` found 0 vulnerabilities; and
+  `git diff --check` returned no whitespace errors.
 
 - 2026-06-21: Added temporal validation helper behavior coverage to the
   database-completion gate for C4 temporal integrity. Code commit `ca1cbb6`
