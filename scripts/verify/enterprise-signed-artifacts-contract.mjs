@@ -823,6 +823,14 @@ function validateAttestationVerificationResultPayload(
     violations.push("signed_artifact_attestation_verification_timestamp_source_untrusted");
   }
 
+  if (
+    checks.some((check) => check.timestampValueValid) &&
+    checks.some((check) => check.timestampSourceTrusted) &&
+    !checks.some((check) => check.timestampValid)
+  ) {
+    violations.push("signed_artifact_attestation_verification_timestamp_entry_mismatch");
+  }
+
   if (verificationEvidenceSplitAcrossEntries(checks)) {
     violations.push("signed_artifact_attestation_verification_entry_mismatch");
   }

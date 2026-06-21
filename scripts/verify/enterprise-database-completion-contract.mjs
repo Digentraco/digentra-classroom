@@ -8856,6 +8856,10 @@ async function main() {
     "server/enterprise/enterpriseSignedArtifactsContract.test.ts",
     "rejects self-asserted attestation booleans without verifier output"
   );
+  const signedArtifactTimestampEntryBehaviorRun = runVitestNamedBehaviorTest(
+    "server/enterprise/enterpriseSignedArtifactsContract.test.ts",
+    "rejects verifier output that stitches timestamp value and source trust across entries"
+  );
   const runtimeHttpsEnforcementBehaviorRun = runVitestNamedBehaviorTest(
     "src/features/enterprise/enterpriseApiRuntime.test.ts",
     "fails closed before sending non-HTTPS production enterprise requests"
@@ -9602,6 +9606,15 @@ async function main() {
       !signedArtifactVerifierBehaviorRun.signal &&
       !signedArtifactVerifierBehaviorRun.error,
     signedArtifactVerifierBehaviorRun
+  );
+  pushResult(
+    results,
+    "database-completion-signed-artifact-timestamp-entry-behavior",
+    "Database completion contract executes the signed artifact timestamp entry binding behavior test",
+    signedArtifactTimestampEntryBehaviorRun.exitCode === 0 &&
+      !signedArtifactTimestampEntryBehaviorRun.signal &&
+      !signedArtifactTimestampEntryBehaviorRun.error,
+    signedArtifactTimestampEntryBehaviorRun
   );
   pushResult(
     results,
