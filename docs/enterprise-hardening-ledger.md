@@ -139,8 +139,23 @@ context compaction.
 | M56 | Closed | User deprovisioning identity and operational projections could split across PostgreSQL transactions | `mirrorEnterpriseOperationalStateToPostgres` now accepts an explicit `PoolClient`, and production user deprovisioning passes the same active transaction client to both identity and operational mirror writes. Focused repository coverage and the database-completion contract pin the shared-client invariant so deprovisioned roster/session state and admin-notification operational evidence commit or roll back together. |
 | M57 | Closed | PostgreSQL session authority cutover lacked current-environment evidence | Production auth cutover now has a static and current-env `verify:enterprise-session-authority-live-evidence` gate. The current-env verifier requires a reviewed `digentra-postgres-session-authority-evidence-v1` manifest proving `enterprise_sessions` token-hash authority, external-key authority, runtime token-hash matching, same-tenant user joins, deleted-user fail-closed behavior, forced RLS, zero drift metrics, and no raw session tokens, token hashes, user emails, session ids, or connection strings. |
 | M58 | Closed | Signed artifact evidence could self-assert per-artifact attestation verification | Signed artifact manifests now require each artifact attestation to include a signer-workflow-bound `gh attestation verify` command plus a local `verificationResultPath` JSON output. The verifier parses that Sigstore/GitHub verification result and rejects evidence unless the subject digest, SLSA predicate, certificate repository, certificate signer workflow, and transparency/timestamp proof match the artifact and release manifest. |
+| M59 | Closed | Database-completion could leave DB verifier fixtures as indirect/static evidence | `verify:enterprise-database-completion` now runs `server/db/verifyEnterpriseDatabase.test.ts` inside the critical behavior suite and emits a dedicated `database-completion-db-verifier-behavior-coverage` check. The completion gate now records that the enterprise database verifier fixture coverage, including PostgreSQL read-model coverage and tenant integrity checks, actually executed instead of only being pinned by source tokens. |
 
 ## Work Log
+
+- 2026-06-21: Moved database-completion DB verifier coverage from indirect
+  evidence toward executable behavior. `databaseCompletionBehaviorTestFiles` now
+  includes `server/db/verifyEnterpriseDatabase.test.ts`, and the completion
+  contract emits `database-completion-db-verifier-behavior-coverage` so the gate
+  fails if the enterprise database verifier fixture test drops out of the
+  behavior suite. This keeps PostgreSQL read-model coverage and tenant-integrity
+  verifier fixtures tied to a real Vitest run instead of only source-token
+  presence. Verification: `npm exec -- vitest run
+  server/db/verifyEnterpriseDatabase.test.ts --reporter=dot` passed 1 file / 1
+  test; `npm run verify:enterprise-database-completion` passed 793/793 with the
+  new behavior-coverage check green; `npm run typecheck` passed; `npm run lint`
+  passed; `npm run verify:enterprise-security-baseline` passed; and `git diff
+  --check` returned no whitespace errors. Code commit: `fd001e5`.
 
 - 2026-06-21: Closed the signed artifact self-assertion gap. The
   signed-artifacts contract no longer accepts `attestation.verified: true` plus
