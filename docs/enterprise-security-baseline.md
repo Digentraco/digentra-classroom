@@ -67,6 +67,7 @@ protocol before selecting the next enterprise slice:
 
 | Commit / slice | Area | Enterprise control added |
 | --- | --- | --- |
+| `65210db` | Unified attestation subject identity | Parsed Sigstore/GitHub verifier output can no longer stitch artifact proof from different entries or subjects. A release artifact is accepted only when one verifier subject carries both the expected SHA-256 digest and exact manifest `artifactUri`; split evidence now fails with `signed_artifact_attestation_verification_subject_identity_mismatch`. The focused test went red because the old validator accepted digest-only plus name-only entries, then green after the fix; the full signed-artifacts suite passed 11/11, `verify:enterprise-signed-artifacts` passed local policy checks, `verify:enterprise-database-completion` passed 856/856 with 36 release-security tests, and typecheck/lint/audit/diff-check passed. |
 | `3b857e8` | Attestation subject binding ledger evidence | Recorded `c370379` in the hardening ledger and delivery baseline so cold-context continuity can trace parsed verifier subject-name binding, focused red-green proof, signed-artifacts verifier evidence, 856/856 database-completion evidence, and typecheck/lint/audit results without treating the docs update as untracked enterprise work. |
 | `c370379` | Signed artifact attestation subject binding | Parsed Sigstore/GitHub verifier output must now prove both the artifact digest and the verifier subject name for the exact manifest `artifactUri`. A verifier result whose digest matches but whose `statement.subject[].name` points at another artifact now fails closed with `signed_artifact_attestation_verification_subject_name_mismatch`; the focused test went red before the fix and green after it, the full signed-artifacts suite passed 10/10, `verify:enterprise-signed-artifacts` passed local policy checks, `verify:enterprise-database-completion` passed 856/856 with the release-security behavior gate executing `server/enterprise/enterpriseSignedArtifactsContract.test.ts`, and typecheck/lint/audit/diff-check passed. |
 | `61448b2` | Signed artifact URI-kind ledger evidence | Recorded `23aaad6` in the hardening ledger and delivery baseline so cold-context continuity can trace signed artifact URI-kind target binding, focused red-green proof, signed-artifacts verifier evidence, 856/856 database-completion evidence, and typecheck/lint/audit results without treating the docs update as untracked enterprise work. |
@@ -669,7 +670,9 @@ gate before implementation proceeds.
   Signed artifact URIs are now bound to their declared artifact kind so one
   target cannot borrow another target's signed evidence, and parsed verifier
   output must bind `statement.subject[].name` back to the exact manifest
-  `artifactUri` as well as the artifact digest.
+  `artifactUri` as well as the artifact digest. Digest and artifact-name proof
+  must now come from the same verifier subject, not separate entries or
+  subjects.
   Remaining work is collecting real signed artifact manifests from the final
   protected API, web, Cloudflare Worker, mobile, and database migration
   deployment targets once those targets are fixed.
