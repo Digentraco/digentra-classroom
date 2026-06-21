@@ -146,4 +146,31 @@ describe("enterprise database completion contract", () => {
     expect(source).toContain("\"server/ai/aiProviderObservability.test.ts\"");
     expect(source).toContain("\"server/api/enterpriseAiRoutes.test.ts\"");
   });
+
+  it("runs AI eval failover verification as executable completion evidence", () => {
+    const source = readFileSync(
+      new URL("../../scripts/verify/enterprise-database-completion-contract.mjs", import.meta.url),
+      "utf8"
+    );
+
+    expect(source).toContain("runPackageScript(\"verify:enterprise-ai-eval-failover\")");
+    expect(source).toContain("\"database-completion-enterprise-ai-eval-failover\"");
+    expect(source).toContain("enterpriseAiEvalFailoverRun.exitCode === 0");
+    expect(source).toContain("\"verify:enterprise-ai-eval-failover\"");
+  });
+
+  it("requires the AI eval failover verifier to execute regression and failover behavior tests", () => {
+    const source = readFileSync(
+      new URL("../../scripts/verify/enterprise-ai-eval-failover-contract.mjs", import.meta.url),
+      "utf8"
+    );
+
+    expect(source).toContain("runVitestBehaviorTests(aiEvalFailoverBehaviorTestFiles)");
+    expect(source).toContain("\"ai-eval-failover-behavior-tests\"");
+    expect(source).toContain("aiEvalFailoverBehaviorTestRun.exitCode === 0");
+    expect(source).toContain("\"server/ai/aiEvaluationRegression.test.ts\"");
+    expect(source).toContain("\"server/ai/aiJobPipeline.test.ts\"");
+    expect(source).toContain("\"server/api/enterpriseAiRoutes.test.ts\"");
+    expect(source).toContain("\"server/enterprise/enterpriseIncidentRunbook.test.ts\"");
+  });
 });
