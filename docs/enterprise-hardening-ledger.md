@@ -141,8 +141,25 @@ context compaction.
 | M58 | Closed | Signed artifact evidence could self-assert per-artifact attestation verification | Signed artifact manifests now require each artifact attestation to include a signer-workflow-bound `gh attestation verify` command plus a local `verificationResultPath` JSON output. The verifier parses that Sigstore/GitHub verification result and rejects evidence unless the subject digest, SLSA predicate, certificate repository, certificate signer workflow, and transparency/timestamp proof match the artifact and release manifest. |
 | M59 | Closed | Database-completion could leave DB verifier fixtures as indirect/static evidence | `verify:enterprise-database-completion` now runs `server/db/verifyEnterpriseDatabase.test.ts` inside the critical behavior suite and emits a dedicated `database-completion-db-verifier-behavior-coverage` check. The completion gate now records that the enterprise database verifier fixture coverage, including PostgreSQL read-model coverage and tenant integrity checks, actually executed instead of only being pinned by source tokens. |
 | M60 | Closed | PostgreSQL session authority helper invariants could regress without direct behavior coverage | `enterpriseSessionAuthority.test.ts` now pins the runtime-only authority map as non-enumerable, non-writable snapshot metadata, verifies lookup by both public session external key and database UUID alias, and proves PostgreSQL session authority becomes required in production, Postgres backend, explicit cutover, or attached-authority modes. `verify:enterprise-database-completion` runs this helper suite and emits `database-completion-session-authority-helper-behavior-coverage`, so C1/C2 session-authority glue cannot drift behind source-token evidence. |
+| M61 | Closed | RBAC validation helper boundaries could remain source-token evidence only | `enterpriseRbacValidation.test.ts` now directly pins RBAC boundary validation for strict object input, spoofed tenant fields, unsafe identifiers, unknown roles, unknown permissions, empty arrays, and oversized permission/role payloads before mutation work. `verify:enterprise-database-completion` runs this helper suite and emits `database-completion-rbac-validation-helper-behavior-coverage`, so H2 RBAC validation cannot regress behind source-token checks while mutation tests continue to cover state-access and tenant-authority behavior. |
 
 ## Work Log
+
+- 2026-06-21: Added direct RBAC validation helper behavior coverage for H2.
+  `enterpriseRbacValidation.test.ts` now verifies valid user-role and
+  role-permission payloads plus fail-closed rejection of spoofed tenant fields,
+  unsafe RBAC identifiers, unknown roles, unknown permissions, empty arrays, and
+  oversized payloads before mutation work. The database-completion contract now
+  includes the helper suite in `databaseCompletionBehaviorTestFiles` and emits
+  `database-completion-rbac-validation-helper-behavior-coverage`, moving RBAC
+  validation helper evidence from source-token presence to executable behavior
+  while existing mutation tests continue to prove state-access and
+  tenant-authority ordering. Verification: `npm exec -- vitest run
+  server/enterprise/enterpriseRbacValidation.test.ts --reporter=dot` passed 1
+  file / 4 tests; `npm run verify:enterprise-database-completion` passed 797/797
+  with the new RBAC helper behavior check green; `npm run typecheck` passed;
+  `npm run lint` passed; and `git diff --check` returned no whitespace errors.
+  Code commit: `bf0afec`.
 
 - 2026-06-21: Added direct PostgreSQL session authority helper behavior
   coverage. `enterpriseSessionAuthority.test.ts` now verifies that attached
