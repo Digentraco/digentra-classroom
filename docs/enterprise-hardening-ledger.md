@@ -138,8 +138,28 @@ context compaction.
 | M55 | Closed | Signed artifact CI could attest a report without verifying the resulting Sigstore/GitHub attestation | The signed-artifacts workflow now verifies `work/enterprise-signed-artifacts-report.json` with `gh attestation verify`, binding the verification to `$GITHUB_REPOSITORY`, GitHub's OIDC issuer, and the SLSA provenance predicate, then preserves the JSON verification result. The signed-artifacts contract and focused regression test now fail if CI only contains `actions/attest@v4` without the real verification step and uploaded verification artifact. |
 | M56 | Closed | User deprovisioning identity and operational projections could split across PostgreSQL transactions | `mirrorEnterpriseOperationalStateToPostgres` now accepts an explicit `PoolClient`, and production user deprovisioning passes the same active transaction client to both identity and operational mirror writes. Focused repository coverage and the database-completion contract pin the shared-client invariant so deprovisioned roster/session state and admin-notification operational evidence commit or roll back together. |
 | M57 | Closed | PostgreSQL session authority cutover lacked current-environment evidence | Production auth cutover now has a static and current-env `verify:enterprise-session-authority-live-evidence` gate. The current-env verifier requires a reviewed `digentra-postgres-session-authority-evidence-v1` manifest proving `enterprise_sessions` token-hash authority, external-key authority, runtime token-hash matching, same-tenant user joins, deleted-user fail-closed behavior, forced RLS, zero drift metrics, and no raw session tokens, token hashes, user emails, session ids, or connection strings. |
+| M58 | Closed | Signed artifact evidence could self-assert per-artifact attestation verification | Signed artifact manifests now require each artifact attestation to include a signer-workflow-bound `gh attestation verify` command plus a local `verificationResultPath` JSON output. The verifier parses that Sigstore/GitHub verification result and rejects evidence unless the subject digest, SLSA predicate, certificate repository, certificate signer workflow, and transparency/timestamp proof match the artifact and release manifest. |
 
 ## Work Log
+
+- 2026-06-21: Closed the signed artifact self-assertion gap. The
+  signed-artifacts contract no longer accepts `attestation.verified: true` plus
+  a non-empty bundle as sufficient per-artifact evidence. Each artifact now
+  needs a signer-workflow-bound `gh attestation verify` command,
+  `verificationResultPath`, and parsed verifier output proving subject digest,
+  SLSA predicate, GitHub OIDC/Sigstore certificate repository, signer workflow,
+  and timestamp/transparency evidence. The Enterprise Readiness workflow also
+  adds `--signer-workflow
+  "github.com/$GITHUB_REPOSITORY/.github/workflows/enterprise-readiness.yml"`
+  to the report-attestation verification step. Verification:
+  `npm exec -- vitest run server/enterprise/enterpriseSignedArtifactsContract.test.ts --reporter=dot`
+  passed 1 file / 7 tests; `REQUIRE_ENTERPRISE_SIGNED_ARTIFACTS=true
+  ENTERPRISE_SIGNED_ARTIFACT_EVIDENCE_PATH=work/enterprise-signed-artifacts-evidence-fixture.json
+  npm run verify:enterprise-signed-artifacts` passed 5/5 with manifest evidence
+  required; `npm run verify:enterprise-signed-artifacts` passed static wiring;
+  `npm run typecheck` passed; `npm run lint` passed; `npm run
+  verify:enterprise-security-baseline` passed; and `git diff --check` returned
+  no whitespace errors. Code commit: `f61d636`.
 
 - 2026-06-21: Added PostgreSQL session authority live evidence for C2. New
   package scripts `verify:enterprise-session-authority-live-evidence` and
