@@ -168,6 +168,23 @@ context compaction.
 
 ## Work Log
 
+- 2026-06-21: Hardened Cloudflare protected deployment evidence target
+  binding. Code commit `6134605` makes the protected deployment verifier reject
+  Wrangler dry-run/status evidence commands that are not bound to the manifest
+  Worker name with `--name`, rejects rollback commands that do not target the
+  same Worker, updates the evidence builder to emit target-bound manifest
+  commands, and updates the protected GitHub Actions job to capture dry-run and
+  status evidence for `"$CLOUDFLARE_WORKER_NAME"`. Verification: the new focused
+  negative test first failed because the old validator accepted target-agnostic
+  commands, then `npm exec -- vitest run
+  server/enterprise/cloudflareProtectedDeploymentContract.test.ts
+  --reporter=dot` passed 5/5; `npm run verify:cloudflare-protected-deployment`
+  passed local policy checks; `npm run verify:enterprise-database-completion`
+  passed 856/856 and recorded `database-completion-release-security-behavior-tests`
+  with `server/enterprise/cloudflareProtectedDeploymentContract.test.ts` and
+  exit code 0; `npm run typecheck`; `npm run lint`; `npm run audit` found 0
+  vulnerabilities; and `git diff --check` passed.
+
 - 2026-06-21: Moved mobile runtime and store release evidence into the main
   enterprise database-completion behavior proof. Code commit `f4a9c0d` adds
   `database-completion-mobile-release-behavior-tests` to

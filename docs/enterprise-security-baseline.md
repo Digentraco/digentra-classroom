@@ -67,6 +67,7 @@ protocol before selecting the next enterprise slice:
 
 | Commit / slice | Area | Enterprise control added |
 | --- | --- | --- |
+| `6134605` | Cloudflare protected deployment target binding | Cloudflare protected deployment evidence now requires Wrangler dry-run and deployment-status commands to be bound to the manifest Worker name with `--name`, and rollback commands must target the same Worker before production evidence can pass. The CI workflow and evidence builder emit the same target-bound commands, the focused negative test went red before the verifier fix and green after, `verify:cloudflare-protected-deployment` passed local policy checks, `verify:enterprise-database-completion` passed 856/856 with the release-security behavior gate executing the Cloudflare protected deployment tests, and typecheck/lint/audit passed. |
 | `998be60` | Production readiness ledger evidence | Recorded `82fe7d7` in the hardening ledger and delivery baseline so cold-context continuity can trace signed-artifact verifier-output path binding, local PostgreSQL wrapper env isolation, policy actor projection, 45/45 smoke evidence, 856/856 database completion, and production-readiness required-gate evidence without treating the docs update as untracked enterprise work. |
 | `82fe7d7` | Production readiness evidence hardening | Bound signed-artifact verification commands to their pinned verifier-output paths, fixed local PostgreSQL wrapper env merging so blank static readiness env cannot erase `.env` database URLs, and projected route actor metadata to canonical policy-decision actors before strict policy validation; focused red-green tests passed, full smoke passed 45/45, database completion passed 856/856, and production readiness passed with all required gates clean. |
 | `cbc39a9` | API transport/privacy ledger evidence | Recorded `304c1af` in the hardening ledger and delivery baseline so cold-context continuity can trace the transport/privacy completion gate, web-session-cookie 4/4, HTTP security headers 12/12, observability privacy 13/13, and 856/856 database-completion evidence without treating the docs update as untracked enterprise work. |
@@ -646,8 +647,10 @@ gate before implementation proceeds.
   targets are fixed.
 - Cloudflare: protected-environment deploy promotion, Wrangler check/dry-run,
   deployment status, rollback evidence, and fail-closed evidence manifests are
-  now gated. Remaining work is account-scoped zone/ruleset automation against the
-  real production zone once that target is fixed.
+  now gated, and protected deployment evidence must bind Wrangler dry-run,
+  deployment status, and rollback commands to the manifest Worker target.
+  Remaining work is account-scoped zone/ruleset automation against the real
+  production zone once that target is fixed.
 - CI/CD and SecOps: SAST/SARIF upload, signed deployment artifact enforcement,
   and the recurring tabletop incident drill record are now production-readiness/
   SecOps evidence gates. The protected production release path now explicitly
