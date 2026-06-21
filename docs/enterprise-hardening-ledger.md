@@ -185,8 +185,32 @@ context compaction.
 | M102 | Closed | Admin Command Center UI completion evidence could remain source-token only | `verify:enterprise-admin-command-center-ui` now executes the real enterprise UI read-model smoke E2E before the verifier can pass. `verify:enterprise-database-completion` runs that verifier as `database-completion-enterprise-admin-command-center-ui`, so trust evidence, incident response, retry recovery, accessible command actions, and screenshot evidence cannot regress behind source-token checks. |
 | M103 | Closed | Assignment Management UI completion evidence could remain source-token only | `verify:enterprise-assignment-management-ui` now executes the real enterprise UI read-model smoke E2E before the verifier can pass. `verify:enterprise-database-completion` runs that verifier as `database-completion-enterprise-assignment-management-ui`, so LMS sync, delivery recovery, accessible review actions, rubric controls, and screenshot evidence cannot regress behind source-token checks. |
 | M104 | Closed | Reports UI completion evidence could remain source-token only | `verify:enterprise-reports-ui` now executes the real enterprise UI read-model smoke E2E before the verifier can pass. `verify:enterprise-database-completion` runs that verifier as `database-completion-enterprise-reports-ui`, so export recovery, renewal evidence exports, accessible reporting controls, and screenshot evidence cannot regress behind source-token checks. |
+| M105 | Closed | Billing UI completion evidence could remain source-token only | `verify:enterprise-billing-ui` now executes the real enterprise UI read-model smoke E2E before the verifier can pass. `verify:enterprise-database-completion` runs that verifier as `database-completion-enterprise-billing-ui`, so plan recovery, capacity controls, limit-event evidence, and screenshot evidence cannot regress behind source-token checks. |
 
 ## Work Log
+
+- 2026-06-21: Promoted Billing UI verification from source-token evidence to
+  executable browser behavior evidence. Code commit `c3a739d` makes
+  `verify:enterprise-billing-ui` run `test:e2e:enterprise-ui`, then records
+  the run as `billing-ui-read-model-smoke-e2e` in
+  `work/enterprise-billing-ui-report.json`. The database completion contract
+  now executes that verifier as `database-completion-enterprise-billing-ui`, so
+  plan recovery, capacity controls, limit-event evidence, and
+  screenshot-backed evidence must actually pass before the enterprise
+  completion report can pass. Verification: focused contract tests first
+  failed because the verifier and completion gate only exposed source/token
+  wiring; after the behavior gate fix, `npm exec -- vitest run
+  server/db/enterpriseDatabaseCompletionContract.test.ts -t "Billing UI"
+  --reporter=verbose` passed 2/2; the full
+  `server/db/enterpriseDatabaseCompletionContract.test.ts` suite passed 35/35;
+  `npm run verify:enterprise-billing-ui` passed 12/12 and recorded
+  `billing-ui-read-model-smoke-e2e` with `test:e2e:enterprise-ui` exit code 0;
+  `npm run verify:enterprise-database-completion` passed 870/870 and recorded
+  `database-completion-enterprise-billing-ui` with
+  `verify:enterprise-billing-ui` exit code 0; screenshot artifact
+  `work/e2e/enterprise-ui-read-model-billing-desktop.png` existed at 83661
+  bytes; `npm run typecheck`; `npm run lint`; `npm run audit` found 0
+  vulnerabilities; and `git diff --check` passed.
 
 - 2026-06-21: Promoted Reports UI verification from source-token evidence to
   executable browser behavior evidence. Code commit `ca4785f` makes
