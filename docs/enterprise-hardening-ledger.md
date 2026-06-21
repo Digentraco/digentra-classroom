@@ -144,8 +144,31 @@ context compaction.
 | M61 | Closed | RBAC validation helper boundaries could remain source-token evidence only | `enterpriseRbacValidation.test.ts` now directly pins RBAC boundary validation for strict object input, spoofed tenant fields, unsafe identifiers, unknown roles, unknown permissions, empty arrays, and oversized permission/role payloads before mutation work. `verify:enterprise-database-completion` runs this helper suite and emits `database-completion-rbac-validation-helper-behavior-coverage`, so H2 RBAC validation cannot regress behind source-token checks while mutation tests continue to cover state-access and tenant-authority behavior. |
 | M62 | Closed | Tenant-admin validation helper boundaries could remain source-token evidence only | `enterpriseTenantAdminValidation.test.ts` now directly pins tenant-admin actor, teacher seat, classroom, student account, and organization-unit boundary validation for canonical trimming/lowercasing plus fail-closed rejection of spoofed tenant fields, unsafe identifiers, unsafe control characters, invalid roles, invalid subjects, invalid domains, invalid statuses, and oversized roster limits before workflow state access. `verify:enterprise-database-completion` runs this helper suite and emits `database-completion-tenant-admin-validation-helper-behavior-coverage`, so H2 tenant-admin roster validation cannot regress behind source-token checks while repository tests continue to cover tenant-authority and PostgreSQL persistence ordering. |
 | M63 | Closed | Identity-access validation helper boundaries could remain source-token evidence only | `enterpriseIdentityAccessValidation.test.ts` now directly pins invitation, demo-session, SSO-session, session context, session subject, session policy subject, access-review, session-policy-exception, deprovisioning, and IdP directory boundary validation. The helper now strips unauthoritative session-policy subject fields instead of carrying spoofable runtime extras and normalizes IdP directory user emails to lowercase before sync/webhook work. `verify:enterprise-database-completion` runs this helper suite and emits `database-completion-identity-access-validation-helper-behavior-coverage`, so H2 identity-access validation cannot regress behind source-token checks. |
+| M64 | Closed | Tenant-settings validation helper boundaries could remain source-token evidence only | `enterpriseTenantSettingsValidation.test.ts` now directly pins tenant security policy, tenant plan, workspace mode, school branding, tenant export policy, and launch operations policy boundary validation for canonical normalization plus fail-closed rejection of spoofed tenant fields, unsafe control characters, invalid domains, retention underflow, missing legal-hold reasons, invalid billing dates/capacities, invalid workspace modes, malformed branding colors, invalid export options, and launch policy bound overflows. Billing emails, workspace modes, and branding colors now normalize at the server validation boundary. `verify:enterprise-database-completion` runs this helper suite and emits `database-completion-tenant-settings-validation-helper-behavior-coverage`, so tenant settings validation cannot regress behind source-token checks. |
 
 ## Work Log
+
+- 2026-06-21: Added direct tenant-settings validation helper behavior coverage.
+  `enterpriseTenantSettingsValidation.test.ts` now verifies canonical tenant
+  security policy, tenant plan, workspace mode, school branding, tenant export
+  policy, and launch operations policy payload normalization plus fail-closed
+  rejection of spoofed tenant fields, unsafe control characters, invalid email
+  domains, data-retention underflow, missing legal-hold reasons, invalid billing
+  timestamps, invalid plan capacities, invalid workspace modes, malformed
+  branding colors, invalid export options, and launch policy bound overflows
+  before tenant setting mutation work. The helper now normalizes billing email
+  identity, workspace mode strings, and branding hex colors at the server
+  validation boundary so production policy evidence is deterministic. The
+  database-completion contract now includes the helper suite in
+  `databaseCompletionBehaviorTestFiles` and emits
+  `database-completion-tenant-settings-validation-helper-behavior-coverage`,
+  moving tenant-settings validation helper evidence from source-token presence
+  to executable behavior. Verification: `npm exec -- vitest run
+  server/enterprise/enterpriseTenantSettingsValidation.test.ts --reporter=dot`
+  passed 1 file / 5 tests; `npm run verify:enterprise-database-completion`
+  passed 803/803 with the new tenant-settings helper behavior check green; `npm
+  run typecheck` passed; `npm run lint` passed; and `git diff --check` returned
+  no whitespace errors. Code commit: `a573523`.
 
 - 2026-06-21: Added direct identity-access validation helper behavior coverage
   for H2. `enterpriseIdentityAccessValidation.test.ts` now verifies canonical
