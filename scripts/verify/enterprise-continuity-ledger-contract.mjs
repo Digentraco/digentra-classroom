@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 const rootDir = process.cwd();
 const docPath = path.join(rootDir, "docs", "enterprise-security-baseline.md");
@@ -41,7 +42,10 @@ const materialPathPatterns = [
   /^src\/components\/Enterprise/
 ];
 
-const ignoredLedgerOnlyFiles = new Set(["docs/enterprise-security-baseline.md"]);
+const ignoredLedgerOnlyFiles = new Set([
+  "docs/enterprise-hardening-ledger.md",
+  "docs/enterprise-security-baseline.md"
+]);
 
 function runGit(args) {
   const result = spawnSync("git", args, {
@@ -72,8 +76,12 @@ function isMaterialPath(filePath) {
   return materialPathPatterns.some((pattern) => pattern.test(filePath));
 }
 
-function isLedgerOnlyCommit(files) {
+export function isLedgerOnlyCommit(files) {
   return files.length > 0 && files.every((filePath) => ignoredLedgerOnlyFiles.has(filePath));
+}
+
+function isDirectRun() {
+  return Boolean(process.argv[1]) && fileURLToPath(import.meta.url) === path.resolve(process.argv[1]);
 }
 
 function parseRecentCommits() {
@@ -236,7 +244,9 @@ async function main() {
   }
 }
 
-main().catch((error) => {
-  console.error(error);
-  process.exitCode = 1;
-});
+if (isDirectRun()) {
+  main().catch((error) => {
+    console.error(error);
+    process.exitCode = 1;
+  });
+}
