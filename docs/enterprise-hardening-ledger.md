@@ -189,8 +189,47 @@ context compaction.
 | M106 | Closed | District Launch UI completion evidence could remain source-token only | `verify:enterprise-district-launch-ui` now executes the real enterprise UI read-model smoke E2E before the verifier can pass. `verify:enterprise-database-completion` runs that verifier as `database-completion-enterprise-district-launch-ui`, so pagination-safe long queues, retry recovery, launch work orders, and screenshot evidence cannot regress behind source-token checks. |
 | M107 | Closed | Cross-workflow UI verifier completion evidence could remain source-token only | `verify:enterprise-cross-workflow-ui` now executes the real cross-workflow browser sweep before the verifier can pass. `verify:enterprise-database-completion` runs that verifier as `database-completion-enterprise-cross-workflow-ui`, so responsive assignment/data-governance views, keyboard activation, reports export recovery, billing plan recovery, and screenshot evidence cannot regress behind source-token checks. |
 | M108 | Closed | Role Journey UI verifier completion evidence could remain source-token only | `verify:enterprise-role-journey-ui` now executes the real role-journey browser sweep before the verifier can pass. `verify:enterprise-database-completion` runs that verifier as `database-completion-enterprise-role-journey-ui`, so launch-owner, teacher, school-admin, district-admin journey coverage, required enterprise API hits, and screenshot evidence cannot regress behind source-token checks. |
+| M109 | Closed | Session/Tenant Operation UI verifier completion evidence could remain source-token only | `verify:enterprise-session-tenant-operation-ui` now executes the real session, tenant, and long-running operation browser sweep before the verifier can pass. `verify:enterprise-database-completion` runs that verifier as `database-completion-enterprise-session-tenant-operation-ui`, so SSO handoff, mobile expired-session recovery, callback spoof resistance, account access review, policy exception expiry review, cross-tenant denial, tenant switching, timeout policy tuning, and long-operation cancellation evidence cannot regress behind source-token checks. |
 
 ## Work Log
+
+- 2026-06-21: Promoted Session/Tenant Operation UI verification from
+  source-token evidence to executable browser behavior evidence. Code commit
+  `f961142` makes `verify:enterprise-session-tenant-operation-ui` run
+  `test:e2e:enterprise-session-tenant-operation`, then records the run as
+  `session-tenant-operation-ui-sweep-e2e` in
+  `work/enterprise-session-tenant-operation-ui-report.json`. The database
+  completion contract now executes that verifier as
+  `database-completion-enterprise-session-tenant-operation-ui`, so SSO handoff,
+  mobile expired-session recovery, SSO callback spoof resistance, account access
+  review, policy exception expiry review, cross-tenant denial, tenant switching,
+  timeout policy tuning, and long-operation cancellation evidence must actually
+  pass before the enterprise completion report can pass. Verification: focused
+  contract tests first failed because the verifier and completion gate only
+  exposed source/token wiring; after the behavior gate fix, `npm exec -- vitest
+  run server/db/enterpriseDatabaseCompletionContract.test.ts -t "Session/Tenant
+  Operation UI" --reporter=verbose` passed 2/2; the full
+  `server/db/enterpriseDatabaseCompletionContract.test.ts` suite passed 43/43;
+  `npm run verify:enterprise-session-tenant-operation-ui` passed 76/76 and
+  recorded `session-tenant-operation-ui-sweep-e2e` with
+  `test:e2e:enterprise-session-tenant-operation` exit code 0; `npm run
+  verify:enterprise-database-completion` passed 874/874 and recorded
+  `database-completion-enterprise-session-tenant-operation-ui` with
+  `verify:enterprise-session-tenant-operation-ui` exit code 0; screenshot
+  artifacts existed at these byte sizes:
+  `work/e2e/enterprise-session-bootstrap-recovery-school.png` 102970,
+  `work/e2e/enterprise-production-sso-handoff.png` 106950,
+  `work/e2e/enterprise-mobile-expired-session-recovery-handoff.png` 64256,
+  `work/e2e/enterprise-production-sso-callback-account-picker.png` 91949,
+  `work/e2e/enterprise-production-sso-step-up-access-review.png` 131041,
+  `work/e2e/enterprise-policy-exception-expiry-review.png` 114791,
+  `work/e2e/enterprise-cross-tenant-denial-ux.png` 99564,
+  `work/e2e/enterprise-tenant-scoped-workspace-switch.png` 91997,
+  `work/e2e/enterprise-timeout-policy-tuning.png` 139724,
+  `work/e2e/enterprise-long-operation-sla-monitor.png` 144938, and
+  `work/e2e/enterprise-long-operation-cancellation.png` 150136; `npm run
+  typecheck`; `npm run lint`; `npm run audit` found 0 vulnerabilities; and
+  `git diff --check` passed.
 
 - 2026-06-21: Promoted Role Journey UI verification from source-token evidence
   to executable browser behavior evidence. Code commit `67ba7e1` makes
