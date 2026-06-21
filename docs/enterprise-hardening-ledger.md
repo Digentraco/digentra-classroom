@@ -207,8 +207,31 @@ context compaction.
 | M124 | Closed | Object authorization verification was still mostly source-token evidence | `verify:enterprise-object-auth` now runs 19 executable authorization behavior test files before it can pass, and database completion promotes that verifier to launch-blocking evidence as `database-completion-enterprise-object-auth`. The sweep covers assignment delivery, exports, invitations, SSO/session, organization-unit, RBAC, approval, template, roster, policy, incident, compliance, and repository authorization paths, so object authorization cannot regress behind source-token-only checks. |
 | M125 | Closed | Runtime E2E evidence could reference missing or tampered artifact files | `verify:enterprise-runtime-e2e-evidence:env` now reads every referenced runtime artifact under `work/`, verifies the manifest SHA-256 against the file bytes, and fails closed on missing or mismatched screenshot/video/trace/json-report artifacts. Database completion now runs the runtime E2E evidence contract as `database-completion-runtime-e2e-evidence-behavior-tests`, so production web/mobile runtime sign-off evidence cannot regress to path/hash metadata only. |
 | M126 | Closed | Live response redaction evidence approval could be a weak string-only sign-off | `verify:enterprise-live-response-redaction:env` now fails closed unless production redaction evidence has a `CHG-` review ticket, fresh `reviewedAt`, at least two reviewers, and explicit self-review prevention. The API boundary behavior suite in database completion already runs the live response redaction contract, so H4 production redaction evidence cannot regress to one-person or stale sign-off metadata. |
+| M127 | Closed | Enterprise AI provider defaults could drift from product/provider decisions | Text generation now defaults to Google Gemini `gemini-3.5-flash`, image generation defaults to OpenAI `gpt-image-2`, and fal.ai remains the video/audio fallback. `verify:enterprise-ai-provider-resilience`, `verify:enterprise-production-config`, API boundary tests, resource-generation tests, and migration `090_ai_provider_google_and_openai_image_defaults.sql` pin the provider/model defaults so AI routing cannot silently fall back to stale OpenAI-text/fal-image behavior. |
 
 ## Work Log
+
+- 2026-06-22: Routed enterprise AI generation through the selected provider
+  strategy. Commit `6bdf85e` adds the Google Gemini provider adapter, pins
+  `gemini-3.5-flash` as the default text model, adds OpenAI image generation
+  support with `OPENAI_IMAGE_MODEL=gpt-image-2`, keeps fal.ai as the video/audio
+  fallback, and adds migration
+  `090_ai_provider_google_and_openai_image_defaults.sql` for provider/model
+  governance. API schemas, shared web/mobile types, resource governance
+  metadata, Postgres AI safety hydration, production env contracts, generated
+  OpenAPI/API coverage artifacts, and the database-completion provider
+  resilience gate now include Google/OpenAI/fal routing. Verification: focused
+  RED tests first failed on missing Google adapter, stale OpenAI text default,
+  image submissions going through Responses, and API rejection of `google`; then
+  provider/API/resource tests passed 46/46. Full unit passed 361 files and 2190
+  tests. `npm run verify:enterprise-ai-provider-resilience`,
+  `npm run verify:enterprise-production-config`,
+  `npm run verify:enterprise-api-contract`, `npm run db:verify`,
+  `npm run typecheck`, `npm run lint`, `npm run audit`, `git diff --check`, and
+  full `npm run verify:enterprise-database-completion` passed 889/889 with
+  `database-completion-enterprise-ai-provider-resilience` and
+  `database-migration-sequence-complete` covering the new provider/migration
+  gates.
 
 - 2026-06-22: Hardened live response redaction approval evidence. Code commit
   `c435259` makes `verify:enterprise-live-response-redaction:env` reject weak

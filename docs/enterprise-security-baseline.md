@@ -1,6 +1,6 @@
 # Enterprise Delivery Ledger and Security Baseline
 
-Last reviewed: 2026-06-21.
+Last reviewed: 2026-06-22.
 
 This document is the living enterprise source of truth for Digentra Classroom.
 When a future Codex context starts cold, read this file after `git status` and
@@ -46,9 +46,10 @@ protocol before selecting the next enterprise slice:
 1. Database and data plane: PostgreSQL is the authoritative enterprise system of
    record; current work is hardening migrations, RLS, role separation, backup,
    restore, grant drift, and evidence.
-2. Backend and AI operations: Express APIs, OpenAI/fal.ai provider governance,
-   signed webhooks, budget/rate controls, auditability, and idempotent outbox
-   behavior must become production-grade.
+2. Backend and AI operations: Express APIs, Google Gemini text generation,
+   OpenAI image generation, fal.ai media/video fallback governance, signed
+   webhooks, budget/rate controls, auditability, and idempotent outbox behavior
+   must become production-grade.
 3. Web frontend: enterprise admin, teacher, launch, trust, AI operations, and
    governance surfaces must use dense operational UI patterns with reliable
    states, accessibility, and no hidden demo assumptions.
@@ -67,6 +68,7 @@ protocol before selecting the next enterprise slice:
 
 | Commit / slice | Area | Enterprise control added |
 | --- | --- | --- |
+| `6bdf85e` | Enterprise AI provider defaults | Text generation now defaults to Google Gemini `gemini-3.5-flash`, image generation routes through OpenAI image generation with `OPENAI_IMAGE_MODEL=gpt-image-2`, and fal.ai remains the video/audio media fallback. Added the Google Gemini adapter with credential fail-closed behavior, model-id validation, provider resilience, raw payload redaction, resource-generation callModel coverage, OpenAI image endpoint coverage, API boundary schema support for `google`, migration `090_ai_provider_google_and_openai_image_defaults.sql`, production config pins, and generated API contract updates. Focused RED tests failed before implementation, then provider/API/resource tests passed 46/46; full unit passed 361 files and 2190 tests; `verify:enterprise-ai-provider-resilience`, `verify:enterprise-production-config`, `verify:enterprise-api-contract`, `db:verify`, typecheck, lint, audit, and full `verify:enterprise-database-completion` passed 889/889 with `database-completion-enterprise-ai-provider-resilience` and `database-migration-sequence-complete` covering the new provider/migration gates. |
 | `c435259` | Live response redaction approval hardening | `verify:enterprise-live-response-redaction:env` now rejects weak production redaction evidence approval unless it has a `CHG-` ticket, reviewed-at timestamp within the evidence freshness window, at least two reviewers, and explicit self-review prevention. Focused TDD first failed because a manifest with a weak ticket, one reviewer, self-review allowed, and future/stale review timestamps passed; then it passed after approval hardening. The full live-response redaction contract passed 5/5, static verifier passed, typecheck/lint/audit/diff-check passed, and full `verify:enterprise-database-completion` passed 888/888 with `enterpriseLiveResponseRedactionEvidenceContract.test.ts` inside `database-completion-api-boundary-behavior-tests`. |
 | `506ee07` | Runtime E2E artifact integrity gate | Runtime E2E evidence env validation now reads every referenced screenshot/video/trace/json-report artifact and fails closed when an artifact is missing or its SHA-256 does not match the manifest. The evidence digest now includes artifact paths and digests, and `verify:enterprise-database-completion` runs `enterpriseRuntimeE2eEvidenceContract.test.ts` as `database-completion-runtime-e2e-evidence-behavior-tests`. Focused TDD first failed because missing artifacts were accepted, then passed after file/hash verification; full runtime E2E contract passed 7/7; completion-contract coverage passed; full `verify:enterprise-database-completion` passed 888/888 with no lingering completion/API processes; typecheck/lint/audit/diff-check passed. |
 | `266dd45` | Object authorization behavior completion gate | `verify:enterprise-object-auth` now executes 19 real cross-tenant/object-authorization behavior test files before it can pass, and `verify:enterprise-database-completion` now runs that verifier as `database-completion-enterprise-object-auth`. Focused TDD first failed because the verifier had no executable behavior run, then passed after the gate fix; the real verifier passed with 19 files and 326 behavior tests; an access-review time-determinism regression first failed and was fixed so invitation expiry uses the supplied review time; full `verify:enterprise-database-completion` passed 887/887 with no lingering completion/API/vitest processes; typecheck/lint/audit/diff-check passed. |

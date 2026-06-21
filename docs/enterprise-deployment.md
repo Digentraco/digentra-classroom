@@ -46,8 +46,8 @@ PostgreSQL as the authoritative system of record.
 - Do not move tenant state to D1/KV/R2 as a shortcut. Use Cloudflare storage only
   for edge/cache/object concerns after the Postgres source-of-truth path is
   preserved.
-- OpenAI and fal.ai credentials stay server-side. No secret belongs in an
-  `EXPO_PUBLIC_` variable or bundled frontend asset.
+- Google Gemini, OpenAI, and fal.ai credentials stay server-side. No secret
+  belongs in an `EXPO_PUBLIC_` variable or bundled frontend asset.
 - AI provider credential rotation must go through the secured
   `/api/enterprise/ai/provider-credentials` path with `rotateFromCredentialId`.
   The old credential is disabled in the same transaction and the new credential
@@ -222,9 +222,10 @@ policy exception rows are rejected before promotion.
   `tenant_outbox_smoke_%` rows even when tenant RLS is forced, and
   `outbox-smoke-tenant-hygiene-postgres` blocks promotion if the outbox
   dispatcher smoke leaves active test tenants behind.
-- OpenAI and fal.ai adapters must use the provider resilience policy:
-  `AI_PROVIDER_TIMEOUT_MS`, `AI_PROVIDER_CIRCUIT_FAILURE_THRESHOLD`,
-  `AI_PROVIDER_CIRCUIT_WINDOW_MS`, and `AI_PROVIDER_CIRCUIT_OPEN_MS`.
+- Google Gemini, OpenAI, and fal.ai adapters must use the provider resilience
+  policy: `AI_PROVIDER_TIMEOUT_MS`,
+  `AI_PROVIDER_CIRCUIT_FAILURE_THRESHOLD`, `AI_PROVIDER_CIRCUIT_WINDOW_MS`, and
+  `AI_PROVIDER_CIRCUIT_OPEN_MS`.
   Provider raw responses and repository failure messages are redacted before
   they are persisted in AI job metadata.
 - Automatic provider failover must be explicitly configured with
@@ -269,9 +270,13 @@ Production deployments must satisfy `.env.production.example`:
   `DATABASE_URL` must authenticate as `DB_RUNTIME_ROLE`,
   `DATABASE_MIGRATION_URL` as `DB_MIGRATION_ROLE`, `DATABASE_BACKUP_URL` as
   `DB_BACKUP_ROLE`, and `DATABASE_RESTORE_URL` as `DB_RESTORE_ROLE`
-- `OPENAI_API_KEY` and `FAL_KEY` supplied by the deployment secret manager
-- `AI_PROVIDER_ORDER=openai,fal`
-- `AI_DEFAULT_TEXT_PROVIDER=openai`
+- `GEMINI_API_KEY`, `OPENAI_API_KEY`, and `FAL_KEY` supplied by the deployment
+  secret manager
+- `GEMINI_TEXT_MODEL=gemini-3.5-flash`
+- `OPENAI_IMAGE_MODEL=gpt-image-2`
+- `AI_PROVIDER_ORDER=google,openai,fal`
+- `AI_DEFAULT_TEXT_PROVIDER=google`
+- `AI_DEFAULT_IMAGE_PROVIDER=openai`
 - `AI_DEFAULT_MEDIA_PROVIDER=fal`
 - `AI_PROVIDER_TIMEOUT_MS`, `AI_PROVIDER_CIRCUIT_FAILURE_THRESHOLD`,
   `AI_PROVIDER_CIRCUIT_WINDOW_MS`, and `AI_PROVIDER_CIRCUIT_OPEN_MS` are
@@ -469,10 +474,10 @@ Production deployments must satisfy `.env.production.example`:
   integration URL validator, AI job webhook submission, AI outbox webhook
   delivery, safe route error behavior, production env contract, and this
   deployment runbook.
-- `npm run verify:enterprise-ai-provider-resilience` checks OpenAI/fal.ai
-  timeout behavior, circuit-breaker policy, raw provider response redaction,
-  repository error redaction, production env contract, and this deployment
-  runbook.
+- `npm run verify:enterprise-ai-provider-resilience` checks Google Gemini,
+  OpenAI, and fal.ai timeout behavior, circuit-breaker policy, raw provider
+  response redaction, repository error redaction, production env contract, and
+  this deployment runbook.
 - `npm run verify:enterprise-ai-provider-observability` checks provider SLA
   observability, cost anomaly alerts, model policy rollback controls, shared
   web/mobile API contracts, production readiness wiring, and this deployment
