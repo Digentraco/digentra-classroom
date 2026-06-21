@@ -783,4 +783,36 @@ describe("enterprise launch work order mutation", () => {
     expect(dependencies.updateState).not.toHaveBeenCalled();
     expect(dependencies.createAuditLogEntry).not.toHaveBeenCalled();
   });
+
+  it("rejects no-op launch work order updates before state access or audit writes", async () => {
+    const stateRef = {
+      state: stateFile({
+        launchWorkOrders: [workOrder()]
+      })
+    };
+    const dependencies = workflowDependencies(stateRef);
+
+    for (const request of [
+      { id: "launch_work_order_unit" },
+      { id: "launch_work_order_unit", note: "Reviewed without changing state." },
+      { id: "launch_work_order_unit", ownerName: "Named but no owner id" }
+    ]) {
+      await expect(
+        runLaunchWorkOrderUpdateWorkflow({
+          actor: ownerActor,
+          dependencies,
+          request
+        })
+      ).rejects.toMatchObject({
+        message: expect.stringContaining(
+          "Launch work-order updates require status, priority, owner, or due date change."
+        ),
+        status: 400
+      });
+    }
+
+    expect(dependencies.loadState).not.toHaveBeenCalled();
+    expect(dependencies.updateState).not.toHaveBeenCalled();
+    expect(dependencies.createAuditLogEntry).not.toHaveBeenCalled();
+  });
 });

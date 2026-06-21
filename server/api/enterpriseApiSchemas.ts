@@ -751,8 +751,21 @@ export const updateLaunchWorkOrderSchema = enterpriseApiObject({
   priority: z.enum(["normal", "high", "urgent"]).optional(),
   ownerUserId: z.string().trim().min(1).max(120).optional(),
   ownerName: z.string().trim().min(1).max(120).optional(),
-  dueAt: z.string().datetime().optional(),
+  dueAt: z.string().trim().datetime({ offset: true }).optional(),
   note: z.string().trim().max(500).optional()
+}).superRefine((value, context) => {
+  if (
+    value.status === undefined &&
+    value.priority === undefined &&
+    value.ownerUserId === undefined &&
+    value.dueAt === undefined
+  ) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: "Launch work-order updates require status, priority, owner, or due date change.",
+      path: ["status"]
+    });
+  }
 });
 
 export const createEnterpriseIncidentSchema = enterpriseApiObject({

@@ -7,7 +7,8 @@ import {
   reviewTenantHealth,
   runLaunchSlaMonitor,
   updateEnterpriseIncident,
-  updateCustomerSuccessMilestone
+  updateCustomerSuccessMilestone,
+  updateLaunchWorkOrder
 } from "../enterprise/enterpriseRepository";
 import { EnterpriseRepositoryError } from "../enterprise/enterpriseErrors";
 import { getEnterpriseActorWithPermission } from "../enterprise/authorization";
@@ -235,6 +236,39 @@ describe("enterprise launch operations routes", () => {
       actor,
       snapshot
     );
+  });
+
+  it("rejects no-op launch work-order route updates before repository access", async () => {
+    const handler = createRegisteredPatchHandler("/api/enterprise/launch-work-orders/:id");
+    const request = createMockRequest(
+      {
+        note: "Reviewed without changing the work order."
+      },
+      { id: "launch_work_order_review_triage_001" }
+    );
+    const { json, response, status } = createMockResponse(request);
+
+    await handler(request, response);
+
+    const payload = json.mock.calls[0]?.[0] as {
+      errorInfo?: { code?: string; details?: { message?: string }[] };
+      success?: boolean;
+    };
+    expect(status).toHaveBeenCalledWith(400);
+    expect(payload).toMatchObject({
+      errorInfo: {
+        code: "validation_error",
+        details: expect.arrayContaining([
+          expect.objectContaining({
+            message: "Launch work-order updates require status, priority, owner, or due date change."
+          })
+        ])
+      },
+      success: false
+    });
+    expect(getEnterpriseSnapshot).not.toHaveBeenCalled();
+    expect(getEnterpriseActorWithPermission).not.toHaveBeenCalled();
+    expect(updateLaunchWorkOrder).not.toHaveBeenCalled();
   });
 
   it("redacts IdP webhook secret material from launch operations result snapshots", async () => {

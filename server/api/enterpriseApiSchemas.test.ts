@@ -7,6 +7,7 @@ import {
   runIdentityProviderDirectorySyncSchema,
   runRosterImportSchema,
   updateEnterpriseIncidentSchema,
+  updateLaunchWorkOrderSchema,
   updateRolePermissionsSchema,
   upsertSsoClaimMappingSchema
 } from "./enterpriseApiSchemas";
@@ -185,5 +186,33 @@ describe("enterprise API schema boundary contracts", () => {
         runbookStepStatus: "completed"
       }).success
     ).toBe(true);
+  });
+
+  it("rejects no-op launch work-order updates at the API boundary", () => {
+    expect(updateLaunchWorkOrderSchema.safeParse({}).success).toBe(false);
+    expect(
+      updateLaunchWorkOrderSchema.safeParse({
+        note: "Reviewed without changing the work order."
+      }).success
+    ).toBe(false);
+    expect(
+      updateLaunchWorkOrderSchema.safeParse({
+        ownerName: "Named but no user id"
+      }).success
+    ).toBe(false);
+    expect(
+      updateLaunchWorkOrderSchema.safeParse({
+        dueAt: " 2026-07-01T00:00:00.000Z ",
+        note: "Due date confirmed."
+      })
+    ).toEqual(
+      expect.objectContaining({
+        data: {
+          dueAt: "2026-07-01T00:00:00.000Z",
+          note: "Due date confirmed."
+        },
+        success: true
+      })
+    );
   });
 });

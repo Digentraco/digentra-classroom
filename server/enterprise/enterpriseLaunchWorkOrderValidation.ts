@@ -37,8 +37,18 @@ const optionalLaunchNoteSchema = safeLaunchWorkOrderTextSchema
 
 const isoTimestampSchema = z
   .string()
+  .trim()
   .datetime({ offset: true })
   .refine((value) => Number.isFinite(Date.parse(value)), "Launch work-order timestamp must be valid ISO.");
+
+function launchWorkOrderUpdateHasActionableChange(input: UpdateLaunchWorkOrderInput): boolean {
+  return (
+    input.status !== undefined ||
+    input.priority !== undefined ||
+    input.ownerUserId !== undefined ||
+    input.dueAt !== undefined
+  );
+}
 
 const districtLaunchUnitActionBoundarySchema = launchWorkOrderObject({
   organizationUnitId: safeLaunchWorkOrderIdSchema,
@@ -68,6 +78,14 @@ const updateLaunchWorkOrderBoundarySchema = launchWorkOrderObject({
   ownerName: safeLaunchWorkOrderTextSchema.max(160).optional().or(z.literal("")),
   dueAt: isoTimestampSchema.optional(),
   note: optionalLaunchNoteSchema
+}).superRefine((value, context) => {
+  if (!launchWorkOrderUpdateHasActionableChange(value)) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: "Launch work-order updates require status, priority, owner, or due date change.",
+      path: ["status"]
+    });
+  }
 });
 
 const reviewLaunchWorkOrderSlaBoundarySchema = launchWorkOrderObject({

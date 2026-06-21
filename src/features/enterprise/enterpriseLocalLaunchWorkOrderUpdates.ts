@@ -32,6 +32,17 @@ export function runLocalLaunchWorkOrderUpdate({
   now = new Date().toISOString(),
   createAuditLogEntry
 }: RunLocalLaunchWorkOrderUpdateInput): RunLocalLaunchWorkOrderUpdateResult {
+  if (
+    input.status === undefined &&
+    input.priority === undefined &&
+    input.ownerUserId === undefined &&
+    input.dueAt === undefined
+  ) {
+    throw new EnterpriseApiError(
+      "Launch work-order updates require status, priority, owner, or due date change."
+    );
+  }
+
   const workOrder = snapshot.launchWorkOrders.find((item) => item.id === input.id);
 
   if (!workOrder) {

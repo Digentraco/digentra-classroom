@@ -72,6 +72,28 @@ function policyWorkOrder(): LaunchWorkOrder {
 }
 
 describe("enterprise local launch work order updates", () => {
+  it("rejects no-op updates without creating local audit evidence", () => {
+    const createAuditLogEntry = () => {
+      throw new Error("No-op launch work-order updates must not create audit evidence.");
+    };
+
+    for (const input of [
+      { id: "launch_work_order_review_triage_001" },
+      { id: "launch_work_order_review_triage_001", note: "Reviewed without state change." },
+      { id: "launch_work_order_review_triage_001", ownerName: "Named but no owner id" }
+    ]) {
+      expect(() =>
+        runLocalLaunchWorkOrderUpdate({
+          input,
+          snapshot: snapshot(),
+          auditLog: [],
+          now,
+          createAuditLogEntry
+        })
+      ).toThrow("Launch work-order updates require status, priority, owner, or due date change.");
+    }
+  });
+
   it("escalates newly blocked work orders with notification and audit evidence", () => {
     const result = runLocalLaunchWorkOrderUpdate({
       input: {

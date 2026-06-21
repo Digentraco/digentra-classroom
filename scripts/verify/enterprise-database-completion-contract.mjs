@@ -14,6 +14,7 @@ const databaseCompletionBehaviorTestFiles = [
   "server/enterprise/enterpriseIdentityAccessValidation.test.ts",
   "server/enterprise/enterpriseIncidentValidation.test.ts",
   "server/enterprise/enterpriseLearningValidation.test.ts",
+  "server/enterprise/enterpriseLaunchWorkOrderValidation.test.ts",
   "server/enterprise/enterpriseOperationsValidation.test.ts",
   "server/enterprise/enterprisePolicyValidation.test.ts",
   "server/enterprise/enterpriseReportValidation.test.ts",
@@ -218,6 +219,7 @@ const requiredFiles = [
   "server/enterprise/enterpriseRenewalReadinessWorkflow.ts",
   "server/enterprise/enterpriseRenewalReadinessWorkflow.test.ts",
   "server/enterprise/enterpriseLaunchWorkOrderValidation.ts",
+  "server/enterprise/enterpriseLaunchWorkOrderValidation.test.ts",
   "server/enterprise/enterprisePolicyValidation.ts",
   "server/enterprise/enterprisePolicyValidation.test.ts",
   "server/enterprise/enterpriseCompliancePolicyMutation.ts",
@@ -4279,7 +4281,8 @@ const sourceContracts = [
           "Enterprise launch work-order SLA review input is invalid",
           "Enterprise launch SLA monitor input is invalid",
           "Launch work-order identifiers must be stable safe identifiers.",
-          "Launch work-order text cannot contain unsafe control characters."
+          "Launch work-order text cannot contain unsafe control characters.",
+          "Launch work-order updates require status, priority, owner, or due date change."
         ]
       }
     ]
@@ -8781,6 +8784,16 @@ async function main() {
     behaviorTestRun.testFiles.includes("server/enterprise/enterpriseLearningValidation.test.ts"),
     {
       requiredTestFile: "server/enterprise/enterpriseLearningValidation.test.ts",
+      testFiles: behaviorTestRun.testFiles
+    }
+  );
+  pushResult(
+    results,
+    "database-completion-launch-work-order-validation-helper-behavior-coverage",
+    "Database completion contract runs launch work-order validation helper tests as behavior evidence",
+    behaviorTestRun.testFiles.includes("server/enterprise/enterpriseLaunchWorkOrderValidation.test.ts"),
+    {
+      requiredTestFile: "server/enterprise/enterpriseLaunchWorkOrderValidation.test.ts",
       testFiles: behaviorTestRun.testFiles
     }
   );
