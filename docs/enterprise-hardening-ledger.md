@@ -6390,3 +6390,20 @@ context compaction.
   passed 848/848 and recorded `database-completion-web-ui-read-model-smoke-e2e`
   with exitCode 0; `npm run typecheck`, `npm run lint`, `npm audit
   --audit-level=high`, and `git diff --check` passed.
+
+- 2026-06-21: Extended database-completion executable behavior proof into the
+  web cross-workflow resilience sweep. Commit `fc649e1` adds
+  `database-completion-web-ui-cross-workflow-e2e` to `npm run
+  verify:enterprise-database-completion`, so completion now runs the responsive
+  assignment/data-governance browser checks plus keyboard/network recovery for
+  reports export and billing plan updates before the enterprise gate can pass.
+  The contract regression test pins the package-script runner and named report
+  check so cross-workflow evidence cannot regress to source-token presence.
+  Verification: the new regression expectation first failed on missing
+  `runPackageScript("test:e2e:enterprise-ui-cross-workflow")`, then passed 2/2
+  after the fix; `npm run test:e2e:enterprise-ui-cross-workflow` passed with
+  `ok=true`, 4 browser scenarios, and zero unexpected error lines; `npm run
+  verify:enterprise-database-completion` passed 849/849 and recorded
+  `database-completion-web-ui-cross-workflow-e2e` with exitCode 0; `npm run
+  typecheck`, `npm run lint`, `npm audit --audit-level=high`, and `git diff
+  --check` passed.
