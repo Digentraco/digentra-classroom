@@ -23,6 +23,7 @@ const databaseCompletionBehaviorTestFiles = [
   "server/enterprise/enterpriseReportValidation.test.ts",
   "server/enterprise/enterpriseRepositoryIdentityAccess.test.ts",
   "server/enterprise/enterpriseRbacValidation.test.ts",
+  "server/db/databaseCredentialIsolationEvidenceContract.test.ts",
   "server/enterprise/enterpriseSessionAuthority.test.ts",
   "server/enterprise/enterpriseSessionAuthorityEvidenceBuilder.test.ts",
   "server/enterprise/enterpriseSsoValidation.test.ts",
@@ -78,6 +79,7 @@ const routeSecretRedactionBehaviorTestFiles = [
 ];
 const databaseOperationsEvidenceBehaviorTestFiles = [
   "server/db/databasePromotionEvidence.test.ts",
+  "server/db/databaseCredentialIsolationEvidenceContract.test.ts",
   "server/db/enterpriseProductionReadinessReport.test.ts",
   "server/db/logicalBackupSafety.test.ts",
   "server/db/logicalRestoreDrillSafety.test.ts",
@@ -289,10 +291,12 @@ const requiredFiles = [
   "scripts/db/run-logical-restore-drill.mjs",
   "scripts/db/archiveDatabaseOperationsEvidence.ts",
   "scripts/db/archiveAiOperationsEvidence.ts",
+  "scripts/db/buildDatabaseCredentialIsolationEvidence.ts",
   "scripts/db/enterpriseEvidenceTenant.ts",
   "scripts/db/backfillOperationalRecordPayloadDigests.ts",
   "scripts/db/pruneApiIdempotencyKeys.ts",
   "scripts/verify/enterprise-database-promotion-evidence-contract.mjs",
+  "scripts/verify/enterprise-database-credential-isolation-evidence-contract.mjs",
   "scripts/verify/enterprise-route-auth-coverage.mjs",
   "scripts/verify/enterprise-web-session-cookie-contract.mjs",
   "scripts/verify/enterprise-http-security-headers-contract.mjs",
@@ -324,6 +328,7 @@ const sourceContracts = [
           "\"db:restore-drill\": \"node scripts/db/run-logical-restore-drill.mjs --create-backup\"",
           "\"db:archive-ops-evidence\": \"tsx scripts/db/archiveDatabaseOperationsEvidence.ts\"",
           "\"db:archive-ai-ops-evidence\": \"tsx scripts/db/archiveAiOperationsEvidence.ts\"",
+          "\"db:credential-isolation-live-evidence\": \"tsx scripts/db/buildDatabaseCredentialIsolationEvidence.ts\"",
           "\"db:backfill-operational-record-payload-digests\": \"tsx scripts/db/backfillOperationalRecordPayloadDigests.ts\"",
           "\"db:prune-idempotency\": \"tsx scripts/db/pruneApiIdempotencyKeys.ts\""
         ]
@@ -333,6 +338,8 @@ const sourceContracts = [
         tokens: [
           "\"verify:enterprise-database-completion\": \"node scripts/verify/enterprise-database-completion-contract.mjs\"",
           "\"verify:enterprise-database-promotion-evidence\": \"node scripts/verify/enterprise-database-promotion-evidence-contract.mjs\"",
+          "\"verify:enterprise-database-credential-isolation-live-evidence\": \"node scripts/verify/enterprise-database-credential-isolation-evidence-contract.mjs\"",
+          "\"verify:enterprise-database-credential-isolation-live-evidence:env\": \"node scripts/verify/enterprise-database-credential-isolation-evidence-contract.mjs --current-env\"",
           "\"verify:enterprise-db\": \"npm run db:verify && npm run verify:enterprise-database-completion\"",
           "\"verify:enterprise:postgres\": \"ENTERPRISE_STATE_BACKEND=file npm run test:unit && ENTERPRISE_STATE_BACKEND=file npm run smoke:enterprise && ENTERPRISE_STATE_BACKEND=postgres node scripts/verify/enterprise-production-readiness.mjs --include-postgres\""
         ]
@@ -8948,6 +8955,18 @@ async function main() {
     ),
     {
       requiredTestFile: "server/enterprise/enterpriseSessionAuthorityEvidenceBuilder.test.ts",
+      testFiles: behaviorTestRun.testFiles
+    }
+  );
+  pushResult(
+    results,
+    "database-completion-database-credential-isolation-live-evidence-behavior-coverage",
+    "Database completion contract runs PostgreSQL database credential isolation live-evidence builder tests as behavior evidence",
+    behaviorTestRun.testFiles.includes(
+      "server/db/databaseCredentialIsolationEvidenceContract.test.ts"
+    ),
+    {
+      requiredTestFile: "server/db/databaseCredentialIsolationEvidenceContract.test.ts",
       testFiles: behaviorTestRun.testFiles
     }
   );

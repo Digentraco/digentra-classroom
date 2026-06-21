@@ -328,6 +328,17 @@ Production deployments must satisfy `.env.production.example`:
   must prove `enterprise_sessions` token-hash authority, external-key authority,
   same-tenant user joins, deleted-user fail-closed behavior, forced RLS, and zero
   drift counts; raw session tokens, token hashes, user emails, or session ids are never written.
+- Before production database credential cutover, set
+  `REQUIRE_ENTERPRISE_DB_CREDENTIAL_ISOLATION_EVIDENCE=true` and point
+  `ENTERPRISE_DB_CREDENTIAL_ISOLATION_EVIDENCE_PATH` at a reviewed
+  `work/enterprise-database-credential-isolation-evidence.json` manifest using
+  schema `digentra-postgres-credential-isolation-evidence-v1`, then run
+  `npm run verify:enterprise-database-credential-isolation-live-evidence:env`.
+  The manifest must prove runtime, migration, backup, restore, and role-drill credentials are distinct, managed URL usernames bind to the expected `DB_*`
+  roles, managed roles cannot bypass RLS or inherit privileges, the owner role
+  is non-login, the migration role has owner membership, and the backup role has
+  SELECT-only table grants plus full-export RLS policy coverage. Raw database
+  URLs, passwords, tokens, secrets, and reviewer emails are never written.
 - Before production response-redaction sign-off, set
   `REQUIRE_ENTERPRISE_LIVE_RESPONSE_REDACTION_EVIDENCE=true` and point
   `ENTERPRISE_LIVE_RESPONSE_REDACTION_EVIDENCE_PATH` at a reviewed

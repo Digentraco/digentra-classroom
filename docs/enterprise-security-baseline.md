@@ -568,6 +568,12 @@ These commands are the current enterprise release gates:
   PostgreSQL session authority live evidence must prove token-hash runtime auth,
   external-key authority, same-tenant joins, deleted-user fail-closed behavior,
   forced RLS, and zero drift without storing raw session material.
+- `npm run verify:enterprise-database-credential-isolation-live-evidence`
+- `npm run verify:enterprise-database-credential-isolation-live-evidence:env`
+  against the actual PostgreSQL role-drill credential before production
+  database credential cutover. PostgreSQL database credential isolation live evidence must prove runtime, migration, backup, restore, and role-drill
+  credentials are distinct, backup has SELECT-only grants plus full-export RLS
+  policy coverage, and no raw database URLs or secrets enter the evidence file.
 - `npm run verify:enterprise-live-response-redaction`
 - `npm run verify:enterprise-live-response-redaction:env` against the actual
   production response review evidence before response-redaction sign-off

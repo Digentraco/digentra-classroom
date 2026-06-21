@@ -14,6 +14,20 @@ describe("enterprise database completion contract", () => {
     expect(source).toContain("\"test:e2e:enterprise-ui\"");
   });
 
+  it("runs database credential isolation live evidence as executable completion evidence", () => {
+    const source = readFileSync(
+      new URL("../../scripts/verify/enterprise-database-completion-contract.mjs", import.meta.url),
+      "utf8"
+    );
+
+    expect(source).toContain("server/db/databaseCredentialIsolationEvidenceContract.test.ts");
+    expect(source).toContain(
+      "\"database-completion-database-credential-isolation-live-evidence-behavior-coverage\""
+    );
+    expect(source).toContain("verify:enterprise-database-credential-isolation-live-evidence");
+    expect(source).toContain("verify:enterprise-database-credential-isolation-live-evidence:env");
+  });
+
   it("runs the web UI cross-workflow recovery smoke as executable completion evidence", () => {
     const source = readFileSync(
       new URL("../../scripts/verify/enterprise-database-completion-contract.mjs", import.meta.url),

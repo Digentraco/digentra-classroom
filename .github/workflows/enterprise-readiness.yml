@@ -465,11 +465,66 @@ jobs:
             work/enterprise-session-authority-live-evidence-report.json
           if-no-files-found: warn
 
+  database-credential-isolation-live-evidence:
+    name: PostgreSQL database credential isolation live evidence
+    if: github.event_name == 'workflow_dispatch' && inputs.confirm_cloudflare_production == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: cloudflare-production
+    permissions:
+      contents: read
+    env:
+      DATABASE_URL: ${{ secrets.PRODUCTION_DATABASE_URL }}
+      DATABASE_BACKUP_URL: ${{ secrets.PRODUCTION_DATABASE_BACKUP_URL }}
+      DATABASE_MIGRATION_URL: ${{ secrets.PRODUCTION_DATABASE_MIGRATION_URL }}
+      DATABASE_RESTORE_URL: ${{ secrets.PRODUCTION_DATABASE_RESTORE_URL }}
+      DATABASE_ROLE_DRILL_URL: ${{ secrets.PRODUCTION_DATABASE_ROLE_DRILL_URL }}
+      DB_BACKUP_ROLE: ${{ vars.PRODUCTION_DB_BACKUP_ROLE || 'digentra_backup' }}
+      DB_MIGRATION_ROLE: ${{ vars.PRODUCTION_DB_MIGRATION_ROLE || 'digentra_migrator' }}
+      DB_OWNER_ROLE: ${{ vars.PRODUCTION_DB_OWNER_ROLE || 'digentra_owner' }}
+      DB_RESTORE_ROLE: ${{ vars.PRODUCTION_DB_RESTORE_ROLE || 'digentra_restore' }}
+      DB_RUNTIME_ROLE: ${{ vars.PRODUCTION_DB_RUNTIME_ROLE || 'digentra_app' }}
+      DEPLOYMENT_TARGET: cloudflare-production
+      ENTERPRISE_DB_CREDENTIAL_ISOLATION_EVIDENCE_PATH: work/enterprise-database-credential-isolation-evidence.json
+      ENTERPRISE_DB_CREDENTIAL_ISOLATION_REVIEWED_BY: ${{ github.triggering_actor }}
+      ENTERPRISE_DB_CREDENTIAL_ISOLATION_REVIEW_TICKET: ${{ inputs.change_ticket }}
+      REQUIRE_ENTERPRISE_DB_CREDENTIAL_ISOLATION_EVIDENCE: "true"
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build PostgreSQL database credential isolation live evidence
+        run: npm run db:credential-isolation-live-evidence
+
+      - name: Verify PostgreSQL database credential isolation live evidence
+        run: npm run verify:enterprise-database-credential-isolation-live-evidence:env
+
+      - name: Upload PostgreSQL database credential isolation live evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: enterprise-database-credential-isolation-live-evidence
+          path: |
+            work/enterprise-database-credential-isolation-evidence.json
+            work/enterprise-database-credential-isolation-evidence-report.json
+          if-no-files-found: warn
+
   cloudflare-protected-deployment:
     name: Cloudflare protected production deployment evidence
     if: github.event_name == 'workflow_dispatch' && inputs.confirm_cloudflare_production == 'true'
     needs:
       - session-authority-live-evidence
+      - database-credential-isolation-live-evidence
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment: cloudflare-production

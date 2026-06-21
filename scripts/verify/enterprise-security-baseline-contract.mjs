@@ -44,6 +44,8 @@ const docRequiredTokens = [
   "npm run verify:enterprise-sso-live-evidence:env",
   "npm run verify:enterprise-session-authority-live-evidence",
   "npm run verify:enterprise-session-authority-live-evidence:env",
+  "npm run verify:enterprise-database-credential-isolation-live-evidence",
+  "npm run verify:enterprise-database-credential-isolation-live-evidence:env",
   "npm run verify:enterprise-live-response-redaction",
   "npm run verify:enterprise-live-response-redaction:env",
   "npm run verify:enterprise-runtime-e2e-evidence",
@@ -118,6 +120,7 @@ const docRequiredTokens = [
   "Database promotion evidence gate",
   "database promotion evidence packet",
   "Database runtime readiness",
+  "PostgreSQL database credential isolation live evidence",
   "Database readiness response redaction",
   "Enterprise smoke evidence gate",
   "Backend and AI operations",
@@ -265,6 +268,14 @@ const packageRequiredScripts = new Map([
   [
     "verify:enterprise-session-authority-live-evidence:env",
     "node scripts/verify/enterprise-session-authority-live-evidence-contract.mjs --current-env"
+  ],
+  [
+    "verify:enterprise-database-credential-isolation-live-evidence",
+    "node scripts/verify/enterprise-database-credential-isolation-evidence-contract.mjs"
+  ],
+  [
+    "verify:enterprise-database-credential-isolation-live-evidence:env",
+    "node scripts/verify/enterprise-database-credential-isolation-evidence-contract.mjs --current-env"
   ],
   [
     "verify:enterprise-live-response-redaction",
@@ -697,6 +708,21 @@ async function main() {
         readiness.includes("verify:enterprise-session-authority-live-evidence:env") &&
         readiness.includes("enterprise-session-authority-live-evidence") &&
         readiness.includes("enterprise-session-authority-live-evidence-env")
+    ),
+    {
+      path: readinessPath
+    }
+  );
+
+  pushResult(
+    results,
+    "production-readiness-requires-database-credential-isolation-live-evidence",
+    "Production readiness gate runs static and current-env PostgreSQL database credential isolation evidence contracts",
+    Boolean(
+      readiness?.includes("verify:enterprise-database-credential-isolation-live-evidence") &&
+        readiness.includes("verify:enterprise-database-credential-isolation-live-evidence:env") &&
+        readiness.includes("enterprise-database-credential-isolation-live-evidence") &&
+        readiness.includes("enterprise-database-credential-isolation-live-evidence-env")
     ),
     {
       path: readinessPath

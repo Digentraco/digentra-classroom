@@ -257,6 +257,12 @@ const baseChecks = [
     title: "Enterprise PostgreSQL session authority live evidence contract"
   },
   {
+    command: ["run", "verify:enterprise-database-credential-isolation-live-evidence"],
+    name: "enterprise-database-credential-isolation-live-evidence",
+    required: true,
+    title: "Enterprise PostgreSQL database credential isolation live evidence contract"
+  },
+  {
     command: ["run", "verify:enterprise-live-response-redaction"],
     name: "enterprise-live-response-redaction",
     required: true,
@@ -356,6 +362,13 @@ const sessionAuthorityLiveEvidenceEnvCheck = {
   name: "enterprise-session-authority-live-evidence-env",
   required: true,
   title: "Enterprise current-environment PostgreSQL session authority evidence"
+};
+
+const databaseCredentialIsolationEvidenceEnvCheck = {
+  command: ["run", "verify:enterprise-database-credential-isolation-live-evidence:env"],
+  name: "enterprise-database-credential-isolation-live-evidence-env",
+  required: true,
+  title: "Enterprise current-environment PostgreSQL database credential isolation evidence"
 };
 
 const liveResponseRedactionEvidenceEnvCheck = {
@@ -542,6 +555,18 @@ export function shouldRequireSessionAuthorityLiveEvidenceEnvCheck(env = process.
   );
 }
 
+export function shouldRequireDatabaseCredentialIsolationEvidenceEnvCheck(env = process.env) {
+  return (
+    envFlagEnabled(env.REQUIRE_ENTERPRISE_DB_CREDENTIAL_ISOLATION_EVIDENCE) ||
+    env.APP_ENV?.trim().toLowerCase() === "production" ||
+    env.NODE_ENV?.trim().toLowerCase() === "production" ||
+    env.CLOUDFLARE_ENV?.trim().toLowerCase() === "production" ||
+    ["production", "cloudflare-production"].includes(
+      env.DEPLOYMENT_TARGET?.trim().toLowerCase() ?? ""
+    )
+  );
+}
+
 export function shouldRequireLiveResponseRedactionEvidenceEnvCheck(env = process.env) {
   return (
     envFlagEnabled(env.REQUIRE_ENTERPRISE_LIVE_RESPONSE_REDACTION_EVIDENCE) ||
@@ -589,6 +614,9 @@ export function buildProductionReadinessChecks(env = process.env) {
     ...(shouldRequireSsoLiveEvidenceEnvCheck(env) ? [ssoLiveEvidenceEnvCheck] : []),
     ...(shouldRequireSessionAuthorityLiveEvidenceEnvCheck(env)
       ? [sessionAuthorityLiveEvidenceEnvCheck]
+      : []),
+    ...(shouldRequireDatabaseCredentialIsolationEvidenceEnvCheck(env)
+      ? [databaseCredentialIsolationEvidenceEnvCheck]
       : []),
     ...(shouldRequireLiveResponseRedactionEvidenceEnvCheck(env)
       ? [liveResponseRedactionEvidenceEnvCheck]
