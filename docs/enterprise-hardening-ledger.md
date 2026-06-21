@@ -6522,3 +6522,33 @@ context compaction.
   result ids at exitCode 0. `npm run typecheck`, `npm run lint`, `npm run
   audit`, `npm run verify:enterprise-security-baseline`,
   `npm run verify:enterprise-continuity-ledger`, and `git diff --check` passed.
+
+- 2026-06-21: Hardened production-readiness evidence gates across signed
+  artifacts, local PostgreSQL completion, and policy-decision route actors.
+  Commit `82fe7d7` adds a signed-artifact invariant that the
+  `gh attestation verify` command must redirect to the exact
+  `attestation.verificationResultPath` pinned in the manifest, preventing a
+  valid-looking verifier result file from being disconnected from the command
+  that allegedly produced it. The same commit fixes
+  `scripts/dev/run-with-local-postgres-env.mjs` so non-empty runtime environment
+  values can intentionally override `.env` while blank static-readiness values
+  cannot erase required local PostgreSQL URLs. It also projects route-enriched
+  `EnterpriseActor` objects to canonical `PolicyDecisionActor` fields before
+  strict policy validation, so API auth metadata such as email, session,
+  role-override, IP address, and user-agent cannot leak into policy decisions or
+  make smoke routes fail with 400. Verification: signed-artifact verifier-output
+  path binding first failed because a command redirecting to an unreviewed JSON
+  path was accepted, then passed; local Postgres env wrapper first failed because
+  non-empty runtime overrides were ignored, then passed; policy actor projection
+  first failed on unrecognized route metadata keys, then passed. Focused suites
+  passed 20/20 across `localPostgresEnvWrapper`,
+  `enterpriseSignedArtifactsContract`, and `enterprisePolicyDecision`; the eight
+  formerly failing smoke scripts passed individually, full `npm run
+  smoke:enterprise` passed 45/45, `npm run verify:enterprise-database-completion`
+  passed 856/856, and `node scripts/verify/enterprise-production-readiness.mjs`
+  exited 0 with `enterprise-smoke`, `typecheck`, `enterprise-db`, and
+  `enterprise-signed-artifacts` all passed. The only non-passed readiness items
+  were non-required local skips for registry-available audit mode and live
+  PostgreSQL database promotion evidence. `npm run lint`, `npm run audit`,
+  `npm run verify:enterprise-security-baseline`,
+  `npm run verify:enterprise-continuity-ledger`, and `git diff --check` passed.
