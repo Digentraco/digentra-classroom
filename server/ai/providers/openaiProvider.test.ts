@@ -11,10 +11,19 @@ type MockOpenAiResponse = {
   [key: string]: unknown;
 };
 
+type MockOpenAiImageResponse = {
+  data?: {
+    b64_json?: string;
+    revised_prompt?: string;
+    url?: string;
+  }[];
+  id?: string;
+};
+
 function createMockClient() {
   return {
     images: {
-      generate: vi.fn(async () => ({
+      generate: vi.fn(async (): Promise<MockOpenAiImageResponse> => ({
         data: [
           {
             revised_prompt: "Create an accessible classroom illustration.",
@@ -44,6 +53,46 @@ function createMockClient() {
 }
 
 describe("OpenAI provider adapter", () => {
+  it("does not persist inline image base64 from GPT Image responses into job output metadata", async () => {
+    const client = createMockClient();
+    const inlineImageBytes = Buffer.from("raw generated classroom image bytes").toString("base64");
+    client.images.generate.mockResolvedValueOnce({
+      data: [
+        {
+          b64_json: inlineImageBytes,
+          revised_prompt: "Create an accessible classroom illustration."
+        }
+      ],
+      id: "img_b64_123"
+    });
+    const adapter = createOpenAiProviderAdapter({ client });
+
+    const submission = await adapter.submit({
+      input: {
+        prompt: "Create an accessible classroom illustration.",
+        size: "1024x1024"
+      },
+      modality: "image",
+      modelId: "gpt-image-2"
+    });
+    const serialized = JSON.stringify(submission);
+
+    expect(serialized).not.toContain(inlineImageBytes);
+    expect(submission.result?.data).toEqual({
+      assets: [
+        {
+          inlineImage: {
+            redacted: true,
+            sha256: "sha256:10412cea1b576d9617b4bfb7a9d1f2b559926cd5ebef4b9159df27a509edadcb",
+            storageRequired: true
+          },
+          revisedPrompt: "Create an accessible classroom illustration."
+        }
+      ],
+      responseId: "img_b64_123"
+    });
+  });
+
   it("submits image work through the OpenAI image endpoint with the configured GPT Image model", async () => {
     const client = createMockClient();
     const adapter = createOpenAiProviderAdapter({ client });

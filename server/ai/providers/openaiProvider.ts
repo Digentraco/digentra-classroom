@@ -132,6 +132,16 @@ function imageResponseId(response: OpenAiImageResponse): string {
     .slice(0, 24)}`;
 }
 
+function inlineImageMetadata(base64Image: string): Record<string, unknown> {
+  return {
+    redacted: true,
+    sha256: `sha256:${createHash("sha256")
+      .update(Buffer.from(base64Image, "base64"))
+      .digest("hex")}`,
+    storageRequired: true
+  };
+}
+
 function toResult(response: OpenAiResponse): AiProviderResult {
   return {
     data: {
@@ -150,11 +160,23 @@ function toImageResult(response: OpenAiImageResponse): AiProviderResult {
 
   return {
     data: {
-      assets: (response.data ?? []).map((asset) => ({
-        b64Json: asset.b64_json,
-        revisedPrompt: asset.revised_prompt,
-        url: asset.url
-      })),
+      assets: (response.data ?? []).map((asset) => {
+        const outputAsset: Record<string, unknown> = {};
+
+        if (typeof asset.b64_json === "string" && asset.b64_json.trim()) {
+          outputAsset.inlineImage = inlineImageMetadata(asset.b64_json.trim());
+        }
+
+        if (typeof asset.revised_prompt === "string" && asset.revised_prompt.trim()) {
+          outputAsset.revisedPrompt = asset.revised_prompt;
+        }
+
+        if (typeof asset.url === "string" && asset.url.trim()) {
+          outputAsset.url = asset.url;
+        }
+
+        return outputAsset;
+      }),
       responseId
     },
     externalRequestId: responseId,

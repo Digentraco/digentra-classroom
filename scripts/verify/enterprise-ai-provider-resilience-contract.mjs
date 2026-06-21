@@ -167,6 +167,8 @@ const sourceContracts = [
       {
         name: "openai-redaction-unit-test",
         tokens: [
+          "does not persist inline image base64 from GPT Image responses into job output metadata",
+          "storageRequired: true",
           "redacts raw OpenAI response payload before returning provider metadata",
           "api_key=[redacted]",
           "output_text: \"[redacted]\""
