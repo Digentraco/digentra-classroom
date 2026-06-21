@@ -204,8 +204,30 @@ context compaction.
 | M121 | Closed | Signed artifact verifier could stitch trusted timestamp source and valid timestamp value across entries | Signed deployment artifact validation now fails closed unless a single verifier entry carries both a trusted Sigstore/Rekor/transparency source and a parseable non-future timestamp. Focused red-green coverage pins the split-entry bypass, and `verify:enterprise-database-completion` now reports `database-completion-signed-artifact-timestamp-entry-behavior` as a separate release-security gate. |
 | M122 | Closed | Cloudflare live edge evidence could observe an off-target HTTPS host | Cloudflare live edge evidence now binds `environment.routeHost` to `environment.zoneName`, requires `environment.routePattern` to target that route host, and rejects `edgeResponse.url` observations whose host does not equal the production route host. Focused red-green coverage pins the off-target host bypass, and `verify:enterprise-database-completion` reports `database-completion-cloudflare-live-edge-route-binding-behavior`. |
 | M123 | Closed | Cloudflare live edge evidence could observe a path outside the declared route pattern | Cloudflare live edge evidence now requires `edgeResponse.url` to be covered by the declared production `environment.routePattern`, not only to share its host. Focused red-green coverage pins same-host/out-of-route observations, and `verify:enterprise-database-completion` reports `database-completion-cloudflare-live-edge-route-pattern-behavior`. |
+| M124 | Closed | Object authorization verification was still mostly source-token evidence | `verify:enterprise-object-auth` now runs 19 executable authorization behavior test files before it can pass, and database completion promotes that verifier to launch-blocking evidence as `database-completion-enterprise-object-auth`. The sweep covers assignment delivery, exports, invitations, SSO/session, organization-unit, RBAC, approval, template, roster, policy, incident, compliance, and repository authorization paths, so object authorization cannot regress behind source-token-only checks. |
 
 ## Work Log
+
+- 2026-06-22: Promoted enterprise object authorization from source-token
+  evidence to executable behavior evidence. Code commit `266dd45` makes
+  `verify:enterprise-object-auth` run 19 real behavior test files before the
+  verifier can pass, and wires `verify:enterprise-database-completion` to run
+  it as `database-completion-enterprise-object-auth`. Focused TDD first failed
+  because the object authorization verifier had no behavior-test run, then
+  passed after the injectable behavior runner and report result were added. The
+  first real verifier run exposed an access-review time-determinism bug: pending
+  invitation expiry still used wall-clock `Date.now()` instead of the supplied
+  review time. A focused regression failed on that bug, then passed after
+  `buildAccessReviewFindings` used `nowMs` consistently. Verification: the
+  object-authorization contract test passed 1/1; the access-review suite passed
+  27/27; `npm run verify:enterprise-object-auth` passed with 55/55 verifier
+  results and 19 behavior files / 326 tests; the database-completion focused
+  contract first failed until the object-auth verifier was wired in, then
+  passed; `npm run typecheck`, `npm run lint`, and `npm run audit` passed; full
+  `npm run verify:enterprise-database-completion` passed 887/887 with
+  `database-completion-enterprise-object-auth` exitCode 0; a post-run process
+  check found no lingering completion/API/vitest processes; and `git diff --check`
+  passed.
 
 - 2026-06-22: Closed Cloudflare live edge route-pattern binding drift. Code
   commit `1e3d03b` adds wildcard route-pattern coverage to
