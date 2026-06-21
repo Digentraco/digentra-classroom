@@ -174,8 +174,33 @@ context compaction.
 | M91 | Closed | Sigstore/GitHub verifier output could satisfy timestamp proof with an unrelated timestamp source | Parsed attestation verification output now requires timestamp proof to come from a trusted Sigstore/Rekor/transparency-log source in the same verifier timestamp evidence that carries a valid non-future timestamp. Focused negative coverage proves a valid timestamp from `internal-build-log` fails closed with `signed_artifact_attestation_verification_timestamp_source_untrusted`, and `database-completion-release-security-behavior-tests` keeps the trusted-source requirement executable in the main completion report. |
 | M92 | Closed | Sigstore/GitHub verifier certificates could satisfy repository or workflow proof from arbitrary certificate metadata | Parsed attestation verification certificates now accept repository and signer-workflow proof only from trusted certificate claim fields with direct string or string-array exact values. Focused negative coverage proves expected repository/workflow strings in unrelated metadata or nested claim objects fail closed with certificate repository/workflow mismatch violations, and `database-completion-release-security-behavior-tests` keeps the trusted-claim requirement executable in the main completion report. |
 | M93 | Closed | AI provider resilience completion evidence could remain source-token only | `verify:enterprise-ai-provider-resilience` now executes the real OpenAI/fal.ai provider behavior suite covering timeout, circuit breaker, adapter response redaction, and AI job repository error redaction before the verifier can pass. `verify:enterprise-database-completion` now runs that verifier as `database-completion-enterprise-ai-provider-resilience`, so backend/API AI provider resilience cannot regress behind source-token checks. |
+| M94 | Closed | AI provider observability completion evidence could remain source-token only | `verify:enterprise-ai-provider-observability` now executes the real provider observability and route behavior suite covering SLA breach status, cost anomaly detection, tenant/security-scope route isolation, and model rollback/recovery evidence before the verifier can pass. `verify:enterprise-database-completion` now runs that verifier as `database-completion-enterprise-ai-provider-observability`, so backend/API AI provider observability cannot regress behind source-token checks. |
 
 ## Work Log
+
+- 2026-06-21: Promoted AI provider observability verification from
+  source-token evidence to executable behavior evidence. Code commit `7c3b5ff`
+  makes `verify:enterprise-ai-provider-observability` run
+  `server/ai/aiProviderObservability.test.ts` and
+  `server/api/enterpriseAiRoutes.test.ts`, then records the run as
+  `ai-provider-observability-behavior-tests` in
+  `work/enterprise-ai-provider-observability-report.json`. The database
+  completion contract now executes that verifier as
+  `database-completion-enterprise-ai-provider-observability`, so provider SLA
+  breach tracking, cost anomaly detection, route tenant/security-scope
+  isolation, and model rollback evidence must actually pass before the
+  enterprise completion report can pass. Verification: focused contract tests
+  first failed because the verifier and completion gate only exposed
+  source/token wiring; after the behavior gate fix, `npm exec -- vitest run
+  server/db/enterpriseDatabaseCompletionContract.test.ts -t "AI provider
+  observability" --reporter=verbose` passed 2/2; the full
+  `server/db/enterpriseDatabaseCompletionContract.test.ts` suite passed 11/11;
+  `npm run verify:enterprise-ai-provider-observability` passed 24/24 and
+  recorded 2 provider behavior files with 17 tests; `npm run
+  verify:enterprise-database-completion` passed 858/858 and recorded
+  `database-completion-enterprise-ai-provider-observability` with exit code 0;
+  `npm run typecheck`; `npm run lint`; `npm run audit` found 0
+  vulnerabilities; and `git diff --check` passed.
 
 - 2026-06-21: Promoted AI provider resilience verification from source-token
   evidence to executable behavior evidence. Code commit `abeb867` makes
