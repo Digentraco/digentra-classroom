@@ -175,8 +175,35 @@ context compaction.
 | M92 | Closed | Sigstore/GitHub verifier certificates could satisfy repository or workflow proof from arbitrary certificate metadata | Parsed attestation verification certificates now accept repository and signer-workflow proof only from trusted certificate claim fields with direct string or string-array exact values. Focused negative coverage proves expected repository/workflow strings in unrelated metadata or nested claim objects fail closed with certificate repository/workflow mismatch violations, and `database-completion-release-security-behavior-tests` keeps the trusted-claim requirement executable in the main completion report. |
 | M93 | Closed | AI provider resilience completion evidence could remain source-token only | `verify:enterprise-ai-provider-resilience` now executes the real OpenAI/fal.ai provider behavior suite covering timeout, circuit breaker, adapter response redaction, and AI job repository error redaction before the verifier can pass. `verify:enterprise-database-completion` now runs that verifier as `database-completion-enterprise-ai-provider-resilience`, so backend/API AI provider resilience cannot regress behind source-token checks. |
 | M94 | Closed | AI provider observability completion evidence could remain source-token only | `verify:enterprise-ai-provider-observability` now executes the real provider observability and route behavior suite covering SLA breach status, cost anomaly detection, tenant/security-scope route isolation, and model rollback/recovery evidence before the verifier can pass. `verify:enterprise-database-completion` now runs that verifier as `database-completion-enterprise-ai-provider-observability`, so backend/API AI provider observability cannot regress behind source-token checks. |
+| M95 | Closed | AI eval failover completion evidence could remain source-token only | `verify:enterprise-ai-eval-failover` now executes the real AI evaluation regression, AI job provider failover, AI route evidence, and incident runbook behavior suite before the verifier can pass. `verify:enterprise-database-completion` now runs that verifier as `database-completion-enterprise-ai-eval-failover`, so backend/API AI evaluation and provider failover controls cannot regress behind source-token checks. |
 
 ## Work Log
+
+- 2026-06-21: Promoted AI eval failover verification from source-token
+  evidence to executable behavior evidence. Code commit `07f9bd9` makes
+  `verify:enterprise-ai-eval-failover` run
+  `server/ai/aiEvaluationRegression.test.ts`,
+  `server/ai/aiJobPipeline.test.ts`,
+  `server/api/enterpriseAiRoutes.test.ts`, and
+  `server/enterprise/enterpriseIncidentRunbook.test.ts`, then records the run
+  as `ai-eval-failover-behavior-tests` in
+  `work/enterprise-ai-eval-failover-report.json`. The database completion
+  contract now executes that verifier as
+  `database-completion-enterprise-ai-eval-failover`, so AI evaluation
+  regression policy, bounded provider failover, security-scoped route evidence,
+  and AI incident runbook steps must actually pass before the enterprise
+  completion report can pass. Verification: focused contract tests first failed
+  because the verifier and completion gate only exposed source/token wiring;
+  after the behavior gate fix, `npm exec -- vitest run
+  server/db/enterpriseDatabaseCompletionContract.test.ts -t "AI eval
+  failover" --reporter=verbose` passed 2/2; the full
+  `server/db/enterpriseDatabaseCompletionContract.test.ts` suite passed 13/13;
+  `npm run verify:enterprise-ai-eval-failover` passed 39/39 and recorded 4
+  behavior files with 26 tests; `npm run verify:enterprise-database-completion`
+  passed 859/859 and recorded
+  `database-completion-enterprise-ai-eval-failover` with exit code 0; `npm run
+  typecheck`; `npm run lint`; `npm run audit` found 0 vulnerabilities; and
+  `git diff --check` passed.
 
 - 2026-06-21: Promoted AI provider observability verification from
   source-token evidence to executable behavior evidence. Code commit `7c3b5ff`
