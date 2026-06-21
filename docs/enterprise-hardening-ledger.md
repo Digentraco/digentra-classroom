@@ -181,8 +181,33 @@ context compaction.
 | M98 | Closed | Access Control UI completion evidence could remain source-token only | `verify:enterprise-access-control-ui` now executes the real enterprise UI read-model smoke E2E before the verifier can pass. `verify:enterprise-database-completion` runs that verifier as `database-completion-enterprise-access-control-ui`, so destructive-action review guards, retry recovery, accessible labels, and screenshot evidence cannot regress behind source-token checks. |
 | M99 | Closed | Roster Management UI completion evidence could remain source-token only | `verify:enterprise-roster-management-ui` now executes the real enterprise UI read-model smoke E2E before the verifier can pass. `verify:enterprise-database-completion` runs that verifier as `database-completion-enterprise-roster-management-ui`, so retryable roster operations, idempotent import proof, deprovision controls, and screenshot evidence cannot regress behind source-token checks. |
 | M100 | Closed | Data Governance UI completion evidence could remain source-token only | `verify:enterprise-data-governance-ui` now executes the real enterprise UI read-model smoke E2E before the verifier can pass. `verify:enterprise-database-completion` runs that verifier as `database-completion-enterprise-data-governance-ui`, so data export, retention, DSR recovery, privacy controls, and screenshot evidence cannot regress behind source-token checks. |
+| M101 | Closed | Compliance Policy UI completion evidence could remain source-token only | `verify:enterprise-compliance-policy-ui` now executes the real enterprise UI read-model smoke E2E before the verifier can pass. `verify:enterprise-database-completion` runs that verifier as `database-completion-enterprise-compliance-policy-ui`, so remediation queues, retry recovery, accessible policy actions, and screenshot evidence cannot regress behind source-token checks. |
 
 ## Work Log
+
+- 2026-06-21: Promoted Compliance Policy UI verification from source-token
+  evidence to executable browser behavior evidence. Code commit `7728f5d`
+  makes `verify:enterprise-compliance-policy-ui` run
+  `test:e2e:enterprise-ui`, then records the run as
+  `compliance-policy-ui-read-model-smoke-e2e` in
+  `work/enterprise-compliance-policy-ui-report.json`. The database completion
+  contract now executes that verifier as
+  `database-completion-enterprise-compliance-policy-ui`, so remediation queues,
+  retry recovery, accessible policy actions, and screenshot-backed evidence
+  must actually pass before the enterprise completion report can pass.
+  Verification: focused contract tests first failed because the verifier and
+  completion gate only exposed source/token wiring; after the behavior gate fix,
+  `npm exec -- vitest run server/db/enterpriseDatabaseCompletionContract.test.ts
+  -t "Compliance Policy UI" --reporter=verbose` passed 2/2; the full
+  `server/db/enterpriseDatabaseCompletionContract.test.ts` suite passed 27/27;
+  `npm run verify:enterprise-compliance-policy-ui` passed 11/11 and recorded
+  `compliance-policy-ui-read-model-smoke-e2e` with `test:e2e:enterprise-ui`
+  exit code 0; `npm run verify:enterprise-database-completion` passed 866/866
+  and recorded `database-completion-enterprise-compliance-policy-ui` with
+  `verify:enterprise-compliance-policy-ui` exit code 0; screenshot artifact
+  `work/e2e/enterprise-ui-read-model-compliance-policy-desktop.png` existed at
+  120843 bytes; `npm run typecheck`; `npm run lint`; `npm run audit` found 0
+  vulnerabilities; and `git diff --check` passed.
 
 - 2026-06-21: Promoted Data Governance UI verification from source-token
   evidence to executable browser behavior evidence. Code commit `9e020f9`
