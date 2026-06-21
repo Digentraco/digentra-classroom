@@ -24,6 +24,7 @@ const databaseCompletionBehaviorTestFiles = [
   "server/enterprise/enterpriseRbacValidation.test.ts",
   "server/enterprise/enterpriseSessionAuthority.test.ts",
   "server/enterprise/enterpriseSsoValidation.test.ts",
+  "server/enterprise/enterpriseTemporalValidation.test.ts",
   "server/enterprise/enterpriseTenantAdminValidation.test.ts",
   "server/enterprise/enterpriseTenantSettingsValidation.test.ts",
   "server/enterprise/enterpriseTemplateValidation.test.ts",
@@ -180,6 +181,8 @@ const requiredFiles = [
   "server/enterprise/enterpriseSessionTokens.test.ts",
   "server/enterprise/enterpriseSessionAuthority.ts",
   "server/enterprise/enterpriseSessionAuthority.test.ts",
+  "server/enterprise/enterpriseTemporalValidation.ts",
+  "server/enterprise/enterpriseTemporalValidation.test.ts",
   "server/enterprise/enterpriseSessionPolicy.ts",
   "server/enterprise/enterpriseSessionPolicy.test.ts",
   "server/enterprise/enterprisePostgresReadModels.ts",
@@ -8698,6 +8701,16 @@ async function main() {
     behaviorTestRun.testFiles.includes("server/db/verifyEnterpriseDatabase.test.ts"),
     {
       requiredTestFile: "server/db/verifyEnterpriseDatabase.test.ts",
+      testFiles: behaviorTestRun.testFiles
+    }
+  );
+  pushResult(
+    results,
+    "database-completion-temporal-validation-helper-behavior-coverage",
+    "Database completion contract runs enterprise temporal validation helper tests as behavior evidence",
+    behaviorTestRun.testFiles.includes("server/enterprise/enterpriseTemporalValidation.test.ts"),
+    {
+      requiredTestFile: "server/enterprise/enterpriseTemporalValidation.test.ts",
       testFiles: behaviorTestRun.testFiles
     }
   );
