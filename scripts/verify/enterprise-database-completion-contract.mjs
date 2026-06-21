@@ -52,6 +52,18 @@ const apiBoundaryBehaviorTestFiles = [
   "src/features/enterprise/enterpriseApiResponse.test.ts",
   "server/api/readinessResponse.test.ts"
 ];
+const routeSecretRedactionBehaviorTestFiles = [
+  "server/enterprise/enterpriseSnapshotScope.test.ts",
+  "server/api/enterpriseAiRoutes.test.ts",
+  "server/api/enterpriseGovernanceRoutes.test.ts",
+  "server/api/enterpriseIdentityAccessRoutes.test.ts",
+  "server/api/enterpriseRosterRoutes.test.ts",
+  "server/api/enterpriseDataGovernanceRoutes.test.ts",
+  "server/api/enterpriseLaunchOperationsRoutes.test.ts",
+  "server/api/enterpriseTemplateRoutes.test.ts",
+  "server/api/enterpriseOverviewRoutes.test.ts",
+  "server/api/enterpriseLearningOperationsRoutes.test.ts"
+];
 
 const requiredFiles = [
   "server/db/config.ts",
@@ -8670,6 +8682,8 @@ async function main() {
   const privacyBehaviorTestRun = runVitestBehaviorTests(dataGovernancePrivacyBehaviorTestFiles);
   const releaseSecurityBehaviorTestRun = runVitestBehaviorTests(releaseSecurityBehaviorTestFiles);
   const apiBoundaryBehaviorTestRun = runVitestBehaviorTests(apiBoundaryBehaviorTestFiles);
+  const routeSecretRedactionBehaviorTestRun =
+    runVitestBehaviorTests(routeSecretRedactionBehaviorTestFiles);
   const ssoSessionTransactionBehaviorRun = runVitestNamedBehaviorTest(
     "server/enterprise/enterpriseRepositoryIdentityAccess.test.ts",
     "writes production SSO sessions through PostgreSQL identity authority without JSON mutation"
@@ -8920,6 +8934,21 @@ async function main() {
       !apiBoundaryBehaviorTestRun.signal &&
       !apiBoundaryBehaviorTestRun.error,
     apiBoundaryBehaviorTestRun
+  );
+  pushResult(
+    results,
+    "database-completion-route-secret-redaction-behavior-tests",
+    "Database completion contract executes route and snapshot secret-redaction behavior tests",
+    routeSecretRedactionBehaviorTestRun.exitCode === 0 &&
+      !routeSecretRedactionBehaviorTestRun.signal &&
+      !routeSecretRedactionBehaviorTestRun.error &&
+      routeSecretRedactionBehaviorTestFiles.every((testFile) =>
+        routeSecretRedactionBehaviorTestRun.testFiles.includes(testFile)
+      ),
+    {
+      ...routeSecretRedactionBehaviorTestRun,
+      requiredTestFiles: routeSecretRedactionBehaviorTestFiles
+    }
   );
   pushResult(
     results,
