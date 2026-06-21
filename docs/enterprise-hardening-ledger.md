@@ -147,8 +147,40 @@ context compaction.
 | M64 | Closed | Tenant-settings validation helper boundaries could remain source-token evidence only | `enterpriseTenantSettingsValidation.test.ts` now directly pins tenant security policy, tenant plan, workspace mode, school branding, tenant export policy, and launch operations policy boundary validation for canonical normalization plus fail-closed rejection of spoofed tenant fields, unsafe control characters, invalid domains, retention underflow, missing legal-hold reasons, invalid billing dates/capacities, invalid workspace modes, malformed branding colors, invalid export options, and launch policy bound overflows. Billing emails, workspace modes, and branding colors now normalize at the server validation boundary. `verify:enterprise-database-completion` runs this helper suite and emits `database-completion-tenant-settings-validation-helper-behavior-coverage`, so tenant settings validation cannot regress behind source-token checks. |
 | M65 | Closed | Learning validation helper boundaries could remain source-token evidence only | `enterpriseLearningValidation.test.ts` now directly pins assignment creation, assignment delivery, assignment rubric, student-assignment read, student submission, submission review, LMS sync, LMS retry, and LMS readiness hardening boundary validation for canonical trimming plus fail-closed rejection of spoofed tenant fields, unsafe identifiers, unsafe control characters, invalid dates, invalid resource payloads, invalid delivery actions, rubric score overflows, submission score overflows, oversized rubric scores, and empty LMS readiness hardening requests. LMS readiness hardening now requires at least one explicit action or nonblank note before workflow state access, and `verify:enterprise-database-completion` runs this helper suite with `database-completion-learning-validation-helper-behavior-coverage`, so learning validation cannot regress behind source-token checks. |
 | M66 | Closed | Approval validation helper boundaries could remain source-token evidence only | `enterpriseApprovalValidation.test.ts` now directly pins resource approval, template-version approval, and approval status boundary validation for canonical trimming plus fail-closed rejection of spoofed tenant fields, unsafe identifiers, unsafe reviewer notes, missing template-version fields, malformed resource timestamps, strict generated-resource object extras, invalid status transitions, and unsafe nested generated-resource input. Approval generated resources now validate `resource.input` with `resourceInputSchema` instead of accepting unknown nested payloads, and `verify:enterprise-database-completion` runs this helper suite with `database-completion-approval-validation-helper-behavior-coverage`, so approval validation cannot regress behind source-token checks. |
+| M67 | Closed | Template validation helper boundaries could remain source-token evidence only | `enterpriseTemplateValidation.test.ts` now directly pins template publication, usage, governance update, version creation, rollback, and assignment pipeline boundary validation for canonical trimming plus fail-closed rejection of spoofed tenant fields, unsafe identifiers/control characters, invalid visibility/use-context/status values, missing governance changes, empty tags, invalid review/due timestamps, oversized tags, unsafe rollback version ids, invalid LMS sync combinations, and invalid assignment booleans before template workflow work. Template governance updates now require at least one real governance change, template review/due date fields trim before datetime validation, and `verify:enterprise-database-completion` runs this helper suite with `database-completion-template-validation-helper-behavior-coverage`, so template validation cannot regress behind source-token checks. |
 
 ## Work Log
+
+- 2026-06-21: Added direct template validation helper behavior coverage for H2.
+  `enterpriseTemplateValidation.test.ts` now verifies canonical template
+  publication, usage, governance update, version creation, rollback, and
+  assignment pipeline payload normalization plus fail-closed rejection of
+  spoofed tenant fields, unsafe identifiers, unsafe control characters, invalid
+  visibility/use-context/status values, missing governance changes, blank
+  governance notes, empty tags, invalid review/due timestamps, oversized tag
+  arrays, unsafe rollback version ids, invalid LMS sync combinations, invalid
+  due dates, invalid assignment booleans, and unsafe classroom ids before
+  template workflow work. Template governance updates now require at least one
+  real governance change so no-op governance evidence cannot be generated, and
+  template `reviewDueAt`/assignment `dueAt` fields trim before datetime
+  validation for deterministic boundary normalization. The database-completion
+  contract now includes the helper suite in `databaseCompletionBehaviorTestFiles`,
+  requires the test file, and emits
+  `database-completion-template-validation-helper-behavior-coverage`, moving
+  template helper evidence from source-token presence to executable behavior.
+  Verification: `npm exec -- vitest run
+  server/enterprise/enterpriseTemplateValidation.test.ts --reporter=dot` passed
+  1 file / 4 tests; `npm exec -- vitest run
+  server/enterprise/enterpriseTemplateGovernanceMutation.test.ts
+  server/enterprise/enterpriseTemplatePublication.test.ts
+  server/enterprise/enterpriseTemplateVersioning.test.ts
+  server/enterprise/enterpriseTemplateUsageMutation.test.ts
+  server/enterprise/enterpriseTemplateAssignmentPipeline.test.ts --reporter=dot`
+  passed 5 files / 39 tests; `npm run verify:enterprise-database-completion`
+  passed 809/809 with the new template helper behavior check green; `npm run
+  typecheck` passed; `npm run lint` passed; `npm audit` found 0
+  vulnerabilities; and `git diff --check` returned no whitespace errors. Code
+  commit: `68e7bfd`.
 
 - 2026-06-21: Added direct approval validation helper behavior coverage for H2.
   `enterpriseApprovalValidation.test.ts` now verifies canonical resource
