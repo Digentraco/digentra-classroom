@@ -168,8 +168,29 @@ context compaction.
 | M85 | Closed | Signed artifact manifests could point a declared artifact kind at another deployment target URI | `enterprise-signed-artifacts-contract.mjs` now fails closed when `artifact.kind` does not match the artifact URI target for local `work/deployment-artifacts/` entries or OCI `digentra/<kind>@sha256:` references. Focused negative coverage proves `cloudflare_worker` cannot point at `web_bundle` and `mobile_ios` cannot point at a generic mobile build while still passing signed-artifact evidence. `verify:enterprise-database-completion` continues to execute the signed artifact contract through `database-completion-release-security-behavior-tests`, so deployment evidence target binding cannot regress behind a syntactic manifest check. |
 | M86 | Closed | Sigstore/GitHub verifier output could prove a digest while naming a different artifact subject | Parsed attestation verification output now requires `statement.subject[].name` to exactly match the manifest `artifactUri` in addition to the subject digest, SLSA predicate, certificate repository, signer workflow, and timestamp evidence. Focused negative coverage proves a matching digest with a mismatched artifact subject name fails closed, and `database-completion-release-security-behavior-tests` keeps the signed-artifacts contract executable inside the main completion report. |
 | M87 | Closed | Sigstore/GitHub verifier output could stitch artifact identity across separate entries or subjects | Parsed attestation verification output now requires a single verifier subject to carry both the expected SHA-256 digest and the exact manifest `artifactUri`; digest-only and name-only evidence from different entries cannot be combined into a passing artifact identity. Focused negative coverage proves split proof fails closed with `signed_artifact_attestation_verification_subject_identity_mismatch`, and `database-completion-release-security-behavior-tests` keeps the behavior executable in the main completion report. |
+| M88 | Closed | Sigstore/GitHub verifier certificates could pass when expected repository or workflow only appeared as a substring | Parsed attestation verification certificates now require exact string matches for the expected GitHub repository and signer workflow instead of substring containment. Focused negative coverage proves fork-like `evil/digentra/classroom-fork` and untrusted workflow suffix values fail closed with certificate repository/workflow mismatch violations, and the signed-artifacts contract remains executable inside `database-completion-release-security-behavior-tests`. |
 
 ## Work Log
+
+- 2026-06-21: Hardened signed artifact verifier certificate matching from
+  substring containment to exact binding. Code commit `9099ac6` replaces
+  certificate substring matching with exact string matching for the expected
+  GitHub repository and signer workflow in parsed Sigstore/GitHub verification
+  output. This prevents fork-like repositories or untrusted workflow paths that
+  merely embed `digentra/classroom` or the expected workflow string from
+  satisfying artifact attestation evidence. Verification: the focused test first
+  failed because `evil/digentra/classroom-fork` and a signer workflow with an
+  untrusted suffix were accepted; after the exact matcher fix, `npm exec --
+  vitest run server/enterprise/enterpriseSignedArtifactsContract.test.ts -t
+  "rejects verifier certificates whose repository and workflow are only
+  substring matches" --reporter=dot` passed; the full
+  `server/enterprise/enterpriseSignedArtifactsContract.test.ts` suite passed
+  12/12; `npm run verify:enterprise-signed-artifacts` passed local policy
+  checks; `npm run verify:enterprise-database-completion` passed 856/856 and
+  recorded `database-completion-release-security-behavior-tests` with
+  `server/enterprise/enterpriseSignedArtifactsContract.test.ts`, 3 files, 37
+  tests, and exit code 0; `npm run typecheck`; `npm run lint`; `npm run audit`
+  found 0 vulnerabilities; and `git diff --check` passed.
 
 - 2026-06-21: Hardened signed artifact verifier output against split subject
   identity proof. Code commit `65210db` requires one parsed Sigstore/GitHub
