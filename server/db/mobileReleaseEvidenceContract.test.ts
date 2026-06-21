@@ -11,6 +11,10 @@ function validMobileStoreReleaseEvidence() {
     appStoreConnectBuildNumber: "42",
     easBuildId: "eas_build_prod_42",
     gitCommitSha: "a".repeat(40),
+    appIdentity: {
+      androidPackage: "com.digentra.classroom",
+      iosBundleIdentifier: "com.digentra.classroom"
+    },
     highRiskSessionRecoveryRunbook: {
       path: "docs/enterprise-mobile-release.md",
       reviewedAt: "2026-06-20T09:30:00.000Z"
@@ -135,6 +139,35 @@ describe("mobile store release evidence manifest", () => {
         "mobile_store_release_owner_approval_before_privacy_review",
         "mobile_store_release_owner_approval_before_network_transport_review",
         "mobile_store_release_owner_approval_before_native_secure_storage_review"
+      ])
+    );
+  });
+
+  it("rejects store release evidence that is not bound to the Digentra app identity", () => {
+    const missingIdentity = {
+      ...validMobileStoreReleaseEvidence(),
+      appIdentity: undefined
+    };
+    const wrongIdentity = {
+      ...validMobileStoreReleaseEvidence(),
+      appIdentity: {
+        androidPackage: "com.other.classroom",
+        iosBundleIdentifier: "com.other.classroom"
+      }
+    };
+
+    const missingValidation = validateMobileStoreReleaseEvidenceManifest(missingIdentity, { now });
+    const wrongValidation = validateMobileStoreReleaseEvidenceManifest(wrongIdentity, { now });
+
+    expect(missingValidation.valid).toBe(false);
+    expect(missingValidation.violations).toContain(
+      "mobile_store_release_app_identity_required"
+    );
+    expect(wrongValidation.valid).toBe(false);
+    expect(wrongValidation.violations).toEqual(
+      expect.arrayContaining([
+        "mobile_store_release_ios_bundle_identifier_mismatch",
+        "mobile_store_release_android_package_mismatch"
       ])
     );
   });

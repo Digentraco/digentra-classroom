@@ -156,6 +156,8 @@ Every App Store or Play promotion must attach release evidence:
 
 - EAS build id
 - Git commit SHA
+- iOS bundle identifier
+- Android package name
 - App Store Connect build number
 - Play Console version code
 - release channel
@@ -177,6 +179,8 @@ The JSON artifact must stay under `work/`, use schema
 
 - `easBuildId`
 - `gitCommitSha`
+- `appIdentity.iosBundleIdentifier=com.digentra.classroom`
+- `appIdentity.androidPackage=com.digentra.classroom`
 - `appStoreConnectBuildNumber`
 - `playConsoleVersionCode`
 - `releaseChannel=production`

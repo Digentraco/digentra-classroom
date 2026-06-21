@@ -44,6 +44,10 @@ const defaultStoreReleaseEvidencePath = path.join(
   "mobile-store-release-evidence.json"
 );
 const storeReleaseEvidenceSchema = "digentra-mobile-store-release-evidence-v1";
+const defaultExpectedAppIdentity = {
+  androidPackage: "com.digentra.classroom",
+  iosBundleIdentifier: "com.digentra.classroom"
+};
 const mobileReleaseBehaviorTestFiles = [
   "src/config/appConfig.test.ts",
   "src/features/enterprise/enterpriseMobileReleaseReadiness.test.ts",
@@ -142,6 +146,26 @@ function isReverseDnsIdentifier(value) {
   return /^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*){2,}$/.test(String(value ?? ""));
 }
 
+function expectedMobileAppIdentity(options = {}) {
+  return {
+    androidPackage:
+      options.expectedAndroidPackage ??
+      options.appIdentity?.androidPackage ??
+      defaultExpectedAppIdentity.androidPackage,
+    iosBundleIdentifier:
+      options.expectedIosBundleIdentifier ??
+      options.appIdentity?.iosBundleIdentifier ??
+      defaultExpectedAppIdentity.iosBundleIdentifier
+  };
+}
+
+function appIdentityFromConfig(appConfig) {
+  return {
+    androidPackage: appConfig?.expo?.android?.package,
+    iosBundleIdentifier: appConfig?.expo?.ios?.bundleIdentifier
+  };
+}
+
 function isLocalOrDemoOrigin(value) {
   try {
     const parsed = new URL(value);
@@ -236,6 +260,7 @@ function collectForbiddenEvidenceMaterial(value, pathSegments = [], findings = [
 export function validateMobileStoreReleaseEvidenceManifest(evidence, options = {}) {
   const violations = [];
   const secretFindings = collectForbiddenEvidenceMaterial(evidence);
+  const expectedIdentity = expectedMobileAppIdentity(options);
   const privacyReviewedAt = evidence?.privacyManifestReview?.reviewedAt;
   const recoveryReviewedAt = evidence?.highRiskSessionRecoveryRunbook?.reviewedAt;
   const networkReviewedAt = evidence?.networkTransportReview?.reviewedAt;
@@ -263,6 +288,26 @@ export function validateMobileStoreReleaseEvidenceManifest(evidence, options = {
 
   if (!hasGitCommitSha(evidence?.gitCommitSha)) {
     violations.push("mobile_store_release_git_commit_sha_invalid");
+  }
+
+  if (
+    !evidence?.appIdentity ||
+    typeof evidence.appIdentity !== "object" ||
+    Array.isArray(evidence.appIdentity)
+  ) {
+    violations.push("mobile_store_release_app_identity_required");
+  } else {
+    if (!isReverseDnsIdentifier(evidence.appIdentity.iosBundleIdentifier)) {
+      violations.push("mobile_store_release_ios_bundle_identifier_invalid");
+    } else if (evidence.appIdentity.iosBundleIdentifier !== expectedIdentity.iosBundleIdentifier) {
+      violations.push("mobile_store_release_ios_bundle_identifier_mismatch");
+    }
+
+    if (!isReverseDnsIdentifier(evidence.appIdentity.androidPackage)) {
+      violations.push("mobile_store_release_android_package_invalid");
+    } else if (evidence.appIdentity.androidPackage !== expectedIdentity.androidPackage) {
+      violations.push("mobile_store_release_android_package_mismatch");
+    }
   }
 
   if (
@@ -507,7 +552,7 @@ function resolveStoreReleaseEvidencePath(evidencePath) {
   };
 }
 
-async function checkMobileStoreReleaseEvidence(env = process.env) {
+async function checkMobileStoreReleaseEvidence(env = process.env, appIdentity = defaultExpectedAppIdentity) {
   const requiredForCurrentEnv = mobileStoreReleaseEvidenceRequired(env);
   const resolved = resolveStoreReleaseEvidencePath(env.MOBILE_STORE_RELEASE_EVIDENCE_PATH);
 
@@ -539,7 +584,9 @@ async function checkMobileStoreReleaseEvidence(env = process.env) {
     });
   }
 
-  const validation = validateMobileStoreReleaseEvidenceManifest(evidence);
+  const validation = validateMobileStoreReleaseEvidenceManifest(evidence, {
+    appIdentity
+  });
 
   if (!validation.valid) {
     return failed("mobile-store-release-evidence", {
@@ -553,6 +600,7 @@ async function checkMobileStoreReleaseEvidence(env = process.env) {
   return passed("mobile-store-release-evidence", {
     changeTicket: evidence.ownerApproval.changeTicket,
     easBuildId: evidence.easBuildId,
+    appIdentity: evidence.appIdentity,
     path: resolved.relativePath,
     requiredForCurrentEnv,
     signedArtifactChecksum: evidence.signedArtifactChecksum
@@ -959,7 +1007,7 @@ async function main() {
     behaviorTestRun.exitCode === 0 && !behaviorTestRun.signal && !behaviorTestRun.error
       ? passed("mobile-runtime-behavior-tests", behaviorTestRun)
       : failed("mobile-runtime-behavior-tests", behaviorTestRun),
-    await checkMobileStoreReleaseEvidence()
+    await checkMobileStoreReleaseEvidence(process.env, appIdentityFromConfig(appConfig))
   ];
   const failedChecks = checks.filter((check) => check.status !== "passed");
   const report = {

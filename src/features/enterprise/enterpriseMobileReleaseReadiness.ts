@@ -102,6 +102,8 @@ const safeFailureStates = [
 const requiredStoreEvidence = [
   "EAS build id",
   "Git commit SHA",
+  "iOS bundle identifier",
+  "Android package name",
   "App Store Connect build number",
   "Play Console version code",
   "release channel",
