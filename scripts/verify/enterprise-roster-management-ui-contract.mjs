@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
 
@@ -110,6 +111,47 @@ function pushResult(results, name, title, passed, details = {}) {
   });
 }
 
+function outputTail(output, maxLines = 80) {
+  return output
+    .trim()
+    .split(/\r?\n/u)
+    .slice(-maxLines)
+    .join("\n");
+}
+
+function redactProcessOutput(output) {
+  return output
+    .replace(/sk-(?:proj-)?[a-z0-9_-]{8,}/giu, "[redacted]")
+    .replace(/\bBearer\s+[a-z0-9._~+/-]+=*/giu, "Bearer [redacted]")
+    .replace(/\bBasic\s+[a-z0-9._~+/-]+=*/giu, "Basic [redacted]")
+    .replace(/(api[_-]?key|token|secret|password)=([^&\s]+)/giu, "$1=[redacted]");
+}
+
+function runPackageScript(scriptName) {
+  const command = process.platform === "win32" ? "npm.cmd" : "npm";
+  const args = ["run", scriptName];
+  const startedAt = Date.now();
+  const result = spawnSync(command, args, {
+    cwd: rootDir,
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      CI: "true"
+    },
+    maxBuffer: 1024 * 1024 * 10
+  });
+  const output = redactProcessOutput([result.stdout, result.stderr].filter(Boolean).join("\n"));
+
+  return {
+    command: [command, ...args].join(" "),
+    durationMs: Date.now() - startedAt,
+    error: result.error?.message,
+    exitCode: result.status,
+    outputTail: outputTail(output),
+    signal: result.signal
+  };
+}
+
 async function readText(filePath) {
   try {
     return await fs.readFile(filePath, "utf8");
@@ -126,6 +168,7 @@ async function main() {
   await fs.mkdir(path.dirname(reportPath), { recursive: true });
 
   const results = [];
+  const rosterManagementUiReadModelSmokeRun = runPackageScript("test:e2e:enterprise-ui");
 
   for (const contract of sourceContracts) {
     const absolutePath = path.join(rootDir, contract.file);
@@ -149,6 +192,19 @@ async function main() {
       });
     }
   }
+
+  pushResult(
+    results,
+    "roster-management-ui-read-model-smoke-e2e",
+    "Roster Management UI verifier executes the enterprise read-model smoke E2E for retryable roster operations, idempotent import proof, deprovision controls, and screenshot evidence",
+    rosterManagementUiReadModelSmokeRun.exitCode === 0 &&
+      !rosterManagementUiReadModelSmokeRun.signal &&
+      !rosterManagementUiReadModelSmokeRun.error,
+    {
+      ...rosterManagementUiReadModelSmokeRun,
+      requiredScript: "test:e2e:enterprise-ui"
+    }
+  );
 
   const packageJson = JSON.parse(await fs.readFile(path.join(rootDir, "package.json"), "utf8"));
 

@@ -8797,6 +8797,7 @@ async function main() {
   const webUiSessionTenantOperationRun = runPackageScript("test:e2e:enterprise-session-tenant-operation");
   const webUiPostgresReadModelSmokeRun = runPackageScriptWithLocalPostgresEnv("test:e2e:enterprise-ui:postgres");
   const enterpriseAccessControlUiRun = runPackageScript("verify:enterprise-access-control-ui");
+  const enterpriseRosterManagementUiRun = runPackageScript("verify:enterprise-roster-management-ui");
   const enterpriseSecuritySettingsUiRun = runPackageScript("verify:enterprise-security-settings-ui");
   const enterpriseRouteAuthCoverageRun = runPackageScript("verify:enterprise-route-auth");
   const enterpriseWebSessionCookieRun = runPackageScript("verify:enterprise-web-session-cookie");
@@ -9218,6 +9219,18 @@ async function main() {
     {
       ...enterpriseAccessControlUiRun,
       requiredScript: "verify:enterprise-access-control-ui"
+    }
+  );
+  pushResult(
+    results,
+    "database-completion-enterprise-roster-management-ui",
+    "Database completion contract executes the Roster Management UI verifier for retryable roster operations, idempotent import proof, deprovision controls, and screenshot evidence",
+    enterpriseRosterManagementUiRun.exitCode === 0 &&
+      !enterpriseRosterManagementUiRun.signal &&
+      !enterpriseRosterManagementUiRun.error,
+    {
+      ...enterpriseRosterManagementUiRun,
+      requiredScript: "verify:enterprise-roster-management-ui"
     }
   );
   pushResult(

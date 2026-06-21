@@ -90,6 +90,33 @@ describe("enterprise database completion contract", () => {
     expect(source).toContain("\"test:e2e:enterprise-ui\"");
   });
 
+  it("runs Roster Management UI verification as executable completion evidence", () => {
+    const source = readFileSync(
+      new URL("../../scripts/verify/enterprise-database-completion-contract.mjs", import.meta.url),
+      "utf8"
+    );
+
+    expect(source).toContain("runPackageScript(\"verify:enterprise-roster-management-ui\")");
+    expect(source).toContain("\"database-completion-enterprise-roster-management-ui\"");
+    expect(source).toContain("enterpriseRosterManagementUiRun.exitCode === 0");
+    expect(source).toContain("\"verify:enterprise-roster-management-ui\"");
+  });
+
+  it("requires the Roster Management UI verifier to execute the read-model smoke E2E", () => {
+    const source = readFileSync(
+      new URL(
+        "../../scripts/verify/enterprise-roster-management-ui-contract.mjs",
+        import.meta.url
+      ),
+      "utf8"
+    );
+
+    expect(source).toContain("runPackageScript(\"test:e2e:enterprise-ui\")");
+    expect(source).toContain("\"roster-management-ui-read-model-smoke-e2e\"");
+    expect(source).toContain("rosterManagementUiReadModelSmokeRun.exitCode === 0");
+    expect(source).toContain("\"test:e2e:enterprise-ui\"");
+  });
+
   it("runs Security Settings UI verification as executable completion evidence", () => {
     const source = readFileSync(
       new URL("../../scripts/verify/enterprise-database-completion-contract.mjs", import.meta.url),
