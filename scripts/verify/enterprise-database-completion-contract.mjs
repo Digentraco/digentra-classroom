@@ -64,6 +64,16 @@ const routeSecretRedactionBehaviorTestFiles = [
   "server/api/enterpriseOverviewRoutes.test.ts",
   "server/api/enterpriseLearningOperationsRoutes.test.ts"
 ];
+const databaseOperationsEvidenceBehaviorTestFiles = [
+  "server/db/databasePromotionEvidence.test.ts",
+  "server/db/enterpriseProductionReadinessReport.test.ts",
+  "server/db/logicalBackupSafety.test.ts",
+  "server/db/logicalRestoreDrillSafety.test.ts",
+  "server/db/databaseReadiness.test.ts",
+  "server/db/databaseOperationsEvidenceArchive.test.ts",
+  "server/db/enterpriseEvidenceTenant.test.ts",
+  "server/db/archiveAiOperationsEvidence.test.ts"
+];
 
 const requiredFiles = [
   "server/db/config.ts",
@@ -8684,6 +8694,9 @@ async function main() {
   const apiBoundaryBehaviorTestRun = runVitestBehaviorTests(apiBoundaryBehaviorTestFiles);
   const routeSecretRedactionBehaviorTestRun =
     runVitestBehaviorTests(routeSecretRedactionBehaviorTestFiles);
+  const databaseOperationsEvidenceBehaviorTestRun = runVitestBehaviorTests(
+    databaseOperationsEvidenceBehaviorTestFiles
+  );
   const ssoSessionTransactionBehaviorRun = runVitestNamedBehaviorTest(
     "server/enterprise/enterpriseRepositoryIdentityAccess.test.ts",
     "writes production SSO sessions through PostgreSQL identity authority without JSON mutation"
@@ -8948,6 +8961,21 @@ async function main() {
     {
       ...routeSecretRedactionBehaviorTestRun,
       requiredTestFiles: routeSecretRedactionBehaviorTestFiles
+    }
+  );
+  pushResult(
+    results,
+    "database-completion-operations-evidence-behavior-tests",
+    "Database completion contract executes database operations, backup, restore, readiness, and evidence tenant-authority behavior tests",
+    databaseOperationsEvidenceBehaviorTestRun.exitCode === 0 &&
+      !databaseOperationsEvidenceBehaviorTestRun.signal &&
+      !databaseOperationsEvidenceBehaviorTestRun.error &&
+      databaseOperationsEvidenceBehaviorTestFiles.every((testFile) =>
+        databaseOperationsEvidenceBehaviorTestRun.testFiles.includes(testFile)
+      ),
+    {
+      ...databaseOperationsEvidenceBehaviorTestRun,
+      requiredTestFiles: databaseOperationsEvidenceBehaviorTestFiles
     }
   );
   pushResult(
