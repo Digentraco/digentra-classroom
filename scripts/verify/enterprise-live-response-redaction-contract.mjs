@@ -158,6 +158,10 @@ function hasSha256(value) {
   return typeof value === "string" && /^sha256:[a-f0-9]{64}$/u.test(value);
 }
 
+function hasChangeTicket(value) {
+  return typeof value === "string" && /^CHG-\d{3,}$/u.test(value);
+}
+
 function isHttpsUrl(value) {
   try {
     const parsed = new URL(value);
@@ -302,9 +306,21 @@ export function analyzeEnterpriseLiveResponseRedactionEvidence(
   pushResult(
     results,
     "evidence-reviewer",
-    "Live response redaction evidence has accountable reviewer approval",
-    nonEmptyString(evidence?.reviewedBy) && nonEmptyString(evidence?.reviewTicket),
-    { reviewedBy: evidence?.reviewedBy, reviewTicket: evidence?.reviewTicket }
+    "Live response redaction evidence has accountable two-reviewer approval",
+    nonEmptyString(evidence?.reviewedBy) &&
+      hasChangeTicket(evidence?.reviewTicket) &&
+      Number.isInteger(evidence?.reviewerCount) &&
+      evidence.reviewerCount >= 2 &&
+      evidence?.preventSelfReview === true &&
+      isNotFutureTimestamp(evidence?.reviewedAt, now) &&
+      isRecentTimestamp(evidence?.reviewedAt, now, maxAgeHours),
+    {
+      preventSelfReview: evidence?.preventSelfReview,
+      reviewedAt: evidence?.reviewedAt,
+      reviewedBy: evidence?.reviewedBy,
+      reviewerCount: evidence?.reviewerCount,
+      reviewTicket: evidence?.reviewTicket
+    }
   );
 
   const endpoints = Array.isArray(evidence?.endpoints) ? evidence.endpoints : [];
@@ -442,6 +458,15 @@ export async function verifyEnterpriseLiveResponseRedactionEvidence(env = proces
   }
 
   return {
+    approvalDigest: digest(
+      JSON.stringify({
+        preventSelfReview: evidence.preventSelfReview,
+        reviewedAt: evidence.reviewedAt,
+        reviewedBy: evidence.reviewedBy,
+        reviewerCount: evidence.reviewerCount,
+        reviewTicket: evidence.reviewTicket
+      })
+    ),
     baseUrl: evidence.baseUrl,
     capturedAt: evidence.capturedAt,
     endpointCount: evidence.endpoints.length,

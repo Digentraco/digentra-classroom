@@ -34,7 +34,7 @@ function endpoint(category: string, index: number) {
   };
 }
 
-function validEvidence() {
+function validEvidence(now = new Date().toISOString()) {
   const categories = [
     "route_diagnostics",
     "api_error",
@@ -50,11 +50,14 @@ function validEvidence() {
 
   return {
     baseUrl: "https://api.digentra.example",
-    capturedAt: new Date().toISOString(),
+    capturedAt: now,
     endpoints: categories.map(endpoint),
     environment: "production",
+    preventSelfReview: true,
     reviewTicket: "CHG-2401",
+    reviewedAt: now,
     reviewedBy: "security-owner",
+    reviewerCount: 2,
     schema: "digentra-live-response-redaction-evidence-v1"
   };
 }
@@ -132,6 +135,47 @@ describe("enterprise live response redaction evidence contract", () => {
             missingCategories: ["web_mobile_client_exception"]
           }),
           name: "endpoint-category-coverage",
+          status: "failed"
+        })
+      ])
+    );
+  });
+
+  it("rejects weak approval evidence before live response redaction sign-off can pass", () => {
+    const now = "2026-06-22T10:00:00.000Z";
+    const analysis = analyzeEnterpriseLiveResponseRedactionEvidence(
+      {
+        ...validEvidence(now),
+        preventSelfReview: false,
+        reviewTicket: "approved",
+        reviewedAt: "2026-06-22T10:06:00.000Z",
+        reviewerCount: 1
+      },
+      { now }
+    );
+
+    expect(analysis.ok).toBe(false);
+    expect(analysis.results).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          name: "evidence-reviewer",
+          status: "failed"
+        })
+      ])
+    );
+
+    const staleApproval = analyzeEnterpriseLiveResponseRedactionEvidence(
+      {
+        ...validEvidence(now),
+        reviewedAt: "2026-06-20T09:59:59.000Z"
+      },
+      { now }
+    );
+
+    expect(staleApproval.results).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          name: "evidence-reviewer",
           status: "failed"
         })
       ])
