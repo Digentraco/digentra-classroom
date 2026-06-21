@@ -6,6 +6,7 @@ import { buildReleaseProvenance } from "../lib/releaseProvenance.mjs";
 const rootDir = process.cwd();
 const reportPath = path.join(rootDir, "work", "enterprise-database-completion-report.json");
 const databaseCompletionBehaviorTestFiles = [
+  "server/db/verifyEnterpriseDatabase.test.ts",
   "server/enterprise/enterprisePostgresReadModels.test.ts",
   "server/enterprise/enterpriseRepositoryIdentityAccess.test.ts",
   "server/enterprise/authorization.test.ts"
@@ -8581,9 +8582,19 @@ async function main() {
   pushResult(
     results,
     "database-completion-critical-behavior-tests",
-    "Database completion contract executes critical auth, SSO, and read-model behavior tests",
+    "Database completion contract executes critical database verifier, auth, SSO, and read-model behavior tests",
     behaviorTestRun.exitCode === 0 && !behaviorTestRun.signal && !behaviorTestRun.error,
     behaviorTestRun
+  );
+  pushResult(
+    results,
+    "database-completion-db-verifier-behavior-coverage",
+    "Database completion contract runs the enterprise database verifier fixture tests as behavior evidence",
+    behaviorTestRun.testFiles.includes("server/db/verifyEnterpriseDatabase.test.ts"),
+    {
+      requiredTestFile: "server/db/verifyEnterpriseDatabase.test.ts",
+      testFiles: behaviorTestRun.testFiles
+    }
   );
   pushResult(
     results,
