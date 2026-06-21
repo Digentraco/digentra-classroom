@@ -173,4 +173,61 @@ describe("enterprise database completion contract", () => {
     expect(source).toContain("\"server/api/enterpriseAiRoutes.test.ts\"");
     expect(source).toContain("\"server/enterprise/enterpriseIncidentRunbook.test.ts\"");
   });
+
+  it("runs AI operations evidence archive verification as executable completion evidence", () => {
+    const source = readFileSync(
+      new URL("../../scripts/verify/enterprise-database-completion-contract.mjs", import.meta.url),
+      "utf8"
+    );
+
+    expect(source).toContain("runPackageScript(\"verify:enterprise-ai-ops-evidence-archive\")");
+    expect(source).toContain("\"database-completion-enterprise-ai-ops-evidence-archive\"");
+    expect(source).toContain("enterpriseAiOpsEvidenceArchiveRun.exitCode === 0");
+    expect(source).toContain("\"verify:enterprise-ai-ops-evidence-archive\"");
+  });
+
+  it("requires the AI operations evidence archive verifier to execute archival behavior tests", () => {
+    const source = readFileSync(
+      new URL(
+        "../../scripts/verify/enterprise-ai-ops-evidence-archive-contract.mjs",
+        import.meta.url
+      ),
+      "utf8"
+    );
+
+    expect(source).toContain("runVitestBehaviorTests(aiOpsEvidenceArchiveBehaviorTestFiles)");
+    expect(source).toContain("\"ai-ops-evidence-archive-behavior-tests\"");
+    expect(source).toContain("aiOpsEvidenceArchiveBehaviorTestRun.exitCode === 0");
+    expect(source).toContain("\"server/db/archiveAiOperationsEvidence.test.ts\"");
+    expect(source).toContain("\"server/db/enterpriseEvidenceTenant.test.ts\"");
+    expect(source).toContain("\"server/db/verifyEnterpriseDatabase.test.ts\"");
+  });
+
+  it("runs AI operations evidence access verification as executable completion evidence", () => {
+    const source = readFileSync(
+      new URL("../../scripts/verify/enterprise-database-completion-contract.mjs", import.meta.url),
+      "utf8"
+    );
+
+    expect(source).toContain("runPackageScript(\"verify:enterprise-ai-ops-evidence-access\")");
+    expect(source).toContain("\"database-completion-enterprise-ai-ops-evidence-access\"");
+    expect(source).toContain("enterpriseAiOpsEvidenceAccessRun.exitCode === 0");
+    expect(source).toContain("\"verify:enterprise-ai-ops-evidence-access\"");
+  });
+
+  it("requires the AI operations evidence access verifier to execute route and export behavior tests", () => {
+    const source = readFileSync(
+      new URL(
+        "../../scripts/verify/enterprise-ai-ops-evidence-access-contract.mjs",
+        import.meta.url
+      ),
+      "utf8"
+    );
+
+    expect(source).toContain("runVitestBehaviorTests(aiOpsEvidenceAccessBehaviorTestFiles)");
+    expect(source).toContain("\"ai-ops-evidence-access-behavior-tests\"");
+    expect(source).toContain("aiOpsEvidenceAccessBehaviorTestRun.exitCode === 0");
+    expect(source).toContain("\"server/api/enterpriseAiRoutes.test.ts\"");
+    expect(source).toContain("\"server/ai/aiOperationsEvidenceExport.test.ts\"");
+  });
 });

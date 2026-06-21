@@ -1,8 +1,13 @@
+import { spawnSync } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
 
 const rootDir = process.cwd();
 const reportPath = path.join(rootDir, "work", "enterprise-ai-ops-evidence-access-report.json");
+const aiOpsEvidenceAccessBehaviorTestFiles = [
+  "server/api/enterpriseAiRoutes.test.ts",
+  "server/ai/aiOperationsEvidenceExport.test.ts"
+];
 
 const sourceContracts = [
   {
@@ -224,6 +229,55 @@ function pushResult(results, name, title, passed, details = {}) {
   });
 }
 
+function outputTail(output, maxLines = 80) {
+  return output
+    .trim()
+    .split(/\r?\n/u)
+    .slice(-maxLines)
+    .join("\n");
+}
+
+function redactProcessOutput(output) {
+  return output
+    .replace(/sk-(?:proj-)?[a-z0-9_-]{8,}/giu, "[redacted]")
+    .replace(/\bBearer\s+[a-z0-9._~+/-]+=*/giu, "Bearer [redacted]")
+    .replace(/\bBasic\s+[a-z0-9._~+/-]+=*/giu, "Basic [redacted]")
+    .replace(/(api[_-]?key|token|secret|password)=([^&\s]+)/giu, "$1=[redacted]");
+}
+
+function runVitestBehaviorTests(testFiles) {
+  const command = process.platform === "win32" ? "npm.cmd" : "npm";
+  const args = [
+    "exec",
+    "--",
+    "vitest",
+    "run",
+    ...testFiles,
+    "--reporter=dot"
+  ];
+  const startedAt = Date.now();
+  const result = spawnSync(command, args, {
+    cwd: rootDir,
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      CI: "true"
+    },
+    maxBuffer: 1024 * 1024 * 10
+  });
+  const output = redactProcessOutput([result.stdout, result.stderr].filter(Boolean).join("\n"));
+
+  return {
+    command: [command, ...args].join(" "),
+    durationMs: Date.now() - startedAt,
+    error: result.error?.message,
+    exitCode: result.status,
+    outputTail: outputTail(output),
+    signal: result.signal,
+    testFiles
+  };
+}
+
 async function readText(filePath) {
   try {
     return await fs.readFile(filePath, "utf8");
@@ -240,6 +294,7 @@ async function main() {
   await fs.mkdir(path.dirname(reportPath), { recursive: true });
 
   const results = [];
+  const aiOpsEvidenceAccessBehaviorTestRun = runVitestBehaviorTests(aiOpsEvidenceAccessBehaviorTestFiles);
 
   for (const contract of sourceContracts) {
     const absolutePath = path.join(rootDir, contract.file);
@@ -263,6 +318,16 @@ async function main() {
       });
     }
   }
+
+  pushResult(
+    results,
+    "ai-ops-evidence-access-behavior-tests",
+    "AI operations evidence access verifier executes security-scoped route and export bundle behavior tests",
+    aiOpsEvidenceAccessBehaviorTestRun.exitCode === 0 &&
+      !aiOpsEvidenceAccessBehaviorTestRun.signal &&
+      !aiOpsEvidenceAccessBehaviorTestRun.error,
+    aiOpsEvidenceAccessBehaviorTestRun
+  );
 
   const packageJson = JSON.parse(await fs.readFile(path.join(rootDir, "package.json"), "utf8"));
 

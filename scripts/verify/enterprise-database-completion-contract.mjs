@@ -8803,6 +8803,8 @@ async function main() {
   const enterpriseAiProviderResilienceRun = runPackageScript("verify:enterprise-ai-provider-resilience");
   const enterpriseAiProviderObservabilityRun = runPackageScript("verify:enterprise-ai-provider-observability");
   const enterpriseAiEvalFailoverRun = runPackageScript("verify:enterprise-ai-eval-failover");
+  const enterpriseAiOpsEvidenceArchiveRun = runPackageScript("verify:enterprise-ai-ops-evidence-archive");
+  const enterpriseAiOpsEvidenceAccessRun = runPackageScript("verify:enterprise-ai-ops-evidence-access");
   const ssoSessionTransactionBehaviorRun = runVitestNamedBehaviorTest(
     "server/enterprise/enterpriseRepositoryIdentityAccess.test.ts",
     "writes production SSO sessions through PostgreSQL identity authority without JSON mutation"
@@ -9286,6 +9288,30 @@ async function main() {
     {
       ...enterpriseAiEvalFailoverRun,
       requiredScript: "verify:enterprise-ai-eval-failover"
+    }
+  );
+  pushResult(
+    results,
+    "database-completion-enterprise-ai-ops-evidence-archive",
+    "Database completion contract executes the AI operations evidence archive verifier for PostgreSQL archive, tenant-authority, and database verifier behavior",
+    enterpriseAiOpsEvidenceArchiveRun.exitCode === 0 &&
+      !enterpriseAiOpsEvidenceArchiveRun.signal &&
+      !enterpriseAiOpsEvidenceArchiveRun.error,
+    {
+      ...enterpriseAiOpsEvidenceArchiveRun,
+      requiredScript: "verify:enterprise-ai-ops-evidence-archive"
+    }
+  );
+  pushResult(
+    results,
+    "database-completion-enterprise-ai-ops-evidence-access",
+    "Database completion contract executes the AI operations evidence access verifier for route security-scope and export behavior",
+    enterpriseAiOpsEvidenceAccessRun.exitCode === 0 &&
+      !enterpriseAiOpsEvidenceAccessRun.signal &&
+      !enterpriseAiOpsEvidenceAccessRun.error,
+    {
+      ...enterpriseAiOpsEvidenceAccessRun,
+      requiredScript: "verify:enterprise-ai-ops-evidence-access"
     }
   );
   pushResult(
