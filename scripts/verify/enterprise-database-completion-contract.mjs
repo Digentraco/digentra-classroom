@@ -9,6 +9,7 @@ const databaseCompletionBehaviorTestFiles = [
   "server/db/verifyEnterpriseDatabase.test.ts",
   "server/enterprise/enterprisePostgresReadModels.test.ts",
   "server/enterprise/enterpriseIdentityAccessValidation.test.ts",
+  "server/enterprise/enterpriseLearningValidation.test.ts",
   "server/enterprise/enterpriseRepositoryIdentityAccess.test.ts",
   "server/enterprise/enterpriseRbacValidation.test.ts",
   "server/enterprise/enterpriseSessionAuthority.test.ts",
@@ -175,6 +176,7 @@ const requiredFiles = [
   "server/enterprise/enterpriseDataGovernanceReadiness.test.ts",
   "server/enterprise/enterpriseRepositoryDataGovernance.ts",
   "server/enterprise/enterpriseLearningValidation.ts",
+  "server/enterprise/enterpriseLearningValidation.test.ts",
   "server/enterprise/enterpriseApprovalValidation.ts",
   "server/enterprise/enterpriseTemplateValidation.ts",
   "server/enterprise/enterpriseOperationsValidation.ts",
@@ -8633,6 +8635,16 @@ async function main() {
     behaviorTestRun.testFiles.includes("server/enterprise/enterpriseRbacValidation.test.ts"),
     {
       requiredTestFile: "server/enterprise/enterpriseRbacValidation.test.ts",
+      testFiles: behaviorTestRun.testFiles
+    }
+  );
+  pushResult(
+    results,
+    "database-completion-learning-validation-helper-behavior-coverage",
+    "Database completion contract runs learning validation helper tests as behavior evidence",
+    behaviorTestRun.testFiles.includes("server/enterprise/enterpriseLearningValidation.test.ts"),
+    {
+      requiredTestFile: "server/enterprise/enterpriseLearningValidation.test.ts",
       testFiles: behaviorTestRun.testFiles
     }
   );

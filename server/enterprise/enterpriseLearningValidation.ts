@@ -119,7 +119,21 @@ const hardenEnterpriseLmsReadinessBoundarySchema = learningObject({
   retryFailedRuns: z.boolean().optional(),
   completeChecklist: z.boolean().optional(),
   note: learningTextSchema.max(800).optional().or(z.literal(""))
-});
+})
+  .superRefine((input, context) => {
+    const hasSelectedAction =
+      input.syncDeliveredAssignments === true ||
+      input.retryFailedRuns === true ||
+      input.completeChecklist === true ||
+      Boolean(input.note?.trim());
+
+    if (!hasSelectedAction) {
+      context.addIssue({
+        code: "custom",
+        message: "LMS readiness hardening requires at least one action or note."
+      });
+    }
+  });
 
 function parseLearningInput<Output>(
   schema: z.ZodType<Output>,
