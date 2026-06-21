@@ -195,8 +195,35 @@ context compaction.
 | M112 | Closed | Provider credential rotation verifier completion evidence could remain source-token only | `verify:enterprise-provider-credential-rotation` now executes real AI repository, secured route, and frontend/mobile client DTO behavior tests before the verifier can pass. `verify:enterprise-database-completion` runs that verifier as `database-completion-enterprise-provider-credential-rotation`, so credential rotation metadata, repository secret redaction, route allow-listing/redaction, tenant-scoped rotation, and frontend/mobile credential sanitization cannot regress behind source-token checks. |
 | M113 | Closed | Integration allowlist verifier completion evidence could remain source-token only | `verify:enterprise-integration-allowlist` now executes real outbound URL allowlist, AI provider webhook preflight, signed outbox delivery, and route safe-error behavior tests before the verifier can pass. `verify:enterprise-database-completion` runs that verifier as `database-completion-enterprise-integration-allowlist`, so SSRF defenses, non-HTTPS/local/IP/credentialed URL rejection, local-dev exceptions, provider webhook preflight, outbox fetch denial, and safe route error reporting cannot regress behind source-token checks. |
 | M114 | Closed | Web session cookie verifier completion evidence could remain source-token only | `verify:enterprise-web-session-cookie` now executes real cookie helper, SSO route, Supertest HTTP header, signed-session authorization, and browser/mobile client runtime behavior tests before the verifier can pass. `verify:enterprise-database-completion` runs that verifier as `database-completion-enterprise-web-session-cookie`, so HttpOnly/Secure/SameSite cookies, Set-Cookie route wiring, signed cookie proof auth, browser credential inclusion, and no-localStorage bearer behavior cannot regress behind source-token checks. |
+| M115 | Closed | Database promotion evidence verifier behavior could remain source-token only | `verify:enterprise-database-promotion-evidence` now executes real database promotion, production-readiness eligibility, operations evidence archive, logical backup safety, and logical restore drill safety behavior tests before evaluating generated live evidence artifacts. The normal local `verify:enterprise-database-completion` gate remains local-safe while still running database operations evidence behavior tests; the live promotion command remains fail-closed when live PostgreSQL backup/restore evidence is missing. |
 
 ## Work Log
+
+- 2026-06-21: Promoted database promotion evidence verification from
+  source-token checks to executable backup, restore, archive, and promotion
+  eligibility behavior evidence. Code commit `f38ec6f` makes
+  `verify:enterprise-database-promotion-evidence` run behavior tests in
+  `server/db/databasePromotionEvidence.test.ts`,
+  `server/db/enterpriseProductionReadinessReport.test.ts`,
+  `server/db/databaseOperationsEvidenceArchive.test.ts`,
+  `server/db/logicalBackupSafety.test.ts`, and
+  `server/db/logicalRestoreDrillSafety.test.ts`, then records the run as
+  `database-promotion-evidence-behavior-tests` in
+  `work/enterprise-database-promotion-evidence-report.json`. Verification:
+  focused completion contract first failed because the standalone verifier did
+  not execute `databasePromotionEvidenceBehaviorTestFiles`; after the behavior
+  gate fix, `npm exec -- vitest run
+  server/db/enterpriseDatabaseCompletionContract.test.ts -t "promotion
+  evidence" --reporter=verbose` passed 1/1; the full
+  `server/db/enterpriseDatabaseCompletionContract.test.ts` suite passed 53/53;
+  the direct behavior sweep passed 5 files and 62 tests; `npm run
+  verify:enterprise-database-completion` passed 878/878 and continued to record
+  database operations evidence behavior coverage. A direct local `npm run
+  verify:enterprise-database-promotion-evidence` recorded the new behavior
+  runner as passed, then correctly failed closed overall because this workspace
+  lacks live PostgreSQL promotion evidence (`live-database` skipped and live
+  backup/restore evidence missing). `npm run typecheck`, `npm run lint`,
+  `npm run audit`, and `git diff --check` all passed.
 
 - 2026-06-21: Promoted web session cookie verification from source-token
   evidence to executable cookie helper, SSO route, HTTP boundary, signed-session
