@@ -418,9 +418,58 @@ jobs:
             work/enterprise-signed-artifacts-evidence.json
           if-no-files-found: warn
 
+  session-authority-live-evidence:
+    name: PostgreSQL session authority live evidence
+    if: github.event_name == 'workflow_dispatch' && inputs.confirm_cloudflare_production == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: cloudflare-production
+    permissions:
+      contents: read
+    env:
+      DATABASE_URL: ${{ secrets.PRODUCTION_DATABASE_URL }}
+      DEPLOYMENT_TARGET: cloudflare-production
+      ENTERPRISE_SESSION_AUTH_LIVE_EVIDENCE_API_BASE_URL: ${{ vars.ENTERPRISE_SESSION_AUTH_LIVE_EVIDENCE_API_BASE_URL }}
+      ENTERPRISE_SESSION_AUTH_LIVE_EVIDENCE_PATH: work/enterprise-session-authority-live-evidence.json
+      ENTERPRISE_SESSION_AUTH_LIVE_EVIDENCE_REVIEWED_BY: ${{ github.triggering_actor }}
+      ENTERPRISE_SESSION_AUTH_LIVE_EVIDENCE_REVIEW_TICKET: ${{ inputs.change_ticket }}
+      ENTERPRISE_SESSION_AUTH_LIVE_EVIDENCE_TENANT_ID: ${{ vars.ENTERPRISE_SESSION_AUTH_LIVE_EVIDENCE_TENANT_ID }}
+      REQUIRE_ENTERPRISE_SESSION_AUTH_LIVE_EVIDENCE: "true"
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build PostgreSQL session authority live evidence
+        run: npm run db:session-authority-live-evidence
+
+      - name: Verify PostgreSQL session authority live evidence
+        run: npm run verify:enterprise-session-authority-live-evidence:env
+
+      - name: Upload PostgreSQL session authority live evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: enterprise-session-authority-live-evidence
+          path: |
+            work/enterprise-session-authority-live-evidence.json
+            work/enterprise-session-authority-live-evidence-report.json
+          if-no-files-found: warn
+
   cloudflare-protected-deployment:
     name: Cloudflare protected production deployment evidence
     if: github.event_name == 'workflow_dispatch' && inputs.confirm_cloudflare_production == 'true'
+    needs:
+      - session-authority-live-evidence
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment: cloudflare-production

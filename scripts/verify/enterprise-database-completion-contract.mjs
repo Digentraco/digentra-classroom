@@ -24,6 +24,7 @@ const databaseCompletionBehaviorTestFiles = [
   "server/enterprise/enterpriseRepositoryIdentityAccess.test.ts",
   "server/enterprise/enterpriseRbacValidation.test.ts",
   "server/enterprise/enterpriseSessionAuthority.test.ts",
+  "server/enterprise/enterpriseSessionAuthorityEvidenceBuilder.test.ts",
   "server/enterprise/enterpriseSsoValidation.test.ts",
   "server/enterprise/enterpriseTemporalValidation.test.ts",
   "server/enterprise/enterpriseTenantAdminValidation.test.ts",
@@ -8935,6 +8936,18 @@ async function main() {
     behaviorTestRun.testFiles.includes("server/enterprise/enterpriseSessionAuthority.test.ts"),
     {
       requiredTestFile: "server/enterprise/enterpriseSessionAuthority.test.ts",
+      testFiles: behaviorTestRun.testFiles
+    }
+  );
+  pushResult(
+    results,
+    "database-completion-session-authority-live-evidence-builder-behavior-coverage",
+    "Database completion contract runs PostgreSQL session authority live-evidence builder tests as behavior evidence",
+    behaviorTestRun.testFiles.includes(
+      "server/enterprise/enterpriseSessionAuthorityEvidenceBuilder.test.ts"
+    ),
+    {
+      requiredTestFile: "server/enterprise/enterpriseSessionAuthorityEvidenceBuilder.test.ts",
       testFiles: behaviorTestRun.testFiles
     }
   );

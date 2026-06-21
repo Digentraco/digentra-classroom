@@ -24,6 +24,10 @@ const requiredAssertions = [
 
 const expectedPackageScripts = new Map([
   [
+    "db:session-authority-live-evidence",
+    "tsx scripts/db/buildSessionAuthorityLiveEvidence.ts"
+  ],
+  [
     "verify:enterprise-session-authority-live-evidence",
     "node scripts/verify/enterprise-session-authority-live-evidence-contract.mjs"
   ],
@@ -34,6 +38,20 @@ const expectedPackageScripts = new Map([
 ]);
 
 const requiredStaticTokens = [
+  {
+    path: ".github/workflows/enterprise-readiness.yml",
+    tokens: [
+      "PostgreSQL session authority live evidence",
+      "PRODUCTION_DATABASE_URL",
+      "Build PostgreSQL session authority live evidence",
+      "npm run db:session-authority-live-evidence",
+      "Verify PostgreSQL session authority live evidence",
+      "npm run verify:enterprise-session-authority-live-evidence:env",
+      "ENTERPRISE_SESSION_AUTH_LIVE_EVIDENCE_API_BASE_URL",
+      "ENTERPRISE_SESSION_AUTH_LIVE_EVIDENCE_PATH",
+      "REQUIRE_ENTERPRISE_SESSION_AUTH_LIVE_EVIDENCE: \"true\""
+    ]
+  },
   {
     path: "scripts/verify/enterprise-production-readiness.mjs",
     tokens: [

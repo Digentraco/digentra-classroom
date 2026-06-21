@@ -599,6 +599,20 @@ describe("enterprise database completion contract", () => {
     }
   });
 
+  it("requires session authority live-evidence builder behavior in the completion gate", () => {
+    const source = readFileSync(
+      new URL("../../scripts/verify/enterprise-database-completion-contract.mjs", import.meta.url),
+      "utf8"
+    );
+
+    expect(source).toContain(
+      "\"server/enterprise/enterpriseSessionAuthorityEvidenceBuilder.test.ts\""
+    );
+    expect(source).toContain(
+      "\"database-completion-session-authority-live-evidence-builder-behavior-coverage\""
+    );
+  });
+
   it("runs AI provider resilience verification as executable completion evidence", () => {
     const source = readFileSync(
       new URL("../../scripts/verify/enterprise-database-completion-contract.mjs", import.meta.url),
