@@ -8801,6 +8801,7 @@ async function main() {
   const enterpriseHttpSecurityHeadersRun = runPackageScript("verify:enterprise-http-security-headers");
   const enterpriseObservabilityPrivacyRun = runPackageScript("verify:enterprise-observability-privacy");
   const enterpriseAiProviderResilienceRun = runPackageScript("verify:enterprise-ai-provider-resilience");
+  const enterpriseAiProviderObservabilityRun = runPackageScript("verify:enterprise-ai-provider-observability");
   const ssoSessionTransactionBehaviorRun = runVitestNamedBehaviorTest(
     "server/enterprise/enterpriseRepositoryIdentityAccess.test.ts",
     "writes production SSO sessions through PostgreSQL identity authority without JSON mutation"
@@ -9260,6 +9261,18 @@ async function main() {
     {
       ...enterpriseAiProviderResilienceRun,
       requiredScript: "verify:enterprise-ai-provider-resilience"
+    }
+  );
+  pushResult(
+    results,
+    "database-completion-enterprise-ai-provider-observability",
+    "Database completion contract executes the AI provider observability verifier for SLA, cost-anomaly, route security-scope, and rollback behavior",
+    enterpriseAiProviderObservabilityRun.exitCode === 0 &&
+      !enterpriseAiProviderObservabilityRun.signal &&
+      !enterpriseAiProviderObservabilityRun.error,
+    {
+      ...enterpriseAiProviderObservabilityRun,
+      requiredScript: "verify:enterprise-ai-provider-observability"
     }
   );
   pushResult(

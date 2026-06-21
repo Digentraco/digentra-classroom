@@ -118,4 +118,32 @@ describe("enterprise database completion contract", () => {
     expect(source).toContain("\"server/ai/providers/falProvider.test.ts\"");
     expect(source).toContain("\"server/ai/aiJobRepository.test.ts\"");
   });
+
+  it("runs AI provider observability verification as executable completion evidence", () => {
+    const source = readFileSync(
+      new URL("../../scripts/verify/enterprise-database-completion-contract.mjs", import.meta.url),
+      "utf8"
+    );
+
+    expect(source).toContain("runPackageScript(\"verify:enterprise-ai-provider-observability\")");
+    expect(source).toContain("\"database-completion-enterprise-ai-provider-observability\"");
+    expect(source).toContain("enterpriseAiProviderObservabilityRun.exitCode === 0");
+    expect(source).toContain("\"verify:enterprise-ai-provider-observability\"");
+  });
+
+  it("requires the AI provider observability verifier to execute provider telemetry behavior tests", () => {
+    const source = readFileSync(
+      new URL(
+        "../../scripts/verify/enterprise-ai-provider-observability-contract.mjs",
+        import.meta.url
+      ),
+      "utf8"
+    );
+
+    expect(source).toContain("runVitestBehaviorTests(aiProviderObservabilityBehaviorTestFiles)");
+    expect(source).toContain("\"ai-provider-observability-behavior-tests\"");
+    expect(source).toContain("aiProviderObservabilityBehaviorTestRun.exitCode === 0");
+    expect(source).toContain("\"server/ai/aiProviderObservability.test.ts\"");
+    expect(source).toContain("\"server/api/enterpriseAiRoutes.test.ts\"");
+  });
 });
