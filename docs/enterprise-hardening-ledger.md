@@ -137,8 +137,32 @@ context compaction.
 | M54 | Closed | Live PostgreSQL verifier could be hidden behind release-gate indirection instead of a daily CI signal | `.github/workflows/enterprise-readiness.yml` now runs on a daily cron and exposes `npm run db:verify:live` as its own visible CI step before `npm run verify:enterprise:postgres`, with live migration, backup, restore, role-drill, PITR, WAL, timeout, pool, and PostgreSQL backend environment wired explicitly. The security-baseline contract now fails if the schedule, live verifier step, role-drill URLs, PostgreSQL backend flag, or ordering before release promotion is removed. |
 | M55 | Closed | Signed artifact CI could attest a report without verifying the resulting Sigstore/GitHub attestation | The signed-artifacts workflow now verifies `work/enterprise-signed-artifacts-report.json` with `gh attestation verify`, binding the verification to `$GITHUB_REPOSITORY`, GitHub's OIDC issuer, and the SLSA provenance predicate, then preserves the JSON verification result. The signed-artifacts contract and focused regression test now fail if CI only contains `actions/attest@v4` without the real verification step and uploaded verification artifact. |
 | M56 | Closed | User deprovisioning identity and operational projections could split across PostgreSQL transactions | `mirrorEnterpriseOperationalStateToPostgres` now accepts an explicit `PoolClient`, and production user deprovisioning passes the same active transaction client to both identity and operational mirror writes. Focused repository coverage and the database-completion contract pin the shared-client invariant so deprovisioned roster/session state and admin-notification operational evidence commit or roll back together. |
+| M57 | Closed | PostgreSQL session authority cutover lacked current-environment evidence | Production auth cutover now has a static and current-env `verify:enterprise-session-authority-live-evidence` gate. The current-env verifier requires a reviewed `digentra-postgres-session-authority-evidence-v1` manifest proving `enterprise_sessions` token-hash authority, external-key authority, runtime token-hash matching, same-tenant user joins, deleted-user fail-closed behavior, forced RLS, zero drift metrics, and no raw session tokens, token hashes, user emails, session ids, or connection strings. |
 
 ## Work Log
+
+- 2026-06-21: Added PostgreSQL session authority live evidence for C2. New
+  package scripts `verify:enterprise-session-authority-live-evidence` and
+  `verify:enterprise-session-authority-live-evidence:env` validate static wiring
+  and a production `digentra-postgres-session-authority-evidence-v1` manifest.
+  The current-env verifier fails closed unless the reviewed manifest is fresh,
+  production-like, tied to HTTPS API origin and tenant, proves
+  `enterprise_sessions` token-hash/external-key/runtime-auth authority, reports
+  zero missing-token/cross-tenant/deleted-user/metadata-fallback drift, covers the
+  required live assertions, and contains no raw session material. Production
+  readiness now includes the static check and adds
+  `enterprise-session-authority-live-evidence-env` for production, Cloudflare
+  production, `REQUIRE_POSTGRES_ENTERPRISE_SESSION_AUTH=true`, or explicit
+  `REQUIRE_ENTERPRISE_SESSION_AUTH_LIVE_EVIDENCE=true` profiles. Verification:
+  `npm exec -- vitest run server/enterprise/enterpriseSessionAuthorityLiveEvidenceContract.test.ts --reporter=dot`
+  passed 1 file / 3 tests; `npm run
+  verify:enterprise-session-authority-live-evidence` passed; current-env fixture
+  verification passed with 11/11 evidence checks; `npm run
+  verify:enterprise-production-config` passed 74/74; `npm run
+  verify:enterprise-security-baseline` passed; `npm run
+  verify:enterprise-database-completion` passed; `npm run typecheck` passed;
+  `npm run lint` passed; and `git diff --check` returned no whitespace errors.
+  Code commit: `a2f099f`.
 
 - 2026-06-21: Closed the remaining user-deprovisioning mirror atomicity gap in
   `enterpriseRepositoryIdentityAccess.ts`. The production deprovisioning writer
