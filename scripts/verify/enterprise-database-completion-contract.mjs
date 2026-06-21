@@ -7,6 +7,7 @@ const rootDir = process.cwd();
 const reportPath = path.join(rootDir, "work", "enterprise-database-completion-report.json");
 const databaseCompletionBehaviorTestFiles = [
   "server/db/verifyEnterpriseDatabase.test.ts",
+  "server/db/enterpriseDatabaseCompletionContract.test.ts",
   "server/enterprise/enterpriseApprovalValidation.test.ts",
   "server/enterprise/enterpriseAiPolicyPreflightValidation.test.ts",
   "server/enterprise/enterpriseAiSafetyValidation.test.ts",
@@ -202,6 +203,7 @@ const requiredFiles = [
   "src/screens/SecuritySettingsScreen.tsx",
   "server/db/verifyEnterpriseDatabase.ts",
   "server/db/verifyEnterpriseDatabase.test.ts",
+  "server/db/enterpriseDatabaseCompletionContract.test.ts",
   "server/db/importEnterpriseState.test.ts",
   "server/db/databasePromotionEvidence.test.ts",
   "server/db/enterpriseProductionReadinessReport.test.ts",
@@ -8687,6 +8689,32 @@ function runVitestNamedBehaviorTest(testFile, testName) {
   };
 }
 
+function runPackageScript(scriptName) {
+  const command = process.platform === "win32" ? "npm.cmd" : "npm";
+  const args = ["run", scriptName];
+  const startedAt = Date.now();
+  const result = spawnSync(command, args, {
+    cwd: rootDir,
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      CI: "true"
+    },
+    maxBuffer: 1024 * 1024 * 20
+  });
+  const output = [result.stdout, result.stderr].filter(Boolean).join("\n");
+
+  return {
+    command: [command, ...args].join(" "),
+    durationMs: Date.now() - startedAt,
+    error: result.error?.message,
+    exitCode: result.status,
+    outputTail: outputTail(output),
+    scriptName,
+    signal: result.signal
+  };
+}
+
 async function readText(filePath) {
   try {
     return await fs.readFile(filePath, "utf8");
@@ -8729,6 +8757,7 @@ async function main() {
   );
   const secopsEvidenceBehaviorTestRun = runVitestBehaviorTests(secopsEvidenceBehaviorTestFiles);
   const mobileReleaseBehaviorTestRun = runVitestBehaviorTests(mobileReleaseBehaviorTestFiles);
+  const webUiReadModelSmokeRun = runPackageScript("test:e2e:enterprise-ui");
   const ssoSessionTransactionBehaviorRun = runVitestNamedBehaviorTest(
     "server/enterprise/enterpriseRepositoryIdentityAccess.test.ts",
     "writes production SSO sessions through PostgreSQL identity authority without JSON mutation"
@@ -9068,6 +9097,18 @@ async function main() {
     {
       ...mobileReleaseBehaviorTestRun,
       requiredTestFiles: mobileReleaseBehaviorTestFiles
+    }
+  );
+  pushResult(
+    results,
+    "database-completion-web-ui-read-model-smoke-e2e",
+    "Database completion contract executes the web UI read-model smoke E2E across enterprise pages",
+    webUiReadModelSmokeRun.exitCode === 0 &&
+      !webUiReadModelSmokeRun.signal &&
+      !webUiReadModelSmokeRun.error,
+    {
+      ...webUiReadModelSmokeRun,
+      requiredScript: "test:e2e:enterprise-ui"
     }
   );
   pushResult(
