@@ -73,6 +73,10 @@ const timestampCandidateKeyPattern =
   /^(?:integratedTime|logTimestamp|time|timestamp|verifiedAt)$/iu;
 const timestampSourceKeyPattern =
   /^(?:log|logSource|source|timestampSource|transparencyLog)$/iu;
+const certificateRepositoryClaimKeyPattern =
+  /^(?:githubRepository|repository|sourceRepository)$/iu;
+const certificateWorkflowClaimKeyPattern =
+  /^(?:jobWorkflowRef|signerWorkflow|subjectAlternativeName|subjectAltName|workflow|workflowRef)$/iu;
 const trustedTimestampSourceTokens = new Set([
   "rekor",
   "rekor-v2",
@@ -579,12 +583,42 @@ function subjectIdentityMatches(subject, artifact) {
   return subjectDigestMatches(subject, artifact) && subjectNameMatches(subject, artifact);
 }
 
-function certificateHasExactString(certificate, expected) {
-  if (!nonEmptyString(expected)) {
+function certificateClaimValueHasExactString(value, expected) {
+  if (typeof value === "string") {
+    return value === expected;
+  }
+
+  if (Array.isArray(value)) {
+    return value.some((entry) => typeof entry === "string" && entry === expected);
+  }
+
+  return false;
+}
+
+function certificateClaimHasExactString(certificate, claimKeyPattern, expected) {
+  if (!isRecord(certificate) || !nonEmptyString(expected)) {
     return false;
   }
 
-  return collectStringValues(certificate).some((value) => value === expected);
+  return Object.entries(certificate).some(([key, value]) =>
+    claimKeyPattern.test(key) && certificateClaimValueHasExactString(value, expected)
+  );
+}
+
+function certificateRepositoryMatches(certificate, expectedRepository) {
+  return certificateClaimHasExactString(
+    certificate,
+    certificateRepositoryClaimKeyPattern,
+    expectedRepository
+  );
+}
+
+function certificateWorkflowMatches(certificate, expectedWorkflow) {
+  return certificateClaimHasExactString(
+    certificate,
+    certificateWorkflowClaimKeyPattern,
+    expectedWorkflow
+  );
 }
 
 function collectTimestampCandidates(value, candidates = []) {
@@ -717,9 +751,9 @@ function validateAttestationVerificationResultPayload(
       return {
         certificatePresent: isRecord(certificate),
         certificateRepositoryMatches:
-          isRecord(certificate) && certificateHasExactString(certificate, manifest.ci.repository),
+          isRecord(certificate) && certificateRepositoryMatches(certificate, manifest.ci.repository),
         certificateWorkflowMatches:
-          isRecord(certificate) && certificateHasExactString(certificate, signerWorkflow),
+          isRecord(certificate) && certificateWorkflowMatches(certificate, signerWorkflow),
         predicateMatches: statement?.predicateType === attestation.predicateType,
         subjectDigestMatches: subjects.some((subject) => subjectDigestMatches(subject, artifact)),
         subjectIdentityMatches: subjects.some((subject) => subjectIdentityMatches(subject, artifact)),

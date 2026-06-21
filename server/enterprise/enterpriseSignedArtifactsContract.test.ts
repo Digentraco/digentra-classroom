@@ -413,6 +413,76 @@ describe("enterprise signed deployment artifact contract", () => {
     );
   });
 
+  it("rejects verifier certificates that place repository and workflow matches in untrusted fields", async () => {
+    const rootDir = await mkdtemp(path.join(tmpdir(), "digentra-signed-artifacts-"));
+    tempRoots.push(rootDir);
+    const manifest = validSignedArtifactEvidence();
+    await writeLocalSignedArtifactFixture(rootDir, manifest);
+    const artifact = manifest.artifacts[0];
+    const verifierOutput = JSON.parse(verificationResultForArtifact(manifest, artifact));
+    const certificate = verifierOutput[0].verificationResult.signature.certificate;
+
+    certificate.sourceRepository = "evil/digentra-classroom";
+    certificate.subjectAlternativeName = "github.com/evil/classroom/.github/workflows/release.yml";
+    certificate.untrustedMetadata = {
+      repositoryEvidence: manifest.ci.repository,
+      workflowEvidence: artifact.attestation.signerWorkflow
+    };
+
+    await writeFixtureFile(
+      rootDir,
+      artifact.attestation.verificationResultPath,
+      JSON.stringify(verifierOutput, null, 2)
+    );
+
+    const validation = await validateSignedArtifactEvidenceManifestWithLocalIntegrity(
+      manifest,
+      { now, rootDir }
+    );
+
+    expect(validation.valid).toBe(false);
+    expect(validation.violations).toEqual(
+      expect.arrayContaining([
+        "signed_artifact_attestation_verification_certificate_repository_mismatch",
+        "signed_artifact_attestation_verification_certificate_workflow_mismatch"
+      ])
+    );
+  });
+
+  it("rejects verifier certificates that hide repository and workflow matches inside nested claim values", async () => {
+    const rootDir = await mkdtemp(path.join(tmpdir(), "digentra-signed-artifacts-"));
+    tempRoots.push(rootDir);
+    const manifest = validSignedArtifactEvidence();
+    await writeLocalSignedArtifactFixture(rootDir, manifest);
+    const artifact = manifest.artifacts[0];
+    const verifierOutput = JSON.parse(verificationResultForArtifact(manifest, artifact));
+    const certificate = verifierOutput[0].verificationResult.signature.certificate;
+
+    certificate.sourceRepository = { nestedEvidence: manifest.ci.repository };
+    certificate.subjectAlternativeName = {
+      nestedEvidence: artifact.attestation.signerWorkflow
+    };
+
+    await writeFixtureFile(
+      rootDir,
+      artifact.attestation.verificationResultPath,
+      JSON.stringify(verifierOutput, null, 2)
+    );
+
+    const validation = await validateSignedArtifactEvidenceManifestWithLocalIntegrity(
+      manifest,
+      { now, rootDir }
+    );
+
+    expect(validation.valid).toBe(false);
+    expect(validation.violations).toEqual(
+      expect.arrayContaining([
+        "signed_artifact_attestation_verification_certificate_repository_mismatch",
+        "signed_artifact_attestation_verification_certificate_workflow_mismatch"
+      ])
+    );
+  });
+
   it("rejects verifier output that stitches subject identity and certificate trust across entries", async () => {
     const rootDir = await mkdtemp(path.join(tmpdir(), "digentra-signed-artifacts-"));
     tempRoots.push(rootDir);
