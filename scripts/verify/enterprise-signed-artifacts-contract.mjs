@@ -535,6 +535,10 @@ function subjectDigestMatches(subject, artifact) {
   return subject.digest.sha256 === sha256Hex(artifact.sha256);
 }
 
+function subjectNameMatches(subject, artifact) {
+  return isRecord(subject) && subject.name === artifact.artifactUri;
+}
+
 function certificateContains(certificate, expected) {
   if (!nonEmptyString(expected)) {
     return false;
@@ -569,6 +573,7 @@ function validateAttestationVerificationResultPayload(payload, artifact, manifes
           isRecord(certificate) && certificateContains(certificate, signerWorkflow),
         predicateMatches: statement?.predicateType === attestation.predicateType,
         subjectDigestMatches: subjects.some((subject) => subjectDigestMatches(subject, artifact)),
+        subjectNameMatches: subjects.some((subject) => subjectNameMatches(subject, artifact)),
         timestampPresent: Array.isArray(verifiedTimestamps) && verifiedTimestamps.length > 0
       };
     });
@@ -583,6 +588,10 @@ function validateAttestationVerificationResultPayload(payload, artifact, manifes
 
   if (!checks.some((check) => check.subjectDigestMatches)) {
     violations.push("signed_artifact_attestation_verification_subject_digest_mismatch");
+  }
+
+  if (!checks.some((check) => check.subjectNameMatches)) {
+    violations.push("signed_artifact_attestation_verification_subject_name_mismatch");
   }
 
   if (!checks.some((check) => check.predicateMatches)) {

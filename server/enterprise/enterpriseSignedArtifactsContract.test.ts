@@ -326,6 +326,32 @@ describe("enterprise signed deployment artifact contract", () => {
     );
   });
 
+  it("rejects verifier output whose subject name does not match the artifact URI", async () => {
+    const rootDir = await mkdtemp(path.join(tmpdir(), "digentra-signed-artifacts-"));
+    tempRoots.push(rootDir);
+    const manifest = validSignedArtifactEvidence();
+    await writeLocalSignedArtifactFixture(rootDir, manifest);
+
+    await writeFixtureFile(
+      rootDir,
+      manifest.artifacts[0].attestation.verificationResultPath,
+      verificationResultForArtifact(manifest, {
+        ...manifest.artifacts[0],
+        artifactUri: "work/deployment-artifacts/web_bundle.zip"
+      })
+    );
+
+    const validation = await validateSignedArtifactEvidenceManifestWithLocalIntegrity(
+      manifest,
+      { now, rootDir }
+    );
+
+    expect(validation.valid).toBe(false);
+    expect(validation.violations).toContain(
+      "signed_artifact_attestation_verification_subject_name_mismatch"
+    );
+  });
+
   it("rejects artifacts whose URI target does not match the declared artifact kind", () => {
     const invalid = validSignedArtifactEvidence();
     const cloudflare = invalid.artifacts.find((artifact) => artifact.kind === "cloudflare_worker");
