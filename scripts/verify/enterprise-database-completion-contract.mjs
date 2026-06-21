@@ -84,6 +84,12 @@ const databaseOperationsEvidenceBehaviorTestFiles = [
   "server/db/enterpriseEvidenceTenant.test.ts",
   "server/db/archiveAiOperationsEvidence.test.ts"
 ];
+const secopsEvidenceBehaviorTestFiles = [
+  "server/enterprise/enterpriseSastSarifContract.test.ts",
+  "server/enterprise/enterpriseSecopsProvenanceContract.test.ts",
+  "server/enterprise/enterpriseTabletopIncidentDrillContract.test.ts",
+  "server/enterprise/cloudflareLiveEdgeEvidenceContract.test.ts"
+];
 
 const requiredFiles = [
   "server/db/config.ts",
@@ -8715,6 +8721,7 @@ async function main() {
   const databaseOperationsEvidenceBehaviorTestRun = runVitestBehaviorTests(
     databaseOperationsEvidenceBehaviorTestFiles
   );
+  const secopsEvidenceBehaviorTestRun = runVitestBehaviorTests(secopsEvidenceBehaviorTestFiles);
   const ssoSessionTransactionBehaviorRun = runVitestNamedBehaviorTest(
     "server/enterprise/enterpriseRepositoryIdentityAccess.test.ts",
     "writes production SSO sessions through PostgreSQL identity authority without JSON mutation"
@@ -9024,6 +9031,21 @@ async function main() {
     {
       ...databaseOperationsEvidenceBehaviorTestRun,
       requiredTestFiles: databaseOperationsEvidenceBehaviorTestFiles
+    }
+  );
+  pushResult(
+    results,
+    "database-completion-secops-evidence-behavior-tests",
+    "Database completion contract executes SAST, SecOps provenance, tabletop drill, and live edge evidence behavior tests",
+    secopsEvidenceBehaviorTestRun.exitCode === 0 &&
+      !secopsEvidenceBehaviorTestRun.signal &&
+      !secopsEvidenceBehaviorTestRun.error &&
+      secopsEvidenceBehaviorTestFiles.every((testFile) =>
+        secopsEvidenceBehaviorTestRun.testFiles.includes(testFile)
+      ),
+    {
+      ...secopsEvidenceBehaviorTestRun,
+      requiredTestFiles: secopsEvidenceBehaviorTestFiles
     }
   );
   pushResult(
