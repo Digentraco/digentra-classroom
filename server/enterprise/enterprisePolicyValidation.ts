@@ -102,7 +102,7 @@ const policyDecisionActorBoundarySchema = z
     roles: z.array(enterpriseRoleSchema).min(1).max(6),
     requestId: safePolicyIdentifierSchema.optional()
   })
-  .passthrough()
+  .strict()
   .superRefine((actor, context) => {
     if (new Set(actor.roles).size !== actor.roles.length) {
       context.addIssue({
