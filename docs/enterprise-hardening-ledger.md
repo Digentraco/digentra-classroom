@@ -1,6 +1,6 @@
 # Digentra Enterprise Hardening Ledger
 
-Updated: 2026-06-21
+Updated: 2026-06-22
 
 This file is the durable work ledger for moving Digentra Classroom from pilot/demo
 state toward enterprise production readiness. Keep it current after every material
@@ -1138,6 +1138,31 @@ context compaction.
   `server/db/mobileReleaseEvidenceContract.test.ts` and exit code 0; `npm run
   typecheck`; `npm run lint`; `npm run audit` found 0 vulnerabilities; and
   `git diff --check` passed.
+
+- 2026-06-22: Hardened Cloudflare protected deployment evidence signed Worker
+  digest binding. Code commit `f985147` makes the protected deployment verifier
+  load the signed artifact evidence file and reject a production deployment
+  manifest unless the `cloudflare_worker` artifact SHA-256 and attestation
+  subject digest match `workerVersion.bundleSha256` from the Wrangler dry-run
+  bundle for the same commit. This closes the remaining gap where
+  `signedArtifacts.verified=true` could be copied into Cloudflare deployment
+  evidence while pointing at a different signed Worker artifact. Verification:
+  the new focused negative test first failed because the old validator accepted
+  mismatched signed evidence, then `npx vitest run
+  server/enterprise/cloudflareProtectedDeploymentContract.test.ts
+  --reporter=dot` passed 6/6; `npm run verify:cloudflare-protected-deployment`
+  passed local policy checks with 3 passed / 1 skipped; explicit runtime
+  fixtures under `REQUIRE_CLOUDFLARE_PROTECTED_DEPLOYMENT_EVIDENCE=true` proved
+  the CLI fails when signed evidence digest mismatches and passes when the
+  digest is corrected; `work/enterprise-database-completion-report.json` was
+  freshly written with `ok=true`, 885/885 checks, and
+  `database-completion-release-security-behavior-tests` recording
+  `server/enterprise/cloudflareProtectedDeploymentContract.test.ts` with exit
+  code 0. The long completion command produced the green report but left a
+  `server/api/generate-resource.ts` child process open, so verification process
+  lifecycle hardening is tracked as the next operations-quality follow-up.
+  `npm run typecheck`, `npm run lint`, `npm run audit` found 0 vulnerabilities,
+  and `git diff --check` passed.
 
 - 2026-06-21: Hardened Cloudflare protected deployment evidence target
   binding. Code commit `6134605` makes the protected deployment verifier reject
