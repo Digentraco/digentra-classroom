@@ -8798,6 +8798,7 @@ async function main() {
   const webUiPostgresReadModelSmokeRun = runPackageScriptWithLocalPostgresEnv("test:e2e:enterprise-ui:postgres");
   const enterpriseAccessControlUiRun = runPackageScript("verify:enterprise-access-control-ui");
   const enterpriseRosterManagementUiRun = runPackageScript("verify:enterprise-roster-management-ui");
+  const enterpriseDataGovernanceUiRun = runPackageScript("verify:enterprise-data-governance-ui");
   const enterpriseSecuritySettingsUiRun = runPackageScript("verify:enterprise-security-settings-ui");
   const enterpriseRouteAuthCoverageRun = runPackageScript("verify:enterprise-route-auth");
   const enterpriseWebSessionCookieRun = runPackageScript("verify:enterprise-web-session-cookie");
@@ -9231,6 +9232,18 @@ async function main() {
     {
       ...enterpriseRosterManagementUiRun,
       requiredScript: "verify:enterprise-roster-management-ui"
+    }
+  );
+  pushResult(
+    results,
+    "database-completion-enterprise-data-governance-ui",
+    "Database completion contract executes the Data Governance UI verifier for export, retention, DSR recovery, privacy controls, and screenshot evidence",
+    enterpriseDataGovernanceUiRun.exitCode === 0 &&
+      !enterpriseDataGovernanceUiRun.signal &&
+      !enterpriseDataGovernanceUiRun.error,
+    {
+      ...enterpriseDataGovernanceUiRun,
+      requiredScript: "verify:enterprise-data-governance-ui"
     }
   );
   pushResult(
