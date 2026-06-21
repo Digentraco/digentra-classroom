@@ -8811,6 +8811,7 @@ async function main() {
   const enterpriseSecuritySettingsUiRun = runPackageScript("verify:enterprise-security-settings-ui");
   const enterpriseRouteAuthCoverageRun = runPackageScript("verify:enterprise-route-auth");
   const enterpriseWebhookReplayRun = runPackageScript("verify:enterprise-webhook-replay");
+  const enterpriseIdempotencyKeysRun = runPackageScript("verify:enterprise-idempotency-keys");
   const enterpriseWebSessionCookieRun = runPackageScript("verify:enterprise-web-session-cookie");
   const enterpriseHttpSecurityHeadersRun = runPackageScript("verify:enterprise-http-security-headers");
   const enterpriseObservabilityPrivacyRun = runPackageScript("verify:enterprise-observability-privacy");
@@ -9398,6 +9399,18 @@ async function main() {
     {
       ...enterpriseWebhookReplayRun,
       requiredScript: "verify:enterprise-webhook-replay"
+    }
+  );
+  pushResult(
+    results,
+    "database-completion-enterprise-idempotency-keys",
+    "Database completion contract executes the API idempotency key verifier across helper, route, workflow, client, and retention behavior",
+    enterpriseIdempotencyKeysRun.exitCode === 0 &&
+      !enterpriseIdempotencyKeysRun.signal &&
+      !enterpriseIdempotencyKeysRun.error,
+    {
+      ...enterpriseIdempotencyKeysRun,
+      requiredScript: "verify:enterprise-idempotency-keys"
     }
   );
   pushResult(

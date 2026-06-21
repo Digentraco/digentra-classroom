@@ -437,6 +437,34 @@ describe("enterprise database completion contract", () => {
     expect(source).toContain("\"server/enterprise/enterpriseIdpDirectoryEventLifecycle.test.ts\"");
   });
 
+  it("runs idempotency key verification as executable completion evidence", () => {
+    const source = readFileSync(
+      new URL("../../scripts/verify/enterprise-database-completion-contract.mjs", import.meta.url),
+      "utf8"
+    );
+
+    expect(source).toContain("runPackageScript(\"verify:enterprise-idempotency-keys\")");
+    expect(source).toContain("\"database-completion-enterprise-idempotency-keys\"");
+    expect(source).toContain("enterpriseIdempotencyKeysRun.exitCode === 0");
+    expect(source).toContain("\"verify:enterprise-idempotency-keys\"");
+  });
+
+  it("requires the idempotency key verifier to execute API and workflow behavior tests", () => {
+    const source = readFileSync(
+      new URL("../../scripts/verify/enterprise-idempotency-keys-contract.mjs", import.meta.url),
+      "utf8"
+    );
+
+    expect(source).toContain("runVitestBehaviorTests(idempotencyKeyBehaviorTestFiles)");
+    expect(source).toContain("\"idempotency-key-behavior-tests\"");
+    expect(source).toContain("idempotencyKeyBehaviorTestRun.exitCode === 0");
+    expect(source).toContain("\"server/enterprise/enterpriseApiIdempotency.test.ts\"");
+    expect(source).toContain("\"server/api/enterpriseAiRoutes.test.ts\"");
+    expect(source).toContain("\"server/enterprise/enterpriseRosterImport.test.ts\"");
+    expect(source).toContain("\"src/features/enterprise/enterpriseLocalRosterImport.test.ts\"");
+    expect(source).toContain("\"server/db/pruneApiIdempotencyKeys.test.ts\"");
+  });
+
   it("runs web transport and observability privacy verifiers as executable completion evidence", () => {
     const source = readFileSync(
       new URL("../../scripts/verify/enterprise-database-completion-contract.mjs", import.meta.url),

@@ -1,8 +1,17 @@
 import fs from "node:fs/promises";
 import path from "node:path";
+import { spawnSync } from "node:child_process";
 
 const rootDir = process.cwd();
 const reportPath = path.join(rootDir, "work", "enterprise-idempotency-keys-report.json");
+
+const idempotencyKeyBehaviorTestFiles = [
+  "server/enterprise/enterpriseApiIdempotency.test.ts",
+  "server/api/enterpriseAiRoutes.test.ts",
+  "server/enterprise/enterpriseRosterImport.test.ts",
+  "src/features/enterprise/enterpriseLocalRosterImport.test.ts",
+  "server/db/pruneApiIdempotencyKeys.test.ts"
+];
 
 const sourceContracts = [
   {
@@ -189,6 +198,51 @@ function pushResult(results, name, title, passed, details = {}) {
   });
 }
 
+function outputTail(output, maxLines = 80) {
+  if (!output) {
+    return "";
+  }
+
+  return output
+    .split(/\r?\n/)
+    .slice(-maxLines)
+    .join("\n")
+    .trim();
+}
+
+function redactProcessOutput(output) {
+  return output
+    .replace(/(authorization|cookie|set-cookie|idempotency-key)[:=]\s*[^\s,'"<>]+/gi, "$1=[REDACTED]")
+    .replace(/bearer\s+[a-z0-9._~+/=-]+/gi, "Bearer [REDACTED]")
+    .replace(/sk-[a-z0-9_-]+/gi, "sk-[REDACTED]");
+}
+
+function runVitestBehaviorTests(testFiles) {
+  const command = process.platform === "win32" ? "npm.cmd" : "npm";
+  const args = ["exec", "--", "vitest", "run", ...testFiles, "--reporter=verbose"];
+  const startedAt = Date.now();
+  const result = spawnSync(command, args, {
+    cwd: rootDir,
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      NODE_ENV: "test"
+    },
+    maxBuffer: 1024 * 1024 * 8
+  });
+  const output = redactProcessOutput([result.stdout, result.stderr].filter(Boolean).join("\n"));
+
+  return {
+    command: `${command} ${args.join(" ")}`,
+    durationMs: Date.now() - startedAt,
+    error: result.error ? result.error.message : null,
+    exitCode: result.status,
+    outputTail: outputTail(output),
+    signal: result.signal,
+    testFiles
+  };
+}
+
 async function readText(filePath) {
   try {
     return await fs.readFile(filePath, "utf8");
@@ -205,6 +259,7 @@ async function main() {
   await fs.mkdir(path.dirname(reportPath), { recursive: true });
 
   const results = [];
+  const idempotencyKeyBehaviorTestRun = runVitestBehaviorTests(idempotencyKeyBehaviorTestFiles);
 
   for (const contract of sourceContracts) {
     const absolutePath = path.join(rootDir, contract.file);
@@ -228,6 +283,16 @@ async function main() {
       });
     }
   }
+
+  pushResult(
+    results,
+    "idempotency-key-behavior-tests",
+    "API idempotency verifier executes helper, route, roster workflow, client, and retention behavior tests",
+    idempotencyKeyBehaviorTestRun.exitCode === 0 &&
+      !idempotencyKeyBehaviorTestRun.signal &&
+      !idempotencyKeyBehaviorTestRun.error,
+    idempotencyKeyBehaviorTestRun
+  );
 
   const packageJson = await readText(path.join(rootDir, "package.json"));
   const parsedPackage = packageJson ? JSON.parse(packageJson) : undefined;
