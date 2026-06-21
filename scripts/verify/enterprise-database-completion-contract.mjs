@@ -9,6 +9,7 @@ const databaseCompletionBehaviorTestFiles = [
   "server/db/verifyEnterpriseDatabase.test.ts",
   "server/enterprise/enterprisePostgresReadModels.test.ts",
   "server/enterprise/enterpriseRepositoryIdentityAccess.test.ts",
+  "server/enterprise/enterpriseRbacValidation.test.ts",
   "server/enterprise/enterpriseSessionAuthority.test.ts",
   "server/enterprise/authorization.test.ts"
 ];
@@ -154,6 +155,7 @@ const requiredFiles = [
   "server/enterprise/authorization.ts",
   "server/enterprise/authorization.test.ts",
   "server/enterprise/enterpriseRbacValidation.ts",
+  "server/enterprise/enterpriseRbacValidation.test.ts",
   "server/enterprise/enterpriseSsoValidation.ts",
   "server/enterprise/enterpriseSsoJwt.ts",
   "server/enterprise/enterpriseSsoJwt.test.ts",
@@ -8605,6 +8607,16 @@ async function main() {
     behaviorTestRun.testFiles.includes("server/enterprise/enterpriseSessionAuthority.test.ts"),
     {
       requiredTestFile: "server/enterprise/enterpriseSessionAuthority.test.ts",
+      testFiles: behaviorTestRun.testFiles
+    }
+  );
+  pushResult(
+    results,
+    "database-completion-rbac-validation-helper-behavior-coverage",
+    "Database completion contract runs RBAC validation helper tests as behavior evidence",
+    behaviorTestRun.testFiles.includes("server/enterprise/enterpriseRbacValidation.test.ts"),
+    {
+      requiredTestFile: "server/enterprise/enterpriseRbacValidation.test.ts",
       testFiles: behaviorTestRun.testFiles
     }
   );
