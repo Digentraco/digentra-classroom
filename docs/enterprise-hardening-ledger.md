@@ -5616,7 +5616,7 @@ context compaction.
   passed.
 
 - 2026-06-21: Extended database-completion executable behavior proof into
-  release-security controls. The completion gate now runs
+  release-security controls. Commit `519caf7` makes the completion gate run
   `database-completion-release-security-behavior-tests`, covering signed
   artifact evidence, Cloudflare protected deployment evidence, and enterprise
   API runtime transport/session behavior before the database completion report
@@ -5628,3 +5628,16 @@ context compaction.
   verify:enterprise-database-completion` passed 782/782 and recorded
   `database-completion-release-security-behavior-tests` with exitCode 0; `npm
   run typecheck` passed; and `git diff --check` passed.
+
+- 2026-06-21: Extended database-completion executable behavior proof into API
+  boundary controls. The completion gate now runs
+  `database-completion-api-boundary-behavior-tests`, covering enterprise route
+  authorization coverage, route utility fail-closed behavior, HTTP security
+  headers, web session cookie flags, live response redaction evidence,
+  enterprise API response sanitization, and readiness response behavior. This
+  moves more API/backend completion evidence out of source-token-only checks by
+  requiring the relevant Vitest contracts to execute and be recorded in
+  `work/enterprise-database-completion-report.json`. Verification: focused API
+  boundary behavior tests passed 7/7 files and 47/47 tests; `npm run
+  verify:enterprise-database-completion` passed 792/792 and recorded
+  `database-completion-api-boundary-behavior-tests` with exitCode 0.

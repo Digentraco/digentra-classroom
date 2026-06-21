@@ -23,6 +23,15 @@ const releaseSecurityBehaviorTestFiles = [
   "server/enterprise/cloudflareProtectedDeploymentContract.test.ts",
   "src/features/enterprise/enterpriseApiRuntime.test.ts"
 ];
+const apiBoundaryBehaviorTestFiles = [
+  "server/api/enterpriseRouteAuthCoverage.test.ts",
+  "server/api/enterpriseRouteUtils.test.ts",
+  "server/enterprise/enterpriseHttpSecurityHeadersContract.test.ts",
+  "server/enterprise/enterpriseSessionCookies.test.ts",
+  "server/enterprise/enterpriseLiveResponseRedactionEvidenceContract.test.ts",
+  "src/features/enterprise/enterpriseApiResponse.test.ts",
+  "server/api/readinessResponse.test.ts"
+];
 
 const requiredFiles = [
   "server/db/config.ts",
@@ -120,6 +129,7 @@ const requiredFiles = [
   "server/enterprise/enterpriseStatePersistence.test.ts",
   "server/api/readinessResponse.ts",
   "server/api/readinessResponse.test.ts",
+  "server/api/enterpriseRouteAuthCoverage.test.ts",
   "server/api/enterpriseRouteUtils.ts",
   "server/api/enterpriseRouteUtils.test.ts",
   "src/features/enterprise/enterpriseAiJobs.ts",
@@ -135,6 +145,10 @@ const requiredFiles = [
   "server/db/logicalRestoreDrillSafety.test.ts",
   "server/enterprise/enterpriseRuntimeBackend.ts",
   "server/enterprise/enterpriseRuntimeBackend.test.ts",
+  "server/enterprise/enterpriseHttpSecurityHeadersContract.test.ts",
+  "server/enterprise/enterpriseSessionCookies.ts",
+  "server/enterprise/enterpriseSessionCookies.test.ts",
+  "server/enterprise/enterpriseLiveResponseRedactionEvidenceContract.test.ts",
   "server/enterprise/authorization.ts",
   "server/enterprise/authorization.test.ts",
   "server/enterprise/enterpriseRbacValidation.ts",
@@ -188,6 +202,10 @@ const requiredFiles = [
   "scripts/db/backfillOperationalRecordPayloadDigests.ts",
   "scripts/db/pruneApiIdempotencyKeys.ts",
   "scripts/verify/enterprise-database-promotion-evidence-contract.mjs",
+  "scripts/verify/enterprise-route-auth-coverage.mjs",
+  "scripts/verify/enterprise-web-session-cookie-contract.mjs",
+  "scripts/verify/enterprise-http-security-headers-contract.mjs",
+  "scripts/verify/enterprise-live-response-redaction-contract.mjs",
   "scripts/verify/enterprise-signed-artifacts-contract.mjs",
   "server/enterprise/enterpriseSignedArtifactsContract.test.ts",
   "server/enterprise/cloudflareProtectedDeploymentContract.test.ts",
@@ -8558,6 +8576,7 @@ async function main() {
   const behaviorTestRun = runVitestBehaviorTests(databaseCompletionBehaviorTestFiles);
   const privacyBehaviorTestRun = runVitestBehaviorTests(dataGovernancePrivacyBehaviorTestFiles);
   const releaseSecurityBehaviorTestRun = runVitestBehaviorTests(releaseSecurityBehaviorTestFiles);
+  const apiBoundaryBehaviorTestRun = runVitestBehaviorTests(apiBoundaryBehaviorTestFiles);
 
   pushResult(
     results,
@@ -8583,6 +8602,15 @@ async function main() {
       !releaseSecurityBehaviorTestRun.signal &&
       !releaseSecurityBehaviorTestRun.error,
     releaseSecurityBehaviorTestRun
+  );
+  pushResult(
+    results,
+    "database-completion-api-boundary-behavior-tests",
+    "Database completion contract executes API route auth, security header, cookie, readiness, and response redaction behavior tests",
+    apiBoundaryBehaviorTestRun.exitCode === 0 &&
+      !apiBoundaryBehaviorTestRun.signal &&
+      !apiBoundaryBehaviorTestRun.error,
+    apiBoundaryBehaviorTestRun
   );
 
   for (const relativePath of requiredFiles) {
