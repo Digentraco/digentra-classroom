@@ -67,6 +67,8 @@ protocol before selecting the next enterprise slice:
 
 | Commit / slice | Area | Enterprise control added |
 | --- | --- | --- |
+| `99eeda0` | Mobile store evidence app identity binding | Mobile store release evidence now must include `appIdentity.iosBundleIdentifier=com.digentra.classroom` and `appIdentity.androidPackage=com.digentra.classroom`, and the verifier validates those values against the authoritative `app.json` mobile identity before production store evidence can pass. The focused test went red because missing app identity was accepted, then green after the validator fix; `verify:mobile-release` passed 6/6, `verify:enterprise-database-completion` passed 856/856 with mobile behavior tests executing `server/db/mobileReleaseEvidenceContract.test.ts`, and typecheck/lint/audit passed. |
+| `f30cf69` | Cloudflare target-bound evidence ledger evidence | Recorded `6134605` in the hardening ledger and delivery baseline so cold-context continuity can trace target-bound Wrangler dry-run/status/rollback evidence, focused red-green proof, Cloudflare protected deployment verifier evidence, 856/856 database-completion evidence, and typecheck/lint/audit results without treating the docs update as untracked enterprise work. |
 | `6134605` | Cloudflare protected deployment target binding | Cloudflare protected deployment evidence now requires Wrangler dry-run and deployment-status commands to be bound to the manifest Worker name with `--name`, and rollback commands must target the same Worker before production evidence can pass. The CI workflow and evidence builder emit the same target-bound commands, the focused negative test went red before the verifier fix and green after, `verify:cloudflare-protected-deployment` passed local policy checks, `verify:enterprise-database-completion` passed 856/856 with the release-security behavior gate executing the Cloudflare protected deployment tests, and typecheck/lint/audit passed. |
 | `998be60` | Production readiness ledger evidence | Recorded `82fe7d7` in the hardening ledger and delivery baseline so cold-context continuity can trace signed-artifact verifier-output path binding, local PostgreSQL wrapper env isolation, policy actor projection, 45/45 smoke evidence, 856/856 database completion, and production-readiness required-gate evidence without treating the docs update as untracked enterprise work. |
 | `82fe7d7` | Production readiness evidence hardening | Bound signed-artifact verification commands to their pinned verifier-output paths, fixed local PostgreSQL wrapper env merging so blank static readiness env cannot erase `.env` database URLs, and projected route actor metadata to canonical policy-decision actors before strict policy validation; focused red-green tests passed, full smoke passed 45/45, database completion passed 856/856, and production readiness passed with all required gates clean. |
@@ -642,9 +644,11 @@ gate before implementation proceeds.
 
 ## Next Enterprise Backlog
 
-- Mobile: after mobile-auth handoff E2E, add real App Store Connect and Play Console
-  promotion evidence once store accounts, signing owners, and production bundle
-  targets are fixed.
+- Mobile: after mobile-auth handoff E2E, store release evidence now binds App
+  Store/Play evidence to the Digentra iOS bundle identifier and Android package.
+  Remaining work is adding real App Store Connect and Play Console promotion
+  evidence once store accounts, signing owners, and production bundle targets
+  are fixed.
 - Cloudflare: protected-environment deploy promotion, Wrangler check/dry-run,
   deployment status, rollback evidence, and fail-closed evidence manifests are
   now gated, and protected deployment evidence must bind Wrangler dry-run,

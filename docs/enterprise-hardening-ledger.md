@@ -168,6 +168,23 @@ context compaction.
 
 ## Work Log
 
+- 2026-06-21: Hardened mobile store release evidence app identity binding.
+  Code commit `99eeda0` requires production store evidence manifests to include
+  `appIdentity.iosBundleIdentifier=com.digentra.classroom` and
+  `appIdentity.androidPackage=com.digentra.classroom`, validates those values
+  against authoritative `app.json` identity when `verify:mobile-release` reads a
+  real evidence artifact, and updates mobile readiness/runbook required evidence
+  so App Store/Play proof cannot be reused from a different app. Verification:
+  the new focused negative test first failed because missing app identity was
+  accepted, then `npm exec -- vitest run
+  server/db/mobileReleaseEvidenceContract.test.ts --reporter=dot` passed 5/5;
+  `npm run verify:mobile-release` passed 6/6; `npm run
+  verify:enterprise-database-completion` passed 856/856 and recorded
+  `database-completion-mobile-release-behavior-tests` with
+  `server/db/mobileReleaseEvidenceContract.test.ts` and exit code 0; `npm run
+  typecheck`; `npm run lint`; `npm run audit` found 0 vulnerabilities; and
+  `git diff --check` passed.
+
 - 2026-06-21: Hardened Cloudflare protected deployment evidence target
   binding. Code commit `6134605` makes the protected deployment verifier reject
   Wrangler dry-run/status evidence commands that are not bound to the manifest
