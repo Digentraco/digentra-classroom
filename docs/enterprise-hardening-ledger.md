@@ -6494,3 +6494,31 @@ context compaction.
   `npm run typecheck`, `npm run lint`, `npm run audit`,
   `npm run verify:enterprise-security-baseline`,
   `npm run verify:enterprise-continuity-ledger`, and `git diff --check` passed.
+
+- 2026-06-21: Extended database-completion executable behavior proof into API
+  transport and observability privacy gates. Commit `304c1af` adds
+  `database-completion-enterprise-web-session-cookie`,
+  `database-completion-enterprise-http-security-headers`, and
+  `database-completion-enterprise-observability-privacy` to `npm run
+  verify:enterprise-database-completion`, so completion now executes the
+  host-only HttpOnly/Secure/SameSite session-cookie verifier, API and
+  Cloudflare-edge HTTP security header verifier, and tenant/user-safe
+  observability telemetry verifier before the database/backend/frontend/mobile
+  gate can pass. This strengthens the OWASP transport, session management,
+  security logging, privacy, and misconfiguration tracks by making the
+  standalone checks launch-blocking completion evidence instead of optional
+  side reports. Verification: the completion contract red test first failed on
+  missing `runPackageScript("verify:enterprise-web-session-cookie")`, then
+  passed 7/7 after the gate fix; standalone verifier reports passed
+  `verify:enterprise-web-session-cookie` 4/4,
+  `verify:enterprise-http-security-headers` 12/12 with empty `apiMissing`,
+  `edgeMissing`, and `violations`, and
+  `verify:enterprise-observability-privacy` 13/13 with empty
+  `forbiddenRuntimeTokens`, `missingRuntimeTokens`, `missingTestTokens`, and
+  `violations`. The first full completion run recorded the new three results as
+  passed but hit an existing web UI smoke `ERR_EMPTY_RESPONSE`; the standalone
+  UI smoke immediately passed on rerun, and the second full `npm run
+  verify:enterprise-database-completion` passed 856/856 with all three new
+  result ids at exitCode 0. `npm run typecheck`, `npm run lint`, `npm run
+  audit`, `npm run verify:enterprise-security-baseline`,
+  `npm run verify:enterprise-continuity-ledger`, and `git diff --check` passed.
