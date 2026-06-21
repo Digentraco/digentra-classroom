@@ -158,8 +158,25 @@ context compaction.
 | M75 | Closed | Launch work-order updates could create no-op audit/persistence evidence and remain source-token evidence only | `enterpriseLaunchWorkOrderValidation.test.ts` now directly pins launch work-order update boundary behavior for canonical id/note/dueAt trimming and fail-closed rejection of id-only, note-only, and owner-name-only updates before workflow state access. Launch work-order updates now require a real status, priority, owner id, or due-date change across the domain helper, HTTP API schema/route, backend workflow, and local web/mobile fallback path. `verify:enterprise-database-completion` runs this helper suite and emits `database-completion-launch-work-order-validation-helper-behavior-coverage`, so launch work-order validation cannot regress behind source-token checks or no-op operational evidence. |
 | M76 | Closed | Launch readiness validation helper boundaries could remain source-token evidence only | `enterpriseLaunchReadinessValidation.test.ts` now directly pins launch sign-off, activation, launch/adoption/renewal hardening, and workflow-note boundary behavior for canonical trimming plus fail-closed rejection of spoofed tenant fields, unsafe control characters, invalid booleans, unsafe LMS integration identifiers, invalid renewal export formats, and oversized notes before launch-readiness workflows run. `verify:enterprise-database-completion` runs this helper suite and emits `database-completion-launch-readiness-validation-helper-behavior-coverage`, so launch readiness validation cannot regress behind source-token checks while existing workflow tests continue to cover tenant-authority and PostgreSQL persistence ordering. |
 | M77 | Closed | AI policy preflight validation helper boundaries could remain source-token evidence only | `enterpriseAiPolicyPreflightValidation.test.ts` now directly pins resource-generation preflight boundary behavior for canonical trimming plus fail-closed rejection of spoofed tenant fields, unsafe control characters, invalid question counts, unsupported resource types, and missing grade levels before AI policy decision work. `verify:enterprise-database-completion` runs this helper suite and emits `database-completion-ai-policy-preflight-validation-helper-behavior-coverage`, so AI policy preflight validation cannot regress behind source-token checks while existing workflow tests continue to cover tenant-authority and PostgreSQL persistence ordering. |
+| M78 | Closed | Temporal validation helper coverage could remain detached from completion evidence | `enterpriseTemporalValidation.test.ts` now runs inside `verify:enterprise-database-completion` and the completion report emits `database-completion-temporal-validation-helper-behavior-coverage`. The gate pins ISO timestamp parsing, non-ISO rejection, future-bound rejection, and allowed clock skew so state import/mirror temporal integrity cannot regress behind detached helper tests or source-token evidence. |
 
 ## Work Log
+
+- 2026-06-21: Added temporal validation helper behavior coverage to the
+  database-completion gate for C4 temporal integrity. Code commit `ca1cbb6`
+  makes `verify:enterprise-database-completion` execute
+  `enterpriseTemporalValidation.test.ts`, requires the helper and test files,
+  and emits
+  `database-completion-temporal-validation-helper-behavior-coverage`. The
+  helper proof covers ISO normalization, non-ISO rejection, future timestamp
+  rejection beyond the allowed skew, and allowed clock skew before state import
+  or mirror work can treat timestamps as trusted evidence. Verification: `npm
+  exec -- vitest run server/enterprise/enterpriseTemporalValidation.test.ts
+  --reporter=dot` passed 1 file / 4 tests; `npm run
+  verify:enterprise-database-completion` passed 840/840 with the new temporal
+  helper behavior check green; `npm run typecheck` passed; `npm run lint`
+  passed; `npm audit --audit-level=moderate` found 0 vulnerabilities; and
+  `git diff --check` returned no whitespace errors.
 
 - 2026-06-21: Added direct launch work-order validation helper behavior coverage
   for H2/no-op operational evidence. Code commit `994455b` added
