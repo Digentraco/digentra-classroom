@@ -8,6 +8,7 @@ const reportPath = path.join(rootDir, "work", "enterprise-database-completion-re
 const databaseCompletionBehaviorTestFiles = [
   "server/db/verifyEnterpriseDatabase.test.ts",
   "server/enterprise/enterprisePostgresReadModels.test.ts",
+  "server/enterprise/enterpriseIdentityAccessValidation.test.ts",
   "server/enterprise/enterpriseRepositoryIdentityAccess.test.ts",
   "server/enterprise/enterpriseRbacValidation.test.ts",
   "server/enterprise/enterpriseSessionAuthority.test.ts",
@@ -180,6 +181,7 @@ const requiredFiles = [
   "server/enterprise/enterpriseTenantAdminValidation.test.ts",
   "server/enterprise/enterpriseTenantSettingsValidation.ts",
   "server/enterprise/enterpriseIdentityAccessValidation.ts",
+  "server/enterprise/enterpriseIdentityAccessValidation.test.ts",
   "server/enterprise/enterpriseRepositoryAssignments.ts",
   "server/enterprise/enterpriseRepositoryIdentityAccess.ts",
   "server/enterprise/enterpriseRepositoryIdentityAccess.test.ts",
@@ -8609,6 +8611,16 @@ async function main() {
     behaviorTestRun.testFiles.includes("server/enterprise/enterpriseSessionAuthority.test.ts"),
     {
       requiredTestFile: "server/enterprise/enterpriseSessionAuthority.test.ts",
+      testFiles: behaviorTestRun.testFiles
+    }
+  );
+  pushResult(
+    results,
+    "database-completion-identity-access-validation-helper-behavior-coverage",
+    "Database completion contract runs identity-access validation helper tests as behavior evidence",
+    behaviorTestRun.testFiles.includes("server/enterprise/enterpriseIdentityAccessValidation.test.ts"),
+    {
+      requiredTestFile: "server/enterprise/enterpriseIdentityAccessValidation.test.ts",
       testFiles: behaviorTestRun.testFiles
     }
   );

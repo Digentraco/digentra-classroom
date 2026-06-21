@@ -102,7 +102,6 @@ const sessionPolicySubjectSchema = z
     email: z.string().trim().toLowerCase().email().max(160).optional(),
     roles: z.array(z.enum(enterpriseRoleValues)).min(1).max(6)
   })
-  .passthrough()
   .superRefine((subject, context) => {
     if (new Set(subject.roles).size !== subject.roles.length) {
       context.addIssue({
@@ -185,7 +184,7 @@ const idpDirectoryClaimsSchema = z
 
 const idpDirectoryUserRowSchema: z.ZodType<IdpDirectoryUserRow> = identityAccessObject({
   externalId: safeIdentityAccessTextSchema.min(1).max(160).optional(),
-  email: z.string().trim().email().max(160),
+  email: z.string().trim().toLowerCase().email().max(160),
   name: safeIdentityAccessTextSchema.min(1).max(100).optional(),
   status: idpDirectoryUserStatusSchema,
   groups: z.array(safeIdentityAccessTextSchema.min(1).max(160)).max(50).optional(),
