@@ -102,6 +102,40 @@ function isWorkerVersionId(value) {
     );
 }
 
+function findSignedCloudflareWorkerArtifact(signedArtifactEvidence) {
+  if (
+    !isRecord(signedArtifactEvidence) ||
+    signedArtifactEvidence.schema !== "digentra-signed-deployment-artifacts-v1" ||
+    !Array.isArray(signedArtifactEvidence.artifacts)
+  ) {
+    return undefined;
+  }
+
+  return signedArtifactEvidence.artifacts.find((artifact) =>
+    isRecord(artifact) && artifact.kind === "cloudflare_worker"
+  );
+}
+
+function signedCloudflareWorkerArtifactDigest(signedArtifactEvidence) {
+  const artifact = findSignedCloudflareWorkerArtifact(signedArtifactEvidence);
+
+  return isRecord(artifact) && hasSha256(artifact.sha256) ? artifact.sha256 : undefined;
+}
+
+function signedArtifactEvidenceMatchesDeployment(manifest, signedArtifactEvidence) {
+  const artifact = findSignedCloudflareWorkerArtifact(signedArtifactEvidence);
+  const bundleSha256 = manifest?.workerVersion?.bundleSha256;
+
+  return (
+    isRecord(artifact) &&
+    hasSha256(bundleSha256) &&
+    artifact.sha256 === bundleSha256 &&
+    artifact.attestation?.subjectDigest === bundleSha256 &&
+    artifact.attestation?.verified === true &&
+    signedArtifactEvidence?.gitCommitSha === manifest?.gitCommitSha
+  );
+}
+
 function isEvidencePath(value, { allowBundle = false } = {}) {
   if (!nonEmptyString(value)) {
     return false;
@@ -399,6 +433,9 @@ export function validateCloudflareProtectedDeploymentManifest(manifest, options 
   ) {
     violations.push("cloudflare_deployment_signed_artifact_evidence_required");
   }
+  if (!signedArtifactEvidenceMatchesDeployment(manifest, options.signedArtifactEvidence)) {
+    violations.push("cloudflare_deployment_signed_artifact_digest_mismatch");
+  }
 
   if (secretFindings.length) {
     violations.push("cloudflare_deployment_evidence_must_not_contain_secret_material");
@@ -408,6 +445,9 @@ export function validateCloudflareProtectedDeploymentManifest(manifest, options 
     generatedAt: manifest?.generatedAt,
     requiredSourceReports,
     secretFindings,
+    signedCloudflareWorkerArtifactDigest: signedCloudflareWorkerArtifactDigest(
+      options.signedArtifactEvidence
+    ),
     valid: violations.length === 0,
     violations,
     workerVersionId: manifest?.workerVersion?.versionId
@@ -474,9 +514,34 @@ async function main() {
       };
     } else {
       try {
+        const manifest = await readJson(resolvedEvidencePath);
+        let signedArtifactEvidence;
+        let signedArtifactEvidenceReadFailed = false;
+
+        if (isEvidencePath(manifest?.signedArtifacts?.evidencePath)) {
+          try {
+            signedArtifactEvidence = await readJson(
+              path.resolve(rootDir, manifest.signedArtifacts.evidencePath)
+            );
+          } catch {
+            signedArtifactEvidenceReadFailed = true;
+          }
+        }
+
         manifestValidation = validateCloudflareProtectedDeploymentManifest(
-          await readJson(resolvedEvidencePath)
+          manifest,
+          { signedArtifactEvidence }
         );
+        if (signedArtifactEvidenceReadFailed) {
+          manifestValidation = {
+            ...manifestValidation,
+            valid: false,
+            violations: [
+              ...manifestValidation.violations,
+              "cloudflare_deployment_signed_artifact_evidence_read_failed"
+            ]
+          };
+        }
       } catch (error) {
         manifestValidation = {
           ...manifestValidation,

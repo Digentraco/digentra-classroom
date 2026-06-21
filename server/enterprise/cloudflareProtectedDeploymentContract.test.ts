@@ -77,11 +77,32 @@ function validCloudflareDeploymentEvidence() {
   };
 }
 
+function validSignedArtifactEvidence(cloudflareWorkerSha256 = sha256("b")) {
+  return {
+    artifacts: [
+      {
+        attestation: {
+          subjectDigest: cloudflareWorkerSha256,
+          verified: true
+        },
+        kind: "cloudflare_worker",
+        sha256: cloudflareWorkerSha256
+      }
+    ],
+    generatedAt: "2026-06-20T10:55:00.000Z",
+    gitCommitSha: "1".repeat(40),
+    schema: "digentra-signed-deployment-artifacts-v1"
+  };
+}
+
 describe("Cloudflare protected deployment contract", () => {
   it("accepts protected production deployment evidence with Wrangler dry-run and rollback proof", () => {
     const validation = validateCloudflareProtectedDeploymentManifest(
       validCloudflareDeploymentEvidence(),
-      { now }
+      {
+        now,
+        signedArtifactEvidence: validSignedArtifactEvidence()
+      }
     );
 
     expect(validation).toMatchObject({
@@ -90,6 +111,21 @@ describe("Cloudflare protected deployment contract", () => {
       violations: []
     });
     expect(validation.workerVersionId).toBe("worker_version_current_20260620");
+  });
+
+  it("rejects signed Cloudflare worker artifact evidence that does not match the dry-run bundle digest", () => {
+    const validation = validateCloudflareProtectedDeploymentManifest(
+      validCloudflareDeploymentEvidence(),
+      {
+        now,
+        signedArtifactEvidence: validSignedArtifactEvidence(sha256("c"))
+      }
+    );
+
+    expect(validation.valid).toBe(false);
+    expect(validation.violations).toContain(
+      "cloudflare_deployment_signed_artifact_digest_mismatch"
+    );
   });
 
   it("requires Cloudflare deployment evidence for production release surfaces", () => {
