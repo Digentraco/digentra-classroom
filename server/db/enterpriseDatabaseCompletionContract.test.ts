@@ -91,4 +91,31 @@ describe("enterprise database completion contract", () => {
     expect(source).toContain("enterpriseHttpSecurityHeadersRun.exitCode === 0");
     expect(source).toContain("enterpriseObservabilityPrivacyRun.exitCode === 0");
   });
+
+  it("runs AI provider resilience verification as executable completion evidence", () => {
+    const source = readFileSync(
+      new URL("../../scripts/verify/enterprise-database-completion-contract.mjs", import.meta.url),
+      "utf8"
+    );
+
+    expect(source).toContain("runPackageScript(\"verify:enterprise-ai-provider-resilience\")");
+    expect(source).toContain("\"database-completion-enterprise-ai-provider-resilience\"");
+    expect(source).toContain("enterpriseAiProviderResilienceRun.exitCode === 0");
+    expect(source).toContain("\"verify:enterprise-ai-provider-resilience\"");
+  });
+
+  it("requires the AI provider resilience verifier to execute provider behavior tests", () => {
+    const source = readFileSync(
+      new URL("../../scripts/verify/enterprise-ai-provider-resilience-contract.mjs", import.meta.url),
+      "utf8"
+    );
+
+    expect(source).toContain("runVitestBehaviorTests(aiProviderResilienceBehaviorTestFiles)");
+    expect(source).toContain("\"ai-provider-resilience-behavior-tests\"");
+    expect(source).toContain("aiProviderResilienceBehaviorTestRun.exitCode === 0");
+    expect(source).toContain("\"server/ai/providers/providerResilience.test.ts\"");
+    expect(source).toContain("\"server/ai/providers/openaiProvider.test.ts\"");
+    expect(source).toContain("\"server/ai/providers/falProvider.test.ts\"");
+    expect(source).toContain("\"server/ai/aiJobRepository.test.ts\"");
+  });
 });

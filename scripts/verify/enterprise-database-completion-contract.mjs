@@ -8800,6 +8800,7 @@ async function main() {
   const enterpriseWebSessionCookieRun = runPackageScript("verify:enterprise-web-session-cookie");
   const enterpriseHttpSecurityHeadersRun = runPackageScript("verify:enterprise-http-security-headers");
   const enterpriseObservabilityPrivacyRun = runPackageScript("verify:enterprise-observability-privacy");
+  const enterpriseAiProviderResilienceRun = runPackageScript("verify:enterprise-ai-provider-resilience");
   const ssoSessionTransactionBehaviorRun = runVitestNamedBehaviorTest(
     "server/enterprise/enterpriseRepositoryIdentityAccess.test.ts",
     "writes production SSO sessions through PostgreSQL identity authority without JSON mutation"
@@ -9247,6 +9248,18 @@ async function main() {
     {
       ...enterpriseObservabilityPrivacyRun,
       requiredScript: "verify:enterprise-observability-privacy"
+    }
+  );
+  pushResult(
+    results,
+    "database-completion-enterprise-ai-provider-resilience",
+    "Database completion contract executes the AI provider resilience verifier for OpenAI/fal.ai timeout, circuit-breaker, redaction, and repository persistence behavior",
+    enterpriseAiProviderResilienceRun.exitCode === 0 &&
+      !enterpriseAiProviderResilienceRun.signal &&
+      !enterpriseAiProviderResilienceRun.error,
+    {
+      ...enterpriseAiProviderResilienceRun,
+      requiredScript: "verify:enterprise-ai-provider-resilience"
     }
   );
   pushResult(
