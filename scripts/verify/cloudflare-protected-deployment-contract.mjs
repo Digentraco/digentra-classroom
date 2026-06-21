@@ -22,8 +22,8 @@ const requiredWorkflowTokens = [
   "CLOUDFLARE_PROTECTED_DEPLOYMENT_EVIDENCE_PATH: work/cloudflare-protected-deployment-evidence.json",
   "REQUIRE_CLOUDFLARE_PROTECTED_DEPLOYMENT_EVIDENCE: \"true\"",
   "npx wrangler@latest check --env production",
-  "npx wrangler@latest versions upload cloudflare/edge-router.ts --env production --dry-run --outdir work/cloudflare-worker-dry-run",
-  "npx wrangler@latest deployments status --env production --json",
+  "npx wrangler@latest versions upload cloudflare/edge-router.ts --env production --name \"$CLOUDFLARE_WORKER_NAME\" --dry-run --outdir work/cloudflare-worker-dry-run",
+  "npx wrangler@latest deployments status --env production --name \"$CLOUDFLARE_WORKER_NAME\" --json",
   "npm run verify:cloudflare-protected-deployment",
   "cloudflare-protected-deployment-evidence",
   "work/cloudflare-protected-deployment-report.json",
@@ -184,6 +184,18 @@ function isWranglerVersion(value) {
   return Number(match[1]) >= 4;
 }
 
+function expectedWranglerDryRunCommand(workerName) {
+  return `npx wrangler@latest versions upload cloudflare/edge-router.ts --env production --name ${workerName} --dry-run --outdir work/cloudflare-worker-dry-run`;
+}
+
+function expectedWranglerStatusCommand(workerName) {
+  return `npx wrangler@latest deployments status --env production --name ${workerName} --json`;
+}
+
+function expectedWranglerRollbackCommand(previousVersionId, workerName) {
+  return `npx wrangler@latest rollback ${previousVersionId} --name ${workerName} --message cloudflare-production-rollback`;
+}
+
 function collectSecretFindings(value, prefix = "$", findings = []) {
   if (Array.isArray(value)) {
     value.forEach((entry, index) => collectSecretFindings(entry, `${prefix}[${index}]`, findings));
@@ -316,13 +328,24 @@ export function validateCloudflareProtectedDeploymentManifest(manifest, options 
     wrangler.checkPassed !== true ||
     wrangler.dryRunPassed !== true ||
     wrangler.checkCommand !== "npx wrangler@latest check --env production" ||
-    wrangler.deployCommand !== "npx wrangler@latest versions upload cloudflare/edge-router.ts --env production --dry-run --outdir work/cloudflare-worker-dry-run" ||
-    wrangler.statusCommand !== "npx wrangler@latest deployments status --env production --json" ||
+    wrangler.deployCommand !== expectedWranglerDryRunCommand(environment?.workerName) ||
+    wrangler.statusCommand !== expectedWranglerStatusCommand(environment?.workerName) ||
     !isEvidencePath(wrangler.dryRunLogPath, { allowBundle: true }) ||
     !isWorkDirectoryPath(wrangler.dryRunBundlePath) ||
     !isEvidencePath(wrangler.statusJsonPath)
   ) {
     violations.push("cloudflare_deployment_wrangler_evidence_invalid");
+  }
+  if (
+    isRecord(wrangler) &&
+    isRecord(environment) &&
+    isWorkerName(environment.workerName) &&
+    (
+      wrangler.deployCommand !== expectedWranglerDryRunCommand(environment.workerName) ||
+      wrangler.statusCommand !== expectedWranglerStatusCommand(environment.workerName)
+    )
+  ) {
+    violations.push("cloudflare_deployment_wrangler_target_binding_required");
   }
 
   const version = manifest?.workerVersion;
@@ -342,10 +365,21 @@ export function validateCloudflareProtectedDeploymentManifest(manifest, options 
   if (
     !isRecord(rollback) ||
     !isWorkerVersionId(rollback.previousVersionId) ||
-    rollback.rollbackCommand !== `npx wrangler@latest rollback ${rollback.previousVersionId} --message cloudflare-production-rollback` ||
+    rollback.rollbackCommand !==
+      expectedWranglerRollbackCommand(rollback.previousVersionId, environment?.workerName) ||
     !isRunbookPath(rollback.runbookPath)
   ) {
     violations.push("cloudflare_deployment_rollback_evidence_required");
+  }
+  if (
+    isRecord(rollback) &&
+    isRecord(environment) &&
+    isWorkerName(environment.workerName) &&
+    isWorkerVersionId(rollback.previousVersionId) &&
+    rollback.rollbackCommand !==
+      expectedWranglerRollbackCommand(rollback.previousVersionId, environment.workerName)
+  ) {
+    violations.push("cloudflare_deployment_rollback_target_binding_required");
   }
 
   if (

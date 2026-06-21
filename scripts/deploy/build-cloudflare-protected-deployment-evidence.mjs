@@ -93,6 +93,7 @@ async function main() {
     requireEnv(key);
   }
 
+  const workerName = requireEnv("CLOUDFLARE_WORKER_NAME");
   const bundle = await hashDirectory(dryRunBundleDir);
   const now = new Date();
   const runId = process.env.GITHUB_RUN_ID?.trim() || "local";
@@ -116,7 +117,7 @@ async function main() {
       name: "production",
       provider: "cloudflare_workers",
       routePattern: requireEnv("CLOUDFLARE_ROUTE_PATTERN"),
-      workerName: requireEnv("CLOUDFLARE_WORKER_NAME"),
+      workerName,
       zoneIdSha256: requireEnv("CLOUDFLARE_ZONE_ID_SHA256"),
       zoneName: requireEnv("CLOUDFLARE_ZONE_NAME")
     },
@@ -127,7 +128,7 @@ async function main() {
     rollback: {
       previousVersionId: requireEnv("CLOUDFLARE_PREVIOUS_WORKER_VERSION_ID"),
       rollbackCommand:
-        `npx wrangler@latest rollback ${requireEnv("CLOUDFLARE_PREVIOUS_WORKER_VERSION_ID")} --message cloudflare-production-rollback`,
+        `npx wrangler@latest rollback ${requireEnv("CLOUDFLARE_PREVIOUS_WORKER_VERSION_ID")} --name ${workerName} --message cloudflare-production-rollback`,
       runbookPath: "docs/enterprise-cloudflare-production.md"
     },
     schema: "digentra-cloudflare-protected-deployment-v1",
@@ -156,11 +157,11 @@ async function main() {
       checkCommand: "npx wrangler@latest check --env production",
       checkPassed: true,
       deployCommand:
-        "npx wrangler@latest versions upload cloudflare/edge-router.ts --env production --dry-run --outdir work/cloudflare-worker-dry-run",
+        `npx wrangler@latest versions upload cloudflare/edge-router.ts --env production --name ${workerName} --dry-run --outdir work/cloudflare-worker-dry-run`,
       dryRunBundlePath: "work/cloudflare-worker-dry-run",
       dryRunLogPath,
       dryRunPassed: true,
-      statusCommand: "npx wrangler@latest deployments status --env production --json",
+      statusCommand: `npx wrangler@latest deployments status --env production --name ${workerName} --json`,
       statusJsonPath,
       version: process.env.WRANGLER_VERSION?.trim() || "4.0.0"
     }

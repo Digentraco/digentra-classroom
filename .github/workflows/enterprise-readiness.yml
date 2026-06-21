@@ -354,10 +354,10 @@ jobs:
         run: npx wrangler@latest check --env production
 
       - name: Run Wrangler production dry-run
-        run: npx wrangler@latest versions upload cloudflare/edge-router.ts --env production --dry-run --outdir work/cloudflare-worker-dry-run | tee work/cloudflare-wrangler-dry-run.log
+        run: npx wrangler@latest versions upload cloudflare/edge-router.ts --env production --name "$CLOUDFLARE_WORKER_NAME" --dry-run --outdir work/cloudflare-worker-dry-run | tee work/cloudflare-wrangler-dry-run.log
 
       - name: Capture Cloudflare deployment status
-        run: npx wrangler@latest deployments status --env production --json > work/cloudflare-deployment-status.json
+        run: npx wrangler@latest deployments status --env production --name "$CLOUDFLARE_WORKER_NAME" --json > work/cloudflare-deployment-status.json
 
       - name: Build Cloudflare protected deployment evidence
         run: node scripts/deploy/build-cloudflare-protected-deployment-evidence.mjs

@@ -38,7 +38,7 @@ function validCloudflareDeploymentEvidence() {
     rollback: {
       previousVersionId: "worker_version_previous_20260620",
       rollbackCommand:
-        "npx wrangler@latest rollback worker_version_previous_20260620 --message cloudflare-production-rollback",
+        "npx wrangler@latest rollback worker_version_previous_20260620 --name digentra-classroom-edge --message cloudflare-production-rollback",
       runbookPath: "docs/enterprise-cloudflare-production.md"
     },
     schema: "digentra-cloudflare-protected-deployment-v1",
@@ -66,11 +66,11 @@ function validCloudflareDeploymentEvidence() {
       checkCommand: "npx wrangler@latest check --env production",
       checkPassed: true,
       deployCommand:
-        "npx wrangler@latest versions upload cloudflare/edge-router.ts --env production --dry-run --outdir work/cloudflare-worker-dry-run",
+        "npx wrangler@latest versions upload cloudflare/edge-router.ts --env production --name digentra-classroom-edge --dry-run --outdir work/cloudflare-worker-dry-run",
       dryRunBundlePath: "work/cloudflare-worker-dry-run",
       dryRunLogPath: "work/cloudflare-wrangler-dry-run.log",
       dryRunPassed: true,
-      statusCommand: "npx wrangler@latest deployments status --env production --json",
+      statusCommand: "npx wrangler@latest deployments status --env production --name digentra-classroom-edge --json",
       statusJsonPath: "work/cloudflare-deployment-status.json",
       version: "4.102.0"
     }
@@ -147,6 +147,26 @@ describe("Cloudflare protected deployment contract", () => {
     );
   });
 
+  it("rejects Wrangler evidence commands that are not bound to the manifest worker target", () => {
+    const invalid = JSON.parse(JSON.stringify(validCloudflareDeploymentEvidence()));
+    invalid.wrangler.deployCommand =
+      "npx wrangler@latest versions upload cloudflare/edge-router.ts --env production --dry-run --outdir work/cloudflare-worker-dry-run";
+    invalid.wrangler.statusCommand =
+      "npx wrangler@latest deployments status --env production --json";
+    invalid.rollback.rollbackCommand =
+      "npx wrangler@latest rollback worker_version_previous_20260620 --message cloudflare-production-rollback";
+
+    const validation = validateCloudflareProtectedDeploymentManifest(invalid, { now });
+
+    expect(validation.valid).toBe(false);
+    expect(validation.violations).toEqual(
+      expect.arrayContaining([
+        "cloudflare_deployment_wrangler_target_binding_required",
+        "cloudflare_deployment_rollback_target_binding_required"
+      ])
+    );
+  });
+
   it("requires CI to expose a protected manual Cloudflare deployment evidence workflow", () => {
     const validWorkflow = `
 on:
@@ -159,8 +179,8 @@ jobs:
       REQUIRE_CLOUDFLARE_PROTECTED_DEPLOYMENT_EVIDENCE: "true"
     steps:
       - run: npx wrangler@latest check --env production
-      - run: npx wrangler@latest versions upload cloudflare/edge-router.ts --env production --dry-run --outdir work/cloudflare-worker-dry-run
-      - run: npx wrangler@latest deployments status --env production --json
+      - run: npx wrangler@latest versions upload cloudflare/edge-router.ts --env production --name "$CLOUDFLARE_WORKER_NAME" --dry-run --outdir work/cloudflare-worker-dry-run
+      - run: npx wrangler@latest deployments status --env production --name "$CLOUDFLARE_WORKER_NAME" --json
       - run: npm run verify:cloudflare-protected-deployment
       - uses: actions/upload-artifact@v4
         with:
