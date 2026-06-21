@@ -190,8 +190,33 @@ context compaction.
 | M107 | Closed | Cross-workflow UI verifier completion evidence could remain source-token only | `verify:enterprise-cross-workflow-ui` now executes the real cross-workflow browser sweep before the verifier can pass. `verify:enterprise-database-completion` runs that verifier as `database-completion-enterprise-cross-workflow-ui`, so responsive assignment/data-governance views, keyboard activation, reports export recovery, billing plan recovery, and screenshot evidence cannot regress behind source-token checks. |
 | M108 | Closed | Role Journey UI verifier completion evidence could remain source-token only | `verify:enterprise-role-journey-ui` now executes the real role-journey browser sweep before the verifier can pass. `verify:enterprise-database-completion` runs that verifier as `database-completion-enterprise-role-journey-ui`, so launch-owner, teacher, school-admin, district-admin journey coverage, required enterprise API hits, and screenshot evidence cannot regress behind source-token checks. |
 | M109 | Closed | Session/Tenant Operation UI verifier completion evidence could remain source-token only | `verify:enterprise-session-tenant-operation-ui` now executes the real session, tenant, and long-running operation browser sweep before the verifier can pass. `verify:enterprise-database-completion` runs that verifier as `database-completion-enterprise-session-tenant-operation-ui`, so SSO handoff, mobile expired-session recovery, callback spoof resistance, account access review, policy exception expiry review, cross-tenant denial, tenant switching, timeout policy tuning, and long-operation cancellation evidence cannot regress behind source-token checks. |
+| M110 | Closed | Webhook replay verifier completion evidence could remain source-token only | `verify:enterprise-webhook-replay` now executes real fal.ai route replay and IdP signed-envelope replay behavior tests before the verifier can pass. `verify:enterprise-database-completion` runs that verifier as `database-completion-enterprise-webhook-replay`, so webhook replay, signed-envelope dedupe, queue ordering, and replay gate behavior cannot regress behind source-token checks. |
 
 ## Work Log
+
+- 2026-06-21: Promoted webhook replay verification from source-token
+  evidence to executable API/backend behavior evidence. Code commit `c9f1018`
+  makes `verify:enterprise-webhook-replay` run the fal.ai route replay and IdP
+  signed-envelope replay suites in `server/api/enterpriseAiRoutes.test.ts`,
+  `server/enterprise/enterpriseIdpDirectoryEvents.test.ts`, and
+  `server/enterprise/enterpriseIdpDirectoryEventLifecycle.test.ts`, then
+  records the run as `webhook-replay-behavior-tests` in
+  `work/enterprise-webhook-replay-report.json`. The database completion
+  contract now executes that verifier as
+  `database-completion-enterprise-webhook-replay`, so replay safety, signed
+  envelope validation, dedupe, queue ordering, and fal.ai webhook replay behavior
+  must actually pass before the enterprise completion report can pass.
+  Verification: focused contract tests first failed because the verifier and
+  completion gate only exposed source/token wiring; after the behavior gate fix,
+  `npm exec -- vitest run server/db/enterpriseDatabaseCompletionContract.test.ts
+  -t "webhook replay" --reporter=verbose` passed 2/2; the full
+  `server/db/enterpriseDatabaseCompletionContract.test.ts` suite passed 45/45;
+  `npm run verify:enterprise-webhook-replay` passed 15/15 and recorded
+  `webhook-replay-behavior-tests` with all three behavior files and exit code 0;
+  `npm run verify:enterprise-database-completion` passed 875/875 and recorded
+  `database-completion-enterprise-webhook-replay` with
+  `verify:enterprise-webhook-replay` exit code 0; `npm run typecheck`, `npm run
+  lint`, `npm run audit`, and `git diff --check` all passed.
 
 - 2026-06-21: Promoted Session/Tenant Operation UI verification from
   source-token evidence to executable browser behavior evidence. Code commit
