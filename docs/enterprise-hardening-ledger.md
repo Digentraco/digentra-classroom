@@ -201,8 +201,25 @@ context compaction.
 | M118 | Closed | PostgreSQL credential isolation evidence had to rely on static role/config checks before production release | `db:credential-isolation-live-evidence` now builds the `digentra-postgres-credential-isolation-evidence-v1` manifest from live PostgreSQL role catalog, role-drill, migration-membership, grant, and backup RLS policy aggregate queries; it fails closed when runtime/migration/backup/restore/role-drill credentials are not distinct, managed URL usernames do not bind to expected `DB_*` roles, managed roles can bypass RLS or inherit privileges, owner is login-enabled, migration lacks owner membership, backup has write grants, or backup full-export policy coverage is incomplete. The protected Cloudflare production workflow builds and verifies this evidence before deployment, production config requires the evidence path, and `verify:enterprise-database-completion` runs the builder behavior tests as `database-completion-database-credential-isolation-live-evidence-behavior-coverage`. |
 | M119 | Closed | Production PostgreSQL read models could silently fall back to the JSON/base tenant | `resolvePostgresReadTenantExternalKey` now treats production/Cloudflare runtime without `ENTERPRISE_RUNTIME_TENANT_ID` as fail-closed before any PostgreSQL read transaction. Focused red-green coverage pins production and Cloudflare runtime signals, and `verify:enterprise-database-completion` source contracts require the production fail-closed branch so read-model cutover cannot regress to JSON/base tenant authority. |
 | M120 | Closed | Continuity ledger could treat ledger-only hardening docs commits as missing material work | `verify:enterprise-continuity-ledger` now treats commits that touch only `docs/enterprise-hardening-ledger.md` and `docs/enterprise-security-baseline.md` as ledger-only continuity updates, while still failing when ledger docs are mixed with material code. Focused red-green coverage pins both cases and the verifier helper can be imported without executing the CLI main. |
+| M121 | Closed | Signed artifact verifier could stitch trusted timestamp source and valid timestamp value across entries | Signed deployment artifact validation now fails closed unless a single verifier entry carries both a trusted Sigstore/Rekor/transparency source and a parseable non-future timestamp. Focused red-green coverage pins the split-entry bypass, and `verify:enterprise-database-completion` now reports `database-completion-signed-artifact-timestamp-entry-behavior` as a separate release-security gate. |
 
 ## Work Log
+
+- 2026-06-21: Closed signed artifact timestamp source/value split proof.
+  Code commit `2ce274f` adds a release-security regression for verifier output
+  that places a trusted `sigstore-transparency-log` source with a malformed
+  timestamp in one entry and a valid timestamp from an untrusted
+  `internal-build-log` source in another. The validator now emits
+  `signed_artifact_attestation_verification_timestamp_entry_mismatch` unless a
+  single verifier entry proves both source trust and timestamp validity, and
+  `verify:enterprise-database-completion` runs the new named behavior check as
+  `database-completion-signed-artifact-timestamp-entry-behavior`. Focused TDD
+  first failed because the stitched proof was accepted, then passed after the
+  fix; the full signed-artifact suite passed 18/18, `npm run
+  verify:enterprise-signed-artifacts` passed 4/5 with the expected local
+  manifest skip, `npm run verify:enterprise-database-completion` passed
+  883/883, `npm run typecheck`, `npm run lint`, `npm run audit` with 0
+  vulnerabilities, and `git diff --check` passed.
 
 - 2026-06-21: Closed continuity ledger-only docs self-reference drift.
   Code commit `80dee83` updates
