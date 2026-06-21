@@ -8427,6 +8427,18 @@ const sourceContracts = [
           "Run live PostgreSQL verifier",
           "npm run db:verify:live",
           "npm run verify:enterprise:postgres",
+          "Run enterprise database completion evidence",
+          "npm run verify:enterprise-database-completion",
+          "Run encrypted PostgreSQL backup evidence",
+          "npm run db:backup:encrypted",
+          "Run encrypted PostgreSQL restore drill evidence",
+          "npm run db:restore-drill -- --require-encrypted-backup",
+          "Archive database operations evidence",
+          "npm run db:archive-ops-evidence",
+          "Archive AI operations evidence",
+          "npm run db:archive-ai-ops-evidence",
+          "Verify database promotion evidence packet",
+          "npm run verify:enterprise-database-promotion-evidence",
           "actions/upload-artifact@v4",
           "work/*.json"
         ]

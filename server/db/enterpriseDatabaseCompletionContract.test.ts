@@ -572,6 +572,33 @@ describe("enterprise database completion contract", () => {
     expect(source).toContain("\"server/db/logicalRestoreDrillSafety.test.ts\"");
   });
 
+  it("requires CI to generate the live database promotion evidence packet", () => {
+    const workflow = readFileSync(
+      new URL("../../.github/workflows/enterprise-readiness.yml", import.meta.url),
+      "utf8"
+    );
+    const promotionContract = readFileSync(
+      new URL("../../scripts/verify/enterprise-database-promotion-evidence-contract.mjs", import.meta.url),
+      "utf8"
+    );
+
+    for (const token of [
+      "Run encrypted PostgreSQL backup evidence",
+      "npm run db:backup:encrypted",
+      "Run encrypted PostgreSQL restore drill evidence",
+      "npm run db:restore-drill -- --require-encrypted-backup",
+      "Archive database operations evidence",
+      "npm run db:archive-ops-evidence",
+      "Archive AI operations evidence",
+      "npm run db:archive-ai-ops-evidence",
+      "Verify database promotion evidence packet",
+      "npm run verify:enterprise-database-promotion-evidence"
+    ]) {
+      expect(workflow).toContain(token);
+      expect(promotionContract).toContain(token);
+    }
+  });
+
   it("runs AI provider resilience verification as executable completion evidence", () => {
     const source = readFileSync(
       new URL("../../scripts/verify/enterprise-database-completion-contract.mjs", import.meta.url),
