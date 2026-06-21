@@ -32,6 +32,7 @@ const requiredWorkflowTokens = [
   "--repo \"$GITHUB_REPOSITORY\"",
   "--cert-oidc-issuer https://token.actions.githubusercontent.com",
   "--predicate-type https://slsa.dev/provenance/v1",
+  "--signer-workflow \"github.com/$GITHUB_REPOSITORY/.github/workflows/enterprise-readiness.yml\"",
   "--format=json > work/enterprise-signed-artifacts-report-attestation.json",
   "enterprise-signed-artifact-reports",
   "work/enterprise-signed-artifacts-report.json",
@@ -103,6 +104,14 @@ function isNotFutureTimestamp(value, now) {
 
 function hasSha256(value) {
   return typeof value === "string" && /^sha256:[a-f0-9]{64}$/u.test(value);
+}
+
+function sha256Hex(value) {
+  if (!hasSha256(value)) {
+    return undefined;
+  }
+
+  return value.slice("sha256:".length);
 }
 
 function hasGitCommitSha(value) {
@@ -233,6 +242,40 @@ function collectSecretFindings(value, prefix = "$", findings = []) {
   }
 
   return findings;
+}
+
+function collectStringValues(value, values = []) {
+  if (Array.isArray(value)) {
+    value.forEach((entry) => collectStringValues(entry, values));
+    return values;
+  }
+
+  if (typeof value === "string") {
+    values.push(value);
+    return values;
+  }
+
+  if (isRecord(value)) {
+    Object.values(value).forEach((entry) => collectStringValues(entry, values));
+  }
+
+  return values;
+}
+
+function commandIncludes(command, token) {
+  return nonEmptyString(command) && command.includes(token);
+}
+
+function commandIncludesValue(command, flag, value) {
+  return (
+    commandIncludes(command, `${flag} ${value}`) ||
+    commandIncludes(command, `${flag} "${value}"`) ||
+    commandIncludes(command, `${flag} '${value}'`)
+  );
+}
+
+function commandIncludesFormatJson(command) {
+  return commandIncludes(command, "--format=json") || commandIncludes(command, "--format json");
 }
 
 export function enterpriseSignedArtifactsRequired(env = process.env) {
@@ -375,9 +418,26 @@ function validateArtifact(artifact, manifest, violations, seen, now) {
     violations.push("signed_artifact_attestation_must_be_verified");
   }
 
-  if (!nonEmptyString(attestation.verificationCommand) ||
-    !attestation.verificationCommand.includes("gh attestation verify")) {
+  const verificationCommand = attestation.verificationCommand;
+  const signerWorkflow = `github.com/${manifest.ci?.repository}/.github/workflows/enterprise-readiness.yml`;
+
+  if (
+    !nonEmptyString(verificationCommand) ||
+    !commandIncludes(verificationCommand, "gh attestation verify") ||
+    !commandIncludesValue(verificationCommand, "--repo", manifest.ci?.repository) ||
+    !commandIncludes(
+      verificationCommand,
+      "--cert-oidc-issuer https://token.actions.githubusercontent.com"
+    ) ||
+    !commandIncludes(verificationCommand, "--predicate-type https://slsa.dev/provenance/v1") ||
+    !commandIncludesValue(verificationCommand, "--signer-workflow", signerWorkflow) ||
+    !commandIncludesFormatJson(verificationCommand)
+  ) {
     violations.push("signed_artifact_attestation_verification_command_required");
+  }
+
+  if (attestation.signerWorkflow !== signerWorkflow) {
+    violations.push("signed_artifact_attestation_signer_workflow_mismatch");
   }
 
   if (attestation.issuer !== "https://token.actions.githubusercontent.com") {
@@ -414,6 +474,91 @@ function validateArtifact(artifact, manifest, violations, seen, now) {
   if (!isEvidencePath(attestation.bundlePath, { allowBundle: true })) {
     violations.push("signed_artifact_attestation_bundle_path_invalid");
   }
+
+  if (!isEvidencePath(attestation.verificationResultPath)) {
+    violations.push("signed_artifact_attestation_verification_result_path_required");
+  }
+}
+
+function subjectDigestMatches(subject, artifact) {
+  if (!isRecord(subject) || !isRecord(subject.digest)) {
+    return false;
+  }
+
+  return subject.digest.sha256 === sha256Hex(artifact.sha256);
+}
+
+function certificateContains(certificate, expected) {
+  if (!nonEmptyString(expected)) {
+    return false;
+  }
+
+  return collectStringValues(certificate).some((value) => value.includes(expected));
+}
+
+function validateAttestationVerificationResultPayload(payload, artifact, manifest, attestation) {
+  const entries = Array.isArray(payload) ? payload : [payload];
+  const violations = [];
+
+  if (entries.length === 0) {
+    return ["signed_artifact_attestation_verification_result_empty"];
+  }
+
+  const signerWorkflow = attestation.signerWorkflow;
+  const checks = entries
+    .map((entry) => entry?.verificationResult ?? entry)
+    .filter(isRecord)
+    .map((verificationResult) => {
+      const statement = verificationResult.statement;
+      const certificate = verificationResult.signature?.certificate;
+      const subjects = Array.isArray(statement?.subject) ? statement.subject : [];
+      const verifiedTimestamps = verificationResult.verifiedTimestamps;
+
+      return {
+        certificatePresent: isRecord(certificate),
+        certificateRepositoryMatches:
+          isRecord(certificate) && certificateContains(certificate, manifest.ci.repository),
+        certificateWorkflowMatches:
+          isRecord(certificate) && certificateContains(certificate, signerWorkflow),
+        predicateMatches: statement?.predicateType === attestation.predicateType,
+        subjectDigestMatches: subjects.some((subject) => subjectDigestMatches(subject, artifact)),
+        timestampPresent: Array.isArray(verifiedTimestamps) && verifiedTimestamps.length > 0
+      };
+    });
+
+  if (checks.length === 0) {
+    return ["signed_artifact_attestation_verification_result_invalid"];
+  }
+
+  if (checks.some((check) => Object.values(check).every(Boolean))) {
+    return [];
+  }
+
+  if (!checks.some((check) => check.subjectDigestMatches)) {
+    violations.push("signed_artifact_attestation_verification_subject_digest_mismatch");
+  }
+
+  if (!checks.some((check) => check.predicateMatches)) {
+    violations.push("signed_artifact_attestation_verification_predicate_mismatch");
+  }
+
+  if (!checks.some((check) => check.certificatePresent)) {
+    violations.push("signed_artifact_attestation_verification_certificate_required");
+  }
+
+  if (!checks.some((check) => check.certificateRepositoryMatches)) {
+    violations.push("signed_artifact_attestation_verification_certificate_repository_mismatch");
+  }
+
+  if (!checks.some((check) => check.certificateWorkflowMatches)) {
+    violations.push("signed_artifact_attestation_verification_certificate_workflow_mismatch");
+  }
+
+  if (!checks.some((check) => check.timestampPresent)) {
+    violations.push("signed_artifact_attestation_verification_timestamp_required");
+  }
+
+  return violations;
 }
 
 export function validateSignedArtifactEvidenceManifest(manifest, options = {}) {
@@ -649,6 +794,55 @@ export async function validateSignedArtifactLocalArtifactIntegrity(manifest, opt
       }
     } catch {
       violations.push("signed_artifact_attestation_bundle_missing");
+    }
+
+    checks.push(check);
+  }
+
+  for (const artifact of manifest.artifacts) {
+    if (!isRecord(artifact) || !isRecord(artifact.attestation)) {
+      continue;
+    }
+
+    const verificationResultPath = artifact.attestation.verificationResultPath;
+    if (!isEvidencePath(verificationResultPath)) {
+      continue;
+    }
+
+    const resolvedVerificationResultPath =
+      resolveWorkArtifactPath(rootDirForArtifacts, verificationResultPath);
+    const check = {
+      artifactId: artifact.id,
+      status: "failed",
+      verificationResultPath
+    };
+
+    if (!resolvedVerificationResultPath) {
+      violations.push("signed_artifact_attestation_verification_result_path_required");
+      checks.push(check);
+      continue;
+    }
+
+    try {
+      const payload = await readJson(resolvedVerificationResultPath);
+      const verificationViolations = validateAttestationVerificationResultPayload(
+        payload,
+        artifact,
+        manifest,
+        artifact.attestation
+      );
+
+      check.status = verificationViolations.length === 0 ? "passed" : "failed";
+      if (verificationViolations.length > 0) {
+        check.violations = verificationViolations;
+        violations.push(...verificationViolations);
+      }
+    } catch (error) {
+      violations.push(
+        error instanceof SyntaxError
+          ? "signed_artifact_attestation_verification_result_invalid_json"
+          : "signed_artifact_attestation_verification_result_missing"
+      );
     }
 
     checks.push(check);

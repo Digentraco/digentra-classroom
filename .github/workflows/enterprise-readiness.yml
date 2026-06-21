@@ -292,6 +292,7 @@ jobs:
             --repo "$GITHUB_REPOSITORY" \
             --cert-oidc-issuer https://token.actions.githubusercontent.com \
             --predicate-type https://slsa.dev/provenance/v1 \
+            --signer-workflow "github.com/$GITHUB_REPOSITORY/.github/workflows/enterprise-readiness.yml" \
             --format=json > work/enterprise-signed-artifacts-report-attestation.json
 
       - name: Upload enterprise signed artifact reports

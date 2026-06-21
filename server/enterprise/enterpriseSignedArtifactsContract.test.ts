@@ -50,6 +50,26 @@ async function writeFixtureFile(rootDir: string, relativePath: string, contents:
   return contentDigest(contents);
 }
 
+function signerWorkflowForRepository(repository: string) {
+  return `github.com/${repository}/.github/workflows/enterprise-readiness.yml`;
+}
+
+function verificationCommandForArtifact(
+  artifactUri: string,
+  repository: string,
+  verificationResultPath: string
+) {
+  return [
+    "gh attestation verify",
+    artifactUri,
+    `--repo ${repository}`,
+    "--cert-oidc-issuer https://token.actions.githubusercontent.com",
+    "--predicate-type https://slsa.dev/provenance/v1",
+    `--signer-workflow ${signerWorkflowForRepository(repository)}`,
+    `--format=json > ${verificationResultPath}`
+  ].join(" ");
+}
+
 function validSignedArtifactEvidence() {
   const ci = {
     provider: "github_actions",
@@ -68,6 +88,7 @@ function validSignedArtifactEvidence() {
     },
     artifacts: artifactKinds.map((kind, index) => {
       const digest = sha256(hexChars[index]);
+      const verificationResultPath = `work/attestations/${kind}.verification.json`;
       const artifactUri =
         kind === "cloudflare_worker"
           ? `oci://registry.example.com/digentra/${kind}@${digest}`
@@ -80,10 +101,16 @@ function validSignedArtifactEvidence() {
           bundlePath: `work/attestations/${kind}.intoto.jsonl`,
           issuer: "https://token.actions.githubusercontent.com",
           predicateType: "https://slsa.dev/provenance/v1",
+          signerWorkflow: signerWorkflowForRepository(ci.repository),
           sourceRepository: ci.repository,
           subjectDigest: digest,
           type: "github_artifact_attestation",
-          verificationCommand: `gh attestation verify ${artifactUri} --repo ${ci.repository}`,
+          verificationCommand: verificationCommandForArtifact(
+            artifactUri,
+            ci.repository,
+            verificationResultPath
+          ),
+          verificationResultPath,
           verified: true,
           verifiedAt: "2026-06-20T10:35:00.000Z",
           workflow: ci.workflow
@@ -114,6 +141,78 @@ function validSignedArtifactEvidence() {
   };
 }
 
+function verificationResultForArtifact(
+  manifest: ReturnType<typeof validSignedArtifactEvidence>,
+  artifact: ReturnType<typeof validSignedArtifactEvidence>["artifacts"][number],
+  digest = artifact.sha256
+) {
+  return JSON.stringify([
+    {
+      verificationResult: {
+        signature: {
+          certificate: {
+            sourceRepository: manifest.ci.repository,
+            subjectAlternativeName: artifact.attestation.signerWorkflow
+          }
+        },
+        statement: {
+          predicateType: artifact.attestation.predicateType,
+          subject: [
+            {
+              digest: {
+                sha256: digest.replace("sha256:", "")
+              },
+              name: artifact.artifactUri
+            }
+          ]
+        },
+        verifiedTimestamps: [
+          {
+            source: "sigstore-transparency-log",
+            timestamp: artifact.attestation.verifiedAt
+          }
+        ]
+      }
+    }
+  ], null, 2);
+}
+
+async function writeLocalSignedArtifactFixture(
+  rootDir: string,
+  manifest: ReturnType<typeof validSignedArtifactEvidence>
+) {
+  for (const artifact of manifest.artifacts) {
+    const artifactUri = `work/deployment-artifacts/${artifact.kind}.zip`;
+    const digest = await writeFixtureFile(
+      rootDir,
+      artifactUri,
+      `artifact:${artifact.kind}`
+    );
+
+    artifact.artifactUri = artifactUri;
+    artifact.byteSize = digest.byteSize;
+    artifact.sha256 = digest.sha256;
+    artifact.attestation.bundlePath = `work/attestations/${artifact.kind}.intoto.jsonl`;
+    artifact.attestation.subjectDigest = digest.sha256;
+    artifact.attestation.verificationCommand = verificationCommandForArtifact(
+      artifactUri,
+      manifest.ci.repository,
+      artifact.attestation.verificationResultPath
+    );
+
+    await writeFixtureFile(
+      rootDir,
+      artifact.attestation.bundlePath,
+      `attestation:${artifact.kind}`
+    );
+    await writeFixtureFile(
+      rootDir,
+      artifact.attestation.verificationResultPath,
+      verificationResultForArtifact(manifest, artifact)
+    );
+  }
+}
+
 describe("enterprise signed deployment artifact contract", () => {
   it("accepts owner-approved GitHub-attested deployment artifact evidence", () => {
     const validation = validateSignedArtifactEvidenceManifest(
@@ -134,25 +233,7 @@ describe("enterprise signed deployment artifact contract", () => {
     tempRoots.push(rootDir);
     const manifest = validSignedArtifactEvidence();
 
-    for (const artifact of manifest.artifacts) {
-      const artifactUri = `work/deployment-artifacts/${artifact.kind}.zip`;
-      const digest = await writeFixtureFile(
-        rootDir,
-        artifactUri,
-        `artifact:${artifact.kind}`
-      );
-
-      artifact.artifactUri = artifactUri;
-      artifact.byteSize = digest.byteSize;
-      artifact.sha256 = digest.sha256;
-      artifact.attestation.bundlePath = `work/attestations/${artifact.kind}.intoto.jsonl`;
-      artifact.attestation.subjectDigest = digest.sha256;
-      await writeFixtureFile(
-        rootDir,
-        artifact.attestation.bundlePath,
-        `attestation:${artifact.kind}`
-      );
-    }
+    await writeLocalSignedArtifactFixture(rootDir, manifest);
 
     const validation = await validateSignedArtifactEvidenceManifestWithLocalIntegrity(
       manifest,
@@ -182,6 +263,43 @@ describe("enterprise signed deployment artifact contract", () => {
         "signed_artifact_local_artifact_byte_size_mismatch",
         "signed_artifact_local_artifact_sha256_mismatch"
       ])
+    );
+  });
+
+  it("rejects self-asserted attestation booleans without verifier output", async () => {
+    const rootDir = await mkdtemp(path.join(tmpdir(), "digentra-signed-artifacts-"));
+    tempRoots.push(rootDir);
+    const manifest = validSignedArtifactEvidence();
+    await writeLocalSignedArtifactFixture(rootDir, manifest);
+
+    await rm(path.join(rootDir, manifest.artifacts[0].attestation.verificationResultPath));
+
+    const missingVerifierOutput =
+      await validateSignedArtifactEvidenceManifestWithLocalIntegrity(
+        manifest,
+        { now, rootDir }
+      );
+
+    expect(missingVerifierOutput.valid).toBe(false);
+    expect(missingVerifierOutput.violations).toContain(
+      "signed_artifact_attestation_verification_result_missing"
+    );
+
+    await writeFixtureFile(
+      rootDir,
+      manifest.artifacts[0].attestation.verificationResultPath,
+      verificationResultForArtifact(manifest, manifest.artifacts[0], sha256("0"))
+    );
+
+    const mismatchedVerifierOutput =
+      await validateSignedArtifactEvidenceManifestWithLocalIntegrity(
+        manifest,
+        { now, rootDir }
+      );
+
+    expect(mismatchedVerifierOutput.valid).toBe(false);
+    expect(mismatchedVerifierOutput.violations).toContain(
+      "signed_artifact_attestation_verification_subject_digest_mismatch"
     );
   });
 
@@ -259,6 +377,7 @@ jobs:
             --repo "$GITHUB_REPOSITORY" \\
             --cert-oidc-issuer https://token.actions.githubusercontent.com \\
             --predicate-type https://slsa.dev/provenance/v1 \\
+            --signer-workflow "github.com/$GITHUB_REPOSITORY/.github/workflows/enterprise-readiness.yml" \\
             --format=json > work/enterprise-signed-artifacts-report-attestation.json
       - uses: actions/upload-artifact@v4
         with:
