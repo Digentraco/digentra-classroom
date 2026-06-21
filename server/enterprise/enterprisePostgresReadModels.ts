@@ -56,6 +56,10 @@ import type {
   ResourceType,
   Subject
 } from "../../src/features/resource-generation/types";
+import {
+  isEnterpriseProductionRuntime,
+  type EnterpriseRuntimeEnvironment
+} from "./enterpriseRuntimeBackend";
 import { attachEnterpriseSessionAuthority } from "./enterpriseSessionAuthority";
 
 type JsonMap = Record<string, unknown>;
@@ -566,7 +570,7 @@ export interface PostgresGeneratedResourceHistoryOptions {
   source?: string;
 }
 
-export interface PostgresReadModelEnvironment {
+export interface PostgresReadModelEnvironment extends EnterpriseRuntimeEnvironment {
   ENTERPRISE_RUNTIME_TENANT_ID?: string;
   [key: string]: string | undefined;
 }
@@ -577,7 +581,15 @@ export function resolvePostgresReadTenantExternalKey(
   baseSnapshot: EnterpriseSnapshot,
   env: PostgresReadModelEnvironment = process.env
 ): string {
-  const tenantExternalKey = env.ENTERPRISE_RUNTIME_TENANT_ID?.trim() || baseSnapshot.tenant.id;
+  const configuredTenantExternalKey = env.ENTERPRISE_RUNTIME_TENANT_ID?.trim();
+
+  if (!configuredTenantExternalKey && isEnterpriseProductionRuntime(env)) {
+    throw new Error(
+      "ENTERPRISE_RUNTIME_TENANT_ID is required for production PostgreSQL read models."
+    );
+  }
+
+  const tenantExternalKey = configuredTenantExternalKey || baseSnapshot.tenant.id;
 
   if (!TENANT_EXTERNAL_KEY_PATTERN.test(tenantExternalKey)) {
     throw new Error(

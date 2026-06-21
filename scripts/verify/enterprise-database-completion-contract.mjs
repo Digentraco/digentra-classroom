@@ -1189,6 +1189,7 @@ const sourceContracts = [
         name: "postgres-read-model-server-tenant-authority",
         tokens: [
           "PostgresReadModelEnvironment",
+          "isEnterpriseProductionRuntime",
           "ENTERPRISE_RUNTIME_TENANT_ID",
           "resolvePostgresReadTenantExternalKey",
           "resolvePostgresRootUserAuthorityRow",
@@ -1233,6 +1234,7 @@ const sourceContracts = [
           "resolvePostgresBillingStatusAuthority",
           "resolvePostgresWorkspaceModeAuthority",
           "TENANT_EXTERNAL_KEY_PATTERN",
+          "ENTERPRISE_RUNTIME_TENANT_ID is required for production PostgreSQL read models.",
           "ENTERPRISE_RUNTIME_TENANT_ID must be a server-side tenant external key.",
           "PostgreSQL enterprise root user authority is required for snapshot hydration.",
           "PostgreSQL enterprise root user email authority is required for snapshot hydration.",
@@ -1598,6 +1600,7 @@ const sourceContracts = [
         name: "postgres-read-model-server-tenant-authority-test",
         tokens: [
           "uses only the server-side runtime tenant override for PostgreSQL read models",
+          "requires server-side tenant authority for production PostgreSQL reads",
           "does not trust public frontend tenant identifiers for server-side PostgreSQL reads",
           "fails closed on invalid server-side tenant keys",
           "fails closed instead of falling back to the JSON snapshot root user",
@@ -1727,6 +1730,9 @@ const sourceContracts = [
           "fails closed instead of falling back to JSON assignment resource content",
           "fails closed instead of falling back to JSON template resource content",
           "ENTERPRISE_RUNTIME_TENANT_ID",
+          "APP_ENV: \"production\"",
+          "DEPLOYMENT_TARGET: \"cloudflare\"",
+          "NODE_ENV: \"production\"",
           "EXPO_PUBLIC_ENTERPRISE_TENANT_ID"
         ]
       }

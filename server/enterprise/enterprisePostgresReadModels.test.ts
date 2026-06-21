@@ -70,6 +70,21 @@ describe("resolvePostgresReadTenantExternalKey", () => {
     );
   });
 
+  it("requires server-side tenant authority for production PostgreSQL reads", () => {
+    expect(() =>
+      resolvePostgresReadTenantExternalKey(enterpriseSnapshot, {
+        APP_ENV: "production",
+        ENTERPRISE_RUNTIME_TENANT_ID: ""
+      })
+    ).toThrow("ENTERPRISE_RUNTIME_TENANT_ID is required");
+    expect(() =>
+      resolvePostgresReadTenantExternalKey(enterpriseSnapshot, {
+        DEPLOYMENT_TARGET: "cloudflare",
+        NODE_ENV: "production"
+      })
+    ).toThrow("ENTERPRISE_RUNTIME_TENANT_ID is required");
+  });
+
   it("uses only the server-side runtime tenant override for PostgreSQL read models", () => {
     expect(
       resolvePostgresReadTenantExternalKey(enterpriseSnapshot, {
