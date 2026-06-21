@@ -198,8 +198,31 @@ context compaction.
 | M115 | Closed | Database promotion evidence verifier behavior could remain source-token only | `verify:enterprise-database-promotion-evidence` now executes real database promotion, production-readiness eligibility, operations evidence archive, logical backup safety, and logical restore drill safety behavior tests before evaluating generated live evidence artifacts. The normal local `verify:enterprise-database-completion` gate remains local-safe while still running database operations evidence behavior tests; the live promotion command remains fail-closed when live PostgreSQL backup/restore evidence is missing. |
 | M116 | Closed | Enterprise readiness CI did not generate the full live promotion evidence packet | `.github/workflows/enterprise-readiness.yml` now runs the full scheduled/manual PostgreSQL evidence chain: live DB verification, enterprise release readiness, database completion report generation, encrypted logical backup, encrypted restore drill, database operations archive, AI operations archive, and final `verify:enterprise-database-promotion-evidence`. Completion and promotion verifier contracts pin those CI steps so daily evidence cannot regress back to partial readiness checks. |
 | M117 | Closed | PostgreSQL session authority live evidence had to be hand-authored before production release | `db:session-authority-live-evidence` now builds the `digentra-postgres-session-authority-evidence-v1` manifest from aggregate live PostgreSQL queries only, fails closed on token-hash, external-key, tenant, deleted-user, metadata fallback, or RLS drift, and writes no raw session ids, tokens, token hashes, emails, or connection strings. The protected Cloudflare production workflow now builds and verifies this evidence before deployment, and `verify:enterprise-database-completion` runs the builder behavior tests as `database-completion-session-authority-live-evidence-builder-behavior-coverage`. |
+| M118 | Closed | PostgreSQL credential isolation evidence had to rely on static role/config checks before production release | `db:credential-isolation-live-evidence` now builds the `digentra-postgres-credential-isolation-evidence-v1` manifest from live PostgreSQL role catalog, role-drill, migration-membership, grant, and backup RLS policy aggregate queries; it fails closed when runtime/migration/backup/restore/role-drill credentials are not distinct, managed URL usernames do not bind to expected `DB_*` roles, managed roles can bypass RLS or inherit privileges, owner is login-enabled, migration lacks owner membership, backup has write grants, or backup full-export policy coverage is incomplete. The protected Cloudflare production workflow builds and verifies this evidence before deployment, production config requires the evidence path, and `verify:enterprise-database-completion` runs the builder behavior tests as `database-completion-database-credential-isolation-live-evidence-behavior-coverage`. |
 
 ## Work Log
+
+- 2026-06-21: Added production PostgreSQL credential isolation live evidence.
+  Code commit `6b7a47a` introduces
+  `scripts/db/buildDatabaseCredentialIsolationEvidence.ts`, which connects with
+  `DATABASE_ROLE_DRILL_URL`, extracts only sanitized role bindings, and emits a
+  secret-free `digentra-postgres-credential-isolation-evidence-v1` manifest from
+  live PostgreSQL role catalog, migration membership, grant, and backup RLS
+  policy aggregate queries. The protected `cloudflare-production` workflow now
+  runs `npm run db:credential-isolation-live-evidence` and
+  `npm run verify:enterprise-database-credential-isolation-live-evidence:env`
+  before protected deployment can proceed, while production config and release
+  docs require `ENTERPRISE_DB_CREDENTIAL_ISOLATION_EVIDENCE_PATH`. Focused TDD
+  proof went red on the missing verifier/builder module, then green with
+  `server/db/databaseCredentialIsolationEvidenceContract.test.ts` 4/4 and the
+  focused completion-contract run 60/60. Final verification: `npm run
+  verify:enterprise-database-credential-isolation-live-evidence` passed; `npm
+  run verify:enterprise-production-config` passed 75/75; `npm run typecheck`,
+  `npm run lint`, `npm run audit`, and `git diff --check` passed; and `npm run
+  verify:enterprise-database-completion` passed 882/882 with
+  `database-completion-database-credential-isolation-live-evidence-behavior-coverage`
+  passed. Raw completion output is archived in
+  `work/context-mode-test-runs/credential-isolation-20260621-231637/output.log`.
 
 - 2026-06-21: Added a production session-authority live-evidence builder and
   protected CI wiring. Code commit `322cb86` introduces
