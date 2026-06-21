@@ -8796,6 +8796,7 @@ async function main() {
   const webUiRoleJourneyRun = runPackageScript("test:e2e:enterprise-role-journey");
   const webUiSessionTenantOperationRun = runPackageScript("test:e2e:enterprise-session-tenant-operation");
   const webUiPostgresReadModelSmokeRun = runPackageScriptWithLocalPostgresEnv("test:e2e:enterprise-ui:postgres");
+  const enterpriseAccessControlUiRun = runPackageScript("verify:enterprise-access-control-ui");
   const enterpriseSecuritySettingsUiRun = runPackageScript("verify:enterprise-security-settings-ui");
   const enterpriseRouteAuthCoverageRun = runPackageScript("verify:enterprise-route-auth");
   const enterpriseWebSessionCookieRun = runPackageScript("verify:enterprise-web-session-cookie");
@@ -9205,6 +9206,18 @@ async function main() {
     {
       ...webUiPostgresReadModelSmokeRun,
       requiredScript: "test:e2e:enterprise-ui:postgres"
+    }
+  );
+  pushResult(
+    results,
+    "database-completion-enterprise-access-control-ui",
+    "Database completion contract executes the Access Control UI verifier for destructive-action review, retry recovery, accessible labels, and screenshot evidence",
+    enterpriseAccessControlUiRun.exitCode === 0 &&
+      !enterpriseAccessControlUiRun.signal &&
+      !enterpriseAccessControlUiRun.error,
+    {
+      ...enterpriseAccessControlUiRun,
+      requiredScript: "verify:enterprise-access-control-ui"
     }
   );
   pushResult(
