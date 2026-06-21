@@ -146,8 +146,34 @@ context compaction.
 | M63 | Closed | Identity-access validation helper boundaries could remain source-token evidence only | `enterpriseIdentityAccessValidation.test.ts` now directly pins invitation, demo-session, SSO-session, session context, session subject, session policy subject, access-review, session-policy-exception, deprovisioning, and IdP directory boundary validation. The helper now strips unauthoritative session-policy subject fields instead of carrying spoofable runtime extras and normalizes IdP directory user emails to lowercase before sync/webhook work. `verify:enterprise-database-completion` runs this helper suite and emits `database-completion-identity-access-validation-helper-behavior-coverage`, so H2 identity-access validation cannot regress behind source-token checks. |
 | M64 | Closed | Tenant-settings validation helper boundaries could remain source-token evidence only | `enterpriseTenantSettingsValidation.test.ts` now directly pins tenant security policy, tenant plan, workspace mode, school branding, tenant export policy, and launch operations policy boundary validation for canonical normalization plus fail-closed rejection of spoofed tenant fields, unsafe control characters, invalid domains, retention underflow, missing legal-hold reasons, invalid billing dates/capacities, invalid workspace modes, malformed branding colors, invalid export options, and launch policy bound overflows. Billing emails, workspace modes, and branding colors now normalize at the server validation boundary. `verify:enterprise-database-completion` runs this helper suite and emits `database-completion-tenant-settings-validation-helper-behavior-coverage`, so tenant settings validation cannot regress behind source-token checks. |
 | M65 | Closed | Learning validation helper boundaries could remain source-token evidence only | `enterpriseLearningValidation.test.ts` now directly pins assignment creation, assignment delivery, assignment rubric, student-assignment read, student submission, submission review, LMS sync, LMS retry, and LMS readiness hardening boundary validation for canonical trimming plus fail-closed rejection of spoofed tenant fields, unsafe identifiers, unsafe control characters, invalid dates, invalid resource payloads, invalid delivery actions, rubric score overflows, submission score overflows, oversized rubric scores, and empty LMS readiness hardening requests. LMS readiness hardening now requires at least one explicit action or nonblank note before workflow state access, and `verify:enterprise-database-completion` runs this helper suite with `database-completion-learning-validation-helper-behavior-coverage`, so learning validation cannot regress behind source-token checks. |
+| M66 | Closed | Approval validation helper boundaries could remain source-token evidence only | `enterpriseApprovalValidation.test.ts` now directly pins resource approval, template-version approval, and approval status boundary validation for canonical trimming plus fail-closed rejection of spoofed tenant fields, unsafe identifiers, unsafe reviewer notes, missing template-version fields, malformed resource timestamps, strict generated-resource object extras, invalid status transitions, and unsafe nested generated-resource input. Approval generated resources now validate `resource.input` with `resourceInputSchema` instead of accepting unknown nested payloads, and `verify:enterprise-database-completion` runs this helper suite with `database-completion-approval-validation-helper-behavior-coverage`, so approval validation cannot regress behind source-token checks. |
 
 ## Work Log
+
+- 2026-06-21: Added direct approval validation helper behavior coverage for H2.
+  `enterpriseApprovalValidation.test.ts` now verifies canonical resource
+  approval, template-version approval, and approval status update payload
+  normalization plus fail-closed rejection of spoofed tenant fields, unsafe
+  organization/approval identifiers, unsafe reviewer notes, missing
+  template-version fields, malformed generated-resource timestamps, strict
+  generated-resource object extras, invalid status values, and unsafe nested
+  generated-resource `input` payloads before approval workflow work. The
+  approval generated-resource boundary now validates `resource.input` with the
+  enterprise `resourceInputSchema` instead of accepting `z.unknown()`, so
+  malformed nested resource input cannot be carried into approval records or
+  audit/policy evidence. The database-completion contract now includes the
+  helper suite in `databaseCompletionBehaviorTestFiles`, requires the test file,
+  and emits `database-completion-approval-validation-helper-behavior-coverage`,
+  moving approval helper evidence from source-token presence to executable
+  behavior. Verification: `npm exec -- vitest run
+  server/enterprise/enterpriseApprovalValidation.test.ts --reporter=dot` passed
+  1 file / 4 tests; `npm exec -- vitest run
+  server/enterprise/enterpriseApprovalWorkflow.test.ts --reporter=dot` passed 1
+  file / 14 tests; `npm run verify:enterprise-database-completion` passed
+  807/807 with the new approval helper behavior check green; `npm run
+  typecheck` passed; `npm run lint` passed; `npm audit` found 0
+  vulnerabilities; and `git diff --check` returned no whitespace errors. Code
+  commit: `04f03f5`.
 
 - 2026-06-21: Added direct learning validation helper behavior coverage for H2.
   `enterpriseLearningValidation.test.ts` now verifies canonical assignment
