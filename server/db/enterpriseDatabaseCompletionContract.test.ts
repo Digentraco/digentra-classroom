@@ -62,4 +62,16 @@ describe("enterprise database completion contract", () => {
     expect(source).toContain("\"test:e2e:enterprise-ui:postgres\"");
     expect(source).toContain("scripts/dev/run-with-local-postgres-env.mjs");
   });
+
+  it("runs the enterprise route authorization coverage verifier as executable completion evidence", () => {
+    const source = readFileSync(
+      new URL("../../scripts/verify/enterprise-database-completion-contract.mjs", import.meta.url),
+      "utf8"
+    );
+
+    expect(source).toContain("runPackageScript(\"verify:enterprise-route-auth\")");
+    expect(source).toContain("\"database-completion-enterprise-route-auth-coverage\"");
+    expect(source).toContain("enterpriseRouteAuthCoverageRun.exitCode === 0");
+    expect(source).toContain("\"verify:enterprise-route-auth\"");
+  });
 });

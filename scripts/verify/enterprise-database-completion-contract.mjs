@@ -8795,6 +8795,7 @@ async function main() {
   const webUiRoleJourneyRun = runPackageScript("test:e2e:enterprise-role-journey");
   const webUiSessionTenantOperationRun = runPackageScript("test:e2e:enterprise-session-tenant-operation");
   const webUiPostgresReadModelSmokeRun = runPackageScriptWithLocalPostgresEnv("test:e2e:enterprise-ui:postgres");
+  const enterpriseRouteAuthCoverageRun = runPackageScript("verify:enterprise-route-auth");
   const ssoSessionTransactionBehaviorRun = runVitestNamedBehaviorTest(
     "server/enterprise/enterpriseRepositoryIdentityAccess.test.ts",
     "writes production SSO sessions through PostgreSQL identity authority without JSON mutation"
@@ -9194,6 +9195,18 @@ async function main() {
     {
       ...webUiPostgresReadModelSmokeRun,
       requiredScript: "test:e2e:enterprise-ui:postgres"
+    }
+  );
+  pushResult(
+    results,
+    "database-completion-enterprise-route-auth-coverage",
+    "Database completion contract executes the enterprise route authorization coverage verifier across protected API routes",
+    enterpriseRouteAuthCoverageRun.exitCode === 0 &&
+      !enterpriseRouteAuthCoverageRun.signal &&
+      !enterpriseRouteAuthCoverageRun.error,
+    {
+      ...enterpriseRouteAuthCoverageRun,
+      requiredScript: "verify:enterprise-route-auth"
     }
   );
   pushResult(
