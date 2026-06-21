@@ -8759,6 +8759,7 @@ async function main() {
   const mobileReleaseBehaviorTestRun = runVitestBehaviorTests(mobileReleaseBehaviorTestFiles);
   const webUiReadModelSmokeRun = runPackageScript("test:e2e:enterprise-ui");
   const webUiCrossWorkflowRun = runPackageScript("test:e2e:enterprise-ui-cross-workflow");
+  const webUiRoleJourneyRun = runPackageScript("test:e2e:enterprise-role-journey");
   const ssoSessionTransactionBehaviorRun = runVitestNamedBehaviorTest(
     "server/enterprise/enterpriseRepositoryIdentityAccess.test.ts",
     "writes production SSO sessions through PostgreSQL identity authority without JSON mutation"
@@ -9122,6 +9123,18 @@ async function main() {
     {
       ...webUiCrossWorkflowRun,
       requiredScript: "test:e2e:enterprise-ui-cross-workflow"
+    }
+  );
+  pushResult(
+    results,
+    "database-completion-web-ui-role-journey-e2e",
+    "Database completion contract executes the web UI role-journey E2E across launch owner, teacher, school admin, and district admin paths",
+    webUiRoleJourneyRun.exitCode === 0 &&
+      !webUiRoleJourneyRun.signal &&
+      !webUiRoleJourneyRun.error,
+    {
+      ...webUiRoleJourneyRun,
+      requiredScript: "test:e2e:enterprise-role-journey"
     }
   );
   pushResult(
