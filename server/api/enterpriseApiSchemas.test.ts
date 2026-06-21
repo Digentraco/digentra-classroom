@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { ZodError } from "zod";
 import {
+  hardenAiSafetyReadinessSchema,
   reviewStudentSubmissionSchema,
   runIdentityProviderDirectorySyncSchema,
   runRosterImportSchema,
@@ -142,5 +143,22 @@ describe("enterprise API schema boundary contracts", () => {
         status: "enabled"
       }).success
     ).toBe(true);
+  });
+
+  it("rejects blank AI safety review notes while allowing no-op evidence payloads", () => {
+    expect(hardenAiSafetyReadinessSchema.safeParse({}).success).toBe(true);
+
+    expect(
+      hardenAiSafetyReadinessSchema.safeParse({
+        reviewNote: " Reviewed by district AI safety owner. "
+      })
+    ).toEqual(
+      expect.objectContaining({
+        data: { reviewNote: "Reviewed by district AI safety owner." },
+        success: true
+      })
+    );
+
+    expect(hardenAiSafetyReadinessSchema.safeParse({ reviewNote: "   " }).success).toBe(false);
   });
 });

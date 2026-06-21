@@ -36,6 +36,9 @@ function auditEntry(
 describe("enterprise local AI safety hardening", () => {
   it("clears flagged evaluations and records review audit evidence", () => {
     const result = runLocalAiSafetyHardening({
+      input: {
+        reviewNote: "Reviewed flagged AI safety evidence with curriculum lead."
+      },
       snapshot: snapshot(),
       auditLog: [],
       defaultReviewNote,
@@ -69,10 +72,58 @@ describe("enterprise local AI safety hardening", () => {
         previousRiskLevel: "medium",
         status: "cleared",
         riskLevel: "low",
-        reviewNote: defaultReviewNote,
+        reviewNote: "Reviewed flagged AI safety evidence with curriculum lead.",
         hardening: true
       }
     });
+  });
+
+  it("requires an explicit review note before clearing flagged evaluations", () => {
+    expect(() =>
+      runLocalAiSafetyHardening({
+        snapshot: snapshot(),
+        auditLog: [],
+        defaultReviewNote,
+        now,
+        createAuditLogEntry: auditEntry
+      })
+    ).toThrow(
+      "Enterprise AI safety hardening requires an explicit review note when flagged evaluations are cleared."
+    );
+
+    expect(() =>
+      runLocalAiSafetyHardening({
+        input: { reviewNote: "   " },
+        snapshot: snapshot(),
+        auditLog: [],
+        defaultReviewNote,
+        now,
+        createAuditLogEntry: auditEntry
+      })
+    ).toThrow(
+      "Enterprise AI safety hardening requires an explicit review note when flagged evaluations are cleared."
+    );
+  });
+
+  it("allows no-op evidence reads without a review note when no evaluations are flagged", () => {
+    const clearSnapshot = snapshot();
+    clearSnapshot.aiSafetyEvaluations = clearSnapshot.aiSafetyEvaluations.map((evaluation) => ({
+      ...evaluation,
+      riskLevel: "low",
+      status: "cleared",
+      teacherReviewRequired: false
+    }));
+
+    const result = runLocalAiSafetyHardening({
+      snapshot: clearSnapshot,
+      auditLog: [],
+      defaultReviewNote,
+      now,
+      createAuditLogEntry: auditEntry
+    });
+
+    expect(result.reviewedEvaluationIds).toEqual([]);
+    expect(result.auditLog).toEqual([]);
   });
 
   it("uses trimmed custom review notes and preserves prior audit entries", () => {

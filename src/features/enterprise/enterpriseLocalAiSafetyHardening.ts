@@ -33,10 +33,18 @@ export function runLocalAiSafetyHardening({
   now = new Date().toISOString(),
   createAuditLogEntry
 }: RunLocalAiSafetyHardeningInput): RunLocalAiSafetyHardeningResult {
-  const reviewNote = input.reviewNote?.trim() || defaultReviewNote;
   const flaggedEvaluations = snapshot.aiSafetyEvaluations.filter(
     (evaluation) => evaluation.status !== "cleared" || evaluation.riskLevel === "high"
   );
+  const reviewNote = input.reviewNote?.trim();
+
+  if (flaggedEvaluations.length > 0 && !reviewNote) {
+    throw new Error(
+      "Enterprise AI safety hardening requires an explicit review note when flagged evaluations are cleared."
+    );
+  }
+
+  const effectiveReviewNote = reviewNote || defaultReviewNote;
   const flaggedIds = new Set(flaggedEvaluations.map((evaluation) => evaluation.id));
   const nextSnapshot = recomputeApprovalQueue({
     ...snapshot,
@@ -63,7 +71,7 @@ export function runLocalAiSafetyHardening({
           previousRiskLevel: evaluation.riskLevel,
           status: "cleared",
           riskLevel: "low",
-          reviewNote,
+          reviewNote: effectiveReviewNote,
           hardening: true
         })
       ),

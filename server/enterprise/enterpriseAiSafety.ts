@@ -210,6 +210,21 @@ export function defaultAiSafetyReviewNote(actor: AiSafetyReadinessActor): string
   return `AI safety evaluations reviewed by ${actor.name}; flagged classroom resources were cleared for procurement evidence.`;
 }
 
+function explicitAiSafetyReviewNote(input: {
+  request: HardenEnterpriseAiSafetyInput;
+}): string {
+  const reviewNote = input.request.reviewNote?.trim();
+
+  if (!reviewNote) {
+    throw new EnterpriseRepositoryError(
+      400,
+      "Enterprise AI safety hardening requires an explicit review note when flagged evaluations are cleared."
+    );
+  }
+
+  return reviewNote;
+}
+
 function flaggedAiSafetyEvaluations(snapshot: EnterpriseSnapshot): AiSafetyEvaluation[] {
   return snapshot.aiSafetyEvaluations.filter(
     (evaluation) => evaluation.status !== "cleared" || evaluation.riskLevel === "high"
@@ -295,7 +310,7 @@ export async function runEnterpriseAiSafetyReadinessHardeningWorkflow<
   }
 
   const checkedAt = input.dependencies.now?.() ?? new Date().toISOString();
-  const reviewNote = request.reviewNote?.trim() || defaultAiSafetyReviewNote(input.actor);
+  const reviewNote = explicitAiSafetyReviewNote({ request });
   let reviewedEvaluationIds: string[] = [];
 
   if (usePostgresAuthoritativePersistence) {

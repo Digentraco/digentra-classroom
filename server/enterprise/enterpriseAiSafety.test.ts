@@ -617,7 +617,7 @@ describe("enterprise AI safety", () => {
       runEnterpriseAiSafetyReadinessHardeningWorkflow({
         actor,
         dependencies,
-        request: {}
+        request: { reviewNote: "Reviewed cross-tenant live state." }
       })
     ).rejects.toMatchObject({
       message: "PostgreSQL-authoritative AI safety readiness hardening requires a PostgreSQL-backed base snapshot and persistence dependency.",
@@ -725,6 +725,33 @@ describe("enterprise AI safety", () => {
     );
   });
 
+  it("requires an explicit review note before clearing flagged evaluations", async () => {
+    const stateRef = {
+      current: stateFile([
+        evaluation({ id: "needs_review", status: "needs_review", riskLevel: "medium" })
+      ])
+    };
+    const dependencies = workflowDependencies(stateRef);
+
+    await expect(
+      runEnterpriseAiSafetyReadinessHardeningWorkflow({
+        actor,
+        dependencies,
+        request: {}
+      })
+    ).rejects.toMatchObject({
+      message:
+        "Enterprise AI safety hardening requires an explicit review note when flagged evaluations are cleared.",
+      status: 400
+    });
+
+    expect(dependencies.loadState).toHaveBeenCalledTimes(1);
+    expect(dependencies.updateState).not.toHaveBeenCalled();
+    expect(dependencies.createAuditLogEntry).not.toHaveBeenCalled();
+    expect(dependencies.buildEnterpriseProcurementReadinessPacket).not.toHaveBeenCalled();
+    expect(dependencies.buildEnterpriseTrustEvidencePacket).not.toHaveBeenCalled();
+  });
+
   it("rejects malformed AI safety hardening input before state access", async () => {
     const stateRef = {
       current: stateFile([
@@ -771,7 +798,7 @@ describe("enterprise AI safety", () => {
       runEnterpriseAiSafetyReadinessHardeningWorkflow({
         actor,
         dependencies,
-        request: {}
+        request: { reviewNote: "Reviewed cross-tenant live state." }
       })
     ).rejects.toThrow("Tenant mismatch");
 
@@ -804,7 +831,7 @@ describe("enterprise AI safety", () => {
       runEnterpriseAiSafetyReadinessHardeningWorkflow({
         actor,
         dependencies,
-        request: {}
+        request: { reviewNote: "Reviewed cross-tenant live state." }
       })
     ).rejects.toThrow("Tenant mismatch");
 
@@ -834,7 +861,7 @@ describe("enterprise AI safety", () => {
       runEnterpriseAiSafetyReadinessHardeningWorkflow({
         actor,
         dependencies,
-        request: {}
+        request: { reviewNote: "Reviewed cross-tenant final state." }
       })
     ).rejects.toThrow("Tenant mismatch");
 
@@ -865,7 +892,7 @@ describe("enterprise AI safety", () => {
     const result = await runEnterpriseAiSafetyReadinessHardeningWorkflow({
       actor,
       dependencies,
-      request: {}
+      request: { reviewNote: "Reviewed concurrent AI safety state." }
     });
 
     expect(result.reviewedEvaluationIds).toEqual([]);

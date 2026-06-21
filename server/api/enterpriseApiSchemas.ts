@@ -441,7 +441,7 @@ export const hardenDataGovernanceReadinessSchema = enterpriseApiObject({
 });
 
 export const hardenAiSafetyReadinessSchema = enterpriseApiObject({
-  reviewNote: z.string().trim().max(800).optional()
+  reviewNote: z.string().trim().min(1).max(800).optional()
 });
 
 export const updateImplementationChecklistItemSchema = enterpriseApiObject({

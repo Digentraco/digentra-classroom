@@ -24,7 +24,7 @@ const aiSafetyIdentifierSchema = safeAiSafetyTextSchema
   );
 
 const hardenEnterpriseAiSafetyBoundarySchema = aiSafetyObject({
-  reviewNote: safeAiSafetyTextSchema.max(800).optional().or(z.literal(""))
+  reviewNote: safeAiSafetyTextSchema.min(1).max(800).optional()
 });
 
 const generatedResourceQuestionSchema = aiSafetyObject({

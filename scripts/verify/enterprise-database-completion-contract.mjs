@@ -8,6 +8,7 @@ const reportPath = path.join(rootDir, "work", "enterprise-database-completion-re
 const databaseCompletionBehaviorTestFiles = [
   "server/db/verifyEnterpriseDatabase.test.ts",
   "server/enterprise/enterpriseApprovalValidation.test.ts",
+  "server/enterprise/enterpriseAiSafetyValidation.test.ts",
   "server/enterprise/enterpriseDataGovernanceValidation.test.ts",
   "server/enterprise/enterprisePostgresReadModels.test.ts",
   "server/enterprise/enterpriseIdentityAccessValidation.test.ts",
@@ -183,6 +184,8 @@ const requiredFiles = [
   "server/enterprise/enterpriseDataGovernanceReadiness.ts",
   "server/enterprise/enterpriseDataGovernanceReadiness.test.ts",
   "server/enterprise/enterpriseRepositoryDataGovernance.ts",
+  "server/enterprise/enterpriseAiSafetyValidation.ts",
+  "server/enterprise/enterpriseAiSafetyValidation.test.ts",
   "server/enterprise/enterpriseLearningValidation.ts",
   "server/enterprise/enterpriseLearningValidation.test.ts",
   "server/enterprise/enterpriseApprovalValidation.ts",
@@ -5097,12 +5100,14 @@ const sourceContracts = [
           "persistAiSafetyReadinessMutationToPostgres?:",
           "function shouldUsePostgresAuthoritativeAiSafetyReadinessHardening",
           "function assertAiSafetyReadinessHardeningAuthority",
+          "function explicitAiSafetyReviewNote",
           "PostgreSQL-authoritative AI safety readiness hardening requires a PostgreSQL-backed base snapshot and persistence dependency.",
+          "Enterprise AI safety hardening requires an explicit review note when flagged evaluations are cleared.",
           "const usePostgresAuthoritativePersistence =",
           "const currentState = usePostgresAuthoritativePersistence",
           "baseAuditLog?: AuditLogEntry[];",
           "let evidenceAuditLog = input.baseAuditLog ?? currentState?.auditLog ?? [];",
-          "const reviewNote = request.reviewNote?.trim() || defaultAiSafetyReviewNote(input.actor);",
+          "const reviewNote = explicitAiSafetyReviewNote({ request });",
           "assertAiSafetyReadinessSnapshotTenantScoped(",
           "if (usePostgresAuthoritativePersistence) {",
           "await input.dependencies.persistAiSafetyReadinessMutationToPostgres!",
@@ -8684,6 +8689,16 @@ async function main() {
     behaviorTestRun.testFiles.includes("server/enterprise/enterpriseApprovalValidation.test.ts"),
     {
       requiredTestFile: "server/enterprise/enterpriseApprovalValidation.test.ts",
+      testFiles: behaviorTestRun.testFiles
+    }
+  );
+  pushResult(
+    results,
+    "database-completion-ai-safety-validation-helper-behavior-coverage",
+    "Database completion contract runs AI safety validation helper tests as behavior evidence",
+    behaviorTestRun.testFiles.includes("server/enterprise/enterpriseAiSafetyValidation.test.ts"),
+    {
+      requiredTestFile: "server/enterprise/enterpriseAiSafetyValidation.test.ts",
       testFiles: behaviorTestRun.testFiles
     }
   );
