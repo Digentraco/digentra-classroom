@@ -543,12 +543,12 @@ function subjectIdentityMatches(subject, artifact) {
   return subjectDigestMatches(subject, artifact) && subjectNameMatches(subject, artifact);
 }
 
-function certificateContains(certificate, expected) {
+function certificateHasExactString(certificate, expected) {
   if (!nonEmptyString(expected)) {
     return false;
   }
 
-  return collectStringValues(certificate).some((value) => value.includes(expected));
+  return collectStringValues(certificate).some((value) => value === expected);
 }
 
 function validateAttestationVerificationResultPayload(payload, artifact, manifest, attestation) {
@@ -572,9 +572,9 @@ function validateAttestationVerificationResultPayload(payload, artifact, manifes
       return {
         certificatePresent: isRecord(certificate),
         certificateRepositoryMatches:
-          isRecord(certificate) && certificateContains(certificate, manifest.ci.repository),
+          isRecord(certificate) && certificateHasExactString(certificate, manifest.ci.repository),
         certificateWorkflowMatches:
-          isRecord(certificate) && certificateContains(certificate, signerWorkflow),
+          isRecord(certificate) && certificateHasExactString(certificate, signerWorkflow),
         predicateMatches: statement?.predicateType === attestation.predicateType,
         subjectDigestMatches: subjects.some((subject) => subjectDigestMatches(subject, artifact)),
         subjectIdentityMatches: subjects.some((subject) => subjectIdentityMatches(subject, artifact)),

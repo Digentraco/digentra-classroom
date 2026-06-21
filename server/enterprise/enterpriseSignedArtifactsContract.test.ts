@@ -381,6 +381,38 @@ describe("enterprise signed deployment artifact contract", () => {
     );
   });
 
+  it("rejects verifier certificates whose repository and workflow are only substring matches", async () => {
+    const rootDir = await mkdtemp(path.join(tmpdir(), "digentra-signed-artifacts-"));
+    tempRoots.push(rootDir);
+    const manifest = validSignedArtifactEvidence();
+    await writeLocalSignedArtifactFixture(rootDir, manifest);
+    const artifact = manifest.artifacts[0];
+    const verifierOutput = JSON.parse(verificationResultForArtifact(manifest, artifact));
+    const certificate = verifierOutput[0].verificationResult.signature.certificate;
+
+    certificate.sourceRepository = `evil/${manifest.ci.repository}-fork`;
+    certificate.subjectAlternativeName = `${artifact.attestation.signerWorkflow}/untrusted`;
+
+    await writeFixtureFile(
+      rootDir,
+      artifact.attestation.verificationResultPath,
+      JSON.stringify(verifierOutput, null, 2)
+    );
+
+    const validation = await validateSignedArtifactEvidenceManifestWithLocalIntegrity(
+      manifest,
+      { now, rootDir }
+    );
+
+    expect(validation.valid).toBe(false);
+    expect(validation.violations).toEqual(
+      expect.arrayContaining([
+        "signed_artifact_attestation_verification_certificate_repository_mismatch",
+        "signed_artifact_attestation_verification_certificate_workflow_mismatch"
+      ])
+    );
+  });
+
   it("rejects artifacts whose URI target does not match the declared artifact kind", () => {
     const invalid = validSignedArtifactEvidence();
     const cloudflare = invalid.artifacts.find((artifact) => artifact.kind === "cloudflare_worker");
