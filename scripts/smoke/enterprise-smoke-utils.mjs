@@ -104,6 +104,7 @@ export async function startEnterpriseApi({
     stateFile ?? path.join(rootDir, "work", `${label}-${Date.now()}-${port}.json`);
   const serverProcess = spawn(npmCommand, ["run", "server:once"], {
     cwd: rootDir,
+    detached: process.platform !== "win32",
     env: {
       ...process.env,
       PORT: String(port),
@@ -137,17 +138,39 @@ export async function startEnterpriseApi({
   };
 }
 
-export function stopEnterpriseApi(serverProcess) {
-  if (serverProcess.exitCode !== null || serverProcess.killed) {
+function signalEnterpriseApiProcess(serverProcess, signal) {
+  if (process.platform !== "win32" && Number.isInteger(serverProcess.pid)) {
+    try {
+      process.kill(-serverProcess.pid, signal);
+      return true;
+    } catch (error) {
+      if (error?.code !== "ESRCH") {
+        return serverProcess.kill(signal);
+      }
+    }
+  }
+
+  return serverProcess.kill(signal);
+}
+
+function closeEnterpriseApiPipes(serverProcess) {
+  serverProcess.stdout?.destroy?.();
+  serverProcess.stderr?.destroy?.();
+}
+
+export function stopEnterpriseApi(serverProcess, { graceMs = 1500 } = {}) {
+  if (!serverProcess || serverProcess.exitCode !== null) {
     return;
   }
 
-  serverProcess.kill("SIGINT");
+  signalEnterpriseApiProcess(serverProcess, "SIGINT");
+  closeEnterpriseApiPipes(serverProcess);
   setTimeout(() => {
-    if (serverProcess.exitCode === null && !serverProcess.killed) {
-      serverProcess.kill("SIGKILL");
+    if (serverProcess.exitCode === null) {
+      signalEnterpriseApiProcess(serverProcess, "SIGKILL");
+      closeEnterpriseApiPipes(serverProcess);
     }
-  }, 1500).unref();
+  }, graceMs).unref();
 }
 
 export async function request(baseUrl, pathName, options = {}) {

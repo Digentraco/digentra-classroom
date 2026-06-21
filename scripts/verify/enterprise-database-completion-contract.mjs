@@ -31,6 +31,7 @@ const databaseCompletionBehaviorTestFiles = [
   "server/enterprise/enterpriseTenantAdminValidation.test.ts",
   "server/enterprise/enterpriseTenantSettingsValidation.test.ts",
   "server/enterprise/enterpriseTemplateValidation.test.ts",
+  "server/enterprise/enterpriseSmokeUtilsProcessLifecycle.test.ts",
   "server/enterprise/authorization.test.ts"
 ];
 const dataGovernancePrivacyBehaviorTestFiles = [
@@ -9105,6 +9106,16 @@ async function main() {
     behaviorTestRun.testFiles.includes("server/enterprise/enterpriseTemplateValidation.test.ts"),
     {
       requiredTestFile: "server/enterprise/enterpriseTemplateValidation.test.ts",
+      testFiles: behaviorTestRun.testFiles
+    }
+  );
+  pushResult(
+    results,
+    "database-completion-enterprise-smoke-utils-process-lifecycle",
+    "Database completion contract runs enterprise smoke utility process lifecycle tests as behavior evidence",
+    behaviorTestRun.testFiles.includes("server/enterprise/enterpriseSmokeUtilsProcessLifecycle.test.ts"),
+    {
+      requiredTestFile: "server/enterprise/enterpriseSmokeUtilsProcessLifecycle.test.ts",
       testFiles: behaviorTestRun.testFiles
     }
   );

@@ -14,6 +14,21 @@ describe("enterprise database completion contract", () => {
     expect(source).toContain("\"test:e2e:enterprise-ui\"");
   });
 
+  it("runs enterprise smoke utility process lifecycle coverage as executable completion evidence", () => {
+    const source = readFileSync(
+      new URL("../../scripts/verify/enterprise-database-completion-contract.mjs", import.meta.url),
+      "utf8"
+    );
+
+    expect(source).toContain("server/enterprise/enterpriseSmokeUtilsProcessLifecycle.test.ts");
+    expect(source).toContain(
+      "\"database-completion-enterprise-smoke-utils-process-lifecycle\""
+    );
+    expect(source).toContain(
+      "behaviorTestRun.testFiles.includes(\"server/enterprise/enterpriseSmokeUtilsProcessLifecycle.test.ts\")"
+    );
+  });
+
   it("runs database credential isolation live evidence as executable completion evidence", () => {
     const source = readFileSync(
       new URL("../../scripts/verify/enterprise-database-completion-contract.mjs", import.meta.url),
