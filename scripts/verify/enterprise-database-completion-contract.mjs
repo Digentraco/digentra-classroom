@@ -8800,6 +8800,7 @@ async function main() {
   const enterpriseRosterManagementUiRun = runPackageScript("verify:enterprise-roster-management-ui");
   const enterpriseDataGovernanceUiRun = runPackageScript("verify:enterprise-data-governance-ui");
   const enterpriseCompliancePolicyUiRun = runPackageScript("verify:enterprise-compliance-policy-ui");
+  const enterpriseAdminCommandCenterUiRun = runPackageScript("verify:enterprise-admin-command-center-ui");
   const enterpriseSecuritySettingsUiRun = runPackageScript("verify:enterprise-security-settings-ui");
   const enterpriseRouteAuthCoverageRun = runPackageScript("verify:enterprise-route-auth");
   const enterpriseWebSessionCookieRun = runPackageScript("verify:enterprise-web-session-cookie");
@@ -9257,6 +9258,18 @@ async function main() {
     {
       ...enterpriseCompliancePolicyUiRun,
       requiredScript: "verify:enterprise-compliance-policy-ui"
+    }
+  );
+  pushResult(
+    results,
+    "database-completion-enterprise-admin-command-center-ui",
+    "Database completion contract executes the Admin Command Center UI verifier for trust, incident, retry recovery, accessible command actions, and screenshot evidence",
+    enterpriseAdminCommandCenterUiRun.exitCode === 0 &&
+      !enterpriseAdminCommandCenterUiRun.signal &&
+      !enterpriseAdminCommandCenterUiRun.error,
+    {
+      ...enterpriseAdminCommandCenterUiRun,
+      requiredScript: "verify:enterprise-admin-command-center-ui"
     }
   );
   pushResult(

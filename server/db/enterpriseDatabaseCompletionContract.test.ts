@@ -171,6 +171,33 @@ describe("enterprise database completion contract", () => {
     expect(source).toContain("\"test:e2e:enterprise-ui\"");
   });
 
+  it("runs Admin Command Center UI verification as executable completion evidence", () => {
+    const source = readFileSync(
+      new URL("../../scripts/verify/enterprise-database-completion-contract.mjs", import.meta.url),
+      "utf8"
+    );
+
+    expect(source).toContain("runPackageScript(\"verify:enterprise-admin-command-center-ui\")");
+    expect(source).toContain("\"database-completion-enterprise-admin-command-center-ui\"");
+    expect(source).toContain("enterpriseAdminCommandCenterUiRun.exitCode === 0");
+    expect(source).toContain("\"verify:enterprise-admin-command-center-ui\"");
+  });
+
+  it("requires the Admin Command Center UI verifier to execute the read-model smoke E2E", () => {
+    const source = readFileSync(
+      new URL(
+        "../../scripts/verify/enterprise-admin-command-center-ui-contract.mjs",
+        import.meta.url
+      ),
+      "utf8"
+    );
+
+    expect(source).toContain("runPackageScript(\"test:e2e:enterprise-ui\")");
+    expect(source).toContain("\"admin-command-center-ui-read-model-smoke-e2e\"");
+    expect(source).toContain("adminCommandCenterUiReadModelSmokeRun.exitCode === 0");
+    expect(source).toContain("\"test:e2e:enterprise-ui\"");
+  });
+
   it("runs Security Settings UI verification as executable completion evidence", () => {
     const source = readFileSync(
       new URL("../../scripts/verify/enterprise-database-completion-contract.mjs", import.meta.url),
