@@ -203,8 +203,26 @@ context compaction.
 | M120 | Closed | Continuity ledger could treat ledger-only hardening docs commits as missing material work | `verify:enterprise-continuity-ledger` now treats commits that touch only `docs/enterprise-hardening-ledger.md` and `docs/enterprise-security-baseline.md` as ledger-only continuity updates, while still failing when ledger docs are mixed with material code. Focused red-green coverage pins both cases and the verifier helper can be imported without executing the CLI main. |
 | M121 | Closed | Signed artifact verifier could stitch trusted timestamp source and valid timestamp value across entries | Signed deployment artifact validation now fails closed unless a single verifier entry carries both a trusted Sigstore/Rekor/transparency source and a parseable non-future timestamp. Focused red-green coverage pins the split-entry bypass, and `verify:enterprise-database-completion` now reports `database-completion-signed-artifact-timestamp-entry-behavior` as a separate release-security gate. |
 | M122 | Closed | Cloudflare live edge evidence could observe an off-target HTTPS host | Cloudflare live edge evidence now binds `environment.routeHost` to `environment.zoneName`, requires `environment.routePattern` to target that route host, and rejects `edgeResponse.url` observations whose host does not equal the production route host. Focused red-green coverage pins the off-target host bypass, and `verify:enterprise-database-completion` reports `database-completion-cloudflare-live-edge-route-binding-behavior`. |
+| M123 | Closed | Cloudflare live edge evidence could observe a path outside the declared route pattern | Cloudflare live edge evidence now requires `edgeResponse.url` to be covered by the declared production `environment.routePattern`, not only to share its host. Focused red-green coverage pins same-host/out-of-route observations, and `verify:enterprise-database-completion` reports `database-completion-cloudflare-live-edge-route-pattern-behavior`. |
 
 ## Work Log
+
+- 2026-06-22: Closed Cloudflare live edge route-pattern binding drift. Code
+  commit `1e3d03b` adds wildcard route-pattern coverage to
+  `scripts/verify/cloudflare-live-edge-evidence-contract.mjs`, so an observed
+  `edgeResponse.url` must be inside the declared production route pattern. This
+  prevents a same-host but out-of-route observation, such as
+  `https://api.digentra.example/healthz`, from satisfying evidence for
+  `https://api.digentra.example/enterprise/*`. Focused TDD first failed because
+  the out-of-route observation was accepted, then passed after the fix while
+  the positive evidence fixture remained valid. Verification for this slice:
+  full `server/enterprise/cloudflareLiveEdgeEvidenceContract.test.ts` passed
+  6/6, `npm run verify:cloudflare-live-edge-evidence` passed static contract
+  checks, `npm run typecheck` passed, `npm run
+  verify:enterprise-database-completion` passed 885/885 with
+  `database-completion-cloudflare-live-edge-route-pattern-behavior`, `npm run
+  lint` passed, `npm run audit` found 0 vulnerabilities, and `git diff --check`
+  passed.
 
 - 2026-06-22: Closed Cloudflare live edge route-host binding drift. Code commit
   `1aa88c0` adds route binding checks to
