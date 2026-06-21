@@ -202,8 +202,26 @@ context compaction.
 | M119 | Closed | Production PostgreSQL read models could silently fall back to the JSON/base tenant | `resolvePostgresReadTenantExternalKey` now treats production/Cloudflare runtime without `ENTERPRISE_RUNTIME_TENANT_ID` as fail-closed before any PostgreSQL read transaction. Focused red-green coverage pins production and Cloudflare runtime signals, and `verify:enterprise-database-completion` source contracts require the production fail-closed branch so read-model cutover cannot regress to JSON/base tenant authority. |
 | M120 | Closed | Continuity ledger could treat ledger-only hardening docs commits as missing material work | `verify:enterprise-continuity-ledger` now treats commits that touch only `docs/enterprise-hardening-ledger.md` and `docs/enterprise-security-baseline.md` as ledger-only continuity updates, while still failing when ledger docs are mixed with material code. Focused red-green coverage pins both cases and the verifier helper can be imported without executing the CLI main. |
 | M121 | Closed | Signed artifact verifier could stitch trusted timestamp source and valid timestamp value across entries | Signed deployment artifact validation now fails closed unless a single verifier entry carries both a trusted Sigstore/Rekor/transparency source and a parseable non-future timestamp. Focused red-green coverage pins the split-entry bypass, and `verify:enterprise-database-completion` now reports `database-completion-signed-artifact-timestamp-entry-behavior` as a separate release-security gate. |
+| M122 | Closed | Cloudflare live edge evidence could observe an off-target HTTPS host | Cloudflare live edge evidence now binds `environment.routeHost` to `environment.zoneName`, requires `environment.routePattern` to target that route host, and rejects `edgeResponse.url` observations whose host does not equal the production route host. Focused red-green coverage pins the off-target host bypass, and `verify:enterprise-database-completion` reports `database-completion-cloudflare-live-edge-route-binding-behavior`. |
 
 ## Work Log
+
+- 2026-06-22: Closed Cloudflare live edge route-host binding drift. Code commit
+  `1aa88c0` adds route binding checks to
+  `scripts/verify/cloudflare-live-edge-evidence-contract.mjs`: the live edge
+  route host must belong to the declared zone, the route pattern must target the
+  route host, and the observed response URL must use the same production route
+  host. Focused TDD first failed because `https://shadow.example/healthz`
+  observations were accepted even while `routeHost` stayed
+  `api.digentra.example`; after the fix, the focused suite passed with the
+  positive evidence fixture still valid. Verification for this slice: full
+  `server/enterprise/cloudflareLiveEdgeEvidenceContract.test.ts` passed 5/5,
+  `npm run verify:cloudflare-live-edge-evidence` passed static contract checks,
+  `npm run typecheck` passed, `npm run verify:enterprise-database-completion`
+  passed 884/884 with
+  `database-completion-cloudflare-live-edge-route-binding-behavior`, `npm run
+  lint` passed, `npm run audit` found 0 vulnerabilities, and `git diff --check`
+  passed.
 
 - 2026-06-21: Closed signed artifact timestamp source/value split proof.
   Code commit `2ce274f` adds a release-security regression for verifier output
