@@ -191,8 +191,37 @@ context compaction.
 | M108 | Closed | Role Journey UI verifier completion evidence could remain source-token only | `verify:enterprise-role-journey-ui` now executes the real role-journey browser sweep before the verifier can pass. `verify:enterprise-database-completion` runs that verifier as `database-completion-enterprise-role-journey-ui`, so launch-owner, teacher, school-admin, district-admin journey coverage, required enterprise API hits, and screenshot evidence cannot regress behind source-token checks. |
 | M109 | Closed | Session/Tenant Operation UI verifier completion evidence could remain source-token only | `verify:enterprise-session-tenant-operation-ui` now executes the real session, tenant, and long-running operation browser sweep before the verifier can pass. `verify:enterprise-database-completion` runs that verifier as `database-completion-enterprise-session-tenant-operation-ui`, so SSO handoff, mobile expired-session recovery, callback spoof resistance, account access review, policy exception expiry review, cross-tenant denial, tenant switching, timeout policy tuning, and long-operation cancellation evidence cannot regress behind source-token checks. |
 | M110 | Closed | Webhook replay verifier completion evidence could remain source-token only | `verify:enterprise-webhook-replay` now executes real fal.ai route replay and IdP signed-envelope replay behavior tests before the verifier can pass. `verify:enterprise-database-completion` runs that verifier as `database-completion-enterprise-webhook-replay`, so webhook replay, signed-envelope dedupe, queue ordering, and replay gate behavior cannot regress behind source-token checks. |
+| M111 | Closed | API idempotency key verifier completion evidence could remain source-token only | `verify:enterprise-idempotency-keys` now executes real helper, AI route, roster workflow, frontend/mobile local client, and retention-prune behavior tests before the verifier can pass. `verify:enterprise-database-completion` runs that verifier as `database-completion-enterprise-idempotency-keys`, so idempotency header validation, request hashing, replay/conflict behavior, workflow replay, client header emission, and retention pruning cannot regress behind source-token checks. |
 
 ## Work Log
+
+- 2026-06-21: Promoted API idempotency key verification from source-token
+  evidence to executable backend/API/frontend-mobile behavior evidence. Code
+  commit `bc193fe` makes `verify:enterprise-idempotency-keys` run behavior tests
+  in `server/enterprise/enterpriseApiIdempotency.test.ts`,
+  `server/api/enterpriseAiRoutes.test.ts`,
+  `server/enterprise/enterpriseRosterImport.test.ts`,
+  `src/features/enterprise/enterpriseLocalRosterImport.test.ts`, and
+  `server/db/pruneApiIdempotencyKeys.test.ts`, then records the run as
+  `idempotency-key-behavior-tests` in
+  `work/enterprise-idempotency-keys-report.json`. The database completion
+  contract now executes that verifier as
+  `database-completion-enterprise-idempotency-keys`, so idempotency header
+  validation, canonical request hashing, replay/conflict behavior, AI job route
+  completion, roster workflow replay, web/mobile local client idempotency, and
+  retention pruning must actually pass before the enterprise completion report
+  can pass. Verification: focused contract tests first failed because the
+  verifier and completion gate only exposed source/token wiring; after the
+  behavior gate fix, `npm exec -- vitest run
+  server/db/enterpriseDatabaseCompletionContract.test.ts -t "idempotency"
+  --reporter=verbose` passed 2/2; the full
+  `server/db/enterpriseDatabaseCompletionContract.test.ts` suite passed 47/47;
+  `npm run verify:enterprise-idempotency-keys` passed 24/24 and recorded
+  `idempotency-key-behavior-tests` with 5 behavior files, 50 tests, and exit
+  code 0; `npm run verify:enterprise-database-completion` passed 876/876 and
+  recorded `database-completion-enterprise-idempotency-keys` with
+  `verify:enterprise-idempotency-keys` exit code 0; `npm run typecheck`, `npm
+  run lint`, `npm run audit`, and `git diff --check` all passed.
 
 - 2026-06-21: Promoted webhook replay verification from source-token
   evidence to executable API/backend behavior evidence. Code commit `c9f1018`
