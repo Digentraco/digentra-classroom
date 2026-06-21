@@ -67,6 +67,7 @@ protocol before selecting the next enterprise slice:
 
 | Commit / slice | Area | Enterprise control added |
 | --- | --- | --- |
+| `5fe32c9` | Complete attestation verifier entry binding | Parsed Sigstore/GitHub verifier output now accepts an artifact only when one verification entry carries the certificate presence, exact repository, exact signer workflow, SLSA predicate, subject digest, subject name, subject identity, and timestamp evidence together. Split trust across entries now fails with `signed_artifact_attestation_verification_entry_mismatch`; the focused regression passed, the full signed-artifacts suite passed 13/13, `verify:enterprise-signed-artifacts` passed local policy checks with the expected local evidence skip, `verify:enterprise-database-completion` passed 856/856 with 38 release-security tests, and typecheck/lint/audit/diff-check passed. |
 | `9213907` | Exact certificate binding ledger evidence | Recorded `9099ac6` in the hardening ledger and delivery baseline so cold-context continuity can trace exact repository/workflow certificate matching, focused red-green proof, signed-artifacts verifier evidence, 856/856 database-completion evidence, and typecheck/lint/audit results without treating the docs update as untracked enterprise work. |
 | `9099ac6` | Exact attestation certificate binding | Parsed Sigstore/GitHub verifier certificates now require exact repository and signer-workflow string matches instead of substring matches, so a fork or untrusted workflow path that embeds `digentra/classroom` can no longer satisfy production artifact attestation evidence. The focused test went red because substring certificate evidence was accepted, then green after the exact matcher fix; the full signed-artifacts suite passed 12/12, `verify:enterprise-signed-artifacts` passed local policy checks, `verify:enterprise-database-completion` passed 856/856 with 37 release-security tests, and typecheck/lint/audit/diff-check passed. |
 | `7ebdf25` | Unified attestation subject ledger evidence | Recorded `65210db` in the hardening ledger and delivery baseline so cold-context continuity can trace single-subject digest/name binding, focused red-green proof, signed-artifacts verifier evidence, 856/856 database-completion evidence, and typecheck/lint/audit results without treating the docs update as untracked enterprise work. |
@@ -677,7 +678,9 @@ gate before implementation proceeds.
   must now come from the same verifier subject, not separate entries or
   subjects. Verifier certificate repository and signer workflow evidence must
   be exact string matches, not substring matches inside fork or untrusted
-  workflow values.
+  workflow values. Verifier output must also present certificate, predicate,
+  timestamp, subject digest, and subject-name evidence in the same trusted
+  verification entry rather than spreading the proof across entries.
   Remaining work is collecting real signed artifact manifests from the final
   protected API, web, Cloudflare Worker, mobile, and database migration
   deployment targets once those targets are fixed.
