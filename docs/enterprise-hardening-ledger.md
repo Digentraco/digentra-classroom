@@ -157,6 +157,7 @@ context compaction.
 | M74 | Closed | Incident updates could create no-op audit/persistence evidence and remain source-token evidence only | `enterpriseIncidentValidation.test.ts` now directly pins incident creation/update boundary behavior for canonical trimming plus fail-closed rejection of spoofed tenant fields, unsafe control characters, unsafe identifiers, no-op updates, and incomplete runbook updates before incident workflows run. Incident update validation now requires at least one real incident change and requires runbook step id/status to be supplied together across the domain helper, HTTP API schema, backend workflow, and local web/mobile fallback path. `verify:enterprise-database-completion` runs this helper suite and emits `database-completion-incident-validation-helper-behavior-coverage`, so incident validation cannot regress behind source-token checks or no-op operational evidence. |
 | M75 | Closed | Launch work-order updates could create no-op audit/persistence evidence and remain source-token evidence only | `enterpriseLaunchWorkOrderValidation.test.ts` now directly pins launch work-order update boundary behavior for canonical id/note/dueAt trimming and fail-closed rejection of id-only, note-only, and owner-name-only updates before workflow state access. Launch work-order updates now require a real status, priority, owner id, or due-date change across the domain helper, HTTP API schema/route, backend workflow, and local web/mobile fallback path. `verify:enterprise-database-completion` runs this helper suite and emits `database-completion-launch-work-order-validation-helper-behavior-coverage`, so launch work-order validation cannot regress behind source-token checks or no-op operational evidence. |
 | M76 | Closed | Launch readiness validation helper boundaries could remain source-token evidence only | `enterpriseLaunchReadinessValidation.test.ts` now directly pins launch sign-off, activation, launch/adoption/renewal hardening, and workflow-note boundary behavior for canonical trimming plus fail-closed rejection of spoofed tenant fields, unsafe control characters, invalid booleans, unsafe LMS integration identifiers, invalid renewal export formats, and oversized notes before launch-readiness workflows run. `verify:enterprise-database-completion` runs this helper suite and emits `database-completion-launch-readiness-validation-helper-behavior-coverage`, so launch readiness validation cannot regress behind source-token checks while existing workflow tests continue to cover tenant-authority and PostgreSQL persistence ordering. |
+| M77 | Closed | AI policy preflight validation helper boundaries could remain source-token evidence only | `enterpriseAiPolicyPreflightValidation.test.ts` now directly pins resource-generation preflight boundary behavior for canonical trimming plus fail-closed rejection of spoofed tenant fields, unsafe control characters, invalid question counts, unsupported resource types, and missing grade levels before AI policy decision work. `verify:enterprise-database-completion` runs this helper suite and emits `database-completion-ai-policy-preflight-validation-helper-behavior-coverage`, so AI policy preflight validation cannot regress behind source-token checks while existing workflow tests continue to cover tenant-authority and PostgreSQL persistence ordering. |
 
 ## Work Log
 
@@ -182,6 +183,23 @@ context compaction.
   helper behavior check green; `npm run typecheck` passed; `npm run lint`
   passed; `npm audit --audit-level=moderate` found 0 vulnerabilities; and
   `git diff --check` returned no whitespace errors.
+
+- 2026-06-21: Added direct AI policy preflight validation helper behavior
+  coverage for H2 boundary-validation evidence. Code commit `f87d641` added
+  `enterpriseAiPolicyPreflightValidation.test.ts` to prove canonical
+  resource-generation preflight trimming plus fail-closed rejection of spoofed
+  tenant fields, unsafe control characters, invalid question counts,
+  unsupported resource types, and missing grade levels before AI policy decision
+  work. The database-completion contract now includes the helper suite in
+  `databaseCompletionBehaviorTestFiles`, requires the test file, and emits
+  `database-completion-ai-policy-preflight-validation-helper-behavior-coverage`.
+  Verification: `npm exec -- vitest run
+  server/enterprise/enterpriseAiPolicyPreflightValidation.test.ts --reporter=dot`
+  passed 1 file / 2 tests; `npm run verify:enterprise-database-completion`
+  passed 837/837 with the new AI policy preflight helper behavior check green;
+  `npm run typecheck` passed; `npm run lint` passed; `npm audit
+  --audit-level=moderate` found 0 vulnerabilities; and `git diff --check`
+  returned no whitespace errors.
 
 - 2026-06-21: Added direct launch readiness validation helper behavior coverage
   for H2 boundary-validation evidence. Code commit `a67fdb1` added
