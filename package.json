@@ -60,6 +60,8 @@
     "verify:enterprise-db": "npm run db:verify && npm run verify:enterprise-database-completion",
     "verify:enterprise-sso-live-evidence": "node --import tsx scripts/verify/enterprise-sso-live-evidence-contract.mjs",
     "verify:enterprise-sso-live-evidence:env": "node --import tsx scripts/verify/enterprise-sso-live-evidence-contract.mjs --current-env",
+    "verify:enterprise-session-authority-live-evidence": "node scripts/verify/enterprise-session-authority-live-evidence-contract.mjs",
+    "verify:enterprise-session-authority-live-evidence:env": "node scripts/verify/enterprise-session-authority-live-evidence-contract.mjs --current-env",
     "verify:enterprise-live-response-redaction": "node scripts/verify/enterprise-live-response-redaction-contract.mjs",
     "verify:enterprise-live-response-redaction:env": "node scripts/verify/enterprise-live-response-redaction-contract.mjs --current-env",
     "verify:enterprise-runtime-e2e-evidence": "node scripts/verify/enterprise-runtime-e2e-evidence-contract.mjs",

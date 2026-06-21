@@ -418,6 +418,12 @@ These commands are the current enterprise release gates:
 - `npm run verify:enterprise-sso-live-evidence`
 - `npm run verify:enterprise-sso-live-evidence:env` against the actual loaded
   production IdP/JWKS environment before SSO cutover
+- `npm run verify:enterprise-session-authority-live-evidence`
+- `npm run verify:enterprise-session-authority-live-evidence:env` against the
+  actual PostgreSQL session authority manifest before production auth cutover
+  PostgreSQL session authority live evidence must prove token-hash runtime auth,
+  external-key authority, same-tenant joins, deleted-user fail-closed behavior,
+  forced RLS, and zero drift without storing raw session material.
 - `npm run verify:enterprise-live-response-redaction`
 - `npm run verify:enterprise-live-response-redaction:env` against the actual
   production response review evidence before response-redaction sign-off

@@ -251,6 +251,12 @@ const baseChecks = [
     title: "Enterprise SSO live IdP/JWKS evidence contract"
   },
   {
+    command: ["run", "verify:enterprise-session-authority-live-evidence"],
+    name: "enterprise-session-authority-live-evidence",
+    required: true,
+    title: "Enterprise PostgreSQL session authority live evidence contract"
+  },
+  {
     command: ["run", "verify:enterprise-live-response-redaction"],
     name: "enterprise-live-response-redaction",
     required: true,
@@ -343,6 +349,13 @@ const ssoLiveEvidenceEnvCheck = {
   name: "enterprise-sso-live-evidence-env",
   required: true,
   title: "Enterprise SSO current-environment IdP/JWKS evidence"
+};
+
+const sessionAuthorityLiveEvidenceEnvCheck = {
+  command: ["run", "verify:enterprise-session-authority-live-evidence:env"],
+  name: "enterprise-session-authority-live-evidence-env",
+  required: true,
+  title: "Enterprise current-environment PostgreSQL session authority evidence"
 };
 
 const liveResponseRedactionEvidenceEnvCheck = {
@@ -516,6 +529,19 @@ export function shouldRequireSsoLiveEvidenceEnvCheck(env = process.env) {
   );
 }
 
+export function shouldRequireSessionAuthorityLiveEvidenceEnvCheck(env = process.env) {
+  return (
+    envFlagEnabled(env.REQUIRE_ENTERPRISE_SESSION_AUTH_LIVE_EVIDENCE) ||
+    envFlagEnabled(env.REQUIRE_POSTGRES_ENTERPRISE_SESSION_AUTH) ||
+    env.APP_ENV?.trim().toLowerCase() === "production" ||
+    env.NODE_ENV?.trim().toLowerCase() === "production" ||
+    env.CLOUDFLARE_ENV?.trim().toLowerCase() === "production" ||
+    ["production", "cloudflare-production"].includes(
+      env.DEPLOYMENT_TARGET?.trim().toLowerCase() ?? ""
+    )
+  );
+}
+
 export function shouldRequireLiveResponseRedactionEvidenceEnvCheck(env = process.env) {
   return (
     envFlagEnabled(env.REQUIRE_ENTERPRISE_LIVE_RESPONSE_REDACTION_EVIDENCE) ||
@@ -561,6 +587,9 @@ export function buildProductionReadinessChecks(env = process.env) {
   return [
     ...baseChecks,
     ...(shouldRequireSsoLiveEvidenceEnvCheck(env) ? [ssoLiveEvidenceEnvCheck] : []),
+    ...(shouldRequireSessionAuthorityLiveEvidenceEnvCheck(env)
+      ? [sessionAuthorityLiveEvidenceEnvCheck]
+      : []),
     ...(shouldRequireLiveResponseRedactionEvidenceEnvCheck(env)
       ? [liveResponseRedactionEvidenceEnvCheck]
       : []),

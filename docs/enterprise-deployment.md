@@ -319,6 +319,15 @@ Production deployments must satisfy `.env.production.example`:
   `REQUIRE_ENTERPRISE_SSO_LIVE_EVIDENCE=true`, `npm run verify:enterprise`
   includes `enterprise-sso-live-evidence-env` and fails closed unless the
   current loaded environment can validate that short-lived live IdP JWT.
+- Before production runtime-auth cutover, set
+  `REQUIRE_ENTERPRISE_SESSION_AUTH_LIVE_EVIDENCE=true` and point
+  `ENTERPRISE_SESSION_AUTH_LIVE_EVIDENCE_PATH` at a reviewed
+  `work/enterprise-session-authority-live-evidence.json` manifest using schema
+  `digentra-postgres-session-authority-evidence-v1`, then run
+  `npm run verify:enterprise-session-authority-live-evidence:env`. The manifest
+  must prove `enterprise_sessions` token-hash authority, external-key authority,
+  same-tenant user joins, deleted-user fail-closed behavior, forced RLS, and zero
+  drift counts; raw session tokens, token hashes, user emails, or session ids are never written.
 - Before production response-redaction sign-off, set
   `REQUIRE_ENTERPRISE_LIVE_RESPONSE_REDACTION_EVIDENCE=true` and point
   `ENTERPRISE_LIVE_RESPONSE_REDACTION_EVIDENCE_PATH` at a reviewed
