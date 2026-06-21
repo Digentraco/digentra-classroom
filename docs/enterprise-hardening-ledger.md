@@ -184,8 +184,32 @@ context compaction.
 | M101 | Closed | Compliance Policy UI completion evidence could remain source-token only | `verify:enterprise-compliance-policy-ui` now executes the real enterprise UI read-model smoke E2E before the verifier can pass. `verify:enterprise-database-completion` runs that verifier as `database-completion-enterprise-compliance-policy-ui`, so remediation queues, retry recovery, accessible policy actions, and screenshot evidence cannot regress behind source-token checks. |
 | M102 | Closed | Admin Command Center UI completion evidence could remain source-token only | `verify:enterprise-admin-command-center-ui` now executes the real enterprise UI read-model smoke E2E before the verifier can pass. `verify:enterprise-database-completion` runs that verifier as `database-completion-enterprise-admin-command-center-ui`, so trust evidence, incident response, retry recovery, accessible command actions, and screenshot evidence cannot regress behind source-token checks. |
 | M103 | Closed | Assignment Management UI completion evidence could remain source-token only | `verify:enterprise-assignment-management-ui` now executes the real enterprise UI read-model smoke E2E before the verifier can pass. `verify:enterprise-database-completion` runs that verifier as `database-completion-enterprise-assignment-management-ui`, so LMS sync, delivery recovery, accessible review actions, rubric controls, and screenshot evidence cannot regress behind source-token checks. |
+| M104 | Closed | Reports UI completion evidence could remain source-token only | `verify:enterprise-reports-ui` now executes the real enterprise UI read-model smoke E2E before the verifier can pass. `verify:enterprise-database-completion` runs that verifier as `database-completion-enterprise-reports-ui`, so export recovery, renewal evidence exports, accessible reporting controls, and screenshot evidence cannot regress behind source-token checks. |
 
 ## Work Log
+
+- 2026-06-21: Promoted Reports UI verification from source-token evidence to
+  executable browser behavior evidence. Code commit `ca4785f` makes
+  `verify:enterprise-reports-ui` run `test:e2e:enterprise-ui`, then records
+  the run as `reports-ui-read-model-smoke-e2e` in
+  `work/enterprise-reports-ui-report.json`. The database completion contract
+  now executes that verifier as `database-completion-enterprise-reports-ui`, so
+  export recovery, renewal evidence exports, accessible reporting controls, and
+  screenshot-backed evidence must actually pass before the enterprise
+  completion report can pass. Verification: focused contract tests first
+  failed because the verifier and completion gate only exposed source/token
+  wiring; after the behavior gate fix, `npm exec -- vitest run
+  server/db/enterpriseDatabaseCompletionContract.test.ts -t "Reports UI"
+  --reporter=verbose` passed 2/2; the full
+  `server/db/enterpriseDatabaseCompletionContract.test.ts` suite passed 33/33;
+  `npm run verify:enterprise-reports-ui` passed 12/12 and recorded
+  `reports-ui-read-model-smoke-e2e` with `test:e2e:enterprise-ui` exit code 0;
+  `npm run verify:enterprise-database-completion` passed 869/869 and recorded
+  `database-completion-enterprise-reports-ui` with
+  `verify:enterprise-reports-ui` exit code 0; screenshot artifact
+  `work/e2e/enterprise-ui-read-model-reports-desktop.png` existed at 194639
+  bytes; `npm run typecheck`; `npm run lint`; `npm run audit` found 0
+  vulnerabilities; and `git diff --check` passed.
 
 - 2026-06-21: Promoted Assignment Management UI verification from source-token
   evidence to executable browser behavior evidence. Code commit `1f8b5a5`
