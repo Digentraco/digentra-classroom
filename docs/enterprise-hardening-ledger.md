@@ -176,8 +176,41 @@ context compaction.
 | M93 | Closed | AI provider resilience completion evidence could remain source-token only | `verify:enterprise-ai-provider-resilience` now executes the real OpenAI/fal.ai provider behavior suite covering timeout, circuit breaker, adapter response redaction, and AI job repository error redaction before the verifier can pass. `verify:enterprise-database-completion` now runs that verifier as `database-completion-enterprise-ai-provider-resilience`, so backend/API AI provider resilience cannot regress behind source-token checks. |
 | M94 | Closed | AI provider observability completion evidence could remain source-token only | `verify:enterprise-ai-provider-observability` now executes the real provider observability and route behavior suite covering SLA breach status, cost anomaly detection, tenant/security-scope route isolation, and model rollback/recovery evidence before the verifier can pass. `verify:enterprise-database-completion` now runs that verifier as `database-completion-enterprise-ai-provider-observability`, so backend/API AI provider observability cannot regress behind source-token checks. |
 | M95 | Closed | AI eval failover completion evidence could remain source-token only | `verify:enterprise-ai-eval-failover` now executes the real AI evaluation regression, AI job provider failover, AI route evidence, and incident runbook behavior suite before the verifier can pass. `verify:enterprise-database-completion` now runs that verifier as `database-completion-enterprise-ai-eval-failover`, so backend/API AI evaluation and provider failover controls cannot regress behind source-token checks. |
+| M96 | Closed | AI operations evidence archive/access completion evidence could remain source-token only | `verify:enterprise-ai-ops-evidence-archive` now executes real PostgreSQL archival, tenant-authority, and database verifier behavior tests, and `verify:enterprise-ai-ops-evidence-access` now executes real route security-scope and export bundle behavior tests before either verifier can pass. `verify:enterprise-database-completion` now runs both verifiers as executable gates, so AI operations evidence archive/access controls cannot regress behind source-token checks. |
 
 ## Work Log
+
+- 2026-06-21: Promoted AI operations evidence archive/access verification
+  from source-token evidence to executable behavior evidence. Code commit
+  `3e0bf58` makes `verify:enterprise-ai-ops-evidence-archive` run
+  `server/db/archiveAiOperationsEvidence.test.ts`,
+  `server/db/enterpriseEvidenceTenant.test.ts`, and
+  `server/db/verifyEnterpriseDatabase.test.ts`, then records the run as
+  `ai-ops-evidence-archive-behavior-tests` in
+  `work/enterprise-ai-ops-evidence-archive-report.json`. The same commit makes
+  `verify:enterprise-ai-ops-evidence-access` run
+  `server/api/enterpriseAiRoutes.test.ts` and
+  `server/ai/aiOperationsEvidenceExport.test.ts`, then records the run as
+  `ai-ops-evidence-access-behavior-tests` in
+  `work/enterprise-ai-ops-evidence-access-report.json`. The database
+  completion contract now executes both verifiers as
+  `database-completion-enterprise-ai-ops-evidence-archive` and
+  `database-completion-enterprise-ai-ops-evidence-access`, so PostgreSQL
+  archive payload safety, server-side tenant authority, database verifier
+  evidence, security-scoped route access, and procurement/incident export
+  bundles must actually pass before the enterprise completion report can pass.
+  Verification: focused contract tests first failed because the verifiers and
+  completion gate only exposed source/token wiring; after the behavior gate fix,
+  `npm exec -- vitest run server/db/enterpriseDatabaseCompletionContract.test.ts
+  -t "AI operations evidence" --reporter=verbose` passed 4/4; the full
+  `server/db/enterpriseDatabaseCompletionContract.test.ts` suite passed 17/17;
+  `npm run verify:enterprise-ai-ops-evidence-archive` passed 29/29 and
+  recorded 3 behavior files with 10 tests; `npm run
+  verify:enterprise-ai-ops-evidence-access` passed 29/29 and recorded 2
+  behavior files with 17 tests; `npm run verify:enterprise-database-completion`
+  passed 861/861 and recorded both AI ops evidence completion gates with exit
+  code 0; `npm run typecheck`; `npm run lint`; `npm run audit` found 0
+  vulnerabilities; and `git diff --check` passed.
 
 - 2026-06-21: Promoted AI eval failover verification from source-token
   evidence to executable behavior evidence. Code commit `07f9bd9` makes
