@@ -4931,6 +4931,17 @@ context compaction.
   PostgreSQL production readiness gate with audit at 62/62, zero skipped checks,
   and database promotion eligibility approved.
 
+- 2026-06-21: Added runtime E2E evidence freshness regression coverage. The
+  `enterpriseRuntimeE2eEvidenceContract` tests now explicitly reject stale
+  top-level capture timestamps, future approval review timestamps beyond the
+  allowed skew, and stale per-run completion timestamps, so the production web,
+  mobile, role-journey, session/tenant-operation, and PostgreSQL read-model
+  evidence gate cannot silently accept old or predated runtime artifacts.
+  Verification: `npm exec -- vitest run
+  server/enterprise/enterpriseRuntimeE2eEvidenceContract.test.ts --reporter=dot`
+  passed 1/1 file and 6/6 tests; `npm run
+  verify:enterprise-runtime-e2e-evidence` passed.
+
 - 2026-06-20: Closed PostgreSQL deleted-user session authority hardening.
   `readSessions` now joins `enterprise_users` only when the user belongs to the
   same tenant and `users.deleted_at IS NULL`, so an `enterprise_sessions` row

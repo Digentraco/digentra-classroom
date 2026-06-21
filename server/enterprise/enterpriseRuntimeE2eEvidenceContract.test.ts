@@ -186,6 +186,36 @@ describe("enterprise runtime E2E evidence contract", () => {
     );
   });
 
+  it("rejects stale or future runtime E2E evidence timestamps", () => {
+    const now = "2026-06-20T12:00:00.000Z";
+    const staleManifest = JSON.parse(JSON.stringify(validRuntimeE2eEvidence(now)));
+    staleManifest.capturedAt = "2026-06-18T11:59:59.000Z";
+
+    expect(
+      validateRuntimeE2eEvidenceManifest(staleManifest, { now }).violations
+    ).toContain("runtime_e2e_captured_at_invalid");
+
+    const futureApproval = JSON.parse(JSON.stringify(validRuntimeE2eEvidence(now)));
+    futureApproval.approvals.reviewedAt = "2026-06-20T12:06:00.000Z";
+
+    expect(
+      validateRuntimeE2eEvidenceManifest(futureApproval, { now }).violations
+    ).toContain("runtime_e2e_approval_required");
+
+    const staleRun = JSON.parse(JSON.stringify(validRuntimeE2eEvidence(now)));
+    staleRun.runs[0].completedAt = "2026-06-18T11:59:59.000Z";
+    const validation = validateRuntimeE2eEvidenceManifest(staleRun, { now });
+
+    expect(validation.violations).toContain("runtime_e2e_run_evidence_invalid");
+    expect(validation.invalidRuns).toEqual([
+      expect.objectContaining({
+        index: 0,
+        invalid: expect.arrayContaining(["completedAt"]),
+        surface: "web-admin-desktop"
+      })
+    ]);
+  });
+
   it("keeps the static web and mobile runtime E2E production contract wired", async () => {
     const analysis = await analyzeRuntimeE2eEvidenceStaticContract();
 
