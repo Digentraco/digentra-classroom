@@ -192,8 +192,37 @@ context compaction.
 | M109 | Closed | Session/Tenant Operation UI verifier completion evidence could remain source-token only | `verify:enterprise-session-tenant-operation-ui` now executes the real session, tenant, and long-running operation browser sweep before the verifier can pass. `verify:enterprise-database-completion` runs that verifier as `database-completion-enterprise-session-tenant-operation-ui`, so SSO handoff, mobile expired-session recovery, callback spoof resistance, account access review, policy exception expiry review, cross-tenant denial, tenant switching, timeout policy tuning, and long-operation cancellation evidence cannot regress behind source-token checks. |
 | M110 | Closed | Webhook replay verifier completion evidence could remain source-token only | `verify:enterprise-webhook-replay` now executes real fal.ai route replay and IdP signed-envelope replay behavior tests before the verifier can pass. `verify:enterprise-database-completion` runs that verifier as `database-completion-enterprise-webhook-replay`, so webhook replay, signed-envelope dedupe, queue ordering, and replay gate behavior cannot regress behind source-token checks. |
 | M111 | Closed | API idempotency key verifier completion evidence could remain source-token only | `verify:enterprise-idempotency-keys` now executes real helper, AI route, roster workflow, frontend/mobile local client, and retention-prune behavior tests before the verifier can pass. `verify:enterprise-database-completion` runs that verifier as `database-completion-enterprise-idempotency-keys`, so idempotency header validation, request hashing, replay/conflict behavior, workflow replay, client header emission, and retention pruning cannot regress behind source-token checks. |
+| M112 | Closed | Provider credential rotation verifier completion evidence could remain source-token only | `verify:enterprise-provider-credential-rotation` now executes real AI repository, secured route, and frontend/mobile client DTO behavior tests before the verifier can pass. `verify:enterprise-database-completion` runs that verifier as `database-completion-enterprise-provider-credential-rotation`, so credential rotation metadata, repository secret redaction, route allow-listing/redaction, tenant-scoped rotation, and frontend/mobile credential sanitization cannot regress behind source-token checks. |
 
 ## Work Log
+
+- 2026-06-21: Promoted provider credential rotation verification from
+  source-token evidence to executable AI repository, API route, and
+  frontend/mobile client behavior evidence. Code commit `b99b3ec` makes
+  `verify:enterprise-provider-credential-rotation` run behavior tests in
+  `server/ai/aiJobRepository.test.ts`, `server/api/enterpriseAiRoutes.test.ts`,
+  and `src/features/enterprise/enterpriseApiAiJobs.test.ts`, then records the
+  run as `provider-credential-rotation-behavior-tests` in
+  `work/enterprise-provider-credential-rotation-report.json`. The database
+  completion contract now executes that verifier as
+  `database-completion-enterprise-provider-credential-rotation`, so provider
+  credential rotation metadata, old-credential disablement, response DTO secret
+  redaction, route boundary allow-listing, tenant-scoped rotation, and
+  frontend/mobile credential sanitization must actually pass before the
+  enterprise completion report can pass. Verification: focused contract tests
+  first failed because the verifier and completion gate only exposed
+  source/token wiring; after the behavior gate fix, `npm exec -- vitest run
+  server/db/enterpriseDatabaseCompletionContract.test.ts -t "provider credential
+  rotation" --reporter=verbose` passed 2/2; the full
+  `server/db/enterpriseDatabaseCompletionContract.test.ts` suite passed 49/49;
+  `npm run verify:enterprise-provider-credential-rotation` passed 16/16 and
+  recorded `provider-credential-rotation-behavior-tests` with 3 behavior files,
+  19 tests, and exit code 0; `npm run verify:enterprise-database-completion`
+  passed 877/877 and recorded
+  `database-completion-enterprise-provider-credential-rotation` with
+  `verify:enterprise-provider-credential-rotation` exit code 0; `npm run
+  typecheck`, `npm run lint`, `npm run audit`, and `git diff --check` all
+  passed.
 
 - 2026-06-21: Promoted API idempotency key verification from source-token
   evidence to executable backend/API/frontend-mobile behavior evidence. Code
