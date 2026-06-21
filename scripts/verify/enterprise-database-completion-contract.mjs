@@ -8837,6 +8837,7 @@ async function main() {
   const enterpriseAdminCommandCenterUiRun = runPackageScript("verify:enterprise-admin-command-center-ui");
   const enterpriseSecuritySettingsUiRun = runPackageScript("verify:enterprise-security-settings-ui");
   const enterpriseRouteAuthCoverageRun = runPackageScript("verify:enterprise-route-auth");
+  const enterpriseObjectAuthorizationRun = runPackageScript("verify:enterprise-object-auth");
   const enterpriseWebhookReplayRun = runPackageScript("verify:enterprise-webhook-replay");
   const enterpriseIdempotencyKeysRun = runPackageScript("verify:enterprise-idempotency-keys");
   const enterpriseProviderCredentialRotationRun = runPackageScript("verify:enterprise-provider-credential-rotation");
@@ -9462,6 +9463,18 @@ async function main() {
     {
       ...enterpriseRouteAuthCoverageRun,
       requiredScript: "verify:enterprise-route-auth"
+    }
+  );
+  pushResult(
+    results,
+    "database-completion-enterprise-object-auth",
+    "Database completion contract executes the enterprise object authorization verifier with cross-tenant behavior tests",
+    enterpriseObjectAuthorizationRun.exitCode === 0 &&
+      !enterpriseObjectAuthorizationRun.signal &&
+      !enterpriseObjectAuthorizationRun.error,
+    {
+      ...enterpriseObjectAuthorizationRun,
+      requiredScript: "verify:enterprise-object-auth"
     }
   );
   pushResult(

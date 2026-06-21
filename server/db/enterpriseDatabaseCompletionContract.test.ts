@@ -29,6 +29,18 @@ describe("enterprise database completion contract", () => {
     );
   });
 
+  it("runs enterprise object authorization verification as executable completion evidence", () => {
+    const source = readFileSync(
+      new URL("../../scripts/verify/enterprise-database-completion-contract.mjs", import.meta.url),
+      "utf8"
+    );
+
+    expect(source).toContain("runPackageScript(\"verify:enterprise-object-auth\")");
+    expect(source).toContain("\"database-completion-enterprise-object-auth\"");
+    expect(source).toContain("enterpriseObjectAuthorizationRun.exitCode === 0");
+    expect(source).toContain("\"verify:enterprise-object-auth\"");
+  });
+
   it("runs database credential isolation live evidence as executable completion evidence", () => {
     const source = readFileSync(
       new URL("../../scripts/verify/enterprise-database-completion-contract.mjs", import.meta.url),

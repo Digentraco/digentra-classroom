@@ -1,9 +1,31 @@
 import fs from "node:fs/promises";
+import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 const rootDir = process.cwd();
 const reportPath = path.join(rootDir, "work", "enterprise-object-authorization-report.json");
+export const objectAuthorizationBehaviorTestFiles = [
+  "server/enterprise/enterpriseAssignmentDelivery.test.ts",
+  "server/enterprise/enterpriseApprovalWorkflow.test.ts",
+  "server/enterprise/enterpriseTemplateVersioning.test.ts",
+  "server/enterprise/enterpriseDataExportWorkflow.test.ts",
+  "server/enterprise/enterpriseDataSubjectRequestMutation.test.ts",
+  "server/enterprise/enterpriseRosterImport.test.ts",
+  "server/enterprise/enterpriseRbacMutation.test.ts",
+  "server/enterprise/enterpriseAccessReview.test.ts",
+  "server/enterprise/enterpriseRepository.test.ts",
+  "server/enterprise/enterpriseOperationalStatusMutation.test.ts",
+  "server/enterprise/enterprisePolicyViolationWorkflow.test.ts",
+  "server/enterprise/enterpriseLaunchWorkOrderMutation.test.ts",
+  "server/enterprise/enterpriseIncidentMutation.test.ts",
+  "server/enterprise/enterpriseInvitationAcceptance.test.ts",
+  "server/enterprise/enterpriseDemoSession.test.ts",
+  "server/enterprise/enterpriseSsoSessionPipeline.test.ts",
+  "server/enterprise/enterpriseSessionRevocation.test.ts",
+  "server/enterprise/enterpriseCompliancePolicyMutation.test.ts",
+  "server/enterprise/enterpriseOrganizationUnitMutation.test.ts"
+];
 
 export const objectAuthorizationSurfaces = [
   {
@@ -532,6 +554,47 @@ function missingTokens(contents, tokens) {
   return tokens.filter((token) => !contents.includes(token));
 }
 
+function outputTail(output, maxLines = 80) {
+  return output
+    .trim()
+    .split(/\r?\n/u)
+    .slice(-maxLines)
+    .join("\n");
+}
+
+function runVitestBehaviorTests(testFiles) {
+  const command = process.platform === "win32" ? "npm.cmd" : "npm";
+  const args = [
+    "exec",
+    "--",
+    "vitest",
+    "run",
+    ...testFiles,
+    "--reporter=dot"
+  ];
+  const startedAt = Date.now();
+  const result = spawnSync(command, args, {
+    cwd: rootDir,
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      CI: "true"
+    },
+    maxBuffer: 1024 * 1024 * 10
+  });
+  const output = [result.stdout, result.stderr].filter(Boolean).join("\n");
+
+  return {
+    command: [command, ...args].join(" "),
+    durationMs: Date.now() - startedAt,
+    error: result.error?.message,
+    exitCode: result.status,
+    outputTail: outputTail(output),
+    signal: result.signal,
+    testFiles
+  };
+}
+
 async function readText(filePath) {
   try {
     return await fs.readFile(filePath, "utf8");
@@ -544,8 +607,22 @@ async function readText(filePath) {
   }
 }
 
-export async function evaluateObjectAuthorizationContract(baseDir = rootDir) {
+export async function evaluateObjectAuthorizationContract(baseDir = rootDir, options = {}) {
   const results = [];
+  const runBehaviorTests = options.runBehaviorTests ?? runVitestBehaviorTests;
+  const behaviorTestRun = runBehaviorTests(objectAuthorizationBehaviorTestFiles);
+
+  results.push({
+    details: behaviorTestRun,
+    name: "object-authorization-behavior-tests",
+    status:
+      behaviorTestRun.exitCode === 0 &&
+      !behaviorTestRun.signal &&
+      !behaviorTestRun.error
+        ? "passed"
+        : "failed",
+    title: "Object authorization contract runs executable cross-tenant behavior tests"
+  });
 
   for (const surface of objectAuthorizationSurfaces) {
     const absolutePath = path.join(baseDir, surface.file);

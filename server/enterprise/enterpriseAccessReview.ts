@@ -329,7 +329,7 @@ export function buildAccessReviewFindings(
   });
 
   snapshot.invitations.forEach((invitation) => {
-    if (invitation.status === "pending" && new Date(invitation.expiresAt).getTime() <= Date.now()) {
+    if (invitation.status === "pending" && new Date(invitation.expiresAt).getTime() <= nowMs) {
       findings.push(
         accessReviewFinding({
           severity: "warning",

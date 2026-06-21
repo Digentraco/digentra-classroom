@@ -256,7 +256,10 @@ describe("enterprise access review", () => {
   });
 
   it("builds findings for stale sessions, inactive accounts, broad roles, and expired invitations", () => {
-    const findings = buildAccessReviewFindings(testSnapshot());
+    const findings = buildAccessReviewFindings(
+      testSnapshot(),
+      new Date("2026-06-18T12:00:00.000Z").getTime()
+    );
 
     expect(findings.map((finding) => finding.status)).toEqual(
       Array.from({ length: findings.length }, () => "open")
@@ -302,6 +305,49 @@ describe("enterprise access review", () => {
           userName: "Expired Invite",
           userType: "teacher",
           issue: "Pending staff invitation is expired but still open."
+        })
+      ])
+    );
+  });
+
+  it("uses the supplied review time when deciding whether pending invitations are expired", () => {
+    const snapshot = testSnapshot();
+    snapshot.sessions = [];
+    snapshot.teachers = [];
+    snapshot.students = [];
+    snapshot.rolePermissions = [];
+    snapshot.invitations = [
+      {
+        createdAt: "2026-05-01T00:00:00.000Z",
+        email: "pending@school.example",
+        expiresAt: "2026-05-15T00:00:00.000Z",
+        id: "invite_pending_at_review_time",
+        invitedById: "user_owner",
+        invitedByName: "Owner",
+        name: "Pending Invite",
+        roles: ["teacher"],
+        status: "pending",
+        tenantId: "tenant_unit",
+        tokenPreview: "pen..."
+      }
+    ];
+
+    expect(
+      buildAccessReviewFindings(snapshot, new Date("2026-05-10T12:00:00.000Z").getTime())
+    ).not.toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          issue: "Pending staff invitation is expired but still open."
+        })
+      ])
+    );
+    expect(
+      buildAccessReviewFindings(snapshot, new Date("2026-05-16T12:00:00.000Z").getTime())
+    ).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          issue: "Pending staff invitation is expired but still open.",
+          userName: "Pending Invite"
         })
       ])
     );
