@@ -150,8 +150,43 @@ context compaction.
 | M67 | Closed | Template validation helper boundaries could remain source-token evidence only | `enterpriseTemplateValidation.test.ts` now directly pins template publication, usage, governance update, version creation, rollback, and assignment pipeline boundary validation for canonical trimming plus fail-closed rejection of spoofed tenant fields, unsafe identifiers/control characters, invalid visibility/use-context/status values, missing governance changes, empty tags, invalid review/due timestamps, oversized tags, unsafe rollback version ids, invalid LMS sync combinations, and invalid assignment booleans before template workflow work. Template governance updates now require at least one real governance change, template review/due date fields trim before datetime validation, and `verify:enterprise-database-completion` runs this helper suite with `database-completion-template-validation-helper-behavior-coverage`, so template validation cannot regress behind source-token checks. |
 | M68 | Closed | Operations validation helper boundaries could remain source-token evidence only | `enterpriseOperationsValidation.test.ts` now directly pins operations actor, curriculum standard create/update, customer success milestone, implementation checklist, roster import issue, admin notification, and risk remediation plan boundary validation for canonical trimming plus fail-closed rejection of unauthoritative actor fields, spoofed tenant fields, unsafe identifiers/control characters, invalid statuses, duplicate risk ids, non-boolean owner notifications, oversized risk batches, and unsafe risk ids before operations workflow work. Operations actors now use a strict boundary schema instead of passthrough payloads, and `verify:enterprise-database-completion` runs this helper suite with `database-completion-operations-validation-helper-behavior-coverage`, so operations validation cannot regress behind source-token checks. |
 | M69 | Closed | Policy validation helper boundaries could remain source-token evidence only | `enterprisePolicyValidation.test.ts` now directly pins policy actor, action, context, decision, violation identifier, violation status, compliance policy rule, and policy readiness hardening boundary validation for canonical trimming plus fail-closed rejection of unauthoritative actor fields, duplicate roles, unsafe identifiers/control characters, spoofed tenant fields, invalid actions/statuses/effects/timestamps, oversized organization-unit scope batches, invalid rollback versions, and policy decision authority mismatches before policy workflow work. Policy decision actors now use a strict boundary schema instead of passthrough payloads, and `verify:enterprise-database-completion` runs this helper suite with `database-completion-policy-validation-helper-behavior-coverage`, so policy validation cannot regress behind source-token checks. |
+| M70 | Closed | Data governance validation helper boundaries could remain source-token evidence only | `enterpriseDataGovernanceValidation.test.ts` now directly pins export, retention, data-subject request creation/update, and readiness hardening boundary validation for canonical trimming plus fail-closed rejection of spoofed tenant fields, unsafe identifiers/control characters, invalid export scopes/formats, invalid retention modes, invalid DSR request/status values, resolver injection, and missing readiness terminal status before privacy workflow work. Data-governance readiness now requires an explicit `subjectRequestStatus` and no longer defaults omitted input to fulfilled across server, API, shared frontend, and local fallback paths. `verify:enterprise-database-completion` runs this helper suite with `database-completion-data-governance-validation-helper-behavior-coverage`, so data-governance validation cannot regress behind source-token checks. |
 
 ## Work Log
+
+- 2026-06-21: Added direct data-governance validation helper behavior coverage
+  for H2. `enterpriseDataGovernanceValidation.test.ts` now verifies canonical
+  data export, retention, data-subject request creation/update, and governance
+  readiness hardening payload normalization plus fail-closed rejection of
+  spoofed tenant fields, unsafe identifiers, unsafe control characters, invalid
+  export scope combinations, invalid export formats, invalid retention modes,
+  invalid DSR request/status values, resolver-field injection, missing readiness
+  terminal status, and invalid readiness terminal status before privacy workflow
+  work. Data-governance readiness now requires explicit
+  `subjectRequestStatus: "fulfilled" | "rejected"` across server validation,
+  API schema validation, shared frontend types/store actions, API fallback, and
+  local offline hardening so omitted input cannot silently close open DSRs as
+  fulfilled. The database-completion contract now includes the helper suite in
+  `databaseCompletionBehaviorTestFiles`, requires the test file, and emits
+  `database-completion-data-governance-validation-helper-behavior-coverage`,
+  moving data-governance helper evidence from source-token presence to
+  executable behavior. Verification: `npm exec -- vitest run
+  server/enterprise/enterpriseDataGovernanceValidation.test.ts --reporter=dot`
+  passed 1 file / 3 tests; `npm exec -- vitest run
+  server/enterprise/enterpriseDataGovernanceValidation.test.ts
+  server/enterprise/enterpriseDataExportWorkflow.test.ts
+  server/enterprise/enterpriseDataRetentionWorkflow.test.ts
+  server/enterprise/enterpriseDataSubjectRequestMutation.test.ts
+  server/enterprise/enterpriseDataGovernanceReadiness.test.ts
+  server/enterprise/enterpriseRepositoryDataGovernance.test.ts
+  server/api/enterpriseDataGovernanceRoutes.test.ts
+  server/api/enterpriseApiSchemas.test.ts
+  src/features/enterprise/enterpriseLocalDataSubjectRequests.test.ts
+  --reporter=dot` passed 9 files / 59 tests; `npm run
+  verify:enterprise-database-completion` passed 815/815 with the new
+  data-governance helper behavior check green; `npm run typecheck` passed;
+  `npm run lint` passed; `npm audit` found 0 vulnerabilities; and `git diff
+  --check` returned no whitespace errors. Code commit: `4a2fc83`.
 
 - 2026-06-21: Added direct policy validation helper behavior coverage for H2.
   `enterprisePolicyValidation.test.ts` now verifies canonical policy actor,
