@@ -8799,6 +8799,7 @@ async function main() {
   const enterpriseAccessControlUiRun = runPackageScript("verify:enterprise-access-control-ui");
   const enterpriseRosterManagementUiRun = runPackageScript("verify:enterprise-roster-management-ui");
   const enterpriseDataGovernanceUiRun = runPackageScript("verify:enterprise-data-governance-ui");
+  const enterpriseCompliancePolicyUiRun = runPackageScript("verify:enterprise-compliance-policy-ui");
   const enterpriseSecuritySettingsUiRun = runPackageScript("verify:enterprise-security-settings-ui");
   const enterpriseRouteAuthCoverageRun = runPackageScript("verify:enterprise-route-auth");
   const enterpriseWebSessionCookieRun = runPackageScript("verify:enterprise-web-session-cookie");
@@ -9244,6 +9245,18 @@ async function main() {
     {
       ...enterpriseDataGovernanceUiRun,
       requiredScript: "verify:enterprise-data-governance-ui"
+    }
+  );
+  pushResult(
+    results,
+    "database-completion-enterprise-compliance-policy-ui",
+    "Database completion contract executes the Compliance Policy UI verifier for remediation queues, retry recovery, accessible policy actions, and screenshot evidence",
+    enterpriseCompliancePolicyUiRun.exitCode === 0 &&
+      !enterpriseCompliancePolicyUiRun.signal &&
+      !enterpriseCompliancePolicyUiRun.error,
+    {
+      ...enterpriseCompliancePolicyUiRun,
+      requiredScript: "verify:enterprise-compliance-policy-ui"
     }
   );
   pushResult(
