@@ -17,6 +17,7 @@ const databaseCompletionBehaviorTestFiles = [
   "server/enterprise/enterpriseRepositoryIdentityAccess.test.ts",
   "server/enterprise/enterpriseRbacValidation.test.ts",
   "server/enterprise/enterpriseSessionAuthority.test.ts",
+  "server/enterprise/enterpriseSsoValidation.test.ts",
   "server/enterprise/enterpriseTenantAdminValidation.test.ts",
   "server/enterprise/enterpriseTenantSettingsValidation.test.ts",
   "server/enterprise/enterpriseTemplateValidation.test.ts",
@@ -166,6 +167,7 @@ const requiredFiles = [
   "server/enterprise/enterpriseRbacValidation.ts",
   "server/enterprise/enterpriseRbacValidation.test.ts",
   "server/enterprise/enterpriseSsoValidation.ts",
+  "server/enterprise/enterpriseSsoValidation.test.ts",
   "server/enterprise/enterpriseSsoJwt.ts",
   "server/enterprise/enterpriseSsoJwt.test.ts",
   "server/enterprise/enterpriseSessionTokens.ts",
@@ -3693,6 +3695,7 @@ const sourceContracts = [
           "Enterprise SSO claims evaluation input is invalid",
           "Enterprise SSO readiness hardening input is invalid",
           "Owner role cannot be assigned by SSO claim mapping.",
+          "SSO claim mapping assigned roles must be unique.",
           "SSO claims payload cannot contain more than 50 claims."
         ]
       }
@@ -8665,6 +8668,16 @@ async function main() {
     behaviorTestRun.testFiles.includes("server/enterprise/enterpriseRbacValidation.test.ts"),
     {
       requiredTestFile: "server/enterprise/enterpriseRbacValidation.test.ts",
+      testFiles: behaviorTestRun.testFiles
+    }
+  );
+  pushResult(
+    results,
+    "database-completion-sso-validation-helper-behavior-coverage",
+    "Database completion contract runs SSO validation helper tests as behavior evidence",
+    behaviorTestRun.testFiles.includes("server/enterprise/enterpriseSsoValidation.test.ts"),
+    {
+      requiredTestFile: "server/enterprise/enterpriseSsoValidation.test.ts",
       testFiles: behaviorTestRun.testFiles
     }
   );

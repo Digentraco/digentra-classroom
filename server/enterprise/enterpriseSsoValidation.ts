@@ -117,6 +117,14 @@ const upsertSsoClaimMappingBoundarySchema = ssoObject({
       });
     }
 
+    if (new Set(input.assignedRoles).size !== input.assignedRoles.length) {
+      context.addIssue({
+        code: "custom",
+        message: "SSO claim mapping assigned roles must be unique.",
+        path: ["assignedRoles"]
+      });
+    }
+
     if (input.assignedRoles.includes("student") && !input.allowStudentAccess) {
       context.addIssue({
         code: "custom",

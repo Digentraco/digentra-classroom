@@ -132,6 +132,30 @@ export const upsertSsoClaimMappingSchema = enterpriseApiObject({
         path: ["claimKey"]
       });
     }
+
+    if (input.assignedRoles.includes("owner")) {
+      context.addIssue({
+        code: "custom",
+        message: "Owner role cannot be assigned by SSO claim mapping.",
+        path: ["assignedRoles"]
+      });
+    }
+
+    if (new Set(input.assignedRoles).size !== input.assignedRoles.length) {
+      context.addIssue({
+        code: "custom",
+        message: "SSO claim mapping assigned roles must be unique.",
+        path: ["assignedRoles"]
+      });
+    }
+
+    if (input.assignedRoles.includes("student") && !input.allowStudentAccess) {
+      context.addIssue({
+        code: "custom",
+        message: "Student role requires allowStudentAccess on the SSO claim mapping.",
+        path: ["assignedRoles"]
+      });
+    }
   });
 
 export const evaluateSsoClaimsSchema = enterpriseApiObject({

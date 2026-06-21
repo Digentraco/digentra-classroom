@@ -5,7 +5,8 @@ import {
   reviewStudentSubmissionSchema,
   runIdentityProviderDirectorySyncSchema,
   runRosterImportSchema,
-  updateRolePermissionsSchema
+  updateRolePermissionsSchema,
+  upsertSsoClaimMappingSchema
 } from "./enterpriseApiSchemas";
 
 function expectUnrecognizedKey(
@@ -114,5 +115,32 @@ describe("enterprise API schema boundary contracts", () => {
     });
 
     expectUnrecognizedKey(parsed, "maxScore");
+  });
+
+  it("rejects unsafe SSO claim mapping role assignments at the API boundary", () => {
+    for (const assignedRoles of [
+      ["owner"],
+      ["teacher", "teacher"],
+      ["student"]
+    ]) {
+      const parsed = upsertSsoClaimMappingSchema.safeParse({
+        assignedRoles,
+        matchType: "group",
+        matchValue: "District Admins",
+        status: "enabled"
+      });
+
+      expect(parsed.success).toBe(false);
+    }
+
+    expect(
+      upsertSsoClaimMappingSchema.safeParse({
+        allowStudentAccess: true,
+        assignedRoles: ["student"],
+        matchType: "group",
+        matchValue: "Students",
+        status: "enabled"
+      }).success
+    ).toBe(true);
   });
 });
