@@ -556,6 +556,22 @@ describe("enterprise database completion contract", () => {
     expect(source).toContain("\"src/features/enterprise/enterpriseApiRuntime.test.ts\"");
   });
 
+  it("requires the database promotion evidence verifier to execute backup and restore behavior tests", () => {
+    const source = readFileSync(
+      new URL("../../scripts/verify/enterprise-database-promotion-evidence-contract.mjs", import.meta.url),
+      "utf8"
+    );
+
+    expect(source).toContain("runVitestBehaviorTests(databasePromotionEvidenceBehaviorTestFiles)");
+    expect(source).toContain("\"database-promotion-evidence-behavior-tests\"");
+    expect(source).toContain("databasePromotionEvidenceBehaviorTestRun.exitCode === 0");
+    expect(source).toContain("\"server/db/databasePromotionEvidence.test.ts\"");
+    expect(source).toContain("\"server/db/enterpriseProductionReadinessReport.test.ts\"");
+    expect(source).toContain("\"server/db/databaseOperationsEvidenceArchive.test.ts\"");
+    expect(source).toContain("\"server/db/logicalBackupSafety.test.ts\"");
+    expect(source).toContain("\"server/db/logicalRestoreDrillSafety.test.ts\"");
+  });
+
   it("runs AI provider resilience verification as executable completion evidence", () => {
     const source = readFileSync(
       new URL("../../scripts/verify/enterprise-database-completion-contract.mjs", import.meta.url),

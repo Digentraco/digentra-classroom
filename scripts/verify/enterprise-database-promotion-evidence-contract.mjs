@@ -1,5 +1,6 @@
 import fs from "node:fs/promises";
 import { createReadStream } from "node:fs";
+import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { pathToFileURL } from "node:url";
@@ -11,6 +12,14 @@ import {
 const rootDir = process.cwd();
 const reportPath = path.join(rootDir, "work", "enterprise-database-promotion-evidence-report.json");
 const msPerDay = 24 * 60 * 60 * 1000;
+
+const databasePromotionEvidenceBehaviorTestFiles = [
+  "server/db/databasePromotionEvidence.test.ts",
+  "server/db/enterpriseProductionReadinessReport.test.ts",
+  "server/db/databaseOperationsEvidenceArchive.test.ts",
+  "server/db/logicalBackupSafety.test.ts",
+  "server/db/logicalRestoreDrillSafety.test.ts"
+];
 
 const requiredFiles = [
   "scripts/lib/releaseProvenance.mjs",
@@ -29,7 +38,10 @@ const requiredFiles = [
   "docs/enterprise-secops-provenance.md",
   "docs/enterprise-security-baseline.md",
   "server/db/databasePromotionEvidence.test.ts",
-  "server/db/enterpriseProductionReadinessReport.test.ts"
+  "server/db/enterpriseProductionReadinessReport.test.ts",
+  "server/db/databaseOperationsEvidenceArchive.test.ts",
+  "server/db/logicalBackupSafety.test.ts",
+  "server/db/logicalRestoreDrillSafety.test.ts"
 ];
 
 const sourceContracts = [
@@ -495,6 +507,55 @@ const sourceContracts = [
 
 function missingTokens(contents, tokens) {
   return tokens.filter((token) => !contents?.includes(token));
+}
+
+function outputTail(output, maxLines = 80) {
+  if (!output) {
+    return "";
+  }
+
+  return output
+    .split(/\r?\n/)
+    .slice(-maxLines)
+    .join("\n")
+    .trim();
+}
+
+function redactProcessOutput(output) {
+  return output
+    .replace(/postgres(?:ql)?:\/\/[^\s"']+/giu, "postgres://[redacted]")
+    .replace(
+      /(database_(?:url|backup_url|restore_url|backup_encryption_key)|authorization|cookie|set-cookie|token|secret)[:=]\s*[^\s,'"<>]+/giu,
+      "$1=[REDACTED]"
+    )
+    .replace(/bearer\s+[a-z0-9._~+/=-]+/giu, "Bearer [REDACTED]");
+}
+
+function runVitestBehaviorTests(testFiles) {
+  const command = process.platform === "win32" ? "npm.cmd" : "npm";
+  const args = ["exec", "--", "vitest", "run", ...testFiles, "--reporter=verbose"];
+  const startedAt = Date.now();
+  const result = spawnSync(command, args, {
+    cwd: rootDir,
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      CI: "true",
+      NODE_ENV: "test"
+    },
+    maxBuffer: 1024 * 1024 * 10
+  });
+  const output = redactProcessOutput([result.stdout, result.stderr].filter(Boolean).join("\n"));
+
+  return {
+    command: `${command} ${args.join(" ")}`,
+    durationMs: Date.now() - startedAt,
+    error: result.error ? result.error.message : null,
+    exitCode: result.status,
+    outputTail: outputTail(output),
+    signal: result.signal,
+    testFiles
+  };
 }
 
 function pushResult(results, name, title, passed, details = {}) {
@@ -1981,6 +2042,7 @@ async function main() {
   await fs.mkdir(path.dirname(reportPath), { recursive: true });
 
   const results = [];
+  const databasePromotionEvidenceBehaviorTestRun = runVitestBehaviorTests(databasePromotionEvidenceBehaviorTestFiles);
 
   for (const relativePath of requiredFiles) {
     const contents = await readText(relativePath);
@@ -2011,6 +2073,16 @@ async function main() {
       });
     }
   }
+
+  pushResult(
+    results,
+    "database-promotion-evidence-behavior-tests",
+    "Database promotion evidence verifier executes backup, restore, archive, and promotion eligibility behavior tests",
+    databasePromotionEvidenceBehaviorTestRun.exitCode === 0 &&
+      !databasePromotionEvidenceBehaviorTestRun.signal &&
+      !databasePromotionEvidenceBehaviorTestRun.error,
+    databasePromotionEvidenceBehaviorTestRun
+  );
 
   await pushGeneratedEvidenceChecks(results);
 
