@@ -6475,3 +6475,22 @@ context compaction.
   `npm run typecheck`, `npm run lint`, `npm run audit`,
   `npm run verify:enterprise-security-baseline`,
   `npm run verify:enterprise-continuity-ledger`, and `git diff --check` passed.
+
+- 2026-06-21: Extended database-completion executable behavior proof into API
+  route authorization coverage. Commit `c57f5cb` adds
+  `database-completion-enterprise-route-auth-coverage` to `npm run
+  verify:enterprise-database-completion`, so completion now executes
+  `npm run verify:enterprise-route-auth` before the database/backend/frontend/
+  mobile gate can pass. This moves the protected-route coverage audit from a
+  standalone script into completion evidence and strengthens the C1/H7 auth
+  track by requiring coverage for permission-guarded routes, auth-context-only
+  routes, and signed-webhook routes. Verification: the standalone route-auth
+  verifier passed with `ok=true`, 138 protected routes, route coverage for
+  `authContext`, `permission`, and `signedWebhook`, and zero violations; the
+  completion contract red test first failed on missing
+  `runPackageScript("verify:enterprise-route-auth")`, then passed 6/6 after the
+  gate fix; `npm run verify:enterprise-database-completion` passed 853/853 and
+  recorded `database-completion-enterprise-route-auth-coverage` with exitCode 0;
+  `npm run typecheck`, `npm run lint`, `npm run audit`,
+  `npm run verify:enterprise-security-baseline`,
+  `npm run verify:enterprise-continuity-ledger`, and `git diff --check` passed.
