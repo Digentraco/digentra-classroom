@@ -155,6 +155,18 @@ context compaction.
 
 ## Work Log
 
+- 2026-06-21: Hardened the database-completion gate against source-token
+  theater for the review's SSO, live-DB, signed-artifact, read-model, and
+  transport concerns. Code commit `bffc78a` added named Vitest executions for
+  production SSO identity-mirror transaction wiring, signed artifact verifier
+  output, production HTTPS runtime enforcement, and PostgreSQL read-model
+  cross-tenant fixture failure. The same completion contract now explicitly
+  requires the daily Enterprise Readiness schedule and visible
+  `npm run db:verify:live` CI step before the broader PostgreSQL release gate.
+  Verification: `npm run verify:enterprise-database-completion` passed 821/821
+  checks; `npm run typecheck` passed; `npm run lint` passed; `npm audit` found
+  0 vulnerabilities; and `git diff --check` returned no whitespace errors.
+
 - 2026-06-21: Added direct SSO validation helper behavior coverage for H2/C1.
   `enterpriseSsoValidation.test.ts` now verifies canonical SSO configuration,
   claim mapping, claims evaluation, and SSO readiness hardening payload
