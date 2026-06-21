@@ -180,8 +180,32 @@ context compaction.
 | M97 | Closed | Security Settings UI completion evidence could remain source-token only | `verify:enterprise-security-settings-ui` now executes the real enterprise UI read-model smoke E2E before the verifier can pass. `verify:enterprise-database-completion` runs that verifier as `database-completion-enterprise-security-settings-ui`, so retryable identity controls, keyboard/focus labels, SSO/IdP/security policy surfaces, webhook secret configured/not-configured redaction, and screenshot evidence cannot regress behind source-token checks. |
 | M98 | Closed | Access Control UI completion evidence could remain source-token only | `verify:enterprise-access-control-ui` now executes the real enterprise UI read-model smoke E2E before the verifier can pass. `verify:enterprise-database-completion` runs that verifier as `database-completion-enterprise-access-control-ui`, so destructive-action review guards, retry recovery, accessible labels, and screenshot evidence cannot regress behind source-token checks. |
 | M99 | Closed | Roster Management UI completion evidence could remain source-token only | `verify:enterprise-roster-management-ui` now executes the real enterprise UI read-model smoke E2E before the verifier can pass. `verify:enterprise-database-completion` runs that verifier as `database-completion-enterprise-roster-management-ui`, so retryable roster operations, idempotent import proof, deprovision controls, and screenshot evidence cannot regress behind source-token checks. |
+| M100 | Closed | Data Governance UI completion evidence could remain source-token only | `verify:enterprise-data-governance-ui` now executes the real enterprise UI read-model smoke E2E before the verifier can pass. `verify:enterprise-database-completion` runs that verifier as `database-completion-enterprise-data-governance-ui`, so data export, retention, DSR recovery, privacy controls, and screenshot evidence cannot regress behind source-token checks. |
 
 ## Work Log
+
+- 2026-06-21: Promoted Data Governance UI verification from source-token
+  evidence to executable browser behavior evidence. Code commit `9e020f9`
+  makes `verify:enterprise-data-governance-ui` run `test:e2e:enterprise-ui`,
+  then records the run as `data-governance-ui-read-model-smoke-e2e` in
+  `work/enterprise-data-governance-ui-report.json`. The database completion
+  contract now executes that verifier as
+  `database-completion-enterprise-data-governance-ui`, so data export,
+  retention, DSR recovery, privacy controls, and screenshot-backed evidence
+  must actually pass before the enterprise completion report can pass.
+  Verification: focused contract tests first failed because the verifier and
+  completion gate only exposed source/token wiring; after the behavior gate fix,
+  `npm exec -- vitest run server/db/enterpriseDatabaseCompletionContract.test.ts
+  -t "Data Governance UI" --reporter=verbose` passed 2/2; the full
+  `server/db/enterpriseDatabaseCompletionContract.test.ts` suite passed 25/25;
+  `npm run verify:enterprise-data-governance-ui` passed 12/12 and recorded
+  `data-governance-ui-read-model-smoke-e2e` with `test:e2e:enterprise-ui` exit
+  code 0; `npm run verify:enterprise-database-completion` passed 865/865 and
+  recorded `database-completion-enterprise-data-governance-ui` with
+  `verify:enterprise-data-governance-ui` exit code 0; screenshot artifact
+  `work/e2e/enterprise-ui-read-model-data-governance-desktop.png` existed at
+  95364 bytes; `npm run typecheck`; `npm run lint`; `npm run audit` found 0
+  vulnerabilities; and `git diff --check` passed.
 
 - 2026-06-21: Promoted Roster Management UI verification from source-token
   evidence to executable browser behavior evidence. Code commit `e56ba98`
