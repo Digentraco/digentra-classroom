@@ -4202,6 +4202,19 @@ context compaction.
   checks; full `npm run verify:enterprise` passed 321 test files / 1831 tests
   and reported `ok: true`; `git diff --check` returned no whitespace errors.
 
+- 2026-06-21: Expanded tabletop incident drill evidence regression coverage so
+  the SecOps drill gate is pinned by negative behavior tests, not just the
+  happy path plus stale-cadence and secret-field checks. The focused contract
+  tests now explicitly reject future `conductedAt` drill evidence, cadence
+  windows beyond the 95-day policy, missing required participant teams even
+  when the participant count is high enough, and unsafe external source-report
+  paths. This protects the quarterly incident-readiness evidence from silently
+  accepting impossible timestamps, incomplete cross-functional coverage, or
+  remote/off-ledger evidence links. Verification: `npm exec -- vitest run
+  server/enterprise/enterpriseTabletopIncidentDrillContract.test.ts
+  --reporter=dot` passed 1/1 file and 5/5 tests; `npm run
+  verify:enterprise-tabletop-incident-drill` passed 2/2 checks.
+
 - 2026-06-20: Added enterprise SAST/SARIF code scanning enforcement to the
   CI/CD SecOps release path. `verify:enterprise-sast-sarif` now runs the local
   ESLint binary with `@microsoft/eslint-formatter-sarif`, writes

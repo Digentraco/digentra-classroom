@@ -162,6 +162,53 @@ describe("enterprise tabletop incident drill contract", () => {
     expect(validation.violations).toContain("tabletop_incident_drill_overdue");
   });
 
+  it("rejects future drill evidence or cadence windows that exceed policy", () => {
+    const futureDrill = validManifest();
+    futureDrill.conductedAt = "2026-06-20T10:06:00.000Z";
+
+    expect(
+      validateTabletopIncidentDrillManifest(futureDrill, { now }).violations
+    ).toContain("tabletop_incident_drill_conducted_at_invalid");
+
+    const invalidCadence = validManifest();
+    invalidCadence.nextDueAt = "2026-10-01T09:00:00.000Z";
+    const validation = validateTabletopIncidentDrillManifest(invalidCadence, {
+      now: "2026-06-20T10:00:00.000Z"
+    });
+
+    expect(validation.valid).toBe(false);
+    expect(validation.violations).toContain(
+      "tabletop_incident_drill_next_due_at_invalid"
+    );
+  });
+
+  it("rejects incomplete participant coverage and unsafe source report paths", () => {
+    const manifest = validManifest();
+    manifest.participants = manifest.participants.map((participant) =>
+      participant.team === "mobile"
+        ? {
+            ...participant,
+            team: "support"
+          }
+        : participant
+    );
+    manifest.operationalEvidence.sourceReports = [
+      "work/enterprise-secops-provenance-report.json",
+      "https://evidence.example.invalid/production-readiness.json",
+      "work/enterprise-continuity-ledger-report.json"
+    ];
+
+    const validation = validateTabletopIncidentDrillManifest(manifest, { now });
+
+    expect(validation.valid).toBe(false);
+    expect(validation.violations).toEqual(
+      expect.arrayContaining([
+        "tabletop_incident_drill_required_participant_team_missing",
+        "tabletop_incident_drill_source_reports_required"
+      ])
+    );
+  });
+
   it("rejects missing operational evidence and secret-like manifest fields", () => {
     const manifest = validManifest() as Record<string, unknown>;
     manifest.operationalEvidence = {
