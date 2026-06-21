@@ -160,8 +160,30 @@ context compaction.
 | M77 | Closed | AI policy preflight validation helper boundaries could remain source-token evidence only | `enterpriseAiPolicyPreflightValidation.test.ts` now directly pins resource-generation preflight boundary behavior for canonical trimming plus fail-closed rejection of spoofed tenant fields, unsafe control characters, invalid question counts, unsupported resource types, and missing grade levels before AI policy decision work. `verify:enterprise-database-completion` runs this helper suite and emits `database-completion-ai-policy-preflight-validation-helper-behavior-coverage`, so AI policy preflight validation cannot regress behind source-token checks while existing workflow tests continue to cover tenant-authority and PostgreSQL persistence ordering. |
 | M78 | Closed | Temporal validation helper coverage could remain detached from completion evidence | `enterpriseTemporalValidation.test.ts` now runs inside `verify:enterprise-database-completion` and the completion report emits `database-completion-temporal-validation-helper-behavior-coverage`. The gate pins ISO timestamp parsing, non-ISO rejection, future-bound rejection, and allowed clock skew so state import/mirror temporal integrity cannot regress behind detached helper tests or source-token evidence. |
 | M79 | Closed | Route and snapshot secret-redaction tests could remain source-contract evidence only | `verify:enterprise-database-completion` now executes the route/snapshot secret-redaction behavior suite and emits `database-completion-route-secret-redaction-behavior-tests`. The suite runs snapshot sanitizer, AI credential, governance, identity access, roster, data governance, launch operations, template, overview, and learning route tests so H4 response allow-list/redaction coverage cannot regress behind source-token checks. |
+| M80 | Closed | Database operations evidence, backup, restore, readiness, and tenant-authority tests could remain source-contract evidence only | `verify:enterprise-database-completion` now executes `database-completion-operations-evidence-behavior-tests`. The suite runs database promotion evidence, production readiness promotion eligibility, logical backup safety, logical restore drill safety, runtime database readiness, database operations evidence archival redaction, server-side evidence tenant authority, and AI operations evidence tenant-authority tests so DB operations redaction, restore safety, promotion semantics, and tenant authority cannot regress behind source-token checks. |
 
 ## Work Log
+
+- 2026-06-21: Moved database operations evidence controls from
+  source-contract presence into executable database-completion behavior. Code
+  commit `38184b1` adds `databaseOperationsEvidenceBehaviorTestFiles` to
+  `verify:enterprise-database-completion` and emits
+  `database-completion-operations-evidence-behavior-tests`, covering database
+  promotion evidence, production readiness promotion eligibility, logical backup
+  safety, logical restore drill safety, runtime database readiness, database
+  operations evidence archival redaction, server-side evidence tenant authority,
+  and AI operations evidence tenant-authority. Verification: `npm exec --
+  vitest run server/db/databasePromotionEvidence.test.ts
+  server/db/enterpriseProductionReadinessReport.test.ts
+  server/db/logicalBackupSafety.test.ts server/db/logicalRestoreDrillSafety.test.ts
+  server/db/databaseReadiness.test.ts
+  server/db/databaseOperationsEvidenceArchive.test.ts
+  server/db/enterpriseEvidenceTenant.test.ts
+  server/db/archiveAiOperationsEvidence.test.ts --reporter=dot` passed 8 files
+  / 76 tests; `npm run verify:enterprise-database-completion` passed 842/842 and
+  recorded the new behavior check; `npm run typecheck` passed; `npm run lint`
+  passed; `npm audit --audit-level=moderate` found 0 vulnerabilities; and `git
+  diff --check` returned no whitespace errors.
 
 - 2026-06-21: Moved route and snapshot secret-redaction evidence from
   source-contract presence into executable database-completion behavior for H4.
