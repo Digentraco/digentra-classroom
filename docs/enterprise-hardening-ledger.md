@@ -6453,3 +6453,25 @@ context compaction.
   `npm run typecheck`, `npm run lint`, `npm run audit`,
   `npm run verify:enterprise-security-baseline`,
   `npm run verify:enterprise-continuity-ledger`, and `git diff --check` passed.
+
+- 2026-06-21: Extended database-completion executable behavior proof into the
+  PostgreSQL-backed web read-model smoke. Commit `5448df6` adds
+  `database-completion-web-ui-postgres-read-model-smoke-e2e` to `npm run
+  verify:enterprise-database-completion`, so completion now launches the web UI
+  read-model smoke against PostgreSQL-backed enterprise API state through
+  `scripts/dev/run-with-local-postgres-env.mjs` instead of relying only on the
+  file-backed browser smoke. The verifier records the wrapper path, command,
+  duration, exit code, required script, and a database-URL-redacted output tail
+  so local credential material cannot leak into completion evidence. Verification:
+  the bare `npm run test:e2e:enterprise-ui:postgres` first failed closed with
+  `DATABASE_URL is required for --require-postgres`; wrapper execution via
+  `node scripts/dev/run-with-local-postgres-env.mjs -- npm run
+  test:e2e:enterprise-ui:postgres` passed with `backend=postgres` and 12 page
+  checks; the completion contract red test first failed on missing
+  `runPackageScriptWithLocalPostgresEnv("test:e2e:enterprise-ui:postgres")`,
+  then passed 5/5 after the gate fix; `npm run
+  verify:enterprise-database-completion` passed 852/852 and recorded
+  `database-completion-web-ui-postgres-read-model-smoke-e2e` with exitCode 0;
+  `npm run typecheck`, `npm run lint`, `npm run audit`,
+  `npm run verify:enterprise-security-baseline`,
+  `npm run verify:enterprise-continuity-ledger`, and `git diff --check` passed.
