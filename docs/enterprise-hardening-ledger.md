@@ -143,8 +143,34 @@ context compaction.
 | M60 | Closed | PostgreSQL session authority helper invariants could regress without direct behavior coverage | `enterpriseSessionAuthority.test.ts` now pins the runtime-only authority map as non-enumerable, non-writable snapshot metadata, verifies lookup by both public session external key and database UUID alias, and proves PostgreSQL session authority becomes required in production, Postgres backend, explicit cutover, or attached-authority modes. `verify:enterprise-database-completion` runs this helper suite and emits `database-completion-session-authority-helper-behavior-coverage`, so C1/C2 session-authority glue cannot drift behind source-token evidence. |
 | M61 | Closed | RBAC validation helper boundaries could remain source-token evidence only | `enterpriseRbacValidation.test.ts` now directly pins RBAC boundary validation for strict object input, spoofed tenant fields, unsafe identifiers, unknown roles, unknown permissions, empty arrays, and oversized permission/role payloads before mutation work. `verify:enterprise-database-completion` runs this helper suite and emits `database-completion-rbac-validation-helper-behavior-coverage`, so H2 RBAC validation cannot regress behind source-token checks while mutation tests continue to cover state-access and tenant-authority behavior. |
 | M62 | Closed | Tenant-admin validation helper boundaries could remain source-token evidence only | `enterpriseTenantAdminValidation.test.ts` now directly pins tenant-admin actor, teacher seat, classroom, student account, and organization-unit boundary validation for canonical trimming/lowercasing plus fail-closed rejection of spoofed tenant fields, unsafe identifiers, unsafe control characters, invalid roles, invalid subjects, invalid domains, invalid statuses, and oversized roster limits before workflow state access. `verify:enterprise-database-completion` runs this helper suite and emits `database-completion-tenant-admin-validation-helper-behavior-coverage`, so H2 tenant-admin roster validation cannot regress behind source-token checks while repository tests continue to cover tenant-authority and PostgreSQL persistence ordering. |
+| M63 | Closed | Identity-access validation helper boundaries could remain source-token evidence only | `enterpriseIdentityAccessValidation.test.ts` now directly pins invitation, demo-session, SSO-session, session context, session subject, session policy subject, access-review, session-policy-exception, deprovisioning, and IdP directory boundary validation. The helper now strips unauthoritative session-policy subject fields instead of carrying spoofable runtime extras and normalizes IdP directory user emails to lowercase before sync/webhook work. `verify:enterprise-database-completion` runs this helper suite and emits `database-completion-identity-access-validation-helper-behavior-coverage`, so H2 identity-access validation cannot regress behind source-token checks. |
 
 ## Work Log
+
+- 2026-06-21: Added direct identity-access validation helper behavior coverage
+  for H2. `enterpriseIdentityAccessValidation.test.ts` now verifies canonical
+  invitation, invitation acceptance, demo session, SSO session, session context,
+  session subject, access review, session policy exception, deprovisioning, IdP
+  directory sync job, IdP webhook, retry, and readiness payload normalization
+  plus fail-closed rejection of spoofed tenant fields, unsafe identifiers,
+  unsafe control characters, invalid roles, malformed compact JWTs, invalid
+  blocked-session sources, invalid access-review period ordering, invalid
+  session-exception statuses, invalid deprovisioning targets, empty scheduled
+  IdP samples, bad webhook signatures, and invalid staff email domains before
+  workflow state access. `validateEnterpriseSessionPolicySubject` now strips
+  unauthoritative runtime fields such as `tenantId` instead of carrying
+  spoofable extras into policy decisions, and IdP directory user emails
+  normalize to lowercase before job/webhook processing. The
+  database-completion contract now includes the helper suite in
+  `databaseCompletionBehaviorTestFiles` and emits
+  `database-completion-identity-access-validation-helper-behavior-coverage`,
+  moving identity-access validation helper evidence from source-token presence
+  to executable behavior. Verification: `npm exec -- vitest run
+  server/enterprise/enterpriseIdentityAccessValidation.test.ts --reporter=dot`
+  passed 1 file / 5 tests; `npm run verify:enterprise-database-completion`
+  passed 801/801 with the new identity-access helper behavior check green; `npm
+  run typecheck` passed; `npm run lint` passed; and `git diff --check` returned
+  no whitespace errors. Code commit: `47a598e`.
 
 - 2026-06-21: Added direct tenant-admin validation helper behavior coverage for
   H2. `enterpriseTenantAdminValidation.test.ts` now verifies canonical actor,
