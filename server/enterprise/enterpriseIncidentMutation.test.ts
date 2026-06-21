@@ -516,6 +516,26 @@ describe("enterprise incident mutation", () => {
     expect(dependencies.loadState).not.toHaveBeenCalled();
     expect(dependencies.updateState).not.toHaveBeenCalled();
     expect(dependencies.createAuditLogEntry).not.toHaveBeenCalled();
+
+    await expect(
+      runEnterpriseIncidentUpdateWorkflow({
+        actor: workflowActor,
+        dependencies,
+        request: {
+          id: "incident_unit",
+          note: "Reviewed without changing the incident."
+        } as never
+      })
+    ).rejects.toMatchObject({
+      message: expect.stringContaining(
+        "Enterprise incident updates require at least one incident change."
+      ),
+      status: 400
+    });
+
+    expect(dependencies.loadState).not.toHaveBeenCalled();
+    expect(dependencies.updateState).not.toHaveBeenCalled();
+    expect(dependencies.createAuditLogEntry).not.toHaveBeenCalled();
   });
 
   it("rejects malformed incident update input before state access", async () => {

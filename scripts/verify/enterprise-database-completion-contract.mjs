@@ -12,6 +12,7 @@ const databaseCompletionBehaviorTestFiles = [
   "server/enterprise/enterpriseDataGovernanceValidation.test.ts",
   "server/enterprise/enterprisePostgresReadModels.test.ts",
   "server/enterprise/enterpriseIdentityAccessValidation.test.ts",
+  "server/enterprise/enterpriseIncidentValidation.test.ts",
   "server/enterprise/enterpriseLearningValidation.test.ts",
   "server/enterprise/enterpriseOperationsValidation.test.ts",
   "server/enterprise/enterprisePolicyValidation.test.ts",
@@ -222,6 +223,7 @@ const requiredFiles = [
   "server/enterprise/enterpriseCompliancePolicyMutation.ts",
   "server/enterprise/enterpriseCompliancePolicyMutation.test.ts",
   "server/enterprise/enterpriseIncidentValidation.ts",
+  "server/enterprise/enterpriseIncidentValidation.test.ts",
   "server/enterprise/enterpriseRiskRemediation.ts",
   "server/enterprise/enterpriseRiskRemediation.test.ts",
   "server/db/enterpriseEvidenceTenant.test.ts",
@@ -4926,6 +4928,8 @@ const sourceContracts = [
           "validateUpdateEnterpriseIncidentInput",
           "Enterprise incident creation input is invalid",
           "Enterprise incident update input is invalid",
+          "Enterprise incident updates require at least one incident change.",
+          "Enterprise incident runbook updates require both step id and status.",
           "Incident identifiers must be stable safe identifiers.",
           "Incident text cannot contain unsafe control characters."
         ]
@@ -4979,6 +4983,7 @@ const sourceContracts = [
         tokens: [
           "rejects malformed incident creation input before state access",
           "rejects malformed incident update input before state access",
+          "Enterprise incident updates require at least one incident change.",
           "rejects malformed incident creation actors before state access",
           "rejects malformed incident update actors before state access",
           "Enterprise incident workflow actor is invalid",
@@ -8716,6 +8721,16 @@ async function main() {
     behaviorTestRun.testFiles.includes("server/enterprise/enterpriseDataGovernanceValidation.test.ts"),
     {
       requiredTestFile: "server/enterprise/enterpriseDataGovernanceValidation.test.ts",
+      testFiles: behaviorTestRun.testFiles
+    }
+  );
+  pushResult(
+    results,
+    "database-completion-incident-validation-helper-behavior-coverage",
+    "Database completion contract runs incident validation helper tests as behavior evidence",
+    behaviorTestRun.testFiles.includes("server/enterprise/enterpriseIncidentValidation.test.ts"),
+    {
+      requiredTestFile: "server/enterprise/enterpriseIncidentValidation.test.ts",
       testFiles: behaviorTestRun.testFiles
     }
   );

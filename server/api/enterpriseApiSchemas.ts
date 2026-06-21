@@ -791,6 +791,33 @@ export const updateEnterpriseIncidentSchema = enterpriseApiObject({
   runbookStepStatus: z.enum(["pending", "in_progress", "completed", "blocked"]).optional(),
   evidence: z.string().trim().max(800).optional(),
   note: z.string().trim().max(500).optional()
+}).superRefine((input, context) => {
+  const hasRunbookStepId = Boolean(input.runbookStepId);
+  const hasRunbookStepStatus = Boolean(input.runbookStepStatus);
+
+  if (hasRunbookStepId !== hasRunbookStepStatus) {
+    context.addIssue({
+      code: "custom",
+      message: "Enterprise incident runbook updates require both step id and status.",
+      path: hasRunbookStepId ? ["runbookStepStatus"] : ["runbookStepId"]
+    });
+  }
+
+  const hasIncidentChange = Boolean(
+    input.status ||
+      input.severity ||
+      input.ownerUserId ||
+      input.ownerName ||
+      (hasRunbookStepId && hasRunbookStepStatus)
+  );
+
+  if (!hasIncidentChange) {
+    context.addIssue({
+      code: "custom",
+      message: "Enterprise incident updates require at least one incident change.",
+      path: ["id"]
+    });
+  }
 });
 
 export const reviewLaunchWorkOrderSlaSchema = enterpriseApiObject({

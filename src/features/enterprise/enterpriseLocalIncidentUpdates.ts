@@ -39,6 +39,24 @@ export function runLocalEnterpriseIncidentUpdate({
   timelineId = `local_incident_timeline_${Date.now()}`,
   createAuditLogEntry
 }: RunLocalEnterpriseIncidentUpdateInput): RunLocalEnterpriseIncidentUpdateResult {
+  const hasRunbookStepId = Boolean(input.runbookStepId);
+  const hasRunbookStepStatus = Boolean(input.runbookStepStatus);
+  const hasIncidentChange = Boolean(
+    input.status ||
+      input.severity ||
+      input.ownerUserId ||
+      input.ownerName?.trim() ||
+      (hasRunbookStepId && hasRunbookStepStatus)
+  );
+
+  if (hasRunbookStepId !== hasRunbookStepStatus) {
+    throw new EnterpriseApiError("Enterprise incident runbook updates require both step id and status.");
+  }
+
+  if (!hasIncidentChange) {
+    throw new EnterpriseApiError("Enterprise incident updates require at least one incident change.");
+  }
+
   const incident = snapshot.enterpriseIncidents.find((item) => item.id === input.id);
 
   if (!incident) {

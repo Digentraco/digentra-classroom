@@ -221,4 +221,39 @@ describe("enterprise local incident updates", () => {
       })
     ).toThrow("Enterprise incident was not found.");
   });
+
+  it("rejects no-op local incident updates before audit entries are created", () => {
+    const baseSnapshot = snapshot();
+    baseSnapshot.enterpriseIncidents = [incidentFixture()];
+    const createAuditLogEntry = () => {
+      throw new Error("audit should not be created for no-op incident updates");
+    };
+
+    expect(() =>
+      runLocalEnterpriseIncidentUpdate({
+        input: {
+          id: "incident_test_001",
+          note: "Reviewed but no incident field changed."
+        },
+        snapshot: baseSnapshot,
+        auditLog: [],
+        now,
+        createAuditLogEntry
+      })
+    ).toThrow("Enterprise incident updates require at least one incident change.");
+
+    expect(() =>
+      runLocalEnterpriseIncidentUpdate({
+        input: {
+          evidence: "Bridge log attached.",
+          id: "incident_test_001",
+          runbookStepId: "incident_step_ack"
+        },
+        snapshot: baseSnapshot,
+        auditLog: [],
+        now,
+        createAuditLogEntry
+      })
+    ).toThrow("Enterprise incident runbook updates require both step id and status.");
+  });
 });

@@ -84,6 +84,33 @@ const updateEnterpriseIncidentBoundarySchema = incidentObject({
   runbookStepStatus: incidentRunbookStepStatusSchema.optional(),
   evidence: optionalIncidentTextSchema,
   note: optionalIncidentNoteSchema
+}).superRefine((input, context) => {
+  const hasRunbookStepId = Boolean(input.runbookStepId);
+  const hasRunbookStepStatus = Boolean(input.runbookStepStatus);
+
+  if (hasRunbookStepId !== hasRunbookStepStatus) {
+    context.addIssue({
+      code: "custom",
+      message: "Enterprise incident runbook updates require both step id and status.",
+      path: hasRunbookStepId ? ["runbookStepStatus"] : ["runbookStepId"]
+    });
+  }
+
+  const hasIncidentChange = Boolean(
+    input.status ||
+      input.severity ||
+      input.ownerUserId ||
+      input.ownerName?.trim() ||
+      (hasRunbookStepId && hasRunbookStepStatus)
+  );
+
+  if (!hasIncidentChange) {
+    context.addIssue({
+      code: "custom",
+      message: "Enterprise incident updates require at least one incident change.",
+      path: ["id"]
+    });
+  }
 });
 
 function parseIncidentInput<Output>(

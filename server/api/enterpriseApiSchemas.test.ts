@@ -6,6 +6,7 @@ import {
   reviewStudentSubmissionSchema,
   runIdentityProviderDirectorySyncSchema,
   runRosterImportSchema,
+  updateEnterpriseIncidentSchema,
   updateRolePermissionsSchema,
   upsertSsoClaimMappingSchema
 } from "./enterpriseApiSchemas";
@@ -160,5 +161,29 @@ describe("enterprise API schema boundary contracts", () => {
     );
 
     expect(hardenAiSafetyReadinessSchema.safeParse({ reviewNote: "   " }).success).toBe(false);
+  });
+
+  it("rejects no-op incident updates at the API boundary", () => {
+    expect(updateEnterpriseIncidentSchema.safeParse({ id: "incident_unit" }).success).toBe(false);
+    expect(
+      updateEnterpriseIncidentSchema.safeParse({
+        id: "incident_unit",
+        note: "Reviewed without changing the incident."
+      }).success
+    ).toBe(false);
+    expect(
+      updateEnterpriseIncidentSchema.safeParse({
+        evidence: "Bridge log attached.",
+        id: "incident_unit",
+        runbookStepId: "step_ack"
+      }).success
+    ).toBe(false);
+    expect(
+      updateEnterpriseIncidentSchema.safeParse({
+        id: "incident_unit",
+        runbookStepId: "step_ack",
+        runbookStepStatus: "completed"
+      }).success
+    ).toBe(true);
   });
 });
