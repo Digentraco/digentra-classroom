@@ -481,6 +481,38 @@ describe("enterprise signed deployment artifact contract", () => {
     );
   });
 
+  it("rejects verifier timestamps that are not backed by a trusted transparency source", async () => {
+    const rootDir = await mkdtemp(path.join(tmpdir(), "digentra-signed-artifacts-"));
+    tempRoots.push(rootDir);
+    const manifest = validSignedArtifactEvidence();
+    await writeLocalSignedArtifactFixture(rootDir, manifest);
+    const artifact = manifest.artifacts[0];
+    const verifierOutput = JSON.parse(verificationResultForArtifact(manifest, artifact));
+
+    verifierOutput[0].verificationResult.verifiedTimestamps = [
+      {
+        source: "internal-build-log",
+        timestamp: artifact.attestation.verifiedAt
+      }
+    ];
+
+    await writeFixtureFile(
+      rootDir,
+      artifact.attestation.verificationResultPath,
+      JSON.stringify(verifierOutput, null, 2)
+    );
+
+    const validation = await validateSignedArtifactEvidenceManifestWithLocalIntegrity(
+      manifest,
+      { now, rootDir }
+    );
+
+    expect(validation.valid).toBe(false);
+    expect(validation.violations).toContain(
+      "signed_artifact_attestation_verification_timestamp_source_untrusted"
+    );
+  });
+
   it("rejects artifacts whose URI target does not match the declared artifact kind", () => {
     const invalid = validSignedArtifactEvidence();
     const cloudflare = invalid.artifacts.find((artifact) => artifact.kind === "cloudflare_worker");

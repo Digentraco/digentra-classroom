@@ -71,6 +71,18 @@ const isoTimestampPattern =
   /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/u;
 const timestampCandidateKeyPattern =
   /^(?:integratedTime|logTimestamp|time|timestamp|verifiedAt)$/iu;
+const timestampSourceKeyPattern =
+  /^(?:log|logSource|source|timestampSource|transparencyLog)$/iu;
+const trustedTimestampSourceTokens = new Set([
+  "rekor",
+  "rekor-v2",
+  "sigstore",
+  "sigstore-rekor",
+  "sigstore-tlog",
+  "sigstore-transparency-log",
+  "transparency-log",
+  "tlog"
+]);
 
 function isRecord(value) {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
@@ -597,11 +609,63 @@ function collectTimestampCandidates(value, candidates = []) {
   return candidates;
 }
 
-function verifiedTimestampValid(verifiedTimestamps, now) {
+function normalizedTimestampSource(value) {
+  return value.trim().toLowerCase().replace(/[^a-z0-9]+/gu, "-").replace(/^-|-$/gu, "");
+}
+
+function isTrustedTimestampSourceValue(value) {
+  if (!nonEmptyString(value)) {
+    return false;
+  }
+
+  const normalized = normalizedTimestampSource(value);
+
+  return (
+    trustedTimestampSourceTokens.has(normalized) ||
+    normalized.includes("rekor-sigstore") ||
+    normalized.includes("sigstore-rekor")
+  );
+}
+
+function timestampSourceTrusted(value) {
+  if (Array.isArray(value)) {
+    return value.some((entry) => timestampSourceTrusted(entry));
+  }
+
+  if (!isRecord(value)) {
+    return false;
+  }
+
+  return Object.entries(value).some(([key, entryValue]) => {
+    if (timestampSourceKeyPattern.test(key)) {
+      return collectStringValues(entryValue).some(isTrustedTimestampSourceValue);
+    }
+
+    return timestampSourceTrusted(entryValue);
+  });
+}
+
+function verifiedTimestampValueValid(verifiedTimestamps, now) {
   return (
     Array.isArray(verifiedTimestamps) &&
     collectTimestampCandidates(verifiedTimestamps).some((timestamp) =>
       isNotFutureIsoTimestamp(timestamp, now)
+    )
+  );
+}
+
+function verifiedTimestampSourceTrusted(verifiedTimestamps) {
+  return Array.isArray(verifiedTimestamps) && verifiedTimestamps.some(timestampSourceTrusted);
+}
+
+function verifiedTimestampValid(verifiedTimestamps, now) {
+  return (
+    Array.isArray(verifiedTimestamps) &&
+    verifiedTimestamps.some((entry) =>
+      timestampSourceTrusted(entry) &&
+      collectTimestampCandidates(entry).some((timestamp) =>
+        isNotFutureIsoTimestamp(timestamp, now)
+      )
     )
   );
 }
@@ -620,6 +684,8 @@ function verificationEvidenceSplitAcrossEntries(checks) {
     checks.some((check) => check.subjectDigestMatches) &&
     checks.some((check) => check.subjectIdentityMatches) &&
     checks.some((check) => check.subjectNameMatches) &&
+    checks.some((check) => check.timestampSourceTrusted) &&
+    checks.some((check) => check.timestampValueValid) &&
     checks.some((check) => check.timestampValid)
   );
 }
@@ -659,6 +725,8 @@ function validateAttestationVerificationResultPayload(
         subjectIdentityMatches: subjects.some((subject) => subjectIdentityMatches(subject, artifact)),
         subjectNameMatches: subjects.some((subject) => subjectNameMatches(subject, artifact)),
         timestampPresent: Array.isArray(verifiedTimestamps) && verifiedTimestamps.length > 0,
+        timestampSourceTrusted: verifiedTimestampSourceTrusted(verifiedTimestamps),
+        timestampValueValid: verifiedTimestampValueValid(verifiedTimestamps, now),
         timestampValid: verifiedTimestampValid(verifiedTimestamps, now)
       };
     });
@@ -709,9 +777,16 @@ function validateAttestationVerificationResultPayload(
 
   if (
     checks.some((check) => check.timestampPresent) &&
-    !checks.some((check) => check.timestampValid)
+    !checks.some((check) => check.timestampValueValid)
   ) {
     violations.push("signed_artifact_attestation_verification_timestamp_invalid");
+  }
+
+  if (
+    checks.some((check) => check.timestampValueValid) &&
+    !checks.some((check) => check.timestampSourceTrusted)
+  ) {
+    violations.push("signed_artifact_attestation_verification_timestamp_source_untrusted");
   }
 
   if (verificationEvidenceSplitAcrossEntries(checks)) {
