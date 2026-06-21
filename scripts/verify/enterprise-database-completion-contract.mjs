@@ -15,6 +15,7 @@ const databaseCompletionBehaviorTestFiles = [
   "server/enterprise/enterpriseLearningValidation.test.ts",
   "server/enterprise/enterpriseOperationsValidation.test.ts",
   "server/enterprise/enterprisePolicyValidation.test.ts",
+  "server/enterprise/enterpriseReportValidation.test.ts",
   "server/enterprise/enterpriseRepositoryIdentityAccess.test.ts",
   "server/enterprise/enterpriseRbacValidation.test.ts",
   "server/enterprise/enterpriseSessionAuthority.test.ts",
@@ -200,6 +201,10 @@ const requiredFiles = [
   "server/enterprise/enterpriseTenantSettingsValidation.test.ts",
   "server/enterprise/enterpriseIdentityAccessValidation.ts",
   "server/enterprise/enterpriseIdentityAccessValidation.test.ts",
+  "server/enterprise/enterpriseReportValidation.ts",
+  "server/enterprise/enterpriseReportValidation.test.ts",
+  "server/enterprise/enterpriseReportExport.ts",
+  "server/enterprise/enterpriseReportExport.test.ts",
   "server/enterprise/enterpriseRepositoryAssignments.ts",
   "server/enterprise/enterpriseRepositoryIdentityAccess.ts",
   "server/enterprise/enterpriseRepositoryIdentityAccess.test.ts",
@@ -8109,6 +8114,8 @@ const sourceContracts = [
         tokens: [
           "validateCreateEnterpriseReportExportInput",
           "Enterprise report export input is invalid",
+          "reportDatetimeSchema",
+          "Enterprise report periodStart and periodEnd must be provided together.",
           "Enterprise report periodStart must be before periodEnd.",
           "z.object(shape).strict()"
         ]
@@ -8779,6 +8786,16 @@ async function main() {
     behaviorTestRun.testFiles.includes("server/enterprise/enterprisePolicyValidation.test.ts"),
     {
       requiredTestFile: "server/enterprise/enterprisePolicyValidation.test.ts",
+      testFiles: behaviorTestRun.testFiles
+    }
+  );
+  pushResult(
+    results,
+    "database-completion-report-validation-helper-behavior-coverage",
+    "Database completion contract runs report validation helper tests as behavior evidence",
+    behaviorTestRun.testFiles.includes("server/enterprise/enterpriseReportValidation.test.ts"),
+    {
+      requiredTestFile: "server/enterprise/enterpriseReportValidation.test.ts",
       testFiles: behaviorTestRun.testFiles
     }
   );

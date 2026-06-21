@@ -416,6 +416,32 @@ describe("enterprise report export artifacts", () => {
     expect(deps.buildProcurementReadinessPacket).not.toHaveBeenCalled();
     expect(deps.buildRiskRegister).not.toHaveBeenCalled();
     expect(deps.buildRiskRemediationPlanFromAudit).not.toHaveBeenCalled();
+
+    await expect(
+      runEnterpriseReportExportWorkflow({
+        actor,
+        dependencies: {
+          ...deps,
+          assertTenantScoped,
+          createAuditLogEntry,
+          updateState
+        },
+        request: {
+          format: "json",
+          periodEnd: "2026-06-30T00:00:00.000Z",
+          reportType: "trust_evidence"
+        } as unknown as CreateEnterpriseReportExportInput
+      })
+    ).rejects.toMatchObject({
+      message: expect.stringContaining(
+        "Enterprise report periodStart and periodEnd must be provided together."
+      ),
+      status: 400
+    });
+
+    expect(assertTenantScoped).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
   });
 
   it("rejects cross-tenant report exports before mutation state access", async () => {

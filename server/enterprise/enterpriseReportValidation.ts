@@ -19,15 +19,25 @@ const enterpriseReportTypeSchema = z.enum([
 ]);
 
 const enterpriseReportFormatSchema = z.enum(["json", "csv"]);
+const reportDatetimeSchema = z.string().trim().datetime();
 
 const createEnterpriseReportExportBoundarySchema = reportObject({
     reportType: enterpriseReportTypeSchema,
     format: enterpriseReportFormatSchema,
-    periodStart: z.string().datetime().optional(),
-    periodEnd: z.string().datetime().optional()
+    periodStart: reportDatetimeSchema.optional(),
+    periodEnd: reportDatetimeSchema.optional()
   })
   .superRefine((input, context) => {
+    if (!input.periodStart && !input.periodEnd) {
+      return;
+    }
+
     if (!input.periodStart || !input.periodEnd) {
+      context.addIssue({
+        code: "custom",
+        message: "Enterprise report periodStart and periodEnd must be provided together.",
+        path: input.periodStart ? ["periodEnd"] : ["periodStart"]
+      });
       return;
     }
 
