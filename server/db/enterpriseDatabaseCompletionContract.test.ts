@@ -345,6 +345,33 @@ describe("enterprise database completion contract", () => {
     expect(source).toContain("\"test:e2e:enterprise-role-journey\"");
   });
 
+  it("runs Session/Tenant Operation UI verification as executable completion evidence", () => {
+    const source = readFileSync(
+      new URL("../../scripts/verify/enterprise-database-completion-contract.mjs", import.meta.url),
+      "utf8"
+    );
+
+    expect(source).toContain("runPackageScript(\"verify:enterprise-session-tenant-operation-ui\")");
+    expect(source).toContain("\"database-completion-enterprise-session-tenant-operation-ui\"");
+    expect(source).toContain("enterpriseSessionTenantOperationUiRun.exitCode === 0");
+    expect(source).toContain("\"verify:enterprise-session-tenant-operation-ui\"");
+  });
+
+  it("requires the Session/Tenant Operation UI verifier to execute the session and tenant E2E sweep", () => {
+    const source = readFileSync(
+      new URL(
+        "../../scripts/verify/enterprise-session-tenant-operation-ui-contract.mjs",
+        import.meta.url
+      ),
+      "utf8"
+    );
+
+    expect(source).toContain("runPackageScript(\"test:e2e:enterprise-session-tenant-operation\")");
+    expect(source).toContain("\"session-tenant-operation-ui-sweep-e2e\"");
+    expect(source).toContain("sessionTenantOperationUiSweepRun.exitCode === 0");
+    expect(source).toContain("\"test:e2e:enterprise-session-tenant-operation\"");
+  });
+
   it("runs Security Settings UI verification as executable completion evidence", () => {
     const source = readFileSync(
       new URL("../../scripts/verify/enterprise-database-completion-contract.mjs", import.meta.url),

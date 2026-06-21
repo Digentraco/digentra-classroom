@@ -8798,6 +8798,7 @@ async function main() {
   const webUiPostgresReadModelSmokeRun = runPackageScriptWithLocalPostgresEnv("test:e2e:enterprise-ui:postgres");
   const enterpriseCrossWorkflowUiRun = runPackageScript("verify:enterprise-cross-workflow-ui");
   const enterpriseRoleJourneyUiRun = runPackageScript("verify:enterprise-role-journey-ui");
+  const enterpriseSessionTenantOperationUiRun = runPackageScript("verify:enterprise-session-tenant-operation-ui");
   const enterpriseAccessControlUiRun = runPackageScript("verify:enterprise-access-control-ui");
   const enterpriseRosterManagementUiRun = runPackageScript("verify:enterprise-roster-management-ui");
   const enterpriseAssignmentManagementUiRun = runPackageScript("verify:enterprise-assignment-management-ui");
@@ -9240,6 +9241,18 @@ async function main() {
     {
       ...enterpriseRoleJourneyUiRun,
       requiredScript: "verify:enterprise-role-journey-ui"
+    }
+  );
+  pushResult(
+    results,
+    "database-completion-enterprise-session-tenant-operation-ui",
+    "Database completion contract executes the Session/Tenant Operation UI verifier for SSO handoff, tenant switching, access review, timeout policy, and long-operation sweep evidence",
+    enterpriseSessionTenantOperationUiRun.exitCode === 0 &&
+      !enterpriseSessionTenantOperationUiRun.signal &&
+      !enterpriseSessionTenantOperationUiRun.error,
+    {
+      ...enterpriseSessionTenantOperationUiRun,
+      requiredScript: "verify:enterprise-session-tenant-operation-ui"
     }
   );
   pushResult(
