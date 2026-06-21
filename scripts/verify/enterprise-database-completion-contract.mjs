@@ -8800,6 +8800,7 @@ async function main() {
   const enterpriseRosterManagementUiRun = runPackageScript("verify:enterprise-roster-management-ui");
   const enterpriseAssignmentManagementUiRun = runPackageScript("verify:enterprise-assignment-management-ui");
   const enterpriseDataGovernanceUiRun = runPackageScript("verify:enterprise-data-governance-ui");
+  const enterpriseReportsUiRun = runPackageScript("verify:enterprise-reports-ui");
   const enterpriseCompliancePolicyUiRun = runPackageScript("verify:enterprise-compliance-policy-ui");
   const enterpriseAdminCommandCenterUiRun = runPackageScript("verify:enterprise-admin-command-center-ui");
   const enterpriseSecuritySettingsUiRun = runPackageScript("verify:enterprise-security-settings-ui");
@@ -9259,6 +9260,18 @@ async function main() {
     {
       ...enterpriseDataGovernanceUiRun,
       requiredScript: "verify:enterprise-data-governance-ui"
+    }
+  );
+  pushResult(
+    results,
+    "database-completion-enterprise-reports-ui",
+    "Database completion contract executes the Reports UI verifier for export recovery, renewal evidence exports, accessible reporting controls, and screenshot evidence",
+    enterpriseReportsUiRun.exitCode === 0 &&
+      !enterpriseReportsUiRun.signal &&
+      !enterpriseReportsUiRun.error,
+    {
+      ...enterpriseReportsUiRun,
+      requiredScript: "verify:enterprise-reports-ui"
     }
   );
   pushResult(
