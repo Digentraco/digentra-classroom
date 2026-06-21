@@ -206,8 +206,23 @@ context compaction.
 | M123 | Closed | Cloudflare live edge evidence could observe a path outside the declared route pattern | Cloudflare live edge evidence now requires `edgeResponse.url` to be covered by the declared production `environment.routePattern`, not only to share its host. Focused red-green coverage pins same-host/out-of-route observations, and `verify:enterprise-database-completion` reports `database-completion-cloudflare-live-edge-route-pattern-behavior`. |
 | M124 | Closed | Object authorization verification was still mostly source-token evidence | `verify:enterprise-object-auth` now runs 19 executable authorization behavior test files before it can pass, and database completion promotes that verifier to launch-blocking evidence as `database-completion-enterprise-object-auth`. The sweep covers assignment delivery, exports, invitations, SSO/session, organization-unit, RBAC, approval, template, roster, policy, incident, compliance, and repository authorization paths, so object authorization cannot regress behind source-token-only checks. |
 | M125 | Closed | Runtime E2E evidence could reference missing or tampered artifact files | `verify:enterprise-runtime-e2e-evidence:env` now reads every referenced runtime artifact under `work/`, verifies the manifest SHA-256 against the file bytes, and fails closed on missing or mismatched screenshot/video/trace/json-report artifacts. Database completion now runs the runtime E2E evidence contract as `database-completion-runtime-e2e-evidence-behavior-tests`, so production web/mobile runtime sign-off evidence cannot regress to path/hash metadata only. |
+| M126 | Closed | Live response redaction evidence approval could be a weak string-only sign-off | `verify:enterprise-live-response-redaction:env` now fails closed unless production redaction evidence has a `CHG-` review ticket, fresh `reviewedAt`, at least two reviewers, and explicit self-review prevention. The API boundary behavior suite in database completion already runs the live response redaction contract, so H4 production redaction evidence cannot regress to one-person or stale sign-off metadata. |
 
 ## Work Log
+
+- 2026-06-22: Hardened live response redaction approval evidence. Code commit
+  `c435259` makes `verify:enterprise-live-response-redaction:env` reject weak
+  production response-redaction sign-off unless it has a `CHG-` ticket, fresh
+  `reviewedAt`, at least two reviewers, and explicit self-review prevention.
+  Focused TDD first failed because a manifest with weak ticket text, one
+  reviewer, self-review allowed, and invalid review timestamps passed. After the
+  verifier fix, the focused test passed, the full live-response redaction suite
+  passed 5/5, static `verify:enterprise-live-response-redaction` passed,
+  `npm run typecheck`, `npm run lint`, `npm run audit`, and `git diff --check`
+  passed, and full `npm run verify:enterprise-database-completion` passed
+  888/888 with `server/enterprise/enterpriseLiveResponseRedactionEvidenceContract.test.ts`
+  inside `database-completion-api-boundary-behavior-tests`; a post-run process
+  check found no lingering completion/API processes.
 
 - 2026-06-22: Closed runtime E2E artifact integrity proof. Code commit
   `506ee07` makes `verify:enterprise-runtime-e2e-evidence:env` read every
