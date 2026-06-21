@@ -8620,6 +8620,10 @@ function outputTail(output, maxLines = 80) {
     .join("\n");
 }
 
+function redactProcessOutput(output) {
+  return output.replace(/postgres(?:ql)?:\/\/[^\s"']+/giu, "postgres://[redacted]");
+}
+
 function runVitestBehaviorTests(testFiles) {
   const command = process.platform === "win32" ? "npm.cmd" : "npm";
   const args = [
@@ -8715,6 +8719,35 @@ function runPackageScript(scriptName) {
   };
 }
 
+function runPackageScriptWithLocalPostgresEnv(scriptName) {
+  const command = process.execPath;
+  const localPostgresEnvWrapper = "scripts/dev/run-with-local-postgres-env.mjs";
+  const npmCommand = process.platform === "win32" ? "npm.cmd" : "npm";
+  const args = [localPostgresEnvWrapper, "--", npmCommand, "run", scriptName];
+  const startedAt = Date.now();
+  const result = spawnSync(command, args, {
+    cwd: rootDir,
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      CI: "true"
+    },
+    maxBuffer: 1024 * 1024 * 20
+  });
+  const output = redactProcessOutput([result.stdout, result.stderr].filter(Boolean).join("\n"));
+
+  return {
+    command: [command, ...args].join(" "),
+    durationMs: Date.now() - startedAt,
+    error: result.error?.message,
+    exitCode: result.status,
+    localPostgresEnvWrapper,
+    outputTail: outputTail(output),
+    scriptName,
+    signal: result.signal
+  };
+}
+
 async function readText(filePath) {
   try {
     return await fs.readFile(filePath, "utf8");
@@ -8761,6 +8794,7 @@ async function main() {
   const webUiCrossWorkflowRun = runPackageScript("test:e2e:enterprise-ui-cross-workflow");
   const webUiRoleJourneyRun = runPackageScript("test:e2e:enterprise-role-journey");
   const webUiSessionTenantOperationRun = runPackageScript("test:e2e:enterprise-session-tenant-operation");
+  const webUiPostgresReadModelSmokeRun = runPackageScriptWithLocalPostgresEnv("test:e2e:enterprise-ui:postgres");
   const ssoSessionTransactionBehaviorRun = runVitestNamedBehaviorTest(
     "server/enterprise/enterpriseRepositoryIdentityAccess.test.ts",
     "writes production SSO sessions through PostgreSQL identity authority without JSON mutation"
@@ -9148,6 +9182,18 @@ async function main() {
     {
       ...webUiSessionTenantOperationRun,
       requiredScript: "test:e2e:enterprise-session-tenant-operation"
+    }
+  );
+  pushResult(
+    results,
+    "database-completion-web-ui-postgres-read-model-smoke-e2e",
+    "Database completion contract executes the web UI read-model smoke against PostgreSQL-backed enterprise API state",
+    webUiPostgresReadModelSmokeRun.exitCode === 0 &&
+      !webUiPostgresReadModelSmokeRun.signal &&
+      !webUiPostgresReadModelSmokeRun.error,
+    {
+      ...webUiPostgresReadModelSmokeRun,
+      requiredScript: "test:e2e:enterprise-ui:postgres"
     }
   );
   pushResult(

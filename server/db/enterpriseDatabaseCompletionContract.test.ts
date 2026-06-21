@@ -49,4 +49,17 @@ describe("enterprise database completion contract", () => {
     expect(source).toContain("webUiSessionTenantOperationRun.exitCode === 0");
     expect(source).toContain("\"test:e2e:enterprise-session-tenant-operation\"");
   });
+
+  it("runs the PostgreSQL web UI read-model smoke through local PostgreSQL env evidence", () => {
+    const source = readFileSync(
+      new URL("../../scripts/verify/enterprise-database-completion-contract.mjs", import.meta.url),
+      "utf8"
+    );
+
+    expect(source).toContain("runPackageScriptWithLocalPostgresEnv(\"test:e2e:enterprise-ui:postgres\")");
+    expect(source).toContain("\"database-completion-web-ui-postgres-read-model-smoke-e2e\"");
+    expect(source).toContain("webUiPostgresReadModelSmokeRun.exitCode === 0");
+    expect(source).toContain("\"test:e2e:enterprise-ui:postgres\"");
+    expect(source).toContain("scripts/dev/run-with-local-postgres-env.mjs");
+  });
 });
