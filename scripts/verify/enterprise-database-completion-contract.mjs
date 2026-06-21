@@ -90,6 +90,12 @@ const secopsEvidenceBehaviorTestFiles = [
   "server/enterprise/enterpriseTabletopIncidentDrillContract.test.ts",
   "server/enterprise/cloudflareLiveEdgeEvidenceContract.test.ts"
 ];
+const mobileReleaseBehaviorTestFiles = [
+  "src/config/appConfig.test.ts",
+  "src/features/enterprise/enterpriseMobileReleaseReadiness.test.ts",
+  "src/features/enterprise/enterpriseApiRuntime.test.ts",
+  "server/db/mobileReleaseEvidenceContract.test.ts"
+];
 
 const requiredFiles = [
   "server/db/config.ts",
@@ -8722,6 +8728,7 @@ async function main() {
     databaseOperationsEvidenceBehaviorTestFiles
   );
   const secopsEvidenceBehaviorTestRun = runVitestBehaviorTests(secopsEvidenceBehaviorTestFiles);
+  const mobileReleaseBehaviorTestRun = runVitestBehaviorTests(mobileReleaseBehaviorTestFiles);
   const ssoSessionTransactionBehaviorRun = runVitestNamedBehaviorTest(
     "server/enterprise/enterpriseRepositoryIdentityAccess.test.ts",
     "writes production SSO sessions through PostgreSQL identity authority without JSON mutation"
@@ -9046,6 +9053,21 @@ async function main() {
     {
       ...secopsEvidenceBehaviorTestRun,
       requiredTestFiles: secopsEvidenceBehaviorTestFiles
+    }
+  );
+  pushResult(
+    results,
+    "database-completion-mobile-release-behavior-tests",
+    "Database completion contract executes mobile runtime and store release evidence behavior tests",
+    mobileReleaseBehaviorTestRun.exitCode === 0 &&
+      !mobileReleaseBehaviorTestRun.signal &&
+      !mobileReleaseBehaviorTestRun.error &&
+      mobileReleaseBehaviorTestFiles.every((testFile) =>
+        mobileReleaseBehaviorTestRun.testFiles.includes(testFile)
+      ),
+    {
+      ...mobileReleaseBehaviorTestRun,
+      requiredTestFiles: mobileReleaseBehaviorTestFiles
     }
   );
   pushResult(
