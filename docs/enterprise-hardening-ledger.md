@@ -172,8 +172,34 @@ context compaction.
 | M89 | Closed | Sigstore/GitHub verifier output could stitch subject identity and certificate trust across separate entries | Parsed attestation verification output now requires one verification entry to satisfy certificate presence, exact repository, exact signer workflow, SLSA predicate, subject digest, subject name, subject identity, and timestamp evidence together. Focused negative coverage proves subject-valid evidence plus certificate-valid evidence from separate entries fails closed with `signed_artifact_attestation_verification_entry_mismatch`, and `database-completion-release-security-behavior-tests` keeps the complete-entry requirement executable in the main completion report. |
 | M90 | Closed | Sigstore/GitHub verifier output could satisfy timestamp proof with malformed or future transparency timestamps | Parsed attestation verification output now requires at least one verifier timestamp candidate to be an ISO-like timestamp and not future-dated relative to the validation clock. Focused negative coverage proves a non-empty `verifiedTimestamps` array containing only future or malformed timestamp values fails closed with `signed_artifact_attestation_verification_timestamp_invalid`, and `database-completion-release-security-behavior-tests` keeps the timestamp integrity requirement executable in the main completion report. |
 | M91 | Closed | Sigstore/GitHub verifier output could satisfy timestamp proof with an unrelated timestamp source | Parsed attestation verification output now requires timestamp proof to come from a trusted Sigstore/Rekor/transparency-log source in the same verifier timestamp evidence that carries a valid non-future timestamp. Focused negative coverage proves a valid timestamp from `internal-build-log` fails closed with `signed_artifact_attestation_verification_timestamp_source_untrusted`, and `database-completion-release-security-behavior-tests` keeps the trusted-source requirement executable in the main completion report. |
+| M92 | Closed | Sigstore/GitHub verifier certificates could satisfy repository or workflow proof from arbitrary certificate metadata | Parsed attestation verification certificates now accept repository and signer-workflow proof only from trusted certificate claim fields with direct string or string-array exact values. Focused negative coverage proves expected repository/workflow strings in unrelated metadata or nested claim objects fail closed with certificate repository/workflow mismatch violations, and `database-completion-release-security-behavior-tests` keeps the trusted-claim requirement executable in the main completion report. |
 
 ## Work Log
+
+- 2026-06-21: Hardened signed artifact verifier certificate claim binding.
+  Code commit `259cd12` stops scanning every string in a parsed
+  Sigstore/GitHub verifier certificate for repository and signer-workflow
+  proof. The verifier now accepts those values only from trusted certificate
+  claim fields, and only when the claim value is a direct string or string
+  array exact match. This prevents arbitrary metadata fields or nested claim
+  objects from satisfying production artifact attestation evidence.
+  Verification: the focused tests first failed because the old validator
+  accepted both misplaced metadata and nested claim values; after the
+  claim-binding fix, `npm exec -- vitest run
+  server/enterprise/enterpriseSignedArtifactsContract.test.ts -t "rejects
+  verifier certificates that (place repository and workflow matches in
+  untrusted fields|hide repository and workflow matches inside nested claim
+  values)" --reporter=verbose` passed 2/2; the full
+  `server/enterprise/enterpriseSignedArtifactsContract.test.ts` suite passed
+  17/17; `npm run verify:enterprise-signed-artifacts` passed local policy
+  checks with the expected local signed-artifact evidence skip; `npm run
+  verify:enterprise-database-completion` passed 856/856 and recorded
+  `database-completion-release-security-behavior-tests` with
+  `server/enterprise/enterpriseSignedArtifactsContract.test.ts`,
+  `server/enterprise/cloudflareProtectedDeploymentContract.test.ts`, and
+  `src/features/enterprise/enterpriseApiRuntime.test.ts`, 3 files, 42 tests,
+  and exit code 0; `npm run typecheck`; `npm run lint`; `npm run audit` found
+  0 vulnerabilities; and `git diff --check` passed.
 
 - 2026-06-21: Hardened signed artifact verifier timestamp-source trust.
   Code commit `8065161` requires parsed Sigstore/GitHub verifier timestamps to

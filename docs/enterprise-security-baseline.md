@@ -67,6 +67,7 @@ protocol before selecting the next enterprise slice:
 
 | Commit / slice | Area | Enterprise control added |
 | --- | --- | --- |
+| `259cd12` | Trusted attestation certificate claim binding | Parsed Sigstore/GitHub verifier certificates now accept repository and signer-workflow proof only from trusted certificate claim fields with direct string or string-array exact values. Expected repository/workflow strings placed in unrelated metadata or nested objects now fail closed with `signed_artifact_attestation_verification_certificate_repository_mismatch` and `signed_artifact_attestation_verification_certificate_workflow_mismatch`; the focused tests went red because the old validator accepted both cases, then green after the claim-binding fix; the full signed-artifacts suite passed 17/17, `verify:enterprise-signed-artifacts` passed local policy checks, `verify:enterprise-database-completion` passed 856/856 with the release-security behavior gate recording 3 files, 42 tests, and exit code 0, and typecheck/lint/audit/diff-check passed. |
 | `d2483f6` | Trusted attestation timestamp source ledger evidence | Recorded `8065161` in the hardening ledger and delivery baseline so cold-context continuity can trace trusted timestamp-source binding, focused red-green proof, signed-artifacts verifier evidence, 856/856 database-completion evidence, and typecheck/lint/audit results without treating the docs update as untracked enterprise work. |
 | `8065161` | Trusted attestation timestamp source binding | Parsed Sigstore/GitHub verifier output now requires verifier timestamp proof to come from a trusted Sigstore/Rekor/transparency-log source as well as carrying a valid non-future timestamp. A valid timestamp from an unrelated source such as an internal build log now fails with `signed_artifact_attestation_verification_timestamp_source_untrusted`; the focused test went red because the old validator accepted the untrusted source, then green after the source binding fix; the full signed-artifacts suite passed 15/15, `verify:enterprise-signed-artifacts` passed local policy checks, `verify:enterprise-database-completion` passed 856/856 with 40 release-security tests, and typecheck/lint/audit/diff-check passed. |
 | `ff8c395` | Attestation verifier timestamp ledger evidence | Recorded `49518bc` in the hardening ledger and delivery baseline so cold-context continuity can trace verifier timestamp validity binding, focused red-green proof, signed-artifacts verifier evidence, 856/856 database-completion evidence, and typecheck/lint/audit results without treating the docs update as untracked enterprise work. |
@@ -689,7 +690,10 @@ gate before implementation proceeds.
   transparency timestamps must be parseable ISO-like values and not future-dated
   relative to the validation clock; a non-empty timestamp array is not enough.
   Timestamp proof must also be backed by a trusted Sigstore/Rekor/transparency
-  source instead of an unrelated build or deployment log.
+  source instead of an unrelated build or deployment log. Certificate repository
+  and signer-workflow proof must likewise come from trusted certificate claim
+  fields with direct claim values, not arbitrary certificate metadata or nested
+  claim objects.
   Remaining work is collecting real signed artifact manifests from the final
   protected API, web, Cloudflare Worker, mobile, and database migration
   deployment targets once those targets are fixed.
