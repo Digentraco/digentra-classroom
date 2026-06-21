@@ -1062,9 +1062,16 @@ export function AdminCommandCenterScreen() {
     setSuccessMessage(undefined);
 
     try {
-      await updateLaunchOperationsPolicy({
+      const nextPolicy = {
         ...launchPolicy,
         ...input
+      };
+      await updateLaunchOperationsPolicy({
+        dueSoonHours: nextPolicy.dueSoonHours,
+        escalateOverdueHours: nextPolicy.escalateOverdueHours,
+        autoReviewEnabled: nextPolicy.autoReviewEnabled,
+        notifyOnDueSoon: nextPolicy.notifyOnDueSoon,
+        notifyOnOverdue: nextPolicy.notifyOnOverdue
       });
       setSuccessMessage(success);
     } catch (error) {

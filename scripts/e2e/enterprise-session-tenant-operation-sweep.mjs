@@ -255,11 +255,19 @@ function partitionExpectedSessionConsole(messages) {
   };
 }
 
-function e2eJsonHeaders(headers) {
+function e2eJsonHeaders(route, headers = {}) {
   const normalizedHeaders = { ...headers };
+  const requestOrigin = route.request().headers().origin ?? "http://127.0.0.1";
+
   delete normalizedHeaders["content-length"];
-  normalizedHeaders["access-control-allow-origin"] = "*";
+  normalizedHeaders["access-control-allow-credentials"] = "true";
+  normalizedHeaders["access-control-allow-headers"] =
+    "content-type,x-digentra-user-id,x-digentra-tenant-id,x-digentra-request-id,x-digentra-session-id,x-digentra-session-token";
+  normalizedHeaders["access-control-allow-methods"] = "GET,POST,PATCH,PUT,DELETE,OPTIONS";
+  normalizedHeaders["access-control-allow-origin"] = requestOrigin;
+  normalizedHeaders["access-control-expose-headers"] = "x-digentra-request-id";
   normalizedHeaders["content-type"] = "application/json";
+  normalizedHeaders.vary = "Origin";
 
   return normalizedHeaders;
 }
@@ -271,16 +279,18 @@ function buildExpiredPolicyExceptionSnapshotPayload(payload) {
     ? snapshot.sessionPolicyExceptionApprovals
     : [];
   const sourceSession = sourceSessions.find((session) => session.id === "session_owner_web");
+  const nowMs = Date.now();
+  const relativeIso = (offsetMs) => new Date(nowMs + offsetMs).toISOString();
   const policyExceptionSession = {
     ...(sourceSession ?? {}),
-    createdAt: "2026-06-18T08:00:00.000Z",
+    createdAt: relativeIso(-4 * 60 * 60 * 1000),
     deviceName: "Personal Chrome on iOS",
     deviceTrustLevel: "untrusted",
-    expiresAt: "2026-06-19T08:00:00.000Z",
+    expiresAt: relativeIso(20 * 60 * 60 * 1000),
     id: "session_expired_policy_exception_e2e",
     ipAddress: "192.168.1.77",
-    lastSeenAt: "2026-06-18T11:30:00.000Z",
-    reauthRequiredAt: "2026-06-18T10:00:00.000Z",
+    lastSeenAt: relativeIso(-30 * 60 * 1000),
+    reauthRequiredAt: relativeIso(-60 * 60 * 1000),
     roles: ["owner", "school_admin", "teacher", "reviewer"],
     status: "active",
     tenantId,
@@ -289,9 +299,9 @@ function buildExpiredPolicyExceptionSnapshotPayload(payload) {
     userName: "Aylin Demir"
   };
   const expiredPolicyExceptionApproval = {
-    createdAt: "2026-06-18T08:00:00.000Z",
+    createdAt: relativeIso(-4 * 60 * 60 * 1000),
     deviceName: policyExceptionSession.deviceName,
-    exceptionExpiresAt: "2026-06-18T09:30:00.000Z",
+    exceptionExpiresAt: relativeIso(-30 * 60 * 1000),
     exceptionTtlHours: 8,
     id: "session_policy_exception_expired_e2e",
     ipAddress: policyExceptionSession.ipAddress,
@@ -302,8 +312,8 @@ function buildExpiredPolicyExceptionSnapshotPayload(payload) {
       "Revoke or re-attest this session; the approved device exception has expired.",
     requestedById: actorId,
     requestedByName: "Aylin Demir",
-    reviewDueAt: "2026-06-18T12:00:00.000Z",
-    reviewedAt: "2026-06-18T08:30:00.000Z",
+    reviewDueAt: relativeIso(60 * 60 * 1000),
+    reviewedAt: relativeIso(-3 * 60 * 60 * 1000),
     reviewedById: actorId,
     reviewedByName: "Aylin Demir",
     reviewerNote: "Expired mobile recovery exception for E2E.",
@@ -406,21 +416,16 @@ async function runProductionSsoHandoffScreen(browser, origin) {
     if (route.request().method() === "OPTIONS") {
       await route.fulfill({
         status: 204,
-        headers: {
-          "access-control-allow-headers": "*",
-          "access-control-allow-methods": "GET,POST,PATCH,PUT,DELETE,OPTIONS",
-          "access-control-allow-origin": "*"
-        }
+        headers: e2eJsonHeaders(route)
       });
       return;
     }
 
     await route.fulfill({
       status: 401,
-      headers: {
-        "access-control-allow-origin": "*",
-        "content-type": "application/json"
-      },
+      headers: e2eJsonHeaders(route, {
+        "x-digentra-request-id": "req_sso_handoff"
+      }),
       body: JSON.stringify({
         success: false,
         error: "Staff SSO provider requires sign-in before continuing.",
@@ -492,21 +497,16 @@ async function runMobileExpiredSessionRecoveryHandoff(browser, origin) {
     if (route.request().method() === "OPTIONS") {
       await route.fulfill({
         status: 204,
-        headers: {
-          "access-control-allow-headers": "*",
-          "access-control-allow-methods": "GET,POST,PATCH,PUT,DELETE,OPTIONS",
-          "access-control-allow-origin": "*"
-        }
+        headers: e2eJsonHeaders(route)
       });
       return;
     }
 
     await route.fulfill({
       status: 401,
-      headers: {
-        "access-control-allow-origin": "*",
-        "content-type": "application/json"
-      },
+      headers: e2eJsonHeaders(route, {
+        "x-digentra-request-id": "req_mobile_expired_session"
+      }),
       body: JSON.stringify({
         success: false,
         error: "Enterprise session is not active.",
@@ -650,8 +650,9 @@ async function runProductionSsoCallbackAndTenantPersistence(browser, origin, api
         telemetry.responses,
         (response) =>
           response.status === 401 &&
-          response.path !== "/api/enterprise/auth/demo-session" &&
-          response.path !== "/api/enterprise/snapshot"
+          (response.path === "/api/enterprise/auth/demo-session" ||
+            response.path === "/api/enterprise/audit-log" ||
+            response.path === "/api/enterprise/snapshot")
       ),
       responses: telemetry.responses,
       screenshotPath,
@@ -807,7 +808,7 @@ async function runPolicyExceptionExpiryReviewHandoff(browser, origin) {
 
     const upstream = await route.fetch();
     const status = upstream.status();
-    const headers = e2eJsonHeaders(upstream.headers());
+    const headers = e2eJsonHeaders(route, upstream.headers());
     const body = await upstream.text();
 
     if (status < 200 || status >= 300) {
@@ -1079,15 +1080,15 @@ async function runTimeoutPolicyTuning(browser, origin) {
     await timeoutPolicyButton.waitFor({ state: "visible", timeout: 15_000 });
     await timeoutPolicyButton.scrollIntoViewIfNeeded();
 
-    const responsePromise = page.waitForResponse(
-      (response) =>
-        response.url().includes("/api/enterprise/launch-operations-policy") &&
-        response.request().method() === "PATCH" &&
-        response.status() === 200,
-      { timeout: 20_000 }
-    );
     await timeoutPolicyButton.click();
-    await responsePromise;
+    await waitForResponseMatch(
+      telemetry.responses,
+      (response) =>
+        response.path === "/api/enterprise/launch-operations-policy" &&
+        response.method === "PATCH" &&
+        response.status === 200,
+      "tenant-scoped launch timeout policy tuning"
+    );
     const bodyText = await waitForBodyText(page, [
       "Launch timeout policy was tightened to 6 hours with notifications.",
       "Due soon",

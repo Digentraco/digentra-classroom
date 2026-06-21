@@ -8760,6 +8760,7 @@ async function main() {
   const webUiReadModelSmokeRun = runPackageScript("test:e2e:enterprise-ui");
   const webUiCrossWorkflowRun = runPackageScript("test:e2e:enterprise-ui-cross-workflow");
   const webUiRoleJourneyRun = runPackageScript("test:e2e:enterprise-role-journey");
+  const webUiSessionTenantOperationRun = runPackageScript("test:e2e:enterprise-session-tenant-operation");
   const ssoSessionTransactionBehaviorRun = runVitestNamedBehaviorTest(
     "server/enterprise/enterpriseRepositoryIdentityAccess.test.ts",
     "writes production SSO sessions through PostgreSQL identity authority without JSON mutation"
@@ -9135,6 +9136,18 @@ async function main() {
     {
       ...webUiRoleJourneyRun,
       requiredScript: "test:e2e:enterprise-role-journey"
+    }
+  );
+  pushResult(
+    results,
+    "database-completion-web-ui-session-tenant-operation-e2e",
+    "Database completion contract executes the web UI session and tenant operation E2E across SSO handoff, tenant switching, access review, and timeout policy paths",
+    webUiSessionTenantOperationRun.exitCode === 0 &&
+      !webUiSessionTenantOperationRun.signal &&
+      !webUiSessionTenantOperationRun.error,
+    {
+      ...webUiSessionTenantOperationRun,
+      requiredScript: "test:e2e:enterprise-session-tenant-operation"
     }
   );
   pushResult(
