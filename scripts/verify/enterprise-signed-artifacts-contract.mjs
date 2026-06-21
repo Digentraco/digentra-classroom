@@ -551,6 +551,24 @@ function certificateHasExactString(certificate, expected) {
   return collectStringValues(certificate).some((value) => value === expected);
 }
 
+function verificationCheckPassed(check) {
+  return Object.values(check).every(Boolean);
+}
+
+function verificationEvidenceSplitAcrossEntries(checks) {
+  return (
+    checks.every((check) => !verificationCheckPassed(check)) &&
+    checks.some((check) => check.certificatePresent) &&
+    checks.some((check) => check.certificateRepositoryMatches) &&
+    checks.some((check) => check.certificateWorkflowMatches) &&
+    checks.some((check) => check.predicateMatches) &&
+    checks.some((check) => check.subjectDigestMatches) &&
+    checks.some((check) => check.subjectIdentityMatches) &&
+    checks.some((check) => check.subjectNameMatches) &&
+    checks.some((check) => check.timestampPresent)
+  );
+}
+
 function validateAttestationVerificationResultPayload(payload, artifact, manifest, attestation) {
   const entries = Array.isArray(payload) ? payload : [payload];
   const violations = [];
@@ -587,7 +605,7 @@ function validateAttestationVerificationResultPayload(payload, artifact, manifes
     return ["signed_artifact_attestation_verification_result_invalid"];
   }
 
-  if (checks.some((check) => Object.values(check).every(Boolean))) {
+  if (checks.some((check) => verificationCheckPassed(check))) {
     return [];
   }
 
@@ -625,6 +643,10 @@ function validateAttestationVerificationResultPayload(payload, artifact, manifes
 
   if (!checks.some((check) => check.timestampPresent)) {
     violations.push("signed_artifact_attestation_verification_timestamp_required");
+  }
+
+  if (verificationEvidenceSplitAcrossEntries(checks)) {
+    violations.push("signed_artifact_attestation_verification_entry_mismatch");
   }
 
   return violations;

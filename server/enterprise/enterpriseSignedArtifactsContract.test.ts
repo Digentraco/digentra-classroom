@@ -413,6 +413,38 @@ describe("enterprise signed deployment artifact contract", () => {
     );
   });
 
+  it("rejects verifier output that stitches subject identity and certificate trust across entries", async () => {
+    const rootDir = await mkdtemp(path.join(tmpdir(), "digentra-signed-artifacts-"));
+    tempRoots.push(rootDir);
+    const manifest = validSignedArtifactEvidence();
+    await writeLocalSignedArtifactFixture(rootDir, manifest);
+    const artifact = manifest.artifacts[0];
+    const trustedSubjectEntry = JSON.parse(verificationResultForArtifact(manifest, artifact));
+    const certificate = trustedSubjectEntry[0].verificationResult.signature.certificate;
+    const trustedCertificateEntry = JSON.parse(
+      verificationResultForArtifact(manifest, artifact, sha256("0"))
+    );
+
+    certificate.sourceRepository = "evil/digentra-classroom";
+    certificate.subjectAlternativeName = "github.com/evil/classroom/.github/workflows/release.yml";
+
+    await writeFixtureFile(
+      rootDir,
+      artifact.attestation.verificationResultPath,
+      JSON.stringify([...trustedSubjectEntry, ...trustedCertificateEntry], null, 2)
+    );
+
+    const validation = await validateSignedArtifactEvidenceManifestWithLocalIntegrity(
+      manifest,
+      { now, rootDir }
+    );
+
+    expect(validation.valid).toBe(false);
+    expect(validation.violations).toContain(
+      "signed_artifact_attestation_verification_entry_mismatch"
+    );
+  });
+
   it("rejects artifacts whose URI target does not match the declared artifact kind", () => {
     const invalid = validSignedArtifactEvidence();
     const cloudflare = invalid.artifacts.find((artifact) => artifact.kind === "cloudflare_worker");
