@@ -56,8 +56,11 @@ const job: IdentityProviderDirectorySyncJob = {
   lastRunAt: now,
   lastRunStatus: "completed",
   deprovisionMissingUsers: false,
-  webhookEnabled: false,
-  webhookSecretConfigured: false,
+  webhookEnabled: true,
+  webhookSecretConfigured: true,
+  webhookSecret: "raw-job-webhook-secret",
+  webhookSecretHash: "sha256:raw-job-webhook-secret",
+  webhookSecretPreview: "raw-...cret",
   sampleUsers: [
     {
       externalId: "teacher_1",
@@ -120,7 +123,15 @@ describe("enterprise IdP directory response normalizers", () => {
       responseStatus: 200
     });
 
-    expect(result.job).toBe(job);
+    expect(result.job).toMatchObject({
+      id: job.id,
+      webhookEnabled: true,
+      webhookSecretConfigured: true
+    });
+    expect(result.job).not.toHaveProperty("webhookSecret");
+    expect(result.job).not.toHaveProperty("webhookSecretHash");
+    expect(result.job).not.toHaveProperty("webhookSecretPreview");
+    expect(JSON.stringify(result.job)).not.toContain("raw-job-webhook-secret");
     expect(result.event).toBe(event);
     expect(result.syncRun.id).toBe(syncRun.id);
   });
@@ -140,7 +151,15 @@ describe("enterprise IdP directory response normalizers", () => {
 
     expect(result.event.id).toBe(event.id);
     expect(result.syncRun).toBe(syncRun);
-    expect(result.job).toBe(job);
+    expect(result.job).toMatchObject({
+      id: job.id,
+      webhookEnabled: true,
+      webhookSecretConfigured: true
+    });
+    expect(result.job).not.toHaveProperty("webhookSecret");
+    expect(result.job).not.toHaveProperty("webhookSecretHash");
+    expect(result.job).not.toHaveProperty("webhookSecretPreview");
+    expect(JSON.stringify(result.job)).not.toContain("raw-job-webhook-secret");
   });
 
   it("uses remote error messages when the response fails", () => {

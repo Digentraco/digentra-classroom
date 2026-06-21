@@ -1,7 +1,11 @@
 import { EnterpriseApiError } from "./enterpriseApiErrors";
-import { withEnterpriseSnapshotDefaults } from "./enterpriseLocalSnapshotDefaults";
+import {
+  sanitizeIdentityProviderDirectorySyncJobForClientState,
+  withEnterpriseSnapshotDefaults
+} from "./enterpriseLocalSnapshotDefaults";
 import type {
   EnterpriseSnapshot,
+  IdentityProviderDirectorySyncJob,
   IdentityProviderDirectoryEventRetryResult,
   IdentityProviderDirectorySyncJobRunResult,
   IdentityProviderDirectorySyncResult,
@@ -51,6 +55,12 @@ function assertIdpDirectoryPayload(
   return payload;
 }
 
+function safeDirectorySyncJob(value: unknown): IdentityProviderDirectorySyncJob | undefined {
+  return value
+    ? sanitizeIdentityProviderDirectorySyncJobForClientState(value as IdentityProviderDirectorySyncJob)
+    : undefined;
+}
+
 export function normalizeIdentityProviderDirectorySyncPayload(
   input: NormalizeIdentityProviderDirectoryPayloadInput
 ): IdentityProviderDirectorySyncResult {
@@ -78,7 +88,7 @@ export function normalizeIdentityProviderDirectorySyncJobRunPayload(
   return {
     snapshot: withEnterpriseSnapshotDefaults(payload.snapshot as EnterpriseSnapshot),
     syncRun: payload.syncRun as IdentityProviderDirectorySyncRun,
-    job: payload.job as IdentityProviderDirectorySyncJobRunResult["job"],
+    job: safeDirectorySyncJob(payload.job) as IdentityProviderDirectorySyncJobRunResult["job"],
     event: payload.event as IdentityProviderDirectorySyncJobRunResult["event"]
   };
 }
@@ -96,6 +106,6 @@ export function normalizeIdentityProviderDirectoryEventRetryPayload(
     snapshot: withEnterpriseSnapshotDefaults(payload.snapshot as EnterpriseSnapshot),
     event: payload.event as IdentityProviderDirectoryEventRetryResult["event"],
     syncRun: payload.syncRun as IdentityProviderDirectoryEventRetryResult["syncRun"],
-    job: payload.job as IdentityProviderDirectoryEventRetryResult["job"]
+    job: safeDirectorySyncJob(payload.job) as IdentityProviderDirectoryEventRetryResult["job"]
   };
 }

@@ -31,6 +31,19 @@ export function localMasteryBandFromScore(score: number | undefined, maxScore: n
   return localMasteryBandForRate((score ?? 0) / (maxScore ?? 1), 1);
 }
 
+export function sanitizeIdentityProviderDirectorySyncJobForClientState(
+  job: EnterpriseSnapshot["idpDirectorySyncJobs"][number]
+): EnterpriseSnapshot["idpDirectorySyncJobs"][number] {
+  const {
+    webhookSecret: _webhookSecret,
+    webhookSecretHash: _webhookSecretHash,
+    webhookSecretPreview: _webhookSecretPreview,
+    ...safeJob
+  } = job;
+
+  return safeJob;
+}
+
 export function normalizeLocalCurriculumStandards(
   standards: EnterpriseSnapshot["curriculumStandards"] | undefined,
   tenantId = enterpriseSnapshot.tenant.id
@@ -555,7 +568,9 @@ export function withEnterpriseSnapshotDefaults(snapshot: EnterpriseSnapshot): En
     accessibilityArtifacts: normalizeLocalEnterpriseAccessibilityArtifacts(raw.accessibilityArtifacts),
     accessReviews: raw.accessReviews ?? enterpriseSnapshot.accessReviews,
     ssoClaimMappings: raw.ssoClaimMappings ?? enterpriseSnapshot.ssoClaimMappings,
-    idpDirectorySyncJobs: raw.idpDirectorySyncJobs ?? enterpriseSnapshot.idpDirectorySyncJobs,
+    idpDirectorySyncJobs: (raw.idpDirectorySyncJobs ?? enterpriseSnapshot.idpDirectorySyncJobs).map(
+      sanitizeIdentityProviderDirectorySyncJobForClientState
+    ),
     idpDirectoryEventQueue: raw.idpDirectoryEventQueue ?? enterpriseSnapshot.idpDirectoryEventQueue,
     idpDirectorySyncRuns: raw.idpDirectorySyncRuns ?? enterpriseSnapshot.idpDirectorySyncRuns,
     launchWorkOrders: (raw.launchWorkOrders ?? enterpriseSnapshot.launchWorkOrders).map((workOrder) => ({

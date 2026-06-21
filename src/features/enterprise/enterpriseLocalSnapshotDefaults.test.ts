@@ -120,4 +120,43 @@ describe("enterprise local snapshot defaults", () => {
       "2026-06-15T00:00:00.000Z"
     );
   });
+
+  it("strips IdP webhook secret material before snapshots enter client state", () => {
+    const snapshot = cloneEnterpriseSnapshot();
+    snapshot.idpDirectorySyncJobs = [
+      {
+        id: "idp_job_secret",
+        tenantId: snapshot.tenant.id,
+        providerName: "Okta",
+        adapter: "okta_scim",
+        enabled: true,
+        frequency: "daily",
+        mode: "apply",
+        status: "scheduled",
+        deprovisionMissingUsers: true,
+        webhookEnabled: true,
+        webhookSecretConfigured: true,
+        webhookSecret: "raw-local-webhook-secret",
+        webhookSecretHash: "sha256:raw-local-webhook-secret",
+        webhookSecretPreview: "raw-...cret",
+        sampleUsers: [],
+        updatedAt: "2026-06-18T00:00:00.000Z"
+      }
+    ];
+
+    const normalized = withEnterpriseSnapshotDefaults(snapshot);
+    const job = normalized.idpDirectorySyncJobs[0];
+    const serialized = JSON.stringify(normalized.idpDirectorySyncJobs);
+
+    expect(job).toMatchObject({
+      id: "idp_job_secret",
+      webhookEnabled: true,
+      webhookSecretConfigured: true
+    });
+    expect(job).not.toHaveProperty("webhookSecret");
+    expect(job).not.toHaveProperty("webhookSecretHash");
+    expect(job).not.toHaveProperty("webhookSecretPreview");
+    expect(serialized).not.toContain("raw-local-webhook-secret");
+    expect(serialized).not.toContain("raw-...cret");
+  });
 });

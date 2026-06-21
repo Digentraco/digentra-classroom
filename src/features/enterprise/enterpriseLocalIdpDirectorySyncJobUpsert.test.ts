@@ -1,10 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { EnterpriseApiError } from "./enterpriseApiErrors";
-import {
-  localWebhookSecretHash,
-  localWebhookSecretPreview,
-  runLocalIdentityProviderDirectorySyncJobUpsert
-} from "./enterpriseLocalIdpDirectorySyncJobUpsert";
+import { runLocalIdentityProviderDirectorySyncJobUpsert } from "./enterpriseLocalIdpDirectorySyncJobUpsert";
 import { enterpriseSnapshot } from "./mockEnterpriseData";
 import {
   AuditLogEntry,
@@ -77,7 +73,7 @@ function directoryJob(
 }
 
 describe("enterprise local IdP directory sync job upsert", () => {
-  it("creates enabled webhook jobs with hashed secret evidence and schedule metadata", () => {
+  it("creates enabled webhook jobs without putting secret hashes or previews in local state", () => {
     const result = runLocalIdentityProviderDirectorySyncJobUpsert({
       input: {
         providerName: "Google Workspace",
@@ -118,11 +114,13 @@ describe("enterprise local IdP directory sync job upsert", () => {
       deprovisionMissingUsers: true,
       webhookEnabled: true,
       webhookSecretConfigured: true,
-      webhookSecretHash: localWebhookSecretHash("super-secret-2026"),
-      webhookSecretPreview: localWebhookSecretPreview("super-secret-2026"),
       updatedAt: now
     });
+    expect(result.job).not.toHaveProperty("webhookSecret");
+    expect(result.job).not.toHaveProperty("webhookSecretHash");
+    expect(result.job).not.toHaveProperty("webhookSecretPreview");
     expect(result.snapshot.idpDirectorySyncJobs[0]).toEqual(result.job);
+    expect(JSON.stringify(result.snapshot)).not.toContain("super-secret-2026");
     expect(result.auditLog[0]).toMatchObject({
       action: "idp.directory_sync.scheduled",
       entityType: "idp_directory_sync_job",
@@ -169,10 +167,10 @@ describe("enterprise local IdP directory sync job upsert", () => {
       lastRunAt: "2026-06-16T06:00:00.000Z",
       lastRunStatus: "completed",
       webhookSecretConfigured: true,
-      webhookSecretHash: "existing_hash",
-      webhookSecretPreview: "exis...cret",
       updatedAt: now
     });
+    expect(result.job).not.toHaveProperty("webhookSecretHash");
+    expect(result.job).not.toHaveProperty("webhookSecretPreview");
   });
 
   it("rejects missing jobs and webhook-enabled jobs without a configured signing secret", () => {

@@ -30,21 +30,6 @@ export interface RunLocalIdentityProviderDirectorySyncJobUpsertResult {
   job: IdentityProviderDirectorySyncJob;
 }
 
-export function localWebhookSecretPreview(secret: string): string {
-  const trimmed = secret.trim();
-  return trimmed.length <= 8 ? "*".repeat(Math.max(trimmed.length, 4)) : `${trimmed.slice(0, 4)}...${trimmed.slice(-4)}`;
-}
-
-export function localWebhookSecretHash(secret: string): string {
-  let hash = 0;
-
-  for (let index = 0; index < secret.length; index += 1) {
-    hash = (hash * 31 + secret.charCodeAt(index)) >>> 0;
-  }
-
-  return hash.toString(16).padStart(8, "0");
-}
-
 export function runLocalIdentityProviderDirectorySyncJobUpsert({
   input,
   snapshot,
@@ -85,8 +70,6 @@ export function runLocalIdentityProviderDirectorySyncJobUpsert({
     deprovisionMissingUsers: Boolean(input.deprovisionMissingUsers),
     webhookEnabled: Boolean(input.webhookEnabled),
     webhookSecretConfigured: Boolean(input.webhookEnabled && (webhookSecret || existingJob?.webhookSecretConfigured)),
-    webhookSecretHash: webhookSecret ? localWebhookSecretHash(webhookSecret) : existingJob?.webhookSecretHash,
-    webhookSecretPreview: webhookSecret ? localWebhookSecretPreview(webhookSecret) : existingJob?.webhookSecretPreview,
     sampleUsers: input.sampleUsers,
     updatedAt: now
   };

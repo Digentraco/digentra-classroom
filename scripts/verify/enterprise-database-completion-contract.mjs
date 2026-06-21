@@ -55,6 +55,13 @@ const apiBoundaryBehaviorTestFiles = [
 const frontendCredentialRedactionBehaviorTestFiles = [
   "src/features/enterprise/enterpriseApiAiJobs.test.ts"
 ];
+const frontendIdpWebhookSecretRedactionBehaviorTestFiles = [
+  "src/features/enterprise/enterpriseLocalIdpDirectorySyncJobUpsert.test.ts",
+  "src/features/enterprise/enterpriseLocalSnapshotDefaults.test.ts",
+  "src/features/enterprise/enterpriseIdpDirectoryResponses.test.ts",
+  "src/features/enterprise/enterpriseLocalIdpDirectorySyncJobs.test.ts",
+  "src/features/enterprise/enterpriseLocalIdpDirectoryEventRetry.test.ts"
+];
 const routeSecretRedactionBehaviorTestFiles = [
   "server/enterprise/enterpriseSnapshotScope.test.ts",
   "server/api/enterpriseAiRoutes.test.ts",
@@ -8700,6 +8707,9 @@ async function main() {
   const apiBoundaryBehaviorTestRun = runVitestBehaviorTests(apiBoundaryBehaviorTestFiles);
   const frontendCredentialRedactionBehaviorTestRun =
     runVitestBehaviorTests(frontendCredentialRedactionBehaviorTestFiles);
+  const frontendIdpWebhookSecretRedactionBehaviorTestRun = runVitestBehaviorTests(
+    frontendIdpWebhookSecretRedactionBehaviorTestFiles
+  );
   const routeSecretRedactionBehaviorTestRun =
     runVitestBehaviorTests(routeSecretRedactionBehaviorTestFiles);
   const databaseOperationsEvidenceBehaviorTestRun = runVitestBehaviorTests(
@@ -8969,6 +8979,21 @@ async function main() {
     {
       ...frontendCredentialRedactionBehaviorTestRun,
       requiredTestFiles: frontendCredentialRedactionBehaviorTestFiles
+    }
+  );
+  pushResult(
+    results,
+    "database-completion-frontend-idp-webhook-secret-redaction-behavior-tests",
+    "Database completion contract executes frontend and mobile IdP webhook secret redaction behavior tests",
+    frontendIdpWebhookSecretRedactionBehaviorTestRun.exitCode === 0 &&
+      !frontendIdpWebhookSecretRedactionBehaviorTestRun.signal &&
+      !frontendIdpWebhookSecretRedactionBehaviorTestRun.error &&
+      frontendIdpWebhookSecretRedactionBehaviorTestFiles.every((testFile) =>
+        frontendIdpWebhookSecretRedactionBehaviorTestRun.testFiles.includes(testFile)
+      ),
+    {
+      ...frontendIdpWebhookSecretRedactionBehaviorTestRun,
+      requiredTestFiles: frontendIdpWebhookSecretRedactionBehaviorTestFiles
     }
   );
   pushResult(
