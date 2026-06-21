@@ -8796,6 +8796,9 @@ async function main() {
   const webUiSessionTenantOperationRun = runPackageScript("test:e2e:enterprise-session-tenant-operation");
   const webUiPostgresReadModelSmokeRun = runPackageScriptWithLocalPostgresEnv("test:e2e:enterprise-ui:postgres");
   const enterpriseRouteAuthCoverageRun = runPackageScript("verify:enterprise-route-auth");
+  const enterpriseWebSessionCookieRun = runPackageScript("verify:enterprise-web-session-cookie");
+  const enterpriseHttpSecurityHeadersRun = runPackageScript("verify:enterprise-http-security-headers");
+  const enterpriseObservabilityPrivacyRun = runPackageScript("verify:enterprise-observability-privacy");
   const ssoSessionTransactionBehaviorRun = runVitestNamedBehaviorTest(
     "server/enterprise/enterpriseRepositoryIdentityAccess.test.ts",
     "writes production SSO sessions through PostgreSQL identity authority without JSON mutation"
@@ -9207,6 +9210,42 @@ async function main() {
     {
       ...enterpriseRouteAuthCoverageRun,
       requiredScript: "verify:enterprise-route-auth"
+    }
+  );
+  pushResult(
+    results,
+    "database-completion-enterprise-web-session-cookie",
+    "Database completion contract executes the enterprise web session cookie verifier for host-only HttpOnly, Secure, and SameSite runtime session boundaries",
+    enterpriseWebSessionCookieRun.exitCode === 0 &&
+      !enterpriseWebSessionCookieRun.signal &&
+      !enterpriseWebSessionCookieRun.error,
+    {
+      ...enterpriseWebSessionCookieRun,
+      requiredScript: "verify:enterprise-web-session-cookie"
+    }
+  );
+  pushResult(
+    results,
+    "database-completion-enterprise-http-security-headers",
+    "Database completion contract executes the enterprise HTTP security headers verifier for API and Cloudflare edge response policy",
+    enterpriseHttpSecurityHeadersRun.exitCode === 0 &&
+      !enterpriseHttpSecurityHeadersRun.signal &&
+      !enterpriseHttpSecurityHeadersRun.error,
+    {
+      ...enterpriseHttpSecurityHeadersRun,
+      requiredScript: "verify:enterprise-http-security-headers"
+    }
+  );
+  pushResult(
+    results,
+    "database-completion-enterprise-observability-privacy",
+    "Database completion contract executes the enterprise observability privacy verifier for tenant-safe and user-safe HTTP telemetry",
+    enterpriseObservabilityPrivacyRun.exitCode === 0 &&
+      !enterpriseObservabilityPrivacyRun.signal &&
+      !enterpriseObservabilityPrivacyRun.error,
+    {
+      ...enterpriseObservabilityPrivacyRun,
+      requiredScript: "verify:enterprise-observability-privacy"
     }
   );
   pushResult(

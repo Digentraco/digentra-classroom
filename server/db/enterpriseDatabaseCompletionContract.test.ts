@@ -74,4 +74,21 @@ describe("enterprise database completion contract", () => {
     expect(source).toContain("enterpriseRouteAuthCoverageRun.exitCode === 0");
     expect(source).toContain("\"verify:enterprise-route-auth\"");
   });
+
+  it("runs web transport and observability privacy verifiers as executable completion evidence", () => {
+    const source = readFileSync(
+      new URL("../../scripts/verify/enterprise-database-completion-contract.mjs", import.meta.url),
+      "utf8"
+    );
+
+    expect(source).toContain("runPackageScript(\"verify:enterprise-web-session-cookie\")");
+    expect(source).toContain("runPackageScript(\"verify:enterprise-http-security-headers\")");
+    expect(source).toContain("runPackageScript(\"verify:enterprise-observability-privacy\")");
+    expect(source).toContain("\"database-completion-enterprise-web-session-cookie\"");
+    expect(source).toContain("\"database-completion-enterprise-http-security-headers\"");
+    expect(source).toContain("\"database-completion-enterprise-observability-privacy\"");
+    expect(source).toContain("enterpriseWebSessionCookieRun.exitCode === 0");
+    expect(source).toContain("enterpriseHttpSecurityHeadersRun.exitCode === 0");
+    expect(source).toContain("enterpriseObservabilityPrivacyRun.exitCode === 0");
+  });
 });
