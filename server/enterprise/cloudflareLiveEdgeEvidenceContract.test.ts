@@ -174,6 +174,19 @@ describe("Cloudflare live edge evidence contract", () => {
     );
   });
 
+  it("rejects live edge observations outside the declared production route pattern", () => {
+    const invalid = JSON.parse(JSON.stringify(validCloudflareLiveEdgeEvidence()));
+    invalid.environment.routePattern = "https://api.digentra.example/enterprise/*";
+    invalid.edgeResponse.url = "https://api.digentra.example/healthz";
+
+    const validation = validateCloudflareLiveEdgeEvidenceManifest(invalid, { now });
+
+    expect(validation.valid).toBe(false);
+    expect(validation.violations).toContain(
+      "cloudflare_live_edge_response_route_pattern_mismatch"
+    );
+  });
+
   it("keeps the static live edge production contract wired", async () => {
     const analysis = await analyzeCloudflareLiveEdgeEvidenceStaticContract();
 

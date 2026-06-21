@@ -243,6 +243,21 @@ function edgeResponseUrlMatchesHost(url, routeHost) {
   return Boolean(parsed && isDnsName(routeHost) && parsed.hostname === routeHost.trim().toLowerCase());
 }
 
+function routePatternCoversUrl(routePattern, url) {
+  const route = parseHttpsUrl(routePattern);
+  const response = parseHttpsUrl(url);
+
+  if (!route || !response || route.hostname !== response.hostname) {
+    return false;
+  }
+
+  if (route.pathname.endsWith("*")) {
+    return response.pathname.startsWith(route.pathname.slice(0, -1));
+  }
+
+  return response.pathname === route.pathname;
+}
+
 function isEvidencePath(value) {
   if (!nonEmptyString(value)) {
     return false;
@@ -428,6 +443,13 @@ export function validateCloudflareLiveEdgeEvidenceManifest(manifest, options = {
     !edgeResponseUrlMatchesHost(edgeResponse.url, environment.routeHost)
   ) {
     violations.push("cloudflare_live_edge_response_target_mismatch");
+  }
+  if (
+    isRecord(edgeResponse) &&
+    isRecord(environment) &&
+    !routePatternCoversUrl(environment.routePattern, edgeResponse.url)
+  ) {
+    violations.push("cloudflare_live_edge_response_route_pattern_mismatch");
   }
 
   const worker = manifest?.worker;
