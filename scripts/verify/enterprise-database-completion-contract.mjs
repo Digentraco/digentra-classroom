@@ -8796,6 +8796,7 @@ async function main() {
   const webUiRoleJourneyRun = runPackageScript("test:e2e:enterprise-role-journey");
   const webUiSessionTenantOperationRun = runPackageScript("test:e2e:enterprise-session-tenant-operation");
   const webUiPostgresReadModelSmokeRun = runPackageScriptWithLocalPostgresEnv("test:e2e:enterprise-ui:postgres");
+  const enterpriseCrossWorkflowUiRun = runPackageScript("verify:enterprise-cross-workflow-ui");
   const enterpriseAccessControlUiRun = runPackageScript("verify:enterprise-access-control-ui");
   const enterpriseRosterManagementUiRun = runPackageScript("verify:enterprise-roster-management-ui");
   const enterpriseAssignmentManagementUiRun = runPackageScript("verify:enterprise-assignment-management-ui");
@@ -9214,6 +9215,18 @@ async function main() {
     {
       ...webUiPostgresReadModelSmokeRun,
       requiredScript: "test:e2e:enterprise-ui:postgres"
+    }
+  );
+  pushResult(
+    results,
+    "database-completion-enterprise-cross-workflow-ui",
+    "Database completion contract executes the Cross-workflow UI verifier for responsive, keyboard, and network recovery sweep evidence",
+    enterpriseCrossWorkflowUiRun.exitCode === 0 &&
+      !enterpriseCrossWorkflowUiRun.signal &&
+      !enterpriseCrossWorkflowUiRun.error,
+    {
+      ...enterpriseCrossWorkflowUiRun,
+      requiredScript: "verify:enterprise-cross-workflow-ui"
     }
   );
   pushResult(

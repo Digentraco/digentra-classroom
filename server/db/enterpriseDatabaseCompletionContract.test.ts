@@ -297,6 +297,30 @@ describe("enterprise database completion contract", () => {
     expect(source).toContain("\"test:e2e:enterprise-ui\"");
   });
 
+  it("runs Cross-workflow UI verification as executable completion evidence", () => {
+    const source = readFileSync(
+      new URL("../../scripts/verify/enterprise-database-completion-contract.mjs", import.meta.url),
+      "utf8"
+    );
+
+    expect(source).toContain("runPackageScript(\"verify:enterprise-cross-workflow-ui\")");
+    expect(source).toContain("\"database-completion-enterprise-cross-workflow-ui\"");
+    expect(source).toContain("enterpriseCrossWorkflowUiRun.exitCode === 0");
+    expect(source).toContain("\"verify:enterprise-cross-workflow-ui\"");
+  });
+
+  it("requires the Cross-workflow UI verifier to execute the cross-workflow E2E sweep", () => {
+    const source = readFileSync(
+      new URL("../../scripts/verify/enterprise-cross-workflow-ui-contract.mjs", import.meta.url),
+      "utf8"
+    );
+
+    expect(source).toContain("runPackageScript(\"test:e2e:enterprise-ui-cross-workflow\")");
+    expect(source).toContain("\"cross-workflow-ui-sweep-e2e\"");
+    expect(source).toContain("crossWorkflowUiSweepRun.exitCode === 0");
+    expect(source).toContain("\"test:e2e:enterprise-ui-cross-workflow\"");
+  });
+
   it("runs Security Settings UI verification as executable completion evidence", () => {
     const source = readFileSync(
       new URL("../../scripts/verify/enterprise-database-completion-contract.mjs", import.meta.url),
