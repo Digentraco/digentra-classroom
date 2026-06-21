@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   enterpriseSignedArtifactsRequired,
   validateSignedArtifactEvidenceManifest,
+  validateSignedArtifactProtectedReleaseWorkflow,
   validateSignedArtifactWorkflow
 } from "../../scripts/verify/enterprise-signed-artifacts-contract.mjs";
 
@@ -211,6 +212,53 @@ jobs:
       valid: false
     });
     expect(validateSignedArtifactWorkflow("jobs: {}")).toMatchObject({
+      valid: false
+    });
+  });
+
+  it("requires protected production release jobs to validate signed artifact evidence before release claims", () => {
+    const validWorkflow = `
+jobs:
+  cloudflare-protected-deployment:
+    env:
+      ENTERPRISE_SIGNED_ARTIFACT_EVIDENCE_PATH: work/enterprise-signed-artifacts-evidence.json
+      REQUIRE_ENTERPRISE_SIGNED_ARTIFACTS: "true"
+    steps:
+      - name: Run enterprise signed artifact gate with production evidence
+        run: npm run verify:enterprise-signed-artifacts
+      - name: Run enterprise release gate
+        run: npm run verify:enterprise
+      - name: Build Cloudflare protected deployment evidence
+        run: node scripts/deploy/build-cloudflare-protected-deployment-evidence.mjs
+`;
+
+    expect(validateSignedArtifactProtectedReleaseWorkflow(validWorkflow)).toEqual({
+      missing: [],
+      orderViolations: [],
+      valid: true
+    });
+    expect(
+      validateSignedArtifactProtectedReleaseWorkflow(`
+jobs:
+  cloudflare-protected-deployment:
+    env:
+      ENTERPRISE_SIGNED_ARTIFACT_EVIDENCE_PATH: work/enterprise-signed-artifacts-evidence.json
+    steps:
+      - name: Run enterprise release gate
+        run: npm run verify:enterprise
+      - name: Build Cloudflare protected deployment evidence
+        run: node scripts/deploy/build-cloudflare-protected-deployment-evidence.mjs
+`)
+    ).toMatchObject({
+      missing: expect.arrayContaining([
+        "REQUIRE_ENTERPRISE_SIGNED_ARTIFACTS: \"true\"",
+        "Run enterprise signed artifact gate with production evidence",
+        "protected_release_signed_artifact_gate_run_command"
+      ]),
+      orderViolations: expect.arrayContaining([
+        "signed_artifact_gate_must_run_before_release_gate",
+        "signed_artifact_gate_must_run_before_cloudflare_evidence_claim"
+      ]),
       valid: false
     });
   });

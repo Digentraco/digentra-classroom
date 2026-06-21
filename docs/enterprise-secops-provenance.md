@@ -124,6 +124,15 @@ validation only for non-production local runs where no evidence path is
 configured. Production profiles must fail closed rather than shipping unsigned
 or unverifiable deployment artifacts.
 
+The protected `cloudflare-production` release path sets
+`REQUIRE_ENTERPRISE_SIGNED_ARTIFACTS=true` and
+`ENTERPRISE_SIGNED_ARTIFACT_EVIDENCE_PATH=work/enterprise-signed-artifacts-evidence.json`,
+then runs `npm run verify:enterprise-signed-artifacts` before the broader
+release gate or Cloudflare deployment evidence builder can claim a signed
+artifact. If the manifest is absent, stale, unsigned, missing a required
+artifact kind, or contains secret-like material, the protected release job stops
+before promotion evidence is generated.
+
 ## Cloudflare Protected Deployment Evidence
 
 Cloudflare production promotion must be manual, protected, and auditable.

@@ -424,6 +424,10 @@ Production deployments must satisfy `.env.production.example`:
   `ENTERPRISE_SIGNED_ARTIFACT_EVIDENCE_PATH=work/enterprise-signed-artifacts-evidence.json`
   or another reviewed `work/*.json` evidence manifest covering API, web,
   Cloudflare Worker, mobile, and database migration artifacts.
+  The protected `cloudflare-production` workflow path sets those variables and
+  runs the signed-artifact verifier before the broader release gate or
+  Cloudflare deployment evidence builder can claim production promotion
+  readiness.
 - `npm run verify:enterprise-tabletop-incident-drill` writes
   `work/enterprise-tabletop-incident-drill-report.json` and verifies the current
   quarterly tabletop drill manifest in `docs/enterprise-tabletop-incident-drill.json`

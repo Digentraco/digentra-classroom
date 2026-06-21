@@ -566,6 +566,9 @@ gate before implementation proceeds.
   real production zone once that target is fixed.
 - CI/CD and SecOps: SAST/SARIF upload, signed deployment artifact enforcement,
   and the recurring tabletop incident drill record are now production-readiness/
-  SecOps evidence gates. Remaining work is collecting real signed artifact
-  manifests from the final protected API, web, Cloudflare Worker, mobile, and
-  database migration deployment targets once those targets are fixed.
+  SecOps evidence gates. The protected production release path now explicitly
+  sets signed-artifact evidence requirements and runs that gate before release
+  or Cloudflare deployment evidence can be claimed. Remaining work is collecting
+  real signed artifact manifests from the final protected API, web, Cloudflare
+  Worker, mobile, and database migration deployment targets once those targets
+  are fixed.

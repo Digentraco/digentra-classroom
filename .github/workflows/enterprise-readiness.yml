@@ -324,6 +324,7 @@ jobs:
       CLOUDFLARE_ZONE_ID_SHA256: ${{ vars.CLOUDFLARE_ZONE_ID_SHA256 }}
       CLOUDFLARE_ZONE_NAME: ${{ vars.CLOUDFLARE_ZONE_NAME }}
       ENTERPRISE_SIGNED_ARTIFACT_EVIDENCE_PATH: work/enterprise-signed-artifacts-evidence.json
+      REQUIRE_ENTERPRISE_SIGNED_ARTIFACTS: "true"
       REQUIRE_CLOUDFLARE_PROTECTED_DEPLOYMENT_EVIDENCE: "true"
 
     steps:
@@ -338,6 +339,9 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+
+      - name: Run enterprise signed artifact gate with production evidence
+        run: npm run verify:enterprise-signed-artifacts
 
       - name: Run enterprise release gate
         run: npm run verify:enterprise

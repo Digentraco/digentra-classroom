@@ -4215,6 +4215,24 @@ context compaction.
   --reporter=dot` passed 1/1 file and 5/5 tests; `npm run
   verify:enterprise-tabletop-incident-drill` passed 2/2 checks.
 
+- 2026-06-21: Hardened signed deployment artifact enforcement on the protected
+  production release path. The `cloudflare-production` workflow job now sets
+  `REQUIRE_ENTERPRISE_SIGNED_ARTIFACTS=true`, pins
+  `ENTERPRISE_SIGNED_ARTIFACT_EVIDENCE_PATH` to
+  `work/enterprise-signed-artifacts-evidence.json`, and runs
+  `npm run verify:enterprise-signed-artifacts` before the broader release gate
+  or Cloudflare deployment evidence builder can claim promotion readiness. The
+  signed-artifacts contract now validates that protected release wiring, the
+  required evidence path/flag, and ordering, so removing the dedicated gate or
+  moving it after release/deployment evidence fails the verifier. Deployment,
+  SecOps provenance, and security baseline docs now distinguish local
+  non-production manifest skips from production fail-closed release behavior.
+  Verification: focused signed artifact contract tests passed 1/1 file and 5/5
+  tests; `npm run verify:enterprise-signed-artifacts` passed with the protected
+  release wiring check included; and `REQUIRE_ENTERPRISE_SIGNED_ARTIFACTS=true`
+  plus `npm run verify:enterprise-signed-artifacts` failed closed with exit 1
+  when no manifest path was supplied.
+
 - 2026-06-20: Added enterprise SAST/SARIF code scanning enforcement to the
   CI/CD SecOps release path. `verify:enterprise-sast-sarif` now runs the local
   ESLint binary with `@microsoft/eslint-formatter-sarif`, writes

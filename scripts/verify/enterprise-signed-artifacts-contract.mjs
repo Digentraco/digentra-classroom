@@ -35,6 +35,20 @@ const requiredWorkflowTokens = [
   "work/enterprise-signed-artifacts-report.json",
   "work/enterprise-signed-artifacts-report-attestation.json"
 ];
+const protectedReleaseJobName = "cloudflare-protected-deployment:";
+const protectedReleaseSignedArtifactGateStep =
+  "Run enterprise signed artifact gate with production evidence";
+const protectedReleaseGateStep = "Run enterprise release gate";
+const protectedReleaseEvidenceBuildStep = "Build Cloudflare protected deployment evidence";
+const requiredProtectedReleaseWorkflowTokens = [
+  protectedReleaseJobName,
+  "ENTERPRISE_SIGNED_ARTIFACT_EVIDENCE_PATH: work/enterprise-signed-artifacts-evidence.json",
+  "REQUIRE_ENTERPRISE_SIGNED_ARTIFACTS: \"true\"",
+  protectedReleaseSignedArtifactGateStep,
+  "npm run verify:enterprise-signed-artifacts",
+  protectedReleaseGateStep,
+  "npm run verify:enterprise"
+];
 const requiredSourceReports = [
   "work/enterprise-production-readiness-report.json",
   "work/enterprise-secops-provenance-report.json",
@@ -190,6 +204,55 @@ export function validateSignedArtifactWorkflow(workflow) {
   return {
     missing,
     valid: missing.length === 0
+  };
+}
+
+function stepBody(workflow, stepName) {
+  const start = workflow?.indexOf(`- name: ${stepName}`) ?? -1;
+  if (start < 0) {
+    return undefined;
+  }
+
+  const nextStep = workflow.indexOf("\n      - name:", start + 1);
+
+  return workflow.slice(start, nextStep < 0 ? undefined : nextStep);
+}
+
+export function validateSignedArtifactProtectedReleaseWorkflow(workflow) {
+  const protectedJobIndex = workflow?.indexOf(protectedReleaseJobName) ?? -1;
+  const protectedJob = protectedJobIndex >= 0 ? workflow.slice(protectedJobIndex) : "";
+  const signedArtifactGateIndex =
+    protectedJob.indexOf(`- name: ${protectedReleaseSignedArtifactGateStep}`);
+  const releaseGateIndex = protectedJob.indexOf(`- name: ${protectedReleaseGateStep}`);
+  const evidenceBuildIndex = protectedJob.indexOf(`- name: ${protectedReleaseEvidenceBuildStep}`);
+  const signedArtifactGateStepBody = stepBody(protectedJob, protectedReleaseSignedArtifactGateStep);
+  const missing = requiredProtectedReleaseWorkflowTokens.filter((token) => !protectedJob.includes(token));
+  const orderViolations = [];
+
+  if (
+    signedArtifactGateIndex < 0 ||
+    releaseGateIndex < 0 ||
+    signedArtifactGateIndex > releaseGateIndex
+  ) {
+    orderViolations.push("signed_artifact_gate_must_run_before_release_gate");
+  }
+
+  if (
+    signedArtifactGateIndex < 0 ||
+    evidenceBuildIndex < 0 ||
+    signedArtifactGateIndex > evidenceBuildIndex
+  ) {
+    orderViolations.push("signed_artifact_gate_must_run_before_cloudflare_evidence_claim");
+  }
+
+  if (!signedArtifactGateStepBody?.includes("npm run verify:enterprise-signed-artifacts")) {
+    missing.push("protected_release_signed_artifact_gate_run_command");
+  }
+
+  return {
+    missing: [...new Set(missing)],
+    orderViolations,
+    valid: missing.length === 0 && orderViolations.length === 0
   };
 }
 
@@ -443,6 +506,8 @@ async function main() {
   ]);
   const packageJson = packageContents ? JSON.parse(packageContents) : undefined;
   const workflowValidation = validateSignedArtifactWorkflow(workflow);
+  const protectedReleaseWorkflowValidation =
+    validateSignedArtifactProtectedReleaseWorkflow(workflow);
   const evidenceRequired = enterpriseSignedArtifactsRequired(process.env);
   const evidencePathValue = process.env.ENTERPRISE_SIGNED_ARTIFACT_EVIDENCE_PATH?.trim();
   const resolvedEvidencePath = evidencePathValue
@@ -519,6 +584,13 @@ async function main() {
       required: true,
       status: workflowValidation.valid ? "passed" : "failed",
       title: "CI signs release evidence with GitHub artifact attestations"
+    },
+    {
+      details: protectedReleaseWorkflowValidation,
+      name: "ci-protected-release-signed-artifact-evidence-wiring",
+      required: true,
+      status: protectedReleaseWorkflowValidation.valid ? "passed" : "failed",
+      title: "Protected production release fails closed on signed artifact evidence"
     },
     {
       details: {
