@@ -321,6 +321,30 @@ describe("enterprise database completion contract", () => {
     expect(source).toContain("\"test:e2e:enterprise-ui-cross-workflow\"");
   });
 
+  it("runs Role Journey UI verification as executable completion evidence", () => {
+    const source = readFileSync(
+      new URL("../../scripts/verify/enterprise-database-completion-contract.mjs", import.meta.url),
+      "utf8"
+    );
+
+    expect(source).toContain("runPackageScript(\"verify:enterprise-role-journey-ui\")");
+    expect(source).toContain("\"database-completion-enterprise-role-journey-ui\"");
+    expect(source).toContain("enterpriseRoleJourneyUiRun.exitCode === 0");
+    expect(source).toContain("\"verify:enterprise-role-journey-ui\"");
+  });
+
+  it("requires the Role Journey UI verifier to execute the role-journey E2E sweep", () => {
+    const source = readFileSync(
+      new URL("../../scripts/verify/enterprise-role-journey-ui-contract.mjs", import.meta.url),
+      "utf8"
+    );
+
+    expect(source).toContain("runPackageScript(\"test:e2e:enterprise-role-journey\")");
+    expect(source).toContain("\"role-journey-ui-sweep-e2e\"");
+    expect(source).toContain("roleJourneyUiSweepRun.exitCode === 0");
+    expect(source).toContain("\"test:e2e:enterprise-role-journey\"");
+  });
+
   it("runs Security Settings UI verification as executable completion evidence", () => {
     const source = readFileSync(
       new URL("../../scripts/verify/enterprise-database-completion-contract.mjs", import.meta.url),

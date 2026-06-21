@@ -8797,6 +8797,7 @@ async function main() {
   const webUiSessionTenantOperationRun = runPackageScript("test:e2e:enterprise-session-tenant-operation");
   const webUiPostgresReadModelSmokeRun = runPackageScriptWithLocalPostgresEnv("test:e2e:enterprise-ui:postgres");
   const enterpriseCrossWorkflowUiRun = runPackageScript("verify:enterprise-cross-workflow-ui");
+  const enterpriseRoleJourneyUiRun = runPackageScript("verify:enterprise-role-journey-ui");
   const enterpriseAccessControlUiRun = runPackageScript("verify:enterprise-access-control-ui");
   const enterpriseRosterManagementUiRun = runPackageScript("verify:enterprise-roster-management-ui");
   const enterpriseAssignmentManagementUiRun = runPackageScript("verify:enterprise-assignment-management-ui");
@@ -9227,6 +9228,18 @@ async function main() {
     {
       ...enterpriseCrossWorkflowUiRun,
       requiredScript: "verify:enterprise-cross-workflow-ui"
+    }
+  );
+  pushResult(
+    results,
+    "database-completion-enterprise-role-journey-ui",
+    "Database completion contract executes the Role Journey UI verifier for launch-owner, teacher, school-admin, and district-admin sweep evidence",
+    enterpriseRoleJourneyUiRun.exitCode === 0 &&
+      !enterpriseRoleJourneyUiRun.signal &&
+      !enterpriseRoleJourneyUiRun.error,
+    {
+      ...enterpriseRoleJourneyUiRun,
+      requiredScript: "verify:enterprise-role-journey-ui"
     }
   );
   pushResult(
