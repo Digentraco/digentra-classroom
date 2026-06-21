@@ -154,8 +154,34 @@ context compaction.
 | M71 | Closed | SSO validation helper boundaries could remain source-token evidence only | `enterpriseSsoValidation.test.ts` now directly pins SSO configuration, claim mapping, claims evaluation, and readiness hardening boundary validation for canonical trimming/lowercasing plus fail-closed rejection of spoofed tenant fields, unsupported providers, unsafe identifiers/control characters, invalid email domains, missing claim keys, owner role assignment, duplicate assigned roles, student role assignment without explicit student access, oversized claims payloads, raw-claims injection, and invalid readiness hardening fields before identity-provider workflow work. API route schemas now reject unsafe SSO role assignment payloads at the HTTP boundary as well as the domain helper boundary. `verify:enterprise-database-completion` runs this helper suite with `database-completion-sso-validation-helper-behavior-coverage`, so SSO validation cannot regress behind source-token checks. |
 | M72 | Closed | AI safety validation and clearance could still rely on source-token evidence and default review notes | `enterpriseAiSafetyValidation.test.ts` now directly pins AI safety hardening and generated-resource evaluation boundaries for strict object input, spoofed tenant fields, unsafe control characters, invalid generated-resource identifiers, invalid governance status, and oversized or blank review notes before AI safety work. Flagged AI safety clearance now requires an explicit nonblank review note across the backend workflow, HTTP schema, and local web/mobile fallback helper, while no-op evidence reads remain allowed when no evaluations are flagged. `verify:enterprise-database-completion` runs this helper suite and emits `database-completion-ai-safety-validation-helper-behavior-coverage`, so AI safety validation cannot regress behind source-token checks or auto-generated review evidence. |
 | M73 | Closed | Report export validation could allow one-sided evidence periods and remain source-token evidence only | `enterpriseReportValidation.test.ts` now directly pins report export boundary behavior for canonical date trimming, strict object rejection, invalid report types/formats, invalid datetimes, reversed periods, and one-sided `periodStart`/`periodEnd` payloads before evidence workflows run. `validateCreateEnterpriseReportExportInput` now requires report periods to be omitted together or supplied together, preventing non-period report exports from producing misleading `periodStart=now` plus caller-supplied historical `periodEnd` metadata. `verify:enterprise-database-completion` runs this helper suite and emits `database-completion-report-validation-helper-behavior-coverage`, so report validation cannot regress behind source-token checks. |
+| M74 | Closed | Incident updates could create no-op audit/persistence evidence and remain source-token evidence only | `enterpriseIncidentValidation.test.ts` now directly pins incident creation/update boundary behavior for canonical trimming plus fail-closed rejection of spoofed tenant fields, unsafe control characters, unsafe identifiers, no-op updates, and incomplete runbook updates before incident workflows run. Incident update validation now requires at least one real incident change and requires runbook step id/status to be supplied together across the domain helper, HTTP API schema, backend workflow, and local web/mobile fallback path. `verify:enterprise-database-completion` runs this helper suite and emits `database-completion-incident-validation-helper-behavior-coverage`, so incident validation cannot regress behind source-token checks or no-op operational evidence. |
 
 ## Work Log
+
+- 2026-06-21: Added direct incident validation helper behavior coverage for H2
+  and operational evidence integrity. Code commit `566e27e` added
+  `enterpriseIncidentValidation.test.ts` to prove canonical incident
+  create/update validation plus fail-closed rejection of spoofed tenant fields,
+  unsafe text, unsafe identifiers, no-op updates, and incomplete runbook update
+  payloads before incident work. `validateUpdateEnterpriseIncidentInput`, the
+  HTTP `updateEnterpriseIncidentSchema`, and the local web/mobile fallback
+  `runLocalEnterpriseIncidentUpdate` now require at least one real incident
+  change and require runbook step id/status to be supplied together, preventing
+  note-only/evidence-only incident updates from creating misleading
+  `incident.updated` audit or persistence evidence. The database-completion
+  contract now includes the helper suite in
+  `databaseCompletionBehaviorTestFiles`, requires the test file, and emits
+  `database-completion-incident-validation-helper-behavior-coverage`.
+  Verification: `npm exec -- vitest run
+  server/enterprise/enterpriseIncidentValidation.test.ts
+  server/enterprise/enterpriseIncidentMutation.test.ts
+  server/api/enterpriseApiSchemas.test.ts
+  src/features/enterprise/enterpriseLocalIncidentUpdates.test.ts --reporter=dot`
+  passed 4 files / 35 tests; `npm run verify:enterprise-database-completion`
+  passed 831/831 with the new incident validation helper behavior check green;
+  `npm run typecheck` passed; `npm run lint` passed; `npm audit
+  --audit-level=moderate` found 0 vulnerabilities; and `git diff --check`
+  returned no whitespace errors.
 
 - 2026-06-21: Added direct report export validation helper behavior coverage for
   H2 evidence integrity. Code commit `20ce77d` added
