@@ -152,8 +152,32 @@ context compaction.
 | M69 | Closed | Policy validation helper boundaries could remain source-token evidence only | `enterprisePolicyValidation.test.ts` now directly pins policy actor, action, context, decision, violation identifier, violation status, compliance policy rule, and policy readiness hardening boundary validation for canonical trimming plus fail-closed rejection of unauthoritative actor fields, duplicate roles, unsafe identifiers/control characters, spoofed tenant fields, invalid actions/statuses/effects/timestamps, oversized organization-unit scope batches, invalid rollback versions, and policy decision authority mismatches before policy workflow work. Policy decision actors now use a strict boundary schema instead of passthrough payloads, and `verify:enterprise-database-completion` runs this helper suite with `database-completion-policy-validation-helper-behavior-coverage`, so policy validation cannot regress behind source-token checks. |
 | M70 | Closed | Data governance validation helper boundaries could remain source-token evidence only | `enterpriseDataGovernanceValidation.test.ts` now directly pins export, retention, data-subject request creation/update, and readiness hardening boundary validation for canonical trimming plus fail-closed rejection of spoofed tenant fields, unsafe identifiers/control characters, invalid export scopes/formats, invalid retention modes, invalid DSR request/status values, resolver injection, and missing readiness terminal status before privacy workflow work. Data-governance readiness now requires an explicit `subjectRequestStatus` and no longer defaults omitted input to fulfilled across server, API, shared frontend, and local fallback paths. `verify:enterprise-database-completion` runs this helper suite with `database-completion-data-governance-validation-helper-behavior-coverage`, so data-governance validation cannot regress behind source-token checks. |
 | M71 | Closed | SSO validation helper boundaries could remain source-token evidence only | `enterpriseSsoValidation.test.ts` now directly pins SSO configuration, claim mapping, claims evaluation, and readiness hardening boundary validation for canonical trimming/lowercasing plus fail-closed rejection of spoofed tenant fields, unsupported providers, unsafe identifiers/control characters, invalid email domains, missing claim keys, owner role assignment, duplicate assigned roles, student role assignment without explicit student access, oversized claims payloads, raw-claims injection, and invalid readiness hardening fields before identity-provider workflow work. API route schemas now reject unsafe SSO role assignment payloads at the HTTP boundary as well as the domain helper boundary. `verify:enterprise-database-completion` runs this helper suite with `database-completion-sso-validation-helper-behavior-coverage`, so SSO validation cannot regress behind source-token checks. |
+| M72 | Closed | AI safety validation and clearance could still rely on source-token evidence and default review notes | `enterpriseAiSafetyValidation.test.ts` now directly pins AI safety hardening and generated-resource evaluation boundaries for strict object input, spoofed tenant fields, unsafe control characters, invalid generated-resource identifiers, invalid governance status, and oversized or blank review notes before AI safety work. Flagged AI safety clearance now requires an explicit nonblank review note across the backend workflow, HTTP schema, and local web/mobile fallback helper, while no-op evidence reads remain allowed when no evaluations are flagged. `verify:enterprise-database-completion` runs this helper suite and emits `database-completion-ai-safety-validation-helper-behavior-coverage`, so AI safety validation cannot regress behind source-token checks or auto-generated review evidence. |
 
 ## Work Log
+
+- 2026-06-21: Added direct AI safety validation helper behavior coverage for
+  H2/LLM safety readiness. Code commit `576a20f` added
+  `enterpriseAiSafetyValidation.test.ts` to prove canonical AI safety
+  hardening and generated-resource evaluation validation, plus fail-closed
+  rejection of spoofed tenant fields, unsafe control characters, blank/oversized
+  review notes, invalid generated-resource identifiers, invalid governance
+  status, and strict object extras before AI safety work. Backend AI safety
+  readiness hardening, the API schema, and the local web/mobile fallback helper
+  now require an explicit nonblank review note before flagged evaluations can be
+  cleared, while no-op evidence reads still work when nothing is flagged. The
+  database-completion contract now includes the helper suite in
+  `databaseCompletionBehaviorTestFiles`, requires the test file, and emits
+  `database-completion-ai-safety-validation-helper-behavior-coverage`.
+  Verification: `npm exec -- vitest run
+  server/enterprise/enterpriseAiSafetyValidation.test.ts
+  server/enterprise/enterpriseAiSafety.test.ts
+  src/features/enterprise/enterpriseLocalAiSafetyHardening.test.ts
+  server/api/enterpriseApiSchemas.test.ts --reporter=dot` passed 4 files / 33
+  tests; `npm run verify:enterprise-database-completion` passed 824/824 with
+  the new AI safety helper behavior check green; `npm run typecheck` passed;
+  `npm run lint` passed; `npm audit --audit-level=moderate` found 0
+  vulnerabilities; and `git diff --check` returned no whitespace errors.
 
 - 2026-06-21: Hardened the database-completion gate against source-token
   theater for the review's SSO, live-DB, signed-artifact, read-model, and
