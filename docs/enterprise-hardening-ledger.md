@@ -196,8 +196,31 @@ context compaction.
 | M113 | Closed | Integration allowlist verifier completion evidence could remain source-token only | `verify:enterprise-integration-allowlist` now executes real outbound URL allowlist, AI provider webhook preflight, signed outbox delivery, and route safe-error behavior tests before the verifier can pass. `verify:enterprise-database-completion` runs that verifier as `database-completion-enterprise-integration-allowlist`, so SSRF defenses, non-HTTPS/local/IP/credentialed URL rejection, local-dev exceptions, provider webhook preflight, outbox fetch denial, and safe route error reporting cannot regress behind source-token checks. |
 | M114 | Closed | Web session cookie verifier completion evidence could remain source-token only | `verify:enterprise-web-session-cookie` now executes real cookie helper, SSO route, Supertest HTTP header, signed-session authorization, and browser/mobile client runtime behavior tests before the verifier can pass. `verify:enterprise-database-completion` runs that verifier as `database-completion-enterprise-web-session-cookie`, so HttpOnly/Secure/SameSite cookies, Set-Cookie route wiring, signed cookie proof auth, browser credential inclusion, and no-localStorage bearer behavior cannot regress behind source-token checks. |
 | M115 | Closed | Database promotion evidence verifier behavior could remain source-token only | `verify:enterprise-database-promotion-evidence` now executes real database promotion, production-readiness eligibility, operations evidence archive, logical backup safety, and logical restore drill safety behavior tests before evaluating generated live evidence artifacts. The normal local `verify:enterprise-database-completion` gate remains local-safe while still running database operations evidence behavior tests; the live promotion command remains fail-closed when live PostgreSQL backup/restore evidence is missing. |
+| M116 | Closed | Enterprise readiness CI did not generate the full live promotion evidence packet | `.github/workflows/enterprise-readiness.yml` now runs the full scheduled/manual PostgreSQL evidence chain: live DB verification, enterprise release readiness, database completion report generation, encrypted logical backup, encrypted restore drill, database operations archive, AI operations archive, and final `verify:enterprise-database-promotion-evidence`. Completion and promotion verifier contracts pin those CI steps so daily evidence cannot regress back to partial readiness checks. |
 
 ## Work Log
+
+- 2026-06-21: Upgraded the scheduled enterprise readiness workflow from a
+  partial PostgreSQL readiness/release check to a full live database promotion
+  evidence packet generator. Code commit `7b74429` expands
+  `.github/workflows/enterprise-readiness.yml` timeout to 45 minutes and adds
+  explicit CI steps for `npm run verify:enterprise-database-completion`,
+  `npm run db:backup:encrypted`, `npm run db:restore-drill --
+  --require-encrypted-backup`, `npm run db:archive-ops-evidence`, `npm run
+  db:archive-ai-ops-evidence`, and `npm run
+  verify:enterprise-database-promotion-evidence` after live PostgreSQL
+  readiness/release gates. The database completion and database promotion
+  evidence verifier contracts now pin the workflow step names and commands, so
+  daily CI cannot silently stop producing backup, restore, archive, and final
+  promotion packet evidence. Verification: focused contract first failed because
+  CI lacked the encrypted backup evidence step; after the workflow/contract fix,
+  `npm exec -- vitest run server/db/enterpriseDatabaseCompletionContract.test.ts
+  -t "live database promotion evidence packet" --reporter=verbose` passed 1/1;
+  the full `server/db/enterpriseDatabaseCompletionContract.test.ts` suite passed
+  54/54; `npm run verify:enterprise-database-completion` passed 878/878 and
+  recorded `ci-postgres-release-gate` as passed; the workflow YAML parsed with
+  Ruby; `npm run typecheck`, `npm run lint`, `npm run audit`, and `git diff
+  --check` all passed.
 
 - 2026-06-21: Promoted database promotion evidence verification from
   source-token checks to executable backup, restore, archive, and promotion
