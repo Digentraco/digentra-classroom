@@ -8798,6 +8798,7 @@ async function main() {
   const webUiPostgresReadModelSmokeRun = runPackageScriptWithLocalPostgresEnv("test:e2e:enterprise-ui:postgres");
   const enterpriseAccessControlUiRun = runPackageScript("verify:enterprise-access-control-ui");
   const enterpriseRosterManagementUiRun = runPackageScript("verify:enterprise-roster-management-ui");
+  const enterpriseAssignmentManagementUiRun = runPackageScript("verify:enterprise-assignment-management-ui");
   const enterpriseDataGovernanceUiRun = runPackageScript("verify:enterprise-data-governance-ui");
   const enterpriseCompliancePolicyUiRun = runPackageScript("verify:enterprise-compliance-policy-ui");
   const enterpriseAdminCommandCenterUiRun = runPackageScript("verify:enterprise-admin-command-center-ui");
@@ -9234,6 +9235,18 @@ async function main() {
     {
       ...enterpriseRosterManagementUiRun,
       requiredScript: "verify:enterprise-roster-management-ui"
+    }
+  );
+  pushResult(
+    results,
+    "database-completion-enterprise-assignment-management-ui",
+    "Database completion contract executes the Assignment Management UI verifier for LMS sync, delivery recovery, accessible review actions, rubric controls, and screenshot evidence",
+    enterpriseAssignmentManagementUiRun.exitCode === 0 &&
+      !enterpriseAssignmentManagementUiRun.signal &&
+      !enterpriseAssignmentManagementUiRun.error,
+    {
+      ...enterpriseAssignmentManagementUiRun,
+      requiredScript: "verify:enterprise-assignment-management-ui"
     }
   );
   pushResult(
