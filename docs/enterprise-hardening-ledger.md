@@ -149,8 +149,38 @@ context compaction.
 | M66 | Closed | Approval validation helper boundaries could remain source-token evidence only | `enterpriseApprovalValidation.test.ts` now directly pins resource approval, template-version approval, and approval status boundary validation for canonical trimming plus fail-closed rejection of spoofed tenant fields, unsafe identifiers, unsafe reviewer notes, missing template-version fields, malformed resource timestamps, strict generated-resource object extras, invalid status transitions, and unsafe nested generated-resource input. Approval generated resources now validate `resource.input` with `resourceInputSchema` instead of accepting unknown nested payloads, and `verify:enterprise-database-completion` runs this helper suite with `database-completion-approval-validation-helper-behavior-coverage`, so approval validation cannot regress behind source-token checks. |
 | M67 | Closed | Template validation helper boundaries could remain source-token evidence only | `enterpriseTemplateValidation.test.ts` now directly pins template publication, usage, governance update, version creation, rollback, and assignment pipeline boundary validation for canonical trimming plus fail-closed rejection of spoofed tenant fields, unsafe identifiers/control characters, invalid visibility/use-context/status values, missing governance changes, empty tags, invalid review/due timestamps, oversized tags, unsafe rollback version ids, invalid LMS sync combinations, and invalid assignment booleans before template workflow work. Template governance updates now require at least one real governance change, template review/due date fields trim before datetime validation, and `verify:enterprise-database-completion` runs this helper suite with `database-completion-template-validation-helper-behavior-coverage`, so template validation cannot regress behind source-token checks. |
 | M68 | Closed | Operations validation helper boundaries could remain source-token evidence only | `enterpriseOperationsValidation.test.ts` now directly pins operations actor, curriculum standard create/update, customer success milestone, implementation checklist, roster import issue, admin notification, and risk remediation plan boundary validation for canonical trimming plus fail-closed rejection of unauthoritative actor fields, spoofed tenant fields, unsafe identifiers/control characters, invalid statuses, duplicate risk ids, non-boolean owner notifications, oversized risk batches, and unsafe risk ids before operations workflow work. Operations actors now use a strict boundary schema instead of passthrough payloads, and `verify:enterprise-database-completion` runs this helper suite with `database-completion-operations-validation-helper-behavior-coverage`, so operations validation cannot regress behind source-token checks. |
+| M69 | Closed | Policy validation helper boundaries could remain source-token evidence only | `enterprisePolicyValidation.test.ts` now directly pins policy actor, action, context, decision, violation identifier, violation status, compliance policy rule, and policy readiness hardening boundary validation for canonical trimming plus fail-closed rejection of unauthoritative actor fields, duplicate roles, unsafe identifiers/control characters, spoofed tenant fields, invalid actions/statuses/effects/timestamps, oversized organization-unit scope batches, invalid rollback versions, and policy decision authority mismatches before policy workflow work. Policy decision actors now use a strict boundary schema instead of passthrough payloads, and `verify:enterprise-database-completion` runs this helper suite with `database-completion-policy-validation-helper-behavior-coverage`, so policy validation cannot regress behind source-token checks. |
 
 ## Work Log
+
+- 2026-06-21: Added direct policy validation helper behavior coverage for H2.
+  `enterprisePolicyValidation.test.ts` now verifies canonical policy actor,
+  action, context, decision, violation identifier, violation status update,
+  compliance policy rule update, and policy readiness hardening payload
+  normalization plus fail-closed rejection of unauthoritative actor fields,
+  path-like identifiers, unsafe control characters, duplicate roles, spoofed
+  tenant fields, invalid actions, effect/allowed authority mismatches,
+  malformed policy decision timestamps, invalid violation statuses, invalid
+  compliance policy effects, invalid effective timestamps, oversized
+  organization-unit scope batches, invalid rollback versions, and unsafe
+  readiness notes before policy workflow work. The policy decision actor
+  boundary now uses a strict schema instead of passthrough payloads, so
+  role/header-like extras cannot be carried into policy decision evidence as if
+  they were authoritative. The database-completion contract now includes the
+  helper suite in `databaseCompletionBehaviorTestFiles`, requires the test file,
+  and emits `database-completion-policy-validation-helper-behavior-coverage`,
+  moving policy helper evidence from source-token presence to executable
+  behavior. Verification: `npm exec -- vitest run
+  server/enterprise/enterprisePolicyValidation.test.ts --reporter=dot` passed
+  1 file / 4 tests; `npm exec -- vitest run
+  server/enterprise/enterprisePolicyDecision.test.ts
+  server/enterprise/enterprisePolicyViolationWorkflow.test.ts
+  server/enterprise/enterpriseCompliancePolicyMutation.test.ts --reporter=dot`
+  passed 3 files / 42 tests; `npm run verify:enterprise-database-completion`
+  passed 813/813 with the new policy helper behavior check green; `npm run
+  typecheck` passed; `npm run lint` passed; `npm audit` found 0
+  vulnerabilities; and `git diff --check` returned no whitespace errors. Code
+  commit: `a02c621`.
 
 - 2026-06-21: Added direct operations validation helper behavior coverage for H2.
   `enterpriseOperationsValidation.test.ts` now verifies canonical operations
