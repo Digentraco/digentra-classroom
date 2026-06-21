@@ -6425,3 +6425,31 @@ context compaction.
   run typecheck`, `npm run lint`, `npm run audit`,
   `npm run verify:enterprise-security-baseline`, and
   `npm run verify:enterprise-continuity-ledger` passed.
+
+- 2026-06-21: Extended database-completion executable behavior proof into the
+  web session/tenant operation sweep. Commit `6ff9c61` adds
+  `database-completion-web-ui-session-tenant-operation-e2e` to `npm run
+  verify:enterprise-database-completion`, so completion now runs the SSO
+  handoff, mobile expired-session recovery, SSO callback spoof-resistance,
+  access-review handoff, policy-exception expiry review, cross-tenant denial,
+  workspace switching, timeout-policy tuning, and long-operation state/cancel
+  browser paths before the database/backend/frontend/mobile gate can pass. The
+  red run exposed real harness/runtime gaps: credentialed SSO 401 mocks used
+  wildcard CORS, fixed 2026-06-18 policy-exception dates drifted into expired
+  sessions, the Admin Command Center sent strict-API metadata (`updatedAt`) back
+  to `launch-operations-policy`, and expected auth-bootstrap 401s were counted
+  as unexpected issues. The fix now uses credentialed CORS mock headers, relative
+  policy-exception timestamps, frontend DTO allow-listing for launch policy
+  PATCHes, and explicit expected-auth-failure classification. Verification: the
+  session/tenant E2E first failed on SSO handoff CORS, policy-exception temporal
+  drift, timeout-policy 400, and expected 401 classification; after fixes `npm
+  run test:e2e:enterprise-session-tenant-operation` passed with `ok=true`, 11
+  issue-free scenarios, and tenant/session header checks clean. The completion
+  contract red test first failed on missing
+  `runPackageScript("test:e2e:enterprise-session-tenant-operation")`, then
+  passed 4/4 after the gate fix; `npm run verify:enterprise-database-completion`
+  passed 851/851 and recorded
+  `database-completion-web-ui-session-tenant-operation-e2e` with exitCode 0;
+  `npm run typecheck`, `npm run lint`, `npm run audit`,
+  `npm run verify:enterprise-security-baseline`,
+  `npm run verify:enterprise-continuity-ledger`, and `git diff --check` passed.
