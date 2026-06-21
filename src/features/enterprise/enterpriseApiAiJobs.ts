@@ -29,6 +29,112 @@ import type {
 } from "./enterpriseAiJobs";
 import type { PolicyDecision } from "./types";
 
+const aiProviderCredentialStatuses = ["active", "disabled", "rotating"] as const;
+const aiProviderCredentialTypes = ["env", "encrypted_secret", "external_vault"] as const;
+const aiProviderKeys = ["openai", "fal"] as const;
+const aiModalities = ["text", "image", "video", "audio", "multimodal", "embedding"] as const;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === "object" && !Array.isArray(value);
+}
+
+function requiredStringField(record: Record<string, unknown>, field: string): string {
+  const value = record[field];
+
+  if (typeof value !== "string" || !value.trim()) {
+    throw new EnterpriseApiError(`Enterprise AI provider credential response omitted ${field}.`);
+  }
+
+  return value.trim();
+}
+
+function optionalStringField(record: Record<string, unknown>, field: string): string | undefined {
+  const value = record[field];
+
+  return typeof value === "string" && value.trim() ? value.trim() : undefined;
+}
+
+function enumField<T extends string>(
+  record: Record<string, unknown>,
+  field: string,
+  allowedValues: readonly T[]
+): T {
+  const value = requiredStringField(record, field);
+
+  if (!allowedValues.includes(value as T)) {
+    throw new EnterpriseApiError(`Enterprise AI provider credential response used unsupported ${field}.`);
+  }
+
+  return value as T;
+}
+
+function safeCredentialSecretReference(value: string, credentialType: string): string {
+  const trimmed = value.trim();
+  const configuredReferencePattern = /^[a-z0-9_-]+:configured:[a-z0-9._-]{1,80}$/i;
+
+  if (configuredReferencePattern.test(trimmed)) {
+    return trimmed;
+  }
+
+  const scheme =
+    trimmed.match(/^([a-z0-9_-]+):\/\//i)?.[1] ??
+    trimmed.match(/^([a-z0-9_-]+):/i)?.[1] ??
+    credentialType;
+
+  return `${scheme.toLowerCase()}:configured:redacted`;
+}
+
+function safeCredentialModalities(value: unknown): EnterpriseAiJobModality[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+
+  return value.filter((item): item is EnterpriseAiJobModality =>
+    typeof item === "string" && aiModalities.includes(item as EnterpriseAiJobModality)
+  );
+}
+
+export function sanitizeEnterpriseAiProviderCredentialResponse(
+  value: unknown
+): EnterpriseAiProviderCredentialResponse {
+  if (!isRecord(value)) {
+    throw new EnterpriseApiError("Enterprise AI provider credential response was malformed.");
+  }
+
+  const credentialType = enumField(value, "credentialType", aiProviderCredentialTypes);
+
+  return {
+    id: requiredStringField(value, "id"),
+    tenantId: requiredStringField(value, "tenantId"),
+    providerKey: enumField(value, "providerKey", aiProviderKeys),
+    externalKey: optionalStringField(value, "externalKey"),
+    displayName: requiredStringField(value, "displayName"),
+    status: enumField(value, "status", aiProviderCredentialStatuses),
+    credentialType,
+    secretRef: safeCredentialSecretReference(requiredStringField(value, "secretRef"), credentialType),
+    allowedModalities: safeCredentialModalities(value.allowedModalities),
+    metadata: {},
+    rotatedFromCredentialId: optionalStringField(value, "rotatedFromCredentialId"),
+    rotationReason: optionalStringField(value, "rotationReason"),
+    rotationDueAt: optionalStringField(value, "rotationDueAt"),
+    rotatedAt: optionalStringField(value, "rotatedAt"),
+    lastUsedAt: optionalStringField(value, "lastUsedAt"),
+    disabledAt: optionalStringField(value, "disabledAt"),
+    createdAt: requiredStringField(value, "createdAt"),
+    updatedAt: requiredStringField(value, "updatedAt")
+  };
+}
+
+export function sanitizeEnterpriseAiProviderCredentialResponses(
+  value: unknown
+): EnterpriseAiProviderCredentialResponse[] {
+  if (!Array.isArray(value)) {
+    throw new EnterpriseApiError("Enterprise AI provider credential response list was malformed.");
+  }
+
+  return value.map(sanitizeEnterpriseAiProviderCredentialResponse);
+}
+
 function assertEnterpriseAiApiBaseUrl(): string {
   if (!API_BASE_URL) {
     throw new EnterpriseApiError(
@@ -136,7 +242,9 @@ export async function listEnterpriseAiProviderCredentials(): Promise<EnterpriseA
     headers: enterpriseHeaders()
   });
 
-  return parseEnterpriseResponse<EnterpriseAiProviderCredentialResponse[]>(response, "providerCredentials");
+  return sanitizeEnterpriseAiProviderCredentialResponses(
+    await parseEnterpriseResponse<unknown[]>(response, "providerCredentials")
+  );
 }
 
 export async function upsertEnterpriseAiProviderCredential(
@@ -149,7 +257,9 @@ export async function upsertEnterpriseAiProviderCredential(
     body: JSON.stringify(input)
   });
 
-  return parseEnterpriseResponse<EnterpriseAiProviderCredentialResponse>(response, "providerCredential");
+  return sanitizeEnterpriseAiProviderCredentialResponse(
+    await parseEnterpriseResponse<unknown>(response, "providerCredential")
+  );
 }
 
 export async function getEnterpriseAiBudgetSummary(): Promise<EnterpriseAiBudgetSummary> {

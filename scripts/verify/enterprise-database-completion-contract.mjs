@@ -52,6 +52,9 @@ const apiBoundaryBehaviorTestFiles = [
   "src/features/enterprise/enterpriseApiResponse.test.ts",
   "server/api/readinessResponse.test.ts"
 ];
+const frontendCredentialRedactionBehaviorTestFiles = [
+  "src/features/enterprise/enterpriseApiAiJobs.test.ts"
+];
 const routeSecretRedactionBehaviorTestFiles = [
   "server/enterprise/enterpriseSnapshotScope.test.ts",
   "server/api/enterpriseAiRoutes.test.ts",
@@ -7195,11 +7198,14 @@ const sourceContracts = [
         name: "frontend-ai-credential-safe-api-client",
         tokens: [
           "EnterpriseAiProviderCredentialResponse",
+          "sanitizeEnterpriseAiProviderCredentialResponse(",
+          "sanitizeEnterpriseAiProviderCredentialResponses(",
+          "safeCredentialSecretReference(",
           "listEnterpriseAiProviderCredentials(): Promise<EnterpriseAiProviderCredentialResponse[]>",
-          "parseEnterpriseResponse<EnterpriseAiProviderCredentialResponse[]>(response, \"providerCredentials\")",
+          "parseEnterpriseResponse<unknown[]>(response, \"providerCredentials\")",
           "upsertEnterpriseAiProviderCredential(",
           "): Promise<EnterpriseAiProviderCredentialResponse>",
-          "parseEnterpriseResponse<EnterpriseAiProviderCredentialResponse>(response, \"providerCredential\")"
+          "parseEnterpriseResponse<unknown>(response, \"providerCredential\")"
         ]
       }
     ]
@@ -8692,6 +8698,8 @@ async function main() {
   const privacyBehaviorTestRun = runVitestBehaviorTests(dataGovernancePrivacyBehaviorTestFiles);
   const releaseSecurityBehaviorTestRun = runVitestBehaviorTests(releaseSecurityBehaviorTestFiles);
   const apiBoundaryBehaviorTestRun = runVitestBehaviorTests(apiBoundaryBehaviorTestFiles);
+  const frontendCredentialRedactionBehaviorTestRun =
+    runVitestBehaviorTests(frontendCredentialRedactionBehaviorTestFiles);
   const routeSecretRedactionBehaviorTestRun =
     runVitestBehaviorTests(routeSecretRedactionBehaviorTestFiles);
   const databaseOperationsEvidenceBehaviorTestRun = runVitestBehaviorTests(
@@ -8947,6 +8955,21 @@ async function main() {
       !apiBoundaryBehaviorTestRun.signal &&
       !apiBoundaryBehaviorTestRun.error,
     apiBoundaryBehaviorTestRun
+  );
+  pushResult(
+    results,
+    "database-completion-frontend-credential-redaction-behavior-tests",
+    "Database completion contract executes frontend and mobile AI credential response redaction behavior tests",
+    frontendCredentialRedactionBehaviorTestRun.exitCode === 0 &&
+      !frontendCredentialRedactionBehaviorTestRun.signal &&
+      !frontendCredentialRedactionBehaviorTestRun.error &&
+      frontendCredentialRedactionBehaviorTestFiles.every((testFile) =>
+        frontendCredentialRedactionBehaviorTestRun.testFiles.includes(testFile)
+      ),
+    {
+      ...frontendCredentialRedactionBehaviorTestRun,
+      requiredTestFiles: frontendCredentialRedactionBehaviorTestFiles
+    }
   );
   pushResult(
     results,
