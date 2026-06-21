@@ -6107,7 +6107,7 @@ const sourceContracts = [
           "persistEnterpriseUserDeprovisioningToPostgres: async ({ auditLog, snapshot }) =>",
           "withPostgresTransaction(async (client) =>",
           "await mirrorEnterpriseIdentityStateToPostgres(snapshot, auditLog, client);",
-          "await mirrorEnterpriseOperationalStateToPostgres(snapshot, auditLog);",
+          "await mirrorEnterpriseOperationalStateToPostgres(snapshot, auditLog, client);",
           "if (shouldUsePostgresAuthoritativeSessionWrites()) {",
           "return attachEnterpriseSessionToken(result);",
           "return snapshot;",
@@ -6142,7 +6142,7 @@ const sourceContracts = [
           "persistEnterpriseUserDeprovisioningToPostgres",
           "withPostgresTransaction(async (client) =>",
           "mirrorEnterpriseIdentityStateToPostgres(snapshot, auditLog, client)",
-          "mirrorEnterpriseOperationalStateToPostgres(snapshot, auditLog)",
+          "mirrorEnterpriseOperationalStateToPostgres(snapshot, auditLog, client)",
           "if (shouldUsePostgresAuthoritativeSessionWrites()) {",
           "return result;",
           "maybeMirrorEnterpriseOperationalResultToPostgres(result)"

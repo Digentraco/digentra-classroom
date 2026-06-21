@@ -773,7 +773,11 @@ describe("enterprise repository identity access PostgreSQL authority", () => {
         undefined
     );
     const mirrorEnterpriseOperationalStateToPostgres = vi.fn(
-      async (_snapshot: EnterpriseSnapshot, _auditLog: AuditLogEntry[]) => ({
+      async (
+        _snapshot: EnterpriseSnapshot,
+        _auditLog: AuditLogEntry[],
+        _client?: unknown
+      ) => ({
         collections: 0,
         records: 0,
         singletons: 0
@@ -904,7 +908,7 @@ describe("enterprise repository identity access PostgreSQL authority", () => {
       transactionClient
     );
     expect(mirrorEnterpriseOperationalStateToPostgres).toHaveBeenCalledTimes(1);
-    const [operationalSnapshot, operationalAuditLog] =
+    const [operationalSnapshot, operationalAuditLog, operationalClient] =
       mirrorEnterpriseOperationalStateToPostgres.mock.calls[0]!;
     expect(operationalSnapshot.tenant.id).toBe(baseSnapshot.tenant.id);
     expect(operationalSnapshot.adminNotifications).toEqual(expect.arrayContaining([
@@ -923,6 +927,7 @@ describe("enterprise repository identity access PostgreSQL authority", () => {
         entityId: "session_repo_deprovision"
       })
     ]);
+    expect(operationalClient).toBe(transactionClient);
     expect(loadState).not.toHaveBeenCalled();
     expect(updateState).not.toHaveBeenCalled();
     expect(maybeMirrorEnterpriseOperationalResultToPostgres).not.toHaveBeenCalled();

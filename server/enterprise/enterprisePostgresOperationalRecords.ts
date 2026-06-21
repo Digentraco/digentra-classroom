@@ -935,8 +935,14 @@ export function buildEnterpriseOperationalSnapshotPatch(
 
 export async function mirrorEnterpriseOperationalStateToPostgres(
   snapshot: EnterpriseSnapshot,
-  auditLog: AuditLogEntry[]
+  auditLog: AuditLogEntry[],
+  client?: PoolClient
 ): Promise<OperationalRecordSummary> {
+  if (client) {
+    await mirrorEnterpriseGovernanceStateToPostgres(snapshot, auditLog, client);
+    return syncEnterpriseOperationalRecordsSnapshotToPostgres(snapshot, client);
+  }
+
   return withPostgresTransaction(async (client) => {
     await mirrorEnterpriseGovernanceStateToPostgres(snapshot, auditLog, client);
     return syncEnterpriseOperationalRecordsSnapshotToPostgres(snapshot, client);

@@ -219,7 +219,7 @@ export async function deprovisionEnterpriseUser(
       persistEnterpriseUserDeprovisioningToPostgres: async ({ auditLog, snapshot }) =>
         withPostgresTransaction(async (client) => {
           await mirrorEnterpriseIdentityStateToPostgres(snapshot, auditLog, client);
-          await mirrorEnterpriseOperationalStateToPostgres(snapshot, auditLog);
+          await mirrorEnterpriseOperationalStateToPostgres(snapshot, auditLog, client);
           return snapshot;
         }),
       updateState
