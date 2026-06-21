@@ -8305,6 +8305,8 @@ const sourceContracts = [
         name: "ci-postgres-release-gate",
         tokens: [
           "postgres:16",
+          "schedule:",
+          "cron: \"17 3 * * *\"",
           "server/db/production-role-bootstrap.sql",
           "CI_DB_APP_PASSWORD",
           "CI_DB_MIGRATOR_PASSWORD",
@@ -8345,6 +8347,8 @@ const sourceContracts = [
           "digentra_migrator",
           "digentra_backup",
           "digentra_restore",
+          "Run live PostgreSQL verifier",
+          "npm run db:verify:live",
           "npm run verify:enterprise:postgres",
           "actions/upload-artifact@v4",
           "work/*.json"
@@ -8573,6 +8577,42 @@ function runVitestBehaviorTests(testFiles) {
   };
 }
 
+function runVitestNamedBehaviorTest(testFile, testName) {
+  const command = process.platform === "win32" ? "npm.cmd" : "npm";
+  const args = [
+    "exec",
+    "--",
+    "vitest",
+    "run",
+    testFile,
+    "-t",
+    testName,
+    "--reporter=dot"
+  ];
+  const startedAt = Date.now();
+  const result = spawnSync(command, args, {
+    cwd: rootDir,
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      CI: "true"
+    },
+    maxBuffer: 1024 * 1024 * 10
+  });
+  const output = [result.stdout, result.stderr].filter(Boolean).join("\n");
+
+  return {
+    command: [command, ...args].join(" "),
+    durationMs: Date.now() - startedAt,
+    error: result.error?.message,
+    exitCode: result.status,
+    outputTail: outputTail(output),
+    signal: result.signal,
+    testFile,
+    testName
+  };
+}
+
 async function readText(filePath) {
   try {
     return await fs.readFile(filePath, "utf8");
@@ -8603,6 +8643,22 @@ async function main() {
   const privacyBehaviorTestRun = runVitestBehaviorTests(dataGovernancePrivacyBehaviorTestFiles);
   const releaseSecurityBehaviorTestRun = runVitestBehaviorTests(releaseSecurityBehaviorTestFiles);
   const apiBoundaryBehaviorTestRun = runVitestBehaviorTests(apiBoundaryBehaviorTestFiles);
+  const ssoSessionTransactionBehaviorRun = runVitestNamedBehaviorTest(
+    "server/enterprise/enterpriseRepositoryIdentityAccess.test.ts",
+    "writes production SSO sessions through PostgreSQL identity authority without JSON mutation"
+  );
+  const signedArtifactVerifierBehaviorRun = runVitestNamedBehaviorTest(
+    "server/enterprise/enterpriseSignedArtifactsContract.test.ts",
+    "rejects self-asserted attestation booleans without verifier output"
+  );
+  const runtimeHttpsEnforcementBehaviorRun = runVitestNamedBehaviorTest(
+    "src/features/enterprise/enterpriseApiRuntime.test.ts",
+    "fails closed before sending non-HTTPS production enterprise requests"
+  );
+  const postgresReadModelCrossTenantBehaviorRun = runVitestNamedBehaviorTest(
+    "server/enterprise/enterprisePostgresReadModels.test.ts",
+    "fails closed when a cross-tenant session user fixture loses user authority"
+  );
 
   pushResult(
     results,
@@ -8767,6 +8823,42 @@ async function main() {
       !apiBoundaryBehaviorTestRun.signal &&
       !apiBoundaryBehaviorTestRun.error,
     apiBoundaryBehaviorTestRun
+  );
+  pushResult(
+    results,
+    "database-completion-sso-session-transaction-behavior",
+    "Database completion contract executes the SSO session transaction mirror behavior test",
+    ssoSessionTransactionBehaviorRun.exitCode === 0 &&
+      !ssoSessionTransactionBehaviorRun.signal &&
+      !ssoSessionTransactionBehaviorRun.error,
+    ssoSessionTransactionBehaviorRun
+  );
+  pushResult(
+    results,
+    "database-completion-signed-artifact-verifier-output-behavior",
+    "Database completion contract executes the signed artifact verifier-output behavior test",
+    signedArtifactVerifierBehaviorRun.exitCode === 0 &&
+      !signedArtifactVerifierBehaviorRun.signal &&
+      !signedArtifactVerifierBehaviorRun.error,
+    signedArtifactVerifierBehaviorRun
+  );
+  pushResult(
+    results,
+    "database-completion-runtime-https-enforcement-behavior",
+    "Database completion contract executes the runtime HTTPS enforcement behavior test",
+    runtimeHttpsEnforcementBehaviorRun.exitCode === 0 &&
+      !runtimeHttpsEnforcementBehaviorRun.signal &&
+      !runtimeHttpsEnforcementBehaviorRun.error,
+    runtimeHttpsEnforcementBehaviorRun
+  );
+  pushResult(
+    results,
+    "database-completion-postgres-read-model-cross-tenant-behavior",
+    "Database completion contract executes the PostgreSQL read-model cross-tenant fixture behavior test",
+    postgresReadModelCrossTenantBehaviorRun.exitCode === 0 &&
+      !postgresReadModelCrossTenantBehaviorRun.signal &&
+      !postgresReadModelCrossTenantBehaviorRun.error,
+    postgresReadModelCrossTenantBehaviorRun
   );
 
   for (const relativePath of requiredFiles) {
