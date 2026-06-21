@@ -41,6 +41,18 @@ describe("enterprise database completion contract", () => {
     expect(source).toContain("\"verify:enterprise-object-auth\"");
   });
 
+  it("runs runtime E2E evidence artifact integrity as executable completion evidence", () => {
+    const source = readFileSync(
+      new URL("../../scripts/verify/enterprise-database-completion-contract.mjs", import.meta.url),
+      "utf8"
+    );
+
+    expect(source).toContain("server/enterprise/enterpriseRuntimeE2eEvidenceContract.test.ts");
+    expect(source).toContain("\"database-completion-runtime-e2e-evidence-behavior-tests\"");
+    expect(source).toContain("runtimeE2eEvidenceBehaviorTestRun.exitCode === 0");
+    expect(source).toContain("runtimeE2eEvidenceBehaviorTestFiles.every");
+  });
+
   it("runs database credential isolation live evidence as executable completion evidence", () => {
     const source = readFileSync(
       new URL("../../scripts/verify/enterprise-database-completion-contract.mjs", import.meta.url),

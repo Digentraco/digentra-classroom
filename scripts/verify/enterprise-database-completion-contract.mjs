@@ -101,6 +101,9 @@ const mobileReleaseBehaviorTestFiles = [
   "src/features/enterprise/enterpriseApiRuntime.test.ts",
   "server/db/mobileReleaseEvidenceContract.test.ts"
 ];
+const runtimeE2eEvidenceBehaviorTestFiles = [
+  "server/enterprise/enterpriseRuntimeE2eEvidenceContract.test.ts"
+];
 
 const requiredFiles = [
   "server/db/config.ts",
@@ -8818,6 +8821,8 @@ async function main() {
   );
   const secopsEvidenceBehaviorTestRun = runVitestBehaviorTests(secopsEvidenceBehaviorTestFiles);
   const mobileReleaseBehaviorTestRun = runVitestBehaviorTests(mobileReleaseBehaviorTestFiles);
+  const runtimeE2eEvidenceBehaviorTestRun =
+    runVitestBehaviorTests(runtimeE2eEvidenceBehaviorTestFiles);
   const webUiReadModelSmokeRun = runPackageScript("test:e2e:enterprise-ui");
   const webUiCrossWorkflowRun = runPackageScript("test:e2e:enterprise-ui-cross-workflow");
   const webUiRoleJourneyRun = runPackageScript("test:e2e:enterprise-role-journey");
@@ -9235,6 +9240,21 @@ async function main() {
     {
       ...mobileReleaseBehaviorTestRun,
       requiredTestFiles: mobileReleaseBehaviorTestFiles
+    }
+  );
+  pushResult(
+    results,
+    "database-completion-runtime-e2e-evidence-behavior-tests",
+    "Database completion contract executes runtime E2E evidence artifact integrity behavior tests",
+    runtimeE2eEvidenceBehaviorTestRun.exitCode === 0 &&
+      !runtimeE2eEvidenceBehaviorTestRun.signal &&
+      !runtimeE2eEvidenceBehaviorTestRun.error &&
+      runtimeE2eEvidenceBehaviorTestFiles.every((testFile) =>
+        runtimeE2eEvidenceBehaviorTestRun.testFiles.includes(testFile)
+      ),
+    {
+      ...runtimeE2eEvidenceBehaviorTestRun,
+      requiredTestFiles: runtimeE2eEvidenceBehaviorTestFiles
     }
   );
   pushResult(

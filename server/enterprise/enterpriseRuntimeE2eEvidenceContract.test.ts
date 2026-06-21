@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 import {
@@ -30,6 +31,10 @@ const runtimeAssertions = [
 
 function digest(seed: string) {
   return `sha256:${seed.repeat(64).slice(0, 64)}`;
+}
+
+function artifactDigest(contents: string) {
+  return `sha256:${createHash("sha256").update(contents).digest("hex")}`;
 }
 
 function validRuntimeE2eEvidence(now = new Date().toISOString()) {
@@ -67,6 +72,29 @@ function validRuntimeE2eEvidence(now = new Date().toISOString()) {
   };
 }
 
+async function writeRuntimeEvidenceArtifacts(manifest: ReturnType<typeof validRuntimeE2eEvidence>) {
+  for (const run of manifest.runs) {
+    for (const artifact of run.evidenceArtifacts) {
+      const contents = `runtime evidence for ${run.surface} at ${run.completedAt}`;
+
+      await fs.mkdir(artifact.path.slice(0, artifact.path.lastIndexOf("/")), { recursive: true });
+      await fs.writeFile(artifact.path, contents);
+      artifact.sha256 = artifactDigest(contents);
+    }
+  }
+}
+
+function moveRuntimeEvidenceArtifacts(
+  manifest: ReturnType<typeof validRuntimeE2eEvidence>,
+  directory: string
+) {
+  manifest.runs.forEach((run, index) => {
+    run.evidenceArtifacts.forEach((artifact, artifactIndex) => {
+      artifact.path = `${directory}/${run.surface}-${index}-${artifactIndex}.${artifact.kind === "json-report" ? "json" : "png"}`;
+    });
+  });
+}
+
 describe("enterprise runtime E2E evidence contract", () => {
   it("accepts secret-free web, mobile, role, workflow, session, and Postgres runtime evidence", () => {
     const now = "2026-06-20T12:00:00.000Z";
@@ -85,12 +113,11 @@ describe("enterprise runtime E2E evidence contract", () => {
 
   it("verifies a reviewed runtime E2E evidence manifest from the configured path", async () => {
     const evidencePath = "work/unit-runtime-e2e-evidence.json";
+    const manifest = validRuntimeE2eEvidence(new Date().toISOString());
 
     await fs.mkdir("work", { recursive: true });
-    await fs.writeFile(
-      evidencePath,
-      JSON.stringify(validRuntimeE2eEvidence(new Date().toISOString()), null, 2)
-    );
+    await writeRuntimeEvidenceArtifacts(manifest);
+    await fs.writeFile(evidencePath, JSON.stringify(manifest, null, 2));
 
     const verified = await verifyRuntimeE2eEvidence({
       ENTERPRISE_RUNTIME_E2E_EVIDENCE_PATH: evidencePath,
@@ -104,7 +131,47 @@ describe("enterprise runtime E2E evidence contract", () => {
       runCount: runtimeSurfaces.length,
       schema: "digentra-enterprise-runtime-e2e-evidence-v1"
     });
+    expect(verified.artifactCount).toBe(runtimeSurfaces.length);
+    expect(verified.artifactFindings).toEqual([]);
     expect(verified.evidenceDigest).toMatch(/^sha256:[a-f0-9]{64}$/u);
+  });
+
+  it("rejects runtime E2E evidence when referenced artifacts are missing or digest mismatched", async () => {
+    const evidencePath = "work/unit-runtime-e2e-missing-artifact.json";
+    const missingArtifactManifest = validRuntimeE2eEvidence(new Date().toISOString());
+
+    await fs.mkdir("work", { recursive: true });
+    await fs.rm("work/unit-runtime-e2e-missing-artifacts", { force: true, recursive: true });
+    moveRuntimeEvidenceArtifacts(
+      missingArtifactManifest,
+      "work/unit-runtime-e2e-missing-artifacts"
+    );
+    await fs.writeFile(evidencePath, JSON.stringify(missingArtifactManifest, null, 2));
+
+    await expect(
+      verifyRuntimeE2eEvidence({
+        ENTERPRISE_RUNTIME_E2E_EVIDENCE_PATH: evidencePath,
+        NODE_ENV: "test"
+      })
+    ).rejects.toThrow("runtime_e2e_artifact_file_missing");
+
+    const mismatchPath = "work/unit-runtime-e2e-mismatched-artifact.json";
+    const mismatchManifest = validRuntimeE2eEvidence(new Date().toISOString());
+
+    moveRuntimeEvidenceArtifacts(
+      mismatchManifest,
+      "work/unit-runtime-e2e-mismatched-artifacts"
+    );
+    await writeRuntimeEvidenceArtifacts(mismatchManifest);
+    mismatchManifest.runs[0].evidenceArtifacts[0].sha256 = digest("f");
+    await fs.writeFile(mismatchPath, JSON.stringify(mismatchManifest, null, 2));
+
+    await expect(
+      verifyRuntimeE2eEvidence({
+        ENTERPRISE_RUNTIME_E2E_EVIDENCE_PATH: mismatchPath,
+        NODE_ENV: "test"
+      })
+    ).rejects.toThrow("runtime_e2e_artifact_digest_mismatch");
   });
 
   it("requires runtime E2E evidence for production, Cloudflare production, mobile release, or explicit cutover", () => {

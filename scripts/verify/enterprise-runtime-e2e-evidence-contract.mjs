@@ -232,6 +232,56 @@ function collectSecretFindings(value, prefix = "$", findings = []) {
   return findings;
 }
 
+function sha256Digest(buffer) {
+  return `sha256:${createHash("sha256").update(buffer).digest("hex")}`;
+}
+
+async function verifyRuntimeEvidenceArtifactFiles(manifest, baseDir = rootDir) {
+  const findings = [];
+  const runs = Array.isArray(manifest?.runs) ? manifest.runs : [];
+
+  for (const [runIndex, run] of runs.entries()) {
+    const artifacts = Array.isArray(run?.evidenceArtifacts) ? run.evidenceArtifacts : [];
+
+    for (const [artifactIndex, artifact] of artifacts.entries()) {
+      if (!isRecord(artifact) || !isEvidencePath(artifact.path) || !hasSha256(artifact.sha256)) {
+        continue;
+      }
+
+      const artifactPath = path.resolve(baseDir, artifact.path);
+      let buffer;
+
+      try {
+        buffer = await fs.readFile(artifactPath);
+      } catch (_error) {
+        findings.push({
+          artifactIndex,
+          path: artifact.path,
+          reason: "runtime_e2e_artifact_file_missing",
+          runIndex,
+          surface: run?.surface
+        });
+        continue;
+      }
+
+      const actualSha256 = sha256Digest(buffer);
+      if (actualSha256 !== artifact.sha256) {
+        findings.push({
+          actualSha256,
+          artifactIndex,
+          expectedSha256: artifact.sha256,
+          path: artifact.path,
+          reason: "runtime_e2e_artifact_digest_mismatch",
+          runIndex,
+          surface: run?.surface
+        });
+      }
+    }
+  }
+
+  return findings;
+}
+
 export function runtimeE2eEvidenceRequired(env = process.env) {
   return (
     envFlagEnabled(env.REQUIRE_ENTERPRISE_RUNTIME_E2E_EVIDENCE) ||
@@ -418,17 +468,33 @@ export async function verifyRuntimeE2eEvidence(env = process.env) {
   const resolvedPath = resolveEvidencePath(env);
   const manifest = JSON.parse(await fs.readFile(resolvedPath, "utf8"));
   const validation = validateRuntimeE2eEvidenceManifest(manifest);
+  const artifactFindings = await verifyRuntimeEvidenceArtifactFiles(manifest);
+  const artifactViolations = Array.from(
+    new Set(artifactFindings.map((finding) => finding.reason))
+  );
 
-  if (!validation.valid) {
-    throw new Error(`Runtime E2E evidence failed: ${validation.violations.join(", ")}`);
+  if (!validation.valid || artifactViolations.length) {
+    throw new Error(
+      `Runtime E2E evidence failed: ${[...validation.violations, ...artifactViolations].join(", ")}`
+    );
   }
 
   return {
+    artifactCount: manifest.runs.reduce(
+      (count, run) =>
+        count + (Array.isArray(run.evidenceArtifacts) ? run.evidenceArtifacts.length : 0),
+      0
+    ),
+    artifactFindings,
     capturedAt: manifest.capturedAt,
     environment: manifest.environment,
     evidenceDigest: `sha256:${createHash("sha256")
       .update(JSON.stringify(manifest.runs.map((run) => ({
         completedAt: run.completedAt,
+        evidenceArtifacts: run.evidenceArtifacts?.map((artifact) => ({
+          path: artifact.path,
+          sha256: artifact.sha256
+        })),
         runtimeDigest: run.runtimeDigest,
         surface: run.surface
       }))))
