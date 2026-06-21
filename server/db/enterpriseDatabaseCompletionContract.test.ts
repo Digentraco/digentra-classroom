@@ -465,6 +465,37 @@ describe("enterprise database completion contract", () => {
     expect(source).toContain("\"server/db/pruneApiIdempotencyKeys.test.ts\"");
   });
 
+  it("runs provider credential rotation verification as executable completion evidence", () => {
+    const source = readFileSync(
+      new URL("../../scripts/verify/enterprise-database-completion-contract.mjs", import.meta.url),
+      "utf8"
+    );
+
+    expect(source).toContain("runPackageScript(\"verify:enterprise-provider-credential-rotation\")");
+    expect(source).toContain("\"database-completion-enterprise-provider-credential-rotation\"");
+    expect(source).toContain("enterpriseProviderCredentialRotationRun.exitCode === 0");
+    expect(source).toContain("\"verify:enterprise-provider-credential-rotation\"");
+  });
+
+  it("requires the provider credential rotation verifier to execute repository, route, and client behavior tests", () => {
+    const source = readFileSync(
+      new URL(
+        "../../scripts/verify/enterprise-provider-credential-rotation-contract.mjs",
+        import.meta.url
+      ),
+      "utf8"
+    );
+
+    expect(source).toContain(
+      "runVitestBehaviorTests(providerCredentialRotationBehaviorTestFiles)"
+    );
+    expect(source).toContain("\"provider-credential-rotation-behavior-tests\"");
+    expect(source).toContain("providerCredentialRotationBehaviorTestRun.exitCode === 0");
+    expect(source).toContain("\"server/ai/aiJobRepository.test.ts\"");
+    expect(source).toContain("\"server/api/enterpriseAiRoutes.test.ts\"");
+    expect(source).toContain("\"src/features/enterprise/enterpriseApiAiJobs.test.ts\"");
+  });
+
   it("runs web transport and observability privacy verifiers as executable completion evidence", () => {
     const source = readFileSync(
       new URL("../../scripts/verify/enterprise-database-completion-contract.mjs", import.meta.url),

@@ -8812,6 +8812,7 @@ async function main() {
   const enterpriseRouteAuthCoverageRun = runPackageScript("verify:enterprise-route-auth");
   const enterpriseWebhookReplayRun = runPackageScript("verify:enterprise-webhook-replay");
   const enterpriseIdempotencyKeysRun = runPackageScript("verify:enterprise-idempotency-keys");
+  const enterpriseProviderCredentialRotationRun = runPackageScript("verify:enterprise-provider-credential-rotation");
   const enterpriseWebSessionCookieRun = runPackageScript("verify:enterprise-web-session-cookie");
   const enterpriseHttpSecurityHeadersRun = runPackageScript("verify:enterprise-http-security-headers");
   const enterpriseObservabilityPrivacyRun = runPackageScript("verify:enterprise-observability-privacy");
@@ -9411,6 +9412,18 @@ async function main() {
     {
       ...enterpriseIdempotencyKeysRun,
       requiredScript: "verify:enterprise-idempotency-keys"
+    }
+  );
+  pushResult(
+    results,
+    "database-completion-enterprise-provider-credential-rotation",
+    "Database completion contract executes the provider credential rotation verifier across repository, route, and frontend/mobile client behavior",
+    enterpriseProviderCredentialRotationRun.exitCode === 0 &&
+      !enterpriseProviderCredentialRotationRun.signal &&
+      !enterpriseProviderCredentialRotationRun.error,
+    {
+      ...enterpriseProviderCredentialRotationRun,
+      requiredScript: "verify:enterprise-provider-credential-rotation"
     }
   );
   pushResult(
