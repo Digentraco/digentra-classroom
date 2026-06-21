@@ -69,7 +69,7 @@ describe("enterprise identity access routes HTTP boundary", () => {
   const session = {
     createdAt: "2026-06-19T12:00:00.000Z",
     deviceName: "Teacher Browser",
-    expiresAt: "2026-06-21T13:00:00.000Z",
+    expiresAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
     id: "session_supertest",
     ipAddress: "127.0.0.1",
     lastSeenAt: "2026-06-19T12:00:00.000Z",

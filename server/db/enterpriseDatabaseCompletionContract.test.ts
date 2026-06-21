@@ -540,6 +540,22 @@ describe("enterprise database completion contract", () => {
     expect(source).toContain("enterpriseObservabilityPrivacyRun.exitCode === 0");
   });
 
+  it("requires the web session cookie verifier to execute runtime cookie and session behavior tests", () => {
+    const source = readFileSync(
+      new URL("../../scripts/verify/enterprise-web-session-cookie-contract.mjs", import.meta.url),
+      "utf8"
+    );
+
+    expect(source).toContain("runVitestBehaviorTests(webSessionCookieBehaviorTestFiles)");
+    expect(source).toContain("\"web-session-cookie-behavior-tests\"");
+    expect(source).toContain("webSessionCookieBehaviorTestRun.exitCode === 0");
+    expect(source).toContain("\"server/enterprise/enterpriseSessionCookies.test.ts\"");
+    expect(source).toContain("\"server/api/enterpriseIdentityAccessRoutes.test.ts\"");
+    expect(source).toContain("\"server/api/enterpriseIdentityAccessRoutes.supertest.test.ts\"");
+    expect(source).toContain("\"server/enterprise/authorization.test.ts\"");
+    expect(source).toContain("\"src/features/enterprise/enterpriseApiRuntime.test.ts\"");
+  });
+
   it("runs AI provider resilience verification as executable completion evidence", () => {
     const source = readFileSync(
       new URL("../../scripts/verify/enterprise-database-completion-contract.mjs", import.meta.url),

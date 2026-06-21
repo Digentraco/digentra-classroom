@@ -1,8 +1,17 @@
 import fs from "node:fs/promises";
 import path from "node:path";
+import { spawnSync } from "node:child_process";
 
 const rootDir = process.cwd();
 const reportPath = path.join(rootDir, "work", "enterprise-web-session-cookie-report.json");
+
+const webSessionCookieBehaviorTestFiles = [
+  "server/enterprise/enterpriseSessionCookies.test.ts",
+  "server/api/enterpriseIdentityAccessRoutes.test.ts",
+  "server/api/enterpriseIdentityAccessRoutes.supertest.test.ts",
+  "server/enterprise/authorization.test.ts",
+  "src/features/enterprise/enterpriseApiRuntime.test.ts"
+];
 
 const files = {
   authorization: "server/enterprise/authorization.ts",
@@ -38,6 +47,55 @@ function failed(name, details = {}) {
 
 function missingFragments(source, fragments) {
   return fragments.filter((fragment) => !source.includes(fragment));
+}
+
+function outputTail(output, maxLines = 80) {
+  if (!output) {
+    return "";
+  }
+
+  return output
+    .split(/\r?\n/)
+    .slice(-maxLines)
+    .join("\n")
+    .trim();
+}
+
+function redactProcessOutput(output) {
+  return output
+    .replace(
+      /(authorization|cookie|set-cookie|csrf|xsrf|session|token|secret)[:=]\s*[^\s,'"<>]+/gi,
+      "$1=[REDACTED]"
+    )
+    .replace(/bearer\s+[a-z0-9._~+/=-]+/gi, "Bearer [REDACTED]")
+    .replace(/__Host-digentra-enterprise-session-token=[^;\s,'"<>]+/gi, "__Host-digentra-enterprise-session-token=[REDACTED]")
+    .replace(/sk-[a-z0-9_-]+/gi, "sk-[REDACTED]");
+}
+
+function runVitestBehaviorTests(testFiles) {
+  const command = process.platform === "win32" ? "npm.cmd" : "npm";
+  const args = ["exec", "--", "vitest", "run", ...testFiles, "--reporter=verbose"];
+  const startedAt = Date.now();
+  const result = spawnSync(command, args, {
+    cwd: rootDir,
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      NODE_ENV: "test"
+    },
+    maxBuffer: 1024 * 1024 * 8
+  });
+  const output = redactProcessOutput([result.stdout, result.stderr].filter(Boolean).join("\n"));
+
+  return {
+    command: `${command} ${args.join(" ")}`,
+    durationMs: Date.now() - startedAt,
+    error: result.error ? result.error.message : null,
+    exitCode: result.status,
+    outputTail: outputTail(output),
+    signal: result.signal,
+    testFiles
+  };
 }
 
 async function readProjectFile(relativePath) {
@@ -172,11 +230,20 @@ function checkWiring(sources) {
 async function main() {
   await fs.mkdir(path.dirname(reportPath), { recursive: true });
   const sources = await readSources();
+  const webSessionCookieBehaviorTestRun = runVitestBehaviorTests(webSessionCookieBehaviorTestFiles);
   const checks = [
     checkCookieHelper(sources.cookieHelper, sources.cookieHelperTest),
     checkServerAuthBoundary(sources),
     checkClientRuntimeBoundary(sources.runtime, sources.runtimeTest),
-    checkWiring(sources)
+    checkWiring(sources),
+    webSessionCookieBehaviorTestRun.exitCode === 0 &&
+    !webSessionCookieBehaviorTestRun.signal &&
+    !webSessionCookieBehaviorTestRun.error
+      ? passed("web-session-cookie-behavior-tests", {
+          ...webSessionCookieBehaviorTestRun,
+          scope: "runtime cookie, SSO route, HTTP header, authorization, and client session behavior"
+        })
+      : failed("web-session-cookie-behavior-tests", webSessionCookieBehaviorTestRun)
   ];
   const report = {
     generatedAt: new Date().toISOString(),
