@@ -170,8 +170,29 @@ context compaction.
 | M87 | Closed | Sigstore/GitHub verifier output could stitch artifact identity across separate entries or subjects | Parsed attestation verification output now requires a single verifier subject to carry both the expected SHA-256 digest and the exact manifest `artifactUri`; digest-only and name-only evidence from different entries cannot be combined into a passing artifact identity. Focused negative coverage proves split proof fails closed with `signed_artifact_attestation_verification_subject_identity_mismatch`, and `database-completion-release-security-behavior-tests` keeps the behavior executable in the main completion report. |
 | M88 | Closed | Sigstore/GitHub verifier certificates could pass when expected repository or workflow only appeared as a substring | Parsed attestation verification certificates now require exact string matches for the expected GitHub repository and signer workflow instead of substring containment. Focused negative coverage proves fork-like `evil/digentra/classroom-fork` and untrusted workflow suffix values fail closed with certificate repository/workflow mismatch violations, and the signed-artifacts contract remains executable inside `database-completion-release-security-behavior-tests`. |
 | M89 | Closed | Sigstore/GitHub verifier output could stitch subject identity and certificate trust across separate entries | Parsed attestation verification output now requires one verification entry to satisfy certificate presence, exact repository, exact signer workflow, SLSA predicate, subject digest, subject name, subject identity, and timestamp evidence together. Focused negative coverage proves subject-valid evidence plus certificate-valid evidence from separate entries fails closed with `signed_artifact_attestation_verification_entry_mismatch`, and `database-completion-release-security-behavior-tests` keeps the complete-entry requirement executable in the main completion report. |
+| M90 | Closed | Sigstore/GitHub verifier output could satisfy timestamp proof with malformed or future transparency timestamps | Parsed attestation verification output now requires at least one verifier timestamp candidate to be an ISO-like timestamp and not future-dated relative to the validation clock. Focused negative coverage proves a non-empty `verifiedTimestamps` array containing only future or malformed timestamp values fails closed with `signed_artifact_attestation_verification_timestamp_invalid`, and `database-completion-release-security-behavior-tests` keeps the timestamp integrity requirement executable in the main completion report. |
 
 ## Work Log
+
+- 2026-06-21: Hardened signed artifact verifier transparency timestamp
+  validation. Code commit `49518bc` stops treating a non-empty
+  `verifiedTimestamps` array as sufficient attestation time evidence and now
+  requires at least one timestamp candidate to be ISO-like and not future-dated
+  relative to the validation clock. This prevents malformed strings or future
+  transparency-log timestamps from satisfying signed artifact evidence.
+  Verification: the focused test first failed because future and malformed
+  verifier timestamps were accepted; after the parser fix, `npm exec -- vitest
+  run server/enterprise/enterpriseSignedArtifactsContract.test.ts -t "rejects
+  verifier output whose transparency timestamp is malformed or in the future"
+  --reporter=dot` passed; the full
+  `server/enterprise/enterpriseSignedArtifactsContract.test.ts` suite passed
+  14/14; `npm run verify:enterprise-signed-artifacts` passed local policy
+  checks with the expected local signed-artifact evidence skip; `npm run
+  verify:enterprise-database-completion` passed 856/856 and recorded
+  `database-completion-release-security-behavior-tests` with
+  `server/enterprise/enterpriseSignedArtifactsContract.test.ts`, 3 files, 39
+  tests, and exit code 0; `npm run typecheck`; `npm run lint`; `npm run audit`
+  found 0 vulnerabilities; and `git diff --check` passed.
 
 - 2026-06-21: Hardened signed artifact verifier output against split entry
   certificate/subject trust. Code commit `5fe32c9` requires one parsed

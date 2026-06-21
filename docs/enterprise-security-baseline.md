@@ -67,6 +67,7 @@ protocol before selecting the next enterprise slice:
 
 | Commit / slice | Area | Enterprise control added |
 | --- | --- | --- |
+| `49518bc` | Attestation verifier timestamp validation | Parsed Sigstore/GitHub verifier output now treats `verifiedTimestamps` as real temporal evidence instead of accepting any non-empty array. At least one verifier timestamp candidate must be ISO-like and not future-dated relative to the validation clock; malformed or future transparency timestamps now fail with `signed_artifact_attestation_verification_timestamp_invalid`. The focused test went red because future/malformed verifier timestamps were accepted, then green after the timestamp parser fix; the full signed-artifacts suite passed 14/14, `verify:enterprise-signed-artifacts` passed local policy checks, `verify:enterprise-database-completion` passed 856/856 with 39 release-security tests, and typecheck/lint/audit/diff-check passed. |
 | `22c2f62` | Complete attestation verifier entry ledger evidence | Recorded `5fe32c9` in the hardening ledger and delivery baseline so cold-context continuity can trace complete verifier-entry certificate/subject binding, focused red-green proof, signed-artifacts verifier evidence, 856/856 database-completion evidence, and typecheck/lint/audit results without treating the docs update as untracked enterprise work. |
 | `5fe32c9` | Complete attestation verifier entry binding | Parsed Sigstore/GitHub verifier output now accepts an artifact only when one verification entry carries the certificate presence, exact repository, exact signer workflow, SLSA predicate, subject digest, subject name, subject identity, and timestamp evidence together. Split trust across entries now fails with `signed_artifact_attestation_verification_entry_mismatch`; the focused regression passed, the full signed-artifacts suite passed 13/13, `verify:enterprise-signed-artifacts` passed local policy checks with the expected local evidence skip, `verify:enterprise-database-completion` passed 856/856 with 38 release-security tests, and typecheck/lint/audit/diff-check passed. |
 | `9213907` | Exact certificate binding ledger evidence | Recorded `9099ac6` in the hardening ledger and delivery baseline so cold-context continuity can trace exact repository/workflow certificate matching, focused red-green proof, signed-artifacts verifier evidence, 856/856 database-completion evidence, and typecheck/lint/audit results without treating the docs update as untracked enterprise work. |
@@ -681,7 +682,9 @@ gate before implementation proceeds.
   be exact string matches, not substring matches inside fork or untrusted
   workflow values. Verifier output must also present certificate, predicate,
   timestamp, subject digest, and subject-name evidence in the same trusted
-  verification entry rather than spreading the proof across entries.
+  verification entry rather than spreading the proof across entries. Verifier
+  transparency timestamps must be parseable ISO-like values and not future-dated
+  relative to the validation clock; a non-empty timestamp array is not enough.
   Remaining work is collecting real signed artifact manifests from the final
   protected API, web, Cloudflare Worker, mobile, and database migration
   deployment targets once those targets are fixed.
