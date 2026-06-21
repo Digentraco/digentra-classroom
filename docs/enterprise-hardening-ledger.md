@@ -173,8 +173,35 @@ context compaction.
 | M90 | Closed | Sigstore/GitHub verifier output could satisfy timestamp proof with malformed or future transparency timestamps | Parsed attestation verification output now requires at least one verifier timestamp candidate to be an ISO-like timestamp and not future-dated relative to the validation clock. Focused negative coverage proves a non-empty `verifiedTimestamps` array containing only future or malformed timestamp values fails closed with `signed_artifact_attestation_verification_timestamp_invalid`, and `database-completion-release-security-behavior-tests` keeps the timestamp integrity requirement executable in the main completion report. |
 | M91 | Closed | Sigstore/GitHub verifier output could satisfy timestamp proof with an unrelated timestamp source | Parsed attestation verification output now requires timestamp proof to come from a trusted Sigstore/Rekor/transparency-log source in the same verifier timestamp evidence that carries a valid non-future timestamp. Focused negative coverage proves a valid timestamp from `internal-build-log` fails closed with `signed_artifact_attestation_verification_timestamp_source_untrusted`, and `database-completion-release-security-behavior-tests` keeps the trusted-source requirement executable in the main completion report. |
 | M92 | Closed | Sigstore/GitHub verifier certificates could satisfy repository or workflow proof from arbitrary certificate metadata | Parsed attestation verification certificates now accept repository and signer-workflow proof only from trusted certificate claim fields with direct string or string-array exact values. Focused negative coverage proves expected repository/workflow strings in unrelated metadata or nested claim objects fail closed with certificate repository/workflow mismatch violations, and `database-completion-release-security-behavior-tests` keeps the trusted-claim requirement executable in the main completion report. |
+| M93 | Closed | AI provider resilience completion evidence could remain source-token only | `verify:enterprise-ai-provider-resilience` now executes the real OpenAI/fal.ai provider behavior suite covering timeout, circuit breaker, adapter response redaction, and AI job repository error redaction before the verifier can pass. `verify:enterprise-database-completion` now runs that verifier as `database-completion-enterprise-ai-provider-resilience`, so backend/API AI provider resilience cannot regress behind source-token checks. |
 
 ## Work Log
+
+- 2026-06-21: Promoted AI provider resilience verification from source-token
+  evidence to executable behavior evidence. Code commit `abeb867` makes
+  `verify:enterprise-ai-provider-resilience` run
+  `server/ai/providers/providerResilience.test.ts`,
+  `server/ai/providers/openaiProvider.test.ts`,
+  `server/ai/providers/falProvider.test.ts`, and
+  `server/ai/aiJobRepository.test.ts`, then records the run as
+  `ai-provider-resilience-behavior-tests` in
+  `work/enterprise-ai-provider-resilience-report.json`. The database completion
+  contract now executes that verifier as
+  `database-completion-enterprise-ai-provider-resilience`, so OpenAI/fal.ai
+  timeout policy, circuit breaking, adapter redaction, and persisted provider
+  error redaction must actually pass before the enterprise completion report can
+  pass. Verification: focused contract tests first failed because the verifier
+  and completion gate only exposed source/token wiring; after the behavior gate
+  fix, `npm exec -- vitest run
+  server/db/enterpriseDatabaseCompletionContract.test.ts -t "AI provider
+  resilience" --reporter=verbose` passed 2/2; the full
+  `server/db/enterpriseDatabaseCompletionContract.test.ts` suite passed 9/9;
+  `npm run verify:enterprise-ai-provider-resilience` passed 25/25 and recorded
+  4 provider behavior files with 13 tests; `npm run
+  verify:enterprise-database-completion` passed 857/857 and recorded
+  `database-completion-enterprise-ai-provider-resilience` with exit code 0;
+  `npm run typecheck`; `npm run lint`; `npm run audit` found 0
+  vulnerabilities; and `git diff --check` passed.
 
 - 2026-06-21: Hardened signed artifact verifier certificate claim binding.
   Code commit `259cd12` stops scanning every string in a parsed
