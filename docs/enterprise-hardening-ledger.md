@@ -205,8 +205,26 @@ context compaction.
 | M122 | Closed | Cloudflare live edge evidence could observe an off-target HTTPS host | Cloudflare live edge evidence now binds `environment.routeHost` to `environment.zoneName`, requires `environment.routePattern` to target that route host, and rejects `edgeResponse.url` observations whose host does not equal the production route host. Focused red-green coverage pins the off-target host bypass, and `verify:enterprise-database-completion` reports `database-completion-cloudflare-live-edge-route-binding-behavior`. |
 | M123 | Closed | Cloudflare live edge evidence could observe a path outside the declared route pattern | Cloudflare live edge evidence now requires `edgeResponse.url` to be covered by the declared production `environment.routePattern`, not only to share its host. Focused red-green coverage pins same-host/out-of-route observations, and `verify:enterprise-database-completion` reports `database-completion-cloudflare-live-edge-route-pattern-behavior`. |
 | M124 | Closed | Object authorization verification was still mostly source-token evidence | `verify:enterprise-object-auth` now runs 19 executable authorization behavior test files before it can pass, and database completion promotes that verifier to launch-blocking evidence as `database-completion-enterprise-object-auth`. The sweep covers assignment delivery, exports, invitations, SSO/session, organization-unit, RBAC, approval, template, roster, policy, incident, compliance, and repository authorization paths, so object authorization cannot regress behind source-token-only checks. |
+| M125 | Closed | Runtime E2E evidence could reference missing or tampered artifact files | `verify:enterprise-runtime-e2e-evidence:env` now reads every referenced runtime artifact under `work/`, verifies the manifest SHA-256 against the file bytes, and fails closed on missing or mismatched screenshot/video/trace/json-report artifacts. Database completion now runs the runtime E2E evidence contract as `database-completion-runtime-e2e-evidence-behavior-tests`, so production web/mobile runtime sign-off evidence cannot regress to path/hash metadata only. |
 
 ## Work Log
+
+- 2026-06-22: Closed runtime E2E artifact integrity proof. Code commit
+  `506ee07` makes `verify:enterprise-runtime-e2e-evidence:env` read every
+  referenced screenshot/video/trace/json-report artifact and compare its file
+  bytes to the manifest SHA-256 before approving production web/mobile/runtime
+  sign-off evidence. The returned evidence digest now includes artifact paths
+  and digests, and `verify:enterprise-database-completion` runs
+  `server/enterprise/enterpriseRuntimeE2eEvidenceContract.test.ts` as
+  `database-completion-runtime-e2e-evidence-behavior-tests`. Focused TDD first
+  failed because a manifest with missing artifacts resolved successfully, then
+  passed after artifact file/hash verification was added. Verification: runtime
+  E2E contract passed 7/7; the focused database-completion contract passed; the
+  combined two-file suite passed 66/66; `npm run typecheck`, `npm run lint`,
+  and `npm run audit` passed; full `npm run verify:enterprise-database-completion`
+  passed 888/888 with the runtime E2E behavior result exitCode 0; a post-run
+  process check found no lingering completion/API processes; and `git diff --check`
+  passed.
 
 - 2026-06-22: Promoted enterprise object authorization from source-token
   evidence to executable behavior evidence. Code commit `266dd45` makes
