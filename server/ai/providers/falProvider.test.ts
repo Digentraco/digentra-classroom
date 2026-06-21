@@ -7,13 +7,14 @@ import type {
 } from "./types";
 
 describe("AI provider registry", () => {
-  it("registers OpenAI for text and fal for media by default", () => {
+  it("registers Gemini for text, OpenAI for images, and fal for video by default", () => {
     const registry = createAiProviderRegistry();
 
-    expect(registry.getDefaultProvider("text").providerKey).toBe("openai");
+    expect(registry.getDefaultProvider("text").providerKey).toBe("google");
     expect(registry.getDefaultProvider("embedding").providerKey).toBe("openai");
-    expect(registry.getDefaultProvider("image").providerKey).toBe("fal");
-    expect(registry.list()).toEqual(["openai", "fal"]);
+    expect(registry.getDefaultProvider("image").providerKey).toBe("openai");
+    expect(registry.getDefaultProvider("video").providerKey).toBe("fal");
+    expect(registry.list()).toEqual(["google", "openai", "fal"]);
   });
 
   it("routes media workloads to fal when registered", () => {

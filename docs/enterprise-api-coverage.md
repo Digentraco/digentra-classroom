@@ -147,7 +147,7 @@ Generated from `server/api` route registrations and enterprise/resource client c
 | POST | `/api/enterprise/templates/:id/versions` | `postApiEnterpriseTemplatesByIdVersions` | Learning Operations | 1 |  | `server/api/enterpriseTemplateRoutes.ts:117` |
 | POST | `/api/enterprise/users/:userId/deprovision` | `postApiEnterpriseUsersByUserIdDeprovision` | Identity and Access | 1 |  | `server/api/enterpriseIdentityAccessRoutes.ts:220` |
 | POST | `/api/enterprise/workspace-mode` | `postApiEnterpriseWorkspaceMode` | Enterprise | 1 |  | `server/api/enterpriseGovernanceRoutes.ts:70` |
-| POST | `/api/generate-resource` | `postApiGenerateResource` | Resource Generation | 1 |  | `server/api/resourceGenerationRoutes.ts:97` |
+| POST | `/api/generate-resource` | `postApiGenerateResource` | Resource Generation | 1 |  | `server/api/resourceGenerationRoutes.ts:113` |
 | GET | `/health` | `getHealth` | Operations | 0 | Operations probe consumed by infrastructure, not web/mobile clients. | `server/api/generate-resource.ts:46` |
 | GET | `/metrics` | `getMetrics` | Operations | 0 | Operations probe consumed by infrastructure, not web/mobile clients. | `server/api/generate-resource.ts:50` |
 | GET | `/ready` | `getReady` | Operations | 0 | Operations probe consumed by infrastructure, not web/mobile clients. | `server/api/generate-resource.ts:63` |

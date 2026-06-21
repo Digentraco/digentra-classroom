@@ -161,7 +161,7 @@ export async function runSynchronousEnterpriseAiGenerationJob<Value>(
   executor: () => Promise<RunSynchronousEnterpriseAiJobOutput<Value>>
 ): Promise<RunSynchronousEnterpriseAiJobResult<Value>> {
   const startedAt = Date.now();
-  const providerKey = (input.providerKey ?? "openai") as AiProviderKey;
+  const providerKey = (input.providerKey ?? "google") as AiProviderKey;
   const job = await createQueuedAiGenerationJob({
     ...input,
     providerKey,
@@ -242,6 +242,7 @@ export async function submitEnterpriseAiGenerationJob(
           input: input.input,
           metadata: input.metadata,
           modelId: input.modelId,
+          modality: input.modality as AiModality,
           priority: input.priority,
           startTimeoutSeconds: input.startTimeoutSeconds,
           webhookUrl

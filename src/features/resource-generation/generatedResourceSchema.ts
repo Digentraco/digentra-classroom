@@ -58,7 +58,7 @@ export const generatedResourceSchema = z.object({
       status: z.enum(["cleared", "needs_review", "blocked"]),
       riskLevel: z.enum(["low", "medium", "high"]),
       checkedAt: z.string(),
-      modelProvider: z.enum(["demo", "openai", "fal", "fallback"]),
+      modelProvider: z.enum(["demo", "openai", "fal", "google", "fallback"]),
       teacherReviewRequired: z.boolean(),
       flags: z
         .array(

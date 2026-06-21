@@ -1,4 +1,4 @@
-export type EnterpriseAiProviderKey = "openai" | "fal";
+export type EnterpriseAiProviderKey = "openai" | "fal" | "google";
 
 export type EnterpriseAiJobStatus =
   | "queued"

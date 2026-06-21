@@ -922,6 +922,43 @@ describe("enterprise AI routes", () => {
     expect(status).toHaveBeenCalledWith(202);
   });
 
+  it("accepts Google Gemini as an enterprise text provider at the API boundary", async () => {
+    const handler = createRegisteredPostHandler("/api/enterprise/ai/jobs");
+    vi.mocked(authMocks.getEnterpriseActorWithPermission).mockReturnValue({
+      id: "teacher_1",
+      tenantId: "tenant_prod"
+    } as never);
+    const request = createMockRequest({
+      body: {
+        input: {
+          prompt: "Create a formative assessment."
+        },
+        modality: "text",
+        modelId: "gemini-3.5-flash",
+        providerKey: "google"
+      },
+      headers: {
+        "Idempotency-Key": "ai-job:unit:gemini"
+      }
+    });
+    const { response, status } = createMockResponse(request);
+
+    await handler(request, response);
+
+    expect(status).toHaveBeenCalledWith(202);
+    expect(submitEnterpriseAiGenerationJob).toHaveBeenCalledWith(
+      expect.objectContaining({
+        modelId: "gemini-3.5-flash",
+        modality: "text",
+        providerKey: "google"
+      }),
+      expect.objectContaining({
+        id: "teacher_1",
+        tenantId: "tenant_prod"
+      })
+    );
+  });
+
   it("returns a safe enterprise error when an AI webhook destination is denied", async () => {
     const handler = createRegisteredPostHandler("/api/enterprise/ai/jobs");
     vi.mocked(authMocks.getEnterpriseActorWithPermission).mockReturnValue({

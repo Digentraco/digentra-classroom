@@ -57,6 +57,7 @@ const productionConfigBehaviorTestFiles = [
 ];
 
 const requiredDocumentedKeys = [
+  "AI_DEFAULT_IMAGE_PROVIDER",
   "AI_DEFAULT_MEDIA_PROVIDER",
   "AI_DEFAULT_TEXT_PROVIDER",
   "AI_PROVIDER_CIRCUIT_FAILURE_THRESHOLD",
@@ -131,8 +132,11 @@ const requiredDocumentedKeys = [
   "EXPO_PUBLIC_ENTERPRISE_SESSION_ID",
   "EXPO_PUBLIC_ENTERPRISE_TENANT_ID",
   "FAL_KEY",
+  "GEMINI_API_KEY",
+  "GEMINI_TEXT_MODEL",
   "NODE_ENV",
   "OPENAI_API_KEY",
+  "OPENAI_IMAGE_MODEL",
   "OPENAI_MODEL",
   "PORT",
   "RATE_LIMIT_MAX",
@@ -156,6 +160,7 @@ const requiredDocumentedKeys = [
 ];
 
 const productionRequiredKeys = [
+  "AI_DEFAULT_IMAGE_PROVIDER",
   "AI_DEFAULT_MEDIA_PROVIDER",
   "AI_DEFAULT_TEXT_PROVIDER",
   "AI_PROVIDER_CIRCUIT_FAILURE_THRESHOLD",
@@ -221,8 +226,11 @@ const productionRequiredKeys = [
   "ENTERPRISE_SIGNED_ARTIFACT_EVIDENCE_PATH",
   "EXPO_PUBLIC_API_BASE_URL",
   "FAL_KEY",
+  "GEMINI_API_KEY",
+  "GEMINI_TEXT_MODEL",
   "NODE_ENV",
   "OPENAI_API_KEY",
+  "OPENAI_IMAGE_MODEL",
   "OPENAI_MODEL",
   "REQUIRE_CLOUDFLARE_WAF_RATE_LIMITS",
   "REQUIRE_CLOUDFLARE_LIVE_EDGE_EVIDENCE",
@@ -1235,13 +1243,16 @@ function validateProductionPolicy(results, env, options) {
   );
 
   const providerOrder = splitList(env.AI_PROVIDER_ORDER ?? "");
-  const unknownProviders = providerOrder.filter((provider) => !["openai", "fal"].includes(provider));
+  const unknownProviders = providerOrder.filter((provider) => !["openai", "fal", "google"].includes(provider));
 
   pushResult(
     results,
     `${options.sourceName}-ai-provider-order`,
     `${options.sourceName} registers approved AI providers`,
-    providerOrder.includes("openai") && providerOrder.includes("fal") && unknownProviders.length === 0,
+    providerOrder.includes("google") &&
+      providerOrder.includes("openai") &&
+      providerOrder.includes("fal") &&
+      unknownProviders.length === 0,
     {
       key: "AI_PROVIDER_ORDER",
       unknownProviders
@@ -1250,10 +1261,22 @@ function validateProductionPolicy(results, env, options) {
   pushResult(
     results,
     `${options.sourceName}-ai-defaults`,
-    `${options.sourceName} routes text to OpenAI and media to fal.ai`,
-    env.AI_DEFAULT_TEXT_PROVIDER === "openai" && env.AI_DEFAULT_MEDIA_PROVIDER === "fal",
+    `${options.sourceName} routes text to Google Gemini, images to OpenAI, and video/audio fallback to fal.ai`,
+    env.AI_DEFAULT_TEXT_PROVIDER === "google" &&
+      env.AI_DEFAULT_IMAGE_PROVIDER === "openai" &&
+      env.AI_DEFAULT_MEDIA_PROVIDER === "fal",
     {
-      keys: ["AI_DEFAULT_TEXT_PROVIDER", "AI_DEFAULT_MEDIA_PROVIDER"]
+      keys: ["AI_DEFAULT_TEXT_PROVIDER", "AI_DEFAULT_IMAGE_PROVIDER", "AI_DEFAULT_MEDIA_PROVIDER"]
+    }
+  );
+  pushResult(
+    results,
+    `${options.sourceName}-ai-model-defaults`,
+    `${options.sourceName} pins enterprise default text and image model ids`,
+    env.GEMINI_TEXT_MODEL === "gemini-3.5-flash" &&
+      env.OPENAI_IMAGE_MODEL === "gpt-image-2",
+    {
+      keys: ["GEMINI_TEXT_MODEL", "OPENAI_IMAGE_MODEL"]
     }
   );
 

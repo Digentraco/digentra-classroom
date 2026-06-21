@@ -253,6 +253,7 @@ describe("enterprise LMS readiness workflow", () => {
       integration,
       request: {
         completeChecklist: false,
+        note: "Document disabled LMS hardening toggles without mutating workflow state.",
         retryFailedRuns: false,
         syncDeliveredAssignments: false
       }
@@ -616,6 +617,7 @@ describe("enterprise LMS readiness workflow", () => {
         },
         request: {
           completeChecklist: false,
+          note: "Document disabled LMS hardening toggles before final-state tenant enforcement.",
           retryFailedRuns: false,
           syncDeliveredAssignments: false
         }

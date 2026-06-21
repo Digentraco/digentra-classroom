@@ -3,6 +3,7 @@ import { createDemoResource } from "../../src/features/resource-generation/demoG
 import { parseGeneratedResource } from "../../src/features/resource-generation/parseGeneratedResource";
 import type {
   GeneratedResource,
+  ResourceGovernanceMetadata,
   ResourceInput
 } from "../../src/features/resource-generation/types";
 import { callModel, repairJsonWithModel } from "../ai/callModel";
@@ -22,6 +23,18 @@ import { resourceInputSchema } from "../schemas/generatedResourceSchema";
 
 export interface ResourceGenerationRouteOptions {
   useDemoGeneration: boolean;
+}
+
+type TextAiProviderKey = Extract<ResourceGovernanceMetadata["modelProvider"], "google" | "openai">;
+
+function configuredTextProvider(): TextAiProviderKey {
+  return process.env.AI_DEFAULT_TEXT_PROVIDER?.trim() === "openai" ? "openai" : "google";
+}
+
+function configuredTextModelId(providerKey: TextAiProviderKey): string {
+  return providerKey === "google"
+    ? process.env.GEMINI_TEXT_MODEL?.trim() || "gemini-3.5-flash"
+    : process.env.OPENAI_MODEL?.trim() || "gpt-5.4";
 }
 
 async function generateResourceForInput(
@@ -44,7 +57,9 @@ async function generateResourceForInput(
     modelPayload = tryParseJson(repaired);
   }
 
-  return parseGeneratedResource(modelPayload, input);
+  return parseGeneratedResource(modelPayload, input, {
+    modelProvider: configuredTextProvider()
+  });
 }
 
 async function generateResourceWithEnterpriseLedger(
@@ -56,12 +71,13 @@ async function generateResourceWithEnterpriseLedger(
     return generateResourceForInput(input, options);
   }
 
+  const textProvider = configuredTextProvider();
   const modelId = options.useDemoGeneration
     ? "demo-resource-generator"
-    : process.env.OPENAI_MODEL?.trim() || "gpt-5.4";
+    : configuredTextModelId(textProvider);
   const result = await runSynchronousEnterpriseAiGenerationJob(
     {
-      providerKey: "openai",
+      providerKey: options.useDemoGeneration ? "openai" : textProvider,
       modelId,
       modality: "text",
       input: {

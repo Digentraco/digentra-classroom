@@ -57,7 +57,7 @@ import type {
 } from "../../src/features/enterprise/enterpriseAiJobs";
 
 const aiModalities = ["text", "image", "video", "audio", "multimodal", "embedding"] as const;
-const aiProviderKeys = ["openai", "fal"] as const;
+const aiProviderKeys = ["openai", "fal", "google"] as const;
 const outboxStatuses = ["pending", "processing", "sent", "failed"] as const;
 const submitAiJobOperationKey = "enterprise.ai.jobs.submit";
 const submitAiJobRoutePath = "/api/enterprise/ai/jobs";
@@ -77,7 +77,7 @@ function isOutboxStatus(value: string | undefined): value is "pending" | "proces
 }
 
 const aiJobInputSchema = strictAiRouteObject({
-  providerKey: z.enum(["openai", "fal"]).optional(),
+  providerKey: z.enum(aiProviderKeys).optional(),
   modelId: z.string().trim().min(1).max(240),
   modality: z.enum(["text", "image", "video", "audio", "multimodal", "embedding"]),
   input: z.record(z.string().trim().min(1).max(120), z.unknown()),
@@ -88,7 +88,7 @@ const aiJobInputSchema = strictAiRouteObject({
 });
 
 const aiModelConfigSchema = strictAiRouteObject({
-  providerKey: z.enum(["openai", "fal"]),
+  providerKey: z.enum(aiProviderKeys),
   modelId: z.string().trim().min(1).max(240),
   displayName: z.string().trim().min(1).max(240),
   modality: z.enum(["text", "image", "video", "audio", "multimodal", "embedding"]),
@@ -108,7 +108,7 @@ const aiModelPolicyRollbackSchema = strictAiRouteObject({
 });
 
 const aiProviderCredentialSchema = strictAiRouteObject({
-  providerKey: z.enum(["openai", "fal"]),
+  providerKey: z.enum(aiProviderKeys),
   externalKey: z.string().trim().min(1).max(160).optional(),
   displayName: z.string().trim().min(1).max(240),
   status: z.enum(["active", "disabled", "rotating"]).optional(),

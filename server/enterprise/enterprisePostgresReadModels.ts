@@ -157,6 +157,7 @@ const AI_MODEL_PROVIDERS = new Set<AiSafetyEvaluation["modelProvider"]>([
   "demo",
   "openai",
   "fal",
+  "google",
   "fallback"
 ]);
 const AI_SAFETY_FLAG_SEVERITIES = new Set([

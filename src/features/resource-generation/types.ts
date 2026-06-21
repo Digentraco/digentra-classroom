@@ -43,7 +43,7 @@ export interface ResourceGovernanceMetadata {
   status: ResourceGovernanceStatus;
   riskLevel: ResourceGovernanceRiskLevel;
   checkedAt: string;
-  modelProvider: "demo" | "openai" | "fal" | "fallback";
+  modelProvider: "demo" | "openai" | "fal" | "google" | "fallback";
   teacherReviewRequired: boolean;
   flags: ResourceGovernanceFlag[];
   provenance: {

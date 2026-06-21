@@ -1,3 +1,4 @@
+import { createHash } from "crypto";
 import OpenAI from "openai";
 import type {
   AiJobStatus,
@@ -21,7 +22,21 @@ interface OpenAiResponse {
   [key: string]: unknown;
 }
 
+interface OpenAiImageResponse {
+  data?: {
+    b64_json?: string;
+    revised_prompt?: string;
+    url?: string;
+    [key: string]: unknown;
+  }[];
+  id?: string;
+  [key: string]: unknown;
+}
+
 interface OpenAiResponsesClient {
+  images?: {
+    generate(body: Record<string, unknown>): Promise<OpenAiImageResponse>;
+  };
   responses: {
     cancel(responseId: string): Promise<OpenAiResponse>;
     create(body: Record<string, unknown>): Promise<OpenAiResponse>;
@@ -106,6 +121,17 @@ function buildPrompt(request: AiProviderRequest): string {
   );
 }
 
+function imageResponseId(response: OpenAiImageResponse): string {
+  if (typeof response.id === "string" && response.id.trim()) {
+    return response.id;
+  }
+
+  return `img_${createHash("sha256")
+    .update(JSON.stringify(response))
+    .digest("hex")
+    .slice(0, 24)}`;
+}
+
 function toResult(response: OpenAiResponse): AiProviderResult {
   return {
     data: {
@@ -116,6 +142,25 @@ function toResult(response: OpenAiResponse): AiProviderResult {
     providerKey: "openai",
     raw: redactAiProviderPayload(response),
     status: mapOpenAiStatus(response.status)
+  };
+}
+
+function toImageResult(response: OpenAiImageResponse): AiProviderResult {
+  const responseId = imageResponseId(response);
+
+  return {
+    data: {
+      assets: (response.data ?? []).map((asset) => ({
+        b64Json: asset.b64_json,
+        revisedPrompt: asset.revised_prompt,
+        url: asset.url
+      })),
+      responseId
+    },
+    externalRequestId: responseId,
+    providerKey: "openai",
+    raw: redactAiProviderPayload(response),
+    status: "succeeded"
   };
 }
 
@@ -130,6 +175,24 @@ function createDefaultClient(credentials?: string | (() => string | undefined)):
   return new OpenAI({ apiKey }) as unknown as OpenAiResponsesClient;
 }
 
+function imageGenerationBody(request: AiProviderRequest): Record<string, unknown> {
+  const body: Record<string, unknown> = {
+    model: request.modelId,
+    n: 1,
+    prompt: buildPrompt(request)
+  };
+
+  for (const key of ["background", "moderation", "output_format", "quality", "size", "style"]) {
+    const value = request.input[key];
+
+    if (typeof value === "string" && value.trim()) {
+      body[key] = value.trim();
+    }
+  }
+
+  return body;
+}
+
 export function createOpenAiProviderAdapter(options: {
   client?: OpenAiResponsesClient;
   credentials?: string | (() => string | undefined);
@@ -138,8 +201,31 @@ export function createOpenAiProviderAdapter(options: {
 
   return {
     providerKey: "openai",
-    supportedModalities: ["text", "embedding", "multimodal"],
+    supportedModalities: ["text", "image", "embedding", "multimodal"],
     async submit(request: AiProviderRequest): Promise<AiProviderSubmission> {
+      if (request.modality === "image") {
+        const client = getClient();
+
+        if (!client.images?.generate) {
+          throw new OpenAiProviderError("OpenAI image generation client is not available.", "failed");
+        }
+
+        const response = await withAiProviderResilience({
+          execute: () => client.images!.generate(imageGenerationBody(request)),
+          operation: "submit",
+          providerKey: "openai"
+        });
+        const result = toImageResult(response);
+
+        return {
+          externalRequestId: result.externalRequestId,
+          providerKey: "openai",
+          raw: redactAiProviderPayload(response),
+          result,
+          status: result.status
+        };
+      }
+
       const response = await withAiProviderResilience({
         execute: () =>
           getClient().responses.create({

@@ -1,7 +1,11 @@
 import { createId } from "@/utils/id";
 import { generatedResourceSchema } from "./generatedResourceSchema";
 import { attachResourceGovernance } from "./resourceGovernance";
-import { GeneratedResource, ResourceInput } from "./types";
+import type {
+  GeneratedResource,
+  ResourceGovernanceMetadata,
+  ResourceInput
+} from "./types";
 
 function stripJsonFence(value: string): string {
   return value
@@ -13,7 +17,10 @@ function stripJsonFence(value: string): string {
 
 export function parseGeneratedResource(
   raw: unknown,
-  input: ResourceInput
+  input: ResourceInput,
+  options: {
+    modelProvider?: ResourceGovernanceMetadata["modelProvider"];
+  } = {}
 ): GeneratedResource {
   const value =
     typeof raw === "string" ? JSON.parse(stripJsonFence(raw)) : raw ?? {};
@@ -27,7 +34,7 @@ export function parseGeneratedResource(
 
   const parsed = generatedResourceSchema.parse(withMetadata);
   return attachResourceGovernance(parsed as GeneratedResource, {
-    modelProvider: "openai",
+    modelProvider: options.modelProvider ?? "google",
     evaluationId: parsed.governance?.evaluationId,
     checkedAt: parsed.governance?.checkedAt
   });

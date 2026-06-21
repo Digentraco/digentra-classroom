@@ -13,6 +13,17 @@ type MockOpenAiResponse = {
 
 function createMockClient() {
   return {
+    images: {
+      generate: vi.fn(async () => ({
+        data: [
+          {
+            revised_prompt: "Create an accessible classroom illustration.",
+            url: "https://assets.example/generated-classroom.png"
+          }
+        ],
+        id: "img_123"
+      }))
+    },
     responses: {
       cancel: vi.fn(async (responseId: string): Promise<MockOpenAiResponse> => ({
         id: responseId,
@@ -33,6 +44,56 @@ function createMockClient() {
 }
 
 describe("OpenAI provider adapter", () => {
+  it("submits image work through the OpenAI image endpoint with the configured GPT Image model", async () => {
+    const client = createMockClient();
+    const adapter = createOpenAiProviderAdapter({ client });
+
+    const submission = await adapter.submit({
+      input: {
+        prompt: "Create an accessible classroom illustration.",
+        size: "1024x1024"
+      },
+      metadata: {
+        tenantExternalKey: "tenant_northview",
+        workflow: "resource.image.generate"
+      },
+      modality: "image",
+      modelId: "gpt-image-2"
+    });
+
+    expect(client.images.generate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        model: "gpt-image-2",
+        n: 1,
+        prompt: "Create an accessible classroom illustration.",
+        size: "1024x1024"
+      })
+    );
+    expect(client.responses.create).not.toHaveBeenCalled();
+    expect(submission).toEqual(
+      expect.objectContaining({
+        externalRequestId: "img_123",
+        providerKey: "openai",
+        status: "succeeded"
+      })
+    );
+    expect(submission.result).toEqual(
+      expect.objectContaining({
+        data: {
+          assets: [
+            {
+              revisedPrompt: "Create an accessible classroom illustration.",
+              url: "https://assets.example/generated-classroom.png"
+            }
+          ],
+          responseId: "img_123"
+        },
+        providerKey: "openai",
+        status: "succeeded"
+      })
+    );
+  });
+
   it("submits text work through Responses and returns an immediate provider result", async () => {
     const client = createMockClient();
     const adapter = createOpenAiProviderAdapter({ client });

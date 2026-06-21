@@ -190,6 +190,7 @@ const requiredFiles = [
   "server/db/migrations/087_import_snapshot_orphan_lifecycle.sql",
   "server/db/migrations/088_import_snapshot_orphan_active_indexes.sql",
   "server/db/migrations/089_import_snapshot_integration_active_index.sql",
+  "server/db/migrations/090_ai_provider_google_and_openai_image_defaults.sql",
   "server/db/foreignKeyIndexCoverage.ts",
   "server/db/foreignKeyIndexCoverage.test.ts",
   "server/db/production-role-bootstrap.sql",
@@ -9584,7 +9585,7 @@ async function main() {
   pushResult(
     results,
     "database-completion-enterprise-ai-provider-resilience",
-    "Database completion contract executes the AI provider resilience verifier for OpenAI/fal.ai timeout, circuit-breaker, redaction, and repository persistence behavior",
+    "Database completion contract executes the AI provider resilience verifier for Google Gemini, OpenAI, fal.ai timeout, circuit-breaker, redaction, and repository persistence behavior",
     enterpriseAiProviderResilienceRun.exitCode === 0 &&
       !enterpriseAiProviderResilienceRun.signal &&
       !enterpriseAiProviderResilienceRun.error,
@@ -9715,7 +9716,7 @@ async function main() {
   }
 
   const migrationFiles = await listMigrationFiles();
-  const expectedLatestMigration = "089_import_snapshot_integration_active_index.sql";
+  const expectedLatestMigration = "090_ai_provider_google_and_openai_image_defaults.sql";
   const migrationNumbers = migrationFiles.map((file) => Number(file.slice(0, 3)));
   const missingMigrationNumbers = Array.from(
     { length: Math.max(...migrationNumbers, 0) },

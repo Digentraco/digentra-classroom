@@ -1,4 +1,8 @@
 import OpenAI from "openai";
+import {
+  callGoogleGenerateContent,
+  extractGoogleOutputText
+} from "./providers/googleProvider";
 
 const generatedResourceJsonSchema = {
   type: "object",
@@ -98,7 +102,37 @@ function getClient(): OpenAI {
   return new OpenAI({ apiKey });
 }
 
+function configuredTextProvider(): "google" | "openai" {
+  return process.env.AI_DEFAULT_TEXT_PROVIDER?.trim() === "openai" ? "openai" : "google";
+}
+
+function geminiTextModel(): string {
+  return process.env.GEMINI_TEXT_MODEL?.trim() || "gemini-3.5-flash";
+}
+
+async function callGeminiText(input: {
+  prompt: string;
+  systemPrompt: string;
+}): Promise<string> {
+  return extractGoogleOutputText(
+    await callGoogleGenerateContent({
+      modelId: geminiTextModel(),
+      prompt: input.prompt,
+      responseMimeType: "application/json",
+      systemPrompt: input.systemPrompt
+    })
+  );
+}
+
 export async function callModel(prompt: string): Promise<string> {
+  if (configuredTextProvider() === "google") {
+    return callGeminiText({
+      prompt,
+      systemPrompt:
+        "You create age-appropriate educational materials. Return only valid JSON."
+    });
+  }
+
   const client = getClient();
   const model = process.env.OPENAI_MODEL || "gpt-5.4";
 
@@ -135,6 +169,14 @@ export async function callModel(prompt: string): Promise<string> {
 }
 
 export async function repairJsonWithModel(raw: string): Promise<string> {
+  if (configuredTextProvider() === "google") {
+    return callGeminiText({
+      prompt: raw,
+      systemPrompt:
+        "Repair invalid JSON. Return only valid JSON matching the requested classroom resource shape."
+    });
+  }
+
   const client = getClient();
   const model = process.env.OPENAI_MODEL || "gpt-5.4";
 
@@ -164,4 +206,3 @@ export async function repairJsonWithModel(raw: string): Promise<string> {
 
   return response.output_text;
 }
-

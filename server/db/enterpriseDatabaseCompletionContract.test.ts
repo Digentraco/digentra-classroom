@@ -688,8 +688,10 @@ describe("enterprise database completion contract", () => {
     expect(source).toContain("\"ai-provider-resilience-behavior-tests\"");
     expect(source).toContain("aiProviderResilienceBehaviorTestRun.exitCode === 0");
     expect(source).toContain("\"server/ai/providers/providerResilience.test.ts\"");
+    expect(source).toContain("\"server/ai/providers/googleProvider.test.ts\"");
     expect(source).toContain("\"server/ai/providers/openaiProvider.test.ts\"");
     expect(source).toContain("\"server/ai/providers/falProvider.test.ts\"");
+    expect(source).toContain("\"server/ai/callModel.test.ts\"");
     expect(source).toContain("\"server/ai/aiJobRepository.test.ts\"");
   });
 

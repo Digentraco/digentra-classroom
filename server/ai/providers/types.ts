@@ -1,4 +1,4 @@
-export type AiProviderKey = "openai" | "fal";
+export type AiProviderKey = "openai" | "fal" | "google";
 
 export type AiJobStatus = "queued" | "running" | "succeeded" | "failed" | "cancelled";
 
@@ -8,6 +8,7 @@ export interface AiProviderRequest {
   input: Record<string, unknown>;
   metadata?: Record<string, unknown>;
   modelId: string;
+  modality?: AiModality;
   priority?: "low" | "normal";
   startTimeoutSeconds?: number;
   webhookUrl?: string;

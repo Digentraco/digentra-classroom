@@ -6,8 +6,10 @@ const rootDir = process.cwd();
 const reportPath = path.join(rootDir, "work", "enterprise-ai-provider-resilience-report.json");
 const aiProviderResilienceBehaviorTestFiles = [
   "server/ai/providers/providerResilience.test.ts",
+  "server/ai/providers/googleProvider.test.ts",
   "server/ai/providers/openaiProvider.test.ts",
   "server/ai/providers/falProvider.test.ts",
+  "server/ai/callModel.test.ts",
   "server/ai/aiJobRepository.test.ts"
 ];
 
@@ -43,6 +45,25 @@ const sourceContracts = [
           "redactAiProviderErrorMessage",
           "shouldRedactKey",
           "sk-(?:proj-)?"
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/ai/providers/googleProvider.ts",
+    title: "Google Gemini adapter uses provider resilience and redaction",
+    checks: [
+      {
+        name: "google-provider-resilience",
+        tokens: [
+          "GEMINI_API_KEY",
+          "GOOGLE_GENERATIVE_AI_API_KEY",
+          "assertSafeGeminiModelId",
+          "generateContent",
+          "withAiProviderResilience",
+          "operation: \"submit\"",
+          "redactAiProviderPayload",
+          "redactAiProviderErrorMessage"
         ]
       }
     ]
@@ -107,6 +128,34 @@ const sourceContracts = [
           "times out provider operations with a safe operational error",
           "opens the provider circuit after repeated failures in the policy window",
           "redacts prompts, content, tokens, secrets, and raw provider data recursively"
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/ai/providers/googleProvider.test.ts",
+    title: "Google Gemini raw response redaction and credential boundaries are unit tested",
+    checks: [
+      {
+        name: "google-redaction-unit-test",
+        tokens: [
+          "submits Gemini 3.5 Flash text generation with JSON response mode and redacted raw payloads",
+          "GEMINI_API_KEY or GOOGLE_GENERATIVE_AI_API_KEY is not configured.",
+          "content: \"[redacted]\""
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/ai/callModel.test.ts",
+    title: "Resource generation defaults to Gemini text generation",
+    checks: [
+      {
+        name: "call-model-gemini-default-unit-test",
+        tokens: [
+          "uses Gemini 3.5 Flash as the default text generation provider",
+          "repairs invalid JSON through the configured Gemini text model",
+          "gemini-3.5-flash"
         ]
       }
     ]

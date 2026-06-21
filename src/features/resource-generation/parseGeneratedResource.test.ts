@@ -50,7 +50,7 @@ describe("parseGeneratedResource", () => {
     expect(parsed.title).toBe("The Water Cycle");
     expect(parsed.questions).toHaveLength(1);
     expect(parsed.vocabulary?.[0]?.term).toBe("evaporation");
-    expect(parsed.governance?.modelProvider).toBe("openai");
+    expect(parsed.governance?.modelProvider).toBe("google");
     expect(parsed.governance?.teacherReviewRequired).toBe(true);
     expect(parsed.governance?.status).toBe("cleared");
     expect(parsed.governance?.provenance.source).toBe("structured_prompt");

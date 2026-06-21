@@ -780,14 +780,15 @@ function envSecretAvailable(secretRef: string): boolean {
 }
 
 function credentialResolutionError(credential: EnterpriseAiProviderCredential): string | undefined {
-  const expectedEnvByProvider: Record<AiProviderKey, string> = {
-    fal: "FAL_KEY",
-    openai: "OPENAI_API_KEY"
+  const expectedEnvByProvider: Record<AiProviderKey, readonly string[]> = {
+    fal: ["FAL_KEY"],
+    google: ["GEMINI_API_KEY", "GOOGLE_GENERATIVE_AI_API_KEY"],
+    openai: ["OPENAI_API_KEY"]
   };
 
   if (
     credential.credentialType === "env" &&
-    credential.secretRef !== expectedEnvByProvider[credential.providerKey]
+    !expectedEnvByProvider[credential.providerKey].includes(credential.secretRef)
   ) {
     return "Enterprise AI provider credential environment reference does not match the provider adapter.";
   }
