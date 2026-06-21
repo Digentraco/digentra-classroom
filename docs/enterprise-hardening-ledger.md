@@ -140,8 +140,25 @@ context compaction.
 | M57 | Closed | PostgreSQL session authority cutover lacked current-environment evidence | Production auth cutover now has a static and current-env `verify:enterprise-session-authority-live-evidence` gate. The current-env verifier requires a reviewed `digentra-postgres-session-authority-evidence-v1` manifest proving `enterprise_sessions` token-hash authority, external-key authority, runtime token-hash matching, same-tenant user joins, deleted-user fail-closed behavior, forced RLS, zero drift metrics, and no raw session tokens, token hashes, user emails, session ids, or connection strings. |
 | M58 | Closed | Signed artifact evidence could self-assert per-artifact attestation verification | Signed artifact manifests now require each artifact attestation to include a signer-workflow-bound `gh attestation verify` command plus a local `verificationResultPath` JSON output. The verifier parses that Sigstore/GitHub verification result and rejects evidence unless the subject digest, SLSA predicate, certificate repository, certificate signer workflow, and transparency/timestamp proof match the artifact and release manifest. |
 | M59 | Closed | Database-completion could leave DB verifier fixtures as indirect/static evidence | `verify:enterprise-database-completion` now runs `server/db/verifyEnterpriseDatabase.test.ts` inside the critical behavior suite and emits a dedicated `database-completion-db-verifier-behavior-coverage` check. The completion gate now records that the enterprise database verifier fixture coverage, including PostgreSQL read-model coverage and tenant integrity checks, actually executed instead of only being pinned by source tokens. |
+| M60 | Closed | PostgreSQL session authority helper invariants could regress without direct behavior coverage | `enterpriseSessionAuthority.test.ts` now pins the runtime-only authority map as non-enumerable, non-writable snapshot metadata, verifies lookup by both public session external key and database UUID alias, and proves PostgreSQL session authority becomes required in production, Postgres backend, explicit cutover, or attached-authority modes. `verify:enterprise-database-completion` runs this helper suite and emits `database-completion-session-authority-helper-behavior-coverage`, so C1/C2 session-authority glue cannot drift behind source-token evidence. |
 
 ## Work Log
+
+- 2026-06-21: Added direct PostgreSQL session authority helper behavior
+  coverage. `enterpriseSessionAuthority.test.ts` now verifies that attached
+  authority records remain runtime-only, non-enumerable metadata; resolve by
+  both public session external key and database session UUID alias; and require
+  PostgreSQL session authority under production, Postgres backend, explicit
+  cutover, or attached-authority modes. The database-completion contract now
+  includes the helper suite in `databaseCompletionBehaviorTestFiles` and emits
+  `database-completion-session-authority-helper-behavior-coverage`, preventing
+  C1/C2 session-authority glue from being tracked only by source-token checks.
+  Verification: `npm exec -- vitest run
+  server/enterprise/enterpriseSessionAuthority.test.ts --reporter=dot` passed 1
+  file / 3 tests; `npm run verify:enterprise-database-completion` passed 795/795
+  with the new helper behavior check green; `npm run typecheck` passed; `npm run
+  lint` passed; and `git diff --check` returned no whitespace errors. Code
+  commit: `a943851`.
 
 - 2026-06-21: Moved database-completion DB verifier coverage from indirect
   evidence toward executable behavior. `databaseCompletionBehaviorTestFiles` now
