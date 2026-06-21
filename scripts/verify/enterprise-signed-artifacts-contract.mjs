@@ -163,6 +163,30 @@ function isArtifactUri(value) {
   );
 }
 
+function artifactUriMatchesKind(kind, value) {
+  if (!requiredArtifactKinds.includes(kind) || !nonEmptyString(value)) {
+    return false;
+  }
+
+  const normalized = value.replaceAll("\\", "/");
+
+  if (normalized.startsWith("oci://")) {
+    return normalized.includes(`/digentra/${kind}@sha256:`);
+  }
+
+  const fileName = normalized.split("/").pop() ?? "";
+
+  return (
+    normalized.startsWith("work/deployment-artifacts/") &&
+    (
+      fileName === `${kind}.zip` ||
+      fileName.startsWith(`${kind}.`) ||
+      fileName.startsWith(`${kind}-`) ||
+      fileName.startsWith(`${kind}_`)
+    )
+  );
+}
+
 function isLocalArtifactUri(value) {
   if (!nonEmptyString(value)) {
     return false;
@@ -386,6 +410,13 @@ function validateArtifact(artifact, manifest, violations, seen, now) {
     violations.push("signed_artifact_uri_duplicate");
   } else {
     seen.uris.add(artifact.artifactUri);
+  }
+
+  if (
+    isArtifactUri(artifact.artifactUri) &&
+    !artifactUriMatchesKind(artifact.kind, artifact.artifactUri)
+  ) {
+    violations.push("signed_artifact_uri_kind_mismatch");
   }
 
   if (!hasSha256(artifact.sha256)) {

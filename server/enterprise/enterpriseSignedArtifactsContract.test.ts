@@ -326,6 +326,38 @@ describe("enterprise signed deployment artifact contract", () => {
     );
   });
 
+  it("rejects artifacts whose URI target does not match the declared artifact kind", () => {
+    const invalid = validSignedArtifactEvidence();
+    const cloudflare = invalid.artifacts.find((artifact) => artifact.kind === "cloudflare_worker");
+    const mobileIos = invalid.artifacts.find((artifact) => artifact.kind === "mobile_ios");
+
+    if (!cloudflare || !mobileIos) {
+      throw new Error("Expected fixture artifacts to include Cloudflare and iOS mobile entries.");
+    }
+
+    cloudflare.artifactUri = `oci://registry.example.com/digentra/web_bundle@${cloudflare.sha256}`;
+    mobileIos.artifactUri = "work/deployment-artifacts/mobile-store-build.zip";
+    cloudflare.attestation.verificationCommand = verificationCommandForArtifact(
+      cloudflare.artifactUri,
+      invalid.ci.repository,
+      cloudflare.attestation.verificationResultPath
+    );
+    mobileIos.attestation.verificationCommand = verificationCommandForArtifact(
+      mobileIos.artifactUri,
+      invalid.ci.repository,
+      mobileIos.attestation.verificationResultPath
+    );
+
+    const validation = validateSignedArtifactEvidenceManifest(invalid, { now });
+
+    expect(validation.valid).toBe(false);
+    expect(validation.violations).toEqual(
+      expect.arrayContaining([
+        "signed_artifact_uri_kind_mismatch"
+      ])
+    );
+  });
+
   it("requires signed artifact evidence for production release surfaces", () => {
     expect(
       enterpriseSignedArtifactsRequired({
