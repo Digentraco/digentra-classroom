@@ -197,8 +197,33 @@ context compaction.
 | M114 | Closed | Web session cookie verifier completion evidence could remain source-token only | `verify:enterprise-web-session-cookie` now executes real cookie helper, SSO route, Supertest HTTP header, signed-session authorization, and browser/mobile client runtime behavior tests before the verifier can pass. `verify:enterprise-database-completion` runs that verifier as `database-completion-enterprise-web-session-cookie`, so HttpOnly/Secure/SameSite cookies, Set-Cookie route wiring, signed cookie proof auth, browser credential inclusion, and no-localStorage bearer behavior cannot regress behind source-token checks. |
 | M115 | Closed | Database promotion evidence verifier behavior could remain source-token only | `verify:enterprise-database-promotion-evidence` now executes real database promotion, production-readiness eligibility, operations evidence archive, logical backup safety, and logical restore drill safety behavior tests before evaluating generated live evidence artifacts. The normal local `verify:enterprise-database-completion` gate remains local-safe while still running database operations evidence behavior tests; the live promotion command remains fail-closed when live PostgreSQL backup/restore evidence is missing. |
 | M116 | Closed | Enterprise readiness CI did not generate the full live promotion evidence packet | `.github/workflows/enterprise-readiness.yml` now runs the full scheduled/manual PostgreSQL evidence chain: live DB verification, enterprise release readiness, database completion report generation, encrypted logical backup, encrypted restore drill, database operations archive, AI operations archive, and final `verify:enterprise-database-promotion-evidence`. Completion and promotion verifier contracts pin those CI steps so daily evidence cannot regress back to partial readiness checks. |
+| M117 | Closed | PostgreSQL session authority live evidence had to be hand-authored before production release | `db:session-authority-live-evidence` now builds the `digentra-postgres-session-authority-evidence-v1` manifest from aggregate live PostgreSQL queries only, fails closed on token-hash, external-key, tenant, deleted-user, metadata fallback, or RLS drift, and writes no raw session ids, tokens, token hashes, emails, or connection strings. The protected Cloudflare production workflow now builds and verifies this evidence before deployment, and `verify:enterprise-database-completion` runs the builder behavior tests as `database-completion-session-authority-live-evidence-builder-behavior-coverage`. |
 
 ## Work Log
+
+- 2026-06-21: Added a production session-authority live-evidence builder and
+  protected CI wiring. Code commit `322cb86` introduces
+  `scripts/db/buildSessionAuthorityLiveEvidence.ts`, which resolves the reviewed
+  tenant, runs aggregate-only PostgreSQL session authority queries, emits a
+  secret-free `digentra-postgres-session-authority-evidence-v1` manifest, and
+  fails closed on missing token hashes, missing external keys, cross-tenant user
+  joins, deleted-user authority drift, metadata session-id fallback rows, or
+  missing FORCE RLS. The protected `cloudflare-production` workflow now runs
+  `npm run db:session-authority-live-evidence` and then
+  `npm run verify:enterprise-session-authority-live-evidence:env` using
+  production database/API evidence variables before the protected deployment job
+  can proceed. The session-authority static verifier now pins the package script
+  and workflow wiring, and the database-completion gate runs
+  `server/enterprise/enterpriseSessionAuthorityEvidenceBuilder.test.ts` as
+  launch-blocking behavior evidence. Verification: focused red tests first
+  failed on the missing builder module and missing package/workflow wiring, then
+  passed after the implementation; combined focused suites passed 61/61;
+  `npm run verify:enterprise-session-authority-live-evidence` passed with the
+  new package/workflow source contracts; `npm run
+  verify:enterprise-database-completion` passed 879/879 and recorded
+  `database-completion-session-authority-live-evidence-builder-behavior-coverage`
+  as passed; workflow YAML parsing, `npm run typecheck`, `npm run lint`,
+  `npm run audit`, and `git diff --check` passed.
 
 - 2026-06-21: Upgraded the scheduled enterprise readiness workflow from a
   partial PostgreSQL readiness/release check to a full live database promotion
