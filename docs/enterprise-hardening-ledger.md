@@ -136,8 +136,26 @@ context compaction.
 | M53 | Closed | Production SSO session persistence was wired to operational mirror instead of identity mirror | Production/PostgreSQL SSO session creation now persists through `mirrorEnterpriseIdentityStateToPostgres(snapshot, auditLog, client)` inside the active `withPostgresTransaction` callback and bypasses JSON mirror fallback. Focused repository coverage and the database-completion contract pin the exact SSO identity-mirror transaction wiring so operational-record mirror calls cannot masquerade as session authority. |
 | M54 | Closed | Live PostgreSQL verifier could be hidden behind release-gate indirection instead of a daily CI signal | `.github/workflows/enterprise-readiness.yml` now runs on a daily cron and exposes `npm run db:verify:live` as its own visible CI step before `npm run verify:enterprise:postgres`, with live migration, backup, restore, role-drill, PITR, WAL, timeout, pool, and PostgreSQL backend environment wired explicitly. The security-baseline contract now fails if the schedule, live verifier step, role-drill URLs, PostgreSQL backend flag, or ordering before release promotion is removed. |
 | M55 | Closed | Signed artifact CI could attest a report without verifying the resulting Sigstore/GitHub attestation | The signed-artifacts workflow now verifies `work/enterprise-signed-artifacts-report.json` with `gh attestation verify`, binding the verification to `$GITHUB_REPOSITORY`, GitHub's OIDC issuer, and the SLSA provenance predicate, then preserves the JSON verification result. The signed-artifacts contract and focused regression test now fail if CI only contains `actions/attest@v4` without the real verification step and uploaded verification artifact. |
+| M56 | Closed | User deprovisioning identity and operational projections could split across PostgreSQL transactions | `mirrorEnterpriseOperationalStateToPostgres` now accepts an explicit `PoolClient`, and production user deprovisioning passes the same active transaction client to both identity and operational mirror writes. Focused repository coverage and the database-completion contract pin the shared-client invariant so deprovisioned roster/session state and admin-notification operational evidence commit or roll back together. |
 
 ## Work Log
+
+- 2026-06-21: Closed the remaining user-deprovisioning mirror atomicity gap in
+  `enterpriseRepositoryIdentityAccess.ts`. The production deprovisioning writer
+  already ran inside `withPostgresTransaction`, but its operational projection
+  still opened its own transaction. `mirrorEnterpriseOperationalStateToPostgres`
+  now accepts an explicit `PoolClient`, and deprovisioning passes the same active
+  client used by `mirrorEnterpriseIdentityStateToPostgres`, so identity rows,
+  session revocation evidence, governance/audit projection, and admin
+  notification operational records commit or roll back as one unit. Focused
+  regression coverage now asserts the operational mirror receives the transaction
+  client, and the database-completion contract pins
+  `mirrorEnterpriseOperationalStateToPostgres(snapshot, auditLog, client)`.
+  Verification:
+  `npm exec -- vitest run server/enterprise/enterpriseRepositoryIdentityAccess.test.ts --reporter=dot`
+  passed 1 file / 6 tests; `npm run typecheck` passed; `npm run lint` passed;
+  `npm run verify:enterprise-database-completion` passed; and `git diff --check`
+  returned no whitespace errors. Code commit: `a3afcff`.
 
 - 2026-06-21: Hardened signed deployment artifact CI from attestation presence
   to real GitHub/Sigstore verification. The signed-artifacts workflow now runs
