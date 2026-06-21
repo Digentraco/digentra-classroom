@@ -162,8 +162,24 @@ context compaction.
 | M79 | Closed | Route and snapshot secret-redaction tests could remain source-contract evidence only | `verify:enterprise-database-completion` now executes the route/snapshot secret-redaction behavior suite and emits `database-completion-route-secret-redaction-behavior-tests`. The suite runs snapshot sanitizer, AI credential, governance, identity access, roster, data governance, launch operations, template, overview, and learning route tests so H4 response allow-list/redaction coverage cannot regress behind source-token checks. |
 | M80 | Closed | Database operations evidence, backup, restore, readiness, and tenant-authority tests could remain source-contract evidence only | `verify:enterprise-database-completion` now executes `database-completion-operations-evidence-behavior-tests`. The suite runs database promotion evidence, production readiness promotion eligibility, logical backup safety, logical restore drill safety, runtime database readiness, database operations evidence archival redaction, server-side evidence tenant authority, and AI operations evidence tenant-authority tests so DB operations redaction, restore safety, promotion semantics, and tenant authority cannot regress behind source-token checks. |
 | M81 | Closed | Frontend/mobile AI credential response redaction could rely on TypeScript DTO shape and source-contract evidence | `enterpriseApiAiJobs.ts` now allow-lists AI provider credential response fields at runtime before web/mobile state receives them. The client strips `secretHash`, raw `vault://` references, secret metadata, and unknown secret-bearing fields, fails closed on malformed provider/status/type enums, and keeps only safe configured references. `verify:enterprise-database-completion` now executes `enterpriseApiAiJobs.test.ts` through `database-completion-frontend-credential-redaction-behavior-tests`, so frontend/mobile credential redaction cannot regress behind TypeScript-only DTO evidence. |
+| M82 | Closed | Frontend/mobile IdP webhook secret hashes and previews could survive outside route snapshot sanitizers | Local IdP directory job upsert no longer writes raw webhook secrets, hashes, or previews into web/mobile fallback state; shared snapshot defaults strip legacy IdP webhook secret material before client state hydration; and IdP directory run/retry response normalizers sanitize standalone `job` payloads in addition to snapshots. `verify:enterprise-database-completion` now executes `database-completion-frontend-idp-webhook-secret-redaction-behavior-tests` across five frontend/mobile IdP files, so raw webhook secret, hash, and preview material cannot regress behind UI-only or source-token evidence. |
 
 ## Work Log
+
+- 2026-06-21: Hardened frontend/mobile IdP webhook secret client-state
+  handling beyond route snapshot sanitizers. Code commit `d28b234` removes local
+  fallback `webhookSecretHash` and `webhookSecretPreview` persistence, strips
+  raw webhook secret/hash/preview material in shared snapshot defaults before
+  web/mobile state hydration, and sanitizes standalone IdP directory run/retry
+  `job` payloads returned by remote response normalizers. The database
+  completion contract now runs
+  `database-completion-frontend-idp-webhook-secret-redaction-behavior-tests`
+  across five frontend/mobile IdP files. Verification:
+  `npm exec -- vitest run src/features/enterprise/enterpriseLocalIdpDirectorySyncJobUpsert.test.ts src/features/enterprise/enterpriseLocalSnapshotDefaults.test.ts src/features/enterprise/enterpriseIdpDirectoryResponses.test.ts src/features/enterprise/enterpriseLocalIdpDirectorySyncJobs.test.ts src/features/enterprise/enterpriseLocalIdpDirectoryEventRetry.test.ts --reporter=dot`
+  passed 5/5 files and 18/18 tests; `npm run verify:enterprise-database-completion`
+  passed 844/844 and recorded the new behavior gate; `npm run typecheck`;
+  `npm run lint`; `npm audit --audit-level=moderate` found 0 vulnerabilities;
+  and `git diff --check` passed.
 
 - 2026-06-21: Hardened frontend/mobile AI provider credential response
   handling against server-side redaction regressions. Code commit `4f0061f`
