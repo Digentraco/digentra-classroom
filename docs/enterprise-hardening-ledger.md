@@ -186,8 +186,34 @@ context compaction.
 | M103 | Closed | Assignment Management UI completion evidence could remain source-token only | `verify:enterprise-assignment-management-ui` now executes the real enterprise UI read-model smoke E2E before the verifier can pass. `verify:enterprise-database-completion` runs that verifier as `database-completion-enterprise-assignment-management-ui`, so LMS sync, delivery recovery, accessible review actions, rubric controls, and screenshot evidence cannot regress behind source-token checks. |
 | M104 | Closed | Reports UI completion evidence could remain source-token only | `verify:enterprise-reports-ui` now executes the real enterprise UI read-model smoke E2E before the verifier can pass. `verify:enterprise-database-completion` runs that verifier as `database-completion-enterprise-reports-ui`, so export recovery, renewal evidence exports, accessible reporting controls, and screenshot evidence cannot regress behind source-token checks. |
 | M105 | Closed | Billing UI completion evidence could remain source-token only | `verify:enterprise-billing-ui` now executes the real enterprise UI read-model smoke E2E before the verifier can pass. `verify:enterprise-database-completion` runs that verifier as `database-completion-enterprise-billing-ui`, so plan recovery, capacity controls, limit-event evidence, and screenshot evidence cannot regress behind source-token checks. |
+| M106 | Closed | District Launch UI completion evidence could remain source-token only | `verify:enterprise-district-launch-ui` now executes the real enterprise UI read-model smoke E2E before the verifier can pass. `verify:enterprise-database-completion` runs that verifier as `database-completion-enterprise-district-launch-ui`, so pagination-safe long queues, retry recovery, launch work orders, and screenshot evidence cannot regress behind source-token checks. |
 
 ## Work Log
+
+- 2026-06-21: Promoted District Launch UI verification from source-token
+  evidence to executable browser behavior evidence. Code commit `ec0f9fd`
+  makes `verify:enterprise-district-launch-ui` run
+  `test:e2e:enterprise-ui`, then records the run as
+  `district-launch-ui-read-model-smoke-e2e` in
+  `work/enterprise-district-launch-ui-report.json`. The database completion
+  contract now executes that verifier as
+  `database-completion-enterprise-district-launch-ui`, so pagination-safe long
+  queues, retry recovery, launch work orders, and screenshot-backed evidence
+  must actually pass before the enterprise completion report can pass.
+  Verification: focused contract tests first failed because the verifier and
+  completion gate only exposed source/token wiring; after the behavior gate
+  fix, `npm exec -- vitest run
+  server/db/enterpriseDatabaseCompletionContract.test.ts -t "District Launch
+  UI" --reporter=verbose` passed 2/2; the full
+  `server/db/enterpriseDatabaseCompletionContract.test.ts` suite passed 37/37;
+  `npm run verify:enterprise-district-launch-ui` passed 11/11 and recorded
+  `district-launch-ui-read-model-smoke-e2e` with `test:e2e:enterprise-ui` exit
+  code 0; `npm run verify:enterprise-database-completion` passed 871/871 and
+  recorded `database-completion-enterprise-district-launch-ui` with
+  `verify:enterprise-district-launch-ui` exit code 0; screenshot artifact
+  `work/e2e/enterprise-ui-read-model-district-launch-desktop.png` existed at
+  140796 bytes; `npm run typecheck`; `npm run lint`; `npm run audit` found 0
+  vulnerabilities; and `git diff --check` passed.
 
 - 2026-06-21: Promoted Billing UI verification from source-token evidence to
   executable browser behavior evidence. Code commit `c3a739d` makes
