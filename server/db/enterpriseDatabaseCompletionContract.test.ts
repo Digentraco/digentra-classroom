@@ -63,6 +63,33 @@ describe("enterprise database completion contract", () => {
     expect(source).toContain("scripts/dev/run-with-local-postgres-env.mjs");
   });
 
+  it("runs Security Settings UI verification as executable completion evidence", () => {
+    const source = readFileSync(
+      new URL("../../scripts/verify/enterprise-database-completion-contract.mjs", import.meta.url),
+      "utf8"
+    );
+
+    expect(source).toContain("runPackageScript(\"verify:enterprise-security-settings-ui\")");
+    expect(source).toContain("\"database-completion-enterprise-security-settings-ui\"");
+    expect(source).toContain("enterpriseSecuritySettingsUiRun.exitCode === 0");
+    expect(source).toContain("\"verify:enterprise-security-settings-ui\"");
+  });
+
+  it("requires the Security Settings UI verifier to execute the read-model smoke E2E", () => {
+    const source = readFileSync(
+      new URL(
+        "../../scripts/verify/enterprise-security-settings-ui-contract.mjs",
+        import.meta.url
+      ),
+      "utf8"
+    );
+
+    expect(source).toContain("runPackageScript(\"test:e2e:enterprise-ui\")");
+    expect(source).toContain("\"security-settings-ui-read-model-smoke-e2e\"");
+    expect(source).toContain("securitySettingsUiReadModelSmokeRun.exitCode === 0");
+    expect(source).toContain("\"test:e2e:enterprise-ui\"");
+  });
+
   it("runs the enterprise route authorization coverage verifier as executable completion evidence", () => {
     const source = readFileSync(
       new URL("../../scripts/verify/enterprise-database-completion-contract.mjs", import.meta.url),

@@ -8796,6 +8796,7 @@ async function main() {
   const webUiRoleJourneyRun = runPackageScript("test:e2e:enterprise-role-journey");
   const webUiSessionTenantOperationRun = runPackageScript("test:e2e:enterprise-session-tenant-operation");
   const webUiPostgresReadModelSmokeRun = runPackageScriptWithLocalPostgresEnv("test:e2e:enterprise-ui:postgres");
+  const enterpriseSecuritySettingsUiRun = runPackageScript("verify:enterprise-security-settings-ui");
   const enterpriseRouteAuthCoverageRun = runPackageScript("verify:enterprise-route-auth");
   const enterpriseWebSessionCookieRun = runPackageScript("verify:enterprise-web-session-cookie");
   const enterpriseHttpSecurityHeadersRun = runPackageScript("verify:enterprise-http-security-headers");
@@ -9204,6 +9205,18 @@ async function main() {
     {
       ...webUiPostgresReadModelSmokeRun,
       requiredScript: "test:e2e:enterprise-ui:postgres"
+    }
+  );
+  pushResult(
+    results,
+    "database-completion-enterprise-security-settings-ui",
+    "Database completion contract executes the Security Settings UI verifier for retryable identity controls, accessible policy forms, redacted webhook secret state, and screenshot evidence",
+    enterpriseSecuritySettingsUiRun.exitCode === 0 &&
+      !enterpriseSecuritySettingsUiRun.signal &&
+      !enterpriseSecuritySettingsUiRun.error,
+    {
+      ...enterpriseSecuritySettingsUiRun,
+      requiredScript: "verify:enterprise-security-settings-ui"
     }
   );
   pushResult(
