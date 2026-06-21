@@ -4756,7 +4756,8 @@ const sourceContracts = [
       {
         name: "policy-decision-core-validation-and-tenant-authority",
         tokens: [
-          "const policyActor = validatePolicyDecisionActor(input.actor);",
+          "function canonicalPolicyDecisionActor(actor: PolicyDecisionActor): PolicyDecisionActor",
+          "const policyActor = validatePolicyDecisionActor(canonicalPolicyDecisionActor(input.actor));",
           "const policyAction = validatePolicyAction(input.action);",
           "const policyContext = validatePolicyContext(input.context);",
           "const currentState = await input.dependencies.loadState();",

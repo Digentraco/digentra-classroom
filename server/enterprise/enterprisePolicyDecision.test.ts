@@ -330,6 +330,80 @@ describe("enterprise policy decision", () => {
     });
   });
 
+  it("projects route actor metadata before applying policy decisions", async () => {
+    let state: EnterpriseStateFile = {
+      schemaVersion: 1,
+      updatedAt: now.toISOString(),
+      snapshot: snapshot({
+        policyDecisions: [],
+        policyViolations: [],
+        securityPolicy: {
+          ...enterpriseSnapshot.securityPolicy,
+          allowStudentSelfAccess: true,
+          requireApprovalBeforeSharing: false
+        }
+      }),
+      auditLog: []
+    };
+    const routeActor = {
+      ...actor(),
+      email: "teacher@school.example",
+      ipAddress: "127.0.0.1",
+      roleOverride: "teacher",
+      sessionId: "session_unit",
+      userAgent: "enterprise-smoke"
+    } as PolicyDecisionActor & {
+      email: string;
+      ipAddress: string;
+      roleOverride: string;
+      sessionId: string;
+      userAgent: string;
+    };
+
+    const decision = await applyEnterprisePolicyDecision({
+      action: "assignment.deliver",
+      actor: routeActor,
+      context: {
+        entityType: "assignment",
+        entityId: "assignment_unit",
+        hasResource: true,
+        organizationUnitId: "school_unit"
+      },
+      dependencies: {
+        createAuditLogEntry: (
+          entryActor,
+          action,
+          entityType,
+          entityId,
+          metadata
+        ) => {
+          const auditActor = entryActor as unknown as Record<string, unknown>;
+          expect(auditActor.email).toBeUndefined();
+          expect(auditActor.ipAddress).toBeUndefined();
+          expect(auditActor.userAgent).toBeUndefined();
+          return auditEntry({ actor: entryActor, action, entityType, entityId, metadata });
+        },
+        loadState: async () => state,
+        updateState: async (mutator) => {
+          state = mutator(state);
+          return state;
+        }
+      }
+    });
+
+    expect(decision).toMatchObject({
+      actorId: routeActor.id,
+      actorName: routeActor.name,
+      allowed: true,
+      effect: "allow"
+    });
+    expect(state.snapshot.policyDecisions[0]).toMatchObject({
+      actorId: routeActor.id,
+      actorName: routeActor.name,
+      requestId: routeActor.requestId
+    });
+  });
+
   it("rejects malformed policy actions before state access", async () => {
     const loadState = vi.fn(async () => {
       throw new Error("policy decision state should not be loaded for malformed input");

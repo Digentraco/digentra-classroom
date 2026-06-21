@@ -303,6 +303,29 @@ describe("enterprise signed deployment artifact contract", () => {
     );
   });
 
+  it("rejects verifier commands that do not write to the pinned verifier output path", async () => {
+    const rootDir = await mkdtemp(path.join(tmpdir(), "digentra-signed-artifacts-"));
+    tempRoots.push(rootDir);
+    const manifest = validSignedArtifactEvidence();
+    await writeLocalSignedArtifactFixture(rootDir, manifest);
+
+    manifest.artifacts[0].attestation.verificationCommand = verificationCommandForArtifact(
+      manifest.artifacts[0].artifactUri,
+      manifest.ci.repository,
+      "work/attestations/api_server.unreviewed-verifier-output.json"
+    );
+
+    const validation = await validateSignedArtifactEvidenceManifestWithLocalIntegrity(
+      manifest,
+      { now, rootDir }
+    );
+
+    expect(validation.valid).toBe(false);
+    expect(validation.violations).toContain(
+      "signed_artifact_attestation_verification_result_path_mismatch"
+    );
+  });
+
   it("requires signed artifact evidence for production release surfaces", () => {
     expect(
       enterpriseSignedArtifactsRequired({

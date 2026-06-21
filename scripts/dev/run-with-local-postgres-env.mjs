@@ -58,11 +58,19 @@ function withPassword(value, key, password) {
   return parsed.toString();
 }
 
-export function buildLocalPostgresEnv(inputEnv) {
+function nonEmptyRuntimeEnv(runtimeEnv) {
+  return Object.fromEntries(
+    Object.entries(runtimeEnv ?? {}).filter(
+      ([, value]) => typeof value === "string" && value.trim().length > 0
+    )
+  );
+}
+
+export function buildLocalPostgresEnv(inputEnv, runtimeEnv = inputEnv ? {} : process.env) {
   const fileEnv = inputEnv ?? parseEnvFile(path.join(rootDir, ".env"));
   const env = {
     ...fileEnv,
-    ...(inputEnv ? {} : process.env)
+    ...nonEmptyRuntimeEnv(runtimeEnv)
   };
 
   for (const key of Object.keys(localDefaults)) {

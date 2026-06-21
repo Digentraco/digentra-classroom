@@ -278,6 +278,15 @@ function commandIncludesFormatJson(command) {
   return commandIncludes(command, "--format=json") || commandIncludes(command, "--format json");
 }
 
+function commandRedirectsToPath(command, outputPath) {
+  return (
+    nonEmptyString(outputPath) &&
+    (commandIncludes(command, `> ${outputPath}`) ||
+      commandIncludes(command, `> "${outputPath}"`) ||
+      commandIncludes(command, `> '${outputPath}'`))
+  );
+}
+
 export function enterpriseSignedArtifactsRequired(env = process.env) {
   return (
     envFlagEnabled(env.REQUIRE_ENTERPRISE_SIGNED_ARTIFACTS) ||
@@ -434,6 +443,13 @@ function validateArtifact(artifact, manifest, violations, seen, now) {
     !commandIncludesFormatJson(verificationCommand)
   ) {
     violations.push("signed_artifact_attestation_verification_command_required");
+  }
+
+  if (
+    isEvidencePath(attestation.verificationResultPath) &&
+    !commandRedirectsToPath(verificationCommand, attestation.verificationResultPath)
+  ) {
+    violations.push("signed_artifact_attestation_verification_result_path_mismatch");
   }
 
   if (attestation.signerWorkflow !== signerWorkflow) {

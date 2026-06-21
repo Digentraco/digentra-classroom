@@ -43,6 +43,21 @@ export interface PolicyContext {
   hasResource?: boolean;
 }
 
+function canonicalPolicyDecisionActor(actor: PolicyDecisionActor): PolicyDecisionActor {
+  const canonical: PolicyDecisionActor = {
+    id: actor.id,
+    name: actor.name,
+    roles: actor.roles,
+    tenantId: actor.tenantId
+  };
+
+  if (actor.requestId) {
+    canonical.requestId = actor.requestId;
+  }
+
+  return canonical;
+}
+
 export interface PolicyDecisionWorkflowDependencies<
   Actor extends PolicyDecisionActor
 > {
@@ -71,7 +86,7 @@ export function evaluatePolicyDecision(
   action: PolicyAction,
   context: PolicyContext
 ): PolicyDecision {
-  const policyActor = validatePolicyDecisionActor(actor);
+  const policyActor = validatePolicyDecisionActor(canonicalPolicyDecisionActor(actor));
   const policyAction = validatePolicyAction(action);
   const policyContext = validatePolicyContext(context);
   assertPolicyTenantAuthority({
@@ -285,7 +300,7 @@ export async function recordEnterprisePolicyDecision<
     "createAuditLogEntry" | "updateState"
   >;
 }): Promise<void> {
-  const policyActor = validatePolicyDecisionActor(input.actor);
+  const policyActor = validatePolicyDecisionActor(canonicalPolicyDecisionActor(input.actor));
   const policyDecision = validatePolicyDecision(input.decision);
   assertPolicyTenantAuthority({
     actorTenantId: policyActor.tenantId,
@@ -341,7 +356,7 @@ export async function applyEnterprisePolicyDecision<
   context: PolicyContext;
   dependencies: PolicyDecisionWorkflowDependencies<Actor>;
 }): Promise<PolicyDecision> {
-  const policyActor = validatePolicyDecisionActor(input.actor);
+  const policyActor = validatePolicyDecisionActor(canonicalPolicyDecisionActor(input.actor));
   const policyAction = validatePolicyAction(input.action);
   const policyContext = validatePolicyContext(input.context);
   const currentState = await input.dependencies.loadState();
