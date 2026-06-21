@@ -188,8 +188,37 @@ context compaction.
 | M105 | Closed | Billing UI completion evidence could remain source-token only | `verify:enterprise-billing-ui` now executes the real enterprise UI read-model smoke E2E before the verifier can pass. `verify:enterprise-database-completion` runs that verifier as `database-completion-enterprise-billing-ui`, so plan recovery, capacity controls, limit-event evidence, and screenshot evidence cannot regress behind source-token checks. |
 | M106 | Closed | District Launch UI completion evidence could remain source-token only | `verify:enterprise-district-launch-ui` now executes the real enterprise UI read-model smoke E2E before the verifier can pass. `verify:enterprise-database-completion` runs that verifier as `database-completion-enterprise-district-launch-ui`, so pagination-safe long queues, retry recovery, launch work orders, and screenshot evidence cannot regress behind source-token checks. |
 | M107 | Closed | Cross-workflow UI verifier completion evidence could remain source-token only | `verify:enterprise-cross-workflow-ui` now executes the real cross-workflow browser sweep before the verifier can pass. `verify:enterprise-database-completion` runs that verifier as `database-completion-enterprise-cross-workflow-ui`, so responsive assignment/data-governance views, keyboard activation, reports export recovery, billing plan recovery, and screenshot evidence cannot regress behind source-token checks. |
+| M108 | Closed | Role Journey UI verifier completion evidence could remain source-token only | `verify:enterprise-role-journey-ui` now executes the real role-journey browser sweep before the verifier can pass. `verify:enterprise-database-completion` runs that verifier as `database-completion-enterprise-role-journey-ui`, so launch-owner, teacher, school-admin, district-admin journey coverage, required enterprise API hits, and screenshot evidence cannot regress behind source-token checks. |
 
 ## Work Log
+
+- 2026-06-21: Promoted Role Journey UI verification from source-token evidence
+  to executable browser behavior evidence. Code commit `67ba7e1` makes
+  `verify:enterprise-role-journey-ui` run
+  `test:e2e:enterprise-role-journey`, then records the run as
+  `role-journey-ui-sweep-e2e` in
+  `work/enterprise-role-journey-ui-report.json`. The database completion
+  contract now executes that verifier as
+  `database-completion-enterprise-role-journey-ui`, so launch-owner, teacher,
+  school-admin, district-admin journey coverage, required enterprise API hits,
+  and screenshot-backed evidence must actually pass before the enterprise
+  completion report can pass. Verification: focused contract tests first failed
+  because the verifier and completion gate only exposed source/token wiring;
+  after the behavior gate fix, `npm exec -- vitest run
+  server/db/enterpriseDatabaseCompletionContract.test.ts -t "Role Journey UI"
+  --reporter=verbose` passed 2/2; the full
+  `server/db/enterpriseDatabaseCompletionContract.test.ts` suite passed 41/41;
+  `npm run verify:enterprise-role-journey-ui` passed 12/12 and recorded
+  `role-journey-ui-sweep-e2e` with `test:e2e:enterprise-role-journey` exit code
+  0; `npm run verify:enterprise-database-completion` passed 873/873 and
+  recorded `database-completion-enterprise-role-journey-ui` with
+  `verify:enterprise-role-journey-ui` exit code 0; screenshot artifacts
+  `work/e2e/enterprise-role-journey-launch-owner.png` existed at 125651 bytes,
+  `work/e2e/enterprise-role-journey-teacher.png` existed at 113875 bytes,
+  `work/e2e/enterprise-role-journey-school-admin.png` existed at 76150 bytes,
+  and `work/e2e/enterprise-role-journey-district-admin.png` existed at 130869
+  bytes; `npm run typecheck`; `npm run lint`; `npm run audit` found 0
+  vulnerabilities; and `git diff --check` passed.
 
 - 2026-06-21: Promoted Cross-workflow UI verification from source-token
   evidence to executable browser behavior evidence. Code commit `1bdaa86`
