@@ -50,6 +50,16 @@ const sourceContracts = [
         ]
       },
       {
+        name: "repository-provider-budget-accounting-guards",
+        tokens: [
+          "sanitizeAiProviderCostCentsForPersistence",
+          "sanitizeAiProviderLatencyMsForPersistence",
+          "actualCostCents = sanitizeAiProviderCostCentsForPersistence",
+          "costCents = sanitizeAiProviderCostCentsForPersistence",
+          "latencyMs = sanitizeAiProviderLatencyMsForPersistence"
+        ]
+      },
+      {
         name: "repository-model-policy-rollback",
         tokens: [
           "rollbackEnterpriseAiModelConfigPolicy",
@@ -125,6 +135,21 @@ const sourceContracts = [
           "detects provider SLA breaches and cost anomalies from the AI job ledger",
           "marks small samples as insufficient data without raising SLA breach",
           "severity: \"critical\""
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/ai/aiJobRepository.test.ts",
+    title: "AI repository budget accounting guards are unit tested",
+    checks: [
+      {
+        name: "repository-budget-accounting-guard-unit-test",
+        tokens: [
+          "rejects negative or non-finite provider cost and latency before DB persistence",
+          "sanitizeAiProviderCostCentsForPersistence(-0.01)",
+          "sanitizeAiProviderCostCentsForPersistence(Number.NaN)",
+          "sanitizeAiProviderLatencyMsForPersistence(-1)"
         ]
       }
     ]

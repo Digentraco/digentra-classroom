@@ -416,6 +416,18 @@ export function sanitizeAiProviderMetadataForPersistence(metadata: JsonMap): Jso
   return asRecord(redactAiProviderPayload(metadata));
 }
 
+export function sanitizeAiProviderCostCentsForPersistence(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0
+    ? value
+    : undefined;
+}
+
+export function sanitizeAiProviderLatencyMsForPersistence(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0
+    ? value
+    : undefined;
+}
+
 function mapMediaAssetRow(row: MediaAssetRow): EnterpriseMediaAsset {
   return {
     id: row.id,
@@ -1439,6 +1451,8 @@ async function commitAiBudget(input: {
   jobId: string;
   actualCostCents?: number;
 }): Promise<void> {
+  const actualCostCents = sanitizeAiProviderCostCentsForPersistence(input.actualCostCents);
+
   await input.client.query(
     `
       UPDATE enterprise_ai_budget_ledger
@@ -1450,7 +1464,7 @@ async function commitAiBudget(input: {
     `,
     [
       input.jobId,
-      input.actualCostCents ?? null,
+      actualCostCents ?? null,
       {
         committedAt: new Date().toISOString()
       }
@@ -2151,6 +2165,8 @@ export async function completeAiGenerationJob(
     }
 
     await ensureProvider(client, result.providerKey);
+    const costCents = sanitizeAiProviderCostCentsForPersistence(result.costCents);
+    const latencyMs = sanitizeAiProviderLatencyMsForPersistence(result.latencyMs);
     await client.query(
       `
         UPDATE enterprise_ai_generation_jobs
@@ -2172,8 +2188,8 @@ export async function completeAiGenerationJob(
           providerRawResult: sanitizeAiProviderRawForPersistence(result.raw),
           resultReceivedAt: new Date().toISOString()
         },
-        result.costCents ?? null,
-        result.latencyMs ?? null,
+        costCents ?? null,
+        latencyMs ?? null,
         result.providerKey
       ]
     );
@@ -2195,7 +2211,7 @@ export async function completeAiGenerationJob(
       ]
     );
     await commitAiBudget({
-      actualCostCents: result.costCents,
+      actualCostCents: costCents,
       client,
       jobId
     });
@@ -2649,6 +2665,12 @@ export async function processFalAiWebhook(
     const webhookEvent = webhookRegistration.event;
     const status = falWebhookStatus(input.payload);
     const data = falWebhookData(input.payload);
+    const costCents = sanitizeAiProviderCostCentsForPersistence(
+      optionalNumber(input.payload.costCents) ?? optionalNumber(input.payload.cost_cents)
+    );
+    const latencyMs = sanitizeAiProviderLatencyMsForPersistence(
+      optionalNumber(input.payload.latencyMs) ?? optionalNumber(input.payload.latency_ms)
+    );
     const rawErrorMessage = optionalString(input.payload.error) ??
       optionalString(input.payload.errorMessage) ??
       optionalString(asRecord(input.payload.error).message);
@@ -2674,8 +2696,8 @@ export async function processFalAiWebhook(
         status,
         data,
         errorMessage ?? null,
-        optionalNumber(input.payload.costCents) ?? optionalNumber(input.payload.cost_cents) ?? null,
-        optionalNumber(input.payload.latencyMs) ?? optionalNumber(input.payload.latency_ms) ?? null,
+        costCents ?? null,
+        latencyMs ?? null,
         {
           providerWebhook: safeWebhookPayload,
           webhookEventId: webhookEvent.id,
@@ -2685,8 +2707,7 @@ export async function processFalAiWebhook(
     );
     if (status === "succeeded") {
       await commitAiBudget({
-        actualCostCents:
-          optionalNumber(input.payload.costCents) ?? optionalNumber(input.payload.cost_cents),
+        actualCostCents: costCents,
         client,
         jobId: job.id
       });

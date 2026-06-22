@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   sanitizeAiProviderCredentialForResponse,
+  sanitizeAiProviderCostCentsForPersistence,
+  sanitizeAiProviderLatencyMsForPersistence,
   sanitizeAiProviderMetadataForPersistence,
   sanitizeAiProviderRawForPersistence
 } from "./aiJobRepository";
@@ -238,5 +240,20 @@ describe("AI provider repository raw metadata redaction", () => {
     ]) {
       expect(serialized).not.toContain(unsafe);
     }
+  });
+});
+
+describe("AI provider repository budget accounting guards", () => {
+  it("rejects negative or non-finite provider cost and latency before DB persistence", () => {
+    expect(sanitizeAiProviderCostCentsForPersistence(12.5)).toBe(12.5);
+    expect(sanitizeAiProviderCostCentsForPersistence(0)).toBe(0);
+    expect(sanitizeAiProviderCostCentsForPersistence(-0.01)).toBeUndefined();
+    expect(sanitizeAiProviderCostCentsForPersistence(Number.NaN)).toBeUndefined();
+    expect(sanitizeAiProviderCostCentsForPersistence(Number.POSITIVE_INFINITY)).toBeUndefined();
+
+    expect(sanitizeAiProviderLatencyMsForPersistence(2048)).toBe(2048);
+    expect(sanitizeAiProviderLatencyMsForPersistence(0)).toBe(0);
+    expect(sanitizeAiProviderLatencyMsForPersistence(-1)).toBeUndefined();
+    expect(sanitizeAiProviderLatencyMsForPersistence(Number.POSITIVE_INFINITY)).toBeUndefined();
   });
 });
