@@ -99,7 +99,8 @@ const sourceContracts = [
           "operation: \"result\"",
           "operation: \"cancel\"",
           "redactAiProviderPayload",
-          "redactAiProviderErrorMessage"
+          "redactAiProviderErrorMessage",
+          "model3d"
         ]
       }
     ]

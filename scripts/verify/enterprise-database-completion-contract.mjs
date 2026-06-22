@@ -191,6 +191,7 @@ const requiredFiles = [
   "server/db/migrations/088_import_snapshot_orphan_active_indexes.sql",
   "server/db/migrations/089_import_snapshot_integration_active_index.sql",
   "server/db/migrations/090_ai_provider_google_and_openai_image_defaults.sql",
+  "server/db/migrations/091_ai_model3d_modality.sql",
   "server/db/foreignKeyIndexCoverage.ts",
   "server/db/foreignKeyIndexCoverage.test.ts",
   "server/db/production-role-bootstrap.sql",
@@ -9716,7 +9717,7 @@ async function main() {
   }
 
   const migrationFiles = await listMigrationFiles();
-  const expectedLatestMigration = "090_ai_provider_google_and_openai_image_defaults.sql";
+  const expectedLatestMigration = "091_ai_model3d_modality.sql";
   const migrationNumbers = migrationFiles.map((file) => Number(file.slice(0, 3)));
   const missingMigrationNumbers = Array.from(
     { length: Math.max(...migrationNumbers, 0) },

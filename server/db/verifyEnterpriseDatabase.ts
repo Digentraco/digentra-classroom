@@ -3153,9 +3153,12 @@ async function checkAiModelConfigIntegrityContract(
   ]);
   const requiredMigrationNames = [
     "001_enterprise_foundation.sql",
-    "038_validate_ai_model_config_integrity.sql"
+    "038_validate_ai_model_config_integrity.sql",
+    "091_ai_model3d_modality.sql"
   ];
   const requiredMigrationFragments = [
+    "enterprise_ai_model_configs_modality_check",
+    "'model3d'",
     "enterprise_ai_model_configs_identity_present_check",
     "btrim(provider_key) <> ''",
     "btrim(model_id) <> ''",
@@ -3347,9 +3350,12 @@ async function checkAiBudgetLedgerIntegrityContract(
   ]);
   const requiredMigrationNames = [
     "007_ai_provider_governance.sql",
-    "031_validate_ai_budget_ledger_integrity.sql"
+    "031_validate_ai_budget_ledger_integrity.sql",
+    "091_ai_model3d_modality.sql"
   ];
   const requiredMigrationFragments = [
+    "enterprise_ai_budget_ledger_modality_check",
+    "'model3d'",
     "enterprise_ai_budget_ledger_period_order_check",
     "period_start <= period_end",
     "enterprise_ai_budget_ledger_identity_present_check",
@@ -11058,7 +11064,7 @@ async function expectAiModelConfigInvalidStateBlocked(input: {
   costPolicy: unknown;
   displayName: string;
   modelId: string;
-  modality: "audio" | "embedding" | "image" | "multimodal" | "text" | "video";
+  modality: "audio" | "embedding" | "image" | "model3d" | "multimodal" | "text" | "video";
   name: string;
   providerKey: string;
   safetyPolicy: unknown;

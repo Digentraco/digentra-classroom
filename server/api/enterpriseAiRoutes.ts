@@ -56,7 +56,7 @@ import type {
   UpsertEnterpriseAiProviderCredentialInput
 } from "../../src/features/enterprise/enterpriseAiJobs";
 
-const aiModalities = ["text", "image", "video", "audio", "multimodal", "embedding"] as const;
+const aiModalities = ["text", "image", "video", "audio", "model3d", "multimodal", "embedding"] as const;
 const aiProviderKeys = ["openai", "fal", "google"] as const;
 const outboxStatuses = ["pending", "processing", "sent", "failed"] as const;
 const submitAiJobOperationKey = "enterprise.ai.jobs.submit";
@@ -79,7 +79,7 @@ function isOutboxStatus(value: string | undefined): value is "pending" | "proces
 const aiJobInputSchema = strictAiRouteObject({
   providerKey: z.enum(aiProviderKeys).optional(),
   modelId: z.string().trim().min(1).max(240),
-  modality: z.enum(["text", "image", "video", "audio", "multimodal", "embedding"]),
+  modality: z.enum(aiModalities),
   input: z.record(z.string().trim().min(1).max(120), z.unknown()),
   metadata: z.record(z.string().trim().min(1).max(120), z.unknown()).optional(),
   priority: z.enum(["low", "normal"]).optional(),
@@ -91,7 +91,7 @@ const aiModelConfigSchema = strictAiRouteObject({
   providerKey: z.enum(aiProviderKeys),
   modelId: z.string().trim().min(1).max(240),
   displayName: z.string().trim().min(1).max(240),
-  modality: z.enum(["text", "image", "video", "audio", "multimodal", "embedding"]),
+  modality: z.enum(aiModalities),
   status: z.enum(["sandbox", "approved", "disabled"]).optional(),
   capabilities: z.record(z.string().trim().min(1).max(120), z.unknown()).optional(),
   safetyPolicy: z.record(z.string().trim().min(1).max(120), z.unknown()).optional(),
@@ -115,7 +115,7 @@ const aiProviderCredentialSchema = strictAiRouteObject({
   credentialType: z.enum(["env", "encrypted_secret", "external_vault"]).optional(),
   secretRef: z.string().trim().min(1).max(240),
   secretHash: z.string().trim().min(1).max(240).optional(),
-  allowedModalities: z.array(z.enum(["text", "image", "video", "audio", "multimodal", "embedding"])).optional(),
+  allowedModalities: z.array(z.enum(aiModalities)).optional(),
   metadata: z.record(z.string().trim().min(1).max(120), z.unknown()).optional(),
   rotateFromCredentialId: z.string().trim().uuid().optional(),
   rotationReason: z.string().trim().min(1).max(500).optional(),

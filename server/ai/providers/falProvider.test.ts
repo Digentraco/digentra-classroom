@@ -7,13 +7,14 @@ import type {
 } from "./types";
 
 describe("AI provider registry", () => {
-  it("registers Gemini for text, OpenAI for images, and fal for video by default", () => {
+  it("registers Gemini for text, OpenAI for images, and fal for video/3D media by default", () => {
     const registry = createAiProviderRegistry();
 
     expect(registry.getDefaultProvider("text").providerKey).toBe("google");
     expect(registry.getDefaultProvider("embedding").providerKey).toBe("openai");
     expect(registry.getDefaultProvider("image").providerKey).toBe("openai");
     expect(registry.getDefaultProvider("video").providerKey).toBe("fal");
+    expect(registry.getDefaultProvider("model3d").providerKey).toBe("fal");
     expect(registry.list()).toEqual(["google", "openai", "fal"]);
   });
 
@@ -48,6 +49,14 @@ describe("AI provider registry", () => {
 });
 
 describe("fal.ai provider adapter", () => {
+  it("advertises fal.ai media modalities including 3D model generation", () => {
+    const adapter = createFalProviderAdapter({ client: { queue: {} } as never });
+
+    expect(adapter.supportedModalities).toEqual(
+      expect.arrayContaining(["image", "video", "audio", "multimodal", "model3d"])
+    );
+  });
+
   it("redacts raw queue response payload before returning provider metadata", async () => {
     const client = {
       queue: {

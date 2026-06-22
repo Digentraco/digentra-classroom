@@ -51,6 +51,13 @@ function defaultProviderKeyForModality(modality: AiModality): AiProviderKey {
     );
   }
 
+  if (modality === "model3d") {
+    return providerKeyFromEnv(
+      process.env.AI_DEFAULT_MODEL3D_PROVIDER ?? process.env.AI_DEFAULT_MEDIA_PROVIDER,
+      "fal"
+    );
+  }
+
   if (modality === "audio") {
     return providerKeyFromEnv(
       process.env.AI_DEFAULT_AUDIO_PROVIDER ?? process.env.AI_DEFAULT_MEDIA_PROVIDER,

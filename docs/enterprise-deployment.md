@@ -278,6 +278,7 @@ Production deployments must satisfy `.env.production.example`:
 - `AI_DEFAULT_TEXT_PROVIDER=google`
 - `AI_DEFAULT_IMAGE_PROVIDER=openai`
 - `AI_DEFAULT_MEDIA_PROVIDER=fal`
+- `AI_DEFAULT_MODEL3D_PROVIDER=fal`
 - `AI_PROVIDER_TIMEOUT_MS`, `AI_PROVIDER_CIRCUIT_FAILURE_THRESHOLD`,
   `AI_PROVIDER_CIRCUIT_WINDOW_MS`, and `AI_PROVIDER_CIRCUIT_OPEN_MS` are
   positive integers tuned for the production provider SLA

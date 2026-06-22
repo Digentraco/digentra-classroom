@@ -31,6 +31,7 @@ describe("AI provider registry", () => {
   const originalProviderOrder = process.env.AI_PROVIDER_ORDER;
   const originalDefaultImageProvider = process.env.AI_DEFAULT_IMAGE_PROVIDER;
   const originalDefaultMediaProvider = process.env.AI_DEFAULT_MEDIA_PROVIDER;
+  const originalDefaultModel3dProvider = process.env.AI_DEFAULT_MODEL3D_PROVIDER;
   const originalDefaultTextProvider = process.env.AI_DEFAULT_TEXT_PROVIDER;
   const originalDefaultVideoProvider = process.env.AI_DEFAULT_VIDEO_PROVIDER;
 
@@ -49,6 +50,11 @@ describe("AI provider registry", () => {
       delete process.env.AI_DEFAULT_MEDIA_PROVIDER;
     } else {
       process.env.AI_DEFAULT_MEDIA_PROVIDER = originalDefaultMediaProvider;
+    }
+    if (originalDefaultModel3dProvider === undefined) {
+      delete process.env.AI_DEFAULT_MODEL3D_PROVIDER;
+    } else {
+      process.env.AI_DEFAULT_MODEL3D_PROVIDER = originalDefaultModel3dProvider;
     }
     if (originalDefaultTextProvider === undefined) {
       delete process.env.AI_DEFAULT_TEXT_PROVIDER;
@@ -70,10 +76,11 @@ describe("AI provider registry", () => {
     expect(registry.list()).toEqual(["fal", "google", "openai"]);
   });
 
-  it("routes enterprise defaults to Gemini text, OpenAI images, and fal.ai video", () => {
+  it("routes enterprise defaults to Gemini text, OpenAI images, and fal.ai video/3D media", () => {
     delete process.env.AI_PROVIDER_ORDER;
     delete process.env.AI_DEFAULT_IMAGE_PROVIDER;
     delete process.env.AI_DEFAULT_MEDIA_PROVIDER;
+    delete process.env.AI_DEFAULT_MODEL3D_PROVIDER;
     delete process.env.AI_DEFAULT_TEXT_PROVIDER;
     delete process.env.AI_DEFAULT_VIDEO_PROVIDER;
 
@@ -83,5 +90,6 @@ describe("AI provider registry", () => {
     expect(registry.getDefaultProvider("text").providerKey).toBe("google");
     expect(registry.getDefaultProvider("image").providerKey).toBe("openai");
     expect(registry.getDefaultProvider("video").providerKey).toBe("fal");
+    expect(registry.getDefaultProvider("model3d").providerKey).toBe("fal");
   });
 });

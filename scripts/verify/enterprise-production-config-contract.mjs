@@ -59,6 +59,7 @@ const productionConfigBehaviorTestFiles = [
 const requiredDocumentedKeys = [
   "AI_DEFAULT_IMAGE_PROVIDER",
   "AI_DEFAULT_MEDIA_PROVIDER",
+  "AI_DEFAULT_MODEL3D_PROVIDER",
   "AI_DEFAULT_TEXT_PROVIDER",
   "AI_PROVIDER_CIRCUIT_FAILURE_THRESHOLD",
   "AI_PROVIDER_CIRCUIT_OPEN_MS",
@@ -162,6 +163,7 @@ const requiredDocumentedKeys = [
 const productionRequiredKeys = [
   "AI_DEFAULT_IMAGE_PROVIDER",
   "AI_DEFAULT_MEDIA_PROVIDER",
+  "AI_DEFAULT_MODEL3D_PROVIDER",
   "AI_DEFAULT_TEXT_PROVIDER",
   "AI_PROVIDER_CIRCUIT_FAILURE_THRESHOLD",
   "AI_PROVIDER_CIRCUIT_OPEN_MS",
@@ -1261,12 +1263,18 @@ function validateProductionPolicy(results, env, options) {
   pushResult(
     results,
     `${options.sourceName}-ai-defaults`,
-    `${options.sourceName} routes text to Google Gemini, images to OpenAI, and video/audio fallback to fal.ai`,
+    `${options.sourceName} routes text to Google Gemini, images to OpenAI, and video/audio/3D media to fal.ai`,
     env.AI_DEFAULT_TEXT_PROVIDER === "google" &&
       env.AI_DEFAULT_IMAGE_PROVIDER === "openai" &&
-      env.AI_DEFAULT_MEDIA_PROVIDER === "fal",
+      env.AI_DEFAULT_MEDIA_PROVIDER === "fal" &&
+      env.AI_DEFAULT_MODEL3D_PROVIDER === "fal",
     {
-      keys: ["AI_DEFAULT_TEXT_PROVIDER", "AI_DEFAULT_IMAGE_PROVIDER", "AI_DEFAULT_MEDIA_PROVIDER"]
+      keys: [
+        "AI_DEFAULT_TEXT_PROVIDER",
+        "AI_DEFAULT_IMAGE_PROVIDER",
+        "AI_DEFAULT_MEDIA_PROVIDER",
+        "AI_DEFAULT_MODEL3D_PROVIDER"
+      ]
     }
   );
   pushResult(

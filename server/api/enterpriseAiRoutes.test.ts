@@ -959,6 +959,43 @@ describe("enterprise AI routes", () => {
     );
   });
 
+  it("accepts fal.ai 3D model generation at the API boundary", async () => {
+    const handler = createRegisteredPostHandler("/api/enterprise/ai/jobs");
+    vi.mocked(authMocks.getEnterpriseActorWithPermission).mockReturnValue({
+      id: "teacher_1",
+      tenantId: "tenant_prod"
+    } as never);
+    const request = createMockRequest({
+      body: {
+        input: {
+          prompt: "Create a low-poly classroom manipulatives 3D asset."
+        },
+        modality: "model3d",
+        modelId: "fal-ai/example-3d-model",
+        providerKey: "fal"
+      },
+      headers: {
+        "Idempotency-Key": "ai-job:unit:model3d"
+      }
+    });
+    const { response, status } = createMockResponse(request);
+
+    await handler(request, response);
+
+    expect(status).toHaveBeenCalledWith(202);
+    expect(submitEnterpriseAiGenerationJob).toHaveBeenCalledWith(
+      expect.objectContaining({
+        modelId: "fal-ai/example-3d-model",
+        modality: "model3d",
+        providerKey: "fal"
+      }),
+      expect.objectContaining({
+        id: "teacher_1",
+        tenantId: "tenant_prod"
+      })
+    );
+  });
+
   it("returns a safe enterprise error when an AI webhook destination is denied", async () => {
     const handler = createRegisteredPostHandler("/api/enterprise/ai/jobs");
     vi.mocked(authMocks.getEnterpriseActorWithPermission).mockReturnValue({

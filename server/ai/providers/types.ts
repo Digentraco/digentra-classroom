@@ -2,7 +2,14 @@ export type AiProviderKey = "openai" | "fal" | "google";
 
 export type AiJobStatus = "queued" | "running" | "succeeded" | "failed" | "cancelled";
 
-export type AiModality = "text" | "image" | "video" | "audio" | "multimodal" | "embedding";
+export type AiModality =
+  | "text"
+  | "image"
+  | "video"
+  | "audio"
+  | "model3d"
+  | "multimodal"
+  | "embedding";
 
 export interface AiProviderRequest {
   input: Record<string, unknown>;

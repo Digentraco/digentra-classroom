@@ -331,7 +331,7 @@ function mapAiProviderCredentialRow(row: AiProviderCredentialRow): EnterpriseAiP
   const allowedModalities = Array.isArray(row.allowed_modalities)
     ? row.allowed_modalities.filter((item): item is AiModality =>
         typeof item === "string" &&
-        ["text", "image", "video", "audio", "multimodal", "embedding"].includes(item)
+        ["text", "image", "video", "audio", "model3d", "multimodal", "embedding"].includes(item)
       )
     : [];
 
@@ -1150,7 +1150,7 @@ function mediaAssetInputRows(input: {
     }
   }
 
-  for (const key of ["image", "video", "audio"]) {
+  for (const key of ["image", "video", "audio", "model3d"]) {
     const value = input.data[key];
 
     if (value && typeof value === "object" && !Array.isArray(value)) {
@@ -1180,6 +1180,18 @@ function contentTypeForAsset(asset: Record<string, unknown>): string {
     return "audio/mpeg";
   }
 
+  if (url?.match(/\.(glb|gltf)(?:$|\?)/i)) {
+    return "model/gltf-binary";
+  }
+
+  if (url?.match(/\.obj(?:$|\?)/i)) {
+    return "model/obj";
+  }
+
+  if (url?.match(/\.usdz(?:$|\?)/i)) {
+    return "model/vnd.usdz+zip";
+  }
+
   return "image/png";
 }
 
@@ -1190,6 +1202,18 @@ function extensionForContentType(contentType: string): string {
 
   if (contentType.includes("audio")) {
     return "mp3";
+  }
+
+  if (contentType.includes("usdz")) {
+    return "usdz";
+  }
+
+  if (contentType.includes("obj")) {
+    return "obj";
+  }
+
+  if (contentType.includes("gltf")) {
+    return "glb";
   }
 
   return "png";

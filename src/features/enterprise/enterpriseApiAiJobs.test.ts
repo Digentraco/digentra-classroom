@@ -23,7 +23,7 @@ vi.mock("./enterpriseApiRuntime", () => ({
 }));
 
 const credentialResponse = {
-  allowedModalities: ["text", "image", "unsafe_modality"],
+  allowedModalities: ["text", "image", "model3d", "unsafe_modality"],
   apiKey: "raw-extra-api-key",
   createdAt: "2026-06-18T00:00:00.000Z",
   credentialType: "external_vault",
@@ -71,7 +71,7 @@ describe("enterprise AI API credential responses", () => {
     );
     expect(credentials).toEqual([
       expect.objectContaining({
-        allowedModalities: ["text", "image"],
+        allowedModalities: ["text", "image", "model3d"],
         id: "credential_secret",
         metadata: {},
         providerKey: "openai",

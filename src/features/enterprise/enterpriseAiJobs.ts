@@ -12,6 +12,7 @@ export type EnterpriseAiJobModality =
   | "image"
   | "video"
   | "audio"
+  | "model3d"
   | "multimodal"
   | "embedding";
 

@@ -32,7 +32,7 @@ import type { PolicyDecision } from "./types";
 const aiProviderCredentialStatuses = ["active", "disabled", "rotating"] as const;
 const aiProviderCredentialTypes = ["env", "encrypted_secret", "external_vault"] as const;
 const aiProviderKeys = ["openai", "fal", "google"] as const;
-const aiModalities = ["text", "image", "video", "audio", "multimodal", "embedding"] as const;
+const aiModalities = ["text", "image", "video", "audio", "model3d", "multimodal", "embedding"] as const;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value);
