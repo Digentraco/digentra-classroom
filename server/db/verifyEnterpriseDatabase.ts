@@ -2289,7 +2289,8 @@ async function checkWebhookEventIntegrityContract(
   ]);
   const requiredMigrationNames = [
     "001_enterprise_foundation.sql",
-    "035_validate_webhook_event_integrity.sql"
+    "035_validate_webhook_event_integrity.sql",
+    "098_webhook_event_json_secret_boundary.sql"
   ];
   const requiredMigrationFragments = [
     "enterprise_webhook_events_identity_present_check",
@@ -2311,7 +2312,11 @@ async function checkWebhookEventIntegrityContract(
     "enterprise_webhook_events_failed_error_check",
     "status <> 'failed'",
     "error_message IS NOT NULL",
-    "VALIDATE CONSTRAINT enterprise_webhook_events_failed_error_check"
+    "VALIDATE CONSTRAINT enterprise_webhook_events_failed_error_check",
+    "enterprise_webhook_events_secret_boundary_check",
+    "digentra_jsonb_has_sensitive_key(headers)",
+    "digentra_jsonb_has_sensitive_key(payload)",
+    "VALIDATE CONSTRAINT enterprise_webhook_events_secret_boundary_check"
   ];
   const requiredRepositoryFragments = [
     "interface WebhookEventRegistration",
@@ -2321,6 +2326,9 @@ async function checkWebhookEventIntegrityContract(
     "existingEvent.status === \"processed\" || existingEvent.status === \"ignored\"",
     "existingEvent.tenantId && existingEvent.tenantId !== input.tenantExternalKey",
     "Enterprise webhook replay does not belong to this tenant.",
+    "enterpriseJsonStringForPostgres(input.headers)",
+    "enterpriseJsonStringForPostgres(input.payload)",
+    "enterpriseJsonStringForPostgres({",
     "status = 'received'",
     "processed_at = NULL",
     "processed_at = CASE WHEN $2 IN ('processed', 'failed', 'ignored') THEN now() ELSE processed_at END",
@@ -2328,6 +2336,8 @@ async function checkWebhookEventIntegrityContract(
   ];
   const requiredDocFragments = [
     "enterprise_webhook_events_status_timestamp_check",
+    "enterprise_webhook_events_secret_boundary_check",
+    "098_webhook_event_json_secret_boundary.sql",
     "webhook-event-integrity-postgres",
     "enterprise_webhook_events_failed_error_check"
   ];
@@ -2365,10 +2375,12 @@ async function checkWebhookEventIntegrityContract(
       "enterprise_webhook_events_json_shape_check",
       "enterprise_webhook_events_status_timestamp_check",
       "enterprise_webhook_events_processed_order_check",
-      "enterprise_webhook_events_failed_error_check"
+      "enterprise_webhook_events_failed_error_check",
+      "enterprise_webhook_events_secret_boundary_check"
     ],
     liveGate: "webhook-event-integrity-postgres",
     migration: "035_validate_webhook_event_integrity.sql",
+    secretBoundaryMigration: "098_webhook_event_json_secret_boundary.sql",
     table: "enterprise_webhook_events"
   });
 }
@@ -6854,7 +6866,8 @@ const webhookEventIntegrityConstraintNames = [
   "enterprise_webhook_events_json_shape_check",
   "enterprise_webhook_events_status_timestamp_check",
   "enterprise_webhook_events_processed_order_check",
-  "enterprise_webhook_events_failed_error_check"
+  "enterprise_webhook_events_failed_error_check",
+  "enterprise_webhook_events_secret_boundary_check"
 ] as const;
 
 async function expectWebhookEventInvalidStateBlocked(input: {
@@ -6978,6 +6991,10 @@ async function checkWebhookEventIntegrityPostgres(): Promise<ReadinessCheck> {
         {
           constraintName: "enterprise_webhook_events_failed_error_check",
           fragment: "error_message IS NOT NULL"
+        },
+        {
+          constraintName: "enterprise_webhook_events_secret_boundary_check",
+          fragment: "digentra_jsonb_has_sensitive_key"
         }
       ].filter((requirement) => {
         const row = rowsByName.get(requirement.constraintName);
@@ -7081,6 +7098,23 @@ async function checkWebhookEventIntegrityPostgres(): Promise<ReadinessCheck> {
           name: "failed_blank_error",
           processedAt,
           status: "failed"
+        },
+        {
+          ...baseInvalidWebhookInput,
+          headers: {
+            authorization: "Bearer raw-webhook-header-token"
+          },
+          name: "headers_secret_key"
+        },
+        {
+          ...baseInvalidWebhookInput,
+          name: "payload_raw_claims",
+          payload: {
+            event: "verification",
+            rawClaims: {
+              id_token: "raw-webhook-payload-token"
+            }
+          }
         }
       ];
       const invalidCases: Awaited<

@@ -99,7 +99,11 @@ PostgreSQL as the authoritative system of record.
   `enterprise_webhook_events_identity_present_check`,
   `enterprise_webhook_events_json_shape_check`,
   `enterprise_webhook_events_status_timestamp_check`, and
-  `enterprise_webhook_events_failed_error_check`; the
+  `enterprise_webhook_events_failed_error_check`. Migration
+  `098_webhook_event_json_secret_boundary.sql` validates
+  `enterprise_webhook_events_secret_boundary_check`, so webhook replay headers
+  and payloads cannot persist nested credential, token, API key, authorization,
+  webhook secret, private-key, cookie, or nonempty raw-claims keys; the
   `webhook-event-integrity-postgres` live gate proves malformed webhook replay
   ledger rows are rejected before promotion.
 - Policy decision ledgers must keep non-empty action and external audit identity,

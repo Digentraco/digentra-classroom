@@ -5,6 +5,7 @@ import path from "node:path";
 const rootDir = process.cwd();
 const reportPath = path.join(rootDir, "work", "enterprise-webhook-replay-report.json");
 const webhookReplayBehaviorTestFiles = [
+  "server/ai/aiWebhookEventRepository.test.ts",
   "server/api/enterpriseAiRoutes.test.ts",
   "server/enterprise/enterpriseIdpDirectoryEvents.test.ts",
   "server/enterprise/enterpriseIdpDirectoryEventLifecycle.test.ts"
@@ -38,6 +39,29 @@ const sourceContracts = [
         tokens: [
           "existingEvent.tenantId && existingEvent.tenantId !== input.tenantExternalKey",
           "Enterprise webhook replay does not belong to this tenant."
+        ]
+      },
+      {
+        name: "ai-webhook-ledger-json-repository-secret-boundary",
+        tokens: [
+          "enterpriseJsonStringForPostgres(input.headers)",
+          "enterpriseJsonStringForPostgres(input.payload)",
+          "providerWebhook: safeWebhookPayload"
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/ai/aiWebhookEventRepository.test.ts",
+    title: "fal.ai webhook event JSON is redacted at the repository persistence boundary",
+    checks: [
+      {
+        name: "ai-webhook-ledger-json-repository-boundary-test",
+        tokens: [
+          "redacts secret-bearing webhook ledger JSON at the repository boundary",
+          "raw-webhook-authorization",
+          "sk-webhook-ledger-secret",
+          "expect(persisted).not.toContain(unsafe)"
         ]
       }
     ]

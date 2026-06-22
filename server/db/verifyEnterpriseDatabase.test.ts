@@ -312,10 +312,12 @@ describe("enterprise database readiness verifier", () => {
               "enterprise_webhook_events_json_shape_check",
               "enterprise_webhook_events_status_timestamp_check",
               "enterprise_webhook_events_processed_order_check",
-              "enterprise_webhook_events_failed_error_check"
+              "enterprise_webhook_events_failed_error_check",
+              "enterprise_webhook_events_secret_boundary_check"
             ]),
             liveGate: "webhook-event-integrity-postgres",
             migration: "035_validate_webhook_event_integrity.sql",
+            secretBoundaryMigration: "098_webhook_event_json_secret_boundary.sql",
             table: "enterprise_webhook_events"
           }),
           name: "webhook-event-integrity-contract",

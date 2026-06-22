@@ -201,6 +201,7 @@ const requiredFiles = [
   "server/db/migrations/095_ai_generation_job_json_secret_boundary.sql",
   "server/db/migrations/096_ai_provider_credential_metadata_secret_boundary.sql",
   "server/db/migrations/097_ai_provider_credential_metadata_secret_constraint_name.sql",
+  "server/db/migrations/098_webhook_event_json_secret_boundary.sql",
   "server/db/foreignKeyIndexCoverage.ts",
   "server/db/foreignKeyIndexCoverage.test.ts",
   "server/db/production-role-bootstrap.sql",
@@ -215,6 +216,7 @@ const requiredFiles = [
   "server/api/enterpriseRouteAuthCoverage.test.ts",
   "server/api/enterpriseRouteUtils.ts",
   "server/api/enterpriseRouteUtils.test.ts",
+  "server/ai/aiWebhookEventRepository.test.ts",
   "src/features/enterprise/enterpriseAiJobs.ts",
   "src/features/enterprise/enterpriseApiAiJobs.ts",
   "src/screens/AiOperationsScreen.tsx",
@@ -9814,7 +9816,7 @@ async function main() {
   }
 
   const migrationFiles = await listMigrationFiles();
-  const expectedLatestMigration = "097_ai_provider_credential_metadata_secret_constraint_name.sql";
+  const expectedLatestMigration = "098_webhook_event_json_secret_boundary.sql";
   const migrationNumbers = migrationFiles.map((file) => Number(file.slice(0, 3)));
   const missingMigrationNumbers = Array.from(
     { length: Math.max(...migrationNumbers, 0) },

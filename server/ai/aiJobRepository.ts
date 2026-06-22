@@ -1071,8 +1071,8 @@ async function insertWebhookEvent(input: {
       input.providerKey,
       input.eventType,
       input.externalEventId ?? null,
-      input.headers,
-      input.payload,
+      enterpriseJsonStringForPostgres(input.headers),
+      enterpriseJsonStringForPostgres(input.payload),
       input.tenantExternalKey
     ]
   );
@@ -1145,8 +1145,8 @@ async function insertWebhookEvent(input: {
       input.externalEventId,
       input.tenantId,
       input.eventType,
-      input.headers,
-      input.payload
+      enterpriseJsonStringForPostgres(input.headers),
+      enterpriseJsonStringForPostgres(input.payload)
     ]
   );
   const resetEvent = resetResult.rows[0];
@@ -2736,11 +2736,11 @@ export async function processFalAiWebhook(
         errorMessage ?? null,
         costCents ?? null,
         latencyMs ?? null,
-        {
+        enterpriseJsonStringForPostgres({
           providerWebhook: safeWebhookPayload,
           webhookEventId: webhookEvent.id,
           webhookProcessedAt: new Date().toISOString()
-        }
+        })
       ]
     );
     if (status === "succeeded") {
