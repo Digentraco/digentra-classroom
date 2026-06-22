@@ -658,7 +658,13 @@ Production deployments must satisfy `.env.production.example`:
   `payload_sha256` a `NOT NULL` column, and
   `operational-record-payload-not-null-postgres` verifies that catalog state. The
   `operational-record-payload-constraints-postgres` release check requires both
-  digest constraints to be PostgreSQL `convalidated=true` before promotion.
+  digest constraints plus
+  `enterprise_operational_records_payload_secret_boundary_check` to be
+  PostgreSQL `convalidated=true` before promotion. Migration
+  `094_operational_record_json_secret_boundary.sql` blocks nested credential,
+  token, API key, webhook secret, private key, authorization/cookie, and
+  nonempty raw-claims keys in operational evidence payloads before they can be
+  used as procurement, incident, continuity, trust, or AI operations evidence.
   Migration `052_validate_operational_record_lifecycle_integrity.sql` adds
   `enterprise_operational_records_identity_payload_shape_check` and
   `enterprise_operational_records_lifecycle_timestamp_check`; the

@@ -666,7 +666,12 @@ Migration `025_validate_operational_record_payload_digest.sql` validates the
 payload digest check constraints after the writer path is sealed. The
 `operational-record-payload-constraints-postgres` live gate reads
 `pg_constraint` and requires both payload digest constraints to be PostgreSQL
-`convalidated=true` before promotion.
+`convalidated=true` before promotion. Migration
+`094_operational_record_json_secret_boundary.sql` adds
+`enterprise_operational_records_payload_secret_boundary_check`, so operational
+evidence payloads cannot persist nested credential, token, API key, webhook
+secret, private key, authorization/cookie, or nonempty raw-claims keys even when
+the payload came from a heterogeneous workflow snapshot.
 
 The `enterprise_operational_records_payload_sha256_idx` index is a forensic
 lookup path for duplicated or disputed evidence payloads. Existing rows are
@@ -689,7 +694,9 @@ created/updated/deleted timestamps, and completed timestamps that cannot predate
 started or occurred timestamps. The
 `operational-record-lifecycle-integrity-postgres` live gate verifies both
 constraints are validated and proves malformed evidence rows are rejected in a
-rollback-only PostgreSQL transaction before promotion.
+rollback-only PostgreSQL transaction before promotion, including a
+secret-bearing payload rejected by
+`enterprise_operational_records_payload_secret_boundary_check`.
 
 Migrations `053_prune_outbox_smoke_tenants.sql` and
 `054_force_prune_outbox_smoke_tenants.sql` delete synthetic

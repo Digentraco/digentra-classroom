@@ -225,8 +225,25 @@ context compaction.
 | M142 | Closed | AI model policy payloads could persist nested secrets or inline binary evidence | Enterprise AI model-config upsert and rollback route schemas now validate `capabilities` and `safetyPolicy` with recursive `aiModelPolicyPayloadSchema` before auth, repository, or PostgreSQL work. Nested credential/token/password/signature fields, inline base64/binary field names, inline data URLs, excessive nesting, oversized payload entry counts, and circular references fail closed with `validation_error`, so PostgreSQL top-level secret constraints are backed by route-level recursive semantics. The provider observability verifier now pins both source schema tokens and route behavior coverage. |
 | M143 | Closed | Generated resource model output could override trusted request input and poison client state | `parseGeneratedResource` now strips model-supplied `id`, `createdAt`, `input`, and `governance` before validation, then reattaches server-owned id/timestamp and the trusted request `ResourceInput`. `generatedResourceSchema` now binds `input` to strict `resourceInputSchema`, and the web/mobile resource API validates generated-resource DTOs before they enter local client state. Focused regression coverage proves model-supplied `input.apiKey`, spoofed tenant metadata, forged ids, future timestamps, and model-controlled governance evidence are rejected or ignored; database completion now runs these parser/client tests in the API-boundary behavior gate and requires the files to be present. |
 | M144 | Closed | Learning/import JSONB persistence could store nested secrets after API redaction | `enterprisePersistenceJson` now sanitizes learning mirror and full-snapshot import JSON before SQL values are built, and migration `093_learning_json_secret_boundary.sql` adds recursive JSONB secret-key constraints across resource templates, generated resources, assignments, and student submissions. Focused regression coverage proves generated/imported `apiKey`, `clientSecret`, `sessionToken`, `webhookSecret`, and raw claims are stripped before persistence; `db:verify:live` proves the real PostgreSQL constraints block nested secret-bearing invalid rows. |
+| M145 | Closed | Operational-record JSONB payloads could persist nested secrets into evidence ledgers | Operational-record writer payloads now pass through `enterpriseJsonForPostgres` before digesting or SQL persistence, and migration `094_operational_record_json_secret_boundary.sql` adds `enterprise_operational_records_payload_secret_boundary_check` on `payload`. Focused regression coverage proves operational evidence cannot persist nested `apiKey`, `clientSecret`, `sessionToken`, `webhookSecret`, or raw claims; the live DB verifier requires the constraint and blocks secret-bearing operational rows in rollback-only PostgreSQL inserts. |
 
 ## Work Log
+
+- 2026-06-22: Closed operational-record PostgreSQL JSON secret boundary gap.
+  Commit `b0a44a9` routes operational-record payload persistence through
+  `enterpriseJsonForPostgres` before canonical digesting and SQL writes, so
+  trust, continuity, procurement, incident, roster, data-governance, and AI
+  operations evidence rows cannot carry nested secret material from upstream
+  workflows. Migration `094_operational_record_json_secret_boundary.sql` adds
+  and validates `enterprise_operational_records_payload_secret_boundary_check`
+  against the shared `digentra_jsonb_has_sensitive_key(payload)` function, and
+  `verifyEnterpriseDatabase` now treats that constraint as both payload and
+  lifecycle integrity evidence. Focused RED coverage first showed an
+  `admin_notification` payload could persist nested `apiKey`, `clientSecret`,
+  `sessionToken`, `webhookSecret`, and raw claims in PostgreSQL query values;
+  after the fix `enterprisePostgresOperationalRecords.test.ts` passed 15/15.
+  Verification before the docs commit: `npm run typecheck`, `npm run lint`,
+  `npm run audit`, and `git diff --check` passed through context-mode.
 
 - 2026-06-22: Closed learning/import PostgreSQL JSON secret boundary gap.
   Commit `bce4351` adds `enterprisePersistenceJson` and routes both runtime
@@ -249,7 +266,9 @@ context compaction.
   `submission_feedback_webhook_secret` blocked. Full
   `verify:enterprise-database-completion` passed 902/902; `npm run typecheck`,
   `npm run lint`, `npm run audit`, and `git diff --check` passed through
-  context-mode.
+  context-mode. Follow-up docs commit `c954c77` recorded the migration,
+  PostgreSQL foundation, deployment, baseline, and continuity evidence so a
+  cold-context resume can recover the exact database boundary that was closed.
 
 - 2026-06-22: Closed generated resource input authority boundary gap. Commit
   `3905e10` treats AI/model generated resource output as untrusted content for
