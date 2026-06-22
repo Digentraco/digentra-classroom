@@ -248,7 +248,9 @@ context compaction.
   `scripts/dev/run-with-local-postgres-env.mjs` passed 77/77 and blocked
   `input_secret_key`, `output_raw_claims`, and `metadata_session_token`, and
   full `verify:enterprise-database-completion` passed 904/904 with latest
-  migration `095_ai_generation_job_json_secret_boundary.sql`.
+  migration `095_ai_generation_job_json_secret_boundary.sql`. Follow-up docs
+  commit `05144fb` recorded the AI generation job secret boundary across
+  deployment, PostgreSQL foundation, hardening ledger, and security baseline.
 
 - 2026-06-22: Closed operational-record PostgreSQL JSON secret boundary gap.
   Commit `b0a44a9` routes operational-record payload persistence through
