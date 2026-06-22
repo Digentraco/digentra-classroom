@@ -234,10 +234,51 @@ describe("enterprise authorization", () => {
 
     expect(context.requestId).toMatch(/^req_/);
     expect(actor.requestId).toMatch(/^req_/);
+    expect(context.requestId).toBe(actor.requestId);
     expect(context.requestId).not.toContain("raw-request-id-token");
     expect(actor.requestId).not.toContain("raw-request-id-token");
     expect(context.requestId).not.toContain("\n");
     expect(actor.requestId).not.toContain("\n");
+  });
+
+  it("generates stable unique fallback request ids per request for audit correlation", () => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(1_800_000_000_000);
+    const firstRequest = createRequest({
+      "x-digentra-tenant-id": "tenant_unit",
+      "x-digentra-user-id": "teacher_unit"
+    });
+    const secondRequest = createRequest({
+      "x-digentra-request-id": "req_bad\nx-digentra-session-token:raw-request-id-token",
+      "x-digentra-tenant-id": "tenant_unit",
+      "x-digentra-user-id": "teacher_unit"
+    });
+
+    try {
+      const firstContext = getEnterpriseRequestContext(createSnapshot(), firstRequest);
+      const firstActor = getEnterpriseActorWithAnyPermission(
+        createSnapshot(),
+        firstRequest,
+        ["assignment.review"]
+      );
+      const secondContext = getEnterpriseRequestContext(createSnapshot(), secondRequest);
+      const secondActor = getEnterpriseActorWithAnyPermission(
+        createSnapshot(),
+        secondRequest,
+        ["assignment.review"]
+      );
+
+      expect(firstContext.requestId).toBe(firstActor.requestId);
+      expect(secondContext.requestId).toBe(secondActor.requestId);
+      expect(firstContext.requestId).toMatch(
+        /^req_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+      );
+      expect(secondContext.requestId).toMatch(
+        /^req_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+      );
+      expect(firstContext.requestId).not.toBe(secondContext.requestId);
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   it("preserves bounded printable user agents for context and actor audit evidence", () => {

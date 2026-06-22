@@ -1,3 +1,4 @@
+import { randomUUID } from "crypto";
 import { Request } from "express";
 import {
   EnterprisePermission,
@@ -34,6 +35,7 @@ const enterpriseSensitiveEvidencePattern =
   /\b(?:Bearer|Basic)\s+[A-Za-z0-9._~+/-]+=*|\bsk-(?:proj-)?[A-Za-z0-9_-]{16,}\b|\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b|\bvault:\/\/[^\s,;]+|\bpostgres:\/\/[^\s,;]+/i;
 const enterpriseSessionProofMaxLength = 1024;
 const enterpriseSessionProofPattern = /^dst1\.[A-Za-z0-9_-]{16,768}\.[A-Za-z0-9_-]{32,128}$/;
+const generatedEnterpriseRequestIds = new WeakMap<Request, string>();
 
 function shouldRequireTenantHeader(): boolean {
   return process.env.REQUIRE_TENANT_HEADER === "true" || process.env.NODE_ENV === "production";
@@ -113,8 +115,20 @@ function sanitizedEnterpriseSessionProof(value: string | undefined): string | un
   return trimmed;
 }
 
+function generatedEnterpriseRequestId(request: Request): string {
+  const existing = generatedEnterpriseRequestIds.get(request);
+
+  if (existing) {
+    return existing;
+  }
+
+  const generated = `req_${randomUUID()}`;
+  generatedEnterpriseRequestIds.set(request, generated);
+  return generated;
+}
+
 function requestId(request: Request): string {
-  return sanitizedEnterpriseRequestId(request.header("x-digentra-request-id")) ?? `req_${Date.now()}`;
+  return sanitizedEnterpriseRequestId(request.header("x-digentra-request-id")) ?? generatedEnterpriseRequestId(request);
 }
 
 function normalizeNetworkAddress(value: string | undefined): string | undefined {
