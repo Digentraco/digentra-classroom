@@ -1,0 +1,27 @@
+-- migrate:up
+ALTER TABLE enterprise_ai_provider_credentials
+DROP CONSTRAINT IF EXISTS enterprise_ai_provider_credentials_metadata_secret_boundary_check;
+
+ALTER TABLE enterprise_ai_provider_credentials
+DROP CONSTRAINT IF EXISTS enterprise_ai_provider_credentials_metadata_secret_boundary_che;
+
+ALTER TABLE enterprise_ai_provider_credentials
+DROP CONSTRAINT IF EXISTS enterprise_ai_provider_credentials_metadata_no_secrets;
+
+ALTER TABLE enterprise_ai_provider_credentials
+ADD CONSTRAINT enterprise_ai_provider_credentials_metadata_no_secrets
+CHECK (NOT digentra_jsonb_has_sensitive_key(metadata)) NOT VALID;
+
+ALTER TABLE enterprise_ai_provider_credentials
+VALIDATE CONSTRAINT enterprise_ai_provider_credentials_metadata_no_secrets;
+
+-- migrate:down
+ALTER TABLE enterprise_ai_provider_credentials
+DROP CONSTRAINT IF EXISTS enterprise_ai_provider_credentials_metadata_no_secrets;
+
+ALTER TABLE enterprise_ai_provider_credentials
+ADD CONSTRAINT enterprise_ai_provider_credentials_metadata_secret_boundary_check
+CHECK (NOT digentra_jsonb_has_sensitive_key(metadata)) NOT VALID;
+
+ALTER TABLE enterprise_ai_provider_credentials
+VALIDATE CONSTRAINT enterprise_ai_provider_credentials_metadata_secret_boundary_check;

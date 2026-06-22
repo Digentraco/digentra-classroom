@@ -960,7 +960,11 @@ The seventh migration adds AI provider governance persistence:
   `enterprise_ai_provider_credentials_rotation_lineage_check`, and
   `enterprise_ai_provider_credentials_json_shape_check`; the
   thirtieth migration hardens the encrypted-secret hash check against blank
-  hashes, and the `ai-provider-credential-integrity-postgres` live gate proves
+  hashes, `097_ai_provider_credential_metadata_secret_constraint_name.sql` adds
+  `enterprise_ai_provider_credentials_metadata_no_secrets` so
+  credential metadata cannot persist nested credential, token, API key, webhook
+  secret, private-key, authorization/cookie, or nonempty raw-claims keys, and
+  the `ai-provider-credential-integrity-postgres` live gate proves
   malformed provider credential state cannot enter PostgreSQL before release
 - API idempotency replay records are added by the fourteenth migration, the
   fifteenth migration adds `expires_at`, and the sixteenth migration adds the

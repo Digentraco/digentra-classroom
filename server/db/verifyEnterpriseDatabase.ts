@@ -3301,7 +3301,9 @@ async function checkAiProviderCredentialIntegrityContract(
     "007_ai_provider_governance.sql",
     "013_ai_provider_credential_rotation.sql",
     "029_validate_ai_provider_credential_integrity.sql",
-    "030_harden_ai_provider_credential_hash_integrity.sql"
+    "030_harden_ai_provider_credential_hash_integrity.sql",
+    "096_ai_provider_credential_metadata_secret_boundary.sql",
+    "097_ai_provider_credential_metadata_secret_constraint_name.sql"
   ];
   const requiredMigrationFragments = [
     "enterprise_ai_provider_credentials_secret_ref_present",
@@ -3323,7 +3325,11 @@ async function checkAiProviderCredentialIntegrityContract(
     "enterprise_ai_provider_credentials_json_shape_check",
     "jsonb_typeof(allowed_modalities) = 'array'",
     "jsonb_typeof(metadata) = 'object'",
-    "VALIDATE CONSTRAINT enterprise_ai_provider_credentials_json_shape_check"
+    "VALIDATE CONSTRAINT enterprise_ai_provider_credentials_json_shape_check",
+    "enterprise_ai_provider_credentials_metadata_no_secrets",
+    "enterprise_ai_provider_credentials_metadata_secret_boundary_che",
+    "digentra_jsonb_has_sensitive_key(metadata)",
+    "VALIDATE CONSTRAINT enterprise_ai_provider_credentials_metadata_no_secrets"
   ];
   const requiredRepositoryFragments = [
     "credentialResolutionError",
@@ -3334,10 +3340,14 @@ async function checkAiProviderCredentialIntegrityContract(
     "disabled_at = COALESCE(disabled_at, now())",
     "rotated_from_credential_id",
     "allowed_modalities",
-    "metadata = metadata || $3::jsonb"
+    "metadata = metadata || $3::jsonb",
+    "enterpriseJsonStringForPostgres(metadata)",
+    "enterpriseJsonStringForPostgres({"
   ];
   const requiredDocFragments = [
     "enterprise_ai_provider_credentials_secret_ref_present",
+    "enterprise_ai_provider_credentials_metadata_no_secrets",
+    "097_ai_provider_credential_metadata_secret_constraint_name.sql",
     "ai-provider-credential-integrity-postgres",
     "enterprise_ai_provider_credentials_json_shape_check"
   ];
@@ -3375,11 +3385,13 @@ async function checkAiProviderCredentialIntegrityContract(
       "enterprise_ai_provider_credentials_encrypted_hash_check",
       "enterprise_ai_provider_credentials_disabled_at_check",
       "enterprise_ai_provider_credentials_rotation_lineage_check",
-      "enterprise_ai_provider_credentials_json_shape_check"
+      "enterprise_ai_provider_credentials_json_shape_check",
+      "enterprise_ai_provider_credentials_metadata_no_secrets"
     ],
     liveGate: "ai-provider-credential-integrity-postgres",
     migration: "030_harden_ai_provider_credential_hash_integrity.sql",
     prerequisiteMigration: "029_validate_ai_provider_credential_integrity.sql",
+    secretBoundaryMigration: "097_ai_provider_credential_metadata_secret_constraint_name.sql",
     table: "enterprise_ai_provider_credentials"
   });
 }
@@ -11534,7 +11546,8 @@ const aiProviderCredentialIntegrityConstraintNames = [
   "enterprise_ai_provider_credentials_encrypted_hash_check",
   "enterprise_ai_provider_credentials_disabled_at_check",
   "enterprise_ai_provider_credentials_rotation_lineage_check",
-  "enterprise_ai_provider_credentials_json_shape_check"
+  "enterprise_ai_provider_credentials_json_shape_check",
+  "enterprise_ai_provider_credentials_metadata_no_secrets"
 ] as const;
 
 async function expectAiProviderCredentialInvalidStateBlocked(input: {
@@ -11665,6 +11678,10 @@ async function checkAiProviderCredentialIntegrityPostgres(): Promise<ReadinessCh
         {
           constraintName: "enterprise_ai_provider_credentials_json_shape_check",
           fragment: "jsonb_typeof(allowed_modalities)"
+        },
+        {
+          constraintName: "enterprise_ai_provider_credentials_metadata_no_secrets",
+          fragment: "digentra_jsonb_has_sensitive_key(metadata)"
         }
       ].filter((requirement) => {
         const row = rowsByName.get(requirement.constraintName);
@@ -11789,6 +11806,22 @@ async function checkAiProviderCredentialIntegrityPostgres(): Promise<ReadinessCh
           ...baseInvalidCredentialInput,
           metadata: [],
           name: "metadata_not_object"
+        },
+        {
+          ...baseInvalidCredentialInput,
+          metadata: {
+            apiKey: "sk-live-provider-credential-secret"
+          },
+          name: "metadata_secret_key"
+        },
+        {
+          ...baseInvalidCredentialInput,
+          metadata: {
+            rawClaims: {
+              id_token: "raw-live-provider-credential-token"
+            }
+          },
+          name: "metadata_raw_claims"
         }
       ];
       const invalidCases: Awaited<

@@ -52,10 +52,12 @@ PostgreSQL as the authoritative system of record.
   `/api/enterprise/ai/provider-credentials` path with `rotateFromCredentialId`.
   The old credential is disabled in the same transaction and the new credential
   records rotation lineage for audit and rollback review.
-  Migrations `029_validate_ai_provider_credential_integrity.sql` and
-  `030_harden_ai_provider_credential_hash_integrity.sql` validate provider
+  Migrations `029_validate_ai_provider_credential_integrity.sql`,
+  `030_harden_ai_provider_credential_hash_integrity.sql`, and
+  `097_ai_provider_credential_metadata_secret_constraint_name.sql` validate provider
   credential secret references, encrypted-secret hash metadata, disabled
-  credential timestamps, rotation lineage, and JSON payload shape; the
+  credential timestamps, rotation lineage, JSON payload shape, and
+  `enterprise_ai_provider_credentials_metadata_no_secrets`; the
   `ai-provider-credential-integrity-postgres` live gate proves malformed
   provider credential rows are rejected inside PostgreSQL before release.
 - AI model configs must preserve non-empty provider/model/display identity,

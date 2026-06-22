@@ -3,6 +3,7 @@ import { createHash } from "crypto";
 import { legacyIdToUuid } from "../db/legacyIds";
 import { getPostgresPool, withPostgresTransaction } from "../db/pool";
 import { EnterpriseRepositoryError } from "../enterprise/enterpriseErrors";
+import { enterpriseJsonStringForPostgres } from "../enterprise/enterprisePersistenceJson";
 import type {
   AiJobStatus,
   AiModality,
@@ -2006,7 +2007,7 @@ export async function upsertEnterpriseAiProviderCredential(
         input.secretRef,
         input.secretHash ?? null,
         JSON.stringify(input.allowedModalities ?? []),
-        JSON.stringify(metadata),
+        enterpriseJsonStringForPostgres(metadata),
         previousCredential?.id ?? null,
         rotationReason ?? null,
         input.rotationDueAt ?? null,
@@ -2032,7 +2033,7 @@ export async function upsertEnterpriseAiProviderCredential(
         [
           tenant.id,
           previousCredential.id,
-          {
+          enterpriseJsonStringForPostgres({
             credentialRotation: {
               rotatedAt,
               rotatedToCredentialId: credential.id,
@@ -2040,7 +2041,7 @@ export async function upsertEnterpriseAiProviderCredential(
               rotationDueAt: input.rotationDueAt ?? null,
               rotationReason: rotationReason ?? null
             }
-          },
+          }),
           credential.id
         ]
       );

@@ -71,6 +71,21 @@ const sourceContracts = [
     ]
   },
   {
+    file: "server/ai/aiProviderCredentialRepository.test.ts",
+    title: "Provider credential metadata is redacted at the repository persistence boundary",
+    checks: [
+      {
+        name: "provider-credential-metadata-repository-boundary-test",
+        tokens: [
+          "redacts secret-bearing credential metadata before PostgreSQL persistence",
+          "upsertEnterpriseAiProviderCredential",
+          "sk-provider-metadata-secret",
+          "expect(persisted).not.toContain(unsafe)"
+        ]
+      }
+    ]
+  },
+  {
     file: "server/api/enterpriseAiRoutes.ts",
     title: "Provider credential rotation is exposed through the secured API schema",
     checks: [

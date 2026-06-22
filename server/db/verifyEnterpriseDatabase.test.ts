@@ -489,11 +489,13 @@ describe("enterprise database readiness verifier", () => {
               "enterprise_ai_provider_credentials_encrypted_hash_check",
               "enterprise_ai_provider_credentials_disabled_at_check",
               "enterprise_ai_provider_credentials_rotation_lineage_check",
-              "enterprise_ai_provider_credentials_json_shape_check"
+              "enterprise_ai_provider_credentials_json_shape_check",
+              "enterprise_ai_provider_credentials_metadata_no_secrets"
             ]),
             liveGate: "ai-provider-credential-integrity-postgres",
             migration: "030_harden_ai_provider_credential_hash_integrity.sql",
             prerequisiteMigration: "029_validate_ai_provider_credential_integrity.sql",
+            secretBoundaryMigration: "097_ai_provider_credential_metadata_secret_constraint_name.sql",
             table: "enterprise_ai_provider_credentials"
           }),
           name: "ai-provider-credential-integrity-contract",
