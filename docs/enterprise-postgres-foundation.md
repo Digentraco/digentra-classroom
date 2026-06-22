@@ -698,12 +698,19 @@ rollback-only PostgreSQL transaction before promotion, including a
 secret-bearing payload rejected by
 `enterprise_operational_records_payload_secret_boundary_check`.
 
-Migrations `053_prune_outbox_smoke_tenants.sql` and
-`054_force_prune_outbox_smoke_tenants.sql` delete synthetic
-`tenant_outbox_smoke_%` tenants marked with
-`settings->>'smoke' = 'enterprise-ai-outbox-dispatcher'`, including catalogs
-protected by forced tenant RLS. The `enterprise-ai-outbox-dispatcher-smoke.ts`
-smoke now runs `cleanupSeededOutboxEvents` in `finally`, and
+Deprecated migrations `053_prune_outbox_smoke_tenants.sql` and
+`054_force_prune_outbox_smoke_tenants.sql` remain in the historical migration
+roster for checksum continuity, but the normal production migration path no
+longer executes their destructive tenant cleanup SQL. `migrate.ts` runs
+`guardDeprecatedOutboxSmokeTenantPruneMigration` first: if production has zero
+`tenant_outbox_smoke_%` candidates marked with
+`settings->>'smoke' = 'enterprise-ai-outbox-dispatcher'`, the migration is
+recorded as a production no-op; if any candidate tenant exists, migration
+execution fails closed before a dirty migration record is created. Any nonzero
+cleanup requires an audited maintenance workflow with explicit tenant UUID
+allowlist, dry-run evidence, backup checkpoint, max-row limit, and change
+approval. The `enterprise-ai-outbox-dispatcher-smoke.ts` smoke still runs
+`cleanupSeededOutboxEvents` in `finally`, and
 `outbox-smoke-tenant-hygiene-postgres` fails promotion if an active synthetic
 outbox smoke tenant remains in `enterprise_tenants`.
 

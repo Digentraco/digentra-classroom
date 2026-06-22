@@ -2224,22 +2224,28 @@ async function checkOutboxSmokeTenantHygieneContract(
   migrations: MigrationFile[]
 ): Promise<ReadinessCheck> {
   const migrationNames = migrations.map((migration) => migration.name);
-  const combinedMigrationSql = migrations.map((migration) => migration.upSql).join("\n");
-  const [smokeSource, deploymentDocSource, postgresFoundationSource] = await Promise.all([
-    fs.readFile(aiOutboxDispatcherSmokePath, "utf8"),
-    fs.readFile(deploymentDocPath, "utf8"),
-    fs.readFile(enterprisePostgresFoundationPath, "utf8")
-  ]);
+  const [smokeSource, deploymentDocSource, postgresFoundationSource, migrationRunnerSource] =
+    await Promise.all([
+      fs.readFile(aiOutboxDispatcherSmokePath, "utf8"),
+      fs.readFile(deploymentDocPath, "utf8"),
+      fs.readFile(enterprisePostgresFoundationPath, "utf8"),
+      fs.readFile(migrationRunnerPath, "utf8")
+    ]);
   const requiredMigrationNames = [
     "053_prune_outbox_smoke_tenants.sql",
     "054_force_prune_outbox_smoke_tenants.sql"
   ];
-  const requiredMigrationFragments = [
-    "ALTER TABLE enterprise_tenants NO FORCE ROW LEVEL SECURITY",
-    "DELETE FROM enterprise_tenants",
+  const requiredRunnerFragments = [
+    "guardDeprecatedOutboxSmokeTenantPruneMigration",
+    "skip-production-noop",
+    "deprecated destructive outbox smoke tenant prune migration",
+    "Run an audited maintenance workflow with explicit tenant UUID allowlist",
+    "dry-run evidence",
+    "backup checkpoint",
+    "max-row limit",
+    "change approval",
     "external_key LIKE 'tenant_outbox_smoke_%'",
-    "settings->>'smoke' = 'enterprise-ai-outbox-dispatcher'",
-    "ALTER TABLE enterprise_tenants FORCE ROW LEVEL SECURITY"
+    "settings->>'smoke' = 'enterprise-ai-outbox-dispatcher'"
   ];
   const requiredSmokeFragments = [
     "cleanupSeededOutboxEvents",
@@ -2249,6 +2255,8 @@ async function checkOutboxSmokeTenantHygieneContract(
   ];
   const requiredDocFragments = [
     "outbox-smoke-tenant-hygiene-postgres",
+    "production no-op",
+    "audited maintenance workflow",
     "053_prune_outbox_smoke_tenants.sql",
     "054_force_prune_outbox_smoke_tenants.sql",
     "tenant_outbox_smoke_%"
@@ -2256,8 +2264,8 @@ async function checkOutboxSmokeTenantHygieneContract(
   const missingMigrationNames = requiredMigrationNames.filter(
     (name) => !migrationNames.includes(name)
   );
-  const missingMigrationFragments = requiredMigrationFragments.filter(
-    (fragment) => !combinedMigrationSql.includes(fragment)
+  const missingRunnerFragments = requiredRunnerFragments.filter(
+    (fragment) => !migrationRunnerSource.includes(fragment)
   );
   const missingSmokeFragments = requiredSmokeFragments.filter(
     (fragment) => !smokeSource.includes(fragment)
@@ -2269,19 +2277,21 @@ async function checkOutboxSmokeTenantHygieneContract(
 
   if (
     missingMigrationNames.length ||
-    missingMigrationFragments.length ||
+    missingRunnerFragments.length ||
     missingSmokeFragments.length ||
     missingDocFragments.length
   ) {
     return failed("outbox-smoke-tenant-hygiene-contract", {
       missingDocFragments,
-      missingMigrationFragments,
       missingMigrationNames,
+      missingRunnerFragments,
       missingSmokeFragments
     });
   }
 
   return passed("outbox-smoke-tenant-hygiene-contract", {
+    deprecatedProductionMigrationGuard:
+      "guardDeprecatedOutboxSmokeTenantPruneMigration",
     liveGate: "outbox-smoke-tenant-hygiene-postgres",
     migrations: [
       "053_prune_outbox_smoke_tenants.sql",
@@ -2289,6 +2299,8 @@ async function checkOutboxSmokeTenantHygieneContract(
     ],
     predicate:
       "external_key LIKE 'tenant_outbox_smoke_%' AND settings->>'smoke' = 'enterprise-ai-outbox-dispatcher'",
+    productionBehavior:
+      "normal production migration path records these deprecated cleanup migrations as no-op when zero candidates exist and fails closed when candidate tenants exist",
     smokeScript: "scripts/smoke/enterprise-ai-outbox-dispatcher-smoke.ts",
     table: "enterprise_tenants"
   });

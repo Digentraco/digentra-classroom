@@ -9,6 +9,10 @@ import {
   closePostgresPool,
   createPostgresPool
 } from "./pool";
+import {
+  isProductionRuntime,
+  type ProductionRuntimeEnvironment
+} from "../config/productionRuntime";
 
 export interface AppliedMigration {
   checksum: string;
@@ -18,6 +22,7 @@ export interface AppliedMigration {
 
 interface MigrationRunResult {
   applied: string[];
+  productionNoops: string[];
   skipped: string[];
 }
 
@@ -29,6 +34,22 @@ interface MigrationSessionGuardConfig {
   lockTimeoutMs: number;
   statementTimeoutMs: number;
 }
+
+type MigrationExecutionPlan = "execute" | "skip-production-noop";
+
+interface MigrationSafetyClient {
+  query: (
+    queryText: string
+  ) => Promise<{ rows: { candidate_count?: string }[] }>;
+}
+
+const deprecatedOutboxSmokeTenantPruneMigrations = new Set([
+  "053_prune_outbox_smoke_tenants.sql",
+  "054_force_prune_outbox_smoke_tenants.sql"
+]);
+
+const outboxSmokeTenantPrunePredicate =
+  "external_key LIKE 'tenant_outbox_smoke_%' AND settings->>'smoke' = 'enterprise-ai-outbox-dispatcher'";
 
 function sqlIdentifier(value: string): string {
   if (!roleNamePattern.test(value)) {
@@ -320,6 +341,51 @@ async function runMigrationSql(
   return Math.round(performance.now() - startedAt);
 }
 
+function deprecatedOutboxSmokeTenantPruneMigration(name: string): boolean {
+  return deprecatedOutboxSmokeTenantPruneMigrations.has(name);
+}
+
+function rowCount(value: unknown): number {
+  const parsed = typeof value === "number" ? value : Number(value);
+
+  if (!Number.isInteger(parsed) || parsed < 0) {
+    throw new Error("Deprecated outbox smoke tenant prune preflight returned an invalid row count.");
+  }
+
+  return parsed;
+}
+
+export async function guardDeprecatedOutboxSmokeTenantPruneMigration(input: {
+  client: MigrationSafetyClient;
+  env?: ProductionRuntimeEnvironment;
+  migration: Pick<MigrationFile, "name">;
+}): Promise<MigrationExecutionPlan> {
+  if (!deprecatedOutboxSmokeTenantPruneMigration(input.migration.name)) {
+    return "execute";
+  }
+
+  if (!isProductionRuntime(input.env ?? process.env)) {
+    return "execute";
+  }
+
+  const result = await input.client.query(
+    `
+      SELECT COUNT(*)::TEXT AS candidate_count
+      FROM enterprise_tenants
+      WHERE ${outboxSmokeTenantPrunePredicate}
+    `
+  );
+  const candidateCount = rowCount(result.rows[0]?.candidate_count);
+
+  if (candidateCount > 0) {
+    throw new Error(
+      `${input.migration.name} is a deprecated destructive outbox smoke tenant prune migration and is blocked in production because ${candidateCount} candidate tenant row(s) exist. Run an audited maintenance workflow with explicit tenant UUID allowlist, dry-run evidence, backup checkpoint, max-row limit, and change approval instead of deleting tenants from the normal migration path.`
+    );
+  }
+
+  return "skip-production-noop";
+}
+
 async function withMigrationLock<T>(
   pool: Pool,
   callback: (client: PoolClient) => Promise<T>
@@ -405,6 +471,7 @@ export async function migrateToLatest(pool?: Pool): Promise<MigrationRunResult> 
 
       const result: MigrationRunResult = {
         applied: [],
+        productionNoops: [],
         skipped: []
       };
 
@@ -414,6 +481,11 @@ export async function migrateToLatest(pool?: Pool): Promise<MigrationRunResult> 
           continue;
         }
 
+        const executionPlan = await guardDeprecatedOutboxSmokeTenantPruneMigration({
+          client,
+          migration
+        });
+
         await client.query(
           `
             INSERT INTO enterprise_schema_migrations (name, checksum, execution_ms, dirty)
@@ -421,7 +493,10 @@ export async function migrateToLatest(pool?: Pool): Promise<MigrationRunResult> 
           `,
           [migration.name, migration.checksum]
         );
-        const executionMs = await runMigrationSql(client, migration, "up");
+        const executionMs =
+          executionPlan === "skip-production-noop"
+            ? 0
+            : await runMigrationSql(client, migration, "up");
         await client.query(
           `
             UPDATE enterprise_schema_migrations
@@ -433,6 +508,9 @@ export async function migrateToLatest(pool?: Pool): Promise<MigrationRunResult> 
           [migration.name, migration.checksum, executionMs]
         );
         result.applied.push(migration.name);
+        if (executionPlan === "skip-production-noop") {
+          result.productionNoops.push(migration.name);
+        }
       }
 
       return result;

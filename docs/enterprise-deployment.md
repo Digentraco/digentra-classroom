@@ -260,12 +260,18 @@ policy exception rows are rejected before promotion.
   `099_event_replay_json_secret_boundary.sql` validates
   `enterprise_outbox_events_payload_secret_boundary_check`, so the same live
   gate also proves secret-bearing outbox payload JSON cannot enter the dispatch
-  ledger before release. Migrations
+  ledger before release. Deprecated cleanup migrations
   `053_prune_outbox_smoke_tenants.sql` and
-  `054_force_prune_outbox_smoke_tenants.sql` prune synthetic
-  `tenant_outbox_smoke_%` rows even when tenant RLS is forced, and
-  `outbox-smoke-tenant-hygiene-postgres` blocks promotion if the outbox
-  dispatcher smoke leaves active test tenants behind.
+  `054_force_prune_outbox_smoke_tenants.sql` are production-guarded by
+  `guardDeprecatedOutboxSmokeTenantPruneMigration`: in production they are
+  recorded as a no-op only when zero `tenant_outbox_smoke_%` candidates exist,
+  and they fail closed before a dirty migration record is created when candidate
+  tenants exist. Any nonzero cleanup must move to an audited maintenance
+  workflow with explicit tenant UUID allowlist, dry-run evidence, backup
+  checkpoint, max-row limit, and change approval. The dispatcher smoke still
+  runs `cleanupSeededOutboxEvents` in `finally`, and
+  `outbox-smoke-tenant-hygiene-postgres` blocks promotion if the smoke leaves
+  active test tenants behind.
 - Google Gemini, OpenAI, and fal.ai adapters must use the provider resilience
   policy: `AI_PROVIDER_TIMEOUT_MS`,
   `AI_PROVIDER_CIRCUIT_FAILURE_THRESHOLD`, `AI_PROVIDER_CIRCUIT_WINDOW_MS`, and

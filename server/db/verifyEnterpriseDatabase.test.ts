@@ -297,6 +297,8 @@ describe("enterprise database readiness verifier", () => {
         }),
         expect.objectContaining({
           details: expect.objectContaining({
+            deprecatedProductionMigrationGuard:
+              "guardDeprecatedOutboxSmokeTenantPruneMigration",
             liveGate: "outbox-smoke-tenant-hygiene-postgres",
             migrations: expect.arrayContaining([
               "053_prune_outbox_smoke_tenants.sql",
@@ -304,6 +306,8 @@ describe("enterprise database readiness verifier", () => {
             ]),
             predicate:
               "external_key LIKE 'tenant_outbox_smoke_%' AND settings->>'smoke' = 'enterprise-ai-outbox-dispatcher'",
+            productionBehavior:
+              "normal production migration path records these deprecated cleanup migrations as no-op when zero candidates exist and fails closed when candidate tenants exist",
             smokeScript: "scripts/smoke/enterprise-ai-outbox-dispatcher-smoke.ts",
             table: "enterprise_tenants"
           }),
