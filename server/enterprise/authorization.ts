@@ -25,6 +25,7 @@ const enterpriseRoles: EnterpriseRole[] = [
   "student",
   "reviewer"
 ];
+const enterpriseRequestIdPattern = /^[a-zA-Z0-9._:-]{1,120}$/;
 
 function shouldRequireTenantHeader(): boolean {
   return process.env.REQUIRE_TENANT_HEADER === "true" || process.env.NODE_ENV === "production";
@@ -52,8 +53,18 @@ function isEnterpriseRole(value: string | undefined): value is EnterpriseRole {
   return !!value && enterpriseRoles.includes(value as EnterpriseRole);
 }
 
+function sanitizedEnterpriseRequestId(value: string | undefined): string | undefined {
+  const trimmed = value?.trim();
+
+  if (!trimmed) {
+    return undefined;
+  }
+
+  return enterpriseRequestIdPattern.test(trimmed) ? trimmed : undefined;
+}
+
 function requestId(request: Request): string {
-  return request.header("x-digentra-request-id")?.trim() || `req_${Date.now()}`;
+  return sanitizedEnterpriseRequestId(request.header("x-digentra-request-id")) ?? `req_${Date.now()}`;
 }
 
 function normalizeNetworkAddress(value: string | undefined): string | undefined {

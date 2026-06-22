@@ -202,6 +202,44 @@ describe("enterprise authorization", () => {
     expect(context.ipAddress).toBe("198.51.100.20");
   });
 
+  it("preserves valid bounded request ids for context and actor audit evidence", () => {
+    const request = createRequest({
+      "x-digentra-request-id": "req_valid-123.abc",
+      "x-digentra-tenant-id": "tenant_unit",
+      "x-digentra-user-id": "teacher_unit"
+    });
+    const context = getEnterpriseRequestContext(createSnapshot(), request);
+    const actor = getEnterpriseActorWithAnyPermission(
+      createSnapshot(),
+      request,
+      ["assignment.review"]
+    );
+
+    expect(context.requestId).toBe("req_valid-123.abc");
+    expect(actor.requestId).toBe("req_valid-123.abc");
+  });
+
+  it("does not carry unsafe request ids into context or actor audit evidence", () => {
+    const request = createRequest({
+      "x-digentra-request-id": "req_bad\nx-digentra-session-token:raw-request-id-token",
+      "x-digentra-tenant-id": "tenant_unit",
+      "x-digentra-user-id": "teacher_unit"
+    });
+    const context = getEnterpriseRequestContext(createSnapshot(), request);
+    const actor = getEnterpriseActorWithAnyPermission(
+      createSnapshot(),
+      request,
+      ["assignment.review"]
+    );
+
+    expect(context.requestId).toMatch(/^req_/);
+    expect(actor.requestId).toMatch(/^req_/);
+    expect(context.requestId).not.toContain("raw-request-id-token");
+    expect(actor.requestId).not.toContain("raw-request-id-token");
+    expect(context.requestId).not.toContain("\n");
+    expect(actor.requestId).not.toContain("\n");
+  });
+
   it("enriches authorized actors with the network peer IP when forwarded-for is spoofed", () => {
     const actor = getEnterpriseActorWithAnyPermission(
       createSnapshot(),

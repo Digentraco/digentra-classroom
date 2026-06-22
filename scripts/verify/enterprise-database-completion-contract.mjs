@@ -1090,6 +1090,9 @@ const sourceContracts = [
           "getEnterpriseSessionAuthorityRecord",
           "verifyEnterpriseSessionTokenHash",
           "shouldRequireEnterpriseSession",
+          "enterpriseRequestIdPattern",
+          "sanitizedEnterpriseRequestId",
+          "sanitizedEnterpriseRequestId(request.header(\"x-digentra-request-id\"))",
           "requestActorUserId",
           "assertRequestActorHeaderMatchesSession",
           "PostgreSQL enterprise session authority is required.",
@@ -1134,6 +1137,9 @@ const sourceContracts = [
           "rejects role override headers by default and even when enabled in production",
           "rejects unrecognized and privilege-escalating role override headers",
           "does not normalize malformed actor headers into privileged identities",
+          "preserves valid bounded request ids for context and actor audit evidence",
+          "does not carry unsafe request ids into context or actor audit evidence",
+          "raw-request-id-token",
           "rejects signed proofs when PostgreSQL token hashes are missing or mismatched",
           "rejects PostgreSQL authority for expired, revoked, or cross-tenant sessions"
         ]
