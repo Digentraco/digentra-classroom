@@ -324,6 +324,7 @@ const requiredFiles = [
   "scripts/db/enterpriseEvidenceTenant.ts",
   "scripts/db/backfillOperationalRecordPayloadDigests.ts",
   "scripts/db/pruneApiIdempotencyKeys.ts",
+  "scripts/e2e/enterprise-ui-read-model-smoke.mjs",
   "scripts/verify/enterprise-database-promotion-evidence-contract.mjs",
   "scripts/verify/enterprise-database-credential-isolation-evidence-contract.mjs",
   "scripts/verify/enterprise-route-auth-coverage.mjs",
@@ -371,6 +372,26 @@ const sourceContracts = [
           "\"verify:enterprise-database-credential-isolation-live-evidence:env\": \"node scripts/verify/enterprise-database-credential-isolation-evidence-contract.mjs --current-env\"",
           "\"verify:enterprise-db\": \"npm run db:verify && npm run verify:enterprise-database-completion\"",
           "\"verify:enterprise:postgres\": \"ENTERPRISE_STATE_BACKEND=file npm run test:unit && ENTERPRISE_STATE_BACKEND=file npm run smoke:enterprise && ENTERPRISE_STATE_BACKEND=postgres node scripts/verify/enterprise-production-readiness.mjs --include-postgres\""
+        ]
+      }
+    ]
+  },
+  {
+    file: "scripts/e2e/enterprise-ui-read-model-smoke.mjs",
+    title: "PostgreSQL UI read-model smoke writes a persistent evidence artifact",
+    checks: [
+      {
+        name: "postgres-ui-read-model-smoke-persistent-evidence-artifact",
+        tokens: [
+          "enterprise-ui-read-model-smoke-postgres-report.json",
+          "expectedEndpointCount: results.reduce(",
+          "observedEndpointCount: results.reduce(",
+          "postgres: {",
+          "databaseUrlConfigured: Boolean(process.env.DATABASE_URL?.trim())",
+          "prepared: preparePostgres",
+          "required: requirePostgres",
+          "surfaceCount: results.length",
+          "await fs.writeFile(reportPath"
         ]
       }
     ]
@@ -9217,6 +9238,77 @@ async function readText(filePath) {
   }
 }
 
+async function readJson(relativePath) {
+  const absolutePath = path.join(rootDir, relativePath);
+  const contents = await readText(absolutePath);
+
+  if (!contents) {
+    return {
+      absolutePath,
+      data: undefined,
+      error: "missing"
+    };
+  }
+
+  try {
+    return {
+      absolutePath,
+      data: JSON.parse(contents),
+      error: undefined
+    };
+  } catch (error) {
+    return {
+      absolutePath,
+      data: undefined,
+      error: error instanceof Error ? error.message : "invalid JSON"
+    };
+  }
+}
+
+function hasSuccessfulEndpointEvidence(pageResult, endpoint) {
+  return Array.isArray(pageResult?.responses) &&
+    pageResult.responses.some(
+      (response) =>
+        response.path === endpoint &&
+        Number.isInteger(response.status) &&
+        response.status >= 200 &&
+        response.status < 400
+    );
+}
+
+function postgresReadModelSmokeArtifactPassed(report) {
+  const pageResults = Array.isArray(report?.results) ? report.results : [];
+
+  return report?.backend === "postgres" &&
+    report?.postgres?.required === true &&
+    report?.postgres?.prepared === true &&
+    report?.postgres?.databaseUrlConfigured === true &&
+    Number.isInteger(report?.surfaceCount) &&
+    report.surfaceCount >= 13 &&
+    report.surfaceCount === pageResults.length &&
+    Number.isInteger(report?.expectedEndpointCount) &&
+    report.expectedEndpointCount > 0 &&
+    Number.isInteger(report?.observedEndpointCount) &&
+    report.observedEndpointCount >= report.expectedEndpointCount &&
+    pageResults.every((pageResult) => {
+      const expectedEndpoints = Array.isArray(pageResult.expectedEndpoints)
+        ? pageResult.expectedEndpoints
+        : [];
+
+      return expectedEndpoints.length > 0 &&
+        expectedEndpoints.every((endpoint) =>
+          hasSuccessfulEndpointEvidence(pageResult, endpoint)
+        ) &&
+        typeof pageResult.screenshotPath === "string" &&
+        pageResult.screenshotPath.endsWith(".png") &&
+        Number(pageResult.textLength) > 0 &&
+        Array.isArray(pageResult.responseIssues) &&
+        pageResult.responseIssues.length === 0 &&
+        Array.isArray(pageResult.consoleMessages) &&
+        pageResult.consoleMessages.length === 0;
+    });
+}
+
 async function listMigrationFiles() {
   const migrationDir = path.join(rootDir, "server", "db", "migrations");
   const entries = await fs.readdir(migrationDir, { withFileTypes: true });
@@ -9308,6 +9400,9 @@ async function main() {
   const postgresReadModelCrossTenantBehaviorRun = runVitestNamedBehaviorTest(
     "server/enterprise/enterprisePostgresReadModels.test.ts",
     "fails closed when a cross-tenant session user fixture loses user authority"
+  );
+  const webUiPostgresReadModelSmokeArtifact = await readJson(
+    "work/e2e/enterprise-ui-read-model-smoke-postgres-report.json"
   );
 
   pushResult(
@@ -9747,6 +9842,28 @@ async function main() {
     {
       ...webUiPostgresReadModelSmokeRun,
       requiredScript: "test:e2e:enterprise-ui:postgres"
+    }
+  );
+  pushResult(
+    results,
+    "database-completion-web-ui-postgres-read-model-smoke-artifact",
+    "Database completion contract validates the PostgreSQL web UI read-model smoke evidence artifact",
+    !webUiPostgresReadModelSmokeArtifact.error &&
+      postgresReadModelSmokeArtifactPassed(webUiPostgresReadModelSmokeArtifact.data),
+    {
+      error: webUiPostgresReadModelSmokeArtifact.error,
+      path: webUiPostgresReadModelSmokeArtifact.absolutePath,
+      report: webUiPostgresReadModelSmokeArtifact.data
+        ? {
+            backend: webUiPostgresReadModelSmokeArtifact.data.backend,
+            expectedEndpointCount:
+              webUiPostgresReadModelSmokeArtifact.data.expectedEndpointCount,
+            observedEndpointCount:
+              webUiPostgresReadModelSmokeArtifact.data.observedEndpointCount,
+            postgres: webUiPostgresReadModelSmokeArtifact.data.postgres,
+            surfaceCount: webUiPostgresReadModelSmokeArtifact.data.surfaceCount
+          }
+        : undefined
     }
   );
   pushResult(

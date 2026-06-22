@@ -17,6 +17,12 @@ const args = new Set(process.argv.slice(2));
 const requirePostgres = args.has("--require-postgres");
 const preparePostgres = args.has("--prepare-postgres");
 const artifactDir = path.join(rootDir, "work", "e2e");
+const reportPath = path.join(
+  artifactDir,
+  requirePostgres
+    ? "enterprise-ui-read-model-smoke-postgres-report.json"
+    : "enterprise-ui-read-model-smoke-report.json"
+);
 const npmCommand = process.platform === "win32" ? "npm.cmd" : "npm";
 const expectedSchoolEndpoints = [
   "/api/enterprise/audit-log",
@@ -580,13 +586,27 @@ async function main() {
 
     const result = {
       backend: requirePostgres ? "postgres" : "file",
+      expectedEndpointCount: results.reduce(
+        (count, item) => count + item.expectedEndpoints.length,
+        0
+      ),
+      generatedAt: new Date().toISOString(),
+      observedEndpointCount: results.reduce((count, item) => count + item.responses.length, 0),
       ok: results.every(
         (item) => !item.responseIssues.length && !item.consoleMessages.length
       ),
+      postgres: {
+        databaseUrlConfigured: Boolean(process.env.DATABASE_URL?.trim()),
+        prepared: preparePostgres,
+        required: requirePostgres
+      },
+      reportPath,
       results,
+      surfaceCount: results.length,
       webOrigin
     };
 
+    await fs.writeFile(reportPath, `${JSON.stringify(result, null, 2)}\n`, "utf8");
     console.log(JSON.stringify(result, null, 2));
 
     if (!result.ok) {
