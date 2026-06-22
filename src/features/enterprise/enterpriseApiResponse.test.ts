@@ -93,6 +93,11 @@ describe("enterprise API response parsing", () => {
   });
 
   it("redacts secret-bearing API error payloads before client exceptions", async () => {
+    const googleApiKey = "AIzaSyDClientGoogleProviderKey123456789012345";
+    const githubToken = "ghp_1234567890abcdefABCDEF1234567890wxyz";
+    const githubPat =
+      "github_pat_1234567890abcdefghij_ZYXW1234567890abcdEFGH1234567890mnop";
+    const awsAccessKey = "AKIA1234567890UVWXYZ";
     const response = Response.json(
       {
         success: false,
@@ -111,7 +116,7 @@ describe("enterprise API response parsing", () => {
             {
               field: "credentials.clientSecret",
               message:
-                "authorizationHeader=raw-authorization-header csrfToken=raw-csrf-token xsrfToken=raw-xsrf-token",
+                `authorizationHeader=raw-authorization-header csrfToken=raw-csrf-token xsrfToken=raw-xsrf-token GEMINI_API_KEY=${googleApiKey} FAL_KEY=fal-client-secret githubToken=${githubToken} pat=${githubPat} awsAccessKeyId=${awsAccessKey}`,
               setCookie: "__Host-digentra=raw-set-cookie; HttpOnly"
             }
           ]
@@ -154,7 +159,12 @@ describe("enterprise API response parsing", () => {
         "raw-set-cookie",
         "raw-request-id-token",
         "raw-error-request-id-token",
-        "raw-header-token"
+        "raw-header-token",
+        googleApiKey,
+        "fal-client-secret",
+        githubToken,
+        githubPat,
+        awsAccessKey
       ]) {
         expect(apiError.message).not.toContain(unsafe);
         expect(serializedDetails).not.toContain(unsafe);

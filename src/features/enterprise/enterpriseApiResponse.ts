@@ -1,6 +1,7 @@
 import type { EnterpriseSnapshot } from "./types";
 import { EnterpriseApiError } from "./enterpriseApiErrors";
 import { withEnterpriseSnapshotDefaults } from "./enterpriseLocalSnapshotDefaults";
+import { redactEnterpriseKnownCredentialText } from "./enterpriseSecretTextRedaction";
 
 export interface ParseEnterpriseResponseOptions {
   normalizeSnapshot?: (snapshot: EnterpriseSnapshot) => EnterpriseSnapshot;
@@ -117,7 +118,7 @@ function safeEnterpriseRequestId(value: unknown): string | undefined {
 }
 
 function safeEnterpriseApiErrorText(value: string): string {
-  return value
+  return redactEnterpriseKnownCredentialText(value, redactedEnterpriseApiValue)
     .replace(enterpriseApiPrivateKeyBlockPattern, redactedEnterpriseApiValue)
     .replace(
       enterpriseApiSensitiveLineAssignmentPattern,

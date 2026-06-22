@@ -350,6 +350,36 @@ describe("enterprise route response utilities", () => {
     expect(redacted).not.toContain("raw-db-password");
   });
 
+  it("redacts provider and supply-chain credential patterns in route diagnostics", () => {
+    const googleApiKey = "AIzaSyDRouteGoogleProviderKey123456789012345";
+    const githubToken = "ghp_1234567890abcdefABCDEF1234567890abcd";
+    const githubPat =
+      "github_pat_1234567890abcdefghij_ABCD1234567890abcdEFGH1234567890ijklMNOP";
+    const awsAccessKey = "AKIA1234567890ABCDEF";
+    const redacted = redactRouteSensitiveText(
+      [
+        "provider failed",
+        `GEMINI_API_KEY=${googleApiKey}`,
+        `FAL_KEY=fal-route-secret-value`,
+        `githubToken=${githubToken}`,
+        `pat=${githubPat}`,
+        `awsAccessKeyId=${awsAccessKey}`
+      ].join(" ")
+    );
+
+    expect(redacted).toContain("provider failed");
+    expect(redacted).toContain("[redacted]");
+    for (const unsafe of [
+      googleApiKey,
+      "fal-route-secret-value",
+      githubToken,
+      githubPat,
+      awsAccessKey
+    ]) {
+      expect(redacted).not.toContain(unsafe);
+    }
+  });
+
   it("redacts auth transport header material in route diagnostics", () => {
     const redacted = redactRouteSensitiveText(
       [

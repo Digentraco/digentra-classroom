@@ -1,4 +1,5 @@
 import { enterpriseSnapshot } from "../../src/features/enterprise/mockEnterpriseData";
+import { redactEnterpriseKnownCredentialText } from "../../src/features/enterprise/enterpriseSecretTextRedaction";
 import type {
   EnterpriseAuthResult,
   EnterpriseSnapshot,
@@ -205,7 +206,7 @@ function isSensitiveResponseKey(key: string): boolean {
 }
 
 function sanitizeEnterpriseSensitiveString(value: string): string {
-  return value
+  return redactEnterpriseKnownCredentialText(value, redactedEnterpriseSnapshotValue)
     .replace(snapshotPrivateKeyBlockPattern, redactedEnterpriseSnapshotValue)
     .replace(/\bBearer\s+[A-Za-z0-9._~+/-]+=*/gi, `Bearer ${redactedEnterpriseSnapshotValue}`)
     .replace(/\bBasic\s+[A-Za-z0-9._~+/-]+=*/gi, `Basic ${redactedEnterpriseSnapshotValue}`)

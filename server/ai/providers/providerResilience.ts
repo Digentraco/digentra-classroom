@@ -1,4 +1,5 @@
 import type { AiProviderKey } from "./types";
+import { redactEnterpriseKnownCredentialText } from "../../../src/features/enterprise/enterpriseSecretTextRedaction";
 
 export type AiProviderOperation = "cancel" | "result" | "status" | "submit";
 
@@ -222,7 +223,7 @@ function shouldRedactKey(key: string): boolean {
 }
 
 function redactString(value: string): string {
-  return value
+  return redactEnterpriseKnownCredentialText(value, redacted)
     .replace(/sk-(?:proj-)?[a-z0-9_-]{8,}/gi, redacted)
     .replace(/\bBearer\s+[a-z0-9._~+/-]+=*/gi, `Bearer ${redacted}`)
     .replace(/\bBasic\s+[a-z0-9._~+/-]+=*/gi, `Basic ${redacted}`)

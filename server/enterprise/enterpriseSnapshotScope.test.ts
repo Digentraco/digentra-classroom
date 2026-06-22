@@ -418,6 +418,11 @@ describe("enterprise snapshot scoping", () => {
   });
 
   it("redacts secret-bearing string values inside snapshot-bearing route DTOs", () => {
+    const googleApiKey = "AIzaSyDSnapshotGoogleProviderKey1234567890123";
+    const githubToken = "ghp_1234567890abcdefABCDEF1234567890qrst";
+    const githubPat =
+      "github_pat_1234567890abcdefghij_QRST1234567890abcdEFGH1234567890uvwx";
+    const awsAccessKey = "AKIA1234567890QRSTUV";
     const jwtValue = [
       "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9",
       "eyJzdWIiOiJyb3V0ZS1kaWFnbm9zdGljIiwidGVuYW50Ijoibm9ydGh2aWV3In0",
@@ -428,6 +433,13 @@ describe("enterprise snapshot scoping", () => {
         "provider failed with Authorization: Bearer raw-route-bearer-token and clientSecret=raw-route-client-secret",
       diagnosticUrl: "https://raw-user:raw-pass@example.test/callback",
       encodedDiagnostic: "https%3A%2F%2Fexample.test%2Fcallback%3FaccessToken%3Draw-url-access-token",
+      providerDiagnostics: [
+        `GEMINI_API_KEY=${googleApiKey}`,
+        "FAL_KEY=fal-snapshot-secret",
+        `githubToken=${githubToken}`,
+        `pat=${githubPat}`,
+        `awsAccessKeyId=${awsAccessKey}`
+      ].join(" "),
       nested: {
         note:
           "OpenAI key sk-proj-snapshot-secret-token and vault://secret/prod/path were present",
@@ -444,7 +456,12 @@ describe("enterprise snapshot scoping", () => {
       "raw-url-access-token",
       "sk-proj-snapshot-secret-token",
       "vault://secret/prod/path",
-      jwtValue
+      jwtValue,
+      googleApiKey,
+      "fal-snapshot-secret",
+      githubToken,
+      githubPat,
+      awsAccessKey
     ]) {
       expect(serialized).not.toContain(unsafe);
     }

@@ -7017,6 +7017,7 @@ const sourceContracts = [
           "const snapshotSensitiveAssignmentPattern",
           "const snapshotSensitiveUrlEncodedAssignmentPattern",
           "function sanitizeEnterpriseSensitiveString",
+          "redactEnterpriseKnownCredentialText(value, redactedEnterpriseSnapshotValue)",
           "return sanitizeEnterpriseSensitiveString(value)",
           "`Bearer ${redactedEnterpriseSnapshotValue}`",
           "`vault://${redactedEnterpriseSnapshotValue}`",
@@ -7195,6 +7196,27 @@ const sourceContracts = [
     ]
   },
   {
+    file: "src/features/enterprise/enterpriseSecretTextRedaction.ts",
+    title: "Shared enterprise text redaction catches provider and supply-chain credential tokens",
+    checks: [
+      {
+        name: "shared-enterprise-known-credential-text-redaction",
+        tokens: [
+          "redactEnterpriseKnownCredentialText",
+          "enterpriseKnownCredentialTokenPatterns",
+          "GEMINI_API_KEY",
+          "GOOGLE_GENERATIVE_AI_API_KEY",
+          "OPENAI_API_KEY",
+          "FAL_KEY",
+          "github_pat_",
+          "ghp_",
+          "AKIA",
+          "ASIA"
+        ]
+      }
+    ]
+  },
+  {
     file: "server/api/enterpriseAiRoutes.ts",
     title: "AI credential routes sanitize provider credential DTOs at the API boundary",
     checks: [
@@ -7230,6 +7252,8 @@ const sourceContracts = [
           "routeSensitiveFieldNameFragments",
           "routePrivateKeyBlockPattern",
           "routeSensitiveLineValueFieldNames",
+          "redactEnterpriseKnownCredentialText(",
+          "redactedRouteValue",
           "isRouteSensitiveLineValueField",
           "routeStructuredValueEnd",
           "redactRouteSensitiveStructuredAssignments",
@@ -7284,6 +7308,10 @@ const sourceContracts = [
           "raw-url-access-token",
           "sk-proj-snapshot-secret-token",
           "vault://secret/prod/path",
+          "GEMINI_API_KEY",
+          "FAL_KEY=fal-snapshot-secret",
+          "github_pat_",
+          "awsAccessKeyId",
           "expect(serialized).not.toContain(unsafe)"
         ]
       }
@@ -7300,6 +7328,11 @@ const sourceContracts = [
           "redacts secret material from unexpected non-production error responses",
           "redacts unexpected route error logs before console output",
           "redacts common enterprise secret patterns without dropping all diagnostics",
+          "redacts provider and supply-chain credential patterns in route diagnostics",
+          "GEMINI_API_KEY",
+          "FAL_KEY=fal-route-secret-value",
+          "github_pat_",
+          "awsAccessKeyId",
           "redacts auth transport header material in route diagnostics",
           "redacts URL-encoded nested secret query material in route diagnostics",
           "raw-route-cookie-secondary",
@@ -7383,6 +7416,8 @@ const sourceContracts = [
           "enterpriseApiSensitiveAssignmentPattern",
           "enterpriseApiSensitiveUrlEncodedAssignmentPattern",
           "enterpriseApiPrivateKeyBlockPattern",
+          "redactEnterpriseKnownCredentialText(",
+          "redactedEnterpriseApiValue",
           "`${prefix}${redactedEnterpriseApiField}%3D${redactedEnterpriseApiValue}`",
           "new EnterpriseApiError(safeEnterpriseApiErrorText(message)",
           "details: safeEnterpriseApiErrorDetails(errorInfo?.details)",
@@ -7406,6 +7441,10 @@ const sourceContracts = [
           "raw-url-access-token",
           "raw-url-set-cookie",
           "raw-request-id-token",
+          "GEMINI_API_KEY",
+          "FAL_KEY=fal-client-secret",
+          "github_pat_",
+          "awsAccessKeyId",
           "expect(apiError.requestId).toBeUndefined()",
           "expect(serializedDetails).not.toContain(unsafe)"
         ]

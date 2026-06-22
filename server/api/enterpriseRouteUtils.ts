@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Request, Response } from "express";
 import type { ZodError, ZodIssue } from "zod";
+import { redactEnterpriseKnownCredentialText } from "../../src/features/enterprise/enterpriseSecretTextRedaction";
 import { EnterpriseRepositoryError } from "../enterprise/enterpriseErrors";
 import { AuthorizationError } from "../enterprise/authorization";
 
@@ -239,8 +240,11 @@ function errorPayload(input: {
 }
 
 export function redactRouteSensitiveText(value: string): string {
-  return redactRouteSensitiveStructuredAssignments(
-    value.replace(routePrivateKeyBlockPattern, redactedRouteValue)
+  return redactEnterpriseKnownCredentialText(
+    redactRouteSensitiveStructuredAssignments(
+      value.replace(routePrivateKeyBlockPattern, redactedRouteValue)
+    ),
+    redactedRouteValue
   )
     .replace(
       routeSensitiveStructuredAssignmentPattern,

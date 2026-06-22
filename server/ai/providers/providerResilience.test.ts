@@ -86,6 +86,11 @@ describe("AI provider resilience", () => {
 
   it("redacts prompts, content, tokens, secrets, and raw provider data recursively", () => {
     const inlineImageBytes = Buffer.from("raw inline provider image bytes").toString("base64");
+    const googleApiKey = "AIzaSyDProviderGoogleProviderKey12345678901234";
+    const githubToken = "ghp_1234567890abcdefABCDEF1234567890lmno";
+    const githubPat =
+      "github_pat_1234567890abcdefghij_LMNO1234567890abcdEFGH1234567890pqrs";
+    const awsAccessKey = "AKIA1234567890LMNOPQ";
 
     expect(
       redactAiProviderPayload({
@@ -105,6 +110,8 @@ describe("AI provider resilience", () => {
         },
         nested: {
           base64Content: inlineImageBytes,
+          diagnostic:
+            `GEMINI_API_KEY=${googleApiKey} FAL_KEY=fal-provider-secret githubToken=${githubToken} pat=${githubPat} awsAccessKeyId=${awsAccessKey}`,
           output_text: "Generated private content",
           safeStatus: "completed"
         }
@@ -122,12 +129,18 @@ describe("AI provider resilience", () => {
       input: "[redacted]",
       nested: {
         base64Content: "[redacted]",
+        diagnostic:
+          "GEMINI_API_KEY=[redacted] FAL_KEY=[redacted] githubToken=[redacted] pat=[redacted] awsAccessKeyId=[redacted]",
         output_text: "[redacted]",
         safeStatus: "completed"
       }
     });
     expect(
-      redactAiProviderErrorMessage("OpenAI rejected api_key=sk-proj-supersecret and token=abc123")
-    ).toBe("OpenAI rejected api_key=[redacted] and token=[redacted]");
+      redactAiProviderErrorMessage(
+        `OpenAI rejected api_key=sk-proj-supersecret token=abc123 google=${googleApiKey} github=${githubToken} pat=${githubPat} aws=${awsAccessKey}`
+      )
+    ).toBe(
+      "OpenAI rejected api_key=[redacted] token=[redacted] google=[redacted] github=[redacted] pat=[redacted] aws=[redacted]"
+    );
   });
 });

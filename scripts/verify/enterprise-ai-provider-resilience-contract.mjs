@@ -42,6 +42,7 @@ const sourceContracts = [
       {
         name: "provider-resilience-redaction",
         tokens: [
+          "redactEnterpriseKnownCredentialText",
           "redactAiProviderPayload",
           "redactAiProviderErrorMessage",
           "shouldRedactKey",
@@ -190,7 +191,11 @@ const sourceContracts = [
           "opens the provider circuit after repeated failures in the policy window",
           "redacts prompts, content, tokens, secrets, and raw provider data recursively",
           "b64_json: \"[redacted]\"",
-          "base64Content: \"[redacted]\""
+          "base64Content: \"[redacted]\"",
+          "GEMINI_API_KEY",
+          "FAL_KEY=fal-provider-secret",
+          "github_pat_",
+          "awsAccessKeyId"
         ]
       }
     ]
