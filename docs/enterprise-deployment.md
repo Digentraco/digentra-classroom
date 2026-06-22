@@ -481,9 +481,9 @@ Production deployments must satisfy `.env.production.example`:
   metadata redaction, repository error redaction, production env contract, and
   this deployment runbook.
 - `npm run verify:enterprise-ai-provider-observability` checks provider SLA
-  observability, cost anomaly alerts, model policy rollback controls, shared
-  web/mobile API contracts, production readiness wiring, and this deployment
-  runbook.
+  observability, cost anomaly alerts, provider budget accounting guards, model
+  policy rollback controls, shared web/mobile API contracts, production
+  readiness wiring, and this deployment runbook.
 - `npm run verify:enterprise-ai-eval-failover` checks AI evaluation regression
   reports, provider failover attempt metadata, provider/budget ledger
   reassignment, AI incident runbook steps, production env failover policy,

@@ -213,8 +213,25 @@ context compaction.
 | M130 | Closed | fal.ai queue result data could persist prompt, secret, log, or inline payload fields as AI job output | `falProvider.result()` now converts provider result payloads into an allow-listed media metadata shape before `completeAiGenerationJob` can persist it: safe asset URLs/storage keys, MIME/type dimensions, byte/checksum metadata, and seed are preserved while prompt/input/log/secret/API-key/base64 fields are dropped. The provider resilience gate now requires the fal result allow-list regression test. |
 | M131 | Closed | fal.ai signed webhooks could bypass adapter redaction and persist raw provider payloads | `processFalAiWebhook()` now stores sanitized webhook headers/payloads, sanitized job output, redacted `providerWebhook` job metadata, and sanitized media asset metadata before PostgreSQL persistence. The shared fal.ai sanitizer removes prompt/input/log/secret/API-key/base64 fields plus URL credentials/query strings/fragments, and the media webhook smoke now checks real DB rows for this invariant when Postgres is available. |
 | M132 | Closed | AI job repository raw provider metadata could trust upstream adapter redaction | `markAiGenerationJobSubmitted()`, `completeAiGenerationJob()`, and `markAiGenerationJobFailed()` now sanitize raw provider submission/result/failure metadata at the repository persistence boundary. The shared provider redactor also treats `b64_json`, camelCase base64 fields, and binary payload keys as redacted material so inline image/media bytes cannot survive in provider raw metadata if an adapter or executor misses them. |
+| M133 | Closed | Provider-supplied negative or non-finite cost could corrupt AI budget accounting | AI job completion, fal.ai webhook processing, and budget commit now sanitize provider-supplied actual cost and latency before PostgreSQL writes. Negative, `NaN`, or infinite actual costs are ignored so the reserved estimate remains the committed budget amount instead of letting a provider payload reduce or poison tenant usage. |
 
 ## Work Log
+
+- 2026-06-22: Closed AI provider budget-accounting guard gap. Commit
+  `75b7ad5` adds repository-level cost and latency persistence guards for
+  provider completion results, fal.ai webhook payloads, and budget ledger commit
+  updates. Negative or non-finite actual provider costs now become `NULL` at the
+  write boundary, preserving existing reserved estimate accounting through
+  `COALESCE` rather than allowing budget usage to be reduced or corrupted.
+  Verification: focused RED coverage first failed because
+  `sanitizeAiProviderCostCentsForPersistence` /
+  `sanitizeAiProviderLatencyMsForPersistence` did not exist; then
+  `npx vitest run server/ai/aiJobRepository.test.ts --reporter=dot` passed
+  4/4. `npm run verify:enterprise-ai-provider-observability` passed with
+  `repository-provider-budget-accounting-guards`; `npm run typecheck`,
+  `npm run lint`, `npm run audit`, `git diff --check`, and full
+  `npm run verify:enterprise-database-completion` passed 890/890 with no
+  lingering server/vitest processes.
 
 - 2026-06-22: Closed generic provider raw metadata persistence leakage. Commit
   `b5b21b9` adds repository-level raw persistence sanitizers and wires them into
