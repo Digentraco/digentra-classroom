@@ -232,9 +232,23 @@ context compaction.
 | M149 | Closed | Webhook replay ledgers could persist secret-bearing JSON if repository sanitizers were bypassed | `84ea953` now serializes webhook event headers, payloads, and job `providerWebhook` metadata through `enterpriseJsonStringForPostgres` at the repository persistence boundary, and migration `098_webhook_event_json_secret_boundary.sql` validates `enterprise_webhook_events_secret_boundary_check`. Focused RED coverage proves raw `authorization`, `clientSecret`, `apiKey`, `sessionToken`, and raw claims are removed before SQL values are built; the live DB verifier blocks secret-bearing webhook header/payload rows in rollback-only PostgreSQL inserts. |
 | M150 | Closed | Event replay ledgers could persist secret-bearing JSON through outbox payloads or idempotency replay responses | `9da94c1` now serializes AI outbox event payloads and API idempotency cached response bodies through `enterpriseJsonStringForPostgres` at their repository persistence boundaries, and migration `099_event_replay_json_secret_boundary.sql` validates `enterprise_outbox_events_payload_secret_boundary_check` plus `enterprise_api_idempotency_keys_response_secret_boundary_check`. Focused RED coverage first proved raw `apiKey`, `authorization`, `clientSecret`, `sessionToken`, and raw claims could reach SQL values; the live DB verifier now blocks secret-bearing outbox payload and idempotency response JSON in rollback-only PostgreSQL inserts. |
 | M151 | Closed | Policy decision ledgers could persist secret-bearing reasons or context JSON if repository sanitizers were bypassed | `fbd703c` now pins governance mirror policy decision persistence through `enterpriseJsonStringForPostgres`, and migration `100_policy_decision_json_secret_boundary.sql` validates `enterprise_policy_decisions_secret_boundary_check` across `reasons` and `context`. Focused coverage proves raw `apiKey`, `id_token`, `sessionToken`, and `clientSecret` are removed before SQL values are built; the live DB verifier blocks `reasons_secret_key` and `context_raw_claims` policy decision rows in rollback-only PostgreSQL inserts. |
+| M152 | Closed | Integration config secret exclusion was top-level only and could allow nested OAuth/client-secret material | `e24f5cd` upgrades `enterprise_integrations_secret_boundary_check` with migration `101_integrations_json_secret_boundary.sql` so `enterprise_integrations.config` is guarded by recursive `digentra_jsonb_has_sensitive_key(config)`. A rollback-only pre-fix PostgreSQL probe showed nested `oauth.clientSecret` was not blocked; focused coverage proves governance mirror integration config strips raw client-secret, refresh-token, and id-token material before SQL values are built, and the live DB verifier blocks `nested_client_secret` plus `nested_raw_claims`. |
 
 ## Work Log
 
+- 2026-06-22: Closed integration config nested JSON secret-boundary gap. Commit
+  `e24f5cd` adds migration `101_integrations_json_secret_boundary.sql`, replacing
+  the old top-level-only integration config secret check with recursive
+  `digentra_jsonb_has_sensitive_key(config)` enforcement under the same
+  `enterprise_integrations_secret_boundary_check` name. A rollback-only pre-fix
+  probe against local PostgreSQL showed nested `oauth.clientSecret` was not
+  blocked (`nested_secret_insert_blocked=false`). Focused governance/database
+  tests passed 7/7; `npm run db:verify` passed 39 required checks with migration
+  101 as latest; local live PostgreSQL `db:verify:live` passed 77/77 and blocked
+  `nested_client_secret` plus `nested_raw_claims`; context-mode launched
+  `verify:enterprise-database-completion`, which completed at 913/913 with
+  latest migration 101; `npm run lint`, `npm run audit`, and `git diff --check`
+  passed.
 - 2026-06-22: Closed policy decision JSON secret-boundary gap for authorization
   decision ledgers. Commit `fbd703c` adds migration
   `100_policy_decision_json_secret_boundary.sql` and validates
