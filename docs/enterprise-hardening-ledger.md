@@ -251,9 +251,23 @@ context compaction.
 | M168 | Closed | Generated auth request ids could be timestamp-predictable or inconsistent across context and actor audit evidence | `cfed70b` replaces `Date.now()` auth request-id fallback with request-scoped `randomUUID()` evidence stored in a `WeakMap`. Missing or unsafe `x-digentra-request-id` values now produce a stable `req_<uuid>` for the same Express request across `getEnterpriseRequestContext()` and authorized actor enrichment, while separate requests receive distinct fallback ids even under a fixed clock. Authorization tests and database completion contracts pin stable same-request correlation and cross-request uniqueness. |
 | M169 | Closed | Auth tenant and actor identity headers could reach authorization lookup before bounded shape validation | `aa28f36` adds `enterpriseIdentityHeader()` and `enterpriseIdentityHeaderPattern` to runtime authorization so `x-digentra-tenant-id` and `x-digentra-user-id` must be bounded enterprise id scalars before request context, actor resolution, session matching, or audit enrichment. Newline/control-character injection, slash traversal, and overlong identity header values now fail closed with deterministic 400 authorization errors instead of falling through to tenant mismatch or unknown-actor lookup paths. Authorization tests and database completion contracts pin malformed tenant and actor header rejection. |
 | M170 | Closed | Auth session id headers could reach session lookup before bounded shape validation | `e9c1bf7` adds `requestSessionId()` to runtime authorization so `x-digentra-session-id` must pass the same bounded enterprise identity header policy before session lookup, signed proof verification, tenant comparison, or actor enrichment. Newline/control-character injection, slash traversal, path traversal, and overlong session id values now fail closed with deterministic 400 authorization errors even when valid bearer/cookie/header session proofs are present. Authorization tests and database completion contracts pin malformed session-id rejection. |
+| M171 | Closed | Auth role override headers could reach feature-flag and role-matching logic before bounded shape validation | `4f94272` adds `requestRoleOverride()` to runtime authorization so `x-digentra-role` must pass the bounded enterprise identity header policy before role-override feature-flag checks, recognized-role matching, privilege-escalation checks, or actor enrichment. Newline/control-character injection, slash traversal, path traversal, and overlong role override values now fail closed with deterministic 400 authorization errors even when role override is disabled. Authorization tests and database completion contracts pin malformed role-header rejection while preserving well-formed unknown-role and privilege-escalation failures. |
 
 ## Work Log
 
+- 2026-06-22: Closed C1/H7 auth role-override header boundary gap. Commit
+  `4f94272` adds `requestRoleOverride()` in
+  `server/enterprise/authorization.ts`, routing `x-digentra-role` through the
+  bounded enterprise identity header policy before role-override feature flag,
+  recognized-role matching, privilege-escalation checks, or actor enrichment can
+  run. Newline/control-character injection, slash traversal, path traversal, and
+  overlong role override values now fail closed with deterministic 400
+  authorization errors even when role override is disabled. Verification:
+  `authorization.test.ts` passed 30/30,
+  `enterpriseDatabaseCompletionContract.test.ts` passed 60/60,
+  `verify:enterprise-database-completion` passed with `ok=true`, 923/923
+  passed, and 0 failed; `npm run typecheck`, `npm run lint`,
+  `npm run audit`, and `git diff --check` passed.
 - 2026-06-22: Closed C1/H7 auth session-id header boundary gap. Commit
   `e9c1bf7` adds `requestSessionId()` in
   `server/enterprise/authorization.ts`, routing `x-digentra-session-id`
