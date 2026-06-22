@@ -221,6 +221,28 @@ context compaction.
 
 ## Work Log
 
+- 2026-06-22: Closed approved-model cost policy storage gap. Commit `dc0fc45`
+  makes runtime cost policy parsing fail closed when configured values are
+  nonnumeric, exponent/whitespace-formatted strings, negative, overprecise, or
+  outside PostgreSQL `NUMERIC(12,4)` cents storage. Migration
+  `092_validate_ai_model_cost_policy_storage.sql` extends
+  `enterprise_ai_model_configs_cost_policy_numeric_check` to
+  `estimatedCostCents`, `costCentsPerRun`, `monthlyBudgetCents`, and
+  `tenantMonthlyBudgetCents`, normalizes only the known legacy
+  `demo-resource-generator` demo budget seed, and restores forced RLS inside
+  the same migration transaction. Live Postgres verification first exposed the
+  legacy overrange demo row and a local dirty WIP migration record; after
+  proving no partial schema change, the local dirty record was reconciled and
+  `db:verify:live` via `scripts/dev/run-with-local-postgres-env.mjs` passed
+  with migration `092` applied, `ai-model-config-integrity-postgres=passed`,
+  invalid cost-policy rows `0`, and FORCE RLS still true. Verification:
+  focused `npx vitest run server/ai/aiJobRepository.test.ts
+  server/db/verifyEnterpriseDatabase.test.ts server/db/migrationFiles.test.ts
+  --reporter=dot` passed 10/10; `npm run
+  verify:enterprise-ai-provider-observability`, `npm run db:verify`, `npm run
+  typecheck`, `npm run lint`, `npm run audit`, `git diff --check`, and full
+  `npm run verify:enterprise-database-completion` passed 891/891.
+
 - 2026-06-22: Closed provider cost precision persistence gap. Commit
   `6f444db` adds a four-decimal scale guard to provider actual cost
   persistence before AI job and budget ledger writes. The sanitizer now rejects
