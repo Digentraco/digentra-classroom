@@ -101,6 +101,9 @@ const sourceContracts = [
         tokens: [
           "\"/api/enterprise/ai/model-configs/:id/rollback\"",
           "aiModelPolicyRollbackSchema",
+          "aiCostPolicySchema",
+          "aiCostPolicyDecimalStoragePattern",
+          "aiCostPolicyMaxCents",
           "rollbackEnterpriseAiModelConfigPolicy",
           "actorExternalKey: actor.id"
         ]
@@ -187,6 +190,8 @@ const sourceContracts = [
         tokens: [
           "returns provider SLA observability with security scope",
           "passes model policy rollback requests with actor and tenant scope",
+          "rejects model config cost policies that cannot fit budget storage",
+          "req_model_cost_policy_storage",
           "rollbackEnterpriseAiModelConfigPolicy"
         ]
       }

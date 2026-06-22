@@ -63,6 +63,44 @@ const submitAiJobOperationKey = "enterprise.ai.jobs.submit";
 const submitAiJobRoutePath = "/api/enterprise/ai/jobs";
 
 const strictAiRouteObject = <Shape extends z.ZodRawShape>(shape: Shape) => z.object(shape).strict();
+const aiCostPolicyStorageKeys = [
+  "costCentsPerRun",
+  "estimatedCostCents",
+  "monthlyBudgetCents",
+  "tenantMonthlyBudgetCents"
+] as const;
+const aiCostPolicyDecimalStoragePattern = /^[0-9]+([.][0-9]{1,4})?$/;
+const aiCostPolicyMaxCents = 99_999_999.9999;
+
+const aiCostPolicySchema = z
+  .record(z.string().trim().min(1).max(120), z.unknown())
+  .superRefine((policy, context) => {
+    for (const key of aiCostPolicyStorageKeys) {
+      if (!Object.prototype.hasOwnProperty.call(policy, key)) {
+        continue;
+      }
+
+      const value = policy[key];
+      const serializedValue =
+        typeof value === "number" && Number.isFinite(value)
+          ? String(value)
+          : typeof value === "string"
+            ? value
+            : undefined;
+
+      if (
+        !serializedValue ||
+        !aiCostPolicyDecimalStoragePattern.test(serializedValue) ||
+        Number(serializedValue) > aiCostPolicyMaxCents
+      ) {
+        context.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: `${key} must be a nonnegative decimal that fits NUMERIC(12,4) cents storage.`,
+          path: [key]
+        });
+      }
+    }
+  });
 
 function isAiModality(value: string | undefined): value is EnterpriseAiJobModality {
   return Boolean(value && aiModalities.includes(value as EnterpriseAiJobModality));
@@ -95,14 +133,14 @@ const aiModelConfigSchema = strictAiRouteObject({
   status: z.enum(["sandbox", "approved", "disabled"]).optional(),
   capabilities: z.record(z.string().trim().min(1).max(120), z.unknown()).optional(),
   safetyPolicy: z.record(z.string().trim().min(1).max(120), z.unknown()).optional(),
-  costPolicy: z.record(z.string().trim().min(1).max(120), z.unknown()).optional()
+  costPolicy: aiCostPolicySchema.optional()
 });
 
 const aiModelPolicyRollbackSchema = strictAiRouteObject({
   status: z.enum(["sandbox", "approved", "disabled"]).optional(),
   capabilities: z.record(z.string().trim().min(1).max(120), z.unknown()).optional(),
   safetyPolicy: z.record(z.string().trim().min(1).max(120), z.unknown()).optional(),
-  costPolicy: z.record(z.string().trim().min(1).max(120), z.unknown()).optional(),
+  costPolicy: aiCostPolicySchema.optional(),
   rollbackReason: z.string().trim().min(1).max(500),
   rollbackTicket: z.string().trim().min(1).max(160).optional()
 });

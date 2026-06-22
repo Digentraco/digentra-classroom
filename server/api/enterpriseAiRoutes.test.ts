@@ -5,6 +5,7 @@ import {
   listAiProviderCredentials,
   processFalAiWebhook,
   rollbackEnterpriseAiModelConfigPolicy,
+  upsertEnterpriseAiModelConfig,
   upsertEnterpriseAiProviderCredential
 } from "../ai/aiJobRepository";
 import { submitEnterpriseAiGenerationJob } from "../ai/aiJobPipeline";
@@ -728,6 +729,44 @@ describe("enterprise AI routes", () => {
         })
       })
     );
+  });
+
+  it("rejects model config cost policies that cannot fit budget storage", async () => {
+    const handler = createRegisteredPutHandler("/api/enterprise/ai/model-configs");
+    const request = createMockRequest({
+      body: {
+        providerKey: "openai",
+        modelId: "gpt-5.4",
+        displayName: "GPT 5.4",
+        modality: "text",
+        status: "approved",
+        safetyPolicy: {
+          aiSafetyEvaluationRequired: true,
+          tenantApprovalRequired: true
+        },
+        costPolicy: {
+          costCentsPerRun: "1e5",
+          monthlyBudgetCents: 100_000_000
+        }
+      },
+      headers: {
+        "x-digentra-request-id": "req_model_cost_policy_storage"
+      }
+    });
+    const { json, response, status } = createMockResponse(request);
+
+    await handler(request, response);
+
+    expect(status).toHaveBeenCalledWith(400);
+    expect(errorPayloadFrom(json)).toMatchObject({
+      success: false,
+      errorInfo: {
+        code: "validation_error",
+        requestId: "req_model_cost_policy_storage",
+        status: 400
+      }
+    });
+    expect(upsertEnterpriseAiModelConfig).not.toHaveBeenCalled();
   });
 
   it("rejects fal webhooks without an explicit tenant header", async () => {
