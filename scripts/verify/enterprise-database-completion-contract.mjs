@@ -7241,6 +7241,8 @@ const sourceContracts = [
         name: "enterprise-route-error-secret-redaction",
         tokens: [
           "redactRouteSensitiveText",
+          "routeParamPattern",
+          "Invalid enterprise route parameter.",
           "routeRequestIdPattern",
           "sanitizedRouteRequestId",
           "routeSensitiveAssignmentPattern",
@@ -7330,6 +7332,8 @@ const sourceContracts = [
           "redacts unexpected route error logs before console output",
           "redacts common enterprise secret patterns without dropping all diagnostics",
           "redacts provider and supply-chain credential patterns in route diagnostics",
+          "validates route parameters before they reach repository workflows",
+          "tenant/other",
           "GEMINI_API_KEY",
           "FAL_KEY=fal-route-secret-value",
           "github_pat_",

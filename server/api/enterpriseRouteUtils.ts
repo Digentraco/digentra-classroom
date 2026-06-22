@@ -43,6 +43,8 @@ const errorCodeByStatus: Record<number, string> = {
 const redactedRouteValue = "[redacted]";
 const redactedRouteField = "[redacted-field]";
 const routeRequestIdPattern = /^[a-zA-Z0-9._:-]{1,120}$/;
+const routeParamPattern = /^[A-Za-z0-9_.:-]{1,160}$/;
+const invalidRouteParamMessage = "Invalid enterprise route parameter.";
 
 const routeSensitiveFieldNameFragments = [
   "access[_-]?token",
@@ -152,7 +154,17 @@ const routePrivateKeyBlockPattern =
   /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g;
 
 export function routeParam(value: string | string[] | undefined): string {
-  return Array.isArray(value) ? value[0] : value ?? "";
+  if (Array.isArray(value)) {
+    throw new AuthorizationError(400, invalidRouteParamMessage);
+  }
+
+  const trimmed = value?.trim() ?? "";
+
+  if (!routeParamPattern.test(trimmed)) {
+    throw new AuthorizationError(400, invalidRouteParamMessage);
+  }
+
+  return trimmed;
 }
 
 export function queryParam(value: unknown): string | undefined {

@@ -6,6 +6,7 @@ import { EnterpriseRepositoryError } from "../enterprise/enterpriseErrors";
 import {
   redactRouteSensitiveText,
   requiredHeader,
+  routeParam,
   sendRouteError,
   sendValidationError,
   type EnterpriseRouteErrorPayload
@@ -41,6 +42,25 @@ function payloadFrom(json: ReturnType<typeof vi.fn>): EnterpriseRouteErrorPayloa
 }
 
 describe("enterprise route response utilities", () => {
+  it("validates route parameters before they reach repository workflows", () => {
+    expect(routeParam(" tenant_northview:user_001 ")).toBe("tenant_northview:user_001");
+
+    for (const unsafe of [
+      undefined,
+      "",
+      "   ",
+      "tenant/other",
+      "tenant\nx-digentra-session-token:raw",
+      "tenant other",
+      "x".repeat(161),
+      ["tenant_northview", "tenant_other"]
+    ]) {
+      expect(() => routeParam(unsafe as string | string[] | undefined)).toThrow(
+        "Invalid enterprise route parameter."
+      );
+    }
+  });
+
   it("requires explicit headers for scoped webhook routes", () => {
     const request = {
       header(name: string) {
