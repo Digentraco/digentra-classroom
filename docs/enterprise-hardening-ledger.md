@@ -211,8 +211,25 @@ context compaction.
 | M128 | Closed | OpenAI image generation could persist inline base64 payloads in job output metadata | The OpenAI image adapter now converts `b64_json` responses into redacted `inlineImage` metadata with a SHA-256 over decoded bytes and a `storageRequired` marker, preserving URLs and revised prompts without storing raw image bytes in the AI job output. `openaiProvider.test.ts` pins the GPT Image base64 non-persistence behavior, and `verify:enterprise-ai-provider-resilience` now requires that behavior before provider resilience can pass. |
 | M129 | Closed | 3D model generation could remain an implicit multimodal/media fallback instead of a governed fal.ai route | Added explicit `model3d` modality support across provider registry, fal.ai adapter capabilities, API validation, web/mobile shared types, credential sanitization, media asset extraction, production env contracts, and Postgres modality constraints. `AI_DEFAULT_MODEL3D_PROVIDER=fal` is now documented and verified, migration `091_ai_model3d_modality.sql` updates AI model/budget modality checks, and database completion now treats that migration as latest. |
 | M130 | Closed | fal.ai queue result data could persist prompt, secret, log, or inline payload fields as AI job output | `falProvider.result()` now converts provider result payloads into an allow-listed media metadata shape before `completeAiGenerationJob` can persist it: safe asset URLs/storage keys, MIME/type dimensions, byte/checksum metadata, and seed are preserved while prompt/input/log/secret/API-key/base64 fields are dropped. The provider resilience gate now requires the fal result allow-list regression test. |
+| M131 | Closed | fal.ai signed webhooks could bypass adapter redaction and persist raw provider payloads | `processFalAiWebhook()` now stores sanitized webhook headers/payloads, sanitized job output, redacted `providerWebhook` job metadata, and sanitized media asset metadata before PostgreSQL persistence. The shared fal.ai sanitizer removes prompt/input/log/secret/API-key/base64 fields plus URL credentials/query strings/fragments, and the media webhook smoke now checks real DB rows for this invariant when Postgres is available. |
 
 ## Work Log
+
+- 2026-06-22: Closed fal.ai webhook persistence leakage. Commit `7f0ba1f`
+  moves fal.ai result allow-listing into a shared sanitizer and applies it at
+  the signed webhook repository boundary. `enterprise_webhook_events` now
+  stores redacted header/payload evidence, AI job output is sanitized before
+  `output = $3`, job metadata keeps `providerWebhook` instead of
+  `providerRawWebhook`, and media asset metadata is built from sanitized asset
+  rows with URL credentials, query strings, and fragments removed. The live
+  media webhook smoke now sends prompt, secret, API-key, signed-query,
+  signature/header, and inline base64 canaries and asserts the resulting job,
+  webhook, and media asset DB rows do not contain them when Postgres is
+  configured. Verification: focused repository/provider tests passed 8/8;
+  `npm run verify:enterprise-ai-provider-resilience` passed with
+  `repository-fal-webhook-persistence-redaction`; `npm run typecheck`,
+  `npm run lint`, `npm run audit`, `git diff --check`, and full
+  `npm run verify:enterprise-database-completion` passed 890/890.
 
 - 2026-06-22: Closed fal.ai result-output persistence leakage. Commit
   `e049c73` adds a fal result sanitizer at the provider adapter boundary so
