@@ -390,6 +390,7 @@ describe("enterprise database readiness verifier", () => {
             ]),
             liveGate: "roster-classroom-lifecycle-integrity-postgres",
             migration: "041_validate_roster_classroom_lifecycle_integrity.sql",
+            secretBoundaryMigration: "103_operational_lifecycle_payload_secret_boundary.sql",
             recordTypes: expect.arrayContaining([
               "roster_import_issue",
               "roster_import_run",
@@ -468,6 +469,7 @@ describe("enterprise database readiness verifier", () => {
             ]),
             liveGate: "session-lifecycle-integrity-postgres",
             migration: "084_enterprise_sessions_external_key_authority.sql",
+            secretBoundaryMigration: "103_operational_lifecycle_payload_secret_boundary.sql",
             tables: expect.arrayContaining([
               "enterprise_sessions",
               "enterprise_operational_records"

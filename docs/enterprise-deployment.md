@@ -159,7 +159,10 @@ raw tokens. Migration `084_enterprise_sessions_external_key_authority.sql`
 adds `enterprise_sessions_external_key_present_check` and
 `enterprise_sessions_external_key_unique`, so session read models use a
 structured PostgreSQL external key instead of JSON metadata for public session
-identity; the
+identity. Migration `103_operational_lifecycle_payload_secret_boundary.sql`
+upgrades `enterprise_session_policy_exception_payload_check` to recursive
+`digentra_jsonb_has_sensitive_key(payload)` enforcement for nested session
+policy exception evidence; the
 `session-lifecycle-integrity-postgres` live gate proves malformed session and
 policy exception rows are rejected before promotion.
 - Identity and access lifecycle ledgers must keep role grants from self-grant
@@ -179,7 +182,10 @@ policy exception rows are rejected before promotion.
   `041_validate_roster_classroom_lifecycle_integrity.sql` validates
   `enterprise_classrooms_identity_payload_check`,
   `enterprise_classrooms_lifecycle_timestamp_check`, and
-  `enterprise_operational_records_roster_lifecycle_payload_check`; the
+  `enterprise_operational_records_roster_lifecycle_payload_check`. Migration
+  `103_operational_lifecycle_payload_secret_boundary.sql` upgrades the roster
+  lifecycle payload constraint to recursive
+  `digentra_jsonb_has_sensitive_key(payload)` enforcement; the
   `roster-classroom-lifecycle-integrity-postgres` live gate proves malformed
   classroom, roster import, roster sync, and roster issue rows are rejected
   before promotion.

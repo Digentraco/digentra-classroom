@@ -206,6 +206,7 @@ const requiredFiles = [
   "server/db/migrations/100_policy_decision_json_secret_boundary.sql",
   "server/db/migrations/101_integrations_json_secret_boundary.sql",
   "server/db/migrations/102_ai_model_config_json_secret_boundary.sql",
+  "server/db/migrations/103_operational_lifecycle_payload_secret_boundary.sql",
   "server/db/foreignKeyIndexCoverage.ts",
   "server/db/foreignKeyIndexCoverage.test.ts",
   "server/db/production-role-bootstrap.sql",
@@ -906,6 +907,7 @@ const sourceContracts = [
           "integration-integrity-contract",
           "101_integrations_json_secret_boundary.sql",
           "102_ai_model_config_json_secret_boundary.sql",
+          "103_operational_lifecycle_payload_secret_boundary.sql",
           "identity-access-lifecycle-integrity-contract",
           "roster-classroom-lifecycle-integrity-contract",
           "learning-delivery-lifecycle-integrity-contract",
@@ -9825,7 +9827,7 @@ async function main() {
   }
 
   const migrationFiles = await listMigrationFiles();
-  const expectedLatestMigration = "102_ai_model_config_json_secret_boundary.sql";
+  const expectedLatestMigration = "103_operational_lifecycle_payload_secret_boundary.sql";
   const migrationNumbers = migrationFiles.map((file) => Number(file.slice(0, 3)));
   const missingMigrationNumbers = Array.from(
     { length: Math.max(...migrationNumbers, 0) },

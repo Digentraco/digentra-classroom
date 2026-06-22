@@ -844,6 +844,10 @@ adds structured `external_key` authority with
 JSON metadata for public session identity. Its existing-row backfill runs inside
 an exception-safe FORCE RLS restore block so a no-transaction concurrent-index
 migration cannot leave `enterprise_sessions` without forced tenant isolation;
+`103_operational_lifecycle_payload_secret_boundary.sql` upgrades
+`enterprise_session_policy_exception_payload_check` to recursive
+`digentra_jsonb_has_sensitive_key(payload)` enforcement for nested approval
+evidence secrets;
 the
 `session-lifecycle-integrity-postgres` live gate proves malformed session and
 policy exception rows are rejected inside a rollback-only PostgreSQL
@@ -929,6 +933,12 @@ enterprise evidence and workflow state:
   health snapshots
 - service health, continuity, legal/privacy, support, accessibility, curriculum,
   approval, and SSO-claim evidence
+
+Migration `103_operational_lifecycle_payload_secret_boundary.sql` also upgrades
+`enterprise_operational_records_roster_lifecycle_payload_check` to recursive
+`digentra_jsonb_has_sensitive_key(payload)` enforcement, so roster import/sync
+operational evidence cannot keep nested provider tokens, client secrets, raw
+claims, or webhook material if a caller bypasses application sanitizers.
 
 The sixth migration hardens AI outbox operations with dispatch audit fields:
 
