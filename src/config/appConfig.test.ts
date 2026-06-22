@@ -30,52 +30,107 @@ describe("app config", () => {
     expect(config.ENTERPRISE_ACTOR_ID).toBe("user_001");
   });
 
-  it("does not bake demo tenant or actor identifiers into production builds", async () => {
+  it("requires production API config and does not bake demo tenant or actor identifiers into production builds", async () => {
     const config = await loadAppConfig({
-      EXPO_PUBLIC_API_BASE_URL: "",
+      EXPO_PUBLIC_API_BASE_URL: "https://api.classroom.digentra.co",
       EXPO_PUBLIC_ENTERPRISE_ACTOR_ID: "",
       EXPO_PUBLIC_ENTERPRISE_TENANT_ID: "",
       NODE_ENV: "production"
     });
 
-    expect(config.API_BASE_URL).toBe("");
+    expect(config.API_BASE_URL).toBe("https://api.classroom.digentra.co");
     expect(config.ENTERPRISE_TENANT_ID).toBe("");
     expect(config.ENTERPRISE_ACTOR_ID).toBe("");
   });
 
   it("uses explicit production API and enterprise identifiers when provided", async () => {
     const config = await loadAppConfig({
-      EXPO_PUBLIC_API_BASE_URL: "https://api.school.example/",
+      EXPO_PUBLIC_API_BASE_URL: "https://api.classroom.digentra.co/",
       EXPO_PUBLIC_ENTERPRISE_ACTOR_ID: "user_prod_admin",
       EXPO_PUBLIC_ENTERPRISE_TENANT_ID: "tenant_prod",
       NODE_ENV: "production"
     });
 
-    expect(config.API_BASE_URL).toBe("https://api.school.example");
+    expect(config.API_BASE_URL).toBe("https://api.classroom.digentra.co");
     expect(config.ENTERPRISE_TENANT_ID).toBe("tenant_prod");
     expect(config.ENTERPRISE_ACTOR_ID).toBe("user_prod_admin");
   });
 
-  it("fails closed instead of using non-HTTPS production API origins", async () => {
-    const config = await loadAppConfig({
-      EXPO_PUBLIC_API_BASE_URL: "http://api.school.example",
-      EXPO_PUBLIC_ENTERPRISE_ACTOR_ID: "user_prod_admin",
-      EXPO_PUBLIC_ENTERPRISE_TENANT_ID: "tenant_prod",
-      NODE_ENV: "production"
-    });
-
-    expect(config.API_BASE_URL).toBe("");
+  it("fails closed before import when production API config is missing", async () => {
+    await expect(
+      loadAppConfig({
+        EXPO_PUBLIC_API_BASE_URL: "",
+        EXPO_PUBLIC_ENTERPRISE_ACTOR_ID: "user_prod_admin",
+        EXPO_PUBLIC_ENTERPRISE_TENANT_ID: "tenant_prod",
+        NODE_ENV: "production"
+      })
+    ).rejects.toThrow("Enterprise production API base URL is required");
   });
 
-  it("fails closed instead of using local production API origins outside local preview", async () => {
+  it("fails closed before import instead of using non-HTTPS production API origins", async () => {
+    await expect(
+      loadAppConfig({
+        EXPO_PUBLIC_API_BASE_URL: "http://api.classroom.digentra.co",
+        EXPO_PUBLIC_ENTERPRISE_ACTOR_ID: "user_prod_admin",
+        EXPO_PUBLIC_ENTERPRISE_TENANT_ID: "tenant_prod",
+        NODE_ENV: "production"
+      })
+    ).rejects.toThrow("Enterprise production API base URL must use HTTPS");
+  });
+
+  it("fails closed before import instead of using local production API origins", async () => {
+    await expect(
+      loadAppConfig({
+        EXPO_PUBLIC_API_BASE_URL: "https://localhost:8787",
+        EXPO_PUBLIC_ENTERPRISE_ACTOR_ID: "user_prod_admin",
+        EXPO_PUBLIC_ENTERPRISE_TENANT_ID: "tenant_prod",
+        NODE_ENV: "production"
+      })
+    ).rejects.toThrow("production_api_base_url_must_not_use_local_or_demo_origin");
+  });
+
+  it("fails closed before import instead of using example or staging production API origins", async () => {
+    await expect(
+      loadAppConfig({
+        EXPO_PUBLIC_API_BASE_URL: "https://api.digentra.example",
+        EXPO_PUBLIC_ENTERPRISE_ACTOR_ID: "user_prod_admin",
+        EXPO_PUBLIC_ENTERPRISE_TENANT_ID: "tenant_prod",
+        NODE_ENV: "production"
+      })
+    ).rejects.toThrow("production_api_base_url_must_not_use_local_or_demo_origin");
+
+    await expect(
+      loadAppConfig({
+        EXPO_PUBLIC_API_BASE_URL: "https://staging-api.classroom.digentra.co",
+        EXPO_PUBLIC_ENTERPRISE_ACTOR_ID: "user_prod_admin",
+        EXPO_PUBLIC_ENTERPRISE_TENANT_ID: "tenant_prod",
+        NODE_ENV: "production"
+      })
+    ).rejects.toThrow("production_api_base_url_must_not_use_local_or_demo_origin");
+  });
+
+  it("treats APP_ENV production as strict production API config", async () => {
+    await expect(
+      loadAppConfig({
+        APP_ENV: "production",
+        EXPO_PUBLIC_API_BASE_URL: "",
+        EXPO_PUBLIC_ENTERPRISE_ACTOR_ID: "",
+        EXPO_PUBLIC_ENTERPRISE_TENANT_ID: "",
+        NODE_ENV: "test"
+      })
+    ).rejects.toThrow("Enterprise production API base URL is required");
+  });
+
+  it("allows production API config when APP_ENV is production and NODE_ENV is test", async () => {
     const config = await loadAppConfig({
-      EXPO_PUBLIC_API_BASE_URL: "https://localhost:8787",
+      APP_ENV: "production",
+      EXPO_PUBLIC_API_BASE_URL: "https://api.classroom.digentra.co",
       EXPO_PUBLIC_ENTERPRISE_ACTOR_ID: "user_prod_admin",
       EXPO_PUBLIC_ENTERPRISE_TENANT_ID: "tenant_prod",
-      NODE_ENV: "production"
+      NODE_ENV: "test"
     });
 
-    expect(config.API_BASE_URL).toBe("");
+    expect(config.API_BASE_URL).toBe("https://api.classroom.digentra.co");
   });
 
   it("uses a localhost runtime API override for local web preview E2E", async () => {
@@ -96,7 +151,7 @@ describe("app config", () => {
     expect(config.API_BASE_URL).toBe("http://127.0.0.1:55432");
   });
 
-  it("does not allow runtime API overrides to replace the production local-preview fallback", async () => {
+  it("does not allow runtime API overrides to replace strict production API config", async () => {
     vi.stubGlobal("window", {
       location: {
         hostname: "127.0.0.1",
@@ -104,13 +159,13 @@ describe("app config", () => {
       }
     });
 
-    const config = await loadAppConfig({
-      EXPO_PUBLIC_API_BASE_URL: "",
-      EXPO_PUBLIC_ENTERPRISE_ACTOR_ID: "",
-      EXPO_PUBLIC_ENTERPRISE_TENANT_ID: "",
-      NODE_ENV: "production"
-    });
-
-    expect(config.API_BASE_URL).toBe("http://127.0.0.1:8787");
+    await expect(
+      loadAppConfig({
+        EXPO_PUBLIC_API_BASE_URL: "",
+        EXPO_PUBLIC_ENTERPRISE_ACTOR_ID: "",
+        EXPO_PUBLIC_ENTERPRISE_TENANT_ID: "",
+        NODE_ENV: "production"
+      })
+    ).rejects.toThrow("Enterprise production API base URL is required");
   });
 });

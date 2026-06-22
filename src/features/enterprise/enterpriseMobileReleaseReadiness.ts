@@ -137,12 +137,27 @@ function isHttpsUrl(value: string) {
 function isLocalOrDemoOrigin(value: string) {
   try {
     const parsed = new URL(value);
+    const hostname = parsed.hostname.toLowerCase();
     return [
+      "0.0.0.0",
       "127.0.0.1",
       "localhost",
       "::1",
       "[::1]"
-    ].includes(parsed.hostname) || parsed.hostname.endsWith(".example");
+    ].includes(hostname) ||
+      /^127\./.test(hostname) ||
+      /^10\./.test(hostname) ||
+      /^192\.168\./.test(hostname) ||
+      /^172\.(1[6-9]|2\d|3[01])\./.test(hostname) ||
+      /^169\.254\./.test(hostname) ||
+      hostname.endsWith(".example") ||
+      hostname.endsWith(".invalid") ||
+      hostname.endsWith(".test") ||
+      hostname.endsWith(".localhost") ||
+      hostname.endsWith(".local") ||
+      hostname.endsWith(".internal") ||
+      hostname.endsWith(".lan") ||
+      /(^|[.-])(dev|demo|local|preview|sandbox|stage|staging)([.-]|$)/i.test(hostname);
   } catch {
     return true;
   }

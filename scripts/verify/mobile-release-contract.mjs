@@ -167,15 +167,44 @@ function appIdentityFromConfig(appConfig) {
 }
 
 function isLocalOrDemoOrigin(value) {
+  if (isReservedOrLocalOrigin(value)) {
+    return true;
+  }
+
   try {
     const parsed = new URL(value);
+    return /(^|[.-])(dev|demo|local|preview|sandbox|stage|staging)([.-]|$)/i.test(
+      parsed.hostname.toLowerCase()
+    );
+  } catch {
+    return true;
+  }
+}
+
+function isReservedOrLocalOrigin(value) {
+  try {
+    const parsed = new URL(value);
+    const hostname = parsed.hostname.toLowerCase();
 
     return [
+      "0.0.0.0",
       "127.0.0.1",
       "localhost",
       "::1",
       "[::1]"
-    ].includes(parsed.hostname) || parsed.hostname.endsWith(".example");
+    ].includes(hostname) ||
+      /^127\./.test(hostname) ||
+      /^10\./.test(hostname) ||
+      /^192\.168\./.test(hostname) ||
+      /^172\.(1[6-9]|2\d|3[01])\./.test(hostname) ||
+      /^169\.254\./.test(hostname) ||
+      hostname.endsWith(".example") ||
+      hostname.endsWith(".invalid") ||
+      hostname.endsWith(".test") ||
+      hostname.endsWith(".localhost") ||
+      hostname.endsWith(".local") ||
+      hostname.endsWith(".internal") ||
+      hostname.endsWith(".lan");
   } catch {
     return true;
   }
@@ -796,10 +825,14 @@ function checkEasConfig(easConfig) {
 
   if (!isHttpsUrl(productionEnv.EXPO_PUBLIC_API_BASE_URL)) {
     missing.push("build.production.env.EXPO_PUBLIC_API_BASE_URL=https");
+  } else if (isLocalOrDemoOrigin(productionEnv.EXPO_PUBLIC_API_BASE_URL)) {
+    missing.push("build.production.env.EXPO_PUBLIC_API_BASE_URL=non-local-non-demo-production-origin");
   }
 
   if (!isHttpsUrl(preview.env?.EXPO_PUBLIC_API_BASE_URL)) {
     missing.push("build.preview.env.EXPO_PUBLIC_API_BASE_URL=https");
+  } else if (isReservedOrLocalOrigin(preview.env?.EXPO_PUBLIC_API_BASE_URL)) {
+    missing.push("build.preview.env.EXPO_PUBLIC_API_BASE_URL=non-placeholder-origin");
   }
 
   if (missing.length || forbiddenEnv.length || forbiddenPublicIds.length) {
@@ -907,6 +940,7 @@ function checkMobileRuntimeHardening(
   const requiredReadinessTestFragments = [
     "requires secure storage, enterprise auth, safe network states, and store evidence",
     "rejects production mobile config with localhost",
+    "rejects production mobile config with staging API origin leakage",
 	    "allows preview builds to use public demo identity only outside production",
     "high-risk session recovery runbook",
     "network transport policy review",

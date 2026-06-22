@@ -151,6 +151,27 @@ describe("enterprise mobile release readiness", () => {
     );
   });
 
+  it("rejects production mobile config with staging API origin leakage", () => {
+    const readiness = buildEnterpriseMobileReleaseReadiness(
+      {
+        apiBaseUrl: "https://staging-api.classroom.digentra.co",
+        appEnv: "production",
+        requireEnterpriseSsoJwt: true,
+        requireEnterpriseSsoJwtTenantClaim: true,
+        requireEnterpriseSession: true,
+        requirePostgresEnterpriseSessionAuth: true,
+        requireSignedEnterpriseSession: true,
+        requireTenantHeader: true
+      },
+      productionEvidence
+    );
+
+    expect(readiness.ready).toBe(false);
+    expect(readiness.violations).toContain(
+      "production_api_base_url_must_not_use_local_or_demo_origin"
+    );
+  });
+
   it("allows preview builds to use public demo identity only outside production", () => {
     const readiness = buildEnterpriseMobileReleaseReadiness(
       {

@@ -1,14 +1,22 @@
 export const APP_NAME =
   process.env.EXPO_PUBLIC_APP_NAME?.trim() || "Digentra Classroom";
 
-const isProductionBuild = process.env.NODE_ENV === "production";
+const productionBuildSignals = [
+  process.env.APP_ENV,
+  process.env.EXPO_PUBLIC_APP_ENV,
+  process.env.EAS_BUILD_PROFILE,
+  process.env.MOBILE_RELEASE_CHANNEL,
+  process.env.NODE_ENV
+]
+  .map((value) => value?.trim().toLowerCase())
+  .filter(Boolean);
+const isProductionBuild = productionBuildSignals.includes("production");
 const browserLocation = typeof window !== "undefined" ? window.location : undefined;
 const localWebPreviewHost = Boolean(
   browserLocation &&
   ["127.0.0.1", "localhost", "[::1]", "::1"].includes(browserLocation.hostname)
 );
-const localDevelopmentApiBaseUrl =
-  isProductionBuild && !localWebPreviewHost ? "" : "http://127.0.0.1:8787";
+const localDevelopmentApiBaseUrl = isProductionBuild ? "" : "http://127.0.0.1:8787";
 
 function localRuntimeApiBaseUrlOverride() {
   if (isProductionBuild || !localWebPreviewHost || !browserLocation?.search) {
@@ -41,26 +49,86 @@ const configuredApiBaseUrl =
   "";
 
 function isLocalApiHostname(hostname: string) {
-  return ["127.0.0.1", "localhost", "[::1]", "::1"].includes(hostname);
+  const normalizedHostname = hostname.toLowerCase();
+
+  return (
+    ["0.0.0.0", "127.0.0.1", "localhost", "[::1]", "::1"].includes(normalizedHostname) ||
+    /^127\./.test(normalizedHostname) ||
+    /^10\./.test(normalizedHostname) ||
+    /^192\.168\./.test(normalizedHostname) ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(normalizedHostname) ||
+    /^169\.254\./.test(normalizedHostname) ||
+    normalizedHostname.endsWith(".localhost") ||
+    normalizedHostname.endsWith(".local") ||
+    normalizedHostname.endsWith(".internal") ||
+    normalizedHostname.endsWith(".lan")
+  );
 }
 
-function isProductionHttpsApiBaseUrl(value: string) {
+function hasNonProductionHostnameSignal(hostname: string) {
+  return /(^|[.-])(dev|demo|local|preview|sandbox|stage|staging)([.-]|$)/i.test(hostname);
+}
+
+function isDemoOrReservedHostname(hostname: string) {
+  const normalizedHostname = hostname.toLowerCase();
+
+  return (
+    normalizedHostname.endsWith(".example") ||
+    normalizedHostname.endsWith(".invalid") ||
+    normalizedHostname.endsWith(".test")
+  );
+}
+
+function assertProductionApiBaseUrl(value: string) {
+  const production_api_base_url_must_not_use_local_or_demo_origin =
+    "production_api_base_url_must_not_use_local_or_demo_origin";
+
+  if (!value) {
+    throw new Error(
+      "Enterprise production API base URL is required; set EXPO_PUBLIC_API_BASE_URL to the production HTTPS API origin."
+    );
+  }
+
+  let parsed: URL;
+
   try {
-    const parsed = new URL(value);
-    return parsed.protocol === "https:" && !isLocalApiHostname(parsed.hostname);
+    parsed = new URL(value);
   } catch {
-    return false;
+    throw new Error("Enterprise production API base URL is invalid.");
+  }
+
+  if (parsed.protocol !== "https:") {
+    throw new Error("Enterprise production API base URL must use HTTPS.");
+  }
+
+  if (parsed.username || parsed.password) {
+    throw new Error("Enterprise production API base URL must not contain credentials.");
+  }
+
+  if (parsed.search || parsed.hash) {
+    throw new Error("Enterprise production API base URL must not contain query strings or fragments.");
+  }
+
+  if (
+    isLocalApiHostname(parsed.hostname) ||
+    isDemoOrReservedHostname(parsed.hostname) ||
+    hasNonProductionHostnameSignal(parsed.hostname)
+  ) {
+    throw new Error(
+      `Enterprise production API base URL violates ${production_api_base_url_must_not_use_local_or_demo_origin}.`
+    );
   }
 }
 
 function normalizeConfiguredApiBaseUrl(value: string | undefined) {
   const normalizedValue = value?.trim().replace(/\/$/, "") || "";
 
-  if (!normalizedValue) {
-    return "";
+  if (isProductionBuild) {
+    assertProductionApiBaseUrl(normalizedValue);
+    return normalizedValue;
   }
 
-  if (isProductionBuild && !localWebPreviewHost && !isProductionHttpsApiBaseUrl(normalizedValue)) {
+  if (!normalizedValue) {
     return "";
   }
 

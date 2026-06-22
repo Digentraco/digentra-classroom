@@ -4,6 +4,7 @@ const originalFetch = globalThis.fetch;
 const originalWindowDescriptor = Object.getOwnPropertyDescriptor(globalThis, "window");
 const originalDocumentDescriptor = Object.getOwnPropertyDescriptor(globalThis, "document");
 const originalNodeEnv = process.env.NODE_ENV;
+const originalExpoPublicApiBaseUrl = process.env.EXPO_PUBLIC_API_BASE_URL;
 
 function createSecureStoreMock(initial: Record<string, string> = {}) {
   const storage = new Map(Object.entries(initial));
@@ -75,10 +76,20 @@ function restoreDocument() {
   Reflect.deleteProperty(globalThis, "document");
 }
 
+function enableProductionRuntimeConfig() {
+  process.env.NODE_ENV = "production";
+  process.env.EXPO_PUBLIC_API_BASE_URL = "https://api.classroom.digentra.co";
+}
+
 describe("enterprise API runtime", () => {
   afterEach(() => {
     globalThis.fetch = originalFetch;
     process.env.NODE_ENV = originalNodeEnv;
+    if (originalExpoPublicApiBaseUrl === undefined) {
+      delete process.env.EXPO_PUBLIC_API_BASE_URL;
+    } else {
+      process.env.EXPO_PUBLIC_API_BASE_URL = originalExpoPublicApiBaseUrl;
+    }
     restoreWindow();
     restoreDocument();
     vi.restoreAllMocks();
@@ -260,7 +271,7 @@ describe("enterprise API runtime", () => {
   });
 
   it("does not bootstrap demo sessions in production mobile releases", async () => {
-    process.env.NODE_ENV = "production";
+    enableProductionRuntimeConfig();
     installWindowStorage();
     vi.resetModules();
     const runtime = await import("./enterpriseApiRuntime");
@@ -283,7 +294,7 @@ describe("enterprise API runtime", () => {
     ) as typeof globalThis.fetch;
     runtime.configureEnterpriseSessionBootstrap(bootstrap);
 
-    const response = await runtime.enterpriseFetch("https://api.digentra.example/api/enterprise/snapshot", {
+    const response = await runtime.enterpriseFetch("https://api.classroom.digentra.co/api/enterprise/snapshot", {
       headers: runtime.enterpriseHeaders(true)
     });
 
@@ -293,7 +304,7 @@ describe("enterprise API runtime", () => {
   });
 
   it("fails closed before sending non-HTTPS production enterprise requests", async () => {
-    process.env.NODE_ENV = "production";
+    enableProductionRuntimeConfig();
     restoreWindow();
     restoreDocument();
     vi.resetModules();
@@ -303,7 +314,7 @@ describe("enterprise API runtime", () => {
     ) as typeof globalThis.fetch;
 
     await expect(
-      runtime.enterpriseFetch("http://api.digentra.example/api/enterprise/snapshot", {
+      runtime.enterpriseFetch("http://api.classroom.digentra.co/api/enterprise/snapshot", {
         headers: runtime.enterpriseHeaders(true)
       })
     ).rejects.toThrow("production enterprise requests must use HTTPS");
@@ -312,7 +323,7 @@ describe("enterprise API runtime", () => {
   });
 
   it("allows non-HTTPS enterprise requests only for local production web previews", async () => {
-    process.env.NODE_ENV = "production";
+    enableProductionRuntimeConfig();
     installWindowStorage();
     vi.resetModules();
     const runtime = await import("./enterpriseApiRuntime");
@@ -329,7 +340,7 @@ describe("enterprise API runtime", () => {
   });
 
   it("clears stale runtime sessions when production rejects an expired enterprise session", async () => {
-    process.env.NODE_ENV = "production";
+    enableProductionRuntimeConfig();
     installWindowStorage();
     window.localStorage.setItem("digentra.enterprise.sessionId", "session_expired");
     window.localStorage.setItem("digentra.enterprise.sessionToken", "token_expired");
@@ -354,7 +365,7 @@ describe("enterprise API runtime", () => {
     ) as typeof globalThis.fetch;
     runtime.configureEnterpriseSessionBootstrap(bootstrap);
 
-    const response = await runtime.enterpriseFetch("https://api.digentra.example/api/enterprise/snapshot", {
+    const response = await runtime.enterpriseFetch("https://api.classroom.digentra.co/api/enterprise/snapshot", {
       headers: runtime.enterpriseHeaders(true)
     });
 
@@ -367,7 +378,7 @@ describe("enterprise API runtime", () => {
   });
 
   it("clears stale mobile sessions when production requires high-risk recovery", async () => {
-    process.env.NODE_ENV = "production";
+    enableProductionRuntimeConfig();
     installWindowStorage();
     window.localStorage.setItem("digentra.enterprise.sessionId", "session_policy_exception_expired");
     window.localStorage.setItem("digentra.enterprise.sessionToken", "token_policy_exception_expired");
@@ -393,7 +404,7 @@ describe("enterprise API runtime", () => {
     ) as typeof globalThis.fetch;
     runtime.configureEnterpriseSessionBootstrap(bootstrap);
 
-    const response = await runtime.enterpriseFetch("https://api.digentra.example/api/enterprise/snapshot", {
+    const response = await runtime.enterpriseFetch("https://api.classroom.digentra.co/api/enterprise/snapshot", {
       headers: runtime.enterpriseHeaders(true)
     });
 
@@ -574,7 +585,7 @@ describe("enterprise API runtime", () => {
   });
 
   it("deletes rejected native SecureStore session tokens during high-risk recovery", async () => {
-    process.env.NODE_ENV = "production";
+    enableProductionRuntimeConfig();
     restoreWindow();
     restoreDocument();
     vi.resetModules();
@@ -599,7 +610,7 @@ describe("enterprise API runtime", () => {
       )
     ) as typeof globalThis.fetch;
 
-    const response = await runtime.enterpriseFetch("https://api.digentra.example/api/enterprise/snapshot", {
+    const response = await runtime.enterpriseFetch("https://api.classroom.digentra.co/api/enterprise/snapshot", {
       headers: runtime.enterpriseHeaders(true)
     });
     await runtime.flushRuntimeEnterpriseSecureSessionStorageWrites();
