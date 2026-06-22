@@ -54,6 +54,8 @@ const apiBoundaryBehaviorTestFiles = [
   "server/enterprise/enterpriseSessionCookies.test.ts",
   "server/enterprise/enterpriseLiveResponseRedactionEvidenceContract.test.ts",
   "src/features/enterprise/enterpriseApiResponse.test.ts",
+  "src/features/resource-generation/parseGeneratedResource.test.ts",
+  "src/features/resource-generation/resourceApi.test.ts",
   "server/api/readinessResponse.test.ts"
 ];
 const frontendCredentialRedactionBehaviorTestFiles = [
@@ -5284,6 +5286,87 @@ const sourceContracts = [
     ]
   },
   {
+    file: "src/features/resource-generation/generatedResourceSchema.ts",
+    title: "Generated resource DTOs bind input to the strict shared resource input schema",
+    checks: [
+      {
+        name: "generated-resource-input-schema-boundary",
+        tokens: [
+          "import { resourceInputSchema } from \"./validateResourceInput\";",
+          "input: resourceInputSchema"
+        ]
+      }
+    ]
+  },
+  {
+    file: "src/features/resource-generation/parseGeneratedResource.ts",
+    title: "Generated resource parser keeps model output from overriding server-owned resource authority",
+    checks: [
+      {
+        name: "generated-resource-parser-authority-boundary",
+        tokens: [
+          "createdAt: _modelCreatedAt",
+          "governance: _modelGovernance",
+          "id: _modelId",
+          "input: _modelInput",
+          "...modelContent",
+          "id: createId()",
+          "createdAt: new Date().toISOString()",
+          "input",
+          "evaluationId: undefined",
+          "checkedAt: undefined"
+        ]
+      }
+    ]
+  },
+  {
+    file: "src/features/resource-generation/resourceApi.ts",
+    title: "Web and mobile generated resource client state validates API DTOs before use",
+    checks: [
+      {
+        name: "generated-resource-client-state-boundary",
+        tokens: [
+          "parseGeneratedResourcePayload",
+          "parseGeneratedResourcePayloadList",
+          "generatedResourceSchema.safeParse(value)",
+          "The generator returned malformed generated resource data.",
+          "The resource library returned malformed generated resource data."
+        ]
+      }
+    ]
+  },
+  {
+    file: "src/features/resource-generation/parseGeneratedResource.test.ts",
+    title: "Generated resource parser authority boundary has regression coverage",
+    checks: [
+      {
+        name: "generated-resource-parser-authority-boundary-tests",
+        tokens: [
+          "keeps trusted request input when model output tries to override it",
+          "rejects generated resources with malformed or secret-bearing input metadata",
+          "sk-model-input-secret",
+          "tenant_evil",
+          "resource_model_controlled",
+          "model_controlled_evaluation"
+        ]
+      }
+    ]
+  },
+  {
+    file: "src/features/resource-generation/resourceApi.test.ts",
+    title: "Generated resource client-state boundary has regression coverage",
+    checks: [
+      {
+        name: "generated-resource-client-state-boundary-tests",
+        tokens: [
+          "rejects malformed generated resource history before it reaches client state",
+          "sk-client-state-secret",
+          "The resource library returned malformed generated resource data."
+        ]
+      }
+    ]
+  },
+  {
     file: "server/enterprise/enterpriseAiPolicyPreflightValidation.ts",
     title: "AI generation policy preflight inputs are strict validated boundaries",
     checks: [
@@ -9149,11 +9232,17 @@ async function main() {
   pushResult(
     results,
     "database-completion-api-boundary-behavior-tests",
-    "Database completion contract executes API route auth, security header, cookie, readiness, and response redaction behavior tests",
+    "Database completion contract executes API route auth, security header, cookie, readiness, generated-resource, and response redaction behavior tests",
     apiBoundaryBehaviorTestRun.exitCode === 0 &&
       !apiBoundaryBehaviorTestRun.signal &&
-      !apiBoundaryBehaviorTestRun.error,
-    apiBoundaryBehaviorTestRun
+      !apiBoundaryBehaviorTestRun.error &&
+      apiBoundaryBehaviorTestFiles.every((testFile) =>
+        apiBoundaryBehaviorTestRun.testFiles.includes(testFile)
+      ),
+    {
+      ...apiBoundaryBehaviorTestRun,
+      requiredTestFiles: apiBoundaryBehaviorTestFiles
+    }
   );
   pushResult(
     results,

@@ -24,18 +24,27 @@ export function parseGeneratedResource(
 ): GeneratedResource {
   const value =
     typeof raw === "string" ? JSON.parse(stripJsonFence(raw)) : raw ?? {};
+  const {
+    createdAt: _modelCreatedAt,
+    governance: _modelGovernance,
+    id: _modelId,
+    input: _modelInput,
+    ...modelContent
+  } = value && typeof value === "object" && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : {};
 
   const withMetadata = {
+    ...modelContent,
     id: createId(),
     createdAt: new Date().toISOString(),
-    input,
-    ...value
+    input
   };
 
   const parsed = generatedResourceSchema.parse(withMetadata);
   return attachResourceGovernance(parsed as GeneratedResource, {
     modelProvider: options.modelProvider ?? "google",
-    evaluationId: parsed.governance?.evaluationId,
-    checkedAt: parsed.governance?.checkedAt
+    evaluationId: undefined,
+    checkedAt: undefined
   });
 }

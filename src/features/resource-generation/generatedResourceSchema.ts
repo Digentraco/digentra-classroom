@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { resourceInputSchema } from "./validateResourceInput";
 
 export const generatedQuestionSchema = z.object({
   number: z.number().int().positive(),
@@ -79,5 +80,5 @@ export const generatedResourceSchema = z.object({
     })
     .optional(),
   createdAt: z.string(),
-  input: z.unknown()
+  input: resourceInputSchema
 });

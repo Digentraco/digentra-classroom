@@ -4,6 +4,7 @@ import {
   enterpriseHeaders
 } from "@/features/enterprise/enterpriseApiRuntime";
 import { createDemoResource } from "./demoGenerator";
+import { generatedResourceSchema } from "./generatedResourceSchema";
 import { ResourceInput, GeneratedResource } from "./types";
 
 export class ResourceGenerationError extends Error {
@@ -55,6 +56,30 @@ function payloadErrorMessage(
   return fallback;
 }
 
+function parseGeneratedResourcePayload(
+  value: unknown,
+  message: string
+): GeneratedResource {
+  const result = generatedResourceSchema.safeParse(value);
+
+  if (!result.success) {
+    throw new ResourceGenerationError(message);
+  }
+
+  return result.data as GeneratedResource;
+}
+
+function parseGeneratedResourcePayloadList(
+  value: unknown,
+  message: string
+): GeneratedResource[] {
+  if (!Array.isArray(value)) {
+    throw new ResourceGenerationError(message);
+  }
+
+  return value.map((resource) => parseGeneratedResourcePayload(resource, message));
+}
+
 export async function generateResource(
   input: ResourceInput
 ): Promise<GeneratedResource> {
@@ -87,7 +112,10 @@ export async function generateResource(
       );
     }
 
-    return payload.resource as GeneratedResource;
+    return parseGeneratedResourcePayload(
+      payload.resource,
+      "The generator returned malformed generated resource data."
+    );
   } catch (error) {
     if (error instanceof ResourceGenerationError) {
       throw error;
@@ -134,5 +162,8 @@ export async function fetchGeneratedResourceHistory(
     );
   }
 
-  return payload.resources as GeneratedResource[];
+  return parseGeneratedResourcePayloadList(
+    payload.resources,
+    "The resource library returned malformed generated resource data."
+  );
 }

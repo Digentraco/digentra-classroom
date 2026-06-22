@@ -49,7 +49,11 @@ describe("resource API", () => {
     const { fetchGeneratedResourceHistory } = await import("./resourceApi");
     const resources = await fetchGeneratedResourceHistory(2);
 
-    expect(resources).toEqual([generatedResource]);
+    expect(resources).toHaveLength(1);
+    expect(resources[0]).toMatchObject(generatedResource);
+    expect(resources[0].questions).toEqual([]);
+    expect(resources[0].vocabulary).toEqual([]);
+    expect(resources[0].answerKey).toEqual([]);
     expect(requests).toHaveLength(1);
     expect(requests[0].url).toBe(
       "http://127.0.0.1:8787/api/enterprise/resources/generated?limit=2"
@@ -77,6 +81,31 @@ describe("resource API", () => {
 
     await expect(fetchGeneratedResourceHistory()).rejects.toThrow(
       "Actor is missing resource.generate permission."
+    );
+  });
+
+  it("rejects malformed generated resource history before it reaches client state", async () => {
+    process.env.EXPO_PUBLIC_API_BASE_URL = testApiBaseUrl;
+    vi.resetModules();
+    globalThis.fetch = vi.fn(async () =>
+      Response.json({
+        success: true,
+        resources: [
+          {
+            ...generatedResource,
+            input: {
+              ...defaultResourceInput,
+              apiKey: "sk-client-state-secret"
+            }
+          }
+        ]
+      })
+    ) as typeof globalThis.fetch;
+
+    const { fetchGeneratedResourceHistory } = await import("./resourceApi");
+
+    await expect(fetchGeneratedResourceHistory()).rejects.toThrow(
+      "The resource library returned malformed generated resource data."
     );
   });
 });
