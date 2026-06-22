@@ -135,6 +135,56 @@ describe("enterprise repository IdP directory PostgreSQL authority", () => {
     const updateState = vi.fn(async () => {
       throw new Error("Production IdP directory mutation must not update JSON state.");
     });
+    const adapterReplaceSnapshotCalls: EnterpriseSnapshot[] = [];
+    const enterpriseStateFileFromPostgresSnapshot = vi.fn(
+      ({ snapshot: stateSnapshot }: { snapshot: EnterpriseSnapshot }): EnterpriseStateFile => ({
+        auditLog: [],
+        schemaVersion: 1,
+        snapshot: stateSnapshot,
+        updatedAt: "2026-06-20T00:00:00.000Z"
+      })
+    );
+    const createPostgresAuthoritativeStateAdapter = vi.fn(
+      ({ persist, state }: {
+        persist: (input: {
+          auditLog: AuditLogEntry[];
+          snapshot: EnterpriseSnapshot;
+        }) => Promise<unknown>;
+        state: EnterpriseStateFile;
+      }) => {
+        let currentState = state;
+        const persistedAuditLog: AuditLogEntry[] = [];
+
+        return {
+          getAuditLog: () => persistedAuditLog,
+          getSnapshot: () => currentState.snapshot,
+          loadState: vi.fn(async () => currentState),
+          replaceSnapshot: vi.fn((nextSnapshot: EnterpriseSnapshot) => {
+            adapterReplaceSnapshotCalls.push(nextSnapshot);
+            currentState = {
+              ...currentState,
+              snapshot: nextSnapshot
+            };
+          }),
+          updateState: vi.fn(
+            async (mutator: (stateToUpdate: EnterpriseStateFile) => EnterpriseStateFile) => {
+              const previousAuditIds = new Set(currentState.auditLog.map((entry) => entry.id));
+              currentState = mutator(currentState);
+              const auditLog = currentState.auditLog.filter(
+                (entry) => !previousAuditIds.has(entry.id)
+              );
+              persistedAuditLog.splice(0, persistedAuditLog.length, ...auditLog);
+              await persist({
+                auditLog,
+                snapshot: currentState.snapshot
+              });
+
+              return currentState;
+            }
+          )
+        };
+      }
+    );
 
     vi.doMock("./enterpriseRepositoryKernel", async (importOriginal) => {
       const original =
@@ -169,6 +219,10 @@ describe("enterprise repository IdP directory PostgreSQL authority", () => {
         mirrorEnterpriseOperationalStateToPostgres
       };
     });
+    vi.doMock("./enterprisePostgresAuthoritativeState", () => ({
+      createPostgresAuthoritativeStateAdapter,
+      enterpriseStateFileFromPostgresSnapshot
+    }));
     vi.doMock("./enterpriseIdpDirectoryEvents", async (importOriginal) => {
       const original =
         await importOriginal<typeof import("./enterpriseIdpDirectoryEvents")>();
@@ -355,6 +409,12 @@ describe("enterprise repository IdP directory PostgreSQL authority", () => {
     );
 
     expect(mirrorEnterpriseOperationalStateToPostgres).toHaveBeenCalled();
+    expect(createPostgresAuthoritativeStateAdapter).toHaveBeenCalledTimes(4);
+    expect(enterpriseStateFileFromPostgresSnapshot).toHaveBeenCalledTimes(4);
+    expect(adapterReplaceSnapshotCalls).toHaveLength(3);
+    expect(adapterReplaceSnapshotCalls.every(
+      (stateSnapshot) => stateSnapshot.idpDirectorySyncRuns[0]?.id === "idp_sync_repo"
+    )).toBe(true);
     expect(
       mirrorEnterpriseOperationalStateToPostgres.mock.calls.map(
         ([, auditLog]) => auditLog.map((entry) => entry.action)

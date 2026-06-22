@@ -14,6 +14,7 @@ export interface PostgresAuthoritativeStateAdapter {
   getAuditLog: () => AuditLogEntry[];
   getSnapshot: () => EnterpriseSnapshot;
   loadState: () => Promise<EnterpriseStateFile>;
+  replaceSnapshot: (snapshot: EnterpriseSnapshot) => void;
   updateState: (
     mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
   ) => Promise<EnterpriseStateFile>;
@@ -67,6 +68,13 @@ export function createPostgresAuthoritativeStateAdapter(input: {
     getAuditLog: () => persistedAuditLog,
     getSnapshot: () => state.snapshot,
     loadState: async () => state,
+    replaceSnapshot: (snapshot) => {
+      state = {
+        ...state,
+        snapshot,
+        updatedAt: new Date().toISOString()
+      };
+    },
     updateState: async (mutator) => {
       const previousAuditIds = new Set(state.auditLog.map((entry) => entry.id));
       const nextState = mutator(state);

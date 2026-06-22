@@ -50,7 +50,11 @@ import {
   maybeMirrorEnterpriseOperationalResultToPostgres,
   maybeMirrorEnterpriseOperationalSnapshotToPostgres
 } from "./enterprisePostgresOperationalRecords";
-import type { EnterpriseStateFile } from "./enterpriseStateTypes";
+import {
+  createPostgresAuthoritativeStateAdapter,
+  enterpriseStateFileFromPostgresSnapshot,
+  type PostgresAuthoritativeStateAdapter
+} from "./enterprisePostgresAuthoritativeState";
 
 function shouldUsePostgresAuthoritativeIdpDirectorySyncWrites(): boolean {
   return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
@@ -79,45 +83,14 @@ function requirePostgresAuthoritativeBaseSnapshot(
 
 function createPostgresAuthoritativeOperationalStateAdapter(
   baseSnapshot: EnterpriseSnapshot
-): {
-  getSnapshot: () => EnterpriseSnapshot;
-  loadState: () => Promise<EnterpriseStateFile>;
-  replaceSnapshot: (snapshot: EnterpriseSnapshot) => void;
-  updateState: (
-    mutator: (state: EnterpriseStateFile) => EnterpriseStateFile
-  ) => Promise<EnterpriseStateFile>;
-} {
-  let state: EnterpriseStateFile = {
-    auditLog: [],
-    schemaVersion: 1,
-    snapshot: baseSnapshot,
-    updatedAt: new Date().toISOString()
-  };
-
-  return {
-    getSnapshot: () => state.snapshot,
-    loadState: async () => state,
-    replaceSnapshot: (snapshot) => {
-      state = {
-        ...state,
-        snapshot
-      };
-    },
-    updateState: async (mutator) => {
-      const previousAuditIds = new Set(state.auditLog.map((entry) => entry.id));
-      const nextState = mutator(state);
-      const newAuditLog = nextState.auditLog.filter(
-        (entry) => !previousAuditIds.has(entry.id)
-      );
-      state = nextState;
-      await mirrorEnterpriseOperationalStateToPostgres(
-        state.snapshot,
-        newAuditLog
-      );
-
-      return state;
-    }
-  };
+): PostgresAuthoritativeStateAdapter {
+  return createPostgresAuthoritativeStateAdapter({
+    persist: ({ auditLog, snapshot }) =>
+      mirrorEnterpriseOperationalStateToPostgres(snapshot, auditLog),
+    state: enterpriseStateFileFromPostgresSnapshot({
+      snapshot: baseSnapshot
+    })
+  });
 }
 
 async function persistIdpDirectoryOperationalMutationToPostgres(input: {
