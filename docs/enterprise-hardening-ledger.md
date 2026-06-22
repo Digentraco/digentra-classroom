@@ -229,8 +229,27 @@ context compaction.
 | M146 | Closed | AI generation job JSONB could persist nested secrets through governance mirror payloads | Governance PostgreSQL mirror writes now serialize AI safety evaluation job `input`, `output`, and `metadata` through `enterpriseJsonStringForPostgres`, and migration `095_ai_generation_job_json_secret_boundary.sql` adds `enterprise_ai_generation_jobs_secret_boundary_check`. Focused regression coverage proves mirrored AI job JSON cannot carry nested `apiKey`, `clientSecret`, `sessionToken`, `webhookSecret`, or raw claims; the live DB verifier requires rollback-only blocking for secret-bearing AI generation job rows. |
 | M147 | Closed | Multimodal media routing could fall back to text-provider defaults instead of the governed fal.ai media lane | `f68afb3` routes `multimodal` defaults through `AI_DEFAULT_MULTIMODAL_PROVIDER` or `AI_DEFAULT_MEDIA_PROVIDER`, with fal.ai as the fail-closed media default. The provider registry and fal.ai adapter tests now pin video, audio, 3D, and multimodal media routing to fal.ai, production env examples require `AI_DEFAULT_MULTIMODAL_PROVIDER=fal`, and provider-resilience/production-config gates require the same contract before release. |
 | M148 | Closed | AI provider credential metadata could bypass route validation and persist nested secrets through repository or worker paths | `b0a8f56` now serializes provider credential metadata through `enterpriseJsonStringForPostgres` at the repository persistence boundary and migration `097_ai_provider_credential_metadata_secret_constraint_name.sql` validates `enterprise_ai_provider_credentials_metadata_no_secrets` in PostgreSQL. Focused repository regression coverage proves nested `apiKey`, `clientSecret`, `sessionToken`, `webhookSecret`, and raw claims are stripped before SQL values are built; the live DB verifier blocks secret-bearing provider credential metadata rows in rollback-only PostgreSQL inserts. |
+| M149 | Closed | Webhook replay ledgers could persist secret-bearing JSON if repository sanitizers were bypassed | `84ea953` now serializes webhook event headers, payloads, and job `providerWebhook` metadata through `enterpriseJsonStringForPostgres` at the repository persistence boundary, and migration `098_webhook_event_json_secret_boundary.sql` validates `enterprise_webhook_events_secret_boundary_check`. Focused RED coverage proves raw `authorization`, `clientSecret`, `apiKey`, `sessionToken`, and raw claims are removed before SQL values are built; the live DB verifier blocks secret-bearing webhook header/payload rows in rollback-only PostgreSQL inserts. |
 
 ## Work Log
+
+- 2026-06-22: Closed webhook event JSON secret-boundary gap. Commit `84ea953`
+  hardens the fal.ai webhook replay ledger so `insertWebhookEvent`, replay reset
+  writes, and AI job `providerWebhook` metadata all serialize through
+  `enterpriseJsonStringForPostgres` before PostgreSQL values are built. The RED
+  regression mocked the fal.ai webhook sanitizer to identity and proved raw
+  `authorization`, `clientSecret`, `apiKey`, `sessionToken`, and raw claims
+  reached repository SQL values; after the fix
+  `aiWebhookEventRepository.test.ts` passed. Migration
+  `098_webhook_event_json_secret_boundary.sql` adds and validates
+  `enterprise_webhook_events_secret_boundary_check` over webhook headers and
+  payloads, and the live verifier now blocks `headers_secret_key` plus
+  `payload_raw_claims` in rollback-only PostgreSQL inserts. Verification:
+  focused webhook/database tests passed 2/2, `verify:enterprise-webhook-replay`
+  passed with the new behavior file, `npm run db:verify` passed 39 required
+  checks with migration 098 as latest, local live PostgreSQL `db:verify:live`
+  passed 77/77, `verify:enterprise-database-completion` passed 908/908, and
+  `npm run lint`, `npm run audit`, and `git diff --check` passed.
 
 - 2026-06-22: Closed AI provider credential metadata PostgreSQL secret boundary
   gap. Commit `b0a8f56` routes provider credential metadata through
