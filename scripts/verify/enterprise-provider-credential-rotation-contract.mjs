@@ -82,6 +82,14 @@ const sourceContracts = [
           "rotationDueAt",
           "getEnterpriseActorWithPermission(snapshot, request, \"security.manage\")"
         ]
+      },
+      {
+        name: "provider-credential-metadata-api-boundary",
+        tokens: [
+          "aiProviderCredentialMetadataSchema",
+          "aiProviderCredentialMetadataTicketPattern",
+          "metadata: aiProviderCredentialMetadataSchema.optional()"
+        ]
       }
     ]
   },
@@ -95,6 +103,16 @@ const sourceContracts = [
           "passes provider credential rotation metadata into the repository",
           "rotateFromCredentialId",
           "tenantExternalKey: \"tenant_prod\""
+        ]
+      },
+      {
+        name: "provider-credential-metadata-boundary-test",
+        tokens: [
+          "rejects provider credential metadata secrets before auth and repository mutation",
+          "credentialRotation",
+          "base64Content",
+          "expect(upsertEnterpriseAiProviderCredential).not.toHaveBeenCalled()",
+          "expect(authMocks.getEnterpriseActorWithPermission).not.toHaveBeenCalled()"
         ]
       }
     ]

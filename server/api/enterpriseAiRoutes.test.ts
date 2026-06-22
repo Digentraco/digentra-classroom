@@ -335,6 +335,44 @@ describe("enterprise AI routes", () => {
     });
   });
 
+  it("rejects provider credential metadata secrets before auth and repository mutation", async () => {
+    const handler = createRegisteredPutHandler("/api/enterprise/ai/provider-credentials");
+    const request = createMockRequest({
+      body: {
+        credentialType: "external_vault",
+        displayName: "OpenAI Vault Credential",
+        metadata: {
+          credentialRotation: {
+            rotatedAt: "2026-06-18T00:00:00.000Z",
+            rotatedFromCredentialId: "credential_forged"
+          },
+          nested: {
+            apiKey: "sk-prod-raw-secret"
+          },
+          screenshot: {
+            base64Content: "raw-inline-credential-screenshot"
+          }
+        },
+        providerKey: "openai",
+        secretRef: "vault://openai/current"
+      }
+    });
+    const { json, response, status } = createMockResponse(request);
+
+    await handler(request, response);
+
+    expect(status).toHaveBeenCalledWith(400);
+    expect(upsertEnterpriseAiProviderCredential).not.toHaveBeenCalled();
+    expect(authMocks.getEnterpriseActorWithPermission).not.toHaveBeenCalled();
+    expect(errorPayloadFrom(json)).toMatchObject({
+      success: false,
+      errorInfo: {
+        code: "validation_error",
+        status: 400
+      }
+    });
+  });
+
   it("rejects unknown AI job submission fields before idempotency claims", async () => {
     const handler = createRegisteredPostHandler("/api/enterprise/ai/jobs");
     const request = createMockRequest({

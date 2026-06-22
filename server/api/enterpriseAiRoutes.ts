@@ -73,6 +73,8 @@ const aiCostPolicyDecimalStoragePattern = /^[0-9]+([.][0-9]{1,4})?$/;
 const aiCostPolicyMaxCents = 99_999_999.9999;
 const aiJobPayloadMaxDepth = 6;
 const aiJobPayloadMaxEntries = 200;
+const aiProviderCredentialMetadataTicketPattern =
+  /^(?:AI|CHG|INC|JIRA|OPS|SEC|TICKET)-[A-Z0-9][A-Z0-9_-]{1,80}$/i;
 const aiJobPayloadSensitiveFieldPattern =
   /(^|[_-])(api[_-]?key|authorization|bearer|access[_-]?token|refresh[_-]?token|id[_-]?token|client[_-]?secret|private[_-]?key|secret|password|credential|signature|webhook[_-]?secret)([_-]|$)/i;
 const aiJobPayloadBinaryFieldPattern =
@@ -281,6 +283,19 @@ const aiModelPolicyRollbackSchema = strictAiRouteObject({
   rollbackTicket: z.string().trim().min(1).max(160).optional()
 });
 
+const aiProviderCredentialMetadataSchema = strictAiRouteObject({
+  ticket: z
+    .string()
+    .trim()
+    .min(1)
+    .max(96)
+    .regex(
+      aiProviderCredentialMetadataTicketPattern,
+      "Provider credential metadata ticket must be a bounded change or security ticket id."
+    )
+    .optional()
+});
+
 const aiProviderCredentialSchema = strictAiRouteObject({
   providerKey: z.enum(aiProviderKeys),
   externalKey: z.string().trim().min(1).max(160).optional(),
@@ -290,7 +305,7 @@ const aiProviderCredentialSchema = strictAiRouteObject({
   secretRef: z.string().trim().min(1).max(240),
   secretHash: z.string().trim().min(1).max(240).optional(),
   allowedModalities: z.array(z.enum(aiModalities)).optional(),
-  metadata: z.record(z.string().trim().min(1).max(120), z.unknown()).optional(),
+  metadata: aiProviderCredentialMetadataSchema.optional(),
   rotateFromCredentialId: z.string().trim().uuid().optional(),
   rotationReason: z.string().trim().min(1).max(500).optional(),
   rotationDueAt: z.string().trim().min(1).max(80).optional()
