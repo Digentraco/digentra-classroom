@@ -32,6 +32,7 @@ const databaseCompletionBehaviorTestFiles = [
   "server/enterprise/enterpriseTemporalValidation.test.ts",
   "server/enterprise/enterpriseTenantAdminValidation.test.ts",
   "server/enterprise/enterpriseTenantSettingsValidation.test.ts",
+  "server/enterprise/enterpriseTemplateLineage.test.ts",
   "server/enterprise/enterpriseTemplateValidation.test.ts",
   "server/enterprise/enterpriseSmokeUtilsProcessLifecycle.test.ts",
   "server/enterprise/authorization.test.ts",
@@ -2748,7 +2749,7 @@ const sourceContracts = [
   },
   {
     file: "server/enterprise/enterpriseTemplateValidation.ts",
-    title: "Template workflows validate publication, versioning, governance, usage, and assignment inputs before state access",
+    title: "Template workflows validate publication, versioning, governance, usage, assignment, and lineage inputs before state access",
     checks: [
       {
         name: "template-domain-validation-boundaries",
@@ -2759,13 +2760,45 @@ const sourceContracts = [
           "validateCreateTemplateVersionInput",
           "validateRollbackTemplateVersionInput",
           "validateTemplateAssignmentPipelineInput",
+          "validateTemplateLineageTemplateId",
           "Enterprise template publication input is invalid",
           "Enterprise template usage input is invalid",
           "Enterprise template governance input is invalid",
           "Enterprise template version creation input is invalid",
           "Enterprise template rollback input is invalid",
           "Enterprise template assignment input is invalid",
+          "Enterprise template lineage input is invalid",
           "lmsIntegrationId requires syncToLms to be true."
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/enterprise/enterpriseTemplateLineage.ts",
+    title: "Template lineage workflow validates template identifiers before state access",
+    checks: [
+      {
+        name: "template-lineage-validation-before-state-access",
+        tokens: [
+          "validateTemplateLineageTemplateId",
+          "const templateId = validateTemplateLineageTemplateId(input.templateId);",
+          "const state = await input.dependencies.loadState();",
+          "(item) => item.id === templateId"
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/enterprise/enterpriseTemplateLineage.test.ts",
+    title: "Template lineage boundary validation has fail-closed unit coverage",
+    checks: [
+      {
+        name: "template-lineage-validation-tests",
+        tokens: [
+          "rejects malformed template lineage ids before state access",
+          "Template lineage must not load state for malformed ids.",
+          "template_unit/../../tenant_escape",
+          "expect(loadState).not.toHaveBeenCalled()"
         ]
       }
     ]

@@ -9,6 +9,7 @@ import type {
 } from "../../src/features/enterprise/types";
 import { EnterpriseRepositoryError } from "./enterpriseErrors";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
+import { validateTemplateLineageTemplateId } from "./enterpriseTemplateValidation";
 
 export interface TemplateLineageActor {
   id: string;
@@ -159,8 +160,9 @@ export async function runTemplateLineageReportWorkflow<
   dependencies: TemplateLineageReportWorkflowDependencies<Actor>;
   templateId: string;
 }): Promise<TemplateLineageReport> {
+  const templateId = validateTemplateLineageTemplateId(input.templateId);
   const state = await input.dependencies.loadState();
-  const template = state.snapshot.templates.find((item) => item.id === input.templateId);
+  const template = state.snapshot.templates.find((item) => item.id === templateId);
 
   if (!template) {
     throw new EnterpriseRepositoryError(404, "Template was not found.");

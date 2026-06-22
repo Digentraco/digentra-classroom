@@ -325,6 +325,35 @@ describe("enterprise template lineage", () => {
     });
   });
 
+  it("rejects malformed template lineage ids before state access", async () => {
+    const loadState = vi.fn(async (): Promise<EnterpriseStateFile> => {
+      throw new Error("Template lineage must not load state for malformed ids.");
+    });
+
+    await expect(
+      runTemplateLineageReportWorkflow({
+        actor: {
+          id: "admin_unit",
+          name: "Admin Unit",
+          tenantId: "tenant_unit",
+          roles: ["school_admin"]
+        },
+        dependencies: {
+          assertTenantScoped: vi.fn(),
+          captureTemplateVersion: vi.fn(),
+          isTemplateVisibleToActor: vi.fn(),
+          loadState,
+          templateVersionId
+        },
+        templateId: "template_unit/../../tenant_escape"
+      })
+    ).rejects.toMatchObject({
+      status: 400
+    });
+
+    expect(loadState).not.toHaveBeenCalled();
+  });
+
   it("rejects invisible template lineage reports", async () => {
     const state: EnterpriseStateFile = {
       auditLog: [],

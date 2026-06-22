@@ -180,3 +180,11 @@ export function validateTemplateAssignmentPipelineInput(
     "Enterprise template assignment input is invalid"
   );
 }
+
+export function validateTemplateLineageTemplateId(value: unknown): string {
+  return parseTemplateInput(
+    templateIdSchema,
+    value,
+    "Enterprise template lineage input is invalid"
+  );
+}
