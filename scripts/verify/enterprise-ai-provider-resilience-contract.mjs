@@ -6,6 +6,7 @@ const rootDir = process.cwd();
 const reportPath = path.join(rootDir, "work", "enterprise-ai-provider-resilience-report.json");
 const aiProviderResilienceBehaviorTestFiles = [
   "server/ai/providers/providerResilience.test.ts",
+  "server/ai/providers/providerRegistry.test.ts",
   "server/ai/providers/googleProvider.test.ts",
   "server/ai/providers/openaiProvider.test.ts",
   "server/ai/providers/falProvider.test.ts",
@@ -108,6 +109,24 @@ const sourceContracts = [
     ]
   },
   {
+    file: "server/ai/providers/providerRegistry.ts",
+    title: "Provider registry keeps modality-specific enterprise defaults",
+    checks: [
+      {
+        name: "provider-registry-fal-media-defaults",
+        tokens: [
+          "AI_DEFAULT_VIDEO_PROVIDER",
+          "AI_DEFAULT_AUDIO_PROVIDER",
+          "AI_DEFAULT_MODEL3D_PROVIDER",
+          "AI_DEFAULT_MEDIA_PROVIDER",
+          "modality === \"video\"",
+          "modality === \"audio\"",
+          "modality === \"model3d\""
+        ]
+      }
+    ]
+  },
+  {
     file: "server/ai/aiJobRepository.ts",
     title: "AI job repository redacts provider raw metadata, failure messages, and fal.ai webhooks before persistence",
     checks: [
@@ -170,6 +189,21 @@ const sourceContracts = [
           "redacts prompts, content, tokens, secrets, and raw provider data recursively",
           "b64_json: \"[redacted]\"",
           "base64Content: \"[redacted]\""
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/ai/providers/providerRegistry.test.ts",
+    title: "Provider registry default routing behavior is unit tested",
+    checks: [
+      {
+        name: "provider-registry-routing-unit-test",
+        tokens: [
+          "routes enterprise defaults to Gemini text, OpenAI images, and fal.ai video/audio/3D media",
+          "getDefaultProvider(\"video\")",
+          "getDefaultProvider(\"audio\")",
+          "getDefaultProvider(\"model3d\")"
         ]
       }
     ]
@@ -294,7 +328,10 @@ const sourceContracts = [
         tokens: [
           "AI_PROVIDER_TIMEOUT_MS",
           "AI_PROVIDER_CIRCUIT_FAILURE_THRESHOLD",
-          "verify:enterprise-ai-provider-resilience"
+          "verify:enterprise-ai-provider-resilience",
+          "AI provider routing is modality-specific",
+          "governed default for video, audio, model3d, and broader media",
+          "model IDs, pricing, parameters, and output formats"
         ]
       }
     ]

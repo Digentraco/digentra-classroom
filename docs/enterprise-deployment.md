@@ -228,6 +228,13 @@ policy exception rows are rejected before promotion.
   `AI_PROVIDER_CIRCUIT_OPEN_MS`.
   Provider raw responses and repository failure messages are redacted before
   they are persisted in AI job metadata.
+- AI provider routing is modality-specific: Google Gemini 3.5 Flash is the
+  default for text, OpenAI GPT Image 2 is the default for image generation, and
+  fal.ai is the governed default for video, audio, model3d, and broader media
+  workloads. Treat fal.ai model IDs, pricing, parameters, and output formats as
+  drift-prone; resolve the exact endpoint through approved model config,
+  provider metadata, cost policy, and safety policy before production use, and
+  never from client-bundled constants.
 - Automatic provider failover must be explicitly configured with
   `AI_PROVIDER_FAILOVER_ENABLED` and `AI_PROVIDER_FAILOVER_MAX_ATTEMPTS`. The
   API only fails over non-explicit provider requests, records redacted attempt

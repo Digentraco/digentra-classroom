@@ -76,12 +76,13 @@ describe("AI provider registry", () => {
     expect(registry.list()).toEqual(["fal", "google", "openai"]);
   });
 
-  it("routes enterprise defaults to Gemini text, OpenAI images, and fal.ai video/3D media", () => {
+  it("routes enterprise defaults to Gemini text, OpenAI images, and fal.ai video/audio/3D media", () => {
     delete process.env.AI_PROVIDER_ORDER;
     delete process.env.AI_DEFAULT_IMAGE_PROVIDER;
     delete process.env.AI_DEFAULT_MEDIA_PROVIDER;
     delete process.env.AI_DEFAULT_MODEL3D_PROVIDER;
     delete process.env.AI_DEFAULT_TEXT_PROVIDER;
+    delete process.env.AI_DEFAULT_AUDIO_PROVIDER;
     delete process.env.AI_DEFAULT_VIDEO_PROVIDER;
 
     const registry = createAiProviderRegistry([adapter("openai"), adapter("fal"), adapter("google")]);
@@ -90,6 +91,7 @@ describe("AI provider registry", () => {
     expect(registry.getDefaultProvider("text").providerKey).toBe("google");
     expect(registry.getDefaultProvider("image").providerKey).toBe("openai");
     expect(registry.getDefaultProvider("video").providerKey).toBe("fal");
+    expect(registry.getDefaultProvider("audio").providerKey).toBe("fal");
     expect(registry.getDefaultProvider("model3d").providerKey).toBe("fal");
   });
 });
