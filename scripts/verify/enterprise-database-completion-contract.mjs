@@ -7259,6 +7259,15 @@ const sourceContracts = [
           "snapshot: sanitizeEnterpriseSnapshotSecrets(await upsertIdentityProviderDirectorySyncJob(",
           "job: sanitizeIdentityProviderDirectorySyncJob(result.job)"
         ]
+      },
+      {
+        name: "identity-access-route-body-param-boundary-validation",
+        tokens: [
+          "routeBodyObject",
+          "...routeBodyObject(request.body)",
+          "jobId: routeParam(request.params.jobId)",
+          "sendRouteError(response, error)"
+        ]
       }
     ]
   },
@@ -7355,6 +7364,15 @@ const sourceContracts = [
           "result: sanitizeSnapshotResult(",
           "await reviewLaunchWorkOrderSla(",
           "await createEnterpriseIncident("
+        ]
+      },
+      {
+        name: "launch-operations-route-body-param-boundary-validation",
+        tokens: [
+          "routeBodyObject",
+          "...routeBodyObject(request.body)",
+          "id: routeParam(request.params.incidentId)",
+          "sendRouteError(response, error)"
         ]
       }
     ]
@@ -7461,6 +7479,9 @@ const sourceContracts = [
           "redactRouteSensitiveText",
           "routeParamPattern",
           "Invalid enterprise route parameter.",
+          "routeBodyObject",
+          "Invalid enterprise request body.",
+          "Object.getPrototypeOf(value)",
           "routeQueryParamControlPattern",
           "Invalid enterprise query parameter.",
           "routeRequiredHeaderPattern",
@@ -7581,6 +7602,9 @@ const sourceContracts = [
           "tenant/other",
           "validates scalar query parameters before route filters reach workflows",
           "pending\\nx-digentra-session-token:raw",
+          "validates request bodies before routes merge body data with path parameters",
+          "Invalid enterprise request body.",
+          "new Map()",
           "validates required enterprise headers before scoped webhook workflows run",
           "tenant_a,tenant_b",
           "validates signed webhook headers before signature verification runs",
@@ -7817,7 +7841,9 @@ const sourceContracts = [
           "Invalid enterprise signed webhook header.",
           "Invalid enterprise webhook timestamp header.",
           "passes the authoritative route snapshot into RBAC mutations",
+          "rejects malformed IdP sync job run bodies before snapshot access",
           "expect(getEnterpriseSnapshot).not.toHaveBeenCalled()",
+          "expect(runIdentityProviderDirectorySyncJob).not.toHaveBeenCalled()",
           "expect(runIdentityProviderDirectoryWebhook).not.toHaveBeenCalled()",
           "expect(payload.snapshot.idpDirectorySyncJobs[0]).not.toHaveProperty(\"webhookSecret\")",
           "expect(payload.auth.ssoEvaluation.normalizedClaims).toEqual({})",
@@ -7868,6 +7894,8 @@ const sourceContracts = [
         name: "launch-operations-route-secret-redaction-tests",
         tokens: [
           "redacts IdP webhook secret material from launch operations result snapshots",
+          "rejects malformed incident update bodies before snapshot access",
+          "Invalid enterprise request body.",
           "expect(payload.result.snapshot.idpDirectorySyncJobs[0]).not.toHaveProperty(\"webhookSecret\")",
           "expect(payload.result.snapshot.idpDirectorySyncJobs[0]).not.toHaveProperty(\"webhookSecretHash\")",
           "expect(JSON.stringify(payload)).not.toContain(\"raw-launch-ops-webhook-secret\")"

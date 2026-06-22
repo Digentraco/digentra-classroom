@@ -9,6 +9,7 @@ import {
   requiredHeader,
   requiredSignedWebhookSignatureHeader,
   requiredSignedWebhookTimestampHeader,
+  routeBodyObject,
   routeParam,
   sendRouteError,
   sendValidationError,
@@ -78,6 +79,18 @@ describe("enterprise route response utilities", () => {
       "x".repeat(241)
     ]) {
       expect(() => queryParam(unsafe)).toThrow("Invalid enterprise query parameter.");
+    }
+  });
+
+  it("validates request bodies before routes merge body data with path parameters", () => {
+    const body = { note: "Ready for review." };
+
+    expect(routeBodyObject(undefined)).toEqual({});
+    expect(routeBodyObject(null)).toEqual({});
+    expect(routeBodyObject(body)).toBe(body);
+
+    for (const unsafe of ["body", 42, true, ["body"], () => undefined, new Date(), new Map()]) {
+      expect(() => routeBodyObject(unsafe)).toThrow("Invalid enterprise request body.");
     }
   });
 

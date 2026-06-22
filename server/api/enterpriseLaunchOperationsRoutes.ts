@@ -1,5 +1,10 @@
 import { Express, Request, Response } from "express";
-import { routeParam, sendRouteError, sendValidationError } from "./enterpriseRouteUtils";
+import {
+  routeBodyObject,
+  routeParam,
+  sendRouteError,
+  sendValidationError
+} from "./enterpriseRouteUtils";
 import {
   createEnterpriseIncidentSchema,
   reviewLaunchWorkOrderSlaSchema,
@@ -149,17 +154,17 @@ export function registerEnterpriseLaunchOperationsRoutes(app: Express) {
   });
   
   app.patch("/api/enterprise/incidents/:incidentId", async (request: Request, response: Response) => {
-    const parsed = updateEnterpriseIncidentSchema.safeParse({
-      ...request.body,
-      id: routeParam(request.params.incidentId)
-    });
-  
-    if (!parsed.success) {
-      sendValidationError(response, parsed.error);
-      return;
-    }
-  
     try {
+      const parsed = updateEnterpriseIncidentSchema.safeParse({
+        ...routeBodyObject(request.body),
+        id: routeParam(request.params.incidentId)
+      });
+
+      if (!parsed.success) {
+        sendValidationError(response, parsed.error);
+        return;
+      }
+
       const snapshot = await getEnterpriseSnapshot();
       const actor = getEnterpriseActorWithPermission(snapshot, request, "implementation.manage");
   

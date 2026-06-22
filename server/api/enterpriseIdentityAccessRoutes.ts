@@ -2,6 +2,7 @@ import { Express, Request, Response } from "express";
 import {
   requiredSignedWebhookSignatureHeader,
   requiredSignedWebhookTimestampHeader,
+  routeBodyObject,
   routeParam,
   sendRouteError,
   sendValidationError
@@ -488,19 +489,19 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
       sendRouteError(response, error);
     }
   });
-  
+
   app.post("/api/enterprise/security/idp-directory-sync/jobs/:jobId/run", async (request: Request, response: Response) => {
-    const parsed = runIdentityProviderDirectorySyncJobSchema.safeParse({
-      ...request.body,
-      jobId: routeParam(request.params.jobId)
-    });
-  
-    if (!parsed.success) {
-      sendValidationError(response, parsed.error);
-      return;
-    }
-  
     try {
+      const parsed = runIdentityProviderDirectorySyncJobSchema.safeParse({
+        ...routeBodyObject(request.body),
+        jobId: routeParam(request.params.jobId)
+      });
+
+      if (!parsed.success) {
+        sendValidationError(response, parsed.error);
+        return;
+      }
+
       const snapshot = await getEnterpriseSnapshot();
       const actor = getEnterpriseActorWithPermission(snapshot, request, "security.manage");
       const result = await runIdentityProviderDirectorySyncJob(

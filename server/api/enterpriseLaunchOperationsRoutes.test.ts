@@ -398,4 +398,27 @@ describe("enterprise launch operations routes", () => {
       snapshot
     );
   });
+
+  it("rejects malformed incident update bodies before snapshot access", async () => {
+    const handler = createRegisteredPatchHandler("/api/enterprise/incidents/:incidentId");
+    const request = createMockRequest("unsafe-body", { incidentId: "incident_unit" });
+    const { json, response, status } = createMockResponse(request);
+
+    await handler(request, response);
+
+    expect(status).toHaveBeenCalledWith(400);
+    expect(json).toHaveBeenCalledWith(
+      expect.objectContaining({
+        success: false,
+        error: "Invalid enterprise request body.",
+        errorInfo: expect.objectContaining({
+          code: "bad_request",
+          message: "Invalid enterprise request body.",
+          status: 400
+        })
+      })
+    );
+    expect(getEnterpriseSnapshot).not.toHaveBeenCalled();
+    expect(updateEnterpriseIncident).not.toHaveBeenCalled();
+  });
 });

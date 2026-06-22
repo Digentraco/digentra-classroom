@@ -3,6 +3,7 @@ import type { Express, Request, Response } from "express";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   getEnterpriseSnapshot,
+  runIdentityProviderDirectorySyncJob,
   runIdentityProviderDirectoryWebhook,
   updateRolePermissions,
   updateUserRoles,
@@ -576,6 +577,32 @@ describe("enterprise identity access routes", () => {
       actor,
       snapshot
     );
+  });
+
+  it("rejects malformed IdP sync job run bodies before snapshot access", async () => {
+    const handlers = registeredHandlers();
+    const request = createMockRequest("unsafe-body", { jobId: "idp_job_unit" });
+    const { json, response, status } = createMockResponse(request);
+
+    await handlers.post("/api/enterprise/security/idp-directory-sync/jobs/:jobId/run")(
+      request,
+      response
+    );
+
+    expect(status).toHaveBeenCalledWith(400);
+    expect(json).toHaveBeenCalledWith(
+      expect.objectContaining({
+        success: false,
+        error: "Invalid enterprise request body.",
+        errorInfo: expect.objectContaining({
+          code: "bad_request",
+          message: "Invalid enterprise request body.",
+          status: 400
+        })
+      })
+    );
+    expect(getEnterpriseSnapshot).not.toHaveBeenCalled();
+    expect(runIdentityProviderDirectorySyncJob).not.toHaveBeenCalled();
   });
 
   it("passes validated IdP signed webhook headers into webhook workflow", async () => {
