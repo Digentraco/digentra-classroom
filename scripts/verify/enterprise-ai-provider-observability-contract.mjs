@@ -107,6 +107,18 @@ const sourceContracts = [
           "rollbackEnterpriseAiModelConfigPolicy",
           "actorExternalKey: actor.id"
         ]
+      },
+      {
+        name: "route-ai-job-payload-boundary",
+        tokens: [
+          "aiJobPayloadSchema",
+          "aiJobPayloadSensitiveFieldPattern",
+          "aiJobPayloadBinaryFieldPattern",
+          "aiJobPayloadInlineDataUrlPattern",
+          "validateAiJobPayloadValue",
+          "input: aiJobPayloadSchema",
+          "metadata: aiJobPayloadSchema.optional()"
+        ]
       }
     ]
   },
@@ -193,6 +205,16 @@ const sourceContracts = [
           "rejects model config cost policies that cannot fit budget storage",
           "req_model_cost_policy_storage",
           "rollbackEnterpriseAiModelConfigPolicy"
+        ]
+      },
+      {
+        name: "ai-job-payload-boundary-route-tests",
+        tokens: [
+          "rejects secret and inline binary AI job payload fields before idempotency claims",
+          "b64_json",
+          "apiKey",
+          "expect(claimEnterpriseIdempotencyKey).not.toHaveBeenCalled()",
+          "expect(submitEnterpriseAiGenerationJob).not.toHaveBeenCalled()"
         ]
       }
     ]

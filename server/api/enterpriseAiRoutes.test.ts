@@ -366,6 +366,48 @@ describe("enterprise AI routes", () => {
     });
   });
 
+  it("rejects secret and inline binary AI job payload fields before idempotency claims", async () => {
+    const handler = createRegisteredPostHandler("/api/enterprise/ai/jobs");
+    const request = createMockRequest({
+      body: {
+        input: {
+          assets: [
+            {
+              b64_json: "data:image/png;base64,raw-inline-image",
+              prompt: "Create a classroom poster."
+            }
+          ],
+          prompt: "Create a classroom poster."
+        },
+        metadata: {
+          nested: {
+            apiKey: "sk-prod-raw-secret"
+          }
+        },
+        modality: "image",
+        modelId: "gpt-image-2",
+        providerKey: "openai"
+      },
+      headers: {
+        "Idempotency-Key": "ai-job:unit:secret-payload"
+      }
+    });
+    const { json, response, status } = createMockResponse(request);
+
+    await handler(request, response);
+
+    expect(status).toHaveBeenCalledWith(400);
+    expect(claimEnterpriseIdempotencyKey).not.toHaveBeenCalled();
+    expect(submitEnterpriseAiGenerationJob).not.toHaveBeenCalled();
+    expect(errorPayloadFrom(json)).toMatchObject({
+      success: false,
+      errorInfo: {
+        code: "validation_error",
+        status: 400
+      }
+    });
+  });
+
   it("passes provider credential rotation metadata into the repository", async () => {
     const rotateFromCredentialId = "00000000-0000-4000-8000-000000000001";
     const rotationDueAt = "2026-09-01T00:00:00.000Z";

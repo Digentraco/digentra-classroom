@@ -71,6 +71,19 @@ const aiCostPolicyStorageKeys = [
 ] as const;
 const aiCostPolicyDecimalStoragePattern = /^[0-9]+([.][0-9]{1,4})?$/;
 const aiCostPolicyMaxCents = 99_999_999.9999;
+const aiJobPayloadMaxDepth = 6;
+const aiJobPayloadMaxEntries = 200;
+const aiJobPayloadSensitiveFieldPattern =
+  /(^|[_-])(api[_-]?key|authorization|bearer|access[_-]?token|refresh[_-]?token|id[_-]?token|client[_-]?secret|private[_-]?key|secret|password|credential|signature|webhook[_-]?secret)([_-]|$)/i;
+const aiJobPayloadBinaryFieldPattern =
+  /(^|[_-])(b64[_-]?json|b64|base64|base64[_-]?content|image[_-]?base64|audio[_-]?base64|video[_-]?base64|model3d[_-]?base64|binary|bytes|byte[_-]?array|raw[_-]?data)([_-]|$)/i;
+const aiJobPayloadInlineDataUrlPattern = /^data:[^;,\s]+;base64,/i;
+
+interface AiJobPayloadValidationState {
+  entries: number;
+  entryLimitReported: boolean;
+  seen: WeakSet<object>;
+}
 
 const aiCostPolicySchema = z
   .record(z.string().trim().min(1).max(120), z.unknown())
@@ -102,6 +115,129 @@ const aiCostPolicySchema = z
     }
   });
 
+function normalizeAiJobPayloadFieldName(key: string): string {
+  return key.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase();
+}
+
+function addAiJobPayloadIssue(
+  context: z.RefinementCtx,
+  path: (string | number)[],
+  message: string
+): void {
+  context.addIssue({
+    code: z.ZodIssueCode.custom,
+    message,
+    path
+  });
+}
+
+function validateAiJobPayloadValue(
+  value: unknown,
+  context: z.RefinementCtx,
+  path: (string | number)[],
+  state: AiJobPayloadValidationState
+): void {
+  if (path.length > aiJobPayloadMaxDepth) {
+    addAiJobPayloadIssue(context, path, `AI job payload cannot exceed depth ${aiJobPayloadMaxDepth}.`);
+    return;
+  }
+
+  if (typeof value === "string") {
+    if (aiJobPayloadInlineDataUrlPattern.test(value.trim())) {
+      addAiJobPayloadIssue(
+        context,
+        path,
+        "AI job payload must reference uploaded media instead of inline base64 data URLs."
+      );
+    }
+
+    return;
+  }
+
+  if (value === null || typeof value !== "object") {
+    return;
+  }
+
+  if (state.seen.has(value)) {
+    addAiJobPayloadIssue(context, path, "AI job payload cannot contain circular references.");
+    return;
+  }
+
+  state.seen.add(value);
+
+  if (Array.isArray(value)) {
+    for (const [index, item] of value.entries()) {
+      state.entries += 1;
+
+      if (state.entries > aiJobPayloadMaxEntries) {
+        if (!state.entryLimitReported) {
+          state.entryLimitReported = true;
+          addAiJobPayloadIssue(
+            context,
+            [...path, index],
+            `AI job payload cannot exceed ${aiJobPayloadMaxEntries} entries.`
+          );
+        }
+
+        return;
+      }
+
+      validateAiJobPayloadValue(item, context, [...path, index], state);
+    }
+
+    return;
+  }
+
+  for (const [key, nestedValue] of Object.entries(value)) {
+    state.entries += 1;
+
+    if (state.entries > aiJobPayloadMaxEntries) {
+      if (!state.entryLimitReported) {
+        state.entryLimitReported = true;
+        addAiJobPayloadIssue(
+          context,
+          [...path, key],
+          `AI job payload cannot exceed ${aiJobPayloadMaxEntries} entries.`
+        );
+      }
+
+      return;
+    }
+
+    const normalizedKey = normalizeAiJobPayloadFieldName(key);
+
+    if (aiJobPayloadSensitiveFieldPattern.test(normalizedKey)) {
+      addAiJobPayloadIssue(
+        context,
+        [...path, key],
+        "AI job payload cannot include credential, token, password, signature, or secret fields."
+      );
+      continue;
+    }
+
+    if (aiJobPayloadBinaryFieldPattern.test(normalizedKey)) {
+      addAiJobPayloadIssue(
+        context,
+        [...path, key],
+        "AI job payload must reference managed media assets instead of inline base64 or binary fields."
+      );
+      continue;
+    }
+
+    validateAiJobPayloadValue(nestedValue, context, [...path, key], state);
+  }
+}
+
+const aiJobPayloadSchema = z
+  .record(z.string().trim().min(1).max(120), z.unknown())
+  .superRefine((payload, context) => {
+    validateAiJobPayloadValue(payload, context, [], {
+      entries: 0,
+      entryLimitReported: false,
+      seen: new WeakSet<object>()
+    });
+  });
+
 function isAiModality(value: string | undefined): value is EnterpriseAiJobModality {
   return Boolean(value && aiModalities.includes(value as EnterpriseAiJobModality));
 }
@@ -118,8 +254,8 @@ const aiJobInputSchema = strictAiRouteObject({
   providerKey: z.enum(aiProviderKeys).optional(),
   modelId: z.string().trim().min(1).max(240),
   modality: z.enum(aiModalities),
-  input: z.record(z.string().trim().min(1).max(120), z.unknown()),
-  metadata: z.record(z.string().trim().min(1).max(120), z.unknown()).optional(),
+  input: aiJobPayloadSchema,
+  metadata: aiJobPayloadSchema.optional(),
   priority: z.enum(["low", "normal"]).optional(),
   startTimeoutSeconds: z.number().int().min(1).max(600).optional(),
   webhookUrl: z.string().trim().url().optional()
