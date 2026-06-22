@@ -223,8 +223,26 @@ context compaction.
 | M140 | Closed | AI job submit input or metadata could carry secret-named or inline binary payload fields into provider and database work | `/api/enterprise/ai/jobs` now validates `input` and `metadata` with a recursive `aiJobPayloadSchema` before snapshot, auth, idempotency, repository, provider, or database work. Secret-named credential/token/password/signature fields, inline base64/binary field names, inline base64 data URLs, excessive nesting, oversized payload entry counts, and circular references fail closed with `validation_error`; valid prompt payloads for Gemini text, OpenAI image, and fal.ai media/3D routes remain accepted. The provider observability verifier now pins both source schema tokens and route behavior coverage. |
 | M141 | Closed | AI provider credential request metadata could persist secret-bearing or forged rotation evidence | Provider credential upsert request `metadata` now uses a strict allow-list that accepts only a bounded change/security ticket id. Secret-named nested fields, inline base64/binary fields, and caller-supplied `credentialRotation` evidence fail closed before auth, repository, or PostgreSQL work, while repository-created rotation lineage remains server-authored inside the credential-rotation transaction. The provider credential rotation verifier now pins both source schema tokens and route behavior coverage. |
 | M142 | Closed | AI model policy payloads could persist nested secrets or inline binary evidence | Enterprise AI model-config upsert and rollback route schemas now validate `capabilities` and `safetyPolicy` with recursive `aiModelPolicyPayloadSchema` before auth, repository, or PostgreSQL work. Nested credential/token/password/signature fields, inline base64/binary field names, inline data URLs, excessive nesting, oversized payload entry counts, and circular references fail closed with `validation_error`, so PostgreSQL top-level secret constraints are backed by route-level recursive semantics. The provider observability verifier now pins both source schema tokens and route behavior coverage. |
+| M143 | Closed | Generated resource model output could override trusted request input and poison client state | `parseGeneratedResource` now strips model-supplied `id`, `createdAt`, `input`, and `governance` before validation, then reattaches server-owned id/timestamp and the trusted request `ResourceInput`. `generatedResourceSchema` now binds `input` to strict `resourceInputSchema`, and the web/mobile resource API validates generated-resource DTOs before they enter local client state. Focused regression coverage proves model-supplied `input.apiKey`, spoofed tenant metadata, forged ids, future timestamps, and model-controlled governance evidence are rejected or ignored; database completion now runs these parser/client tests in the API-boundary behavior gate and requires the files to be present. |
 
 ## Work Log
+
+- 2026-06-22: Closed generated resource input authority boundary gap. Commit
+  `3905e10` treats AI/model generated resource output as untrusted content for
+  authority fields: model-supplied `id`, `createdAt`, `input`, and `governance`
+  are stripped before schema validation, then server-owned id/timestamp and the
+  trusted request `ResourceInput` are attached. `generatedResourceSchema` now
+  requires strict `resourceInputSchema`, so malformed or secret-bearing resource
+  input cannot pass as `z.unknown()`. The web/mobile `resourceApi` now validates
+  generated-resource DTOs before history or generation responses can enter
+  client state. Focused RED coverage first showed model output could override
+  `input` with `apiKey`/spoofed tenant metadata and client history could accept
+  malformed generated-resource input; after the fix parser/client tests passed
+  7/7. `verify:enterprise-database-completion` now pins the source contracts and
+  executes `parseGeneratedResource.test.ts` plus `resourceApi.test.ts` in the
+  API-boundary behavior gate. Verification: focused tests 7/7; `npm run
+  typecheck`, `npm run lint`, `npm run audit`, and `git diff --check` passed
+  through context-mode.
 
 - 2026-06-22: Closed AI model policy payload boundary gap. Commit `2b03aa3`
   applies recursive `aiModelPolicyPayloadSchema` validation to
