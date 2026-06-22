@@ -243,7 +243,9 @@ context compaction.
   `sessionToken`, `webhookSecret`, and raw claims in PostgreSQL query values;
   after the fix `enterprisePostgresOperationalRecords.test.ts` passed 15/15.
   Verification before the docs commit: `npm run typecheck`, `npm run lint`,
-  `npm run audit`, and `git diff --check` passed through context-mode.
+  `npm run audit`, and `git diff --check` passed through context-mode. Follow-up
+  docs commit `ebaf591` recorded the operational-record secret boundary across
+  deployment, PostgreSQL foundation, hardening ledger, and security baseline.
 
 - 2026-06-22: Closed learning/import PostgreSQL JSON secret boundary gap.
   Commit `bce4351` adds `enterprisePersistenceJson` and routes both runtime
