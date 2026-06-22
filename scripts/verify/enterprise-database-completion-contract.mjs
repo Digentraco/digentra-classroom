@@ -2161,6 +2161,7 @@ const sourceContracts = [
         name: "learning-domain-validation-boundaries",
         tokens: [
           "validateCreateAssignmentInput",
+          "validateLearningWorkflowActor",
           "validateUpdateAssignmentDeliveryInput",
           "validateUpsertAssignmentRubricInput",
           "validateCreateStudentSubmissionInput",
@@ -2170,6 +2171,7 @@ const sourceContracts = [
           "validateRetryLmsSyncRunInput",
           "validateHardenEnterpriseLmsReadinessInput",
           "Enterprise assignment creation input is invalid",
+          "Enterprise learning workflow actor is invalid",
           "Enterprise assignment delivery input is invalid",
           "Enterprise assignment rubric input is invalid",
           "Enterprise student submission creation input is invalid",
@@ -2221,6 +2223,8 @@ const sourceContracts = [
         name: "assignment-rubric-validation-before-state-access",
         tokens: [
           "const request = validateUpsertAssignmentRubricInput(input.request);",
+          "const actor = validateAssignmentRubricUpsertActor(input.actor);",
+          "Enterprise assignment rubric actor is invalid",
           "const currentState = usePostgresAuthoritativePersistence",
           "assignmentRubricRequestedStandardIds(request)",
           "input: request"
@@ -2406,9 +2410,12 @@ const sourceContracts = [
         name: "assignment-rubric-validation-tests",
         tokens: [
           "rejects malformed rubric input before state access",
+          "rejects malformed rubric actors before state access or PostgreSQL persistence",
           "persists production assignment rubrics through PostgreSQL authority without file state access",
           "requires PostgreSQL authority before production assignment rubric state access",
           "loadState should not run for invalid rubric input",
+          "loadState should not run for invalid rubric actor",
+          "Enterprise assignment rubric actor is invalid",
           "Production assignment rubric must not load JSON state.",
           "Production assignment rubric must not mutate JSON state.",
           "PostgreSQL-authoritative assignment rubric upsert requires a PostgreSQL-backed base snapshot and persistence dependency.",
@@ -2433,7 +2440,7 @@ const sourceContracts = [
           "const usePostgresAuthoritativePersistence = assertAssignmentRubricPersistenceAuthority({",
           "const currentState = usePostgresAuthoritativePersistence",
           "await input.dependencies.persistAssignmentRubricMutationToPostgres!",
-          "input.dependencies.assertTenantScoped(input.actor, persistedAssignment.tenantId)"
+          "input.dependencies.assertTenantScoped(actor, persistedAssignment.tenantId)"
         ]
       }
     ]

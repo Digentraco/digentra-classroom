@@ -4,6 +4,7 @@ import {
   validateCreateAssignmentInput,
   validateCreateStudentSubmissionInput,
   validateHardenEnterpriseLmsReadinessInput,
+  validateLearningWorkflowActor,
   validateReadStudentAssignmentsInput,
   validateRetryLmsSyncRunInput,
   validateReviewStudentSubmissionInput,
@@ -47,6 +48,52 @@ function generatedResource(overrides: Partial<GeneratedResource> = {}): Generate
 }
 
 describe("enterprise learning validation", () => {
+  it("validates learning workflow actors before domain work", () => {
+    expect(
+      validateLearningWorkflowActor({
+        id: " teacher_unit ",
+        roles: ["teacher"],
+        tenantId: " tenant_unit "
+      })
+    ).toEqual({
+      id: "teacher_unit",
+      roles: ["teacher"],
+      tenantId: "tenant_unit"
+    });
+
+    for (const [attempt, message] of [
+      [
+        () =>
+          validateLearningWorkflowActor({
+            id: "teacher/unit",
+            roles: ["teacher"],
+            tenantId: "tenant_unit"
+          }),
+        "Enterprise learning workflow actor is invalid"
+      ],
+      [
+        () =>
+          validateLearningWorkflowActor({
+            id: "teacher_unit",
+            roles: ["super_admin"],
+            tenantId: "tenant_unit"
+          }),
+        "Enterprise learning workflow actor is invalid"
+      ],
+      [
+        () =>
+          validateLearningWorkflowActor({
+            id: "teacher_unit",
+            roles: ["teacher"],
+            tenantId: "tenant_unit\nspoof"
+          }),
+        "Enterprise learning workflow actor is invalid"
+      ]
+    ] as const) {
+      expect(attempt).toThrow(message);
+    }
+  });
+
   it("accepts canonical assignment creation, delivery, and rubric inputs", () => {
     expect(
       validateCreateAssignmentInput({

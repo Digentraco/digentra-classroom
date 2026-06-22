@@ -2,6 +2,7 @@ import { z } from "zod";
 import type {
   CreateAssignmentInput,
   CreateStudentSubmissionInput,
+  EnterpriseRole,
   HardenEnterpriseLmsReadinessInput,
   RetryLmsSyncRunInput,
   ReviewStudentSubmissionInput,
@@ -42,6 +43,27 @@ const learningResourceTypeSchema = z.enum([
 export interface StudentAssignmentsReadInput {
   studentId: string;
 }
+
+export interface LearningWorkflowActorContext {
+  id: string;
+  roles: EnterpriseRole[];
+  tenantId: string;
+}
+
+const learningRoleSchema = z.enum([
+  "owner",
+  "school_admin",
+  "curriculum_lead",
+  "teacher",
+  "student",
+  "reviewer"
+]);
+
+const learningWorkflowActorBoundarySchema = z.object({
+  id: learningIdSchema,
+  roles: z.array(learningRoleSchema).min(1).max(6),
+  tenantId: learningIdSchema
+}).passthrough();
 
 const createAssignmentBoundarySchema = learningObject({
   title: learningTextSchema.min(1).max(120),
@@ -158,6 +180,17 @@ export function validateCreateAssignmentInput(value: unknown): CreateAssignmentI
     value,
     "Enterprise assignment creation input is invalid"
   ) as CreateAssignmentInput;
+}
+
+export function validateLearningWorkflowActor(
+  value: unknown,
+  errorPrefix = "Enterprise learning workflow actor is invalid"
+): LearningWorkflowActorContext {
+  return parseLearningInput(
+    learningWorkflowActorBoundarySchema,
+    value,
+    errorPrefix
+  );
 }
 
 export function validateUpdateAssignmentDeliveryInput(

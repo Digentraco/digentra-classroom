@@ -11,7 +11,10 @@ import type {
 } from "../../src/features/enterprise/types";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
 import { EnterpriseRepositoryError } from "./enterpriseErrors";
-import { validateUpsertAssignmentRubricInput } from "./enterpriseLearningValidation";
+import {
+  validateLearningWorkflowActor,
+  validateUpsertAssignmentRubricInput
+} from "./enterpriseLearningValidation";
 import {
   isEnterpriseProductionRuntime,
   shouldUsePostgresEnterpriseState
@@ -208,6 +211,22 @@ function assertAssignmentRubricPersistenceAuthority(input: {
   return true;
 }
 
+function validateAssignmentRubricUpsertActor<
+  Actor extends AssignmentRubricUpsertActor
+>(actor: Actor): Actor {
+  const validatedActor = validateLearningWorkflowActor(
+    actor,
+    "Enterprise assignment rubric actor is invalid"
+  );
+
+  return {
+    ...actor,
+    id: validatedActor.id,
+    roles: validatedActor.roles,
+    tenantId: validatedActor.tenantId
+  };
+}
+
 export async function runAssignmentRubricUpsertWorkflow<
   Actor extends AssignmentRubricUpsertActor
 >(input: {
@@ -217,6 +236,7 @@ export async function runAssignmentRubricUpsertWorkflow<
   request: UpsertAssignmentRubricInput;
 }): Promise<EnterpriseSnapshot> {
   const request = validateUpsertAssignmentRubricInput(input.request);
+  const actor = validateAssignmentRubricUpsertActor(input.actor);
   const usePostgresAuthoritativePersistence = assertAssignmentRubricPersistenceAuthority({
     baseSnapshot: input.baseSnapshot,
     persistAssignmentRubricMutationToPostgres:
@@ -234,9 +254,9 @@ export async function runAssignmentRubricUpsertWorkflow<
     throw new EnterpriseRepositoryError(404, "Assignment was not found.");
   }
 
-  input.dependencies.assertTenantScoped(input.actor, assignment.tenantId);
+  input.dependencies.assertTenantScoped(actor, assignment.tenantId);
   assertAssignmentRubricUpsertAllowed({
-    actor: input.actor,
+    actor,
     assignment,
     snapshot: baselineSnapshot
   });
@@ -259,11 +279,11 @@ export async function runAssignmentRubricUpsertWorkflow<
       rubricIdFactory:
         input.dependencies.rubricIdFactory ??
         (() => `rubric_${Date.now()}_${randomUUID().slice(0, 8)}`),
-      tenantId: input.actor.tenantId
+      tenantId: actor.tenantId
     });
     const auditLog = [
       input.dependencies.createAuditLogEntry(
-        input.actor,
+        actor,
         "assignment.rubric.updated",
         "assignment",
         assignment.id,
@@ -287,7 +307,7 @@ export async function runAssignmentRubricUpsertWorkflow<
       throw new EnterpriseRepositoryError(500, "Assignment rubric was not persisted.");
     }
 
-    input.dependencies.assertTenantScoped(input.actor, persistedAssignment.tenantId);
+    input.dependencies.assertTenantScoped(actor, persistedAssignment.tenantId);
 
     return persistedSnapshot;
   }
@@ -309,9 +329,9 @@ export async function runAssignmentRubricUpsertWorkflow<
       throw new EnterpriseRepositoryError(404, "Assignment was not found.");
     }
 
-    input.dependencies.assertTenantScoped(input.actor, liveAssignment.tenantId);
+    input.dependencies.assertTenantScoped(actor, liveAssignment.tenantId);
     assertAssignmentRubricUpsertAllowed({
-      actor: input.actor,
+      actor,
       assignment: liveAssignment,
       snapshot: liveSnapshot
     });
@@ -328,7 +348,7 @@ export async function runAssignmentRubricUpsertWorkflow<
       rubricIdFactory:
         input.dependencies.rubricIdFactory ??
         (() => `rubric_${Date.now()}_${randomUUID().slice(0, 8)}`),
-      tenantId: input.actor.tenantId
+      tenantId: actor.tenantId
     });
     savedRubric = rubric;
 
@@ -336,7 +356,7 @@ export async function runAssignmentRubricUpsertWorkflow<
       assignmentId: liveAssignment.id,
       auditEntries: [
         input.dependencies.createAuditLogEntry(
-          input.actor,
+          actor,
           "assignment.rubric.updated",
           "assignment",
           liveAssignment.id,

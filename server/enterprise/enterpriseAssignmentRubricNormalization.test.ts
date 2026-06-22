@@ -382,6 +382,60 @@ describe("enterprise assignment rubric normalization", () => {
     expect(createAuditLogEntry).not.toHaveBeenCalled();
   });
 
+  it("rejects malformed rubric actors before state access or PostgreSQL persistence", async () => {
+    const malformedActor = {
+      id: "teacher_unit\nspoof",
+      roles: ["teacher" as const],
+      tenantId: "tenant_unit"
+    };
+    const loadState = vi.fn(async () => {
+      throw new Error("loadState should not run for invalid rubric actor");
+    });
+    const updateState = vi.fn(async (mutator: (state: EnterpriseStateFile) => EnterpriseStateFile) =>
+      mutator({
+        auditLog: [],
+        schemaVersion: 1,
+        snapshot: {
+          assignments: [assignment({ tenantId: "tenant_unit" })],
+          classrooms: [{ id: "classroom_unit", teacherId: "teacher_unit" }],
+          curriculumStandards: [{ id: "std_request" }]
+        } as EnterpriseSnapshot,
+        updatedAt: now.toISOString()
+      })
+    );
+    const createAuditLogEntry = vi.fn();
+    const persistAssignmentRubricMutationToPostgres = vi.fn();
+
+    await expect(
+      runAssignmentRubricUpsertWorkflow({
+        actor: malformedActor,
+        dependencies: {
+          assertTenantScoped: vi.fn(),
+          createAuditLogEntry,
+          loadState,
+          now: () => now.toISOString(),
+          persistAssignmentRubricMutationToPostgres,
+          rubricIdFactory: vi.fn(() => "rubric_invalid_actor"),
+          updateState
+        },
+        request: {
+          assignmentId: "assignment_unit",
+          criteria: [],
+          standardIds: ["std_request"],
+          title: "Water Cycle Rubric"
+        }
+      })
+    ).rejects.toMatchObject({
+      message: expect.stringContaining("Enterprise assignment rubric actor is invalid"),
+      status: 400
+    });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
+    expect(persistAssignmentRubricMutationToPostgres).not.toHaveBeenCalled();
+  });
+
   it("uses authoritative base snapshot when file state is stale during rubric writes", async () => {
     const workflowActor = {
       id: "teacher_unit",
