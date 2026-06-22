@@ -237,9 +237,25 @@ context compaction.
 | M154 | Closed | Session policy exception and roster lifecycle payload checks still carried top-level-only secret predicates | `e6c083e` adds migration `103_operational_lifecycle_payload_secret_boundary.sql`, rebuilding `enterprise_session_policy_exception_payload_check` and `enterprise_operational_records_roster_lifecycle_payload_check` with recursive `digentra_jsonb_has_sensitive_key(payload)` while preserving their lifecycle identity/status evidence rules. The live DB verifier now requires the recursive function in both constraint definitions and blocks `nested_policy_exception_secret` plus `roster_import_nested_secret_payload` inside rollback-only PostgreSQL inserts. |
 | M155 | Closed | Snapshot/reference sanitizer could allow secret-bearing strings under safe field names | `9f030f8` adds value-aware redaction inside `sanitizeEnterpriseSensitiveValue` and `sanitizeEnterpriseSnapshotReferencesValue`, so status, message, note, and diagnostic URL fields cannot echo bearer/basic credentials, JWTs, OpenAI-style `sk-` keys, vault refs, URL userinfo, SHA-256 token material, or secret assignments. Focused RED coverage first proved those strings returned unchanged; after the fix `enterpriseSnapshotScope.test.ts` passed 9/9 and database completion pins both the sanitizer source tokens and behavior test. |
 | M156 | Closed | Known provider and supply-chain token patterns could bypass text redaction when not attached to generic secret field names | `0784dc7` adds shared `redactEnterpriseKnownCredentialText` coverage for Google/Gemini API keys, OpenAI/FAL env-key assignments, GitHub `ghp_`/`github_pat_` tokens, and AWS `AKIA`/`ASIA` access-key ids. Backend route diagnostics/logs, snapshot/reference DTOs, frontend/mobile API exceptions, and AI provider raw/error metadata now call the shared helper before their local redaction passes. Focused RED coverage first proved these tokens leaked on all four surfaces; after the fix the focused suite passed 44/44, provider resilience passed, and database completion passed 917/917. |
+| M157 | Closed | AI Operations screen-local text masking could miss known provider and supply-chain tokens | `cd8e8d3` moves AI Operations evidence/outbox/policy/job error text masking to `redactEnterpriseUiSensitiveText`, which reuses the shared known credential redactor before the UI-specific bearer/API-key/database URL masking pass. Google/Gemini keys, `FAL_KEY` assignments, GitHub PATs, AWS access-key ids, bearer tokens, and credentialed database URLs are now regression-tested before AI Operations text can render, and `verify:enterprise-database-completion` requires that UI redaction behavior test in its frontend redaction gate. |
 
 ## Work Log
 
+- 2026-06-22: Closed AI Operations UI text redaction residue. Commit
+  `cd8e8d3` replaces the screen-local AI Operations masking regex with
+  `redactEnterpriseUiSensitiveText`, which delegates to shared known
+  credential redaction before preserving the existing UI bearer/API-key/database
+  URL masks. Focused regression coverage proves Google/Gemini
+  `GEMINI_API_KEY`/`AIza...`, `FAL_KEY`, GitHub PAT, AWS access-key, bearer
+  token, and credentialed database URL values do not survive before rendering.
+  The database completion contract now requires
+  `src/features/enterprise/enterpriseUiSecretRedaction.test.ts` inside
+  `database-completion-frontend-credential-redaction-behavior-tests`.
+  Verification: focused UI/contract tests passed 61/61,
+  `verify:enterprise-ai-ops-evidence-access` passed,
+  `verify:enterprise-database-completion` passed 917/917, and
+  `npx tsc --noEmit --pretty false`, `npm run lint`, `npm run audit`, and
+  `git diff --check` passed.
 - 2026-06-22: Closed H4 known provider/supply-chain credential token redaction
   gap. Commit `0784dc7` adds shared
   `redactEnterpriseKnownCredentialText` and applies it to backend route
