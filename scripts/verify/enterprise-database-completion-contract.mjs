@@ -420,11 +420,14 @@ const sourceContracts = [
           "DB_OWNER_ROLE",
           "DB_RESTORE_ROLE",
           "DB_RUNTIME_ROLE",
+          "DATABASE_PRODUCT_DATABASE_NAME",
           "DATABASE_BACKUP_URL",
           "DATABASE_ROLE_DRILL_URL",
           "loadDatabaseBackupConfig",
           "loadDatabaseMigrationConfig",
           "loadDatabaseRoleDrillConfig",
+          "validateDatabaseProductBoundary",
+          "Digentra Classroom cannot share a logical database with another Digentra product",
           "backup",
           "role_drill",
           "DB role variables must be distinct",
@@ -446,6 +449,7 @@ const sourceContracts = [
           "rejects migration connections that reuse the runtime role",
           "rejects role drill connections that reuse a managed application role",
           "rejects duplicate DB role variables",
+          "rejects a Digentra product database when Classroom requires its own logical database",
           "DB role variables must be distinct"
         ]
       }
@@ -2193,6 +2197,8 @@ const sourceContracts = [
         name: "assignment-creation-validation-before-state-access",
         tokens: [
           "const request = validateCreateAssignmentInput(input.request);",
+          "const actor = validateDirectAssignmentCreationActor(input.actor);",
+          "Enterprise assignment creation actor is invalid",
           "const currentState = usePostgresAuthoritativePersistence",
           "(item) => item.id === request.classroomId",
           "resourceId: request.resource.id"
@@ -2330,9 +2336,12 @@ const sourceContracts = [
         name: "assignment-creation-validation-tests",
         tokens: [
           "rejects malformed assignment creation input before state access",
+          "rejects malformed assignment creation actors before state access or policy work",
           "persists production assignment creation through PostgreSQL authority without file state access",
           "requires PostgreSQL authority before production assignment creation state access",
           "loadState should not run for invalid assignment input",
+          "loadState should not run for invalid assignment creation actor",
+          "Enterprise assignment creation actor is invalid",
           "Production assignment creation must not load JSON state.",
           "Production assignment creation must not mutate JSON state.",
           "PostgreSQL-authoritative assignment creation requires a PostgreSQL-backed base snapshot and persistence dependency.",
@@ -2357,7 +2366,7 @@ const sourceContracts = [
           "const usePostgresAuthoritativePersistence = assertAssignmentCreationPersistenceAuthority({",
           "const currentState = usePostgresAuthoritativePersistence",
           "await input.dependencies.persistAssignmentCreationToPostgres!",
-          "input.dependencies.assertTenantScoped(input.actor, persistedAssignment.tenantId)"
+          "input.dependencies.assertTenantScoped(actor, persistedAssignment.tenantId)"
         ]
       }
     ]

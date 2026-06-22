@@ -1,6 +1,7 @@
 export interface DatabaseRuntimeConfigEnv {
   DATABASE_BACKUP_URL?: string;
   DATABASE_MIGRATION_URL?: string;
+  DATABASE_PRODUCT_DATABASE_NAME?: string;
   DATABASE_RESTORE_URL?: string;
   DATABASE_ROLE_DRILL_URL?: string;
   DATABASE_URL?: string;
@@ -80,6 +81,19 @@ function postgresUrlUsername(databaseUrl: string): string | undefined {
   }
 }
 
+function postgresUrlDatabaseName(databaseUrl: string): string | undefined {
+  try {
+    const parsed = new URL(databaseUrl);
+    return parsed.pathname.replace(/^\/+/, "") || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function isSafePostgresDatabaseName(value: string): boolean {
+  return /^[A-Za-z_][A-Za-z0-9_-]{0,62}$/.test(value);
+}
+
 function configuredRoleNames(env: DatabaseRuntimeConfigEnv): Record<string, string> {
   return Object.fromEntries(
     [
@@ -125,6 +139,39 @@ function connectionUrlLabel(purpose: DatabaseConnectionPurpose): string {
   }
 
   return "DATABASE_URL";
+}
+
+function validateDatabaseProductBoundary(input: {
+  databaseUrl: string;
+  env: DatabaseRuntimeConfigEnv;
+  errors: string[];
+  purpose: DatabaseConnectionPurpose;
+}): void {
+  const expectedDatabaseName = input.env.DATABASE_PRODUCT_DATABASE_NAME?.trim();
+
+  if (!expectedDatabaseName || !input.databaseUrl) {
+    return;
+  }
+
+  if (!isSafePostgresDatabaseName(expectedDatabaseName)) {
+    input.errors.push("DATABASE_PRODUCT_DATABASE_NAME must be a bounded PostgreSQL database name.");
+    return;
+  }
+
+  const actualDatabaseName = postgresUrlDatabaseName(input.databaseUrl);
+
+  if (!actualDatabaseName) {
+    input.errors.push(
+      `${connectionUrlLabel(input.purpose)} must include a PostgreSQL database name for product boundary checks.`
+    );
+    return;
+  }
+
+  if (actualDatabaseName !== expectedDatabaseName) {
+    input.errors.push(
+      `${connectionUrlLabel(input.purpose)} must target ${expectedDatabaseName}; Digentra Classroom cannot share a logical database with another Digentra product.`
+    );
+  }
 }
 
 function validateDatabaseRoleIsolation(input: {
@@ -233,6 +280,12 @@ export function loadDatabaseRuntimeConfig(
   } satisfies DatabaseRuntimeConfig;
 
   validateDatabaseRoleIsolation({
+    databaseUrl: config.databaseUrl,
+    env,
+    errors,
+    purpose
+  });
+  validateDatabaseProductBoundary({
     databaseUrl: config.databaseUrl,
     env,
     errors,

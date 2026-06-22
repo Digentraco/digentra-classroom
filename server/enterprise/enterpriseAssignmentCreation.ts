@@ -12,7 +12,11 @@ import type {
   PolicyDecision
 } from "../../src/features/enterprise/types";
 import { EnterpriseRepositoryError } from "./enterpriseErrors";
-import { validateCreateAssignmentInput } from "./enterpriseLearningValidation";
+import {
+  validateCreateAssignmentInput,
+  validateLearningWorkflowActor,
+  type LearningWorkflowActorContext
+} from "./enterpriseLearningValidation";
 import type { PolicyContext } from "./enterprisePolicyDecision";
 import {
   isEnterpriseProductionRuntime,
@@ -20,9 +24,7 @@ import {
 } from "./enterpriseRuntimeBackend";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
 
-export interface DirectAssignmentCreationActor {
-  tenantId: string;
-}
+export type DirectAssignmentCreationActor = LearningWorkflowActorContext;
 
 export interface DirectAssignmentCreationWorkflowDependencies<
   Actor extends DirectAssignmentCreationActor
@@ -168,6 +170,22 @@ function assertAssignmentCreationPersistenceAuthority(input: {
   return true;
 }
 
+function validateDirectAssignmentCreationActor<Actor extends DirectAssignmentCreationActor>(
+  actor: Actor
+): Actor {
+  const validated = validateLearningWorkflowActor(
+    actor,
+    "Enterprise assignment creation actor is invalid"
+  );
+
+  return {
+    ...actor,
+    id: validated.id,
+    roles: validated.roles,
+    tenantId: validated.tenantId
+  };
+}
+
 export async function runDirectAssignmentCreationWorkflow<
   Actor extends DirectAssignmentCreationActor
 >(input: {
@@ -177,6 +195,7 @@ export async function runDirectAssignmentCreationWorkflow<
   request: CreateAssignmentInput;
 }): Promise<EnterpriseSnapshot> {
   const request = validateCreateAssignmentInput(input.request);
+  const actor = validateDirectAssignmentCreationActor(input.actor);
   const usePostgresAuthoritativePersistence = assertAssignmentCreationPersistenceAuthority({
     baseSnapshot: input.baseSnapshot,
     persistAssignmentCreationToPostgres: input.dependencies.persistAssignmentCreationToPostgres
@@ -193,7 +212,7 @@ export async function runDirectAssignmentCreationWorkflow<
     throw new EnterpriseRepositoryError(404, "Classroom group was not found.");
   }
 
-  input.dependencies.assertTenantScoped(input.actor, classroom.tenantId);
+  input.dependencies.assertTenantScoped(actor, classroom.tenantId);
   const approval = request.approvalId
     ? baselineSnapshot.approvals.find((item) => item.id === request.approvalId)
     : baselineSnapshot.approvals.find(
@@ -205,10 +224,10 @@ export async function runDirectAssignmentCreationWorkflow<
   }
 
   if (approval) {
-    input.dependencies.assertTenantScoped(input.actor, approval.tenantId);
+    input.dependencies.assertTenantScoped(actor, approval.tenantId);
   }
 
-  const decision = await input.dependencies.applyPolicyDecision("assignment.create", input.actor, {
+  const decision = await input.dependencies.applyPolicyDecision("assignment.create", actor, {
     entityType: "classroom",
     entityId: classroom.id,
     organizationUnitId: classroom.organizationUnitId,
@@ -222,7 +241,7 @@ export async function runDirectAssignmentCreationWorkflow<
 
   if (usePostgresAuthoritativePersistence) {
     const { assignment } = buildDirectAssignmentCreationArtifacts({
-      actor: input.actor,
+      actor,
       approval,
       assignmentIdFactory: input.dependencies.assignmentIdFactory,
       classroom,
@@ -236,7 +255,7 @@ export async function runDirectAssignmentCreationWorkflow<
     });
     const auditLog = [
       input.dependencies.createAuditLogEntry(
-        input.actor,
+        actor,
         "assignment.created",
         "assignment",
         assignment.id,
@@ -263,7 +282,7 @@ export async function runDirectAssignmentCreationWorkflow<
       throw new EnterpriseRepositoryError(500, "Assignment creation was not persisted.");
     }
 
-    input.dependencies.assertTenantScoped(input.actor, persistedAssignment.tenantId);
+    input.dependencies.assertTenantScoped(actor, persistedAssignment.tenantId);
 
     return persistedSnapshot;
   }
@@ -287,7 +306,7 @@ export async function runDirectAssignmentCreationWorkflow<
       throw new EnterpriseRepositoryError(404, "Classroom group was not found.");
     }
 
-    input.dependencies.assertTenantScoped(input.actor, latestClassroom.tenantId);
+    input.dependencies.assertTenantScoped(actor, latestClassroom.tenantId);
 
     const latestApproval = request.approvalId
       ? liveSnapshot.approvals.find((item) => item.id === request.approvalId)
@@ -301,11 +320,11 @@ export async function runDirectAssignmentCreationWorkflow<
     }
 
     if (latestApproval) {
-      input.dependencies.assertTenantScoped(input.actor, latestApproval.tenantId);
+      input.dependencies.assertTenantScoped(actor, latestApproval.tenantId);
     }
 
     const { assignment } = buildDirectAssignmentCreationArtifacts({
-      actor: input.actor,
+      actor,
       approval: latestApproval,
       assignmentIdFactory: input.dependencies.assignmentIdFactory,
       classroom: latestClassroom,
@@ -326,7 +345,7 @@ export async function runDirectAssignmentCreationWorkflow<
       ),
       auditLog: [
         input.dependencies.createAuditLogEntry(
-          input.actor,
+          actor,
           "assignment.created",
           "assignment",
           assignment.id,

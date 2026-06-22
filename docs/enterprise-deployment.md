@@ -304,6 +304,10 @@ Production deployments must satisfy `.env.production.example`:
   migration jobs only
 - `DATABASE_BACKUP_URL` supplied by the deployment secret manager for logical
   backup jobs only
+- `DATABASE_PRODUCT_DATABASE_NAME=digentra_classroom`; `DATABASE_URL`,
+  `DATABASE_MIGRATION_URL`, `DATABASE_BACKUP_URL`, and `DATABASE_ROLE_DRILL_URL`
+  must target a logical PostgreSQL database reserved for Digentra Classroom and
+  must not point at Digentra's core product database
 - `DATABASE_BACKUP_ENCRYPTION_KEY` supplied by the deployment secret manager
 - `DATABASE_RESTORE_URL` supplied by the deployment secret manager for restore
   drill jobs only; it should point at a maintenance database, not the primary

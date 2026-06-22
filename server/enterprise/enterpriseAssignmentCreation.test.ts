@@ -64,7 +64,11 @@ describe("enterprise direct assignment creation", () => {
       title: "Water Cycle Practice"
     };
     const artifacts = buildDirectAssignmentCreationArtifacts({
-      actor: { tenantId: enterpriseSnapshot.tenant.id },
+      actor: {
+        id: "teacher_unit",
+        roles: ["teacher"],
+        tenantId: enterpriseSnapshot.tenant.id
+      },
       approval,
       assignmentIdFactory: () => "assign_direct",
       classroom,
@@ -167,7 +171,7 @@ describe("enterprise direct assignment creation", () => {
       dependencies: {
         applyPolicyDecision: async (action, policyActor, context) => {
           expect(action).toBe("assignment.create");
-          expect(policyActor).toBe(actor);
+          expect(policyActor).toMatchObject(actor);
           expect(context).toMatchObject({
             approvalStatus: "approved",
             classroomId: classroom.id,
@@ -181,7 +185,7 @@ describe("enterprise direct assignment creation", () => {
           expect(policyDecision).toBe(decision);
         },
         assertTenantScoped: (scopedActor, tenantId) => {
-          expect(scopedActor).toBe(actor);
+          expect(scopedActor).toMatchObject(actor);
           if (tenantId) {
             expect(tenantId).toBe(actor.tenantId);
           }
@@ -429,6 +433,72 @@ describe("enterprise direct assignment creation", () => {
     expect(loadState).not.toHaveBeenCalled();
     expect(updateState).not.toHaveBeenCalled();
     expect(applyPolicyDecision).not.toHaveBeenCalled();
+  });
+
+  it("rejects malformed assignment creation actors before state access or policy work", async () => {
+    const classroom = enterpriseSnapshot.classrooms[0];
+    const generatedResource = resource();
+    const invalidActor = {
+      id: "teacher_unit\nspoof",
+      roles: ["teacher" as const],
+      tenantId: enterpriseSnapshot.tenant.id
+    };
+    const loadState = vi.fn(async () => {
+      throw new Error("loadState should not run for invalid assignment creation actor");
+    });
+    const updateState = vi.fn(async (mutator: (state: EnterpriseStateFile) => EnterpriseStateFile) =>
+      mutator({
+        auditLog: [],
+        schemaVersion: 1,
+        snapshot: enterpriseSnapshot as EnterpriseSnapshot,
+        updatedAt: "2026-06-15T12:00:00.000Z"
+      })
+    );
+    const applyPolicyDecision = vi.fn(async () => ({ allowed: true } as PolicyDecision));
+    const createAuditLogEntry = vi.fn();
+    const persistAssignmentCreationToPostgres = vi.fn(
+      async ({
+        snapshot
+      }: {
+        auditLog: AuditLogEntry[];
+        snapshot: EnterpriseSnapshot;
+      }): Promise<EnterpriseSnapshot> => snapshot
+    );
+
+    await expect(
+      runDirectAssignmentCreationWorkflow({
+        actor: invalidActor,
+        dependencies: {
+          applyPolicyDecision,
+          assertPolicyAllowed: vi.fn(),
+          assertTenantScoped: vi.fn(),
+          assignmentIdFactory: vi.fn(() => "assign_invalid_actor"),
+          computeAssignmentDeliveryReadiness: vi.fn(),
+          createAuditLogEntry,
+          loadState,
+          persistAssignmentCreationToPostgres,
+          resourceSafetyRiskForPolicy: vi.fn(),
+          resourceSafetyStatusForPolicy: vi.fn(),
+          updateState
+        },
+        request: {
+          classroomId: classroom.id,
+          dueAt: "2026-06-30T00:00:00.000Z",
+          resource: generatedResource,
+          resourceType: "worksheet",
+          title: "Water Cycle Practice"
+        }
+      })
+    ).rejects.toMatchObject({
+      message: expect.stringContaining("Enterprise assignment creation actor is invalid"),
+      status: 400
+    });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(applyPolicyDecision).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
+    expect(persistAssignmentCreationToPostgres).not.toHaveBeenCalled();
   });
 
   it("persists production assignment creation through PostgreSQL authority without file state access", async () => {

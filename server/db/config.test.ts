@@ -14,6 +14,7 @@ function env(overrides: DatabaseRuntimeConfigEnv = {}): NodeJS.ProcessEnv & Data
       "postgres://digentra_backup:secret@db.example:5432/digentra_classroom",
     DATABASE_MIGRATION_URL:
       "postgres://digentra_migrator:secret@db.example:5432/digentra_classroom",
+    DATABASE_PRODUCT_DATABASE_NAME: "digentra_classroom",
     DATABASE_ROLE_DRILL_URL:
       "postgres://digentra_role_drill:secret@db.example:5432/digentra_classroom",
     DB_BACKUP_ROLE: "digentra_backup",
@@ -84,5 +85,17 @@ describe("database runtime configuration role isolation", () => {
         })
       )
     ).toThrow(/DB role variables must be distinct/);
+  });
+
+  it("rejects a Digentra product database when Classroom requires its own logical database", () => {
+    expect(() =>
+      loadDatabaseRuntimeConfig(
+        env({
+          DATABASE_URL: "postgres://digentra_app:secret@db.example:5432/digentra"
+        })
+      )
+    ).toThrow(
+      /DATABASE_URL must target digentra_classroom; Digentra Classroom cannot share a logical database with another Digentra product/
+    );
   });
 });

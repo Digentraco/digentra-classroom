@@ -83,6 +83,7 @@ const requiredDocumentedKeys = [
   "DATABASE_BACKUP_URL",
   "DATABASE_OPERATIONS_EVIDENCE_MAX_AGE_MINUTES",
   "DATABASE_PITR_ENABLED",
+  "DATABASE_PRODUCT_DATABASE_NAME",
   "DATABASE_PITR_RPO_MINUTES",
   "DATABASE_PITR_RTO_MINUTES",
   "DATABASE_RESTORE_URL",
@@ -187,6 +188,7 @@ const productionRequiredKeys = [
   "DATABASE_BACKUP_URL",
   "DATABASE_OPERATIONS_EVIDENCE_MAX_AGE_MINUTES",
   "DATABASE_PITR_ENABLED",
+  "DATABASE_PRODUCT_DATABASE_NAME",
   "DATABASE_PITR_RPO_MINUTES",
   "DATABASE_PITR_RTO_MINUTES",
   "DATABASE_RESTORE_URL",
@@ -433,8 +435,21 @@ function postgresUrlUsername(value) {
   }
 }
 
+function postgresUrlDatabaseName(value) {
+  try {
+    const parsed = new URL(value);
+    return parsed.pathname.replace(/^\/+/, "");
+  } catch {
+    return "";
+  }
+}
+
 function isDatabaseRoleName(value) {
   return /^[a-z_][a-z0-9_]{2,62}$/.test(value.trim());
+}
+
+function isSafePostgresDatabaseName(value) {
+  return /^[A-Za-z_][A-Za-z0-9_-]{0,62}$/.test(value.trim());
 }
 
 function isTenantExternalKey(value) {
@@ -808,6 +823,39 @@ function validateProductionPolicy(results, env, options) {
     {
       key: "DATABASE_ROLE_DRILL_URL",
       placeholderAllowed: options.allowPlaceholders
+    }
+  );
+
+  const productDatabaseName = env.DATABASE_PRODUCT_DATABASE_NAME?.trim() ?? "";
+  const productDatabaseUrlChecks = [
+    ["DATABASE_URL", env.DATABASE_URL ?? ""],
+    ["DATABASE_MIGRATION_URL", env.DATABASE_MIGRATION_URL ?? ""],
+    ["DATABASE_BACKUP_URL", env.DATABASE_BACKUP_URL ?? ""],
+    ["DATABASE_ROLE_DRILL_URL", env.DATABASE_ROLE_DRILL_URL ?? ""]
+  ];
+  const productDatabaseMismatches = productDatabaseUrlChecks
+    .filter(([, value]) => !(options.allowPlaceholders && isPlaceholder(value)))
+    .flatMap(([key, value]) => {
+      const actualDatabaseName = postgresUrlDatabaseName(value);
+      return actualDatabaseName === productDatabaseName
+        ? []
+        : [{ actualDatabaseName, expectedDatabaseName: productDatabaseName, key }];
+    });
+
+  pushResult(
+    results,
+    `${options.sourceName}-classroom-product-database-boundary`,
+    `${options.sourceName} keeps Digentra Classroom on its own logical PostgreSQL database`,
+    isSafePostgresDatabaseName(productDatabaseName) && productDatabaseMismatches.length === 0,
+    {
+      keys: [
+        "DATABASE_PRODUCT_DATABASE_NAME",
+        "DATABASE_URL",
+        "DATABASE_MIGRATION_URL",
+        "DATABASE_BACKUP_URL",
+        "DATABASE_ROLE_DRILL_URL"
+      ],
+      productDatabaseMismatches
     }
   );
   pushResult(
