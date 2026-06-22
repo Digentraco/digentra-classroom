@@ -275,8 +275,29 @@ context compaction.
 | M179 | Closed | Template lineage workflow could load state before validating template identifiers | `a877005` adds `validateTemplateLineageTemplateId()` and calls it before `runTemplateLineageReportWorkflow()` loads enterprise state, so malformed lineage ids fail closed before file/database work. The lineage test throws on `loadState` for unsafe ids and the completion contract now runs `enterpriseTemplateLineage.test.ts` in the critical behavior suite while pinning the validate-before-load source order. Focused lineage/template validation tests passed 8/8, typecheck/lint/audit/diff-check passed, and full `verify:enterprise-database-completion` passed 952/952. |
 | M180 | Closed | Exported IdP directory event queue helpers could bypass boundary validation before state writes | `8bed1b4` adds `validateQueueIdentityProviderDirectoryEventInput()` and re-validates direct sync-job queue requests before `queueIdentityProviderDirectoryEvent()` or `queueIdentityProviderDirectorySyncJobRunEvent()` can call `updateState()`. The new boundary schema validates actor/job/user/trigger/webhook replay fields, enforces actor tenant equals job tenant, and keeps webhook actor metadata passthrough-safe. Direct helper tests prove malformed queue inputs do not reach `updateState()`, tenant assertions, or audit creation, and `verify:enterprise-database-completion` now runs the IdP event lifecycle suite in the critical behavior set. Focused IdP event/identity validation tests passed 27/27, typecheck/lint/audit/diff-check passed, and full completion passed 952/952. |
 | M181 | Closed | Student assignment read-audit PostgreSQL authority was source-wired but not behavior-proven | `7b085c6` adds repository read-model coverage proving `getStudentAssignments()` records `student.assignments.read` audit entries through `mirrorEnterpriseGovernanceStateToPostgres()` when a PostgreSQL authoritative snapshot is provided. The negative test throws on JSON `loadState()` and `updateState()`, verifies the stale JSON read model is not consulted, and pins the behavior in `verify:enterprise-database-completion` by running `enterpriseRepositoryReadModels.test.ts` in the critical behavior suite. Focused read-model tests passed 5/5, typecheck/lint/audit/diff-check passed, and full completion passed 954/954. |
+| M182 | Closed | Signed Classroom session proofs were not bound to a product audience | `ff5932e` adds `ENTERPRISE_SESSION_TOKEN_AUDIENCE` to enterprise session token signing and verification so a valid signed proof from another Digentra product cannot be replayed into Digentra Classroom's API or separate production database boundary. Production now fails closed without the audience, malformed audiences are rejected, `.env` examples and deployment docs require `digentra-classroom-api`, and production/database completion contracts pin the source and behavior tests. Focused auth tests passed 38/38, resource route tests passed 4/4, full unit passed 2258/2258, production config passed 76/76, database completion passed 954/954, security baseline passed 105/105, continuity ledger passed 6/6, and typecheck/lint/audit/diff-check passed. |
 
 ## Work Log
+
+- 2026-06-22: Bound Classroom signed session proofs to a product audience so
+  Digentra and Digentra Classroom can remain separate products with separate
+  production databases without accepting each other's session tokens. Commit
+  `ff5932e` adds `audience` to enterprise session token payloads, validates
+  `ENTERPRISE_SESSION_TOKEN_AUDIENCE`, defaults local development to
+  `digentra-classroom-api`, and fails closed in production when the audience is
+  missing or malformed. The production config gate now requires a valid product
+  audience, `.env` examples and deployment docs document the Classroom value,
+  and the database completion contract pins the session-token audience source
+  and behavior coverage. Verification: focused session/authorization tests
+  passed 38/38, the route safety test passed 4/4 after updating it to prove
+  tenant snapshot propagation into AI safety evaluation, full unit passed
+  2258/2258, `npm run typecheck`, `npm run lint`, `npm run audit`, and `git
+  diff --check` passed, `npm run verify:enterprise-production-config` passed
+  76/76, detached context-mode-backed `npm run
+  verify:enterprise-database-completion` generated a fresh ok report with
+  954/954 passed and failed results 0, `npm run
+  verify:enterprise-security-baseline` passed 105/105, and `npm run
+  verify:enterprise-continuity-ledger` passed 6/6.
 
 - 2026-06-22: Proved student assignment read-audit PostgreSQL authority without
   JSON fallback. Commit `7b085c6` adds repository read-model coverage for
