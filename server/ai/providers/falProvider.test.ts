@@ -125,4 +125,93 @@ describe("fal.ai provider adapter", () => {
       status: "running"
     });
   });
+
+  it("allow-lists fal result data before it can be persisted as job output", async () => {
+    const inlineImageBytes = Buffer.from("raw fal image bytes").toString("base64");
+    const client = {
+      queue: {
+        cancel: vi.fn(),
+        result: vi.fn(async () => ({
+          data: {
+            api_key: "fal-raw-api-key",
+            images: [
+              {
+                b64_json: inlineImageBytes,
+                content_type: "image/png",
+                height: 768,
+                prompt: "student private image prompt",
+                url: "https://assets.example/generated.png",
+                width: 1024
+              }
+            ],
+            input: {
+              prompt: "student private input prompt"
+            },
+            logs: [{ message: "prompt: student private log" }],
+            mediaAssets: [
+              {
+                contentType: "model/gltf-binary",
+                prompt: "student private 3D prompt",
+                url: "https://assets.example/generated.glb"
+              }
+            ],
+            prompt: "student private top-level prompt",
+            secret: "fal-raw-secret",
+            seed: 42,
+            video: {
+              content_type: "video/mp4",
+              prompt: "student private video prompt",
+              url: "https://assets.example/generated.mp4"
+            }
+          },
+          requestId: "fal_req_789"
+        })),
+        status: vi.fn(),
+        submit: vi.fn()
+      }
+    };
+    const adapter = createFalProviderAdapter({ client: client as never });
+
+    const result = await adapter.result("fal-ai/example-media", "fal_req_789");
+    const serialized = JSON.stringify(result);
+
+    expect(result.data).toEqual({
+      images: [
+        {
+          contentType: "image/png",
+          height: 768,
+          url: "https://assets.example/generated.png",
+          width: 1024
+        }
+      ],
+      mediaAssets: [
+        {
+          contentType: "model/gltf-binary",
+          url: "https://assets.example/generated.glb"
+        }
+      ],
+      seed: 42,
+      video: {
+        contentType: "video/mp4",
+        url: "https://assets.example/generated.mp4"
+      }
+    });
+    for (const unsafe of [
+      inlineImageBytes,
+      "fal-raw-api-key",
+      "fal-raw-secret",
+      "student private image prompt",
+      "student private input prompt",
+      "student private log",
+      "student private top-level prompt",
+      "student private video prompt",
+      "student private 3D prompt",
+      "b64_json",
+      "api_key",
+      "logs",
+      "secret"
+    ]) {
+      expect(serialized).not.toContain(unsafe);
+    }
+  });
 });

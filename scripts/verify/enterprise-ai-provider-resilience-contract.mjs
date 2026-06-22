@@ -184,6 +184,7 @@ const sourceContracts = [
       {
         name: "fal-redaction-unit-test",
         tokens: [
+          "allow-lists fal result data before it can be persisted as job output",
           "redacts raw queue response payload before returning provider metadata",
           "redacts fal status logs before returning provider status",
           "webhookUrl: \"[redacted]\"",
