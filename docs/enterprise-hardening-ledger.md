@@ -65,6 +65,19 @@ context compaction.
 | C3 | Partial | JSON to PostgreSQL dual-write is not atomic | PostgreSQL mirror failures write a durable divergence marker, PG read models fail closed while pending, production/Postgres mode now blocks file-backed mutations, production demo-session mint fails closed before JSON state or mirror fallback, and production invitation creation/revocation/acceptance, SSO session creation/blocked-attempt, SSO readiness hardening, IdP directory sync/readiness hardening, IdP directory sync job upsert/run, IdP directory webhook processing, IdP directory event retry, access-review creation/completion/readiness hardening, data-governance readiness hardening, data export request creation, data retention run creation, data subject request creation/status updates, AI-safety readiness hardening, AI generation policy preflight decision/violation persistence, implementation checklist updates, approval status updates, student submission creation/review, assignment rubric upsert, direct assignment creation, assignment delivery updates, approval submission, template assignment creation, template version creation/rollback, template publication, template usage, template governance update, launch readiness hardening, launch approval hardening, LMS sync/retry, LMS readiness hardening, adoption readiness hardening with LMS sync, roster import/sync job upsert/sync job run/import-issue status updates, tenant health review, customer success milestone updates, report export creation, user deprovisioning, workspace mode updates, school branding updates, tenant security policy updates, tenant plan updates, tenant export policy updates, SSO configuration updates, SSO claim mapping upserts/evaluations, organization unit creation/update, RBAC role permission/user role updates, teacher seat invitations, classroom group creation, student account creation, launch operations policy updates, compliance policy rule updates, admin notification status updates, launch SLA review/monitor runs, district launch unit actions, tenant launch activation/sign-off, launch approval/policy violation work-order creation, launch work-order updates, policy violation status updates, parent policy readiness hardening, curriculum standard creation/update, session policy exception approval/review, enterprise incident creation/update, risk remediation plan creation, renewal readiness hardening, and session revocation persistence now write through PostgreSQL authority without JSON mutation; remaining closure is implementing PostgreSQL-authoritative write paths for all live mutations and proving them against live PostgreSQL credentials |
 | C4 | Partial | Garbage/future timestamps can enter learning resource rows | Code and migration hardening added for learning resource timestamps; remaining closure is live PostgreSQL migration/restore verification |
 
+## Status Semantics
+
+- Launch-blocker and high-priority rows stay `Partial` until their full
+  `Required Closure` text is proven end to end, including live production
+  credential, PostgreSQL, Cloudflare, backup/restore, or IdP/JWKS evidence when
+  that row requires it.
+- Medium/operational `Closed` rows record scoped controls that are complete and
+  verified. These reduce the parent C/H risk, but they do not close the parent
+  row until every remaining closure condition for that parent row is also
+  proven.
+- This avoids presenting local unit tests, static contract tokens, or partial
+  hardening as full production readiness.
+
 ## High Priority
 
 | ID | Status | Risk | Required Closure |
@@ -252,9 +265,23 @@ context compaction.
 | M169 | Closed | Auth tenant and actor identity headers could reach authorization lookup before bounded shape validation | `aa28f36` adds `enterpriseIdentityHeader()` and `enterpriseIdentityHeaderPattern` to runtime authorization so `x-digentra-tenant-id` and `x-digentra-user-id` must be bounded enterprise id scalars before request context, actor resolution, session matching, or audit enrichment. Newline/control-character injection, slash traversal, and overlong identity header values now fail closed with deterministic 400 authorization errors instead of falling through to tenant mismatch or unknown-actor lookup paths. Authorization tests and database completion contracts pin malformed tenant and actor header rejection. |
 | M170 | Closed | Auth session id headers could reach session lookup before bounded shape validation | `e9c1bf7` adds `requestSessionId()` to runtime authorization so `x-digentra-session-id` must pass the same bounded enterprise identity header policy before session lookup, signed proof verification, tenant comparison, or actor enrichment. Newline/control-character injection, slash traversal, path traversal, and overlong session id values now fail closed with deterministic 400 authorization errors even when valid bearer/cookie/header session proofs are present. Authorization tests and database completion contracts pin malformed session-id rejection. |
 | M171 | Closed | Auth role override headers could reach feature-flag and role-matching logic before bounded shape validation | `4f94272` adds `requestRoleOverride()` to runtime authorization so `x-digentra-role` must pass the bounded enterprise identity header policy before role-override feature-flag checks, recognized-role matching, privilege-escalation checks, or actor enrichment. Newline/control-character injection, slash traversal, path traversal, and overlong role override values now fail closed with deterministic 400 authorization errors even when role override is disabled. Authorization tests and database completion contracts pin malformed role-header rejection while preserving well-formed unknown-role and privilege-escalation failures. |
+| M172 | Closed | Malformed SSO JWT proof material could be skipped and fall through to another proof source | `446c735` makes `safeJwtProof()` fail closed for overlong or newline/control-character-bearing SSO JWT proof material from `Authorization: Bearer`, `x-digentra-sso-jwt`, or body `idToken` before another proof source can be used. Valid bearer and `x-digentra-sso-jwt` proofs still work, while malformed explicit proof material now returns deterministic malformed-proof authorization errors instead of silently falling back to a valid body/header token. SSO JWT tests and database completion contracts pin both valid header proof support and malformed-proof fallback rejection. |
 
 ## Work Log
 
+- 2026-06-22: Closed C1/H7 SSO JWT proof fallback boundary gap. Commit
+  `446c735` makes `safeJwtProof()` in
+  `server/enterprise/enterpriseSsoJwt.ts` throw a deterministic malformed-proof
+  authorization error for overlong or newline/control-character-bearing SSO JWT
+  proof material from `Authorization: Bearer`, `x-digentra-sso-jwt`, or body
+  `idToken`. Explicit malformed proof material can no longer be skipped in
+  favor of another valid header/body proof source, while valid bearer and
+  `x-digentra-sso-jwt` proof flows remain supported. Verification:
+  `enterpriseSsoJwt.test.ts` passed 7/7,
+  `enterpriseDatabaseCompletionContract.test.ts` passed 60/60,
+  `verify:enterprise-database-completion` passed with `ok=true`, 923/923
+  passed, and 0 failed; `npm run typecheck`, `npm run lint`,
+  `npm run audit`, and `git diff --check` passed.
 - 2026-06-22: Closed C1/H7 auth role-override header boundary gap. Commit
   `4f94272` adds `requestRoleOverride()` in
   `server/enterprise/authorization.ts`, routing `x-digentra-role` through the
