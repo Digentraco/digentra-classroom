@@ -23,6 +23,7 @@ const databaseCompletionBehaviorTestFiles = [
   "server/enterprise/enterpriseReportValidation.test.ts",
   "server/enterprise/enterpriseRepositoryIdentityAccess.test.ts",
   "server/enterprise/enterpriseRepositoryIdpDirectory.test.ts",
+  "server/enterprise/enterpriseRbacMutation.test.ts",
   "server/enterprise/enterpriseRbacValidation.test.ts",
   "server/db/databaseCredentialIsolationEvidenceContract.test.ts",
   "server/enterprise/enterpriseSessionAuthority.test.ts",
@@ -3466,7 +3467,7 @@ const sourceContracts = [
           "function assertRbacPersistenceAuthority",
           "PostgreSQL-authoritative ${input.operation} requires a PostgreSQL-backed base snapshot and persistence dependency.",
           "const usePostgresAuthoritativePersistence = assertRbacPersistenceAuthority({",
-          "const currentState = usePostgresAuthoritativePersistence",
+          "const currentState = input.baseSnapshot || usePostgresAuthoritativePersistence",
           "const request = validateUpdateRolePermissionsInput(input.request);",
           "const permissions = normalizedRolePermissions(request);",
           "const baselineSnapshot = input.baseSnapshot ?? currentState!.snapshot;",
@@ -3508,6 +3509,19 @@ const sourceContracts = [
           "expect(assertTenantScoped).toHaveBeenNthCalledWith(2, workflowActor, \"tenant_escape\")",
           "expect(createAuditLogEntry).not.toHaveBeenCalled()",
           "expect(liveState.auditLog).toEqual([])"
+        ]
+      },
+      {
+        name: "rbac-role-permissions-production-postgres-authority-tests",
+        tokens: [
+          "updates production role permissions through PostgreSQL authority without file state access",
+          "Production RBAC role permission update must not load JSON state.",
+          "Production RBAC role permission update must not update JSON state.",
+          "persistRbacMutationToPostgres",
+          "expect(loadState).not.toHaveBeenCalled()",
+          "expect(updateState).not.toHaveBeenCalled()",
+          "expect(persistRbacMutationToPostgres).toHaveBeenCalledTimes(1)",
+          "expect(stateRef.state.snapshot.rolePermissions).toEqual([])"
         ]
       }
     ]

@@ -153,7 +153,7 @@ export async function runUserRolesUpdateWorkflow<Actor extends RbacMutationActor
     operation: "user role update",
     persistRbacMutationToPostgres: input.dependencies.persistRbacMutationToPostgres
   });
-  const currentState = usePostgresAuthoritativePersistence
+  const currentState = input.baseSnapshot || usePostgresAuthoritativePersistence
     ? undefined
     : await input.dependencies.loadState();
   const baselineSnapshot = input.baseSnapshot ?? currentState!.snapshot;
@@ -308,8 +308,10 @@ export async function runRolePermissionsUpdateWorkflow<
     operation: "role permission update",
     persistRbacMutationToPostgres: input.dependencies.persistRbacMutationToPostgres
   });
-  const baselineSnapshot = input.baseSnapshot ??
-    (await input.dependencies.loadState()).snapshot;
+  const currentState = input.baseSnapshot || usePostgresAuthoritativePersistence
+    ? undefined
+    : await input.dependencies.loadState();
+  const baselineSnapshot = input.baseSnapshot ?? currentState!.snapshot;
   input.dependencies.assertTenantScoped(input.actor, baselineSnapshot.tenant.id);
 
   if (usePostgresAuthoritativePersistence) {

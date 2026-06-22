@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
   AuditLogEntry,
   EnterprisePermission,
@@ -131,6 +131,10 @@ function dependencies(
 }
 
 describe("enterprise RBAC mutation", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   it("updates role permissions with deduplicated audit evidence", async () => {
     const stateRef = { state: stateFile() };
     const workflowActor = actor();
@@ -192,6 +196,70 @@ describe("enterprise RBAC mutation", () => {
       permissions: ["security.manage"]
     });
     expect(stateRef.state.snapshot.rolePermissions.find((item) => item.role === "owner")).toBeDefined();
+  });
+
+  it("updates production role permissions through PostgreSQL authority without file state access", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+
+    const stateRef = {
+      state: stateFile({
+        rolePermissions: []
+      })
+    };
+    const baseSnapshot = stateFile().snapshot;
+    const workflowActor = actor();
+    const loadState = vi.fn(async () => {
+      throw new Error("Production RBAC role permission update must not load JSON state.");
+    });
+    const updateState = vi.fn(async () => {
+      throw new Error("Production RBAC role permission update must not update JSON state.");
+    });
+    const persistRbacMutationToPostgres = vi.fn(async ({
+      snapshot
+    }: {
+      auditLog: AuditLogEntry[];
+      snapshot: EnterpriseSnapshot;
+    }) => snapshot);
+    const deps = dependencies(stateRef, {
+      loadState,
+      persistRbacMutationToPostgres,
+      updateState
+    });
+
+    const result = await runRolePermissionsUpdateWorkflow({
+      actor: workflowActor,
+      baseSnapshot,
+      dependencies: deps,
+      request: {
+        role: "school_admin",
+        permissions: ["security.manage"]
+      }
+    });
+
+    expect(loadState).not.toHaveBeenCalled();
+    expect(updateState).not.toHaveBeenCalled();
+    expect(persistRbacMutationToPostgres).toHaveBeenCalledTimes(1);
+    expect(persistRbacMutationToPostgres).toHaveBeenCalledWith({
+      auditLog: [
+        expect.objectContaining({
+          action: "rbac.role_permissions.updated",
+          entityId: "school_admin"
+        })
+      ],
+      snapshot: expect.objectContaining({
+        rolePermissions: expect.arrayContaining([
+          expect.objectContaining({
+            permissions: ["security.manage"],
+            role: "school_admin"
+          })
+        ])
+      })
+    });
+    expect(result.rolePermissions.find((item) => item.role === "school_admin")).toMatchObject({
+      permissions: ["security.manage"]
+    });
+    expect(stateRef.state.snapshot.rolePermissions).toEqual([]);
   });
 
   it("keeps owner permissions locked", async () => {
