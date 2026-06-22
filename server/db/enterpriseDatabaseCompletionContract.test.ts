@@ -549,6 +549,18 @@ describe("enterprise database completion contract", () => {
     expect(source).toContain("\"src/features/enterprise/enterpriseApiAiJobs.test.ts\"");
   });
 
+  it("requires database completion to execute frontend and AI Operations UI redaction tests", () => {
+    const source = readFileSync(
+      new URL("../../scripts/verify/enterprise-database-completion-contract.mjs", import.meta.url),
+      "utf8"
+    );
+
+    expect(source).toContain("frontendCredentialRedactionBehaviorTestFiles");
+    expect(source).toContain("\"src/features/enterprise/enterpriseApiAiJobs.test.ts\"");
+    expect(source).toContain("\"src/features/enterprise/enterpriseUiSecretRedaction.test.ts\"");
+    expect(source).toContain("\"database-completion-frontend-credential-redaction-behavior-tests\"");
+  });
+
   it("runs integration allowlist verification as executable completion evidence", () => {
     const source = readFileSync(
       new URL("../../scripts/verify/enterprise-database-completion-contract.mjs", import.meta.url),

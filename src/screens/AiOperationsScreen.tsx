@@ -36,6 +36,7 @@ import {
   quarantineEnterpriseAiMediaAsset,
   retryEnterpriseAiOutboxEvent
 } from "@/features/enterprise/enterpriseApiAiJobs";
+import { redactEnterpriseUiSensitiveText } from "@/features/enterprise/enterpriseUiSecretRedaction";
 import type {
   EnterpriseAiBudgetSummary,
   EnterpriseAiJob,
@@ -175,18 +176,6 @@ function evidenceProfileLabel(profile: EnterpriseAiOperationsEvidenceExportProfi
 
 function evidenceStatusLabel(status: EvidenceStatusFilter) {
   return status === "all" ? "All" : status;
-}
-
-function redactSensitiveText(value?: string) {
-  if (!value) {
-    return "";
-  }
-
-  return value
-    .replace(/\bsk-(?:proj-)?[A-Za-z0-9_-]{10,}\b/g, "[redacted-api-key]")
-    .replace(/\bBearer\s+[A-Za-z0-9._-]{10,}/gi, "Bearer [redacted-token]")
-    .replace(/\b(?:postgres(?:ql)?|mysql|mongodb):\/\/[^\s]+/gi, "[redacted-database-url]")
-    .replace(/\b(api[_-]?key|token|secret|password)=([^\s&]+)/gi, "$1=[redacted]");
 }
 
 function redactSecretReference(value?: string) {
@@ -646,7 +635,7 @@ export function AiOperationsScreen() {
               {evidenceState.exportBundle.checklist.slice(0, 4).map((item) => (
                 <View key={item} style={styles.checklistItem}>
                   <ClipboardCheck size={15} color={colors.success} />
-                  <Text style={styles.checklistText}>{redactSensitiveText(item)}</Text>
+                  <Text style={styles.checklistText}>{redactEnterpriseUiSensitiveText(item)}</Text>
                 </View>
               ))}
             </View>
@@ -663,7 +652,7 @@ export function AiOperationsScreen() {
               <View key={evidence.id} accessibilityRole="summary" style={styles.rowCard}>
                 <View style={styles.rowTop}>
                   <View style={styles.rowCopy}>
-                    <Text style={styles.rowTitle}>{redactSensitiveText(evidence.title)}</Text>
+                    <Text style={styles.rowTitle}>{redactEnterpriseUiSensitiveText(evidence.title)}</Text>
                     <Text style={styles.rowMeta}>
                       {evidenceCategoryLabel(evidence.category)} · {evidence.releaseGate} · {shortId(evidence.id)}
                     </Text>
@@ -679,12 +668,12 @@ export function AiOperationsScreen() {
                 </View>
                 {evidence.recommendations[0] ? (
                   <Text numberOfLines={2} style={styles.rowMeta}>
-                    {redactSensitiveText(evidence.recommendations[0])}
+                    {redactEnterpriseUiSensitiveText(evidence.recommendations[0])}
                   </Text>
                 ) : null}
                 {evidence.checks.failed.length ? (
                   <Text numberOfLines={2} style={styles.errorInline}>
-                    {redactSensitiveText(evidence.checks.failed.join(", "))}
+                    {redactEnterpriseUiSensitiveText(evidence.checks.failed.join(", "))}
                   </Text>
                 ) : null}
               </View>
@@ -719,7 +708,7 @@ export function AiOperationsScreen() {
                   <Text style={styles.rowMeta}>Available {formatDate(event.availableAt)}</Text>
                   {event.lastError ? (
                     <Text numberOfLines={2} style={styles.errorInline}>
-                      {redactSensitiveText(event.lastError)}
+                      {redactEnterpriseUiSensitiveText(event.lastError)}
                     </Text>
                   ) : null}
                 </View>
@@ -763,7 +752,7 @@ export function AiOperationsScreen() {
                 </View>
                 {decision.reasons[0] ? (
                   <Text numberOfLines={2} style={styles.rowMeta}>
-                    {redactSensitiveText(decision.reasons[0])}
+                    {redactEnterpriseUiSensitiveText(decision.reasons[0])}
                   </Text>
                 ) : null}
               </View>
@@ -796,7 +785,7 @@ export function AiOperationsScreen() {
                 </View>
                 {job.errorMessage ? (
                   <Text numberOfLines={2} style={styles.errorInline}>
-                    {redactSensitiveText(job.errorMessage)}
+                    {redactEnterpriseUiSensitiveText(job.errorMessage)}
                   </Text>
                 ) : null}
               </View>

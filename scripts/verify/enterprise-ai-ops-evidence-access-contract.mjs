@@ -99,7 +99,7 @@ const sourceContracts = [
           "Release gate",
           "Export profile",
           "No archived AI evidence matches these export filters",
-          "redactSensitiveText",
+          "redactEnterpriseUiSensitiveText",
           "redactSecretReference",
           "accessibilityLiveRegion"
         ]

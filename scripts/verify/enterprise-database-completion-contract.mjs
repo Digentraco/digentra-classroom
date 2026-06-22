@@ -60,7 +60,8 @@ const apiBoundaryBehaviorTestFiles = [
   "server/api/readinessResponse.test.ts"
 ];
 const frontendCredentialRedactionBehaviorTestFiles = [
-  "src/features/enterprise/enterpriseApiAiJobs.test.ts"
+  "src/features/enterprise/enterpriseApiAiJobs.test.ts",
+  "src/features/enterprise/enterpriseUiSecretRedaction.test.ts"
 ];
 const frontendIdpWebhookSecretRedactionBehaviorTestFiles = [
   "src/features/enterprise/enterpriseLocalIdpDirectorySyncJobUpsert.test.ts",
@@ -9319,7 +9320,7 @@ async function main() {
   pushResult(
     results,
     "database-completion-frontend-credential-redaction-behavior-tests",
-    "Database completion contract executes frontend and mobile AI credential response redaction behavior tests",
+    "Database completion contract executes frontend and mobile AI credential response and AI Operations UI redaction behavior tests",
     frontendCredentialRedactionBehaviorTestRun.exitCode === 0 &&
       !frontendCredentialRedactionBehaviorTestRun.signal &&
       !frontendCredentialRedactionBehaviorTestRun.error &&
