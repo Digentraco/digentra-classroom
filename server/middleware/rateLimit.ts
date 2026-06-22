@@ -7,6 +7,7 @@ interface RateLimitBucket {
 }
 
 const buckets = new Map<string, RateLimitBucket>();
+const rateLimitRequestIdPattern = /^[a-zA-Z0-9._:-]{1,120}$/;
 
 function normalizeNetworkAddress(value: string | undefined): string {
   const trimmed = value?.trim().toLowerCase();
@@ -25,6 +26,16 @@ function resolveClientKey(request: Request): string {
     : "enterprise";
 
   return `network:${networkPeer}:${apiScope}`;
+}
+
+function sanitizedRateLimitRequestId(value: unknown): string | undefined {
+  if (typeof value !== "string") {
+    return undefined;
+  }
+
+  const trimmed = value.trim();
+
+  return rateLimitRequestIdPattern.test(trimmed) ? trimmed : undefined;
 }
 
 function pruneExpiredBuckets(now: number): void {
@@ -75,9 +86,9 @@ export function createRateLimitMiddleware(config: RuntimeConfig) {
 
     if (bucket.count > config.rateLimitMax) {
       const requestId =
-        typeof response.locals.requestId === "string"
-          ? response.locals.requestId
-          : request.header("x-digentra-request-id")?.trim() || `api_${Date.now()}`;
+        sanitizedRateLimitRequestId(response.locals.requestId) ??
+        sanitizedRateLimitRequestId(request.header("x-digentra-request-id")) ??
+        `api_${Date.now()}`;
       const message = "Rate limit exceeded. Please wait before retrying.";
 
       response.setHeader("x-digentra-request-id", requestId);

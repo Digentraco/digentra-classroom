@@ -126,6 +126,34 @@ describe("rate limit middleware", () => {
     expect(third.response.headers.get("x-digentra-request-id")).toBe("req_rate_limit_spoof");
   });
 
+  it("does not echo unsafe client request ids in rate-limit responses", () => {
+    runMiddleware(createMockRequest());
+    runMiddleware(createMockRequest());
+
+    const result = runMiddleware(
+      createMockRequest({
+        headers: {
+          "x-digentra-request-id": "req_bad raw-request-id-secret"
+        }
+      })
+    );
+    const payload = result.response.body as {
+      errorInfo: { requestId: string };
+      requestId: string;
+    };
+    const serializedPayload = JSON.stringify(payload);
+
+    expect(result.next).not.toHaveBeenCalled();
+    expect(result.response.status).toHaveBeenCalledWith(429);
+    expect(payload.requestId).toMatch(/^api_/);
+    expect(payload.errorInfo.requestId).toBe(payload.requestId);
+    expect(result.response.headers.get("x-digentra-request-id")).toBe(payload.requestId);
+    expect(serializedPayload).not.toContain("raw-request-id-secret");
+    expect(result.response.headers.get("x-digentra-request-id")).not.toContain(
+      "raw-request-id-secret"
+    );
+  });
+
   it("normalizes IPv4-mapped peer addresses into the same bucket", () => {
     const first = runMiddleware(
       createMockRequest({

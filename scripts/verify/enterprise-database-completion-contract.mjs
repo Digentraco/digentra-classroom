@@ -7313,6 +7313,25 @@ const sourceContracts = [
     ]
   },
   {
+    file: "server/middleware/rateLimit.ts",
+    title: "Rate-limit responses sanitize client supplied request ids",
+    checks: [
+      {
+        name: "rate-limit-request-id-redaction",
+        tokens: [
+          "rateLimitRequestIdPattern",
+          "sanitizedRateLimitRequestId",
+          "sanitizedRateLimitRequestId(response.locals.requestId)",
+          "sanitizedRateLimitRequestId(request.header(\"x-digentra-request-id\"))",
+          "`api_${Date.now()}`"
+        ],
+        forbiddenTokens: [
+          "request.header(\"x-digentra-request-id\")?.trim() || `api_${Date.now()}`"
+        ]
+      }
+    ]
+  },
+  {
     file: "server/enterprise/enterpriseSnapshotScope.test.ts",
     title: "Enterprise snapshot sanitizer has fail-closed secret regression coverage",
     checks: [
@@ -7440,6 +7459,23 @@ const sourceContracts = [
           "upsertEnterpriseAiProviderCredential(",
           "): Promise<EnterpriseAiProviderCredentialResponse>",
           "parseEnterpriseResponse<unknown>(response, \"providerCredential\")"
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/middleware/rateLimit.test.ts",
+    title: "Rate-limit middleware proves unsafe request ids do not leave 429 responses",
+    checks: [
+      {
+        name: "rate-limit-request-id-redaction-tests",
+        tokens: [
+          "does not echo unsafe client request ids in rate-limit responses",
+          "raw-request-id-secret",
+          "expect(payload.requestId).toMatch(/^api_/)",
+          "expect(payload.errorInfo.requestId).toBe(payload.requestId)",
+          "expect(result.response.headers.get(\"x-digentra-request-id\")).toBe(payload.requestId)",
+          "expect(serializedPayload).not.toContain(\"raw-request-id-secret\")"
         ]
       }
     ]
