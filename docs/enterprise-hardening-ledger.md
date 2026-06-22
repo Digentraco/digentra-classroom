@@ -231,9 +231,23 @@ context compaction.
 | M148 | Closed | AI provider credential metadata could bypass route validation and persist nested secrets through repository or worker paths | `b0a8f56` now serializes provider credential metadata through `enterpriseJsonStringForPostgres` at the repository persistence boundary and migration `097_ai_provider_credential_metadata_secret_constraint_name.sql` validates `enterprise_ai_provider_credentials_metadata_no_secrets` in PostgreSQL. Focused repository regression coverage proves nested `apiKey`, `clientSecret`, `sessionToken`, `webhookSecret`, and raw claims are stripped before SQL values are built; the live DB verifier blocks secret-bearing provider credential metadata rows in rollback-only PostgreSQL inserts. |
 | M149 | Closed | Webhook replay ledgers could persist secret-bearing JSON if repository sanitizers were bypassed | `84ea953` now serializes webhook event headers, payloads, and job `providerWebhook` metadata through `enterpriseJsonStringForPostgres` at the repository persistence boundary, and migration `098_webhook_event_json_secret_boundary.sql` validates `enterprise_webhook_events_secret_boundary_check`. Focused RED coverage proves raw `authorization`, `clientSecret`, `apiKey`, `sessionToken`, and raw claims are removed before SQL values are built; the live DB verifier blocks secret-bearing webhook header/payload rows in rollback-only PostgreSQL inserts. |
 | M150 | Closed | Event replay ledgers could persist secret-bearing JSON through outbox payloads or idempotency replay responses | `9da94c1` now serializes AI outbox event payloads and API idempotency cached response bodies through `enterpriseJsonStringForPostgres` at their repository persistence boundaries, and migration `099_event_replay_json_secret_boundary.sql` validates `enterprise_outbox_events_payload_secret_boundary_check` plus `enterprise_api_idempotency_keys_response_secret_boundary_check`. Focused RED coverage first proved raw `apiKey`, `authorization`, `clientSecret`, `sessionToken`, and raw claims could reach SQL values; the live DB verifier now blocks secret-bearing outbox payload and idempotency response JSON in rollback-only PostgreSQL inserts. |
+| M151 | Closed | Policy decision ledgers could persist secret-bearing reasons or context JSON if repository sanitizers were bypassed | `fbd703c` now pins governance mirror policy decision persistence through `enterpriseJsonStringForPostgres`, and migration `100_policy_decision_json_secret_boundary.sql` validates `enterprise_policy_decisions_secret_boundary_check` across `reasons` and `context`. Focused coverage proves raw `apiKey`, `id_token`, `sessionToken`, and `clientSecret` are removed before SQL values are built; the live DB verifier blocks `reasons_secret_key` and `context_raw_claims` policy decision rows in rollback-only PostgreSQL inserts. |
 
 ## Work Log
 
+- 2026-06-22: Closed policy decision JSON secret-boundary gap for authorization
+  decision ledgers. Commit `fbd703c` adds migration
+  `100_policy_decision_json_secret_boundary.sql` and validates
+  `enterprise_policy_decisions_secret_boundary_check` over policy decision
+  `reasons` and `context`, while the governance mirror regression proves raw
+  `apiKey`, `id_token`, `sessionToken`, and `clientSecret` values are stripped
+  before PostgreSQL values are built. Verification: focused governance/database
+  tests passed 6/6; `npm run db:verify` passed 39 required checks with migration
+  100 as latest; local live PostgreSQL `db:verify:live` passed 77/77 and blocked
+  `reasons_secret_key` plus `context_raw_claims`; context-mode launched
+  `verify:enterprise-database-completion`, which completed at 912/912 with
+  latest migration 100; `npm run lint`, `npm run audit`, and `git diff --check`
+  passed.
 - 2026-06-22: Closed event replay JSON secret-boundary gap for outbox payload and API idempotency replay responses. Commit `9da94c1`
 - 2026-06-22: Closed webhook event JSON secret-boundary gap. Commit `84ea953`
   hardens the fal.ai webhook replay ledger so `insertWebhookEvent`, replay reset
