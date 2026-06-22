@@ -212,8 +212,25 @@ context compaction.
 | M129 | Closed | 3D model generation could remain an implicit multimodal/media fallback instead of a governed fal.ai route | Added explicit `model3d` modality support across provider registry, fal.ai adapter capabilities, API validation, web/mobile shared types, credential sanitization, media asset extraction, production env contracts, and Postgres modality constraints. `AI_DEFAULT_MODEL3D_PROVIDER=fal` is now documented and verified, migration `091_ai_model3d_modality.sql` updates AI model/budget modality checks, and database completion now treats that migration as latest. |
 | M130 | Closed | fal.ai queue result data could persist prompt, secret, log, or inline payload fields as AI job output | `falProvider.result()` now converts provider result payloads into an allow-listed media metadata shape before `completeAiGenerationJob` can persist it: safe asset URLs/storage keys, MIME/type dimensions, byte/checksum metadata, and seed are preserved while prompt/input/log/secret/API-key/base64 fields are dropped. The provider resilience gate now requires the fal result allow-list regression test. |
 | M131 | Closed | fal.ai signed webhooks could bypass adapter redaction and persist raw provider payloads | `processFalAiWebhook()` now stores sanitized webhook headers/payloads, sanitized job output, redacted `providerWebhook` job metadata, and sanitized media asset metadata before PostgreSQL persistence. The shared fal.ai sanitizer removes prompt/input/log/secret/API-key/base64 fields plus URL credentials/query strings/fragments, and the media webhook smoke now checks real DB rows for this invariant when Postgres is available. |
+| M132 | Closed | AI job repository raw provider metadata could trust upstream adapter redaction | `markAiGenerationJobSubmitted()`, `completeAiGenerationJob()`, and `markAiGenerationJobFailed()` now sanitize raw provider submission/result/failure metadata at the repository persistence boundary. The shared provider redactor also treats `b64_json`, camelCase base64 fields, and binary payload keys as redacted material so inline image/media bytes cannot survive in provider raw metadata if an adapter or executor misses them. |
 
 ## Work Log
+
+- 2026-06-22: Closed generic provider raw metadata persistence leakage. Commit
+  `b5b21b9` adds repository-level raw persistence sanitizers and wires them into
+  AI job submission, completion, and failure writes before PostgreSQL metadata
+  is updated. The provider redactor now handles `b64_json`, camelCase
+  `base64Content`, and binary payload keys in addition to existing prompt,
+  input, log, secret, token, credential, and data keys. Focused RED coverage
+  first failed because `b64_json` survived provider raw redaction and the
+  repository helper did not exist; then
+  `npx vitest run server/ai/providers/providerResilience.test.ts
+  server/ai/aiJobRepository.test.ts --reporter=dot` passed 7/7.
+  `npm run verify:enterprise-ai-provider-resilience` passed with
+  `repository-provider-raw-persistence-redaction`; `npm run typecheck`,
+  `npm run lint`, `npm run audit`, `git diff --check`, and full
+  `npm run verify:enterprise-database-completion` passed 890/890 with no
+  lingering server/vitest processes.
 
 - 2026-06-22: Closed fal.ai webhook persistence leakage. Commit `7f0ba1f`
   moves fal.ai result allow-listing into a shared sanitizer and applies it at

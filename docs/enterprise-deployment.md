@@ -477,8 +477,9 @@ Production deployments must satisfy `.env.production.example`:
   deployment runbook.
 - `npm run verify:enterprise-ai-provider-resilience` checks Google Gemini,
   OpenAI, and fal.ai timeout behavior, circuit-breaker policy, raw provider
-  response redaction, fal.ai webhook persistence redaction, repository error
-  redaction, production env contract, and this deployment runbook.
+  response redaction, fal.ai webhook persistence redaction, repository raw
+  metadata redaction, repository error redaction, production env contract, and
+  this deployment runbook.
 - `npm run verify:enterprise-ai-provider-observability` checks provider SLA
   observability, cost anomaly alerts, model policy rollback controls, shared
   web/mobile API contracts, production readiness wiring, and this deployment
