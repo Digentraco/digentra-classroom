@@ -209,8 +209,26 @@ context compaction.
 | M126 | Closed | Live response redaction evidence approval could be a weak string-only sign-off | `verify:enterprise-live-response-redaction:env` now fails closed unless production redaction evidence has a `CHG-` review ticket, fresh `reviewedAt`, at least two reviewers, and explicit self-review prevention. The API boundary behavior suite in database completion already runs the live response redaction contract, so H4 production redaction evidence cannot regress to one-person or stale sign-off metadata. |
 | M127 | Closed | Enterprise AI provider defaults could drift from product/provider decisions | Text generation now defaults to Google Gemini `gemini-3.5-flash`, image generation defaults to OpenAI `gpt-image-2`, and fal.ai owns the initial video/audio media route. `verify:enterprise-ai-provider-resilience`, `verify:enterprise-production-config`, API boundary tests, resource-generation tests, and migration `090_ai_provider_google_and_openai_image_defaults.sql` pin the provider/model defaults so AI routing cannot silently fall back to stale OpenAI-text/fal-image behavior. |
 | M128 | Closed | OpenAI image generation could persist inline base64 payloads in job output metadata | The OpenAI image adapter now converts `b64_json` responses into redacted `inlineImage` metadata with a SHA-256 over decoded bytes and a `storageRequired` marker, preserving URLs and revised prompts without storing raw image bytes in the AI job output. `openaiProvider.test.ts` pins the GPT Image base64 non-persistence behavior, and `verify:enterprise-ai-provider-resilience` now requires that behavior before provider resilience can pass. |
+| M129 | Closed | 3D model generation could remain an implicit multimodal/media fallback instead of a governed fal.ai route | Added explicit `model3d` modality support across provider registry, fal.ai adapter capabilities, API validation, web/mobile shared types, credential sanitization, media asset extraction, production env contracts, and Postgres modality constraints. `AI_DEFAULT_MODEL3D_PROVIDER=fal` is now documented and verified, migration `091_ai_model3d_modality.sql` updates AI model/budget modality checks, and database completion now treats that migration as latest. |
 
 ## Work Log
+
+- 2026-06-22: Promoted fal.ai to the governed default for video, audio, 3D
+  model, and broader media workloads. Commit `829f710` adds the explicit
+  `model3d` modality through backend provider routing, fal.ai capability
+  metadata, API schemas, shared web/mobile types, frontend credential
+  sanitization, 3D media asset extraction and MIME inference, production config
+  gates, `.env.example` / `.env.production.example`, Postgres migration
+  `091_ai_model3d_modality.sql`, and database-completion latest-migration
+  evidence. Verification: focused RED tests first failed because `model3d`
+  fell to Google, fal.ai did not advertise the modality, and the frontend
+  sanitizer dropped it; then provider/API/client tests passed 27/27.
+  `npm run verify:enterprise-ai-provider-resilience`,
+  `npm run verify:enterprise-production-config`, `npm run
+  verify:enterprise-api-contract`, `npm run db:verify`, `npm run typecheck`,
+  `npm run lint`, `npm run audit`, `git diff --check`, and rerun full `npm run
+  verify:enterprise-database-completion` passed 890/890 after a transient
+  Admin Command Center UI sub-gate passed on direct rerun.
 
 - 2026-06-22: Closed OpenAI GPT Image inline payload persistence risk. Commit
   `2ac0487` removes raw `b64_json` from OpenAI image generation result metadata
