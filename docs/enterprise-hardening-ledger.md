@@ -233,9 +233,27 @@ context compaction.
 | M150 | Closed | Event replay ledgers could persist secret-bearing JSON through outbox payloads or idempotency replay responses | `9da94c1` now serializes AI outbox event payloads and API idempotency cached response bodies through `enterpriseJsonStringForPostgres` at their repository persistence boundaries, and migration `099_event_replay_json_secret_boundary.sql` validates `enterprise_outbox_events_payload_secret_boundary_check` plus `enterprise_api_idempotency_keys_response_secret_boundary_check`. Focused RED coverage first proved raw `apiKey`, `authorization`, `clientSecret`, `sessionToken`, and raw claims could reach SQL values; the live DB verifier now blocks secret-bearing outbox payload and idempotency response JSON in rollback-only PostgreSQL inserts. |
 | M151 | Closed | Policy decision ledgers could persist secret-bearing reasons or context JSON if repository sanitizers were bypassed | `fbd703c` now pins governance mirror policy decision persistence through `enterpriseJsonStringForPostgres`, and migration `100_policy_decision_json_secret_boundary.sql` validates `enterprise_policy_decisions_secret_boundary_check` across `reasons` and `context`. Focused coverage proves raw `apiKey`, `id_token`, `sessionToken`, and `clientSecret` are removed before SQL values are built; the live DB verifier blocks `reasons_secret_key` and `context_raw_claims` policy decision rows in rollback-only PostgreSQL inserts. |
 | M152 | Closed | Integration config secret exclusion was top-level only and could allow nested OAuth/client-secret material | `e24f5cd` upgrades `enterprise_integrations_secret_boundary_check` with migration `101_integrations_json_secret_boundary.sql` so `enterprise_integrations.config` is guarded by recursive `digentra_jsonb_has_sensitive_key(config)`. A rollback-only pre-fix PostgreSQL probe showed nested `oauth.clientSecret` was not blocked; focused coverage proves governance mirror integration config strips raw client-secret, refresh-token, and id-token material before SQL values are built, and the live DB verifier blocks `nested_client_secret` plus `nested_raw_claims`. |
+| M153 | Closed | AI model config secret exclusion was top-level only and could allow nested provider runtime/client-secret material | `9f9a76b` upgrades `enterprise_ai_model_configs_secret_boundary_check` with migration `102_ai_model_config_json_secret_boundary.sql` so `capabilities`, `safety_policy`, and `cost_policy` are guarded by recursive `digentra_jsonb_has_sensitive_key(...)` enforcement. A rollback-only pre-fix PostgreSQL probe showed nested provider runtime `clientSecret` was not blocked (`nested_ai_model_secret_insert_blocked=false`); focused coverage proves model policy JSON is sanitized before repository persistence, and the live DB verifier now blocks `nested_capabilities_client_secret`, `nested_safety_raw_claims`, and `nested_cost_access_token`. |
 
 ## Work Log
 
+- 2026-06-22: Closed AI model config nested JSON secret-boundary gap. Commit
+  `9f9a76b` adds migration `102_ai_model_config_json_secret_boundary.sql`,
+  replacing the old top-level-only `enterprise_ai_model_configs_secret_boundary_check`
+  with recursive `digentra_jsonb_has_sensitive_key(capabilities)`,
+  `digentra_jsonb_has_sensitive_key(safety_policy)`, and
+  `digentra_jsonb_has_sensitive_key(cost_policy)` enforcement. A rollback-only
+  pre-fix local PostgreSQL probe showed nested provider runtime secret material
+  was not blocked (`nested_ai_model_secret_insert_blocked=false`). Repository
+  persistence now uses `aiModelPolicyJsonForPersistence` for model config
+  capabilities/safety/cost policy writes and rollback writes. Verification:
+  focused AI repository/database verifier tests passed 7/7; `npm run db:verify`
+  passed; local live PostgreSQL `db:verify:live` passed and blocked
+  `nested_capabilities_client_secret`, `nested_safety_raw_claims`, and
+  `nested_cost_access_token`; context-mode launched
+  `verify:enterprise-database-completion`, which completed at 914/914 with
+  latest migration 102; `npx tsc --noEmit --pretty false`, `npm run lint`,
+  `npm run audit`, and `git diff --check` passed.
 - 2026-06-22: Closed integration config nested JSON secret-boundary gap. Commit
   `e24f5cd` adds migration `101_integrations_json_secret_boundary.sql`, replacing
   the old top-level-only integration config secret check with recursive
