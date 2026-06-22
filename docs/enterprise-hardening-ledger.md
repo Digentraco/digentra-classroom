@@ -277,8 +277,33 @@ context compaction.
 | M181 | Closed | Student assignment read-audit PostgreSQL authority was source-wired but not behavior-proven | `7b085c6` adds repository read-model coverage proving `getStudentAssignments()` records `student.assignments.read` audit entries through `mirrorEnterpriseGovernanceStateToPostgres()` when a PostgreSQL authoritative snapshot is provided. The negative test throws on JSON `loadState()` and `updateState()`, verifies the stale JSON read model is not consulted, and pins the behavior in `verify:enterprise-database-completion` by running `enterpriseRepositoryReadModels.test.ts` in the critical behavior suite. Focused read-model tests passed 5/5, typecheck/lint/audit/diff-check passed, and full completion passed 954/954. |
 | M182 | Closed | Signed Classroom session proofs were not bound to a product audience | `ff5932e` adds `ENTERPRISE_SESSION_TOKEN_AUDIENCE` to enterprise session token signing and verification so a valid signed proof from another Digentra product cannot be replayed into Digentra Classroom's API or separate production database boundary. Production now fails closed without the audience, malformed audiences are rejected, `.env` examples and deployment docs require `digentra-classroom-api`, and production/database completion contracts pin the source and behavior tests. Focused auth tests passed 38/38, resource route tests passed 4/4, full unit passed 2258/2258, production config passed 76/76, database completion passed 954/954, security baseline passed 105/105, continuity ledger passed 6/6, and typecheck/lint/audit/diff-check passed. |
 | M183 | Closed | Assignment rubric upsert trusted actor shape until after request validation | `d97d68e` adds shared `validateLearningWorkflowActor()` coverage and routes assignment rubric upsert actors through `validateAssignmentRubricUpsertActor()` before state access, PostgreSQL persistence, tenant-scope checks, or audit creation. Malformed actor ids, roles, or tenant ids now fail closed at the learning domain boundary, and `verify:enterprise-database-completion` pins the helper, workflow source wiring, and negative actor test. Focused learning/rubric/completion-contract tests passed 75/75, full unit passed 2260/2260, database completion passed 954/954, and typecheck/lint/audit/diff-check passed. |
+| M184 | Closed | Classroom deployment could be pointed at Digentra's core product database and direct assignment creation trusted actor shape | `8e364b4` adds `DATABASE_PRODUCT_DATABASE_NAME=digentra_classroom` to local and production env contracts, validates runtime/migration/backup/role-drill URLs against that logical database name, and records that Classroom must not share a database with another Digentra product. The same slice validates direct assignment creation actors with the shared learning actor boundary before state, policy, audit, tenant, or PostgreSQL persistence work. Negative tests prove malformed assignment actors do not reach `loadState`, `updateState`, policy decisions, audit creation, or `persistAssignmentCreationToPostgres`; production and database completion contracts pin both boundaries. Focused config/assignment/completion tests passed 79/79, production config passed 77/77, full unit passed 2262/2262, database completion passed 954/954, and typecheck/lint/audit/diff-check passed. |
+| M185 | Closed | Production readiness gaps were being rediscovered domain by domain instead of tracked from one enterprise launch map | `docs/enterprise-production-readiness-gap-report.md` records the upfront production readiness gap map across backend/API/auth/AI, PostgreSQL/migrations/RLS/backup, web/mobile, Cloudflare/CI/secrets/observability, and evidence quality. The report separates P0 launch blockers, P1 high-priority enterprise gaps, P2 hardening work, and the implementation order so later work can proceed without re-auditing the same domains after context compaction. |
 
 ## Work Log
+
+- 2026-06-22: Created the upfront enterprise production readiness gap report
+  after parallel domain audits for backend/API/auth/AI, PostgreSQL/migrations,
+  web/mobile, Cloudflare/CI/secrets/observability, and test/evidence quality.
+  `docs/enterprise-production-readiness-gap-report.md` now records the P0
+  launch blockers, P1 high-priority enterprise gaps, P2 hardening items, and
+  implementation order for the full backend, frontend, mobile, database, AI,
+  Cloudflare, and production operations program.
+
+- 2026-06-22: Closed the Classroom product database boundary and direct
+  assignment creation actor validation gap. Commit `8e364b4` introduces
+  `DATABASE_PRODUCT_DATABASE_NAME=digentra_classroom`, rejects runtime,
+  migration, backup, and role-drill PostgreSQL URLs whose logical database name
+  does not match the Classroom database, and documents that Digentra Classroom
+  must not share a logical database with Digentra's core product. The same slice
+  routes direct assignment creation actors through `validateLearningWorkflowActor()`
+  before state access, PostgreSQL persistence, tenant checks, policy decisions,
+  or audit creation. Verification: focused config/assignment/completion tests
+  passed 79/79, `npm run verify:enterprise-production-config` passed 77/77,
+  full `npm run test:unit` passed 2262/2262, `npm run typecheck`, `npm run
+  lint`, `npm run audit`, and `git diff --check` passed, and context-mode-backed
+  `npm run verify:enterprise-database-completion` generated a fresh ok report
+  with 954/954 passed and failed results 0.
 
 - 2026-06-22: Closed an H2 learning-domain actor validation gap for assignment
   rubric upserts. Commit `d97d68e` adds `validateLearningWorkflowActor()` to the

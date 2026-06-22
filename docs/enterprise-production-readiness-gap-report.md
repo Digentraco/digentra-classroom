@@ -1,0 +1,149 @@
+# Digentra Classroom Enterprise Production Readiness Gap Report
+
+Date: 2026-06-22
+Status: Not production-shippable
+Scope: Backend API, PostgreSQL, web, mobile, AI runtime, Cloudflare, CI/CD, release evidence, security operations
+
+This report is the upfront production gap map for Digentra Classroom. It is not
+a replacement for the hardening ledger; it is the domain-by-domain launch plan
+used to avoid rediscovering blockers during implementation.
+
+## Method
+
+The audit used five parallel read-only domain reviews:
+
+- Backend/API/Auth/AI runtime
+- PostgreSQL/migrations/RLS/backup/restore
+- Web/mobile frontend and release posture
+- Deployment/Cloudflare/CI/secrets/observability
+- Test, evidence, and contract quality
+
+## Executive Verdict
+
+The repository contains a large amount of enterprise hardening work, but it is
+not yet production-ready. The core reason is not a lack of tests or schemas. The
+core reason is that real production authority is not consistently enforced:
+
+- `NODE_ENV=production` does not make every subsystem fail closed.
+- The Node API has no immutable production deploy artifact.
+- Cloudflare deployment is still dry-run/evidence-oriented, not a proven traffic
+  promotion path.
+- Protected release can use file-backed/static evidence instead of live
+  PostgreSQL, current-env, signed-artifact, and promotion evidence.
+- Web/mobile can still accept placeholder API origins or fall back to local/mock
+  enterprise state.
+- AI credential governance exists in data/control paths, but provider calls can
+  still use global process environment credentials.
+
+## P0 Launch Blockers
+
+These must be closed before any real production or customer-facing pilot beyond
+controlled internal testing.
+
+| ID | Domain | Blocker | Evidence | Required Closure |
+| --- | --- | --- | --- | --- |
+| P0-01 | Runtime config | Production mode is split across incompatible predicates. `NODE_ENV=production` alone can still leave file-backed enterprise state or demo-session paths reachable. | `server/config/runtimeConfig.ts`, `server/enterprise/enterpriseRuntimeBackend.ts`, `server/api/enterpriseIdentityAccessRoutes.ts`, `server/db/databaseReadiness.ts` | One central production classifier. In production it must require PostgreSQL state, session authority, signed sessions, DB readiness, SSO/JWT readiness, AI/outbox secrets, no demo generation, and no demo session minting. |
+| P0-02 | Secrets/env | Secret injection is not an enforceable deploy path. Runtime reads `process.env`, scripts do not load `.env` automatically for local source execution, and protected release does not require current-env verification. | `package.json`, `server/config/runtimeConfig.ts`, `scripts/verify/enterprise-production-config-contract.mjs`, `docs/enterprise-deployment.md` | Local-only dotenv or env-file support, plus production secret-manager injection. Protected release must run current-env verification and fail closed on placeholder, empty, weak, or missing secrets. |
+| P0-03 | Backend deploy | There is no production Node API artifact. The API runs Express/Node, but the repo has no Dockerfile, production start target, SBOM/signing target, resource model, or host-specific deploy artifact. | `package.json`, `server/api/generate-resource.ts`, `docker-compose.yml`, `docs/enterprise-deployment.md` | Add API build/start, multi-stage Dockerfile, `.dockerignore`, graceful shutdown, readiness drain, image scan, SBOM/signing, and a selected Node hosting target. |
+| P0-04 | Cloudflare | Cloudflare protected deployment is dry-run/evidence-only and does not promote production traffic. | `.github/workflows/enterprise-readiness.yml`, `scripts/verify/cloudflare-protected-deployment-contract.mjs`, `docs/enterprise-cloudflare-production.md` | Add real Worker upload/promote/deploy flow where applicable, capture actual deployment IDs, and require live edge verification. Treat Cloudflare as the front door unless/until the API is Worker-adapted. |
+| P0-05 | Database release gate | Protected production deploy does not require live PostgreSQL promotion approval, backup, restore, PITR, DB readiness, or migration evidence. | `.github/workflows/enterprise-readiness.yml`, `scripts/verify/enterprise-production-readiness.mjs`, `scripts/deploy/build-cloudflare-protected-deployment-evidence.mjs` | Protected release must depend on `verify:enterprise:postgres`, DB promotion eligibility, restore drill, encrypted backup evidence, PITR/provider evidence, role/grant drift, session authority, and credential isolation. |
+| P0-06 | Migrations | Destructive tenant cleanup exists in production `up` migrations. | `server/db/migrations/053_prune_outbox_smoke_tenants.sql`, `server/db/migrations/054_force_prune_outbox_smoke_tenants.sql`, `server/db/migrations/001_enterprise_foundation.sql` | Remove this from normal migration flow or gate it with explicit tenant UUID allowlist, max row count, dry-run report, adjacent backup checkpoint, and audited maintenance approval. |
+| P0-07 | Frontend/mobile API config | Production API origin can remain a placeholder and missing/invalid API config can fall back to local/mock enterprise state. | `eas.json`, `.env.production.example`, `src/config/appConfig.ts`, `src/features/enterprise/enterpriseApiSnapshot.ts`, `src/features/enterprise/enterpriseApiAuth.ts` | Production must reject `.example`, localhost, empty, staging leakage, and demo origins. Local/mock state must be fenced out of production. |
+| P0-08 | Frontend/mobile SSO | SSO handoff is required by UI but not provisioned or wired end to end. Callback parsing records account selection but does not complete backend session exchange. | `src/config/appConfig.ts`, `src/components/EnterpriseStatusBanner.tsx`, `src/screens/SsoCallbackScreen.tsx`, `src/features/enterprise/enterpriseSsoCallbackState.ts`, `server/api/enterpriseIdentityAccessRoutes.ts` | Add real per-environment SSO handoff URLs, require them in release gates, and wire callback to backend session exchange before persisting tenant/account selection. |
+| P0-09 | AI credentials | Tenant AI provider credentials are validated/recorded, but provider adapters still use global process env keys. | `server/ai/aiJobRepository.ts`, `server/ai/aiJobPipeline.ts`, `server/ai/providers/openaiProvider.ts`, `server/ai/providers/googleProvider.ts`, `server/ai/providers/falProvider.ts` | Resolve tenant credential secrets at the call site, pass them into adapters, audit credential version, and fail closed when the tenant/provider credential is unavailable or revoked. |
+| P0-10 | AI runtime path | Direct resource generation can bypass governed AI jobs when PostgreSQL enterprise state is not active. | `server/api/resourceGenerationRoutes.ts`, `server/ai/callModel.ts`, `server/ai/aiJobRepository.ts` | Route all production generation through the governed AI pipeline with model approval, budget reservation, policy preflight, durable job evidence, provider timeout, retry, and credential governance. |
+| P0-11 | Release evidence | Release gates can say green while promotion-critical evidence is skipped, static, or file-backed. | `package.json`, `scripts/verify/enterprise-production-readiness.mjs`, `scripts/verify/enterprise-runtime-e2e-evidence-contract.mjs`, `scripts/verify/cloudflare-live-edge-evidence-contract.mjs` | Define one release gate where `ok` requires live PostgreSQL, audit, promotion eligibility, signed artifacts, current-env evidence, live edge, runtime E2E, and mobile/store evidence when applicable. |
+
+## P1 High Priority Gaps
+
+These are not optional polish. They are required for an enterprise-grade launch
+after P0 closes.
+
+| ID | Domain | Gap | Required Closure |
+| --- | --- | --- | --- |
+| P1-01 | Backend lifecycle | API entrypoint has no signal handling or DB pool drain. | Handle `SIGTERM`/`SIGINT`, mark readiness draining, close HTTP server with timeout, close PostgreSQL pool, and exit deterministically. |
+| P1-02 | AI resilience | Direct model calls lack effective abort/timeout/circuit behavior. | Provider calls must be abortable, timeout-bound, retried where safe, and isolated behind circuit/bulkhead controls. |
+| P1-03 | AI workers | Async AI runtime has manual dispatch endpoints but no durable worker/scheduler entrypoint. | Add production worker processes for provider polling, retry, outbox dispatch, stuck job recovery, and readiness inclusion. |
+| P1-04 | Rate limiting | Rate limiting is in-memory/IP-only. | Use distributed tenant+actor+route quotas or explicitly enforce Cloudflare WAF/rate limits with application-side audit correlation. |
+| P1-05 | Webhooks | Outbox webhook signing is optional once a destination exists. | Production event delivery must fail closed without a signing secret and expose rotation/retry evidence. |
+| P1-06 | AI cost | AI cost controls can be optional or estimate zero. | Approved models need fail-closed pricing, budget reservation, tenant quota, and spend audit. |
+| P1-07 | Database least privilege | Runtime app role has broad current/future table DML grants. | Replace broad grants with a per-table privilege matrix and revoke future-table blanket DML. |
+| P1-08 | Restore role | Restore role has long-lived cluster-level `CREATEDB`. | Move restore to isolated/ephemeral admin scope or a controlled provider/admin wrapper. |
+| P1-09 | PITR/WAL | PITR evidence is self-attested via env/config. | Require provider-backed PITR/WAL status, retention, latest restorable time, and RPO/RTO evidence. |
+| P1-10 | Restore correctness | Restore drill validates broad shape more than exact correctness. | Check migration checksum parity, tenant sample integrity, app smoke against restored DB, and measured RTO. |
+| P1-11 | Production parity | CI live PostgreSQL uses local SSL-disabled service. | Keep CI service for regression, but production promotion must use real managed-DB evidence with SSL and role isolation. |
+| P1-12 | Frontend auth gating | UI route rendering is not a real auth boundary and can render stale/mock state before verified hydration. | Add route/screen gating so enterprise UI waits for verified session authority or renders an auth-required/unavailable state. |
+| P1-13 | Mobile identity | Preview and production mobile identities share scheme/bundle/package/keychain service. | Split preview/prod app identity, scheme, and keychain service to avoid deep-link/session collisions. |
+| P1-14 | Offline privacy | Generated resource history is persisted in AsyncStorage/plaintext. | Disable in enterprise production or encrypt, tenant-bind, expire, and purge on logout. |
+| P1-15 | Observability | Metrics are process-local and alerting is not production-wired. | Add OTEL/Prometheus/vendor export, dashboards, alert rules, SLO gates, and on-call runbooks. |
+| P1-16 | Metrics exposure | `/metrics` and readiness surfaces need production access control and deeper dependency checks. | Lock metrics down and make `/ready` cover DB authority, auth/session, AI providers, outbox/worker status, and required secrets. |
+| P1-17 | API validation | Some AI route query validation silently defaults or broadens invalid filters. | Invalid filters must return `400` instead of broad/default result sets. |
+| P1-18 | Signed artifacts | Signed artifact evidence can be skipped unless explicitly required. | Protected release must build or fetch canonical signed artifact manifests before validators run. |
+| P1-19 | Runtime E2E | Runtime/native E2E evidence is manifest/static-contract oriented. | Add observed web, iOS, Android, API, SSO, AI, and DB mutation flows before release signoff. |
+| P1-20 | Rollback | Rollback/blue-green posture is Cloudflare-only and incomplete for API origin and DB. | Define API image rollback, traffic switch, migration posture, smoke tests, and rollback drills. |
+
+## P2 Enterprise Hardening
+
+These should be scheduled after the P0/P1 foundations are in place.
+
+- Separate static contract reports from executable behavior evidence in naming,
+  summaries, and promotion semantics.
+- Replace source-token tests with exported analyzer tests, child-process failure
+  tests, live fixtures, or behavioral integration tests.
+- Expand negative route tests across roster, templates, learning ops, launch,
+  reports, billing, assignments, identity, AI, and admin routes.
+- Add web/mobile accessibility, privacy, session-expiry, offline, and error
+  boundary E2E coverage.
+- Mark `docker-compose.yml` as dev-only and bind Postgres locally if retained.
+- Add KMS-backed backup key custody, key rotation evidence, and recovery
+  ownership records.
+- Add formal production runbooks for deploy, rollback, restore, incident,
+  secret rotation, AI provider outage, and tenant isolation response.
+
+## Implementation Order
+
+This is the execution order. Do not start later phases until the earlier phase
+has tests and evidence.
+
+1. Production runtime classifier and fail-closed env/secret schema.
+2. Local `.env` loading for developer commands plus production secret-manager
+   injection contract.
+3. Production Node API artifact: build, Dockerfile, start, graceful shutdown,
+   readiness drain, image evidence.
+4. Protected release gate consolidation: PostgreSQL/audit/current-env/signed
+   artifacts/live evidence must be required for production.
+5. Database safety: protected deploy DB evidence, destructive migration removal
+   or hard gate, least-privilege grants, restore/PITR evidence.
+6. AI production path: tenant credential resolution at call site, Gemini text
+   path, OpenAI image path, Fal media path, governed pipeline, timeouts, worker,
+   budget, outbox signing.
+7. Frontend/mobile production config: reject placeholder origins, remove prod
+   mock fallback, wire SSO handoff/session exchange, route auth gating, split
+   preview/prod identity.
+8. Evidence quality: convert source-token contracts into executable behavior
+   gates and rename static checks so they cannot be mistaken for live proof.
+9. Observability and operations: metrics protection, telemetry export, alerts,
+   SLOs, runbooks, rollback, restore drills.
+10. Full clean CI release rehearsal against real managed PostgreSQL, real IdP,
+    real provider credentials, real Cloudflare edge, and real mobile/web
+    release evidence.
+
+## Immediate Next Slice
+
+Start with phase 1 and phase 2 together because they unblock every other
+production decision:
+
+- Add one central production classifier.
+- Add a strict production environment schema.
+- Make `NODE_ENV=production` fail closed across enterprise state, DB, auth,
+  SSO, AI, outbox, demo generation, and demo sessions.
+- Add local-only `.env` support for developer commands without weakening
+  production secret-manager requirements.
+- Add tests proving missing/placeholder/weak production env fails at boot.
+
+## Current Dirty Worktree Note
+
+Before this report, the worktree already contained uncommitted ledger/security
+baseline documentation updates from the previous hardening commit. Those edits
+are retained and should be committed together with this report so the durable
+project state stays aligned with the implementation plan.
