@@ -2543,7 +2543,8 @@ async function checkIntegrationIntegrityContract(
     "037_validate_integration_integrity.sql",
     "087_import_snapshot_orphan_lifecycle.sql",
     "088_import_snapshot_orphan_active_indexes.sql",
-    "089_import_snapshot_integration_active_index.sql"
+    "089_import_snapshot_integration_active_index.sql",
+    "101_integrations_json_secret_boundary.sql"
   ];
   const requiredMigrationFragments = [
     "enterprise_integrations_identity_present_check",
@@ -2560,9 +2561,7 @@ async function checkIntegrationIntegrityContract(
     "config <> '{}'::JSONB",
     "config ? 'id'",
     "enterprise_integrations_secret_boundary_check",
-    "config ?| ARRAY",
-    "'clientSecret'",
-    "'webhook_secret'",
+    "digentra_jsonb_has_sensitive_key(config)",
     "VALIDATE CONSTRAINT enterprise_integrations_secret_boundary_check",
     "enterprise_integrations_lifecycle_timestamps_check",
     "enterprise_integrations_tenant_type_active_idx",
@@ -2591,6 +2590,7 @@ async function checkIntegrationIntegrityContract(
   ];
   const requiredDocFragments = [
     "enterprise_integrations_secret_boundary_check",
+    "101_integrations_json_secret_boundary.sql",
     "integration-integrity-postgres",
     "enterprise_integrations_connected_config_check"
   ];
@@ -2638,6 +2638,7 @@ async function checkIntegrationIntegrityContract(
     ],
     liveGate: "integration-integrity-postgres",
     migration: "037_validate_integration_integrity.sql",
+    secretBoundaryMigration: "101_integrations_json_secret_boundary.sql",
     table: "enterprise_integrations"
   });
 }
@@ -7717,7 +7718,7 @@ async function checkIntegrationIntegrityPostgres(): Promise<ReadinessCheck> {
         },
         {
           constraintName: "enterprise_integrations_secret_boundary_check",
-          fragment: "?| ARRAY"
+          fragment: "digentra_jsonb_has_sensitive_key"
         },
         {
           constraintName: "enterprise_integrations_lifecycle_timestamps_check",
@@ -7833,6 +7834,26 @@ async function checkIntegrationIntegrityPostgres(): Promise<ReadinessCheck> {
             clientSecret: "must-not-store"
           },
           name: "top_level_client_secret"
+        },
+        {
+          ...baseInvalidIntegrationInput,
+          config: {
+            ...baseConfig,
+            oauth: {
+              clientSecret: "must-not-store"
+            }
+          },
+          name: "nested_client_secret"
+        },
+        {
+          ...baseInvalidIntegrationInput,
+          config: {
+            ...baseConfig,
+            rawClaims: {
+              id_token: "must-not-store"
+            }
+          },
+          name: "nested_raw_claims"
         }
       ];
       const invalidCases: Awaited<

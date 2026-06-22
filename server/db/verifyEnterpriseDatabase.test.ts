@@ -356,6 +356,7 @@ describe("enterprise database readiness verifier", () => {
             ]),
             liveGate: "integration-integrity-postgres",
             migration: "037_validate_integration_integrity.sql",
+            secretBoundaryMigration: "101_integrations_json_secret_boundary.sql",
             table: "enterprise_integrations"
           }),
           name: "integration-integrity-contract",

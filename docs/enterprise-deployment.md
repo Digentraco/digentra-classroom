@@ -121,12 +121,17 @@ PostgreSQL as the authoritative system of record.
   promotion.
 - Integration ledgers must keep non-empty external and provider identity, object
   config, config/status consistency, connected integration evidence, and no
-  top-level secret material in persisted config. Migration
+  nested secret material in persisted config. Migration
   `037_validate_integration_integrity.sql` validates
   `enterprise_integrations_identity_present_check`,
   `enterprise_integrations_config_status_check`,
   `enterprise_integrations_connected_config_check`, and
-  `enterprise_integrations_secret_boundary_check`. Migration
+  the original top-level `enterprise_integrations_secret_boundary_check`.
+  Migration `101_integrations_json_secret_boundary.sql` upgrades
+  `enterprise_integrations_secret_boundary_check` to recursive
+  `digentra_jsonb_has_sensitive_key(config)` enforcement, so integration config
+  cannot persist nested credential, token, API key, webhook secret, private-key,
+  cookie, or nonempty raw-claims keys. Migration
   `087_import_snapshot_orphan_lifecycle.sql` adds integration lifecycle
   `deleted_at` timestamp validation, while
   `089_import_snapshot_integration_active_index.sql` adds the active integration

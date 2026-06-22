@@ -783,12 +783,17 @@ live gate proves malformed authorization decision rows are rejected inside a
 rollback-only PostgreSQL verification transaction.
 Migration `037_validate_integration_integrity.sql` validates integration audit
 identity, config object shape, config/status consistency, connected integration
-config evidence, and top-level secret exclusion through
+config evidence, and the original top-level secret exclusion through
 `enterprise_integrations_identity_present_check`,
 `enterprise_integrations_config_object_check`,
 `enterprise_integrations_config_status_check`,
 `enterprise_integrations_connected_config_check`, and
 `enterprise_integrations_secret_boundary_check`. Migration
+`101_integrations_json_secret_boundary.sql` upgrades
+`enterprise_integrations_secret_boundary_check` to recursive
+`digentra_jsonb_has_sensitive_key(config)` enforcement, so integration config
+cannot persist nested credential, token, API key, webhook secret, private-key,
+cookie, or nonempty raw-claims keys. Migration
 `087_import_snapshot_orphan_lifecycle.sql` adds
 `enterprise_integrations_lifecycle_timestamps_check`, while
 `089_import_snapshot_integration_active_index.sql` adds the active integration

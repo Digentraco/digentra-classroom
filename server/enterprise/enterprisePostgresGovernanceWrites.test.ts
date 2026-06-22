@@ -151,6 +151,52 @@ describe("governance PostgreSQL mirror lifecycle", () => {
     }
   });
 
+  it("redacts secret-bearing integration config JSON before PostgreSQL persistence", async () => {
+    const { client, queries } = createCapturingGovernanceClient();
+    const snapshot = {
+      aiSafetyEvaluations: [],
+      integrations: [
+        {
+          id: "lms_secret_boundary",
+          name: "District LMS",
+          status: "connected",
+          oauth: {
+            clientSecret: "raw-integration-client-secret",
+            refreshToken: "raw-integration-refresh-token"
+          },
+          rawClaims: {
+            id_token: "raw-integration-id-token"
+          },
+          safeConfig: {
+            syncMode: "nightly"
+          }
+        }
+      ],
+      policyDecisions: [],
+      tenant: {
+        id: "tenant_northview"
+      }
+    } as unknown as EnterpriseSnapshot;
+
+    await syncEnterpriseGovernanceSnapshotToPostgres(snapshot, client);
+
+    const persisted = JSON.stringify(queries);
+
+    expect(persisted).toContain("lms_secret_boundary");
+    expect(persisted).toContain("District LMS");
+    expect(persisted).toContain("nightly");
+    for (const unsafe of [
+      "raw-integration-client-secret",
+      "raw-integration-refresh-token",
+      "raw-integration-id-token",
+      "clientSecret",
+      "refreshToken",
+      "id_token"
+    ]) {
+      expect(persisted).not.toContain(unsafe);
+    }
+  });
+
   it("soft-deletes missing integrations instead of hard-deleting integration state", () => {
     const source = readFileSync(
       new URL("./enterprisePostgresGovernanceWrites.ts", import.meta.url),
