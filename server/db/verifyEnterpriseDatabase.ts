@@ -3154,7 +3154,8 @@ async function checkAiModelConfigIntegrityContract(
   const requiredMigrationNames = [
     "001_enterprise_foundation.sql",
     "038_validate_ai_model_config_integrity.sql",
-    "091_ai_model3d_modality.sql"
+    "091_ai_model3d_modality.sql",
+    "092_validate_ai_model_cost_policy_storage.sql"
   ];
   const requiredMigrationFragments = [
     "enterprise_ai_model_configs_modality_check",
@@ -3173,8 +3174,16 @@ async function checkAiModelConfigIntegrityContract(
     "safety_policy <> '{}'::JSONB",
     "cost_policy ? 'monthlyBudgetCents'",
     "enterprise_ai_model_configs_cost_policy_numeric_check",
-    "cost_policy->>'monthlyBudgetCents' ~ '^[0-9]+$'",
-    "cost_policy->>'costCentsPerRun' ~ '^[0-9]+$'",
+    "NO FORCE ROW LEVEL SECURITY",
+    "FORCE ROW LEVEL SECURITY",
+    "demo-resource-generator",
+    "jsonb_set(",
+    "99999999::NUMERIC",
+    "cost_policy->>'estimatedCostCents' ~ '^[0-9]+([.][0-9]{1,4})?$'",
+    "cost_policy->>'costCentsPerRun' ~ '^[0-9]+([.][0-9]{1,4})?$'",
+    "cost_policy->>'monthlyBudgetCents' ~ '^[0-9]+([.][0-9]{1,4})?$'",
+    "cost_policy->>'tenantMonthlyBudgetCents' ~ '^[0-9]+([.][0-9]{1,4})?$'",
+    "99999999.9999",
     "enterprise_ai_model_configs_secret_boundary_check",
     "capabilities ?| ARRAY",
     "safety_policy ?| ARRAY",
@@ -3191,10 +3200,17 @@ async function checkAiModelConfigIntegrityContract(
     "input.capabilities ?? {}",
     "input.safetyPolicy ?? {}",
     "input.costPolicy ?? {}",
+    "costPolicyNumber",
+    "AI_COST_POLICY_DECIMAL_STORAGE_PATTERN",
+    "Object.prototype.hasOwnProperty.call(policy, key)",
+    "must fit NUMERIC(12,4) cents storage",
     "readApprovedAiModelConfig",
     "modelConfig.status !== \"approved\""
   ];
   const requiredDocFragments = [
+    "092_validate_ai_model_cost_policy_storage.sql",
+    "estimatedCostCents",
+    "tenantMonthlyBudgetCents",
     "enterprise_ai_model_configs_secret_boundary_check",
     "ai-model-config-integrity-postgres",
     "enterprise_ai_model_configs_approved_policy_evidence_check"
@@ -3236,7 +3252,7 @@ async function checkAiModelConfigIntegrityContract(
       "enterprise_ai_model_configs_secret_boundary_check"
     ],
     liveGate: "ai-model-config-integrity-postgres",
-    migration: "038_validate_ai_model_config_integrity.sql",
+    migration: "092_validate_ai_model_cost_policy_storage.sql",
     table: "enterprise_ai_model_configs"
   });
 }
@@ -11172,7 +11188,11 @@ async function checkAiModelConfigIntegrityPostgres(): Promise<ReadinessCheck> {
         },
         {
           constraintName: "enterprise_ai_model_configs_cost_policy_numeric_check",
-          fragment: "costCentsPerRun"
+          fragment: "estimatedCostCents"
+        },
+        {
+          constraintName: "enterprise_ai_model_configs_cost_policy_numeric_check",
+          fragment: "99999999.9999"
         },
         {
           constraintName: "enterprise_ai_model_configs_secret_boundary_check",

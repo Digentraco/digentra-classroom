@@ -47,7 +47,7 @@ async function upsertDemoModelAndCredential(api) {
       costPolicy: {
         billingMode: "demo",
         costCentsPerRun: 0,
-        monthlyBudgetCents: 999999999
+        monthlyBudgetCents: 99999999
       }
     },
     requestPrefix: "ai_policy_preflight_smoke"

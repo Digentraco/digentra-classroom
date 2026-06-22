@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  costPolicyNumber,
   sanitizeAiProviderCredentialForResponse,
   sanitizeAiProviderCostCentsForPersistence,
   sanitizeAiProviderLatencyMsForPersistence,
@@ -263,5 +264,27 @@ describe("AI provider repository budget accounting guards", () => {
     expect(sanitizeAiProviderLatencyMsForPersistence(2_147_483_648)).toBeUndefined();
     expect(sanitizeAiProviderLatencyMsForPersistence(-1)).toBeUndefined();
     expect(sanitizeAiProviderLatencyMsForPersistence(Number.POSITIVE_INFINITY)).toBeUndefined();
+  });
+
+  it("fails closed on malformed model cost policy values before budget reservation", () => {
+    expect(costPolicyNumber({}, "estimatedCostCents")).toBeUndefined();
+    expect(costPolicyNumber({ estimatedCostCents: 12.1234 }, "estimatedCostCents")).toBe(12.1234);
+    expect(costPolicyNumber({ estimatedCostCents: "12.1234" }, "estimatedCostCents")).toBe(12.1234);
+
+    expect(() => costPolicyNumber({ estimatedCostCents: "free" }, "estimatedCostCents")).toThrow(
+      "Enterprise AI cost policy estimatedCostCents must be a finite number."
+    );
+    expect(() => costPolicyNumber({ estimatedCostCents: "1e5" }, "estimatedCostCents")).toThrow(
+      "Enterprise AI cost policy estimatedCostCents must fit NUMERIC(12,4) cents storage."
+    );
+    expect(() => costPolicyNumber({ estimatedCostCents: " 12" }, "estimatedCostCents")).toThrow(
+      "Enterprise AI cost policy estimatedCostCents must fit NUMERIC(12,4) cents storage."
+    );
+    expect(() => costPolicyNumber({ estimatedCostCents: 12.12345 }, "estimatedCostCents")).toThrow(
+      "Enterprise AI cost policy estimatedCostCents must fit NUMERIC(12,4) cents storage."
+    );
+    expect(() => costPolicyNumber({ monthlyBudgetCents: 100_000_000 }, "monthlyBudgetCents")).toThrow(
+      "Enterprise AI cost policy monthlyBudgetCents must fit NUMERIC(12,4) cents storage."
+    );
   });
 });

@@ -476,7 +476,7 @@ describe("enterprise database readiness verifier", () => {
               "enterprise_ai_model_configs_secret_boundary_check"
             ]),
             liveGate: "ai-model-config-integrity-postgres",
-            migration: "038_validate_ai_model_config_integrity.sql",
+            migration: "092_validate_ai_model_cost_policy_storage.sql",
             table: "enterprise_ai_model_configs"
           }),
           name: "ai-model-config-integrity-contract",

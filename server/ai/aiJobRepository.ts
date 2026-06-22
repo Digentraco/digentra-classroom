@@ -44,6 +44,7 @@ type JsonMap = Record<string, unknown>;
 
 const MAX_AI_PROVIDER_COST_CENTS = 99_999_999.9999;
 const AI_PROVIDER_COST_CENTS_SCALE = 4;
+const AI_COST_POLICY_DECIMAL_STORAGE_PATTERN = /^[0-9]+([.][0-9]{1,4})?$/;
 const MAX_AI_PROVIDER_LATENCY_MS = 2_147_483_647;
 
 interface TenantIdentity {
@@ -800,18 +801,42 @@ function currentAiBudgetPeriod(now = new Date()): AiBudgetPeriod {
   };
 }
 
-function costPolicyNumber(
+export function costPolicyNumber(
   policy: Record<string, unknown>,
   key: string
 ): number | undefined {
+  if (!Object.prototype.hasOwnProperty.call(policy, key)) {
+    return undefined;
+  }
+
   const value = optionalNumeric(policy[key]);
 
   if (value === undefined) {
-    return undefined;
+    throw new EnterpriseRepositoryError(
+      409,
+      `Enterprise AI cost policy ${key} must be a finite number.`
+    );
   }
 
   if (value < 0) {
     throw new EnterpriseRepositoryError(409, `Enterprise AI cost policy ${key} cannot be negative.`);
+  }
+
+  if (
+    typeof policy[key] === "string" &&
+    !AI_COST_POLICY_DECIMAL_STORAGE_PATTERN.test(policy[key])
+  ) {
+    throw new EnterpriseRepositoryError(
+      409,
+      `Enterprise AI cost policy ${key} must fit NUMERIC(12,4) cents storage.`
+    );
+  }
+
+  if (sanitizeAiProviderCostCentsForPersistence(value) === undefined) {
+    throw new EnterpriseRepositoryError(
+      409,
+      `Enterprise AI cost policy ${key} must fit NUMERIC(12,4) cents storage.`
+    );
   }
 
   return value;

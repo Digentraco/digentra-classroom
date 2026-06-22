@@ -61,6 +61,11 @@ const sourceContracts = [
           "value.toFixed(AI_PROVIDER_COST_CENTS_SCALE)",
           "Number.isInteger(value)",
           "value <= MAX_AI_PROVIDER_LATENCY_MS",
+          "costPolicyNumber",
+          "AI_COST_POLICY_DECIMAL_STORAGE_PATTERN",
+          "Object.prototype.hasOwnProperty.call(policy, key)",
+          "must be a finite number",
+          "must fit NUMERIC(12,4) cents storage",
           "actualCostCents = sanitizeAiProviderCostCentsForPersistence",
           "costCents = sanitizeAiProviderCostCentsForPersistence",
           "latencyMs = sanitizeAiProviderLatencyMsForPersistence"
@@ -162,7 +167,13 @@ const sourceContracts = [
           "sanitizeAiProviderLatencyMsForPersistence(2_147_483_648)",
           "sanitizeAiProviderCostCentsForPersistence(-0.01)",
           "sanitizeAiProviderCostCentsForPersistence(Number.NaN)",
-          "sanitizeAiProviderLatencyMsForPersistence(-1)"
+          "sanitizeAiProviderLatencyMsForPersistence(-1)",
+          "fails closed on malformed model cost policy values before budget reservation",
+          "costPolicyNumber({ estimatedCostCents: \"free\" }, \"estimatedCostCents\")",
+          "costPolicyNumber({ estimatedCostCents: \"1e5\" }, \"estimatedCostCents\")",
+          "costPolicyNumber({ estimatedCostCents: \" 12\" }, \"estimatedCostCents\")",
+          "costPolicyNumber({ estimatedCostCents: 12.12345 }, \"estimatedCostCents\")",
+          "costPolicyNumber({ monthlyBudgetCents: 100_000_000 }, \"monthlyBudgetCents\")"
         ]
       }
     ]

@@ -767,13 +767,22 @@ read index; the
 rejected inside a rollback-only PostgreSQL verification transaction.
 Migration `038_validate_ai_model_config_integrity.sql` validates AI model config
 identity, capabilities/safety/cost policy JSON object shape, approved-model
-safety and monthly budget evidence, nonnegative cost policy values, and
-top-level secret exclusion through
+safety and monthly budget evidence, cost policy numeric shape, and top-level
+secret exclusion through
 `enterprise_ai_model_configs_identity_present_check`,
 `enterprise_ai_model_configs_policy_json_shape_check`,
 `enterprise_ai_model_configs_approved_policy_evidence_check`,
 `enterprise_ai_model_configs_cost_policy_numeric_check`, and
-`enterprise_ai_model_configs_secret_boundary_check`; the
+`enterprise_ai_model_configs_secret_boundary_check`. Migration
+`092_validate_ai_model_cost_policy_storage.sql` extends the cost policy guard so
+`estimatedCostCents`, `costCentsPerRun`, `monthlyBudgetCents`, and
+`tenantMonthlyBudgetCents` must fit PostgreSQL `NUMERIC(12,4)` cents storage
+before runtime reservation logic can consume approved model config. The
+migration only normalizes the known legacy `demo-resource-generator` demo budget
+seed into that storage range; other malformed approved-model cost policies still
+fail closed during validation. That legacy remediation temporarily relaxes
+forced RLS inside the migration transaction and restores `FORCE ROW LEVEL
+SECURITY` before the new constraint is added. The
 `ai-model-config-integrity-postgres` live gate proves malformed model config
 rows are rejected inside a rollback-only PostgreSQL verification transaction.
 Migration `039_validate_session_lifecycle_integrity.sql` validates enterprise
@@ -903,7 +912,10 @@ The seventh migration adds AI provider governance persistence:
   `enterprise_ai_model_configs_policy_json_shape_check`,
   `enterprise_ai_model_configs_approved_policy_evidence_check`,
   `enterprise_ai_model_configs_cost_policy_numeric_check`, and
-  `enterprise_ai_model_configs_secret_boundary_check`; the
+  `enterprise_ai_model_configs_secret_boundary_check`, plus
+  `092_validate_ai_model_cost_policy_storage.sql` for `estimatedCostCents`,
+  `costCentsPerRun`, `monthlyBudgetCents`, and `tenantMonthlyBudgetCents`
+  `NUMERIC(12,4)` storage bounds; the
   `ai-model-config-integrity-postgres` live gate proves malformed model config
   identity, policy shape, approval evidence, cost policy values, and persisted
   secret material cannot enter PostgreSQL before release
