@@ -55,6 +55,8 @@ const sourceContracts = [
           "assertEnterpriseIntegrationUrlAllowed",
           "purpose: \"ai_job_webhook\"",
           "url: input.webhookUrl",
+          "const webhookUrl = input.webhookUrl",
+          "const job = await createQueuedAiGenerationJob",
           "webhookUrl",
           "candidate.submit"
         ]
@@ -100,6 +102,21 @@ const sourceContracts = [
           "delivers signed outbox events only to allowlisted HTTPS destinations",
           "blocks non-allowlisted webhook destinations before fetch",
           "x-digentra-outbox-signature"
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/ai/aiJobPipeline.test.ts",
+    title: "AI job webhook allowlist denial is unit tested before queue mutation",
+    checks: [
+      {
+        name: "ai-job-webhook-denial-before-queue-tests",
+        tokens: [
+          "rejects disallowed job webhook URLs before queueing jobs",
+          "blocks submitted webhook URLs that are not in the enterprise integration allowlist before queueing",
+          "expect(createQueuedAiGenerationJob).not.toHaveBeenCalled()",
+          "expect(markAiGenerationJobFailed).not.toHaveBeenCalled()"
         ]
       }
     ]

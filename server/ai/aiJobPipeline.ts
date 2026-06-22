@@ -215,23 +215,24 @@ export async function submitEnterpriseAiGenerationJob(
     throw new Error(`No AI provider adapter is registered for ${input.modality}.`);
   }
 
+  const webhookUrl = input.webhookUrl
+    ? assertEnterpriseIntegrationUrlAllowed({
+        allowLocalDevelopment: true,
+        purpose: "ai_job_webhook",
+        url: input.webhookUrl
+      })
+    : undefined;
+
   const job = await createQueuedAiGenerationJob({
     ...input,
     providerKey: provider.providerKey,
     promptHash: promptHash(input),
     requestedByExternalKey: actor.id,
-    tenantExternalKey: actor.tenantId
+    tenantExternalKey: actor.tenantId,
+    webhookUrl
   });
 
   try {
-    const webhookUrl = input.webhookUrl
-      ? assertEnterpriseIntegrationUrlAllowed({
-          allowLocalDevelopment: true,
-          purpose: "ai_job_webhook",
-          url: input.webhookUrl
-        })
-      : undefined;
-
     let lastProviderError: unknown;
 
     for (const candidate of providers) {

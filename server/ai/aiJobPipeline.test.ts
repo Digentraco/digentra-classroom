@@ -235,6 +235,50 @@ describe("AI job pipeline", () => {
     );
   });
 
+  it("rejects disallowed job webhook URLs before queueing jobs", async () => {
+    const openAiSubmit = vi.fn();
+    const openAiAdapter: AiProviderAdapter = {
+      providerKey: "openai",
+      result: async () => ({
+        data: {},
+        externalRequestId: "openai_result",
+        providerKey: "openai",
+        raw: {},
+        status: "succeeded"
+      }),
+      status: async () => ({
+        externalRequestId: "openai_status",
+        providerKey: "openai",
+        raw: {},
+        status: "queued"
+      }),
+      submit: openAiSubmit
+    };
+
+    await expect(
+      submitEnterpriseAiGenerationJob(
+        {
+          modelId: "gpt-5.4",
+          modality: "text",
+          input: { prompt: "Create an exit ticket." },
+          webhookUrl: "https://169.254.169.254/latest/meta-data"
+        },
+        actor,
+        {
+          registry: {
+            get: () => openAiAdapter,
+            getDefaultProvider: () => openAiAdapter,
+            list: () => ["openai"]
+          }
+        }
+      )
+    ).rejects.toThrow("Outbound integration destination is not allowlisted.");
+
+    expect(createQueuedAiGenerationJob).not.toHaveBeenCalled();
+    expect(openAiSubmit).not.toHaveBeenCalled();
+    expect(markAiGenerationJobFailed).not.toHaveBeenCalled();
+  });
+
   it("fails over to the next compatible provider and records redacted attempt metadata", async () => {
     const openAiSubmit = vi.fn(async () => {
       throw new Error("OpenAI timeout with token sk-secret-value");
@@ -422,7 +466,7 @@ describe("AI job pipeline", () => {
     );
   });
 
-  it("blocks submitted webhook URLs that are not in the enterprise integration allowlist", async () => {
+  it("blocks submitted webhook URLs that are not in the enterprise integration allowlist before queueing", async () => {
     const originalNodeEnv = process.env.NODE_ENV;
     const originalAllowedHosts = process.env.ENTERPRISE_INTEGRATION_ALLOWED_HOSTS;
     const submit = vi.fn();
@@ -478,19 +522,7 @@ describe("AI job pipeline", () => {
     }
 
     expect(submit).not.toHaveBeenCalled();
-    expect(markAiGenerationJobFailed).toHaveBeenCalledWith(
-      "job_001",
-      expect.objectContaining({
-        message: "Outbound integration destination is not allowlisted."
-      }),
-      expect.objectContaining({
-        providerFailover: expect.objectContaining({
-          attempts: [],
-          explicitProviderRequested: true,
-          failoverUsed: false
-        })
-      }),
-      "tenant_northview"
-    );
+    expect(createQueuedAiGenerationJob).not.toHaveBeenCalled();
+    expect(markAiGenerationJobFailed).not.toHaveBeenCalled();
   });
 });
