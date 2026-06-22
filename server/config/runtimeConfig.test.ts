@@ -9,6 +9,7 @@ function productionEnv(overrides: Record<string, string> = {}) {
     AI_DEFAULT_IMAGE_PROVIDER: "openai",
     AI_DEFAULT_MEDIA_PROVIDER: "fal",
     AI_DEFAULT_TEXT_PROVIDER: "google",
+    AI_DEFAULT_VIDEO_PROVIDER: "fal",
     ALLOW_DEMO_GENERATION: "false",
     ALLOW_ROLE_OVERRIDE: "false",
     CORS_ALLOWED_ORIGINS: "https://school.example",

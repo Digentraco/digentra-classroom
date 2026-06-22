@@ -80,6 +80,7 @@ const docRequiredTokens = [
   "npm run verify:enterprise-database-promotion-evidence",
   "npm run verify:enterprise-db",
   "npm run verify:enterprise-node-api-artifact",
+  "npm run verify:enterprise-digitalocean-node-api-hosting",
   "npm run scan:api:image",
   "npm run verify:enterprise-secops-provenance",
   "npm run verify:enterprise-sast-sarif",
@@ -254,6 +255,10 @@ const packageRequiredScripts = new Map([
   [
     "verify:enterprise-node-api-artifact",
     "node scripts/verify/enterprise-node-api-artifact-contract.mjs"
+  ],
+  [
+    "verify:enterprise-digitalocean-node-api-hosting",
+    "node scripts/verify/enterprise-digitalocean-node-api-hosting-contract.mjs"
   ],
   [
     "smoke:enterprise",

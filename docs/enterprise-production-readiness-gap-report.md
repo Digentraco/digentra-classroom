@@ -25,7 +25,8 @@ not yet production-ready. The core reason is not a lack of tests or schemas. The
 core reason is that real production authority is not consistently enforced:
 
 - `NODE_ENV=production` does not make every subsystem fail closed.
-- The Node API has no immutable production deploy artifact.
+- The Node API now has an immutable artifact and selected DigitalOcean App
+  Platform host path, but live provider deployment evidence is still pending.
 - Cloudflare deployment is still dry-run/evidence-oriented, not a proven traffic
   promotion path.
 - Protected release can use file-backed/static evidence instead of live
@@ -44,7 +45,7 @@ controlled internal testing.
 | --- | --- | --- | --- | --- |
 | P0-01 | Runtime config | Production mode is split across incompatible predicates. `NODE_ENV=production` alone can still leave file-backed enterprise state or demo-session paths reachable. | `server/config/runtimeConfig.ts`, `server/enterprise/enterpriseRuntimeBackend.ts`, `server/api/enterpriseIdentityAccessRoutes.ts`, `server/db/databaseReadiness.ts` | One central production classifier. In production it must require PostgreSQL state, session authority, signed sessions, DB readiness, SSO/JWT readiness, AI/outbox secrets, no demo generation, and no demo session minting. |
 | P0-02 | Secrets/env | Secret injection is not an enforceable deploy path. Runtime reads `process.env`, scripts do not load `.env` automatically for local source execution, and protected release does not require current-env verification. | `package.json`, `server/config/runtimeConfig.ts`, `scripts/verify/enterprise-production-config-contract.mjs`, `docs/enterprise-deployment.md` | Local-only dotenv or env-file support, plus production secret-manager injection. Protected release must run current-env verification and fail closed on placeholder, empty, weak, or missing secrets. |
-| P0-03 | Backend deploy | There is no production Node API artifact. The API runs Express/Node, but the repo has no Dockerfile, production start target, SBOM/signing target, resource model, or host-specific deploy artifact. | `package.json`, `server/api/generate-resource.ts`, `docker-compose.yml`, `docs/enterprise-deployment.md` | Add API build/start, multi-stage Dockerfile, `.dockerignore`, graceful shutdown, readiness drain, image scan, SBOM/signing, and a selected Node hosting target. |
+| P0-03 | Backend deploy | Production Node API artifact and selected DigitalOcean App Platform host path now exist, but no real production deployment has been executed from protected provider credentials yet. | `package.json`, `Dockerfile.api`, `.do/app.yaml`, `.github/workflows/enterprise-readiness.yml`, `scripts/verify/enterprise-node-api-artifact-contract.mjs`, `scripts/verify/enterprise-digitalocean-node-api-hosting-contract.mjs`, `docs/enterprise-deployment.md` | Execute the protected `digitalocean-production` workflow against real DigitalOcean/GHCR/database/SSO/AI secrets, scan the pushed digest, capture the DigitalOcean deployment output, and verify Cloudflare live-edge routing to that origin before closing this as live production evidence. |
 | P0-04 | Cloudflare | Cloudflare protected deployment is dry-run/evidence-only and does not promote production traffic. | `.github/workflows/enterprise-readiness.yml`, `scripts/verify/cloudflare-protected-deployment-contract.mjs`, `docs/enterprise-cloudflare-production.md` | Add real Worker upload/promote/deploy flow where applicable, capture actual deployment IDs, and require live edge verification. Treat Cloudflare as the front door unless/until the API is Worker-adapted. |
 | P0-05 | Database release gate | Protected production deploy does not require live PostgreSQL promotion approval, backup, restore, PITR, DB readiness, or migration evidence. | `.github/workflows/enterprise-readiness.yml`, `scripts/verify/enterprise-production-readiness.mjs`, `scripts/deploy/build-cloudflare-protected-deployment-evidence.mjs` | Protected release must depend on `verify:enterprise:postgres`, DB promotion eligibility, restore drill, encrypted backup evidence, PITR/provider evidence, role/grant drift, session authority, and credential isolation. |
 | P0-06 | Migrations | Destructive tenant cleanup exists in production `up` migrations. | `server/db/migrations/053_prune_outbox_smoke_tenants.sql`, `server/db/migrations/054_force_prune_outbox_smoke_tenants.sql`, `server/db/migrations/001_enterprise_foundation.sql` | Remove this from normal migration flow or gate it with explicit tenant UUID allowlist, max row count, dry-run report, adjacent backup checkpoint, and audited maintenance approval. |
@@ -108,8 +109,10 @@ has tests and evidence.
 1. Production runtime classifier and fail-closed env/secret schema.
 2. Local `.env` loading for developer commands plus production secret-manager
    injection contract.
-3. Production Node API artifact: build, Dockerfile, start, graceful shutdown,
-   readiness drain, SBOM, signed-artifact binding, and real image scan evidence.
+3. Production Node API artifact and host path: build, Dockerfile, start,
+   graceful shutdown, readiness drain, SBOM, signed-artifact binding, real image
+   scan evidence, immutable GHCR digest, and DigitalOcean App Platform deploy
+   contract.
 4. Protected release gate consolidation: PostgreSQL/audit/current-env/signed
    artifacts/live evidence must be required for production.
 5. Database safety: protected deploy DB evidence, destructive migration removal

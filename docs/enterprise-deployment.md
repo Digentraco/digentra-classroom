@@ -503,9 +503,15 @@ Production deployments must satisfy `.env.production.example`:
   `actions/attest@v4` wiring plus the follow-up `gh attestation verify`
   step that emits `work/enterprise-signed-artifacts-report-attestation.json`.
   The API server release path also runs `npm run verify:enterprise-node-api-artifact`,
+  `npm run verify:enterprise-digitalocean-node-api-hosting`,
   `npm run docker:api:build`, and `npm run scan:api:image` so signed evidence
-  includes API SBOM, image policy, runtime artifact manifest, and Trivy/Grype
-  image scan evidence before promotion.
+  includes API SBOM, image policy, runtime artifact manifest, DigitalOcean App
+  Platform hosting policy, and Trivy/Grype image scan evidence before
+  promotion. The selected Node hosting target is DigitalOcean App Platform
+  behind the Cloudflare front door. Production deployment uses `.do/app.yaml`
+  with a prebuilt GHCR image digest, not a mutable tag or source rebuild, and
+  the protected `digitalocean-production` workflow job scans the pushed digest
+  before calling `digitalocean/app_action/deploy@v2`.
   Production releases must set `REQUIRE_ENTERPRISE_SIGNED_ARTIFACTS=true` and
   `ENTERPRISE_SIGNED_ARTIFACT_EVIDENCE_PATH=work/enterprise-signed-artifacts-evidence.json`
   or another reviewed `work/*.json` evidence manifest covering API, web,

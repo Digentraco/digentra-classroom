@@ -10,6 +10,7 @@ interface RuntimeConfigEnv extends ProductionRuntimeEnvironment {
   AI_DEFAULT_MODEL3D_PROVIDER?: string;
   AI_DEFAULT_MULTIMODAL_PROVIDER?: string;
   AI_DEFAULT_TEXT_PROVIDER?: string;
+  AI_DEFAULT_VIDEO_PROVIDER?: string;
   ALLOW_DEMO_GENERATION?: string;
   ALLOW_ROLE_OVERRIDE?: string;
   CORS_ALLOWED_ORIGINS?: string;
@@ -288,6 +289,10 @@ export function loadRuntimeConfig(env: RuntimeConfigEnv = process.env): RuntimeC
 
     if (normalizedEnvValue(env, "AI_DEFAULT_MEDIA_PROVIDER").toLowerCase() !== "fal") {
       errors.push("AI_DEFAULT_MEDIA_PROVIDER must be fal in production.");
+    }
+
+    if (normalizedEnvValue(env, "AI_DEFAULT_VIDEO_PROVIDER").toLowerCase() !== "fal") {
+      errors.push("AI_DEFAULT_VIDEO_PROVIDER must be fal in production.");
     }
 
     if (allowedCorsOrigins.length === 0) {

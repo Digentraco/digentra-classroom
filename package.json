@@ -83,6 +83,7 @@
     "verify:enterprise-production-config": "node scripts/verify/enterprise-production-config-contract.mjs",
     "verify:enterprise-production-config:env": "node scripts/verify/enterprise-production-config-contract.mjs --current-env",
     "verify:enterprise-node-api-artifact": "node scripts/verify/enterprise-node-api-artifact-contract.mjs",
+    "verify:enterprise-digitalocean-node-api-hosting": "node scripts/verify/enterprise-digitalocean-node-api-hosting-contract.mjs",
     "verify:cloudflare-deployment": "node scripts/verify/cloudflare-deployment-contract.mjs",
     "verify:cloudflare-protected-deployment": "node scripts/verify/cloudflare-protected-deployment-contract.mjs",
     "verify:cloudflare-live-edge-evidence": "node scripts/verify/cloudflare-live-edge-evidence-contract.mjs",
@@ -199,6 +200,7 @@
     "supertest": "^7.2.2",
     "tsx": "^4.21.0",
     "typescript": "^6.0.3",
-    "vitest": "^4.1.8"
+    "vitest": "^4.1.8",
+    "yaml": "^2.9.0"
   }
 }

@@ -844,6 +844,7 @@ jobs:
           REQUIRE_API_IMAGE_VULNERABILITY_SCAN: "true"
         run: npm run scan:api:image
       - run: npm run verify:enterprise-node-api-artifact
+      - run: npm run verify:enterprise-digitalocean-node-api-hosting
       - run: npm run verify:enterprise-signed-artifacts
       - uses: actions/attest@v4
         with:
@@ -862,6 +863,8 @@ jobs:
             work/enterprise-signed-artifacts-report.json
             work/enterprise-signed-artifacts-report-attestation.json
             work/enterprise-node-api-artifact-report.json
+            work/digitalocean-node-api-hosting-report.json
+            .do/app.yaml
             work/deployment-artifacts/api_server.artifact.json
             work/deployment-artifacts/api_server.image-policy.json
             work/deployment-artifacts/api_server.sbom.json
@@ -922,6 +925,8 @@ jobs:
         run: npm run scan:api:image
       - name: Build production Node API artifact evidence
         run: npm run verify:enterprise-node-api-artifact
+      - name: Verify DigitalOcean Node API hosting contract
+        run: npm run verify:enterprise-digitalocean-node-api-hosting
       - name: Run enterprise signed artifact gate with production evidence
         run: npm run verify:enterprise-signed-artifacts
       - name: Run enterprise release gate
