@@ -3,6 +3,8 @@ import { z } from "zod";
 import {
   queryParam,
   requiredHeader,
+  requiredSignedWebhookSignatureHeader,
+  requiredSignedWebhookTimestampHeader,
   routeParam,
   sendRouteError,
   sendValidationError
@@ -908,8 +910,16 @@ export function registerEnterpriseAiRoutes(app: Express) {
         "x-digentra-tenant-id",
         "Tenant header is required for enterprise AI webhooks."
       );
-      const timestamp = request.header("x-digentra-ai-timestamp") ?? "";
-      const signature = request.header("x-digentra-ai-signature") ?? "";
+      const timestamp = requiredSignedWebhookTimestampHeader(
+        request,
+        "x-digentra-ai-timestamp",
+        "AI webhook timestamp header is required."
+      );
+      const signature = requiredSignedWebhookSignatureHeader(
+        request,
+        "x-digentra-ai-signature",
+        "AI webhook signature header is required."
+      );
       verifyAiWebhookSignature({
         payload: parsed.data,
         secret: process.env.FAL_WEBHOOK_SECRET,

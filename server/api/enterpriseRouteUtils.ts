@@ -50,6 +50,13 @@ const routeQueryParamMaxLength = 240;
 const invalidRouteQueryParamMessage = "Invalid enterprise query parameter.";
 const routeRequiredHeaderPattern = /^[A-Za-z0-9_.:-]{1,160}$/;
 const invalidRouteRequiredHeaderMessage = "Invalid enterprise header value.";
+const routeSignedWebhookTimestampPattern =
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z$/;
+const routeSignedWebhookSignaturePattern = /^(?:sha256=)?[A-Fa-f0-9]{64}$/;
+const invalidRouteSignedWebhookTimestampMessage =
+  "Invalid enterprise webhook timestamp header.";
+const invalidRouteSignedWebhookSignatureMessage =
+  "Invalid enterprise signed webhook header.";
 
 const routeSensitiveFieldNameFragments = [
   "access[_-]?token",
@@ -206,6 +213,64 @@ export function requiredHeader(request: Request, name: string, message: string):
   }
 
   return value;
+}
+
+function requiredSignedWebhookHeader(input: {
+  message: string;
+  name: string;
+  pattern: RegExp;
+  request: Request;
+  invalidMessage: string;
+}): string {
+  const value = requestHeaderValue(input.request, input.name, input.message);
+
+  if (!input.pattern.test(value)) {
+    throw new AuthorizationError(400, input.invalidMessage);
+  }
+
+  return value;
+}
+
+function requestHeaderValue(request: Request, name: string, message: string): string {
+  const value = request.header(name)?.trim();
+
+  if (!value) {
+    throw new AuthorizationError(400, message);
+  }
+
+  if (routeQueryParamControlPattern.test(value) || value.length > 240) {
+    throw new AuthorizationError(400, invalidRouteRequiredHeaderMessage);
+  }
+
+  return value;
+}
+
+export function requiredSignedWebhookTimestampHeader(
+  request: Request,
+  name: string,
+  message: string
+): string {
+  return requiredSignedWebhookHeader({
+    invalidMessage: invalidRouteSignedWebhookTimestampMessage,
+    message,
+    name,
+    pattern: routeSignedWebhookTimestampPattern,
+    request
+  });
+}
+
+export function requiredSignedWebhookSignatureHeader(
+  request: Request,
+  name: string,
+  message: string
+): string {
+  return requiredSignedWebhookHeader({
+    invalidMessage: invalidRouteSignedWebhookSignatureMessage,
+    message,
+    name,
+    pattern: routeSignedWebhookSignaturePattern,
+    request
+  });
 }
 
 function sanitizedRouteRequestId(value: unknown): string | undefined {

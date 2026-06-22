@@ -21,6 +21,8 @@ import { getEnterpriseSnapshot } from "../enterprise/enterpriseRepository";
 import { registerEnterpriseAiRoutes } from "./enterpriseAiRoutes";
 import type { EnterpriseRouteErrorPayload } from "./enterpriseRouteUtils";
 
+const validAiWebhookSignature = `sha256=${"a".repeat(64)}`;
+
 const aiJobRepositoryMocks = vi.hoisted(() => ({
   deleteAiMediaAsset: vi.fn(),
   getAiBudgetSummary: vi.fn(),
@@ -931,7 +933,7 @@ describe("enterprise AI routes", () => {
     const request = createMockRequest({
       body: { requestId: "fal_request_1", status: "completed" },
       headers: {
-        "x-digentra-ai-signature": "sha256=signature",
+        "x-digentra-ai-signature": validAiWebhookSignature,
         "x-digentra-ai-timestamp": "2026-06-17T12:00:00.000Z",
         "x-digentra-request-id": "req_fal_missing_tenant"
       }
@@ -954,12 +956,67 @@ describe("enterprise AI routes", () => {
     expect(processFalAiWebhook).not.toHaveBeenCalled();
   });
 
+  it("rejects malformed fal signed webhook headers before signature verification", async () => {
+    const handler = createRegisteredPostHandler("/api/enterprise/ai/webhooks/fal");
+
+    for (const [headers, error] of [
+      [
+        {
+          "x-digentra-ai-signature": "sha256=signature",
+          "x-digentra-ai-timestamp": "2026-06-17T12:00:00.000Z"
+        },
+        "Invalid enterprise signed webhook header."
+      ],
+      [
+        {
+          "x-digentra-ai-signature": validAiWebhookSignature,
+          "x-digentra-ai-timestamp": "2026-06-17T12:00:00.000Z\nx-digentra-session-token:raw"
+        },
+        "Invalid enterprise header value."
+      ],
+      [
+        {
+          "x-digentra-ai-signature": validAiWebhookSignature,
+          "x-digentra-ai-timestamp": "not-a-date"
+        },
+        "Invalid enterprise webhook timestamp header."
+      ]
+    ] as const) {
+      vi.mocked(verifyAiWebhookSignature).mockClear();
+      vi.mocked(processFalAiWebhook).mockClear();
+
+      const request = createMockRequest({
+        body: { requestId: "fal_request_malformed", status: "completed" },
+        headers: {
+          ...headers,
+          "x-digentra-request-id": "req_fal_bad_signed_header",
+          "x-digentra-tenant-id": "tenant_prod"
+        }
+      });
+      const { json, response, status } = createMockResponse(request);
+
+      await handler(request, response);
+
+      expect(status).toHaveBeenCalledWith(400);
+      expect(errorPayloadFrom(json)).toMatchObject({
+        success: false,
+        error,
+        errorInfo: {
+          code: "bad_request",
+          status: 400
+        }
+      });
+      expect(verifyAiWebhookSignature).not.toHaveBeenCalled();
+      expect(processFalAiWebhook).not.toHaveBeenCalled();
+    }
+  });
+
   it("passes the explicit tenant scope into fal webhook processing", async () => {
     const handler = createRegisteredPostHandler("/api/enterprise/ai/webhooks/fal");
     const request = createMockRequest({
       body: { requestId: "fal_request_2", status: "completed" },
       headers: {
-        "x-digentra-ai-signature": "sha256=signature",
+        "x-digentra-ai-signature": validAiWebhookSignature,
         "x-digentra-ai-timestamp": "2026-06-17T12:00:00.000Z",
         "x-digentra-request-id": "req_fal_tenant",
         "x-digentra-tenant-id": "tenant_prod"
@@ -972,7 +1029,7 @@ describe("enterprise AI routes", () => {
     expect(status).toHaveBeenCalledWith(202);
     expect(verifyAiWebhookSignature).toHaveBeenCalledWith(
       expect.objectContaining({
-        signature: "sha256=signature",
+        signature: validAiWebhookSignature,
         timestamp: "2026-06-17T12:00:00.000Z"
       })
     );

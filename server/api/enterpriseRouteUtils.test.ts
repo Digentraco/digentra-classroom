@@ -7,6 +7,8 @@ import {
   queryParam,
   redactRouteSensitiveText,
   requiredHeader,
+  requiredSignedWebhookSignatureHeader,
+  requiredSignedWebhookTimestampHeader,
   routeParam,
   sendRouteError,
   sendValidationError,
@@ -111,6 +113,65 @@ describe("enterprise route response utilities", () => {
       expect(() =>
         requiredHeader(request, "x-digentra-tenant-id", "Tenant header is required.")
       ).toThrow("Invalid enterprise header value.");
+    }
+  });
+
+  it("validates signed webhook headers before signature verification runs", () => {
+    const request = {
+      header(name: string) {
+        return new Map([
+          ["x-digentra-ai-signature", `sha256=${"a".repeat(64)}`],
+          ["x-digentra-ai-timestamp", "2026-06-17T12:00:00.000Z"]
+        ]).get(name.toLowerCase());
+      }
+    } as unknown as Request;
+
+    expect(
+      requiredSignedWebhookSignatureHeader(
+        request,
+        "x-digentra-ai-signature",
+        "AI webhook signature header is required."
+      )
+    ).toBe(`sha256=${"a".repeat(64)}`);
+    expect(
+      requiredSignedWebhookTimestampHeader(
+        request,
+        "x-digentra-ai-timestamp",
+        "AI webhook timestamp header is required."
+      )
+    ).toBe("2026-06-17T12:00:00.000Z");
+
+    for (const [header, value, error] of [
+      ["x-digentra-ai-signature", "sha256=signature", "Invalid enterprise signed webhook header."],
+      [
+        "x-digentra-ai-timestamp",
+        "2026-06-17T12:00:00.000Z\nx-digentra-session-token:raw",
+        "Invalid enterprise header value."
+      ],
+      ["x-digentra-ai-timestamp", "not-a-date", "Invalid enterprise webhook timestamp header."]
+    ] as const) {
+      const unsafeRequest = {
+        header(name: string) {
+          return name.toLowerCase() === header ? value : undefined;
+        }
+      } as unknown as Request;
+
+      const attempt =
+        header === "x-digentra-ai-signature"
+          ? () =>
+              requiredSignedWebhookSignatureHeader(
+                unsafeRequest,
+                header,
+                "AI webhook signature header is required."
+              )
+          : () =>
+              requiredSignedWebhookTimestampHeader(
+                unsafeRequest,
+                header,
+                "AI webhook timestamp header is required."
+              );
+
+      expect(attempt).toThrow(error);
     }
   });
 
