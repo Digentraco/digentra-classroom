@@ -193,6 +193,13 @@ function requestSessionId(request: Request): string | undefined {
   );
 }
 
+function requestRoleOverride(request: Request): string | undefined {
+  return enterpriseIdentityHeader(
+    request.header("x-digentra-role"),
+    "Invalid enterprise role header."
+  );
+}
+
 function assertRequestActorHeaderMatchesSession(
   requestUserId: string | undefined,
   session: EnterpriseSession
@@ -233,7 +240,7 @@ export function getEnterpriseRequestContext(snapshot: EnterpriseSnapshot, reques
 }
 
 function resolveRoleOverride(request: Request): EnterpriseRole | undefined {
-  const roleOverride = request.header("x-digentra-role")?.trim();
+  const roleOverride = requestRoleOverride(request);
 
   if (!roleOverride) {
     return undefined;

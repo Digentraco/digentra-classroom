@@ -436,7 +436,7 @@ describe("enterprise authorization", () => {
       getEnterpriseActorWithAnyPermission(
         createSnapshot(),
         createRequest({
-          "x-digentra-role": "teacher\nowner",
+          "x-digentra-role": "district_admin",
           "x-digentra-tenant-id": "tenant_unit",
           "x-digentra-user-id": "teacher_unit"
         }),
@@ -455,6 +455,28 @@ describe("enterprise authorization", () => {
         ["assignment.review"]
       )
     ).toThrow("Role override cannot grant a role the actor does not already hold.");
+  });
+
+  it("rejects malformed role override headers before feature flag or role matching", () => {
+    for (const malformedRole of [
+      "teacher\u0000",
+      "teacher\nx-digentra-user-id:owner_unit",
+      "../owner",
+      "teacher/../owner",
+      "r".repeat(161)
+    ]) {
+      expect(() =>
+        getEnterpriseActorWithAnyPermission(
+          createSnapshot(),
+          createRequest({
+            "x-digentra-role": malformedRole,
+            "x-digentra-tenant-id": "tenant_unit",
+            "x-digentra-user-id": "teacher_unit"
+          }),
+          ["assignment.review"]
+        )
+      ).toThrow("Invalid enterprise role header.");
+    }
   });
 
   it("does not normalize malformed actor headers into privileged identities", () => {
