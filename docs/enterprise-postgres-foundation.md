@@ -737,6 +737,12 @@ Migration `032_validate_ai_generation_job_integrity.sql` validates
 `enterprise_ai_generation_jobs_completed_after_created_check`; the
 `ai-generation-job-integrity-postgres` live gate proves malformed AI job ledger
 rows are rejected inside a rollback-only PostgreSQL verification transaction.
+Migration `095_ai_generation_job_json_secret_boundary.sql` adds
+`enterprise_ai_generation_jobs_secret_boundary_check` so AI job `input`,
+`output`, and `metadata` cannot persist nested credential, token, API key,
+webhook secret, private-key, authorization/cookie, or nonempty raw-claims keys.
+The governance mirror also serializes AI safety evaluation payloads through the
+shared PostgreSQL persistence sanitizer before writing AI generation job JSONB.
 Migration `033_backfill_media_asset_checksum_integrity.sql` canonicalizes legacy
 media asset checksum strings before validation. Migration
 `034_validate_media_asset_integrity.sql` validates

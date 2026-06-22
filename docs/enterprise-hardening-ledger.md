@@ -226,8 +226,29 @@ context compaction.
 | M143 | Closed | Generated resource model output could override trusted request input and poison client state | `parseGeneratedResource` now strips model-supplied `id`, `createdAt`, `input`, and `governance` before validation, then reattaches server-owned id/timestamp and the trusted request `ResourceInput`. `generatedResourceSchema` now binds `input` to strict `resourceInputSchema`, and the web/mobile resource API validates generated-resource DTOs before they enter local client state. Focused regression coverage proves model-supplied `input.apiKey`, spoofed tenant metadata, forged ids, future timestamps, and model-controlled governance evidence are rejected or ignored; database completion now runs these parser/client tests in the API-boundary behavior gate and requires the files to be present. |
 | M144 | Closed | Learning/import JSONB persistence could store nested secrets after API redaction | `enterprisePersistenceJson` now sanitizes learning mirror and full-snapshot import JSON before SQL values are built, and migration `093_learning_json_secret_boundary.sql` adds recursive JSONB secret-key constraints across resource templates, generated resources, assignments, and student submissions. Focused regression coverage proves generated/imported `apiKey`, `clientSecret`, `sessionToken`, `webhookSecret`, and raw claims are stripped before persistence; `db:verify:live` proves the real PostgreSQL constraints block nested secret-bearing invalid rows. |
 | M145 | Closed | Operational-record JSONB payloads could persist nested secrets into evidence ledgers | Operational-record writer payloads now pass through `enterpriseJsonForPostgres` before digesting or SQL persistence, and migration `094_operational_record_json_secret_boundary.sql` adds `enterprise_operational_records_payload_secret_boundary_check` on `payload`. Focused regression coverage proves operational evidence cannot persist nested `apiKey`, `clientSecret`, `sessionToken`, `webhookSecret`, or raw claims; the live DB verifier requires the constraint and blocks secret-bearing operational rows in rollback-only PostgreSQL inserts. |
+| M146 | Closed | AI generation job JSONB could persist nested secrets through governance mirror payloads | Governance PostgreSQL mirror writes now serialize AI safety evaluation job `input`, `output`, and `metadata` through `enterpriseJsonStringForPostgres`, and migration `095_ai_generation_job_json_secret_boundary.sql` adds `enterprise_ai_generation_jobs_secret_boundary_check`. Focused regression coverage proves mirrored AI job JSON cannot carry nested `apiKey`, `clientSecret`, `sessionToken`, `webhookSecret`, or raw claims; the live DB verifier requires rollback-only blocking for secret-bearing AI generation job rows. |
 
 ## Work Log
+
+- 2026-06-22: Closed AI generation job PostgreSQL JSON secret boundary gap.
+  Commit `308578b` routes governance mirror AI safety evaluation job
+  persistence through `enterpriseJsonStringForPostgres`, so AI job `input`,
+  `output`, and `metadata` cannot carry nested secret material from snapshot or
+  provider-governance evidence into PostgreSQL. Migration
+  `095_ai_generation_job_json_secret_boundary.sql` adds and validates
+  `enterprise_ai_generation_jobs_secret_boundary_check` against
+  `digentra_jsonb_has_sensitive_key`, and `verifyEnterpriseDatabase` now treats
+  that constraint as live rollback-only AI job ledger evidence. Focused RED
+  coverage first showed a governance mirror evaluation could persist nested
+  `apiKey`, `clientSecret`, `sessionToken`, `webhookSecret`, and raw claims in
+  PostgreSQL query values; after the fix
+  `enterprisePostgresGovernanceWrites.test.ts` passed 4/4. Verification:
+  `npm run db:verify` passed 39 required static checks with migration 095 as
+  latest, local `db:verify:live` through
+  `scripts/dev/run-with-local-postgres-env.mjs` passed 77/77 and blocked
+  `input_secret_key`, `output_raw_claims`, and `metadata_session_token`, and
+  full `verify:enterprise-database-completion` passed 904/904 with latest
+  migration `095_ai_generation_job_json_secret_boundary.sql`.
 
 - 2026-06-22: Closed operational-record PostgreSQL JSON secret boundary gap.
   Commit `b0a44a9` routes operational-record payload persistence through

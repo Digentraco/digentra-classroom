@@ -502,6 +502,12 @@ Production deployments must satisfy `.env.production.example`:
   observability, cost anomaly alerts, provider budget accounting guards, model
   policy rollback controls, shared web/mobile API contracts, production
   readiness wiring, and this deployment runbook.
+  The same database readiness path requires
+  `095_ai_generation_job_json_secret_boundary.sql` and
+  `enterprise_ai_generation_jobs_secret_boundary_check`, so AI job `input`,
+  `output`, and `metadata` cannot promote to production if nested credential,
+  token, API key, webhook secret, auth transport, or raw-claims keys can persist
+  in PostgreSQL.
 - `npm run verify:enterprise-ai-eval-failover` checks AI evaluation regression
   reports, provider failover attempt metadata, provider/budget ledger
   reassignment, AI incident runbook steps, production env failover policy,
