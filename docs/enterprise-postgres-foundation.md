@@ -929,6 +929,10 @@ outbox state machine at the database layer. It validates
 `enterprise_outbox_events_sent_error_clear_check`; the
 `outbox-dispatch-state-postgres` live gate proves invalid sent, processing, and
 attempt states are rejected inside a rollback-only verification transaction.
+Migration `099_event_replay_json_secret_boundary.sql` extends the same event
+replay boundary with `enterprise_outbox_events_payload_secret_boundary_check`,
+using `digentra_jsonb_has_sensitive_key(payload)` so secret-bearing outbox JSON
+is rejected before dispatch.
 
 The seventh migration adds AI provider governance persistence:
 
@@ -977,7 +981,12 @@ The seventh migration adds AI provider governance persistence:
   `enterprise_api_idempotency_keys_request_hash_check` so replay conflict
   detection can only persist canonical SHA-256 `request_hash` values, and the
   `api-idempotency-request-hash-postgres` live gate proves invalid hashes are
-  rejected inside a rollback-only verification transaction
+  rejected inside a rollback-only verification transaction. Migration
+  `099_event_replay_json_secret_boundary.sql` adds
+  `enterprise_api_idempotency_keys_response_secret_boundary_check`, using
+  `digentra_jsonb_has_sensitive_key(response_body)` so cached replay responses
+  cannot persist nested credential, token, API key, authorization, or raw-claim
+  material
 - AI operations evidence record types are added by the seventeenth migration,
   and the eighteenth migration adds the
   `enterprise_operational_records_ai_evidence_idx` no-downtime partial index for

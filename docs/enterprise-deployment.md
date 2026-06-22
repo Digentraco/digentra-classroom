@@ -233,7 +233,11 @@ policy exception rows are rejected before promotion.
   `enterprise_outbox_events_attempts_nonnegative` and
   `enterprise_outbox_events_state_timestamps_check`; the
   `outbox-dispatch-state-postgres` gate proves malformed dispatch states cannot
-  enter the outbox ledger before release. Migrations
+  enter the outbox ledger before release. Migration
+  `099_event_replay_json_secret_boundary.sql` validates
+  `enterprise_outbox_events_payload_secret_boundary_check`, so the same live
+  gate also proves secret-bearing outbox payload JSON cannot enter the dispatch
+  ledger before release. Migrations
   `053_prune_outbox_smoke_tenants.sql` and
   `054_force_prune_outbox_smoke_tenants.sql` prune synthetic
   `tenant_outbox_smoke_%` rows even when tenant RLS is forced, and
@@ -711,7 +715,11 @@ Production deployments must satisfy `.env.production.example`:
   Migration `027_validate_api_idempotency_request_hash.sql` validates
   `enterprise_api_idempotency_keys_request_hash_check`, and the
   `api-idempotency-request-hash-postgres` gate proves `request_hash` values must
-  be canonical SHA-256 hex digests before release.
+  be canonical SHA-256 hex digests before release. Migration
+  `099_event_replay_json_secret_boundary.sql` also validates
+  `enterprise_api_idempotency_keys_response_secret_boundary_check`, so replay
+  response JSON is recursively checked by
+  `digentra_jsonb_has_sensitive_key(response_body)` before release.
 - `ENTERPRISE_EVIDENCE_TENANT_ID=tenant_prod npm run db:prune-idempotency -- --dry-run`
   previews expired completed/failed idempotency records before deletion. Use
   `--tenant-id=tenant_prod` only as an explicit operator override and `--apply`
