@@ -220,8 +220,27 @@ context compaction.
 | M137 | Closed | Malformed approved-model cost policy could bypass budget reservation controls | Runtime model config parsing now fails closed when cost policy keys are present but nonnumeric, negative, overprecise, or outside `NUMERIC(12,4)` cents storage. Migration `092_validate_ai_model_cost_policy_storage.sql` extends `enterprise_ai_model_configs_cost_policy_numeric_check` so `estimatedCostCents`, `costCentsPerRun`, `monthlyBudgetCents`, and `tenantMonthlyBudgetCents` are rejected by PostgreSQL before release, only normalizes the known legacy `demo-resource-generator` demo budget seed while restoring forced RLS in the same transaction, and verifier contracts pin the runtime and DB invariants. |
 | M138 | Closed | AI model cost policy storage rules could be enforced only after the API boundary | Enterprise AI model-config upsert and policy rollback route schemas now validate storage-sensitive cost policy fields before repository/database work. The route rejects nonnumeric, exponent-formatted, overrange, and overprecise values for `costCentsPerRun`, `estimatedCostCents`, `monthlyBudgetCents`, and `tenantMonthlyBudgetCents`, and the provider observability verifier pins the schema and route regression test. |
 | M139 | Closed | Disallowed AI job webhook URLs could create queued jobs before outbound allowlist rejection | AI job webhook URL allowlist validation now runs before queued job creation and provider submission. Disallowed webhook destinations fail before job/budget side effects, and integration allowlist verification pins both the source ordering and regression tests. |
+| M140 | Closed | AI job submit input or metadata could carry secret-named or inline binary payload fields into provider and database work | `/api/enterprise/ai/jobs` now validates `input` and `metadata` with a recursive `aiJobPayloadSchema` before snapshot, auth, idempotency, repository, provider, or database work. Secret-named credential/token/password/signature fields, inline base64/binary field names, inline base64 data URLs, excessive nesting, oversized payload entry counts, and circular references fail closed with `validation_error`; valid prompt payloads for Gemini text, OpenAI image, and fal.ai media/3D routes remain accepted. The provider observability verifier now pins both source schema tokens and route behavior coverage. |
 
 ## Work Log
+
+- 2026-06-22: Closed AI job payload boundary gap. Commit `c21762e`
+  replaces raw `z.unknown()` job `input`/`metadata` records with recursive
+  `aiJobPayloadSchema` validation in `/api/enterprise/ai/jobs`. Focused RED
+  coverage first showed nested `apiKey` metadata and `b64_json` inline image
+  payloads bypassed request validation and reached downstream route execution;
+  after the fix the route returns `validation_error` 400 before snapshot/auth,
+  idempotency claims, or `submitEnterpriseAiGenerationJob`. The guard rejects
+  secret-named credential/token/password/signature fields, inline base64/binary
+  field names, inline data URLs, excessive depth/entry counts, and circular
+  references while preserving normal prompt payloads for Gemini text, OpenAI
+  image, and fal.ai media/3D jobs. `verify:enterprise-ai-provider-observability`
+  now pins `route-ai-job-payload-boundary` and
+  `ai-job-payload-boundary-route-tests`; `contract:enterprise-api` regenerated
+  OpenAPI source-line metadata. Verification: route tests passed 19/19;
+  `verify:enterprise-ai-provider-observability`, `verify:enterprise-api-contract`,
+  `npm run typecheck`, `npm run lint`, `npm run audit`, and `git diff --check`
+  passed through context-mode.
 
 - 2026-06-22: Closed AI webhook allowlist mutation-ordering gap. Commit
   `0894eff` moves AI job webhook URL validation ahead of queued job creation,
