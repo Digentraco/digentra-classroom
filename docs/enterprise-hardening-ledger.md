@@ -239,9 +239,26 @@ context compaction.
 | M156 | Closed | Known provider and supply-chain token patterns could bypass text redaction when not attached to generic secret field names | `0784dc7` adds shared `redactEnterpriseKnownCredentialText` coverage for Google/Gemini API keys, OpenAI/FAL env-key assignments, GitHub `ghp_`/`github_pat_` tokens, and AWS `AKIA`/`ASIA` access-key ids. Backend route diagnostics/logs, snapshot/reference DTOs, frontend/mobile API exceptions, and AI provider raw/error metadata now call the shared helper before their local redaction passes. Focused RED coverage first proved these tokens leaked on all four surfaces; after the fix the focused suite passed 44/44, provider resilience passed, and database completion passed 917/917. |
 | M157 | Closed | AI Operations screen-local text masking could miss known provider and supply-chain tokens | `cd8e8d3` moves AI Operations evidence/outbox/policy/job error text masking to `redactEnterpriseUiSensitiveText`, which reuses the shared known credential redactor before the UI-specific bearer/API-key/database URL masking pass. Google/Gemini keys, `FAL_KEY` assignments, GitHub PATs, AWS access-key ids, bearer tokens, and credentialed database URLs are now regression-tested before AI Operations text can render, and `verify:enterprise-database-completion` requires that UI redaction behavior test in its frontend redaction gate. |
 | M158 | Closed | Enterprise route path parameters could reach workflows without centralized boundary validation | `1454eef` makes `routeParam()` fail closed before repository/workflow work when Express path parameters are missing, blank, multi-valued, overlong, slash-bearing, whitespace/control-character-bearing, or outside the bounded enterprise id character set. The route utility regression test proves valid tenant/user-style ids are normalized while unsafe params throw a 400 `AuthorizationError`, and `verify:enterprise-database-completion` now pins both the helper policy tokens and behavior coverage inside the API-boundary gate. |
+| M159 | Closed | Enterprise scalar query parameters could silently accept ambiguous or unsafe values | `5e75492` makes `queryParam()` fail closed before route filters/list queries reach workflows when Express query values are arrays, objects, control-character-bearing, or over the bounded scalar length. Optional missing/blank values remain omitted, valid scalar strings are trimmed, and ambiguous HTTP parameter pollution such as repeated `limit` values now returns a 400 `AuthorizationError` instead of selecting the first value. The route utility regression test and database completion API-boundary source contract pin the behavior. |
 
 ## Work Log
 
+- 2026-06-22: Closed H2 scalar query-parameter boundary gap. Commit
+  `5e75492` makes `queryParam()` accept only optional single string query
+  values, trim valid scalars, omit missing/blank optional values, and reject
+  array/object HTTP parameter pollution, control-character-bearing values, and
+  overlong values with a 400 `AuthorizationError`. This prevents list/filter
+  routes such as AI jobs, AI model configs, outbox events, generated resources,
+  and report periods from silently treating ambiguous or unsafe query input as
+  defaulted or first-element state before workflow/repository reads. Focused
+  coverage proves repeated `limit` style arrays, nested query objects,
+  newline-injected values, and overlong values fail closed while normal scalar
+  values still work. Verification: `enterpriseRouteUtils.test.ts` passed 22/22,
+  `enterpriseAiRoutes.test.ts` passed 22/22,
+  `enterpriseDatabaseCompletionContract.test.ts` passed 60/60,
+  `verify:enterprise-database-completion` logged `ok=true` with 917/917 passed
+  and 0 failed, `npx tsc --noEmit --pretty false`, `npm run lint`,
+  `npm run audit`, and `git diff --check` passed.
 - 2026-06-22: Closed H2 route path-parameter validation gap. Commit
   `1454eef` adds centralized `routeParam()` validation in
   `server/api/enterpriseRouteUtils.ts`, rejecting missing, blank, array,
