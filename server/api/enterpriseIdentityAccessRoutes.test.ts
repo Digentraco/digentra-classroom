@@ -3,6 +3,7 @@ import type { Express, Request, Response } from "express";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   getEnterpriseSnapshot,
+  runIdentityProviderDirectoryWebhook,
   updateRolePermissions,
   updateUserRoles,
   upsertIdentityProviderDirectorySyncJob
@@ -575,6 +576,113 @@ describe("enterprise identity access routes", () => {
       actor,
       snapshot
     );
+  });
+
+  it("passes validated IdP signed webhook headers into webhook workflow", async () => {
+    vi.mocked(runIdentityProviderDirectoryWebhook).mockResolvedValue({
+      event: { id: "idp_event_unit" },
+      job: idpJobWithSecretMaterial(),
+      snapshot: snapshotWithIdpSecretMaterial(),
+      syncRun: { status: "completed" }
+    } as never);
+    const handlers = registeredHandlers();
+    const request = createMockRequest(
+      {
+        deprovisionMissingUsers: true,
+        users: [
+          {
+            email: "teacher@school.example",
+            status: "active"
+          }
+        ]
+      },
+      { jobId: "idp_job_unit" },
+      {
+        "x-digentra-idp-timestamp": "2026-06-17T12:00:00.000Z",
+        "x-digentra-idp-signature": `sha256=${"b".repeat(64)}`
+      }
+    );
+    const { response, status } = createMockResponse(request);
+
+    await handlers.post("/api/enterprise/security/idp-directory-sync/webhook/:jobId")(
+      request,
+      response
+    );
+
+    expect(status).toHaveBeenCalledWith(202);
+    expect(runIdentityProviderDirectoryWebhook).toHaveBeenCalledWith(
+      {
+        deprovisionMissingUsers: true,
+        jobId: "idp_job_unit",
+        signature: `sha256=${"b".repeat(64)}`,
+        timestamp: "2026-06-17T12:00:00.000Z",
+        users: [
+          {
+            email: "teacher@school.example",
+            status: "active"
+          }
+        ]
+      },
+      snapshot
+    );
+  });
+
+  it("rejects malformed IdP signed webhook headers before snapshot access", async () => {
+    const cases = [
+      {
+        expectedError: "Invalid enterprise webhook timestamp header.",
+        headers: {
+          "x-digentra-idp-timestamp": "not-a-date",
+          "x-digentra-idp-signature": `sha256=${"b".repeat(64)}`
+        }
+      },
+      {
+        expectedError: "Invalid enterprise signed webhook header.",
+        headers: {
+          "x-digentra-idp-timestamp": "2026-06-17T12:00:00.000Z",
+          "x-digentra-idp-signature": "sha256=signature"
+        }
+      }
+    ];
+
+    for (const testCase of cases) {
+      const handlers = registeredHandlers();
+      const request = createMockRequest(
+        {
+          deprovisionMissingUsers: true,
+          users: [
+            {
+              email: "teacher@school.example",
+              status: "active"
+            }
+          ]
+        },
+        { jobId: "idp_job_unit" },
+        testCase.headers
+      );
+      const { json, response, status } = createMockResponse(request);
+
+      await handlers.post("/api/enterprise/security/idp-directory-sync/webhook/:jobId")(
+        request,
+        response
+      );
+
+      expect(status).toHaveBeenCalledWith(400);
+      expect(json).toHaveBeenCalledWith(
+        expect.objectContaining({
+          success: false,
+          error: testCase.expectedError,
+          errorInfo: expect.objectContaining({
+            code: "bad_request",
+            message: testCase.expectedError,
+            status: 400
+          })
+        })
+      );
+    }
+
+    expect(getEnterpriseSnapshot).not.toHaveBeenCalled();
+    expect(runIdentityProviderDirectoryWebhook).not.toHaveBeenCalled();
   });
 
   it("redacts IdP webhook secret material from sync job mutation snapshots", async () => {

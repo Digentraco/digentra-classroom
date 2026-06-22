@@ -1,5 +1,11 @@
 import { Express, Request, Response } from "express";
-import { routeParam, sendRouteError, sendValidationError } from "./enterpriseRouteUtils";
+import {
+  requiredSignedWebhookSignatureHeader,
+  requiredSignedWebhookTimestampHeader,
+  routeParam,
+  sendRouteError,
+  sendValidationError
+} from "./enterpriseRouteUtils";
 import {
   acceptInvitationSchema,
   completeAccessReviewSchema,
@@ -555,12 +561,22 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
     }
   
     try {
+      const timestamp = requiredSignedWebhookTimestampHeader(
+        request,
+        "x-digentra-idp-timestamp",
+        "IdP webhook timestamp header is required."
+      );
+      const signature = requiredSignedWebhookSignatureHeader(
+        request,
+        "x-digentra-idp-signature",
+        "IdP webhook signature header is required."
+      );
       const snapshot = await getEnterpriseSnapshot();
       const result = await runIdentityProviderDirectoryWebhook({
         ...(parsed.data as Omit<RunIdentityProviderDirectoryWebhookInput, "jobId" | "timestamp" | "signature">),
         jobId: routeParam(request.params.jobId),
-        timestamp: request.header("x-digentra-idp-timestamp") ?? "",
-        signature: request.header("x-digentra-idp-signature") ?? ""
+        timestamp,
+        signature
       }, snapshot);
   
       response.status(result.syncRun.status === "completed" ? 202 : 200).json({
