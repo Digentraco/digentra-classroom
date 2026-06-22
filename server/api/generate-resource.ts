@@ -1,3 +1,4 @@
+import "../config/loadLocalEnv";
 import cors from "cors";
 import express, { Request, Response } from "express";
 import { createCorsOptions, loadRuntimeConfig } from "../config/runtimeConfig";

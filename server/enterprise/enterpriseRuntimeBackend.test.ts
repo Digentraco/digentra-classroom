@@ -23,6 +23,9 @@ describe("resolveEnterpriseStateBackend", () => {
 
   it("requires PostgreSQL authority in enterprise production runtime", () => {
     expect(() =>
+      resolveEnterpriseStateBackend("file", { NODE_ENV: "production" })
+    ).toThrow("ENTERPRISE_STATE_BACKEND must be \"postgres\"");
+    expect(() =>
       resolveEnterpriseStateBackend("file", { APP_ENV: "production" })
     ).toThrow("ENTERPRISE_STATE_BACKEND must be \"postgres\"");
     expect(() =>
@@ -47,15 +50,12 @@ describe("isEnterpriseProductionRuntime", () => {
     expect(isEnterpriseProductionRuntime({ CLOUDFLARE_ENV: "production" })).toBe(
       true
     );
+    expect(isEnterpriseProductionRuntime({ NODE_ENV: "production" })).toBe(true);
     expect(
       isEnterpriseProductionRuntime({
         DEPLOYMENT_TARGET: "cloudflare",
         NODE_ENV: "production"
       })
     ).toBe(true);
-  });
-
-  it("keeps NODE_ENV-only production checks available for local runtime smokes", () => {
-    expect(isEnterpriseProductionRuntime({ NODE_ENV: "production" })).toBe(false);
   });
 });

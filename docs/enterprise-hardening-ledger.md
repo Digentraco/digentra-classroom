@@ -279,8 +279,23 @@ context compaction.
 | M183 | Closed | Assignment rubric upsert trusted actor shape until after request validation | `d97d68e` adds shared `validateLearningWorkflowActor()` coverage and routes assignment rubric upsert actors through `validateAssignmentRubricUpsertActor()` before state access, PostgreSQL persistence, tenant-scope checks, or audit creation. Malformed actor ids, roles, or tenant ids now fail closed at the learning domain boundary, and `verify:enterprise-database-completion` pins the helper, workflow source wiring, and negative actor test. Focused learning/rubric/completion-contract tests passed 75/75, full unit passed 2260/2260, database completion passed 954/954, and typecheck/lint/audit/diff-check passed. |
 | M184 | Closed | Classroom deployment could be pointed at Digentra's core product database and direct assignment creation trusted actor shape | `8e364b4` adds `DATABASE_PRODUCT_DATABASE_NAME=digentra_classroom` to local and production env contracts, validates runtime/migration/backup/role-drill URLs against that logical database name, and records that Classroom must not share a database with another Digentra product. The same slice validates direct assignment creation actors with the shared learning actor boundary before state, policy, audit, tenant, or PostgreSQL persistence work. Negative tests prove malformed assignment actors do not reach `loadState`, `updateState`, policy decisions, audit creation, or `persistAssignmentCreationToPostgres`; production and database completion contracts pin both boundaries. Focused config/assignment/completion tests passed 79/79, production config passed 77/77, full unit passed 2262/2262, database completion passed 954/954, and typecheck/lint/audit/diff-check passed. |
 | M185 | Closed | Production readiness gaps were being rediscovered domain by domain instead of tracked from one enterprise launch map | `docs/enterprise-production-readiness-gap-report.md` records the upfront production readiness gap map across backend/API/auth/AI, PostgreSQL/migrations/RLS/backup, web/mobile, Cloudflare/CI/secrets/observability, and evidence quality. The report separates P0 launch blockers, P1 high-priority enterprise gaps, P2 hardening work, and the implementation order so later work can proceed without re-auditing the same domains after context compaction. |
+| M186 | Closed | Production runtime and local env loading were not enforced from one fail-closed authority | Added `server/config/productionRuntime.ts` so `NODE_ENV=production`, `APP_ENV=production`, `CLOUDFLARE_ENV=production`, `DEPLOYMENT_TARGET=cloudflare-production`, and Cloudflare+Node production all share the same production classifier. Runtime config now requires PostgreSQL state, database URL/product boundary, signed session authority, SSO JWT authority, Gemini text, OpenAI image, Fal media, outbox signing, CORS, and no demo/role override in production, while `server/config/loadLocalEnv.ts` loads `.env` only for local developer commands, preserves host-injected values, and refuses production/test auto-loading. DB readiness now fails instead of skipping when production is active without `DATABASE_URL`. Focused env tests passed 29/29, production config passed 78/78, full unit passed 2271/2271, database completion passed 960/960, and typecheck/lint/audit/diff-check passed. |
 
 ## Work Log
+
+- 2026-06-22: Closed the first P0 production runtime/env slice. The runtime now
+  uses a central production classifier instead of split `NODE_ENV`,
+  `APP_ENV`, Cloudflare, and backend-specific predicates. API boot fails closed
+  in production unless PostgreSQL authority, database URL/product boundary,
+  signed session authority, SSO JWT authority, Gemini text, OpenAI image, Fal
+  media, outbox signing, strict CORS, and demo/role-override bans are configured.
+  Local `.env` support is now explicit and local-only via `dotenv`, with host
+  env values preserved and production/test auto-loading disabled. DB readiness
+  now treats production runtime without `DATABASE_URL` as a required failure
+  instead of a skip. Verification: focused env/runtime tests passed 29/29,
+  `npm run verify:enterprise-production-config` passed 78/78, full unit passed
+  2271/2271, `npm run verify:enterprise-database-completion` passed 960/960,
+  and typecheck/lint/audit/diff-check passed.
 
 - 2026-06-22: Created the upfront enterprise production readiness gap report
   after parallel domain audits for backend/API/auth/AI, PostgreSQL/migrations,

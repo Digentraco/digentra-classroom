@@ -107,6 +107,7 @@ export async function startEnterpriseApi({
     detached: process.platform !== "win32",
     env: {
       ...process.env,
+      DIGENTRA_LOAD_DOTENV: "false",
       PORT: String(port),
       ENTERPRISE_STATE_FILE: resolvedStateFile,
       ...(env ?? {})

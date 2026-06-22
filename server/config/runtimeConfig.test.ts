@@ -4,12 +4,46 @@ import {
   loadRuntimeConfig
 } from "./runtimeConfig";
 
+function productionEnv(overrides: Record<string, string> = {}) {
+  return {
+    AI_DEFAULT_IMAGE_PROVIDER: "openai",
+    AI_DEFAULT_MEDIA_PROVIDER: "fal",
+    AI_DEFAULT_TEXT_PROVIDER: "google",
+    ALLOW_DEMO_GENERATION: "false",
+    ALLOW_ROLE_OVERRIDE: "false",
+    CORS_ALLOWED_ORIGINS: "https://school.example",
+    DATABASE_PRODUCT_DATABASE_NAME: "digentra_classroom",
+    DATABASE_URL: "postgres://digentra_app:secret@db.example/digentra_classroom",
+    ENTERPRISE_AI_OUTBOX_WEBHOOK_SECRET: "outbox_secret_12345678901234567890",
+    ENTERPRISE_SESSION_TOKEN_AUDIENCE: "digentra-classroom-api",
+    ENTERPRISE_SESSION_TOKEN_SECRET: "session_secret_12345678901234567890",
+    ENTERPRISE_SSO_JWT_AUDIENCE: "digentra-classroom-api",
+    ENTERPRISE_SSO_JWT_ISSUER: "https://idp.school.example",
+    ENTERPRISE_SSO_JWT_PUBLIC_KEY: "-----BEGIN PUBLIC KEY-----test-----END PUBLIC KEY-----",
+    ENTERPRISE_SSO_JWT_TENANT_CLAIM: "digentra_tenant_id",
+    ENTERPRISE_STATE_BACKEND: "postgres",
+    FAL_KEY: "fal_key_1234567890",
+    GEMINI_API_KEY: "gemini_key_1234567890",
+    NODE_ENV: "production",
+    OPENAI_API_KEY: "openai_key_1234567890",
+    OPENAI_IMAGE_MODEL: "gpt-image-2",
+    REQUIRE_ENTERPRISE_SESSION: "true",
+    REQUIRE_ENTERPRISE_SSO_JWT: "true",
+    REQUIRE_ENTERPRISE_SSO_JWT_TENANT_CLAIM: "true",
+    REQUIRE_POSTGRES_ENTERPRISE_SESSION_AUTH: "true",
+    REQUIRE_SIGNED_ENTERPRISE_SESSION: "true",
+    ...overrides
+  };
+}
+
 function evaluateCorsOrigin(origin: string | undefined, allowedOrigins: string[]) {
   const options = createCorsOptions({
+    allowRoleOverride: false,
     allowedCorsOrigins: allowedOrigins,
     isProduction: false,
     model: "gpt-5.4",
     port: 8787,
+    productionSignals: [],
     rateLimitMax: 120,
     rateLimitWindowMs: 60_000,
     useDemoGeneration: true
@@ -53,46 +87,60 @@ describe("runtime config", () => {
 
   it("keeps production CORS explicit and rejects wildcard origins", () => {
     expect(() =>
-      loadRuntimeConfig({
-        ALLOW_DEMO_GENERATION: "false",
+      loadRuntimeConfig(productionEnv({
         CORS_ALLOWED_ORIGINS: "*",
-        NODE_ENV: "production",
-        OPENAI_API_KEY: "test_key"
-      })
+      }))
     ).toThrow("CORS_ALLOWED_ORIGINS cannot include * in production.");
 
-    const config = loadRuntimeConfig({
-      ALLOW_DEMO_GENERATION: "false",
-      CORS_ALLOWED_ORIGINS: "https://school.example",
-      NODE_ENV: "production",
-      OPENAI_API_KEY: "test_key"
-    });
+    const config = loadRuntimeConfig(productionEnv());
 
     expect(config.allowedCorsOrigins).toEqual(["https://school.example"]);
   });
 
   it("requires Cloudflare WAF/rate-limit evidence for Cloudflare production", () => {
     expect(() =>
-      loadRuntimeConfig({
-        ALLOW_DEMO_GENERATION: "false",
-        CORS_ALLOWED_ORIGINS: "https://school.example",
+      loadRuntimeConfig(productionEnv({
         DEPLOYMENT_TARGET: "cloudflare",
-        NODE_ENV: "production",
-        OPENAI_API_KEY: "test_key",
         REQUIRE_CLOUDFLARE_WAF_RATE_LIMITS: "false"
-      })
+      }))
     ).toThrow("REQUIRE_CLOUDFLARE_WAF_RATE_LIMITS must be true for Cloudflare production.");
 
     expect(() =>
-      loadRuntimeConfig({
-        ALLOW_DEMO_GENERATION: "false",
-        CORS_ALLOWED_ORIGINS: "https://school.example",
-        DEPLOYMENT_TARGET: "cloudflare",
-        NODE_ENV: "production",
-        OPENAI_API_KEY: "test_key",
+      loadRuntimeConfig(productionEnv({
+        DEPLOYMENT_TARGET: "cloudflare-production",
+        REQUIRE_CLOUDFLARE_WAF_RATE_LIMITS: "false"
+      }))
+    ).toThrow("REQUIRE_CLOUDFLARE_WAF_RATE_LIMITS must be true for Cloudflare production.");
+
+    expect(() =>
+      loadRuntimeConfig(productionEnv({
+        DEPLOYMENT_TARGET: "cloudflare-production",
         REQUIRE_CLOUDFLARE_WAF_RATE_LIMITS: "true"
-      })
+      }))
     ).not.toThrow();
+  });
+
+  it("treats NODE_ENV-only production as strict enterprise production", () => {
+    expect(() =>
+      loadRuntimeConfig(productionEnv({
+        ENTERPRISE_STATE_BACKEND: "file"
+      }))
+    ).toThrow("ENTERPRISE_STATE_BACKEND must be postgres in production.");
+  });
+
+  it("rejects placeholder and weak production secrets", () => {
+    expect(() =>
+      loadRuntimeConfig(productionEnv({
+        ENTERPRISE_SESSION_TOKEN_SECRET: "<set-in-secret-manager>",
+        GEMINI_API_KEY: "<set-in-secret-manager>"
+      }))
+    ).toThrow("ENTERPRISE_SESSION_TOKEN_SECRET must be set from a real production secret");
+
+    expect(() =>
+      loadRuntimeConfig(productionEnv({
+        ENTERPRISE_SESSION_TOKEN_SECRET: "short"
+      }))
+    ).toThrow("ENTERPRISE_SESSION_TOKEN_SECRET must be at least 32 characters");
   });
 
   it("allows configured local preview origin and rejects unknown origins", async () => {
@@ -106,10 +154,12 @@ describe("runtime config", () => {
 
   it("enables credentialed CORS for enterprise browser sessions", () => {
     const options = createCorsOptions({
+      allowRoleOverride: false,
       allowedCorsOrigins: ["https://school.example"],
       isProduction: true,
       model: "gpt-5.4",
       port: 8787,
+      productionSignals: ["NODE_ENV=production"],
       rateLimitMax: 120,
       rateLimitWindowMs: 60_000,
       useDemoGeneration: false

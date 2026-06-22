@@ -1,11 +1,12 @@
+import {
+  isProductionRuntime,
+  type ProductionRuntimeEnvironment
+} from "../config/productionRuntime";
+
 export type EnterpriseStateBackend = "file" | "postgres";
 
-export interface EnterpriseRuntimeEnvironment {
-  APP_ENV?: string;
-  CLOUDFLARE_ENV?: string;
-  DEPLOYMENT_TARGET?: string;
+export interface EnterpriseRuntimeEnvironment extends ProductionRuntimeEnvironment {
   ENTERPRISE_STATE_BACKEND?: string;
-  NODE_ENV?: string;
 }
 
 function normalizedEnvValue(value: string | undefined): string {
@@ -15,16 +16,7 @@ function normalizedEnvValue(value: string | undefined): string {
 export function isEnterpriseProductionRuntime(
   env: EnterpriseRuntimeEnvironment = process.env
 ): boolean {
-  const appEnv = normalizedEnvValue(env.APP_ENV);
-  const cloudflareEnv = normalizedEnvValue(env.CLOUDFLARE_ENV);
-  const deploymentTarget = normalizedEnvValue(env.DEPLOYMENT_TARGET);
-  const nodeEnv = normalizedEnvValue(env.NODE_ENV);
-
-  return (
-    appEnv === "production" ||
-    cloudflareEnv === "production" ||
-    (deploymentTarget === "cloudflare" && nodeEnv === "production")
-  );
+  return isProductionRuntime(env);
 }
 
 export function resolveEnterpriseStateBackend(

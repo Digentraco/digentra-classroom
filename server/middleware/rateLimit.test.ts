@@ -7,10 +7,12 @@ import {
 } from "./rateLimit";
 
 const baseConfig: RuntimeConfig = {
+  allowRoleOverride: false,
   allowedCorsOrigins: [],
   isProduction: true,
   model: "gpt-5.4",
   port: 8787,
+  productionSignals: ["NODE_ENV=production"],
   rateLimitMax: 2,
   rateLimitWindowMs: 60_000,
   useDemoGeneration: false

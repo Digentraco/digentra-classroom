@@ -244,6 +244,8 @@ const requiredFiles = [
   "server/db/enterpriseProductionReadinessReport.test.ts",
   "server/db/logicalBackupSafety.test.ts",
   "server/db/logicalRestoreDrillSafety.test.ts",
+  "server/config/productionRuntime.ts",
+  "server/config/productionRuntime.test.ts",
   "server/enterprise/enterpriseRuntimeBackend.ts",
   "server/enterprise/enterpriseRuntimeBackend.test.ts",
   "server/enterprise/enterpriseHttpSecurityHeadersContract.test.ts",
@@ -1224,6 +1226,41 @@ const sourceContracts = [
     ]
   },
   {
+    file: "server/config/productionRuntime.ts",
+    title: "Central production runtime classifier treats Node and deployment signals as production",
+    checks: [
+      {
+        name: "central-production-runtime-classifier",
+        tokens: [
+          "evaluateProductionRuntime",
+          "APP_ENV",
+          "CLOUDFLARE_ENV",
+          "DEPLOYMENT_TARGET",
+          "NODE_ENV",
+          "NODE_ENV=production",
+          "DEPLOYMENT_TARGET=cloudflare-production"
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/config/productionRuntime.test.ts",
+    title: "Central production runtime classifier has unit coverage",
+    checks: [
+      {
+        name: "central-production-runtime-classifier-test",
+        tokens: [
+          "treats NODE_ENV=production as a production runtime by itself",
+          "APP_ENV: \"production\"",
+          "CLOUDFLARE_ENV: \"production\"",
+          "DEPLOYMENT_TARGET: \"cloudflare-production\"",
+          "DEPLOYMENT_TARGET: \"cloudflare\"",
+          "NODE_ENV: \"production\""
+        ]
+      }
+    ]
+  },
+  {
     file: "server/enterprise/enterpriseRuntimeBackend.ts",
     title: "Enterprise runtime backend fails closed to PostgreSQL in production",
     checks: [
@@ -1231,10 +1268,7 @@ const sourceContracts = [
         name: "runtime-postgres-authority-guard",
         tokens: [
           "isEnterpriseProductionRuntime",
-          "APP_ENV",
-          "CLOUDFLARE_ENV",
-          "DEPLOYMENT_TARGET",
-          "NODE_ENV",
+          "isProductionRuntime",
           "backend !== \"postgres\"",
           "ENTERPRISE_STATE_BACKEND must be \\\"postgres\\\" for enterprise production runtime."
         ]
@@ -1249,11 +1283,11 @@ const sourceContracts = [
         name: "runtime-postgres-authority-guard-test",
         tokens: [
           "requires PostgreSQL authority in enterprise production runtime",
+          "NODE_ENV: \"production\"",
           "APP_ENV: \"production\"",
           "CLOUDFLARE_ENV: \"production\"",
           "DEPLOYMENT_TARGET: \"cloudflare\"",
-          "NODE_ENV: \"production\"",
-          "keeps NODE_ENV-only production checks available for local runtime smokes"
+          "ENTERPRISE_STATE_BACKEND must be \\\"postgres\\\""
         ]
       }
     ]

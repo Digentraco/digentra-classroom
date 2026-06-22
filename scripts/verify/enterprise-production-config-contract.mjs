@@ -8,6 +8,16 @@ const productionExamplePath = path.join(rootDir, ".env.production.example");
 const reportPath = path.join(rootDir, "work", "enterprise-production-config-contract-report.json");
 const runtimeConfigPath = path.join(rootDir, "server", "config", "runtimeConfig.ts");
 const runtimeConfigTestPath = path.join(rootDir, "server", "config", "runtimeConfig.test.ts");
+const productionRuntimePath = path.join(rootDir, "server", "config", "productionRuntime.ts");
+const loadLocalEnvPath = path.join(rootDir, "server", "config", "loadLocalEnv.ts");
+const loadLocalEnvTestPath = path.join(rootDir, "server", "config", "loadLocalEnv.test.ts");
+const apiEntrypointPath = path.join(rootDir, "server", "api", "generate-resource.ts");
+const enterpriseSmokeUtilsPath = path.join(
+  rootDir,
+  "scripts",
+  "smoke",
+  "enterprise-smoke-utils.mjs"
+);
 const appConfigPath = path.join(rootDir, "src", "config", "appConfig.ts");
 const appConfigTestPath = path.join(rootDir, "src", "config", "appConfig.test.ts");
 const enterpriseApiRuntimePath = path.join(
@@ -50,6 +60,8 @@ const checkCurrentEnv = process.argv.includes("--current-env");
 const productionConfigBehaviorTestFiles = [
   "src/config/appConfig.test.ts",
   "src/features/enterprise/enterpriseApiRuntime.test.ts",
+  "server/config/loadLocalEnv.test.ts",
+  "server/config/productionRuntime.test.ts",
   "server/config/runtimeConfig.test.ts",
   "server/middleware/rateLimit.test.ts",
   "server/enterprise/enterpriseStateStore.test.ts",
@@ -1469,17 +1481,28 @@ async function readEnvFile(filePath) {
 }
 
 async function validateRuntimeBackendGuard(results) {
-  const source = await fs.readFile(runtimeBackendPath, "utf8");
-  const requiredTokens = [
+  const [runtimeBackendSource, productionRuntimeSource] = await Promise.all([
+    fs.readFile(runtimeBackendPath, "utf8"),
+    fs.readFile(productionRuntimePath, "utf8")
+  ]);
+  const requiredBackendTokens = [
     "isEnterpriseProductionRuntime",
+    "isProductionRuntime",
+    "backend !== \"postgres\"",
+    "enterprise production runtime"
+  ];
+  const requiredProductionRuntimeTokens = [
     "APP_ENV",
     "CLOUDFLARE_ENV",
     "DEPLOYMENT_TARGET",
     "NODE_ENV",
-    "backend !== \"postgres\"",
-    "enterprise production runtime"
+    "NODE_ENV=production",
+    "DEPLOYMENT_TARGET=cloudflare-production"
   ];
-  const missingTokens = requiredTokens.filter((token) => !source.includes(token));
+  const missingTokens = [
+    ...requiredBackendTokens.filter((token) => !runtimeBackendSource.includes(token)),
+    ...requiredProductionRuntimeTokens.filter((token) => !productionRuntimeSource.includes(token))
+  ];
 
   pushResult(
     results,
@@ -1487,7 +1510,10 @@ async function validateRuntimeBackendGuard(results) {
     "Runtime fails closed if enterprise production uses file-backed state",
     missingTokens.length === 0,
     {
-      file: "server/enterprise/enterpriseRuntimeBackend.ts",
+      files: [
+        "server/enterprise/enterpriseRuntimeBackend.ts",
+        "server/config/productionRuntime.ts"
+      ],
       missingTokens
     }
   );
@@ -1639,12 +1665,13 @@ async function validateCloudflareRateLimitProductionGuard(results) {
   const requiredSourceFragments = [
     "REQUIRE_CLOUDFLARE_WAF_RATE_LIMITS",
     "DEPLOYMENT_TARGET",
-    "env.DEPLOYMENT_TARGET === \"cloudflare\"",
+    "[\"cloudflare\", \"cloudflare-production\"].includes(deploymentTarget)",
     "REQUIRE_CLOUDFLARE_WAF_RATE_LIMITS must be true for Cloudflare production."
   ];
   const requiredTestFragments = [
     "requires Cloudflare WAF/rate-limit evidence for Cloudflare production",
     "DEPLOYMENT_TARGET: \"cloudflare\"",
+    "DEPLOYMENT_TARGET: \"cloudflare-production\"",
     "REQUIRE_CLOUDFLARE_WAF_RATE_LIMITS: \"false\"",
     "REQUIRE_CLOUDFLARE_WAF_RATE_LIMITS: \"true\""
   ];
@@ -1665,6 +1692,63 @@ async function validateCloudflareRateLimitProductionGuard(results) {
       missingSourceFragments,
       missingTestFragments,
       testFile: "server/config/runtimeConfig.test.ts"
+    }
+  );
+}
+
+async function validateLocalDotenvLoaderGuard(results) {
+  const [entrypointSource, smokeUtilsSource, loaderSource, testSource] = await Promise.all([
+    fs.readFile(apiEntrypointPath, "utf8"),
+    fs.readFile(enterpriseSmokeUtilsPath, "utf8"),
+    fs.readFile(loadLocalEnvPath, "utf8"),
+    fs.readFile(loadLocalEnvTestPath, "utf8")
+  ]);
+  const requiredEntrypointFragments = ["import \"../config/loadLocalEnv\";"];
+  const requiredSmokeUtilsFragments = ["DIGENTRA_LOAD_DOTENV: \"false\""];
+  const requiredLoaderFragments = [
+    "loadDotenvFile",
+    "evaluateProductionRuntime(env).isProduction",
+    "override: false",
+    "NODE_ENV) === \"test\"",
+    "production-runtime",
+    "test-runtime"
+  ];
+  const requiredTestFragments = [
+    "loads .env values for local development commands",
+    "does not overwrite values already injected by the host environment",
+    "does not auto-load dotenv files in production runtime",
+    "does not auto-load dotenv files in test runtime"
+  ];
+  const missingEntrypointFragments = requiredEntrypointFragments.filter(
+    (fragment) => !entrypointSource.includes(fragment)
+  );
+  const missingSmokeUtilsFragments = requiredSmokeUtilsFragments.filter(
+    (fragment) => !smokeUtilsSource.includes(fragment)
+  );
+  const missingLoaderFragments = requiredLoaderFragments.filter(
+    (fragment) => !loaderSource.includes(fragment)
+  );
+  const missingTestFragments = requiredTestFragments.filter(
+    (fragment) => !testSource.includes(fragment)
+  );
+
+  pushResult(
+    results,
+    "local-dotenv-loader-production-guard",
+    "Local dotenv loading is available for developer API commands but disabled for production and test runtimes",
+    missingEntrypointFragments.length === 0 &&
+      missingSmokeUtilsFragments.length === 0 &&
+      missingLoaderFragments.length === 0 &&
+      missingTestFragments.length === 0,
+    {
+      entrypoint: "server/api/generate-resource.ts",
+      file: "server/config/loadLocalEnv.ts",
+      missingEntrypointFragments,
+      missingLoaderFragments,
+      missingSmokeUtilsFragments,
+      missingTestFragments,
+      smokeUtilsFile: "scripts/smoke/enterprise-smoke-utils.mjs",
+      testFile: "server/config/loadLocalEnv.test.ts"
     }
   );
 }
@@ -1740,7 +1824,7 @@ async function main() {
   pushResult(
     results,
     "production-config-runtime-behavior-tests",
-    "Production configuration contract executes frontend, mobile, API, rate-limit, state-store, and authorization runtime behavior tests",
+    "Production configuration contract executes frontend, mobile, API, dotenv, rate-limit, state-store, and authorization runtime behavior tests",
     behaviorTestRun.exitCode === 0 && !behaviorTestRun.signal && !behaviorTestRun.error,
     behaviorTestRun
   );
@@ -1755,6 +1839,7 @@ async function main() {
   await validateRateLimitHeaderSpoofingGuard(results);
   await validateAuthorizationIpHeaderSpoofingGuard(results);
   await validateCloudflareRateLimitProductionGuard(results);
+  await validateLocalDotenvLoaderGuard(results);
   await validateFrontendRuntimeTransportGuard(results);
 
   if (checkCurrentEnv) {

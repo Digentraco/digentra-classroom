@@ -63,8 +63,20 @@ describe("database readiness", () => {
 
     await expect(buildDatabaseReadinessCheck()).resolves.toMatchObject({
       details: {
-        message: "DATABASE_URL is required when ENTERPRISE_STATE_BACKEND=postgres."
+        message: "DATABASE_URL is required when PostgreSQL enterprise state or production runtime is active."
       },
+      name: "database",
+      required: true,
+      status: "fail"
+    });
+  });
+
+  it("fails readiness when production runtime is active without DATABASE_URL", async () => {
+    vi.stubEnv("DATABASE_URL", "");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "file");
+    vi.stubEnv("NODE_ENV", "production");
+
+    await expect(buildDatabaseReadinessCheck()).resolves.toMatchObject({
       name: "database",
       required: true,
       status: "fail"

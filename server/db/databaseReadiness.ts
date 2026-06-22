@@ -4,6 +4,7 @@ import {
   getPostgresPoolTelemetry,
   type PostgresPoolTelemetry
 } from "./pool";
+import { isProductionRuntime } from "../config/productionRuntime";
 import { loadDatabaseRuntimeConfig } from "./config";
 import { loadMigrationFiles } from "./migrationFiles";
 
@@ -55,7 +56,10 @@ export interface DatabaseReadinessCheck {
 }
 
 function databaseIsRequired(): boolean {
-  return process.env.ENTERPRISE_STATE_BACKEND?.trim().toLowerCase() === "postgres";
+  return (
+    process.env.ENTERPRISE_STATE_BACKEND?.trim().toLowerCase() === "postgres" ||
+    isProductionRuntime()
+  );
 }
 
 function toNumber(value: string | number | null | undefined): number {
@@ -228,7 +232,7 @@ export async function buildDatabaseReadinessCheck(): Promise<DatabaseReadinessCh
     return {
       details: {
         message: required
-          ? "DATABASE_URL is required when ENTERPRISE_STATE_BACKEND=postgres."
+          ? "DATABASE_URL is required when PostgreSQL enterprise state or production runtime is active."
           : "DATABASE_URL is not configured for this runtime.",
         pool: getPostgresPoolTelemetry()
       },
