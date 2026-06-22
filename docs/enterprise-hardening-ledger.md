@@ -242,9 +242,26 @@ context compaction.
 | M159 | Closed | Enterprise scalar query parameters could silently accept ambiguous or unsafe values | `5e75492` makes `queryParam()` fail closed before route filters/list queries reach workflows when Express query values are arrays, objects, control-character-bearing, or over the bounded scalar length. Optional missing/blank values remain omitted, valid scalar strings are trimmed, and ambiguous HTTP parameter pollution such as repeated `limit` values now returns a 400 `AuthorizationError` instead of selecting the first value. The route utility regression test and database completion API-boundary source contract pin the behavior. |
 | M160 | Closed | Required enterprise webhook headers could carry ambiguous or unsafe tenant values | `3a718f7` makes `requiredHeader()` fail closed for scoped enterprise webhook headers unless the trimmed value matches the bounded enterprise id/header character set. Missing headers still return the caller-specific 400 message, valid tenant ids remain trimmed, and comma-list duplicates, control-character-bearing values, spaces, slash-bearing tenant values, or overlong headers now return a 400 `AuthorizationError` before webhook workflows can process tenant scope. The route utility regression test and database completion API-boundary source contract pin the behavior. |
 | M161 | Closed | Signed fal.ai webhook headers could reach verification with malformed proof material | `8351a06` adds signed webhook timestamp and proof-header helpers so the fal.ai webhook route rejects missing, malformed, control-character-bearing, non-ISO timestamp, and non-hex signature values before HMAC verification or webhook processing. Valid `sha256=` + 64-hex signatures and ISO UTC timestamps still reach `verifyAiWebhookSignature`, while malformed proof headers return deterministic 400 errors without calling verification or persistence. Route utility tests, AI route tests, and database completion contracts pin the behavior. |
+| M162 | Closed | Signed IdP directory webhook headers could reach snapshot access with malformed proof material | `429cbb3` wires the IdP directory-sync webhook route through the shared signed webhook timestamp/signature helpers before `getEnterpriseSnapshot()` or `runIdentityProviderDirectoryWebhook()`. Malformed ISO timestamp or `sha256=` 64-hex proof headers now fail closed with deterministic 400 errors before state access, while valid signed IdP envelopes pass normalized timestamp/signature values into the workflow. Identity route tests and database completion contracts pin both the positive and negative behavior. |
 
 ## Work Log
 
+- 2026-06-22: Closed H2 signed IdP directory webhook header boundary gap.
+  Commit `429cbb3` wires
+  `/api/enterprise/security/idp-directory-sync/webhook/:jobId` through
+  `requiredSignedWebhookTimestampHeader()` and
+  `requiredSignedWebhookSignatureHeader()` before route snapshot access or
+  IdP webhook workflow execution. The route now rejects malformed IdP
+  timestamps and non-hex proof material with deterministic 400 responses
+  without calling `getEnterpriseSnapshot()` or
+  `runIdentityProviderDirectoryWebhook()`, while valid signed headers are
+  passed into the workflow unchanged. Verification:
+  `enterpriseIdentityAccessRoutes.test.ts` passed 11/11,
+  `enterpriseRouteAuthCoverage.test.ts` passed 4/4,
+  `enterpriseDatabaseCompletionContract.test.ts` passed 60/60,
+  `verify:enterprise-database-completion` passed with `ok=true`, 917/917
+  passed, and 0 failed; `npx tsc --noEmit --pretty false`, `npm run lint`,
+  `npm run audit`, and `git diff --check` passed.
 - 2026-06-22: Closed H2 signed fal.ai webhook header boundary gap. Commit
   `8351a06` adds `requiredSignedWebhookTimestampHeader()` and
   `requiredSignedWebhookSignatureHeader()` to the route utility boundary and
