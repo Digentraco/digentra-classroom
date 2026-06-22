@@ -32,7 +32,9 @@ describe("AI provider registry", () => {
   const originalDefaultImageProvider = process.env.AI_DEFAULT_IMAGE_PROVIDER;
   const originalDefaultMediaProvider = process.env.AI_DEFAULT_MEDIA_PROVIDER;
   const originalDefaultModel3dProvider = process.env.AI_DEFAULT_MODEL3D_PROVIDER;
+  const originalDefaultMultimodalProvider = process.env.AI_DEFAULT_MULTIMODAL_PROVIDER;
   const originalDefaultTextProvider = process.env.AI_DEFAULT_TEXT_PROVIDER;
+  const originalDefaultAudioProvider = process.env.AI_DEFAULT_AUDIO_PROVIDER;
   const originalDefaultVideoProvider = process.env.AI_DEFAULT_VIDEO_PROVIDER;
 
   afterEach(() => {
@@ -56,10 +58,20 @@ describe("AI provider registry", () => {
     } else {
       process.env.AI_DEFAULT_MODEL3D_PROVIDER = originalDefaultModel3dProvider;
     }
+    if (originalDefaultMultimodalProvider === undefined) {
+      delete process.env.AI_DEFAULT_MULTIMODAL_PROVIDER;
+    } else {
+      process.env.AI_DEFAULT_MULTIMODAL_PROVIDER = originalDefaultMultimodalProvider;
+    }
     if (originalDefaultTextProvider === undefined) {
       delete process.env.AI_DEFAULT_TEXT_PROVIDER;
     } else {
       process.env.AI_DEFAULT_TEXT_PROVIDER = originalDefaultTextProvider;
+    }
+    if (originalDefaultAudioProvider === undefined) {
+      delete process.env.AI_DEFAULT_AUDIO_PROVIDER;
+    } else {
+      process.env.AI_DEFAULT_AUDIO_PROVIDER = originalDefaultAudioProvider;
     }
     if (originalDefaultVideoProvider === undefined) {
       delete process.env.AI_DEFAULT_VIDEO_PROVIDER;
@@ -76,11 +88,12 @@ describe("AI provider registry", () => {
     expect(registry.list()).toEqual(["fal", "google", "openai"]);
   });
 
-  it("routes enterprise defaults to Gemini text, OpenAI images, and fal.ai video/audio/3D media", () => {
+  it("routes enterprise defaults to Gemini text, OpenAI images, and fal.ai video/audio/3D/multimodal media", () => {
     delete process.env.AI_PROVIDER_ORDER;
     delete process.env.AI_DEFAULT_IMAGE_PROVIDER;
     delete process.env.AI_DEFAULT_MEDIA_PROVIDER;
     delete process.env.AI_DEFAULT_MODEL3D_PROVIDER;
+    delete process.env.AI_DEFAULT_MULTIMODAL_PROVIDER;
     delete process.env.AI_DEFAULT_TEXT_PROVIDER;
     delete process.env.AI_DEFAULT_AUDIO_PROVIDER;
     delete process.env.AI_DEFAULT_VIDEO_PROVIDER;
@@ -93,5 +106,6 @@ describe("AI provider registry", () => {
     expect(registry.getDefaultProvider("video").providerKey).toBe("fal");
     expect(registry.getDefaultProvider("audio").providerKey).toBe("fal");
     expect(registry.getDefaultProvider("model3d").providerKey).toBe("fal");
+    expect(registry.getDefaultProvider("multimodal").providerKey).toBe("fal");
   });
 });

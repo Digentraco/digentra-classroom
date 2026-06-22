@@ -718,8 +718,9 @@ metadata to prove `payload_sha256` cannot return to nullable evidence storage.
 Google Gemini is the default text provider for structured educational
 generation through `GEMINI_TEXT_MODEL=gemini-3.5-flash`. OpenAI is the default
 image provider through `OPENAI_IMAGE_MODEL=gpt-image-2`. fal.ai is the default
-video, audio, 3D model, and broader media provider through
-`AI_DEFAULT_MEDIA_PROVIDER=fal` and `AI_DEFAULT_MODEL3D_PROVIDER=fal`.
+video, audio, 3D model, multimodal, and broader media provider through
+`AI_DEFAULT_MEDIA_PROVIDER=fal`, `AI_DEFAULT_MODEL3D_PROVIDER=fal`, and
+`AI_DEFAULT_MULTIMODAL_PROVIDER=fal`.
 
 `GEMINI_API_KEY`, `OPENAI_API_KEY`, and `FAL_KEY` credentials stay server-side.
 Model calls should go through the provider adapter in `server/ai/providers`,

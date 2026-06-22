@@ -70,8 +70,8 @@ function defaultProviderKeyForModality(modality: AiModality): AiProviderKey {
   }
 
   return providerKeyFromEnv(
-    process.env.AI_DEFAULT_MULTIMODAL_PROVIDER ?? process.env.AI_DEFAULT_TEXT_PROVIDER,
-    "google"
+    process.env.AI_DEFAULT_MULTIMODAL_PROVIDER ?? process.env.AI_DEFAULT_MEDIA_PROVIDER,
+    "fal"
   );
 }
 

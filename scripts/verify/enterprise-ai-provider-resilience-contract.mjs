@@ -118,10 +118,12 @@ const sourceContracts = [
           "AI_DEFAULT_VIDEO_PROVIDER",
           "AI_DEFAULT_AUDIO_PROVIDER",
           "AI_DEFAULT_MODEL3D_PROVIDER",
+          "AI_DEFAULT_MULTIMODAL_PROVIDER",
           "AI_DEFAULT_MEDIA_PROVIDER",
           "modality === \"video\"",
           "modality === \"audio\"",
-          "modality === \"model3d\""
+          "modality === \"model3d\"",
+          "AI_DEFAULT_MULTIMODAL_PROVIDER ?? process.env.AI_DEFAULT_MEDIA_PROVIDER"
         ]
       }
     ]
@@ -200,10 +202,11 @@ const sourceContracts = [
       {
         name: "provider-registry-routing-unit-test",
         tokens: [
-          "routes enterprise defaults to Gemini text, OpenAI images, and fal.ai video/audio/3D media",
+          "routes enterprise defaults to Gemini text, OpenAI images, and fal.ai video/audio/3D/multimodal media",
           "getDefaultProvider(\"video\")",
           "getDefaultProvider(\"audio\")",
-          "getDefaultProvider(\"model3d\")"
+          "getDefaultProvider(\"model3d\")",
+          "getDefaultProvider(\"multimodal\")"
         ]
       }
     ]
@@ -330,7 +333,7 @@ const sourceContracts = [
           "AI_PROVIDER_CIRCUIT_FAILURE_THRESHOLD",
           "verify:enterprise-ai-provider-resilience",
           "AI provider routing is modality-specific",
-          "governed default for video, audio, model3d, and broader media",
+          "governed default for video, audio, model3d, multimodal, and",
           "model IDs, pricing, parameters, and output formats"
         ]
       }

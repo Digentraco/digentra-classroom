@@ -241,8 +241,8 @@ policy exception rows are rejected before promotion.
   they are persisted in AI job metadata.
 - AI provider routing is modality-specific: Google Gemini 3.5 Flash is the
   default for text, OpenAI GPT Image 2 is the default for image generation, and
-  fal.ai is the governed default for video, audio, model3d, and broader media
-  workloads. Treat fal.ai model IDs, pricing, parameters, and output formats as
+  fal.ai is the governed default for video, audio, model3d, multimodal, and
+  broader media workloads. Treat fal.ai model IDs, pricing, parameters, and output formats as
   drift-prone; resolve the exact endpoint through approved model config,
   provider metadata, cost policy, and safety policy before production use, and
   never from client-bundled constants.
@@ -297,6 +297,7 @@ Production deployments must satisfy `.env.production.example`:
 - `AI_DEFAULT_IMAGE_PROVIDER=openai`
 - `AI_DEFAULT_MEDIA_PROVIDER=fal`
 - `AI_DEFAULT_MODEL3D_PROVIDER=fal`
+- `AI_DEFAULT_MULTIMODAL_PROVIDER=fal`
 - `AI_PROVIDER_TIMEOUT_MS`, `AI_PROVIDER_CIRCUIT_FAILURE_THRESHOLD`,
   `AI_PROVIDER_CIRCUIT_WINDOW_MS`, and `AI_PROVIDER_CIRCUIT_OPEN_MS` are
   positive integers tuned for the production provider SLA
