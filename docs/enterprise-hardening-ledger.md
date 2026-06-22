@@ -215,8 +215,23 @@ context compaction.
 | M132 | Closed | AI job repository raw provider metadata could trust upstream adapter redaction | `markAiGenerationJobSubmitted()`, `completeAiGenerationJob()`, and `markAiGenerationJobFailed()` now sanitize raw provider submission/result/failure metadata at the repository persistence boundary. The shared provider redactor also treats `b64_json`, camelCase base64 fields, and binary payload keys as redacted material so inline image/media bytes cannot survive in provider raw metadata if an adapter or executor misses them. |
 | M133 | Closed | Provider-supplied negative or non-finite cost could corrupt AI budget accounting | AI job completion, fal.ai webhook processing, and budget commit now sanitize provider-supplied actual cost and latency before PostgreSQL writes. Negative, `NaN`, or infinite actual costs are ignored so the reserved estimate remains the committed budget amount instead of letting a provider payload reduce or poison tenant usage. |
 | M134 | Closed | fal.ai media direction could rely on env documentation without executable registry evidence | Provider resilience verification now executes provider-registry behavior coverage and pins modality-specific defaults so text routes to Google Gemini, images route to OpenAI, and video/audio/3D media routes to fal.ai. The deployment runbook also requires exact fal.ai endpoint/model choices to be resolved through approved model config, provider metadata, cost policy, and safety policy before production use because fal.ai model IDs, pricing, parameters, and outputs are drift-prone. |
+| M135 | Closed | Provider-supplied finite but out-of-range accounting values could still break PostgreSQL persistence | AI job completion, fal.ai webhook processing, and budget commit now reject provider cost values outside the `NUMERIC(12,4)` cents range and provider latency values that are fractional or outside PostgreSQL `INTEGER` range. Invalid actuals are ignored at the write boundary so the reserved estimate remains authoritative and provider payloads cannot force numeric/integer overflow rollback. |
 
 ## Work Log
+
+- 2026-06-22: Closed provider accounting DB-bound persistence gap. Commit
+  `85aa050` aligns provider actual cost and latency sanitizers with the
+  PostgreSQL column contracts before AI job and budget ledger writes. Cost
+  values now must be finite, nonnegative, and no greater than the
+  `NUMERIC(12,4)` cents maximum; latency must be a nonnegative integer within
+  PostgreSQL `INTEGER` range. Invalid actuals remain `NULL` at the persistence
+  boundary so `COALESCE` preserves the reserved estimate and provider payloads
+  cannot trigger numeric or integer overflow rollback. Verification: focused
+  RED coverage first failed because `100_000_000` cents was accepted; then
+  `npx vitest run server/ai/aiJobRepository.test.ts --reporter=dot` passed
+  4/4. `npm run verify:enterprise-ai-provider-observability` passed with the
+  expanded DB-bound guard contract; `npm run typecheck`, `npm run lint`,
+  `npm run audit`, and `git diff --check` passed.
 
 - 2026-06-22: Closed fal.ai media routing gate gap. Commit `2ff2c5d`
   adds `server/ai/providers/providerRegistry.test.ts` to
