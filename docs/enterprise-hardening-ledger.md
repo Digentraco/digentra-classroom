@@ -219,8 +219,23 @@ context compaction.
 | M136 | Closed | Provider cost precision could silently round inside PostgreSQL ledger storage | AI job completion, fal.ai webhook processing, and budget commit now reject provider actual cost values with more than four decimal places before persistence. The sanitizer matches the `NUMERIC(12,4)` cents scale so overprecise provider payloads cannot be rounded into a different tenant budget value by PostgreSQL. |
 | M137 | Closed | Malformed approved-model cost policy could bypass budget reservation controls | Runtime model config parsing now fails closed when cost policy keys are present but nonnumeric, negative, overprecise, or outside `NUMERIC(12,4)` cents storage. Migration `092_validate_ai_model_cost_policy_storage.sql` extends `enterprise_ai_model_configs_cost_policy_numeric_check` so `estimatedCostCents`, `costCentsPerRun`, `monthlyBudgetCents`, and `tenantMonthlyBudgetCents` are rejected by PostgreSQL before release, only normalizes the known legacy `demo-resource-generator` demo budget seed while restoring forced RLS in the same transaction, and verifier contracts pin the runtime and DB invariants. |
 | M138 | Closed | AI model cost policy storage rules could be enforced only after the API boundary | Enterprise AI model-config upsert and policy rollback route schemas now validate storage-sensitive cost policy fields before repository/database work. The route rejects nonnumeric, exponent-formatted, overrange, and overprecise values for `costCentsPerRun`, `estimatedCostCents`, `monthlyBudgetCents`, and `tenantMonthlyBudgetCents`, and the provider observability verifier pins the schema and route regression test. |
+| M139 | Closed | Disallowed AI job webhook URLs could create queued jobs before outbound allowlist rejection | AI job webhook URL allowlist validation now runs before queued job creation and provider submission. Disallowed webhook destinations fail before job/budget side effects, and integration allowlist verification pins both the source ordering and regression tests. |
 
 ## Work Log
+
+- 2026-06-22: Closed AI webhook allowlist mutation-ordering gap. Commit
+  `0894eff` moves AI job webhook URL validation ahead of queued job creation,
+  provider submission, failed-job marking, and budget-reservation side effects.
+  Focused RED coverage first proved a disallowed
+  `https://169.254.169.254/latest/meta-data` webhook still called
+  `createQueuedAiGenerationJob`; after the fix the same request fails with the
+  safe outbound allowlist error before any queued job is created, before
+  provider `submit`, and without marking a nonexistent job failed. The
+  integration allowlist verifier now requires source tokens for pre-submit
+  validation and route/pipeline tests proving denial before queue mutation.
+  Verification: `npx vitest run server/ai/aiJobPipeline.test.ts --reporter=dot`
+  passed 7/7; `npm run verify:enterprise-integration-allowlist`, `npm run
+  typecheck`, `npm run lint`, `npm run audit`, and `git diff --check` passed.
 
 - 2026-06-22: Closed AI cost policy API-boundary validation gap. Commit
   `9eea1ab` adds `aiCostPolicySchema` to enterprise AI model-config upsert and
