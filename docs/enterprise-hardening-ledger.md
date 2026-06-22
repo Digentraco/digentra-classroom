@@ -214,8 +214,22 @@ context compaction.
 | M131 | Closed | fal.ai signed webhooks could bypass adapter redaction and persist raw provider payloads | `processFalAiWebhook()` now stores sanitized webhook headers/payloads, sanitized job output, redacted `providerWebhook` job metadata, and sanitized media asset metadata before PostgreSQL persistence. The shared fal.ai sanitizer removes prompt/input/log/secret/API-key/base64 fields plus URL credentials/query strings/fragments, and the media webhook smoke now checks real DB rows for this invariant when Postgres is available. |
 | M132 | Closed | AI job repository raw provider metadata could trust upstream adapter redaction | `markAiGenerationJobSubmitted()`, `completeAiGenerationJob()`, and `markAiGenerationJobFailed()` now sanitize raw provider submission/result/failure metadata at the repository persistence boundary. The shared provider redactor also treats `b64_json`, camelCase base64 fields, and binary payload keys as redacted material so inline image/media bytes cannot survive in provider raw metadata if an adapter or executor misses them. |
 | M133 | Closed | Provider-supplied negative or non-finite cost could corrupt AI budget accounting | AI job completion, fal.ai webhook processing, and budget commit now sanitize provider-supplied actual cost and latency before PostgreSQL writes. Negative, `NaN`, or infinite actual costs are ignored so the reserved estimate remains the committed budget amount instead of letting a provider payload reduce or poison tenant usage. |
+| M134 | Closed | fal.ai media direction could rely on env documentation without executable registry evidence | Provider resilience verification now executes provider-registry behavior coverage and pins modality-specific defaults so text routes to Google Gemini, images route to OpenAI, and video/audio/3D media routes to fal.ai. The deployment runbook also requires exact fal.ai endpoint/model choices to be resolved through approved model config, provider metadata, cost policy, and safety policy before production use because fal.ai model IDs, pricing, parameters, and outputs are drift-prone. |
 
 ## Work Log
+
+- 2026-06-22: Closed fal.ai media routing gate gap. Commit `2ff2c5d`
+  adds `server/ai/providers/providerRegistry.test.ts` to
+  `verify:enterprise-ai-provider-resilience`, expands the registry default
+  behavior assertion to cover audio alongside video and model3d, and records
+  the provider routing rule in the deployment runbook. fal.ai remains the
+  governed default for video, audio, model3d, and broader media workloads, but
+  exact fal.ai endpoint/model details must come from approved model config,
+  provider metadata, cost policy, and safety policy before production use.
+  Verification: `npx vitest run server/ai/providers/providerRegistry.test.ts
+  --reporter=dot` passed 2/2; `npm run
+  verify:enterprise-ai-provider-resilience` passed; `npm run typecheck`,
+  `npm run lint`, `npm run audit`, and `git diff --check` passed.
 
 - 2026-06-22: Closed AI provider budget-accounting guard gap. Commit
   `75b7ad5` adds repository-level cost and latency persistence guards for
