@@ -45,6 +45,9 @@ const redactedRouteField = "[redacted-field]";
 const routeRequestIdPattern = /^[a-zA-Z0-9._:-]{1,120}$/;
 const routeParamPattern = /^[A-Za-z0-9_.:-]{1,160}$/;
 const invalidRouteParamMessage = "Invalid enterprise route parameter.";
+const routeQueryParamControlPattern = /[\u0000-\u001f\u007f]/;
+const routeQueryParamMaxLength = 240;
+const invalidRouteQueryParamMessage = "Invalid enterprise query parameter.";
 
 const routeSensitiveFieldNameFragments = [
   "access[_-]?token",
@@ -168,11 +171,25 @@ export function routeParam(value: string | string[] | undefined): string {
 }
 
 export function queryParam(value: unknown): string | undefined {
-  if (Array.isArray(value)) {
-    return typeof value[0] === "string" ? value[0] : undefined;
+  if (value === undefined || value === null) {
+    return undefined;
   }
 
-  return typeof value === "string" ? value : undefined;
+  if (Array.isArray(value) || typeof value !== "string") {
+    throw new AuthorizationError(400, invalidRouteQueryParamMessage);
+  }
+
+  const trimmed = value.trim();
+
+  if (!trimmed) {
+    return undefined;
+  }
+
+  if (trimmed.length > routeQueryParamMaxLength || routeQueryParamControlPattern.test(trimmed)) {
+    throw new AuthorizationError(400, invalidRouteQueryParamMessage);
+  }
+
+  return trimmed;
 }
 
 export function requiredHeader(request: Request, name: string, message: string): string {

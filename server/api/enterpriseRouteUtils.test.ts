@@ -4,6 +4,7 @@ import { z } from "zod";
 import { AuthorizationError } from "../enterprise/authorization";
 import { EnterpriseRepositoryError } from "../enterprise/enterpriseErrors";
 import {
+  queryParam,
   redactRouteSensitiveText,
   requiredHeader,
   routeParam,
@@ -58,6 +59,23 @@ describe("enterprise route response utilities", () => {
       expect(() => routeParam(unsafe as string | string[] | undefined)).toThrow(
         "Invalid enterprise route parameter."
       );
+    }
+  });
+
+  it("validates scalar query parameters before route filters reach workflows", () => {
+    expect(queryParam(undefined)).toBeUndefined();
+    expect(queryParam(null)).toBeUndefined();
+    expect(queryParam("  pending  ")).toBe("pending");
+    expect(queryParam("")).toBeUndefined();
+    expect(queryParam("   ")).toBeUndefined();
+
+    for (const unsafe of [
+      ["1", "100"],
+      { nested: "1" },
+      "pending\nx-digentra-session-token:raw",
+      "x".repeat(241)
+    ]) {
+      expect(() => queryParam(unsafe)).toThrow("Invalid enterprise query parameter.");
     }
   });
 
