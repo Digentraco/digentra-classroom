@@ -222,8 +222,28 @@ context compaction.
 | M139 | Closed | Disallowed AI job webhook URLs could create queued jobs before outbound allowlist rejection | AI job webhook URL allowlist validation now runs before queued job creation and provider submission. Disallowed webhook destinations fail before job/budget side effects, and integration allowlist verification pins both the source ordering and regression tests. |
 | M140 | Closed | AI job submit input or metadata could carry secret-named or inline binary payload fields into provider and database work | `/api/enterprise/ai/jobs` now validates `input` and `metadata` with a recursive `aiJobPayloadSchema` before snapshot, auth, idempotency, repository, provider, or database work. Secret-named credential/token/password/signature fields, inline base64/binary field names, inline base64 data URLs, excessive nesting, oversized payload entry counts, and circular references fail closed with `validation_error`; valid prompt payloads for Gemini text, OpenAI image, and fal.ai media/3D routes remain accepted. The provider observability verifier now pins both source schema tokens and route behavior coverage. |
 | M141 | Closed | AI provider credential request metadata could persist secret-bearing or forged rotation evidence | Provider credential upsert request `metadata` now uses a strict allow-list that accepts only a bounded change/security ticket id. Secret-named nested fields, inline base64/binary fields, and caller-supplied `credentialRotation` evidence fail closed before auth, repository, or PostgreSQL work, while repository-created rotation lineage remains server-authored inside the credential-rotation transaction. The provider credential rotation verifier now pins both source schema tokens and route behavior coverage. |
+| M142 | Closed | AI model policy payloads could persist nested secrets or inline binary evidence | Enterprise AI model-config upsert and rollback route schemas now validate `capabilities` and `safetyPolicy` with recursive `aiModelPolicyPayloadSchema` before auth, repository, or PostgreSQL work. Nested credential/token/password/signature fields, inline base64/binary field names, inline data URLs, excessive nesting, oversized payload entry counts, and circular references fail closed with `validation_error`, so PostgreSQL top-level secret constraints are backed by route-level recursive semantics. The provider observability verifier now pins both source schema tokens and route behavior coverage. |
 
 ## Work Log
+
+- 2026-06-22: Closed AI model policy payload boundary gap. Commit `2b03aa3`
+  applies recursive `aiModelPolicyPayloadSchema` validation to
+  `/api/enterprise/ai/model-configs` upsert and
+  `/api/enterprise/ai/model-configs/:id/rollback` before auth, repository, or
+  PostgreSQL work. Focused RED coverage first showed nested `apiKey` and
+  `base64Content` payloads inside `capabilities`/`safetyPolicy` bypassed
+  request validation and entered the success path; after the fix both routes
+  return `validation_error` 400 and do not call
+  `upsertEnterpriseAiModelConfig`, `rollbackEnterpriseAiModelConfigPolicy`, or
+  `getEnterpriseActorWithPermission`. This closes the AI model policy side
+  channel where PostgreSQL top-level secret constraints could miss unsafe nested
+  policy payloads. `verify:enterprise-ai-provider-observability` now pins
+  `route-model-policy-payload-boundary` and
+  `model-policy-payload-boundary-route-tests`; `contract:enterprise-api`
+  regenerated OpenAPI source-line metadata. Verification: route tests passed
+  22/22; `verify:enterprise-ai-provider-observability`,
+  `verify:enterprise-api-contract`, `npm run typecheck`, `npm run lint`,
+  `npm run audit`, and `git diff --check` passed through context-mode.
 
 - 2026-06-22: Closed AI provider credential metadata boundary gap. Commit
   `7358ad9` replaces arbitrary provider credential request metadata with
