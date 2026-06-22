@@ -774,10 +774,13 @@ mapping, and effect-to-context consistency through
 `enterprise_policy_decisions_identity_present_check`,
 `enterprise_policy_decisions_json_evidence_check`,
 `enterprise_policy_decisions_effect_severity_check`, and
-`enterprise_policy_decisions_effect_context_check`; the
-`policy-decision-integrity-postgres` live gate proves malformed authorization
-decision rows are rejected inside a rollback-only PostgreSQL verification
-transaction.
+`enterprise_policy_decisions_effect_context_check`. Migration
+`100_policy_decision_json_secret_boundary.sql` adds
+`enterprise_policy_decisions_secret_boundary_check`, so policy decision reasons
+and context cannot persist nested credential, token, API key, private-key,
+cookie, or nonempty raw-claims keys; the `policy-decision-integrity-postgres`
+live gate proves malformed authorization decision rows are rejected inside a
+rollback-only PostgreSQL verification transaction.
 Migration `037_validate_integration_integrity.sql` validates integration audit
 identity, config object shape, config/status consistency, connected integration
 config evidence, and top-level secret exclusion through

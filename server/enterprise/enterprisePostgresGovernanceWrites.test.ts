@@ -7,6 +7,7 @@ import type {
 } from "../../src/features/enterprise/types";
 import {
   buildGovernanceMirrorSummary,
+  syncEnterpriseGovernanceSnapshotToPostgres,
   syncAiSafetyEvaluations
 } from "./enterprisePostgresGovernanceWrites";
 
@@ -17,6 +18,18 @@ function createCapturingGovernanceClient() {
     query: async (textOrConfig: string | { text?: string }, values?: unknown[]) => {
       const text = typeof textOrConfig === "string" ? textOrConfig : textOrConfig.text ?? "";
       queries.push({ text, values: values ?? [] });
+
+      if (text.includes("FROM enterprise_tenants")) {
+        return {
+          rowCount: 1,
+          rows: [
+            {
+              id: "tenant-northview-uuid"
+            }
+          ]
+        };
+      }
+
       return { rowCount: 0, rows: [] };
     }
   } as unknown as PoolClient;
@@ -79,6 +92,63 @@ describe("governance PostgreSQL mirror lifecycle", () => {
     expect(persisted).not.toContain("raw-governance-session-token");
     expect(persisted).not.toContain("raw-governance-webhook-secret");
     expect(persisted).not.toContain("raw-governance-id-token");
+  });
+
+  it("redacts secret-bearing policy decision JSON before PostgreSQL persistence", async () => {
+    const { client, queries } = createCapturingGovernanceClient();
+    const snapshot = {
+      aiSafetyEvaluations: [],
+      integrations: [],
+      policyDecisions: [
+        {
+          id: "policy_decision_secret_boundary",
+          tenantId: "tenant_northview",
+          action: "student.access",
+          effect: "block",
+          allowed: false,
+          requiresApproval: false,
+          actorId: "user_001",
+          actorName: "Security Reviewer",
+          entityType: "student",
+          entityId: "student_001",
+          ruleIds: ["policy_student_access_toggle"],
+          reasons: [
+            {
+              apiKey: "sk-policy-reason-secret",
+              message: "Student self-access is disabled for this tenant."
+            }
+          ],
+          rawClaims: {
+            id_token: "raw-policy-id-token"
+          },
+          sessionToken: "raw-policy-session-token",
+          clientSecret: "raw-policy-client-secret",
+          createdAt: "2026-06-22T05:30:00.000Z"
+        }
+      ],
+      tenant: {
+        id: "tenant_northview"
+      }
+    } as unknown as EnterpriseSnapshot;
+
+    await syncEnterpriseGovernanceSnapshotToPostgres(snapshot, client);
+
+    const persisted = JSON.stringify(queries);
+
+    expect(persisted).toContain("policy_decision_secret_boundary");
+    expect(persisted).toContain("Student self-access is disabled for this tenant.");
+    for (const unsafe of [
+      "sk-policy-reason-secret",
+      "raw-policy-id-token",
+      "raw-policy-session-token",
+      "raw-policy-client-secret",
+      "apiKey",
+      "id_token",
+      "sessionToken",
+      "clientSecret"
+    ]) {
+      expect(persisted).not.toContain(unsafe);
+    }
   });
 
   it("soft-deletes missing integrations instead of hard-deleting integration state", () => {

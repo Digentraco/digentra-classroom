@@ -334,10 +334,12 @@ describe("enterprise database readiness verifier", () => {
               "enterprise_policy_decisions_identity_present_check",
               "enterprise_policy_decisions_json_evidence_check",
               "enterprise_policy_decisions_effect_severity_check",
-              "enterprise_policy_decisions_effect_context_check"
+              "enterprise_policy_decisions_effect_context_check",
+              "enterprise_policy_decisions_secret_boundary_check"
             ]),
             liveGate: "policy-decision-integrity-postgres",
             migration: "036_validate_policy_decision_integrity.sql",
+            secretBoundaryMigration: "100_policy_decision_json_secret_boundary.sql",
             table: "enterprise_policy_decisions"
           }),
           name: "policy-decision-integrity-contract",

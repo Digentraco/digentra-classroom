@@ -112,9 +112,13 @@ PostgreSQL as the authoritative system of record.
   `036_validate_policy_decision_integrity.sql` validates
   `enterprise_policy_decisions_identity_present_check`,
   `enterprise_policy_decisions_json_evidence_check`, and
-  `enterprise_policy_decisions_effect_context_check`; the
-  `policy-decision-integrity-postgres` live gate proves malformed authorization
-  decision rows are rejected before promotion.
+  `enterprise_policy_decisions_effect_context_check`. Migration
+  `100_policy_decision_json_secret_boundary.sql` validates
+  `enterprise_policy_decisions_secret_boundary_check`, so policy decision
+  reasons and context cannot persist nested credential, token, API key, private
+  key, cookie, or nonempty raw-claims keys; the `policy-decision-integrity-postgres`
+  live gate proves malformed authorization decision rows are rejected before
+  promotion.
 - Integration ledgers must keep non-empty external and provider identity, object
   config, config/status consistency, connected integration evidence, and no
   top-level secret material in persisted config. Migration

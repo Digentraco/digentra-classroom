@@ -2422,7 +2422,8 @@ async function checkPolicyDecisionIntegrityContract(
   const requiredMigrationNames = [
     "001_enterprise_foundation.sql",
     "004_governance_operations_external_keys.sql",
-    "036_validate_policy_decision_integrity.sql"
+    "036_validate_policy_decision_integrity.sql",
+    "100_policy_decision_json_secret_boundary.sql"
   ];
   const requiredMigrationFragments = [
     "enterprise_policy_decisions_identity_present_check",
@@ -2446,7 +2447,11 @@ async function checkPolicyDecisionIntegrityContract(
     "enterprise_policy_decisions_effect_context_check",
     "context->>'allowed' = 'true'",
     "context->>'requiresApproval' = 'true'",
-    "VALIDATE CONSTRAINT enterprise_policy_decisions_effect_context_check"
+    "VALIDATE CONSTRAINT enterprise_policy_decisions_effect_context_check",
+    "enterprise_policy_decisions_secret_boundary_check",
+    "digentra_jsonb_has_sensitive_key(reasons)",
+    "digentra_jsonb_has_sensitive_key(context)",
+    "VALIDATE CONSTRAINT enterprise_policy_decisions_secret_boundary_check"
   ];
   const requiredPolicyDecisionFragments = [
     "allowed: effect === \"allow\"",
@@ -2461,12 +2466,14 @@ async function checkPolicyDecisionIntegrityContract(
     "decision.effect === \"block\"",
     "decision.requiresApproval",
     "json(decision.reasons ?? [])",
+    "legacyDecision: decision",
     "allowed: decision.allowed",
     "requiresApproval: decision.requiresApproval",
     "legacyId: decision.id"
   ];
   const requiredDocFragments = [
     "enterprise_policy_decisions_effect_context_check",
+    "enterprise_policy_decisions_secret_boundary_check",
     "policy-decision-integrity-postgres",
     "enterprise_policy_decisions_json_evidence_check"
   ];
@@ -2508,10 +2515,12 @@ async function checkPolicyDecisionIntegrityContract(
       "enterprise_policy_decisions_identity_present_check",
       "enterprise_policy_decisions_json_evidence_check",
       "enterprise_policy_decisions_effect_severity_check",
-      "enterprise_policy_decisions_effect_context_check"
+      "enterprise_policy_decisions_effect_context_check",
+      "enterprise_policy_decisions_secret_boundary_check"
     ],
     liveGate: "policy-decision-integrity-postgres",
     migration: "036_validate_policy_decision_integrity.sql",
+    secretBoundaryMigration: "100_policy_decision_json_secret_boundary.sql",
     table: "enterprise_policy_decisions"
   });
 }
@@ -7269,7 +7278,8 @@ const policyDecisionIntegrityConstraintNames = [
   "enterprise_policy_decisions_identity_present_check",
   "enterprise_policy_decisions_json_evidence_check",
   "enterprise_policy_decisions_effect_severity_check",
-  "enterprise_policy_decisions_effect_context_check"
+  "enterprise_policy_decisions_effect_context_check",
+  "enterprise_policy_decisions_secret_boundary_check"
 ] as const;
 
 async function expectPolicyDecisionInvalidStateBlocked(input: {
@@ -7383,6 +7393,10 @@ async function checkPolicyDecisionIntegrityPostgres(): Promise<ReadinessCheck> {
         {
           constraintName: "enterprise_policy_decisions_effect_context_check",
           fragment: "(context ->> 'requiresApproval'::text) = 'true'::text"
+        },
+        {
+          constraintName: "enterprise_policy_decisions_secret_boundary_check",
+          fragment: "digentra_jsonb_has_sensitive_key"
         }
       ].filter((requirement) => {
         const row = rowsByName.get(requirement.constraintName);
@@ -7523,6 +7537,25 @@ async function checkPolicyDecisionIntegrityPostgres(): Promise<ReadinessCheck> {
           effect: "block",
           name: "block_context_allowed",
           severity: "critical"
+        },
+        {
+          ...baseInvalidDecisionInput,
+          name: "reasons_secret_key",
+          reasons: [
+            {
+              apiKey: "verify-policy-reason-secret"
+            }
+          ]
+        },
+        {
+          ...baseInvalidDecisionInput,
+          context: {
+            ...validContext(baseExternalKey),
+            rawClaims: {
+              id_token: "verify-policy-context-token"
+            }
+          },
+          name: "context_raw_claims"
         }
       ];
       const invalidCases: Awaited<
