@@ -216,8 +216,21 @@ context compaction.
 | M133 | Closed | Provider-supplied negative or non-finite cost could corrupt AI budget accounting | AI job completion, fal.ai webhook processing, and budget commit now sanitize provider-supplied actual cost and latency before PostgreSQL writes. Negative, `NaN`, or infinite actual costs are ignored so the reserved estimate remains the committed budget amount instead of letting a provider payload reduce or poison tenant usage. |
 | M134 | Closed | fal.ai media direction could rely on env documentation without executable registry evidence | Provider resilience verification now executes provider-registry behavior coverage and pins modality-specific defaults so text routes to Google Gemini, images route to OpenAI, and video/audio/3D media routes to fal.ai. The deployment runbook also requires exact fal.ai endpoint/model choices to be resolved through approved model config, provider metadata, cost policy, and safety policy before production use because fal.ai model IDs, pricing, parameters, and outputs are drift-prone. |
 | M135 | Closed | Provider-supplied finite but out-of-range accounting values could still break PostgreSQL persistence | AI job completion, fal.ai webhook processing, and budget commit now reject provider cost values outside the `NUMERIC(12,4)` cents range and provider latency values that are fractional or outside PostgreSQL `INTEGER` range. Invalid actuals are ignored at the write boundary so the reserved estimate remains authoritative and provider payloads cannot force numeric/integer overflow rollback. |
+| M136 | Closed | Provider cost precision could silently round inside PostgreSQL ledger storage | AI job completion, fal.ai webhook processing, and budget commit now reject provider actual cost values with more than four decimal places before persistence. The sanitizer matches the `NUMERIC(12,4)` cents scale so overprecise provider payloads cannot be rounded into a different tenant budget value by PostgreSQL. |
 
 ## Work Log
+
+- 2026-06-22: Closed provider cost precision persistence gap. Commit
+  `6f444db` adds a four-decimal scale guard to provider actual cost
+  persistence before AI job and budget ledger writes. The sanitizer now rejects
+  overprecise finite values such as `12.12345` cents instead of letting
+  PostgreSQL `NUMERIC(12,4)` round them into a different budget value.
+  Verification: focused RED coverage first failed because `12.12345` was
+  accepted; then `npx vitest run server/ai/aiJobRepository.test.ts
+  --reporter=dot` passed 4/4. `npm run
+  verify:enterprise-ai-provider-observability` passed with the expanded scale
+  guard contract; `npm run typecheck`, `npm run lint`, `npm run audit`, and
+  `git diff --check` passed.
 
 - 2026-06-22: Closed provider accounting DB-bound persistence gap. Commit
   `85aa050` aligns provider actual cost and latency sanitizers with the
