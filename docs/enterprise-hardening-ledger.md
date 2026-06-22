@@ -274,8 +274,22 @@ context compaction.
 | M178 | Closed | RBAC PostgreSQL authority proof could miss role-permission file-read regressions | `16406ca` makes RBAC user-role and role-permission workflows skip file `loadState()` whenever an authoritative base snapshot is provided and pins the production/PostgreSQL role-permission path with a negative test that throws on JSON load/update. The database completion contract now runs `enterpriseRbacMutation.test.ts` in the critical behavior suite and requires the no-file-read source/test invariant. Focused RBAC mutation tests passed 14/14, typecheck/lint/audit/diff-check passed, and full `verify:enterprise-database-completion` passed 948/948. |
 | M179 | Closed | Template lineage workflow could load state before validating template identifiers | `a877005` adds `validateTemplateLineageTemplateId()` and calls it before `runTemplateLineageReportWorkflow()` loads enterprise state, so malformed lineage ids fail closed before file/database work. The lineage test throws on `loadState` for unsafe ids and the completion contract now runs `enterpriseTemplateLineage.test.ts` in the critical behavior suite while pinning the validate-before-load source order. Focused lineage/template validation tests passed 8/8, typecheck/lint/audit/diff-check passed, and full `verify:enterprise-database-completion` passed 952/952. |
 | M180 | Closed | Exported IdP directory event queue helpers could bypass boundary validation before state writes | `8bed1b4` adds `validateQueueIdentityProviderDirectoryEventInput()` and re-validates direct sync-job queue requests before `queueIdentityProviderDirectoryEvent()` or `queueIdentityProviderDirectorySyncJobRunEvent()` can call `updateState()`. The new boundary schema validates actor/job/user/trigger/webhook replay fields, enforces actor tenant equals job tenant, and keeps webhook actor metadata passthrough-safe. Direct helper tests prove malformed queue inputs do not reach `updateState()`, tenant assertions, or audit creation, and `verify:enterprise-database-completion` now runs the IdP event lifecycle suite in the critical behavior set. Focused IdP event/identity validation tests passed 27/27, typecheck/lint/audit/diff-check passed, and full completion passed 952/952. |
+| M181 | Closed | Student assignment read-audit PostgreSQL authority was source-wired but not behavior-proven | `7b085c6` adds repository read-model coverage proving `getStudentAssignments()` records `student.assignments.read` audit entries through `mirrorEnterpriseGovernanceStateToPostgres()` when a PostgreSQL authoritative snapshot is provided. The negative test throws on JSON `loadState()` and `updateState()`, verifies the stale JSON read model is not consulted, and pins the behavior in `verify:enterprise-database-completion` by running `enterpriseRepositoryReadModels.test.ts` in the critical behavior suite. Focused read-model tests passed 5/5, typecheck/lint/audit/diff-check passed, and full completion passed 954/954. |
 
 ## Work Log
+
+- 2026-06-22: Proved student assignment read-audit PostgreSQL authority without
+  JSON fallback. Commit `7b085c6` adds repository read-model coverage for
+  `getStudentAssignments()` with a PostgreSQL authoritative snapshot, throwing
+  JSON `loadState()` and `updateState()` mocks, and proving the read audit is
+  persisted through `mirrorEnterpriseGovernanceStateToPostgres()` with the
+  `student.assignments.read` audit action. The completion contract now runs
+  `enterpriseRepositoryReadModels.test.ts` in the critical behavior suite and
+  pins the no-JSON-fallback evidence tokens. Verification: focused read-model
+  tests passed 5/5, `npm run typecheck`, `npm run lint`, `npm audit
+  --audit-level=high`, and `git diff --check` passed, and detached
+  context-mode-backed `npm run verify:enterprise-database-completion` passed
+  954/954 with failed results 0.
 
 - 2026-06-22: Closed the exported IdP directory event queue helper validation
   gap. Commit `8bed1b4` adds
