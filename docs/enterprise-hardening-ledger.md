@@ -218,8 +218,25 @@ context compaction.
 | M135 | Closed | Provider-supplied finite but out-of-range accounting values could still break PostgreSQL persistence | AI job completion, fal.ai webhook processing, and budget commit now reject provider cost values outside the `NUMERIC(12,4)` cents range and provider latency values that are fractional or outside PostgreSQL `INTEGER` range. Invalid actuals are ignored at the write boundary so the reserved estimate remains authoritative and provider payloads cannot force numeric/integer overflow rollback. |
 | M136 | Closed | Provider cost precision could silently round inside PostgreSQL ledger storage | AI job completion, fal.ai webhook processing, and budget commit now reject provider actual cost values with more than four decimal places before persistence. The sanitizer matches the `NUMERIC(12,4)` cents scale so overprecise provider payloads cannot be rounded into a different tenant budget value by PostgreSQL. |
 | M137 | Closed | Malformed approved-model cost policy could bypass budget reservation controls | Runtime model config parsing now fails closed when cost policy keys are present but nonnumeric, negative, overprecise, or outside `NUMERIC(12,4)` cents storage. Migration `092_validate_ai_model_cost_policy_storage.sql` extends `enterprise_ai_model_configs_cost_policy_numeric_check` so `estimatedCostCents`, `costCentsPerRun`, `monthlyBudgetCents`, and `tenantMonthlyBudgetCents` are rejected by PostgreSQL before release, only normalizes the known legacy `demo-resource-generator` demo budget seed while restoring forced RLS in the same transaction, and verifier contracts pin the runtime and DB invariants. |
+| M138 | Closed | AI model cost policy storage rules could be enforced only after the API boundary | Enterprise AI model-config upsert and policy rollback route schemas now validate storage-sensitive cost policy fields before repository/database work. The route rejects nonnumeric, exponent-formatted, overrange, and overprecise values for `costCentsPerRun`, `estimatedCostCents`, `monthlyBudgetCents`, and `tenantMonthlyBudgetCents`, and the provider observability verifier pins the schema and route regression test. |
 
 ## Work Log
+
+- 2026-06-22: Closed AI cost policy API-boundary validation gap. Commit
+  `9eea1ab` adds `aiCostPolicySchema` to enterprise AI model-config upsert and
+  policy rollback routes so storage-sensitive cost policy keys are rejected at
+  the HTTP boundary before repository or PostgreSQL work. Focused RED coverage
+  first proved `/api/enterprise/ai/model-configs` accepted exponent-formatted
+  and overrange cost values; after the fix the route returns validation error
+  `400` and does not call `upsertEnterpriseAiModelConfig`. `contract:enterprise-api`
+  regenerated `docs/openapi/enterprise-api.openapi.json`, `src/features/enterprise/enterpriseApiContract.ts`,
+  and `docs/enterprise-api-coverage.md`; generated API coverage stayed at 141
+  endpoints, 137 client references, 5 server-only endpoints, and zero missing
+  or unknown client references. Verification: `npx vitest run
+  server/api/enterpriseAiRoutes.test.ts --reporter=dot` passed 18/18; `npm run
+  verify:enterprise-ai-provider-observability`, `npm run
+  verify:enterprise-api-contract`, `npm run typecheck`, `npm run lint`, `npm
+  run audit`, and `git diff --check` passed.
 
 - 2026-06-22: Closed approved-model cost policy storage gap. Commit `dc0fc45`
   makes runtime cost policy parsing fail closed when configured values are
