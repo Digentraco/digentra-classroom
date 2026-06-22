@@ -174,7 +174,14 @@ policy exception rows are rejected before promotion.
   `enterprise_student_submissions_review_lifecycle_check`; the
   `learning-delivery-lifecycle-integrity-postgres` live gate proves malformed
   template, resource, assignment, and submission rows are rejected before
-  promotion.
+  promotion. Migration `093_learning_json_secret_boundary.sql` also validates
+  `enterprise_resource_templates_secret_boundary_check`,
+  `enterprise_resources_secret_boundary_check`,
+  `enterprise_assignments_secret_boundary_check`, and
+  `enterprise_student_submissions_secret_boundary_check`, so generated/imported
+  learning JSON cannot persist nested credential, token, API key, webhook
+  secret, or nonempty raw-claims payloads even if an upstream API sanitizer
+  misses them.
 - Full-snapshot import and PostgreSQL mirror reconciliation soft-delete
   snapshot-missing current-state learning/integration rows instead of leaving
   stale active read-model rows behind. Audit logs, AI job ledgers, and policy

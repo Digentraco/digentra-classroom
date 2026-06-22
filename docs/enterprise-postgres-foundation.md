@@ -230,6 +230,15 @@ in normal PostgreSQL first.
   `089_import_snapshot_integration_active_index.sql` add active partial indexes
   so import/mirror orphan reconciliation does not turn active read paths into
   tenant-wide scans.
+- Learning JSON payloads are also protected by
+  `093_learning_json_secret_boundary.sql`: resource template `template` and
+  `governance`, generated resource `input`, `content`, and `governance`,
+  assignment `settings`, and student submission `response` and `feedback` must
+  not contain nested credential, token, API key, webhook secret, private key,
+  authorization/cookie, or nonempty raw-claims keys. The shared
+  `digentra_jsonb_has_sensitive_key` function is validated by the
+  `learning-delivery-lifecycle-integrity-postgres` live gate, so runtime mirror
+  and full-snapshot import JSON must be sanitized before PostgreSQL accepts it.
 - PostgreSQL read-model hydration runs inside `BEGIN READ ONLY` transactions so
   query paths cannot accidentally mutate projection tables while assembling API
   read models.
