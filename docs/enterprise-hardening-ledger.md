@@ -228,8 +228,31 @@ context compaction.
 | M145 | Closed | Operational-record JSONB payloads could persist nested secrets into evidence ledgers | Operational-record writer payloads now pass through `enterpriseJsonForPostgres` before digesting or SQL persistence, and migration `094_operational_record_json_secret_boundary.sql` adds `enterprise_operational_records_payload_secret_boundary_check` on `payload`. Focused regression coverage proves operational evidence cannot persist nested `apiKey`, `clientSecret`, `sessionToken`, `webhookSecret`, or raw claims; the live DB verifier requires the constraint and blocks secret-bearing operational rows in rollback-only PostgreSQL inserts. |
 | M146 | Closed | AI generation job JSONB could persist nested secrets through governance mirror payloads | Governance PostgreSQL mirror writes now serialize AI safety evaluation job `input`, `output`, and `metadata` through `enterpriseJsonStringForPostgres`, and migration `095_ai_generation_job_json_secret_boundary.sql` adds `enterprise_ai_generation_jobs_secret_boundary_check`. Focused regression coverage proves mirrored AI job JSON cannot carry nested `apiKey`, `clientSecret`, `sessionToken`, `webhookSecret`, or raw claims; the live DB verifier requires rollback-only blocking for secret-bearing AI generation job rows. |
 | M147 | Closed | Multimodal media routing could fall back to text-provider defaults instead of the governed fal.ai media lane | `f68afb3` routes `multimodal` defaults through `AI_DEFAULT_MULTIMODAL_PROVIDER` or `AI_DEFAULT_MEDIA_PROVIDER`, with fal.ai as the fail-closed media default. The provider registry and fal.ai adapter tests now pin video, audio, 3D, and multimodal media routing to fal.ai, production env examples require `AI_DEFAULT_MULTIMODAL_PROVIDER=fal`, and provider-resilience/production-config gates require the same contract before release. |
+| M148 | Closed | AI provider credential metadata could bypass route validation and persist nested secrets through repository or worker paths | `b0a8f56` now serializes provider credential metadata through `enterpriseJsonStringForPostgres` at the repository persistence boundary and migration `097_ai_provider_credential_metadata_secret_constraint_name.sql` validates `enterprise_ai_provider_credentials_metadata_no_secrets` in PostgreSQL. Focused repository regression coverage proves nested `apiKey`, `clientSecret`, `sessionToken`, `webhookSecret`, and raw claims are stripped before SQL values are built; the live DB verifier blocks secret-bearing provider credential metadata rows in rollback-only PostgreSQL inserts. |
 
 ## Work Log
+
+- 2026-06-22: Closed AI provider credential metadata PostgreSQL secret boundary
+  gap. Commit `b0a8f56` routes provider credential metadata through
+  `enterpriseJsonStringForPostgres` inside
+  `upsertEnterpriseAiProviderCredential`, including repository-authored rotation
+  metadata for disabled source credentials, so route/API validation is no longer
+  the only defense. Migration
+  `096_ai_provider_credential_metadata_secret_boundary.sql` introduced the
+  recursive metadata check, and forward migration
+  `097_ai_provider_credential_metadata_secret_constraint_name.sql` replaces
+  PostgreSQL's truncated long constraint name with deterministic
+  `enterprise_ai_provider_credentials_metadata_no_secrets`. Focused RED
+  coverage first showed nested `apiKey`, `clientSecret`, `sessionToken`,
+  `webhookSecret`, and raw claims could be present in repository SQL query
+  values; after the fix `aiProviderCredentialRepository.test.ts` passed.
+  Verification: `verify:enterprise-provider-credential-rotation` passed,
+  `server/db/verifyEnterpriseDatabase.test.ts` passed, `npm run db:verify`
+  passed 39 required checks with one local-only skip, local live PostgreSQL
+  `db:verify:live` passed 77/77 and blocked `metadata_secret_key` plus
+  `metadata_raw_claims`, `npm run verify:enterprise-database-completion` passed
+  906/906 with latest migration 097, and `npm run lint`, `npm run audit`, and
+  `git diff --check` passed.
 
 - 2026-06-22: Closed fal.ai multimodal media default gap. Commit `f68afb3`
   changes the AI provider registry so `multimodal` work no longer falls back to
