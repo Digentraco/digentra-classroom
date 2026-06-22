@@ -24,6 +24,8 @@ import {
 } from "./enterpriseIdpDirectoryEvents";
 import {
   processIdentityProviderDirectoryEvent,
+  queueIdentityProviderDirectoryEvent,
+  queueIdentityProviderDirectorySyncJobRunEvent,
   runIdentityProviderDirectoryEventRetryWorkflow,
   runIdentityProviderDirectorySyncJobWorkflow,
   runIdentityProviderDirectoryWebhookWorkflow
@@ -1002,6 +1004,36 @@ describe("enterprise IdP directory event lifecycle", () => {
     expect(updateState).not.toHaveBeenCalled();
   });
 
+  it("rejects malformed IdP sync job run queue input before state write", async () => {
+    const actor = {
+      id: "admin_unit",
+      name: "Admin Unit",
+      tenantId: "tenant_unit"
+    };
+    const assertTenantScoped = vi.fn();
+    const createAuditLogEntry = vi.fn();
+    const updateState = vi.fn(async () => {
+      throw new Error("updateState should not run for invalid IdP sync job run queue input");
+    });
+
+    await expect(
+      queueIdentityProviderDirectorySyncJobRunEvent({
+        actor,
+        dependencies: {
+          assertTenantScoped,
+          createAuditLogEntry,
+          updateState
+        },
+        jobId: "idp/job/unit",
+        trigger: "webhook" as never
+      })
+    ).rejects.toMatchObject({ status: 400 });
+
+    expect(updateState).not.toHaveBeenCalled();
+    expect(assertTenantScoped).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
+  });
+
   it("rejects job runs when the live job is paused before event queue write", async () => {
     const actor = {
       id: "admin_unit",
@@ -1091,6 +1123,44 @@ describe("enterprise IdP directory event lifecycle", () => {
 
     expect(state.snapshot.idpDirectoryEventQueue).toHaveLength(0);
     expect(state.auditLog).toHaveLength(0);
+  });
+
+  it("rejects malformed IdP event queue input before state write", async () => {
+    const actor = {
+      id: "admin_unit",
+      name: "Admin Unit",
+      tenantId: "tenant_unit"
+    };
+    const createAuditLogEntry = vi.fn();
+    const updateState = vi.fn(async () => {
+      throw new Error("updateState should not run for invalid IdP event queue input");
+    });
+
+    await expect(
+      queueIdentityProviderDirectoryEvent({
+        dependencies: {
+          createAuditLogEntry,
+          updateState
+        },
+        eventInput: {
+          actor,
+          deprovisionMissingUsers: false,
+          job: job({
+            id: "idp/job/unit"
+          }),
+          trigger: "manual",
+          users: [
+            {
+              email: "teacher@school.example",
+              status: "active"
+            }
+          ]
+        }
+      })
+    ).rejects.toMatchObject({ status: 400 });
+
+    expect(updateState).not.toHaveBeenCalled();
+    expect(createAuditLogEntry).not.toHaveBeenCalled();
   });
 
   it("rejects malformed IdP webhook input before state access", async () => {

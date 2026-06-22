@@ -27,6 +27,7 @@ import {
   verifyIdentityProviderDirectoryWebhookSignature
 } from "./enterpriseIdpDirectoryEvents";
 import {
+  validateQueueIdentityProviderDirectoryEventInput,
   validateRetryIdentityProviderDirectoryEventInput,
   validateRunIdentityProviderDirectorySyncJobInput,
   validateRunIdentityProviderDirectoryWebhookInput
@@ -162,11 +163,12 @@ export async function queueIdentityProviderDirectoryEvent<
   >;
   eventInput: QueueIdentityProviderDirectoryEventInput<Actor>;
 }): Promise<IdentityProviderDirectoryEventQueueItem> {
-  const event = buildIdentityProviderDirectoryEvent(input.eventInput);
+  const eventInput = validateQueueIdentityProviderDirectoryEventInput<Actor>(input.eventInput);
+  const event = buildIdentityProviderDirectoryEvent(eventInput);
 
   await input.dependencies.updateState((stateToUpdate) =>
     applyIdentityProviderDirectoryEventQueuedStatePatch({
-      actor: input.eventInput.actor,
+      actor: eventInput.actor,
       createAuditLogEntry: input.dependencies.createAuditLogEntry,
       event,
       state: stateToUpdate
@@ -190,12 +192,17 @@ export async function queueIdentityProviderDirectorySyncJobRunEvent<
   event: IdentityProviderDirectoryEventQueueItem;
   job: IdentityProviderDirectorySyncJob;
 }> {
+  const request = validateRunIdentityProviderDirectorySyncJobInput({
+    jobId: input.jobId,
+    trigger: input.trigger
+  });
+  const trigger = request.trigger ?? "manual";
   let eventToProcess: IdentityProviderDirectoryEventQueueItem | undefined;
   let jobToProcess: IdentityProviderDirectorySyncJob | undefined;
 
   await input.dependencies.updateState((stateToUpdate) => {
     const job = stateToUpdate.snapshot.idpDirectorySyncJobs.find(
-      (item) => item.id === input.jobId
+      (item) => item.id === request.jobId
     );
 
     if (!job) {
@@ -209,7 +216,7 @@ export async function queueIdentityProviderDirectorySyncJobRunEvent<
       actor: input.actor,
       deprovisionMissingUsers: job.deprovisionMissingUsers,
       job,
-      trigger: input.trigger,
+      trigger,
       users: job.sampleUsers
     });
 

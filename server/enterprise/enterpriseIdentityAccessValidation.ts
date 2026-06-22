@@ -11,6 +11,8 @@ import type {
   EnterpriseRole,
   HardenEnterpriseIdpDirectoryInput,
   HardenEnterpriseAccessReviewInput,
+  IdentityProviderDirectorySyncJob,
+  IdentityProviderDirectorySyncTrigger,
   IdpDirectoryUserRow,
   RetryIdentityProviderDirectoryEventInput,
   RunIdentityProviderDirectorySyncJobInput,
@@ -149,7 +151,10 @@ const idpDirectoryAdapterSchema = z.enum([
 ]);
 
 const rosterSyncFrequencySchema = z.enum(["manual", "hourly", "daily", "weekly"]);
+const rosterSyncJobStatusSchema = z.enum(["scheduled", "paused", "running", "needs_attention"]);
+const rosterSyncRunStatusSchema = z.enum(["completed", "blocked", "failed"]);
 const rosterImportModeSchema = z.enum(["dry_run", "apply"]);
+const identityProviderDirectorySyncTriggerSchema = z.enum(["manual", "scheduled", "webhook"]);
 const idpDirectoryUserStatusSchema = z.enum(["active", "suspended", "deleted"]);
 const idpDirectoryStaffEmailDomainSchema = z.preprocess(
   (value) =>
@@ -218,6 +223,57 @@ const upsertIdentityProviderDirectorySyncJobBoundarySchema = identityAccessObjec
 const runIdentityProviderDirectorySyncJobBoundarySchema = identityAccessObject({
   jobId: safeIdentityAccessIdSchema,
   trigger: z.enum(["manual", "scheduled"]).optional()
+});
+
+const identityProviderDirectorySyncJobBoundarySchema: z.ZodType<IdentityProviderDirectorySyncJob> =
+  identityAccessObject({
+    id: safeIdentityAccessIdSchema,
+    tenantId: safeIdentityAccessIdSchema,
+    providerName: safeIdentityAccessTextSchema.min(1).max(120),
+    adapter: idpDirectoryAdapterSchema,
+    enabled: z.boolean(),
+    frequency: rosterSyncFrequencySchema,
+    mode: rosterImportModeSchema,
+    status: rosterSyncJobStatusSchema,
+    nextRunAt: z.string().datetime().optional(),
+    lastRunAt: z.string().datetime().optional(),
+    lastRunStatus: rosterSyncRunStatusSchema.optional(),
+    deprovisionMissingUsers: z.boolean(),
+    webhookEnabled: z.boolean(),
+    webhookSecretConfigured: z.boolean(),
+    webhookSecretHash: safeIdentityAccessTextSchema.min(1).max(200).optional(),
+    webhookSecretPreview: safeIdentityAccessTextSchema.min(1).max(80).optional(),
+    webhookSecret: safeIdentityAccessTextSchema.min(1).max(200).optional(),
+    sampleUsers: z.array(idpDirectoryUserRowSchema).max(500),
+    updatedAt: z.string().datetime()
+  });
+
+const queueIdentityProviderDirectoryEventBoundarySchema = identityAccessObject({
+  actor: z
+    .object({
+      id: safeIdentityAccessIdSchema,
+      name: safeIdentityAccessTextSchema.min(1).max(100),
+      tenantId: safeIdentityAccessIdSchema
+    })
+    .passthrough(),
+  deprovisionMissingUsers: z.boolean(),
+  job: identityProviderDirectorySyncJobBoundarySchema,
+  trigger: identityProviderDirectorySyncTriggerSchema,
+  users: z.array(idpDirectoryUserRowSchema).max(500),
+  webhookReplayKey: z
+    .string()
+    .trim()
+    .regex(/^[A-Fa-f0-9]{64}$/, "IdP directory webhook replay keys must be sha256 hex.")
+    .optional(),
+  webhookTimestamp: z.string().datetime().optional()
+}).superRefine((input, context) => {
+  if (input.actor.tenantId !== input.job.tenantId) {
+    context.addIssue({
+      code: "custom",
+      message: "IdP directory event actor tenant must match the sync job tenant.",
+      path: ["actor", "tenantId"]
+    });
+  }
 });
 
 const retryIdentityProviderDirectoryEventBoundarySchema = identityAccessObject({
@@ -520,6 +576,32 @@ export function validateRunIdentityProviderDirectorySyncJobInput(
     value,
     "Enterprise IdP directory sync job run input is invalid"
   );
+}
+
+export function validateQueueIdentityProviderDirectoryEventInput<
+  Actor extends { id: string; name: string; tenantId: string }
+>(value: unknown): {
+  actor: Actor;
+  deprovisionMissingUsers: boolean;
+  job: IdentityProviderDirectorySyncJob;
+  trigger: IdentityProviderDirectorySyncTrigger;
+  users: IdpDirectoryUserRow[];
+  webhookReplayKey?: string;
+  webhookTimestamp?: string;
+} {
+  return parseIdentityAccessInput(
+    queueIdentityProviderDirectoryEventBoundarySchema,
+    value,
+    "Enterprise IdP directory event queue input is invalid"
+  ) as {
+    actor: Actor;
+    deprovisionMissingUsers: boolean;
+    job: IdentityProviderDirectorySyncJob;
+    trigger: IdentityProviderDirectorySyncTrigger;
+    users: IdpDirectoryUserRow[];
+    webhookReplayKey?: string;
+    webhookTimestamp?: string;
+  };
 }
 
 export function validateRetryIdentityProviderDirectoryEventInput(

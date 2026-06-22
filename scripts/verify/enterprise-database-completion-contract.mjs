@@ -23,6 +23,7 @@ const databaseCompletionBehaviorTestFiles = [
   "server/enterprise/enterpriseReportValidation.test.ts",
   "server/enterprise/enterpriseRepositoryIdentityAccess.test.ts",
   "server/enterprise/enterpriseRepositoryIdpDirectory.test.ts",
+  "server/enterprise/enterpriseIdpDirectoryEventLifecycle.test.ts",
   "server/enterprise/enterpriseRbacMutation.test.ts",
   "server/enterprise/enterpriseRbacValidation.test.ts",
   "server/db/databaseCredentialIsolationEvidenceContract.test.ts",
@@ -4218,6 +4219,7 @@ const sourceContracts = [
           "validateUpdateSessionPolicyExceptionApprovalInput",
           "validateUpsertIdentityProviderDirectorySyncJobInput",
           "validateRunIdentityProviderDirectorySyncJobInput",
+          "validateQueueIdentityProviderDirectoryEventInput",
           "validateRetryIdentityProviderDirectoryEventInput",
           "validateRunIdentityProviderDirectoryWebhookInput",
           "validateHardenEnterpriseIdpDirectoryInput",
@@ -4242,6 +4244,7 @@ const sourceContracts = [
           "Enterprise session policy exception review input is invalid",
           "Enterprise IdP directory sync job input is invalid",
           "Enterprise IdP directory sync job run input is invalid",
+          "Enterprise IdP directory event queue input is invalid",
           "Enterprise IdP directory event retry input is invalid",
           "Enterprise IdP directory webhook input is invalid",
           "Enterprise IdP directory readiness input is invalid",
@@ -4466,6 +4469,8 @@ const sourceContracts = [
         tokens: [
           "const request = validateRetryIdentityProviderDirectoryEventInput(input.request);",
           "const request = validateRunIdentityProviderDirectorySyncJobInput(input.request);",
+          "const eventInput = validateQueueIdentityProviderDirectoryEventInput<Actor>(input.eventInput);",
+          "const request = validateRunIdentityProviderDirectorySyncJobInput({",
           "const request = validateRunIdentityProviderDirectoryWebhookInput(input.request);",
           "const currentState = await input.dependencies.loadState();",
           "(item) => item.id === request.eventId",
@@ -4489,13 +4494,18 @@ const sourceContracts = [
           "rejects malformed IdP sync job upserts before state access",
           "rejects malformed IdP event retry input before state access",
           "rejects malformed IdP sync job run input before state access",
+          "rejects malformed IdP sync job run queue input before state write",
+          "rejects malformed IdP event queue input before state write",
           "rejects malformed IdP webhook input before state access",
           "loadState should not run for invalid IdP sync job input",
           "loadState should not run for invalid IdP event retry input",
           "loadState should not run for invalid IdP sync job run input",
+          "updateState should not run for invalid IdP sync job run queue input",
+          "updateState should not run for invalid IdP event queue input",
           "loadState should not run for invalid IdP webhook input",
           "expect(loadState).not.toHaveBeenCalled()",
-          "expect(updateState).not.toHaveBeenCalled()"
+          "expect(updateState).not.toHaveBeenCalled()",
+          "expect(createAuditLogEntry).not.toHaveBeenCalled()"
         ]
       }
     ]
