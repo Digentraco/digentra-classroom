@@ -227,8 +227,21 @@ context compaction.
 | M144 | Closed | Learning/import JSONB persistence could store nested secrets after API redaction | `enterprisePersistenceJson` now sanitizes learning mirror and full-snapshot import JSON before SQL values are built, and migration `093_learning_json_secret_boundary.sql` adds recursive JSONB secret-key constraints across resource templates, generated resources, assignments, and student submissions. Focused regression coverage proves generated/imported `apiKey`, `clientSecret`, `sessionToken`, `webhookSecret`, and raw claims are stripped before persistence; `db:verify:live` proves the real PostgreSQL constraints block nested secret-bearing invalid rows. |
 | M145 | Closed | Operational-record JSONB payloads could persist nested secrets into evidence ledgers | Operational-record writer payloads now pass through `enterpriseJsonForPostgres` before digesting or SQL persistence, and migration `094_operational_record_json_secret_boundary.sql` adds `enterprise_operational_records_payload_secret_boundary_check` on `payload`. Focused regression coverage proves operational evidence cannot persist nested `apiKey`, `clientSecret`, `sessionToken`, `webhookSecret`, or raw claims; the live DB verifier requires the constraint and blocks secret-bearing operational rows in rollback-only PostgreSQL inserts. |
 | M146 | Closed | AI generation job JSONB could persist nested secrets through governance mirror payloads | Governance PostgreSQL mirror writes now serialize AI safety evaluation job `input`, `output`, and `metadata` through `enterpriseJsonStringForPostgres`, and migration `095_ai_generation_job_json_secret_boundary.sql` adds `enterprise_ai_generation_jobs_secret_boundary_check`. Focused regression coverage proves mirrored AI job JSON cannot carry nested `apiKey`, `clientSecret`, `sessionToken`, `webhookSecret`, or raw claims; the live DB verifier requires rollback-only blocking for secret-bearing AI generation job rows. |
+| M147 | Closed | Multimodal media routing could fall back to text-provider defaults instead of the governed fal.ai media lane | `f68afb3` routes `multimodal` defaults through `AI_DEFAULT_MULTIMODAL_PROVIDER` or `AI_DEFAULT_MEDIA_PROVIDER`, with fal.ai as the fail-closed media default. The provider registry and fal.ai adapter tests now pin video, audio, 3D, and multimodal media routing to fal.ai, production env examples require `AI_DEFAULT_MULTIMODAL_PROVIDER=fal`, and provider-resilience/production-config gates require the same contract before release. |
 
 ## Work Log
+
+- 2026-06-22: Closed fal.ai multimodal media default gap. Commit `f68afb3`
+  changes the AI provider registry so `multimodal` work no longer falls back to
+  `AI_DEFAULT_TEXT_PROVIDER`/Google by default; it now resolves
+  `AI_DEFAULT_MULTIMODAL_PROVIDER`, then `AI_DEFAULT_MEDIA_PROVIDER`, with fal.ai
+  as the default media provider. `.env.example`, `.env.production.example`,
+  deployment docs, and PostgreSQL foundation docs now record
+  `AI_DEFAULT_MULTIMODAL_PROVIDER=fal`. Focused RED coverage first failed
+  because `getDefaultProvider("multimodal")` returned `google`; after the fix
+  provider-registry/fal-provider tests passed 8/8. Verification:
+  `verify:enterprise-ai-provider-resilience`, `verify:enterprise-production-config`,
+  `typecheck`, `lint`, `audit`, and `git diff --check` passed.
 
 - 2026-06-22: Closed AI generation job PostgreSQL JSON secret boundary gap.
   Commit `308578b` routes governance mirror AI safety evaluation job
