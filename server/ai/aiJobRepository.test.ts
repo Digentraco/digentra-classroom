@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  aiModelPolicyJsonForPersistence,
   costPolicyNumber,
   sanitizeAiProviderCredentialForResponse,
   sanitizeAiProviderCostCentsForPersistence,
@@ -240,6 +241,40 @@ describe("AI provider repository raw metadata redaction", () => {
       "raw-failure-token"
     ]) {
       expect(serialized).not.toContain(unsafe);
+    }
+  });
+});
+
+describe("AI model config repository persistence redaction", () => {
+  it("redacts nested secret-bearing model policy JSON before DB persistence", () => {
+    const persisted = aiModelPolicyJsonForPersistence({
+      providerRouting: {
+        defaultProvider: "fal",
+        modelFamily: "video"
+      },
+      providerRuntime: {
+        apiKey: "sk-model-policy-secret",
+        clientSecret: "raw-model-policy-client-secret",
+        settings: {
+          mode: "structured"
+        }
+      },
+      rawClaims: {
+        id_token: "raw-model-policy-id-token"
+      }
+    });
+
+    expect(persisted).toContain("defaultProvider");
+    expect(persisted).toContain("structured");
+    for (const unsafe of [
+      "sk-model-policy-secret",
+      "raw-model-policy-client-secret",
+      "raw-model-policy-id-token",
+      "apiKey",
+      "clientSecret",
+      "id_token"
+    ]) {
+      expect(persisted).not.toContain(unsafe);
     }
   });
 });

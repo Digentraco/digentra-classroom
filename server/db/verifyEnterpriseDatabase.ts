@@ -3224,7 +3224,8 @@ async function checkAiModelConfigIntegrityContract(
     "001_enterprise_foundation.sql",
     "038_validate_ai_model_config_integrity.sql",
     "091_ai_model3d_modality.sql",
-    "092_validate_ai_model_cost_policy_storage.sql"
+    "092_validate_ai_model_cost_policy_storage.sql",
+    "102_ai_model_config_json_secret_boundary.sql"
   ];
   const requiredMigrationFragments = [
     "enterprise_ai_model_configs_modality_check",
@@ -3254,11 +3255,9 @@ async function checkAiModelConfigIntegrityContract(
     "cost_policy->>'tenantMonthlyBudgetCents' ~ '^[0-9]+([.][0-9]{1,4})?$'",
     "99999999.9999",
     "enterprise_ai_model_configs_secret_boundary_check",
-    "capabilities ?| ARRAY",
-    "safety_policy ?| ARRAY",
-    "cost_policy ?| ARRAY",
-    "'clientSecret'",
-    "'webhook_secret'",
+    "digentra_jsonb_has_sensitive_key(capabilities)",
+    "digentra_jsonb_has_sensitive_key(safety_policy)",
+    "digentra_jsonb_has_sensitive_key(cost_policy)",
     "VALIDATE CONSTRAINT enterprise_ai_model_configs_secret_boundary_check"
   ];
   const requiredRepositoryFragments = [
@@ -3266,9 +3265,9 @@ async function checkAiModelConfigIntegrityContract(
     "tenant_id, provider_key, model_id, display_name, modality, status",
     "capabilities, safety_policy, cost_policy",
     "input.status ?? \"sandbox\"",
-    "input.capabilities ?? {}",
-    "input.safetyPolicy ?? {}",
-    "input.costPolicy ?? {}",
+    "aiModelPolicyJsonForPersistence(input.capabilities)",
+    "aiModelPolicyJsonForPersistence(input.safetyPolicy)",
+    "aiModelPolicyJsonForPersistence(input.costPolicy)",
     "costPolicyNumber",
     "AI_COST_POLICY_DECIMAL_STORAGE_PATTERN",
     "Object.prototype.hasOwnProperty.call(policy, key)",
@@ -3278,6 +3277,7 @@ async function checkAiModelConfigIntegrityContract(
   ];
   const requiredDocFragments = [
     "092_validate_ai_model_cost_policy_storage.sql",
+    "102_ai_model_config_json_secret_boundary.sql",
     "estimatedCostCents",
     "tenantMonthlyBudgetCents",
     "enterprise_ai_model_configs_secret_boundary_check",
@@ -3322,6 +3322,7 @@ async function checkAiModelConfigIntegrityContract(
     ],
     liveGate: "ai-model-config-integrity-postgres",
     migration: "092_validate_ai_model_cost_policy_storage.sql",
+    secretBoundaryMigration: "102_ai_model_config_json_secret_boundary.sql",
     table: "enterprise_ai_model_configs"
   });
 }
@@ -11544,7 +11545,7 @@ async function checkAiModelConfigIntegrityPostgres(): Promise<ReadinessCheck> {
         },
         {
           constraintName: "enterprise_ai_model_configs_secret_boundary_check",
-          fragment: "?| ARRAY"
+          fragment: "digentra_jsonb_has_sensitive_key"
         }
       ].filter((requirement) => {
         const row = rowsByName.get(requirement.constraintName);
@@ -11685,9 +11686,31 @@ async function checkAiModelConfigIntegrityPostgres(): Promise<ReadinessCheck> {
         },
         {
           ...baseInvalidModelConfigInput,
+          capabilities: {
+            providerRuntime: {
+              clientSecret: "must-not-store"
+            },
+            structuredResourceJson: true
+          },
+          name: "nested_capabilities_client_secret"
+        },
+        {
+          ...baseInvalidModelConfigInput,
           name: "top_level_safety_client_secret",
           safetyPolicy: {
             clientSecret: "must-not-store"
+          }
+        },
+        {
+          ...baseInvalidModelConfigInput,
+          name: "nested_safety_raw_claims",
+          safetyPolicy: {
+            aiSafetyEvaluationRequired: true,
+            evidence: {
+              rawClaims: {
+                id_token: "must-not-store"
+              }
+            }
           }
         },
         {
@@ -11697,6 +11720,17 @@ async function checkAiModelConfigIntegrityPostgres(): Promise<ReadinessCheck> {
             token: "must-not-store"
           },
           name: "top_level_cost_token"
+        },
+        {
+          ...baseInvalidModelConfigInput,
+          costPolicy: {
+            costCentsPerRun: 0,
+            monthlyBudgetCents: 1000,
+            providerRuntime: {
+              accessToken: "must-not-store"
+            }
+          },
+          name: "nested_cost_access_token"
         }
       ];
       const invalidCases: Awaited<

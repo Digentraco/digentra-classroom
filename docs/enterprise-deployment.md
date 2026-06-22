@@ -63,7 +63,7 @@ PostgreSQL as the authoritative system of record.
 - AI model configs must preserve non-empty provider/model/display identity,
   object-shaped capabilities/safety/cost policy JSON, explicit approved-model
   safety and monthly budget evidence, bounded storage-compatible cost policy
-  values, and no top-level secret material in persisted model policy. Migration
+  values, and no nested secret material in persisted model policy. Migration
   `038_validate_ai_model_config_integrity.sql` validates
   `enterprise_ai_model_configs_identity_present_check`,
   `enterprise_ai_model_configs_policy_json_shape_check`,
@@ -73,7 +73,12 @@ PostgreSQL as the authoritative system of record.
   `092_validate_ai_model_cost_policy_storage.sql` extends the same cost policy
   check so `estimatedCostCents`, `costCentsPerRun`, `monthlyBudgetCents`, and
   `tenantMonthlyBudgetCents` must fit `NUMERIC(12,4)` cents storage before
-  runtime budget reservation can proceed. The
+  runtime budget reservation can proceed. Migration
+  `102_ai_model_config_json_secret_boundary.sql` upgrades model policy secret
+  enforcement to recursive `digentra_jsonb_has_sensitive_key(capabilities)`,
+  `digentra_jsonb_has_sensitive_key(safety_policy)`, and
+  `digentra_jsonb_has_sensitive_key(cost_policy)` checks before runtime routing
+  can consume Gemini, OpenAI image, or fal.ai media model config. The
   `ai-model-config-integrity-postgres` live gate proves malformed model config
   rows are rejected inside PostgreSQL before release.
 - AI budget accounting must persist only valid reservation, commitment, and

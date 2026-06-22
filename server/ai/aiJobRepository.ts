@@ -292,6 +292,10 @@ function asRecord(value: unknown): JsonMap {
   return {};
 }
 
+export function aiModelPolicyJsonForPersistence(policy: unknown): string {
+  return enterpriseJsonStringForPostgres(policy ?? {});
+}
+
 function isoFrom(value: Date | string | null | undefined): string | undefined {
   if (!value) {
     return undefined;
@@ -650,9 +654,9 @@ async function upsertAiModelConfig(
       input.displayName,
       input.modality,
       input.status ?? "sandbox",
-      input.capabilities ?? {},
-      input.safetyPolicy ?? {},
-      input.costPolicy ?? {}
+      aiModelPolicyJsonForPersistence(input.capabilities),
+      aiModelPolicyJsonForPersistence(input.safetyPolicy),
+      aiModelPolicyJsonForPersistence(input.costPolicy)
     ]
   );
 }
@@ -1828,9 +1832,9 @@ export async function rollbackEnterpriseAiModelConfigPolicy(
         tenant.id,
         current.id,
         targetStatus,
-        capabilities,
-        safetyPolicy,
-        costPolicy
+        aiModelPolicyJsonForPersistence(capabilities),
+        aiModelPolicyJsonForPersistence(safetyPolicy),
+        aiModelPolicyJsonForPersistence(costPolicy)
       ]
     );
 
