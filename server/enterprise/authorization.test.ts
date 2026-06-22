@@ -202,6 +202,31 @@ describe("enterprise authorization", () => {
     expect(context.ipAddress).toBe("198.51.100.20");
   });
 
+  it("rejects malformed tenant headers before request context or actor resolution", () => {
+    for (const malformedTenantId of [
+      "tenant_unit\nx-digentra-user-id:teacher_unit",
+      "../tenant_unit",
+      "tenant_unit/../tenant_other",
+      "t".repeat(161)
+    ]) {
+      const request = createRequest({
+        "x-digentra-tenant-id": malformedTenantId,
+        "x-digentra-user-id": "teacher_unit"
+      });
+
+      expect(() => getEnterpriseRequestContext(createSnapshot(), request)).toThrow(
+        "Invalid enterprise tenant header."
+      );
+      expect(() =>
+        getEnterpriseActorWithAnyPermission(
+          createSnapshot(),
+          request,
+          ["assignment.review"]
+        )
+      ).toThrow("Invalid enterprise tenant header.");
+    }
+  });
+
   it("preserves valid bounded request ids for context and actor audit evidence", () => {
     const request = createRequest({
       "x-digentra-request-id": "req_valid-123.abc",
@@ -437,7 +462,8 @@ describe("enterprise authorization", () => {
       "teacher_unit\u0000",
       "teacher_unit\nx-digentra-role:owner",
       "../teacher_unit",
-      "teacher_unit/../student_unit"
+      "teacher_unit/../student_unit",
+      "u".repeat(161)
     ]) {
       expect(() =>
         getEnterpriseActorWithAnyPermission(
@@ -448,7 +474,7 @@ describe("enterprise authorization", () => {
           }),
           ["assignment.review"]
         )
-      ).toThrow("Enterprise actor was not recognized.");
+      ).toThrow("Invalid enterprise actor header.");
     }
   });
 

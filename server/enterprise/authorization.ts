@@ -35,6 +35,7 @@ const enterpriseSensitiveEvidencePattern =
   /\b(?:Bearer|Basic)\s+[A-Za-z0-9._~+/-]+=*|\bsk-(?:proj-)?[A-Za-z0-9_-]{16,}\b|\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b|\bvault:\/\/[^\s,;]+|\bpostgres:\/\/[^\s,;]+/i;
 const enterpriseSessionProofMaxLength = 1024;
 const enterpriseSessionProofPattern = /^dst1\.[A-Za-z0-9_-]{16,768}\.[A-Za-z0-9_-]{32,128}$/;
+const enterpriseIdentityHeaderPattern = /^[A-Za-z0-9_.:-]{1,160}$/;
 const generatedEnterpriseRequestIds = new WeakMap<Request, string>();
 
 function shouldRequireTenantHeader(): boolean {
@@ -131,6 +132,20 @@ function requestId(request: Request): string {
   return sanitizedEnterpriseRequestId(request.header("x-digentra-request-id")) ?? generatedEnterpriseRequestId(request);
 }
 
+function enterpriseIdentityHeader(value: string | undefined, invalidMessage: string): string | undefined {
+  const trimmed = value?.trim();
+
+  if (!trimmed) {
+    return undefined;
+  }
+
+  if (!enterpriseIdentityHeaderPattern.test(trimmed)) {
+    throw new AuthorizationError(400, invalidMessage);
+  }
+
+  return trimmed;
+}
+
 function normalizeNetworkAddress(value: string | undefined): string | undefined {
   const trimmed = value?.trim().toLowerCase();
 
@@ -165,7 +180,10 @@ function requestSessionProof(request: Request): string | undefined {
 }
 
 function requestActorUserId(request: Request): string | undefined {
-  return request.header("x-digentra-user-id")?.trim() || undefined;
+  return enterpriseIdentityHeader(
+    request.header("x-digentra-user-id"),
+    "Invalid enterprise actor header."
+  );
 }
 
 function assertRequestActorHeaderMatchesSession(
@@ -178,7 +196,10 @@ function assertRequestActorHeaderMatchesSession(
 }
 
 function resolveRequestTenantId(snapshot: EnterpriseSnapshot, request: Request): string {
-  const tenantId = request.header("x-digentra-tenant-id")?.trim();
+  const tenantId = enterpriseIdentityHeader(
+    request.header("x-digentra-tenant-id"),
+    "Invalid enterprise tenant header."
+  );
 
   if (!tenantId) {
     if (shouldRequireTenantHeader()) {
