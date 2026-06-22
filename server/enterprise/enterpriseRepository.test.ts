@@ -4,6 +4,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { enterpriseSnapshot } from "../../src/features/enterprise/mockEnterpriseData";
 import { defaultResourceInput } from "../../src/features/resource-generation/options";
+import type { GeneratedResource } from "../../src/features/resource-generation/types";
 import type {
   AuditLogEntry,
   CreateEnterpriseReportExportInput,
@@ -480,6 +481,163 @@ describe("enterprise repository hardening", () => {
           tenantId: ownerActor.tenantId
         })
       ])
+    );
+  });
+
+  it("records production AI safety evaluations through PostgreSQL authority without JSON mutation", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+    vi.resetModules();
+
+    const baseSnapshot = clone(enterpriseSnapshot);
+    baseSnapshot.aiSafetyEvaluations = [];
+    const resource: GeneratedResource = {
+      createdAt: "2026-06-22T12:00:00.000Z",
+      gradeLevel: "Grade 4",
+      governance: {
+        checkedAt: "2026-06-22T12:00:00.000Z",
+        copyrightNotice: "Use permitted materials only.",
+        evaluationId: "ai_eval_repo_pg",
+        flags: [
+          {
+            code: "teacher_review",
+            message: "Teacher review recommended.",
+            severity: "warning"
+          }
+        ],
+        modelProvider: "google",
+        provenance: {
+          inputFingerprint: "fingerprint_repo_pg",
+          promptPolicyVersion: "digentra-resource-policy-2026-06",
+          source: "structured_prompt"
+        },
+        riskLevel: "medium",
+        safetyNotice: "Review before classroom use.",
+        status: "needs_review",
+        teacherReviewRequired: true
+      },
+      id: "resource_repo_pg",
+      input: defaultResourceInput,
+      resourceType: "worksheet",
+      sections: [],
+      subject: "science",
+      title: "Water Cycle Worksheet"
+    };
+    const updateState = vi.fn(async () => {
+      throw new Error("Production AI safety evaluation must not update JSON state.");
+    });
+    const createAuditLogEntry = vi.fn(
+      (
+        actor: EnterpriseActor,
+        action: AuditLogEntry["action"],
+        entityType: AuditLogEntry["entityType"],
+        entityId?: string,
+        metadata?: AuditLogEntry["metadata"]
+      ): AuditLogEntry => ({
+        action,
+        actorId: actor.id,
+        actorName: actor.name,
+        actorRoles: actor.roles,
+        createdAt: "2026-06-22T12:00:00.000Z",
+        entityId,
+        entityType,
+        id: `audit_${String(action)}_${String(entityId ?? "entity")}`,
+        metadata,
+        tenantId: actor.tenantId
+      })
+    );
+    const mirrorEnterpriseGovernanceStateToPostgres = vi.fn(
+      async (_snapshot: EnterpriseSnapshot, _auditLog: AuditLogEntry[]) => undefined
+    );
+    const maybeMirrorGeneratedResourceToPostgres = vi.fn(
+      async (
+        snapshot: EnterpriseSnapshot,
+        _resource: GeneratedResource,
+        _actor: Pick<EnterpriseActor, "id">,
+        auditLog?: AuditLogEntry[]
+      ) => {
+        expect(auditLog).toEqual([
+          expect.objectContaining({
+            action: "ai.safety.evaluated",
+            entityId: "ai_eval_repo_pg"
+          })
+        ]);
+        return snapshot;
+      }
+    );
+
+    vi.doMock("./enterpriseRepositoryKernel", async (importOriginal) => {
+      const original =
+        await importOriginal<typeof import("./enterpriseRepositoryKernel")>();
+
+      return {
+        ...original,
+        createAuditLogEntry,
+        updateState
+      };
+    });
+    vi.doMock("./enterprisePostgresGovernanceWrites", async (importOriginal) => {
+      const original =
+        await importOriginal<typeof import("./enterprisePostgresGovernanceWrites")>();
+
+      return {
+        ...original,
+        mirrorEnterpriseGovernanceStateToPostgres
+      };
+    });
+    vi.doMock("./enterprisePostgresLearningWrites", async (importOriginal) => {
+      const original =
+        await importOriginal<typeof import("./enterprisePostgresLearningWrites")>();
+
+      return {
+        ...original,
+        maybeMirrorGeneratedResourceToPostgres
+      };
+    });
+
+    const { recordAiSafetyEvaluation } = await import("./enterpriseRepository");
+    const snapshot = await recordAiSafetyEvaluation(resource, ownerActor, baseSnapshot);
+
+    expect(updateState).not.toHaveBeenCalled();
+    expect(snapshot.aiSafetyEvaluations[0]).toEqual(
+      expect.objectContaining({
+        id: "ai_eval_repo_pg",
+        resourceId: "resource_repo_pg",
+        tenantId: ownerActor.tenantId
+      })
+    );
+    expect(mirrorEnterpriseGovernanceStateToPostgres).toHaveBeenCalledWith(
+      expect.objectContaining({
+        aiSafetyEvaluations: [
+          expect.objectContaining({
+            id: "ai_eval_repo_pg",
+            resourceId: "resource_repo_pg"
+          })
+        ]
+      }),
+      [
+        expect.objectContaining({
+          action: "ai.safety.evaluated",
+          entityId: "ai_eval_repo_pg"
+        })
+      ]
+    );
+    expect(maybeMirrorGeneratedResourceToPostgres).toHaveBeenCalledWith(
+      expect.objectContaining({
+        aiSafetyEvaluations: [
+          expect.objectContaining({
+            id: "ai_eval_repo_pg"
+          })
+        ]
+      }),
+      resource,
+      ownerActor,
+      [
+        expect.objectContaining({
+          action: "ai.safety.evaluated",
+          entityId: "ai_eval_repo_pg"
+        })
+      ]
     );
   });
 

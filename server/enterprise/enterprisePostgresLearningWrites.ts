@@ -574,7 +574,8 @@ export async function maybeMirrorEnterpriseLearningSnapshotToPostgres(
 export async function maybeMirrorGeneratedResourceToPostgres(
   snapshot: EnterpriseSnapshot,
   resource: GeneratedResource,
-  actor: Pick<EnterpriseActor, "id">
+  actor: Pick<EnterpriseActor, "id">,
+  auditLog?: AuditLogEntry[]
 ): Promise<EnterpriseSnapshot> {
   if (!shouldUsePostgresEnterpriseState()) {
     return snapshot;
@@ -591,10 +592,10 @@ export async function maybeMirrorGeneratedResourceToPostgres(
         throw new Error("Generated resource AI safety evaluation was not found for PostgreSQL mirror.");
       }
 
-      const state = await loadState({ bypassCache: true });
+      const auditLogForMirror = auditLog ?? (await loadState({ bypassCache: true })).auditLog;
 
       await withPostgresTransaction(async (client) => {
-        await mirrorEnterpriseIdentityStateToPostgres(snapshot, state.auditLog, client);
+        await mirrorEnterpriseIdentityStateToPostgres(snapshot, auditLogForMirror, client);
 
         const tenantId = await resolveTenantId(client, snapshot.tenant.id);
         await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);

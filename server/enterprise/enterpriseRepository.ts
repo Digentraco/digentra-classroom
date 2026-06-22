@@ -79,6 +79,11 @@ import {
   mirrorEnterpriseLearningStateToPostgres
 } from "./enterprisePostgresLearningWrites";
 import {
+  createPostgresAuthoritativeStateAdapter,
+  enterpriseStateFileFromPostgresSnapshot,
+  loadPostgresAuthoritativeRepositoryState
+} from "./enterprisePostgresAuthoritativeState";
+import {
   isEnterpriseProductionRuntime,
   shouldUsePostgresEnterpriseState
 } from "./enterpriseRuntimeBackend";
@@ -260,6 +265,10 @@ function shouldUsePostgresAuthoritativeImplementationChecklistWrites(): boolean 
 }
 
 function shouldUsePostgresAuthoritativeAiSafetyReadinessWrites(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+function shouldUsePostgresAuthoritativeAiSafetyEvaluationWrites(): boolean {
   return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
 }
 
@@ -542,18 +551,33 @@ export async function hardenEnterpriseLmsReadiness(
 
 export async function recordAiSafetyEvaluation(
   resource: GeneratedResource,
-  actor: EnterpriseActor
+  actor: EnterpriseActor,
+  baseSnapshot?: EnterpriseSnapshot
 ): Promise<EnterpriseSnapshot> {
+  const postgresState = shouldUsePostgresAuthoritativeAiSafetyEvaluationWrites()
+    ? createPostgresAuthoritativeStateAdapter({
+        persist: ({ auditLog, snapshot }) =>
+          mirrorEnterpriseGovernanceStateToPostgres(snapshot, auditLog),
+        state: baseSnapshot
+          ? enterpriseStateFileFromPostgresSnapshot({ snapshot: baseSnapshot })
+          : await loadPostgresAuthoritativeRepositoryState()
+      })
+    : undefined;
   const snapshot = await runAiSafetyEvaluationRecordWorkflow({
     actor,
     dependencies: {
       createAuditLogEntry,
-      updateState
+      updateState: postgresState?.updateState ?? updateState
     },
     resource
   });
 
-  return maybeMirrorGeneratedResourceToPostgres(snapshot, resource, actor);
+  return maybeMirrorGeneratedResourceToPostgres(
+    snapshot,
+    resource,
+    actor,
+    postgresState?.getAuditLog()
+  );
 }
 
 export async function enforceAiGenerationPolicyPreflight(

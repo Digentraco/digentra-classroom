@@ -70,6 +70,10 @@ import {
   getPostgresGeneratedResourceHistory
 } from "./enterprisePostgresReadModels";
 import { mirrorEnterpriseGovernanceStateToPostgres } from "./enterprisePostgresGovernanceWrites";
+import {
+  createPostgresAuthoritativeStateAdapter,
+  enterpriseStateFileFromPostgresSnapshot
+} from "./enterprisePostgresAuthoritativeState";
 import { collectLearningResourceMirrorRows } from "./enterprisePostgresLearningWrites";
 import {
   assertNoEnterprisePostgresMirrorFailures,
@@ -328,21 +332,34 @@ export async function getStudentAssignments(
   actor: EnterpriseActor,
   baseSnapshot?: EnterpriseSnapshot
 ) {
+  const usePostgres = shouldUsePostgresEnterpriseState();
+  const postgresSnapshot = usePostgres
+    ? baseSnapshot ?? (await loadEnterpriseReadModelState()).snapshot
+    : undefined;
+  const postgresState = postgresSnapshot
+    ? createPostgresAuthoritativeStateAdapter({
+        persist: ({ auditLog, snapshot }) =>
+          mirrorEnterpriseGovernanceStateToPostgres(snapshot, auditLog),
+        state: enterpriseStateFileFromPostgresSnapshot({ snapshot: postgresSnapshot })
+      })
+    : undefined;
   const assignments = await runStudentAssignmentsReadWorkflow({
     actor,
-    baseSnapshot,
+    baseSnapshot: postgresSnapshot ?? baseSnapshot,
     dependencies: {
       applyPolicyDecision,
       assertPolicyAllowed,
       assertTenantScoped,
       createAuditLogEntry,
       isActiveStudentAccount,
-      loadState,
-      updateState
+      loadState: postgresState?.loadState ?? loadState,
+      updateState: postgresState?.updateState ?? updateState
     },
     studentId
   });
 
-  await maybeMirrorReadAuditToPostgres();
+  if (!usePostgres) {
+    await maybeMirrorReadAuditToPostgres();
+  }
   return assignments;
 }

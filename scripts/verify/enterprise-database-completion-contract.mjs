@@ -32,7 +32,8 @@ const databaseCompletionBehaviorTestFiles = [
   "server/enterprise/enterpriseTenantSettingsValidation.test.ts",
   "server/enterprise/enterpriseTemplateValidation.test.ts",
   "server/enterprise/enterpriseSmokeUtilsProcessLifecycle.test.ts",
-  "server/enterprise/authorization.test.ts"
+  "server/enterprise/authorization.test.ts",
+  "server/enterprise/enterpriseRepositoryKernelPostgresAuthority.test.ts"
 ];
 const dataGovernancePrivacyBehaviorTestFiles = [
   "server/enterprise/enterpriseDataExportWorkflow.test.ts",
@@ -259,6 +260,9 @@ const requiredFiles = [
   "server/enterprise/enterpriseTemporalValidation.test.ts",
   "server/enterprise/enterpriseSessionPolicy.ts",
   "server/enterprise/enterpriseSessionPolicy.test.ts",
+  "server/enterprise/enterpriseRepositoryKernel.ts",
+  "server/enterprise/enterprisePostgresAuthoritativeState.ts",
+  "server/enterprise/enterpriseRepositoryKernelPostgresAuthority.test.ts",
   "server/enterprise/enterprisePostgresReadModels.ts",
   "server/enterprise/enterprisePostgresReadModels.test.ts",
   "server/enterprise/enterpriseDataGovernanceValidation.ts",
@@ -1926,6 +1930,68 @@ const sourceContracts = [
           "await syncEnterpriseOperationalRecordsSnapshotToPostgres(snapshot, client)",
           "maybeMirrorGeneratedResourceToPostgres",
           "await syncAiSafetyEvaluations(client, tenantId, [evaluation])"
+        ]
+      },
+      {
+        name: "learning-generated-resource-postgres-auditlog-authority",
+        tokens: [
+          "auditLog?: AuditLogEntry[]",
+          "const auditLogForMirror = auditLog ?? (await loadState({ bypassCache: true })).auditLog",
+          "await mirrorEnterpriseIdentityStateToPostgres(snapshot, auditLogForMirror, client)"
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/enterprise/enterprisePostgresAuthoritativeState.ts",
+    title: "PostgreSQL-authoritative state adapter prevents production JSON writeback",
+    checks: [
+      {
+        name: "postgres-authoritative-state-adapter",
+        tokens: [
+          "createPostgresAuthoritativeStateAdapter",
+          "enterpriseStateFileFromPostgresSnapshot",
+          "loadPostgresAuthoritativeRepositoryState",
+          "assertNoEnterprisePostgresMirrorFailures",
+          "getPostgresEnterpriseSnapshot",
+          "getPostgresEnterpriseAuditLog",
+          "previousAuditIds",
+          "auditLog: newAuditLog",
+          "await input.persist({"
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/enterprise/enterpriseRepositoryKernel.ts",
+    title: "Kernel production write helpers use PostgreSQL-authoritative adapters",
+    checks: [
+      {
+        name: "kernel-postgres-authoritative-write-adapters",
+        tokens: [
+          "shouldUsePostgresAuthoritativeKernelWrites",
+          "createPostgresOperationalStateAdapter",
+          "createPostgresGovernanceStateAdapter",
+          "mirrorEnterpriseOperationalStateToPostgres(snapshot, auditLog)",
+          "mirrorEnterpriseGovernanceStateToPostgres(snapshot, auditLog)",
+          "postgresState?.loadState ?? loadState",
+          "postgresState?.updateState ?? updateState"
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/enterprise/enterpriseRepositoryKernelPostgresAuthority.test.ts",
+    title: "Kernel PostgreSQL-authoritative production writes have unit coverage",
+    checks: [
+      {
+        name: "kernel-postgres-authoritative-write-adapter-tests",
+        tokens: [
+          "records policy decisions through PostgreSQL governance authority in production",
+          "records blocked session attempts through PostgreSQL operational authority in production",
+          "records plan limit violations through PostgreSQL operational authority in production",
+          "expect(mirrorEnterpriseOperationalStateToPostgres).toHaveBeenCalledTimes(1)",
+          "expect(mirrorEnterpriseGovernanceStateToPostgres).toHaveBeenCalledTimes(1)"
         ]
       }
     ]
@@ -5561,6 +5627,69 @@ const sourceContracts = [
           "expect(enforceAiGenerationPolicyPreflight).not.toHaveBeenCalled()",
           "expect(callModel).not.toHaveBeenCalled()",
           "expect(recordAiSafetyEvaluation).not.toHaveBeenCalled()"
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/api/resourceGenerationRoutes.ts",
+    title: "Resource generation route passes PostgreSQL read-model snapshot into AI safety writes",
+    checks: [
+      {
+        name: "resource-generation-route-ai-safety-postgres-snapshot",
+        tokens: [
+          "const snapshot = await getEnterpriseSnapshot();",
+          "await recordAiSafetyEvaluation(resource, actor, snapshot);"
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/enterprise/enterpriseRepository.ts",
+    title: "AI safety evaluation repository uses PostgreSQL-authoritative production persistence",
+    checks: [
+      {
+        name: "ai-safety-evaluation-repository-postgres-authoritative-writer",
+        tokens: [
+          "function shouldUsePostgresAuthoritativeAiSafetyEvaluationWrites",
+          "createPostgresAuthoritativeStateAdapter",
+          "persist: ({ auditLog, snapshot }) =>",
+          "mirrorEnterpriseGovernanceStateToPostgres(snapshot, auditLog)",
+          "enterpriseStateFileFromPostgresSnapshot({ snapshot: baseSnapshot })",
+          "postgresState?.updateState ?? updateState",
+          "postgresState?.getAuditLog()"
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/enterprise/enterpriseRepository.test.ts",
+    title: "AI safety evaluation repository PostgreSQL-authoritative production wiring has unit coverage",
+    checks: [
+      {
+        name: "ai-safety-evaluation-repository-postgres-authoritative-writer-tests",
+        tokens: [
+          "records production AI safety evaluations through PostgreSQL authority without JSON mutation",
+          "Production AI safety evaluation must not update JSON state.",
+          "expect(mirrorEnterpriseGovernanceStateToPostgres).toHaveBeenCalledTimes(1)",
+          "expect(maybeMirrorGeneratedResourceToPostgres).toHaveBeenCalledWith"
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/enterprise/enterpriseRepositoryReadModels.ts",
+    title: "Student assignment read audit uses PostgreSQL-authoritative read-model state",
+    checks: [
+      {
+        name: "student-assignment-read-audit-postgres-authoritative-writer",
+        tokens: [
+          "const usePostgres = shouldUsePostgresEnterpriseState();",
+          "createPostgresAuthoritativeStateAdapter",
+          "baseSnapshot: postgresSnapshot ?? baseSnapshot",
+          "loadState: postgresState?.loadState ?? loadState",
+          "updateState: postgresState?.updateState ?? updateState",
+          "mirrorEnterpriseGovernanceStateToPostgres(snapshot, auditLog)"
         ]
       }
     ]

@@ -28,6 +28,10 @@ import {
   type EnterpriseStateFile
 } from "./enterpriseStateStore";
 import {
+  isEnterpriseProductionRuntime,
+  shouldUsePostgresEnterpriseState
+} from "./enterpriseRuntimeBackend";
+import {
   actorFromSessionSubject,
   createSessionRecord,
   recordBlockedSessionAttempt as recordBlockedSessionPolicyAttempt,
@@ -61,22 +65,67 @@ const enterpriseStateStore = createEnterpriseStateStore({
 export const loadState = enterpriseStateStore.loadState;
 export const updateState = enterpriseStateStore.updateState;
 
+function shouldUsePostgresAuthoritativeKernelWrites(): boolean {
+  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+async function createPostgresOperationalStateAdapter(snapshot: EnterpriseSnapshot) {
+  const [
+    { createPostgresAuthoritativeStateAdapter, enterpriseStateFileFromPostgresSnapshot },
+    { mirrorEnterpriseOperationalStateToPostgres }
+  ] = await Promise.all([
+    import("./enterprisePostgresAuthoritativeState"),
+    import("./enterprisePostgresOperationalRecords")
+  ]);
+
+  return createPostgresAuthoritativeStateAdapter({
+    persist: ({ auditLog, snapshot }) =>
+      mirrorEnterpriseOperationalStateToPostgres(snapshot, auditLog),
+    state: enterpriseStateFileFromPostgresSnapshot({ snapshot })
+  });
+}
+
+async function createPostgresGovernanceStateAdapter() {
+  const [
+    { createPostgresAuthoritativeStateAdapter, loadPostgresAuthoritativeRepositoryState },
+    { mirrorEnterpriseGovernanceStateToPostgres }
+  ] = await Promise.all([
+    import("./enterprisePostgresAuthoritativeState"),
+    import("./enterprisePostgresGovernanceWrites")
+  ]);
+  const state = await loadPostgresAuthoritativeRepositoryState();
+
+  return createPostgresAuthoritativeStateAdapter({
+    persist: ({ auditLog, snapshot }) =>
+      mirrorEnterpriseGovernanceStateToPostgres(snapshot, auditLog),
+    state
+  });
+}
+
 export async function recordBlockedSessionAttempt(
   input: BlockedSessionAttemptInput
 ): Promise<void> {
+  const postgresState = shouldUsePostgresAuthoritativeKernelWrites()
+    ? await createPostgresOperationalStateAdapter(input.snapshot)
+    : undefined;
+
   await recordBlockedSessionPolicyAttempt({
     ...input,
     dependencies: {
       createAuditLogEntry,
-      updateState
+      updateState: postgresState?.updateState ?? updateState
     }
   });
 }
 
-function planLimitWorkflowDependencies() {
+async function planLimitWorkflowDependencies(snapshot: EnterpriseSnapshot) {
+  const postgresState = shouldUsePostgresAuthoritativeKernelWrites()
+    ? await createPostgresOperationalStateAdapter(snapshot)
+    : undefined;
+
   return {
     createAuditLogEntry,
-    updateState
+    updateState: postgresState?.updateState ?? updateState
   };
 }
 
@@ -88,7 +137,7 @@ export async function assertStaffSeatCapacity(
 ): Promise<void> {
   return assertEnterpriseStaffSeatCapacity({
     actor,
-    dependencies: planLimitWorkflowDependencies(),
+    dependencies: await planLimitWorkflowDependencies(snapshot),
     organizationUnitId,
     projectedAdditionalSeats,
     snapshot
@@ -103,7 +152,7 @@ export async function assertStudentCapacity(
 ): Promise<void> {
   return assertEnterpriseStudentCapacity({
     actor,
-    dependencies: planLimitWorkflowDependencies(),
+    dependencies: await planLimitWorkflowDependencies(snapshot),
     organizationUnitId,
     projectedAdditionalStudents,
     snapshot
@@ -119,7 +168,7 @@ export async function assertOrganizationPlanCapacity(
 ): Promise<void> {
   return assertEnterpriseOrganizationPlanCapacity({
     actor,
-    dependencies: planLimitWorkflowDependencies(),
+    dependencies: await planLimitWorkflowDependencies(snapshot),
     organizationUnitId,
     snapshot,
     studentLimit,
@@ -132,14 +181,18 @@ export async function applyPolicyDecision(
   actor: EnterpriseActor,
   context: PolicyContext
 ): Promise<PolicyDecision> {
+  const postgresState = shouldUsePostgresAuthoritativeKernelWrites()
+    ? await createPostgresGovernanceStateAdapter()
+    : undefined;
+
   return applyEnterprisePolicyDecision({
     action,
     actor,
     context,
     dependencies: {
       createAuditLogEntry,
-      loadState,
-      updateState
+      loadState: postgresState?.loadState ?? loadState,
+      updateState: postgresState?.updateState ?? updateState
     }
   });
 }
