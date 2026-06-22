@@ -65,6 +65,14 @@ const submitAiJobOperationKey = "enterprise.ai.jobs.submit";
 const submitAiJobRoutePath = "/api/enterprise/ai/jobs";
 
 const strictAiRouteObject = <Shape extends z.ZodRawShape>(shape: Shape) => z.object(shape).strict();
+const strictAiIntegerQueryParam = (input: { max: number; min: number }) =>
+  z
+    .string()
+    .trim()
+    .regex(/^[0-9]+$/, "Enterprise numeric query parameter must be a decimal integer.")
+    .transform((value) => Number.parseInt(value, 10))
+    .pipe(z.number().int().min(input.min).max(input.max))
+    .optional();
 const aiCostPolicyStorageKeys = [
   "costCentsPerRun",
   "estimatedCostCents",
@@ -335,7 +343,7 @@ const aiOutboxDispatchSchema = strictAiRouteObject({
 });
 
 const aiMediaAssetAccessQuerySchema = strictAiRouteObject({
-  expiresInSeconds: z.coerce.number().int().min(60).max(3600).optional()
+  expiresInSeconds: strictAiIntegerQueryParam({ min: 60, max: 3600 })
 });
 
 const aiMediaAssetLifecycleSchema = strictAiRouteObject({
@@ -343,7 +351,7 @@ const aiMediaAssetLifecycleSchema = strictAiRouteObject({
 });
 
 const aiProviderObservabilityQuerySchema = strictAiRouteObject({
-  windowHours: z.coerce.number().int().min(1).max(720).optional()
+  windowHours: strictAiIntegerQueryParam({ min: 1, max: 720 })
 });
 
 const aiOperationsEvidenceQuerySchema = strictAiRouteObject({
@@ -353,7 +361,7 @@ const aiOperationsEvidenceQuerySchema = strictAiRouteObject({
     "ai_provider_observability"
   ]).optional(),
   exportProfile: z.enum(["incident_review", "procurement"]).optional(),
-  limit: z.coerce.number().int().min(1).max(100).optional(),
+  limit: strictAiIntegerQueryParam({ min: 1, max: 100 }),
   releaseGate: z.string().trim().min(1).max(160).optional(),
   status: z.enum(["failed", "passed"]).optional()
 });

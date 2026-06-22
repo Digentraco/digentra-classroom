@@ -7238,6 +7238,25 @@ const sourceContracts = [
     ]
   },
   {
+    file: "server/api/enterpriseAiRoutes.ts",
+    title: "AI routes reject polluted numeric query parameters at the API boundary",
+    checks: [
+      {
+        name: "ai-route-numeric-query-boundary",
+        tokens: [
+          "strictAiIntegerQueryParam",
+          "Enterprise numeric query parameter must be a decimal integer.",
+          "expiresInSeconds: strictAiIntegerQueryParam({ min: 60, max: 3600 })",
+          "windowHours: strictAiIntegerQueryParam({ min: 1, max: 720 })",
+          "limit: strictAiIntegerQueryParam({ min: 1, max: 100 })"
+        ],
+        forbiddenTokens: [
+          "z.coerce.number()"
+        ]
+      }
+    ]
+  },
+  {
     file: "server/api/enterpriseRouteUtils.ts",
     title: "Enterprise route errors redact sensitive details before responses and logs",
     checks: [
@@ -7516,9 +7535,15 @@ const sourceContracts = [
           "redacts provider credential secret material from list responses at the route boundary",
           "redacts provider credential secret material from upsert responses at the route boundary",
           "rejects malformed fal signed webhook headers before signature verification",
+          "passes validated media asset access query into signed access",
+          "rejects polluted AI numeric query params before snapshot access",
           "Invalid enterprise signed webhook header.",
           "Invalid enterprise webhook timestamp header.",
           "expect(verifyAiWebhookSignature).not.toHaveBeenCalled()",
+          "expect(getEnterpriseSnapshot).not.toHaveBeenCalled()",
+          "expect(getAiProviderObservabilityReport).not.toHaveBeenCalled()",
+          "expect(getAiMediaAsset).not.toHaveBeenCalled()",
+          "expect(createSignedMediaAssetAccess).not.toHaveBeenCalled()",
           "expect(payload.providerCredentials[0]).not.toHaveProperty(\"secretHash\")",
           "expect(payload.providerCredential).not.toHaveProperty(\"secretHash\")",
           "expect(JSON.stringify(payload)).not.toContain(\"raw-list-secret-ref\")",

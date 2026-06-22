@@ -1,6 +1,7 @@
 import type { Express, Request, Response } from "express";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  getAiMediaAsset,
   getAiProviderObservabilityReport,
   listAiProviderCredentials,
   processFalAiWebhook,
@@ -10,6 +11,7 @@ import {
 } from "../ai/aiJobRepository";
 import { submitEnterpriseAiGenerationJob } from "../ai/aiJobPipeline";
 import { verifyAiWebhookSignature } from "../ai/aiWebhookSecurity";
+import { createSignedMediaAssetAccess } from "../ai/mediaAssetStorage";
 import {
   claimEnterpriseIdempotencyKey,
   completeEnterpriseIdempotencyKey,
@@ -244,6 +246,21 @@ describe("enterprise AI routes", () => {
       recommendations: [],
       slaMetrics: [],
       windowHours: 24
+    } as never);
+    vi.mocked(getAiMediaAsset).mockResolvedValue({
+      contentType: "image/png",
+      createdAt: "2026-06-18T12:00:00.000Z",
+      id: "asset_1",
+      metadata: {},
+      status: "available",
+      storageKey: "ai/fal/asset_1.png",
+      storageProvider: "r2",
+      tenantId: "tenant_prod"
+    } as never);
+    vi.mocked(createSignedMediaAssetAccess).mockReturnValue({
+      expiresAt: "2026-06-18T12:02:00.000Z",
+      method: "GET",
+      url: "https://media.example/asset_1.png"
     } as never);
     vi.mocked(listEnterpriseAiOperationsEvidenceFromPostgres).mockResolvedValue([
       {
@@ -762,6 +779,91 @@ describe("enterprise AI routes", () => {
         success: true
       })
     );
+  });
+
+  it("passes validated media asset access query into signed access", async () => {
+    const handler = createRegisteredGetHandler("/api/enterprise/ai/media-assets/:id/access");
+    vi.mocked(authMocks.getEnterpriseActorWithPermission).mockReturnValue({
+      id: "teacher_1",
+      tenantId: "tenant_prod"
+    } as never);
+    const request = createMockRequest({
+      params: {
+        id: "asset_1"
+      },
+      query: {
+        expiresInSeconds: "120"
+      }
+    });
+    const { json, response, status } = createMockResponse(request);
+
+    await handler(request, response);
+
+    expect(status).not.toHaveBeenCalled();
+    expect(getAiMediaAsset).toHaveBeenCalledWith({
+      mediaAssetId: "asset_1",
+      tenantExternalKey: "tenant_prod"
+    });
+    expect(createSignedMediaAssetAccess).toHaveBeenCalledWith({
+      asset: expect.objectContaining({
+        id: "asset_1",
+        status: "available"
+      }),
+      expiresInSeconds: 120
+    });
+    expect(json).toHaveBeenCalledWith(
+      expect.objectContaining({
+        access: expect.objectContaining({
+          method: "GET",
+          url: "https://media.example/asset_1.png"
+        }),
+        success: true
+      })
+    );
+  });
+
+  it("rejects polluted AI numeric query params before snapshot access", async () => {
+    const cases = [
+      {
+        path: "/api/enterprise/ai/provider-observability",
+        query: { windowHours: ["48"] }
+      },
+      {
+        path: "/api/enterprise/ai/operations-evidence",
+        query: { limit: ["10"] }
+      },
+      {
+        params: { id: "asset_1" },
+        path: "/api/enterprise/ai/media-assets/:id/access",
+        query: { expiresInSeconds: ["120"] }
+      }
+    ];
+
+    for (const testCase of cases) {
+      const handler = createRegisteredGetHandler(testCase.path);
+      const request = createMockRequest({
+        params: testCase.params,
+        query: testCase.query
+      });
+      const { json, response, status } = createMockResponse(request);
+
+      await handler(request, response);
+
+      expect(status).toHaveBeenCalledWith(400);
+      expect(errorPayloadFrom(json)).toMatchObject({
+        success: false,
+        errorInfo: {
+          code: "validation_error",
+          status: 400
+        }
+      });
+    }
+
+    expect(getEnterpriseSnapshot).not.toHaveBeenCalled();
+    expect(getAiProviderObservabilityReport).not.toHaveBeenCalled();
+    expect(listEnterpriseAiOperationsEvidenceFromPostgres).not.toHaveBeenCalled();
+    expect(getAiMediaAsset).not.toHaveBeenCalled();
+    expect(createSignedMediaAssetAccess).not.toHaveBeenCalled();
   });
 
   it("passes model policy rollback requests with actor and tenant scope", async () => {
