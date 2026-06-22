@@ -221,8 +221,27 @@ context compaction.
 | M138 | Closed | AI model cost policy storage rules could be enforced only after the API boundary | Enterprise AI model-config upsert and policy rollback route schemas now validate storage-sensitive cost policy fields before repository/database work. The route rejects nonnumeric, exponent-formatted, overrange, and overprecise values for `costCentsPerRun`, `estimatedCostCents`, `monthlyBudgetCents`, and `tenantMonthlyBudgetCents`, and the provider observability verifier pins the schema and route regression test. |
 | M139 | Closed | Disallowed AI job webhook URLs could create queued jobs before outbound allowlist rejection | AI job webhook URL allowlist validation now runs before queued job creation and provider submission. Disallowed webhook destinations fail before job/budget side effects, and integration allowlist verification pins both the source ordering and regression tests. |
 | M140 | Closed | AI job submit input or metadata could carry secret-named or inline binary payload fields into provider and database work | `/api/enterprise/ai/jobs` now validates `input` and `metadata` with a recursive `aiJobPayloadSchema` before snapshot, auth, idempotency, repository, provider, or database work. Secret-named credential/token/password/signature fields, inline base64/binary field names, inline base64 data URLs, excessive nesting, oversized payload entry counts, and circular references fail closed with `validation_error`; valid prompt payloads for Gemini text, OpenAI image, and fal.ai media/3D routes remain accepted. The provider observability verifier now pins both source schema tokens and route behavior coverage. |
+| M141 | Closed | AI provider credential request metadata could persist secret-bearing or forged rotation evidence | Provider credential upsert request `metadata` now uses a strict allow-list that accepts only a bounded change/security ticket id. Secret-named nested fields, inline base64/binary fields, and caller-supplied `credentialRotation` evidence fail closed before auth, repository, or PostgreSQL work, while repository-created rotation lineage remains server-authored inside the credential-rotation transaction. The provider credential rotation verifier now pins both source schema tokens and route behavior coverage. |
 
 ## Work Log
+
+- 2026-06-22: Closed AI provider credential metadata boundary gap. Commit
+  `7358ad9` replaces arbitrary provider credential request metadata with
+  `aiProviderCredentialMetadataSchema`, allowing only a bounded
+  change/security ticket id. Focused RED coverage first showed nested `apiKey`,
+  `base64Content`, and caller-supplied `credentialRotation` metadata bypassed
+  request validation and reached downstream route execution; after the fix
+  `/api/enterprise/ai/provider-credentials` returns `validation_error` 400
+  before auth or `upsertEnterpriseAiProviderCredential`. This keeps
+  `credentialRotation` lineage server-authored inside the repository
+  transaction and prevents request metadata from becoming a secret-bearing
+  PostgreSQL side channel. `verify:enterprise-provider-credential-rotation`
+  now pins `provider-credential-metadata-api-boundary` and
+  `provider-credential-metadata-boundary-test`; `contract:enterprise-api`
+  regenerated OpenAPI source-line metadata. Verification: route tests passed
+  20/20; `verify:enterprise-provider-credential-rotation`,
+  `verify:enterprise-api-contract`, `npm run typecheck`, `npm run lint`,
+  `npm run audit`, and `git diff --check` passed through context-mode.
 
 - 2026-06-22: Closed AI job payload boundary gap. Commit `c21762e`
   replaces raw `z.unknown()` job `input`/`metadata` records with recursive
