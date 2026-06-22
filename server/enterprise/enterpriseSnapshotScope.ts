@@ -152,6 +152,15 @@ const safeSensitiveIndicatorKeyNames = new Set([
   "webhooksecretconfigured"
 ]);
 
+const redactedEnterpriseSnapshotValue = "[redacted]";
+const redactedEnterpriseSnapshotField = "[redacted-field]";
+const snapshotPrivateKeyBlockPattern =
+  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g;
+const snapshotSensitiveAssignmentPattern =
+  /\b((?:api[_-]?key|access[_-]?token|client[_-]?secret|refresh[_-]?token|session[_-]?token|webhook[_-]?secret|password|secret|token)\b\s*[:=]\s*)([^&\s,;]+)/gi;
+const snapshotSensitiveUrlEncodedAssignmentPattern =
+  /(^|[^A-Za-z0-9_]|%3f|%26)((?:api[_-]?key|access[_-]?token|client[_-]?secret|refresh[_-]?token|session[_-]?token|webhook[_-]?secret|password|secret|token)\b\s*%3d\s*)([^\s,;#]+)/gi;
+
 function normalizeResponseKeyName(key: string): string {
   return key.replace(/[^a-zA-Z0-9]/g, "").toLowerCase();
 }
@@ -195,6 +204,24 @@ function isSensitiveResponseKey(key: string): boolean {
   );
 }
 
+function sanitizeEnterpriseSensitiveString(value: string): string {
+  return value
+    .replace(snapshotPrivateKeyBlockPattern, redactedEnterpriseSnapshotValue)
+    .replace(/\bBearer\s+[A-Za-z0-9._~+/-]+=*/gi, `Bearer ${redactedEnterpriseSnapshotValue}`)
+    .replace(/\bBasic\s+[A-Za-z0-9._~+/-]+=*/gi, `Basic ${redactedEnterpriseSnapshotValue}`)
+    .replace(/\beyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{10,}\b/g, redactedEnterpriseSnapshotValue)
+    .replace(/\bsk-(?:proj-)?[A-Za-z0-9_-]{8,}\b/g, redactedEnterpriseSnapshotValue)
+    .replace(/\bsha256:[A-Za-z0-9._~+/-]{8,}\b/gi, `sha256:${redactedEnterpriseSnapshotValue}`)
+    .replace(/\bvault:\/\/[^\s,;]+/gi, `vault://${redactedEnterpriseSnapshotValue}`)
+    .replace(/\b([a-z][a-z0-9+.-]*):\/\/([^/\s:@]+):([^/\s@]+)@/gi, "$1://[redacted]@")
+    .replace(
+      snapshotSensitiveUrlEncodedAssignmentPattern,
+      (_match, prefix: string) =>
+        `${prefix}${redactedEnterpriseSnapshotField}%3D${redactedEnterpriseSnapshotValue}`
+    )
+    .replace(snapshotSensitiveAssignmentPattern, `$1${redactedEnterpriseSnapshotValue}`);
+}
+
 function sanitizeEnterpriseSensitiveValue(
   value: unknown,
   seen: WeakMap<object, unknown>
@@ -211,6 +238,10 @@ function sanitizeEnterpriseSensitiveValue(
       ...value.map((item) => sanitizeEnterpriseSensitiveValue(item, seen))
     );
     return sanitizedArray;
+  }
+
+  if (typeof value === "string") {
+    return sanitizeEnterpriseSensitiveString(value);
   }
 
   if (value instanceof Date || !isRecord(value)) {
@@ -291,6 +322,10 @@ function sanitizeEnterpriseSnapshotReferencesValue(
       ...value.map((item) => sanitizeEnterpriseSnapshotReferencesValue(item, seen))
     );
     return sanitizedArray;
+  }
+
+  if (typeof value === "string") {
+    return sanitizeEnterpriseSensitiveString(value);
   }
 
   if (!isRecord(value)) {

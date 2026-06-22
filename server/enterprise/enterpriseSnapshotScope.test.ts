@@ -417,6 +417,39 @@ describe("enterprise snapshot scoping", () => {
     expect(JSON.stringify(result.ssoEvaluation)).not.toContain("admin@example.test");
   });
 
+  it("redacts secret-bearing string values inside snapshot-bearing route DTOs", () => {
+    const jwtValue = [
+      "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9",
+      "eyJzdWIiOiJyb3V0ZS1kaWFnbm9zdGljIiwidGVuYW50Ijoibm9ydGh2aWV3In0",
+      "rawRouteJwtSignature"
+    ].join(".");
+    const result = sanitizeEnterpriseSnapshotReferences({
+      statusMessage:
+        "provider failed with Authorization: Bearer raw-route-bearer-token and clientSecret=raw-route-client-secret",
+      diagnosticUrl: "https://raw-user:raw-pass@example.test/callback",
+      encodedDiagnostic: "https%3A%2F%2Fexample.test%2Fcallback%3FaccessToken%3Draw-url-access-token",
+      nested: {
+        note:
+          "OpenAI key sk-proj-snapshot-secret-token and vault://secret/prod/path were present",
+        jwt: jwtValue
+      }
+    });
+    const serialized = JSON.stringify(result);
+
+    expect(serialized).toContain("[redacted]");
+    for (const unsafe of [
+      "raw-route-bearer-token",
+      "raw-route-client-secret",
+      "raw-user:raw-pass",
+      "raw-url-access-token",
+      "sk-proj-snapshot-secret-token",
+      "vault://secret/prod/path",
+      jwtValue
+    ]) {
+      expect(serialized).not.toContain(unsafe);
+    }
+  });
+
   it("allows parent organization scope and rejects sibling organization scope", () => {
     const districtActor: EnterpriseSnapshotScopeActor = {
       id: "district_admin",

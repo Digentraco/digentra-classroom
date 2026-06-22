@@ -7014,6 +7014,12 @@ const sourceContracts = [
           "webhookSecretConfigured: job.webhookSecretConfigured",
           "sampleUsers: sanitizeEnterpriseSensitiveValue(",
           "job.sampleUsers",
+          "const snapshotSensitiveAssignmentPattern",
+          "const snapshotSensitiveUrlEncodedAssignmentPattern",
+          "function sanitizeEnterpriseSensitiveString",
+          "return sanitizeEnterpriseSensitiveString(value)",
+          "`Bearer ${redactedEnterpriseSnapshotValue}`",
+          "`vault://${redactedEnterpriseSnapshotValue}`",
           "\"authorizationheader\"",
           "\"authorizationcode\"",
           "\"cookieheader\"",
@@ -7271,7 +7277,14 @@ const sourceContracts = [
           "expect(serialized).not.toContain(unsafeField)",
           "expect(serialized).not.toContain(unsafeValue)",
           "allow-lists nested snapshot references in route result DTOs",
-          "expect(result.adoptionReadiness.launchApproval.snapshot.idpDirectorySyncJobs[0]).not.toHaveProperty("
+          "expect(result.adoptionReadiness.launchApproval.snapshot.idpDirectorySyncJobs[0]).not.toHaveProperty(",
+          "redacts secret-bearing string values inside snapshot-bearing route DTOs",
+          "raw-route-bearer-token",
+          "raw-route-client-secret",
+          "raw-url-access-token",
+          "sk-proj-snapshot-secret-token",
+          "vault://secret/prod/path",
+          "expect(serialized).not.toContain(unsafe)"
         ]
       }
     ]
