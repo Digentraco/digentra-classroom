@@ -280,8 +280,24 @@ context compaction.
 | M184 | Closed | Classroom deployment could be pointed at Digentra's core product database and direct assignment creation trusted actor shape | `8e364b4` adds `DATABASE_PRODUCT_DATABASE_NAME=digentra_classroom` to local and production env contracts, validates runtime/migration/backup/role-drill URLs against that logical database name, and records that Classroom must not share a database with another Digentra product. The same slice validates direct assignment creation actors with the shared learning actor boundary before state, policy, audit, tenant, or PostgreSQL persistence work. Negative tests prove malformed assignment actors do not reach `loadState`, `updateState`, policy decisions, audit creation, or `persistAssignmentCreationToPostgres`; production and database completion contracts pin both boundaries. Focused config/assignment/completion tests passed 79/79, production config passed 77/77, full unit passed 2262/2262, database completion passed 954/954, and typecheck/lint/audit/diff-check passed. |
 | M185 | Closed | Production readiness gaps were being rediscovered domain by domain instead of tracked from one enterprise launch map | `docs/enterprise-production-readiness-gap-report.md` records the upfront production readiness gap map across backend/API/auth/AI, PostgreSQL/migrations/RLS/backup, web/mobile, Cloudflare/CI/secrets/observability, and evidence quality. The report separates P0 launch blockers, P1 high-priority enterprise gaps, P2 hardening work, and the implementation order so later work can proceed without re-auditing the same domains after context compaction. |
 | M186 | Closed | Production runtime and local env loading were not enforced from one fail-closed authority | `a6a319a` adds `server/config/productionRuntime.ts` so `NODE_ENV=production`, `APP_ENV=production`, `CLOUDFLARE_ENV=production`, `DEPLOYMENT_TARGET=cloudflare-production`, and Cloudflare+Node production all share the same production classifier. Runtime config now requires PostgreSQL state, database URL/product boundary, signed session authority, SSO JWT authority, Gemini text, OpenAI image, Fal media, outbox signing, CORS, and no demo/role override in production, while `server/config/loadLocalEnv.ts` loads `.env` only for local developer commands, preserves host-injected values, and refuses production/test auto-loading. DB readiness now fails instead of skipping when production is active without `DATABASE_URL`. Focused env tests passed 29/29, production config passed 78/78, full unit passed 2271/2271, database completion passed 960/960, and typecheck/lint/audit/diff-check passed. |
+| M187 | Closed | Backend API had no production Node deploy artifact or shutdown drain | Added a compiled API build target (`build:api`), production start target (`start:api`), multi-stage non-root `Dockerfile.api`, secret-safe `.dockerignore`, `tsconfig.server.json`, and `verify:enterprise-node-api-artifact`, which executes the real TypeScript API build and validates the container/start contract. The API entrypoint now exposes `startApiServer()`, marks `/ready` failed during shutdown drain while keeping `/health` live, handles `SIGTERM`/`SIGINT`, closes the HTTP server, drains the PostgreSQL pool, and exits deterministically. Focused lifecycle tests passed 12/12, full unit passed 2276/2276, API artifact verifier passed 8/8, security baseline passed 109/109, database completion passed 969/969, and typecheck/lint/audit/diff-check passed. |
 
 ## Work Log
+
+- 2026-06-22: Closed the P0 production Node API artifact slice. The backend no
+  longer depends on `tsx` source execution as its only start path: `build:api`
+  compiles the API, `start:api` runs compiled JavaScript, `Dockerfile.api`
+  builds a multi-stage non-root image with `DIGENTRA_LOAD_DOTENV=false` and a
+  `/health` healthcheck, and `.dockerignore` excludes secrets/generated local
+  state from the build context. The API lifecycle now drains readiness on
+  `SIGTERM`/`SIGINT`, closes the HTTP server, drains the PostgreSQL pool, and
+  exits deterministically. `verify:enterprise-node-api-artifact` executes the
+  real API build before approving the artifact and is wired into the database
+  completion/security baseline gates. Verification: focused lifecycle tests
+  passed 12/12, full unit passed 2276/2276, `npm run build:api` passed,
+  `npm run verify:enterprise-node-api-artifact` passed 8/8, security baseline
+  passed 109/109, `npm run verify:enterprise-database-completion` passed
+  969/969, and typecheck/lint/audit/diff-check passed.
 
 - 2026-06-22: Closed the first P0 production runtime/env slice. The runtime now
   uses a central production classifier instead of split `NODE_ENV`,

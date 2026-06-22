@@ -55,6 +55,8 @@ const releaseSecurityBehaviorTestFiles = [
   "src/features/enterprise/enterpriseApiRuntime.test.ts"
 ];
 const apiBoundaryBehaviorTestFiles = [
+  "server/api/apiServerLifecycle.test.ts",
+  "server/api/generate-resource.lifecycle.test.ts",
   "server/api/enterpriseRouteAuthCoverage.test.ts",
   "server/api/enterpriseRouteUtils.test.ts",
   "server/enterprise/enterprisePostgresGovernanceWrites.test.ts",
@@ -339,7 +341,15 @@ const requiredFiles = [
   "scripts/verify/enterprise-web-session-cookie-contract.mjs",
   "scripts/verify/enterprise-http-security-headers-contract.mjs",
   "scripts/verify/enterprise-live-response-redaction-contract.mjs",
+  "scripts/verify/enterprise-node-api-artifact-contract.mjs",
+  "scripts/build/build-api.mjs",
   "scripts/verify/enterprise-signed-artifacts-contract.mjs",
+  "Dockerfile.api",
+  ".dockerignore",
+  "tsconfig.server.json",
+  "server/api/apiServerLifecycle.ts",
+  "server/api/apiServerLifecycle.test.ts",
+  "server/api/generate-resource.lifecycle.test.ts",
   "server/enterprise/enterpriseSignedArtifactsContract.test.ts",
   "server/enterprise/cloudflareProtectedDeploymentContract.test.ts",
   "src/features/enterprise/enterpriseApiRuntime.ts",
@@ -378,6 +388,7 @@ const sourceContracts = [
           "\"verify:enterprise-database-promotion-evidence\": \"node scripts/verify/enterprise-database-promotion-evidence-contract.mjs\"",
           "\"verify:enterprise-database-credential-isolation-live-evidence\": \"node scripts/verify/enterprise-database-credential-isolation-evidence-contract.mjs\"",
           "\"verify:enterprise-database-credential-isolation-live-evidence:env\": \"node scripts/verify/enterprise-database-credential-isolation-evidence-contract.mjs --current-env\"",
+          "\"verify:enterprise-node-api-artifact\": \"node scripts/verify/enterprise-node-api-artifact-contract.mjs\"",
           "\"verify:enterprise-db\": \"npm run db:verify && npm run verify:enterprise-database-completion\"",
           "\"verify:enterprise:postgres\": \"ENTERPRISE_STATE_BACKEND=file npm run test:unit && ENTERPRISE_STATE_BACKEND=file npm run smoke:enterprise && ENTERPRISE_STATE_BACKEND=postgres node scripts/verify/enterprise-production-readiness.mjs --include-postgres\""
         ]
@@ -9542,6 +9553,7 @@ async function main() {
   const enterpriseWebSessionCookieRun = runPackageScript("verify:enterprise-web-session-cookie");
   const enterpriseHttpSecurityHeadersRun = runPackageScript("verify:enterprise-http-security-headers");
   const enterpriseObservabilityPrivacyRun = runPackageScript("verify:enterprise-observability-privacy");
+  const enterpriseNodeApiArtifactRun = runPackageScript("verify:enterprise-node-api-artifact");
   const enterpriseAiProviderResilienceRun = runPackageScript("verify:enterprise-ai-provider-resilience");
   const enterpriseAiProviderObservabilityRun = runPackageScript("verify:enterprise-ai-provider-observability");
   const enterpriseAiEvalFailoverRun = runPackageScript("verify:enterprise-ai-eval-failover");
@@ -10302,6 +10314,18 @@ async function main() {
     {
       ...enterpriseObservabilityPrivacyRun,
       requiredScript: "verify:enterprise-observability-privacy"
+    }
+  );
+  pushResult(
+    results,
+    "database-completion-enterprise-node-api-artifact",
+    "Database completion contract executes the production Node API artifact verifier with real TypeScript build evidence",
+    enterpriseNodeApiArtifactRun.exitCode === 0 &&
+      !enterpriseNodeApiArtifactRun.signal &&
+      !enterpriseNodeApiArtifactRun.error,
+    {
+      ...enterpriseNodeApiArtifactRun,
+      requiredScript: "verify:enterprise-node-api-artifact"
     }
   );
   pushResult(

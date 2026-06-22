@@ -1,6 +1,7 @@
 import "../config/loadLocalEnv";
 import cors from "cors";
 import express, { Request, Response } from "express";
+import type { Server } from "node:http";
 import { createCorsOptions, loadRuntimeConfig } from "../config/runtimeConfig";
 import { createRateLimitMiddleware } from "../middleware/rateLimit";
 import { createSecurityHeadersMiddleware } from "../middleware/securityHeaders";
@@ -26,6 +27,10 @@ import { registerEnterpriseTemplateRoutes } from "./enterpriseTemplateRoutes";
 import { registerEnterpriseAiRoutes } from "./enterpriseAiRoutes";
 import { registerResourceGenerationRoutes } from "./resourceGenerationRoutes";
 import { getEnterpriseSnapshot } from "../enterprise/enterpriseRepository";
+import {
+  isApiDraining,
+  registerGracefulShutdown
+} from "./apiServerLifecycle";
 
 const runtimeConfig = loadRuntimeConfig();
 const app = express();
@@ -69,6 +74,14 @@ app.get("/ready", async (_request: Request, response: Response) => {
       status: "pass"
     },
     {
+      details: {
+        draining: isApiDraining()
+      },
+      name: "lifecycle",
+      required: true,
+      status: isApiDraining() ? "fail" : "pass"
+    },
+    {
       name: "rate-limit",
       required: true,
       status: runtimeConfig.rateLimitMax > 0 && runtimeConfig.rateLimitWindowMs > 0 ? "pass" : "fail"
@@ -80,6 +93,19 @@ app.get("/ready", async (_request: Request, response: Response) => {
       details: getHttpMetricsSnapshot()
     }
   ];
+
+  if (isApiDraining()) {
+    response.status(503).json({
+      ok: false,
+      service: "digentra-classroom-api",
+      environment: runtimeConfig.isProduction ? "production" : "development",
+      generatedAt: new Date().toISOString(),
+      checks: sanitizeReadinessChecksForResponse(checks, runtimeConfig.isProduction),
+      error: "Digentra Classroom API is draining."
+    });
+    return;
+  }
+
   const databaseCheck = await buildDatabaseReadinessCheck();
   checks.push(databaseCheck);
 
@@ -146,10 +172,18 @@ registerResourceGenerationRoutes(app, {
   useDemoGeneration: shouldUseDemo()
 });
 
-if (require.main === module) {
-  app.listen(port, () => {
+export function startApiServer(): Server {
+  const server = app.listen(port, () => {
     console.log(`Digentra Classroom API listening on http://localhost:${port}`);
   });
+
+  registerGracefulShutdown(server);
+
+  return server;
+}
+
+if (require.main === module) {
+  startApiServer();
 }
 
 export default app;

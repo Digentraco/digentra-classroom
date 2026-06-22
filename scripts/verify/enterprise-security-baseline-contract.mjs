@@ -79,6 +79,7 @@ const docRequiredTokens = [
   "npm run verify:enterprise-database-completion",
   "npm run verify:enterprise-database-promotion-evidence",
   "npm run verify:enterprise-db",
+  "npm run verify:enterprise-node-api-artifact",
   "npm run verify:enterprise-secops-provenance",
   "npm run verify:enterprise-sast-sarif",
   "npm run verify:enterprise-signed-artifacts",
@@ -233,6 +234,22 @@ const docRequiredTokens = [
 ];
 
 const packageRequiredScripts = new Map([
+  [
+    "build:api",
+    "npm run typecheck && node scripts/build/build-api.mjs"
+  ],
+  [
+    "start:api",
+    "node dist/server/api/generate-resource.js"
+  ],
+  [
+    "docker:api:build",
+    "docker build -f Dockerfile.api --target production -t digentra-classroom-api:local ."
+  ],
+  [
+    "verify:enterprise-node-api-artifact",
+    "node scripts/verify/enterprise-node-api-artifact-contract.mjs"
+  ],
   [
     "smoke:enterprise",
     "node scripts/smoke/enterprise-readiness-smoke.mjs"
