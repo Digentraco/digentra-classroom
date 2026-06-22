@@ -94,6 +94,26 @@ describe("enterprise route response utilities", () => {
     ).toThrow("Session header is required.");
   });
 
+  it("validates required enterprise headers before scoped webhook workflows run", () => {
+    for (const unsafe of [
+      "tenant_a,tenant_b",
+      "tenant\nx-digentra-session-token:raw",
+      "tenant other",
+      "tenant/other",
+      "x".repeat(161)
+    ]) {
+      const request = {
+        header() {
+          return unsafe;
+        }
+      } as unknown as Request;
+
+      expect(() =>
+        requiredHeader(request, "x-digentra-tenant-id", "Tenant header is required.")
+      ).toThrow("Invalid enterprise header value.");
+    }
+  });
+
   it("sends structured repository errors with the request id", () => {
     const { response, headers, status, json } = createMockResponse("req_repository");
 

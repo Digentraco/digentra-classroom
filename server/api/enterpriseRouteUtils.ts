@@ -48,6 +48,8 @@ const invalidRouteParamMessage = "Invalid enterprise route parameter.";
 const routeQueryParamControlPattern = /[\u0000-\u001f\u007f]/;
 const routeQueryParamMaxLength = 240;
 const invalidRouteQueryParamMessage = "Invalid enterprise query parameter.";
+const routeRequiredHeaderPattern = /^[A-Za-z0-9_.:-]{1,160}$/;
+const invalidRouteRequiredHeaderMessage = "Invalid enterprise header value.";
 
 const routeSensitiveFieldNameFragments = [
   "access[_-]?token",
@@ -197,6 +199,10 @@ export function requiredHeader(request: Request, name: string, message: string):
 
   if (!value) {
     throw new AuthorizationError(400, message);
+  }
+
+  if (!routeRequiredHeaderPattern.test(value)) {
+    throw new AuthorizationError(400, invalidRouteRequiredHeaderMessage);
   }
 
   return value;
