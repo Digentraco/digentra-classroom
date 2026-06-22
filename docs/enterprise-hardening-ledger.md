@@ -248,9 +248,22 @@ context compaction.
 | M165 | Closed | Auth request context could carry unsafe client request ids into audit evidence | `f56e9e9` adds `sanitizedEnterpriseRequestId()` to runtime authorization so `getEnterpriseRequestContext()` and authorized actors accept only bounded enterprise request-id scalars. Unsafe `x-digentra-request-id` values now fall back to a server-generated `req_` id before actor/request context can feed audit, policy, SSO, invitation, session, or PostgreSQL evidence workflows, while valid request ids remain preserved. Authorization tests and database completion contracts pin both positive and negative behavior. |
 | M166 | Closed | Auth request context could carry unsafe client user-agent evidence into audit trails | `f6f9a6a` adds `sanitizedEnterpriseUserAgent()` to runtime authorization so `getEnterpriseRequestContext()` and enriched authorized actors keep only bounded printable user-agent values. Control-character injection, overlong user-agent strings, bearer/basic/JWT/OpenAI/vault/Postgres credential patterns, and known provider/supply-chain key assignments such as `FAL_KEY` are dropped before user-agent evidence can feed audit, policy, SSO, invitation, session, or PostgreSQL workflows. Authorization tests and database completion contracts pin both safe preservation and unsafe omission behavior. |
 | M167 | Closed | Signed session proof headers could carry malformed or ambiguous credential material into auth verification | `108299d` adds `sanitizedEnterpriseSessionProof()` to runtime authorization so `x-digentra-session-token`, HttpOnly cookie session proof, and `Authorization: Bearer` proof sources must match the bounded `dst1.payload.signature` session-token shape before verification. Malformed, newline-injected, multi-segment, or overlong proof values now fail closed with the generic signed-proof invalid error and do not fall through to cookie or bearer fallback, while valid bearer proofs remain supported. Authorization tests and database completion contracts pin both valid bearer proof support and malformed-proof rejection. |
+| M168 | Closed | Generated auth request ids could be timestamp-predictable or inconsistent across context and actor audit evidence | `cfed70b` replaces `Date.now()` auth request-id fallback with request-scoped `randomUUID()` evidence stored in a `WeakMap`. Missing or unsafe `x-digentra-request-id` values now produce a stable `req_<uuid>` for the same Express request across `getEnterpriseRequestContext()` and authorized actor enrichment, while separate requests receive distinct fallback ids even under a fixed clock. Authorization tests and database completion contracts pin stable same-request correlation and cross-request uniqueness. |
 
 ## Work Log
 
+- 2026-06-22: Closed H4/auth audit fallback request-id correlation gap.
+  Commit `cfed70b` replaces the timestamp-based auth request-id fallback with
+  `randomUUID()` plus a request-scoped `WeakMap` in
+  `server/enterprise/authorization.ts`. Missing or unsafe
+  `x-digentra-request-id` values now produce one stable `req_<uuid>` for the
+  same Express request, so request context and authorized actor audit evidence
+  correlate cleanly, while separate requests receive distinct fallback ids even
+  when `Date.now()` is fixed. Verification: `authorization.test.ts` passed
+  27/27, `enterpriseDatabaseCompletionContract.test.ts` passed 60/60,
+  `verify:enterprise-database-completion` passed with `ok=true`, 923/923
+  passed, and 0 failed; `npm run typecheck`, `npm run lint`,
+  `npm run audit`, and `git diff --check` passed.
 - 2026-06-22: Closed C1/H7 signed session proof boundary gap. Commit
   `108299d` adds `sanitizedEnterpriseSessionProof()` plus bounded
   `dst1.payload.signature` shape enforcement to
