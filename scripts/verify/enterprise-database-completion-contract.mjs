@@ -195,6 +195,7 @@ const requiredFiles = [
   "server/db/migrations/090_ai_provider_google_and_openai_image_defaults.sql",
   "server/db/migrations/091_ai_model3d_modality.sql",
   "server/db/migrations/092_validate_ai_model_cost_policy_storage.sql",
+  "server/db/migrations/093_learning_json_secret_boundary.sql",
   "server/db/foreignKeyIndexCoverage.ts",
   "server/db/foreignKeyIndexCoverage.test.ts",
   "server/db/production-role-bootstrap.sql",
@@ -9807,7 +9808,7 @@ async function main() {
   }
 
   const migrationFiles = await listMigrationFiles();
-  const expectedLatestMigration = "092_validate_ai_model_cost_policy_storage.sql";
+  const expectedLatestMigration = "093_learning_json_secret_boundary.sql";
   const migrationNumbers = migrationFiles.map((file) => Number(file.slice(0, 3)));
   const missingMigrationNumbers = Array.from(
     { length: Math.max(...migrationNumbers, 0) },

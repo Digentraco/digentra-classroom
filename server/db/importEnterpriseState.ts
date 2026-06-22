@@ -26,6 +26,7 @@ import {
   normalizeEnterpriseCreatedAt,
   normalizeEnterpriseTimestamp
 } from "../enterprise/enterpriseTemporalValidation";
+import { enterpriseJsonForPostgres } from "../enterprise/enterprisePersistenceJson";
 import type {
   Assignment,
   AuditLogEntry,
@@ -209,8 +210,12 @@ function emptyCounts(): ImportCounts {
   };
 }
 
+export function enterpriseImportJsonForPostgres(value: unknown): JsonObject | unknown[] {
+  return enterpriseJsonForPostgres(value);
+}
+
 function json(value: unknown): JsonObject | unknown[] {
-  return JSON.parse(JSON.stringify(value ?? {}));
+  return enterpriseImportJsonForPostgres(value);
 }
 
 function timestamp(value: unknown, fallback = new Date().toISOString()): string {

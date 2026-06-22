@@ -2855,7 +2855,8 @@ async function checkLearningDeliveryLifecycleIntegrityContract(
     "055_harden_learning_resource_temporal_integrity.sql",
     "087_import_snapshot_orphan_lifecycle.sql",
     "088_import_snapshot_orphan_active_indexes.sql",
-    "089_import_snapshot_integration_active_index.sql"
+    "089_import_snapshot_integration_active_index.sql",
+    "093_learning_json_secret_boundary.sql"
   ];
   const requiredMigrationFragments = [
     "ALTER TABLE enterprise_resources NO FORCE ROW LEVEL SECURITY",
@@ -2882,6 +2883,14 @@ async function checkLearningDeliveryLifecycleIntegrityContract(
     "reviewed_by_user_id IS NOT NULL",
     "(feedback->>'score')::NUMERIC <= (feedback->>'maxScore')::NUMERIC",
     "VALIDATE CONSTRAINT enterprise_student_submissions_review_lifecycle_check",
+    "digentra_jsonb_has_sensitive_key",
+    "enterprise_resource_templates_secret_boundary_check",
+    "enterprise_resources_secret_boundary_check",
+    "enterprise_assignments_secret_boundary_check",
+    "enterprise_student_submissions_secret_boundary_check",
+    "VALIDATE CONSTRAINT enterprise_resources_secret_boundary_check",
+    "rawclaims",
+    "webhooksecretconfigured",
     "ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ",
     "enterprise_student_submissions_tenant_active_idx"
   ];
@@ -2959,7 +2968,11 @@ async function checkLearningDeliveryLifecycleIntegrityContract(
       "enterprise_resource_templates_learning_payload_check",
       "enterprise_resources_learning_payload_check",
       "enterprise_assignments_delivery_lifecycle_check",
-      "enterprise_student_submissions_review_lifecycle_check"
+      "enterprise_student_submissions_review_lifecycle_check",
+      "enterprise_resource_templates_secret_boundary_check",
+      "enterprise_resources_secret_boundary_check",
+      "enterprise_assignments_secret_boundary_check",
+      "enterprise_student_submissions_secret_boundary_check"
     ],
     liveGate: "learning-delivery-lifecycle-integrity-postgres",
     migration: "042_validate_learning_delivery_lifecycle_integrity.sql",
@@ -8600,7 +8613,11 @@ const learningDeliveryLifecycleIntegrityConstraintNames = [
   "enterprise_resource_templates_learning_payload_check",
   "enterprise_resources_learning_payload_check",
   "enterprise_assignments_delivery_lifecycle_check",
-  "enterprise_student_submissions_review_lifecycle_check"
+  "enterprise_student_submissions_review_lifecycle_check",
+  "enterprise_resource_templates_secret_boundary_check",
+  "enterprise_resources_secret_boundary_check",
+  "enterprise_assignments_secret_boundary_check",
+  "enterprise_student_submissions_secret_boundary_check"
 ] as const;
 
 const learningResourceTemporalTriggerName = "enterprise_resources_temporal_bounds";
@@ -9066,6 +9083,22 @@ async function checkLearningDeliveryLifecycleIntegrityPostgres(): Promise<Readin
         {
           constraintName: "enterprise_student_submissions_review_lifecycle_check",
           fragment: "deleted_at >= created_at"
+        },
+        {
+          constraintName: "enterprise_resource_templates_secret_boundary_check",
+          fragment: "digentra_jsonb_has_sensitive_key"
+        },
+        {
+          constraintName: "enterprise_resources_secret_boundary_check",
+          fragment: "digentra_jsonb_has_sensitive_key"
+        },
+        {
+          constraintName: "enterprise_assignments_secret_boundary_check",
+          fragment: "digentra_jsonb_has_sensitive_key"
+        },
+        {
+          constraintName: "enterprise_student_submissions_secret_boundary_check",
+          fragment: "digentra_jsonb_has_sensitive_key"
         }
       ].filter((requirement) => {
         const row = rowsByName.get(requirement.constraintName);
@@ -9236,6 +9269,16 @@ async function checkLearningDeliveryLifecycleIntegrityPostgres(): Promise<Readin
         }),
         await expectLearningTemplateInvalidStateBlocked({
           ...templateBase,
+          name: "template_secret_key",
+          template: {
+            ...templateBase.template,
+            nested: {
+              clientSecret: "must-not-store"
+            }
+          }
+        }),
+        await expectLearningTemplateInvalidStateBlocked({
+          ...templateBase,
           name: "template_updated_before_created",
           updatedAt: "2026-06-18T09:59:59.000Z"
         }),
@@ -9275,6 +9318,26 @@ async function checkLearningDeliveryLifecycleIntegrityPostgres(): Promise<Readin
         }),
         await expectLearningResourceInvalidStateBlocked({
           ...resourceBase,
+          input: {
+            ...resourceInput,
+            nested: {
+              apiKey: "must-not-store"
+            }
+          },
+          name: "resource_input_secret_key"
+        }),
+        await expectLearningResourceInvalidStateBlocked({
+          ...resourceBase,
+          content: {
+            ...resourceContent,
+            rawClaims: {
+              id_token: "must-not-store"
+            }
+          },
+          name: "resource_content_raw_claims"
+        }),
+        await expectLearningResourceInvalidStateBlocked({
+          ...resourceBase,
           content: {
             ...resourceContent,
             createdAt: "2099-01-01T00:00:00.000Z"
@@ -9302,6 +9365,16 @@ async function checkLearningDeliveryLifecycleIntegrityPostgres(): Promise<Readin
           settings: {
             ...assignmentBase.settings,
             studentCompletionRate: 1.4
+          }
+        }),
+        await expectLearningAssignmentInvalidStateBlocked({
+          ...assignmentBase,
+          name: "assignment_settings_session_token",
+          settings: {
+            ...assignmentBase.settings,
+            nested: {
+              sessionToken: "must-not-store"
+            }
           }
         }),
         await expectLearningAssignmentInvalidStateBlocked({
@@ -9358,6 +9431,17 @@ async function checkLearningDeliveryLifecycleIntegrityPostgres(): Promise<Readin
             score: 7
           },
           name: "submission_returned_missing_feedback",
+          reviewedAt: "2026-06-18T12:00:00.000Z",
+          reviewedByUserId: seed.reviewerUserId,
+          status: "returned"
+        }),
+        await expectLearningSubmissionInvalidStateBlocked({
+          ...submissionBase,
+          feedback: {
+            feedback: "Safe feedback",
+            webhookSecret: "must-not-store"
+          },
+          name: "submission_feedback_webhook_secret",
           reviewedAt: "2026-06-18T12:00:00.000Z",
           reviewedByUserId: seed.reviewerUserId,
           status: "returned"

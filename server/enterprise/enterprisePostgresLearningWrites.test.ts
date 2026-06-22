@@ -1,12 +1,26 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "fs";
+import type { PoolClient } from "pg";
 import type { EnterpriseSnapshot } from "../../src/features/enterprise/types";
 import type { GeneratedResource } from "../../src/features/resource-generation/types";
 import {
   buildGeneratedResourceMirrorRow,
   buildLearningMirrorSummary,
-  collectLearningResourceMirrorRows
+  collectLearningResourceMirrorRows,
+  upsertResourceMirrorRow
 } from "./enterprisePostgresLearningWrites";
+
+function createCapturingClient() {
+  const queries: { sql: string; values: unknown[] }[] = [];
+  const client = {
+    query: async (sql: string, values: unknown[] = []) => {
+      queries.push({ sql, values });
+      return { rowCount: 1, rows: [] };
+    }
+  } as unknown as PoolClient;
+
+  return { client, queries };
+}
 
 describe("collectLearningResourceMirrorRows", () => {
   it("collects assignment placeholders and de-duplicates approval/template resources", () => {
@@ -134,6 +148,62 @@ describe("collectLearningResourceMirrorRows", () => {
 });
 
 describe("learning PostgreSQL mirror lifecycle", () => {
+  it("redacts secret-bearing generated resource JSON before PostgreSQL persistence", async () => {
+    const { client, queries } = createCapturingClient();
+    const resource = {
+      id: "resource_secret_boundary",
+      title: "Secret Boundary Resource",
+      gradeLevel: "Grade 6",
+      subject: "science",
+      resourceType: "quiz",
+      sections: [
+        {
+          heading: "Safe section",
+          sessionToken: "raw-section-session-token"
+        }
+      ],
+      createdAt: "2026-06-17T00:00:00.000Z",
+      governance: {
+        status: "cleared",
+        rawClaims: {
+          id_token: "raw-governance-id-token"
+        },
+        webhookSecret: "raw-governance-webhook-secret"
+      },
+      input: {
+        apiKey: "sk-learning-input-secret",
+        clientSecret: "raw-learning-client-secret",
+        colorMode: "black_white",
+        detailLevel: "standard",
+        difficulty: "medium",
+        gradeLevel: "Grade 6",
+        includeAnswerKey: true,
+        questionCount: 10,
+        resourceType: "quiz",
+        sessionToken: "raw-learning-session-token",
+        subject: "science",
+        topic: "Safe topic",
+        visualStyle: "clean"
+      }
+    } as unknown as GeneratedResource;
+
+    await upsertResourceMirrorRow(client, "00000000-0000-4000-8000-000000000001", {
+      ownerId: "teacher_001",
+      resource,
+      source: "runtime:generation"
+    });
+
+    const persisted = JSON.stringify(queries);
+    expect(persisted).toContain("Secret Boundary Resource");
+    expect(persisted).toContain("Safe topic");
+    expect(persisted).not.toContain("sk-learning-input-secret");
+    expect(persisted).not.toContain("raw-learning-client-secret");
+    expect(persisted).not.toContain("raw-learning-session-token");
+    expect(persisted).not.toContain("raw-section-session-token");
+    expect(persisted).not.toContain("raw-governance-id-token");
+    expect(persisted).not.toContain("raw-governance-webhook-secret");
+  });
+
   it("soft-deletes missing submissions instead of hard-deleting learning evidence", () => {
     const source = readFileSync(
       new URL("./enterprisePostgresLearningWrites.ts", import.meta.url),

@@ -16,6 +16,7 @@ import {
 import { mirrorEnterpriseIdentityStateToPostgres } from "./enterprisePostgresIdentityWrites";
 import { withEnterprisePostgresMirrorDivergenceGuard } from "./enterprisePostgresMirrorDivergence";
 import { syncEnterpriseOperationalRecordsSnapshotToPostgres } from "./enterprisePostgresOperationalRecords";
+import { enterpriseJsonStringForPostgres } from "./enterprisePersistenceJson";
 import { shouldUsePostgresEnterpriseState } from "./enterpriseRuntimeBackend";
 import {
   normalizeEnterpriseCreatedAt,
@@ -37,7 +38,7 @@ const snapshotLearningResourceSourcePatterns = [
 ];
 
 function json(value: unknown): string {
-  return JSON.stringify(value ?? {});
+  return enterpriseJsonStringForPostgres(value);
 }
 
 function timestamp(value: unknown, fallback = new Date().toISOString()): string {

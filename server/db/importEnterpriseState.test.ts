@@ -5,6 +5,7 @@ import { createInitialEnterpriseRepositoryState } from "../enterprise/enterprise
 import type { EnterpriseStateFile } from "../enterprise/enterpriseStateTypes";
 import {
   collectSnapshotImportActiveDatabaseIds,
+  enterpriseImportJsonForPostgres,
   pruneRowsMissingFromFullSnapshotImport,
   validateEnterpriseStateImportInput
 } from "./importEnterpriseState";
@@ -139,6 +140,37 @@ describe("enterprise state import validation", () => {
     expect(() => validateEnterpriseStateImportInput(state)).toThrow(
       "snapshot.resources.0.createdAt"
     );
+  });
+
+  it("redacts secret-bearing legacy JSON before import SQL values are built", () => {
+    const persisted = JSON.stringify(
+      enterpriseImportJsonForPostgres({
+        id: "assignment_secret_boundary",
+        legacyAssignment: {
+          apiKey: "sk-import-assignment-secret",
+          classroomId: "classroom_001",
+          clientSecret: "raw-import-client-secret",
+          sessionToken: "raw-import-session-token",
+          title: "Safe assignment"
+        },
+        legacySubmission: {
+          feedback: "Safe feedback",
+          webhookSecret: "raw-import-webhook-secret"
+        },
+        rawClaims: {
+          id_token: "raw-import-id-token"
+        }
+      })
+    );
+
+    expect(persisted).toContain("assignment_secret_boundary");
+    expect(persisted).toContain("Safe assignment");
+    expect(persisted).toContain("Safe feedback");
+    expect(persisted).not.toContain("sk-import-assignment-secret");
+    expect(persisted).not.toContain("raw-import-client-secret");
+    expect(persisted).not.toContain("raw-import-session-token");
+    expect(persisted).not.toContain("raw-import-webhook-secret");
+    expect(persisted).not.toContain("raw-import-id-token");
   });
 
   it("collects active database ids for full-snapshot import reconciliation", () => {
