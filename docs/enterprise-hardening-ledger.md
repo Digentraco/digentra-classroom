@@ -243,9 +243,27 @@ context compaction.
 | M160 | Closed | Required enterprise webhook headers could carry ambiguous or unsafe tenant values | `3a718f7` makes `requiredHeader()` fail closed for scoped enterprise webhook headers unless the trimmed value matches the bounded enterprise id/header character set. Missing headers still return the caller-specific 400 message, valid tenant ids remain trimmed, and comma-list duplicates, control-character-bearing values, spaces, slash-bearing tenant values, or overlong headers now return a 400 `AuthorizationError` before webhook workflows can process tenant scope. The route utility regression test and database completion API-boundary source contract pin the behavior. |
 | M161 | Closed | Signed fal.ai webhook headers could reach verification with malformed proof material | `8351a06` adds signed webhook timestamp and proof-header helpers so the fal.ai webhook route rejects missing, malformed, control-character-bearing, non-ISO timestamp, and non-hex signature values before HMAC verification or webhook processing. Valid `sha256=` + 64-hex signatures and ISO UTC timestamps still reach `verifyAiWebhookSignature`, while malformed proof headers return deterministic 400 errors without calling verification or persistence. Route utility tests, AI route tests, and database completion contracts pin the behavior. |
 | M162 | Closed | Signed IdP directory webhook headers could reach snapshot access with malformed proof material | `429cbb3` wires the IdP directory-sync webhook route through the shared signed webhook timestamp/signature helpers before `getEnterpriseSnapshot()` or `runIdentityProviderDirectoryWebhook()`. Malformed ISO timestamp or `sha256=` 64-hex proof headers now fail closed with deterministic 400 errors before state access, while valid signed IdP envelopes pass normalized timestamp/signature values into the workflow. Identity route tests and database completion contracts pin both the positive and negative behavior. |
+| M163 | Closed | AI numeric query schemas could coerce repeated query parameters into accepted integers | `4b46b87` replaces `z.coerce.number()` on AI provider observability, AI operations evidence, and media asset signed-access query parameters with `strictAiIntegerQueryParam()`, which accepts only trimmed decimal string scalars. Array/object HTTP parameter pollution now fails validation before `getEnterpriseSnapshot()`, provider observability, operations evidence reads, media asset reads, or signed-access generation, while valid decimal strings still pass into the workflow as numbers. AI route tests and database completion contracts pin both the polluted-query rejection and valid media access behavior. |
 
 ## Work Log
 
+- 2026-06-22: Closed H2 AI numeric query coercion boundary gap. Commit
+  `4b46b87` replaces `z.coerce.number()` for AI provider observability,
+  AI operations evidence, and media asset signed-access query parameters with
+  `strictAiIntegerQueryParam()`. Repeated/nested numeric query values such as
+  `windowHours=["48"]`, `limit=["10"]`, and
+  `expiresInSeconds=["120"]` now fail with a validation error before
+  `getEnterpriseSnapshot()`, provider observability, PostgreSQL operations
+  evidence reads, media asset reads, or signed URL generation can run. Valid
+  decimal string values still reach the route as numbers, including media asset
+  signed access `expiresInSeconds=120`. Verification:
+  `enterpriseAiRoutes.test.ts` passed 25/25,
+  `enterpriseDatabaseCompletionContract.test.ts` passed 60/60,
+  `verify:enterprise-ai-provider-observability` passed,
+  `verify:enterprise-ai-ops-evidence-access` passed,
+  `verify:enterprise-database-completion` passed with `ok=true`, 919/919
+  passed, and 0 failed; `npx tsc --noEmit --pretty false`, `npm run lint`,
+  `npm run audit`, and `git diff --check` passed.
 - 2026-06-22: Closed H2 signed IdP directory webhook header boundary gap.
   Commit `429cbb3` wires
   `/api/enterprise/security/idp-directory-sync/webhook/:jobId` through
