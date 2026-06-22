@@ -573,6 +573,37 @@ describe("enterprise authorization", () => {
     });
   });
 
+  it("rejects malformed session id headers before session lookup or proof verification", () => {
+    process.env.REQUIRE_SIGNED_ENTERPRISE_SESSION = "true";
+    const session = createSession();
+    const token = signEnterpriseSessionToken(session);
+    const snapshot = createSnapshot({
+      sessions: [session]
+    });
+
+    for (const malformedSessionId of [
+      "session_teacher_unit\nx-digentra-user-id:student_unit",
+      "../session_teacher_unit",
+      "session_teacher_unit/../session_other",
+      "s".repeat(161)
+    ]) {
+      expect(() =>
+        getEnterpriseActorWithAnyPermission(
+          snapshot,
+          createRequest({
+            authorization: `Bearer ${token}`,
+            cookie: `${enterpriseSessionTokenCookieName}=${encodeURIComponent(token)}`,
+            "x-digentra-session-id": malformedSessionId,
+            "x-digentra-session-token": token,
+            "x-digentra-tenant-id": "tenant_unit",
+            "x-digentra-user-id": "teacher_unit"
+          }),
+          ["assignment.review"]
+        )
+      ).toThrow("Invalid enterprise session header.");
+    }
+  });
+
   it("rejects malformed session proofs before cookie or bearer fallback", () => {
     process.env.REQUIRE_SIGNED_ENTERPRISE_SESSION = "true";
     const session = createSession();

@@ -186,6 +186,13 @@ function requestActorUserId(request: Request): string | undefined {
   );
 }
 
+function requestSessionId(request: Request): string | undefined {
+  return enterpriseIdentityHeader(
+    request.header("x-digentra-session-id"),
+    "Invalid enterprise session header."
+  );
+}
+
 function assertRequestActorHeaderMatchesSession(
   requestUserId: string | undefined,
   session: EnterpriseSession
@@ -305,7 +312,7 @@ function readValidatedSession(
   request: Request,
   expectedUserId?: string
 ): EnterpriseSession | undefined {
-  const sessionId = request.header("x-digentra-session-id")?.trim();
+  const sessionId = requestSessionId(request);
 
   if (!sessionId) {
     return undefined;
