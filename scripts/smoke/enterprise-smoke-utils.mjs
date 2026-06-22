@@ -100,6 +100,12 @@ export async function startEnterpriseApi({
   await fs.mkdir(path.join(rootDir, "work"), { recursive: true });
 
   const port = await getFreePort();
+  const requestedBackend = (
+    env?.ENTERPRISE_STATE_BACKEND ??
+    process.env.ENTERPRISE_STATE_BACKEND ??
+    "file"
+  ).trim().toLowerCase();
+  const shouldInjectStateFile = requestedBackend !== "postgres";
   const resolvedStateFile =
     stateFile ?? path.join(rootDir, "work", `${label}-${Date.now()}-${port}.json`);
   const serverProcess = spawn(npmCommand, ["run", "server:once"], {
@@ -107,9 +113,14 @@ export async function startEnterpriseApi({
     detached: process.platform !== "win32",
     env: {
       ...process.env,
+      AI_DEFAULT_VIDEO_PROVIDER: "fal",
       DIGENTRA_LOAD_DOTENV: "false",
+      FAL_KEY: "",
+      GEMINI_API_KEY: "",
+      GOOGLE_GENERATIVE_AI_API_KEY: "",
+      OPENAI_API_KEY: "",
       PORT: String(port),
-      ENTERPRISE_STATE_FILE: resolvedStateFile,
+      ...(shouldInjectStateFile ? { ENTERPRISE_STATE_FILE: resolvedStateFile } : {}),
       ...(env ?? {})
     },
     stdio: ["ignore", "pipe", "pipe"]

@@ -87,6 +87,7 @@ describe("classroom resource model calls", () => {
 
   it("repairs invalid JSON through the configured Gemini text model", async () => {
     process.env.AI_DEFAULT_TEXT_PROVIDER = "google";
+    delete process.env.GEMINI_API_KEY;
     process.env.GOOGLE_GENERATIVE_AI_API_KEY = "google-secret-key";
     process.env.GEMINI_TEXT_MODEL = "gemini-3.5-flash";
     const fetch = vi.fn(async (_url: string, _init: RequestInit) =>

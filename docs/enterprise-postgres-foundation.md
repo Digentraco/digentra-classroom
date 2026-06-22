@@ -848,6 +848,10 @@ migration cannot leave `enterprise_sessions` without forced tenant isolation;
 `enterprise_session_policy_exception_payload_check` to recursive
 `digentra_jsonb_has_sensitive_key(payload)` enforcement for nested approval
 evidence secrets;
+`104_schema_qualify_json_secret_scanner.sql` keeps the recursive JSON secret
+scanner schema-qualified as `public.digentra_jsonb_has_sensitive_key(...)` so
+restricted restore sessions can evaluate nested JSON CHECK constraints without
+depending on a permissive `search_path`;
 the
 `session-lifecycle-integrity-postgres` live gate proves malformed session and
 policy exception rows are rejected inside a rollback-only PostgreSQL
@@ -939,6 +943,11 @@ Migration `103_operational_lifecycle_payload_secret_boundary.sql` also upgrades
 `digentra_jsonb_has_sensitive_key(payload)` enforcement, so roster import/sync
 operational evidence cannot keep nested provider tokens, client secrets, raw
 claims, or webhook material if a caller bypasses application sanitizers.
+Migration `104_schema_qualify_json_secret_scanner.sql` then makes the recursive
+scanner body restore-safe by calling
+`public.digentra_jsonb_has_sensitive_key(...)` from inside the function itself;
+the encrypted logical restore drill now proves the full 104-migration schema can
+be restored under restricted search-path conditions.
 
 The sixth migration hardens AI outbox operations with dispatch audit fields:
 

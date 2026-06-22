@@ -61,6 +61,7 @@ function runProductionBootFailure() {
 
 async function main() {
   const failure = await runProductionBootFailure();
+  const databaseUrl = process.env.DATABASE_URL?.trim();
 
   assert(failure.code !== 0, "Invalid production config should fail at boot.");
   assert(
@@ -80,18 +81,48 @@ async function main() {
     "Production config should reject wildcard CORS."
   );
 
+  if (!databaseUrl) {
+    printSmokeResult({
+      invalidProductionBoot: "failed_closed",
+      productionRuntimeBoot: "skipped_without_database_url"
+    });
+    return;
+  }
+
   const api = await startEnterpriseApi({
     env: {
+      AI_DEFAULT_IMAGE_PROVIDER: "openai",
+      AI_DEFAULT_MEDIA_PROVIDER: "fal",
+      AI_DEFAULT_MODEL3D_PROVIDER: "fal",
+      AI_DEFAULT_MULTIMODAL_PROVIDER: "fal",
+      AI_DEFAULT_TEXT_PROVIDER: "google",
+      AI_DEFAULT_VIDEO_PROVIDER: "fal",
       ALLOW_DEMO_GENERATION: "false",
       ALLOW_ROLE_OVERRIDE: "false",
       CORS_ALLOWED_ORIGINS: allowedOrigin,
-      DATABASE_BACKUP_URL: "",
-      DATABASE_MIGRATION_URL: "",
-      DATABASE_RESTORE_URL: "",
-      DATABASE_URL: "",
-      ENTERPRISE_STATE_BACKEND: "file",
+      DATABASE_PRODUCT_DATABASE_NAME: "digentra_classroom",
+      DATABASE_URL: databaseUrl,
+      ENTERPRISE_AI_OUTBOX_WEBHOOK_SECRET: "smoke_outbox_secret_12345678901234567890",
+      ENTERPRISE_SESSION_TOKEN_AUDIENCE: "digentra-classroom-api",
+      ENTERPRISE_SESSION_TOKEN_SECRET: "smoke_session_secret_12345678901234567890",
+      ENTERPRISE_SSO_JWKS_JSON: "{\"keys\":[]}",
+      ENTERPRISE_SSO_JWT_AUDIENCE: "digentra-classroom-api",
+      ENTERPRISE_SSO_JWT_ISSUER: "https://idp.smoke.example",
+      ENTERPRISE_SSO_JWT_TENANT_CLAIM: "digentra_tenant_id",
+      ENTERPRISE_EVIDENCE_TENANT_ID: "tenant_northview",
+      ENTERPRISE_RUNTIME_TENANT_ID: "tenant_northview",
+      ENTERPRISE_STATE_BACKEND: "postgres",
+      FAL_KEY: "smoke_fal_key",
+      GEMINI_API_KEY: "smoke_gemini_key",
       NODE_ENV: "production",
-      OPENAI_API_KEY: "smoke_openai_key"
+      OPENAI_API_KEY: "smoke_openai_key",
+      OPENAI_IMAGE_MODEL: "gpt-image-2",
+      REQUIRE_ENTERPRISE_SESSION: "true",
+      REQUIRE_ENTERPRISE_SSO_JWT: "true",
+      REQUIRE_ENTERPRISE_SSO_JWT_TENANT_CLAIM: "true",
+      REQUIRE_POSTGRES_ENTERPRISE_SESSION_AUTH: "true",
+      REQUIRE_SIGNED_ENTERPRISE_SESSION: "true",
+      REQUIRE_TENANT_HEADER: "true"
     },
     label: "enterprise-runtime-config"
   });

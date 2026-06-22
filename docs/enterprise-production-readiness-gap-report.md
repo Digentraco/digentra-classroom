@@ -29,8 +29,9 @@ core reason is that real production authority is not consistently enforced:
   Platform host path, but live provider deployment evidence is still pending.
 - Cloudflare deployment is still dry-run/evidence-oriented, not a proven traffic
   promotion path.
-- Protected release can use file-backed/static evidence instead of live
-  PostgreSQL, current-env, signed-artifact, and promotion evidence.
+- Protected release now requires a production database release evidence job, but
+  current-env, live edge, runtime E2E, and mobile/store evidence still need the
+  same live-provider enforcement.
 - Web/mobile can still accept placeholder API origins or fall back to local/mock
   enterprise state.
 - AI credential governance exists in data/control paths, but provider calls can
@@ -47,7 +48,7 @@ controlled internal testing.
 | P0-02 | Secrets/env | Secret injection is not an enforceable deploy path. Runtime reads `process.env`, scripts do not load `.env` automatically for local source execution, and protected release does not require current-env verification. | `package.json`, `server/config/runtimeConfig.ts`, `scripts/verify/enterprise-production-config-contract.mjs`, `docs/enterprise-deployment.md` | Local-only dotenv or env-file support, plus production secret-manager injection. Protected release must run current-env verification and fail closed on placeholder, empty, weak, or missing secrets. |
 | P0-03 | Backend deploy | Production Node API artifact and selected DigitalOcean App Platform host path now exist, but no real production deployment has been executed from protected provider credentials yet. | `package.json`, `Dockerfile.api`, `.do/app.yaml`, `.github/workflows/enterprise-readiness.yml`, `scripts/verify/enterprise-node-api-artifact-contract.mjs`, `scripts/verify/enterprise-digitalocean-node-api-hosting-contract.mjs`, `docs/enterprise-deployment.md` | Execute the protected `digitalocean-production` workflow against real DigitalOcean/GHCR/database/SSO/AI secrets, scan the pushed digest, capture the DigitalOcean deployment output, and verify Cloudflare live-edge routing to that origin before closing this as live production evidence. |
 | P0-04 | Cloudflare | Cloudflare protected deployment is dry-run/evidence-only and does not promote production traffic. | `.github/workflows/enterprise-readiness.yml`, `scripts/verify/cloudflare-protected-deployment-contract.mjs`, `docs/enterprise-cloudflare-production.md` | Add real Worker upload/promote/deploy flow where applicable, capture actual deployment IDs, and require live edge verification. Treat Cloudflare as the front door unless/until the API is Worker-adapted. |
-| P0-05 | Database release gate | Protected production deploy does not require live PostgreSQL promotion approval, backup, restore, PITR, DB readiness, or migration evidence. | `.github/workflows/enterprise-readiness.yml`, `scripts/verify/enterprise-production-readiness.mjs`, `scripts/deploy/build-cloudflare-protected-deployment-evidence.mjs` | Protected release must depend on `verify:enterprise:postgres`, DB promotion eligibility, restore drill, encrypted backup evidence, PITR/provider evidence, role/grant drift, session authority, and credential isolation. |
+| P0-05 | Database release gate | Protected production deploy now has a `production-database-release-evidence` dependency that runs against secret-manager PostgreSQL URLs, but no live managed-DB production run has been captured yet. | `.github/workflows/enterprise-readiness.yml`, `scripts/verify/enterprise-production-readiness.mjs`, `scripts/verify/enterprise-database-promotion-evidence-contract.mjs`, `scripts/verify/enterprise-security-baseline-contract.mjs` | Execute the protected production workflow with real managed PostgreSQL credentials and retain the live `db:verify:live`, `verify:enterprise:postgres`, encrypted backup, restore drill, operations archive, AI operations archive, promotion evidence, session authority, and credential isolation artifacts before closing this as live production evidence. |
 | P0-06 | Migrations | Destructive tenant cleanup exists in production `up` migrations. | `server/db/migrations/053_prune_outbox_smoke_tenants.sql`, `server/db/migrations/054_force_prune_outbox_smoke_tenants.sql`, `server/db/migrations/001_enterprise_foundation.sql` | Remove this from normal migration flow or gate it with explicit tenant UUID allowlist, max row count, dry-run report, adjacent backup checkpoint, and audited maintenance approval. |
 | P0-07 | Frontend/mobile API config | Production API origin can remain a placeholder and missing/invalid API config can fall back to local/mock enterprise state. | `eas.json`, `.env.production.example`, `src/config/appConfig.ts`, `src/features/enterprise/enterpriseApiSnapshot.ts`, `src/features/enterprise/enterpriseApiAuth.ts` | Production must reject `.example`, localhost, empty, staging leakage, and demo origins. Local/mock state must be fenced out of production. |
 | P0-08 | Frontend/mobile SSO | SSO handoff is required by UI but not provisioned or wired end to end. Callback parsing records account selection but does not complete backend session exchange. | `src/config/appConfig.ts`, `src/components/EnterpriseStatusBanner.tsx`, `src/screens/SsoCallbackScreen.tsx`, `src/features/enterprise/enterpriseSsoCallbackState.ts`, `server/api/enterpriseIdentityAccessRoutes.ts` | Add real per-environment SSO handoff URLs, require them in release gates, and wire callback to backend session exchange before persisting tenant/account selection. |
@@ -113,8 +114,10 @@ has tests and evidence.
    graceful shutdown, readiness drain, SBOM, signed-artifact binding, real image
    scan evidence, immutable GHCR digest, and DigitalOcean App Platform deploy
    contract.
-4. Protected release gate consolidation: PostgreSQL/audit/current-env/signed
-   artifacts/live evidence must be required for production.
+4. Protected release gate consolidation: PostgreSQL DB release evidence is now
+   wired into production deploy dependencies; current-env, live edge, runtime
+   E2E, signed artifact manifests, and mobile/store evidence still need the
+   same live-provider enforcement.
 5. Database safety: protected deploy DB evidence, destructive migration removal
    or hard gate, least-privilege grants, restore/PITR evidence.
 6. AI production path: tenant credential resolution at call site, Gemini text

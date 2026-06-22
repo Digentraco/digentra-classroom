@@ -579,7 +579,7 @@ export interface PostgresReadModelEnvironment extends EnterpriseRuntimeEnvironme
 const TENANT_EXTERNAL_KEY_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9_.:-]{1,127}$/;
 
 export function resolvePostgresReadTenantExternalKey(
-  baseSnapshot: EnterpriseSnapshot,
+  baseSnapshot?: EnterpriseSnapshot,
   env: PostgresReadModelEnvironment = process.env
 ): string {
   const configuredTenantExternalKey = env.ENTERPRISE_RUNTIME_TENANT_ID?.trim();
@@ -590,9 +590,15 @@ export function resolvePostgresReadTenantExternalKey(
     );
   }
 
-  const tenantExternalKey = configuredTenantExternalKey || baseSnapshot.tenant.id;
+  if (!configuredTenantExternalKey && !baseSnapshot) {
+    throw new Error(
+      "ENTERPRISE_RUNTIME_TENANT_ID or an authoritative base snapshot is required for PostgreSQL read models."
+    );
+  }
 
-  if (!TENANT_EXTERNAL_KEY_PATTERN.test(tenantExternalKey)) {
+  const tenantExternalKey = configuredTenantExternalKey || baseSnapshot?.tenant.id;
+
+  if (!tenantExternalKey || !TENANT_EXTERNAL_KEY_PATTERN.test(tenantExternalKey)) {
     throw new Error(
       "ENTERPRISE_RUNTIME_TENANT_ID must be a server-side tenant external key."
     );
@@ -1757,9 +1763,12 @@ export function resolvePostgresRolePermissionsAuthority(
 
 export function resolvePostgresRootUserAuthorityRow<
   Row extends PostgresRootUserAuthorityRow
->(baseSnapshot: EnterpriseSnapshot, userRows: readonly Row[]): Row {
+>(baseSnapshot: EnterpriseSnapshot | undefined, userRows: readonly Row[]): Row {
+  const baseRootUserId = baseSnapshot?.user.id;
   const rootUserRow =
-    userRows.find((row) => row.external_key === baseSnapshot.user.id) ??
+    (baseRootUserId
+      ? userRows.find((row) => row.external_key === baseRootUserId)
+      : undefined) ??
     userRows.find((row) => rolesFrom(row.roles).includes("owner"));
 
   if (!rootUserRow) {
@@ -3008,7 +3017,7 @@ async function readAuditLog(client: PoolClient, tenantId: string): Promise<Audit
 }
 
 export async function getPostgresEnterpriseSnapshot(
-  baseSnapshot: EnterpriseSnapshot
+  baseSnapshot?: EnterpriseSnapshot
 ): Promise<EnterpriseSnapshot> {
   const tenantExternalKey = resolvePostgresReadTenantExternalKey(baseSnapshot);
 
@@ -3178,7 +3187,7 @@ export async function getPostgresEnterpriseSnapshot(
 }
 
 export async function getPostgresEnterpriseAuditLog(
-  baseSnapshot: EnterpriseSnapshot
+  baseSnapshot?: EnterpriseSnapshot
 ): Promise<AuditLogEntry[]> {
   const tenantExternalKey = resolvePostgresReadTenantExternalKey(baseSnapshot);
 
@@ -3192,7 +3201,7 @@ export async function getPostgresEnterpriseAuditLog(
 }
 
 export async function getPostgresGeneratedResourceHistory(
-  baseSnapshot: EnterpriseSnapshot,
+  baseSnapshot?: EnterpriseSnapshot,
   options: PostgresGeneratedResourceHistoryOptions = {}
 ): Promise<GeneratedResource[]> {
   const tenantExternalKey = resolvePostgresReadTenantExternalKey(baseSnapshot);

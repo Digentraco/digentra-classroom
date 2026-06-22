@@ -93,6 +93,20 @@ describe("resolvePostgresReadTenantExternalKey", () => {
     ).toBe("tenant_enterprise_runtime");
   });
 
+  it("uses server-side runtime tenant authority without a base snapshot", () => {
+    expect(
+      resolvePostgresReadTenantExternalKey(undefined, {
+        ENTERPRISE_RUNTIME_TENANT_ID: "tenant_enterprise_runtime"
+      })
+    ).toBe("tenant_enterprise_runtime");
+  });
+
+  it("fails closed without a runtime tenant or base snapshot", () => {
+    expect(() =>
+      resolvePostgresReadTenantExternalKey(undefined, {})
+    ).toThrow("ENTERPRISE_RUNTIME_TENANT_ID or an authoritative base snapshot");
+  });
+
   it("does not trust public frontend tenant identifiers for server-side PostgreSQL reads", () => {
     expect(
       resolvePostgresReadTenantExternalKey(enterpriseSnapshot, {
@@ -129,6 +143,21 @@ describe("resolvePostgresRootUserAuthorityRow", () => {
 
   it("can use a PostgreSQL owner row when the legacy root user key is absent", () => {
     const row = resolvePostgresRootUserAuthorityRow(enterpriseSnapshot, [
+      {
+        external_key: "teacher_without_owner_authority",
+        roles: ["teacher"]
+      },
+      {
+        external_key: "user_postgres_owner",
+        roles: ["owner"]
+      }
+    ]);
+
+    expect(row.external_key).toBe("user_postgres_owner");
+  });
+
+  it("can use a PostgreSQL owner row without a base snapshot", () => {
+    const row = resolvePostgresRootUserAuthorityRow(undefined, [
       {
         external_key: "teacher_without_owner_authority",
         roles: ["teacher"]

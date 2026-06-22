@@ -44,6 +44,11 @@ const staticRuntimeContractEnv = {
   ENTERPRISE_STATE_BACKEND: "file"
 };
 
+const postgresProfileStaticCheckEnv = {
+  ENTERPRISE_STATE_BACKEND: "file",
+  REQUIRE_POSTGRES_ENTERPRISE_SESSION_AUTH: "false"
+};
+
 const baseChecks = [
   {
     command: ["run", "smoke:enterprise"],
@@ -831,11 +836,20 @@ function runCheck(check) {
 
   return new Promise((resolve) => {
     const startedAt = Date.now();
+    const checkEnv =
+      includePostgres &&
+      check.env !== postgresCheckEnv &&
+      check.name !== promotionEvidenceCheck.name
+        ? {
+            ...postgresProfileStaticCheckEnv,
+            ...(check.env ?? {})
+          }
+        : (check.env ?? {});
     const child = spawn(npmCommand, check.command, {
       cwd: rootDir,
       env: {
         ...process.env,
-        ...(check.env ?? {}),
+        ...checkEnv,
         FORCE_COLOR: "0"
       },
       stdio: ["ignore", "pipe", "pipe"]
@@ -863,7 +877,7 @@ function runCheck(check) {
       resolve({
         command: [npmCommand, ...check.command].join(" "),
         durationMs: Date.now() - startedAt,
-        ...(check.env ? { envKeys: Object.keys(check.env).sort() } : {}),
+        ...(Object.keys(checkEnv).length ? { envKeys: Object.keys(checkEnv).sort() } : {}),
         exitCode: code,
         name: check.name,
         parsedResult: extractLastJsonObject(stdout),

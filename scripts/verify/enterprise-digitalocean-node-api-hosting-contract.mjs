@@ -123,6 +123,8 @@ const secretRuntimeEnvKeys = new Set([
 ]);
 const requiredWorkflowFragments = [
   "confirm_digitalocean_production",
+  "production-database-release-evidence:",
+  "- production-database-release-evidence",
   "digitalocean-node-api-production-deployment:",
   "environment: digitalocean-production",
   "packages: write",
@@ -136,6 +138,7 @@ const requiredWorkflowFragments = [
   "GHCR_CREDENTIALS: \"${{ vars.GHCR_READ_USERNAME }}:${{ secrets.GHCR_READ_TOKEN }}\"",
   "API_IMAGE_REF=\"ghcr.io/${{ github.repository }}/api@${{ steps.push-api-image.outputs.digest }}\"",
   "npm run scan:api:image",
+  "npm run verify:enterprise-database-promotion-evidence",
   "npm run verify:enterprise-node-api-artifact",
   "npm run verify:enterprise-digitalocean-node-api-hosting",
   "digitalocean/app_action/deploy@v2",

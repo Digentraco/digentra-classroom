@@ -10,6 +10,10 @@ import {
 import { loadState } from "./enterpriseRepositoryKernel";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
 
+interface PostgresAuthoritativeStateEnvironment {
+  ENTERPRISE_RUNTIME_TENANT_ID?: string;
+}
+
 export interface PostgresAuthoritativeStateAdapter {
   getAuditLog: () => AuditLogEntry[];
   getSnapshot: () => EnterpriseSnapshot;
@@ -41,19 +45,23 @@ export function enterpriseStateFileFromPostgresSnapshot(input: {
 
 export async function loadPostgresAuthoritativeRepositoryState(input: {
   includeAuditLog?: boolean;
+  environment?: PostgresAuthoritativeStateEnvironment;
 } = {}): Promise<EnterpriseStateFile> {
-  const fileState = await loadState();
+  const hasRuntimeTenantAuthority =
+    (input.environment ?? process.env).ENTERPRISE_RUNTIME_TENANT_ID?.trim();
+  const fileState = hasRuntimeTenantAuthority ? undefined : await loadState();
+
   await assertNoEnterprisePostgresMirrorFailures();
-  const snapshot = await getPostgresEnterpriseSnapshot(fileState.snapshot);
+  const snapshot = await getPostgresEnterpriseSnapshot(fileState?.snapshot);
   const auditLog = input.includeAuditLog
-    ? await getPostgresEnterpriseAuditLog(fileState.snapshot)
+    ? await getPostgresEnterpriseAuditLog(fileState?.snapshot)
     : [];
 
   return enterpriseStateFileFromPostgresSnapshot({
     auditLog,
-    schemaVersion: fileState.schemaVersion,
+    schemaVersion: fileState?.schemaVersion,
     snapshot,
-    updatedAt: fileState.updatedAt
+    updatedAt: fileState?.updatedAt
   });
 }
 

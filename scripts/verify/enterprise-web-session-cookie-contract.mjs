@@ -72,6 +72,15 @@ function redactProcessOutput(output) {
     .replace(/sk-[a-z0-9_-]+/gi, "sk-[REDACTED]");
 }
 
+function fileBackedBehaviorEnv() {
+  return {
+    ...process.env,
+    ENTERPRISE_STATE_BACKEND: "file",
+    NODE_ENV: "test",
+    REQUIRE_POSTGRES_ENTERPRISE_SESSION_AUTH: "false"
+  };
+}
+
 function runVitestBehaviorTests(testFiles) {
   const command = process.platform === "win32" ? "npm.cmd" : "npm";
   const args = ["exec", "--", "vitest", "run", ...testFiles, "--reporter=verbose"];
@@ -79,10 +88,7 @@ function runVitestBehaviorTests(testFiles) {
   const result = spawnSync(command, args, {
     cwd: rootDir,
     encoding: "utf8",
-    env: {
-      ...process.env,
-      NODE_ENV: "test"
-    },
+    env: fileBackedBehaviorEnv(),
     maxBuffer: 1024 * 1024 * 8
   });
   const output = redactProcessOutput([result.stdout, result.stderr].filter(Boolean).join("\n"));

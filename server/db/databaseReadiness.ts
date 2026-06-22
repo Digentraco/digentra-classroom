@@ -78,6 +78,43 @@ function asIsoString(value: Date | string | null | undefined): string | null {
   return value instanceof Date ? value.toISOString() : value;
 }
 
+function asStringArray(value: unknown): string[] {
+  if (Array.isArray(value)) {
+    return value.filter((item): item is string => typeof item === "string");
+  }
+
+  if (typeof value !== "string") {
+    return [];
+  }
+
+  const trimmed = value.trim();
+
+  if (!trimmed || trimmed === "{}") {
+    return [];
+  }
+
+  if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      return Array.isArray(parsed)
+        ? parsed.filter((item): item is string => typeof item === "string")
+        : [];
+    } catch {
+      return [];
+    }
+  }
+
+  if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+    return trimmed
+      .slice(1, -1)
+      .split(",")
+      .map((item) => item.trim().replace(/^"|"$/g, ""))
+      .filter(Boolean);
+  }
+
+  return [trimmed];
+}
+
 function settingIsDisabled(value: string): boolean {
   return ["0", "0ms", "0s"].includes(value.trim().toLowerCase());
 }
@@ -152,16 +189,16 @@ export async function buildRuntimeDatabaseReadinessEvidence(
         COUNT(*) FILTER (WHERE force_rls_enabled)::TEXT AS "forceRlsTables",
         COUNT(*) FILTER (WHERE policy_count > 0)::TEXT AS "policyTables",
         COALESCE(
-          ARRAY_AGG(table_name ORDER BY table_name) FILTER (WHERE NOT rls_enabled),
-          ARRAY[]::TEXT[]
+          JSON_AGG(table_name ORDER BY table_name) FILTER (WHERE NOT rls_enabled),
+          '[]'::JSON
         ) AS "missingRlsTables",
         COALESCE(
-          ARRAY_AGG(table_name ORDER BY table_name) FILTER (WHERE NOT force_rls_enabled),
-          ARRAY[]::TEXT[]
+          JSON_AGG(table_name ORDER BY table_name) FILTER (WHERE NOT force_rls_enabled),
+          '[]'::JSON
         ) AS "missingForceRlsTables",
         COALESCE(
-          ARRAY_AGG(table_name ORDER BY table_name) FILTER (WHERE policy_count < 1),
-          ARRAY[]::TEXT[]
+          JSON_AGG(table_name ORDER BY table_name) FILTER (WHERE policy_count < 1),
+          '[]'::JSON
         ) AS "missingPolicyTables"
       FROM table_posture
     `
@@ -181,9 +218,9 @@ export async function buildRuntimeDatabaseReadinessEvidence(
     },
     rls: {
       forceRlsTables: toNumber(rlsRow?.forceRlsTables),
-      missingForceRlsTables: rlsRow?.missingForceRlsTables ?? [],
-      missingPolicyTables: rlsRow?.missingPolicyTables ?? [],
-      missingRlsTables: rlsRow?.missingRlsTables ?? [],
+      missingForceRlsTables: asStringArray(rlsRow?.missingForceRlsTables),
+      missingPolicyTables: asStringArray(rlsRow?.missingPolicyTables),
+      missingRlsTables: asStringArray(rlsRow?.missingRlsTables),
       policyTables: toNumber(rlsRow?.policyTables),
       rlsEnabledTables: toNumber(rlsRow?.rlsEnabledTables),
       tenantScopedTables: toNumber(rlsRow?.tenantScopedTables)

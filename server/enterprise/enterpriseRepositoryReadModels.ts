@@ -88,25 +88,26 @@ export interface GeneratedResourceHistoryOptions {
 async function loadEnterpriseReadModelState(options: {
   includeRuntimeStorageHealth?: boolean;
 } = {}): Promise<{ auditLog: AuditLogEntry[]; snapshot: EnterpriseSnapshot }> {
-  const state = await loadState();
   const usePostgres = shouldUsePostgresEnterpriseState();
 
   if (usePostgres) {
     await assertNoEnterprisePostgresMirrorFailures();
+    const snapshot = await getPostgresEnterpriseSnapshot();
+    const auditLog = await getPostgresEnterpriseAuditLog();
+
+    return {
+      auditLog,
+      snapshot
+    };
   }
 
-  const snapshot = usePostgres
-    ? await getPostgresEnterpriseSnapshot(state.snapshot)
-    : state.snapshot;
-  const auditLog = usePostgres
-    ? await getPostgresEnterpriseAuditLog(state.snapshot)
-    : state.auditLog;
+  const state = await loadState();
 
   return {
-    auditLog,
+    auditLog: state.auditLog,
     snapshot: options.includeRuntimeStorageHealth
-      ? await snapshotWithRuntimeStorageServiceHealth(snapshot, stateFilePath)
-      : snapshot
+      ? await snapshotWithRuntimeStorageServiceHealth(state.snapshot, stateFilePath)
+      : state.snapshot
   };
 }
 
@@ -121,18 +122,16 @@ export async function getEnterpriseIdpDirectoryReadinessSummary(): Promise<Enter
 }
 
 export async function getEnterpriseSnapshot(): Promise<EnterpriseSnapshot> {
-  const state = await loadState();
   const usePostgres = shouldUsePostgresEnterpriseState();
 
   if (usePostgres) {
     await assertNoEnterprisePostgresMirrorFailures();
+    return sanitizeEnterpriseSnapshotSecrets(await getPostgresEnterpriseSnapshot());
   }
 
-  const snapshot = usePostgres
-    ? await getPostgresEnterpriseSnapshot(state.snapshot)
-    : state.snapshot;
+  const state = await loadState();
 
-  return sanitizeEnterpriseSnapshotSecrets(snapshot);
+  return sanitizeEnterpriseSnapshotSecrets(state.snapshot);
 }
 
 export async function getEnterpriseRiskRegister(
@@ -149,13 +148,13 @@ export async function getEnterpriseRiskRegister(
 }
 
 export async function getEnterpriseAuditLog(): Promise<AuditLogEntry[]> {
-  const state = await loadState();
   if (!shouldUsePostgresEnterpriseState()) {
+    const state = await loadState();
     return state.auditLog;
   }
 
   await assertNoEnterprisePostgresMirrorFailures();
-  return getPostgresEnterpriseAuditLog(state.snapshot);
+  return getPostgresEnterpriseAuditLog();
 }
 
 async function maybeMirrorReadAuditToPostgres(): Promise<void> {
@@ -192,14 +191,14 @@ function sortGeneratedResources(resources: GeneratedResource[]): GeneratedResour
 export async function getGeneratedResourceHistory(
   options: GeneratedResourceHistoryOptions = {}
 ): Promise<GeneratedResource[]> {
-  const state = await loadState();
   const limit = generatedResourceHistoryLimit(options.limit);
 
   if (shouldUsePostgresEnterpriseState()) {
     await assertNoEnterprisePostgresMirrorFailures();
-    return getPostgresGeneratedResourceHistory(state.snapshot, { limit });
+    return getPostgresGeneratedResourceHistory(undefined, { limit });
   }
 
+  const state = await loadState();
   const resources = collectLearningResourceMirrorRows(state.snapshot)
     .map((row) => row.resource);
 

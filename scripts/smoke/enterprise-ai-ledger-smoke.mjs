@@ -80,7 +80,7 @@ async function main() {
         costPolicy: {
           billingMode: "demo",
           costCentsPerRun: 0,
-          monthlyBudgetCents: 999999999
+          monthlyBudgetCents: 99999999
         }
       },
       requestPrefix: "ai_ledger_smoke"
@@ -99,7 +99,7 @@ async function main() {
         secretRef: "demo://openai/ledger-smoke",
         allowedModalities: ["text"],
         metadata: {
-          smoke: "enterprise-ai-ledger"
+          ticket: "CHG-20260623-AI-LEDGER"
         }
       },
       requestPrefix: "ai_ledger_smoke"

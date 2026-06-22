@@ -644,6 +644,45 @@ async function main() {
     );
   }
 
+  {
+    const productionDatabaseReleaseIndex =
+      enterpriseReadinessWorkflow?.indexOf("production-database-release-evidence:") ?? -1;
+    const digitalOceanDeployIndex =
+      enterpriseReadinessWorkflow?.indexOf("digitalocean-node-api-production-deployment:") ?? -1;
+    const cloudflareDeployIndex =
+      enterpriseReadinessWorkflow?.indexOf("cloudflare-protected-deployment:") ?? -1;
+
+    pushResult(
+      results,
+      "enterprise-readiness-prod-deploy-needs-database-release-evidence",
+      "Protected production deploy jobs require live production PostgreSQL readiness, backup, restore, archive, and promotion evidence before deploying traffic",
+      Boolean(
+        productionDatabaseReleaseIndex >= 0 &&
+          digitalOceanDeployIndex > productionDatabaseReleaseIndex &&
+          cloudflareDeployIndex > productionDatabaseReleaseIndex &&
+          enterpriseReadinessWorkflow?.includes("environment: database-production") &&
+          enterpriseReadinessWorkflow.includes("secrets.PRODUCTION_DATABASE_URL") &&
+          enterpriseReadinessWorkflow.includes("secrets.PRODUCTION_DATABASE_MIGRATION_URL") &&
+          enterpriseReadinessWorkflow.includes("secrets.PRODUCTION_DATABASE_BACKUP_URL") &&
+          enterpriseReadinessWorkflow.includes("secrets.PRODUCTION_DATABASE_RESTORE_URL") &&
+          enterpriseReadinessWorkflow.includes("secrets.PRODUCTION_DATABASE_ROLE_DRILL_URL") &&
+          enterpriseReadinessWorkflow.includes("secrets.PRODUCTION_DATABASE_BACKUP_ENCRYPTION_KEY") &&
+          enterpriseReadinessWorkflow.includes("Verify live production PostgreSQL readiness") &&
+          enterpriseReadinessWorkflow.includes("Run production PostgreSQL enterprise release gate") &&
+          enterpriseReadinessWorkflow.includes("Create encrypted production PostgreSQL backup evidence") &&
+          enterpriseReadinessWorkflow.includes("Run encrypted production PostgreSQL restore drill evidence") &&
+          enterpriseReadinessWorkflow.includes("Verify production database promotion evidence packet") &&
+          enterpriseReadinessWorkflow.includes("- production-database-release-evidence")
+      ),
+      {
+        cloudflareDeployIndex,
+        digitalOceanDeployIndex,
+        path: enterpriseReadinessWorkflowPath,
+        productionDatabaseReleaseIndex
+      }
+    );
+  }
+
   pushResult(
     results,
     "production-readiness-requires-route-auth",

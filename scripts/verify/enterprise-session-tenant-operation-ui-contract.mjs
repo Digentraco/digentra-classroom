@@ -757,6 +757,15 @@ function redactProcessOutput(output) {
     .replace(/(api[_-]?key|token|secret|password)=([^&\s]+)/giu, "$1=[redacted]");
 }
 
+function fileBackedBehaviorEnv() {
+  return {
+    ...process.env,
+    CI: "true",
+    ENTERPRISE_STATE_BACKEND: "file",
+    REQUIRE_POSTGRES_ENTERPRISE_SESSION_AUTH: "false"
+  };
+}
+
 function runPackageScript(scriptName) {
   const command = process.platform === "win32" ? "npm.cmd" : "npm";
   const args = ["run", scriptName];
@@ -764,10 +773,7 @@ function runPackageScript(scriptName) {
   const result = spawnSync(command, args, {
     cwd: rootDir,
     encoding: "utf8",
-    env: {
-      ...process.env,
-      CI: "true"
-    },
+    env: fileBackedBehaviorEnv(),
     maxBuffer: 1024 * 1024 * 20
   });
   const output = redactProcessOutput([result.stdout, result.stderr].filter(Boolean).join("\n"));

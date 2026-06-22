@@ -141,7 +141,7 @@ async function main() {
         secretRef: providerCredentialSecretRef,
         allowedModalities: ["text"],
         metadata: {
-          smoke: "enterprise-ai-provider-governance"
+          ticket: "CHG-20260623-AI-GOV"
         }
       },
       requestPrefix: "ai_provider_governance_smoke"
@@ -227,7 +227,7 @@ async function main() {
         {
           billingMode: "demo",
           costCentsPerRun: 0,
-          monthlyBudgetCents: 999_999_999
+          monthlyBudgetCents: 99_999_999
         },
         "ai_provider_governance_cleanup"
       ).catch(() => {});

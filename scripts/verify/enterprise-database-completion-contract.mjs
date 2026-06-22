@@ -217,6 +217,7 @@ const requiredFiles = [
   "server/db/migrations/101_integrations_json_secret_boundary.sql",
   "server/db/migrations/102_ai_model_config_json_secret_boundary.sql",
   "server/db/migrations/103_operational_lifecycle_payload_secret_boundary.sql",
+  "server/db/migrations/104_schema_qualify_json_secret_scanner.sql",
   "server/db/foreignKeyIndexCoverage.ts",
   "server/db/foreignKeyIndexCoverage.test.ts",
   "server/db/production-role-bootstrap.sql",
@@ -959,6 +960,7 @@ const sourceContracts = [
           "101_integrations_json_secret_boundary.sql",
           "102_ai_model_config_json_secret_boundary.sql",
           "103_operational_lifecycle_payload_secret_boundary.sql",
+          "104_schema_qualify_json_secret_scanner.sql",
           "identity-access-lifecycle-integrity-contract",
           "roster-classroom-lifecycle-integrity-contract",
           "learning-delivery-lifecycle-integrity-contract",
@@ -9289,6 +9291,15 @@ function redactProcessOutput(output) {
   return output.replace(/postgres(?:ql)?:\/\/[^\s"']+/giu, "postgres://[redacted]");
 }
 
+function fileBackedBehaviorEnv() {
+  return {
+    ...process.env,
+    CI: "true",
+    ENTERPRISE_STATE_BACKEND: "file",
+    REQUIRE_POSTGRES_ENTERPRISE_SESSION_AUTH: "false"
+  };
+}
+
 function runVitestBehaviorTests(testFiles) {
   const command = process.platform === "win32" ? "npm.cmd" : "npm";
   const args = [
@@ -9303,10 +9314,7 @@ function runVitestBehaviorTests(testFiles) {
   const result = spawnSync(command, args, {
     cwd: rootDir,
     encoding: "utf8",
-    env: {
-      ...process.env,
-      CI: "true"
-    },
+    env: fileBackedBehaviorEnv(),
     maxBuffer: 1024 * 1024 * 10
   });
   const output = [result.stdout, result.stderr].filter(Boolean).join("\n");
@@ -9365,10 +9373,7 @@ function runPackageScript(scriptName) {
   const result = spawnSync(command, args, {
     cwd: rootDir,
     encoding: "utf8",
-    env: {
-      ...process.env,
-      CI: "true"
-    },
+    env: fileBackedBehaviorEnv(),
     maxBuffer: 1024 * 1024 * 20
   });
   const output = [result.stdout, result.stderr].filter(Boolean).join("\n");
@@ -10464,7 +10469,7 @@ async function main() {
   }
 
   const migrationFiles = await listMigrationFiles();
-  const expectedLatestMigration = "103_operational_lifecycle_payload_secret_boundary.sql";
+  const expectedLatestMigration = "104_schema_qualify_json_secret_scanner.sql";
   const migrationNumbers = migrationFiles.map((file) => Number(file.slice(0, 3)));
   const missingMigrationNumbers = Array.from(
     { length: Math.max(...migrationNumbers, 0) },

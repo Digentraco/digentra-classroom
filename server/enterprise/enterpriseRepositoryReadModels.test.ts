@@ -139,6 +139,16 @@ describe("enterprise repository read models", () => {
     expect(postgresReadModelMocks.getPostgresEnterpriseAuditLog).toHaveBeenCalledOnce();
   });
 
+  it("loads the enterprise snapshot from PostgreSQL without requiring a JSON state file", async () => {
+    postgresReadModelMocks.getPostgresEnterpriseSnapshot.mockResolvedValue(postgresSnapshot());
+    const { getEnterpriseSnapshot } = await import("./enterpriseRepositoryReadModels");
+
+    const snapshot = await getEnterpriseSnapshot();
+
+    expect(snapshot.tenant.id).toBe("tenant_postgres_authority");
+    expect(postgresReadModelMocks.getPostgresEnterpriseSnapshot).toHaveBeenCalledWith();
+  });
+
   it("builds usage reports from the authoritative Postgres snapshot and audit log", async () => {
     postgresReadModelMocks.getPostgresEnterpriseSnapshot.mockResolvedValue(postgresSnapshot());
     postgresReadModelMocks.getPostgresEnterpriseAuditLog.mockResolvedValue([
@@ -187,7 +197,7 @@ describe("enterprise repository read models", () => {
 
     expect(history).toEqual([resource]);
     expect(postgresReadModelMocks.getPostgresGeneratedResourceHistory).toHaveBeenCalledWith(
-      expect.any(Object),
+      undefined,
       { limit: 100 }
     );
   });

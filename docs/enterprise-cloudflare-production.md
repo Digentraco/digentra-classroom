@@ -118,7 +118,7 @@ reviewed local `work/*.json` manifest.
 The evidence manifest must prove:
 
 - `npx wrangler@latest check --env production` completed before deploy work
-- `npx wrangler@latest versions upload cloudflare/edge-router.ts --env production --dry-run --outdir work/cloudflare-worker-dry-run` completed and produced a hashed dry-run bundle
+- `npx wrangler@latest versions upload cloudflare/edge-router.ts --env production --name "$CLOUDFLARE_WORKER_NAME" --dry-run --outdir work/cloudflare-worker-dry-run` completed and produced a hashed dry-run bundle
 - `npx wrangler@latest deployments status --env production --json` was captured
 - `wrangler deployments status` output was archived as production state evidence
 - the GitHub environment was `cloudflare-production` with required reviewers and

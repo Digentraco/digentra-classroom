@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   buildDatabaseReadinessCheck,
+  buildRuntimeDatabaseReadinessEvidence,
   evaluateRuntimeDatabaseReadinessEvidence,
   type RuntimeDatabaseReadinessEvidence
 } from "./databaseReadiness";
@@ -85,6 +86,56 @@ describe("database readiness", () => {
 
   it("passes runtime evidence when migrations, tenant RLS, and timeout posture are healthy", () => {
     expect(evaluateRuntimeDatabaseReadinessEvidence(healthyEvidence())).toEqual([]);
+  });
+
+  it("normalizes empty PostgreSQL aggregate strings before evaluating tenant RLS gaps", async () => {
+    const client = {
+      query: vi
+        .fn()
+        .mockResolvedValueOnce({
+          rows: [
+            {
+              applicationName: "digentra-classroom-api",
+              databaseName: "digentra_classroom",
+              idleInTransactionSessionTimeout: "60s",
+              lockTimeout: "5s",
+              statementTimeout: "30s",
+              userName: "digentra_app"
+            }
+          ]
+        })
+        .mockResolvedValueOnce({
+          rows: [
+            {
+              appliedCount: "103",
+              dirtyCount: "0",
+              latestAppliedAt: "2026-06-23T00:00:00.000Z"
+            }
+          ]
+        })
+        .mockResolvedValueOnce({
+          rows: [
+            {
+              forceRlsTables: "24",
+              missingForceRlsTables: "{}",
+              missingPolicyTables: "[]",
+              missingRlsTables: [],
+              policyTables: "24",
+              rlsEnabledTables: "24",
+              tenantScopedTables: "24"
+            }
+          ]
+        })
+    };
+
+    const evidence = await buildRuntimeDatabaseReadinessEvidence(client, 103);
+
+    expect(evidence.rls).toMatchObject({
+      missingForceRlsTables: [],
+      missingPolicyTables: [],
+      missingRlsTables: []
+    });
+    expect(evaluateRuntimeDatabaseReadinessEvidence(evidence)).toEqual([]);
   });
 
   it("fails closed when runtime evidence shows migration drift, disabled timeouts, or tenant RLS gaps", () => {

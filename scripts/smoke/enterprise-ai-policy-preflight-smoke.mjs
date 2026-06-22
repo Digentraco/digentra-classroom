@@ -65,7 +65,7 @@ async function upsertDemoModelAndCredential(api) {
       secretRef: "demo://openai/policy-preflight",
       allowedModalities: ["text"],
       metadata: {
-        smoke: "enterprise-ai-policy-preflight"
+        ticket: "CHG-20260623-AI-POLICY"
       }
     },
     requestPrefix: "ai_policy_preflight_smoke"

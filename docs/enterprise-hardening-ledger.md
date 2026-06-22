@@ -283,8 +283,40 @@ context compaction.
 | M187 | Closed | Backend API had no production Node deploy artifact or shutdown drain | `958e40c` adds a compiled API build target (`build:api`), production start target (`start:api`), multi-stage non-root `Dockerfile.api`, secret-safe `.dockerignore`, `tsconfig.server.json`, and `verify:enterprise-node-api-artifact`, which executes the real TypeScript API build and validates the container/start contract. The API entrypoint now exposes `startApiServer()`, marks `/ready` failed during shutdown drain while keeping `/health` live, handles `SIGTERM`/`SIGINT`, closes the HTTP server, drains the PostgreSQL pool, and exits deterministically. Focused lifecycle tests passed 12/12, full unit passed 2276/2276, API artifact verifier passed 8/8, security baseline passed 109/109, database completion passed 969/969, and typecheck/lint/audit/diff-check passed. |
 | M188 | Closed | API deployment artifact could be signed without API-specific SBOM or real image scan evidence | The Node API artifact verifier now writes and validates `work/deployment-artifacts/api_server.sbom.json`, `api_server.image-policy.json`, and `api_server.artifact.json`, while `scan:api:image` runs Trivy/Grype evidence through `work/deployment-artifacts/api_server.vulnerability-scan.json`. The final Docker image upgrades `libcrypto3`/`libssl3`, removes global npm/npx from runtime, and the local Trivy run proved 0 HIGH and 0 CRITICAL findings after first exposing three HIGH issues. Signed artifact manifests now require API server security evidence paths, and local integrity checks open the referenced artifact report, SBOM, image policy, and vulnerability scan before accepting API release evidence. |
 | M189 | Closed | Node API had no selected production hosting target or provider deploy contract | `.do/app.yaml` now selects DigitalOcean App Platform as the Node API host behind the Cloudflare front door and deploys the prebuilt GHCR API image by immutable digest. `verify:enterprise-digitalocean-node-api-hosting` parses the App Platform spec with `yaml`, verifies multi-instance/autoscaling controls, `/ready` and `/health` checks, termination drain, operational alerts, credentialed CORS, deploy-time SECRET env substitution, required production boot keys, no literal committed secrets, and CI wiring that builds, pushes, scans the pushed digest, validates hosting, then calls `digitalocean/app_action/deploy@v2`. Remaining production closure is executing the protected `digitalocean-production` job with real DigitalOcean, GHCR, database, SSO, and AI secrets and capturing live deployment evidence. |
+| M190 | Closed | Protected production deploy could start without the live database release evidence packet | `.github/workflows/enterprise-readiness.yml` now inserts a manual-only `production-database-release-evidence` job before both `digitalocean-node-api-production-deployment` and `cloudflare-protected-deployment`. The job runs from the `database-production` environment with secret-manager PostgreSQL URLs, `DATABASE_SSL=true`, role-drill credentials, PITR/WAL settings, live migration/readiness verification, `verify:enterprise:postgres`, database completion, encrypted backup, encrypted restore drill, database and AI operations archives, and `verify:enterprise-database-promotion-evidence`. The DigitalOcean hosting verifier, database promotion evidence verifier, and security baseline now pin that dependency so protected deploy wiring cannot regress to session/credential checks only. Live production closure still requires executing the workflow against the managed database and preserving the generated evidence artifacts. |
+| M191 | Closed | Recursive PostgreSQL JSON secret scanner could fail during restricted restore sessions | Migration `104_schema_qualify_json_secret_scanner.sql` redefines `public.digentra_jsonb_has_sensitive_key(payload JSONB)` so every recursive call is schema-qualified as `public.digentra_jsonb_has_sensitive_key(...)`. This keeps nested JSON secret-boundary CHECK constraints executable under restricted restore `search_path` settings, and the database completion contract now requires migration 104 as the latest data-plane gate. Local live restore-drill evidence passed with 104 migrations after the fix. |
 
 ## Work Log
+
+- 2026-06-23: Closed the PostgreSQL restore/search-path regression behind the
+  recursive JSON secret scanner. Migration
+  `104_schema_qualify_json_secret_scanner.sql` keeps every recursive
+  `digentra_jsonb_has_sensitive_key` call schema-qualified as
+  `public.digentra_jsonb_has_sensitive_key(...)`, so restore sessions with a
+  restricted `search_path` can still evaluate JSON secret-boundary CHECK
+  constraints. The database completion contract now lists migration 104 as a
+  required file and expects it as the latest migration. Verification so far:
+  `node scripts/dev/run-with-local-postgres-env.mjs -- npm run db:migrate`
+  applied migration 104; `node scripts/dev/run-with-local-postgres-env.mjs --
+  npm run db:restore-drill -- --require-encrypted-backup` passed; `node
+  scripts/dev/run-with-local-postgres-env.mjs -- npm run db:archive-ops-evidence`
+  passed; `node scripts/dev/run-with-local-postgres-env.mjs -- npm run
+  smoke:enterprise-ai-provider-governance` passed; `node
+  scripts/dev/run-with-local-postgres-env.mjs -- npm run smoke:enterprise-ai-ledger`
+  and `smoke:enterprise-ai-policy-preflight` passed; Trivy scanner CLI is
+  installed at `/opt/homebrew/bin/trivy` with version 0.71.2.
+
+- 2026-06-23: Added the protected production database release evidence job to
+  Enterprise Readiness. Manual Cloudflare or DigitalOcean production deploys now
+  require `production-database-release-evidence` before traffic deployment. The
+  job runs against secret-manager PostgreSQL URLs from the `database-production`
+  environment, verifies live migrations/readiness, runs the PostgreSQL release
+  gate and database completion, creates encrypted backup and restore-drill
+  evidence, archives database and AI operations evidence, and verifies the
+  database promotion packet. Contract coverage was added to
+  `verify:enterprise-digitalocean-node-api-hosting`,
+  `verify:enterprise-database-promotion-evidence`, and
+  `verify:enterprise-security-baseline`.
 
 - 2026-06-22: Added the selected Node API production hosting path for
   DigitalOcean App Platform. `.do/app.yaml` uses GHCR `image.digest` instead of

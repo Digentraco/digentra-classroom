@@ -48,6 +48,9 @@ PostgreSQL as the authoritative system of record.
   preserved.
 - Google Gemini, OpenAI, and fal.ai credentials stay server-side. No secret
   belongs in an `EXPO_PUBLIC_` variable or bundled frontend asset.
+- No secret belongs in an edge, Worker, Wrangler, or deployment evidence file;
+  keep database URLs, provider keys, private keys, API tokens, and session
+  material in secret managers only.
 - AI provider credential rotation must go through the secured
   `/api/enterprise/ai/provider-credentials` path with `rotateFromCredentialId`.
   The old credential is disabled in the same transaction and the new credential
@@ -511,7 +514,11 @@ Production deployments must satisfy `.env.production.example`:
   behind the Cloudflare front door. Production deployment uses `.do/app.yaml`
   with a prebuilt GHCR image digest, not a mutable tag or source rebuild, and
   the protected `digitalocean-production` workflow job scans the pushed digest
-  before calling `digitalocean/app_action/deploy@v2`.
+  before calling `digitalocean/app_action/deploy@v2`. Both the DigitalOcean
+  API deploy job and the Cloudflare protected deployment job now depend on
+  `production-database-release-evidence`, which runs from the
+  `database-production` environment against secret-manager PostgreSQL URLs
+  before any production traffic deployment is allowed.
   Production releases must set `REQUIRE_ENTERPRISE_SIGNED_ARTIFACTS=true` and
   `ENTERPRISE_SIGNED_ARTIFACT_EVIDENCE_PATH=work/enterprise-signed-artifacts-evidence.json`
   or another reviewed `work/*.json` evidence manifest covering API, web,
@@ -620,6 +627,14 @@ Production deployments must satisfy `.env.production.example`:
   `DATABASE_OPERATIONS_EVIDENCE_MAX_AGE_MINUTES`, so stale readiness,
   backup/restore, or operations evidence cannot approve a later promotion.
   Generated readiness, completion, and production reports must have every check
+  passed. In the protected production workflow, the dedicated
+  `production-database-release-evidence` job generates that packet with
+  `npm run db:verify:live`, `npm run verify:enterprise:postgres`,
+  `npm run verify:enterprise-database-completion`,
+  `npm run db:backup:encrypted`, the encrypted restore-drill command,
+  `npm run db:archive-ops-evidence`, `npm run db:archive-ai-ops-evidence`, and
+  `npm run verify:enterprise-database-promotion-evidence` before the
+  deployment jobs can run.
   item passed with unique check names plus summary counts present and matching the item list; fixed numeric `summary.passed`
   thresholds are not enough for production approval.
   The production readiness report must also carry `databasePromotionEligibility`:

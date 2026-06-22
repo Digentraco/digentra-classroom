@@ -2778,7 +2778,8 @@ async function checkRosterClassroomLifecycleIntegrityContract(
     "002_identity_roster_extensions.sql",
     "005_operational_records.sql",
     "041_validate_roster_classroom_lifecycle_integrity.sql",
-    "103_operational_lifecycle_payload_secret_boundary.sql"
+    "103_operational_lifecycle_payload_secret_boundary.sql",
+    "104_schema_qualify_json_secret_scanner.sql"
   ];
   const requiredMigrationFragments = [
     "enterprise_classrooms_identity_payload_check",
@@ -2831,6 +2832,7 @@ async function checkRosterClassroomLifecycleIntegrityContract(
     "enterprise_classrooms_identity_payload_check",
     "enterprise_operational_records_roster_lifecycle_payload_check",
     "103_operational_lifecycle_payload_secret_boundary.sql",
+    "104_schema_qualify_json_secret_scanner.sql",
     "roster-classroom-lifecycle-integrity-postgres"
   ];
   const missingMigrationNames = requiredMigrationNames.filter(
@@ -2880,6 +2882,7 @@ async function checkRosterClassroomLifecycleIntegrityContract(
     liveGate: "roster-classroom-lifecycle-integrity-postgres",
     migration: "041_validate_roster_classroom_lifecycle_integrity.sql",
     secretBoundaryMigration: "103_operational_lifecycle_payload_secret_boundary.sql",
+    secretScannerMigration: "104_schema_qualify_json_secret_scanner.sql",
     recordTypes: [
       "roster_import_issue",
       "roster_import_run",
@@ -3068,6 +3071,7 @@ async function checkSessionLifecycleIntegrityContract(
     "020_session_policy_exception_index.sql",
     "039_validate_session_lifecycle_integrity.sql",
     "103_operational_lifecycle_payload_secret_boundary.sql",
+    "104_schema_qualify_json_secret_scanner.sql",
     "058_enterprise_session_token_hash_authority.sql",
     "084_enterprise_sessions_external_key_authority.sql"
   ];
@@ -3148,6 +3152,7 @@ async function checkSessionLifecycleIntegrityContract(
     "enterprise_sessions_status_timestamp_check",
     "enterprise_session_policy_exception_payload_check",
     "103_operational_lifecycle_payload_secret_boundary.sql",
+    "104_schema_qualify_json_secret_scanner.sql",
     "session-lifecycle-integrity-postgres"
   ];
   const missingMigrationNames = requiredMigrationNames.filter(
@@ -3205,6 +3210,7 @@ async function checkSessionLifecycleIntegrityContract(
     liveGate: "session-lifecycle-integrity-postgres",
     migration: "084_enterprise_sessions_external_key_authority.sql",
     secretBoundaryMigration: "103_operational_lifecycle_payload_secret_boundary.sql",
+    secretScannerMigration: "104_schema_qualify_json_secret_scanner.sql",
     tables: [
       "enterprise_sessions",
       "enterprise_operational_records"

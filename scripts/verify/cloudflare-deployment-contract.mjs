@@ -385,7 +385,7 @@ function checkDocsAndAutomation(
     "npm run smoke:cloudflare-edge-preview",
     "npm run verify:cloudflare-protected-deployment",
     "environment: cloudflare-production",
-    "npx wrangler@latest versions upload cloudflare/edge-router.ts --env production --dry-run --outdir work/cloudflare-worker-dry-run",
+    "npx wrangler@latest versions upload cloudflare/edge-router.ts --env production --name \"$CLOUDFLARE_WORKER_NAME\" --dry-run --outdir work/cloudflare-worker-dry-run",
     "DATABASE_MIGRATION_URL",
     "npm run verify:enterprise:postgres"
   ];
