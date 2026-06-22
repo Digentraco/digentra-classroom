@@ -5,7 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { enterpriseSnapshot } from "../../src/features/enterprise/mockEnterpriseData";
 import type {
   AuditLogEntry,
-  EnterpriseSnapshot
+  EnterpriseSnapshot,
+  PolicyDecision
 } from "../../src/features/enterprise/types";
 import type { GeneratedResource } from "../../src/features/resource-generation/types";
 
@@ -189,5 +190,120 @@ describe("enterprise repository read models", () => {
       expect.any(Object),
       { limit: 100 }
     );
+  });
+
+  it("records student assignment read audits through PostgreSQL authority without JSON fallback", async () => {
+    const snapshot = postgresSnapshot();
+    const student = {
+      ...snapshot.students[0],
+      tenantId: snapshot.tenant.id
+    };
+    snapshot.students = [student, ...snapshot.students.slice(1)];
+    const actor = {
+      id: student.id,
+      name: student.name,
+      roles: ["student" as const],
+      tenantId: snapshot.tenant.id
+    };
+    const createAuditLogEntry = vi.fn(
+      (auditActor, action, entityType, entityId, metadata): AuditLogEntry => ({
+        action,
+        actorId: auditActor.id,
+        actorName: auditActor.name,
+        actorRoles: auditActor.roles,
+        createdAt: "2026-06-17T12:00:00.000Z",
+        entityId,
+        entityType,
+        id: `audit_${action}`,
+        metadata,
+        tenantId: auditActor.tenantId
+      })
+    );
+    const policyDecision: PolicyDecision = {
+      action: "student.access",
+      actorId: actor.id,
+      actorName: actor.name,
+      allowed: true,
+      createdAt: "2026-06-17T12:00:00.000Z",
+      effect: "allow",
+      entityId: student.id,
+      entityType: "student",
+      id: "policy_decision_student_assignments_read_pg",
+      reasons: ["Policy check passed."],
+      requiresApproval: false,
+      ruleIds: [],
+      tenantId: snapshot.tenant.id
+    };
+    const applyPolicyDecision = vi.fn(async () => policyDecision);
+    const assertPolicyAllowed = vi.fn();
+    const assertTenantScoped = vi.fn((scopedActor, tenantId?: string) => {
+      if (tenantId) {
+        expect(tenantId).toBe(scopedActor.tenantId);
+      }
+    });
+    const loadState = vi.fn(async () => {
+      throw new Error("JSON loadState should not run for Postgres student assignment reads.");
+    });
+    const updateState = vi.fn(async () => {
+      throw new Error("JSON updateState should not run for Postgres student assignment reads.");
+    });
+    const mirrorEnterpriseGovernanceStateToPostgres = vi.fn(async () => undefined);
+
+    vi.doMock("./enterpriseRepositoryKernel", () => ({
+      applyPolicyDecision,
+      assertPolicyAllowed,
+      assertTenantScoped,
+      createAuditLogEntry,
+      loadState,
+      stateFilePath: path.join(tempDir!, "enterprise-state.json"),
+      updateState
+    }));
+    vi.doMock("./enterprisePostgresGovernanceWrites", () => ({
+      mirrorEnterpriseGovernanceStateToPostgres
+    }));
+
+    try {
+      const { getStudentAssignments } = await import("./enterpriseRepositoryReadModels");
+
+      const assignments = await getStudentAssignments(student.id, actor, snapshot);
+
+      expect(assignments).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            classroomId: student.classroomId,
+            studentVisible: true
+          })
+        ])
+      );
+      expect(postgresReadModelMocks.getPostgresEnterpriseSnapshot).not.toHaveBeenCalled();
+      expect(loadState).not.toHaveBeenCalled();
+      expect(updateState).not.toHaveBeenCalled();
+      expect(applyPolicyDecision).toHaveBeenCalledWith(
+        "student.access",
+        actor,
+        expect.objectContaining({
+          entityId: student.id,
+          entityType: "student"
+        })
+      );
+      expect(mirrorEnterpriseGovernanceStateToPostgres).toHaveBeenCalledTimes(1);
+      const [persistedSnapshot, persistedAuditLog] = mirrorEnterpriseGovernanceStateToPostgres
+        .mock.calls[0] as unknown as [EnterpriseSnapshot, AuditLogEntry[]];
+      expect(persistedSnapshot).toMatchObject({
+        tenant: {
+          id: snapshot.tenant.id
+        }
+      });
+      expect(persistedAuditLog).toEqual([
+        expect.objectContaining({
+          action: "student.assignments.read",
+          entityId: student.id,
+          tenantId: snapshot.tenant.id
+        })
+      ]);
+    } finally {
+      vi.doUnmock("./enterpriseRepositoryKernel");
+      vi.doUnmock("./enterprisePostgresGovernanceWrites");
+    }
   });
 });

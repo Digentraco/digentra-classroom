@@ -13,6 +13,7 @@ const databaseCompletionBehaviorTestFiles = [
   "server/enterprise/enterpriseAiSafetyValidation.test.ts",
   "server/enterprise/enterpriseDataGovernanceValidation.test.ts",
   "server/enterprise/enterprisePostgresReadModels.test.ts",
+  "server/enterprise/enterpriseRepositoryReadModels.test.ts",
   "server/enterprise/enterpriseIdentityAccessValidation.test.ts",
   "server/enterprise/enterpriseIncidentValidation.test.ts",
   "server/enterprise/enterpriseLearningValidation.test.ts",
@@ -5783,6 +5784,25 @@ const sourceContracts = [
           "loadState: postgresState?.loadState ?? loadState",
           "updateState: postgresState?.updateState ?? updateState",
           "mirrorEnterpriseGovernanceStateToPostgres(snapshot, auditLog)"
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/enterprise/enterpriseRepositoryReadModels.test.ts",
+    title: "Student assignment read audit PostgreSQL authority has no JSON fallback coverage",
+    checks: [
+      {
+        name: "student-assignment-read-audit-postgres-authoritative-writer-tests",
+        tokens: [
+          "records student assignment read audits through PostgreSQL authority without JSON fallback",
+          "JSON loadState should not run for Postgres student assignment reads.",
+          "JSON updateState should not run for Postgres student assignment reads.",
+          "expect(postgresReadModelMocks.getPostgresEnterpriseSnapshot).not.toHaveBeenCalled()",
+          "expect(loadState).not.toHaveBeenCalled()",
+          "expect(updateState).not.toHaveBeenCalled()",
+          "expect(mirrorEnterpriseGovernanceStateToPostgres).toHaveBeenCalledTimes(1)",
+          "action: \"student.assignments.read\""
         ]
       }
     ]
