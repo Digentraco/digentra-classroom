@@ -240,9 +240,26 @@ context compaction.
 | M157 | Closed | AI Operations screen-local text masking could miss known provider and supply-chain tokens | `cd8e8d3` moves AI Operations evidence/outbox/policy/job error text masking to `redactEnterpriseUiSensitiveText`, which reuses the shared known credential redactor before the UI-specific bearer/API-key/database URL masking pass. Google/Gemini keys, `FAL_KEY` assignments, GitHub PATs, AWS access-key ids, bearer tokens, and credentialed database URLs are now regression-tested before AI Operations text can render, and `verify:enterprise-database-completion` requires that UI redaction behavior test in its frontend redaction gate. |
 | M158 | Closed | Enterprise route path parameters could reach workflows without centralized boundary validation | `1454eef` makes `routeParam()` fail closed before repository/workflow work when Express path parameters are missing, blank, multi-valued, overlong, slash-bearing, whitespace/control-character-bearing, or outside the bounded enterprise id character set. The route utility regression test proves valid tenant/user-style ids are normalized while unsafe params throw a 400 `AuthorizationError`, and `verify:enterprise-database-completion` now pins both the helper policy tokens and behavior coverage inside the API-boundary gate. |
 | M159 | Closed | Enterprise scalar query parameters could silently accept ambiguous or unsafe values | `5e75492` makes `queryParam()` fail closed before route filters/list queries reach workflows when Express query values are arrays, objects, control-character-bearing, or over the bounded scalar length. Optional missing/blank values remain omitted, valid scalar strings are trimmed, and ambiguous HTTP parameter pollution such as repeated `limit` values now returns a 400 `AuthorizationError` instead of selecting the first value. The route utility regression test and database completion API-boundary source contract pin the behavior. |
+| M160 | Closed | Required enterprise webhook headers could carry ambiguous or unsafe tenant values | `3a718f7` makes `requiredHeader()` fail closed for scoped enterprise webhook headers unless the trimmed value matches the bounded enterprise id/header character set. Missing headers still return the caller-specific 400 message, valid tenant ids remain trimmed, and comma-list duplicates, control-character-bearing values, spaces, slash-bearing tenant values, or overlong headers now return a 400 `AuthorizationError` before webhook workflows can process tenant scope. The route utility regression test and database completion API-boundary source contract pin the behavior. |
 
 ## Work Log
 
+- 2026-06-22: Closed H2 required enterprise header boundary gap. Commit
+  `3a718f7` adds `routeRequiredHeaderPattern` to `requiredHeader()` so scoped
+  webhook tenant headers must be a bounded enterprise id-style scalar before AI
+  webhook workflows can use them for tenant scope. The helper still preserves
+  caller-specific missing-header errors and trims valid values, but now rejects
+  comma-list duplicates, newline/control-character injection, embedded spaces,
+  slash-bearing values, and overlong header values with
+  `Invalid enterprise header value.` Focused coverage proves the unsafe header
+  variants fail closed, while AI webhook route coverage and auth coverage still
+  pass for valid headers. Verification: `enterpriseRouteUtils.test.ts` passed
+  23/23, `enterpriseAiRoutes.test.ts` passed 22/22,
+  `enterpriseRouteAuthCoverage.test.ts` passed 4/4,
+  `enterpriseDatabaseCompletionContract.test.ts` passed 60/60,
+  `verify:enterprise-database-completion` passed in the current state with
+  `ok=true`, 917/917 passed, and 0 failed; `npx tsc --noEmit --pretty false`,
+  `npm run lint`, `npm run audit`, and `git diff --check` passed.
 - 2026-06-22: Closed H2 scalar query-parameter boundary gap. Commit
   `5e75492` makes `queryParam()` accept only optional single string query
   values, trim valid scalars, omit missing/blank optional values, and reject
