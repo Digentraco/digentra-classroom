@@ -1,0 +1,14 @@
+-- migrate:up
+ALTER TABLE enterprise_operational_records
+DROP CONSTRAINT IF EXISTS enterprise_operational_records_payload_secret_boundary_check;
+
+ALTER TABLE enterprise_operational_records
+ADD CONSTRAINT enterprise_operational_records_payload_secret_boundary_check
+CHECK (NOT digentra_jsonb_has_sensitive_key(payload)) NOT VALID;
+
+ALTER TABLE enterprise_operational_records
+VALIDATE CONSTRAINT enterprise_operational_records_payload_secret_boundary_check;
+
+-- migrate:down
+ALTER TABLE enterprise_operational_records
+DROP CONSTRAINT IF EXISTS enterprise_operational_records_payload_secret_boundary_check;

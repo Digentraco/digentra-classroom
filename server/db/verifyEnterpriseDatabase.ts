@@ -1230,7 +1230,8 @@ async function checkOperationalRecordPayloadIntegrityContract(
     "022_operational_record_payload_digest.sql",
     "023_operational_record_payload_digest_index.sql",
     "025_validate_operational_record_payload_digest.sql",
-    "026_enforce_operational_record_payload_digest_not_null.sql"
+    "026_enforce_operational_record_payload_digest_not_null.sql",
+    "094_operational_record_json_secret_boundary.sql"
   ];
   const requiredMigrationFragments = [
     "ADD COLUMN IF NOT EXISTS payload_sha256 TEXT",
@@ -1243,7 +1244,10 @@ async function checkOperationalRecordPayloadIntegrityContract(
     "VALIDATE CONSTRAINT enterprise_operational_records_payload_integrity_version_check",
     "VALIDATE CONSTRAINT enterprise_operational_records_payload_sha256_not_null",
     "ALTER COLUMN payload_sha256 SET NOT NULL",
-    "CREATE INDEX CONCURRENTLY IF NOT EXISTS enterprise_operational_records_payload_sha256_idx"
+    "CREATE INDEX CONCURRENTLY IF NOT EXISTS enterprise_operational_records_payload_sha256_idx",
+    "enterprise_operational_records_payload_secret_boundary_check",
+    "digentra_jsonb_has_sensitive_key(payload)",
+    "VALIDATE CONSTRAINT enterprise_operational_records_payload_secret_boundary_check"
   ];
   const requiredSourceFragments = [
     "operationalRecordPayloadDigest",
@@ -1252,7 +1256,8 @@ async function checkOperationalRecordPayloadIntegrityContract(
     "Missing operational record payload digest",
     "payload_sha256",
     "payload_integrity_version",
-    "canonical-json-sha256-v1"
+    "canonical-json-sha256-v1",
+    "enterpriseJsonForPostgres"
   ];
   const requiredBackfillScriptFragments = [
     "backfillOperationalRecordPayloadDigests",
@@ -1271,7 +1276,9 @@ async function checkOperationalRecordPayloadIntegrityContract(
     "payload_sha256",
     "canonical-json-sha256-v1",
     "enterprise_operational_records_payload_sha256_idx",
+    "enterprise_operational_records_payload_secret_boundary_check",
     "026_enforce_operational_record_payload_digest_not_null.sql",
+    "094_operational_record_json_secret_boundary.sql",
     "operational-record-payload-digest-coverage-postgres",
     "operational-record-payload-not-null-postgres",
     "operational-record-payload-constraints-postgres"
@@ -1320,6 +1327,8 @@ async function checkOperationalRecordPayloadIntegrityContract(
     notNullMigration: "026_enforce_operational_record_payload_digest_not_null.sql",
     noMissingDigestLiveGate: "operational-record-payload-digest-coverage-postgres",
     notNullLiveGate: "operational-record-payload-not-null-postgres",
+    secretBoundaryConstraint: "enterprise_operational_records_payload_secret_boundary_check",
+    secretBoundaryMigration: "094_operational_record_json_secret_boundary.sql",
     rollbackOnlyLiveGate: "operational-record-payload-digest-postgres",
     validatedConstraintLiveGate: "operational-record-payload-constraints-postgres"
   });
@@ -1338,7 +1347,8 @@ async function checkOperationalRecordLifecycleIntegrityContract(
     ]);
   const requiredMigrationNames = [
     "005_operational_records.sql",
-    "052_validate_operational_record_lifecycle_integrity.sql"
+    "052_validate_operational_record_lifecycle_integrity.sql",
+    "094_operational_record_json_secret_boundary.sql"
   ];
   const requiredMigrationFragments = [
     "enterprise_operational_records_identity_payload_shape_check",
@@ -1353,10 +1363,14 @@ async function checkOperationalRecordLifecycleIntegrityContract(
     "completed_at >= started_at",
     "completed_at >= occurred_at",
     "VALIDATE CONSTRAINT enterprise_operational_records_identity_payload_shape_check",
-    "VALIDATE CONSTRAINT enterprise_operational_records_lifecycle_timestamp_check"
+    "VALIDATE CONSTRAINT enterprise_operational_records_lifecycle_timestamp_check",
+    "enterprise_operational_records_payload_secret_boundary_check",
+    "digentra_jsonb_has_sensitive_key(payload)",
+    "VALIDATE CONSTRAINT enterprise_operational_records_payload_secret_boundary_check"
   ];
   const requiredSourceFragments = [
     "const payload = normalizeJsonPayload(input.payload)",
+    "enterpriseJsonForPostgres",
     "statusForRecord(payload)",
     "severityForRecord(payload)",
     "titleForRecord(payload, input.externalKey)",
@@ -1370,8 +1384,10 @@ async function checkOperationalRecordLifecycleIntegrityContract(
   const requiredDocFragments = [
     "enterprise_operational_records_identity_payload_shape_check",
     "enterprise_operational_records_lifecycle_timestamp_check",
+    "enterprise_operational_records_payload_secret_boundary_check",
     "operational-record-lifecycle-integrity-postgres",
-    "052_validate_operational_record_lifecycle_integrity.sql"
+    "052_validate_operational_record_lifecycle_integrity.sql",
+    "094_operational_record_json_secret_boundary.sql"
   ];
   const missingMigrationNames = requiredMigrationNames.filter(
     (name) => !migrationNames.includes(name)
@@ -1404,7 +1420,8 @@ async function checkOperationalRecordLifecycleIntegrityContract(
   return passed("operational-record-lifecycle-integrity-contract", {
     constraints: [
       "enterprise_operational_records_identity_payload_shape_check",
-      "enterprise_operational_records_lifecycle_timestamp_check"
+      "enterprise_operational_records_lifecycle_timestamp_check",
+      "enterprise_operational_records_payload_secret_boundary_check"
     ],
     liveGate: "operational-record-lifecycle-integrity-postgres",
     migration: "052_validate_operational_record_lifecycle_integrity.sql",
@@ -6051,7 +6068,8 @@ async function checkOperationalRecordPayloadNotNullPostgres(): Promise<Readiness
 const operationalRecordPayloadConstraintNames = [
   "enterprise_operational_records_payload_sha256_check",
   "enterprise_operational_records_payload_integrity_version_check",
-  "enterprise_operational_records_payload_sha256_not_null"
+  "enterprise_operational_records_payload_sha256_not_null",
+  "enterprise_operational_records_payload_secret_boundary_check"
 ] as const;
 
 async function checkOperationalRecordPayloadConstraintsPostgres(): Promise<ReadinessCheck> {
@@ -6101,6 +6119,10 @@ async function checkOperationalRecordPayloadConstraintsPostgres(): Promise<Readi
       {
         constraintName: "enterprise_operational_records_payload_integrity_version_check",
         fragment: "payload_integrity_version"
+      },
+      {
+        constraintName: "enterprise_operational_records_payload_secret_boundary_check",
+        fragment: "digentra_jsonb_has_sensitive_key"
       }
     ].filter((requirement) => {
       const row = rowsByName.get(requirement.constraintName);
@@ -6130,7 +6152,8 @@ async function checkOperationalRecordPayloadConstraintsPostgres(): Promise<Readi
 
 const operationalRecordLifecycleIntegrityConstraintNames = [
   "enterprise_operational_records_identity_payload_shape_check",
-  "enterprise_operational_records_lifecycle_timestamp_check"
+  "enterprise_operational_records_lifecycle_timestamp_check",
+  "enterprise_operational_records_payload_secret_boundary_check"
 ] as const;
 
 async function expectOperationalRecordLifecycleInvalidStateBlocked(input: {
@@ -6274,6 +6297,10 @@ async function checkOperationalRecordLifecycleIntegrityPostgres(): Promise<Readi
         {
           constraintName: "enterprise_operational_records_lifecycle_timestamp_check",
           fragment: "completed_at >= started_at"
+        },
+        {
+          constraintName: "enterprise_operational_records_payload_secret_boundary_check",
+          fragment: "digentra_jsonb_has_sensitive_key"
         }
       ].filter((requirement) => {
         const row = rowsByName.get(requirement.constraintName);
@@ -6344,6 +6371,22 @@ async function checkOperationalRecordLifecycleIntegrityPostgres(): Promise<Readi
           client,
           name: "payload_not_object",
           payload: [],
+          tenantId: tenant.id
+        }),
+        await expectOperationalRecordLifecycleInvalidStateBlocked({
+          client,
+          name: "payload_secret_key",
+          payload: {
+            id: "op_secret_boundary",
+            metadata: {
+              apiKey: "must-not-store",
+              clientSecret: "must-not-store",
+              rawClaims: {
+                id_token: "must-not-store"
+              }
+            },
+            status: "ready"
+          },
           tenantId: tenant.id
         }),
         await expectOperationalRecordLifecycleInvalidStateBlocked({

@@ -14,6 +14,7 @@ import type {
 import { loadState } from "./enterpriseRepositoryKernel";
 import { mirrorEnterpriseGovernanceStateToPostgres } from "./enterprisePostgresGovernanceWrites";
 import { withEnterprisePostgresMirrorDivergenceGuard } from "./enterprisePostgresMirrorDivergence";
+import { enterpriseJsonForPostgres } from "./enterprisePersistenceJson";
 import { shouldUsePostgresEnterpriseState } from "./enterpriseRuntimeBackend";
 
 type JsonMap = Record<string, unknown>;
@@ -205,7 +206,10 @@ export function assertOperationalRecordPayloadDigest(row: OperationalRecordRow):
 }
 
 function normalizeJsonPayload(value: unknown): JsonMap {
-  return JSON.parse(JSON.stringify(value ?? {})) as JsonMap;
+  return assertOperationalRecordPayloadObject(
+    enterpriseJsonForPostgres(value),
+    "operational record persistence payload"
+  );
 }
 
 function json(value: unknown): string {

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "fs";
+import type { PoolClient } from "pg";
 import type { EnterpriseSnapshot } from "../../src/features/enterprise/types";
 import { enterpriseSnapshot } from "../../src/features/enterprise/mockEnterpriseData";
 import {
@@ -10,6 +11,7 @@ import {
   countOperationalRecords,
   operationalRecordPayloadDigest,
   operationalRecordPayloadIntegrityVersion,
+  syncEnterpriseOperationalRecordsSnapshotToPostgres,
   type OperationalRecordRow
 } from "./enterprisePostgresOperationalRecords";
 
@@ -23,6 +25,24 @@ function sealedOperationalRecord(row: Omit<OperationalRecordRow, "payload_integr
 
 function cloneSnapshot(): EnterpriseSnapshot {
   return JSON.parse(JSON.stringify(enterpriseSnapshot)) as EnterpriseSnapshot;
+}
+
+function createCapturingOperationalClient() {
+  const queries: { sql: string; values: unknown[] }[] = [];
+  const tenantId = "00000000-0000-4000-8000-000000000001";
+  const client = {
+    query: async (sql: string, values: unknown[] = []) => {
+      queries.push({ sql, values });
+
+      if (sql.includes("FROM enterprise_tenants")) {
+        return { rowCount: 1, rows: [{ id: tenantId }] };
+      }
+
+      return { rowCount: 1, rows: [] };
+    }
+  } as unknown as PoolClient;
+
+  return { client, queries };
 }
 
 describe("enterprise operational PostgreSQL records", () => {
@@ -307,5 +327,37 @@ describe("enterprise operational PostgreSQL records", () => {
     expect(() => buildEnterpriseOperationalSnapshotPatch([mismatchedRow])).toThrow(
       /external key does not match payload stable external key/
     );
+  });
+
+  it("redacts secret-bearing operational payload JSON before PostgreSQL persistence", async () => {
+    const snapshot = cloneSnapshot();
+    snapshot.adminNotifications = [
+      {
+        id: "notification_secret_boundary",
+        status: "unread",
+        title: "Operational Secret Boundary",
+        metadata: {
+          apiKey: "sk-operational-api-secret",
+          clientSecret: "raw-operational-client-secret",
+          rawClaims: {
+            id_token: "raw-operational-id-token"
+          },
+          sessionToken: "raw-operational-session-token",
+          webhookSecret: "raw-operational-webhook-secret"
+        }
+      } as unknown as EnterpriseSnapshot["adminNotifications"][number]
+    ];
+
+    const { client, queries } = createCapturingOperationalClient();
+
+    await syncEnterpriseOperationalRecordsSnapshotToPostgres(snapshot, client);
+
+    const persisted = JSON.stringify(queries);
+    expect(persisted).toContain("Operational Secret Boundary");
+    expect(persisted).not.toContain("sk-operational-api-secret");
+    expect(persisted).not.toContain("raw-operational-client-secret");
+    expect(persisted).not.toContain("raw-operational-id-token");
+    expect(persisted).not.toContain("raw-operational-session-token");
+    expect(persisted).not.toContain("raw-operational-webhook-secret");
   });
 });
