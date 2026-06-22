@@ -234,9 +234,24 @@ context compaction.
 | M151 | Closed | Policy decision ledgers could persist secret-bearing reasons or context JSON if repository sanitizers were bypassed | `fbd703c` now pins governance mirror policy decision persistence through `enterpriseJsonStringForPostgres`, and migration `100_policy_decision_json_secret_boundary.sql` validates `enterprise_policy_decisions_secret_boundary_check` across `reasons` and `context`. Focused coverage proves raw `apiKey`, `id_token`, `sessionToken`, and `clientSecret` are removed before SQL values are built; the live DB verifier blocks `reasons_secret_key` and `context_raw_claims` policy decision rows in rollback-only PostgreSQL inserts. |
 | M152 | Closed | Integration config secret exclusion was top-level only and could allow nested OAuth/client-secret material | `e24f5cd` upgrades `enterprise_integrations_secret_boundary_check` with migration `101_integrations_json_secret_boundary.sql` so `enterprise_integrations.config` is guarded by recursive `digentra_jsonb_has_sensitive_key(config)`. A rollback-only pre-fix PostgreSQL probe showed nested `oauth.clientSecret` was not blocked; focused coverage proves governance mirror integration config strips raw client-secret, refresh-token, and id-token material before SQL values are built, and the live DB verifier blocks `nested_client_secret` plus `nested_raw_claims`. |
 | M153 | Closed | AI model config secret exclusion was top-level only and could allow nested provider runtime/client-secret material | `9f9a76b` upgrades `enterprise_ai_model_configs_secret_boundary_check` with migration `102_ai_model_config_json_secret_boundary.sql` so `capabilities`, `safety_policy`, and `cost_policy` are guarded by recursive `digentra_jsonb_has_sensitive_key(...)` enforcement. A rollback-only pre-fix PostgreSQL probe showed nested provider runtime `clientSecret` was not blocked (`nested_ai_model_secret_insert_blocked=false`); focused coverage proves model policy JSON is sanitized before repository persistence, and the live DB verifier now blocks `nested_capabilities_client_secret`, `nested_safety_raw_claims`, and `nested_cost_access_token`. |
+| M154 | Closed | Session policy exception and roster lifecycle payload checks still carried top-level-only secret predicates | `e6c083e` adds migration `103_operational_lifecycle_payload_secret_boundary.sql`, rebuilding `enterprise_session_policy_exception_payload_check` and `enterprise_operational_records_roster_lifecycle_payload_check` with recursive `digentra_jsonb_has_sensitive_key(payload)` while preserving their lifecycle identity/status evidence rules. The live DB verifier now requires the recursive function in both constraint definitions and blocks `nested_policy_exception_secret` plus `roster_import_nested_secret_payload` inside rollback-only PostgreSQL inserts. |
 
 ## Work Log
 
+- 2026-06-22: Closed operational lifecycle payload top-level secret-boundary
+  residue for session policy exception approvals and roster import/sync records.
+  Commit `e6c083e` adds migration
+  `103_operational_lifecycle_payload_secret_boundary.sql`, rebuilding
+  `enterprise_session_policy_exception_payload_check` and
+  `enterprise_operational_records_roster_lifecycle_payload_check` with recursive
+  `digentra_jsonb_has_sensitive_key(payload)` enforcement while preserving their
+  status, identity, timestamp, and lifecycle evidence requirements. Verification:
+  focused database verifier test passed 1/1; `npm run db:verify` passed; local
+  live PostgreSQL `db:verify:live` passed and blocked
+  `nested_policy_exception_secret` plus `roster_import_nested_secret_payload`;
+  context-mode launched `verify:enterprise-database-completion`, which completed
+  at 915/915 with latest migration 103; `npx tsc --noEmit --pretty false`,
+  `npm run lint`, `npm run audit`, and `git diff --check` passed.
 - 2026-06-22: Closed AI model config nested JSON secret-boundary gap. Commit
   `9f9a76b` adds migration `102_ai_model_config_json_secret_boundary.sql`,
   replacing the old top-level-only `enterprise_ai_model_configs_secret_boundary_check`
