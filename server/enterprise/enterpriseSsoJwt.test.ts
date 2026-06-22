@@ -164,6 +164,19 @@ describe("enterprise SSO JWT verification", () => {
       }).email
     ).toBe("teacher@school.example");
 
+    expect(
+      resolveEnterpriseSsoSessionInputFromJwt({
+        expectedTenantId: "tenant_unit",
+        parsedInput: {
+          claims: {},
+          deviceName: "Managed Browser"
+        },
+        request: request({
+          "x-digentra-sso-jwt": token
+        })
+      }).email
+    ).toBe("teacher@school.example");
+
     expect(() =>
       resolveEnterpriseSsoSessionInputFromJwt({
         expectedTenantId: "tenant_unit",
@@ -174,6 +187,48 @@ describe("enterprise SSO JWT verification", () => {
         request: request()
       })
     ).toThrow("Enterprise SSO JWT proof is required.");
+  });
+
+  it("rejects malformed SSO JWT proofs before header or body fallback", () => {
+    const token = signJwt();
+
+    for (const input of [
+      {
+        parsedInput: {
+          claims: {},
+          deviceName: "Managed Browser",
+          idToken: token
+        },
+        request: request({
+          authorization: `Bearer ${token}\nx-digentra-sso-jwt:raw`
+        })
+      },
+      {
+        parsedInput: {
+          claims: {},
+          deviceName: "Managed Browser",
+          idToken: token
+        },
+        request: request({
+          "x-digentra-sso-jwt": `${token}\nx-digentra-user-id:owner_unit`
+        })
+      },
+      {
+        parsedInput: {
+          claims: {},
+          deviceName: "Managed Browser",
+          idToken: "x".repeat(16_385)
+        },
+        request: request()
+      }
+    ]) {
+      expect(() =>
+        resolveEnterpriseSsoSessionInputFromJwt({
+          expectedTenantId: "tenant_unit",
+          ...input
+        })
+      ).toThrow("Enterprise SSO JWT proof is malformed.");
+    }
   });
 
   it("rejects expired, wrong-audience, and cross-tenant SSO JWTs", () => {

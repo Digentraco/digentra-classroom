@@ -1035,7 +1035,9 @@ const sourceContracts = [
           "shouldRequireEnterpriseSsoJwtProof",
           "resolveEnterpriseSsoSessionInputFromJwt",
           "verifyEnterpriseSsoJwt",
+          "safeJwtProof(request.header(\"x-digentra-sso-jwt\"))",
           "Enterprise SSO JWT proof is required.",
+          "Enterprise SSO JWT proof is malformed.",
           "Enterprise SSO JWT signature is invalid.",
           "Enterprise SSO JWT issuer is invalid.",
           "Enterprise SSO JWT audience is invalid.",
@@ -1057,6 +1059,7 @@ const sourceContracts = [
         tokens: [
           "derives session input from verified JWT claims instead of spoofable body claims",
           "accepts bearer SSO JWT proof and rejects missing strict proof",
+          "rejects malformed SSO JWT proofs before header or body fallback",
           "rejects expired, wrong-audience, and cross-tenant SSO JWTs",
           "rejects unsigned algorithms and invalid signatures",
           "keeps legacy claim body input available outside strict SSO JWT mode"

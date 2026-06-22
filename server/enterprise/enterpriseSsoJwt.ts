@@ -51,8 +51,12 @@ function splitList(value: string | undefined): string[] {
 function safeJwtProof(value: string | undefined): string | undefined {
   const trimmed = value?.trim() ?? "";
 
-  if (!trimmed || trimmed.length > maxJwtLength || /[\r\n]/.test(trimmed)) {
+  if (!trimmed) {
     return undefined;
+  }
+
+  if (trimmed.length > maxJwtLength || /[\r\n]/.test(trimmed)) {
+    throw new AuthorizationError(401, "Enterprise SSO JWT proof is malformed.");
   }
 
   return trimmed;
@@ -61,6 +65,10 @@ function safeJwtProof(value: string | undefined): string | undefined {
 function bearerToken(request: Request): string | undefined {
   const authorization = request.header("authorization")?.trim();
   const match = authorization?.match(/^Bearer\s+(.+)$/i);
+
+  if (authorization && /^Bearer\b/i.test(authorization) && !match) {
+    throw new AuthorizationError(401, "Enterprise SSO JWT proof is malformed.");
+  }
 
   return safeJwtProof(match?.[1]);
 }
