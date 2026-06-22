@@ -735,7 +735,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseAiRoutes.ts",
-          "line": 426
+          "line": 437
         }
       }
     },
@@ -802,7 +802,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseAiRoutes.ts",
-          "line": 466
+          "line": 477
         }
       }
     },
@@ -869,7 +869,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseAiRoutes.ts",
-          "line": 612
+          "line": 623
         }
       },
       "post": {
@@ -944,7 +944,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseAiRoutes.ts",
-          "line": 821
+          "line": 832
         }
       }
     },
@@ -1020,7 +1020,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseAiRoutes.ts",
-          "line": 631
+          "line": 642
         }
       }
     },
@@ -1087,7 +1087,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseAiRoutes.ts",
-          "line": 645
+          "line": 656
         }
       }
     },
@@ -1163,7 +1163,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseAiRoutes.ts",
-          "line": 725
+          "line": 736
         }
       }
     },
@@ -1239,7 +1239,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseAiRoutes.ts",
-          "line": 664
+          "line": 675
         }
       }
     },
@@ -1325,7 +1325,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseAiRoutes.ts",
-          "line": 699
+          "line": 710
         }
       }
     },
@@ -1392,7 +1392,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseAiRoutes.ts",
-          "line": 542
+          "line": 553
         }
       },
       "put": {
@@ -1467,7 +1467,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseAiRoutes.ts",
-          "line": 562
+          "line": 573
         }
       }
     },
@@ -1553,7 +1553,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseAiRoutes.ts",
-          "line": 586
+          "line": 597
         }
       }
     },
@@ -1620,7 +1620,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseAiRoutes.ts",
-          "line": 483
+          "line": 494
         }
       }
     },
@@ -1687,7 +1687,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseAiRoutes.ts",
-          "line": 751
+          "line": 762
         }
       }
     },
@@ -1773,7 +1773,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseAiRoutes.ts",
-          "line": 804
+          "line": 815
         }
       }
     },
@@ -1850,7 +1850,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseAiRoutes.ts",
-          "line": 772
+          "line": 783
         }
       }
     },
@@ -1917,7 +1917,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseAiRoutes.ts",
-          "line": 521
+          "line": 532
         }
       }
     },
@@ -1984,7 +1984,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseAiRoutes.ts",
-          "line": 382
+          "line": 393
         }
       },
       "put": {
@@ -2059,7 +2059,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseAiRoutes.ts",
-          "line": 400
+          "line": 411
         }
       }
     },
@@ -2126,7 +2126,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseAiRoutes.ts",
-          "line": 442
+          "line": 453
         }
       }
     },
@@ -2203,7 +2203,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 0,
           "file": "server/api/enterpriseAiRoutes.ts",
-          "line": 886,
+          "line": 897,
           "serverOnlyReason": "fal.ai provider callback endpoint consumed by external webhook delivery."
         }
       }

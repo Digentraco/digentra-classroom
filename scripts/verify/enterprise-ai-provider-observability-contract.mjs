@@ -109,6 +109,15 @@ const sourceContracts = [
         ]
       },
       {
+        name: "route-model-policy-payload-boundary",
+        tokens: [
+          "aiModelPolicyPayloadSchema",
+          "AI model policy payload",
+          "capabilities: aiModelPolicyPayloadSchema.optional()",
+          "safetyPolicy: aiModelPolicyPayloadSchema.optional()"
+        ]
+      },
+      {
         name: "route-ai-job-payload-boundary",
         tokens: [
           "aiJobPayloadSchema",
@@ -205,6 +214,16 @@ const sourceContracts = [
           "rejects model config cost policies that cannot fit budget storage",
           "req_model_cost_policy_storage",
           "rollbackEnterpriseAiModelConfigPolicy"
+        ]
+      },
+      {
+        name: "model-policy-payload-boundary-route-tests",
+        tokens: [
+          "rejects model config secret and inline binary policy fields before repository mutation",
+          "rejects model policy rollback secret and inline binary fields before repository mutation",
+          "expect(upsertEnterpriseAiModelConfig).not.toHaveBeenCalled()",
+          "expect(rollbackEnterpriseAiModelConfigPolicy).not.toHaveBeenCalled()",
+          "base64Content"
         ]
       },
       {

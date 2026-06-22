@@ -849,6 +849,83 @@ describe("enterprise AI routes", () => {
     expect(upsertEnterpriseAiModelConfig).not.toHaveBeenCalled();
   });
 
+  it("rejects model config secret and inline binary policy fields before repository mutation", async () => {
+    const handler = createRegisteredPutHandler("/api/enterprise/ai/model-configs");
+    const request = createMockRequest({
+      body: {
+        providerKey: "openai",
+        modelId: "gpt-5.4",
+        displayName: "GPT 5.4",
+        modality: "text",
+        status: "approved",
+        capabilities: {
+          nested: {
+            apiKey: "sk-prod-raw-secret"
+          }
+        },
+        safetyPolicy: {
+          evidence: {
+            base64Content: "raw-policy-screenshot"
+          }
+        },
+        costPolicy: {
+          estimatedCostCents: 12
+        }
+      }
+    });
+    const { json, response, status } = createMockResponse(request);
+
+    await handler(request, response);
+
+    expect(status).toHaveBeenCalledWith(400);
+    expect(upsertEnterpriseAiModelConfig).not.toHaveBeenCalled();
+    expect(authMocks.getEnterpriseActorWithPermission).not.toHaveBeenCalled();
+    expect(errorPayloadFrom(json)).toMatchObject({
+      success: false,
+      errorInfo: {
+        code: "validation_error",
+        status: 400
+      }
+    });
+  });
+
+  it("rejects model policy rollback secret and inline binary fields before repository mutation", async () => {
+    const handler = createRegisteredPostHandler("/api/enterprise/ai/model-configs/:id/rollback");
+    const request = createMockRequest({
+      body: {
+        capabilities: {
+          nested: {
+            apiKey: "sk-prod-raw-secret"
+          }
+        },
+        rollbackReason: "Cost anomaly rollback.",
+        safetyPolicy: {
+          evidence: {
+            base64Content: "raw-policy-screenshot"
+          }
+        },
+        status: "sandbox"
+      },
+      params: {
+        id: "model_config_1"
+      }
+    });
+    const { json, response, status } = createMockResponse(request);
+
+    await handler(request, response);
+
+    expect(status).toHaveBeenCalledWith(400);
+    expect(rollbackEnterpriseAiModelConfigPolicy).not.toHaveBeenCalled();
+    expect(authMocks.getEnterpriseActorWithPermission).not.toHaveBeenCalled();
+    expect(errorPayloadFrom(json)).toMatchObject({
+      success: false,
+      errorInfo: {
+        code: "validation_error",
+        status: 400
+      }
+    });
+  });
+
   it("rejects fal webhooks without an explicit tenant header", async () => {
     const handler = createRegisteredPostHandler("/api/enterprise/ai/webhooks/fal");
     const request = createMockRequest({

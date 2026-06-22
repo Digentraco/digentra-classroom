@@ -137,10 +137,11 @@ function validateAiJobPayloadValue(
   value: unknown,
   context: z.RefinementCtx,
   path: (string | number)[],
-  state: AiJobPayloadValidationState
+  state: AiJobPayloadValidationState,
+  payloadLabel = "AI job payload"
 ): void {
   if (path.length > aiJobPayloadMaxDepth) {
-    addAiJobPayloadIssue(context, path, `AI job payload cannot exceed depth ${aiJobPayloadMaxDepth}.`);
+    addAiJobPayloadIssue(context, path, `${payloadLabel} cannot exceed depth ${aiJobPayloadMaxDepth}.`);
     return;
   }
 
@@ -149,7 +150,7 @@ function validateAiJobPayloadValue(
       addAiJobPayloadIssue(
         context,
         path,
-        "AI job payload must reference uploaded media instead of inline base64 data URLs."
+        `${payloadLabel} must reference uploaded media instead of inline base64 data URLs.`
       );
     }
 
@@ -161,7 +162,7 @@ function validateAiJobPayloadValue(
   }
 
   if (state.seen.has(value)) {
-    addAiJobPayloadIssue(context, path, "AI job payload cannot contain circular references.");
+    addAiJobPayloadIssue(context, path, `${payloadLabel} cannot contain circular references.`);
     return;
   }
 
@@ -177,14 +178,14 @@ function validateAiJobPayloadValue(
           addAiJobPayloadIssue(
             context,
             [...path, index],
-            `AI job payload cannot exceed ${aiJobPayloadMaxEntries} entries.`
+            `${payloadLabel} cannot exceed ${aiJobPayloadMaxEntries} entries.`
           );
         }
 
         return;
       }
 
-      validateAiJobPayloadValue(item, context, [...path, index], state);
+      validateAiJobPayloadValue(item, context, [...path, index], state, payloadLabel);
     }
 
     return;
@@ -199,7 +200,7 @@ function validateAiJobPayloadValue(
         addAiJobPayloadIssue(
           context,
           [...path, key],
-          `AI job payload cannot exceed ${aiJobPayloadMaxEntries} entries.`
+          `${payloadLabel} cannot exceed ${aiJobPayloadMaxEntries} entries.`
         );
       }
 
@@ -212,7 +213,7 @@ function validateAiJobPayloadValue(
       addAiJobPayloadIssue(
         context,
         [...path, key],
-        "AI job payload cannot include credential, token, password, signature, or secret fields."
+        `${payloadLabel} cannot include credential, token, password, signature, or secret fields.`
       );
       continue;
     }
@@ -221,12 +222,12 @@ function validateAiJobPayloadValue(
       addAiJobPayloadIssue(
         context,
         [...path, key],
-        "AI job payload must reference managed media assets instead of inline base64 or binary fields."
+        `${payloadLabel} must reference managed media assets instead of inline base64 or binary fields.`
       );
       continue;
     }
 
-    validateAiJobPayloadValue(nestedValue, context, [...path, key], state);
+    validateAiJobPayloadValue(nestedValue, context, [...path, key], state, payloadLabel);
   }
 }
 
@@ -238,6 +239,16 @@ const aiJobPayloadSchema = z
       entryLimitReported: false,
       seen: new WeakSet<object>()
     });
+  });
+
+const aiModelPolicyPayloadSchema = z
+  .record(z.string().trim().min(1).max(120), z.unknown())
+  .superRefine((payload, context) => {
+    validateAiJobPayloadValue(payload, context, [], {
+      entries: 0,
+      entryLimitReported: false,
+      seen: new WeakSet<object>()
+    }, "AI model policy payload");
   });
 
 function isAiModality(value: string | undefined): value is EnterpriseAiJobModality {
@@ -269,15 +280,15 @@ const aiModelConfigSchema = strictAiRouteObject({
   displayName: z.string().trim().min(1).max(240),
   modality: z.enum(aiModalities),
   status: z.enum(["sandbox", "approved", "disabled"]).optional(),
-  capabilities: z.record(z.string().trim().min(1).max(120), z.unknown()).optional(),
-  safetyPolicy: z.record(z.string().trim().min(1).max(120), z.unknown()).optional(),
+  capabilities: aiModelPolicyPayloadSchema.optional(),
+  safetyPolicy: aiModelPolicyPayloadSchema.optional(),
   costPolicy: aiCostPolicySchema.optional()
 });
 
 const aiModelPolicyRollbackSchema = strictAiRouteObject({
   status: z.enum(["sandbox", "approved", "disabled"]).optional(),
-  capabilities: z.record(z.string().trim().min(1).max(120), z.unknown()).optional(),
-  safetyPolicy: z.record(z.string().trim().min(1).max(120), z.unknown()).optional(),
+  capabilities: aiModelPolicyPayloadSchema.optional(),
+  safetyPolicy: aiModelPolicyPayloadSchema.optional(),
   costPolicy: aiCostPolicySchema.optional(),
   rollbackReason: z.string().trim().min(1).max(500),
   rollbackTicket: z.string().trim().min(1).max(160).optional()
