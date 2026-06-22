@@ -34,9 +34,19 @@ const requiredWorkflowTokens = [
   "--predicate-type https://slsa.dev/provenance/v1",
   "--signer-workflow \"github.com/$GITHUB_REPOSITORY/.github/workflows/enterprise-readiness.yml\"",
   "--format=json > work/enterprise-signed-artifacts-report-attestation.json",
+  "sudo apt-get install -y trivy",
+  "npm run verify:enterprise-node-api-artifact",
+  "npm run docker:api:build",
+  "REQUIRE_API_IMAGE_VULNERABILITY_SCAN: \"true\"",
+  "npm run scan:api:image",
   "enterprise-signed-artifact-reports",
   "work/enterprise-signed-artifacts-report.json",
-  "work/enterprise-signed-artifacts-report-attestation.json"
+  "work/enterprise-signed-artifacts-report-attestation.json",
+  "work/enterprise-node-api-artifact-report.json",
+  "work/deployment-artifacts/api_server.artifact.json",
+  "work/deployment-artifacts/api_server.image-policy.json",
+  "work/deployment-artifacts/api_server.sbom.json",
+  "work/deployment-artifacts/api_server.vulnerability-scan.json"
 ];
 const protectedReleaseJobName = "cloudflare-protected-deployment:";
 const protectedReleaseSignedArtifactGateStep =
@@ -47,6 +57,11 @@ const requiredProtectedReleaseWorkflowTokens = [
   protectedReleaseJobName,
   "ENTERPRISE_SIGNED_ARTIFACT_EVIDENCE_PATH: work/enterprise-signed-artifacts-evidence.json",
   "REQUIRE_ENTERPRISE_SIGNED_ARTIFACTS: \"true\"",
+  "sudo apt-get install -y trivy",
+  "npm run verify:enterprise-node-api-artifact",
+  "npm run docker:api:build",
+  "REQUIRE_API_IMAGE_VULNERABILITY_SCAN: \"true\"",
+  "npm run scan:api:image",
   protectedReleaseSignedArtifactGateStep,
   "npm run verify:enterprise-signed-artifacts",
   protectedReleaseGateStep,
@@ -57,6 +72,12 @@ const requiredSourceReports = [
   "work/enterprise-secops-provenance-report.json",
   "work/enterprise-sast-sarif-report.json",
   "work/enterprise-continuity-ledger-report.json"
+];
+const requiredApiServerSecurityEvidencePaths = [
+  "nodeArtifactReportPath",
+  "sbomPath",
+  "imagePolicyPath",
+  "vulnerabilityScanPath"
 ];
 const secretValuePatterns = [
   /\bsk-(?:proj-)?[A-Za-z0-9_-]{24,}\b/u,
@@ -391,6 +412,10 @@ export function validateSignedArtifactProtectedReleaseWorkflow(workflow) {
     protectedJob.indexOf(`- name: ${protectedReleaseSignedArtifactGateStep}`);
   const releaseGateIndex = protectedJob.indexOf(`- name: ${protectedReleaseGateStep}`);
   const evidenceBuildIndex = protectedJob.indexOf(`- name: ${protectedReleaseEvidenceBuildStep}`);
+  const apiArtifactEvidenceIndex =
+    protectedJob.indexOf("- name: Build production Node API artifact evidence");
+  const apiImageScanIndex =
+    protectedJob.indexOf("- name: Scan production Node API Docker image");
   const signedArtifactGateStepBody = stepBody(protectedJob, protectedReleaseSignedArtifactGateStep);
   const missing = requiredProtectedReleaseWorkflowTokens.filter((token) => !protectedJob.includes(token));
   const orderViolations = [];
@@ -409,6 +434,24 @@ export function validateSignedArtifactProtectedReleaseWorkflow(workflow) {
     signedArtifactGateIndex > evidenceBuildIndex
   ) {
     orderViolations.push("signed_artifact_gate_must_run_before_cloudflare_evidence_claim");
+  }
+
+  if (
+    signedArtifactGateIndex < 0 ||
+    apiArtifactEvidenceIndex < 0 ||
+    apiImageScanIndex < 0 ||
+    apiArtifactEvidenceIndex > signedArtifactGateIndex ||
+    apiImageScanIndex > signedArtifactGateIndex
+  ) {
+    orderViolations.push("api_artifact_and_image_scan_must_run_before_signed_artifact_gate");
+  }
+
+  if (
+    apiArtifactEvidenceIndex >= 0 &&
+    apiImageScanIndex >= 0 &&
+    apiImageScanIndex > apiArtifactEvidenceIndex
+  ) {
+    orderViolations.push("api_image_scan_must_run_before_api_artifact_evidence_claim");
   }
 
   if (!signedArtifactGateStepBody?.includes("npm run verify:enterprise-signed-artifacts")) {
@@ -564,6 +607,25 @@ function validateArtifact(artifact, manifest, violations, seen, now) {
 
   if (!isEvidencePath(attestation.verificationResultPath)) {
     violations.push("signed_artifact_attestation_verification_result_path_required");
+  }
+
+  if (artifact.kind === "api_server") {
+    validateApiServerArtifactSecurityEvidence(artifact, violations);
+  }
+}
+
+function validateApiServerArtifactSecurityEvidence(artifact, violations) {
+  const securityEvidence = artifact.securityEvidence;
+
+  if (!isRecord(securityEvidence)) {
+    violations.push("signed_artifact_api_server_security_evidence_required");
+    return;
+  }
+
+  for (const field of requiredApiServerSecurityEvidencePaths) {
+    if (!isEvidencePath(securityEvidence[field])) {
+      violations.push("signed_artifact_api_server_security_evidence_required");
+    }
   }
 }
 
@@ -1127,10 +1189,146 @@ export async function validateSignedArtifactLocalArtifactIntegrity(manifest, opt
     checks.push(check);
   }
 
+  const apiSecurityEvidence = await validateApiServerSecurityEvidenceLocalIntegrity(
+    manifest,
+    rootDirForArtifacts
+  );
+  checks.push(...apiSecurityEvidence.checks);
+  violations.push(...apiSecurityEvidence.violations);
+
   return {
     checks,
     valid: violations.length === 0,
     violations: [...new Set(violations)]
+  };
+}
+
+function validateNodeApiArtifactReportPayload(payload) {
+  return Boolean(
+    isRecord(payload) &&
+      payload.ok === true &&
+      isRecord(payload.artifacts) &&
+      payload.artifacts.apiSbomPath === "work/deployment-artifacts/api_server.sbom.json" &&
+      payload.artifacts.apiImagePolicyPath === "work/deployment-artifacts/api_server.image-policy.json" &&
+      payload.artifacts.apiVulnerabilityScanPath ===
+        "work/deployment-artifacts/api_server.vulnerability-scan.json"
+  );
+}
+
+function validateApiServerSbomPayload(payload) {
+  return Boolean(
+    isRecord(payload) &&
+      payload.schema === "digentra-node-api-sbom-v1" &&
+      payload.artifactKind === "api_server" &&
+      hasSha256(payload.lockfile?.sha256) &&
+      Number.isInteger(payload.productionComponentCount) &&
+      payload.productionComponentCount > 0 &&
+      Array.isArray(payload.missingRequiredRuntimeDependencies) &&
+      payload.missingRequiredRuntimeDependencies.length === 0
+  );
+}
+
+function validateApiServerImagePolicyPayload(payload) {
+  return Boolean(
+    isRecord(payload) &&
+      payload.schema === "digentra-node-api-image-policy-v1" &&
+      payload.ok === true &&
+      payload.dockerfilePath === "Dockerfile.api" &&
+      Array.isArray(payload.violations) &&
+      payload.violations.length === 0
+  );
+}
+
+function validateApiServerVulnerabilityScanPayload(payload) {
+  const scanner = payload?.scanner ?? payload?.summary?.scanner;
+
+  return Boolean(
+    isRecord(payload) &&
+      payload.schema === "digentra-node-api-vulnerability-scan-v1" &&
+      payload.ok === true &&
+      ["trivy", "grype"].includes(scanner) &&
+      payload.summary?.critical === 0 &&
+      payload.summary?.high === 0
+  );
+}
+
+async function validateApiServerSecurityEvidenceLocalIntegrity(manifest, rootDirForArtifacts) {
+  const checks = [];
+  const violations = [];
+  const apiArtifact = Array.isArray(manifest?.artifacts)
+    ? manifest.artifacts.find((artifact) => artifact?.kind === "api_server")
+    : undefined;
+
+  if (!isRecord(apiArtifact?.securityEvidence)) {
+    return {
+      checks,
+      violations
+    };
+  }
+
+  const validators = {
+    imagePolicyPath: {
+      validate: validateApiServerImagePolicyPayload,
+      violation: "signed_artifact_api_server_image_policy_invalid"
+    },
+    nodeArtifactReportPath: {
+      validate: validateNodeApiArtifactReportPayload,
+      violation: "signed_artifact_api_server_artifact_report_invalid"
+    },
+    sbomPath: {
+      validate: validateApiServerSbomPayload,
+      violation: "signed_artifact_api_server_sbom_invalid"
+    },
+    vulnerabilityScanPath: {
+      validate: validateApiServerVulnerabilityScanPayload,
+      violation: "signed_artifact_api_server_vulnerability_scan_invalid"
+    }
+  };
+
+  for (const [field, validator] of Object.entries(validators)) {
+    const evidencePath = apiArtifact.securityEvidence[field];
+    const check = {
+      artifactId: apiArtifact.id,
+      evidencePath,
+      field,
+      status: "failed"
+    };
+
+    if (!isEvidencePath(evidencePath)) {
+      violations.push("signed_artifact_api_server_security_evidence_required");
+      checks.push(check);
+      continue;
+    }
+
+    const resolvedEvidencePath = resolveWorkArtifactPath(rootDirForArtifacts, evidencePath);
+
+    if (!resolvedEvidencePath) {
+      violations.push("signed_artifact_api_server_security_evidence_required");
+      checks.push(check);
+      continue;
+    }
+
+    try {
+      const payload = await readJson(resolvedEvidencePath);
+      check.status = validator.validate(payload) ? "passed" : "failed";
+
+      if (check.status === "failed") {
+        violations.push(validator.violation);
+      }
+    } catch (error) {
+      violations.push(
+        error instanceof SyntaxError
+          ? `${validator.violation}_json`
+          : `${validator.violation}_missing`
+      );
+    }
+
+    checks.push(check);
+  }
+
+  return {
+    checks,
+    violations
   };
 }
 

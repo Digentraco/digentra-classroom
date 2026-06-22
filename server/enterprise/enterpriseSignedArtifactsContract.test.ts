@@ -119,6 +119,17 @@ function validSignedArtifactEvidence() {
         byteSize: 1024 + index,
         id: `artifact_${kind}`,
         kind,
+        ...(kind === "api_server"
+          ? {
+              securityEvidence: {
+                imagePolicyPath: "work/deployment-artifacts/api_server.image-policy.json",
+                nodeArtifactReportPath: "work/enterprise-node-api-artifact-report.json",
+                sbomPath: "work/deployment-artifacts/api_server.sbom.json",
+                vulnerabilityScanPath:
+                  "work/deployment-artifacts/api_server.vulnerability-scan.json"
+              }
+            }
+          : {}),
         sha256: digest
       };
     }),
@@ -210,7 +221,66 @@ async function writeLocalSignedArtifactFixture(
       artifact.attestation.verificationResultPath,
       verificationResultForArtifact(manifest, artifact)
     );
+
+    if (artifact.kind === "api_server") {
+      await writeApiServerSecurityEvidenceFixture(rootDir);
+    }
   }
+}
+
+async function writeApiServerSecurityEvidenceFixture(rootDir: string) {
+  await writeFixtureFile(
+    rootDir,
+    "work/deployment-artifacts/api_server.sbom.json",
+    JSON.stringify({
+      artifactKind: "api_server",
+      lockfile: {
+        path: "package-lock.json",
+        sha256: sha256("a")
+      },
+      missingRequiredRuntimeDependencies: [],
+      productionComponentCount: 42,
+      schema: "digentra-node-api-sbom-v1"
+    }, null, 2)
+  );
+  await writeFixtureFile(
+    rootDir,
+    "work/deployment-artifacts/api_server.image-policy.json",
+    JSON.stringify({
+      dockerfilePath: "Dockerfile.api",
+      ok: true,
+      schema: "digentra-node-api-image-policy-v1",
+      violations: []
+    }, null, 2)
+  );
+  await writeFixtureFile(
+    rootDir,
+    "work/deployment-artifacts/api_server.vulnerability-scan.json",
+    JSON.stringify({
+      ok: true,
+      scanner: "trivy",
+      schema: "digentra-node-api-vulnerability-scan-v1",
+      summary: {
+        critical: 0,
+        high: 0,
+        scanner: "trivy",
+        total: 0
+      }
+    }, null, 2)
+  );
+  await writeFixtureFile(
+    rootDir,
+    "work/enterprise-node-api-artifact-report.json",
+    JSON.stringify({
+      artifacts: {
+        apiImagePolicyPath: "work/deployment-artifacts/api_server.image-policy.json",
+        apiSbomPath: "work/deployment-artifacts/api_server.sbom.json",
+        apiVulnerabilityScanPath:
+          "work/deployment-artifacts/api_server.vulnerability-scan.json"
+      },
+      ok: true
+    }, null, 2)
+  );
 }
 
 describe("enterprise signed deployment artifact contract", () => {
@@ -300,6 +370,55 @@ describe("enterprise signed deployment artifact contract", () => {
     expect(mismatchedVerifierOutput.valid).toBe(false);
     expect(mismatchedVerifierOutput.violations).toContain(
       "signed_artifact_attestation_verification_subject_digest_mismatch"
+    );
+  });
+
+  it("requires API server artifacts to carry SBOM, image policy, scanner, and runtime report evidence", () => {
+    const manifest = validSignedArtifactEvidence();
+    const apiArtifact = manifest.artifacts.find((artifact) => artifact.kind === "api_server");
+
+    delete (apiArtifact?.securityEvidence as Record<string, unknown>).vulnerabilityScanPath;
+
+    const validation = validateSignedArtifactEvidenceManifest(
+      manifest,
+      { now }
+    );
+
+    expect(validation.valid).toBe(false);
+    expect(validation.violations).toContain(
+      "signed_artifact_api_server_security_evidence_required"
+    );
+  });
+
+  it("rejects API server signed artifact evidence when vulnerability scan evidence is absent or skipped", async () => {
+    const rootDir = await mkdtemp(path.join(tmpdir(), "digentra-signed-artifacts-"));
+    tempRoots.push(rootDir);
+    const manifest = validSignedArtifactEvidence();
+    await writeLocalSignedArtifactFixture(rootDir, manifest);
+
+    await writeFixtureFile(
+      rootDir,
+      "work/deployment-artifacts/api_server.vulnerability-scan.json",
+      JSON.stringify({
+        ok: false,
+        scanner: "none",
+        schema: "digentra-node-api-vulnerability-scan-v1",
+        summary: {
+          critical: undefined,
+          high: undefined,
+          scanner: "none"
+        }
+      }, null, 2)
+    );
+
+    const validation = await validateSignedArtifactEvidenceManifestWithLocalIntegrity(
+      manifest,
+      { now, rootDir }
+    );
+
+    expect(validation.valid).toBe(false);
+    expect(validation.violations).toContain(
+      "signed_artifact_api_server_vulnerability_scan_invalid"
     );
   });
 
@@ -719,6 +838,12 @@ permissions:
 jobs:
   signed-artifacts:
     steps:
+      - run: sudo apt-get install -y trivy
+      - run: npm run docker:api:build
+      - env:
+          REQUIRE_API_IMAGE_VULNERABILITY_SCAN: "true"
+        run: npm run scan:api:image
+      - run: npm run verify:enterprise-node-api-artifact
       - run: npm run verify:enterprise-signed-artifacts
       - uses: actions/attest@v4
         with:
@@ -736,6 +861,11 @@ jobs:
           path: |
             work/enterprise-signed-artifacts-report.json
             work/enterprise-signed-artifacts-report-attestation.json
+            work/enterprise-node-api-artifact-report.json
+            work/deployment-artifacts/api_server.artifact.json
+            work/deployment-artifacts/api_server.image-policy.json
+            work/deployment-artifacts/api_server.sbom.json
+            work/deployment-artifacts/api_server.vulnerability-scan.json
 `;
 
     expect(validateSignedArtifactWorkflow(validWorkflow)).toEqual({
@@ -782,6 +912,16 @@ jobs:
       ENTERPRISE_SIGNED_ARTIFACT_EVIDENCE_PATH: work/enterprise-signed-artifacts-evidence.json
       REQUIRE_ENTERPRISE_SIGNED_ARTIFACTS: "true"
     steps:
+      - name: Install Trivy CLI
+        run: sudo apt-get install -y trivy
+      - name: Build production Node API Docker image
+        run: npm run docker:api:build
+      - name: Scan production Node API Docker image
+        env:
+          REQUIRE_API_IMAGE_VULNERABILITY_SCAN: "true"
+        run: npm run scan:api:image
+      - name: Build production Node API artifact evidence
+        run: npm run verify:enterprise-node-api-artifact
       - name: Run enterprise signed artifact gate with production evidence
         run: npm run verify:enterprise-signed-artifacts
       - name: Run enterprise release gate

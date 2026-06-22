@@ -502,6 +502,10 @@ Production deployments must satisfy `.env.production.example`:
   `work/enterprise-signed-artifacts-report.json` and checks the GitHub
   `actions/attest@v4` wiring plus the follow-up `gh attestation verify`
   step that emits `work/enterprise-signed-artifacts-report-attestation.json`.
+  The API server release path also runs `npm run verify:enterprise-node-api-artifact`,
+  `npm run docker:api:build`, and `npm run scan:api:image` so signed evidence
+  includes API SBOM, image policy, runtime artifact manifest, and Trivy/Grype
+  image scan evidence before promotion.
   Production releases must set `REQUIRE_ENTERPRISE_SIGNED_ARTIFACTS=true` and
   `ENTERPRISE_SIGNED_ARTIFACT_EVIDENCE_PATH=work/enterprise-signed-artifacts-evidence.json`
   or another reviewed `work/*.json` evidence manifest covering API, web,

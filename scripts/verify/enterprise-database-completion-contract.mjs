@@ -342,6 +342,7 @@ const requiredFiles = [
   "scripts/verify/enterprise-http-security-headers-contract.mjs",
   "scripts/verify/enterprise-live-response-redaction-contract.mjs",
   "scripts/verify/enterprise-node-api-artifact-contract.mjs",
+  "scripts/verify/scan-node-api-image.mjs",
   "scripts/build/build-api.mjs",
   "scripts/verify/enterprise-signed-artifacts-contract.mjs",
   "Dockerfile.api",
@@ -388,6 +389,7 @@ const sourceContracts = [
           "\"verify:enterprise-database-promotion-evidence\": \"node scripts/verify/enterprise-database-promotion-evidence-contract.mjs\"",
           "\"verify:enterprise-database-credential-isolation-live-evidence\": \"node scripts/verify/enterprise-database-credential-isolation-evidence-contract.mjs\"",
           "\"verify:enterprise-database-credential-isolation-live-evidence:env\": \"node scripts/verify/enterprise-database-credential-isolation-evidence-contract.mjs --current-env\"",
+          "\"scan:api:image\": \"node scripts/verify/scan-node-api-image.mjs\"",
           "\"verify:enterprise-node-api-artifact\": \"node scripts/verify/enterprise-node-api-artifact-contract.mjs\"",
           "\"verify:enterprise-db\": \"npm run db:verify && npm run verify:enterprise-database-completion\"",
           "\"verify:enterprise:postgres\": \"ENTERPRISE_STATE_BACKEND=file npm run test:unit && ENTERPRISE_STATE_BACKEND=file npm run smoke:enterprise && ENTERPRISE_STATE_BACKEND=postgres node scripts/verify/enterprise-production-readiness.mjs --include-postgres\""

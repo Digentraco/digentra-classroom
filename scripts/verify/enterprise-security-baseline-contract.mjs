@@ -80,6 +80,7 @@ const docRequiredTokens = [
   "npm run verify:enterprise-database-promotion-evidence",
   "npm run verify:enterprise-db",
   "npm run verify:enterprise-node-api-artifact",
+  "npm run scan:api:image",
   "npm run verify:enterprise-secops-provenance",
   "npm run verify:enterprise-sast-sarif",
   "npm run verify:enterprise-signed-artifacts",
@@ -245,6 +246,10 @@ const packageRequiredScripts = new Map([
   [
     "docker:api:build",
     "docker build -f Dockerfile.api --target production -t digentra-classroom-api:local ."
+  ],
+  [
+    "scan:api:image",
+    "node scripts/verify/scan-node-api-image.mjs"
   ],
   [
     "verify:enterprise-node-api-artifact",

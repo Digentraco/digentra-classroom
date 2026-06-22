@@ -68,6 +68,7 @@ protocol before selecting the next enterprise slice:
 
 | Commit / slice | Area | Enterprise control added |
 | --- | --- | --- |
+| `pending` | P0 Node API SBOM and image scan evidence | Backend deployment evidence now includes `scan:api:image`, a real Trivy image scan, API-specific SBOM, image policy evidence, and runtime artifact manifest. The production Dockerfile upgrades vulnerable runtime OpenSSL packages and removes global npm/npx from the final image, eliminating the Trivy HIGH findings from `libcrypto3`, `libssl3`, and base-image npm's `picomatch`. Signed artifact evidence now requires the API server artifact to reference the node artifact report, SBOM, image policy, and Trivy/Grype scan evidence before protected release can claim signed deployment readiness. |
 | `958e40c` | P0 production Node API artifact | Backend deployment now has a compiled Node API target instead of relying on `tsx` source execution. The slice adds `build:api`, `start:api`, `docker:api:build`, `Dockerfile.api`, `.dockerignore`, `tsconfig.server.json`, graceful shutdown/readiness drain behavior, and `verify:enterprise-node-api-artifact`, which runs the real API build before approving the artifact. Focused lifecycle tests passed 12/12, full unit passed 2276/2276, API artifact verifier passed 8/8, security baseline passed 109/109, database completion passed 969/969, and typecheck/lint/audit/diff-check passed. |
 | `a6a319a` | P0 production runtime/env authority | Production detection is now centralized in `server/config/productionRuntime.ts` and treats `NODE_ENV=production` as production by itself. API runtime config now fails closed unless production has PostgreSQL state, database URL/product boundary, signed session authority, SSO JWT authority, Gemini text, OpenAI image, Fal media, outbox signing, strict CORS, and no demo/role override. Local `.env` loading is explicit and local-only through `server/config/loadLocalEnv.ts`, preserves host-injected secrets, and is disabled in production/test. DB readiness now fails instead of skipping when production lacks `DATABASE_URL`. Focused env tests passed 29/29, production config passed 78/78, full unit passed 2271/2271, database completion passed 960/960, and typecheck/lint/audit/diff-check passed. |
 | `db845ae` | Enterprise production gap map | The project now has a durable upfront production readiness gap map at `docs/enterprise-production-readiness-gap-report.md`, produced from parallel backend/API/auth/AI, PostgreSQL, web/mobile, Cloudflare/ops/CI, and evidence-quality audits. The report separates P0 launch blockers, P1 high-priority enterprise gaps, P2 hardening, and implementation order so future work can proceed from the same enterprise launch map instead of repeatedly rediscovering blockers. |
@@ -666,6 +667,7 @@ These commands are the current enterprise release gates:
 - `npm run verify:enterprise-database-promotion-evidence`
 - `npm run verify:enterprise-db`
 - `npm run verify:enterprise-node-api-artifact`
+- `npm run scan:api:image`
 - `npm run verify:enterprise-secops-provenance`
 - `npm run verify:enterprise-sast-sarif`
 - `npm run verify:enterprise-signed-artifacts`

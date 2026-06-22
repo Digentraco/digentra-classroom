@@ -13,6 +13,7 @@
     "build:api": "npm run typecheck && node scripts/build/build-api.mjs",
     "start:api": "node dist/server/api/generate-resource.js",
     "docker:api:build": "docker build -f Dockerfile.api --target production -t digentra-classroom-api:local .",
+    "scan:api:image": "node scripts/verify/scan-node-api-image.mjs",
     "local:api:status": "node scripts/dev/local-api-control.mjs status",
     "local:api:start": "node scripts/dev/local-api-control.mjs start",
     "local:api:stop": "node scripts/dev/local-api-control.mjs stop",

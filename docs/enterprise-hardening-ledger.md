@@ -281,8 +281,21 @@ context compaction.
 | M185 | Closed | Production readiness gaps were being rediscovered domain by domain instead of tracked from one enterprise launch map | `docs/enterprise-production-readiness-gap-report.md` records the upfront production readiness gap map across backend/API/auth/AI, PostgreSQL/migrations/RLS/backup, web/mobile, Cloudflare/CI/secrets/observability, and evidence quality. The report separates P0 launch blockers, P1 high-priority enterprise gaps, P2 hardening work, and the implementation order so later work can proceed without re-auditing the same domains after context compaction. |
 | M186 | Closed | Production runtime and local env loading were not enforced from one fail-closed authority | `a6a319a` adds `server/config/productionRuntime.ts` so `NODE_ENV=production`, `APP_ENV=production`, `CLOUDFLARE_ENV=production`, `DEPLOYMENT_TARGET=cloudflare-production`, and Cloudflare+Node production all share the same production classifier. Runtime config now requires PostgreSQL state, database URL/product boundary, signed session authority, SSO JWT authority, Gemini text, OpenAI image, Fal media, outbox signing, CORS, and no demo/role override in production, while `server/config/loadLocalEnv.ts` loads `.env` only for local developer commands, preserves host-injected values, and refuses production/test auto-loading. DB readiness now fails instead of skipping when production is active without `DATABASE_URL`. Focused env tests passed 29/29, production config passed 78/78, full unit passed 2271/2271, database completion passed 960/960, and typecheck/lint/audit/diff-check passed. |
 | M187 | Closed | Backend API had no production Node deploy artifact or shutdown drain | `958e40c` adds a compiled API build target (`build:api`), production start target (`start:api`), multi-stage non-root `Dockerfile.api`, secret-safe `.dockerignore`, `tsconfig.server.json`, and `verify:enterprise-node-api-artifact`, which executes the real TypeScript API build and validates the container/start contract. The API entrypoint now exposes `startApiServer()`, marks `/ready` failed during shutdown drain while keeping `/health` live, handles `SIGTERM`/`SIGINT`, closes the HTTP server, drains the PostgreSQL pool, and exits deterministically. Focused lifecycle tests passed 12/12, full unit passed 2276/2276, API artifact verifier passed 8/8, security baseline passed 109/109, database completion passed 969/969, and typecheck/lint/audit/diff-check passed. |
+| M188 | Closed | API deployment artifact could be signed without API-specific SBOM or real image scan evidence | The Node API artifact verifier now writes and validates `work/deployment-artifacts/api_server.sbom.json`, `api_server.image-policy.json`, and `api_server.artifact.json`, while `scan:api:image` runs Trivy/Grype evidence through `work/deployment-artifacts/api_server.vulnerability-scan.json`. The final Docker image upgrades `libcrypto3`/`libssl3`, removes global npm/npx from runtime, and the local Trivy run proved 0 HIGH and 0 CRITICAL findings after first exposing three HIGH issues. Signed artifact manifests now require API server security evidence paths, and local integrity checks open the referenced artifact report, SBOM, image policy, and vulnerability scan before accepting API release evidence. |
 
 ## Work Log
+
+- 2026-06-22: Closed the API SBOM/image-scan evidence gap in the P0 backend
+  deploy slice. `scan:api:image` now produces Trivy/Grype vulnerability-scan
+  evidence for `digentra-classroom-api:local`; `verify:enterprise-node-api-artifact`
+  writes API-specific SBOM, image policy, and runtime artifact manifests with
+  SHA-256 digests. The production Dockerfile now builds from the real repo
+  context under `.dockerignore`, upgrades runtime `libcrypto3`/`libssl3`, removes
+  global npm/npx from the final image, and keeps the non-root healthchecked Node
+  runtime. The first Trivy run failed with three HIGH findings; after image
+  hardening the required scan passed with 0 HIGH and 0 CRITICAL findings. Signed
+  artifact evidence now fails unless the `api_server` artifact references the
+  API artifact report, SBOM, image policy, and vulnerability scan evidence.
 
 - 2026-06-22: Closed the P0 production Node API artifact slice. The backend no
   longer depends on `tsx` source execution as its only start path: `build:api`

@@ -109,7 +109,7 @@ has tests and evidence.
 2. Local `.env` loading for developer commands plus production secret-manager
    injection contract.
 3. Production Node API artifact: build, Dockerfile, start, graceful shutdown,
-   readiness drain, image evidence.
+   readiness drain, SBOM, signed-artifact binding, and real image scan evidence.
 4. Protected release gate consolidation: PostgreSQL/audit/current-env/signed
    artifacts/live evidence must be required for production.
 5. Database safety: protected deploy DB evidence, destructive migration removal

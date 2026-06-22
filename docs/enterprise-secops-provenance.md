@@ -116,9 +116,17 @@ manifest. The referenced attestation bundle must also exist and be non-empty.
 For OCI artifact URIs, the digest embedded in the URI must match the manifest
 artifact digest.
 
+The `api_server` artifact has an additional security-evidence contract. Its
+manifest entry must reference the production node artifact report, API SBOM,
+image policy evidence, and Trivy/Grype vulnerability scan evidence under
+`work/`. Local integrity validation opens those files and rejects API release
+evidence unless the SBOM is lockfile-derived, the image policy is green, and the
+image scan reports zero high and zero critical findings.
+
 The enterprise readiness workflow has a least-privilege signed-artifacts job
-with `contents: read`, `id-token: write`, and `attestations: write`; it runs the
-verifier, signs `work/enterprise-signed-artifacts-report.json` through
+with `contents: read`, `id-token: write`, and `attestations: write`; it runs API
+artifact evidence, builds the production Docker image, scans it with Trivy, runs
+the verifier, signs `work/enterprise-signed-artifacts-report.json` through
 `actions/attest@v4`, then verifies the resulting GitHub/Sigstore attestation via
 `gh attestation verify` bound to the repository, GitHub OIDC issuer, and SLSA
 provenance predicate. The job preserves both
@@ -132,7 +140,8 @@ or unverifiable deployment artifacts.
 The protected `cloudflare-production` release path sets
 `REQUIRE_ENTERPRISE_SIGNED_ARTIFACTS=true` and
 `ENTERPRISE_SIGNED_ARTIFACT_EVIDENCE_PATH=work/enterprise-signed-artifacts-evidence.json`,
-then runs `npm run verify:enterprise-signed-artifacts` before the broader
+then runs the API artifact verifier, Docker image build, required image scan,
+and `npm run verify:enterprise-signed-artifacts` before the broader
 release gate or Cloudflare deployment evidence builder can claim a signed
 artifact. If the manifest is absent, stale, unsigned, missing a required
 artifact kind, or contains secret-like material, the protected release job stops

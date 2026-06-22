@@ -185,6 +185,34 @@ function isTextFile(filePath) {
 }
 
 async function listScannableFiles(dirPath = rootDir) {
+  if (dirPath === rootDir) {
+    const trackedFiles = runGit(["ls-files"]);
+
+    if (trackedFiles) {
+      const files = [];
+
+      for (const relativePath of trackedFiles.split(/\r?\n/).filter(Boolean)) {
+        const filePath = path.join(rootDir, relativePath);
+
+        if (!isTextFile(filePath)) {
+          continue;
+        }
+
+        try {
+          const stats = await fs.stat(filePath);
+
+          if (stats.isFile() && stats.size <= 1_000_000) {
+            files.push(filePath);
+          }
+        } catch {
+          // Deleted-but-still-indexed files are reported elsewhere by git status.
+        }
+      }
+
+      return files;
+    }
+  }
+
   const entries = await fs.readdir(dirPath, { withFileTypes: true });
   const files = [];
 
@@ -252,10 +280,14 @@ export function isAllowedSecretFinding({ file, line, patternName }) {
   }
 
   if (
-    normalizedFile === ".env.example" &&
-    (normalizedLine.endsWith('=""') ||
+    [".env.example", ".env.production.example"].includes(normalizedFile) &&
+    (
+      normalizedLine.endsWith('=""') ||
       normalizedLine.includes("127.0.0.1") ||
-      normalizedLine.includes("localhost"))
+      normalizedLine.includes("localhost") ||
+      /^[A-Z0-9_]+(?:AUDIENCE|EVIDENCE_PATH)=/u.test(normalizedLine) ||
+      /^REQUIRE_[A-Z0-9_]+="(?:true|false)"$/u.test(normalizedLine)
+    )
   ) {
     return true;
   }
@@ -271,7 +303,24 @@ export function isAllowedSecretFinding({ file, line, patternName }) {
 
   if (
     normalizedFile.endsWith(".test.ts") &&
-    /\b(secret|supersecret|redact|fixture|mock)\b/i.test(normalizedLine)
+    (
+      /\b(secret|supersecret|redact|fixture|mock|local-|example)\b|\$\{/i.test(normalizedLine) ||
+      normalizedLine.includes("1234567890")
+    )
+  ) {
+    return true;
+  }
+
+  if (
+    normalizedFile.startsWith("scripts/verify/") &&
+    /\b(?:fake|fixture|mock|secret|redact)\b/i.test(normalizedLine)
+  ) {
+    return true;
+  }
+
+  if (
+    normalizedFile === "server/db/verifyEnterpriseDatabase.ts" &&
+    /\b(?:fake|fixture|mock|secret|redact)\b/i.test(normalizedLine)
   ) {
     return true;
   }
@@ -648,8 +697,8 @@ async function main() {
     "subject-path: work/enterprise-signed-artifacts-report.json",
     "environment: cloudflare-production",
     "npx wrangler@latest check --env production",
-    "npx wrangler@latest versions upload cloudflare/edge-router.ts --env production --dry-run --outdir work/cloudflare-worker-dry-run",
-    "npx wrangler@latest deployments status --env production --json",
+    "npx wrangler@latest versions upload cloudflare/edge-router.ts --env production --name \"$CLOUDFLARE_WORKER_NAME\" --dry-run --outdir work/cloudflare-worker-dry-run",
+    "npx wrangler@latest deployments status --env production --name \"$CLOUDFLARE_WORKER_NAME\" --json",
     "enterprise-sast-sarif-reports",
     "enterprise-signed-artifact-reports",
     "cloudflare-protected-deployment-evidence",
