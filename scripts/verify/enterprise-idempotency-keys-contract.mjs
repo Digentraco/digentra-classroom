@@ -7,6 +7,7 @@ const reportPath = path.join(rootDir, "work", "enterprise-idempotency-keys-repor
 
 const idempotencyKeyBehaviorTestFiles = [
   "server/enterprise/enterpriseApiIdempotency.test.ts",
+  "server/enterprise/enterpriseApiIdempotencyPersistence.test.ts",
   "server/api/enterpriseAiRoutes.test.ts",
   "server/enterprise/enterpriseRosterImport.test.ts",
   "src/features/enterprise/enterpriseLocalRosterImport.test.ts",
@@ -64,6 +65,21 @@ const sourceContracts = [
     ]
   },
   {
+    file: "server/db/migrations/099_event_replay_json_secret_boundary.sql",
+    title: "API idempotency replay responses reject secret-bearing JSON",
+    checks: [
+      {
+        name: "api-idempotency-response-secret-boundary-constraint",
+        tokens: [
+          "enterprise_api_idempotency_keys_response_secret_boundary_check",
+          "digentra_jsonb_has_sensitive_key(response_body)",
+          "VALIDATE CONSTRAINT enterprise_api_idempotency_keys_response_secret_boundary_check",
+          "DROP CONSTRAINT IF EXISTS enterprise_api_idempotency_keys_response_secret_boundary_check"
+        ]
+      }
+    ]
+  },
+  {
     file: "server/db/verifyEnterpriseDatabase.ts",
     title: "Database readiness proves API idempotency request hash constraints live",
     checks: [
@@ -73,7 +89,9 @@ const sourceContracts = [
           "api-idempotency-request-hash-contract",
           "api-idempotency-request-hash-postgres",
           "enterprise_api_idempotency_keys_request_hash_check",
+          "enterprise_api_idempotency_keys_response_secret_boundary_check",
           "not-a-sha256-digest",
+          "verify-idempotency-response-secret",
           "23514"
         ]
       }
@@ -111,9 +129,24 @@ const sourceContracts = [
           "status = 'completed'",
           "AND tenant_id = $4",
           "response_body = $3::jsonb",
+          "enterpriseJsonStringForPostgres(input.responseBody)",
           "failEnterpriseIdempotencyKey",
           "status = 'failed'",
           "AND tenant_id = $3"
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/enterprise/enterpriseApiIdempotencyPersistence.test.ts",
+    title: "API idempotency replay response JSON is redacted at persistence",
+    checks: [
+      {
+        name: "api-idempotency-response-secret-boundary-test",
+        tokens: [
+          "redacts secret-bearing replay response bodies at the repository boundary",
+          "sk-idempotency-response-secret",
+          "expect(persisted).not.toContain(unsafe)"
         ]
       }
     ]

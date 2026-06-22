@@ -270,6 +270,9 @@ describe("enterprise database readiness verifier", () => {
             hashAlgorithm: "sha256",
             liveGate: "api-idempotency-request-hash-postgres",
             migration: "027_validate_api_idempotency_request_hash.sql",
+            secretBoundaryConstraint:
+              "enterprise_api_idempotency_keys_response_secret_boundary_check",
+            secretBoundaryMigration: "099_event_replay_json_secret_boundary.sql",
             table: "enterprise_api_idempotency_keys"
           }),
           name: "api-idempotency-request-hash-contract",
@@ -281,10 +284,12 @@ describe("enterprise database readiness verifier", () => {
               "enterprise_outbox_events_attempts_nonnegative",
               "enterprise_outbox_events_state_timestamps_check",
               "enterprise_outbox_events_processing_attempted_check",
-              "enterprise_outbox_events_sent_error_clear_check"
+              "enterprise_outbox_events_sent_error_clear_check",
+              "enterprise_outbox_events_payload_secret_boundary_check"
             ]),
             liveGate: "outbox-dispatch-state-postgres",
             migration: "028_validate_outbox_dispatch_state_machine.sql",
+            secretBoundaryMigration: "099_event_replay_json_secret_boundary.sql",
             table: "enterprise_outbox_events"
           }),
           name: "outbox-dispatch-state-contract",

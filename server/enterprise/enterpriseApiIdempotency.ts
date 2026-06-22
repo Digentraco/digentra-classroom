@@ -4,6 +4,7 @@ import type { PoolClient } from "pg";
 import { legacyIdToUuid } from "../db/legacyIds";
 import { getPostgresPool, withPostgresTransaction } from "../db/pool";
 import { EnterpriseRepositoryError } from "./enterpriseErrors";
+import { enterpriseJsonStringForPostgres } from "./enterprisePersistenceJson";
 
 type IdempotencyRecordStatus = "processing" | "completed" | "failed";
 
@@ -321,7 +322,12 @@ export async function completeEnterpriseIdempotencyKey(
         WHERE id = $1
           AND tenant_id = $4
       `,
-      [input.recordId, input.responseStatus, JSON.stringify(input.responseBody), tenant.id]
+      [
+        input.recordId,
+        input.responseStatus,
+        enterpriseJsonStringForPostgres(input.responseBody),
+        tenant.id
+      ]
     );
   }, getPostgresPool());
 }

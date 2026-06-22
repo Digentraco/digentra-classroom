@@ -1,0 +1,27 @@
+-- migrate:up
+ALTER TABLE enterprise_outbox_events
+DROP CONSTRAINT IF EXISTS enterprise_outbox_events_payload_secret_boundary_check;
+
+ALTER TABLE enterprise_outbox_events
+ADD CONSTRAINT enterprise_outbox_events_payload_secret_boundary_check
+CHECK (NOT digentra_jsonb_has_sensitive_key(payload)) NOT VALID;
+
+ALTER TABLE enterprise_api_idempotency_keys
+DROP CONSTRAINT IF EXISTS enterprise_api_idempotency_keys_response_secret_boundary_check;
+
+ALTER TABLE enterprise_api_idempotency_keys
+ADD CONSTRAINT enterprise_api_idempotency_keys_response_secret_boundary_check
+CHECK (response_body IS NULL OR NOT digentra_jsonb_has_sensitive_key(response_body)) NOT VALID;
+
+ALTER TABLE enterprise_outbox_events
+VALIDATE CONSTRAINT enterprise_outbox_events_payload_secret_boundary_check;
+
+ALTER TABLE enterprise_api_idempotency_keys
+VALIDATE CONSTRAINT enterprise_api_idempotency_keys_response_secret_boundary_check;
+
+-- migrate:down
+ALTER TABLE enterprise_api_idempotency_keys
+DROP CONSTRAINT IF EXISTS enterprise_api_idempotency_keys_response_secret_boundary_check;
+
+ALTER TABLE enterprise_outbox_events
+DROP CONSTRAINT IF EXISTS enterprise_outbox_events_payload_secret_boundary_check;

@@ -1379,7 +1379,7 @@ async function upsertMediaAssets(input: {
   return assets;
 }
 
-async function enqueueOutboxEvent(input: {
+export async function enqueueEnterpriseAiOutboxEvent(input: {
   aggregateId?: string;
   aggregateType: string;
   client: PoolClient;
@@ -1403,7 +1403,7 @@ async function enqueueOutboxEvent(input: {
       input.aggregateType,
       input.aggregateId ?? null,
       input.eventType,
-      input.payload,
+      enterpriseJsonStringForPostgres(input.payload),
       input.tenantExternalKey
     ]
   );
@@ -2345,7 +2345,7 @@ export async function quarantineAiMediaAsset(
       tenantId: tenant.id
     });
 
-    await enqueueOutboxEvent({
+    await enqueueEnterpriseAiOutboxEvent({
       aggregateId: asset.id,
       aggregateType: "media_asset",
       client,
@@ -2408,7 +2408,7 @@ export async function deleteAiMediaAsset(
       tenantId: tenant.id
     });
 
-    await enqueueOutboxEvent({
+    await enqueueEnterpriseAiOutboxEvent({
       aggregateId: asset.id,
       aggregateType: "media_asset",
       client,
@@ -2770,7 +2770,7 @@ export async function processFalAiWebhook(
         })
       : [];
     const outboxEvents: EnterpriseOutboxEvent[] = [
-      await enqueueOutboxEvent({
+      await enqueueEnterpriseAiOutboxEvent({
         aggregateId: job.id,
         aggregateType: "ai_generation_job",
         client,
@@ -2788,7 +2788,7 @@ export async function processFalAiWebhook(
     ];
 
     for (const asset of mediaAssets) {
-      outboxEvents.push(await enqueueOutboxEvent({
+      outboxEvents.push(await enqueueEnterpriseAiOutboxEvent({
         aggregateId: asset.id,
         aggregateType: "media_asset",
         client,

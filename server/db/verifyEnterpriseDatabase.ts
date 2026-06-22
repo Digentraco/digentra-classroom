@@ -2047,22 +2047,28 @@ async function checkApiIdempotencyRequestHashContract(
   ]);
   const requiredMigrationNames = [
     "014_enterprise_api_idempotency_keys.sql",
-    "027_validate_api_idempotency_request_hash.sql"
+    "027_validate_api_idempotency_request_hash.sql",
+    "099_event_replay_json_secret_boundary.sql"
   ];
   const requiredMigrationFragments = [
     "request_hash TEXT NOT NULL",
     "enterprise_api_idempotency_keys_request_hash_check",
     "CHECK (request_hash ~ '^[a-f0-9]{64}$') NOT VALID",
-    "VALIDATE CONSTRAINT enterprise_api_idempotency_keys_request_hash_check"
+    "VALIDATE CONSTRAINT enterprise_api_idempotency_keys_request_hash_check",
+    "enterprise_api_idempotency_keys_response_secret_boundary_check",
+    "digentra_jsonb_has_sensitive_key(response_body)",
+    "VALIDATE CONSTRAINT enterprise_api_idempotency_keys_response_secret_boundary_check"
   ];
   const requiredSourceFragments = [
     "enterpriseIdempotencyRequestHash",
     "createHash(\"sha256\")",
     ".digest(\"hex\")",
-    "Idempotency key conflicts with a different request payload."
+    "Idempotency key conflicts with a different request payload.",
+    "enterpriseJsonStringForPostgres(input.responseBody)"
   ];
   const requiredDocFragments = [
     "enterprise_api_idempotency_keys_request_hash_check",
+    "enterprise_api_idempotency_keys_response_secret_boundary_check",
     "api-idempotency-request-hash-postgres",
     "request_hash"
   ];
@@ -2099,6 +2105,8 @@ async function checkApiIdempotencyRequestHashContract(
     hashAlgorithm: "sha256",
     liveGate: "api-idempotency-request-hash-postgres",
     migration: "027_validate_api_idempotency_request_hash.sql",
+    secretBoundaryConstraint: "enterprise_api_idempotency_keys_response_secret_boundary_check",
+    secretBoundaryMigration: "099_event_replay_json_secret_boundary.sql",
     table: "enterprise_api_idempotency_keys"
   });
 }
@@ -2117,7 +2125,8 @@ async function checkOutboxDispatchStateContract(
     ]);
   const requiredMigrationNames = [
     "006_outbox_dispatch_audit.sql",
-    "028_validate_outbox_dispatch_state_machine.sql"
+    "028_validate_outbox_dispatch_state_machine.sql",
+    "099_event_replay_json_secret_boundary.sql"
   ];
   const requiredMigrationFragments = [
     "enterprise_outbox_events_attempts_nonnegative",
@@ -2131,9 +2140,14 @@ async function checkOutboxDispatchStateContract(
     "last_attempted_at IS NOT NULL",
     "enterprise_outbox_events_sent_error_clear_check",
     "last_error IS NULL",
-    "VALIDATE CONSTRAINT enterprise_outbox_events_state_timestamps_check"
+    "VALIDATE CONSTRAINT enterprise_outbox_events_state_timestamps_check",
+    "enterprise_outbox_events_payload_secret_boundary_check",
+    "digentra_jsonb_has_sensitive_key(payload)",
+    "VALIDATE CONSTRAINT enterprise_outbox_events_payload_secret_boundary_check"
   ];
   const requiredRepositoryFragments = [
+    "enqueueEnterpriseAiOutboxEvent",
+    "enterpriseJsonStringForPostgres(input.payload)",
     "claimAiOutboxEvents",
     "FOR UPDATE SKIP LOCKED",
     "SET status = 'processing'",
@@ -2154,6 +2168,7 @@ async function checkOutboxDispatchStateContract(
   ];
   const requiredDocFragments = [
     "enterprise_outbox_events_state_timestamps_check",
+    "enterprise_outbox_events_payload_secret_boundary_check",
     "outbox-dispatch-state-postgres",
     "enterprise_outbox_events_attempts_nonnegative"
   ];
@@ -2195,10 +2210,12 @@ async function checkOutboxDispatchStateContract(
       "enterprise_outbox_events_attempts_nonnegative",
       "enterprise_outbox_events_state_timestamps_check",
       "enterprise_outbox_events_processing_attempted_check",
-      "enterprise_outbox_events_sent_error_clear_check"
+      "enterprise_outbox_events_sent_error_clear_check",
+      "enterprise_outbox_events_payload_secret_boundary_check"
     ],
     liveGate: "outbox-dispatch-state-postgres",
     migration: "028_validate_outbox_dispatch_state_machine.sql",
+    secretBoundaryMigration: "099_event_replay_json_secret_boundary.sql",
     table: "enterprise_outbox_events"
   });
 }
@@ -6495,11 +6512,71 @@ async function checkOperationalRecordLifecycleIntegrityPostgres(): Promise<Readi
   });
 }
 
+async function expectApiIdempotencyInvalidRowBlocked(input: {
+  client: PoolClient;
+  name: string;
+  requestHash: string;
+  responseBody?: Record<string, unknown>;
+  responseStatus?: number | null;
+  status: "completed" | "failed" | "processing";
+  tenantId: string;
+}): Promise<{ blocked: boolean; error?: string; name: string }> {
+  const savepoint = `api_idempotency_invalid_${input.name}`;
+  await input.client.query(`SAVEPOINT ${savepoint}`);
+
+  try {
+    await input.client.query(
+      `
+        INSERT INTO enterprise_api_idempotency_keys (
+          id, tenant_id, actor_user_id, operation_key, idempotency_key,
+          request_hash, request_method, request_path, status, locked_until,
+          response_status, response_body
+        )
+        VALUES (
+          $1, $2, NULL, $3, $4, $5, 'POST', '/enterprise/ai/jobs',
+          $6, now() + interval '30 seconds', $7, $8::JSONB
+        )
+      `,
+      [
+        randomUuid(),
+        input.tenantId,
+        `verify-api-idempotency-${input.name}`,
+        `verify_${input.name}_${Date.now()}_${randomUUID().slice(0, 8)}`,
+        input.requestHash,
+        input.status,
+        input.responseStatus ?? null,
+        input.responseBody ? JSON.stringify(input.responseBody) : null
+      ]
+    );
+    await input.client.query(`ROLLBACK TO SAVEPOINT ${savepoint}`);
+
+    return { blocked: false, name: input.name };
+  } catch (error) {
+    const postgresErrorCode =
+      typeof error === "object" && error !== null && "code" in error
+        ? (error as { code?: string }).code
+        : undefined;
+    await input.client.query(`ROLLBACK TO SAVEPOINT ${savepoint}`);
+
+    return {
+      blocked: postgresErrorCode === "23514",
+      error: error instanceof Error ? error.message : String(error),
+      name: input.name
+    };
+  } finally {
+    await input.client.query(`RELEASE SAVEPOINT ${savepoint}`).catch(() => undefined);
+  }
+}
+
 async function checkApiIdempotencyRequestHashPostgres(): Promise<ReadinessCheck> {
   return withPostgresClient(async (client) => {
     await client.query("BEGIN");
 
     try {
+      const constraintNames = [
+        "enterprise_api_idempotency_keys_request_hash_check",
+        "enterprise_api_idempotency_keys_response_secret_boundary_check"
+      ];
       const constraintResult = await client.query<{
         constraint_name: string;
         constraint_type: string;
@@ -6517,22 +6594,53 @@ async function checkApiIdempotencyRequestHashPostgres(): Promise<ReadinessCheck>
           JOIN pg_namespace nsp ON nsp.oid = rel.relnamespace
           WHERE nsp.nspname = 'public'
             AND rel.relname = 'enterprise_api_idempotency_keys'
-            AND con.conname = 'enterprise_api_idempotency_keys_request_hash_check'
-          LIMIT 1
-        `
+            AND con.conname = ANY($1::TEXT[])
+          ORDER BY con.conname
+        `,
+        [constraintNames]
       );
-      const constraint = constraintResult.rows[0];
+      const rowsByName = new Map(
+        constraintResult.rows.map((row) => [row.constraint_name, row])
+      );
+      const requestHashConstraint = rowsByName.get(
+        "enterprise_api_idempotency_keys_request_hash_check"
+      );
+      const secretBoundaryConstraint = rowsByName.get(
+        "enterprise_api_idempotency_keys_response_secret_boundary_check"
+      );
+      const missingConstraints = constraintNames.filter((name) => !rowsByName.has(name));
+      const unvalidatedConstraints = constraintResult.rows
+        .filter((row) => row.constraint_type !== "c" || !row.validated)
+        .map((row) => ({
+          constraintName: row.constraint_name,
+          constraintType: row.constraint_type,
+          validated: row.validated
+        }));
+      const missingDefinitionFragments = [
+        {
+          constraintName: "enterprise_api_idempotency_keys_request_hash_check",
+          constraint: requestHashConstraint,
+          fragment: "^[a-f0-9]{64}$"
+        },
+        {
+          constraintName: "enterprise_api_idempotency_keys_response_secret_boundary_check",
+          constraint: secretBoundaryConstraint,
+          fragment: "digentra_jsonb_has_sensitive_key"
+        }
+      ].filter((requirement) => !requirement.constraint?.definition.includes(requirement.fragment));
 
       if (
-        !constraint ||
-        constraint.constraint_type !== "c" ||
-        !constraint.validated ||
-        !constraint.definition.includes("request_hash") ||
-        !constraint.definition.includes("^[a-f0-9]{64}$")
+        missingConstraints.length ||
+        unvalidatedConstraints.length ||
+        missingDefinitionFragments.length
       ) {
         return failed("api-idempotency-request-hash-postgres", {
-          constraint: constraint ?? null,
-          expectedConstraint: "enterprise_api_idempotency_keys_request_hash_check"
+          missingConstraints,
+          missingDefinitionFragments: missingDefinitionFragments.map((requirement) => ({
+            constraintName: requirement.constraintName,
+            fragment: requirement.fragment
+          })),
+          unvalidatedConstraints
         });
       }
 
@@ -6544,49 +6652,33 @@ async function checkApiIdempotencyRequestHashPostgres(): Promise<ReadinessCheck>
         });
       }
 
-      let invalidHashBlocked = false;
-      let invalidHashError: string | undefined;
+      const invalidHashCase = await expectApiIdempotencyInvalidRowBlocked({
+        client,
+        name: "request_hash",
+        requestHash: "not-a-sha256-digest",
+        status: "processing",
+        tenantId: tenant.id
+      });
+      const responseSecretCase = await expectApiIdempotencyInvalidRowBlocked({
+        client,
+        name: "response_secret",
+        requestHash: "0".repeat(64),
+        responseBody: { apiKey: "verify-idempotency-response-secret" },
+        responseStatus: 202,
+        status: "completed",
+        tenantId: tenant.id
+      });
 
-      try {
-        await client.query(
-          `
-            INSERT INTO enterprise_api_idempotency_keys (
-              id, tenant_id, actor_user_id, operation_key, idempotency_key,
-              request_hash, request_method, request_path, status, locked_until
-            )
-            VALUES (
-              $1, $2, NULL, $3, $4, $5, 'POST', '/enterprise/ai/jobs',
-              'processing', now() + interval '30 seconds'
-            )
-          `,
-          [
-            randomUuid(),
-            tenant.id,
-            "verify-api-idempotency-request-hash",
-            `verify_${Date.now()}_${randomUUID().slice(0, 8)}`,
-            "not-a-sha256-digest"
-          ]
-        );
-      } catch (error) {
-        const postgresErrorCode =
-          typeof error === "object" && error !== null && "code" in error
-            ? (error as { code?: string }).code
-            : undefined;
-        invalidHashBlocked = postgresErrorCode === "23514";
-        invalidHashError = error instanceof Error ? error.message : String(error);
-      }
-
-      if (!invalidHashBlocked) {
+      if (!invalidHashCase.blocked || !responseSecretCase.blocked) {
         return failed("api-idempotency-request-hash-postgres", {
-          invalidHashBlocked,
-          invalidHashError
+          invalidCases: [invalidHashCase, responseSecretCase]
         });
       }
 
       return passed("api-idempotency-request-hash-postgres", {
         convalidated: true,
-        constraint: "enterprise_api_idempotency_keys_request_hash_check",
-        invalidHashBlocked,
+        constraints: constraintNames,
+        invalidCasesBlocked: [invalidHashCase.name, responseSecretCase.name],
         table: "enterprise_api_idempotency_keys",
         tenantExternalKey: tenant.external_key
       });
@@ -6604,7 +6696,8 @@ const outboxDispatchStateConstraintNames = [
   "enterprise_outbox_events_attempts_nonnegative",
   "enterprise_outbox_events_state_timestamps_check",
   "enterprise_outbox_events_processing_attempted_check",
-  "enterprise_outbox_events_sent_error_clear_check"
+  "enterprise_outbox_events_sent_error_clear_check",
+  "enterprise_outbox_events_payload_secret_boundary_check"
 ] as const;
 
 async function expectOutboxInvalidStateBlocked(input: {
@@ -6613,6 +6706,7 @@ async function expectOutboxInvalidStateBlocked(input: {
   lastAttemptedAt: string | null;
   lastError: string | null;
   name: string;
+  payload?: Record<string, unknown>;
   processedAt: string | null;
   status: "failed" | "pending" | "processing" | "sent";
   tenantId: string;
@@ -6630,7 +6724,7 @@ async function expectOutboxInvalidStateBlocked(input: {
         )
         VALUES (
           $1, $2, 'verification', NULL, 'verify.outbox.invalid_state',
-          '{}'::JSONB, $3, $4, now(), now(), $5::TIMESTAMPTZ,
+          $8::JSONB, $3, $4, now(), now(), $5::TIMESTAMPTZ,
           $6::TIMESTAMPTZ, $7
         )
       `,
@@ -6641,7 +6735,8 @@ async function expectOutboxInvalidStateBlocked(input: {
         input.attempts,
         input.processedAt,
         input.lastAttemptedAt,
-        input.lastError
+        input.lastError,
+        JSON.stringify(input.payload ?? {})
       ]
     );
     await input.client.query(`ROLLBACK TO SAVEPOINT ${savepoint}`);
@@ -6718,6 +6813,10 @@ async function checkOutboxDispatchStatePostgres(): Promise<ReadinessCheck> {
         {
           constraintName: "enterprise_outbox_events_sent_error_clear_check",
           fragment: "last_error IS NULL"
+        },
+        {
+          constraintName: "enterprise_outbox_events_payload_secret_boundary_check",
+          fragment: "digentra_jsonb_has_sensitive_key"
         }
       ].filter((requirement) => {
         const row = rowsByName.get(requirement.constraintName);
@@ -6778,6 +6877,17 @@ async function checkOutboxDispatchStatePostgres(): Promise<ReadinessCheck> {
           name: "sent_with_last_error",
           processedAt: now,
           status: "sent"
+        },
+        {
+          attempts: 0,
+          lastAttemptedAt: null,
+          lastError: null,
+          name: "payload_secret_key",
+          payload: {
+            apiKey: "verify-outbox-payload-secret"
+          },
+          processedAt: null,
+          status: "pending"
         }
       ];
       const invalidCases: Awaited<ReturnType<typeof expectOutboxInvalidStateBlocked>>[] = [];

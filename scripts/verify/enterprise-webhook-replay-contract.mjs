@@ -5,6 +5,7 @@ import path from "node:path";
 const rootDir = process.cwd();
 const reportPath = path.join(rootDir, "work", "enterprise-webhook-replay-report.json");
 const webhookReplayBehaviorTestFiles = [
+  "server/ai/aiOutboxEventRepository.test.ts",
   "server/ai/aiWebhookEventRepository.test.ts",
   "server/api/enterpriseAiRoutes.test.ts",
   "server/enterprise/enterpriseIdpDirectoryEvents.test.ts",
@@ -47,6 +48,43 @@ const sourceContracts = [
           "enterpriseJsonStringForPostgres(input.headers)",
           "enterpriseJsonStringForPostgres(input.payload)",
           "providerWebhook: safeWebhookPayload"
+        ]
+      },
+      {
+        name: "ai-outbox-event-json-repository-secret-boundary",
+        tokens: [
+          "enqueueEnterpriseAiOutboxEvent",
+          "INSERT INTO enterprise_outbox_events",
+          "enterpriseJsonStringForPostgres(input.payload)"
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/ai/aiOutboxEventRepository.test.ts",
+    title: "AI outbox event JSON is redacted at the repository persistence boundary",
+    checks: [
+      {
+        name: "ai-outbox-event-json-repository-boundary-test",
+        tokens: [
+          "redacts secret-bearing outbox payload JSON at the repository boundary",
+          "sk-outbox-payload-secret",
+          "expect(persisted).not.toContain(unsafe)"
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/db/migrations/099_event_replay_json_secret_boundary.sql",
+    title: "AI outbox event payloads reject secret-bearing JSON",
+    checks: [
+      {
+        name: "ai-outbox-payload-secret-boundary-constraint",
+        tokens: [
+          "enterprise_outbox_events_payload_secret_boundary_check",
+          "digentra_jsonb_has_sensitive_key(payload)",
+          "VALIDATE CONSTRAINT enterprise_outbox_events_payload_secret_boundary_check",
+          "DROP CONSTRAINT IF EXISTS enterprise_outbox_events_payload_secret_boundary_check"
         ]
       }
     ]
