@@ -53,10 +53,12 @@ const sourceContracts = [
         name: "repository-provider-budget-accounting-guards",
         tokens: [
           "MAX_AI_PROVIDER_COST_CENTS",
+          "AI_PROVIDER_COST_CENTS_SCALE",
           "MAX_AI_PROVIDER_LATENCY_MS",
           "sanitizeAiProviderCostCentsForPersistence",
           "sanitizeAiProviderLatencyMsForPersistence",
           "value <= MAX_AI_PROVIDER_COST_CENTS",
+          "value.toFixed(AI_PROVIDER_COST_CENTS_SCALE)",
           "Number.isInteger(value)",
           "value <= MAX_AI_PROVIDER_LATENCY_MS",
           "actualCostCents = sanitizeAiProviderCostCentsForPersistence",
@@ -152,6 +154,8 @@ const sourceContracts = [
         name: "repository-budget-accounting-guard-unit-test",
         tokens: [
           "rejects negative or non-finite provider cost and latency before DB persistence",
+          "sanitizeAiProviderCostCentsForPersistence(12.1234)",
+          "sanitizeAiProviderCostCentsForPersistence(12.12345)",
           "sanitizeAiProviderCostCentsForPersistence(100_000_000)",
           "sanitizeAiProviderCostCentsForPersistence(Number.MAX_SAFE_INTEGER)",
           "sanitizeAiProviderLatencyMsForPersistence(12.5)",

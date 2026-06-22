@@ -246,6 +246,8 @@ describe("AI provider repository raw metadata redaction", () => {
 describe("AI provider repository budget accounting guards", () => {
   it("rejects negative or non-finite provider cost and latency before DB persistence", () => {
     expect(sanitizeAiProviderCostCentsForPersistence(12.5)).toBe(12.5);
+    expect(sanitizeAiProviderCostCentsForPersistence(12.1234)).toBe(12.1234);
+    expect(sanitizeAiProviderCostCentsForPersistence(12.12345)).toBeUndefined();
     expect(sanitizeAiProviderCostCentsForPersistence(99_999_999.9999)).toBe(99_999_999.9999);
     expect(sanitizeAiProviderCostCentsForPersistence(0)).toBe(0);
     expect(sanitizeAiProviderCostCentsForPersistence(100_000_000)).toBeUndefined();

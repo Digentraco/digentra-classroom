@@ -43,6 +43,7 @@ import { buildEnterpriseAiProviderObservabilityReport } from "./aiProviderObserv
 type JsonMap = Record<string, unknown>;
 
 const MAX_AI_PROVIDER_COST_CENTS = 99_999_999.9999;
+const AI_PROVIDER_COST_CENTS_SCALE = 4;
 const MAX_AI_PROVIDER_LATENCY_MS = 2_147_483_647;
 
 interface TenantIdentity {
@@ -423,7 +424,8 @@ export function sanitizeAiProviderCostCentsForPersistence(value: unknown): numbe
   return typeof value === "number" &&
     Number.isFinite(value) &&
     value >= 0 &&
-    value <= MAX_AI_PROVIDER_COST_CENTS
+    value <= MAX_AI_PROVIDER_COST_CENTS &&
+    Number(value.toFixed(AI_PROVIDER_COST_CENTS_SCALE)) === value
     ? value
     : undefined;
 }
