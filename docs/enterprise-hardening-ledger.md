@@ -210,8 +210,22 @@ context compaction.
 | M127 | Closed | Enterprise AI provider defaults could drift from product/provider decisions | Text generation now defaults to Google Gemini `gemini-3.5-flash`, image generation defaults to OpenAI `gpt-image-2`, and fal.ai owns the initial video/audio media route. `verify:enterprise-ai-provider-resilience`, `verify:enterprise-production-config`, API boundary tests, resource-generation tests, and migration `090_ai_provider_google_and_openai_image_defaults.sql` pin the provider/model defaults so AI routing cannot silently fall back to stale OpenAI-text/fal-image behavior. |
 | M128 | Closed | OpenAI image generation could persist inline base64 payloads in job output metadata | The OpenAI image adapter now converts `b64_json` responses into redacted `inlineImage` metadata with a SHA-256 over decoded bytes and a `storageRequired` marker, preserving URLs and revised prompts without storing raw image bytes in the AI job output. `openaiProvider.test.ts` pins the GPT Image base64 non-persistence behavior, and `verify:enterprise-ai-provider-resilience` now requires that behavior before provider resilience can pass. |
 | M129 | Closed | 3D model generation could remain an implicit multimodal/media fallback instead of a governed fal.ai route | Added explicit `model3d` modality support across provider registry, fal.ai adapter capabilities, API validation, web/mobile shared types, credential sanitization, media asset extraction, production env contracts, and Postgres modality constraints. `AI_DEFAULT_MODEL3D_PROVIDER=fal` is now documented and verified, migration `091_ai_model3d_modality.sql` updates AI model/budget modality checks, and database completion now treats that migration as latest. |
+| M130 | Closed | fal.ai queue result data could persist prompt, secret, log, or inline payload fields as AI job output | `falProvider.result()` now converts provider result payloads into an allow-listed media metadata shape before `completeAiGenerationJob` can persist it: safe asset URLs/storage keys, MIME/type dimensions, byte/checksum metadata, and seed are preserved while prompt/input/log/secret/API-key/base64 fields are dropped. The provider resilience gate now requires the fal result allow-list regression test. |
 
 ## Work Log
+
+- 2026-06-22: Closed fal.ai result-output persistence leakage. Commit
+  `e049c73` adds a fal result sanitizer at the provider adapter boundary so
+  queue result payloads cannot persist prompt, input, log, secret, API-key, or
+  inline base64 fields into AI job output JSON. Only allow-listed media asset
+  metadata and seed survive, with provider result URLs normalized to remove
+  credentials, query strings, and fragments before persistence. Verification:
+  the focused RED test first failed because raw fal result data contained
+  `api_key`, `secret`, prompts, logs, and `b64_json`; then
+  `npx vitest run server/ai/providers/falProvider.test.ts --reporter=dot`
+  passed 6/6. `npm run verify:enterprise-ai-provider-resilience`,
+  `npm run typecheck`, `npm run lint`, `npm run audit`, `git diff --check`,
+  and full `npm run verify:enterprise-database-completion` passed 890/890.
 
 - 2026-06-22: Promoted fal.ai to the governed default for video, audio, 3D
   model, and broader media workloads. Commit `829f710` adds the explicit
