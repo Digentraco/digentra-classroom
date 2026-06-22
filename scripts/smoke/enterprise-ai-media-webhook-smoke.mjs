@@ -1,3 +1,4 @@
+import { Buffer } from "node:buffer";
 import { createHmac } from "node:crypto";
 import { Client } from "pg";
 import {
@@ -95,6 +96,68 @@ async function seedFalJob({ externalRequestId }) {
   }
 }
 
+function assertNoUnsafeFalWebhookPersistence(value, unsafeValues, label) {
+  const serialized = JSON.stringify(value ?? {});
+  const leakedValue = unsafeValues.find((unsafe) => serialized.includes(unsafe));
+
+  assert(!leakedValue, `${label} persisted unsafe fal webhook value: ${leakedValue}`);
+}
+
+async function assertFalWebhookPersistenceRedaction({ externalEventId, jobId, unsafeValues }) {
+  const client = new Client({
+    connectionString: process.env.DATABASE_URL,
+    ssl: false
+  });
+  await client.connect();
+
+  try {
+    const job = await client.query(
+      `
+        SELECT output, metadata
+        FROM enterprise_ai_generation_jobs
+        WHERE id = $1
+        LIMIT 1
+      `,
+      [jobId]
+    );
+    const webhook = await client.query(
+      `
+        SELECT headers, payload
+        FROM enterprise_webhook_events
+        WHERE provider_key = 'fal' AND external_event_id = $1
+        LIMIT 1
+      `,
+      [externalEventId]
+    );
+    const mediaAssets = await client.query(
+      `
+        SELECT metadata
+        FROM enterprise_media_assets
+        WHERE generation_job_id = $1
+      `,
+      [jobId]
+    );
+
+    assert(job.rows.length === 1, "Seeded fal job was not found for persistence redaction check.");
+    assert(webhook.rows.length === 1, "fal webhook ledger was not found for persistence redaction check.");
+    assert(mediaAssets.rows.length >= 1, "fal media assets were not found for persistence redaction check.");
+    assert(job.rows[0].metadata?.providerWebhook?.redacted === true, "fal job metadata was not marked redacted.");
+    assert(!("providerRawWebhook" in (job.rows[0].metadata ?? {})), "fal job metadata kept providerRawWebhook.");
+    assert(webhook.rows[0].payload?.redacted === true, "fal webhook payload was not marked redacted.");
+    assert(webhook.rows[0].headers?.redacted === true, "fal webhook headers were not marked redacted.");
+
+    assertNoUnsafeFalWebhookPersistence(job.rows[0].output, unsafeValues, "fal job output");
+    assertNoUnsafeFalWebhookPersistence(job.rows[0].metadata, unsafeValues, "fal job metadata");
+    assertNoUnsafeFalWebhookPersistence(webhook.rows[0].headers, unsafeValues, "fal webhook headers");
+    assertNoUnsafeFalWebhookPersistence(webhook.rows[0].payload, unsafeValues, "fal webhook payload");
+    for (const mediaAsset of mediaAssets.rows) {
+      assertNoUnsafeFalWebhookPersistence(mediaAsset.metadata, unsafeValues, "fal media asset metadata");
+    }
+  } finally {
+    await client.end();
+  }
+}
+
 async function main() {
   const shouldAssertPostgresLedger = hasPostgresLedgerConfig();
   const api = await startEnterpriseApi({
@@ -118,22 +181,53 @@ async function main() {
     }
 
     const externalRequestId = `fal_smoke_${Date.now()}`;
+    const externalEventId = `evt_${externalRequestId}`;
+    const inlineImageBytes = Buffer.from("raw fal webhook smoke image bytes").toString("base64");
+    const unsafeWebhookValues = [
+      inlineImageBytes,
+      "asset-user",
+      "asset-pass",
+      "raw-smoke-token",
+      "raw-smoke-webhook-signature",
+      "fal-smoke-api-key",
+      "fal-smoke-secret",
+      "student private smoke image prompt",
+      "student private smoke input prompt",
+      "student private smoke log",
+      "student private smoke top-level prompt",
+      "api_key",
+      "authorization",
+      "b64_json",
+      "logs",
+      "prompt",
+      "secret",
+      "x-digentra-ai-signature"
+    ];
     const seededJobId = await seedFalJob({ externalRequestId });
     const body = {
-      eventId: `evt_${externalRequestId}`,
+      eventId: externalEventId,
       eventType: "queue.completed",
       requestId: externalRequestId,
       status: "completed",
       costCents: 12.5,
       latencyMs: 2048,
       data: {
+        api_key: "fal-smoke-api-key",
         images: [
           {
-            url: `https://cdn.example.digentra.local/${externalRequestId}.png`,
+            b64_json: inlineImageBytes,
             contentType: "image/png",
-            byteSize: 24576
+            byteSize: 24576,
+            prompt: "student private smoke image prompt",
+            url: `https://asset-user:asset-pass@cdn.example.digentra.local/${externalRequestId}.png?token=raw-smoke-token#frag`
           }
-        ]
+        ],
+        input: {
+          prompt: "student private smoke input prompt"
+        },
+        logs: [{ message: "student private smoke log" }],
+        prompt: "student private smoke top-level prompt",
+        secret: "fal-smoke-secret"
       }
     };
     const timestamp = new Date().toISOString();
@@ -143,6 +237,7 @@ async function main() {
       method: "POST",
       body,
       headers: {
+        authorization: "Bearer raw-smoke-token",
         "x-digentra-ai-signature": signature,
         "x-digentra-ai-timestamp": timestamp
       },
@@ -167,6 +262,11 @@ async function main() {
     );
     assert(mediaAsset?.status === "available", "Media asset read model did not include the available asset.");
     assert(mediaAsset.contentType === "image/png", "Media asset content type was not persisted.");
+    await assertFalWebhookPersistenceRedaction({
+      externalEventId,
+      jobId: seededJobId,
+      unsafeValues: unsafeWebhookValues
+    });
 
     const outbox = await request(api.baseUrl, "/api/enterprise/ai/outbox-events?status=pending&limit=20", {
       requestPrefix: "ai_media_webhook_smoke"

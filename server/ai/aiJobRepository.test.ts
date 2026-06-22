@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { sanitizeAiProviderCredentialForResponse } from "./aiJobRepository";
+import {
+  sanitizeFalResultDataForPersistence,
+  sanitizeFalWebhookHeadersForPersistence,
+  sanitizeFalWebhookPayloadForPersistence
+} from "./providers/falResultSanitizer";
 import type { EnterpriseAiProviderCredential } from "../../src/features/enterprise/enterpriseAiJobs";
 
 function credential(
@@ -49,5 +54,126 @@ describe("AI job repository response DTOs", () => {
         rotationReason: "scheduled_rotation"
       }
     });
+  });
+});
+
+describe("fal.ai webhook repository persistence redaction", () => {
+  it("allow-lists fal webhook output, headers, and media asset metadata before DB persistence", () => {
+    const inlineImageBytes = Buffer.from("raw fal webhook image bytes").toString("base64");
+    const payload = {
+      costCents: 12.5,
+      data: {
+        api_key: "fal-raw-api-key",
+        images: [
+          {
+            b64_json: inlineImageBytes,
+            content_type: "image/png",
+            height: 768,
+            prompt: "student private image prompt",
+            url: "https://asset-user:asset-pass@assets.example/generated.png?token=raw-token#frag",
+            width: 1024
+          }
+        ],
+        input: {
+          prompt: "student private input prompt"
+        },
+        logs: [{ message: "prompt: student private log" }],
+        mediaAssets: [
+          {
+            contentType: "model/gltf-binary",
+            prompt: "student private 3D prompt",
+            url: "https://assets.example/generated.glb?X-Amz-Signature=raw-signature"
+          }
+        ],
+        prompt: "student private top-level prompt",
+        secret: "fal-raw-secret",
+        seed: 42,
+        video: {
+          content_type: "video/mp4",
+          prompt: "student private video prompt",
+          url: "https://assets.example/generated.mp4?token=raw-video-token"
+        }
+      },
+      eventId: "evt_fal_webhook_safe",
+      eventType: "queue.completed",
+      latencyMs: 2048,
+      requestId: "fal_req_webhook_safe",
+      status: "completed"
+    };
+
+    const sanitized = {
+      data: sanitizeFalResultDataForPersistence(payload.data),
+      headers: sanitizeFalWebhookHeadersForPersistence({
+        authorization: "Bearer raw-provider-token",
+        "content-type": "application/json",
+        "x-digentra-ai-signature": "sha256=raw-webhook-signature",
+        "x-digentra-ai-timestamp": "2026-06-22T09:00:00.000Z"
+      }),
+      payload: sanitizeFalWebhookPayloadForPersistence(payload)
+    };
+    const serialized = JSON.stringify(sanitized);
+
+    expect(sanitized.payload).toEqual({
+      costCents: 12.5,
+      data: {
+        images: [
+          {
+            contentType: "image/png",
+            height: 768,
+            url: "https://assets.example/generated.png",
+            width: 1024
+          }
+        ],
+        mediaAssets: [
+          {
+            contentType: "model/gltf-binary",
+            url: "https://assets.example/generated.glb"
+          }
+        ],
+        seed: 42,
+        video: {
+          contentType: "video/mp4",
+          url: "https://assets.example/generated.mp4"
+        }
+      },
+      eventId: "evt_fal_webhook_safe",
+      eventType: "queue.completed",
+      latencyMs: 2048,
+      redacted: true,
+      requestId: "fal_req_webhook_safe",
+      status: "completed"
+    });
+    expect(sanitized.headers).toEqual({
+      "content-type": "application/json",
+      "x-digentra-ai-timestamp": "2026-06-22T09:00:00.000Z",
+      redacted: true
+    });
+    for (const unsafe of [
+      inlineImageBytes,
+      "asset-user",
+      "asset-pass",
+      "raw-provider-token",
+      "raw-webhook-signature",
+      "raw-token",
+      "raw-signature",
+      "raw-video-token",
+      "fal-raw-api-key",
+      "fal-raw-secret",
+      "student private image prompt",
+      "student private input prompt",
+      "student private log",
+      "student private top-level prompt",
+      "student private video prompt",
+      "student private 3D prompt",
+      "api_key",
+      "authorization",
+      "b64_json",
+      "logs",
+      "prompt",
+      "secret",
+      "x-digentra-ai-signature"
+    ]) {
+      expect(serialized).not.toContain(unsafe);
+    }
   });
 });

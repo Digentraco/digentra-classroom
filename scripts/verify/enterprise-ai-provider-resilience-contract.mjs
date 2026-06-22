@@ -107,7 +107,7 @@ const sourceContracts = [
   },
   {
     file: "server/ai/aiJobRepository.ts",
-    title: "AI job repository redacts provider failure messages before persistence",
+    title: "AI job repository redacts provider failure messages and fal.ai webhooks before persistence",
     checks: [
       {
         name: "repository-provider-error-redaction",
@@ -115,6 +115,33 @@ const sourceContracts = [
           "redactAiProviderErrorMessage",
           "markAiGenerationJobFailed",
           "error_message = $2"
+        ]
+      },
+      {
+        name: "repository-fal-webhook-persistence-redaction",
+        tokens: [
+          "sanitizeFalWebhookHeadersForPersistence",
+          "sanitizeFalWebhookPayloadForPersistence",
+          "sanitizeFalResultDataForPersistence",
+          "providerWebhook: safeWebhookPayload",
+          "payload: safeWebhookPayload"
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/ai/providers/falResultSanitizer.ts",
+    title: "fal.ai shared result sanitizer allow-lists persisted provider output",
+    checks: [
+      {
+        name: "fal-shared-result-sanitizer",
+        tokens: [
+          "sanitizeFalResultDataForPersistence",
+          "sanitizeFalMediaAssetForPersistence",
+          "sanitizeFalWebhookPayloadForPersistence",
+          "sanitizeFalWebhookHeadersForPersistence",
+          "url.username = \"\"",
+          "url.search = \"\""
         ]
       }
     ]
@@ -189,6 +216,22 @@ const sourceContracts = [
           "redacts fal status logs before returning provider status",
           "webhookUrl: \"[redacted]\"",
           "logs: \"[redacted]\""
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/ai/aiJobRepository.test.ts",
+    title: "fal.ai webhook repository persistence redaction is unit tested",
+    checks: [
+      {
+        name: "repository-fal-webhook-redaction-unit-test",
+        tokens: [
+          "allow-lists fal webhook output, headers, and media asset metadata before DB persistence",
+          "sanitizeFalWebhookPayloadForPersistence",
+          "x-digentra-ai-signature",
+          "raw-webhook-signature",
+          "expect(serialized).not.toContain(unsafe)"
         ]
       }
     ]

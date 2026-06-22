@@ -19,6 +19,7 @@ import {
   redactAiProviderPayload,
   withAiProviderResilience
 } from "./providerResilience";
+import { sanitizeFalResultDataForPersistence } from "./falResultSanitizer";
 
 export class AiProviderError extends Error {
   constructor(
@@ -77,139 +78,6 @@ function resolveFalCredentials(credentials?: string | (() => string | undefined)
   }
 
   return () => process.env.FAL_KEY?.trim() || undefined;
-}
-
-function asRecord(value: unknown): Record<string, unknown> {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : {};
-}
-
-function optionalString(value: unknown): string | undefined {
-  return typeof value === "string" && value.trim() ? value.trim() : undefined;
-}
-
-function optionalNumber(value: unknown): number | undefined {
-  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
-}
-
-function safeFalResultUrl(value: unknown): string | undefined {
-  const raw = optionalString(value);
-
-  if (!raw) {
-    return undefined;
-  }
-
-  try {
-    const url = new URL(raw);
-
-    if (!["https:", "http:"].includes(url.protocol)) {
-      return undefined;
-    }
-
-    url.username = "";
-    url.password = "";
-    url.search = "";
-    url.hash = "";
-
-    return url.toString();
-  } catch {
-    return undefined;
-  }
-}
-
-function safeFalAsset(value: unknown): Record<string, unknown> | undefined {
-  const asset = typeof value === "string" ? { url: value } : asRecord(value);
-  const output: Record<string, unknown> = {};
-  const url = safeFalResultUrl(asset.url ?? asset.sourceUrl ?? asset.file_url ?? asset.fileUrl);
-  const storageKey = optionalString(asset.storageKey) ?? optionalString(asset.storage_key);
-  const contentType = optionalString(asset.contentType) ?? optionalString(asset.content_type);
-  const fileName = optionalString(asset.fileName) ?? optionalString(asset.file_name);
-  const width = optionalNumber(asset.width);
-  const height = optionalNumber(asset.height);
-  const durationSeconds = optionalNumber(asset.durationSeconds) ?? optionalNumber(asset.duration_seconds);
-  const byteSize = optionalNumber(asset.byteSize) ?? optionalNumber(asset.byte_size) ?? optionalNumber(asset.file_size);
-  const checksum = optionalString(asset.checksum) ?? optionalString(asset.sha256);
-
-  if (url) {
-    output.url = url;
-  }
-
-  if (storageKey) {
-    output.storageKey = storageKey;
-  }
-
-  if (contentType) {
-    output.contentType = contentType;
-  }
-
-  if (fileName) {
-    output.fileName = fileName;
-  }
-
-  if (width !== undefined) {
-    output.width = width;
-  }
-
-  if (height !== undefined) {
-    output.height = height;
-  }
-
-  if (durationSeconds !== undefined) {
-    output.durationSeconds = durationSeconds;
-  }
-
-  if (byteSize !== undefined) {
-    output.byteSize = byteSize;
-  }
-
-  if (checksum) {
-    output.checksum = checksum;
-  }
-
-  return Object.keys(output).length ? output : undefined;
-}
-
-function safeFalAssetList(value: unknown): Record<string, unknown>[] | undefined {
-  if (!Array.isArray(value)) {
-    return undefined;
-  }
-
-  const assets = value
-    .map((item) => safeFalAsset(item))
-    .filter((item): item is Record<string, unknown> => Boolean(item));
-
-  return assets.length ? assets : undefined;
-}
-
-function sanitizeFalResultData(value: unknown): Record<string, unknown> {
-  const data = asRecord(value);
-  const output: Record<string, unknown> = {};
-  const images = safeFalAssetList(data.images);
-  const mediaAssets = safeFalAssetList(data.mediaAssets ?? data.media_assets);
-  const seed = optionalNumber(data.seed);
-
-  if (images) {
-    output.images = images;
-  }
-
-  for (const key of ["image", "video", "audio", "model3d"] as const) {
-    const asset = safeFalAsset(data[key]);
-
-    if (asset) {
-      output[key] = asset;
-    }
-  }
-
-  if (mediaAssets) {
-    output.mediaAssets = mediaAssets;
-  }
-
-  if (seed !== undefined) {
-    output.seed = seed;
-  }
-
-  return output;
 }
 
 export function createFalProviderAdapter(options: {
@@ -287,7 +155,7 @@ export function createFalProviderAdapter(options: {
         });
 
         return {
-          data: sanitizeFalResultData(response.data),
+          data: sanitizeFalResultDataForPersistence(response.data),
           externalRequestId: response.requestId,
           providerKey: "fal",
           raw: redactAiProviderPayload(response),

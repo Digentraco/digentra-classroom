@@ -11,6 +11,13 @@ import type {
   AiProviderSubmission
 } from "./providers/types";
 import { redactAiProviderErrorMessage } from "./providers/providerResilience";
+import {
+  sanitizeFalMediaAssetForPersistence,
+  sanitizeFalMediaAssetListForPersistence,
+  sanitizeFalResultDataForPersistence,
+  sanitizeFalWebhookHeadersForPersistence,
+  sanitizeFalWebhookPayloadForPersistence
+} from "./providers/falResultSanitizer";
 import type {
   EnterpriseAiBudgetSummary,
   EnterpriseAiJob,
@@ -1128,35 +1135,34 @@ function mediaAssetInputRows(input: {
   externalRequestId: string;
   payload: Record<string, unknown>;
 }): Record<string, unknown>[] {
-  const explicitAssets = input.payload.mediaAssets ?? input.data.mediaAssets;
+  const explicitAssets =
+    input.payload.mediaAssets ??
+    input.payload.media_assets ??
+    input.data.mediaAssets ??
+    input.data.media_assets;
+  const sanitizedExplicitAssets = sanitizeFalMediaAssetListForPersistence(explicitAssets);
 
-  if (Array.isArray(explicitAssets)) {
-    return explicitAssets.filter((item): item is Record<string, unknown> =>
-      Boolean(item && typeof item === "object" && !Array.isArray(item))
-    );
+  if (sanitizedExplicitAssets) {
+    return sanitizedExplicitAssets;
   }
 
   const assets: Record<string, unknown>[] = [];
-  const images = input.data.images;
+  const images = sanitizeFalMediaAssetListForPersistence(input.data.images);
 
-  if (Array.isArray(images)) {
+  if (images) {
     for (const image of images) {
-      if (image && typeof image === "object" && !Array.isArray(image)) {
-        assets.push({
-          contentType: "image/png",
-          ...(image as Record<string, unknown>)
-        });
-      }
+      assets.push({
+        contentType: "image/png",
+        ...image
+      });
     }
   }
 
   for (const key of ["image", "video", "audio", "model3d"]) {
-    const value = input.data[key];
+    const asset = sanitizeFalMediaAssetForPersistence(input.data[key]);
 
-    if (value && typeof value === "object" && !Array.isArray(value)) {
-      assets.push(value as Record<string, unknown>);
-    } else if (typeof value === "string") {
-      assets.push({ url: value });
+    if (asset) {
+      assets.push(asset);
     }
   }
 
@@ -2583,7 +2589,7 @@ function falWebhookStatus(payload: Record<string, unknown>): AiJobStatus {
 function falWebhookData(payload: Record<string, unknown>): Record<string, unknown> {
   const data = payload.data ?? payload.output ?? payload.result;
 
-  return asRecord(data);
+  return sanitizeFalResultDataForPersistence(data);
 }
 
 export async function processFalAiWebhook(
@@ -2592,11 +2598,13 @@ export async function processFalAiWebhook(
   return withPostgresTransaction(async (client) => {
     const tenant = await resolveTenant(client, input.tenantExternalKey);
     await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenant.id]);
+    const safeHeaders = sanitizeFalWebhookHeadersForPersistence(input.headers);
+    const safeWebhookPayload = sanitizeFalWebhookPayloadForPersistence(input.payload);
     const externalRequestId = falWebhookExternalRequestId(input.payload);
     const externalEventId = optionalString(input.payload.eventId) ??
       optionalString(input.payload.event_id) ??
       optionalString(input.payload.id) ??
-      `fal_${externalRequestId}_${sha256(input.payload).slice(0, 16)}`;
+      `fal_${externalRequestId}_${sha256(safeWebhookPayload).slice(0, 16)}`;
     const eventType = optionalString(input.payload.eventType) ??
       optionalString(input.payload.event_type) ??
       optionalString(input.payload.type) ??
@@ -2605,8 +2613,8 @@ export async function processFalAiWebhook(
       client,
       eventType,
       externalEventId,
-      headers: input.headers,
-      payload: input.payload,
+      headers: safeHeaders,
+      payload: safeWebhookPayload,
       providerKey: "fal",
       tenantExternalKey: tenant.externalKey,
       tenantId: tenant.id
@@ -2630,9 +2638,12 @@ export async function processFalAiWebhook(
     const webhookEvent = webhookRegistration.event;
     const status = falWebhookStatus(input.payload);
     const data = falWebhookData(input.payload);
-    const errorMessage = optionalString(input.payload.error) ??
+    const rawErrorMessage = optionalString(input.payload.error) ??
       optionalString(input.payload.errorMessage) ??
       optionalString(asRecord(input.payload.error).message);
+    const errorMessage = rawErrorMessage
+      ? redactAiProviderErrorMessage(rawErrorMessage)
+      : undefined;
 
     await client.query(
       `
@@ -2655,35 +2666,35 @@ export async function processFalAiWebhook(
         optionalNumber(input.payload.costCents) ?? optionalNumber(input.payload.cost_cents) ?? null,
         optionalNumber(input.payload.latencyMs) ?? optionalNumber(input.payload.latency_ms) ?? null,
         {
-          providerRawWebhook: input.payload,
+          providerWebhook: safeWebhookPayload,
           webhookEventId: webhookEvent.id,
           webhookProcessedAt: new Date().toISOString()
-	        }
-	      ]
-	    );
-	    if (status === "succeeded") {
-	      await commitAiBudget({
-	        actualCostCents:
-	          optionalNumber(input.payload.costCents) ?? optionalNumber(input.payload.cost_cents),
-	        client,
-	        jobId: job.id
-	      });
-	    } else if (status === "failed" || status === "cancelled") {
-	      await releaseAiBudget({
-	        client,
-	        jobId: job.id,
-	        reason: `provider_${status}`
-	      });
-	    }
+        }
+      ]
+    );
+    if (status === "succeeded") {
+      await commitAiBudget({
+        actualCostCents:
+          optionalNumber(input.payload.costCents) ?? optionalNumber(input.payload.cost_cents),
+        client,
+        jobId: job.id
+      });
+    } else if (status === "failed" || status === "cancelled") {
+      await releaseAiBudget({
+        client,
+        jobId: job.id,
+        reason: `provider_${status}`
+      });
+    }
 
-	    const completedJob = await readAiJob(client, job.id);
+    const completedJob = await readAiJob(client, job.id);
     const mediaAssets = status === "succeeded"
       ? await upsertMediaAssets({
           client,
           data,
           externalRequestId,
           jobId: job.id,
-          payload: input.payload,
+          payload: safeWebhookPayload,
           tenantExternalKey: tenant.externalKey,
           tenantId: tenant.id
         })
