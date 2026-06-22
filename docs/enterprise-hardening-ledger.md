@@ -245,9 +245,23 @@ context compaction.
 | M162 | Closed | Signed IdP directory webhook headers could reach snapshot access with malformed proof material | `429cbb3` wires the IdP directory-sync webhook route through the shared signed webhook timestamp/signature helpers before `getEnterpriseSnapshot()` or `runIdentityProviderDirectoryWebhook()`. Malformed ISO timestamp or `sha256=` 64-hex proof headers now fail closed with deterministic 400 errors before state access, while valid signed IdP envelopes pass normalized timestamp/signature values into the workflow. Identity route tests and database completion contracts pin both the positive and negative behavior. |
 | M163 | Closed | AI numeric query schemas could coerce repeated query parameters into accepted integers | `4b46b87` replaces `z.coerce.number()` on AI provider observability, AI operations evidence, and media asset signed-access query parameters with `strictAiIntegerQueryParam()`, which accepts only trimmed decimal string scalars. Array/object HTTP parameter pollution now fails validation before `getEnterpriseSnapshot()`, provider observability, operations evidence reads, media asset reads, or signed-access generation, while valid decimal strings still pass into the workflow as numbers. AI route tests and database completion contracts pin both the polluted-query rejection and valid media access behavior. |
 | M164 | Closed | Rate-limit 429 responses could echo unsafe client supplied request ids | `39eaef0` adds `sanitizedRateLimitRequestId()` to the rate-limit middleware so `response.locals.requestId` and `x-digentra-request-id` are accepted only when they match the bounded enterprise request-id pattern. Unsafe request ids now fall back to a server-generated `api_` id before 429 response headers and JSON payloads are written, while valid request ids remain preserved. Rate-limit tests and database completion contracts pin the behavior. |
+| M165 | Closed | Auth request context could carry unsafe client request ids into audit evidence | `f56e9e9` adds `sanitizedEnterpriseRequestId()` to runtime authorization so `getEnterpriseRequestContext()` and authorized actors accept only bounded enterprise request-id scalars. Unsafe `x-digentra-request-id` values now fall back to a server-generated `req_` id before actor/request context can feed audit, policy, SSO, invitation, session, or PostgreSQL evidence workflows, while valid request ids remain preserved. Authorization tests and database completion contracts pin both positive and negative behavior. |
 
 ## Work Log
 
+- 2026-06-22: Closed H4/auth audit request-id boundary gap. Commit
+  `f56e9e9` adds `sanitizedEnterpriseRequestId()` and
+  `enterpriseRequestIdPattern` to `server/enterprise/authorization.ts`, so
+  `getEnterpriseRequestContext()` and enriched authorized actors cannot carry
+  unsafe client supplied `x-digentra-request-id` values into audit/policy
+  evidence. Valid bounded request ids are preserved, while control-character or
+  secret-bearing values such as newline-injected session-token text fall back
+  to a server-generated `req_` id before reaching context or actor fields.
+  Verification: `authorization.test.ts` passed 22/22,
+  `enterpriseDatabaseCompletionContract.test.ts` passed 60/60,
+  `verify:enterprise-database-completion` passed with `ok=true`, 923/923
+  passed, and 0 failed; `npx tsc --noEmit --pretty false`, `npm run lint`,
+  `npm run audit`, and `git diff --check` passed.
 - 2026-06-22: Closed H4/rate-limit request-id response redaction gap.
   Commit `39eaef0` adds `sanitizedRateLimitRequestId()` and
   `rateLimitRequestIdPattern` to `server/middleware/rateLimit.ts`, so 429
