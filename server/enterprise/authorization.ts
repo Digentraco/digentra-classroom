@@ -5,6 +5,7 @@ import {
   EnterpriseSession,
   EnterpriseSnapshot
 } from "../../src/features/enterprise/types";
+import { redactEnterpriseKnownCredentialText } from "../../src/features/enterprise/enterpriseSecretTextRedaction";
 import type { EnterpriseActor } from "./enterpriseActor";
 import {
   getEnterpriseSessionAuthorityRecord,
@@ -26,6 +27,11 @@ const enterpriseRoles: EnterpriseRole[] = [
   "reviewer"
 ];
 const enterpriseRequestIdPattern = /^[a-zA-Z0-9._:-]{1,120}$/;
+const enterpriseUserAgentMaxLength = 256;
+const enterprisePrintableHeaderPattern = /^[\x20-\x7e]+$/;
+const enterpriseRedactedEvidenceValue = "[redacted]";
+const enterpriseSensitiveEvidencePattern =
+  /\b(?:Bearer|Basic)\s+[A-Za-z0-9._~+/-]+=*|\bsk-(?:proj-)?[A-Za-z0-9_-]{16,}\b|\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b|\bvault:\/\/[^\s,;]+|\bpostgres:\/\/[^\s,;]+/i;
 
 function shouldRequireTenantHeader(): boolean {
   return process.env.REQUIRE_TENANT_HEADER === "true" || process.env.NODE_ENV === "production";
@@ -61,6 +67,31 @@ function sanitizedEnterpriseRequestId(value: string | undefined): string | undef
   }
 
   return enterpriseRequestIdPattern.test(trimmed) ? trimmed : undefined;
+}
+
+function containsSensitiveEnterpriseEvidence(value: string): boolean {
+  return (
+    enterpriseSensitiveEvidencePattern.test(value) ||
+    redactEnterpriseKnownCredentialText(value, enterpriseRedactedEvidenceValue) !== value
+  );
+}
+
+function sanitizedEnterpriseUserAgent(value: string | undefined): string | undefined {
+  const trimmed = value?.trim();
+
+  if (!trimmed) {
+    return undefined;
+  }
+
+  if (
+    trimmed.length > enterpriseUserAgentMaxLength ||
+    !enterprisePrintableHeaderPattern.test(trimmed) ||
+    containsSensitiveEnterpriseEvidence(trimmed)
+  ) {
+    return undefined;
+  }
+
+  return trimmed;
 }
 
 function requestId(request: Request): string {
@@ -136,7 +167,7 @@ export function getEnterpriseRequestContext(snapshot: EnterpriseSnapshot, reques
     tenantId: resolveRequestTenantId(snapshot, request),
     requestId: requestId(request),
     ipAddress: requestIpAddress(request),
-    userAgent: request.header("user-agent") || undefined
+    userAgent: sanitizedEnterpriseUserAgent(request.header("user-agent"))
   };
 }
 
@@ -185,7 +216,7 @@ function enrichActorFromRequest(
     ...actor,
     requestId: requestId(request),
     ipAddress: requestIpAddress(request),
-    userAgent: request.header("user-agent") || undefined
+    userAgent: sanitizedEnterpriseUserAgent(request.header("user-agent"))
   };
 }
 

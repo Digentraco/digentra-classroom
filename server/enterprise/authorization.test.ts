@@ -240,6 +240,50 @@ describe("enterprise authorization", () => {
     expect(actor.requestId).not.toContain("\n");
   });
 
+  it("preserves bounded printable user agents for context and actor audit evidence", () => {
+    const request = createRequest({
+      "user-agent": "DigentraClassroom/1.0 ManagedBrowser/2026",
+      "x-digentra-tenant-id": "tenant_unit",
+      "x-digentra-user-id": "teacher_unit"
+    });
+    const context = getEnterpriseRequestContext(createSnapshot(), request);
+    const actor = getEnterpriseActorWithAnyPermission(
+      createSnapshot(),
+      request,
+      ["assignment.review"]
+    );
+
+    expect(context.userAgent).toBe("DigentraClassroom/1.0 ManagedBrowser/2026");
+    expect(actor.userAgent).toBe("DigentraClassroom/1.0 ManagedBrowser/2026");
+  });
+
+  it("does not carry unsafe user agents into context or actor audit evidence", () => {
+    for (const unsafeUserAgent of [
+      "DigentraClassroom/1.0\nAuthorization: Bearer raw-user-agent-token",
+      `DigentraClassroom/1.0 FAL_KEY=${"a".repeat(24)}`,
+      "A".repeat(257)
+    ]) {
+      const request = createRequest({
+        "user-agent": unsafeUserAgent,
+        "x-digentra-tenant-id": "tenant_unit",
+        "x-digentra-user-id": "teacher_unit"
+      });
+      const context = getEnterpriseRequestContext(createSnapshot(), request);
+      const actor = getEnterpriseActorWithAnyPermission(
+        createSnapshot(),
+        request,
+        ["assignment.review"]
+      );
+
+      expect(context.userAgent).toBeUndefined();
+      expect(actor.userAgent).toBeUndefined();
+      expect(JSON.stringify(context)).not.toContain("raw-user-agent-token");
+      expect(JSON.stringify(actor)).not.toContain("raw-user-agent-token");
+      expect(JSON.stringify(context)).not.toContain("FAL_KEY");
+      expect(JSON.stringify(actor)).not.toContain("FAL_KEY");
+    }
+  });
+
   it("enriches authorized actors with the network peer IP when forwarded-for is spoofed", () => {
     const actor = getEnterpriseActorWithAnyPermission(
       createSnapshot(),
