@@ -42,6 +42,9 @@ import { buildEnterpriseAiProviderObservabilityReport } from "./aiProviderObserv
 
 type JsonMap = Record<string, unknown>;
 
+const MAX_AI_PROVIDER_COST_CENTS = 99_999_999.9999;
+const MAX_AI_PROVIDER_LATENCY_MS = 2_147_483_647;
+
 interface TenantIdentity {
   externalKey: string;
   id: string;
@@ -417,13 +420,20 @@ export function sanitizeAiProviderMetadataForPersistence(metadata: JsonMap): Jso
 }
 
 export function sanitizeAiProviderCostCentsForPersistence(value: unknown): number | undefined {
-  return typeof value === "number" && Number.isFinite(value) && value >= 0
+  return typeof value === "number" &&
+    Number.isFinite(value) &&
+    value >= 0 &&
+    value <= MAX_AI_PROVIDER_COST_CENTS
     ? value
     : undefined;
 }
 
 export function sanitizeAiProviderLatencyMsForPersistence(value: unknown): number | undefined {
-  return typeof value === "number" && Number.isFinite(value) && value >= 0
+  return typeof value === "number" &&
+    Number.isFinite(value) &&
+    Number.isInteger(value) &&
+    value >= 0 &&
+    value <= MAX_AI_PROVIDER_LATENCY_MS
     ? value
     : undefined;
 }
