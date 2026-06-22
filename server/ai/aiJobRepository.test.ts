@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { sanitizeAiProviderCredentialForResponse } from "./aiJobRepository";
+import {
+  sanitizeAiProviderCredentialForResponse,
+  sanitizeAiProviderMetadataForPersistence,
+  sanitizeAiProviderRawForPersistence
+} from "./aiJobRepository";
 import {
   sanitizeFalResultDataForPersistence,
   sanitizeFalWebhookHeadersForPersistence,
@@ -172,6 +176,65 @@ describe("fal.ai webhook repository persistence redaction", () => {
       "prompt",
       "secret",
       "x-digentra-ai-signature"
+    ]) {
+      expect(serialized).not.toContain(unsafe);
+    }
+  });
+});
+
+describe("AI provider repository raw metadata redaction", () => {
+  it("redacts raw provider submission, result, and failure metadata at the repository boundary", () => {
+    const inlineImageBytes = Buffer.from("raw repository provider image bytes").toString("base64");
+    const rawProviderPayload = {
+      authorization: "Bearer sk-proj-repository-secret",
+      images: [
+        {
+          b64_json: inlineImageBytes,
+          url: "https://asset-user:asset-pass@assets.example/generated.png?token=raw-token#frag"
+        }
+      ],
+      input: {
+        prompt: "student private repository prompt"
+      },
+      logs: [{ message: "student private repository log" }],
+      nested: {
+        api_key: "raw-repository-api-key",
+        base64Content: inlineImageBytes,
+        output_text: "student private output"
+      },
+      secret: "raw-repository-secret"
+    };
+    const sanitized = {
+      failedMetadata: sanitizeAiProviderMetadataForPersistence({
+        providerFailover: {
+          attempts: [
+            {
+              errorMessage: "Provider failed with token=raw-failure-token",
+              providerKey: "openai",
+              status: "failed"
+            }
+          ]
+        },
+        providerRawFailure: rawProviderPayload
+      }),
+      submission: sanitizeAiProviderRawForPersistence(rawProviderPayload),
+      result: sanitizeAiProviderRawForPersistence(rawProviderPayload)
+    };
+    const serialized = JSON.stringify(sanitized);
+
+    expect(serialized).toContain("[redacted]");
+    for (const unsafe of [
+      inlineImageBytes,
+      "asset-user",
+      "asset-pass",
+      "raw-token",
+      "sk-proj-repository-secret",
+      "student private repository prompt",
+      "student private repository log",
+      "student private output",
+      "raw-repository-api-key",
+      "raw-repository-secret",
+      "raw-failure-token"
     ]) {
       expect(serialized).not.toContain(unsafe);
     }

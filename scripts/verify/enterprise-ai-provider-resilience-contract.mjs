@@ -44,7 +44,9 @@ const sourceContracts = [
           "redactAiProviderPayload",
           "redactAiProviderErrorMessage",
           "shouldRedactKey",
-          "sk-(?:proj-)?"
+          "sk-(?:proj-)?",
+          "base64",
+          "b64"
         ]
       }
     ]
@@ -107,14 +109,24 @@ const sourceContracts = [
   },
   {
     file: "server/ai/aiJobRepository.ts",
-    title: "AI job repository redacts provider failure messages and fal.ai webhooks before persistence",
+    title: "AI job repository redacts provider raw metadata, failure messages, and fal.ai webhooks before persistence",
     checks: [
       {
         name: "repository-provider-error-redaction",
         tokens: [
           "redactAiProviderErrorMessage",
+          "sanitizeAiProviderMetadataForPersistence",
           "markAiGenerationJobFailed",
           "error_message = $2"
+        ]
+      },
+      {
+        name: "repository-provider-raw-persistence-redaction",
+        tokens: [
+          "sanitizeAiProviderRawForPersistence",
+          "providerRawSubmission: sanitizeAiProviderRawForPersistence",
+          "providerRawResult: sanitizeAiProviderRawForPersistence",
+          "redactAiProviderPayload"
         ]
       },
       {
@@ -155,7 +167,9 @@ const sourceContracts = [
         tokens: [
           "times out provider operations with a safe operational error",
           "opens the provider circuit after repeated failures in the policy window",
-          "redacts prompts, content, tokens, secrets, and raw provider data recursively"
+          "redacts prompts, content, tokens, secrets, and raw provider data recursively",
+          "b64_json: \"[redacted]\"",
+          "base64Content: \"[redacted]\""
         ]
       }
     ]
@@ -227,6 +241,9 @@ const sourceContracts = [
       {
         name: "repository-fal-webhook-redaction-unit-test",
         tokens: [
+          "redacts raw provider submission, result, and failure metadata at the repository boundary",
+          "sanitizeAiProviderRawForPersistence",
+          "sanitizeAiProviderMetadataForPersistence",
           "allow-lists fal webhook output, headers, and media asset metadata before DB persistence",
           "sanitizeFalWebhookPayloadForPersistence",
           "x-digentra-ai-signature",

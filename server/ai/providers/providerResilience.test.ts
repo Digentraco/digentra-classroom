@@ -85,6 +85,8 @@ describe("AI provider resilience", () => {
   });
 
   it("redacts prompts, content, tokens, secrets, and raw provider data recursively", () => {
+    const inlineImageBytes = Buffer.from("raw inline provider image bytes").toString("base64");
+
     expect(
       redactAiProviderPayload({
         authorization: "Bearer sk-proj-secret-value",
@@ -92,10 +94,17 @@ describe("AI provider resilience", () => {
           url: "https://asset.example/generated.png"
         },
         id: "resp_123",
+        images: [
+          {
+            b64_json: inlineImageBytes,
+            url: "https://asset.example/generated.png"
+          }
+        ],
         input: {
           prompt: "student medical note"
         },
         nested: {
+          base64Content: inlineImageBytes,
           output_text: "Generated private content",
           safeStatus: "completed"
         }
@@ -104,8 +113,15 @@ describe("AI provider resilience", () => {
       authorization: "[redacted]",
       data: "[redacted]",
       id: "resp_123",
+      images: [
+        {
+          b64_json: "[redacted]",
+          url: "https://asset.example/generated.png"
+        }
+      ],
       input: "[redacted]",
       nested: {
+        base64Content: "[redacted]",
         output_text: "[redacted]",
         safeStatus: "completed"
       }

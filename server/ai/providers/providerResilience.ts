@@ -216,7 +216,7 @@ export async function withAiProviderResilience<T>(input: {
 function shouldRedactKey(key: string): boolean {
   const normalizedKey = key.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase();
 
-  return /(^|[_-])(api[_-]?key|authorization|bearer|secret|token|password|credential|signature|webhook|prompt|input|content|output[_-]?text|data|logs)([_-]|$)/i.test(
+  return /(^|[_-])(api[_-]?key|authorization|bearer|secret|token|password|credential|signature|webhook|prompt|input|content|output[_-]?text|data|logs|b64|base64|binary)([_-]|$)/i.test(
     normalizedKey
   );
 }

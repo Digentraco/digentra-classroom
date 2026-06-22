@@ -10,7 +10,10 @@ import type {
   AiProviderResult,
   AiProviderSubmission
 } from "./providers/types";
-import { redactAiProviderErrorMessage } from "./providers/providerResilience";
+import {
+  redactAiProviderErrorMessage,
+  redactAiProviderPayload
+} from "./providers/providerResilience";
 import {
   sanitizeFalMediaAssetForPersistence,
   sanitizeFalMediaAssetListForPersistence,
@@ -403,6 +406,14 @@ export function sanitizeAiProviderCredentialForResponse(
     secretRef: aiProviderCredentialSecretPreview(credential.secretRef),
     metadata: sanitizeAiProviderCredentialMetadata(credential.metadata)
   };
+}
+
+export function sanitizeAiProviderRawForPersistence(value: unknown): unknown {
+  return redactAiProviderPayload(value);
+}
+
+export function sanitizeAiProviderMetadataForPersistence(metadata: JsonMap): JsonMap {
+  return asRecord(redactAiProviderPayload(metadata));
 }
 
 function mapMediaAssetRow(row: MediaAssetRow): EnterpriseMediaAsset {
@@ -2058,7 +2069,7 @@ export async function markAiGenerationJobSubmitted(
         submission.externalGatewayRequestId ?? null,
         submission.providerKey,
         {
-          providerRawSubmission: submission.raw,
+          providerRawSubmission: sanitizeAiProviderRawForPersistence(submission.raw),
           submittedAt: new Date().toISOString()
         }
       ]
@@ -2113,7 +2124,7 @@ export async function markAiGenerationJobFailed(
         jobId,
         message,
         {
-          ...metadata,
+          ...sanitizeAiProviderMetadataForPersistence(metadata),
           failedAt: new Date().toISOString()
         }
       ]
@@ -2158,7 +2169,7 @@ export async function completeAiGenerationJob(
         result.status,
         result.data,
         {
-          providerRawResult: result.raw,
+          providerRawResult: sanitizeAiProviderRawForPersistence(result.raw),
           resultReceivedAt: new Date().toISOString()
         },
         result.costCents ?? null,
