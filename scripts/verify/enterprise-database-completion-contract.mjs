@@ -50,6 +50,7 @@ const releaseSecurityBehaviorTestFiles = [
 const apiBoundaryBehaviorTestFiles = [
   "server/api/enterpriseRouteAuthCoverage.test.ts",
   "server/api/enterpriseRouteUtils.test.ts",
+  "server/enterprise/enterprisePostgresGovernanceWrites.test.ts",
   "server/enterprise/enterpriseHttpSecurityHeadersContract.test.ts",
   "server/enterprise/enterpriseSessionCookies.test.ts",
   "server/enterprise/enterpriseLiveResponseRedactionEvidenceContract.test.ts",
@@ -197,6 +198,7 @@ const requiredFiles = [
   "server/db/migrations/092_validate_ai_model_cost_policy_storage.sql",
   "server/db/migrations/093_learning_json_secret_boundary.sql",
   "server/db/migrations/094_operational_record_json_secret_boundary.sql",
+  "server/db/migrations/095_ai_generation_job_json_secret_boundary.sql",
   "server/db/foreignKeyIndexCoverage.ts",
   "server/db/foreignKeyIndexCoverage.test.ts",
   "server/db/production-role-bootstrap.sql",
@@ -1839,6 +1841,7 @@ const sourceContracts = [
         name: "governance-projection-transaction-boundary",
         tokens: [
           "mirrorEnterpriseGovernanceStateToPostgres",
+          "enterpriseJsonStringForPostgres",
           "await withPostgresTransaction(async (transactionClient) =>",
           "await withPostgresTransaction(async (client) =>",
           "await mirrorEnterpriseIdentityStateToPostgres(snapshot, auditLog, client)",
@@ -9809,7 +9812,7 @@ async function main() {
   }
 
   const migrationFiles = await listMigrationFiles();
-  const expectedLatestMigration = "094_operational_record_json_secret_boundary.sql";
+  const expectedLatestMigration = "095_ai_generation_job_json_secret_boundary.sql";
   const migrationNumbers = migrationFiles.map((file) => Number(file.slice(0, 3)));
   const missingMigrationNumbers = Array.from(
     { length: Math.max(...migrationNumbers, 0) },

@@ -11,6 +11,7 @@ import type {
 import { loadState } from "./enterpriseRepositoryKernel";
 import { mirrorEnterpriseIdentityStateToPostgres } from "./enterprisePostgresIdentityWrites";
 import { withEnterprisePostgresMirrorDivergenceGuard } from "./enterprisePostgresMirrorDivergence";
+import { enterpriseJsonStringForPostgres } from "./enterprisePersistenceJson";
 import { shouldUsePostgresEnterpriseState } from "./enterpriseRuntimeBackend";
 
 export interface GovernanceMirrorSummary {
@@ -20,7 +21,7 @@ export interface GovernanceMirrorSummary {
 }
 
 function json(value: unknown): string {
-  return JSON.stringify(value ?? {});
+  return enterpriseJsonStringForPostgres(value);
 }
 
 function timestamp(value: unknown, fallback = new Date().toISOString()): string {

@@ -3497,7 +3497,8 @@ async function checkAiGenerationJobIntegrityContract(
     ]);
   const requiredMigrationNames = [
     "001_enterprise_foundation.sql",
-    "032_validate_ai_generation_job_integrity.sql"
+    "032_validate_ai_generation_job_integrity.sql",
+    "095_ai_generation_job_json_secret_boundary.sql"
   ];
   const requiredMigrationFragments = [
     "enterprise_ai_generation_jobs_identity_present_check",
@@ -3517,7 +3518,12 @@ async function checkAiGenerationJobIntegrityContract(
     "completed_at IS NULL",
     "enterprise_ai_generation_jobs_completed_after_created_check",
     "completed_at >= created_at",
-    "VALIDATE CONSTRAINT enterprise_ai_generation_jobs_completed_after_created_check"
+    "VALIDATE CONSTRAINT enterprise_ai_generation_jobs_completed_after_created_check",
+    "enterprise_ai_generation_jobs_secret_boundary_check",
+    "digentra_jsonb_has_sensitive_key(input)",
+    "digentra_jsonb_has_sensitive_key(output)",
+    "digentra_jsonb_has_sensitive_key(metadata)",
+    "VALIDATE CONSTRAINT enterprise_ai_generation_jobs_secret_boundary_check"
   ];
   const requiredRepositoryFragments = [
     "createQueuedAiGenerationJob",
@@ -3547,12 +3553,15 @@ async function checkAiGenerationJobIntegrityContract(
   ];
   const requiredGovernanceMirrorFragments = [
     "syncAiSafetyEvaluations",
+    "enterpriseJsonStringForPostgres",
     "created_at = LEAST(enterprise_ai_generation_jobs.created_at, EXCLUDED.created_at)",
     "completed_at = GREATEST(",
     "LEAST(enterprise_ai_generation_jobs.created_at, EXCLUDED.created_at)"
   ];
   const requiredDocFragments = [
     "enterprise_ai_generation_jobs_terminal_completed_check",
+    "enterprise_ai_generation_jobs_secret_boundary_check",
+    "095_ai_generation_job_json_secret_boundary.sql",
     "ai-generation-job-integrity-postgres",
     "enterprise_ai_generation_jobs_json_shape_check"
   ];
@@ -3600,10 +3609,12 @@ async function checkAiGenerationJobIntegrityContract(
       "enterprise_ai_generation_jobs_json_shape_check",
       "enterprise_ai_generation_jobs_cost_latency_nonnegative_check",
       "enterprise_ai_generation_jobs_terminal_completed_check",
-      "enterprise_ai_generation_jobs_completed_after_created_check"
+      "enterprise_ai_generation_jobs_completed_after_created_check",
+      "enterprise_ai_generation_jobs_secret_boundary_check"
     ],
     liveGate: "ai-generation-job-integrity-postgres",
     migration: "032_validate_ai_generation_job_integrity.sql",
+    secretBoundaryMigration: "095_ai_generation_job_json_secret_boundary.sql",
     table: "enterprise_ai_generation_jobs"
   });
 }
@@ -12063,7 +12074,8 @@ const aiGenerationJobIntegrityConstraintNames = [
   "enterprise_ai_generation_jobs_json_shape_check",
   "enterprise_ai_generation_jobs_cost_latency_nonnegative_check",
   "enterprise_ai_generation_jobs_terminal_completed_check",
-  "enterprise_ai_generation_jobs_completed_after_created_check"
+  "enterprise_ai_generation_jobs_completed_after_created_check",
+  "enterprise_ai_generation_jobs_secret_boundary_check"
 ] as const;
 
 async function expectAiGenerationJobInvalidStateBlocked(input: {
@@ -12189,6 +12201,10 @@ async function checkAiGenerationJobIntegrityPostgres(): Promise<ReadinessCheck> 
         {
           constraintName: "enterprise_ai_generation_jobs_completed_after_created_check",
           fragment: "completed_at >= created_at"
+        },
+        {
+          constraintName: "enterprise_ai_generation_jobs_secret_boundary_check",
+          fragment: "digentra_jsonb_has_sensitive_key"
         }
       ].filter((requirement) => {
         const row = rowsByName.get(requirement.constraintName);
@@ -12295,6 +12311,30 @@ async function checkAiGenerationJobIntegrityPostgres(): Promise<ReadinessCheck> 
           completedAt: "2026-06-01T11:59:00.000Z",
           name: "completed_before_created",
           status: "failed"
+        },
+        {
+          ...baseInvalidJobInput,
+          inputPayload: {
+            prompt: "verification",
+            apiKey: "must-not-store"
+          },
+          name: "input_secret_key"
+        },
+        {
+          ...baseInvalidJobInput,
+          name: "output_raw_claims",
+          output: {
+            rawClaims: {
+              id_token: "must-not-store"
+            }
+          }
+        },
+        {
+          ...baseInvalidJobInput,
+          metadata: {
+            sessionToken: "must-not-store"
+          },
+          name: "metadata_session_token"
         }
       ];
       const invalidCases: Awaited<
