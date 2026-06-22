@@ -32,6 +32,8 @@ const enterprisePrintableHeaderPattern = /^[\x20-\x7e]+$/;
 const enterpriseRedactedEvidenceValue = "[redacted]";
 const enterpriseSensitiveEvidencePattern =
   /\b(?:Bearer|Basic)\s+[A-Za-z0-9._~+/-]+=*|\bsk-(?:proj-)?[A-Za-z0-9_-]{16,}\b|\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b|\bvault:\/\/[^\s,;]+|\bpostgres:\/\/[^\s,;]+/i;
+const enterpriseSessionProofMaxLength = 1024;
+const enterpriseSessionProofPattern = /^dst1\.[A-Za-z0-9_-]{16,768}\.[A-Za-z0-9_-]{32,128}$/;
 
 function shouldRequireTenantHeader(): boolean {
   return process.env.REQUIRE_TENANT_HEADER === "true" || process.env.NODE_ENV === "production";
@@ -94,6 +96,23 @@ function sanitizedEnterpriseUserAgent(value: string | undefined): string | undef
   return trimmed;
 }
 
+function sanitizedEnterpriseSessionProof(value: string | undefined): string | undefined {
+  const trimmed = value?.trim();
+
+  if (!trimmed) {
+    return undefined;
+  }
+
+  if (
+    trimmed.length > enterpriseSessionProofMaxLength ||
+    !enterpriseSessionProofPattern.test(trimmed)
+  ) {
+    throw new AuthorizationError(401, "Signed enterprise session proof is invalid.");
+  }
+
+  return trimmed;
+}
+
 function requestId(request: Request): string {
   return sanitizedEnterpriseRequestId(request.header("x-digentra-request-id")) ?? `req_${Date.now()}`;
 }
@@ -113,13 +132,13 @@ function requestIpAddress(request: Request): string | undefined {
 }
 
 function requestSessionProof(request: Request): string | undefined {
-  const explicitProof = request.header("x-digentra-session-token")?.trim();
+  const explicitProof = sanitizedEnterpriseSessionProof(request.header("x-digentra-session-token"));
 
   if (explicitProof) {
     return explicitProof;
   }
 
-  const cookieProof = enterpriseSessionTokenFromCookie(request);
+  const cookieProof = sanitizedEnterpriseSessionProof(enterpriseSessionTokenFromCookie(request));
 
   if (cookieProof) {
     return cookieProof;
@@ -128,7 +147,7 @@ function requestSessionProof(request: Request): string | undefined {
   const authorization = request.header("authorization")?.trim();
   const bearerMatch = authorization?.match(/^Bearer\s+(.+)$/i);
 
-  return bearerMatch?.[1]?.trim();
+  return sanitizedEnterpriseSessionProof(bearerMatch?.[1]);
 }
 
 function requestActorUserId(request: Request): string | undefined {

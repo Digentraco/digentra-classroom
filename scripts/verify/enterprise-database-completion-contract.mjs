@@ -1097,6 +1097,11 @@ const sourceContracts = [
           "enterpriseSensitiveEvidencePattern",
           "redactEnterpriseKnownCredentialText(value, enterpriseRedactedEvidenceValue)",
           "sanitizedEnterpriseUserAgent(request.header(\"user-agent\"))",
+          "enterpriseSessionProofMaxLength",
+          "enterpriseSessionProofPattern",
+          "sanitizedEnterpriseSessionProof(request.header(\"x-digentra-session-token\"))",
+          "sanitizedEnterpriseSessionProof(enterpriseSessionTokenFromCookie(request))",
+          "sanitizedEnterpriseSessionProof(bearerMatch?.[1])",
           "requestActorUserId",
           "assertRequestActorHeaderMatchesSession",
           "PostgreSQL enterprise session authority is required.",
@@ -1148,6 +1153,9 @@ const sourceContracts = [
           "does not carry unsafe user agents into context or actor audit evidence",
           "raw-user-agent-token",
           "FAL_KEY",
+          "accepts Authorization bearer session proofs when header and cookie tokens are absent",
+          "rejects malformed session proofs before cookie or bearer fallback",
+          "raw-session-proof-token",
           "rejects signed proofs when PostgreSQL token hashes are missing or mismatched",
           "rejects PostgreSQL authority for expired, revoked, or cross-tenant sessions"
         ]

@@ -456,6 +456,31 @@ describe("enterprise authorization", () => {
     });
   });
 
+  it("accepts Authorization bearer session proofs when header and cookie tokens are absent", () => {
+    process.env.REQUIRE_SIGNED_ENTERPRISE_SESSION = "true";
+    const session = createSession();
+    const token = signEnterpriseSessionToken(session);
+
+    const actor = getEnterpriseActorWithAnyPermission(
+      createSnapshot({
+        sessions: [session]
+      }),
+      createRequest({
+        authorization: `Bearer ${token}`,
+        "x-digentra-session-id": session.id,
+        "x-digentra-tenant-id": "tenant_unit",
+        "x-digentra-user-id": "teacher_unit"
+      }),
+      ["assignment.review"]
+    );
+
+    expect(actor).toMatchObject({
+      id: "teacher_unit",
+      sessionId: session.id,
+      tenantId: "tenant_unit"
+    });
+  });
+
   it("accepts HttpOnly cookie session proofs when header tokens are absent", () => {
     process.env.REQUIRE_SIGNED_ENTERPRISE_SESSION = "true";
     const session = createSession();
@@ -479,6 +504,36 @@ describe("enterprise authorization", () => {
       sessionId: session.id,
       tenantId: "tenant_unit"
     });
+  });
+
+  it("rejects malformed session proofs before cookie or bearer fallback", () => {
+    process.env.REQUIRE_SIGNED_ENTERPRISE_SESSION = "true";
+    const session = createSession();
+    const token = signEnterpriseSessionToken(session);
+    const snapshot = createSnapshot({
+      sessions: [session]
+    });
+
+    for (const malformedProof of [
+      "dst1.invalid\nAuthorization: Bearer raw-session-proof-token.signature",
+      "dst1.invalid.signature.extra",
+      `dst1.${"a".repeat(769)}.${"b".repeat(43)}`
+    ]) {
+      expect(() =>
+        getEnterpriseActorWithAnyPermission(
+          snapshot,
+          createRequest({
+            authorization: `Bearer ${token}`,
+            cookie: `${enterpriseSessionTokenCookieName}=${encodeURIComponent(token)}`,
+            "x-digentra-session-id": session.id,
+            "x-digentra-session-token": malformedProof,
+            "x-digentra-tenant-id": "tenant_unit",
+            "x-digentra-user-id": "teacher_unit"
+          }),
+          ["assignment.review"]
+        )
+      ).toThrow("Signed enterprise session proof is invalid.");
+    }
   });
 
   it("derives strict session actors from the signed session subject without trusting actor headers", () => {
