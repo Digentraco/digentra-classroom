@@ -246,9 +246,24 @@ context compaction.
 | M163 | Closed | AI numeric query schemas could coerce repeated query parameters into accepted integers | `4b46b87` replaces `z.coerce.number()` on AI provider observability, AI operations evidence, and media asset signed-access query parameters with `strictAiIntegerQueryParam()`, which accepts only trimmed decimal string scalars. Array/object HTTP parameter pollution now fails validation before `getEnterpriseSnapshot()`, provider observability, operations evidence reads, media asset reads, or signed-access generation, while valid decimal strings still pass into the workflow as numbers. AI route tests and database completion contracts pin both the polluted-query rejection and valid media access behavior. |
 | M164 | Closed | Rate-limit 429 responses could echo unsafe client supplied request ids | `39eaef0` adds `sanitizedRateLimitRequestId()` to the rate-limit middleware so `response.locals.requestId` and `x-digentra-request-id` are accepted only when they match the bounded enterprise request-id pattern. Unsafe request ids now fall back to a server-generated `api_` id before 429 response headers and JSON payloads are written, while valid request ids remain preserved. Rate-limit tests and database completion contracts pin the behavior. |
 | M165 | Closed | Auth request context could carry unsafe client request ids into audit evidence | `f56e9e9` adds `sanitizedEnterpriseRequestId()` to runtime authorization so `getEnterpriseRequestContext()` and authorized actors accept only bounded enterprise request-id scalars. Unsafe `x-digentra-request-id` values now fall back to a server-generated `req_` id before actor/request context can feed audit, policy, SSO, invitation, session, or PostgreSQL evidence workflows, while valid request ids remain preserved. Authorization tests and database completion contracts pin both positive and negative behavior. |
+| M166 | Closed | Auth request context could carry unsafe client user-agent evidence into audit trails | `f6f9a6a` adds `sanitizedEnterpriseUserAgent()` to runtime authorization so `getEnterpriseRequestContext()` and enriched authorized actors keep only bounded printable user-agent values. Control-character injection, overlong user-agent strings, bearer/basic/JWT/OpenAI/vault/Postgres credential patterns, and known provider/supply-chain key assignments such as `FAL_KEY` are dropped before user-agent evidence can feed audit, policy, SSO, invitation, session, or PostgreSQL workflows. Authorization tests and database completion contracts pin both safe preservation and unsafe omission behavior. |
 
 ## Work Log
 
+- 2026-06-22: Closed H4/auth audit user-agent boundary gap. Commit
+  `f6f9a6a` adds `sanitizedEnterpriseUserAgent()` and bounded printable header
+  policy to `server/enterprise/authorization.ts`, so
+  `getEnterpriseRequestContext()` and enriched authorized actors cannot carry
+  control-character injected, overlong, or credential-bearing `user-agent`
+  values into audit/policy evidence. Normal browser/mobile user-agent evidence
+  is preserved, while Bearer/Basic/JWT/OpenAI/vault/Postgres credential
+  patterns and known provider or supply-chain assignments such as `FAL_KEY`
+  are omitted before context or actor fields can feed downstream workflows.
+  Verification: `authorization.test.ts` passed 24/24,
+  `enterpriseDatabaseCompletionContract.test.ts` passed 60/60,
+  `verify:enterprise-database-completion` passed with `ok=true`, 923/923
+  passed, and 0 failed; `npm run typecheck`, `npm run lint`,
+  `npm run audit`, and `git diff --check` passed.
 - 2026-06-22: Closed H4/auth audit request-id boundary gap. Commit
   `f56e9e9` adds `sanitizedEnterpriseRequestId()` and
   `enterpriseRequestIdPattern` to `server/enterprise/authorization.ts`, so
