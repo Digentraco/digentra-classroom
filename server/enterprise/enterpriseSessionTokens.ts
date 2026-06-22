@@ -3,9 +3,12 @@ import type { EnterpriseSession } from "../../src/features/enterprise/types";
 
 const tokenVersion = "dst1";
 const localDevelopmentSecret = "digentra-local-enterprise-session-token-secret-v1";
+const localDevelopmentAudience = "digentra-classroom-api";
 const minimumProductionSecretLength = 32;
+const enterpriseSessionTokenAudiencePattern = /^[A-Za-z0-9][A-Za-z0-9_.:-]{2,120}$/;
 
 interface EnterpriseSessionTokenPayload {
+  audience: string;
   createdAt?: string;
   expiresAt: string;
   sessionId: string;
@@ -40,6 +43,24 @@ function enterpriseSessionTokenSecret(): string {
   return localDevelopmentSecret;
 }
 
+function enterpriseSessionTokenAudience(): string {
+  const configuredAudience = process.env.ENTERPRISE_SESSION_TOKEN_AUDIENCE?.trim();
+
+  if (configuredAudience) {
+    if (!enterpriseSessionTokenAudiencePattern.test(configuredAudience)) {
+      throw new Error("ENTERPRISE_SESSION_TOKEN_AUDIENCE must be a bounded product audience.");
+    }
+
+    return configuredAudience;
+  }
+
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("ENTERPRISE_SESSION_TOKEN_AUDIENCE is required in production.");
+  }
+
+  return localDevelopmentAudience;
+}
+
 export function shouldRequireSignedEnterpriseSessionProof(): boolean {
   return (
     process.env.REQUIRE_SIGNED_ENTERPRISE_SESSION === "true" ||
@@ -63,6 +84,7 @@ function decodePayload(value: string): EnterpriseSessionTokenPayload | undefined
 
     if (
       payload.version !== 1 ||
+      typeof payload.audience !== "string" ||
       typeof payload.sessionId !== "string" ||
       typeof payload.userId !== "string" ||
       typeof payload.expiresAt !== "string" ||
@@ -79,7 +101,11 @@ function decodePayload(value: string): EnterpriseSessionTokenPayload | undefined
 }
 
 function signEncodedPayload(encodedPayload: string): string {
-  return createHmac("sha256", enterpriseSessionTokenSecret())
+  return signEncodedPayloadWithSecret(encodedPayload, enterpriseSessionTokenSecret());
+}
+
+function signEncodedPayloadWithSecret(encodedPayload: string, secret: string): string {
+  return createHmac("sha256", secret)
     .update(encodedPayload)
     .digest("base64url");
 }
@@ -102,7 +128,10 @@ function isExpired(expiresAt: string): boolean {
 }
 
 export function signEnterpriseSessionToken(session: EnterpriseSession): string {
+  const signingSecret = enterpriseSessionTokenSecret();
+  const audience = enterpriseSessionTokenAudience();
   const encodedPayload = encodePayload({
+    audience,
     createdAt: session.createdAt,
     expiresAt: session.expiresAt,
     sessionId: session.id,
@@ -110,7 +139,7 @@ export function signEnterpriseSessionToken(session: EnterpriseSession): string {
     userId: session.userId,
     version: 1
   });
-  const signature = signEncodedPayload(encodedPayload);
+  const signature = signEncodedPayloadWithSecret(encodedPayload, signingSecret);
 
   return `${tokenVersion}.${encodedPayload}.${signature}`;
 }
@@ -165,6 +194,13 @@ export function verifyEnterpriseSessionToken(input: {
     return {
       ok: false,
       reason: "payload"
+    };
+  }
+
+  if (payload.audience !== enterpriseSessionTokenAudience()) {
+    return {
+      ok: false,
+      reason: "audience"
     };
   }
 

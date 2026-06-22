@@ -137,7 +137,8 @@ describe("resource generation routes", () => {
     });
     expect(recordAiSafetyEvaluation).toHaveBeenCalledWith(
       expect.objectContaining({ input: defaultResourceInput }),
-      expect.objectContaining({ id: "user_001", tenantId: "tenant_northview" })
+      expect.objectContaining({ id: "user_001", tenantId: "tenant_northview" }),
+      expect.objectContaining({ tenant: { id: "tenant_northview" } })
     );
     expect(enforceAiGenerationPolicyPreflight).toHaveBeenCalledWith(
       defaultResourceInput,

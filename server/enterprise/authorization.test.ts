@@ -22,6 +22,7 @@ const originalRequireSignedEnterpriseSession = process.env.REQUIRE_SIGNED_ENTERP
 const originalRequirePostgresEnterpriseSessionAuth =
   process.env.REQUIRE_POSTGRES_ENTERPRISE_SESSION_AUTH;
 const originalSessionTokenSecret = process.env.ENTERPRISE_SESSION_TOKEN_SECRET;
+const originalSessionTokenAudience = process.env.ENTERPRISE_SESSION_TOKEN_AUDIENCE;
 const originalAllowRoleOverride = process.env.ALLOW_ROLE_OVERRIDE;
 
 function restoreEnvValue(key: string, value: string | undefined): void {
@@ -146,6 +147,7 @@ describe("enterprise authorization", () => {
       originalRequirePostgresEnterpriseSessionAuth
     );
     restoreEnvValue("ENTERPRISE_SESSION_TOKEN_SECRET", originalSessionTokenSecret);
+    restoreEnvValue("ENTERPRISE_SESSION_TOKEN_AUDIENCE", originalSessionTokenAudience);
     restoreEnvValue("ALLOW_ROLE_OVERRIDE", originalAllowRoleOverride);
     vi.resetModules();
   });

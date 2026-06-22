@@ -9,6 +9,7 @@ import {
 
 const originalNodeEnv = process.env.NODE_ENV;
 const originalSessionSecret = process.env.ENTERPRISE_SESSION_TOKEN_SECRET;
+const originalSessionAudience = process.env.ENTERPRISE_SESSION_TOKEN_AUDIENCE;
 
 function restoreEnvValue(key: string, value: string | undefined): void {
   if (value === undefined) {
@@ -45,13 +46,28 @@ describe("enterprise session tokens", () => {
   afterEach(() => {
     restoreEnvValue("NODE_ENV", originalNodeEnv);
     restoreEnvValue("ENTERPRISE_SESSION_TOKEN_SECRET", originalSessionSecret);
+    restoreEnvValue("ENTERPRISE_SESSION_TOKEN_AUDIENCE", originalSessionAudience);
   });
 
-  it("signs and verifies a session-bound token", () => {
+  it("signs and verifies a session-bound product-audience token", () => {
+    process.env.ENTERPRISE_SESSION_TOKEN_AUDIENCE = "digentra-classroom-api";
     const session = createSession();
     const token = signEnterpriseSessionToken(session);
 
     expect(verifyEnterpriseSessionToken({ session, token })).toEqual({ ok: true });
+  });
+
+  it("rejects a signed session token replayed against a different product audience", () => {
+    process.env.ENTERPRISE_SESSION_TOKEN_AUDIENCE = "digentra-classroom-api";
+    const session = createSession();
+    const token = signEnterpriseSessionToken(session);
+
+    process.env.ENTERPRISE_SESSION_TOKEN_AUDIENCE = "digentra-main-api";
+
+    expect(verifyEnterpriseSessionToken({ session, token })).toMatchObject({
+      ok: false,
+      reason: "audience"
+    });
   });
 
   it("hashes session bearer tokens without storing the raw token", () => {
@@ -118,6 +134,26 @@ describe("enterprise session tokens", () => {
 
     expect(() => signEnterpriseSessionToken(session)).toThrow(
       "ENTERPRISE_SESSION_TOKEN_SECRET is required in production."
+    );
+  });
+
+  it("fails closed when production has no product audience", () => {
+    const session = createSession();
+    process.env.NODE_ENV = "production";
+    process.env.ENTERPRISE_SESSION_TOKEN_SECRET = "unit-production-session-secret-123456";
+    delete process.env.ENTERPRISE_SESSION_TOKEN_AUDIENCE;
+
+    expect(() => signEnterpriseSessionToken(session)).toThrow(
+      "ENTERPRISE_SESSION_TOKEN_AUDIENCE is required in production."
+    );
+  });
+
+  it("fails closed when the product audience is malformed", () => {
+    const session = createSession();
+    process.env.ENTERPRISE_SESSION_TOKEN_AUDIENCE = "digentra-classroom-api\nother-api";
+
+    expect(() => signEnterpriseSessionToken(session)).toThrow(
+      "ENTERPRISE_SESSION_TOKEN_AUDIENCE must be a bounded product audience."
     );
   });
 });

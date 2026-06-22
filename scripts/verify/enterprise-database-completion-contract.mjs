@@ -36,6 +36,7 @@ const databaseCompletionBehaviorTestFiles = [
   "server/enterprise/enterpriseTenantSettingsValidation.test.ts",
   "server/enterprise/enterpriseTemplateLineage.test.ts",
   "server/enterprise/enterpriseTemplateValidation.test.ts",
+  "server/enterprise/enterpriseSessionTokens.test.ts",
   "server/enterprise/enterpriseSmokeUtilsProcessLifecycle.test.ts",
   "server/enterprise/authorization.test.ts",
   "server/enterprise/enterpriseRepositoryKernelPostgresAuthority.test.ts"
@@ -1167,9 +1168,12 @@ const sourceContracts = [
         name: "runtime-session-token-hash-authority",
         tokens: [
           "ENTERPRISE_SESSION_TOKEN_SECRET",
+          "ENTERPRISE_SESSION_TOKEN_AUDIENCE",
           "shouldRequireSignedEnterpriseSessionProof",
           "enterpriseSessionTokenHash",
           "verifyEnterpriseSessionTokenHash",
+          "enterpriseSessionTokenAudience",
+          "reason: \"audience\"",
           "sha256:",
           "timingSafeEqual"
         ]

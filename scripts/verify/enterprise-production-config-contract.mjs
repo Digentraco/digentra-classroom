@@ -53,6 +53,7 @@ const productionConfigBehaviorTestFiles = [
   "server/config/runtimeConfig.test.ts",
   "server/middleware/rateLimit.test.ts",
   "server/enterprise/enterpriseStateStore.test.ts",
+  "server/enterprise/enterpriseSessionTokens.test.ts",
   "server/enterprise/authorization.test.ts"
 ];
 
@@ -114,6 +115,7 @@ const requiredDocumentedKeys = [
   "ENTERPRISE_EVIDENCE_TENANT_ID",
   "ENTERPRISE_INTEGRATION_ALLOWED_HOSTS",
   "ENTERPRISE_RUNTIME_TENANT_ID",
+  "ENTERPRISE_SESSION_TOKEN_AUDIENCE",
   "ENTERPRISE_SESSION_TOKEN_SECRET",
   "ENTERPRISE_SSO_JWT_ALLOWED_ALGORITHMS",
   "ENTERPRISE_SSO_JWT_AUDIENCE",
@@ -215,6 +217,7 @@ const productionRequiredKeys = [
   "ENTERPRISE_AI_OUTBOX_WEBHOOK_URL",
   "ENTERPRISE_INTEGRATION_ALLOWED_HOSTS",
   "ENTERPRISE_RUNTIME_TENANT_ID",
+  "ENTERPRISE_SESSION_TOKEN_AUDIENCE",
   "ENTERPRISE_SESSION_TOKEN_SECRET",
   "ENTERPRISE_SSO_JWT_ALLOWED_ALGORITHMS",
   "ENTERPRISE_SSO_JWT_AUDIENCE",
@@ -436,6 +439,10 @@ function isDatabaseRoleName(value) {
 
 function isTenantExternalKey(value) {
   return /^[a-zA-Z0-9][a-zA-Z0-9_.:-]{1,127}$/.test(value.trim());
+}
+
+function isProductAudience(value) {
+  return /^[A-Za-z0-9][A-Za-z0-9_.:-]{2,120}$/.test(value.trim());
 }
 
 function splitList(value) {
@@ -1101,11 +1108,12 @@ function validateProductionPolicy(results, env, options) {
   pushResult(
     results,
     `${options.sourceName}-tenant-session-guards`,
-    `${options.sourceName} requires tenant, signed session, and PostgreSQL session authority`,
+    `${options.sourceName} requires tenant, signed session, product audience, and PostgreSQL session authority`,
     boolIsEnabled(env.REQUIRE_TENANT_HEADER ?? "") &&
       boolIsEnabled(env.REQUIRE_ENTERPRISE_SESSION ?? "") &&
       boolIsEnabled(env.REQUIRE_SIGNED_ENTERPRISE_SESSION ?? "") &&
       boolIsEnabled(env.REQUIRE_POSTGRES_ENTERPRISE_SESSION_AUTH ?? "") &&
+      isProductAudience(env.ENTERPRISE_SESSION_TOKEN_AUDIENCE ?? "") &&
       isStrongSessionSecret(env.ENTERPRISE_SESSION_TOKEN_SECRET ?? "", options),
     {
       keys: [
@@ -1113,6 +1121,7 @@ function validateProductionPolicy(results, env, options) {
         "REQUIRE_ENTERPRISE_SESSION",
         "REQUIRE_SIGNED_ENTERPRISE_SESSION",
         "REQUIRE_POSTGRES_ENTERPRISE_SESSION_AUTH",
+        "ENTERPRISE_SESSION_TOKEN_AUDIENCE",
         "ENTERPRISE_SESSION_TOKEN_SECRET"
       ],
       placeholderAllowed: options.allowPlaceholders

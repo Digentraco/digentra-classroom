@@ -351,6 +351,9 @@ Production deployments must satisfy `.env.production.example`:
 - `REQUIRE_POSTGRES_ENTERPRISE_SESSION_AUTH=true`
 - `ENTERPRISE_SESSION_TOKEN_SECRET=<set-in-secret-manager>` with at least 32
   random characters in live environments
+- `ENTERPRISE_SESSION_TOKEN_AUDIENCE=digentra-classroom-api` so Classroom
+  session proofs cannot be replayed against a different Digentra product/API
+  backed by a separate production database
 - `REQUIRE_ENTERPRISE_SSO_JWT=true`
 - `REQUIRE_ENTERPRISE_SSO_JWT_TENANT_CLAIM=true`
 - `ENTERPRISE_SSO_JWT_ISSUER` is the HTTPS issuer for the connected IdP
