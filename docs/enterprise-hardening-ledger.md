@@ -287,8 +287,22 @@ context compaction.
 | M191 | Closed | Recursive PostgreSQL JSON secret scanner could fail during restricted restore sessions | Migration `104_schema_qualify_json_secret_scanner.sql` redefines `public.digentra_jsonb_has_sensitive_key(payload JSONB)` so every recursive call is schema-qualified as `public.digentra_jsonb_has_sensitive_key(...)`. This keeps nested JSON secret-boundary CHECK constraints executable under restricted restore `search_path` settings, and the database completion contract now requires migration 104 as the latest data-plane gate. Local live restore-drill evidence passed with 104 migrations after the fix. |
 | M192 | Closed | Deprecated outbox smoke tenant cleanup migrations could delete tenants from the normal production migration path | `migrate.ts` now runs `guardDeprecatedOutboxSmokeTenantPruneMigration` before historical cleanup migrations `053_prune_outbox_smoke_tenants.sql` and `054_force_prune_outbox_smoke_tenants.sql` when production signals are present. If zero `tenant_outbox_smoke_%` candidates exist, those migrations are recorded as production no-ops for checksum continuity; if any candidate tenant exists, the migration fails closed before creating a dirty migration record and directs cleanup to an audited maintenance workflow with explicit tenant UUID allowlist, dry-run evidence, backup checkpoint, max-row limit, and change approval. Unit tests pin non-production execution, production no-op, and production block behavior; database readiness and completion contracts now require the guard instead of treating destructive SQL tokens as proof. |
 | M193 | Closed | Production web/mobile API config could fall through to local/mock state when the API origin was empty or a placeholder | `e0a9d0c` makes `src/config/appConfig.ts` treat `NODE_ENV`, `APP_ENV`, `EXPO_PUBLIC_APP_ENV`, `EAS_BUILD_PROFILE`, or `MOBILE_RELEASE_CHANNEL` production signals as strict production and throw before import unless `EXPO_PUBLIC_API_BASE_URL` is a real HTTPS production origin. Empty, non-HTTPS, local/private, reserved `.example`/`.test`/`.invalid`, staging, preview, demo, sandbox, and dev origins now fail closed instead of becoming `API_BASE_URL=""` and reaching local/mock enterprise fallback branches. `eas.json` and `.env.production.example` now point the public API origin at `https://api.classroom.digentra.co`, and `verify:mobile-release` rejects placeholder or non-production production origins. Focused app-config/mobile/runtime tests passed 35/35, `verify:mobile-release` passed 6/6, typecheck/lint/diff-check passed, and `verify:enterprise-database-completion` passed 971/971. |
+| M194 | Closed | Production SSO callback could persist tenant selection before server session authority existed | `c4c3af9` wires the frontend/mobile SSO callback to backend `/api/enterprise/auth/sso-session` exchange before tenant account selection persistence or workspace navigation. Callback query `id_token` is treated as backend-only proof, raw JWT/session/actor values are scrubbed from UI/history, and the screen only renders `Backend session exchange completed` after a 201 auth response. Production app config and `verify:mobile-release` now require a real HTTPS `EXPO_PUBLIC_ENTERPRISE_SSO_HANDOFF_URL`, and the session/tenant E2E sweep signs a real RS256 IdP JWT while proving spoofed callback `session_id` and `actor_id` values are not reused as runtime authority. |
 
 ## Work Log
+
+- 2026-06-23: Closed the P0-08 frontend/mobile SSO callback exchange gap in
+  code. `c4c3af9` requires production SSO handoff URLs in app config, EAS, and
+  the mobile release verifier; adds a backend-only callback exchange payload
+  builder; calls `/api/enterprise/auth/sso-session` before tenant account
+  selection persistence; disables workspace navigation until exchange success;
+  stabilizes callback effect dependencies so the 201 response cannot be lost
+  after render churn; and upgrades the session/tenant E2E to sign a real RS256
+  IdP JWT. Verification: focused app/callback/runtime/auth tests passed 62/62,
+  `verify:mobile-release` passed 6/6,
+  `test:e2e:enterprise-session-tenant-operation` passed,
+  `verify:enterprise-session-tenant-operation-ui` passed, and
+  typecheck/lint/diff-check passed.
 
 - 2026-06-23: Closed the P0-07 frontend/mobile production API origin gap in
   code. Production app config now fails before import if
