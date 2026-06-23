@@ -85,6 +85,7 @@ const docRequiredTokens = [
   "npm run verify:enterprise-object-auth",
   "npm run verify:enterprise-webhook-replay",
   "npm run verify:enterprise-integration-allowlist",
+  "npm run verify:enterprise-distributed-rate-limit",
   "npm run verify:enterprise-ai-provider-resilience",
   "npm run verify:enterprise-ai-worker",
   "npm run verify:enterprise-ai-provider-observability",
@@ -164,6 +165,7 @@ const docRequiredTokens = [
   "Backend live response redaction evidence",
   "Web/mobile runtime E2E evidence",
   "Backend integration allowlist",
+  "Backend distributed rate limiting",
   "Backend provider resilience",
   "Backend provider observability",
   "Backend AI eval failover",
@@ -457,6 +459,10 @@ const packageRequiredScripts = new Map([
   [
     "verify:enterprise-integration-allowlist",
     "node scripts/verify/enterprise-integration-allowlist-contract.mjs"
+  ],
+  [
+    "verify:enterprise-distributed-rate-limit",
+    "node scripts/verify/enterprise-distributed-rate-limit-contract.mjs"
   ],
   [
     "verify:enterprise-ai-provider-resilience",
@@ -1128,6 +1134,19 @@ async function main() {
     Boolean(
       readiness?.includes("verify:enterprise-integration-allowlist") &&
         readiness.includes("enterprise-integration-allowlist")
+    ),
+    {
+      path: readinessPath
+    }
+  );
+
+  pushResult(
+    results,
+    "production-readiness-requires-distributed-rate-limit",
+    "Production readiness gate runs the distributed rate-limit contract",
+    Boolean(
+      readiness?.includes("verify:enterprise-distributed-rate-limit") &&
+        readiness.includes("enterprise-distributed-rate-limit")
     ),
     {
       path: readinessPath

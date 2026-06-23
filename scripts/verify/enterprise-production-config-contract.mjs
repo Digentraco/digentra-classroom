@@ -171,6 +171,7 @@ const requiredDocumentedKeys = [
   "OPENAI_MODEL",
   "PORT",
   "RATE_LIMIT_MAX",
+  "RATE_LIMIT_STORE",
   "RATE_LIMIT_WINDOW_MS",
   "REQUIRE_CLOUDFLARE_WAF_RATE_LIMITS",
   "REQUIRE_CLOUDFLARE_LIVE_EDGE_EVIDENCE",
@@ -282,6 +283,7 @@ const productionRequiredKeys = [
   "OPENAI_API_KEY",
   "OPENAI_IMAGE_MODEL",
   "OPENAI_MODEL",
+  "RATE_LIMIT_STORE",
   "REQUIRE_CLOUDFLARE_WAF_RATE_LIMITS",
   "REQUIRE_CLOUDFLARE_LIVE_EDGE_EVIDENCE",
   "REQUIRE_CLOUDFLARE_PROTECTED_DEPLOYMENT_EVIDENCE",
@@ -1658,9 +1660,13 @@ async function validateRateLimitHeaderSpoofingGuard(results) {
     fs.readFile(rateLimitMiddlewareTestPath, "utf8")
   ]);
   const requiredSourceFragments = [
+    "createPostgresRateLimitStore",
     "normalizeNetworkAddress",
     "request.socket?.remoteAddress || request.ip",
-    "network:${networkPeer}:${apiScope}",
+    "network:${networkPeer}:route:${routeClass}",
+    "verifiedEnterpriseSessionTokenPayload",
+    "scopeKey: `tenant:${tenantRef ?? \"unscoped\"}:actor:${actorRef}:route:${routeClass}`",
+    "ON CONFLICT (scope_key_hash, window_start_at)",
     "resetRateLimitBucketsForTests"
   ];
   const forbiddenKeyFragments = [
@@ -1671,6 +1677,9 @@ async function validateRateLimitHeaderSpoofingGuard(results) {
   ];
   const requiredTestFragments = [
     "does not let spoofed enterprise identity headers create fresh buckets",
+    "uses signed enterprise session proofs for tenant actor route quotas",
+    "fails closed when the configured shared rate-limit store is unavailable",
+    "writes distributed counters with atomic PostgreSQL upsert semantics",
     "\"x-digentra-tenant-id\": \"tenant_b\"",
     "\"x-digentra-user-id\": \"user_999\"",
     "\"x-forwarded-for\": \"192.0.2.12\"",
@@ -1690,7 +1699,7 @@ async function validateRateLimitHeaderSpoofingGuard(results) {
   pushResult(
     results,
     "rate-limit-header-spoofing-guard",
-    "Runtime rate limiting does not key buckets from attacker-controlled tenant, actor, session, or forwarded-for headers",
+    "Runtime rate limiting does not key buckets from attacker-controlled tenant, actor, session, or forwarded-for headers and production has a PostgreSQL shared-store path",
     missingSourceFragments.length === 0 &&
       presentForbiddenKeyFragments.length === 0 &&
       missingTestFragments.length === 0,

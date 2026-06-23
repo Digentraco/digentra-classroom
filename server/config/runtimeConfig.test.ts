@@ -31,6 +31,7 @@ function productionEnv(overrides: Record<string, string> = {}) {
     NODE_ENV: "production",
     OPENAI_API_KEY: "openai_key_1234567890",
     OPENAI_IMAGE_MODEL: "gpt-image-2",
+    RATE_LIMIT_STORE: "postgres",
     REQUIRE_ENTERPRISE_SESSION: "true",
     REQUIRE_ENTERPRISE_SSO_JWT: "true",
     REQUIRE_ENTERPRISE_SSO_JWT_TENANT_CLAIM: "true",
@@ -49,6 +50,7 @@ function evaluateCorsOrigin(origin: string | undefined, allowedOrigins: string[]
     port: 8787,
     productionSignals: [],
     rateLimitMax: 120,
+    rateLimitStore: "memory",
     rateLimitWindowMs: 60_000,
     useDemoGeneration: true
   });
@@ -179,6 +181,22 @@ describe("runtime config", () => {
     );
   });
 
+  it("requires PostgreSQL-backed rate limit counters in production", () => {
+    expect(() =>
+      loadRuntimeConfig(productionEnv({
+        RATE_LIMIT_STORE: ""
+      }))
+    ).toThrow("RATE_LIMIT_STORE is required in production.");
+
+    expect(() =>
+      loadRuntimeConfig(productionEnv({
+        RATE_LIMIT_STORE: "memory"
+      }))
+    ).toThrow("RATE_LIMIT_STORE must be postgres in production.");
+
+    expect(loadRuntimeConfig(productionEnv()).rateLimitStore).toBe("postgres");
+  });
+
   it("allows configured local preview origin and rejects unknown origins", async () => {
     await expect(
       evaluateCorsOrigin("http://127.0.0.1:8082", ["http://127.0.0.1:8082"])
@@ -197,6 +215,7 @@ describe("runtime config", () => {
       port: 8787,
       productionSignals: ["NODE_ENV=production"],
       rateLimitMax: 120,
+      rateLimitStore: "postgres",
       rateLimitWindowMs: 60_000,
       useDemoGeneration: false
     });

@@ -233,6 +233,12 @@ const baseChecks = [
     title: "Enterprise outbound integration allowlist"
   },
   {
+    command: ["run", "verify:enterprise-distributed-rate-limit"],
+    name: "enterprise-distributed-rate-limit",
+    required: true,
+    title: "Enterprise distributed origin rate limiting"
+  },
+  {
     command: ["run", "verify:enterprise-ai-provider-resilience"],
     name: "enterprise-ai-provider-resilience",
     required: true,

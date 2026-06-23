@@ -7,7 +7,7 @@ const localDevelopmentAudience = "digentra-classroom-api";
 const minimumProductionSecretLength = 32;
 const enterpriseSessionTokenAudiencePattern = /^[A-Za-z0-9][A-Za-z0-9_.:-]{2,120}$/;
 
-interface EnterpriseSessionTokenPayload {
+export interface EnterpriseSessionTokenPayload {
   audience: string;
   createdAt?: string;
   expiresAt: string;
@@ -164,6 +164,30 @@ export function verifyEnterpriseSessionTokenHash(input: {
   const actualHash = enterpriseSessionTokenHash(input.token);
 
   return constantTimeEquals(actualHash, input.tokenHash);
+}
+
+export function verifiedEnterpriseSessionTokenPayload(
+  token: string
+): EnterpriseSessionTokenPayload | undefined {
+  const [version, encodedPayload, signature, extra] = token.trim().split(".");
+
+  if (version !== tokenVersion || !encodedPayload || !signature || extra !== undefined) {
+    return undefined;
+  }
+
+  const expectedSignature = signEncodedPayload(encodedPayload);
+
+  if (!constantTimeEquals(signature, expectedSignature)) {
+    return undefined;
+  }
+
+  const payload = decodePayload(encodedPayload);
+
+  if (!payload || payload.audience !== enterpriseSessionTokenAudience() || isExpired(payload.expiresAt)) {
+    return undefined;
+  }
+
+  return payload;
 }
 
 export function verifyEnterpriseSessionToken(input: {

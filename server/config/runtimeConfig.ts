@@ -38,6 +38,7 @@ interface RuntimeConfigEnv extends ProductionRuntimeEnvironment {
   OPENAI_MODEL?: string;
   PORT?: string;
   RATE_LIMIT_MAX?: string;
+  RATE_LIMIT_STORE?: string;
   RATE_LIMIT_WINDOW_MS?: string;
   REQUIRE_CLOUDFLARE_WAF_RATE_LIMITS?: string;
   REQUIRE_ENTERPRISE_SESSION?: string;
@@ -56,6 +57,7 @@ export interface RuntimeConfig {
   port: number;
   productionSignals: string[];
   rateLimitMax: number;
+  rateLimitStore: "memory" | "postgres";
   rateLimitWindowMs: number;
   useDemoGeneration: boolean;
 }
@@ -214,6 +216,33 @@ function parsePositiveIntegerEnv(
   return value;
 }
 
+function parseRateLimitStore(
+  env: RuntimeConfigEnv,
+  isProduction: boolean,
+  errors: string[]
+): RuntimeConfig["rateLimitStore"] {
+  const raw = env.RATE_LIMIT_STORE?.trim().toLowerCase();
+
+  if (!raw) {
+    if (isProduction) {
+      errors.push("RATE_LIMIT_STORE is required in production.");
+    }
+
+    return isProduction ? "postgres" : "memory";
+  }
+
+  if (raw !== "memory" && raw !== "postgres") {
+    errors.push("RATE_LIMIT_STORE must be memory or postgres.");
+    return isProduction ? "postgres" : "memory";
+  }
+
+  if (isProduction && raw !== "postgres") {
+    errors.push("RATE_LIMIT_STORE must be postgres in production.");
+  }
+
+  return raw;
+}
+
 export function loadRuntimeConfig(env: RuntimeConfigEnv = process.env): RuntimeConfig {
   const errors: string[] = [];
   const productionRuntime = evaluateProductionRuntime(env);
@@ -250,6 +279,7 @@ export function loadRuntimeConfig(env: RuntimeConfigEnv = process.env): RuntimeC
     60_000,
     errors
   );
+  const rateLimitStore = parseRateLimitStore(env, isProduction, errors);
   const metricsAccessToken = hasConfiguredValue(env, "ENTERPRISE_METRICS_ACCESS_TOKEN")
     ? normalizedEnvValue(env, "ENTERPRISE_METRICS_ACCESS_TOKEN")
     : undefined;
@@ -351,6 +381,7 @@ export function loadRuntimeConfig(env: RuntimeConfigEnv = process.env): RuntimeC
     port,
     productionSignals: productionRuntime.signals,
     rateLimitMax,
+    rateLimitStore,
     rateLimitWindowMs,
     useDemoGeneration: !isProduction && !hasGenerationApiKey && allowDemoGeneration
   };

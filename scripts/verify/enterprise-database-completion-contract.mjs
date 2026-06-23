@@ -221,6 +221,7 @@ const requiredFiles = [
   "server/db/migrations/102_ai_model_config_json_secret_boundary.sql",
   "server/db/migrations/103_operational_lifecycle_payload_secret_boundary.sql",
   "server/db/migrations/104_schema_qualify_json_secret_scanner.sql",
+  "server/db/migrations/105_enterprise_distributed_rate_limit_counters.sql",
   "server/db/foreignKeyIndexCoverage.ts",
   "server/db/foreignKeyIndexCoverage.test.ts",
   "server/db/production-role-bootstrap.sql",
@@ -9595,6 +9596,7 @@ async function main() {
   const enterpriseIdempotencyKeysRun = runPackageScript("verify:enterprise-idempotency-keys");
   const enterpriseProviderCredentialRotationRun = runPackageScript("verify:enterprise-provider-credential-rotation");
   const enterpriseIntegrationAllowlistRun = runPackageScript("verify:enterprise-integration-allowlist");
+  const enterpriseDistributedRateLimitRun = runPackageScript("verify:enterprise-distributed-rate-limit");
   const enterpriseWebSessionCookieRun = runPackageScript("verify:enterprise-web-session-cookie");
   const enterpriseHttpSecurityHeadersRun = runPackageScript("verify:enterprise-http-security-headers");
   const enterpriseObservabilityPrivacyRun = runPackageScript("verify:enterprise-observability-privacy");
@@ -10344,6 +10346,18 @@ async function main() {
   );
   pushResult(
     results,
+    "database-completion-enterprise-distributed-rate-limit",
+    "Database completion contract executes the distributed origin rate-limit verifier for PostgreSQL counters, signed-session quotas, and fail-closed store availability",
+    enterpriseDistributedRateLimitRun.exitCode === 0 &&
+      !enterpriseDistributedRateLimitRun.signal &&
+      !enterpriseDistributedRateLimitRun.error,
+    {
+      ...enterpriseDistributedRateLimitRun,
+      requiredScript: "verify:enterprise-distributed-rate-limit"
+    }
+  );
+  pushResult(
+    results,
     "database-completion-enterprise-web-session-cookie",
     "Database completion contract executes the enterprise web session cookie verifier for host-only HttpOnly, Secure, and SameSite runtime session boundaries",
     enterpriseWebSessionCookieRun.exitCode === 0 &&
@@ -10548,7 +10562,7 @@ async function main() {
   }
 
   const migrationFiles = await listMigrationFiles();
-  const expectedLatestMigration = "104_schema_qualify_json_secret_scanner.sql";
+  const expectedLatestMigration = "105_enterprise_distributed_rate_limit_counters.sql";
   const migrationNumbers = migrationFiles.map((file) => Number(file.slice(0, 3)));
   const missingMigrationNumbers = Array.from(
     { length: Math.max(...migrationNumbers, 0) },

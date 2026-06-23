@@ -374,6 +374,10 @@ services:
         scope: RUN_TIME
         type: GENERAL
         value: "120"
+      - key: RATE_LIMIT_STORE
+        scope: RUN_TIME
+        type: GENERAL
+        value: postgres
       - key: RATE_LIMIT_WINDOW_MS
         scope: RUN_TIME
         type: GENERAL

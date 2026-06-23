@@ -129,9 +129,17 @@ app.get("/ready", async (_request: Request, response: Response) => {
       status: isApiDraining() ? "fail" : "pass"
     },
     {
+      details: {
+        store: runtimeConfig.rateLimitStore
+      },
       name: "rate-limit",
       required: true,
-      status: runtimeConfig.rateLimitMax > 0 && runtimeConfig.rateLimitWindowMs > 0 ? "pass" : "fail"
+      status:
+        runtimeConfig.rateLimitMax > 0 &&
+        runtimeConfig.rateLimitWindowMs > 0 &&
+        (!runtimeConfig.isProduction || runtimeConfig.rateLimitStore === "postgres")
+          ? "pass"
+          : "fail"
     },
     {
       name: "observability",

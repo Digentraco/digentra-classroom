@@ -35,9 +35,12 @@ PostgreSQL as the authoritative system of record.
   `ENTERPRISE_STATE_BACKEND=postgres`; runtime startup fails closed instead of
   serving enterprise traffic from the local file backend.
 - Production app/Cloudflare environments must also set
-  `REQUIRE_CLOUDFLARE_WAF_RATE_LIMITS=true`. The process-local Express limiter
-  is defense in depth only; Cloudflare WAF and edge rate-limit rules are the
-  primary multi-instance production control.
+  `REQUIRE_CLOUDFLARE_WAF_RATE_LIMITS=true` and `RATE_LIMIT_STORE=postgres`.
+  Origin API rate limiting uses distributed PostgreSQL rate-limit counters in
+  `enterprise_rate_limit_counters` for tenant+actor+route quotas across API
+  instances. The in-memory limiter is local/dev defense in depth only;
+  Cloudflare WAF and edge rate-limit rules remain the required first traffic
+  shaping layer.
 - In production/PostgreSQL mode, the local file-backed state may be read only
   when an existing file is being used for an explicit seed/import bridge. Missing
   or corrupt local state must fail closed instead of bootstrapping fresh JSON or
@@ -468,10 +471,12 @@ Production deployments must satisfy `.env.production.example`:
   env templates without requiring real secrets.
 - The same production config gate pins the app-level rate-limit guard: runtime
   buckets must ignore spoofable tenant/user/session and forwarded-for headers,
-  and the middleware test must prove header rotation cannot create fresh
-  buckets. This process-local limiter is defense in depth; Cloudflare WAF and
-  edge rate-limit rules remain the primary production control for multi-instance
-  traffic shaping.
+  signed enterprise session proofs provide the tenant+actor+route quota key
+  when present, and `RATE_LIMIT_STORE=postgres` is required in production. The
+  shared PostgreSQL store uses atomic `ON CONFLICT` counters and fails closed
+  with `rate_limit_unavailable` if the quota authority is unavailable.
+- `npm run verify:enterprise-distributed-rate-limit` checks the distributed
+  origin rate-limit contract and executes the focused middleware/runtime tests.
 - `npm run verify:enterprise-production-config:env` checks the currently loaded
   production environment and rejects placeholder secret values.
 - `npm run verify:enterprise-security-baseline` checks

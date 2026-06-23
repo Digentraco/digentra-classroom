@@ -1,10 +1,18 @@
 import type { NextFunction, Request, Response } from "express";
+import type { Pool } from "pg";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { RuntimeConfig } from "../config/runtimeConfig";
+import { signEnterpriseSessionToken } from "../enterprise/enterpriseSessionTokens";
 import {
+  createMemoryRateLimitStore,
+  createPostgresRateLimitStore,
   createRateLimitMiddleware,
-  resetRateLimitBucketsForTests
+  resetRateLimitBucketsForTests,
+  type RateLimitStore
 } from "./rateLimit";
+
+const originalSessionSecret = process.env.ENTERPRISE_SESSION_TOKEN_SECRET;
+const originalSessionAudience = process.env.ENTERPRISE_SESSION_TOKEN_AUDIENCE;
 
 const baseConfig: RuntimeConfig = {
   allowRoleOverride: false,
@@ -14,9 +22,19 @@ const baseConfig: RuntimeConfig = {
   port: 8787,
   productionSignals: ["NODE_ENV=production"],
   rateLimitMax: 2,
+  rateLimitStore: "memory",
   rateLimitWindowMs: 60_000,
   useDemoGeneration: false
 };
+
+function restoreEnvValue(key: string, value: string | undefined): void {
+  if (value === undefined) {
+    delete process.env[key];
+    return;
+  }
+
+  process.env[key] = value;
+}
 
 function createMockRequest(input: {
   headers?: Record<string, string>;
@@ -72,33 +90,63 @@ function createMockResponse(): Response & {
   return response;
 }
 
-function runMiddleware(request: Request) {
-  const middleware = createRateLimitMiddleware(baseConfig);
+async function runMiddleware(request: Request, store?: RateLimitStore) {
+  const middleware = createRateLimitMiddleware(baseConfig, {
+    store: store ?? createMemoryRateLimitStore()
+  });
   const response = createMockResponse();
   const next: NextFunction = vi.fn();
 
-  middleware(request, response, next);
+  await middleware(request, response, next);
 
   return { next, response };
+}
+
+function signedSessionToken(input: {
+  sessionId?: string;
+  tenantId?: string;
+  userId?: string;
+} = {}): string {
+  process.env.ENTERPRISE_SESSION_TOKEN_SECRET = "unit-session-secret-12345678901234567890";
+  process.env.ENTERPRISE_SESSION_TOKEN_AUDIENCE = "digentra-classroom-api";
+
+  return signEnterpriseSessionToken({
+    createdAt: "2026-06-23T00:00:00.000Z",
+    deviceName: "Unit test",
+    expiresAt: "2099-01-01T00:00:00.000Z",
+    id: input.sessionId ?? "session_rate_limit",
+    ipAddress: "203.0.113.10",
+    lastSeenAt: "2026-06-23T00:00:00.000Z",
+    roles: ["teacher"],
+    status: "active",
+    tenantId: input.tenantId ?? "tenant_northview",
+    userEmail: "teacher@example.edu",
+    userId: input.userId ?? "user_teacher",
+    userName: "Teacher One"
+  });
 }
 
 describe("rate limit middleware", () => {
   afterEach(() => {
     resetRateLimitBucketsForTests();
+    restoreEnvValue("ENTERPRISE_SESSION_TOKEN_SECRET", originalSessionSecret);
+    restoreEnvValue("ENTERPRISE_SESSION_TOKEN_AUDIENCE", originalSessionAudience);
     vi.restoreAllMocks();
   });
 
-  it("does not let spoofed enterprise identity headers create fresh buckets", () => {
-    const first = runMiddleware(
+  it("does not let spoofed enterprise identity headers create fresh buckets", async () => {
+    const store = createMemoryRateLimitStore();
+    const first = await runMiddleware(
       createMockRequest({
         headers: {
           "x-digentra-tenant-id": "tenant_a",
           "x-digentra-user-id": "user_001",
           "x-forwarded-for": "192.0.2.10"
         }
-      })
+      }),
+      store
     );
-    const second = runMiddleware(
+    const second = await runMiddleware(
       createMockRequest({
         headers: {
           "x-digentra-session-id": "session_changed",
@@ -106,9 +154,10 @@ describe("rate limit middleware", () => {
           "x-digentra-user-id": "user_999",
           "x-forwarded-for": "192.0.2.11"
         }
-      })
+      }),
+      store
     );
-    const third = runMiddleware(
+    const third = await runMiddleware(
       createMockRequest({
         headers: {
           "x-digentra-session-id": "session_changed_again",
@@ -117,7 +166,8 @@ describe("rate limit middleware", () => {
           "x-forwarded-for": "192.0.2.12",
           "x-digentra-request-id": "req_rate_limit_spoof"
         }
-      })
+      }),
+      store
     );
 
     expect(first.next).toHaveBeenCalledOnce();
@@ -125,19 +175,63 @@ describe("rate limit middleware", () => {
     expect(third.next).not.toHaveBeenCalled();
     expect(third.response.status).toHaveBeenCalledWith(429);
     expect(third.response.headers.get("x-ratelimit-remaining")).toBe("0");
+    expect(third.response.headers.get("x-ratelimit-store")).toBe("memory");
     expect(third.response.headers.get("x-digentra-request-id")).toBe("req_rate_limit_spoof");
   });
 
-  it("does not echo unsafe client request ids in rate-limit responses", () => {
-    runMiddleware(createMockRequest());
-    runMiddleware(createMockRequest());
+  it("uses signed enterprise session proofs for tenant actor route quotas", async () => {
+    const store = createMemoryRateLimitStore();
+    const token = signedSessionToken();
+    const first = await runMiddleware(
+      createMockRequest({
+        headers: {
+          "x-digentra-session-token": token,
+          "x-digentra-tenant-id": "spoofed_tenant",
+          "x-digentra-user-id": "spoofed_user"
+        },
+        remoteAddress: "203.0.113.10"
+      }),
+      store
+    );
+    const second = await runMiddleware(
+      createMockRequest({
+        headers: {
+          authorization: `Bearer ${token}`,
+          "x-digentra-tenant-id": "tenant_changed",
+          "x-digentra-user-id": "user_changed"
+        },
+        remoteAddress: "198.51.100.44"
+      }),
+      store
+    );
+    const third = await runMiddleware(
+      createMockRequest({
+        headers: {
+          "x-digentra-session-token": token
+        },
+        remoteAddress: "198.51.100.45"
+      }),
+      store
+    );
 
-    const result = runMiddleware(
+    expect(first.next).toHaveBeenCalledOnce();
+    expect(second.next).toHaveBeenCalledOnce();
+    expect(third.next).not.toHaveBeenCalled();
+    expect(third.response.status).toHaveBeenCalledWith(429);
+  });
+
+  it("does not echo unsafe client request ids in rate-limit responses", async () => {
+    const store = createMemoryRateLimitStore();
+    await runMiddleware(createMockRequest(), store);
+    await runMiddleware(createMockRequest(), store);
+
+    const result = await runMiddleware(
       createMockRequest({
         headers: {
           "x-digentra-request-id": "req_bad raw-request-id-secret"
         }
-      })
+      }),
+      store
     );
     const payload = result.response.body as {
       errorInfo: { requestId: string };
@@ -156,21 +250,25 @@ describe("rate limit middleware", () => {
     );
   });
 
-  it("normalizes IPv4-mapped peer addresses into the same bucket", () => {
-    const first = runMiddleware(
+  it("normalizes IPv4-mapped peer addresses into the same bucket", async () => {
+    const store = createMemoryRateLimitStore();
+    const first = await runMiddleware(
       createMockRequest({
         remoteAddress: "::ffff:203.0.113.44"
-      })
+      }),
+      store
     );
-    const second = runMiddleware(
+    const second = await runMiddleware(
       createMockRequest({
         remoteAddress: "203.0.113.44"
-      })
+      }),
+      store
     );
-    const third = runMiddleware(
+    const third = await runMiddleware(
       createMockRequest({
         remoteAddress: "203.0.113.44"
-      })
+      }),
+      store
     );
 
     expect(first.next).toHaveBeenCalledOnce();
@@ -179,8 +277,71 @@ describe("rate limit middleware", () => {
     expect(third.response.statusCodeValue).toBe(429);
   });
 
-  it("does not rate-limit CORS preflight requests", () => {
-    const result = runMiddleware(
+  it("fails closed when the configured shared rate-limit store is unavailable", async () => {
+    const unavailableStore: RateLimitStore = {
+      increment: vi.fn().mockRejectedValue(new Error("database unavailable"))
+    };
+    const result = await runMiddleware(createMockRequest(), unavailableStore);
+    const payload = result.response.body as {
+      errorInfo: { code: string; status: number };
+    };
+
+    expect(result.next).not.toHaveBeenCalled();
+    expect(result.response.status).toHaveBeenCalledWith(503);
+    expect(payload.errorInfo).toMatchObject({
+      code: "rate_limit_unavailable",
+      status: 503
+    });
+  });
+
+  it("writes distributed counters with atomic PostgreSQL upsert semantics", async () => {
+    const query = vi.fn().mockResolvedValue({
+      rows: [
+        {
+          requestCount: 3,
+          resetAt: new Date("2026-06-23T00:01:00.000Z")
+        }
+      ]
+    });
+    const store = createPostgresRateLimitStore({ query } as unknown as Pool);
+    const decision = await store.increment({
+      actorRef: "user_teacher",
+      keyHash: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      kind: "signed-session",
+      limit: 2,
+      networkPeer: "203.0.113.10",
+      nowMs: Date.parse("2026-06-23T00:00:10.000Z"),
+      requestId: "req_pg_rate_limit",
+      routeClass: "enterprise-api",
+      scopeKey: "tenant:tenant_northview:actor:user_teacher:route:enterprise-api",
+      scopeKeyPreview: "tenant:tenant_northview:actor:user_teacher:route:enterprise-api",
+      tenantRef: "tenant_northview",
+      windowMs: 60_000
+    });
+
+    expect(query).toHaveBeenCalledTimes(1);
+    expect(String(query.mock.calls[0]?.[0])).toContain("ON CONFLICT (scope_key_hash, window_start_at)");
+    expect(String(query.mock.calls[0]?.[0])).toContain("blocked_count");
+    expect(query.mock.calls[0]?.[1]).toEqual(
+      expect.arrayContaining([
+        "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "tenant:tenant_northview:actor:user_teacher:route:enterprise-api",
+        "enterprise-api",
+        "signed-session",
+        "tenant_northview",
+        "user_teacher",
+        2,
+        60_000,
+        "req_pg_rate_limit"
+      ])
+    );
+    expect(decision.allowed).toBe(false);
+    expect(decision.backend).toBe("postgres");
+    expect(decision.remaining).toBe(0);
+  });
+
+  it("does not rate-limit CORS preflight requests", async () => {
+    const result = await runMiddleware(
       createMockRequest({
         method: "OPTIONS"
       })
