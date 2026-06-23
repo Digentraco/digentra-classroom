@@ -13,13 +13,13 @@ import { ENTERPRISE_SSO_HANDOFF_URL } from "@/config/appConfig";
 import { Screen } from "@/components/Screen";
 import { StatusPill } from "@/components/StatusPill";
 import { useEnterpriseStore } from "@/features/enterprise/enterpriseStore";
+import { exchangeEnterpriseSsoCallbackSession } from "@/features/enterprise/enterpriseApiAuth";
 import {
-  persistRuntimeEnterpriseTenantAccountSelection
-} from "@/features/enterprise/enterpriseApiRuntime";
-import {
+  buildEnterpriseSsoCallbackExchangeInput,
   buildEnterpriseSsoCallbackState,
   sanitizeEnterpriseSsoCallbackUrl
 } from "@/features/enterprise/enterpriseSsoCallbackState";
+import { tenantAccountSelectionFromSnapshot } from "@/features/enterprise/enterpriseTenantAccountPersistence";
 import { colors } from "@/theme/colors";
 import { spacing } from "@/theme/spacing";
 import { typography } from "@/theme/typography";
@@ -36,68 +36,146 @@ function scrubSsoCallbackUrl() {
   }
 }
 
+type CallbackExchangeStatus = "idle" | "exchanging" | "succeeded" | "failed";
+
+function routeParamsSignature(params: Record<string, string | string[] | undefined>) {
+  const entries = Object.entries(params).map(
+    ([key, value]): [string, string | string[]] => [
+      key,
+      Array.isArray(value) ? [...value].sort() : value ?? ""
+    ]
+  );
+
+  return JSON.stringify(entries.sort((left, right) => left[0].localeCompare(right[0])));
+}
+
 export function SsoCallbackScreen() {
   const params = useLocalSearchParams();
   const { selectTenantAccount, snapshot } = useEnterpriseStore();
   const [persisted, setPersisted] = useState(false);
-  const lastPersistedKeyRef = useRef("");
-  const callbackState = useMemo(
-    () => buildEnterpriseSsoCallbackState(params, snapshot),
-    [params, snapshot]
+  const [exchangeStatus, setExchangeStatus] = useState<CallbackExchangeStatus>("idle");
+  const [exchangeError, setExchangeError] = useState("");
+  const lastExchangeKeyRef = useRef("");
+  const callbackParamsSignature = routeParamsSignature(params);
+  const callbackParams = useMemo(
+    () =>
+      Object.fromEntries(JSON.parse(callbackParamsSignature)) as Record<
+        string,
+        string | string[] | undefined
+      >,
+    [callbackParamsSignature]
   );
-  const Icon = callbackState.status === "failed" ? AlertTriangle : CheckCircle2;
-  const callbackStatusLabel =
-    callbackState.status === "failed"
-      ? "Action required"
-      : "Exchange required";
-  const callbackStatusTone =
-    callbackState.status === "failed"
-      ? "danger"
+  const callbackState = useMemo(
+    () => buildEnterpriseSsoCallbackState(callbackParams, snapshot),
+    [callbackParams, snapshot]
+  );
+  const callbackExchangeInput = useMemo(
+    () => buildEnterpriseSsoCallbackExchangeInput(callbackParams, callbackState),
+    [callbackParams, callbackState]
+  );
+  const callbackFailed = callbackState.status === "failed";
+  const exchangeFailed = exchangeStatus === "failed";
+  const exchangeSucceeded = exchangeStatus === "succeeded";
+  const exchangeRunning = exchangeStatus === "exchanging";
+  const canContinueToWorkspace = exchangeSucceeded;
+  const Icon = callbackFailed || exchangeFailed
+    ? AlertTriangle
+    : exchangeSucceeded
+      ? CheckCircle2
+      : KeyRound;
+  const callbackStatusLabel = callbackFailed
+    ? "Action required"
+    : exchangeSucceeded
+      ? "Exchange complete"
+      : exchangeRunning
+        ? "Exchanging"
+        : exchangeFailed
+          ? "Exchange failed"
+          : "Exchange required";
+  const callbackStatusTone = callbackFailed || exchangeFailed
+    ? "danger"
+    : exchangeSucceeded
+      ? "success"
       : "warning";
+  const callbackTitle = exchangeSucceeded
+    ? "Production SSO Callback Complete"
+    : exchangeRunning
+      ? "Production SSO Callback Exchanging"
+      : exchangeFailed
+        ? "Production SSO Callback Exchange Failed"
+        : callbackState.title;
+  const callbackMessage = exchangeSucceeded
+    ? "Backend session exchange completed. Signed enterprise session is active for this workspace."
+    : exchangeRunning
+      ? "Completing backend session exchange before workspace access."
+      : exchangeFailed
+        ? exchangeError
+        : callbackState.message;
   const RecoveryIcon =
     callbackState.recoveryKind === "access_review" ? ClipboardCheck : KeyRound;
 
   useEffect(() => {
     let cancelled = false;
 
-    async function persistCallbackState() {
-      const persistKey = [
-        callbackState.status,
-        callbackState.tenantId,
-        callbackState.requestId
-      ].join(":");
-
-      if (lastPersistedKeyRef.current === persistKey) {
-        return;
-      }
-
-      lastPersistedKeyRef.current = persistKey;
-
-      if (!callbackState.accountSelection) {
-        return;
-      }
-
-      const selection = await persistRuntimeEnterpriseTenantAccountSelection(
-        callbackState.accountSelection
-      );
-
-      if (selection) {
-        await selectTenantAccount(selection, { hydrateAfterSelect: false });
-      }
-
+    async function exchangeCallbackState() {
       scrubSsoCallbackUrl();
 
+      if (!callbackExchangeInput) {
+        if (!cancelled) {
+          setPersisted(false);
+          setExchangeStatus("idle");
+        }
+        return;
+      }
+
+      const persistKey = [
+        callbackExchangeInput.tenantId,
+        callbackExchangeInput.requestId,
+        callbackExchangeInput.idToken ? "jwt" : "claims",
+        callbackExchangeInput.email ?? "",
+        callbackExchangeInput.idToken?.length ?? 0
+      ].join(":");
+
+      if (lastExchangeKeyRef.current === persistKey) {
+        return;
+      }
+
+      lastExchangeKeyRef.current = persistKey;
+
       if (!cancelled) {
-        setPersisted(Boolean(selection));
+        setExchangeError("");
+        setExchangeStatus("exchanging");
+        setPersisted(false);
+      }
+
+      try {
+        const auth = await exchangeEnterpriseSsoCallbackSession(callbackExchangeInput);
+        const selection = tenantAccountSelectionFromSnapshot(auth.snapshot, "callback");
+        await selectTenantAccount(selection, { hydrateAfterSelect: false });
+
+        if (!cancelled) {
+          setPersisted(true);
+          setExchangeStatus("succeeded");
+        }
+      } catch {
+        lastExchangeKeyRef.current = "";
+
+        if (!cancelled) {
+          setPersisted(false);
+          setExchangeError(
+            "Backend SSO session exchange failed. Retry the IdP handoff or contact an administrator."
+          );
+          setExchangeStatus("failed");
+        }
       }
     }
 
-    void persistCallbackState();
+    void exchangeCallbackState();
 
     return () => {
       cancelled = true;
     };
-  }, [callbackState, selectTenantAccount]);
+  }, [callbackExchangeInput, selectTenantAccount]);
 
   function retrySsoHandoff() {
     if (ENTERPRISE_SSO_HANDOFF_URL) {
@@ -117,18 +195,24 @@ export function SsoCallbackScreen() {
         <View style={styles.mark}>
           <ShieldCheck size={24} color={colors.primaryDark} />
         </View>
-        <Text style={styles.title}>{callbackState.title}</Text>
-        <Text style={styles.subtitle}>{callbackState.message}</Text>
+        <Text style={styles.title}>{callbackTitle}</Text>
+        <Text style={styles.subtitle}>{callbackMessage}</Text>
       </View>
 
       <View style={[
         styles.panel,
-        callbackState.status === "failed" ? styles.errorPanel : styles.successPanel
+        callbackFailed || exchangeFailed ? styles.errorPanel : styles.successPanel
       ]}>
         <View style={styles.panelHeader}>
           <Icon
             size={22}
-            color={callbackState.status === "failed" ? colors.danger : colors.success}
+            color={
+              callbackFailed || exchangeFailed
+                ? colors.danger
+                : exchangeSucceeded
+                  ? colors.success
+                  : colors.primaryDark
+            }
           />
           <StatusPill
             label={callbackStatusLabel}
@@ -149,12 +233,20 @@ export function SsoCallbackScreen() {
           <View style={styles.detailItem}>
             <Text style={styles.detailLabel}>Request</Text>
             <Text style={styles.detailValue}>{callbackState.requestId ?? "not provided"}</Text>
-            <Text style={styles.detailHint}>{persisted ? "Persisted" : "Validating"}</Text>
+            <Text style={styles.detailHint}>
+              {persisted ? "Backend exchange complete" : exchangeRunning ? "Exchanging" : "Validating"}
+            </Text>
           </View>
           <View style={styles.detailItem}>
             <Text style={styles.detailLabel}>Session</Text>
             <Text style={styles.detailValue}>
-              Exchange required
+              {exchangeSucceeded
+                ? "Backend session active"
+                : exchangeRunning
+                  ? "Backend exchange running"
+                  : exchangeFailed
+                    ? "Exchange failed"
+                    : "Exchange required"}
             </Text>
             <Text style={styles.detailHint}>Opaque session id is never displayed.</Text>
           </View>
@@ -200,8 +292,12 @@ export function SsoCallbackScreen() {
         <Pressable
           accessibilityLabel="Return to enterprise workspace"
           accessibilityRole="button"
+          disabled={!canContinueToWorkspace}
           onPress={() => router.replace("/workspace" as never)}
-          style={styles.primaryButton}
+          style={[
+            styles.primaryButton,
+            !canContinueToWorkspace && styles.disabledButton
+          ]}
         >
           <Text style={styles.primaryButtonText}>Continue to Workspace</Text>
         </Pressable>

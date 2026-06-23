@@ -120,6 +120,47 @@ function assertProductionApiBaseUrl(value: string) {
   }
 }
 
+function assertProductionSsoHandoffUrl(value: string) {
+  const production_sso_handoff_url_must_not_use_local_or_demo_origin =
+    "production_sso_handoff_url_must_not_use_local_or_demo_origin";
+
+  if (!value) {
+    throw new Error(
+      "Enterprise production SSO handoff URL is required; set EXPO_PUBLIC_ENTERPRISE_SSO_HANDOFF_URL to the production IdP handoff origin."
+    );
+  }
+
+  let parsed: URL;
+
+  try {
+    parsed = new URL(value);
+  } catch {
+    throw new Error("Enterprise production SSO handoff URL is invalid.");
+  }
+
+  if (parsed.protocol !== "https:") {
+    throw new Error("Enterprise production SSO handoff URL must use HTTPS.");
+  }
+
+  if (parsed.username || parsed.password) {
+    throw new Error("Enterprise production SSO handoff URL must not contain credentials.");
+  }
+
+  if (parsed.search || parsed.hash) {
+    throw new Error("Enterprise production SSO handoff URL must not contain query strings or fragments.");
+  }
+
+  if (
+    isLocalApiHostname(parsed.hostname) ||
+    isDemoOrReservedHostname(parsed.hostname) ||
+    hasNonProductionHostnameSignal(parsed.hostname)
+  ) {
+    throw new Error(
+      `Enterprise production SSO handoff URL violates ${production_sso_handoff_url_must_not_use_local_or_demo_origin}.`
+    );
+  }
+}
+
 function normalizeConfiguredApiBaseUrl(value: string | undefined) {
   const normalizedValue = value?.trim().replace(/\/$/, "") || "";
 
@@ -130,6 +171,17 @@ function normalizeConfiguredApiBaseUrl(value: string | undefined) {
 
   if (!normalizedValue) {
     return "";
+  }
+
+  return normalizedValue;
+}
+
+function normalizeConfiguredSsoHandoffUrl(value: string | undefined) {
+  const normalizedValue = value?.trim().replace(/\/$/, "") || "";
+
+  if (isProductionBuild) {
+    assertProductionSsoHandoffUrl(normalizedValue);
+    return normalizedValue;
   }
 
   return normalizedValue;
@@ -184,6 +236,6 @@ export const ENTERPRISE_SESSION_ID =
   process.env.EXPO_PUBLIC_ENTERPRISE_SESSION_ID?.trim() || "";
 
 export const ENTERPRISE_SSO_HANDOFF_URL =
-  process.env.EXPO_PUBLIC_ENTERPRISE_SSO_HANDOFF_URL?.trim() || "";
+  normalizeConfiguredSsoHandoffUrl(process.env.EXPO_PUBLIC_ENTERPRISE_SSO_HANDOFF_URL);
 
 export const APP_VERSION = "0.1.0";

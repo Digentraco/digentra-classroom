@@ -37,6 +37,16 @@ export interface EnterpriseSsoCallbackState {
   accountSelection?: EnterpriseTenantAccountSelection;
 }
 
+export interface EnterpriseSsoCallbackExchangeInput {
+  claims?: Record<string, string | string[] | boolean | number>;
+  deviceName: string;
+  email?: string;
+  idToken?: string;
+  name?: string;
+  requestId?: string;
+  tenantId: string;
+}
+
 function firstParam(params: Record<string, CallbackParamValue>, keys: string[]) {
   for (const key of keys) {
     const value = params[key];
@@ -65,6 +75,33 @@ function firstUrlSearchParam(params: URLSearchParams, keys: string[]) {
 function safeId(value: string, maxLength = 96) {
   const trimmed = value.trim().slice(0, maxLength);
   return /^[A-Za-z0-9_.:-]+$/.test(trimmed) ? trimmed : "";
+}
+
+function safeText(value: string, maxLength: number) {
+  const trimmed = value.trim().slice(0, maxLength);
+  return /^[\p{L}\p{N} ._'@:+-]+$/u.test(trimmed) ? trimmed : "";
+}
+
+function safeEmail(value: string) {
+  const trimmed = value.trim().slice(0, 160);
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/u.test(trimmed) ? trimmed : "";
+}
+
+function safeCompactJwt(value: string) {
+  const trimmed = value.trim();
+  return /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/u.test(trimmed) &&
+    trimmed.length >= 20 &&
+    trimmed.length <= 16_384
+    ? trimmed
+    : "";
+}
+
+function safeClaimList(value: string) {
+  return value
+    .split(",")
+    .map((entry) => safeText(entry, 120))
+    .filter(Boolean)
+    .slice(0, 50);
 }
 
 function callbackErrorMessage(errorCode: string) {
@@ -205,5 +242,34 @@ export function buildEnterpriseSsoCallbackState(
     requestId,
     tenantId,
     accountSelection
+  };
+}
+
+export function buildEnterpriseSsoCallbackExchangeInput(
+  params: Record<string, CallbackParamValue>,
+  callbackState: EnterpriseSsoCallbackState,
+  deviceName = "Digentra Classroom SSO callback"
+): EnterpriseSsoCallbackExchangeInput | undefined {
+  if (callbackState.status !== "pending" || !callbackState.tenantId) {
+    return undefined;
+  }
+
+  const idToken = safeCompactJwt(firstParam(params, ["id_token", "idToken"]));
+  const email = safeEmail(firstParam(params, ["email", "login_hint"]));
+  const name = safeText(firstParam(params, ["name", "display_name"]), 100);
+  const groups = safeClaimList(firstParam(params, ["groups", "group"]));
+
+  if (!idToken && !email) {
+    return undefined;
+  }
+
+  return {
+    claims: groups.length ? { groups } : undefined,
+    deviceName,
+    email: email || undefined,
+    idToken: idToken || undefined,
+    name: name || undefined,
+    requestId: callbackState.requestId,
+    tenantId: callbackState.tenantId
   };
 }

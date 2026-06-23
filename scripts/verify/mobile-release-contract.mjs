@@ -829,10 +829,24 @@ function checkEasConfig(easConfig) {
     missing.push("build.production.env.EXPO_PUBLIC_API_BASE_URL=non-local-non-demo-production-origin");
   }
 
+  if (!isHttpsUrl(productionEnv.EXPO_PUBLIC_ENTERPRISE_SSO_HANDOFF_URL)) {
+    missing.push("build.production.env.EXPO_PUBLIC_ENTERPRISE_SSO_HANDOFF_URL=https");
+  } else if (isLocalOrDemoOrigin(productionEnv.EXPO_PUBLIC_ENTERPRISE_SSO_HANDOFF_URL)) {
+    missing.push(
+      "build.production.env.EXPO_PUBLIC_ENTERPRISE_SSO_HANDOFF_URL=non-local-non-demo-production-origin"
+    );
+  }
+
   if (!isHttpsUrl(preview.env?.EXPO_PUBLIC_API_BASE_URL)) {
     missing.push("build.preview.env.EXPO_PUBLIC_API_BASE_URL=https");
   } else if (isReservedOrLocalOrigin(preview.env?.EXPO_PUBLIC_API_BASE_URL)) {
     missing.push("build.preview.env.EXPO_PUBLIC_API_BASE_URL=non-placeholder-origin");
+  }
+
+  if (!isHttpsUrl(preview.env?.EXPO_PUBLIC_ENTERPRISE_SSO_HANDOFF_URL)) {
+    missing.push("build.preview.env.EXPO_PUBLIC_ENTERPRISE_SSO_HANDOFF_URL=https");
+  } else if (isReservedOrLocalOrigin(preview.env?.EXPO_PUBLIC_ENTERPRISE_SSO_HANDOFF_URL)) {
+    missing.push("build.preview.env.EXPO_PUBLIC_ENTERPRISE_SSO_HANDOFF_URL=non-placeholder-origin");
   }
 
   if (missing.length || forbiddenEnv.length || forbiddenPublicIds.length) {
@@ -869,6 +883,7 @@ function checkDocsAndAutomation(packageJson, readinessSource, mobileDocSource) {
     "eas.json",
     "app.json",
     "EXPO_PUBLIC_API_BASE_URL",
+    "EXPO_PUBLIC_ENTERPRISE_SSO_HANDOFF_URL",
     "Do not put server secrets",
     "Native Storage and Offline Data",
     "Native Secure Session Storage",

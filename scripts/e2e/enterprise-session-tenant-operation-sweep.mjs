@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 
+import { Buffer } from "node:buffer";
 import { spawn } from "node:child_process";
+import { createSign, generateKeyPairSync } from "node:crypto";
 import { createRequire } from "node:module";
 import fs from "node:fs/promises";
 import net from "node:net";
@@ -19,6 +21,12 @@ const qaTag = "enterprise-session-tenant-operation-sweep";
 const tenantId = "tenant_northview";
 const outsideTenantId = "tenant_cross_boundary";
 const actorId = "user_001";
+const e2eSsoJwtAudience = "digentra-classroom-api";
+const e2eSsoJwtIssuer = "https://idp.northview.edu";
+const e2eSsoJwtKeyPair = generateKeyPairSync("rsa", { modulusLength: 2048 });
+const e2eSsoJwtPublicKeyPem = e2eSsoJwtKeyPair.publicKey
+  .export({ format: "pem", type: "spki" })
+  .toString();
 
 function loadPlaywright() {
   try {
@@ -125,6 +133,39 @@ function enterprisePathFromUrl(responseUrl) {
   return parsed.pathname;
 }
 
+function base64UrlJson(value) {
+  return Buffer.from(JSON.stringify(value)).toString("base64url");
+}
+
+function signE2eSsoJwt(overrides = {}) {
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  const header = {
+    alg: "RS256",
+    kid: "digentra-classroom-e2e",
+    typ: "JWT"
+  };
+  const payload = {
+    aud: e2eSsoJwtAudience,
+    digentra_tenant_id: tenantId,
+    email: "sso.callback@northview.edu",
+    exp: nowSeconds + 300,
+    groups: ["northview-admins"],
+    iat: nowSeconds,
+    iss: e2eSsoJwtIssuer,
+    name: "SSO Callback Admin",
+    nbf: nowSeconds - 5,
+    sub: "sso-callback-subject",
+    ...overrides
+  };
+  const signingInput = `${base64UrlJson(header)}.${base64UrlJson(payload)}`;
+  const signer = createSign("RSA-SHA256");
+  signer.update(signingInput);
+  signer.end();
+  const signature = signer.sign(e2eSsoJwtKeyPair.privateKey).toString("base64url");
+
+  return `${signingInput}.${signature}`;
+}
+
 async function createProductionSsoSession(apiBaseUrl) {
   const response = await fetch(`${apiBaseUrl}/api/enterprise/auth/sso-session`, {
     method: "POST",
@@ -136,11 +177,7 @@ async function createProductionSsoSession(apiBaseUrl) {
       "x-digentra-request-id": "req_seed_sso_callback"
     },
     body: JSON.stringify({
-      email: "sso.callback@northview.edu",
-      name: "SSO Callback Admin",
-      claims: {
-        groups: ["northview-admins"]
-      },
+      idToken: signE2eSsoJwt({ sub: "sso-seeded-session-spoof-source" }),
       deviceName: "Playwright SSO callback"
     })
   });
@@ -154,8 +191,25 @@ async function createProductionSsoSession(apiBaseUrl) {
 }
 
 function attachTelemetry(page) {
+  const requests = [];
   const responses = [];
   const consoleMessages = [];
+
+  page.on("request", (request) => {
+    const requestUrl = request.url();
+
+    if (requestUrl.includes("/api/enterprise")) {
+      const headers = request.headers();
+      requests.push({
+        actorHeader: headers["x-digentra-user-id"],
+        method: request.method(),
+        path: enterprisePathFromUrl(requestUrl),
+        sessionHeader: headers["x-digentra-session-id"],
+        tenantHeader: headers["x-digentra-tenant-id"],
+        url: requestUrl
+      });
+    }
+  });
 
   page.on("response", (response) => {
     const responseUrl = response.url();
@@ -179,7 +233,7 @@ function attachTelemetry(page) {
     }
   });
 
-  return { consoleMessages, responses };
+  return { consoleMessages, requests, responses };
 }
 
 async function waitForBodyText(page, assertions, timeoutMs = 15_000) {
@@ -592,22 +646,68 @@ async function runProductionSsoCallbackAndTenantPersistence(browser, origin, api
   );
   const session = await createProductionSsoSession(apiBaseUrl);
   const callbackActorId = "callback_actor_spoof";
+  const callbackIdToken = signE2eSsoJwt({
+    email: "sso.callback@northview.edu",
+    groups: ["northview-admins", "security-team"],
+    name: "SSO Callback Admin",
+    sub: "sso-callback-real-exchange-subject"
+  });
 
   try {
     await page.goto(
-      `${origin}/sso-callback?request_id=req_sso_callback&tenant_id=${tenantId}&actor_id=${callbackActorId}&session_id=${session.id}`,
+      `${origin}/sso-callback?request_id=req_sso_callback&tenant_id=${tenantId}&actor_id=${callbackActorId}&session_id=${session.id}&id_token=${encodeURIComponent(callbackIdToken)}`,
       {
         waitUntil: "networkidle",
         timeout: 45_000
       }
     );
-    await waitForBodyText(page, [
-      "Production SSO Callback Pending",
-      "Backend session exchange is still required",
-      "req_sso_callback",
-      "Exchange required",
-      "Opaque session id is never displayed."
-    ]);
+    let callbackBodyText;
+
+    try {
+      callbackBodyText = await waitForBodyText(page, [
+        "Production SSO Callback Complete",
+        "Backend session exchange completed",
+        "req_sso_callback",
+        "Exchange complete",
+        "Backend session active",
+        "Opaque session id is never displayed."
+      ]);
+    } catch (error) {
+      const callbackRequests = telemetry.requests.filter((request) =>
+        request.path === "/api/enterprise/auth/sso-session"
+      );
+      const callbackResponses = telemetry.responses.filter((response) =>
+        response.path === "/api/enterprise/auth/sso-session"
+      );
+
+      throw new Error(
+        `${error instanceof Error ? error.message : String(error)}\n` +
+          `SSO callback requests: ${JSON.stringify(callbackRequests)}\n` +
+          `SSO callback responses: ${JSON.stringify(callbackResponses)}`
+      );
+    }
+
+    if (callbackBodyText.includes(callbackIdToken)) {
+      throw new Error("SSO callback JWT was rendered in the callback UI.");
+    }
+
+    const callbackExchangeResponse = telemetry.responses.find(
+      (response) =>
+        response.path === "/api/enterprise/auth/sso-session" &&
+        response.method === "POST" &&
+        response.status === 201
+    );
+
+    if (!callbackExchangeResponse) {
+      throw new Error("SSO callback did not complete backend session exchange.");
+    }
+
+    const continueButton = page.getByRole("button", {
+      name: /Return to enterprise workspace|Continue to Workspace/i
+    }).first();
+    await continueButton.waitFor({ state: "visible", timeout: 15_000 });
+    await continueButton.click();
+    await page.waitForURL(/\/workspace/u, { timeout: 15_000 });
     await page.goto(`${origin}/workspace?qa=${qaTag}&account=picker`, {
       waitUntil: "networkidle",
       timeout: 45_000
@@ -1279,7 +1379,15 @@ async function main() {
     env: {
       CORS_ALLOWED_ORIGINS: webOrigin,
       RATE_LIMIT_MAX: "1000",
-      REQUIRE_ENTERPRISE_SESSION: "true"
+      ENTERPRISE_SSO_JWT_ALLOWED_ALGORITHMS: "RS256",
+      ENTERPRISE_SSO_JWT_AUDIENCE: e2eSsoJwtAudience,
+      ENTERPRISE_SSO_JWT_ISSUER: e2eSsoJwtIssuer,
+      ENTERPRISE_SSO_JWT_PUBLIC_KEY: e2eSsoJwtPublicKeyPem,
+      ENTERPRISE_SSO_JWT_PUBLIC_KEY_ID: "digentra-classroom-e2e",
+      ENTERPRISE_SSO_JWT_TENANT_CLAIM: "digentra_tenant_id",
+      REQUIRE_ENTERPRISE_SESSION: "true",
+      REQUIRE_ENTERPRISE_SSO_JWT: "true",
+      REQUIRE_ENTERPRISE_SSO_JWT_TENANT_CLAIM: "true"
     },
     label: "enterprise-session-tenant-operation"
   });

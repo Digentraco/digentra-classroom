@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { enterpriseSnapshot } from "./mockEnterpriseData";
 import {
+  buildEnterpriseSsoCallbackExchangeInput,
   buildEnterpriseSsoCallbackState,
   sanitizeEnterpriseSsoCallbackUrl
 } from "./enterpriseSsoCallbackState";
@@ -34,6 +35,85 @@ describe("enterprise SSO callback state", () => {
     expect(state.message).toContain("Backend session exchange");
     expect(state.message).not.toContain("session_secret_123");
     expect(state.message).not.toContain("teacher_001");
+  });
+
+  it("builds a backend-only SSO exchange payload from safe callback claims", () => {
+    const idToken = [
+      "eyJhbGciOiJSUzI1NiJ9",
+      "eyJzdWIiOiJzdGFmZl8wMDEifQ",
+      "signature_123"
+    ].join(".");
+    const params = {
+      request_id: "req_sso_callback",
+      tenant_id: "tenant_northview",
+      id_token: idToken,
+      session_id: "session_spoof",
+      actor_id: "actor_spoof",
+      email: "staff@northview.edu",
+      name: "Northview Staff",
+      groups: "northview-admins,security-team"
+    };
+    const state = buildEnterpriseSsoCallbackState(params, enterpriseSnapshot);
+    const exchangeInput = buildEnterpriseSsoCallbackExchangeInput(
+      params,
+      state,
+      "SSO callback test"
+    );
+
+    expect(exchangeInput).toEqual({
+      claims: {
+        groups: ["northview-admins", "security-team"]
+      },
+      deviceName: "SSO callback test",
+      email: "staff@northview.edu",
+      idToken,
+      name: "Northview Staff",
+      requestId: "req_sso_callback",
+      tenantId: "tenant_northview"
+    });
+    expect(state).not.toHaveProperty("sessionId");
+    expect(state).not.toHaveProperty("actorId");
+    expect(JSON.stringify(state)).not.toContain(idToken);
+  });
+
+  it("does not exchange failed callbacks or malformed token payloads", () => {
+    const failedState = buildEnterpriseSsoCallbackState(
+      {
+        error: "access_denied",
+        tenant_id: "tenant_northview",
+        id_token: "header.payload.signature"
+      },
+      enterpriseSnapshot
+    );
+    const malformedState = buildEnterpriseSsoCallbackState(
+      {
+        tenant_id: "tenant_northview",
+        id_token: "raw-secret-token",
+        login_hint: "not an email"
+      },
+      enterpriseSnapshot
+    );
+
+    expect(
+      buildEnterpriseSsoCallbackExchangeInput(
+        {
+          error: "access_denied",
+          tenant_id: "tenant_northview",
+          id_token: "header.payload.signature"
+        },
+        failedState
+      )
+    ).toBeUndefined();
+    expect(
+      buildEnterpriseSsoCallbackExchangeInput(
+        {
+          tenant_id: "tenant_northview",
+          id_token: "raw-secret-token",
+          login_hint: "not an email"
+        },
+        malformedState
+      )
+    ).toBeUndefined();
   });
 
   it("maps IdP callback errors to safe operator messages", () => {

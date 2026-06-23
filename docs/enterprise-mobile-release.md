@@ -23,7 +23,8 @@ API contract used by the Cloudflare-fronted web app.
   HTTPS API origin.
 - `build.production` enables auto-incremented store builds, uses the production
   channel, points `EXPO_PUBLIC_API_BASE_URL` at the production HTTPS API origin,
-  and keeps `ENTERPRISE_STATE_BACKEND=postgres`.
+  points `EXPO_PUBLIC_ENTERPRISE_SSO_HANDOFF_URL` at the production IdP handoff
+  URL, and keeps `ENTERPRISE_STATE_BACKEND=postgres`.
 - Mobile builds must keep `REQUIRE_ENTERPRISE_SESSION=true`,
   `REQUIRE_SIGNED_ENTERPRISE_SESSION=true`,
   `REQUIRE_POSTGRES_ENTERPRISE_SESSION_AUTH=true`, and
@@ -36,7 +37,8 @@ API contract used by the Cloudflare-fronted web app.
 Do not put server secrets in `app.json`, `eas.json`, or any `EXPO_PUBLIC_`
 variable. `DATABASE_URL`, `DATABASE_MIGRATION_URL`, `OPENAI_API_KEY`, and
 `FAL_KEY` stay server-side in the deployment secret manager. Mobile clients only
-receive public runtime configuration such as `EXPO_PUBLIC_API_BASE_URL`.
+receive public runtime configuration such as `EXPO_PUBLIC_API_BASE_URL` and
+`EXPO_PUBLIC_ENTERPRISE_SSO_HANDOFF_URL`.
 
 ## Native Storage and Offline Data
 
@@ -110,6 +112,8 @@ header model as web and Cloudflare:
 - no public bundled tenant, actor, or session identifiers
 - invitation and SSO flows must use the shared enterprise API contract, with SSO
   sessions created only from server-verified IdP JWT claims
+- SSO callback screens must complete backend session exchange before persisting
+  tenant account selection or allowing workspace navigation
 
 Preview builds may keep public demo identity only outside production.
 

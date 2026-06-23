@@ -10,6 +10,9 @@ async function loadAppConfig(env: Record<string, string>) {
   return import("./appConfig");
 }
 
+const productionApiBaseUrl = "https://api.classroom.digentra.co";
+const productionSsoHandoffUrl = "https://sso.classroom.digentra.co/start";
+
 describe("app config", () => {
   afterEach(() => {
     vi.unstubAllEnvs();
@@ -32,28 +35,66 @@ describe("app config", () => {
 
   it("requires production API config and does not bake demo tenant or actor identifiers into production builds", async () => {
     const config = await loadAppConfig({
-      EXPO_PUBLIC_API_BASE_URL: "https://api.classroom.digentra.co",
+      EXPO_PUBLIC_API_BASE_URL: productionApiBaseUrl,
+      EXPO_PUBLIC_ENTERPRISE_SSO_HANDOFF_URL: productionSsoHandoffUrl,
       EXPO_PUBLIC_ENTERPRISE_ACTOR_ID: "",
       EXPO_PUBLIC_ENTERPRISE_TENANT_ID: "",
       NODE_ENV: "production"
     });
 
-    expect(config.API_BASE_URL).toBe("https://api.classroom.digentra.co");
+    expect(config.API_BASE_URL).toBe(productionApiBaseUrl);
+    expect(config.ENTERPRISE_SSO_HANDOFF_URL).toBe(productionSsoHandoffUrl);
     expect(config.ENTERPRISE_TENANT_ID).toBe("");
     expect(config.ENTERPRISE_ACTOR_ID).toBe("");
   });
 
   it("uses explicit production API and enterprise identifiers when provided", async () => {
     const config = await loadAppConfig({
-      EXPO_PUBLIC_API_BASE_URL: "https://api.classroom.digentra.co/",
+      EXPO_PUBLIC_API_BASE_URL: `${productionApiBaseUrl}/`,
+      EXPO_PUBLIC_ENTERPRISE_SSO_HANDOFF_URL: `${productionSsoHandoffUrl}/`,
       EXPO_PUBLIC_ENTERPRISE_ACTOR_ID: "user_prod_admin",
       EXPO_PUBLIC_ENTERPRISE_TENANT_ID: "tenant_prod",
       NODE_ENV: "production"
     });
 
-    expect(config.API_BASE_URL).toBe("https://api.classroom.digentra.co");
+    expect(config.API_BASE_URL).toBe(productionApiBaseUrl);
+    expect(config.ENTERPRISE_SSO_HANDOFF_URL).toBe(productionSsoHandoffUrl);
     expect(config.ENTERPRISE_TENANT_ID).toBe("tenant_prod");
     expect(config.ENTERPRISE_ACTOR_ID).toBe("user_prod_admin");
+  });
+
+  it("fails closed before import when production SSO handoff URL is missing", async () => {
+    await expect(
+      loadAppConfig({
+        EXPO_PUBLIC_API_BASE_URL: productionApiBaseUrl,
+        EXPO_PUBLIC_ENTERPRISE_SSO_HANDOFF_URL: "",
+        EXPO_PUBLIC_ENTERPRISE_ACTOR_ID: "user_prod_admin",
+        EXPO_PUBLIC_ENTERPRISE_TENANT_ID: "tenant_prod",
+        NODE_ENV: "production"
+      })
+    ).rejects.toThrow("Enterprise production SSO handoff URL is required");
+  });
+
+  it("fails closed before import instead of using non-production SSO handoff origins", async () => {
+    await expect(
+      loadAppConfig({
+        EXPO_PUBLIC_API_BASE_URL: productionApiBaseUrl,
+        EXPO_PUBLIC_ENTERPRISE_SSO_HANDOFF_URL: "https://staging-sso.classroom.digentra.co/start",
+        EXPO_PUBLIC_ENTERPRISE_ACTOR_ID: "user_prod_admin",
+        EXPO_PUBLIC_ENTERPRISE_TENANT_ID: "tenant_prod",
+        NODE_ENV: "production"
+      })
+    ).rejects.toThrow("production_sso_handoff_url_must_not_use_local_or_demo_origin");
+
+    await expect(
+      loadAppConfig({
+        EXPO_PUBLIC_API_BASE_URL: productionApiBaseUrl,
+        EXPO_PUBLIC_ENTERPRISE_SSO_HANDOFF_URL: "http://sso.classroom.digentra.co/start",
+        EXPO_PUBLIC_ENTERPRISE_ACTOR_ID: "user_prod_admin",
+        EXPO_PUBLIC_ENTERPRISE_TENANT_ID: "tenant_prod",
+        NODE_ENV: "production"
+      })
+    ).rejects.toThrow("Enterprise production SSO handoff URL must use HTTPS");
   });
 
   it("fails closed before import when production API config is missing", async () => {
@@ -124,13 +165,15 @@ describe("app config", () => {
   it("allows production API config when APP_ENV is production and NODE_ENV is test", async () => {
     const config = await loadAppConfig({
       APP_ENV: "production",
-      EXPO_PUBLIC_API_BASE_URL: "https://api.classroom.digentra.co",
+      EXPO_PUBLIC_API_BASE_URL: productionApiBaseUrl,
+      EXPO_PUBLIC_ENTERPRISE_SSO_HANDOFF_URL: productionSsoHandoffUrl,
       EXPO_PUBLIC_ENTERPRISE_ACTOR_ID: "user_prod_admin",
       EXPO_PUBLIC_ENTERPRISE_TENANT_ID: "tenant_prod",
       NODE_ENV: "test"
     });
 
-    expect(config.API_BASE_URL).toBe("https://api.classroom.digentra.co");
+    expect(config.API_BASE_URL).toBe(productionApiBaseUrl);
+    expect(config.ENTERPRISE_SSO_HANDOFF_URL).toBe(productionSsoHandoffUrl);
   });
 
   it("uses a localhost runtime API override for local web preview E2E", async () => {

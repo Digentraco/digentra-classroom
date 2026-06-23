@@ -42,6 +42,7 @@ import {
   runLocalEnterpriseSsoSession
 } from "./enterpriseLocalSsoSessions";
 import { withEnterpriseSnapshotDefaults } from "./enterpriseLocalSnapshotDefaults";
+import type { EnterpriseSsoCallbackExchangeInput } from "./enterpriseSsoCallbackState";
 import type {
   AcceptEnterpriseInvitationInput,
   CreateEnterpriseDemoSessionInput,
@@ -77,6 +78,12 @@ function persistEnterpriseAuthRuntime(auth: EnterpriseAuthResult): EnterpriseAut
   persistRuntimeEnterpriseSessionId(auth.session.id);
   persistRuntimeEnterpriseSessionToken(auth.sessionToken);
   return auth;
+}
+
+function browserCookieCredentials(): RequestCredentials | undefined {
+  return typeof window !== "undefined" && typeof document !== "undefined"
+    ? "include"
+    : undefined;
 }
 
 export async function fetchEnterpriseSsoReadiness(): Promise<EnterpriseSsoReadinessSummary> {
@@ -328,6 +335,39 @@ export async function createEnterpriseSsoSession(
     method: "POST",
     headers: enterpriseHeaders(true, { includeSession: false }),
     body: JSON.stringify(input)
+  });
+
+  const auth = await parseEnterpriseResponse<EnterpriseAuthResult>(response, "auth");
+  persistEnterpriseAuthRuntime(auth);
+  commitLocalEnterpriseSnapshot(withEnterpriseSnapshotDefaults(auth.snapshot));
+  return auth;
+}
+
+export async function exchangeEnterpriseSsoCallbackSession(
+  input: EnterpriseSsoCallbackExchangeInput
+): Promise<EnterpriseAuthResult> {
+  if (!API_BASE_URL) {
+    throw new Error("Backend SSO session exchange requires API base URL.");
+  }
+
+  const headers = new Headers(enterpriseHeaders(true, { includeSession: false }));
+  headers.set("x-digentra-tenant-id", input.tenantId);
+
+  if (input.requestId) {
+    headers.set("x-digentra-request-id", input.requestId);
+  }
+
+  const response = await globalThis.fetch(`${API_BASE_URL}/api/enterprise/auth/sso-session`, {
+    credentials: browserCookieCredentials(),
+    method: "POST",
+    headers,
+    body: JSON.stringify({
+      claims: input.claims ?? {},
+      deviceName: input.deviceName,
+      email: input.email,
+      idToken: input.idToken,
+      name: input.name
+    })
   });
 
   const auth = await parseEnterpriseResponse<EnterpriseAuthResult>(response, "auth");
