@@ -2,6 +2,7 @@ export interface DatabaseRuntimeConfigEnv {
   DATABASE_BACKUP_URL?: string;
   DATABASE_MIGRATION_URL?: string;
   DATABASE_PRODUCT_DATABASE_NAME?: string;
+  DATABASE_RESTORE_ADMIN_URL?: string;
   DATABASE_RESTORE_URL?: string;
   DATABASE_ROLE_DRILL_URL?: string;
   DATABASE_URL?: string;

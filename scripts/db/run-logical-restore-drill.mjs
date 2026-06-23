@@ -100,14 +100,14 @@ function parseSslConfig() {
   };
 }
 
-function restoreUrl() {
-  const dedicatedUrl = process.env.DATABASE_RESTORE_URL?.trim();
+function restoreUrl(env = process.env) {
+  const dedicatedUrl = env.DATABASE_RESTORE_URL?.trim();
   const value =
     dedicatedUrl ||
-    process.env.DATABASE_MIGRATION_URL?.trim() ||
-    process.env.DATABASE_URL?.trim();
+    env.DATABASE_MIGRATION_URL?.trim() ||
+    env.DATABASE_URL?.trim();
 
-  if (isProductionRestoreMode() && !dedicatedUrl) {
+  if (isProductionRestoreMode(env) && !dedicatedUrl) {
     throw new Error("DATABASE_RESTORE_URL is required for production logical restore drills.");
   }
 
@@ -116,6 +116,65 @@ function restoreUrl() {
   }
 
   return value;
+}
+
+function postgresUrlUsername(value) {
+  try {
+    const parsed = new URL(value);
+    return parsed.username ? decodeURIComponent(parsed.username) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function resolveRestoreDrillConnectionUrls(env = process.env) {
+  const restoreConnectionUrl = restoreUrl(env);
+  const configuredRestoreRole = env.DB_RESTORE_ROLE?.trim();
+  const restoreUsername = postgresUrlUsername(restoreConnectionUrl);
+  const restoreRole = configuredRestoreRole || restoreUsername;
+  const configuredAdminUrl = env.DATABASE_RESTORE_ADMIN_URL?.trim();
+  const adminUrl = configuredAdminUrl || restoreConnectionUrl;
+  const adminUsername = postgresUrlUsername(adminUrl);
+
+  if (isProductionRestoreMode(env)) {
+    if (!configuredAdminUrl) {
+      throw new Error(
+        "DATABASE_RESTORE_ADMIN_URL is required for production restore drills so the restore role does not need CREATEDB."
+      );
+    }
+
+    if (!restoreRole) {
+      throw new Error(
+        "DB_RESTORE_ROLE or a DATABASE_RESTORE_URL username is required for production restore drill ownership."
+      );
+    }
+
+    if (!adminUsername) {
+      throw new Error(
+        "DATABASE_RESTORE_ADMIN_URL must include a PostgreSQL username for production restore drills."
+      );
+    }
+
+    if (restoreUsername && configuredRestoreRole && restoreUsername !== configuredRestoreRole) {
+      throw new Error("DATABASE_RESTORE_URL must authenticate as DB_RESTORE_ROLE.");
+    }
+
+    if (adminUsername === restoreRole) {
+      throw new Error(
+        "DATABASE_RESTORE_ADMIN_URL must not authenticate as the restore role."
+      );
+    }
+
+    if (adminUrl === restoreConnectionUrl) {
+      throw new Error("DATABASE_RESTORE_ADMIN_URL must be distinct from DATABASE_RESTORE_URL.");
+    }
+  }
+
+  return {
+    adminUrl,
+    restoreRole,
+    restoreUrl: restoreConnectionUrl
+  };
 }
 
 export function redactRestoreDrillText(value) {
@@ -495,7 +554,7 @@ async function withPgClient(connectionString, callback) {
   }
 }
 
-async function createRestoreDatabase(adminUrl, databaseName) {
+async function createRestoreDatabase(adminUrl, databaseName, ownerRole) {
   await withPgClient(adminUrl, async (client) => {
     await client.query(
       `
@@ -507,7 +566,8 @@ async function createRestoreDatabase(adminUrl, databaseName) {
       [databaseName]
     );
     await client.query(`DROP DATABASE IF EXISTS ${sqlIdentifier(databaseName)}`);
-    await client.query(`CREATE DATABASE ${sqlIdentifier(databaseName)}`);
+    const ownerClause = ownerRole ? ` OWNER ${sqlIdentifier(ownerRole)}` : "";
+    await client.query(`CREATE DATABASE ${sqlIdentifier(databaseName)}${ownerClause}`);
   });
 }
 
@@ -640,12 +700,13 @@ async function main() {
 
   await fs.mkdir(args.outputDir, { recursive: true });
 
-  const adminUrl = restoreUrl();
+  const restoreConnections = resolveRestoreDrillConnectionUrls();
+  const adminUrl = restoreConnections.adminUrl;
   const driver = await resolveDriver(args.driver);
   const databaseName = args.targetDatabase ?? generatedRestoreDatabaseName();
   assertSafeRestoreDatabaseName(databaseName);
 
-  const targetUrl = databaseUrlForName(adminUrl, databaseName);
+  const targetUrl = databaseUrlForName(restoreConnections.restoreUrl, databaseName);
   const reportPath = path.join(args.outputDir, `${databaseName}.manifest.json`);
   const backupSource = await resolveBackupSource(args);
 
@@ -665,7 +726,7 @@ async function main() {
       .filter((line) => line && !line.startsWith(";"))
       .length;
 
-    await createRestoreDatabase(adminUrl, databaseName);
+    await createRestoreDatabase(adminUrl, databaseName, restoreConnections.restoreRole);
     databaseCreated = true;
 
     const restore = await runPgRestore(driver, backupSource.backupFilePath, targetUrl);
@@ -705,6 +766,7 @@ async function main() {
       createdAt: new Date().toISOString(),
       database: {
         admin: restoreDrillDatabaseSummary(adminUrl),
+        ownerRole: restoreConnections.restoreRole ? redactedValue : undefined,
         created: databaseCreated,
         dropped: databaseDropped,
         target: restoreDrillDatabaseSummary(targetUrl)

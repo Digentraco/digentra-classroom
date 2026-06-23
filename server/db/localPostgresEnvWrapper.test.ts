@@ -34,6 +34,9 @@ describe("local PostgreSQL env wrapper", () => {
     expect(new URL(env.DATABASE_RESTORE_URL).password).toBe(
       env.LOCAL_POSTGRES_RESTORE_PASSWORD
     );
+    expect(new URL(env.DATABASE_RESTORE_ADMIN_URL).password).toBe(
+      env.LOCAL_POSTGRES_ADMIN_PASSWORD
+    );
     expect(new URL(env.DATABASE_ROLE_DRILL_URL).password).toBe(
       env.LOCAL_POSTGRES_ADMIN_PASSWORD
     );
@@ -76,6 +79,7 @@ describe("local PostgreSQL env wrapper", () => {
     expect(new URL(env.DATABASE_MIGRATION_URL).username).toBe("digentra_migrator");
     expect(new URL(env.DATABASE_BACKUP_URL).username).toBe("digentra_backup");
     expect(new URL(env.DATABASE_RESTORE_URL).username).toBe("digentra_restore");
+    expect(new URL(env.DATABASE_RESTORE_ADMIN_URL).username).toBe("digentra");
     expect(new URL(env.DATABASE_ROLE_DRILL_URL).username).toBe("digentra");
     expect(new URL(env.LOCAL_POSTGRES_ADMIN_URL).username).toBe("digentra");
   });

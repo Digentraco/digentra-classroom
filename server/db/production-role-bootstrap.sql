@@ -5,8 +5,9 @@
 -- connect with digentra_app through DATABASE_URL. Migrations connect with
 -- digentra_migrator through DATABASE_MIGRATION_URL and SET ROLE digentra_owner.
 -- Logical backups connect with digentra_backup through DATABASE_BACKUP_URL.
--- Restore drills connect with digentra_restore through DATABASE_RESTORE_URL
--- against a maintenance database and create/drop disposable restore databases.
+-- Restore drills use DATABASE_RESTORE_ADMIN_URL for controlled create/drop of
+-- disposable restore databases, then connect with digentra_restore through
+-- DATABASE_RESTORE_URL to restore into only that disposable database.
 
 BEGIN;
 
@@ -59,7 +60,7 @@ BEGIN
     CREATE ROLE digentra_restore
       LOGIN
       NOSUPERUSER
-      CREATEDB
+      NOCREATEDB
       NOCREATEROLE
       NOINHERIT
       NOBYPASSRLS;
@@ -102,12 +103,12 @@ ALTER ROLE digentra_backup
 ALTER ROLE digentra_restore
   LOGIN
   NOSUPERUSER
-  CREATEDB
+  NOCREATEDB
   NOCREATEROLE
   NOINHERIT
   NOBYPASSRLS;
 
-GRANT CONNECT ON DATABASE digentra_classroom TO digentra_app, digentra_migrator, digentra_backup, digentra_restore;
+GRANT CONNECT ON DATABASE digentra_classroom TO digentra_app, digentra_migrator, digentra_backup;
 GRANT CREATE ON DATABASE digentra_classroom TO digentra_owner;
 GRANT USAGE ON SCHEMA public TO digentra_app, digentra_migrator, digentra_backup;
 GRANT CREATE ON SCHEMA public TO digentra_owner;

@@ -102,6 +102,7 @@ const requiredDocumentedKeys = [
   "DATABASE_PRODUCT_DATABASE_NAME",
   "DATABASE_PITR_RPO_MINUTES",
   "DATABASE_PITR_RTO_MINUTES",
+  "DATABASE_RESTORE_ADMIN_URL",
   "DATABASE_RESTORE_URL",
   "DATABASE_RESTORE_DRILL_CADENCE_DAYS",
   "DATABASE_ROLE_DRILL_URL",
@@ -223,6 +224,7 @@ const productionRequiredKeys = [
   "DATABASE_PRODUCT_DATABASE_NAME",
   "DATABASE_PITR_RPO_MINUTES",
   "DATABASE_PITR_RTO_MINUTES",
+  "DATABASE_RESTORE_ADMIN_URL",
   "DATABASE_RESTORE_URL",
   "DATABASE_RESTORE_DRILL_CADENCE_DAYS",
   "DATABASE_ROLE_DRILL_URL",
@@ -860,6 +862,18 @@ function validateProductionPolicy(results, env, options) {
   );
   pushResult(
     results,
+    `${options.sourceName}-database-restore-admin-url`,
+    `${options.sourceName} uses a controlled PostgreSQL restore admin URL`,
+    options.allowPlaceholders
+      ? isPlaceholder(env.DATABASE_RESTORE_ADMIN_URL ?? "")
+      : isPostgresUrl(env.DATABASE_RESTORE_ADMIN_URL ?? ""),
+    {
+      key: "DATABASE_RESTORE_ADMIN_URL",
+      placeholderAllowed: options.allowPlaceholders
+    }
+  );
+  pushResult(
+    results,
     `${options.sourceName}-database-role-drill-url`,
     `${options.sourceName} uses a production PostgreSQL role-drill URL`,
     options.allowPlaceholders
@@ -1050,6 +1064,7 @@ function validateProductionPolicy(results, env, options) {
   const migrationUrlUsername = postgresUrlUsername(env.DATABASE_MIGRATION_URL ?? "");
   const backupUrlUsername = postgresUrlUsername(env.DATABASE_BACKUP_URL ?? "");
   const restoreUrlUsername = postgresUrlUsername(env.DATABASE_RESTORE_URL ?? "");
+  const restoreAdminUrlUsername = postgresUrlUsername(env.DATABASE_RESTORE_ADMIN_URL ?? "");
   const roleDrillUrlUsername = postgresUrlUsername(env.DATABASE_ROLE_DRILL_URL ?? "");
   const runtimeUrlMatches =
     options.allowPlaceholders && isPlaceholder(env.DATABASE_URL ?? "")
@@ -1067,10 +1082,18 @@ function validateProductionPolicy(results, env, options) {
     options.allowPlaceholders && isPlaceholder(env.DATABASE_RESTORE_URL ?? "")
       ? true
       : restoreUrlUsername === roleValues.DB_RESTORE_ROLE;
+  const restoreAdminUrlIsPrivileged =
+    options.allowPlaceholders && isPlaceholder(env.DATABASE_RESTORE_ADMIN_URL ?? "")
+      ? true
+      : Boolean(restoreAdminUrlUsername) &&
+        !Object.values(roleValues).includes(restoreAdminUrlUsername) &&
+        restoreAdminUrlUsername !== roleDrillUrlUsername;
   const roleDrillUrlIsPrivileged =
     options.allowPlaceholders && isPlaceholder(env.DATABASE_ROLE_DRILL_URL ?? "")
       ? true
-      : Boolean(roleDrillUrlUsername) && !Object.values(roleValues).includes(roleDrillUrlUsername);
+      : Boolean(roleDrillUrlUsername) &&
+        !Object.values(roleValues).includes(roleDrillUrlUsername) &&
+        roleDrillUrlUsername !== restoreAdminUrlUsername;
 
   pushResult(
     results,
@@ -1137,11 +1160,22 @@ function validateProductionPolicy(results, env, options) {
   );
   pushResult(
     results,
+    `${options.sourceName}-database-restore-admin-boundary`,
+    `${options.sourceName} binds DATABASE_RESTORE_ADMIN_URL to a controlled role separate from managed and role-drill credentials`,
+    restoreAdminUrlIsPrivileged,
+    {
+      keys: ["DATABASE_RESTORE_ADMIN_URL", "DATABASE_ROLE_DRILL_URL", "DB_RESTORE_ROLE"],
+      placeholderAllowed: options.allowPlaceholders,
+      restoreAdminUrlUsername
+    }
+  );
+  pushResult(
+    results,
     `${options.sourceName}-database-role-drill-admin-boundary`,
     `${options.sourceName} binds DATABASE_ROLE_DRILL_URL to a separate verification-capable database role`,
     roleDrillUrlIsPrivileged,
     {
-      keys: ["DATABASE_ROLE_DRILL_URL"],
+      keys: ["DATABASE_ROLE_DRILL_URL", "DATABASE_RESTORE_ADMIN_URL"],
       placeholderAllowed: options.allowPlaceholders,
       roleDrillUrlUsername
     }

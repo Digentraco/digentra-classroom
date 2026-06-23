@@ -4,13 +4,17 @@ import {
   isProductionRestoreMode,
   parseRestoreDrillArgs,
   redactRestoreDrillText,
+  resolveRestoreDrillConnectionUrls,
   restoreDrillDatabaseSummary,
   restoreDrillEvidencePath
 } from "../../scripts/db/run-logical-restore-drill.mjs";
 
 const productionEnv: NodeJS.ProcessEnv = {
   APP_ENV: "production",
+  DATABASE_RESTORE_ADMIN_URL: "postgres://restore_admin:secret@db.example:5432/postgres",
   DATABASE_RESTORE_DRIVER: "pg_restore",
+  DATABASE_RESTORE_URL: "postgres://digentra_restore:secret@db.example:5432/postgres",
+  DB_RESTORE_ROLE: "digentra_restore",
   NODE_ENV: "production"
 };
 
@@ -56,6 +60,29 @@ describe("logical restore drill safety", () => {
 
     expect(args.requireEncryptedBackup).toBe(false);
     expect(() => assertRestoreDrillSafety(args, developmentEnv)).not.toThrow();
+  });
+
+  it("requires a separate production restore admin URL instead of granting CREATEDB to the restore role", () => {
+    const missingAdminEnv = {
+      ...productionEnv,
+      DATABASE_RESTORE_ADMIN_URL: ""
+    };
+    const reusedRestoreRoleEnv = {
+      ...productionEnv,
+      DATABASE_RESTORE_ADMIN_URL: productionEnv.DATABASE_RESTORE_URL
+    };
+
+    expect(() => resolveRestoreDrillConnectionUrls(missingAdminEnv)).toThrow(
+      "DATABASE_RESTORE_ADMIN_URL is required for production restore drills"
+    );
+    expect(() => resolveRestoreDrillConnectionUrls(reusedRestoreRoleEnv)).toThrow(
+      "DATABASE_RESTORE_ADMIN_URL must not authenticate as the restore role."
+    );
+    expect(resolveRestoreDrillConnectionUrls(productionEnv)).toMatchObject({
+      adminUrl: productionEnv.DATABASE_RESTORE_ADMIN_URL,
+      restoreRole: "digentra_restore",
+      restoreUrl: productionEnv.DATABASE_RESTORE_URL
+    });
   });
 
   it("redacts restore drill URLs, credentials, and absolute paths before report persistence", () => {

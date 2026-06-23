@@ -98,6 +98,11 @@ export function buildLocalPostgresEnv(inputEnv, runtimeEnv = inputEnv ? {} : pro
     "DATABASE_RESTORE_URL",
     requireValue(env, "LOCAL_POSTGRES_RESTORE_PASSWORD")
   );
+  env.DATABASE_RESTORE_ADMIN_URL = withPassword(
+    requireValue(env, "LOCAL_POSTGRES_ADMIN_URL"),
+    "LOCAL_POSTGRES_ADMIN_URL",
+    requireValue(env, "LOCAL_POSTGRES_ADMIN_PASSWORD")
+  );
   env.DATABASE_ROLE_DRILL_URL = withPassword(
     requireValue(env, "DATABASE_ROLE_DRILL_URL"),
     "DATABASE_ROLE_DRILL_URL",

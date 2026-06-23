@@ -24,7 +24,7 @@ function role(
   return {
     rolbypassrls: false,
     rolcanlogin: rolname !== roleNames.owner,
-    rolcreatedb: rolname === roleNames.restore,
+    rolcreatedb: false,
     rolcreaterole: false,
     rolinherit: false,
     rolname,
@@ -131,7 +131,7 @@ function validInput(): ProductionGrantDriftInput {
         roleName: roleNames.backup
       },
       {
-        canConnectDatabase: true,
+        canConnectDatabase: false,
         canCreateDatabase: false,
         canCreateSchema: false,
         canUseSchema: false,
@@ -181,6 +181,8 @@ describe("production PostgreSQL grant drift evaluation", () => {
     input.scopePrivileges = input.scopePrivileges.map((privilege) =>
       privilege.roleName === roleNames.backup
         ? { ...privilege, canCreateSchema: true }
+        : privilege.roleName === roleNames.restore
+          ? { ...privilege, canConnectDatabase: true, canCreateDatabase: true }
         : privilege
     );
     input.tableGrants = [
@@ -226,6 +228,11 @@ describe("production PostgreSQL grant drift evaluation", () => {
         missing: [],
         roleName: roleNames.backup,
         unexpected: ["CREATE"]
+      },
+      {
+        missing: [],
+        roleName: roleNames.restore,
+        unexpected: ["CONNECT", "CREATE_DATABASE"]
       }
     ]);
     expect(report.tableGrantDrift).toEqual(

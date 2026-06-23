@@ -125,7 +125,7 @@ const roleExpectations: Record<
   restore: {
     rolbypassrls: false,
     rolcanlogin: true,
-    rolcreatedb: true,
+    rolcreatedb: false,
     rolcreaterole: false,
     rolinherit: false,
     rolsuper: false
@@ -244,8 +244,16 @@ function unexpectedScopePrivileges(
   }
 
   return forbidden.filter((privilege) => {
+    if (privilege === "CONNECT") {
+      return privileges.canConnectDatabase;
+    }
+
     if (privilege === "CREATE_DATABASE") {
       return privileges.canCreateDatabase;
+    }
+
+    if (privilege === "USAGE") {
+      return privileges.canUseSchema;
     }
 
     if (privilege === "CREATE") {
@@ -365,8 +373,8 @@ export function evaluateProductionGrantDrift(
       roleName: input.roleNames.backup
     },
     {
-      forbidden: [],
-      required: ["CONNECT"],
+      forbidden: ["CONNECT", "CREATE_DATABASE", "CREATE", "USAGE"],
+      required: [],
       roleName: input.roleNames.restore
     }
   ].flatMap(({ forbidden, required, roleName }) => {

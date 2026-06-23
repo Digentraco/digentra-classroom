@@ -17,6 +17,8 @@ const env = {
     "postgres://digentra_migrator:secret@db.example:5432/digentra_classroom",
   DATABASE_RESTORE_URL:
     "postgres://digentra_restore:secret@db.example:5432/postgres",
+  DATABASE_RESTORE_ADMIN_URL:
+    "postgres://digentra_restore_admin:secret@db.example:5432/postgres",
   DATABASE_ROLE_DRILL_URL:
     "postgres://digentra_role_drill:secret@db.example:5432/digentra_classroom",
   DATABASE_URL: "postgres://digentra_app:secret@db.example:5432/digentra_classroom",
@@ -37,6 +39,8 @@ function validEvidence(overrides: Record<string, unknown> = {}) {
       "migration-role-has-owner-membership",
       "backup-role-is-select-only",
       "backup-role-has-full-export-rls-policy",
+      "restore-admin-credential-is-not-managed-role",
+      "restore-role-is-nocreatedb",
       "role-drill-credential-is-not-managed-role"
     ].map((name) => ({
       name,
@@ -48,6 +52,7 @@ function validEvidence(overrides: Record<string, unknown> = {}) {
       backup: "digentra_backup",
       migration: "digentra_migrator",
       restore: "digentra_restore",
+      restoreAdmin: "digentra_restore_admin",
       roleDrill: "digentra_role_drill",
       runtime: "digentra_app"
     },
@@ -91,7 +96,7 @@ function validEvidence(overrides: Record<string, unknown> = {}) {
       },
       restore: {
         canBypassRls: false,
-        canCreateDb: true,
+        canCreateDb: false,
         canCreateRole: false,
         canLogin: true,
         inheritsPrivileges: false,
@@ -153,7 +158,7 @@ function createCredentialIsolationClient(overrides: Record<string, unknown> = {}
     {
       rolbypassrls: false,
       rolcanlogin: true,
-      rolcreatedb: true,
+      rolcreatedb: false,
       rolcreaterole: false,
       rolinherit: false,
       rolname: "digentra_restore",
@@ -264,6 +269,7 @@ describe("enterprise database credential isolation live evidence", () => {
     expect(evidence.connectionBindings).toMatchObject({
       backup: "digentra_backup",
       roleDrill: "digentra_role_drill",
+      restoreAdmin: "digentra_restore_admin",
       runtime: "digentra_app"
     });
     expect(JSON.stringify(evidence)).not.toMatch(/postgres:\/\/|secret|DATABASE_/u);
@@ -286,7 +292,9 @@ describe("enterprise database credential isolation live evidence", () => {
         env: {
           ...env,
           DATABASE_BACKUP_URL:
-            "postgres://digentra_app:secret@db.example:5432/digentra_classroom"
+            "postgres://digentra_app:secret@db.example:5432/digentra_classroom",
+          DATABASE_RESTORE_ADMIN_URL:
+            "postgres://digentra_restore:secret@db.example:5432/postgres"
         },
         environment: "cloudflare-production",
         reviewedBy: "Database Owner",

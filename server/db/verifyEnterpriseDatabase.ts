@@ -549,8 +549,8 @@ async function checkProductionRoleBootstrapContract(): Promise<ReadinessCheck> {
     "ALTER ROLE digentra_migrator LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS",
     "ALTER ROLE digentra_app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS",
     "ALTER ROLE digentra_backup LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS",
-    "ALTER ROLE digentra_restore LOGIN NOSUPERUSER CREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS",
-    "GRANT CONNECT ON DATABASE digentra_classroom TO digentra_app, digentra_migrator, digentra_backup, digentra_restore",
+    "ALTER ROLE digentra_restore LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS",
+    "GRANT CONNECT ON DATABASE digentra_classroom TO digentra_app, digentra_migrator, digentra_backup",
     "GRANT CREATE ON DATABASE digentra_classroom TO digentra_owner",
     "REVOKE ALL ON DATABASE digentra_classroom FROM PUBLIC",
     "REVOKE CREATE ON SCHEMA public FROM PUBLIC",
@@ -582,6 +582,7 @@ async function checkProductionRoleBootstrapContract(): Promise<ReadinessCheck> {
   const requiredConfigFragments = [
     "DATABASE_MIGRATION_URL",
     "DATABASE_BACKUP_URL",
+    "DATABASE_RESTORE_ADMIN_URL",
     "DATABASE_ROLE_DRILL_URL",
     "DB_BACKUP_ROLE",
     "DB_MIGRATION_ROLE",
@@ -816,6 +817,7 @@ async function checkLogicalRestoreDrillContract(): Promise<ReadinessCheck> {
     "pg_restore",
     "CREATE DATABASE",
     "DROP DATABASE",
+    "DATABASE_RESTORE_ADMIN_URL",
     "DATABASE_RESTORE_URL",
     "DATABASE_RESTORE_DRIVER",
     "DATABASE_BACKUP_ENCRYPTION_KEY",
@@ -847,15 +849,17 @@ async function checkLogicalRestoreDrillContract(): Promise<ReadinessCheck> {
   ];
   const requiredSqlFragments = [
     "CREATE ROLE digentra_restore",
-    "ALTER ROLE digentra_restore LOGIN NOSUPERUSER CREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS",
-    "GRANT CONNECT ON DATABASE digentra_classroom TO digentra_app, digentra_migrator, digentra_backup, digentra_restore"
+    "ALTER ROLE digentra_restore LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS",
+    "GRANT CONNECT ON DATABASE digentra_classroom TO digentra_app, digentra_migrator, digentra_backup"
   ];
   const requiredEnvFragments = [
+    "DATABASE_RESTORE_ADMIN_URL",
     "DATABASE_RESTORE_URL",
     "DB_RESTORE_ROLE=\"digentra_restore\""
   ];
   const requiredRunbookFragments = [
     "npm run db:restore-drill",
+    "DATABASE_RESTORE_ADMIN_URL",
     "DATABASE_RESTORE_URL",
     "digentra_restore",
     "disposable database"
@@ -870,7 +874,9 @@ async function checkLogicalRestoreDrillContract(): Promise<ReadinessCheck> {
     "forbids plaintext, local backup creation, and retained databases in production",
     "parseRestoreDrillArgs",
     "assertRestoreDrillSafety",
+    "resolveRestoreDrillConnectionUrls",
     "--allow-plaintext-backup is not allowed in production restore drill mode.",
+    "DATABASE_RESTORE_ADMIN_URL is required for production restore drills",
     "Production restore drills must use an existing encrypted backup manifest.",
     "--keep-database is not allowed in production restore drill mode.",
     "redacts restore drill URLs, credentials, and absolute paths before report persistence",
@@ -930,6 +936,8 @@ async function checkLogicalRestoreDrillContract(): Promise<ReadinessCheck> {
     pgRestoreSingleTransaction: true,
     plaintextBackupForbiddenInProduction: true,
     restoreReportRedacted: true,
+    restoreAdminUrlRequired: true,
+    restoreRoleCreatedbForbidden: true,
     restoreRole: databaseOperationsRunbook.evidence.restoreRole
   });
 }
@@ -4842,9 +4850,6 @@ async function checkDisposableProductionRoleDrill(): Promise<ReadinessCheck> {
     const schemaName = `${prefix}_schema`;
     const tableName = "digentra_role_drill_objects";
     const qualifiedTableName = `${sqlIdentifier(schemaName)}.${sqlIdentifier(tableName)}`;
-    const loginRoleIdentifiers = (Object.keys(roleNames) as (keyof ProductionRoleNames)[])
-      .filter((key) => key !== "owner")
-      .map((key) => sqlIdentifier(roleNames[key]));
     const databaseNameResult = await client.query<{ database_name: string }>(
       "SELECT current_database() AS database_name"
     );
@@ -4903,15 +4908,16 @@ async function checkDisposableProductionRoleDrill(): Promise<ReadinessCheck> {
         CREATE ROLE ${sqlIdentifier(roleNames.restore)}
           LOGIN
           NOSUPERUSER
-          CREATEDB
+          NOCREATEDB
           NOCREATEROLE
           NOINHERIT
           NOBYPASSRLS
       `);
+      const productConnectionRoleIdentifiers = [roleNames.runtime, roleNames.migration, roleNames.backup]
+        .map(sqlIdentifier)
+        .join(", ");
       await client.query(
-        `GRANT CONNECT ON DATABASE ${sqlIdentifier(databaseName)} TO ${loginRoleIdentifiers.join(
-          ", "
-        )}`
+        `GRANT CONNECT ON DATABASE ${sqlIdentifier(databaseName)} TO ${productConnectionRoleIdentifiers}`
       );
       await client.query(
         `GRANT CONNECT, CREATE ON DATABASE ${sqlIdentifier(databaseName)} TO ${sqlIdentifier(

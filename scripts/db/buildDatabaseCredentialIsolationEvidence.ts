@@ -141,6 +141,8 @@ const assertionQuerySources: Record<string, string> = {
   "managed-database-urls-bind-expected-roles": "env:managed-database-url-usernames",
   "migration-role-has-owner-membership": migrationOwnerMembershipQuery,
   "owner-role-is-nologin": roleCatalogQuery,
+  "restore-admin-credential-is-not-managed-role": "env:database-restore-admin-url-username",
+  "restore-role-is-nocreatedb": roleCatalogQuery,
   "role-drill-credential-is-not-managed-role": currentUserQuery
 };
 
@@ -265,6 +267,10 @@ function buildConnectionBindings(env: Record<string, string | undefined>) {
       required(env.DATABASE_RESTORE_URL, "DATABASE_RESTORE_URL"),
       "DATABASE_RESTORE_URL"
     ),
+    restoreAdmin: postgresUrlUsername(
+      required(env.DATABASE_RESTORE_ADMIN_URL, "DATABASE_RESTORE_ADMIN_URL"),
+      "DATABASE_RESTORE_ADMIN_URL"
+    ),
     roleDrill: postgresUrlUsername(
       required(env.DATABASE_ROLE_DRILL_URL, "DATABASE_ROLE_DRILL_URL"),
       "DATABASE_ROLE_DRILL_URL"
@@ -315,6 +321,9 @@ export async function buildDatabaseCredentialIsolationEvidence(
     ([key, expectedRole]) => connectionBindings[key as keyof typeof expectedBindings] === expectedRole
   );
   const roleDrillIsIsolated = !managedRoleNames.includes(connectionBindings.roleDrill);
+  const restoreAdminIsIsolated =
+    !managedRoleNames.includes(connectionBindings.restoreAdmin) &&
+    connectionBindings.restoreAdmin !== connectionBindings.roleDrill;
 
   const currentUserResult = await client.query<CurrentUserRow>(currentUserQuery);
   const currentUser = currentUserResult.rows[0]?.currentUser;
@@ -343,6 +352,7 @@ export async function buildDatabaseCredentialIsolationEvidence(
   const managedRolesCannotBypassRls = Object.values(roleSummaries).every(
     (role) =>
       role.canBypassRls === false &&
+      role.canCreateDb === false &&
       role.canCreateRole === false &&
       role.inheritsPrivileges === false &&
       role.isSuperuser === false
@@ -363,6 +373,8 @@ export async function buildDatabaseCredentialIsolationEvidence(
         grantSummary.backupSelectPolicyCount === grantSummary.applicationTableCount &&
         grantSummary.missingBackupSelectPolicyCount === 0
     ),
+    assertion("restore-admin-credential-is-not-managed-role", restoreAdminIsIsolated),
+    assertion("restore-role-is-nocreatedb", roleSummaries.restore.canCreateDb === false),
     assertion("role-drill-credential-is-not-managed-role", roleDrillIsIsolated)
   ];
   const capturedAt = options.capturedAt ?? new Date().toISOString();

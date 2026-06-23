@@ -22,6 +22,7 @@ const staticDatabaseContractEnv = {
   DATABASE_PITR_ENABLED: "",
   DATABASE_PITR_RPO_MINUTES: "",
   DATABASE_PITR_RTO_MINUTES: "",
+  DATABASE_RESTORE_ADMIN_URL: "",
   DATABASE_RESTORE_URL: "",
   DATABASE_RESTORE_DRILL_CADENCE_DAYS: "",
   DATABASE_ROLE_DRILL_URL: "",
@@ -1113,6 +1114,7 @@ export function createEnvironmentCheckResult(env = process.env) {
   );
   const hasPitrRpoMinutes = Boolean(env.DATABASE_PITR_RPO_MINUTES?.trim());
   const hasPitrRtoMinutes = Boolean(env.DATABASE_PITR_RTO_MINUTES?.trim());
+  const hasRestoreAdminUrl = Boolean(env.DATABASE_RESTORE_ADMIN_URL?.trim());
   const hasRestoreUrl = Boolean(env.DATABASE_RESTORE_URL?.trim());
   const hasRestoreDrillCadenceDays = Boolean(
     env.DATABASE_RESTORE_DRILL_CADENCE_DAYS?.trim()
@@ -1159,6 +1161,7 @@ export function createEnvironmentCheckResult(env = process.env) {
       ? undefined
       : "DATABASE_OPERATIONS_EVIDENCE_MAX_AGE_MINUTES",
     hasRestoreUrl ? undefined : "DATABASE_RESTORE_URL",
+    hasRestoreAdminUrl ? undefined : "DATABASE_RESTORE_ADMIN_URL",
     hasRestoreDrillCadenceDays ? undefined : "DATABASE_RESTORE_DRILL_CADENCE_DAYS",
     hasRoleDrillUrl ? undefined : "DATABASE_ROLE_DRILL_URL",
     hasDbConnectionTimeout ? undefined : "DB_CONNECTION_TIMEOUT_MS",
@@ -1179,12 +1182,12 @@ export function createEnvironmentCheckResult(env = process.env) {
   ].filter(Boolean);
 
   return {
-    command: "APP_ENV=production MOBILE_RELEASE_CHANNEL=production ENTERPRISE_STATE_BACKEND=postgres DATABASE_URL=<set> DATABASE_BACKUP_URL=<set> DATABASE_BACKUP_ENCRYPTION_KEY=<secret> DATABASE_PITR_ENABLED=true DATABASE_WAL_ARCHIVE_ENABLED=true DATABASE_PITR_RPO_MINUTES=15 DATABASE_PITR_RTO_MINUTES=30 DATABASE_BACKUP_RETENTION_DAYS=35 DATABASE_RESTORE_DRILL_CADENCE_DAYS=30 DATABASE_OPERATIONS_EVIDENCE_MAX_AGE_MINUTES=60 DATABASE_RESTORE_URL=<set> DATABASE_ROLE_DRILL_URL=<set> MOBILE_STORE_RELEASE_EVIDENCE_PATH=work/mobile-store-release-evidence.json DB_CONNECTION_TIMEOUT_MS=5000 DB_IDLE_TIMEOUT_MS=30000 DB_STATEMENT_TIMEOUT_MS=30000 DB_LOCK_TIMEOUT_MS=5000 DB_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS=60000 DB_MIGRATION_STATEMENT_TIMEOUT_MS=300000 DB_MIGRATION_LOCK_TIMEOUT_MS=5000 DB_MIGRATION_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS=60000 DB_POOL_MAX=20 REQUIRE_DB_ROLE_DRILL=true REQUIRE_MOBILE_STORE_RELEASE_EVIDENCE=true npm run verify:enterprise:postgres",
+    command: "APP_ENV=production MOBILE_RELEASE_CHANNEL=production ENTERPRISE_STATE_BACKEND=postgres DATABASE_URL=<set> DATABASE_BACKUP_URL=<set> DATABASE_BACKUP_ENCRYPTION_KEY=<secret> DATABASE_PITR_ENABLED=true DATABASE_WAL_ARCHIVE_ENABLED=true DATABASE_PITR_RPO_MINUTES=15 DATABASE_PITR_RTO_MINUTES=30 DATABASE_BACKUP_RETENTION_DAYS=35 DATABASE_RESTORE_DRILL_CADENCE_DAYS=30 DATABASE_OPERATIONS_EVIDENCE_MAX_AGE_MINUTES=60 DATABASE_RESTORE_URL=<set> DATABASE_RESTORE_ADMIN_URL=<set> DATABASE_ROLE_DRILL_URL=<set> MOBILE_STORE_RELEASE_EVIDENCE_PATH=work/mobile-store-release-evidence.json DB_CONNECTION_TIMEOUT_MS=5000 DB_IDLE_TIMEOUT_MS=30000 DB_STATEMENT_TIMEOUT_MS=30000 DB_LOCK_TIMEOUT_MS=5000 DB_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS=60000 DB_MIGRATION_STATEMENT_TIMEOUT_MS=300000 DB_MIGRATION_LOCK_TIMEOUT_MS=5000 DB_MIGRATION_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS=60000 DB_POOL_MAX=20 REQUIRE_DB_ROLE_DRILL=true REQUIRE_MOBILE_STORE_RELEASE_EVIDENCE=true npm run verify:enterprise:postgres",
     durationMs: 0,
     name: "postgres-live-env",
     reason: missing.length
       ? `${missing.join(", ")} required for live PostgreSQL readiness checks.`
-      : "PostgreSQL authority backend, runtime, timeout policy, PITR/WAL policy, encrypted backup, restore, role-drill URLs, and mobile store release evidence are configured for live readiness checks.",
+      : "PostgreSQL authority backend, runtime, timeout policy, PITR/WAL policy, encrypted backup, restore, restore-admin, role-drill URLs, and mobile store release evidence are configured for live readiness checks.",
     required: true,
     status: missing.length === 0 ? "passed" : "failed",
     title: "PostgreSQL live readiness environment"

@@ -141,6 +141,7 @@ jobs:
           DATABASE_BACKUP_URL="postgres://digentra_backup:${CI_DB_BACKUP_PASSWORD}@127.0.0.1:5432/digentra_classroom" \
           DATABASE_MIGRATION_URL="postgres://digentra_migrator:${CI_DB_MIGRATOR_PASSWORD}@127.0.0.1:5432/digentra_classroom" \
           DATABASE_RESTORE_URL="postgres://digentra_restore:${CI_DB_RESTORE_PASSWORD}@127.0.0.1:5432/postgres" \
+          DATABASE_RESTORE_ADMIN_URL="postgres://digentra:digentra@127.0.0.1:5432/postgres" \
           DATABASE_ROLE_DRILL_URL="postgres://digentra:digentra@127.0.0.1:5432/digentra_classroom" \
           npm run db:verify:live
 
@@ -182,6 +183,7 @@ jobs:
           DATABASE_BACKUP_URL="postgres://digentra_backup:${CI_DB_BACKUP_PASSWORD}@127.0.0.1:5432/digentra_classroom" \
           DATABASE_MIGRATION_URL="postgres://digentra_migrator:${CI_DB_MIGRATOR_PASSWORD}@127.0.0.1:5432/digentra_classroom" \
           DATABASE_RESTORE_URL="postgres://digentra_restore:${CI_DB_RESTORE_PASSWORD}@127.0.0.1:5432/postgres" \
+          DATABASE_RESTORE_ADMIN_URL="postgres://digentra:digentra@127.0.0.1:5432/postgres" \
           DATABASE_ROLE_DRILL_URL="postgres://digentra:digentra@127.0.0.1:5432/digentra_classroom" \
           npm run verify:enterprise:postgres
 
@@ -225,6 +227,7 @@ jobs:
           DATABASE_BACKUP_URL="postgres://digentra_backup:${CI_DB_BACKUP_PASSWORD}@127.0.0.1:5432/digentra_classroom" \
           DATABASE_MIGRATION_URL="postgres://digentra_migrator:${CI_DB_MIGRATOR_PASSWORD}@127.0.0.1:5432/digentra_classroom" \
           DATABASE_RESTORE_URL="postgres://digentra_restore:${CI_DB_RESTORE_PASSWORD}@127.0.0.1:5432/postgres" \
+          DATABASE_RESTORE_ADMIN_URL="postgres://digentra:digentra@127.0.0.1:5432/postgres" \
           npm run db:backup:encrypted
 
       - name: Run encrypted PostgreSQL restore drill evidence
@@ -264,6 +267,7 @@ jobs:
           DATABASE_BACKUP_URL="postgres://digentra_backup:${CI_DB_BACKUP_PASSWORD}@127.0.0.1:5432/digentra_classroom" \
           DATABASE_MIGRATION_URL="postgres://digentra_migrator:${CI_DB_MIGRATOR_PASSWORD}@127.0.0.1:5432/digentra_classroom" \
           DATABASE_RESTORE_URL="postgres://digentra_restore:${CI_DB_RESTORE_PASSWORD}@127.0.0.1:5432/postgres" \
+          DATABASE_RESTORE_ADMIN_URL="postgres://digentra:digentra@127.0.0.1:5432/postgres" \
           npm run db:restore-drill -- --require-encrypted-backup
 
       - name: Archive database operations evidence
@@ -543,6 +547,7 @@ jobs:
       DATABASE_BACKUP_URL: ${{ secrets.PRODUCTION_DATABASE_BACKUP_URL }}
       DATABASE_MIGRATION_URL: ${{ secrets.PRODUCTION_DATABASE_MIGRATION_URL }}
       DATABASE_RESTORE_URL: ${{ secrets.PRODUCTION_DATABASE_RESTORE_URL }}
+      DATABASE_RESTORE_ADMIN_URL: ${{ secrets.PRODUCTION_DATABASE_RESTORE_ADMIN_URL }}
       DATABASE_ROLE_DRILL_URL: ${{ secrets.PRODUCTION_DATABASE_ROLE_DRILL_URL }}
       DB_BACKUP_ROLE: ${{ vars.PRODUCTION_DB_BACKUP_ROLE || 'digentra_backup' }}
       DB_MIGRATION_ROLE: ${{ vars.PRODUCTION_DB_MIGRATION_ROLE || 'digentra_migrator' }}
@@ -604,6 +609,7 @@ jobs:
       DATABASE_PRODUCT_DATABASE_NAME: digentra_classroom
       DATABASE_RESTORE_DRILL_CADENCE_DAYS: ${{ vars.PRODUCTION_DATABASE_RESTORE_DRILL_CADENCE_DAYS || '30' }}
       DATABASE_RESTORE_URL: ${{ secrets.PRODUCTION_DATABASE_RESTORE_URL }}
+      DATABASE_RESTORE_ADMIN_URL: ${{ secrets.PRODUCTION_DATABASE_RESTORE_ADMIN_URL }}
       DATABASE_ROLE_DRILL_URL: ${{ secrets.PRODUCTION_DATABASE_ROLE_DRILL_URL }}
       DATABASE_SSL: "true"
       DATABASE_SSL_REJECT_UNAUTHORIZED: "true"
@@ -790,6 +796,7 @@ jobs:
           PRODUCTION_DATABASE_MIGRATION_URL: ${{ secrets.PRODUCTION_DATABASE_MIGRATION_URL }}
           PRODUCTION_DATABASE_BACKUP_URL: ${{ secrets.PRODUCTION_DATABASE_BACKUP_URL }}
           PRODUCTION_DATABASE_RESTORE_URL: ${{ secrets.PRODUCTION_DATABASE_RESTORE_URL }}
+          PRODUCTION_DATABASE_RESTORE_ADMIN_URL: ${{ secrets.PRODUCTION_DATABASE_RESTORE_ADMIN_URL }}
           PRODUCTION_DATABASE_ROLE_DRILL_URL: ${{ secrets.PRODUCTION_DATABASE_ROLE_DRILL_URL }}
           PRODUCTION_DATABASE_BACKUP_ENCRYPTION_KEY: ${{ secrets.PRODUCTION_DATABASE_BACKUP_ENCRYPTION_KEY }}
           ENTERPRISE_SESSION_TOKEN_SECRET: ${{ secrets.ENTERPRISE_SESSION_TOKEN_SECRET }}

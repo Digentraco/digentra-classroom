@@ -716,10 +716,11 @@ async function main() {
     "enterprise-readiness-workflow-runs-live-db-verifier",
     "Enterprise readiness workflow runs db:verify:live as a visible CI gate",
     Boolean(
-      enterpriseReadinessWorkflow?.includes("Run live PostgreSQL verifier") &&
+        enterpriseReadinessWorkflow?.includes("Run live PostgreSQL verifier") &&
         enterpriseReadinessWorkflow.includes("npm run db:verify:live") &&
         enterpriseReadinessWorkflow.includes("DATABASE_MIGRATION_URL=") &&
         enterpriseReadinessWorkflow.includes("DATABASE_RESTORE_URL=") &&
+        enterpriseReadinessWorkflow.includes("DATABASE_RESTORE_ADMIN_URL=") &&
         enterpriseReadinessWorkflow.includes("DATABASE_ROLE_DRILL_URL=") &&
         enterpriseReadinessWorkflow.includes('REQUIRE_DB_ROLE_DRILL: "true"') &&
         enterpriseReadinessWorkflow.includes("ENTERPRISE_STATE_BACKEND: postgres")
@@ -768,6 +769,7 @@ async function main() {
           enterpriseReadinessWorkflow.includes("secrets.PRODUCTION_DATABASE_MIGRATION_URL") &&
           enterpriseReadinessWorkflow.includes("secrets.PRODUCTION_DATABASE_BACKUP_URL") &&
           enterpriseReadinessWorkflow.includes("secrets.PRODUCTION_DATABASE_RESTORE_URL") &&
+          enterpriseReadinessWorkflow.includes("secrets.PRODUCTION_DATABASE_RESTORE_ADMIN_URL") &&
           enterpriseReadinessWorkflow.includes("secrets.PRODUCTION_DATABASE_ROLE_DRILL_URL") &&
           enterpriseReadinessWorkflow.includes("secrets.PRODUCTION_DATABASE_BACKUP_ENCRYPTION_KEY") &&
           enterpriseReadinessWorkflow.includes("Verify live production PostgreSQL readiness") &&

@@ -507,6 +507,7 @@ describe("enterprise production readiness live environment gate", () => {
       DATABASE_PITR_RPO_MINUTES: "15",
       DATABASE_PITR_RTO_MINUTES: "30",
       DATABASE_RESTORE_DRILL_CADENCE_DAYS: "30",
+      DATABASE_RESTORE_ADMIN_URL: "postgres://restore-admin.example/postgres",
       DATABASE_RESTORE_URL: "postgres://restore.example/digentra",
       DATABASE_ROLE_DRILL_URL: "postgres://role-drill.example/digentra",
       DATABASE_URL: "postgres://app.example/digentra",

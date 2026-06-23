@@ -320,13 +320,17 @@ Production deployments must satisfy `.env.production.example`:
 - `DATABASE_BACKUP_URL` supplied by the deployment secret manager for logical
   backup jobs only
 - `DATABASE_PRODUCT_DATABASE_NAME=digentra_classroom`; `DATABASE_URL`,
-  `DATABASE_MIGRATION_URL`, `DATABASE_BACKUP_URL`, and `DATABASE_ROLE_DRILL_URL`
+  `DATABASE_MIGRATION_URL`, `DATABASE_BACKUP_URL`, `DATABASE_RESTORE_ADMIN_URL`,
+  and `DATABASE_ROLE_DRILL_URL`
   must target a logical PostgreSQL database reserved for Digentra Classroom and
   must not point at Digentra's core product database
 - `DATABASE_BACKUP_ENCRYPTION_KEY` supplied by the deployment secret manager
 - `DATABASE_RESTORE_URL` supplied by the deployment secret manager for restore
   drill jobs only; it should point at a maintenance database, not the primary
   application database
+- `DATABASE_RESTORE_ADMIN_URL` supplied by the deployment secret manager for
+  restore-drill create/drop only; it must not authenticate as `DB_RESTORE_ROLE`
+  or any runtime/migration/backup managed role
 - `DATABASE_ROLE_DRILL_URL` supplied by the deployment secret manager for
   rollback-only verification jobs that create disposable PostgreSQL roles; it
   must not be used by runtime application traffic
@@ -336,7 +340,9 @@ Production deployments must satisfy `.env.production.example`:
   `DB_BACKUP_ROLE`, and `DB_RESTORE_ROLE` are distinct PostgreSQL roles;
   `DATABASE_URL` must authenticate as `DB_RUNTIME_ROLE`,
   `DATABASE_MIGRATION_URL` as `DB_MIGRATION_ROLE`, `DATABASE_BACKUP_URL` as
-  `DB_BACKUP_ROLE`, and `DATABASE_RESTORE_URL` as `DB_RESTORE_ROLE`
+  `DB_BACKUP_ROLE`, and `DATABASE_RESTORE_URL` as `DB_RESTORE_ROLE`; the
+  `DATABASE_RESTORE_ADMIN_URL` username must be separate from those managed
+  roles so the restore role stays `NOCREATEDB`
 - `GEMINI_API_KEY`, `OPENAI_API_KEY`, and `FAL_KEY` supplied by the deployment
   secret manager
 - `GEMINI_TEXT_MODEL=gemini-3.5-flash`
@@ -418,7 +424,7 @@ Production deployments must satisfy `.env.production.example`:
   `work/enterprise-database-credential-isolation-evidence.json` manifest using
   schema `digentra-postgres-credential-isolation-evidence-v1`, then run
   `npm run verify:enterprise-database-credential-isolation-live-evidence:env`.
-  The manifest must prove runtime, migration, backup, restore, and role-drill credentials are distinct, managed URL usernames bind to the expected `DB_*`
+  The manifest must prove runtime, migration, backup, restore, restore-admin, and role-drill credentials are distinct, managed URL usernames bind to the expected `DB_*`
   roles, managed roles cannot bypass RLS or inherit privileges, the owner role
   is non-login, the migration role has owner membership, and the backup role has
   SELECT-only table grants plus full-export RLS policy coverage. Raw database
@@ -645,7 +651,7 @@ Production deployments must satisfy `.env.production.example`:
 - `npm run verify:mobile-release` checks Expo/EAS mobile release identity,
   public runtime config, signed/PostgreSQL session auth flags, secret boundaries,
   and, when required, the machine-readable mobile store release evidence manifest.
-- `APP_ENV=production MOBILE_RELEASE_CHANNEL=production REQUIRE_MOBILE_STORE_RELEASE_EVIDENCE=true MOBILE_STORE_RELEASE_EVIDENCE_PATH=work/mobile-store-release-evidence.json ENTERPRISE_RUNTIME_TENANT_ID=tenant_prod ENTERPRISE_EVIDENCE_TENANT_ID=tenant_prod DATABASE_URL=postgres://digentra_app:<secret>@... DATABASE_MIGRATION_URL=postgres://digentra_migrator:<secret>@... DATABASE_BACKUP_URL=postgres://digentra_backup:<secret>@... DATABASE_BACKUP_ENCRYPTION_KEY=<secret> DATABASE_PITR_ENABLED=true DATABASE_WAL_ARCHIVE_ENABLED=true DATABASE_PITR_RPO_MINUTES=15 DATABASE_PITR_RTO_MINUTES=30 DATABASE_BACKUP_RETENTION_DAYS=35 DATABASE_RESTORE_DRILL_CADENCE_DAYS=30 DATABASE_OPERATIONS_EVIDENCE_MAX_AGE_MINUTES=60 DB_CONNECTION_TIMEOUT_MS=5000 DB_IDLE_TIMEOUT_MS=30000 DB_STATEMENT_TIMEOUT_MS=30000 DB_LOCK_TIMEOUT_MS=5000 DB_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS=60000 DB_MIGRATION_STATEMENT_TIMEOUT_MS=300000 DB_MIGRATION_LOCK_TIMEOUT_MS=5000 DB_MIGRATION_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS=60000 DB_POOL_MAX=20 DATABASE_RESTORE_URL=postgres://digentra_restore:<secret>@... DATABASE_ROLE_DRILL_URL=postgres://digentra_admin:<secret>@... REQUIRE_DB_ROLE_DRILL=true DB_RUNTIME_ROLE=digentra_app DB_MIGRATION_ROLE=digentra_migrator DB_OWNER_ROLE=digentra_owner DB_BACKUP_ROLE=digentra_backup DB_RESTORE_ROLE=digentra_restore npm run verify:enterprise:postgres`
+- `APP_ENV=production MOBILE_RELEASE_CHANNEL=production REQUIRE_MOBILE_STORE_RELEASE_EVIDENCE=true MOBILE_STORE_RELEASE_EVIDENCE_PATH=work/mobile-store-release-evidence.json ENTERPRISE_RUNTIME_TENANT_ID=tenant_prod ENTERPRISE_EVIDENCE_TENANT_ID=tenant_prod DATABASE_URL=postgres://digentra_app:<secret>@... DATABASE_MIGRATION_URL=postgres://digentra_migrator:<secret>@... DATABASE_BACKUP_URL=postgres://digentra_backup:<secret>@... DATABASE_BACKUP_ENCRYPTION_KEY=<secret> DATABASE_PITR_ENABLED=true DATABASE_WAL_ARCHIVE_ENABLED=true DATABASE_PITR_RPO_MINUTES=15 DATABASE_PITR_RTO_MINUTES=30 DATABASE_BACKUP_RETENTION_DAYS=35 DATABASE_RESTORE_DRILL_CADENCE_DAYS=30 DATABASE_OPERATIONS_EVIDENCE_MAX_AGE_MINUTES=60 DB_CONNECTION_TIMEOUT_MS=5000 DB_IDLE_TIMEOUT_MS=30000 DB_STATEMENT_TIMEOUT_MS=30000 DB_LOCK_TIMEOUT_MS=5000 DB_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS=60000 DB_MIGRATION_STATEMENT_TIMEOUT_MS=300000 DB_MIGRATION_LOCK_TIMEOUT_MS=5000 DB_MIGRATION_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS=60000 DB_POOL_MAX=20 DATABASE_RESTORE_URL=postgres://digentra_restore:<secret>@... DATABASE_RESTORE_ADMIN_URL=postgres://restore_admin:<secret>@... DATABASE_ROLE_DRILL_URL=postgres://digentra_admin:<secret>@... REQUIRE_DB_ROLE_DRILL=true DB_RUNTIME_ROLE=digentra_app DB_MIGRATION_ROLE=digentra_migrator DB_OWNER_ROLE=digentra_owner DB_BACKUP_ROLE=digentra_backup DB_RESTORE_ROLE=digentra_restore npm run verify:enterprise:postgres`
   is the PostgreSQL-backed pre-promotion enterprise readiness gate. Protected
   production approval must then run `npm run verify:enterprise:production-release`,
   which adds dependency audit and `--protected-release` semantics so `ok` stays
@@ -659,9 +665,11 @@ Production deployments must satisfy `.env.production.example`:
   production grant drift across role attributes, migration owner membership,
   application object ownership, runtime DML grants, backup read-only grants, and
   database/schema privileges, plus backup RLS full-export policy drift for every
-  tenant-scoped RLS table. `DATABASE_ROLE_DRILL_URL` is used only for the
-  rollback-only disposable role drill that proves the grant-drift evaluator
-  detects real PostgreSQL catalog drift. `DATABASE_BACKUP_ENCRYPTION_KEY`,
+  tenant-scoped RLS table. `DATABASE_RESTORE_ADMIN_URL` is used only for
+  restore-drill disposable database create/drop and must not authenticate as
+  `DB_RESTORE_ROLE`. `DATABASE_ROLE_DRILL_URL` is used only for the rollback-only
+  disposable role drill that proves the grant-drift evaluator detects real
+  PostgreSQL catalog drift. `DATABASE_BACKUP_ENCRYPTION_KEY`,
   `DATABASE_PITR_ENABLED`, `DATABASE_WAL_ARCHIVE_ENABLED`,
   `DATABASE_PITR_RPO_MINUTES`, `DATABASE_PITR_RTO_MINUTES`,
   `DATABASE_BACKUP_RETENTION_DAYS`,
@@ -737,7 +745,8 @@ Production deployments must satisfy `.env.production.example`:
   later reruns.
   Release owners must confirm
   `DATABASE_BACKUP_ENCRYPTION_KEY`, `DB_RUNTIME_ROLE`, `DB_MIGRATION_ROLE`,
-  `DB_BACKUP_ROLE`, `DB_RESTORE_ROLE`, `DATABASE_ROLE_DRILL_URL`, and
+  `DB_BACKUP_ROLE`, `DB_RESTORE_ROLE`, `DATABASE_RESTORE_ADMIN_URL`,
+  `DATABASE_ROLE_DRILL_URL`, and
   `REQUIRE_DB_ROLE_DRILL=true` are sourced from the secret manager or managed
   database role configuration, not committed source. The static
   database contract in this gate is isolated from live `DATABASE_URL` values;
@@ -761,7 +770,7 @@ Production deployments must satisfy `.env.production.example`:
   generated manifests retain restoreable workspace-relative file paths but
   redact database endpoint, credential, local path, source database, and
   `pg_dump` stderr details before they become release evidence.
-- `DATABASE_RESTORE_URL=postgres://... DATABASE_BACKUP_ENCRYPTION_KEY=<secret> npm run db:restore-drill -- --manifest=work/database-backups/latest.manifest.json --require-encrypted-backup`
+- `DATABASE_RESTORE_URL=postgres://... DATABASE_RESTORE_ADMIN_URL=postgres://... DATABASE_BACKUP_ENCRYPTION_KEY=<secret> npm run db:restore-drill -- --manifest=work/database-backups/latest.manifest.json --require-encrypted-backup`
   creates a disposable restore database, runs `pg_restore` in a single
   transaction, verifies restored migrations/RLS/extensions, and drops the
   restore database. Production restore drills reject plaintext backup flags,

@@ -29,6 +29,8 @@ const requiredAssertions = [
   "migration-role-has-owner-membership",
   "backup-role-is-select-only",
   "backup-role-has-full-export-rls-policy",
+  "restore-admin-credential-is-not-managed-role",
+  "restore-role-is-nocreatedb",
   "role-drill-credential-is-not-managed-role"
 ];
 
@@ -55,6 +57,7 @@ const requiredStaticTokens = [
       "PRODUCTION_DATABASE_BACKUP_URL",
       "PRODUCTION_DATABASE_MIGRATION_URL",
       "PRODUCTION_DATABASE_RESTORE_URL",
+      "PRODUCTION_DATABASE_RESTORE_ADMIN_URL",
       "PRODUCTION_DATABASE_ROLE_DRILL_URL",
       "Build PostgreSQL database credential isolation live evidence",
       "npm run db:credential-isolation-live-evidence",
@@ -94,7 +97,7 @@ const requiredStaticTokens = [
     tokens: [
       "npm run verify:enterprise-database-credential-isolation-live-evidence:env",
       "digentra-postgres-credential-isolation-evidence-v1",
-      "runtime, migration, backup, restore, and role-drill credentials are distinct"
+      "runtime, migration, backup, restore, restore-admin, and role-drill credentials are distinct"
     ]
   },
   {
@@ -296,6 +299,7 @@ function roleFlag(role, key) {
 function hasSafeManagedRolePrivileges(role) {
   return (
     roleFlag(role, "canBypassRls") === false &&
+    roleFlag(role, "canCreateDb") === false &&
     roleFlag(role, "canCreateRole") === false &&
     roleFlag(role, "inheritsPrivileges") === false &&
     roleFlag(role, "isSuperuser") === false
@@ -307,7 +311,9 @@ function hasExpectedConnectionBindings(bindings) {
     return false;
   }
 
-  return [...managedBindingKeys, "roleDrill"].every((key) => nonEmptyString(bindings[key]));
+  return [...managedBindingKeys, "restoreAdmin", "roleDrill"].every((key) =>
+    nonEmptyString(bindings[key])
+  );
 }
 
 function hasDistinctManagedBindings(bindings) {
@@ -316,10 +322,11 @@ function hasDistinctManagedBindings(bindings) {
   }
 
   const managedValues = managedBindingKeys.map((key) => bindings[key]);
-  const allValues = [...managedValues, bindings.roleDrill];
+  const allValues = [...managedValues, bindings.restoreAdmin, bindings.roleDrill];
 
   return (
     new Set(managedValues).size === managedValues.length &&
+    !managedValues.includes(bindings.restoreAdmin) &&
     !managedValues.includes(bindings.roleDrill) &&
     new Set(allValues).size === allValues.length
   );
@@ -385,7 +392,7 @@ export function analyzeDatabaseCredentialIsolationEvidence(evidence, options = {
   pushResult(
     results,
     "connection-binding-role-coverage",
-    "Runtime, migration, backup, restore, and role-drill credentials declare sanitized role bindings",
+    "Runtime, migration, backup, restore, restore-admin, and role-drill credentials declare sanitized role bindings",
     hasExpectedConnectionBindings(bindings),
     { bindings }
   );
@@ -393,7 +400,7 @@ export function analyzeDatabaseCredentialIsolationEvidence(evidence, options = {
   pushResult(
     results,
     "managed-role-credential-separation",
-    "Managed database credentials are distinct and role drill cannot authenticate as a managed role",
+    "Managed database credentials are distinct and restore-admin/role-drill cannot authenticate as managed roles",
     hasDistinctManagedBindings(bindings),
     { bindings }
   );
@@ -407,9 +414,17 @@ export function analyzeDatabaseCredentialIsolationEvidence(evidence, options = {
   pushResult(
     results,
     "managed-role-privilege-boundary",
-    "Managed database roles cannot bypass RLS, create roles, inherit privileges, or be superusers",
+    "Managed database roles cannot bypass RLS, create databases, create roles, inherit privileges, or be superusers",
     missingRoles.length === 0 && unsafeRoles.length === 0,
     { missingRoles, unsafeRoles }
+  );
+
+  pushResult(
+    results,
+    "restore-role-createdb-boundary",
+    "Restore role cannot create databases; disposable restore database create/drop uses the separate restore-admin credential",
+    roleFlag(roleSummary.restore, "canCreateDb") === false,
+    { restore: roleSummary.restore }
   );
 
   pushResult(
