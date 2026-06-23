@@ -9595,6 +9595,7 @@ async function main() {
   const enterpriseObservabilityPrivacyRun = runPackageScript("verify:enterprise-observability-privacy");
   const enterpriseNodeApiArtifactRun = runPackageScript("verify:enterprise-node-api-artifact");
   const enterpriseAiProviderResilienceRun = runPackageScript("verify:enterprise-ai-provider-resilience");
+  const enterpriseAiWorkerRun = runPackageScript("verify:enterprise-ai-worker");
   const enterpriseAiProviderObservabilityRun = runPackageScript("verify:enterprise-ai-provider-observability");
   const enterpriseAiEvalFailoverRun = runPackageScript("verify:enterprise-ai-eval-failover");
   const enterpriseAiOpsEvidenceArchiveRun = runPackageScript("verify:enterprise-ai-ops-evidence-archive");
@@ -10378,6 +10379,18 @@ async function main() {
     {
       ...enterpriseAiProviderResilienceRun,
       requiredScript: "verify:enterprise-ai-provider-resilience"
+    }
+  );
+  pushResult(
+    results,
+    "database-completion-enterprise-ai-worker",
+    "Database completion contract executes the production AI worker verifier for provider polling, tenant-scoped claiming, and outbox dispatch behavior",
+    enterpriseAiWorkerRun.exitCode === 0 &&
+      !enterpriseAiWorkerRun.signal &&
+      !enterpriseAiWorkerRun.error,
+    {
+      ...enterpriseAiWorkerRun,
+      requiredScript: "verify:enterprise-ai-worker"
     }
   );
   pushResult(

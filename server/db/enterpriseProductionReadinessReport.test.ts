@@ -372,6 +372,10 @@ describe("enterprise protected production release gate", () => {
         status: "passed"
       },
       {
+        name: "enterprise-ai-worker",
+        status: "passed"
+      },
+      {
         name: "mobile-release",
         status: "passed"
       },

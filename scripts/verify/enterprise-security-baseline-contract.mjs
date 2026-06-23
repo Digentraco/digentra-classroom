@@ -84,6 +84,7 @@ const docRequiredTokens = [
   "npm run verify:enterprise-webhook-replay",
   "npm run verify:enterprise-integration-allowlist",
   "npm run verify:enterprise-ai-provider-resilience",
+  "npm run verify:enterprise-ai-worker",
   "npm run verify:enterprise-ai-provider-observability",
   "npm run verify:enterprise-ai-eval-failover",
   "npm run verify:enterprise-ai-ops-evidence-archive",
@@ -123,6 +124,8 @@ const docRequiredTokens = [
   "API1:2023 - Broken Object Level Authorization",
   "API10:2023 - Unsafe Consumption of APIs",
   "ENTERPRISE_INTEGRATION_ALLOWED_HOSTS",
+  "ENTERPRISE_AI_WORKER_TENANTS",
+  "start:ai-worker",
   "AI_PROVIDER_TIMEOUT_MS",
   "OWASP Mobile Top 10 2024",
   "M1:2024 - Improper Credential Usage",
@@ -442,6 +445,14 @@ const packageRequiredScripts = new Map([
   [
     "verify:enterprise-ai-provider-resilience",
     "node scripts/verify/enterprise-ai-provider-resilience-contract.mjs"
+  ],
+  [
+    "verify:enterprise-ai-worker",
+    "node scripts/verify/enterprise-ai-worker-contract.mjs"
+  ],
+  [
+    "start:ai-worker",
+    "node dist/server/ai/enterpriseAiWorker.js"
   ],
   [
     "verify:enterprise-ai-provider-observability",
@@ -1081,6 +1092,20 @@ async function main() {
     Boolean(
       readiness?.includes("verify:enterprise-ai-provider-resilience") &&
         readiness.includes("enterprise-ai-provider-resilience")
+    ),
+    {
+      path: readinessPath
+    }
+  );
+
+  pushResult(
+    results,
+    "production-readiness-requires-ai-worker",
+    "Production readiness gate runs the AI worker process and dispatch contract",
+    Boolean(
+      readiness?.includes("verify:enterprise-ai-worker") &&
+        readiness.includes("enterprise-ai-worker") &&
+        readiness.includes("Enterprise AI worker provider polling and outbox dispatch")
     ),
     {
       path: readinessPath

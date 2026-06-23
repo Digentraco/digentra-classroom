@@ -126,6 +126,14 @@ const requiredDocumentedKeys = [
   "ENTERPRISE_STATE_BACKEND",
   "ENTERPRISE_AI_OUTBOX_WEBHOOK_SECRET",
   "ENTERPRISE_AI_OUTBOX_WEBHOOK_URL",
+  "ENTERPRISE_AI_WORKER_ENABLED",
+  "ENTERPRISE_AI_WORKER_INTERVAL_MS",
+  "ENTERPRISE_AI_WORKER_JOB_LIMIT",
+  "ENTERPRISE_AI_WORKER_OUTBOX_LIMIT",
+  "ENTERPRISE_AI_WORKER_POLL_PROVIDER_JOBS",
+  "ENTERPRISE_AI_WORKER_POLL_STALE_SECONDS",
+  "ENTERPRISE_AI_WORKER_STALE_PROCESSING_SECONDS",
+  "ENTERPRISE_AI_WORKER_TENANTS",
   "ENTERPRISE_EVIDENCE_TENANT_ID",
   "ENTERPRISE_INTEGRATION_ALLOWED_HOSTS",
   "ENTERPRISE_RUNTIME_TENANT_ID",
@@ -231,6 +239,14 @@ const productionRequiredKeys = [
   "ENTERPRISE_STATE_BACKEND",
   "ENTERPRISE_AI_OUTBOX_WEBHOOK_SECRET",
   "ENTERPRISE_AI_OUTBOX_WEBHOOK_URL",
+  "ENTERPRISE_AI_WORKER_ENABLED",
+  "ENTERPRISE_AI_WORKER_INTERVAL_MS",
+  "ENTERPRISE_AI_WORKER_JOB_LIMIT",
+  "ENTERPRISE_AI_WORKER_OUTBOX_LIMIT",
+  "ENTERPRISE_AI_WORKER_POLL_PROVIDER_JOBS",
+  "ENTERPRISE_AI_WORKER_POLL_STALE_SECONDS",
+  "ENTERPRISE_AI_WORKER_STALE_PROCESSING_SECONDS",
+  "ENTERPRISE_AI_WORKER_TENANTS",
   "ENTERPRISE_INTEGRATION_ALLOWED_HOSTS",
   "ENTERPRISE_RUNTIME_TENANT_ID",
   "ENTERPRISE_SESSION_TOKEN_AUDIENCE",
@@ -1444,6 +1460,39 @@ function validateProductionPolicy(results, env, options) {
     }
   );
 
+  const aiWorkerTenantKeys = splitList(env.ENTERPRISE_AI_WORKER_TENANTS ?? "");
+  const invalidAiWorkerNumericKeys = [
+    "ENTERPRISE_AI_WORKER_INTERVAL_MS",
+    "ENTERPRISE_AI_WORKER_JOB_LIMIT",
+    "ENTERPRISE_AI_WORKER_OUTBOX_LIMIT",
+    "ENTERPRISE_AI_WORKER_POLL_STALE_SECONDS",
+    "ENTERPRISE_AI_WORKER_STALE_PROCESSING_SECONDS"
+  ].filter((key) => !isPositiveInteger(env[key] ?? ""));
+
+  pushResult(
+    results,
+    `${options.sourceName}-ai-worker-production-policy`,
+    `${options.sourceName} enables a tenant-scoped production AI worker for provider polling and outbox dispatch`,
+    boolIsEnabled(env.ENTERPRISE_AI_WORKER_ENABLED ?? "") &&
+      boolIsEnabled(env.ENTERPRISE_AI_WORKER_POLL_PROVIDER_JOBS ?? "") &&
+      aiWorkerTenantKeys.length > 0 &&
+      invalidAiWorkerNumericKeys.length === 0,
+    {
+      invalidAiWorkerNumericKeys,
+      keys: [
+        "ENTERPRISE_AI_WORKER_ENABLED",
+        "ENTERPRISE_AI_WORKER_TENANTS",
+        "ENTERPRISE_AI_WORKER_INTERVAL_MS",
+        "ENTERPRISE_AI_WORKER_JOB_LIMIT",
+        "ENTERPRISE_AI_WORKER_OUTBOX_LIMIT",
+        "ENTERPRISE_AI_WORKER_POLL_PROVIDER_JOBS",
+        "ENTERPRISE_AI_WORKER_POLL_STALE_SECONDS",
+        "ENTERPRISE_AI_WORKER_STALE_PROCESSING_SECONDS"
+      ],
+      tenantCount: aiWorkerTenantKeys.length
+    }
+  );
+
   for (const key of secretKeys) {
     pushResult(
       results,
@@ -1767,14 +1816,15 @@ async function validateFrontendRuntimeTransportGuard(results) {
     ]);
   const requiredAppConfigFragments = [
     "normalizeConfiguredApiBaseUrl",
-    "isProductionHttpsApiBaseUrl",
+    "assertProductionApiBaseUrl",
+    "parsed.protocol !== \"https:\"",
     "isProductionBuild && !localWebPreviewHost",
     "EXPO_PUBLIC_API_BASE_URL"
   ];
   const requiredAppConfigTestFragments = [
-    "fails closed instead of using non-HTTPS production API origins",
-    "fails closed instead of using local production API origins outside local preview",
-    "does not allow runtime API overrides to replace the production local-preview fallback"
+    "fails closed before import instead of using non-HTTPS production API origins",
+    "fails closed before import instead of using local production API origins",
+    "does not allow runtime API overrides to replace strict production API config"
   ];
   const requiredApiRuntimeFragments = [
     "assertEnterpriseRequestTransportAllowed",

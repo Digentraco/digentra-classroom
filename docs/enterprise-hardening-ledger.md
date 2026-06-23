@@ -291,8 +291,29 @@ context compaction.
 | M195 | Closed | Governed AI provider calls could still use global env credentials instead of tenant/provider runtime credentials | `6663ec1` adds `resolveEnterpriseAiProviderRuntimeCredential`, which rechecks tenant, approved model config, active provider credential, provider-scoped env secret refs, runtime secret availability, and last-use audit before a governed AI provider call. `runSynchronousEnterpriseAiGenerationJob` passes the resolved credential into resource generation executors, `submitEnterpriseAiGenerationJob` resolves per failover candidate before adapter submission, Gemini/OpenAI/fal adapters accept runtime-only request credentials, and job metadata records only credential id/type/external key/safe secret-ref preview. Missing or revoked runtime credentials fail closed before synchronous queueing or async provider submission. |
 | M196 | Closed | Production resource generation could bypass governed AI jobs when PostgreSQL authority was inactive | `709832e` adds `assertProductionGovernedAiRuntime()` to `/api/generate-resource` before enterprise snapshot lookup, authorization, preflight, demo generation, direct model calls, or AI safety writes. Production signals with non-PostgreSQL enterprise state now return a controlled 503 instead of falling through to file/demo/direct generation. The focused route test proves `getEnterpriseSnapshot`, `getEnterpriseActorWithPermission`, `enforceAiGenerationPolicyPreflight`, `callModel`, and `recordAiSafetyEvaluation` are not called, and database completion pins the source and behavior invariant. |
 | M197 | Closed | Protected production release could still look green with skipped/static/file-backed promotion evidence | `d5efe0f` adds `verify:enterprise:production-release` and `buildProtectedReleaseGate()`. A protected release now requires the PostgreSQL profile, dependency audit, database promotion approval, signed artifact evidence, current-env production config, SSO/session/DB-credential/live-response evidence, Cloudflare live edge evidence, runtime E2E evidence, and mobile store evidence. Any skipped promotion-critical check, file-backed local profile, missing audit, missing live PostgreSQL profile, missing database promotion approval, or signed-artifact report that did not require real evidence keeps `report.ok=false` through `protectedReleaseGate`. |
+| M198 | Closed | Async AI jobs had no deployable production worker process | Added `server/ai/enterpriseAiWorker.ts` plus `start:ai-worker`, `ai:worker:once`, and `verify:enterprise-ai-worker`. The worker fail-closes in production unless `ENTERPRISE_AI_WORKER_ENABLED=true` and `ENTERPRISE_AI_WORKER_TENANTS` is non-empty, claims stale queued/running provider jobs with PostgreSQL `FOR UPDATE SKIP LOCKED`, polls provider status/results, completes or fails jobs through the repository boundary, dispatches signed AI outbox batches per tenant, and drains on SIGTERM/SIGINT. `build:api` now emits `dist/server/ai/enterpriseAiWorker.js`, DigitalOcean deploys a separate `ai-worker` component from the immutable image digest with secret-manager credentials, and production readiness/database completion run the worker verifier before release approval. |
 
 ## Work Log
+
+- 2026-06-23: Closed the P1-03 production AI worker process gap in code.
+  `pending` adds a standalone `enterpriseAiWorker` entrypoint, production
+  fail-closed worker config, tenant-scoped PostgreSQL provider-job claiming,
+  provider status/result polling, terminal failure persistence, signed outbox
+  batch dispatch, SIGTERM/SIGINT drain handling, `start:ai-worker`,
+  `ai:worker:once`, and `verify:enterprise-ai-worker`. `build:api` now bundles
+  `dist/server/ai/enterpriseAiWorker.js`, `.do/app.yaml` deploys an `ai-worker`
+  component from the same immutable GHCR digest as the API service, and
+  `ENTERPRISE_AI_WORKER_TENANTS` is required in production config and
+  DigitalOcean deploy envs. Verification so far: focused worker/runtime config
+  behavior tests passed 21/21 through the worker verifier,
+  `verify:enterprise-ai-worker` passed 7/7,
+  `verify:enterprise-digitalocean-node-api-hosting` passed 11/11,
+  `verify:enterprise-production-config` passed 79/79,
+  `build:api` passed and emitted the worker artifact, and
+  `verify:enterprise-node-api-artifact` passed 12/12. Remaining live closure is
+  executing the protected DigitalOcean production deployment with real
+  database/provider/outbox secrets and recording observed worker readiness,
+  stuck-job recovery, and runtime E2E evidence.
 
 - 2026-06-23: Closed the P0-11 protected release evidence semantics in code.
   `d5efe0f` adds the `verify:enterprise:production-release` script and

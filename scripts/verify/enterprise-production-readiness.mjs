@@ -227,6 +227,12 @@ const baseChecks = [
     title: "Enterprise AI provider timeout, circuit-breaker, and redaction"
   },
   {
+    command: ["run", "verify:enterprise-ai-worker"],
+    name: "enterprise-ai-worker",
+    required: true,
+    title: "Enterprise AI worker provider polling and outbox dispatch"
+  },
+  {
     command: ["run", "verify:enterprise-ai-provider-observability"],
     name: "enterprise-ai-provider-observability",
     required: true,
@@ -589,6 +595,7 @@ const protectedReleaseRequiredCheckNames = [
   "enterprise-database-promotion-evidence",
   "npm-audit",
   "enterprise-signed-artifacts",
+  "enterprise-ai-worker",
   "enterprise-production-config-env",
   "enterprise-sso-live-evidence-env",
   "enterprise-session-authority-live-evidence-env",

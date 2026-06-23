@@ -71,6 +71,14 @@ const requiredRuntimeEnvKeys = [
   "DIGENTRA_LOAD_DOTENV",
   "ENTERPRISE_AI_OUTBOX_WEBHOOK_SECRET",
   "ENTERPRISE_AI_OUTBOX_WEBHOOK_URL",
+  "ENTERPRISE_AI_WORKER_ENABLED",
+  "ENTERPRISE_AI_WORKER_INTERVAL_MS",
+  "ENTERPRISE_AI_WORKER_JOB_LIMIT",
+  "ENTERPRISE_AI_WORKER_OUTBOX_LIMIT",
+  "ENTERPRISE_AI_WORKER_POLL_PROVIDER_JOBS",
+  "ENTERPRISE_AI_WORKER_POLL_STALE_SECONDS",
+  "ENTERPRISE_AI_WORKER_STALE_PROCESSING_SECONDS",
+  "ENTERPRISE_AI_WORKER_TENANTS",
   "ENTERPRISE_EVIDENCE_TENANT_ID",
   "ENTERPRISE_INTEGRATION_ALLOWED_HOSTS",
   "ENTERPRISE_RUNTIME_TENANT_ID",
@@ -228,7 +236,11 @@ async function main() {
   const service = Array.isArray(appSpec?.services)
     ? appSpec.services.find((candidate) => candidate?.name === "api")
     : undefined;
+  const worker = Array.isArray(appSpec?.workers)
+    ? appSpec.workers.find((candidate) => candidate?.name === "ai-worker")
+    : undefined;
   const envs = envMap(service);
+  const workerEnvs = envMap(worker);
 
   pushResult(
     results,
@@ -296,7 +308,8 @@ async function main() {
 
   const alertRules = new Set([
     ...(Array.isArray(appSpec?.alerts) ? appSpec.alerts : []).map((alert) => alert?.rule),
-    ...(Array.isArray(service?.alerts) ? service.alerts : []).map((alert) => alert?.rule)
+    ...(Array.isArray(service?.alerts) ? service.alerts : []).map((alert) => alert?.rule),
+    ...(Array.isArray(worker?.alerts) ? worker.alerts : []).map((alert) => alert?.rule)
   ]);
   const missingAlertRules = [
     "DEPLOYMENT_FAILED",
@@ -355,6 +368,101 @@ async function main() {
     }
   );
 
+  const workerRequiredEnvKeys = [
+    "AI_DEFAULT_IMAGE_PROVIDER",
+    "AI_DEFAULT_MEDIA_PROVIDER",
+    "AI_DEFAULT_MODEL3D_PROVIDER",
+    "AI_DEFAULT_MULTIMODAL_PROVIDER",
+    "AI_DEFAULT_TEXT_PROVIDER",
+    "AI_DEFAULT_VIDEO_PROVIDER",
+    "AI_PROVIDER_CIRCUIT_FAILURE_THRESHOLD",
+    "AI_PROVIDER_CIRCUIT_OPEN_MS",
+    "AI_PROVIDER_CIRCUIT_WINDOW_MS",
+    "AI_PROVIDER_FAILOVER_ENABLED",
+    "AI_PROVIDER_FAILOVER_MAX_ATTEMPTS",
+    "AI_PROVIDER_ORDER",
+    "AI_PROVIDER_TIMEOUT_MS",
+    "APP_ENV",
+    "DATABASE_PRODUCT_DATABASE_NAME",
+    "DATABASE_SSL",
+    "DATABASE_SSL_REJECT_UNAUTHORIZED",
+    "DATABASE_URL",
+    "DB_APPLICATION_NAME",
+    "DB_CONNECTION_TIMEOUT_MS",
+    "DB_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS",
+    "DB_IDLE_TIMEOUT_MS",
+    "DB_LOCK_TIMEOUT_MS",
+    "DB_POOL_MAX",
+    "DB_RUNTIME_ROLE",
+    "DB_STATEMENT_TIMEOUT_MS",
+    "DEPLOYMENT_TARGET",
+    "DIGENTRA_LOAD_DOTENV",
+    "ENTERPRISE_AI_OUTBOX_WEBHOOK_SECRET",
+    "ENTERPRISE_AI_OUTBOX_WEBHOOK_URL",
+    "ENTERPRISE_AI_WORKER_ENABLED",
+    "ENTERPRISE_AI_WORKER_INTERVAL_MS",
+    "ENTERPRISE_AI_WORKER_JOB_LIMIT",
+    "ENTERPRISE_AI_WORKER_OUTBOX_LIMIT",
+    "ENTERPRISE_AI_WORKER_POLL_PROVIDER_JOBS",
+    "ENTERPRISE_AI_WORKER_POLL_STALE_SECONDS",
+    "ENTERPRISE_AI_WORKER_STALE_PROCESSING_SECONDS",
+    "ENTERPRISE_AI_WORKER_TENANTS",
+    "ENTERPRISE_INTEGRATION_ALLOWED_HOSTS",
+    "ENTERPRISE_RUNTIME_TENANT_ID",
+    "ENTERPRISE_STATE_BACKEND",
+    "FAL_KEY",
+    "GEMINI_API_KEY",
+    "GEMINI_TEXT_MODEL",
+    "GOOGLE_GENERATIVE_AI_API_KEY",
+    "NODE_ENV",
+    "OPENAI_API_KEY",
+    "OPENAI_IMAGE_MODEL",
+    "OPENAI_MODEL"
+  ];
+  const workerMissingEnvKeys = workerRequiredEnvKeys.filter((key) => !workerEnvs.has(key));
+  const workerSecretViolations = [
+    "DATABASE_URL",
+    "ENTERPRISE_AI_OUTBOX_WEBHOOK_SECRET",
+    "FAL_KEY",
+    "GEMINI_API_KEY",
+    "GOOGLE_GENERATIVE_AI_API_KEY",
+    "OPENAI_API_KEY"
+  ]
+    .map((key) => workerEnvs.get(key))
+    .filter((env) => env?.type !== "SECRET" || env?.scope !== "RUN_TIME" || !placeholderName(env?.value));
+
+  pushResult(
+    results,
+    "digitalocean-ai-worker-component",
+    "App Platform deploys a separate production AI worker for provider polling and outbox dispatch with tenant-scoped runtime config",
+    isRecord(worker) &&
+      worker.run_command === "node dist/server/ai/enterpriseAiWorker.js" &&
+      worker.instance_count >= 1 &&
+      worker.image?.registry_type === "GHCR" &&
+      worker.image?.registry === "${DIGENTRA_API_GHCR_REGISTRY}" &&
+      worker.image?.repository === "${DIGENTRA_API_GHCR_REPOSITORY}" &&
+      worker.image?.digest === "${DIGENTRA_API_IMAGE_DIGEST}" &&
+      worker.image?.registry_credentials === "${GHCR_CREDENTIALS}" &&
+      workerEnvs.get("APP_ENV")?.value === "production" &&
+      workerEnvs.get("NODE_ENV")?.value === "production" &&
+      workerEnvs.get("ENTERPRISE_STATE_BACKEND")?.value === "postgres" &&
+      workerEnvs.get("ENTERPRISE_AI_WORKER_ENABLED")?.value === "true" &&
+      workerEnvs.get("ENTERPRISE_AI_WORKER_TENANTS")?.value === "${ENTERPRISE_AI_WORKER_TENANTS}" &&
+      workerMissingEnvKeys.length === 0 &&
+      workerSecretViolations.length === 0,
+    {
+      worker: {
+        image: worker?.image,
+        instanceCount: worker?.instance_count,
+        instanceSizeSlug: worker?.instance_size_slug,
+        name: worker?.name,
+        runCommand: worker?.run_command
+      },
+      workerMissingEnvKeys,
+      workerSecretViolations: workerSecretViolations.map((env) => env?.key)
+    }
+  );
+
   const secretTypeViolations = [...secretRuntimeEnvKeys]
     .map((key) => envs.get(key))
     .filter((env) => env?.type !== "SECRET" || env?.scope !== "RUN_TIME" || !placeholderName(env?.value));
@@ -389,6 +497,8 @@ async function main() {
     ["DATABASE_SSL_REJECT_UNAUTHORIZED", "true"],
     ["DEPLOYMENT_TARGET", "cloudflare-production"],
     ["DIGENTRA_LOAD_DOTENV", "false"],
+    ["ENTERPRISE_AI_WORKER_ENABLED", "true"],
+    ["ENTERPRISE_AI_WORKER_POLL_PROVIDER_JOBS", "true"],
     ["ENTERPRISE_SESSION_TOKEN_AUDIENCE", "digentra-classroom-api"],
     ["ENTERPRISE_STATE_BACKEND", "postgres"],
     ["GEMINI_TEXT_MODEL", "gemini-3.5-flash"],

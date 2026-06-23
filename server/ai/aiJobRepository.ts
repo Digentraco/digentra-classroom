@@ -178,6 +178,12 @@ export interface ListAiGenerationJobsInput {
   tenantExternalKey: string;
 }
 
+export interface ClaimAiGenerationJobsForProviderPollingInput {
+  limit?: number;
+  pollStaleSeconds?: number;
+  tenantExternalKey: string;
+}
+
 export interface ListAiModelConfigsInput {
   modality?: AiModality;
   providerKey?: AiProviderKey;
@@ -1765,6 +1771,54 @@ export async function getAiGenerationJob(
     }
 
     return job;
+  }, getPostgresPool());
+}
+
+export async function claimAiGenerationJobsForProviderPolling(
+  input: ClaimAiGenerationJobsForProviderPollingInput
+): Promise<EnterpriseAiJob[]> {
+  return withPostgresTransaction(async (client) => {
+    const tenant = await resolveTenant(client, input.tenantExternalKey);
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenant.id]);
+    const claimedAt = new Date().toISOString();
+    const result = await client.query<AiJobRow>(
+      `
+        WITH claimable AS (
+          SELECT id
+          FROM enterprise_ai_generation_jobs
+          WHERE tenant_id = $1
+            AND status IN ('queued', 'running')
+            AND external_request_id IS NOT NULL
+            AND updated_at <= now() - ($3::int * interval '1 second')
+          ORDER BY updated_at ASC, created_at ASC, id ASC
+          LIMIT $2
+          FOR UPDATE SKIP LOCKED
+        )
+        UPDATE enterprise_ai_generation_jobs jobs
+        SET metadata = jobs.metadata || $4::jsonb,
+          updated_at = now()
+        FROM claimable
+        WHERE jobs.id = claimable.id
+        RETURNING jobs.id, $5::text AS tenant_external_key,
+          NULL::text AS requested_by_external_key,
+          jobs.provider_key, jobs.model_id, jobs.status,
+          jobs.external_request_id, jobs.external_gateway_request_id,
+          jobs.prompt_hash, jobs.input, jobs.output, jobs.error_message,
+          jobs.cost_cents, jobs.latency_ms, jobs.metadata,
+          jobs.created_at, jobs.updated_at, jobs.completed_at
+      `,
+      [
+        tenant.id,
+        normalizeLimit(input.limit),
+        normalizeSeconds(input.pollStaleSeconds, 60, 86_400),
+        enterpriseJsonStringForPostgres({
+          workerLastClaimedAt: claimedAt
+        }),
+        tenant.externalKey
+      ]
+    );
+
+    return result.rows.map(mapAiJobRow);
   }, getPostgresPool());
 }
 

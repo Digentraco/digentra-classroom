@@ -386,6 +386,38 @@ services:
         scope: RUN_TIME
         type: GENERAL
         value: ${ENTERPRISE_AI_OUTBOX_WEBHOOK_URL}
+      - key: ENTERPRISE_AI_WORKER_ENABLED
+        scope: RUN_TIME
+        type: GENERAL
+        value: "true"
+      - key: ENTERPRISE_AI_WORKER_TENANTS
+        scope: RUN_TIME
+        type: GENERAL
+        value: ${ENTERPRISE_AI_WORKER_TENANTS}
+      - key: ENTERPRISE_AI_WORKER_INTERVAL_MS
+        scope: RUN_TIME
+        type: GENERAL
+        value: "15000"
+      - key: ENTERPRISE_AI_WORKER_JOB_LIMIT
+        scope: RUN_TIME
+        type: GENERAL
+        value: "25"
+      - key: ENTERPRISE_AI_WORKER_OUTBOX_LIMIT
+        scope: RUN_TIME
+        type: GENERAL
+        value: "50"
+      - key: ENTERPRISE_AI_WORKER_POLL_PROVIDER_JOBS
+        scope: RUN_TIME
+        type: GENERAL
+        value: "true"
+      - key: ENTERPRISE_AI_WORKER_POLL_STALE_SECONDS
+        scope: RUN_TIME
+        type: GENERAL
+        value: "60"
+      - key: ENTERPRISE_AI_WORKER_STALE_PROCESSING_SECONDS
+        scope: RUN_TIME
+        type: GENERAL
+        value: "300"
       - key: LAUNCH_SLA_MONITOR_TIMEOUT_MS
         scope: RUN_TIME
         type: GENERAL
@@ -426,6 +458,232 @@ services:
         scope: RUN_TIME
         type: SECRET
         value: ${ENTERPRISE_SSO_JWKS_JSON}
+      - key: GEMINI_API_KEY
+        scope: RUN_TIME
+        type: SECRET
+        value: ${GEMINI_API_KEY}
+      - key: GOOGLE_GENERATIVE_AI_API_KEY
+        scope: RUN_TIME
+        type: SECRET
+        value: ${GEMINI_API_KEY}
+      - key: OPENAI_API_KEY
+        scope: RUN_TIME
+        type: SECRET
+        value: ${OPENAI_API_KEY}
+      - key: FAL_KEY
+        scope: RUN_TIME
+        type: SECRET
+        value: ${FAL_KEY}
+      - key: ENTERPRISE_AI_OUTBOX_WEBHOOK_SECRET
+        scope: RUN_TIME
+        type: SECRET
+        value: ${ENTERPRISE_AI_OUTBOX_WEBHOOK_SECRET}
+
+workers:
+  - name: ai-worker
+    image:
+      registry_type: GHCR
+      registry: ${DIGENTRA_API_GHCR_REGISTRY}
+      repository: ${DIGENTRA_API_GHCR_REPOSITORY}
+      digest: ${DIGENTRA_API_IMAGE_DIGEST}
+      registry_credentials: ${GHCR_CREDENTIALS}
+    instance_count: 1
+    instance_size_slug: ${DIGITALOCEAN_API_INSTANCE_SIZE_SLUG}
+    run_command: node dist/server/ai/enterpriseAiWorker.js
+    alerts:
+      - rule: CPU_UTILIZATION
+        operator: GREATER_THAN
+        value: 80
+        window: FIVE_MINUTES
+      - rule: MEM_UTILIZATION
+        operator: GREATER_THAN
+        value: 80
+        window: FIVE_MINUTES
+      - rule: RESTART_COUNT
+        operator: GREATER_THAN
+        value: 3
+        window: TEN_MINUTES
+    envs:
+      - key: APP_NAME
+        scope: RUN_TIME
+        type: GENERAL
+        value: Digentra Classroom
+      - key: APP_ENV
+        scope: RUN_TIME
+        type: GENERAL
+        value: production
+      - key: NODE_ENV
+        scope: RUN_TIME
+        type: GENERAL
+        value: production
+      - key: DEPLOYMENT_TARGET
+        scope: RUN_TIME
+        type: GENERAL
+        value: cloudflare-production
+      - key: DIGENTRA_LOAD_DOTENV
+        scope: RUN_TIME
+        type: GENERAL
+        value: "false"
+      - key: ENTERPRISE_STATE_BACKEND
+        scope: RUN_TIME
+        type: GENERAL
+        value: postgres
+      - key: ENTERPRISE_RUNTIME_TENANT_ID
+        scope: RUN_TIME
+        type: GENERAL
+        value: ${ENTERPRISE_RUNTIME_TENANT_ID}
+      - key: DATABASE_PRODUCT_DATABASE_NAME
+        scope: RUN_TIME
+        type: GENERAL
+        value: digentra_classroom
+      - key: DATABASE_SSL
+        scope: RUN_TIME
+        type: GENERAL
+        value: "true"
+      - key: DATABASE_SSL_REJECT_UNAUTHORIZED
+        scope: RUN_TIME
+        type: GENERAL
+        value: "true"
+      - key: DB_APPLICATION_NAME
+        scope: RUN_TIME
+        type: GENERAL
+        value: digentra-classroom-ai-worker
+      - key: DB_POOL_MAX
+        scope: RUN_TIME
+        type: GENERAL
+        value: "10"
+      - key: DB_IDLE_TIMEOUT_MS
+        scope: RUN_TIME
+        type: GENERAL
+        value: "30000"
+      - key: DB_CONNECTION_TIMEOUT_MS
+        scope: RUN_TIME
+        type: GENERAL
+        value: "5000"
+      - key: DB_STATEMENT_TIMEOUT_MS
+        scope: RUN_TIME
+        type: GENERAL
+        value: "30000"
+      - key: DB_LOCK_TIMEOUT_MS
+        scope: RUN_TIME
+        type: GENERAL
+        value: "5000"
+      - key: DB_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS
+        scope: RUN_TIME
+        type: GENERAL
+        value: "60000"
+      - key: DB_RUNTIME_ROLE
+        scope: RUN_TIME
+        type: GENERAL
+        value: digentra_app
+      - key: AI_PROVIDER_ORDER
+        scope: RUN_TIME
+        type: GENERAL
+        value: google,openai,fal
+      - key: AI_DEFAULT_TEXT_PROVIDER
+        scope: RUN_TIME
+        type: GENERAL
+        value: google
+      - key: AI_DEFAULT_IMAGE_PROVIDER
+        scope: RUN_TIME
+        type: GENERAL
+        value: openai
+      - key: AI_DEFAULT_MEDIA_PROVIDER
+        scope: RUN_TIME
+        type: GENERAL
+        value: fal
+      - key: AI_DEFAULT_MODEL3D_PROVIDER
+        scope: RUN_TIME
+        type: GENERAL
+        value: fal
+      - key: AI_DEFAULT_MULTIMODAL_PROVIDER
+        scope: RUN_TIME
+        type: GENERAL
+        value: fal
+      - key: AI_DEFAULT_VIDEO_PROVIDER
+        scope: RUN_TIME
+        type: GENERAL
+        value: fal
+      - key: AI_PROVIDER_TIMEOUT_MS
+        scope: RUN_TIME
+        type: GENERAL
+        value: "60000"
+      - key: AI_PROVIDER_CIRCUIT_FAILURE_THRESHOLD
+        scope: RUN_TIME
+        type: GENERAL
+        value: "5"
+      - key: AI_PROVIDER_CIRCUIT_WINDOW_MS
+        scope: RUN_TIME
+        type: GENERAL
+        value: "60000"
+      - key: AI_PROVIDER_CIRCUIT_OPEN_MS
+        scope: RUN_TIME
+        type: GENERAL
+        value: "30000"
+      - key: AI_PROVIDER_FAILOVER_ENABLED
+        scope: RUN_TIME
+        type: GENERAL
+        value: "true"
+      - key: AI_PROVIDER_FAILOVER_MAX_ATTEMPTS
+        scope: RUN_TIME
+        type: GENERAL
+        value: "2"
+      - key: GEMINI_TEXT_MODEL
+        scope: RUN_TIME
+        type: GENERAL
+        value: gemini-3.5-flash
+      - key: OPENAI_MODEL
+        scope: RUN_TIME
+        type: GENERAL
+        value: gpt-5.4
+      - key: OPENAI_IMAGE_MODEL
+        scope: RUN_TIME
+        type: GENERAL
+        value: gpt-image-2
+      - key: ENTERPRISE_INTEGRATION_ALLOWED_HOSTS
+        scope: RUN_TIME
+        type: GENERAL
+        value: ${ENTERPRISE_INTEGRATION_ALLOWED_HOSTS}
+      - key: ENTERPRISE_AI_OUTBOX_WEBHOOK_URL
+        scope: RUN_TIME
+        type: GENERAL
+        value: ${ENTERPRISE_AI_OUTBOX_WEBHOOK_URL}
+      - key: ENTERPRISE_AI_WORKER_ENABLED
+        scope: RUN_TIME
+        type: GENERAL
+        value: "true"
+      - key: ENTERPRISE_AI_WORKER_TENANTS
+        scope: RUN_TIME
+        type: GENERAL
+        value: ${ENTERPRISE_AI_WORKER_TENANTS}
+      - key: ENTERPRISE_AI_WORKER_INTERVAL_MS
+        scope: RUN_TIME
+        type: GENERAL
+        value: "15000"
+      - key: ENTERPRISE_AI_WORKER_JOB_LIMIT
+        scope: RUN_TIME
+        type: GENERAL
+        value: "25"
+      - key: ENTERPRISE_AI_WORKER_OUTBOX_LIMIT
+        scope: RUN_TIME
+        type: GENERAL
+        value: "50"
+      - key: ENTERPRISE_AI_WORKER_POLL_PROVIDER_JOBS
+        scope: RUN_TIME
+        type: GENERAL
+        value: "true"
+      - key: ENTERPRISE_AI_WORKER_POLL_STALE_SECONDS
+        scope: RUN_TIME
+        type: GENERAL
+        value: "60"
+      - key: ENTERPRISE_AI_WORKER_STALE_PROCESSING_SECONDS
+        scope: RUN_TIME
+        type: GENERAL
+        value: "300"
+      - key: DATABASE_URL
+        scope: RUN_TIME
+        type: SECRET
+        value: ${PRODUCTION_DATABASE_URL}
       - key: GEMINI_API_KEY
         scope: RUN_TIME
         type: SECRET

@@ -16,6 +16,8 @@ function productionEnv(overrides: Record<string, string> = {}) {
     DATABASE_PRODUCT_DATABASE_NAME: "digentra_classroom",
     DATABASE_URL: "postgres://digentra_app:secret@db.example/digentra_classroom",
     ENTERPRISE_AI_OUTBOX_WEBHOOK_SECRET: "outbox_secret_12345678901234567890",
+    ENTERPRISE_AI_WORKER_ENABLED: "true",
+    ENTERPRISE_AI_WORKER_TENANTS: "tenant_northview",
     ENTERPRISE_SESSION_TOKEN_AUDIENCE: "digentra-classroom-api",
     ENTERPRISE_SESSION_TOKEN_SECRET: "session_secret_12345678901234567890",
     ENTERPRISE_SSO_JWT_AUDIENCE: "digentra-classroom-api",
@@ -142,6 +144,20 @@ describe("runtime config", () => {
         ENTERPRISE_SESSION_TOKEN_SECRET: "short"
       }))
     ).toThrow("ENTERPRISE_SESSION_TOKEN_SECRET must be at least 32 characters");
+  });
+
+  it("requires the production AI worker and explicit tenant scope", () => {
+    expect(() =>
+      loadRuntimeConfig(productionEnv({
+        ENTERPRISE_AI_WORKER_ENABLED: "false"
+      }))
+    ).toThrow("ENTERPRISE_AI_WORKER_ENABLED must be true in production.");
+
+    expect(() =>
+      loadRuntimeConfig(productionEnv({
+        ENTERPRISE_AI_WORKER_TENANTS: ""
+      }))
+    ).toThrow("ENTERPRISE_AI_WORKER_TENANTS is required in production.");
   });
 
   it("allows configured local preview origin and rejects unknown origins", async () => {

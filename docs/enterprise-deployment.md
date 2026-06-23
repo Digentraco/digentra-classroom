@@ -559,6 +559,19 @@ Production deployments must satisfy `.env.production.example`:
   response redaction, fal.ai webhook persistence redaction, repository raw
   metadata redaction, repository error redaction, production env contract, and
   this deployment runbook.
+- `npm run verify:enterprise-ai-worker` checks the standalone production AI
+  worker process before release. The verifier runs focused worker/runtime config
+  tests, requires `start:ai-worker` to launch
+  `node dist/server/ai/enterpriseAiWorker.js`, proves the build emits
+  `dist/server/ai/enterpriseAiWorker.js`, verifies tenant-scoped
+  `ENTERPRISE_AI_WORKER_TENANTS`, and parses `.do/app.yaml` to ensure
+  DigitalOcean deploys a separate `ai-worker` component from the same immutable
+  GHCR image digest with `DATABASE_URL`, Gemini/OpenAI/fal.ai keys, and
+  `ENTERPRISE_AI_OUTBOX_WEBHOOK_SECRET` supplied as secret-manager values.
+  Production must keep `ENTERPRISE_AI_WORKER_ENABLED=true`,
+  `ENTERPRISE_AI_WORKER_POLL_PROVIDER_JOBS=true`, positive worker interval and
+  limit values, and a non-empty tenant allowlist before provider polling or AI
+  outbox dispatch can be considered launch-ready.
 - `npm run verify:enterprise-ai-provider-observability` checks provider SLA
   observability, cost anomaly alerts, provider budget accounting guards, model
   policy rollback controls, shared web/mobile API contracts, production

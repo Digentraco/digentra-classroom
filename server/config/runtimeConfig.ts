@@ -18,6 +18,8 @@ interface RuntimeConfigEnv extends ProductionRuntimeEnvironment {
   DATABASE_URL?: string;
   ENTERPRISE_AI_OUTBOX_WEBHOOK_SECRET?: string;
   ENTERPRISE_AI_OUTBOX_WEBHOOK_URL?: string;
+  ENTERPRISE_AI_WORKER_ENABLED?: string;
+  ENTERPRISE_AI_WORKER_TENANTS?: string;
   ENTERPRISE_SESSION_TOKEN_AUDIENCE?: string;
   ENTERPRISE_SESSION_TOKEN_SECRET?: string;
   ENTERPRISE_SSO_JWKS_JSON?: string;
@@ -103,6 +105,13 @@ function normalizedEnvValue(env: RuntimeConfigEnv, key: keyof RuntimeConfigEnv):
 function hasConfiguredValue(env: RuntimeConfigEnv, key: keyof RuntimeConfigEnv): boolean {
   const value = normalizedEnvValue(env, key);
   return Boolean(value) && !isPlaceholderValue(value);
+}
+
+function listValue(value: string): string[] {
+  return value
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean);
 }
 
 function isPlaceholderValue(value: string): boolean {
@@ -248,6 +257,7 @@ export function loadRuntimeConfig(env: RuntimeConfigEnv = process.env): RuntimeC
     requireProductionBoolean(env, "REQUIRE_POSTGRES_ENTERPRISE_SESSION_AUTH", true, errors);
     requireProductionBoolean(env, "REQUIRE_ENTERPRISE_SSO_JWT", true, errors);
     requireProductionBoolean(env, "REQUIRE_ENTERPRISE_SSO_JWT_TENANT_CLAIM", true, errors);
+    requireProductionBoolean(env, "ENTERPRISE_AI_WORKER_ENABLED", true, errors);
 
     if (normalizedEnvValue(env, "ENTERPRISE_STATE_BACKEND").toLowerCase() !== "postgres") {
       errors.push("ENTERPRISE_STATE_BACKEND must be postgres in production.");
@@ -269,6 +279,11 @@ export function loadRuntimeConfig(env: RuntimeConfigEnv = process.env): RuntimeC
     requireProductionValue(env, "ENTERPRISE_AI_OUTBOX_WEBHOOK_SECRET", errors, {
       minLength: 32
     });
+    const aiWorkerTenants = requireProductionValue(env, "ENTERPRISE_AI_WORKER_TENANTS", errors);
+
+    if (aiWorkerTenants && listValue(aiWorkerTenants).length === 0) {
+      errors.push("ENTERPRISE_AI_WORKER_TENANTS must include at least one production tenant.");
+    }
 
     if (
       !hasConfiguredValue(env, "ENTERPRISE_SSO_JWT_PUBLIC_KEY") &&
