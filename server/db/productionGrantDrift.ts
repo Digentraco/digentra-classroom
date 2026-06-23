@@ -50,8 +50,16 @@ export interface ProductionBackupPolicyRow {
   tableName: string;
 }
 
+export interface ProductionDefaultPrivilegeRow {
+  granteeRole: string;
+  grantorRole: string;
+  objectType: string;
+  privilegeType: string;
+}
+
 export interface ProductionGrantDriftInput {
   backupPolicies: ProductionBackupPolicyRow[];
+  defaultPrivileges: ProductionDefaultPrivilegeRow[];
   memberships: ProductionRoleMembershipRow[];
   objectOwners: ProductionObjectOwnerRow[];
   roleNames: ProductionRoleNames;
@@ -62,6 +70,7 @@ export interface ProductionGrantDriftInput {
 
 export interface ProductionGrantDriftReport {
   backupPolicyDrift: string[];
+  defaultPrivilegeDrift: ProductionDefaultPrivilegeRow[];
   failures: string[];
   missingMemberships: string[];
   missingRoles: string[];
@@ -130,6 +139,47 @@ const roleExpectations: Record<
     rolsuper: false
   }
 };
+
+const dmlPrivileges = ["SELECT", "INSERT", "UPDATE", "DELETE"] as const;
+
+type TablePrivilege = (typeof dmlPrivileges)[number];
+
+const runtimeTablePrivilegeMatrix: Record<string, readonly TablePrivilege[]> = {
+  enterprise_access_reviews: ["SELECT", "INSERT", "UPDATE"],
+  enterprise_ai_budget_ledger: ["SELECT", "INSERT", "UPDATE"],
+  enterprise_ai_generation_jobs: ["SELECT", "INSERT", "UPDATE"],
+  enterprise_ai_model_configs: ["SELECT", "INSERT", "UPDATE"],
+  enterprise_ai_provider_credentials: ["SELECT", "INSERT", "UPDATE"],
+  enterprise_ai_providers: ["SELECT", "INSERT", "UPDATE"],
+  enterprise_api_idempotency_keys: ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  enterprise_assignments: ["SELECT", "INSERT", "UPDATE"],
+  enterprise_audit_log: ["SELECT", "INSERT"],
+  enterprise_classrooms: ["SELECT", "INSERT", "UPDATE"],
+  enterprise_integrations: ["SELECT", "INSERT", "UPDATE"],
+  enterprise_invitations: ["SELECT", "INSERT", "UPDATE"],
+  enterprise_media_assets: ["SELECT", "INSERT", "UPDATE"],
+  enterprise_operational_records: ["SELECT", "INSERT", "UPDATE"],
+  enterprise_organization_units: ["SELECT", "INSERT", "UPDATE"],
+  enterprise_outbox_events: ["SELECT", "INSERT", "UPDATE"],
+  enterprise_policy_decisions: ["SELECT", "INSERT", "UPDATE"],
+  enterprise_rate_limit_counters: ["SELECT", "INSERT", "UPDATE"],
+  enterprise_resource_templates: ["SELECT", "INSERT", "UPDATE"],
+  enterprise_resources: ["SELECT", "INSERT", "UPDATE"],
+  enterprise_sessions: ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  enterprise_student_submissions: ["SELECT", "INSERT", "UPDATE"],
+  enterprise_tenants: ["SELECT", "INSERT", "UPDATE"],
+  enterprise_user_roles: ["SELECT", "INSERT", "DELETE"],
+  enterprise_users: ["SELECT", "INSERT", "UPDATE"],
+  enterprise_webhook_events: ["SELECT", "INSERT", "UPDATE"]
+};
+
+function runtimeTablePrivileges(tableName: string): readonly TablePrivilege[] {
+  if (tableName.startsWith("enterprise_role_drill_")) {
+    return dmlPrivileges;
+  }
+
+  return runtimeTablePrivilegeMatrix[tableName] ?? [];
+}
 
 function expectedRoles(roleNames: ProductionRoleNames): {
   key: RoleKey;
@@ -262,6 +312,7 @@ export function evaluateProductionGrantDrift(
   if (missingRoles.length) {
     return {
       backupPolicyDrift: [],
+      defaultPrivilegeDrift: [],
       failures: ["missing-production-roles"],
       missingMemberships: [],
       missingRoles,
@@ -326,11 +377,16 @@ export function evaluateProductionGrantDrift(
   });
   const tableGrantDrift = input.tableGrants.flatMap((grant) => {
     if (grant.roleName === input.roleNames.runtime) {
+      const required = runtimeTablePrivileges(grant.tableName);
+      const forbidden = dmlPrivileges.filter(
+        (privilege) => !required.includes(privilege)
+      );
+
       return tableGrantDriftFor(
         grant.roleName,
         grant,
-        ["SELECT", "INSERT", "UPDATE", "DELETE"],
-        []
+        [...required],
+        forbidden
       ) ?? [];
     }
 
@@ -348,6 +404,13 @@ export function evaluateProductionGrantDrift(
   const backupPolicyDrift = input.backupPolicies
     .filter((policy) => !policy.hasBackupSelectPolicy)
     .map((policy) => policy.tableName);
+  const defaultPrivilegeDrift = input.defaultPrivileges.filter((privilege) => {
+    return (
+      privilege.granteeRole === input.roleNames.runtime &&
+      privilege.objectType === "r" &&
+      dmlPrivileges.includes(privilege.privilegeType as TablePrivilege)
+    );
+  });
   const failures = [
     missingRoles.length ? "missing-production-roles" : undefined,
     unsafeRoleAttributes.length ? "unsafe-role-attributes" : undefined,
@@ -355,11 +418,13 @@ export function evaluateProductionGrantDrift(
     objectOwnerDrift.length ? "object-owner-drift" : undefined,
     scopePrivilegeDrift.length ? "scope-privilege-drift" : undefined,
     tableGrantDrift.length ? "table-grant-drift" : undefined,
-    backupPolicyDrift.length ? "backup-rls-policy-drift" : undefined
+    backupPolicyDrift.length ? "backup-rls-policy-drift" : undefined,
+    defaultPrivilegeDrift.length ? "default-privilege-drift" : undefined
   ].filter((failure): failure is string => Boolean(failure));
 
   return {
     backupPolicyDrift,
+    defaultPrivilegeDrift,
     failures,
     missingMemberships,
     missingRoles,

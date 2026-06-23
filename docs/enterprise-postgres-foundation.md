@@ -328,8 +328,9 @@ in normal PostgreSQL first.
   strategy.
 - `npm run db:verify` also enforces the production role bootstrap contract:
   the SQL runbook must create distinct owner, migration, runtime, and backup
-  roles, revoke public defaults, grant only runtime DML privileges to
-  `digentra_app`, grant read-only table/sequence access to `digentra_backup`,
+  roles, revoke public defaults, revoke wildcard current and future runtime DML
+  privileges from `digentra_app`, restore only the explicit per-table runtime
+  privilege matrix, grant read-only table/sequence access to `digentra_backup`,
   create the `digentra_backup_full_logical_backup_select` RLS policy for
   logical exports without granting `BYPASSRLS`, and the migration runner must
   support `DATABASE_MIGRATION_URL` plus `DB_OWNER_ROLE` ownership routing.

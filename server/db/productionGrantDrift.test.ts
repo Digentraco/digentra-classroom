@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   evaluateProductionGrantDrift,
   type ProductionBackupPolicyRow,
+  type ProductionDefaultPrivilegeRow,
   type ProductionGrantDriftInput,
   type ProductionRoleCatalogRow,
   type ProductionRoleNames,
@@ -37,7 +38,7 @@ function tableGrant(
   overrides: Partial<ProductionTableGrantRow> = {}
 ): ProductionTableGrantRow {
   return {
-    canDelete: roleName === roleNames.runtime,
+    canDelete: false,
     canInsert: roleName === roleNames.runtime,
     canSelect: true,
     canUpdate: roleName === roleNames.runtime,
@@ -57,9 +58,22 @@ function backupPolicy(
   };
 }
 
+function defaultPrivilege(
+  overrides: Partial<ProductionDefaultPrivilegeRow> = {}
+): ProductionDefaultPrivilegeRow {
+  return {
+    granteeRole: roleNames.runtime,
+    grantorRole: roleNames.owner,
+    objectType: "r",
+    privilegeType: "INSERT",
+    ...overrides
+  };
+}
+
 function validInput(): ProductionGrantDriftInput {
   return {
     backupPolicies: [backupPolicy()],
+    defaultPrivileges: [],
     memberships: [
       {
         hasMembership: true,
@@ -140,9 +154,10 @@ describe("production PostgreSQL grant drift evaluation", () => {
     expect(report.objectOwnerDrift).toEqual([]);
     expect(report.tableGrantDrift).toEqual([]);
     expect(report.backupPolicyDrift).toEqual([]);
+    expect(report.defaultPrivilegeDrift).toEqual([]);
   });
 
-  it("flags unsafe role attributes, owner drift, missing membership, and table grant drift", () => {
+  it("flags unsafe role attributes, owner drift, missing membership, table grant drift, and default privilege drift", () => {
     const input = validInput();
     input.roles = input.roles.map((item) =>
       item.rolname === roleNames.runtime
@@ -169,10 +184,18 @@ describe("production PostgreSQL grant drift evaluation", () => {
         : privilege
     );
     input.tableGrants = [
-      tableGrant(roleNames.runtime, { canDelete: false, canUpdate: false }),
+      tableGrant(roleNames.runtime, { canDelete: true, canUpdate: false }),
+      tableGrant(roleNames.runtime, {
+        canDelete: true,
+        canInsert: true,
+        canSelect: true,
+        canUpdate: true,
+        tableName: "enterprise_audit_log"
+      }),
       tableGrant(roleNames.backup, { canInsert: true, canUpdate: true })
     ];
     input.backupPolicies = [backupPolicy({ hasBackupSelectPolicy: false })];
+    input.defaultPrivileges = [defaultPrivilege()];
 
     const report = evaluateProductionGrantDrift(input);
 
@@ -183,7 +206,8 @@ describe("production PostgreSQL grant drift evaluation", () => {
         "object-owner-drift",
         "scope-privilege-drift",
         "table-grant-drift",
-        "backup-rls-policy-drift"
+        "backup-rls-policy-drift",
+        "default-privilege-drift"
       ])
     );
     expect(report.unsafeRoleAttributes).toEqual([
@@ -207,10 +231,16 @@ describe("production PostgreSQL grant drift evaluation", () => {
     expect(report.tableGrantDrift).toEqual(
       expect.arrayContaining([
         {
-          missing: expect.arrayContaining(["UPDATE", "DELETE"]),
+          missing: expect.arrayContaining(["UPDATE"]),
           roleName: roleNames.runtime,
           tableName: "enterprise_users",
-          unexpected: []
+          unexpected: expect.arrayContaining(["DELETE"])
+        },
+        {
+          missing: [],
+          roleName: roleNames.runtime,
+          tableName: "enterprise_audit_log",
+          unexpected: expect.arrayContaining(["UPDATE", "DELETE"])
         },
         {
           missing: [],
@@ -221,6 +251,7 @@ describe("production PostgreSQL grant drift evaluation", () => {
       ])
     );
     expect(report.backupPolicyDrift).toEqual(["enterprise_users"]);
+    expect(report.defaultPrivilegeDrift).toEqual([defaultPrivilege()]);
   });
 
   it("reports missing production roles before evaluating deeper grant drift", () => {
@@ -231,6 +262,7 @@ describe("production PostgreSQL grant drift evaluation", () => {
     input.scopePrivileges = [];
     input.tableGrants = [];
     input.backupPolicies = [];
+    input.defaultPrivileges = [];
 
     const report = evaluateProductionGrantDrift(input);
 

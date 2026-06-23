@@ -52,6 +52,7 @@ import {
 import {
   evaluateProductionGrantDrift,
   type ProductionBackupPolicyRow,
+  type ProductionDefaultPrivilegeRow,
   type ProductionGrantDriftInput,
   type ProductionObjectOwnerRow,
   type ProductionRoleCatalogRow,
@@ -554,12 +555,20 @@ async function checkProductionRoleBootstrapContract(): Promise<ReadinessCheck> {
     "REVOKE ALL ON DATABASE digentra_classroom FROM PUBLIC",
     "REVOKE CREATE ON SCHEMA public FROM PUBLIC",
     "GRANT digentra_owner TO digentra_migrator",
-    "GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO digentra_app",
+    "REVOKE SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public FROM digentra_app",
+    "REVOKE USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public FROM digentra_app",
+    "REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA public FROM digentra_app",
+    "REVOKE SELECT, INSERT, UPDATE, DELETE ON TABLES FROM digentra_app",
+    "enterprise_audit_log', ARRAY['SELECT', 'INSERT']::TEXT[]",
+    "enterprise_sessions', ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE']::TEXT[]",
+    "enterprise_policy_decisions', ARRAY['SELECT', 'INSERT', 'UPDATE']::TEXT[]",
+    "enterprise_user_roles', ARRAY['SELECT', 'INSERT', 'DELETE']::TEXT[]",
+    "enterprise_api_idempotency_keys', ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE']::TEXT[]",
     "GRANT SELECT ON ALL TABLES IN SCHEMA public TO digentra_backup",
     "GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO digentra_backup",
     "ALTER TABLE public.%I FORCE ROW LEVEL SECURITY",
     "digentra_backup_full_logical_backup_select",
-    "ALTER DEFAULT PRIVILEGES FOR ROLE digentra_owner IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO digentra_app"
+    "array_to_string(grant_row.privileges, ', ')"
   ];
   const missingSqlFragments = requiredSqlFragments.filter(
     (fragment) => !compactSql.includes(fragment)
@@ -4386,6 +4395,7 @@ async function readProductionGrantDriftInput(
   if (roleNameValues.some((roleName) => !existingRoles.has(roleName))) {
     return {
       backupPolicies: [],
+      defaultPrivileges: [],
       memberships: [],
       objectOwners: [],
       roleNames,
@@ -4510,9 +4520,33 @@ async function readProductionGrantDriftInput(
     `,
     [roleNames.backup]
   );
+  const defaultPrivileges = await client.query<ProductionDefaultPrivilegeRow>(
+    `
+      WITH runtime_role AS (
+        SELECT oid AS role_oid
+        FROM pg_roles
+        WHERE rolname = $2
+      )
+      SELECT
+        pg_get_userbyid(default_acl.defaclrole) AS "grantorRole",
+        $2::TEXT AS "granteeRole",
+        default_acl.defaclobjtype AS "objectType",
+        acl.privilege_type AS "privilegeType"
+      FROM pg_default_acl default_acl
+      JOIN pg_namespace namespace ON namespace.oid = default_acl.defaclnamespace
+      CROSS JOIN runtime_role
+      CROSS JOIN LATERAL aclexplode(default_acl.defaclacl) acl
+      WHERE namespace.nspname = 'public'
+        AND pg_get_userbyid(default_acl.defaclrole) = $1
+        AND acl.grantee = runtime_role.role_oid
+      ORDER BY "objectType", "privilegeType"
+    `,
+    [roleNames.owner, roleNames.runtime]
+  );
 
   return {
     backupPolicies: backupPolicies.rows,
+    defaultPrivileges: defaultPrivileges.rows,
     memberships: memberships.rows,
     objectOwners: objectOwners.rows,
     roleNames,
@@ -4567,6 +4601,9 @@ async function checkLiveProductionGrantDrift(): Promise<ReadinessCheck> {
       ).length,
       backupTableGrantCount: input.tableGrants.filter(
         (grant) => grant.roleName === roleNames.backup
+      ).length,
+      runtimeDefaultPrivilegeCount: input.defaultPrivileges.filter(
+        (privilege) => privilege.granteeRole === roleNames.runtime
       ).length,
       backupPolicyCount: input.backupPolicies.length
     });
@@ -4751,6 +4788,7 @@ async function readDisposableProductionGrantDriftInput(
 
   return {
     backupPolicies: backupPolicies.rows,
+    defaultPrivileges: [],
     memberships: memberships.rows,
     objectOwners: objectOwners.rows,
     roleNames,

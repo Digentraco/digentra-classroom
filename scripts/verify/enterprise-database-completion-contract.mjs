@@ -222,6 +222,9 @@ const requiredFiles = [
   "server/db/migrations/103_operational_lifecycle_payload_secret_boundary.sql",
   "server/db/migrations/104_schema_qualify_json_secret_scanner.sql",
   "server/db/migrations/105_enterprise_distributed_rate_limit_counters.sql",
+  "server/db/migrations/106_runtime_role_least_privilege_grants.sql",
+  "server/db/migrations/107_runtime_session_import_update_grant.sql",
+  "server/db/migrations/108_runtime_policy_decision_import_update_grant.sql",
   "server/db/foreignKeyIndexCoverage.ts",
   "server/db/foreignKeyIndexCoverage.test.ts",
   "server/db/production-role-bootstrap.sql",
@@ -8955,9 +8958,14 @@ const sourceContracts = [
         name: "production-grant-drift-backup-rls-policy",
         tokens: [
           "ProductionBackupPolicyRow",
+          "ProductionDefaultPrivilegeRow",
+          "runtimeTablePrivilegeMatrix",
+          "runtimeTablePrivileges",
+          "defaultPrivilegeDrift",
           "backupPolicies",
           "backupPolicyDrift",
           "hasBackupSelectPolicy",
+          "default-privilege-drift",
           "backup-rls-policy-drift"
         ]
       }
@@ -8971,6 +8979,9 @@ const sourceContracts = [
         name: "live-production-grant-drift-backup-rls-catalog",
         tokens: [
           "pg_policy",
+          "pg_default_acl",
+          "aclexplode(default_acl.defaclacl)",
+          "runtimeDefaultPrivilegeCount",
           "digentra_backup_full_logical_backup_select",
           "pg_get_expr(p.polqual, p.polrelid)",
           "backupPolicyCount"
@@ -8993,7 +9004,14 @@ const sourceContracts = [
           "NOBYPASSRLS",
           "REVOKE ALL ON DATABASE digentra_classroom FROM PUBLIC",
           "GRANT CREATE ON DATABASE digentra_classroom TO digentra_owner",
-          "GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO digentra_app",
+          "REVOKE SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public FROM digentra_app",
+          "REVOKE SELECT, INSERT, UPDATE, DELETE ON TABLES FROM digentra_app",
+          "enterprise_audit_log', ARRAY['SELECT', 'INSERT']::TEXT[]",
+          "enterprise_sessions', ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE']::TEXT[]",
+          "enterprise_policy_decisions', ARRAY['SELECT', 'INSERT', 'UPDATE']::TEXT[]",
+          "enterprise_user_roles', ARRAY['SELECT', 'INSERT', 'DELETE']::TEXT[]",
+          "enterprise_api_idempotency_keys', ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE']::TEXT[]",
+          "array_to_string(grant_row.privileges, ', ')",
           "GRANT SELECT ON ALL TABLES IN SCHEMA public TO digentra_backup",
           "FORCE ROW LEVEL SECURITY",
           "digentra_backup_full_logical_backup_select"
@@ -10589,7 +10607,7 @@ async function main() {
   }
 
   const migrationFiles = await listMigrationFiles();
-  const expectedLatestMigration = "105_enterprise_distributed_rate_limit_counters.sql";
+  const expectedLatestMigration = "108_runtime_policy_decision_import_update_grant.sql";
   const migrationNumbers = migrationFiles.map((file) => Number(file.slice(0, 3)));
   const missingMigrationNumbers = Array.from(
     { length: Math.max(...migrationNumbers, 0) },
