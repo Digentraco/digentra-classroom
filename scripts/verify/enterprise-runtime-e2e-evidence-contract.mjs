@@ -32,6 +32,37 @@ const requiredAssertions = [
   "postgres-authority"
 ];
 
+export const requiredObservedFlows = [
+  "api-ready-health",
+  "sso-session-exchange",
+  "signed-session-route-auth",
+  "tenant-switch-isolation",
+  "ai-generation-policy-job",
+  "ai-provider-failover",
+  "postgres-mutation-write",
+  "postgres-read-model-refresh",
+  "outbox-webhook-dispatch",
+  "mobile-sso-handoff"
+];
+
+const requiredObservedFlowAssertions = [
+  "real-runtime-request",
+  "signed-session-or-idp-proof",
+  "tenant-isolation",
+  "no-demo-fallback",
+  "secret-redaction",
+  "artifact-digest"
+];
+
+const allowedObservedFlowAuthorities = [
+  "cloudflare-edge",
+  "idp-jwks",
+  "postgres-authority",
+  "provider-ledger",
+  "signed-session",
+  "worker-outbox"
+];
+
 const requiredSourceReports = [
   "work/enterprise-production-readiness-report.json",
   "work/enterprise-readiness-report.json",
@@ -88,6 +119,9 @@ const requiredStaticTokens = [
     tokens: [
       "digentra-enterprise-runtime-e2e-evidence-v1",
       "npm run verify:enterprise-runtime-e2e-evidence:env",
+      "api-ready-health",
+      "postgres-mutation-write",
+      "mobile-sso-handoff",
       "raw screenshots, videos, browser storage, cookies, headers, or API responses are never embedded"
     ]
   },
@@ -236,14 +270,33 @@ function sha256Digest(buffer) {
   return `sha256:${createHash("sha256").update(buffer).digest("hex")}`;
 }
 
+function evidenceArtifactsFor(value) {
+  return Array.isArray(value?.evidenceArtifacts) ? value.evidenceArtifacts : [];
+}
+
 async function verifyRuntimeEvidenceArtifactFiles(manifest, baseDir = rootDir) {
   const findings = [];
-  const runs = Array.isArray(manifest?.runs) ? manifest.runs : [];
+  const artifactGroups = [
+    ...(Array.isArray(manifest?.runs)
+      ? manifest.runs.map((run, index) => ({
+          artifacts: evidenceArtifactsFor(run),
+          index,
+          kind: "run",
+          label: run?.surface
+        }))
+      : []),
+    ...(Array.isArray(manifest?.observedFlows)
+      ? manifest.observedFlows.map((flow, index) => ({
+          artifacts: evidenceArtifactsFor(flow),
+          index,
+          kind: "observedFlow",
+          label: flow?.name
+        }))
+      : [])
+  ];
 
-  for (const [runIndex, run] of runs.entries()) {
-    const artifacts = Array.isArray(run?.evidenceArtifacts) ? run.evidenceArtifacts : [];
-
-    for (const [artifactIndex, artifact] of artifacts.entries()) {
+  for (const group of artifactGroups) {
+    for (const [artifactIndex, artifact] of group.artifacts.entries()) {
       if (!isRecord(artifact) || !isEvidencePath(artifact.path) || !hasSha256(artifact.sha256)) {
         continue;
       }
@@ -256,10 +309,11 @@ async function verifyRuntimeEvidenceArtifactFiles(manifest, baseDir = rootDir) {
       } catch (_error) {
         findings.push({
           artifactIndex,
+          group: group.kind,
+          groupIndex: group.index,
+          label: group.label,
           path: artifact.path,
           reason: "runtime_e2e_artifact_file_missing",
-          runIndex,
-          surface: run?.surface
         });
         continue;
       }
@@ -270,10 +324,11 @@ async function verifyRuntimeEvidenceArtifactFiles(manifest, baseDir = rootDir) {
           actualSha256,
           artifactIndex,
           expectedSha256: artifact.sha256,
+          group: group.kind,
+          groupIndex: group.index,
+          label: group.label,
           path: artifact.path,
           reason: "runtime_e2e_artifact_digest_mismatch",
-          runIndex,
-          surface: run?.surface
         });
       }
     }
@@ -375,6 +430,65 @@ export function validateRuntimeE2eEvidenceManifest(manifest, options = {}) {
     violations.push("runtime_e2e_run_evidence_invalid");
   }
 
+  const observedFlows = Array.isArray(manifest?.observedFlows) ? manifest.observedFlows : [];
+  const coveredFlows = new Set(observedFlows.map((flow) => flow?.name).filter(Boolean));
+  const missingObservedFlows = requiredObservedFlows.filter((flow) => !coveredFlows.has(flow));
+  if (missingObservedFlows.length) {
+    violations.push("runtime_e2e_observed_flow_coverage_missing");
+  }
+
+  const invalidObservedFlows = observedFlows
+    .map((flow, index) => {
+      const assertions = Array.isArray(flow?.assertions)
+        ? flow.assertions.filter((assertion) => typeof assertion === "string")
+        : [];
+      const missingAssertions = requiredObservedFlowAssertions.filter(
+        (assertion) => !assertions.includes(assertion)
+      );
+      const authorities = Array.isArray(flow?.authorities)
+        ? flow.authorities.filter((authority) => typeof authority === "string")
+        : [];
+      const invalidAuthorities = authorities.filter(
+        (authority) => !allowedObservedFlowAuthorities.includes(authority)
+      );
+      const evidenceArtifacts = evidenceArtifactsFor(flow);
+      const invalidArtifacts = evidenceArtifacts.filter(
+        (artifact) =>
+          !isRecord(artifact) ||
+          !isEvidencePath(artifact.path) ||
+          !hasSha256(artifact.sha256) ||
+          !["json-report", "trace", "screenshot", "video"].includes(artifact.kind)
+      );
+      const observedCounts = isRecord(flow?.observedCounts) ? flow.observedCounts : {};
+      const hasPositiveObservation = Object.values(observedCounts).some(
+        (value) => Number.isInteger(value) && value > 0
+      );
+      const invalid = [
+        requiredObservedFlows.includes(flow?.name) ? undefined : "name",
+        flow?.status === "passed" ? undefined : "status",
+        timestampIsFresh(flow?.completedAt, now) ? undefined : "completedAt",
+        authorities.length > 0 && invalidAuthorities.length === 0 ? undefined : "authorities",
+        hasPositiveObservation ? undefined : "observedCounts",
+        evidenceArtifacts.length > 0 && invalidArtifacts.length === 0
+          ? undefined
+          : "evidenceArtifacts",
+        missingAssertions.length === 0 ? undefined : `assertions:${missingAssertions.join(",")}`
+      ].filter(Boolean);
+
+      return invalid.length
+        ? {
+            index,
+            invalid,
+            name: flow?.name
+          }
+        : undefined;
+    })
+    .filter(Boolean);
+
+  if (invalidObservedFlows.length || observedFlows.length < requiredObservedFlows.length) {
+    violations.push("runtime_e2e_observed_flow_evidence_invalid");
+  }
+
   if (
     !Array.isArray(manifest?.sourceReports) ||
     requiredSourceReports.some((report) => !manifest.sourceReports.includes(report)) ||
@@ -388,8 +502,11 @@ export function validateRuntimeE2eEvidenceManifest(manifest, options = {}) {
   }
 
   return {
+    invalidObservedFlows,
     invalidRuns,
+    missingObservedFlows,
     missingSurfaces,
+    requiredObservedFlows,
     requiredRuntimeSurfaces,
     requiredSourceReports,
     secretFindings,
@@ -484,21 +601,37 @@ export async function verifyRuntimeE2eEvidence(env = process.env) {
       (count, run) =>
         count + (Array.isArray(run.evidenceArtifacts) ? run.evidenceArtifacts.length : 0),
       0
+    ) + manifest.observedFlows.reduce(
+      (count, flow) => count + evidenceArtifactsFor(flow).length,
+      0
     ),
     artifactFindings,
     capturedAt: manifest.capturedAt,
     environment: manifest.environment,
     evidenceDigest: `sha256:${createHash("sha256")
-      .update(JSON.stringify(manifest.runs.map((run) => ({
-        completedAt: run.completedAt,
-        evidenceArtifacts: run.evidenceArtifacts?.map((artifact) => ({
-          path: artifact.path,
-          sha256: artifact.sha256
+      .update(JSON.stringify({
+        observedFlows: manifest.observedFlows.map((flow) => ({
+          authorities: flow.authorities,
+          completedAt: flow.completedAt,
+          evidenceArtifacts: flow.evidenceArtifacts?.map((artifact) => ({
+            path: artifact.path,
+            sha256: artifact.sha256
+          })),
+          name: flow.name,
+          observedCounts: flow.observedCounts
         })),
-        runtimeDigest: run.runtimeDigest,
-        surface: run.surface
-      }))))
+        runs: manifest.runs.map((run) => ({
+          completedAt: run.completedAt,
+          evidenceArtifacts: run.evidenceArtifacts?.map((artifact) => ({
+            path: artifact.path,
+            sha256: artifact.sha256
+          })),
+          runtimeDigest: run.runtimeDigest,
+          surface: run.surface
+        }))
+      }))
       .digest("hex")}`,
+    observedFlowCount: manifest.observedFlows.length,
     reviewTicket: manifest.approvals.changeTicket,
     reviewedBy: manifest.approvals.reviewedBy,
     runCount: manifest.runs.length,

@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 import {
   analyzeRuntimeE2eEvidenceStaticContract,
+  requiredObservedFlows,
   runtimeE2eEvidenceRequired,
   validateRuntimeE2eEvidenceManifest,
   verifyRuntimeE2eEvidence
@@ -29,6 +30,15 @@ const runtimeAssertions = [
   "postgres-authority"
 ];
 
+const observedFlowAssertions = [
+  "real-runtime-request",
+  "signed-session-or-idp-proof",
+  "tenant-isolation",
+  "no-demo-fallback",
+  "secret-redaction",
+  "artifact-digest"
+];
+
 function digest(seed: string) {
   return `sha256:${seed.repeat(64).slice(0, 64)}`;
 }
@@ -48,6 +58,31 @@ function validRuntimeE2eEvidence(now = new Date().toISOString()) {
     },
     capturedAt: now,
     environment: "cloudflare-production",
+    observedFlows: requiredObservedFlows.map((name, index) => ({
+      assertions: observedFlowAssertions,
+      authorities: [
+        index % 3 === 0
+          ? "signed-session"
+          : index % 3 === 1
+            ? "postgres-authority"
+            : "provider-ledger"
+      ],
+      completedAt: now,
+      evidenceArtifacts: [
+        {
+          kind: index % 2 === 0 ? "trace" : "json-report",
+          path: `work/e2e/flows/${name}-${index % 2 === 0 ? "trace.json" : "report.json"}`,
+          sha256: digest(String(index + 9))
+        }
+      ],
+      name,
+      observedCounts: {
+        apiRequests: index + 1,
+        databaseWrites: name === "postgres-mutation-write" ? 1 : 0,
+        providerJobs: name.includes("ai-") ? 1 : 0
+      },
+      status: "passed"
+    })),
     runs: runtimeSurfaces.map((surface, index) => ({
       assertions: runtimeAssertions,
       completedAt: now,
@@ -82,6 +117,16 @@ async function writeRuntimeEvidenceArtifacts(manifest: ReturnType<typeof validRu
       artifact.sha256 = artifactDigest(contents);
     }
   }
+
+  for (const flow of manifest.observedFlows) {
+    for (const artifact of flow.evidenceArtifacts) {
+      const contents = `runtime observed flow evidence for ${flow.name} at ${flow.completedAt}`;
+
+      await fs.mkdir(artifact.path.slice(0, artifact.path.lastIndexOf("/")), { recursive: true });
+      await fs.writeFile(artifact.path, contents);
+      artifact.sha256 = artifactDigest(contents);
+    }
+  }
 }
 
 function moveRuntimeEvidenceArtifacts(
@@ -103,7 +148,9 @@ describe("enterprise runtime E2E evidence contract", () => {
     });
 
     expect(validation).toMatchObject({
+      invalidObservedFlows: [],
       invalidRuns: [],
+      missingObservedFlows: [],
       missingSurfaces: [],
       secretFindings: [],
       valid: true,
@@ -126,12 +173,13 @@ describe("enterprise runtime E2E evidence contract", () => {
 
     expect(verified).toMatchObject({
       environment: "cloudflare-production",
+      observedFlowCount: requiredObservedFlows.length,
       reviewTicket: "CHG-5120",
       reviewedBy: "security-release-reviewer",
       runCount: runtimeSurfaces.length,
       schema: "digentra-enterprise-runtime-e2e-evidence-v1"
     });
-    expect(verified.artifactCount).toBe(runtimeSurfaces.length);
+    expect(verified.artifactCount).toBe(runtimeSurfaces.length + requiredObservedFlows.length);
     expect(verified.artifactFindings).toEqual([]);
     expect(verified.evidenceDigest).toMatch(/^sha256:[a-f0-9]{64}$/u);
   });
@@ -164,6 +212,97 @@ describe("enterprise runtime E2E evidence contract", () => {
     );
     await writeRuntimeEvidenceArtifacts(mismatchManifest);
     mismatchManifest.runs[0].evidenceArtifacts[0].sha256 = digest("f");
+    await fs.writeFile(mismatchPath, JSON.stringify(mismatchManifest, null, 2));
+
+    await expect(
+      verifyRuntimeE2eEvidence({
+        ENTERPRISE_RUNTIME_E2E_EVIDENCE_PATH: mismatchPath,
+        NODE_ENV: "test"
+      })
+    ).rejects.toThrow("runtime_e2e_artifact_digest_mismatch");
+  });
+
+  it("rejects missing observed API, SSO, AI, DB mutation, outbox, and mobile handoff flows", () => {
+    const now = "2026-06-20T12:00:00.000Z";
+    const invalid = JSON.parse(JSON.stringify(validRuntimeE2eEvidence(now)));
+
+    invalid.observedFlows = invalid.observedFlows.filter(
+      (flow: { name: string }) => flow.name !== "postgres-mutation-write"
+    );
+    invalid.observedFlows[0].status = "failed";
+    invalid.observedFlows[0].assertions = invalid.observedFlows[0].assertions.filter(
+      (assertion: string) => assertion !== "no-demo-fallback"
+    );
+    invalid.observedFlows[1].authorities = ["header-spoof"];
+    invalid.observedFlows[2].observedCounts = {
+      apiRequests: 0
+    };
+    invalid.observedFlows[3].rawApiResponse = {
+      body: "never embed raw response bodies"
+    };
+
+    const validation = validateRuntimeE2eEvidenceManifest(invalid, { now });
+
+    expect(validation.valid).toBe(false);
+    expect(validation.missingObservedFlows).toEqual(["postgres-mutation-write"]);
+    expect(validation.violations).toEqual(
+      expect.arrayContaining([
+        "runtime_e2e_observed_flow_coverage_missing",
+        "runtime_e2e_observed_flow_evidence_invalid",
+        "runtime_e2e_evidence_must_not_contain_secret_material"
+      ])
+    );
+    expect(validation.invalidObservedFlows).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          invalid: expect.arrayContaining(["status", "assertions:no-demo-fallback"]),
+          name: "api-ready-health"
+        }),
+        expect.objectContaining({
+          invalid: expect.arrayContaining(["authorities"]),
+          name: "sso-session-exchange"
+        }),
+        expect.objectContaining({
+          invalid: expect.arrayContaining(["observedCounts"]),
+          name: "signed-session-route-auth"
+        })
+      ])
+    );
+    expect(validation.secretFindings).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          reason: "raw-runtime-evidence-key"
+        })
+      ])
+    );
+  });
+
+  it("rejects observed flow evidence when referenced artifacts are missing or digest mismatched", async () => {
+    const evidencePath = "work/unit-runtime-e2e-missing-flow-artifact.json";
+    const missingArtifactManifest = validRuntimeE2eEvidence(new Date().toISOString());
+
+    await fs.mkdir("work", { recursive: true });
+    await writeRuntimeEvidenceArtifacts(missingArtifactManifest);
+    missingArtifactManifest.observedFlows[0].evidenceArtifacts[0].path =
+      "work/unit-runtime-e2e-missing-flow-artifacts/api-ready-health.json";
+    await fs.rm("work/unit-runtime-e2e-missing-flow-artifacts", {
+      force: true,
+      recursive: true
+    });
+    await fs.writeFile(evidencePath, JSON.stringify(missingArtifactManifest, null, 2));
+
+    await expect(
+      verifyRuntimeE2eEvidence({
+        ENTERPRISE_RUNTIME_E2E_EVIDENCE_PATH: evidencePath,
+        NODE_ENV: "test"
+      })
+    ).rejects.toThrow("runtime_e2e_artifact_file_missing");
+
+    const mismatchPath = "work/unit-runtime-e2e-mismatched-flow-artifact.json";
+    const mismatchManifest = validRuntimeE2eEvidence(new Date().toISOString());
+
+    await writeRuntimeEvidenceArtifacts(mismatchManifest);
+    mismatchManifest.observedFlows[0].evidenceArtifacts[0].sha256 = digest("f");
     await fs.writeFile(mismatchPath, JSON.stringify(mismatchManifest, null, 2));
 
     await expect(

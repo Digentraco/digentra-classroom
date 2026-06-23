@@ -433,10 +433,18 @@ Production deployments must satisfy `.env.production.example`:
   role-journey, cross-workflow, session/tenant operation, and PostgreSQL
   read-model surfaces with signed-session auth, tenant isolation,
   network-recovery, accessibility, no-public-secrets, screenshot/video artifact,
-  and Postgres-authority assertions. Raw screenshots, videos, browser storage,
+  and Postgres-authority assertions. The manifest must also include
+  `observedFlows` for `api-ready-health`, `sso-session-exchange`,
+  `signed-session-route-auth`, `tenant-switch-isolation`,
+  `ai-generation-policy-job`, `ai-provider-failover`,
+  `postgres-mutation-write`, `postgres-read-model-refresh`,
+  `outbox-webhook-dispatch`, and `mobile-sso-handoff`, each with a real runtime
+  request, signed-session or IdP proof, tenant isolation, no-demo-fallback,
+  secret-redaction, artifact-digest, positive bounded observation counts, and
+  digest-checked `work/` artifacts; raw screenshots, videos, browser storage,
   cookies, headers, or API responses are never embedded; the manifest carries
-  only `work/` artifact paths, SHA-256 digests, reviewer approval, and source
-  report references.
+  only `work/` artifact paths, SHA-256 digests, reviewer approval, bounded
+  counts, and source report references.
 - `ENTERPRISE_RUNTIME_TENANT_ID` is set server-side for PostgreSQL read-model
   tenant authority; server code must not use `EXPO_PUBLIC_*` tenant identifiers
   to select database rows.
@@ -494,8 +502,9 @@ Production deployments must satisfy `.env.production.example`:
   production, or mobile production release channels,
   `npm run verify:enterprise-runtime-e2e-evidence:env` validates the currently
   loaded `digentra-enterprise-runtime-e2e-evidence-v1` manifest and persists
-  only run counts, surface coverage, artifact digests, reviewer, ticket, and
-  evidence digest metadata. The evidence rule is exact: raw screenshots, videos, browser storage, cookies, headers, or API responses are never embedded.
+  only run counts, observed API/SSO/AI/DB/outbox/mobile flow counts, surface
+  coverage, artifact digests, reviewer, ticket, and evidence digest metadata.
+  The evidence rule is exact: raw screenshots, videos, browser storage, cookies, headers, or API responses are never embedded.
 - `npm run verify:cloudflare-live-edge-evidence` checks the static Cloudflare
   live-edge evidence wiring. In Cloudflare production,
   `npm run verify:cloudflare-live-edge-evidence:env` validates the currently

@@ -68,6 +68,7 @@ protocol before selecting the next enterprise slice:
 
 | Commit / slice | Area | Enterprise control added |
 | --- | --- | --- |
+| `pending` | Runtime E2E observed flow evidence | Extended `digentra-enterprise-runtime-e2e-evidence-v1` so production runtime sign-off now requires observed API readiness, SSO session exchange, signed-session route auth, tenant switching, AI generation policy jobs, AI provider failover, PostgreSQL mutation writes, PostgreSQL read-model refresh, outbox/webhook dispatch, and mobile SSO handoff with positive bounded counts and digest-checked artifacts. |
 | `6c09bea` | Production observability evidence | Added `verify:enterprise-observability-evidence` and `verify:enterprise-observability-evidence:env` so production sign-off requires reviewed `digentra-enterprise-observability-evidence-v1` proof for OTEL/Prometheus/vendor export, dashboards, alert rules, SLOs, and on-call runbooks with digest-checked artifacts instead of process-local metrics alone. |
 | `14b67d9` | P1 metrics/readiness and security scanner CLI gate | Production `/metrics` now requires `ENTERPRISE_METRICS_ACCESS_TOKEN` before database readiness work, `/ready` includes auth/session, SSO, AI provider, outbox, worker, metrics, enterprise state, and database dependency checks with secret-free details, and `npm run scan:security` runs Semgrep, Gitleaks, and OSV Scanner CLI evidence with redacted reports. |
 | `acce18b` | P1 production AI worker process | Added a standalone production AI worker path: `start:ai-worker` launches `node dist/server/ai/enterpriseAiWorker.js`, `build:api` bundles `dist/server/ai/enterpriseAiWorker.js`, `ENTERPRISE_AI_WORKER_TENANTS` scopes tenant processing, and DigitalOcean App Platform now deploys a separate `ai-worker` component from the immutable GHCR image digest. `verify:enterprise-ai-worker` runs focused behavior tests for config fail-closed behavior, provider polling, terminal provider failures, outbox dispatch/skips, and SIGTERM/SIGINT drain handling; `verify:enterprise-production-config`, `verify:enterprise-digitalocean-node-api-hosting`, node artifact, production readiness, and database completion now include the worker gate. |
@@ -686,7 +687,9 @@ These commands are the current enterprise release gates:
   production observability evidence before release sign-off
 - `npm run verify:enterprise-runtime-e2e-evidence`
 - `npm run verify:enterprise-runtime-e2e-evidence:env` against the actual
-  production runtime manifest before web/mobile sign-off
+  production runtime manifest before web/mobile sign-off. Runtime E2E evidence
+  must include observed API, SSO, AI, DB mutation, read-model, outbox, and
+  mobile handoff flows with digest-checked artifacts and no raw responses.
 - `npm run verify:enterprise-idempotency-keys`
 - `npm run verify:enterprise-database-completion`
 - `npm run verify:enterprise-database-promotion-evidence`
