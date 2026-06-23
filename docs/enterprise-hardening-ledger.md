@@ -296,7 +296,7 @@ context compaction.
 ## Work Log
 
 - 2026-06-23: Closed the P1-03 production AI worker process gap in code.
-  `pending` adds a standalone `enterpriseAiWorker` entrypoint, production
+  `acce18b` adds a standalone `enterpriseAiWorker` entrypoint, production
   fail-closed worker config, tenant-scoped PostgreSQL provider-job claiming,
   provider status/result polling, terminal failure persistence, signed outbox
   batch dispatch, SIGTERM/SIGINT drain handling, `start:ai-worker`,
