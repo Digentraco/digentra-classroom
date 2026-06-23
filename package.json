@@ -77,6 +77,8 @@
     "verify:enterprise-database-credential-isolation-live-evidence:env": "node scripts/verify/enterprise-database-credential-isolation-evidence-contract.mjs --current-env",
     "verify:enterprise-live-response-redaction": "node scripts/verify/enterprise-live-response-redaction-contract.mjs",
     "verify:enterprise-live-response-redaction:env": "node scripts/verify/enterprise-live-response-redaction-contract.mjs --current-env",
+    "verify:enterprise-observability-evidence": "node scripts/verify/enterprise-observability-evidence-contract.mjs",
+    "verify:enterprise-observability-evidence:env": "node scripts/verify/enterprise-observability-evidence-contract.mjs --current-env",
     "verify:enterprise-runtime-e2e-evidence": "node scripts/verify/enterprise-runtime-e2e-evidence-contract.mjs",
     "verify:enterprise-runtime-e2e-evidence:env": "node scripts/verify/enterprise-runtime-e2e-evidence-contract.mjs --current-env",
     "verify:enterprise-security-baseline": "node scripts/verify/enterprise-security-baseline-contract.mjs",

@@ -7,6 +7,7 @@ import {
   createEnvironmentCheckResult,
   shouldRequireCloudflareLiveEdgeEvidenceEnvCheck,
   shouldRequireLiveResponseRedactionEvidenceEnvCheck,
+  shouldRequireObservabilityEvidenceEnvCheck,
   shouldRequireProductionConfigCurrentEnvCheck,
   shouldRequireRuntimeE2eEvidenceEnvCheck,
   shouldRequireSsoLiveEvidenceEnvCheck
@@ -266,6 +267,7 @@ describe("enterprise production readiness SSO live evidence gating", () => {
 
     expect(shouldRequireSsoLiveEvidenceEnvCheck(env)).toBe(false);
     expect(shouldRequireLiveResponseRedactionEvidenceEnvCheck(env)).toBe(false);
+    expect(shouldRequireObservabilityEvidenceEnvCheck(env)).toBe(false);
     expect(shouldRequireCloudflareLiveEdgeEvidenceEnvCheck(env)).toBe(false);
     expect(shouldRequireRuntimeE2eEvidenceEnvCheck(env)).toBe(false);
     expect(shouldRequireProductionConfigCurrentEnvCheck(env)).toBe(false);
@@ -274,6 +276,9 @@ describe("enterprise production readiness SSO live evidence gating", () => {
     );
     expect(buildProductionReadinessChecks(env).map((check) => check.name)).not.toContain(
       "enterprise-live-response-redaction-env"
+    );
+    expect(buildProductionReadinessChecks(env).map((check) => check.name)).not.toContain(
+      "enterprise-observability-evidence-env"
     );
     expect(buildProductionReadinessChecks(env).map((check) => check.name)).not.toContain(
       "cloudflare-live-edge-evidence-env"
@@ -286,7 +291,7 @@ describe("enterprise production readiness SSO live evidence gating", () => {
     );
   });
 
-  it("requires current-env SSO, live response, Cloudflare edge, and runtime E2E evidence for production and explicit cutover profiles", () => {
+  it("requires current-env SSO, live response, observability, Cloudflare edge, and runtime E2E evidence for production and explicit cutover profiles", () => {
     for (const env of [
       { APP_ENV: "production", NODE_ENV: "test" },
       { CLOUDFLARE_ENV: "production", NODE_ENV: "test" },
@@ -295,12 +300,14 @@ describe("enterprise production readiness SSO live evidence gating", () => {
         REQUIRE_CLOUDFLARE_LIVE_EDGE_EVIDENCE: "true",
         NODE_ENV: "test",
         REQUIRE_ENTERPRISE_LIVE_RESPONSE_REDACTION_EVIDENCE: "true",
+        REQUIRE_ENTERPRISE_OBSERVABILITY_EVIDENCE: "true",
         REQUIRE_ENTERPRISE_RUNTIME_E2E_EVIDENCE: "true",
         REQUIRE_ENTERPRISE_SSO_LIVE_EVIDENCE: "true"
       }
     ] satisfies NodeJS.ProcessEnv[]) {
       expect(shouldRequireSsoLiveEvidenceEnvCheck(env)).toBe(true);
       expect(shouldRequireLiveResponseRedactionEvidenceEnvCheck(env)).toBe(true);
+      expect(shouldRequireObservabilityEvidenceEnvCheck(env)).toBe(true);
       expect(shouldRequireCloudflareLiveEdgeEvidenceEnvCheck(env)).toBe(true);
       expect(shouldRequireRuntimeE2eEvidenceEnvCheck(env)).toBe(true);
       expect(shouldRequireProductionConfigCurrentEnvCheck(env)).toBe(true);
@@ -311,6 +318,8 @@ describe("enterprise production readiness SSO live evidence gating", () => {
           "enterprise-sso-live-evidence-env",
           "enterprise-live-response-redaction",
           "enterprise-live-response-redaction-env",
+          "enterprise-observability-evidence",
+          "enterprise-observability-evidence-env",
           "enterprise-runtime-e2e-evidence",
           "enterprise-runtime-e2e-evidence-env",
           "cloudflare-live-edge-evidence",
@@ -328,12 +337,15 @@ describe("enterprise production readiness SSO live evidence gating", () => {
 
     expect(shouldRequireSsoLiveEvidenceEnvCheck(env)).toBe(false);
     expect(shouldRequireLiveResponseRedactionEvidenceEnvCheck(env)).toBe(false);
+    expect(shouldRequireObservabilityEvidenceEnvCheck(env)).toBe(true);
     expect(shouldRequireCloudflareLiveEdgeEvidenceEnvCheck(env)).toBe(false);
     expect(shouldRequireRuntimeE2eEvidenceEnvCheck(env)).toBe(true);
     expect(shouldRequireProductionConfigCurrentEnvCheck(env)).toBe(true);
     expect(buildProductionReadinessChecks(env).map((check) => check.name)).toEqual(
       expect.arrayContaining([
         "enterprise-production-config-env",
+        "enterprise-observability-evidence",
+        "enterprise-observability-evidence-env",
         "enterprise-runtime-e2e-evidence",
         "enterprise-runtime-e2e-evidence-env"
       ])
@@ -348,6 +360,7 @@ describe("enterprise protected production release gate", () => {
     "enterprise-session-authority-live-evidence-env",
     "enterprise-database-credential-isolation-live-evidence-env",
     "enterprise-live-response-redaction-env",
+    "enterprise-observability-evidence-env",
     "cloudflare-live-edge-evidence-env",
     "enterprise-runtime-e2e-evidence-env"
   ];
@@ -402,6 +415,7 @@ describe("enterprise protected production release gate", () => {
         "enterprise-session-authority-live-evidence-env",
         "enterprise-database-credential-isolation-live-evidence-env",
         "enterprise-live-response-redaction-env",
+        "enterprise-observability-evidence-env",
         "cloudflare-live-edge-evidence-env",
         "enterprise-runtime-e2e-evidence-env"
       ])

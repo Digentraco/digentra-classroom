@@ -53,6 +53,18 @@ describe("enterprise database completion contract", () => {
     expect(source).toContain("runtimeE2eEvidenceBehaviorTestFiles.every");
   });
 
+  it("runs observability evidence artifact integrity as executable completion evidence", () => {
+    const source = readFileSync(
+      new URL("../../scripts/verify/enterprise-database-completion-contract.mjs", import.meta.url),
+      "utf8"
+    );
+
+    expect(source).toContain("server/enterprise/enterpriseObservabilityEvidenceContract.test.ts");
+    expect(source).toContain("\"database-completion-observability-evidence-behavior-tests\"");
+    expect(source).toContain("observabilityEvidenceBehaviorTestRun.exitCode === 0");
+    expect(source).toContain("observabilityEvidenceBehaviorTestFiles.every");
+  });
+
   it("runs database credential isolation live evidence as executable completion evidence", () => {
     const source = readFileSync(
       new URL("../../scripts/verify/enterprise-database-completion-contract.mjs", import.meta.url),
@@ -597,12 +609,15 @@ describe("enterprise database completion contract", () => {
     expect(source).toContain("runPackageScript(\"verify:enterprise-web-session-cookie\")");
     expect(source).toContain("runPackageScript(\"verify:enterprise-http-security-headers\")");
     expect(source).toContain("runPackageScript(\"verify:enterprise-observability-privacy\")");
+    expect(source).toContain("runPackageScript(\"verify:enterprise-observability-evidence\")");
     expect(source).toContain("\"database-completion-enterprise-web-session-cookie\"");
     expect(source).toContain("\"database-completion-enterprise-http-security-headers\"");
     expect(source).toContain("\"database-completion-enterprise-observability-privacy\"");
+    expect(source).toContain("\"database-completion-enterprise-observability-evidence\"");
     expect(source).toContain("enterpriseWebSessionCookieRun.exitCode === 0");
     expect(source).toContain("enterpriseHttpSecurityHeadersRun.exitCode === 0");
     expect(source).toContain("enterpriseObservabilityPrivacyRun.exitCode === 0");
+    expect(source).toContain("enterpriseObservabilityEvidenceRun.exitCode === 0");
   });
 
   it("requires the web session cookie verifier to execute runtime cookie and session behavior tests", () => {

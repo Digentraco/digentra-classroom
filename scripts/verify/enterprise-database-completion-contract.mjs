@@ -117,6 +117,9 @@ const mobileReleaseBehaviorTestFiles = [
 const runtimeE2eEvidenceBehaviorTestFiles = [
   "server/enterprise/enterpriseRuntimeE2eEvidenceContract.test.ts"
 ];
+const observabilityEvidenceBehaviorTestFiles = [
+  "server/enterprise/enterpriseObservabilityEvidenceContract.test.ts"
+];
 
 const requiredFiles = [
   "server/db/config.ts",
@@ -9566,6 +9569,8 @@ async function main() {
   const mobileReleaseBehaviorTestRun = runVitestBehaviorTests(mobileReleaseBehaviorTestFiles);
   const runtimeE2eEvidenceBehaviorTestRun =
     runVitestBehaviorTests(runtimeE2eEvidenceBehaviorTestFiles);
+  const observabilityEvidenceBehaviorTestRun =
+    runVitestBehaviorTests(observabilityEvidenceBehaviorTestFiles);
   const webUiReadModelSmokeRun = runPackageScript("test:e2e:enterprise-ui");
   const webUiCrossWorkflowRun = runPackageScript("test:e2e:enterprise-ui-cross-workflow");
   const webUiRoleJourneyRun = runPackageScript("test:e2e:enterprise-role-journey");
@@ -9593,6 +9598,7 @@ async function main() {
   const enterpriseWebSessionCookieRun = runPackageScript("verify:enterprise-web-session-cookie");
   const enterpriseHttpSecurityHeadersRun = runPackageScript("verify:enterprise-http-security-headers");
   const enterpriseObservabilityPrivacyRun = runPackageScript("verify:enterprise-observability-privacy");
+  const enterpriseObservabilityEvidenceRun = runPackageScript("verify:enterprise-observability-evidence");
   const enterpriseNodeApiArtifactRun = runPackageScript("verify:enterprise-node-api-artifact");
   const enterpriseAiProviderResilienceRun = runPackageScript("verify:enterprise-ai-provider-resilience");
   const enterpriseAiWorkerRun = runPackageScript("verify:enterprise-ai-worker");
@@ -10013,6 +10019,21 @@ async function main() {
   );
   pushResult(
     results,
+    "database-completion-observability-evidence-behavior-tests",
+    "Database completion contract executes production observability evidence artifact integrity behavior tests",
+    observabilityEvidenceBehaviorTestRun.exitCode === 0 &&
+      !observabilityEvidenceBehaviorTestRun.signal &&
+      !observabilityEvidenceBehaviorTestRun.error &&
+      observabilityEvidenceBehaviorTestFiles.every((testFile) =>
+        observabilityEvidenceBehaviorTestRun.testFiles.includes(testFile)
+      ),
+    {
+      ...observabilityEvidenceBehaviorTestRun,
+      requiredTestFiles: observabilityEvidenceBehaviorTestFiles
+    }
+  );
+  pushResult(
+    results,
     "database-completion-web-ui-read-model-smoke-e2e",
     "Database completion contract executes the web UI read-model smoke E2E across enterprise pages",
     webUiReadModelSmokeRun.exitCode === 0 &&
@@ -10355,6 +10376,18 @@ async function main() {
     {
       ...enterpriseObservabilityPrivacyRun,
       requiredScript: "verify:enterprise-observability-privacy"
+    }
+  );
+  pushResult(
+    results,
+    "database-completion-enterprise-observability-evidence",
+    "Database completion contract executes the production observability evidence verifier for export, dashboard, alert, SLO, and runbook evidence",
+    enterpriseObservabilityEvidenceRun.exitCode === 0 &&
+      !enterpriseObservabilityEvidenceRun.signal &&
+      !enterpriseObservabilityEvidenceRun.error,
+    {
+      ...enterpriseObservabilityEvidenceRun,
+      requiredScript: "verify:enterprise-observability-evidence"
     }
   );
   pushResult(

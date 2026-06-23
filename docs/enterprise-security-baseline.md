@@ -68,6 +68,7 @@ protocol before selecting the next enterprise slice:
 
 | Commit / slice | Area | Enterprise control added |
 | --- | --- | --- |
+| `pending` | Production observability evidence | Added `verify:enterprise-observability-evidence` and `verify:enterprise-observability-evidence:env` so production sign-off requires reviewed `digentra-enterprise-observability-evidence-v1` proof for OTEL/Prometheus/vendor export, dashboards, alert rules, SLOs, and on-call runbooks with digest-checked artifacts instead of process-local metrics alone. |
 | `14b67d9` | P1 metrics/readiness and security scanner CLI gate | Production `/metrics` now requires `ENTERPRISE_METRICS_ACCESS_TOKEN` before database readiness work, `/ready` includes auth/session, SSO, AI provider, outbox, worker, metrics, enterprise state, and database dependency checks with secret-free details, and `npm run scan:security` runs Semgrep, Gitleaks, and OSV Scanner CLI evidence with redacted reports. |
 | `acce18b` | P1 production AI worker process | Added a standalone production AI worker path: `start:ai-worker` launches `node dist/server/ai/enterpriseAiWorker.js`, `build:api` bundles `dist/server/ai/enterpriseAiWorker.js`, `ENTERPRISE_AI_WORKER_TENANTS` scopes tenant processing, and DigitalOcean App Platform now deploys a separate `ai-worker` component from the immutable GHCR image digest. `verify:enterprise-ai-worker` runs focused behavior tests for config fail-closed behavior, provider polling, terminal provider failures, outbox dispatch/skips, and SIGTERM/SIGINT drain handling; `verify:enterprise-production-config`, `verify:enterprise-digitalocean-node-api-hosting`, node artifact, production readiness, and database completion now include the worker gate. |
 | `664cfc4` | P0 protected production release evidence ledger | Recorded the `d5efe0f` protected release gate evidence across deployment, hardening ledger, production gap report, and security baseline docs so cold-context continuity can trace the code commit, release-gate semantics, required protected evidence set, focused tests, typecheck/lint/security-baseline/continuity verification, and remaining live managed PostgreSQL/IdP/Cloudflare/runtime/mobile execution boundary. |
@@ -631,6 +632,10 @@ These commands are the current enterprise release gates:
 - `npm run verify:enterprise-route-auth`
 - `npm run verify:enterprise-http-security-headers`
 - `npm run verify:enterprise-observability-privacy`
+- `npm run verify:enterprise-observability-evidence`
+- `npm run verify:enterprise-observability-evidence:env` against the actual
+  production observability export/dashboard/alert/SLO evidence before release
+  sign-off
 - `npm run smoke:enterprise-route-auth-boundary`
 - `npm run verify:enterprise-access-control-ui`
 - `npm run verify:enterprise-roster-management-ui`
@@ -676,6 +681,9 @@ These commands are the current enterprise release gates:
 - `npm run verify:enterprise-live-response-redaction`
 - `npm run verify:enterprise-live-response-redaction:env` against the actual
   production response review evidence before response-redaction sign-off
+- `npm run verify:enterprise-observability-evidence`
+- `npm run verify:enterprise-observability-evidence:env` against the actual
+  production observability evidence before release sign-off
 - `npm run verify:enterprise-runtime-e2e-evidence`
 - `npm run verify:enterprise-runtime-e2e-evidence:env` against the actual
   production runtime manifest before web/mobile sign-off

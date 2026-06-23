@@ -62,6 +62,8 @@ const docRequiredTokens = [
   "npm run verify:enterprise-database-credential-isolation-live-evidence:env",
   "npm run verify:enterprise-live-response-redaction",
   "npm run verify:enterprise-live-response-redaction:env",
+  "npm run verify:enterprise-observability-evidence",
+  "npm run verify:enterprise-observability-evidence:env",
   "npm run verify:enterprise-runtime-e2e-evidence",
   "npm run verify:enterprise-runtime-e2e-evidence:env",
   "npm run verify:enterprise-access-control-ui",
@@ -339,6 +341,14 @@ const packageRequiredScripts = new Map([
   [
     "verify:enterprise-live-response-redaction:env",
     "node scripts/verify/enterprise-live-response-redaction-contract.mjs --current-env"
+  ],
+  [
+    "verify:enterprise-observability-evidence",
+    "node scripts/verify/enterprise-observability-evidence-contract.mjs"
+  ],
+  [
+    "verify:enterprise-observability-evidence:env",
+    "node scripts/verify/enterprise-observability-evidence-contract.mjs --current-env"
   ],
   [
     "verify:enterprise-runtime-e2e-evidence",
@@ -880,6 +890,21 @@ async function main() {
         readiness.includes("verify:enterprise-live-response-redaction:env") &&
         readiness.includes("enterprise-live-response-redaction") &&
         readiness.includes("enterprise-live-response-redaction-env")
+    ),
+    {
+      path: readinessPath
+    }
+  );
+
+  pushResult(
+    results,
+    "production-readiness-requires-observability-evidence",
+    "Production readiness gate runs static and current-env production observability evidence contracts",
+    Boolean(
+      readiness?.includes("verify:enterprise-observability-evidence") &&
+        readiness.includes("verify:enterprise-observability-evidence:env") &&
+        readiness.includes("enterprise-observability-evidence") &&
+        readiness.includes("enterprise-observability-evidence-env")
     ),
     {
       path: readinessPath

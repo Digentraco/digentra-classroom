@@ -477,6 +477,13 @@ Production deployments must satisfy `.env.production.example`:
   `x-digentra-user-id` headers. Tenant and user attribution for investigations
   must come from signed route authorization and the enterprise audit log.
   Production readiness also covers auth/session, SSO, AI providers, outbox, worker, and metrics without exposing secret values.
+- `npm run verify:enterprise-observability-evidence` checks the static
+  production wiring for observability evidence. In production, Cloudflare
+  production, or mobile production release channels,
+  `npm run verify:enterprise-observability-evidence:env` validates the currently
+  loaded `digentra-enterprise-observability-evidence-v1` manifest for
+  OTEL/Prometheus/vendor export, dashboards, alert rules, SLO gates, and
+  on-call runbooks; raw metric payloads, logs, traces, headers, or provider exports are never embedded. The manifest carries only `work/` artifact paths, SHA-256 digests, reviewer approval, source report references, and bounded counts.
 - `npm run verify:enterprise-live-response-redaction` checks the static
   production wiring for live response-redaction evidence. In production,
   `npm run verify:enterprise-live-response-redaction:env` validates the currently

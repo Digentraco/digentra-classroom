@@ -40,6 +40,22 @@ not regress to spoofable identity headers, `/metrics` remains token-protected in
 production, and readiness covers auth/session, SSO, AI providers, outbox,
 worker, and metrics without leaking secrets.
 
+## Production Evidence
+
+Production sign-off requires `npm run verify:enterprise-observability-evidence`
+plus `npm run verify:enterprise-observability-evidence:env` against a reviewed
+`digentra-enterprise-observability-evidence-v1` manifest at
+`work/enterprise-observability-evidence.json`. The manifest must prove
+OTEL/Prometheus/vendor export for HTTP metrics, runtime readiness, database
+posture, and AI provider SLA signals; dashboard, alert rule, SLO, and on-call runbook evidence for API, database, AI provider, security operations, worker,
+auth-failure, latency, availability, error-budget, cost-anomaly, and database
+readiness coverage; and reviewer/change-ticket approval.
+
+The evidence file is intentionally bounded: raw metric payloads, logs, traces,
+headers, provider exports, response bodies, cookies, or credentials are never
+embedded. Evidence references stay under `work/`, carry SHA-256 digests, and are
+verified against the artifact bytes before production readiness can pass.
+
 ## Database Visibility
 
 Readiness and metrics expose database status without leaking credentials or
