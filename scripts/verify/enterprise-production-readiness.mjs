@@ -11,6 +11,7 @@ const enterpriseSmokeReportPath = path.join(rootDir, "work", "enterprise-readine
 const includeAudit = process.argv.includes("--include-audit");
 const includePostgres =
   process.argv.includes("--include-postgres") || process.argv.includes("--postgres-live");
+const protectedRelease = process.argv.includes("--protected-release");
 
 const staticDatabaseContractEnv = {
   DATABASE_BACKUP_ENCRYPTION_KEY: "",
@@ -42,6 +43,12 @@ const staticDatabaseContractEnv = {
 
 const staticRuntimeContractEnv = {
   ENTERPRISE_STATE_BACKEND: "file"
+};
+
+const protectedReleaseProductionEnv = {
+  APP_ENV: "production",
+  DEPLOYMENT_TARGET: "cloudflare-production",
+  MOBILE_RELEASE_CHANNEL: "production"
 };
 
 const postgresProfileStaticCheckEnv = {
@@ -397,6 +404,13 @@ const runtimeE2eEvidenceEnvCheck = {
   title: "Enterprise current-environment web and mobile runtime E2E evidence"
 };
 
+const productionConfigCurrentEnvCheck = {
+  command: ["run", "verify:enterprise-production-config:env"],
+  name: "enterprise-production-config-env",
+  required: true,
+  title: "Enterprise current-environment production secret and runtime config"
+};
+
 const promotionEvidenceCheck = {
   command: ["run", "verify:enterprise-database-promotion-evidence"],
   name: "enterprise-database-promotion-evidence",
@@ -410,6 +424,72 @@ const auditCheck = {
   required: true,
   title: "Dependency vulnerability audit"
 };
+
+const protectedReleaseCheckEnvByName = new Map([
+  [
+    "enterprise-signed-artifacts",
+    {
+      REQUIRE_ENTERPRISE_SIGNED_ARTIFACTS: "true"
+    }
+  ],
+  [
+    "enterprise-production-config-env",
+    {
+      REQUIRE_CLOUDFLARE_LIVE_EDGE_EVIDENCE: "true",
+      REQUIRE_CLOUDFLARE_PROTECTED_DEPLOYMENT_EVIDENCE: "true",
+      REQUIRE_ENTERPRISE_DB_CREDENTIAL_ISOLATION_EVIDENCE: "true",
+      REQUIRE_ENTERPRISE_LIVE_RESPONSE_REDACTION_EVIDENCE: "true",
+      REQUIRE_ENTERPRISE_RUNTIME_E2E_EVIDENCE: "true",
+      REQUIRE_ENTERPRISE_SESSION_AUTH_LIVE_EVIDENCE: "true",
+      REQUIRE_ENTERPRISE_SIGNED_ARTIFACTS: "true",
+      REQUIRE_ENTERPRISE_SSO_LIVE_EVIDENCE: "true",
+      REQUIRE_MOBILE_STORE_RELEASE_EVIDENCE: "true"
+    }
+  ],
+  [
+    "enterprise-sso-live-evidence-env",
+    {
+      REQUIRE_ENTERPRISE_SSO_LIVE_EVIDENCE: "true"
+    }
+  ],
+  [
+    "enterprise-session-authority-live-evidence-env",
+    {
+      REQUIRE_ENTERPRISE_SESSION_AUTH_LIVE_EVIDENCE: "true",
+      REQUIRE_POSTGRES_ENTERPRISE_SESSION_AUTH: "true"
+    }
+  ],
+  [
+    "enterprise-database-credential-isolation-live-evidence-env",
+    {
+      REQUIRE_ENTERPRISE_DB_CREDENTIAL_ISOLATION_EVIDENCE: "true"
+    }
+  ],
+  [
+    "enterprise-live-response-redaction-env",
+    {
+      REQUIRE_ENTERPRISE_LIVE_RESPONSE_REDACTION_EVIDENCE: "true"
+    }
+  ],
+  [
+    "cloudflare-live-edge-evidence-env",
+    {
+      REQUIRE_CLOUDFLARE_LIVE_EDGE_EVIDENCE: "true"
+    }
+  ],
+  [
+    "enterprise-runtime-e2e-evidence-env",
+    {
+      REQUIRE_ENTERPRISE_RUNTIME_E2E_EVIDENCE: "true"
+    }
+  ],
+  [
+    "mobile-release",
+    {
+      REQUIRE_MOBILE_STORE_RELEASE_EVIDENCE: "true"
+    }
+  ]
+]);
 
 const postgresCheckEnv = {
   ENTERPRISE_STATE_BACKEND: "postgres"
@@ -502,6 +582,21 @@ const requiredDatabasePromotionCheckNames = [
   "enterprise-db-operations-evidence-archive",
   "enterprise-ai-ops-evidence-archive-postgres",
   "enterprise-ui-postgres-e2e"
+];
+
+const protectedReleaseRequiredCheckNames = [
+  ...requiredDatabasePromotionCheckNames,
+  "enterprise-database-promotion-evidence",
+  "npm-audit",
+  "enterprise-signed-artifacts",
+  "enterprise-production-config-env",
+  "enterprise-sso-live-evidence-env",
+  "enterprise-session-authority-live-evidence-env",
+  "enterprise-database-credential-isolation-live-evidence-env",
+  "enterprise-live-response-redaction-env",
+  "cloudflare-live-edge-evidence-env",
+  "enterprise-runtime-e2e-evidence-env",
+  "mobile-release"
 ];
 
 const requiredDatabasePromotionEvidenceCheckNames = [
@@ -613,23 +708,56 @@ export function shouldRequireRuntimeE2eEvidenceEnvCheck(env = process.env) {
   );
 }
 
-export function buildProductionReadinessChecks(env = process.env) {
+export function shouldRequireProductionConfigCurrentEnvCheck(env = process.env, options = {}) {
+  return (
+    options.protectedRelease === true ||
+    envFlagEnabled(env.REQUIRE_CLOUDFLARE_LIVE_EDGE_EVIDENCE) ||
+    envFlagEnabled(env.REQUIRE_CLOUDFLARE_PROTECTED_DEPLOYMENT_EVIDENCE) ||
+    envFlagEnabled(env.REQUIRE_ENTERPRISE_DB_CREDENTIAL_ISOLATION_EVIDENCE) ||
+    envFlagEnabled(env.REQUIRE_ENTERPRISE_LIVE_RESPONSE_REDACTION_EVIDENCE) ||
+    envFlagEnabled(env.REQUIRE_ENTERPRISE_RUNTIME_E2E_EVIDENCE) ||
+    envFlagEnabled(env.REQUIRE_ENTERPRISE_SESSION_AUTH_LIVE_EVIDENCE) ||
+    envFlagEnabled(env.REQUIRE_ENTERPRISE_SIGNED_ARTIFACTS) ||
+    envFlagEnabled(env.REQUIRE_ENTERPRISE_SSO_LIVE_EVIDENCE) ||
+    envFlagEnabled(env.REQUIRE_MOBILE_STORE_RELEASE_EVIDENCE) ||
+    env.APP_ENV?.trim().toLowerCase() === "production" ||
+    env.NODE_ENV?.trim().toLowerCase() === "production" ||
+    env.CLOUDFLARE_ENV?.trim().toLowerCase() === "production" ||
+    ["production", "cloudflare-production"].includes(
+      env.DEPLOYMENT_TARGET?.trim().toLowerCase() ?? ""
+    ) ||
+    env.MOBILE_RELEASE_CHANNEL?.trim().toLowerCase() === "production"
+  );
+}
+
+export function buildProductionReadinessChecks(env = process.env, options = {}) {
+  const readinessEnv =
+    options.protectedRelease === true
+      ? {
+          ...env,
+          ...protectedReleaseProductionEnv
+        }
+      : env;
+
   return [
     ...baseChecks,
-    ...(shouldRequireSsoLiveEvidenceEnvCheck(env) ? [ssoLiveEvidenceEnvCheck] : []),
-    ...(shouldRequireSessionAuthorityLiveEvidenceEnvCheck(env)
+    ...(shouldRequireProductionConfigCurrentEnvCheck(readinessEnv, options)
+      ? [productionConfigCurrentEnvCheck]
+      : []),
+    ...(shouldRequireSsoLiveEvidenceEnvCheck(readinessEnv) ? [ssoLiveEvidenceEnvCheck] : []),
+    ...(shouldRequireSessionAuthorityLiveEvidenceEnvCheck(readinessEnv)
       ? [sessionAuthorityLiveEvidenceEnvCheck]
       : []),
-    ...(shouldRequireDatabaseCredentialIsolationEvidenceEnvCheck(env)
+    ...(shouldRequireDatabaseCredentialIsolationEvidenceEnvCheck(readinessEnv)
       ? [databaseCredentialIsolationEvidenceEnvCheck]
       : []),
-    ...(shouldRequireLiveResponseRedactionEvidenceEnvCheck(env)
+    ...(shouldRequireLiveResponseRedactionEvidenceEnvCheck(readinessEnv)
       ? [liveResponseRedactionEvidenceEnvCheck]
       : []),
-    ...(shouldRequireCloudflareLiveEdgeEvidenceEnvCheck(env)
+    ...(shouldRequireCloudflareLiveEdgeEvidenceEnvCheck(readinessEnv)
       ? [cloudflareLiveEdgeEvidenceEnvCheck]
       : []),
-    ...(shouldRequireRuntimeE2eEvidenceEnvCheck(env)
+    ...(shouldRequireRuntimeE2eEvidenceEnvCheck(readinessEnv)
       ? [runtimeE2eEvidenceEnvCheck]
       : [])
   ];
@@ -845,11 +973,18 @@ function runCheck(check) {
             ...(check.env ?? {})
           }
         : (check.env ?? {});
+    const protectedReleaseEnv = protectedRelease
+      ? {
+          ...protectedReleaseProductionEnv,
+          ...(protectedReleaseCheckEnvByName.get(check.name) ?? {})
+        }
+      : {};
     const child = spawn(npmCommand, check.command, {
       cwd: rootDir,
       env: {
         ...process.env,
         ...checkEnv,
+        ...protectedReleaseEnv,
         FORCE_COLOR: "0"
       },
       stdio: ["ignore", "pipe", "pipe"]
@@ -1052,20 +1187,108 @@ export function buildDatabasePromotionEligibility(results, options = {}) {
   };
 }
 
-export function createReadinessReport(results) {
+export function buildProtectedReleaseGate(results, options = {}) {
+  const resultByName = new Map(results.map((result) => [result.name, result]));
+  const requiredMissingOrFailed = protectedReleaseRequiredCheckNames
+    .map((name) => ({
+      name,
+      status: resultByName.get(name)?.status ?? "missing"
+    }))
+    .filter((check) => check.status !== "passed");
+  const skippedChecks = results
+    .filter((result) => result.status === "skipped")
+    .map((result) => result.name)
+    .sort();
+  const databasePromotionEligibility = buildDatabasePromotionEligibility(results, {
+    includePostgres: options.includePostgres
+  });
+  const signedArtifactResult = resultByName.get("enterprise-signed-artifacts");
+  const signedArtifactEvidenceRequired =
+    signedArtifactResult?.parsedResult?.signedArtifactEvidenceRequired === true;
+  const signedArtifactSkippedCount =
+    signedArtifactResult?.parsedResult?.summary?.skipped ??
+    signedArtifactResult?.parsedResult?.checks?.filter?.((check) => check.status === "skipped")
+      ?.length ??
+    0;
+  const blockers = [];
+
+  if (options.protectedRelease !== true) {
+    blockers.push("protected-release-profile-required");
+  }
+
+  if (options.includeAudit !== true) {
+    blockers.push("npm-audit-profile-required");
+  }
+
+  if (options.includePostgres !== true) {
+    blockers.push("live-postgres-profile-required");
+  }
+
+  if (!databasePromotionEligibility.databasePromotionApproved) {
+    blockers.push("database-promotion-not-approved");
+  }
+
+  for (const check of requiredMissingOrFailed) {
+    blockers.push(`required-check-not-passed:${check.name}:${check.status}`);
+  }
+
+  for (const name of skippedChecks) {
+    blockers.push(`skipped-check-not-allowed:${name}`);
+  }
+
+  if (!signedArtifactEvidenceRequired) {
+    blockers.push("signed-artifact-evidence-not-required");
+  }
+
+  if (signedArtifactSkippedCount > 0) {
+    blockers.push("signed-artifact-skipped-checks");
+  }
+
+  return {
+    blockers,
+    databasePromotionApproved: databasePromotionEligibility.databasePromotionApproved,
+    releaseApproved: blockers.length === 0,
+    requiredChecks: protectedReleaseRequiredCheckNames,
+    signedArtifactEvidenceRequired,
+    signedArtifactSkippedCount,
+    skippedChecks,
+    status: blockers.length === 0 ? "approved" : "blocked"
+  };
+}
+
+export function createReadinessReport(
+  results,
+  {
+    includeAudit: reportIncludeAudit = includeAudit,
+    includePostgres: reportIncludePostgres = includePostgres,
+    protectedRelease: reportProtectedRelease = protectedRelease
+  } = {}
+) {
   const failedRequired = results.filter(
     (result) => result.required && result.status !== "passed"
   );
   const databasePromotionEligibility = buildDatabasePromotionEligibility(results, {
-    includePostgres
+    includePostgres: reportIncludePostgres
   });
+  const protectedReleaseGate = reportProtectedRelease
+    ? buildProtectedReleaseGate(results, {
+        includeAudit: reportIncludeAudit,
+        includePostgres: reportIncludePostgres,
+        protectedRelease: reportProtectedRelease
+      })
+    : undefined;
+  const protectedReleaseBlocked = Boolean(
+    protectedReleaseGate && protectedReleaseGate.status !== "approved"
+  );
 
   return {
     databasePromotionEligibility,
     generatedAt: new Date().toISOString(),
-    includeAudit,
-    includePostgres,
-    ok: failedRequired.length === 0,
+    includeAudit: reportIncludeAudit,
+    includePostgres: reportIncludePostgres,
+    ok: failedRequired.length === 0 && !protectedReleaseBlocked,
+    protectedRelease: reportProtectedRelease,
+    ...(protectedReleaseGate ? { protectedReleaseGate } : {}),
     releaseProvenance: buildReleaseProvenance({
       rootDir,
       tool: "scripts/verify/enterprise-production-readiness.mjs"
@@ -1088,7 +1311,7 @@ async function writeReadinessReport(report) {
 async function main() {
   await fs.mkdir(path.dirname(reportPath), { recursive: true });
 
-  const checks = buildProductionReadinessChecks();
+  const checks = buildProductionReadinessChecks(process.env, { protectedRelease });
   const results = [];
   let shouldRunChecks = true;
 

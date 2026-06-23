@@ -9012,9 +9012,12 @@ const sourceContracts = [
           "Enterprise database readiness static contract",
           "const promotionEvidenceCheck",
           "buildDatabasePromotionEligibility",
+          "buildProtectedReleaseGate",
           "buildPromotionEvidenceSemanticGate",
           "databasePromotionEligibility",
           "databasePromotionApproved",
+          "protectedReleaseGate",
+          "protectedReleaseRequiredCheckNames",
           "livePostgresPrerequisitesPassed",
           "promotionEvidencePassed",
           "promotionEvidenceGate",
@@ -9026,6 +9029,10 @@ const sourceContracts = [
           "generated-encrypted-backup-artifact-integrity-valid",
           "generated-restore-drill-cadence-valid",
           "promotion-evidence-semantic-",
+          "signed-artifact-evidence-not-required",
+          "skipped-check-not-allowed:",
+          "enterprise-production-config-env",
+          "--protected-release",
           "writeReadinessReport(report)",
           "results.push(await runCheck(promotionEvidenceCheck))",
           "enterprise-database-promotion-evidence",
@@ -9048,7 +9055,8 @@ const sourceContracts = [
           "\"verify:enterprise\": \"ENTERPRISE_STATE_BACKEND=file npm run test:unit && ENTERPRISE_STATE_BACKEND=file npm run smoke:enterprise && node scripts/verify/enterprise-production-readiness.mjs\"",
           "\"verify:enterprise:audit\": \"ENTERPRISE_STATE_BACKEND=file npm run test:unit && ENTERPRISE_STATE_BACKEND=file npm run smoke:enterprise && node scripts/verify/enterprise-production-readiness.mjs --include-audit\"",
           "\"verify:enterprise:postgres\": \"ENTERPRISE_STATE_BACKEND=file npm run test:unit && ENTERPRISE_STATE_BACKEND=file npm run smoke:enterprise && ENTERPRISE_STATE_BACKEND=postgres node scripts/verify/enterprise-production-readiness.mjs --include-postgres\"",
-          "\"verify:enterprise:postgres:audit\": \"ENTERPRISE_STATE_BACKEND=file npm run test:unit && ENTERPRISE_STATE_BACKEND=file npm run smoke:enterprise && ENTERPRISE_STATE_BACKEND=postgres node scripts/verify/enterprise-production-readiness.mjs --include-postgres --include-audit\""
+          "\"verify:enterprise:postgres:audit\": \"ENTERPRISE_STATE_BACKEND=file npm run test:unit && ENTERPRISE_STATE_BACKEND=file npm run smoke:enterprise && ENTERPRISE_STATE_BACKEND=postgres node scripts/verify/enterprise-production-readiness.mjs --include-postgres --include-audit\"",
+          "\"verify:enterprise:production-release\": \"ENTERPRISE_STATE_BACKEND=file npm run test:unit && ENTERPRISE_STATE_BACKEND=file npm run smoke:enterprise && ENTERPRISE_STATE_BACKEND=postgres node scripts/verify/enterprise-production-readiness.mjs --include-postgres --include-audit --protected-release\""
         ]
       }
     ]

@@ -151,6 +151,7 @@
     "verify:enterprise:audit": "ENTERPRISE_STATE_BACKEND=file npm run test:unit && ENTERPRISE_STATE_BACKEND=file npm run smoke:enterprise && node scripts/verify/enterprise-production-readiness.mjs --include-audit",
     "verify:enterprise:postgres": "ENTERPRISE_STATE_BACKEND=file npm run test:unit && ENTERPRISE_STATE_BACKEND=file npm run smoke:enterprise && ENTERPRISE_STATE_BACKEND=postgres node scripts/verify/enterprise-production-readiness.mjs --include-postgres",
     "verify:enterprise:postgres:audit": "ENTERPRISE_STATE_BACKEND=file npm run test:unit && ENTERPRISE_STATE_BACKEND=file npm run smoke:enterprise && ENTERPRISE_STATE_BACKEND=postgres node scripts/verify/enterprise-production-readiness.mjs --include-postgres --include-audit",
+    "verify:enterprise:production-release": "ENTERPRISE_STATE_BACKEND=file npm run test:unit && ENTERPRISE_STATE_BACKEND=file npm run smoke:enterprise && ENTERPRISE_STATE_BACKEND=postgres node scripts/verify/enterprise-production-readiness.mjs --include-postgres --include-audit --protected-release",
     "verify:enterprise:live": "node scripts/verify/enterprise-live-admin-check.mjs",
     "audit": "npm audit --audit-level=moderate"
   },

@@ -108,6 +108,11 @@ const docRequiredTokens = [
   "npm run verify:cloudflare-live-edge-evidence:env",
   "npm run verify:enterprise",
   "npm run verify:enterprise:postgres",
+  "npm run verify:enterprise:production-release",
+  "Protected production release gate",
+  "protectedReleaseGate",
+  "signed-artifact-evidence-not-required",
+  "skipped-check-not-allowed:",
   "npm run db:archive-ai-ops-evidence",
   "npm run db:prune-idempotency",
   "OWASP Baseline",
@@ -475,6 +480,10 @@ const packageRequiredScripts = new Map([
 	    "node scripts/verify/mobile-release-contract.mjs"
 	  ],
   [
+    "verify:enterprise:production-release",
+    "ENTERPRISE_STATE_BACKEND=file npm run test:unit && ENTERPRISE_STATE_BACKEND=file npm run smoke:enterprise && ENTERPRISE_STATE_BACKEND=postgres node scripts/verify/enterprise-production-readiness.mjs --include-postgres --include-audit --protected-release"
+  ],
+  [
     "verify:enterprise-secops-provenance",
     "node scripts/verify/enterprise-secops-provenance-contract.mjs"
   ],
@@ -603,6 +612,24 @@ async function main() {
       readiness?.includes("verify:enterprise-signed-artifacts") &&
         readiness?.includes("enterprise-signed-artifacts") &&
         readiness?.includes("Enterprise signed deployment artifact evidence and attestation policy")
+    ),
+    {
+      path: readinessPath
+    }
+  );
+
+  pushResult(
+    results,
+    "production-readiness-requires-protected-release-semantics",
+    "Protected production release gate requires live PostgreSQL, audit, promotion evidence, signed artifact evidence, current-env evidence, live edge/runtime E2E, and mobile store evidence without skipped promotion-critical checks",
+    Boolean(
+      readiness?.includes("buildProtectedReleaseGate") &&
+        readiness.includes("protectedReleaseGate") &&
+        readiness.includes("protectedReleaseRequiredCheckNames") &&
+        readiness.includes("enterprise-production-config-env") &&
+        readiness.includes("signed-artifact-evidence-not-required") &&
+        readiness.includes("skipped-check-not-allowed:") &&
+        readiness.includes("--protected-release")
     ),
     {
       path: readinessPath

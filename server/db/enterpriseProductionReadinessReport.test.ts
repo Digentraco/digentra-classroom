@@ -1,10 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
   buildDatabasePromotionEligibility,
+  buildProtectedReleaseGate,
   buildProductionReadinessChecks,
+  createReadinessReport,
   createEnvironmentCheckResult,
   shouldRequireCloudflareLiveEdgeEvidenceEnvCheck,
   shouldRequireLiveResponseRedactionEvidenceEnvCheck,
+  shouldRequireProductionConfigCurrentEnvCheck,
   shouldRequireRuntimeE2eEvidenceEnvCheck,
   shouldRequireSsoLiveEvidenceEnvCheck
 } from "../../scripts/verify/enterprise-production-readiness.mjs";
@@ -265,6 +268,7 @@ describe("enterprise production readiness SSO live evidence gating", () => {
     expect(shouldRequireLiveResponseRedactionEvidenceEnvCheck(env)).toBe(false);
     expect(shouldRequireCloudflareLiveEdgeEvidenceEnvCheck(env)).toBe(false);
     expect(shouldRequireRuntimeE2eEvidenceEnvCheck(env)).toBe(false);
+    expect(shouldRequireProductionConfigCurrentEnvCheck(env)).toBe(false);
     expect(buildProductionReadinessChecks(env).map((check) => check.name)).not.toContain(
       "enterprise-sso-live-evidence-env"
     );
@@ -276,6 +280,9 @@ describe("enterprise production readiness SSO live evidence gating", () => {
     );
     expect(buildProductionReadinessChecks(env).map((check) => check.name)).not.toContain(
       "enterprise-runtime-e2e-evidence-env"
+    );
+    expect(buildProductionReadinessChecks(env).map((check) => check.name)).not.toContain(
+      "enterprise-production-config-env"
     );
   });
 
@@ -296,8 +303,10 @@ describe("enterprise production readiness SSO live evidence gating", () => {
       expect(shouldRequireLiveResponseRedactionEvidenceEnvCheck(env)).toBe(true);
       expect(shouldRequireCloudflareLiveEdgeEvidenceEnvCheck(env)).toBe(true);
       expect(shouldRequireRuntimeE2eEvidenceEnvCheck(env)).toBe(true);
+      expect(shouldRequireProductionConfigCurrentEnvCheck(env)).toBe(true);
       expect(buildProductionReadinessChecks(env).map((check) => check.name)).toEqual(
         expect.arrayContaining([
+          "enterprise-production-config-env",
           "enterprise-sso-live-evidence",
           "enterprise-sso-live-evidence-env",
           "enterprise-live-response-redaction",
@@ -321,12 +330,151 @@ describe("enterprise production readiness SSO live evidence gating", () => {
     expect(shouldRequireLiveResponseRedactionEvidenceEnvCheck(env)).toBe(false);
     expect(shouldRequireCloudflareLiveEdgeEvidenceEnvCheck(env)).toBe(false);
     expect(shouldRequireRuntimeE2eEvidenceEnvCheck(env)).toBe(true);
+    expect(shouldRequireProductionConfigCurrentEnvCheck(env)).toBe(true);
     expect(buildProductionReadinessChecks(env).map((check) => check.name)).toEqual(
       expect.arrayContaining([
+        "enterprise-production-config-env",
         "enterprise-runtime-e2e-evidence",
         "enterprise-runtime-e2e-evidence-env"
       ])
     );
+  });
+});
+
+describe("enterprise protected production release gate", () => {
+  const protectedReleaseEvidenceCheckNames = [
+    "enterprise-production-config-env",
+    "enterprise-sso-live-evidence-env",
+    "enterprise-session-authority-live-evidence-env",
+    "enterprise-database-credential-isolation-live-evidence-env",
+    "enterprise-live-response-redaction-env",
+    "cloudflare-live-edge-evidence-env",
+    "enterprise-runtime-e2e-evidence-env"
+  ];
+
+  function passedProtectedReleaseResults() {
+    return [
+      ...passedDatabasePromotionPrerequisites(),
+      passedDatabasePromotionEvidenceResult(),
+      {
+        name: "npm-audit",
+        status: "passed"
+      },
+      {
+        name: "enterprise-signed-artifacts",
+        parsedResult: {
+          ok: true,
+          signedArtifactEvidenceRequired: true,
+          summary: {
+            skipped: 0
+          }
+        },
+        status: "passed"
+      },
+      {
+        name: "mobile-release",
+        status: "passed"
+      },
+      ...protectedReleaseEvidenceCheckNames.map((name) => ({
+        name,
+        status: "passed"
+      }))
+    ];
+  }
+
+  it("includes current-env production evidence checks when protected release is requested", () => {
+    const checkNames = buildProductionReadinessChecks(
+      {
+        APP_ENV: "development",
+        NODE_ENV: "test"
+      } as NodeJS.ProcessEnv,
+      { protectedRelease: true }
+    ).map((check) => check.name);
+
+    expect(checkNames).toEqual(
+      expect.arrayContaining([
+        "enterprise-production-config-env",
+        "enterprise-sso-live-evidence-env",
+        "enterprise-session-authority-live-evidence-env",
+        "enterprise-database-credential-isolation-live-evidence-env",
+        "enterprise-live-response-redaction-env",
+        "cloudflare-live-edge-evidence-env",
+        "enterprise-runtime-e2e-evidence-env"
+      ])
+    );
+  });
+
+  it("blocks protected production release when evidence is local, skipped, or file-backed", () => {
+    const report = createReadinessReport(
+      [
+        {
+          name: "enterprise-database-promotion-evidence",
+          status: "skipped"
+        },
+        {
+          name: "npm-audit",
+          status: "skipped"
+        },
+        {
+          name: "enterprise-signed-artifacts",
+          parsedResult: {
+            ok: true,
+            signedArtifactEvidenceRequired: false,
+            summary: {
+              skipped: 1
+            }
+          },
+          status: "passed"
+        }
+      ],
+      {
+        includeAudit: false,
+        includePostgres: false,
+        protectedRelease: true
+      }
+    );
+
+    expect(report.ok).toBe(false);
+    expect(report.protectedReleaseGate).toMatchObject({
+      releaseApproved: false,
+      status: "blocked"
+    });
+    expect(report.protectedReleaseGate?.blockers).toEqual(
+      expect.arrayContaining([
+        "npm-audit-profile-required",
+        "live-postgres-profile-required",
+        "database-promotion-not-approved",
+        "signed-artifact-evidence-not-required",
+        "signed-artifact-skipped-checks",
+        "skipped-check-not-allowed:enterprise-database-promotion-evidence",
+        "skipped-check-not-allowed:npm-audit"
+      ])
+    );
+  });
+
+  it("approves protected production release only when live promotion, audit, signed artifacts, current-env evidence, and mobile evidence pass", () => {
+    const results = passedProtectedReleaseResults();
+    const gate = buildProtectedReleaseGate(results, {
+      includeAudit: true,
+      includePostgres: true,
+      protectedRelease: true
+    });
+    const report = createReadinessReport(results, {
+      includeAudit: true,
+      includePostgres: true,
+      protectedRelease: true
+    });
+
+    expect(gate).toMatchObject({
+      blockers: [],
+      databasePromotionApproved: true,
+      releaseApproved: true,
+      signedArtifactEvidenceRequired: true,
+      signedArtifactSkippedCount: 0,
+      status: "approved"
+    });
+    expect(report.ok).toBe(true);
+    expect(report.protectedReleaseGate?.releaseApproved).toBe(true);
   });
 });
 
