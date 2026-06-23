@@ -1,0 +1,391 @@
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import fs from "node:fs/promises";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+
+const rootDir = process.cwd();
+const workDir = path.join(rootDir, "work");
+const reportPath = path.join(workDir, "enterprise-security-scanner-cli-report.json");
+const gitleaksReportPath = path.join(workDir, "enterprise-gitleaks-report.json");
+const osvReportPath = path.join(workDir, "enterprise-osv-scanner-report.json");
+
+const semgrepConfigs = ["p/owasp-top-ten", "p/secrets"];
+const semgrepExcludes = [
+  "node_modules",
+  "work",
+  "dist",
+  ".expo",
+  ".git",
+  "*.test.ts",
+  "**/*.test.ts",
+  "docs"
+];
+
+const allowedGitleaksFixtureFindings = new Map([
+  ["server/config/runtimeConfig.test.ts", new Set(["generic-api-key"])],
+  [
+    "src/features/enterprise/enterpriseUiSecretRedaction.test.ts",
+    new Set(["generic-api-key", "gcp-api-key"])
+  ],
+  [
+    "server/ai/providers/providerResilience.test.ts",
+    new Set(["generic-api-key", "github-pat"])
+  ],
+  [
+    "server/enterprise/enterpriseSnapshotScope.test.ts",
+    new Set(["generic-api-key", "github-pat"])
+  ],
+  [
+    "src/features/enterprise/enterpriseApiResponse.test.ts",
+    new Set(["generic-api-key", "github-pat"])
+  ],
+  [
+    "server/api/enterpriseRouteUtils.test.ts",
+    new Set(["generic-api-key", "github-pat"])
+  ],
+  ["server/enterprise/enterpriseIdentityAccessValidation.test.ts", new Set(["jwt"])],
+  [".env.production.example", new Set(["generic-api-key"])]
+]);
+
+const allowedLedgerSecretLines = new Set([75, 4419]);
+
+function sha256(value) {
+  return `sha256:${createHash("sha256").update(value).digest("hex")}`;
+}
+
+function relativeReportPath(filePath) {
+  return path.relative(rootDir, filePath).replaceAll(path.sep, "/");
+}
+
+function commandExists(command) {
+  const result = spawnSync("which", [command], {
+    cwd: rootDir,
+    encoding: "utf8"
+  });
+
+  return result.status === 0 && result.stdout.trim().length > 0;
+}
+
+function runCommand(command, args) {
+  const result = spawnSync(command, args, {
+    cwd: rootDir,
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      SEMGREP_ENABLE_VERSION_CHECK: "0",
+      SEMGREP_SEND_METRICS: "off"
+    },
+    maxBuffer: 80 * 1024 * 1024
+  });
+
+  return {
+    command: [command, ...args].join(" "),
+    exitCode: result.status,
+    signal: result.signal,
+    stderr: result.stderr ?? "",
+    stdout: result.stdout ?? ""
+  };
+}
+
+function versionFor(command, args = ["--version"]) {
+  if (!commandExists(command)) {
+    return undefined;
+  }
+
+  const result = runCommand(command, args);
+  return (result.stdout || result.stderr).trim().split(/\r?\n/)[0];
+}
+
+function parseJsonResult(result, scannerName) {
+  try {
+    return {
+      ok: true,
+      value: JSON.parse(result.stdout)
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      error: `${scannerName}_json_parse_failed:${error.message}`
+    };
+  }
+}
+
+function safeSemgrepFinding(finding) {
+  return {
+    checkId: finding.check_id,
+    message: finding.extra?.message,
+    path: finding.path,
+    severity: finding.extra?.severity,
+    start: finding.start
+      ? {
+          col: finding.start.col,
+          line: finding.start.line
+        }
+      : undefined
+  };
+}
+
+function safeGitleaksFinding(finding) {
+  return {
+    commit: typeof finding.Commit === "string" ? finding.Commit.slice(0, 12) : undefined,
+    description: finding.Description,
+    file: finding.File,
+    fingerprint: finding.Fingerprint,
+    ruleId: finding.RuleID,
+    startLine: finding.StartLine
+  };
+}
+
+function isAllowedGitleaksFinding(finding) {
+  const file = finding.File;
+  const ruleId = finding.RuleID;
+
+  if (
+    file === "docs/enterprise-hardening-ledger.md" &&
+    ruleId === "generic-api-key" &&
+    allowedLedgerSecretLines.has(finding.StartLine)
+  ) {
+    return true;
+  }
+
+  const allowedRules = allowedGitleaksFixtureFindings.get(file);
+  return Boolean(allowedRules?.has(ruleId));
+}
+
+function collectOsvVulnerabilities(payload) {
+  const vulnerabilities = [];
+
+  function visit(value, context = {}) {
+    if (Array.isArray(value)) {
+      value.forEach((entry) => visit(entry, context));
+      return;
+    }
+
+    if (!value || typeof value !== "object") {
+      return;
+    }
+
+    const nextContext = {
+      ...context,
+      ecosystem: value.ecosystem ?? context.ecosystem,
+      name: value.name ?? value.package?.name ?? context.name,
+      version: value.version ?? value.package?.version ?? context.version
+    };
+
+    if (Array.isArray(value.vulnerabilities)) {
+      for (const vulnerability of value.vulnerabilities) {
+        vulnerabilities.push({
+          id: vulnerability.id,
+          modified: vulnerability.modified,
+          package: nextContext.name,
+          severityCount: Array.isArray(vulnerability.severity)
+            ? vulnerability.severity.length
+            : 0,
+          summary: vulnerability.summary
+        });
+      }
+    }
+
+    for (const entryValue of Object.values(value)) {
+      visit(entryValue, nextContext);
+    }
+  }
+
+  visit(payload);
+  return vulnerabilities;
+}
+
+async function runSemgrep() {
+  const args = [
+    "scan",
+    ...semgrepConfigs.flatMap((config) => ["--config", config]),
+    "--metrics",
+    "off",
+    "--disable-version-check",
+    "--severity",
+    "ERROR",
+    "--json",
+    ...semgrepExcludes.flatMap((exclude) => ["--exclude", exclude]),
+    "."
+  ];
+  const result = runCommand("semgrep", args);
+  const parsed = parseJsonResult(result, "semgrep");
+  const payload = parsed.ok ? parsed.value : undefined;
+  const findings = Array.isArray(payload?.results) ? payload.results.map(safeSemgrepFinding) : [];
+  const errors = Array.isArray(payload?.errors) ? payload.errors : [];
+  const fatalErrors = errors.filter((error) => error?.level === "error");
+  const warnings = errors.filter((error) => error?.level !== "error");
+
+  return {
+    blockedFindings: findings,
+    command: result.command,
+    configs: semgrepConfigs,
+    errorCount: errors.length,
+    exitCode: result.exitCode,
+    fatalErrorCount: fatalErrors.length,
+    ok:
+      result.exitCode === 0 &&
+      parsed.ok &&
+      findings.length === 0 &&
+      fatalErrors.length === 0,
+    parseError: parsed.ok ? undefined : parsed.error,
+    scanner: "semgrep",
+    scannedSurface: "tracked runtime source; tests/docs/build artifacts excluded",
+    warningCount: warnings.length,
+    warnings: warnings.slice(0, 20).map((error) => ({
+      message: error.message,
+      path: error.path,
+      type: error.type
+    }))
+  };
+}
+
+async function runGitleaks() {
+  const result = runCommand("gitleaks", [
+    "git",
+    "--report-format=json",
+    `--report-path=${relativeReportPath(gitleaksReportPath)}`,
+    "--redact=100",
+    "--no-banner",
+    "--exit-code=0",
+    "--log-level=error",
+    "."
+  ]);
+  let findings = [];
+  let parseError;
+
+  try {
+    const report = await fs.readFile(gitleaksReportPath, "utf8");
+    findings = JSON.parse(report);
+  } catch (error) {
+    parseError = `gitleaks_json_parse_failed:${error.message}`;
+  }
+
+  const allowedFixtureFindings = Array.isArray(findings)
+    ? findings.filter(isAllowedGitleaksFinding).map(safeGitleaksFinding)
+    : [];
+  const blockedFindings = Array.isArray(findings)
+    ? findings.filter((finding) => !isAllowedGitleaksFinding(finding)).map(safeGitleaksFinding)
+    : [];
+
+  return {
+    allowedFixtureFindings,
+    blockedFindings,
+    command: result.command,
+    exitCode: result.exitCode,
+    findingCount: Array.isArray(findings) ? findings.length : 0,
+    ok: result.exitCode === 0 && !parseError && blockedFindings.length === 0,
+    parseError,
+    rawReportPath: relativeReportPath(gitleaksReportPath),
+    scanner: "gitleaks"
+  };
+}
+
+async function runOsvScanner() {
+  const result = runCommand("osv-scanner", [
+    "scan",
+    "source",
+    "--lockfile",
+    "package-lock.json",
+    "--format",
+    "json",
+    "--output-file",
+    relativeReportPath(osvReportPath),
+    "--verbosity",
+    "error"
+  ]);
+  let payload;
+  let parseError;
+
+  try {
+    payload = JSON.parse(await fs.readFile(osvReportPath, "utf8"));
+  } catch (error) {
+    parseError = `osv_json_parse_failed:${error.message}`;
+  }
+
+  const vulnerabilities = payload ? collectOsvVulnerabilities(payload) : [];
+
+  return {
+    blockedVulnerabilities: vulnerabilities,
+    command: result.command,
+    exitCode: result.exitCode,
+    ok: result.exitCode === 0 && !parseError && vulnerabilities.length === 0,
+    parseError,
+    rawReportPath: relativeReportPath(osvReportPath),
+    scanner: "osv-scanner",
+    vulnerabilityCount: vulnerabilities.length
+  };
+}
+
+async function main() {
+  await fs.mkdir(workDir, { recursive: true });
+
+  const requiredCommands = ["semgrep", "gitleaks", "osv-scanner"];
+  const missingCommands = requiredCommands.filter((command) => !commandExists(command));
+  const toolVersions = {
+    gitleaks: versionFor("gitleaks", ["version"]),
+    osvScanner: versionFor("osv-scanner", ["--version"]),
+    semgrep: versionFor("semgrep", ["--version"])
+  };
+
+  const scannerReports = [];
+
+  if (missingCommands.length === 0) {
+    scannerReports.push(await runSemgrep());
+    scannerReports.push(await runGitleaks());
+    scannerReports.push(await runOsvScanner());
+  }
+
+  const failedScanners = scannerReports.filter((scanner) => !scanner.ok);
+  const report = {
+    generatedAt: new Date().toISOString(),
+    missingCommands,
+    ok: missingCommands.length === 0 && failedScanners.length === 0,
+    reportPath: relativeReportPath(reportPath),
+    scannerReports,
+    schema: "digentra-enterprise-security-scanner-cli-v1",
+    toolVersions
+  };
+
+  const reportContents = `${JSON.stringify(
+    {
+      ...report,
+      reportSha256: sha256(JSON.stringify(report))
+    },
+    null,
+    2
+  )}\n`;
+  await fs.writeFile(reportPath, reportContents, "utf8");
+
+  console.log(
+    JSON.stringify(
+      {
+        ok: report.ok,
+        missingCommands,
+        reportPath: report.reportPath,
+        scanners: scannerReports.map((scanner) => ({
+          blockedFindings: scanner.blockedFindings?.length ?? 0,
+          blockedVulnerabilities: scanner.blockedVulnerabilities?.length ?? 0,
+          ok: scanner.ok,
+          scanner: scanner.scanner,
+          warningCount: scanner.warningCount
+        })),
+        toolVersions
+      },
+      null,
+      2
+    )
+  );
+
+  if (!report.ok) {
+    process.exitCode = 1;
+  }
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+  main().catch((error) => {
+    console.error(error);
+    process.exitCode = 1;
+  });
+}

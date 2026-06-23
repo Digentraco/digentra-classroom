@@ -16,6 +16,36 @@ const validTestSource = [
   'expect(entry).not.toHaveProperty("userId")'
 ].join("\n");
 
+const validApiSource = [
+  "authorizeMetricsRequest",
+  "timingSafeEqual",
+  "WWW-Authenticate",
+  "runtimeConfig.metricsAccessToken",
+  "buildEnterpriseRuntimeReadinessChecks"
+].join("\n");
+
+const validMetricsTestSource = [
+  "blocks production metrics before database readiness when the token is missing",
+  "blocks production metrics with an invalid bearer token",
+  "Metrics access token is required."
+].join("\n");
+
+const validRuntimeReadinessSource = [
+  "auth-session-authority",
+  "sso-jwt-authority",
+  "ai-provider-runtime",
+  "ai-outbox-runtime",
+  "ai-worker-runtime",
+  "metrics-access",
+  "accessTokenConfigured"
+].join("\n");
+
+const validRuntimeReadinessTestSource = [
+  "requires production auth, SSO, AI, outbox, worker, and metrics dependencies",
+  "fails closed for missing production metrics, worker, and outbox dependencies",
+  "redacts secret values from readiness details"
+].join("\n");
+
 const validPackageJson = {
   scripts: {
     "verify:enterprise-observability-privacy":
@@ -32,22 +62,29 @@ const validReadinessSource = [
 const validBaselineSource = [
   "Backend observability privacy",
   "verify:enterprise-observability-privacy",
-  "spoofable identity headers"
+  "spoofable identity headers",
+  "ENTERPRISE_METRICS_ACCESS_TOKEN"
 ].join("\n");
 
 const validDeploymentSource = [
   "verify:enterprise-observability-privacy",
   "work/enterprise-observability-privacy-report.json",
-  "enterprise audit log"
+  "enterprise audit log",
+  "ENTERPRISE_METRICS_ACCESS_TOKEN",
+  "auth/session, SSO, AI providers, outbox, worker, and metrics"
 ].join("\n");
 
 describe("enterprise observability privacy contract", () => {
   it("accepts request log telemetry that avoids spoofable identity headers", () => {
     const validation = validateObservabilityPrivacySources({
+      apiSource: validApiSource,
       deploymentDocSource: validDeploymentSource,
       httpMetricsSource: validHttpMetricsSource,
+      metricsTestSource: validMetricsTestSource,
       packageJson: validPackageJson,
       productionReadinessSource: validReadinessSource,
+      runtimeReadinessSource: validRuntimeReadinessSource,
+      runtimeReadinessTestSource: validRuntimeReadinessTestSource,
       securityBaselineSource: validBaselineSource,
       testSource: validTestSource
     });
@@ -63,14 +100,18 @@ describe("enterprise observability privacy contract", () => {
 
   it("rejects request log telemetry that reads spoofable tenant or user headers", () => {
     const validation = validateObservabilityPrivacySources({
+      apiSource: validApiSource,
       deploymentDocSource: validDeploymentSource,
       httpMetricsSource: [
         validHttpMetricsSource,
         'tenantId: request.header("x-digentra-tenant-id")?.trim(),',
         'userId: request.header("x-digentra-user-id")?.trim()'
       ].join("\n"),
+      metricsTestSource: validMetricsTestSource,
       packageJson: validPackageJson,
       productionReadinessSource: validReadinessSource,
+      runtimeReadinessSource: validRuntimeReadinessSource,
+      runtimeReadinessTestSource: validRuntimeReadinessTestSource,
       securityBaselineSource: validBaselineSource,
       testSource: validTestSource
     });
@@ -83,10 +124,14 @@ describe("enterprise observability privacy contract", () => {
 
   it("rejects missing release gate wiring and documentation", () => {
     const validation = validateObservabilityPrivacySources({
+      apiSource: "",
       deploymentDocSource: "",
       httpMetricsSource: validHttpMetricsSource,
+      metricsTestSource: "",
       packageJson: { scripts: {} },
       productionReadinessSource: "",
+      runtimeReadinessSource: "",
+      runtimeReadinessTestSource: "",
       securityBaselineSource: "",
       testSource: ""
     });
@@ -95,6 +140,9 @@ describe("enterprise observability privacy contract", () => {
     expect(validation.violations).toEqual(
       expect.arrayContaining([
         "observability_privacy_unit_coverage_missing",
+        "metrics_access_guard_missing",
+        "runtime_readiness_dependency_coverage_missing",
+        "metrics_readiness_unit_coverage_missing",
         "package_script_missing",
         "production_readiness_gate_missing",
         "security_baseline_doc_missing",

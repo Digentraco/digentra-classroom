@@ -136,6 +136,7 @@ const requiredDocumentedKeys = [
   "ENTERPRISE_AI_WORKER_TENANTS",
   "ENTERPRISE_EVIDENCE_TENANT_ID",
   "ENTERPRISE_INTEGRATION_ALLOWED_HOSTS",
+  "ENTERPRISE_METRICS_ACCESS_TOKEN",
   "ENTERPRISE_RUNTIME_TENANT_ID",
   "ENTERPRISE_SESSION_TOKEN_AUDIENCE",
   "ENTERPRISE_SESSION_TOKEN_SECRET",
@@ -248,6 +249,7 @@ const productionRequiredKeys = [
   "ENTERPRISE_AI_WORKER_STALE_PROCESSING_SECONDS",
   "ENTERPRISE_AI_WORKER_TENANTS",
   "ENTERPRISE_INTEGRATION_ALLOWED_HOSTS",
+  "ENTERPRISE_METRICS_ACCESS_TOKEN",
   "ENTERPRISE_RUNTIME_TENANT_ID",
   "ENTERPRISE_SESSION_TOKEN_AUDIENCE",
   "ENTERPRISE_SESSION_TOKEN_SECRET",
@@ -297,6 +299,7 @@ const secretKeys = new Set([
   "DATABASE_MIGRATION_URL",
   "DATABASE_URL",
   "ENTERPRISE_SESSION_TOKEN_SECRET",
+  "ENTERPRISE_METRICS_ACCESS_TOKEN",
   "ENTERPRISE_SSO_LIVE_EVIDENCE_JWT",
   "ENTERPRISE_AI_OUTBOX_WEBHOOK_SECRET",
   "FAL_KEY",
@@ -1202,6 +1205,17 @@ function validateProductionPolicy(results, env, options) {
         "ENTERPRISE_SESSION_TOKEN_AUDIENCE",
         "ENTERPRISE_SESSION_TOKEN_SECRET"
       ],
+      placeholderAllowed: options.allowPlaceholders
+    }
+  );
+
+  pushResult(
+    results,
+    `${options.sourceName}-metrics-access-token`,
+    `${options.sourceName} protects production metrics with a strong server-side bearer token`,
+    isStrongSessionSecret(env.ENTERPRISE_METRICS_ACCESS_TOKEN ?? "", options),
+    {
+      key: "ENTERPRISE_METRICS_ACCESS_TOKEN",
       placeholderAllowed: options.allowPlaceholders
     }
   );

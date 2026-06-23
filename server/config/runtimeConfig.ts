@@ -20,6 +20,7 @@ interface RuntimeConfigEnv extends ProductionRuntimeEnvironment {
   ENTERPRISE_AI_OUTBOX_WEBHOOK_URL?: string;
   ENTERPRISE_AI_WORKER_ENABLED?: string;
   ENTERPRISE_AI_WORKER_TENANTS?: string;
+  ENTERPRISE_METRICS_ACCESS_TOKEN?: string;
   ENTERPRISE_SESSION_TOKEN_AUDIENCE?: string;
   ENTERPRISE_SESSION_TOKEN_SECRET?: string;
   ENTERPRISE_SSO_JWKS_JSON?: string;
@@ -50,6 +51,7 @@ export interface RuntimeConfig {
   allowRoleOverride: boolean;
   allowedCorsOrigins: string[];
   isProduction: boolean;
+  metricsAccessToken?: string;
   model: string;
   port: number;
   productionSignals: string[];
@@ -248,6 +250,9 @@ export function loadRuntimeConfig(env: RuntimeConfigEnv = process.env): RuntimeC
     60_000,
     errors
   );
+  const metricsAccessToken = hasConfiguredValue(env, "ENTERPRISE_METRICS_ACCESS_TOKEN")
+    ? normalizedEnvValue(env, "ENTERPRISE_METRICS_ACCESS_TOKEN")
+    : undefined;
 
   if (isProduction) {
     requireProductionBoolean(env, "ALLOW_DEMO_GENERATION", false, errors);
@@ -277,6 +282,9 @@ export function loadRuntimeConfig(env: RuntimeConfigEnv = process.env): RuntimeC
     requireProductionValue(env, "OPENAI_IMAGE_MODEL", errors);
     requireProductionValue(env, "FAL_KEY", errors);
     requireProductionValue(env, "ENTERPRISE_AI_OUTBOX_WEBHOOK_SECRET", errors, {
+      minLength: 32
+    });
+    requireProductionValue(env, "ENTERPRISE_METRICS_ACCESS_TOKEN", errors, {
       minLength: 32
     });
     const aiWorkerTenants = requireProductionValue(env, "ENTERPRISE_AI_WORKER_TENANTS", errors);
@@ -338,6 +346,7 @@ export function loadRuntimeConfig(env: RuntimeConfigEnv = process.env): RuntimeC
     allowRoleOverride,
     allowedCorsOrigins,
     isProduction,
+    metricsAccessToken,
     model,
     port,
     productionSignals: productionRuntime.signals,

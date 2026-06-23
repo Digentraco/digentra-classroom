@@ -65,6 +65,14 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Set up Go for scanner CLIs
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+
+      - name: Install enterprise security scanner CLIs
+        run: bash scripts/ci/install-security-scanners.sh
+
       - name: Install Playwright Chromium
         run: npx playwright install --with-deps chromium
 
@@ -348,8 +356,19 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Set up Go for scanner CLIs
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+
+      - name: Install enterprise security scanner CLIs
+        run: bash scripts/ci/install-security-scanners.sh
+
       - name: Run enterprise SAST SARIF gate
         run: npm run verify:enterprise-sast-sarif
+
+      - name: Run enterprise security scanner CLI gate
+        run: npm run scan:security
 
       - name: Upload enterprise SAST SARIF to GitHub code scanning
         if: always() && hashFiles('work/enterprise-sast-eslint.sarif') != ''
@@ -366,6 +385,17 @@ jobs:
           path: |
             work/enterprise-sast-sarif-report.json
             work/enterprise-sast-eslint.sarif
+          if-no-files-found: warn
+
+      - name: Upload enterprise security scanner CLI reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: enterprise-security-scanner-cli-reports
+          path: |
+            work/enterprise-security-scanner-cli-report.json
+            work/enterprise-gitleaks-report.json
+            work/enterprise-osv-scanner-report.json
           if-no-files-found: warn
 
   signed-artifacts:
@@ -612,6 +642,14 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Set up Go for scanner CLIs
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+
+      - name: Install enterprise security scanner CLIs
+        run: bash scripts/ci/install-security-scanners.sh
+
       - name: Install Playwright Chromium
         run: npx playwright install --with-deps chromium
 
@@ -683,6 +721,14 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Set up Go for scanner CLIs
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+
+      - name: Install enterprise security scanner CLIs
+        run: bash scripts/ci/install-security-scanners.sh
+
       - name: Install Trivy CLI
         run: |
           sudo apt-get update
@@ -747,6 +793,7 @@ jobs:
           PRODUCTION_DATABASE_ROLE_DRILL_URL: ${{ secrets.PRODUCTION_DATABASE_ROLE_DRILL_URL }}
           PRODUCTION_DATABASE_BACKUP_ENCRYPTION_KEY: ${{ secrets.PRODUCTION_DATABASE_BACKUP_ENCRYPTION_KEY }}
           ENTERPRISE_SESSION_TOKEN_SECRET: ${{ secrets.ENTERPRISE_SESSION_TOKEN_SECRET }}
+          ENTERPRISE_METRICS_ACCESS_TOKEN: ${{ secrets.ENTERPRISE_METRICS_ACCESS_TOKEN }}
           ENTERPRISE_SSO_JWT_PUBLIC_KEY: ${{ secrets.ENTERPRISE_SSO_JWT_PUBLIC_KEY }}
           ENTERPRISE_SSO_JWKS_JSON: ${{ secrets.ENTERPRISE_SSO_JWKS_JSON }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
@@ -823,6 +870,14 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+
+      - name: Set up Go for scanner CLIs
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+
+      - name: Install enterprise security scanner CLIs
+        run: bash scripts/ci/install-security-scanners.sh
 
       - name: Install Trivy CLI
         run: |

@@ -356,6 +356,10 @@ Production deployments must satisfy `.env.production.example`:
   `ENTERPRISE_INTEGRATION_ALLOWED_HOSTS`
 - `ENTERPRISE_AI_OUTBOX_WEBHOOK_SECRET` supplied by the deployment secret
   manager
+- `ENTERPRISE_METRICS_ACCESS_TOKEN` supplied by the deployment secret manager
+  with at least 32 characters; production `/metrics` rejects requests before
+  database readiness work unless this token is supplied as a bearer token or
+  `x-digentra-metrics-token`
 - `ALLOW_DEMO_GENERATION=false`
 - `ALLOW_ROLE_OVERRIDE=false`
 - `REQUIRE_TENANT_HEADER=true`
@@ -472,6 +476,7 @@ Production deployments must satisfy `.env.production.example`:
   HTTP request logs do not read spoofable `x-digentra-tenant-id` or
   `x-digentra-user-id` headers. Tenant and user attribution for investigations
   must come from signed route authorization and the enterprise audit log.
+  Production readiness also covers auth/session, SSO, AI providers, outbox, worker, and metrics without exposing secret values.
 - `npm run verify:enterprise-live-response-redaction` checks the static
   production wiring for live response-redaction evidence. In production,
   `npm run verify:enterprise-live-response-redaction:env` validates the currently
@@ -507,6 +512,12 @@ Production deployments must satisfy `.env.production.example`:
   or warning-level findings, and no secret-like SARIF strings. The enterprise readiness workflow
   uploads that SARIF with `github/codeql-action/upload-sarif@v4` under category
   `digentra-enterprise-eslint-sast`.
+- `npm run scan:security` writes
+  `work/enterprise-security-scanner-cli-report.json`,
+  `work/enterprise-gitleaks-report.json`, and
+  `work/enterprise-osv-scanner-report.json`. It runs Semgrep, Gitleaks, and
+  OSV Scanner CLIs with redacted output and fails on unapproved code, secret, or
+  dependency findings before promotion.
 - `npm run verify:enterprise-signed-artifacts` writes
   `work/enterprise-signed-artifacts-report.json` and checks the GitHub
   `actions/attest@v4` wiring plus the follow-up `gh attestation verify`

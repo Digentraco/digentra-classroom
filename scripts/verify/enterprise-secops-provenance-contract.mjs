@@ -626,6 +626,22 @@ async function main() {
 
   pushResult(
     results,
+    "security-scanner-cli-package-wiring",
+    "Package scripts run Semgrep, Gitleaks, and OSV scanner CLI evidence",
+    Boolean(
+      packageJson?.scripts?.["scan:security"] ===
+        "node scripts/verify/enterprise-security-scanner-cli-contract.mjs" &&
+        packageJson?.scripts?.["verify:enterprise-security-scanner-cli"] ===
+          "node scripts/verify/enterprise-security-scanner-cli-contract.mjs"
+    ),
+    {
+      scanScript: packageJson?.scripts?.["scan:security"],
+      verifyScript: packageJson?.scripts?.["verify:enterprise-security-scanner-cli"]
+    }
+  );
+
+  pushResult(
+    results,
     "signed-artifact-package-wiring",
     "Package scripts expose enterprise signed deployment artifact enforcement",
     packageJson?.scripts?.["verify:enterprise-signed-artifacts"] ===
@@ -682,6 +698,8 @@ async function main() {
   const workflowMissing = missingTokens(workflow, [
     "npm run verify:enterprise-secops-provenance",
     "npm run verify:enterprise-sast-sarif",
+    "npm run scan:security",
+    "scripts/ci/install-security-scanners.sh",
     "npm run verify:cloudflare-protected-deployment",
     "npm run verify:enterprise-tabletop-incident-drill",
     "npm run audit",
@@ -700,6 +718,10 @@ async function main() {
     "npx wrangler@latest versions upload cloudflare/edge-router.ts --env production --name \"$CLOUDFLARE_WORKER_NAME\" --dry-run --outdir work/cloudflare-worker-dry-run",
     "npx wrangler@latest deployments status --env production --name \"$CLOUDFLARE_WORKER_NAME\" --json",
     "enterprise-sast-sarif-reports",
+    "enterprise-security-scanner-cli-reports",
+    "work/enterprise-security-scanner-cli-report.json",
+    "work/enterprise-gitleaks-report.json",
+    "work/enterprise-osv-scanner-report.json",
     "enterprise-signed-artifact-reports",
     "cloudflare-protected-deployment-evidence",
     "enterprise-readiness-reports",
@@ -762,6 +784,8 @@ async function main() {
   const readinessMissing = missingTokens(readiness, [
     "verify:enterprise-sast-sarif",
     "enterprise-sast-sarif",
+    "scan:security",
+    "enterprise-security-scanner-cli",
     "verify:enterprise-signed-artifacts",
     "enterprise-signed-artifacts",
     "verify:enterprise-secops-provenance",
@@ -771,6 +795,7 @@ async function main() {
     "verify:enterprise-tabletop-incident-drill",
     "enterprise-tabletop-incident-drill",
     "Enterprise SAST SARIF generation and code scanning upload evidence",
+    "Enterprise security scanner CLI gate for Semgrep, Gitleaks, and OSV",
     "Enterprise signed deployment artifact evidence and attestation policy",
     "Cloudflare protected production deployment evidence",
     "Enterprise SecOps provenance, secret hygiene, SBOM, and release artifact evidence"
@@ -824,10 +849,12 @@ async function main() {
   const baselineMissing = missingTokens(baseline, [
     "npm run verify:enterprise-secops-provenance",
     "npm run verify:enterprise-sast-sarif",
+    "npm run scan:security",
     "npm run verify:enterprise-signed-artifacts",
     "npm run verify:cloudflare-protected-deployment",
     "CI/CD SecOps provenance",
     "SAST/SARIF code scanning",
+    "security scanner CLI",
     "signed deployment artifact enforcement",
     "Cloudflare protected production deployment evidence",
     "SBOM/dependency evidence",
@@ -849,12 +876,16 @@ async function main() {
   const deploymentMissing = missingTokens(deployment, [
     "npm run verify:enterprise-secops-provenance",
     "npm run verify:enterprise-sast-sarif",
+    "npm run scan:security",
     "npm run verify:enterprise-signed-artifacts",
     "npm run verify:cloudflare-protected-deployment",
     "npm run verify:enterprise-tabletop-incident-drill",
     "enterprise-secops-provenance-report.json",
     "enterprise-sast-sarif-report.json",
     "enterprise-sast-eslint.sarif",
+    "enterprise-security-scanner-cli-report.json",
+    "enterprise-gitleaks-report.json",
+    "enterprise-osv-scanner-report.json",
     "enterprise-signed-artifacts-report.json",
     "cloudflare-protected-deployment-report.json",
     "CLOUDFLARE_PROTECTED_DEPLOYMENT_EVIDENCE_PATH",
@@ -882,12 +913,14 @@ async function main() {
     "Lockfile Integrity Policy",
     "Artifact Provenance",
     "SAST/SARIF Code Scanning",
+    "Security Scanner CLI",
     "Signed Deployment Artifact Enforcement",
     "Cloudflare Protected Deployment Evidence",
     "Security Review Checklist",
     "Incident Drill Checklist",
     "npm run verify:enterprise-secops-provenance",
     "npm run verify:enterprise-sast-sarif",
+    "npm run scan:security",
     "npm run verify:enterprise-signed-artifacts",
     "npm run verify:cloudflare-protected-deployment",
     "npm run verify:enterprise-tabletop-incident-drill",
@@ -897,6 +930,9 @@ async function main() {
     "CLOUDFLARE_PROTECTED_DEPLOYMENT_EVIDENCE_PATH",
     "work/enterprise-sast-eslint.sarif",
     "work/enterprise-sast-sarif-report.json",
+    "work/enterprise-security-scanner-cli-report.json",
+    "work/enterprise-gitleaks-report.json",
+    "work/enterprise-osv-scanner-report.json",
     "work/enterprise-signed-artifacts-report.json",
     "work/cloudflare-protected-deployment-report.json",
     "docs/enterprise-tabletop-incident-drill.json",

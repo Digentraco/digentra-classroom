@@ -97,8 +97,10 @@ const docRequiredTokens = [
   "npm run verify:enterprise-node-api-artifact",
   "npm run verify:enterprise-digitalocean-node-api-hosting",
   "npm run scan:api:image",
+  "npm run scan:security",
   "npm run verify:enterprise-secops-provenance",
   "npm run verify:enterprise-sast-sarif",
+  "npm run verify:enterprise-security-scanner-cli",
   "npm run verify:enterprise-signed-artifacts",
   "npm run verify:enterprise-tabletop-incident-drill",
   "npm run verify:enterprise-continuity-ledger",
@@ -273,6 +275,10 @@ const packageRequiredScripts = new Map([
   [
     "scan:api:image",
     "node scripts/verify/scan-node-api-image.mjs"
+  ],
+  [
+    "scan:security",
+    "node scripts/verify/enterprise-security-scanner-cli-contract.mjs"
   ],
   [
     "verify:enterprise-node-api-artifact",
@@ -503,6 +509,10 @@ const packageRequiredScripts = new Map([
     "node scripts/verify/enterprise-sast-sarif-contract.mjs"
   ],
   [
+    "verify:enterprise-security-scanner-cli",
+    "node scripts/verify/enterprise-security-scanner-cli-contract.mjs"
+  ],
+  [
     "verify:enterprise-signed-artifacts",
     "node scripts/verify/enterprise-signed-artifacts-contract.mjs"
   ],
@@ -609,6 +619,20 @@ async function main() {
       readiness?.includes("verify:enterprise-sast-sarif") &&
         readiness?.includes("enterprise-sast-sarif") &&
         readiness?.includes("Enterprise SAST SARIF generation and code scanning upload evidence")
+    ),
+    {
+      path: readinessPath
+    }
+  );
+
+  pushResult(
+    results,
+    "production-readiness-requires-security-scanner-cli",
+    "Production readiness gate runs Semgrep, Gitleaks, and OSV scanner CLIs",
+    Boolean(
+      readiness?.includes("scan:security") &&
+        readiness?.includes("enterprise-security-scanner-cli") &&
+        readiness?.includes("Enterprise security scanner CLI gate for Semgrep, Gitleaks, and OSV")
     ),
     {
       path: readinessPath

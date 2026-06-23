@@ -450,6 +450,10 @@ services:
         scope: RUN_TIME
         type: SECRET
         value: ${ENTERPRISE_SESSION_TOKEN_SECRET}
+      - key: ENTERPRISE_METRICS_ACCESS_TOKEN
+        scope: RUN_TIME
+        type: SECRET
+        value: ${ENTERPRISE_METRICS_ACCESS_TOKEN}
       - key: ENTERPRISE_SSO_JWT_PUBLIC_KEY
         scope: RUN_TIME
         type: SECRET

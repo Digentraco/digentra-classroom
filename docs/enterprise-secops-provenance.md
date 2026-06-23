@@ -17,6 +17,12 @@ share with enterprise security, procurement, and incident responders.
 - `work/enterprise-sast-sarif-report.json`
 - `work/enterprise-sast-eslint.sarif`
 
+`npm run scan:security` writes:
+
+- `work/enterprise-security-scanner-cli-report.json`
+- `work/enterprise-gitleaks-report.json`
+- `work/enterprise-osv-scanner-report.json`
+
 `npm run verify:enterprise-signed-artifacts` writes:
 
 - `work/enterprise-signed-artifacts-report.json`
@@ -91,6 +97,20 @@ The CI job uploads `work/enterprise-sast-eslint.sarif` through
 and `security-events: write` permissions. The same job preserves
 `work/enterprise-sast-sarif-report.json` and the SARIF file as
 `enterprise-sast-sarif-reports`.
+
+## Security Scanner CLI
+
+Release candidates must also pass the local security scanner CLI gate.
+`npm run scan:security` runs Semgrep against tracked runtime source, Gitleaks
+against git history with redacted findings, and OSV Scanner against
+`package-lock.json`. Approved redaction-test fixtures are counted separately;
+any unapproved Semgrep finding, Gitleaks secret, missing scanner CLI, or OSV
+vulnerability fails the gate. The workflow installs pinned scanner versions via
+`scripts/ci/install-security-scanners.sh` and uploads
+`work/enterprise-security-scanner-cli-report.json`,
+`work/enterprise-gitleaks-report.json`, and
+`work/enterprise-osv-scanner-report.json` as
+`enterprise-security-scanner-cli-reports`.
 
 ## Signed Deployment Artifact Enforcement
 
@@ -304,6 +324,7 @@ The production readiness path must include:
 
 - `npm run verify:enterprise-secops-provenance`
 - `npm run verify:enterprise-sast-sarif`
+- `npm run scan:security`
 - `npm run verify:enterprise-signed-artifacts`
 - `npm run verify:cloudflare-protected-deployment`
 - `npm run verify:enterprise-tabletop-incident-drill`
@@ -314,6 +335,10 @@ The production readiness path must include:
 - GitHub Actions `actions/upload-artifact@v4` for `work/*.json`
 - GitHub Actions `github/codeql-action/upload-sarif@v4` for
   `work/enterprise-sast-eslint.sarif`
+- GitHub Actions `actions/upload-artifact@v4` for
+  `work/enterprise-security-scanner-cli-report.json`,
+  `work/enterprise-gitleaks-report.json`, and
+  `work/enterprise-osv-scanner-report.json`
 - GitHub Actions `actions/attest@v4` for
   `work/enterprise-signed-artifacts-report.json`
 - GitHub Actions `actions/upload-artifact@v4` for

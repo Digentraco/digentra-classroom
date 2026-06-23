@@ -2,6 +2,7 @@ import "../config/loadLocalEnv";
 import cors from "cors";
 import express, { Request, Response } from "express";
 import type { Server } from "node:http";
+import { timingSafeEqual } from "node:crypto";
 import { createCorsOptions, loadRuntimeConfig } from "../config/runtimeConfig";
 import { createRateLimitMiddleware } from "../middleware/rateLimit";
 import { createSecurityHeadersMiddleware } from "../middleware/securityHeaders";
@@ -31,6 +32,7 @@ import {
   isApiDraining,
   registerGracefulShutdown
 } from "./apiServerLifecycle";
+import { buildEnterpriseRuntimeReadinessChecks } from "./enterpriseRuntimeReadiness";
 
 const runtimeConfig = loadRuntimeConfig();
 const app = express();
@@ -53,7 +55,52 @@ app.get("/health", (_request: Request, response: Response) => {
   response.json({ ok: true });
 });
 
-app.get("/metrics", async (_request: Request, response: Response) => {
+function requestMetricsToken(request: Request): string | undefined {
+  const authorization = request.header("authorization")?.trim();
+
+  if (authorization?.toLowerCase().startsWith("bearer ")) {
+    return authorization.slice("bearer ".length).trim();
+  }
+
+  return request.header("x-digentra-metrics-token")?.trim();
+}
+
+function tokensMatch(provided: string | undefined, expected: string | undefined): boolean {
+  if (!provided || !expected) {
+    return false;
+  }
+
+  const providedBuffer = Buffer.from(provided);
+  const expectedBuffer = Buffer.from(expected);
+
+  return (
+    providedBuffer.length === expectedBuffer.length &&
+    timingSafeEqual(providedBuffer, expectedBuffer)
+  );
+}
+
+function authorizeMetricsRequest(request: Request, response: Response): boolean {
+  if (!runtimeConfig.isProduction) {
+    return true;
+  }
+
+  if (tokensMatch(requestMetricsToken(request), runtimeConfig.metricsAccessToken)) {
+    return true;
+  }
+
+  response.setHeader("WWW-Authenticate", 'Bearer realm="digentra-metrics"');
+  response.status(401).json({
+    ok: false,
+    error: "Metrics access token is required."
+  });
+  return false;
+}
+
+app.get("/metrics", async (request: Request, response: Response) => {
+  if (!authorizeMetricsRequest(request, response)) {
+    return;
+  }
+
   const database = await buildDatabaseReadinessCheck();
 
   response.json({
@@ -93,6 +140,7 @@ app.get("/ready", async (_request: Request, response: Response) => {
       details: getHttpMetricsSnapshot()
     }
   ];
+  checks.push(...buildEnterpriseRuntimeReadinessChecks(runtimeConfig));
 
   if (isApiDraining()) {
     response.status(503).json({

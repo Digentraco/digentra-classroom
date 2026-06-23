@@ -8,13 +8,21 @@ generates an `api_` id and uses it for logs, errors, readiness, and metrics.
 
 - `GET /health` returns a lightweight liveness response.
 - `GET /ready` returns required readiness checks for runtime config, rate
-  limiting, observability, enterprise state, and database posture.
+  limiting, observability, auth/session, SSO, AI providers, outbox, worker,
+  metrics access, enterprise state, and database posture.
 - `GET /metrics` returns process-local HTTP counters, latency snapshots, and
-  database pool readiness.
+  database pool readiness. In production it is protected by
+  `ENTERPRISE_METRICS_ACCESS_TOKEN` and accepts either
+  `Authorization: Bearer <token>` or `x-digentra-metrics-token` from trusted
+  operations tooling.
 - In production, `/ready` and `/metrics` redact database internals from the
   response: database names, runtime role names, raw database errors, and tenant
   table names are replaced with counts, status codes, failure codes, and
   timeout posture.
+- Production `/ready` fails closed when auth/session, SSO, AI providers,
+  outbox, worker, and metrics dependencies are not configured; it returns only
+  boolean/count readiness detail for those checks and never returns secret
+  values.
 
 ## Request Logging
 
@@ -28,7 +36,9 @@ authorization and the enterprise audit log. Test runs suppress request logs with
 
 Run `npm run verify:enterprise-observability-privacy` to write
 `work/enterprise-observability-privacy-report.json` and prove request logs do
-not regress to spoofable identity headers.
+not regress to spoofable identity headers, `/metrics` remains token-protected in
+production, and readiness covers auth/session, SSO, AI providers, outbox,
+worker, and metrics without leaking secrets.
 
 ## Database Visibility
 

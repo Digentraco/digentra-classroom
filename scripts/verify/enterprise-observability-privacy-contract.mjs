@@ -27,6 +27,36 @@ const requiredTestTokens = [
   "expect(entry).not.toHaveProperty(\"userId\")"
 ];
 
+const requiredMetricsRouteTokens = [
+  "authorizeMetricsRequest",
+  "timingSafeEqual",
+  "WWW-Authenticate",
+  "runtimeConfig.metricsAccessToken",
+  "buildEnterpriseRuntimeReadinessChecks"
+];
+
+const requiredRuntimeReadinessTokens = [
+  "auth-session-authority",
+  "sso-jwt-authority",
+  "ai-provider-runtime",
+  "ai-outbox-runtime",
+  "ai-worker-runtime",
+  "metrics-access",
+  "accessTokenConfigured"
+];
+
+const requiredMetricsTestTokens = [
+  "blocks production metrics before database readiness when the token is missing",
+  "blocks production metrics with an invalid bearer token",
+  "Metrics access token is required."
+];
+
+const requiredRuntimeReadinessTestTokens = [
+  "requires production auth, SSO, AI, outbox, worker, and metrics dependencies",
+  "fails closed for missing production metrics, worker, and outbox dependencies",
+  "redacts secret values from readiness details"
+];
+
 function missingTokens(contents, tokens) {
   return tokens.filter((token) => !contents.includes(token));
 }
@@ -36,12 +66,16 @@ function presentForbiddenTokens(contents, tokens) {
 }
 
 function validateObservabilityPrivacySources({
+  apiSource,
   deploymentDocSource,
   httpMetricsSource,
   packageJson,
   productionReadinessSource,
+  runtimeReadinessSource,
+  runtimeReadinessTestSource,
   securityBaselineSource,
-  testSource
+  testSource,
+  metricsTestSource
 }) {
   const missingRuntimeTokens = missingTokens(httpMetricsSource, requiredHttpMetricsTokens);
   const forbiddenRuntimeTokens = presentForbiddenTokens(
@@ -49,6 +83,16 @@ function validateObservabilityPrivacySources({
     forbiddenHttpMetricsTokens
   );
   const missingTestTokens = missingTokens(testSource, requiredTestTokens);
+  const missingMetricsRouteTokens = missingTokens(apiSource, requiredMetricsRouteTokens);
+  const missingRuntimeReadinessTokens = missingTokens(
+    runtimeReadinessSource,
+    requiredRuntimeReadinessTokens
+  );
+  const missingMetricsTestTokens = missingTokens(metricsTestSource, requiredMetricsTestTokens);
+  const missingRuntimeReadinessTestTokens = missingTokens(
+    runtimeReadinessTestSource,
+    requiredRuntimeReadinessTestTokens
+  );
   const scriptCommand = packageJson?.scripts?.["verify:enterprise-observability-privacy"];
   const violations = [];
 
@@ -62,6 +106,18 @@ function validateObservabilityPrivacySources({
 
   if (missingTestTokens.length > 0) {
     violations.push("observability_privacy_unit_coverage_missing");
+  }
+
+  if (missingMetricsRouteTokens.length > 0) {
+    violations.push("metrics_access_guard_missing");
+  }
+
+  if (missingRuntimeReadinessTokens.length > 0) {
+    violations.push("runtime_readiness_dependency_coverage_missing");
+  }
+
+  if (missingMetricsTestTokens.length > 0 || missingRuntimeReadinessTestTokens.length > 0) {
+    violations.push("metrics_readiness_unit_coverage_missing");
   }
 
   if (scriptCommand !== "node scripts/verify/enterprise-observability-privacy-contract.mjs") {
@@ -79,7 +135,8 @@ function validateObservabilityPrivacySources({
   if (
     !securityBaselineSource.includes("Backend observability privacy") ||
     !securityBaselineSource.includes("verify:enterprise-observability-privacy") ||
-    !securityBaselineSource.includes("spoofable identity headers")
+    !securityBaselineSource.includes("spoofable identity headers") ||
+    !securityBaselineSource.includes("ENTERPRISE_METRICS_ACCESS_TOKEN")
   ) {
     violations.push("security_baseline_doc_missing");
   }
@@ -87,14 +144,20 @@ function validateObservabilityPrivacySources({
   if (
     !deploymentDocSource.includes("verify:enterprise-observability-privacy") ||
     !deploymentDocSource.includes("work/enterprise-observability-privacy-report.json") ||
-    !deploymentDocSource.includes("enterprise audit log")
+    !deploymentDocSource.includes("enterprise audit log") ||
+    !deploymentDocSource.includes("ENTERPRISE_METRICS_ACCESS_TOKEN") ||
+    !deploymentDocSource.includes("auth/session, SSO, AI providers, outbox, worker, and metrics")
   ) {
     violations.push("deployment_doc_missing");
   }
 
   return {
     forbiddenRuntimeTokens,
+    missingMetricsRouteTokens,
+    missingMetricsTestTokens,
     missingRuntimeTokens,
+    missingRuntimeReadinessTestTokens,
+    missingRuntimeReadinessTokens,
     missingTestTokens,
     scriptCommand,
     valid: violations.length === 0,
@@ -128,6 +191,20 @@ async function main() {
 
   const httpMetricsPath = path.join(rootDir, "server", "observability", "httpMetrics.ts");
   const testPath = path.join(rootDir, "server", "observability", "httpMetrics.test.ts");
+  const apiPath = path.join(rootDir, "server", "api", "generate-resource.ts");
+  const metricsTestPath = path.join(rootDir, "server", "api", "generate-resource.metrics.test.ts");
+  const runtimeReadinessPath = path.join(
+    rootDir,
+    "server",
+    "api",
+    "enterpriseRuntimeReadiness.ts"
+  );
+  const runtimeReadinessTestPath = path.join(
+    rootDir,
+    "server",
+    "api",
+    "enterpriseRuntimeReadiness.test.ts"
+  );
   const packagePath = path.join(rootDir, "package.json");
   const readinessPath = path.join(rootDir, "scripts", "verify", "enterprise-production-readiness.mjs");
   const baselinePath = path.join(rootDir, "docs", "enterprise-security-baseline.md");
@@ -136,6 +213,10 @@ async function main() {
   const [
     httpMetricsSource,
     testSource,
+    apiSource,
+    metricsTestSource,
+    runtimeReadinessSource,
+    runtimeReadinessTestSource,
     packageSource,
     productionReadinessSource,
     securityBaselineSource,
@@ -143,6 +224,10 @@ async function main() {
   ] = await Promise.all([
     readText(httpMetricsPath),
     readText(testPath),
+    readText(apiPath),
+    readText(metricsTestPath),
+    readText(runtimeReadinessPath),
+    readText(runtimeReadinessTestPath),
     readText(packagePath),
     readText(readinessPath),
     readText(baselinePath),
@@ -153,6 +238,20 @@ async function main() {
   const files = [
     ["http-metrics-source", "HTTP metrics middleware exists", httpMetricsSource, httpMetricsPath],
     ["http-metrics-test", "HTTP metrics privacy test exists", testSource, testPath],
+    ["api-source", "API source exists", apiSource, apiPath],
+    ["metrics-route-test", "Metrics route access test exists", metricsTestSource, metricsTestPath],
+    [
+      "runtime-readiness-source",
+      "Enterprise runtime readiness source exists",
+      runtimeReadinessSource,
+      runtimeReadinessPath
+    ],
+    [
+      "runtime-readiness-test",
+      "Enterprise runtime readiness test exists",
+      runtimeReadinessTestSource,
+      runtimeReadinessTestPath
+    ],
     ["package-json", "package.json exists", packageSource, packagePath],
     ["production-readiness-source", "Production readiness verifier exists", productionReadinessSource, readinessPath],
     ["security-baseline-doc", "Security baseline document exists", securityBaselineSource, baselinePath],
@@ -164,10 +263,14 @@ async function main() {
   }
 
   const validation = validateObservabilityPrivacySources({
+    apiSource: apiSource || "",
     deploymentDocSource: deploymentDocSource || "",
     httpMetricsSource: httpMetricsSource || "",
+    metricsTestSource: metricsTestSource || "",
     packageJson: packageSource ? JSON.parse(packageSource) : undefined,
     productionReadinessSource: productionReadinessSource || "",
+    runtimeReadinessSource: runtimeReadinessSource || "",
+    runtimeReadinessTestSource: runtimeReadinessTestSource || "",
     securityBaselineSource: securityBaselineSource || "",
     testSource: testSource || ""
   });
@@ -192,6 +295,30 @@ async function main() {
     "HTTP observability privacy unit coverage rejects tenantId/userId fields",
     !validation.violations.includes("observability_privacy_unit_coverage_missing"),
     { missingTestTokens: validation.missingTestTokens }
+  );
+  pushResult(
+    results,
+    "metrics-access-guard",
+    "Production metrics require a timing-safe bearer token before readiness work runs",
+    !validation.violations.includes("metrics_access_guard_missing"),
+    { missingMetricsRouteTokens: validation.missingMetricsRouteTokens }
+  );
+  pushResult(
+    results,
+    "readiness-dependency-coverage",
+    "Readiness covers auth/session, SSO, AI providers, outbox, worker, and metrics access",
+    !validation.violations.includes("runtime_readiness_dependency_coverage_missing"),
+    { missingRuntimeReadinessTokens: validation.missingRuntimeReadinessTokens }
+  );
+  pushResult(
+    results,
+    "metrics-readiness-unit-coverage",
+    "Metrics and enterprise runtime readiness unit tests prove fail-closed behavior and redaction",
+    !validation.violations.includes("metrics_readiness_unit_coverage_missing"),
+    {
+      missingMetricsTestTokens: validation.missingMetricsTestTokens,
+      missingRuntimeReadinessTestTokens: validation.missingRuntimeReadinessTestTokens
+    }
   );
   pushResult(
     results,

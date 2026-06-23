@@ -83,6 +83,12 @@ const baseChecks = [
     title: "Enterprise SAST SARIF generation and code scanning upload evidence"
   },
   {
+    command: ["run", "scan:security"],
+    name: "enterprise-security-scanner-cli",
+    required: true,
+    title: "Enterprise security scanner CLI gate for Semgrep, Gitleaks, and OSV"
+  },
+  {
     command: ["run", "verify:enterprise-signed-artifacts"],
     name: "enterprise-signed-artifacts",
     required: true,

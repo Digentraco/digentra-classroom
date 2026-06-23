@@ -18,6 +18,7 @@ function productionEnv(overrides: Record<string, string> = {}) {
     ENTERPRISE_AI_OUTBOX_WEBHOOK_SECRET: "outbox_secret_12345678901234567890",
     ENTERPRISE_AI_WORKER_ENABLED: "true",
     ENTERPRISE_AI_WORKER_TENANTS: "tenant_northview",
+    ENTERPRISE_METRICS_ACCESS_TOKEN: "metrics_token_12345678901234567890",
     ENTERPRISE_SESSION_TOKEN_AUDIENCE: "digentra-classroom-api",
     ENTERPRISE_SESSION_TOKEN_SECRET: "session_secret_12345678901234567890",
     ENTERPRISE_SSO_JWT_AUDIENCE: "digentra-classroom-api",
@@ -158,6 +159,24 @@ describe("runtime config", () => {
         ENTERPRISE_AI_WORKER_TENANTS: ""
       }))
     ).toThrow("ENTERPRISE_AI_WORKER_TENANTS is required in production.");
+  });
+
+  it("requires protected production metrics access", () => {
+    expect(() =>
+      loadRuntimeConfig(productionEnv({
+        ENTERPRISE_METRICS_ACCESS_TOKEN: ""
+      }))
+    ).toThrow("ENTERPRISE_METRICS_ACCESS_TOKEN is required in production.");
+
+    expect(() =>
+      loadRuntimeConfig(productionEnv({
+        ENTERPRISE_METRICS_ACCESS_TOKEN: "short"
+      }))
+    ).toThrow("ENTERPRISE_METRICS_ACCESS_TOKEN must be at least 32 characters");
+
+    expect(loadRuntimeConfig(productionEnv()).metricsAccessToken).toBe(
+      "metrics_token_12345678901234567890"
+    );
   });
 
   it("allows configured local preview origin and rejects unknown origins", async () => {
