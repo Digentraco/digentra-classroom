@@ -1,32 +1,42 @@
 import type { AiProviderKey } from "./types";
 import { redactEnterpriseKnownCredentialText } from "../../../src/features/enterprise/enterpriseSecretTextRedaction";
 
-export type AiProviderOperation = "cancel" | "result" | "status" | "submit";
+export type AiProviderOperation = "cancel" | "generate" | "repair" | "result" | "status" | "submit";
 
 interface AiProviderResilienceEnv {
   AI_PROVIDER_CIRCUIT_FAILURE_THRESHOLD?: string;
   AI_PROVIDER_CIRCUIT_OPEN_MS?: string;
   AI_PROVIDER_CIRCUIT_WINDOW_MS?: string;
+  AI_PROVIDER_BULKHEAD_MAX_CONCURRENT?: string;
+  AI_PROVIDER_RETRY_BACKOFF_MS?: string;
+  AI_PROVIDER_RETRY_MAX_ATTEMPTS?: string;
   AI_PROVIDER_TIMEOUT_MS?: string;
   [key: string]: string | undefined;
 }
 
 interface AiProviderCircuitState {
+  active: number;
   failures: number[];
   openedUntilMs?: number;
 }
 
 export interface AiProviderResiliencePolicy {
+  bulkheadMaxConcurrent: number;
   circuitFailureThreshold: number;
   circuitOpenMs: number;
   circuitWindowMs: number;
+  retryBackoffMs: number;
+  retryMaxAttempts: number;
   timeoutMs: number;
 }
 
 const defaultPolicy: AiProviderResiliencePolicy = {
+  bulkheadMaxConcurrent: 20,
   circuitFailureThreshold: 5,
   circuitOpenMs: 30_000,
   circuitWindowMs: 60_000,
+  retryBackoffMs: 250,
+  retryMaxAttempts: 2,
   timeoutMs: 60_000
 };
 
@@ -55,6 +65,19 @@ export class AiProviderCircuitOpenError extends Error {
   }
 }
 
+export class AiProviderBulkheadRejectedError extends Error {
+  constructor(
+    public readonly providerKey: AiProviderKey,
+    public readonly operation: AiProviderOperation,
+    public readonly maxConcurrent: number
+  ) {
+    super(
+      `AI provider ${providerKey} ${operation} bulkhead rejected request at ${maxConcurrent} concurrent operation(s).`
+    );
+    this.name = "AiProviderBulkheadRejectedError";
+  }
+}
+
 function parsePositiveInteger(
   env: AiProviderResilienceEnv,
   key: keyof AiProviderResilienceEnv,
@@ -75,6 +98,11 @@ export function aiProviderResiliencePolicy(
   env: AiProviderResilienceEnv = process.env
 ): AiProviderResiliencePolicy {
   return {
+    bulkheadMaxConcurrent: parsePositiveInteger(
+      env,
+      "AI_PROVIDER_BULKHEAD_MAX_CONCURRENT",
+      defaultPolicy.bulkheadMaxConcurrent
+    ),
     circuitFailureThreshold: parsePositiveInteger(
       env,
       "AI_PROVIDER_CIRCUIT_FAILURE_THRESHOLD",
@@ -90,6 +118,16 @@ export function aiProviderResiliencePolicy(
       "AI_PROVIDER_CIRCUIT_WINDOW_MS",
       defaultPolicy.circuitWindowMs
     ),
+    retryBackoffMs: parsePositiveInteger(
+      env,
+      "AI_PROVIDER_RETRY_BACKOFF_MS",
+      defaultPolicy.retryBackoffMs
+    ),
+    retryMaxAttempts: parsePositiveInteger(
+      env,
+      "AI_PROVIDER_RETRY_MAX_ATTEMPTS",
+      defaultPolicy.retryMaxAttempts
+    ),
     timeoutMs: parsePositiveInteger(env, "AI_PROVIDER_TIMEOUT_MS", defaultPolicy.timeoutMs)
   };
 }
@@ -100,7 +138,7 @@ function circuitKey(providerKey: AiProviderKey, operation: AiProviderOperation):
 
 function currentCircuitState(providerKey: AiProviderKey, operation: AiProviderOperation) {
   const key = circuitKey(providerKey, operation);
-  const state = circuitStates.get(key) ?? { failures: [] };
+  const state = circuitStates.get(key) ?? { active: 0, failures: [] };
   circuitStates.set(key, state);
   return state;
 }
@@ -153,21 +191,61 @@ function recordProviderFailure(input: {
   }
 }
 
-async function withTimeout<T>(input: {
+function acquireProviderSlot(input: {
   operation: AiProviderOperation;
-  promise: Promise<T>;
+  policy: AiProviderResiliencePolicy;
+  providerKey: AiProviderKey;
+  state: AiProviderCircuitState;
+}): () => void {
+  if (input.state.active >= input.policy.bulkheadMaxConcurrent) {
+    throw new AiProviderBulkheadRejectedError(
+      input.providerKey,
+      input.operation,
+      input.policy.bulkheadMaxConcurrent
+    );
+  }
+
+  input.state.active += 1;
+
+  return () => {
+    input.state.active = Math.max(0, input.state.active - 1);
+  };
+}
+
+function shouldRetryOperation(operation: AiProviderOperation): boolean {
+  return operation !== "submit";
+}
+
+function shouldRetryError(error: unknown): boolean {
+  return !(
+    error instanceof AiProviderBulkheadRejectedError ||
+    error instanceof AiProviderCircuitOpenError
+  );
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
+
+async function withTimeout<T>(input: {
+  execute: (signal: AbortSignal) => Promise<T>;
+  operation: AiProviderOperation;
   providerKey: AiProviderKey;
   timeoutMs: number;
 }): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
+  const abortController = new AbortController();
   const timeout = new Promise<never>((_resolve, reject) => {
     timer = setTimeout(() => {
+      abortController.abort();
       reject(new AiProviderTimeoutError(input.providerKey, input.operation, input.timeoutMs));
     }, input.timeoutMs);
   });
 
   try {
-    return await Promise.race([input.promise, timeout]);
+    return await Promise.race([input.execute(abortController.signal), timeout]);
   } finally {
     if (timer) {
       clearTimeout(timer);
@@ -176,7 +254,7 @@ async function withTimeout<T>(input: {
 }
 
 export async function withAiProviderResilience<T>(input: {
-  execute: () => Promise<T>;
+  execute: (signal: AbortSignal) => Promise<T>;
   operation: AiProviderOperation;
   policy?: AiProviderResiliencePolicy;
   providerKey: AiProviderKey;
@@ -192,17 +270,41 @@ export async function withAiProviderResilience<T>(input: {
     state
   });
 
+  const releaseSlot = acquireProviderSlot({
+    operation: input.operation,
+    policy,
+    providerKey: input.providerKey,
+    state
+  });
+
   try {
-    const result = await withTimeout({
-      operation: input.operation,
-      promise: input.execute(),
-      providerKey: input.providerKey,
-      timeoutMs: policy.timeoutMs
-    });
-    recordProviderSuccess(state);
-    return result;
+    let lastError: unknown;
+    const maxAttempts = shouldRetryOperation(input.operation) ? policy.retryMaxAttempts : 1;
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      try {
+        const result = await withTimeout({
+          execute: input.execute,
+          operation: input.operation,
+          providerKey: input.providerKey,
+          timeoutMs: policy.timeoutMs
+        });
+        recordProviderSuccess(state);
+        return result;
+      } catch (error) {
+        lastError = error;
+
+        if (attempt >= maxAttempts || !shouldRetryError(error)) {
+          break;
+        }
+
+        await delay(policy.retryBackoffMs * attempt);
+      }
+    }
+
+    throw lastError;
   } catch (error) {
-    if (!(error instanceof AiProviderCircuitOpenError)) {
+    if (!(error instanceof AiProviderBulkheadRejectedError)) {
       recordProviderFailure({
         nowMs: Date.now(),
         policy,
@@ -211,7 +313,13 @@ export async function withAiProviderResilience<T>(input: {
     }
 
     throw error;
+  } finally {
+    releaseSlot();
   }
+}
+
+export function resetAiProviderCircuitBreakers(): void {
+  circuitStates.clear();
 }
 
 function shouldRedactKey(key: string): boolean {
@@ -278,8 +386,4 @@ export function redactAiProviderErrorMessage(message: string): string {
   const trimmed = redactString(message).trim();
 
   return trimmed || "AI provider request failed.";
-}
-
-export function resetAiProviderCircuitBreakers(): void {
-  circuitStates.clear();
 }

@@ -26,6 +26,9 @@ const sourceContracts = [
           "AI_PROVIDER_CIRCUIT_FAILURE_THRESHOLD",
           "AI_PROVIDER_CIRCUIT_WINDOW_MS",
           "AI_PROVIDER_CIRCUIT_OPEN_MS",
+          "AI_PROVIDER_RETRY_MAX_ATTEMPTS",
+          "AI_PROVIDER_RETRY_BACKOFF_MS",
+          "AI_PROVIDER_BULKHEAD_MAX_CONCURRENT",
           "aiProviderResiliencePolicy"
         ]
       },
@@ -34,9 +37,12 @@ const sourceContracts = [
         tokens: [
           "AiProviderTimeoutError",
           "AiProviderCircuitOpenError",
+          "AiProviderBulkheadRejectedError",
           "withAiProviderResilience",
           "recordProviderFailure",
-          "assertCircuitClosed"
+          "assertCircuitClosed",
+          "acquireProviderSlot",
+          "shouldRetryOperation"
         ]
       },
       {
@@ -49,6 +55,23 @@ const sourceContracts = [
           "sk-(?:proj-)?",
           "base64",
           "b64"
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/ai/callModel.ts",
+    title: "Direct classroom resource generation uses shared provider resilience",
+    checks: [
+      {
+        name: "call-model-shared-provider-resilience",
+        tokens: [
+          "withAiProviderResilience",
+          "operation: \"generate\"",
+          "operation: \"repair\"",
+          "providerKey: \"google\"",
+          "providerKey: \"openai\"",
+          "signal"
         ]
       }
     ]
@@ -188,6 +211,9 @@ const sourceContracts = [
         name: "provider-resilience-unit-tests",
         tokens: [
           "times out provider operations with a safe operational error",
+          "retries safe provider operations before recording a failure",
+          "does not retry non-idempotent submit operations",
+          "rejects excess concurrent provider operations at the bulkhead",
           "opens the provider circuit after repeated failures in the policy window",
           "redacts prompts, content, tokens, secrets, and raw provider data recursively",
           "b64_json: \"[redacted]\"",
@@ -239,6 +265,8 @@ const sourceContracts = [
         tokens: [
           "uses Gemini 3.5 Flash as the default text generation provider",
           "repairs invalid JSON through the configured Gemini text model",
+          "retries direct Gemini generation through the shared provider resilience policy",
+          "aborts direct Gemini generation when the provider timeout is exceeded",
           "gemini-3.5-flash"
         ]
       }
@@ -306,6 +334,9 @@ const sourceContracts = [
           "AI_PROVIDER_CIRCUIT_FAILURE_THRESHOLD",
           "AI_PROVIDER_CIRCUIT_WINDOW_MS",
           "AI_PROVIDER_CIRCUIT_OPEN_MS",
+          "AI_PROVIDER_RETRY_MAX_ATTEMPTS",
+          "AI_PROVIDER_RETRY_BACKOFF_MS",
+          "AI_PROVIDER_BULKHEAD_MAX_CONCURRENT",
           "ai-provider-resilience-policy"
         ]
       }
@@ -321,6 +352,8 @@ const sourceContracts = [
           "Backend provider resilience",
           "AI_PROVIDER_TIMEOUT_MS",
           "provider timeout",
+          "safe retry",
+          "bulkhead",
           "circuit-breaker",
           "response redaction"
         ]
@@ -336,6 +369,8 @@ const sourceContracts = [
         tokens: [
           "AI_PROVIDER_TIMEOUT_MS",
           "AI_PROVIDER_CIRCUIT_FAILURE_THRESHOLD",
+          "AI_PROVIDER_RETRY_MAX_ATTEMPTS",
+          "AI_PROVIDER_BULKHEAD_MAX_CONCURRENT",
           "verify:enterprise-ai-provider-resilience",
           "AI provider routing is modality-specific",
           "governed default for video, audio, model3d, multimodal, and",

@@ -3,6 +3,7 @@ import {
   callGoogleGenerateContent,
   extractGoogleOutputText
 } from "./providers/googleProvider";
+import { withAiProviderResilience } from "./providers/providerResilience";
 
 const generatedResourceJsonSchema = {
   type: "object",
@@ -123,16 +124,23 @@ function geminiTextModel(): string {
 
 async function callGeminiText(input: {
   credentials?: string | (() => string | undefined);
+  operation: "generate" | "repair";
   prompt: string;
   systemPrompt: string;
 }): Promise<string> {
   return extractGoogleOutputText(
-    await callGoogleGenerateContent({
-      credentials: input.credentials,
-      modelId: geminiTextModel(),
-      prompt: input.prompt,
-      responseMimeType: "application/json",
-      systemPrompt: input.systemPrompt
+    await withAiProviderResilience({
+      execute: (signal) =>
+        callGoogleGenerateContent({
+          credentials: input.credentials,
+          modelId: geminiTextModel(),
+          prompt: input.prompt,
+          responseMimeType: "application/json",
+          signal,
+          systemPrompt: input.systemPrompt
+        }),
+      operation: input.operation,
+      providerKey: "google"
     })
   );
 }
@@ -141,6 +149,7 @@ export async function callModel(prompt: string, options: ModelCallOptions = {}):
   if (configuredTextProvider(options) === "google") {
     return callGeminiText({
       credentials: options.credentials,
+      operation: "generate",
       prompt,
       systemPrompt:
         "You create age-appropriate educational materials. Return only valid JSON."
@@ -150,29 +159,34 @@ export async function callModel(prompt: string, options: ModelCallOptions = {}):
   const client = getClient(options.credentials);
   const model = process.env.OPENAI_MODEL || "gpt-5.4";
 
-  const response = await client.responses.create({
-    model,
-    input: [
-      {
-        role: "system",
-        content:
-          "You create age-appropriate educational materials. Return only valid JSON."
-      },
-      {
-        role: "user",
-        content: prompt
-      }
-    ],
-    text: {
-      format: {
-        type: "json_schema",
-        name: "generated_classroom_resource",
-        description: "A printable classroom resource generated from teacher inputs.",
-        strict: true,
-        schema: generatedResourceJsonSchema
-      }
-    }
-  } as any);
+  const response = await withAiProviderResilience({
+    execute: (signal) =>
+      client.responses.create({
+        model,
+        input: [
+          {
+            role: "system",
+            content:
+              "You create age-appropriate educational materials. Return only valid JSON."
+          },
+          {
+            role: "user",
+            content: prompt
+          }
+        ],
+        text: {
+          format: {
+            type: "json_schema",
+            name: "generated_classroom_resource",
+            description: "A printable classroom resource generated from teacher inputs.",
+            strict: true,
+            schema: generatedResourceJsonSchema
+          }
+        }
+      } as any, { signal } as any),
+    operation: "generate",
+    providerKey: "openai"
+  });
 
   const output = response.output_text;
   if (!output) {
@@ -189,6 +203,7 @@ export async function repairJsonWithModel(
   if (configuredTextProvider(options) === "google") {
     return callGeminiText({
       credentials: options.credentials,
+      operation: "repair",
       prompt: raw,
       systemPrompt:
         "Repair invalid JSON. Return only valid JSON matching the requested classroom resource shape."
@@ -198,25 +213,30 @@ export async function repairJsonWithModel(
   const client = getClient(options.credentials);
   const model = process.env.OPENAI_MODEL || "gpt-5.4";
 
-  const response = await client.responses.create({
-    model,
-    input: [
-      {
-        role: "system",
-        content:
-          "Repair invalid JSON. Return only valid JSON matching the requested classroom resource shape."
-      },
-      {
-        role: "user",
-        content: raw
-      }
-    ],
-    text: {
-      format: {
-        type: "json_object"
-      }
-    }
-  } as any);
+  const response = await withAiProviderResilience({
+    execute: (signal) =>
+      client.responses.create({
+        model,
+        input: [
+          {
+            role: "system",
+            content:
+              "Repair invalid JSON. Return only valid JSON matching the requested classroom resource shape."
+          },
+          {
+            role: "user",
+            content: raw
+          }
+        ],
+        text: {
+          format: {
+            type: "json_object"
+          }
+        }
+      } as any, { signal } as any),
+    operation: "repair",
+    providerKey: "openai"
+  });
 
   if (!response.output_text) {
     throw new Error("JSON repair returned an empty response.");

@@ -35,12 +35,18 @@ interface OpenAiImageResponse {
 
 interface OpenAiResponsesClient {
   images?: {
-    generate(body: Record<string, unknown>): Promise<OpenAiImageResponse>;
+    generate(
+      body: Record<string, unknown>,
+      options?: { signal?: AbortSignal }
+    ): Promise<OpenAiImageResponse>;
   };
   responses: {
-    cancel(responseId: string): Promise<OpenAiResponse>;
-    create(body: Record<string, unknown>): Promise<OpenAiResponse>;
-    retrieve(responseId: string): Promise<OpenAiResponse>;
+    cancel(responseId: string, options?: { signal?: AbortSignal }): Promise<OpenAiResponse>;
+    create(
+      body: Record<string, unknown>,
+      options?: { signal?: AbortSignal }
+    ): Promise<OpenAiResponse>;
+    retrieve(responseId: string, options?: { signal?: AbortSignal }): Promise<OpenAiResponse>;
   };
 }
 
@@ -235,7 +241,7 @@ export function createOpenAiProviderAdapter(options: {
         }
 
         const response = await withAiProviderResilience({
-          execute: () => client.images!.generate(imageGenerationBody(request)),
+          execute: (signal) => client.images!.generate(imageGenerationBody(request), { signal }),
           operation: "submit",
           providerKey: "openai"
         });
@@ -251,7 +257,7 @@ export function createOpenAiProviderAdapter(options: {
       }
 
       const response = await withAiProviderResilience({
-        execute: () =>
+        execute: (signal) =>
           getClient(request.credentials).responses.create({
             input: [
               {
@@ -266,7 +272,7 @@ export function createOpenAiProviderAdapter(options: {
             ],
             metadata: normalizeMetadata(request.metadata),
             model: request.modelId
-          }),
+          }, { signal }),
         operation: "submit",
         providerKey: "openai"
       });
@@ -288,7 +294,7 @@ export function createOpenAiProviderAdapter(options: {
     },
     async status(_modelId: string, externalRequestId: string): Promise<AiProviderStatus> {
       const response = await withAiProviderResilience({
-        execute: () => getClient().responses.retrieve(externalRequestId),
+        execute: (signal) => getClient().responses.retrieve(externalRequestId, { signal }),
         operation: "status",
         providerKey: "openai"
       });
@@ -303,7 +309,7 @@ export function createOpenAiProviderAdapter(options: {
     },
     async result(_modelId: string, externalRequestId: string): Promise<AiProviderResult> {
       const response = await withAiProviderResilience({
-        execute: () => getClient().responses.retrieve(externalRequestId),
+        execute: (signal) => getClient().responses.retrieve(externalRequestId, { signal }),
         operation: "result",
         providerKey: "openai"
       });
@@ -317,7 +323,7 @@ export function createOpenAiProviderAdapter(options: {
     },
     async cancel(_modelId: string, externalRequestId: string): Promise<void> {
       await withAiProviderResilience({
-        execute: () => getClient().responses.cancel(externalRequestId),
+        execute: (signal) => getClient().responses.cancel(externalRequestId, { signal }),
         operation: "cancel",
         providerKey: "openai"
       });

@@ -274,8 +274,11 @@ policy exception rows are rejected before promotion.
   active test tenants behind.
 - Google Gemini, OpenAI, and fal.ai adapters must use the provider resilience
   policy: `AI_PROVIDER_TIMEOUT_MS`,
-  `AI_PROVIDER_CIRCUIT_FAILURE_THRESHOLD`, `AI_PROVIDER_CIRCUIT_WINDOW_MS`, and
-  `AI_PROVIDER_CIRCUIT_OPEN_MS`.
+  `AI_PROVIDER_CIRCUIT_FAILURE_THRESHOLD`, `AI_PROVIDER_CIRCUIT_WINDOW_MS`,
+  `AI_PROVIDER_CIRCUIT_OPEN_MS`, `AI_PROVIDER_RETRY_MAX_ATTEMPTS`,
+  `AI_PROVIDER_RETRY_BACKOFF_MS`, and
+  `AI_PROVIDER_BULKHEAD_MAX_CONCURRENT`. Direct classroom resource generation
+  must use the same abortable provider wrapper as queued provider adapters.
   Provider raw responses and repository failure messages are redacted before
   they are persisted in AI job metadata.
 - AI provider routing is modality-specific: Google Gemini 3.5 Flash is the
@@ -342,8 +345,11 @@ Production deployments must satisfy `.env.production.example`:
 - `AI_DEFAULT_MODEL3D_PROVIDER=fal`
 - `AI_DEFAULT_MULTIMODAL_PROVIDER=fal`
 - `AI_PROVIDER_TIMEOUT_MS`, `AI_PROVIDER_CIRCUIT_FAILURE_THRESHOLD`,
-  `AI_PROVIDER_CIRCUIT_WINDOW_MS`, and `AI_PROVIDER_CIRCUIT_OPEN_MS` are
-  positive integers tuned for the production provider SLA
+  `AI_PROVIDER_CIRCUIT_WINDOW_MS`, `AI_PROVIDER_CIRCUIT_OPEN_MS`,
+  `AI_PROVIDER_RETRY_MAX_ATTEMPTS`, `AI_PROVIDER_RETRY_BACKOFF_MS`, and
+  `AI_PROVIDER_BULKHEAD_MAX_CONCURRENT` are positive integers tuned for the
+  production provider SLA; retries must stay on safe operations and bulkheads
+  must prevent provider incidents from consuming every API worker
 - `AI_PROVIDER_FAILOVER_ENABLED=true`
 - `AI_PROVIDER_FAILOVER_MAX_ATTEMPTS` is a positive integer and should stay low
   enough to avoid cascading provider spend during incidents

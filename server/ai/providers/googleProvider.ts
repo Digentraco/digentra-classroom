@@ -23,6 +23,7 @@ type GoogleFetch = (
     body: string;
     headers: Record<string, string>;
     method: "POST";
+    signal?: AbortSignal;
   }
 ) => Promise<{
   json(): Promise<unknown>;
@@ -58,6 +59,7 @@ export interface GoogleGenerateContentOptions {
   modelId: string;
   prompt: string;
   responseMimeType?: "application/json" | "text/plain";
+  signal?: AbortSignal;
   systemPrompt?: string;
 }
 
@@ -180,7 +182,8 @@ export async function callGoogleGenerateContent(
     headers: {
       "Content-Type": "application/json"
     },
-    method: "POST"
+    method: "POST",
+    signal: options.signal
   });
 
   return readGoogleResponse(response);
@@ -262,13 +265,14 @@ export function createGoogleProviderAdapter(options: {
     supportedModalities: ["text", "multimodal"],
     async submit(request: AiProviderRequest): Promise<AiProviderSubmission> {
       const response = await withAiProviderResilience({
-        execute: () =>
+        execute: (signal) =>
           callGoogleGenerateContent({
             credentials: request.credentials ?? options.credentials,
             fetch: options.fetch,
             modelId: request.modelId,
             prompt: buildPrompt(request),
-            responseMimeType: responseMimeTypeFromMetadata(request.metadata)
+            responseMimeType: responseMimeTypeFromMetadata(request.metadata),
+            signal
           }),
         operation: "submit",
         providerKey: "google"

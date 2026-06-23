@@ -79,9 +79,12 @@ const requiredDocumentedKeys = [
   "AI_PROVIDER_CIRCUIT_FAILURE_THRESHOLD",
   "AI_PROVIDER_CIRCUIT_OPEN_MS",
   "AI_PROVIDER_CIRCUIT_WINDOW_MS",
+  "AI_PROVIDER_BULKHEAD_MAX_CONCURRENT",
   "AI_PROVIDER_FAILOVER_ENABLED",
   "AI_PROVIDER_FAILOVER_MAX_ATTEMPTS",
   "AI_PROVIDER_ORDER",
+  "AI_PROVIDER_RETRY_BACKOFF_MS",
+  "AI_PROVIDER_RETRY_MAX_ATTEMPTS",
   "AI_PROVIDER_TIMEOUT_MS",
   "LAUNCH_SLA_MONITOR_TIMEOUT_MS",
   "ALLOW_DEMO_GENERATION",
@@ -198,9 +201,12 @@ const productionRequiredKeys = [
   "AI_PROVIDER_CIRCUIT_FAILURE_THRESHOLD",
   "AI_PROVIDER_CIRCUIT_OPEN_MS",
   "AI_PROVIDER_CIRCUIT_WINDOW_MS",
+  "AI_PROVIDER_BULKHEAD_MAX_CONCURRENT",
   "AI_PROVIDER_FAILOVER_ENABLED",
   "AI_PROVIDER_FAILOVER_MAX_ATTEMPTS",
   "AI_PROVIDER_ORDER",
+  "AI_PROVIDER_RETRY_BACKOFF_MS",
+  "AI_PROVIDER_RETRY_MAX_ATTEMPTS",
   "AI_PROVIDER_TIMEOUT_MS",
   "LAUNCH_SLA_MONITOR_TIMEOUT_MS",
   "APP_ENV",
@@ -1416,7 +1422,10 @@ function validateProductionPolicy(results, env, options) {
     "AI_PROVIDER_TIMEOUT_MS",
     "AI_PROVIDER_CIRCUIT_FAILURE_THRESHOLD",
     "AI_PROVIDER_CIRCUIT_WINDOW_MS",
-    "AI_PROVIDER_CIRCUIT_OPEN_MS"
+    "AI_PROVIDER_CIRCUIT_OPEN_MS",
+    "AI_PROVIDER_RETRY_MAX_ATTEMPTS",
+    "AI_PROVIDER_RETRY_BACKOFF_MS",
+    "AI_PROVIDER_BULKHEAD_MAX_CONCURRENT"
   ];
   const invalidAiProviderResilienceKeys = aiProviderResilienceKeys.filter(
     (key) => !isPositiveInteger(env[key] ?? "")
@@ -1425,7 +1434,7 @@ function validateProductionPolicy(results, env, options) {
   pushResult(
     results,
     `${options.sourceName}-ai-provider-resilience-policy`,
-    `${options.sourceName} sets positive timeout and circuit-breaker policy for AI providers`,
+    `${options.sourceName} sets positive timeout, retry, circuit-breaker, and bulkhead policy for AI providers`,
     invalidAiProviderResilienceKeys.length === 0,
     {
       invalidAiProviderResilienceKeys,

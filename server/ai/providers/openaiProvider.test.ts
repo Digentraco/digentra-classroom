@@ -116,6 +116,9 @@ describe("OpenAI provider adapter", () => {
         n: 1,
         prompt: "Create an accessible classroom illustration.",
         size: "1024x1024"
+      }),
+      expect.objectContaining({
+        signal: expect.any(AbortSignal)
       })
     );
     expect(client.responses.create).not.toHaveBeenCalled();
@@ -182,6 +185,9 @@ describe("OpenAI provider adapter", () => {
           workflow: "resource.generate"
         },
         model: "gpt-5.4"
+      }),
+      expect.objectContaining({
+        signal: expect.any(AbortSignal)
       })
     );
   });
