@@ -294,7 +294,8 @@ context compaction.
 | M198 | Closed | Async AI jobs had no deployable production worker process | Added `server/ai/enterpriseAiWorker.ts` plus `start:ai-worker`, `ai:worker:once`, and `verify:enterprise-ai-worker`. The worker fail-closes in production unless `ENTERPRISE_AI_WORKER_ENABLED=true` and `ENTERPRISE_AI_WORKER_TENANTS` is non-empty, claims stale queued/running provider jobs with PostgreSQL `FOR UPDATE SKIP LOCKED`, polls provider status/results, completes or fails jobs through the repository boundary, dispatches signed AI outbox batches per tenant, and drains on SIGTERM/SIGINT. `build:api` now emits `dist/server/ai/enterpriseAiWorker.js`, DigitalOcean deploys a separate `ai-worker` component from the immutable image digest with secret-manager credentials, and production readiness/database completion run the worker verifier before release approval. |
 | M199 | Closed | Production metrics and readiness could expose operational surfaces without a dedicated access guard or deep dependency proof | `14b67d9` adds `ENTERPRISE_METRICS_ACCESS_TOKEN` as a production secret, protects `/metrics` with timing-safe bearer/token-header comparison before database readiness work, and expands `/ready` with secret-free auth/session, SSO/JWKS, AI provider, outbox, worker, metrics, enterprise state, and database checks. The same slice installs and wires Semgrep, Gitleaks, and OSV Scanner through `npm run scan:security`, CI scanner installation, redacted scanner artifacts, production readiness, SecOps provenance, and security baseline gates. |
 | M200 | Closed | Production observability sign-off could still depend on process-local metrics without export, dashboard, alert, SLO, or on-call evidence | `6c09bea` adds `verify:enterprise-observability-evidence` and `verify:enterprise-observability-evidence:env`, a `digentra-enterprise-observability-evidence-v1` manifest validator, artifact SHA-256 verification, production/cutover/mobile-release env gating, protected-release requirements, production-config env keys, database-completion behavior coverage, and docs for OTEL/Prometheus/vendor export, dashboard, alert rule, SLO, and on-call runbook evidence without raw logs, traces, metric payloads, headers, or provider exports. |
-| M201 | Closed | Runtime E2E sign-off could prove surfaces without observed API, SSO, AI, DB mutation, outbox, or mobile handoff flows | `pending` extends `digentra-enterprise-runtime-e2e-evidence-v1` with required `observedFlows` for API readiness, SSO session exchange, signed-session route auth, tenant switching, AI generation policy jobs, AI provider failover, PostgreSQL mutation writes, PostgreSQL read-model refresh, outbox/webhook dispatch, and mobile SSO handoff. Each flow must pass, be fresh, include allowed authorities, prove real-runtime-request/signed-session-or-IdP/tenant-isolation/no-demo-fallback/secret-redaction/artifact-digest assertions, carry positive bounded observation counts, and reference digest-checked `work/` artifacts without raw responses or headers. |
+| M201 | Closed | Runtime E2E sign-off could prove surfaces without observed API, SSO, AI, DB mutation, outbox, or mobile handoff flows | `d8b1919` extends `digentra-enterprise-runtime-e2e-evidence-v1` with required `observedFlows` for API readiness, SSO session exchange, signed-session route auth, tenant switching, AI generation policy jobs, AI provider failover, PostgreSQL mutation writes, PostgreSQL read-model refresh, outbox/webhook dispatch, and mobile SSO handoff. Each flow must pass, be fresh, include allowed authorities, prove real-runtime-request/signed-session-or-IdP/tenant-isolation/no-demo-fallback/secret-redaction/artifact-digest assertions, carry positive bounded observation counts, and reference digest-checked `work/` artifacts without raw responses or headers. |
+| M202 | Closed | Security scanner CLI installation could fail on macOS managed Python or keep historical fixture false positives blocking local gates | `8d7f937` makes `scripts/ci/install-security-scanners.sh` idempotent and pin-aware, reusing Semgrep 1.167.0, Gitleaks 8.30.1, and OSV Scanner 2.4.0 when already installed and falling back to an isolated Semgrep virtualenv instead of violating Homebrew/Python PEP 668. Test/runtime fixture values were changed to generated non-secret strings, observability alert names no longer look like generic API keys, and the scanner contract allows only three exact historical fixture fingerprints so `npm run scan:security` can keep full git-history Gitleaks coverage without broad file allowlists. |
 
 ## Work Log
 
@@ -311,6 +312,15 @@ context compaction.
   observability and runtime E2E current-env evidence gates with real providers
   and runtime traffic under P1-15/P1-19.
 
+- 2026-06-23: Hardened the local/CI security scanner CLI installation path.
+  `8d7f937` keeps Semgrep/Gitleaks/OSV Scanner pinned while avoiding PEP 668
+  failures on macOS managed Python, removes current-tree secret-like fixture
+  literals, and scopes Gitleaks historical allowances to exact fixture
+  fingerprints only. Verification: `npm run scan:security` passed with Semgrep,
+  Gitleaks, and OSV Scanner all `ok=true`, 0 blocked findings, and 0 OSV
+  vulnerabilities; focused runtime/readiness tests passed 12/12, and
+  typecheck/lint/audit/security-baseline/SecOps provenance/diff-check passed.
+
 - 2026-06-23: Closed the code-level P1-15 production observability evidence
   gate. `6c09bea` adds static/current-env `verify:enterprise-observability-evidence`
   gates, production config env requirements, protected release enforcement,
@@ -321,7 +331,7 @@ context compaction.
   workspace and routed alert evidence.
 
 - 2026-06-23: Closed the code-level P1-19 observed runtime-flow evidence gate.
-  `pending` requires runtime E2E manifests to include observed API readiness,
+  `d8b1919` requires runtime E2E manifests to include observed API readiness,
   SSO exchange, signed-session route auth, tenant switching, AI generation,
   AI failover, PostgreSQL mutation, PostgreSQL read-model refresh,
   outbox/webhook dispatch, and mobile SSO handoff flows with bounded positive
