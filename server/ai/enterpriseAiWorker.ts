@@ -10,6 +10,7 @@ import {
   type DispatchEnterpriseAiOutboxBatchResult
 } from "./aiOutboxDispatcher";
 import {
+  assertConfiguredAiOutboxWebhookDelivery,
   dispatchAiOutboxEventToWebhook,
   hasConfiguredAiOutboxWebhookDestination
 } from "./aiOutboxHttpDelivery";
@@ -60,6 +61,7 @@ export interface EnterpriseAiWorkerDependencies {
   completeJob: typeof completeAiGenerationJob;
   dispatchOutbox: typeof dispatchEnterpriseAiOutboxBatch;
   failJob: typeof markAiGenerationJobFailed;
+  assertOutboxDeliveryReady: typeof assertConfiguredAiOutboxWebhookDelivery;
   hasOutboxDestination: typeof hasConfiguredAiOutboxWebhookDestination;
   logger: Pick<typeof console, "error" | "log">;
   registry: AiProviderRegistry;
@@ -169,6 +171,7 @@ export function createEnterpriseAiWorkerDependencies(
     completeJob: completeAiGenerationJob,
     dispatchOutbox: dispatchEnterpriseAiOutboxBatch,
     failJob: markAiGenerationJobFailed,
+    assertOutboxDeliveryReady: assertConfiguredAiOutboxWebhookDelivery,
     hasOutboxDestination: hasConfiguredAiOutboxWebhookDestination,
     logger: console,
     registry: createAiProviderRegistry(),
@@ -278,6 +281,7 @@ export async function runEnterpriseAiWorkerIteration(
       result.outbox.skippedTenants.push(tenantExternalKey);
       continue;
     }
+    dependencies.assertOutboxDeliveryReady();
 
     const outboxResult: DispatchEnterpriseAiOutboxBatchResult = await dependencies.dispatchOutbox({
       dispatchEvent: dispatchAiOutboxEventToWebhook,

@@ -598,6 +598,12 @@ Production deployments must satisfy `.env.production.example`:
   integration URL validator, AI job webhook submission, AI outbox webhook
   delivery, safe route error behavior, production env contract, and this
   deployment runbook.
+- `npm run verify:enterprise-outbox-webhook-signing` checks Enterprise AI outbox webhook signing before release. The verifier runs focused delivery,
+  API route, and worker behavior tests proving a configured destination without
+  `ENTERPRISE_AI_OUTBOX_WEBHOOK_SECRET` fails closed before outbound `fetch`,
+  before manual dispatch claims outbox rows, and before the worker starts batch
+  dispatch. Production receiver rotation and retry evidence must be attached to
+  runtime E2E evidence before outbox dispatch is launch-ready.
 - `npm run verify:enterprise-ai-provider-resilience` checks Google Gemini,
   OpenAI, and fal.ai timeout behavior, circuit-breaker policy, raw provider
   response redaction, fal.ai webhook persistence redaction, repository raw

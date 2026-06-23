@@ -59,6 +59,7 @@
     "verify:enterprise-object-auth": "node scripts/verify/enterprise-object-authorization-contract.mjs",
     "verify:enterprise-webhook-replay": "node scripts/verify/enterprise-webhook-replay-contract.mjs",
     "verify:enterprise-integration-allowlist": "node scripts/verify/enterprise-integration-allowlist-contract.mjs",
+    "verify:enterprise-outbox-webhook-signing": "node scripts/verify/enterprise-outbox-webhook-signing-contract.mjs",
     "verify:enterprise-distributed-rate-limit": "node scripts/verify/enterprise-distributed-rate-limit-contract.mjs",
     "verify:enterprise-ai-provider-resilience": "node scripts/verify/enterprise-ai-provider-resilience-contract.mjs",
     "verify:enterprise-ai-worker": "node scripts/verify/enterprise-ai-worker-contract.mjs",

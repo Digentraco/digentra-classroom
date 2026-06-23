@@ -332,7 +332,7 @@ export const ENTERPRISE_API_ENDPOINTS = [
     "tag": "Identity and Access"
   },
   {
-    "clientReferenceCount": 1,
+    "clientReferenceCount": 2,
     "method": "POST",
     "operationId": "postApiEnterpriseAuthSsoSession",
     "path": "/api/enterprise/auth/sso-session",

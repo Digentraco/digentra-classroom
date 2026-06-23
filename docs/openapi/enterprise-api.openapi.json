@@ -735,7 +735,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseAiRoutes.ts",
-          "line": 447
+          "line": 448
         }
       }
     },
@@ -802,7 +802,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseAiRoutes.ts",
-          "line": 487
+          "line": 488
         }
       }
     },
@@ -869,7 +869,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseAiRoutes.ts",
-          "line": 633
+          "line": 634
         }
       },
       "post": {
@@ -944,7 +944,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseAiRoutes.ts",
-          "line": 842
+          "line": 844
         }
       }
     },
@@ -1020,7 +1020,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseAiRoutes.ts",
-          "line": 652
+          "line": 653
         }
       }
     },
@@ -1087,7 +1087,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseAiRoutes.ts",
-          "line": 666
+          "line": 667
         }
       }
     },
@@ -1163,7 +1163,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseAiRoutes.ts",
-          "line": 746
+          "line": 747
         }
       }
     },
@@ -1239,7 +1239,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseAiRoutes.ts",
-          "line": 685
+          "line": 686
         }
       }
     },
@@ -1325,7 +1325,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseAiRoutes.ts",
-          "line": 720
+          "line": 721
         }
       }
     },
@@ -1392,7 +1392,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseAiRoutes.ts",
-          "line": 563
+          "line": 564
         }
       },
       "put": {
@@ -1467,7 +1467,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseAiRoutes.ts",
-          "line": 583
+          "line": 584
         }
       }
     },
@@ -1553,7 +1553,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseAiRoutes.ts",
-          "line": 607
+          "line": 608
         }
       }
     },
@@ -1620,7 +1620,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseAiRoutes.ts",
-          "line": 504
+          "line": 505
         }
       }
     },
@@ -1687,7 +1687,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseAiRoutes.ts",
-          "line": 772
+          "line": 773
         }
       }
     },
@@ -1773,7 +1773,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseAiRoutes.ts",
-          "line": 825
+          "line": 827
         }
       }
     },
@@ -1850,7 +1850,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseAiRoutes.ts",
-          "line": 793
+          "line": 794
         }
       }
     },
@@ -1917,7 +1917,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseAiRoutes.ts",
-          "line": 542
+          "line": 543
         }
       }
     },
@@ -1984,7 +1984,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseAiRoutes.ts",
-          "line": 403
+          "line": 404
         }
       },
       "put": {
@@ -2059,7 +2059,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseAiRoutes.ts",
-          "line": 421
+          "line": 422
         }
       }
     },
@@ -2126,7 +2126,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/enterpriseAiRoutes.ts",
-          "line": 463
+          "line": 464
         }
       }
     },
@@ -2203,7 +2203,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 0,
           "file": "server/api/enterpriseAiRoutes.ts",
-          "line": 907,
+          "line": 909,
           "serverOnlyReason": "fal.ai provider callback endpoint consumed by external webhook delivery."
         }
       }
@@ -3218,7 +3218,7 @@
           "required": false
         },
         "x-digentra-source": {
-          "clientReferenceCount": 1,
+          "clientReferenceCount": 2,
           "file": "server/api/enterpriseIdentityAccessRoutes.ts",
           "line": 358
         }
@@ -10632,7 +10632,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 1,
           "file": "server/api/resourceGenerationRoutes.ts",
-          "line": 113
+          "line": 151
         }
       }
     },
@@ -10699,7 +10699,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 0,
           "file": "server/api/generate-resource.ts",
-          "line": 52,
+          "line": 54,
           "serverOnlyReason": "Operations probe consumed by infrastructure, not web/mobile clients."
         }
       }
@@ -10767,7 +10767,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 0,
           "file": "server/api/generate-resource.ts",
-          "line": 56,
+          "line": 99,
           "serverOnlyReason": "Operations probe consumed by infrastructure, not web/mobile clients."
         }
       }
@@ -10835,7 +10835,7 @@
         "x-digentra-source": {
           "clientReferenceCount": 0,
           "file": "server/api/generate-resource.ts",
-          "line": 69,
+          "line": 116,
           "serverOnlyReason": "Operations probe consumed by infrastructure, not web/mobile clients."
         }
       }

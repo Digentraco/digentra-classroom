@@ -239,6 +239,12 @@ const baseChecks = [
     title: "Enterprise outbound integration allowlist"
   },
   {
+    command: ["run", "verify:enterprise-outbox-webhook-signing"],
+    name: "enterprise-outbox-webhook-signing",
+    required: true,
+    title: "Enterprise AI outbox webhook signing"
+  },
+  {
     command: ["run", "verify:enterprise-distributed-rate-limit"],
     name: "enterprise-distributed-rate-limit",
     required: true,

@@ -299,8 +299,20 @@ context compaction.
 | M203 | Closed | Direct AI model calls lacked abortable timeout, safe retry, and bulkhead isolation | `f47810f` extends the shared provider resilience policy with `AI_PROVIDER_RETRY_MAX_ATTEMPTS`, `AI_PROVIDER_RETRY_BACKOFF_MS`, and `AI_PROVIDER_BULKHEAD_MAX_CONCURRENT`, aborts timed-out attempts with `AbortSignal`, retries safe operations while keeping non-idempotent `submit` calls single-attempt, and rejects excess per-provider operation concurrency before circuit-breaker accounting. Direct Gemini/OpenAI `callModel` and `repairJsonWithModel` now use the same `withAiProviderResilience` wrapper as queued provider adapters, and the production config/deployment contracts require positive timeout, circuit-breaker, retry, and bulkhead settings. |
 | M204 | Closed | Production origin rate limiting could remain process-local and split across API replicas | `617740c` adds `RATE_LIMIT_STORE=postgres` as a production boot requirement, migration `105_enterprise_distributed_rate_limit_counters.sql`, and a PostgreSQL shared store that atomically increments `enterprise_rate_limit_counters` with `ON CONFLICT (scope_key_hash, window_start_at)`. The middleware derives tenant+actor+route quota scope from verified signed enterprise session proofs, falls back to network+route hashed scopes for anonymous requests without trusting spoofable identity or forwarded-for headers, records bounded request-id correlation, emits `X-RateLimit-Store`, and fails closed with `rate_limit_unavailable` when the shared quota authority is unavailable. `verify:enterprise-distributed-rate-limit`, production readiness, production config, DigitalOcean hosting, and database completion now pin the control. |
 | M205 | Closed | API shutdown could still rely on implicit process termination instead of a dedicated lifecycle release gate | `856b2ea` adds `verify:enterprise-api-lifecycle` as an explicit production readiness and database-completion gate for Node API lifecycle behavior. `registerGracefulShutdown()` remains the API entrypoint authority for `SIGTERM`/`SIGINT`, sets `/ready` into draining 503 before shutdown, closes the HTTP server, drains `closePostgresPool`, ignores duplicate shutdown signals, forces deterministic failure exit when the grace deadline is exceeded, and prevents late close callbacks from changing a forced failure into success. Focused lifecycle tests pin clean shutdown, HTTP close failure, duplicate signals, timeout failure, late callback safety, and `/health` versus `/ready` behavior during drain. |
+| M206 | Closed | AI outbox webhook delivery could send unsigned events when a destination existed without a signing secret | `pending` adds `verify:enterprise-outbox-webhook-signing` as an explicit production readiness and database-completion gate for Enterprise AI outbox webhook signing. `dispatchAiOutboxEventToWebhook()` now fails closed before outbound `fetch` unless `ENTERPRISE_AI_OUTBOX_WEBHOOK_SECRET` is configured, `/api/enterprise/ai/outbox-events/dispatch` asserts signing readiness before claiming outbox rows, and the AI worker fails closed before batch dispatch when a configured destination lacks signing material. Focused delivery, route, and worker tests pin no unsigned fetch, no preclaim manual dispatch, and no silent worker skip. |
 
 ## Work Log
+
+- 2026-06-23: Closed the code-level P1-05 AI outbox webhook signing gap. Commit
+  `pending` adds `verify:enterprise-outbox-webhook-signing`, wires it into
+  production readiness and database completion, makes outbox HTTP delivery throw
+  before outbound `fetch` when `ENTERPRISE_AI_OUTBOX_WEBHOOK_SECRET` is absent,
+  makes the manual outbox dispatch route assert signing readiness before
+  claiming outbox rows, and makes the AI worker fail closed before batch
+  dispatch when a configured destination lacks signing material. Focused tests
+  cover the delivery, route, and worker negative paths; remaining production
+  closure is live secret-manager receiver rotation/retry evidence under runtime
+  E2E.
 
 - 2026-06-23: Closed P1-16 metrics/readiness exposure in code and added the
   enterprise security scanner CLI gate. `14b67d9` adds

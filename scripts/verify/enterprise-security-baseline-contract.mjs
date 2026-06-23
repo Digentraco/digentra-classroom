@@ -86,6 +86,7 @@ const docRequiredTokens = [
   "npm run verify:enterprise-object-auth",
   "npm run verify:enterprise-webhook-replay",
   "npm run verify:enterprise-integration-allowlist",
+  "npm run verify:enterprise-outbox-webhook-signing",
   "npm run verify:enterprise-distributed-rate-limit",
   "npm run verify:enterprise-ai-provider-resilience",
   "npm run verify:enterprise-ai-worker",
@@ -465,6 +466,10 @@ const packageRequiredScripts = new Map([
   [
     "verify:enterprise-integration-allowlist",
     "node scripts/verify/enterprise-integration-allowlist-contract.mjs"
+  ],
+  [
+    "verify:enterprise-outbox-webhook-signing",
+    "node scripts/verify/enterprise-outbox-webhook-signing-contract.mjs"
   ],
   [
     "verify:enterprise-distributed-rate-limit",
@@ -1154,6 +1159,20 @@ async function main() {
     Boolean(
       readiness?.includes("verify:enterprise-integration-allowlist") &&
         readiness.includes("enterprise-integration-allowlist")
+    ),
+    {
+      path: readinessPath
+    }
+  );
+
+  pushResult(
+    results,
+    "production-readiness-requires-outbox-webhook-signing",
+    "Production readiness gate runs the outbox webhook signing contract",
+    Boolean(
+      readiness?.includes("verify:enterprise-outbox-webhook-signing") &&
+        readiness.includes("enterprise-outbox-webhook-signing") &&
+        readiness.includes("Enterprise AI outbox webhook signing")
     ),
     {
       path: readinessPath

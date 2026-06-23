@@ -68,6 +68,7 @@ protocol before selecting the next enterprise slice:
 
 | Commit / slice | Area | Enterprise control added |
 | --- | --- | --- |
+| `pending` | Backend outbox webhook signing | Enterprise AI outbox webhook signing is now fail-closed: delivery refuses to call outbound `fetch` without `ENTERPRISE_AI_OUTBOX_WEBHOOK_SECRET`, the manual dispatch route asserts signing readiness before claiming outbox rows, the AI worker fails closed instead of silently skipping a configured unsigned destination, and `npm run verify:enterprise-outbox-webhook-signing` runs focused delivery, route, and worker behavior tests inside production readiness and database completion. |
 | `856b2ea` | Backend API lifecycle | API shutdown now has an explicit lifecycle gate: `SIGTERM`/`SIGINT` mark readiness draining before close, `/health` remains live while `/ready` returns draining 503, HTTP close drains the PostgreSQL pool via `closePostgresPool`, timeout forces deterministic failure exit, duplicate signals are ignored, and late close callbacks cannot overwrite a forced failure result. |
 | `617740c` | Backend distributed rate limiting | Production origin rate limiting now requires `RATE_LIMIT_STORE=postgres`, stores shared atomic counters in `enterprise_rate_limit_counters`, derives tenant+actor+route quota keys from verified signed enterprise session proofs instead of spoofable identity headers, keeps anonymous network scopes hashed before persistence, and fails closed with `rate_limit_unavailable` if the shared quota authority is unavailable. |
 | `f47810f` | Backend provider resilience safe retry and bulkhead | Backend provider resilience now covers direct Gemini/OpenAI classroom resource generation as well as queued adapters. `AI_PROVIDER_TIMEOUT_MS` still enforces provider timeout, `AI_PROVIDER_RETRY_MAX_ATTEMPTS` and `AI_PROVIDER_RETRY_BACKOFF_MS` control safe retry behavior, `AI_PROVIDER_BULKHEAD_MAX_CONCURRENT` adds provider bulkhead isolation, circuit-breaker policy remains enforced, and response redaction stays in the shared provider boundary. |
@@ -663,6 +664,7 @@ These commands are the current enterprise release gates:
 - `npm run verify:enterprise-object-auth`
 - `npm run verify:enterprise-webhook-replay`
 - `npm run verify:enterprise-integration-allowlist`
+- `npm run verify:enterprise-outbox-webhook-signing`
 - `npm run verify:enterprise-distributed-rate-limit`
 - `npm run verify:enterprise-ai-provider-resilience`
 - `npm run verify:enterprise-ai-worker`

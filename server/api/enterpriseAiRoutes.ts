@@ -22,6 +22,7 @@ import { getEnterpriseSnapshot } from "../enterprise/enterpriseRepository";
 import { submitEnterpriseAiGenerationJob } from "../ai/aiJobPipeline";
 import { dispatchEnterpriseAiOutboxBatch } from "../ai/aiOutboxDispatcher";
 import {
+  assertConfiguredAiOutboxWebhookDelivery,
   dispatchAiOutboxEventToWebhook,
   hasConfiguredAiOutboxWebhookDestination
 } from "../ai/aiOutboxHttpDelivery";
@@ -808,6 +809,7 @@ export function registerEnterpriseAiRoutes(app: Express) {
           "Enterprise AI outbox webhook destination is not configured."
         );
       }
+      assertConfiguredAiOutboxWebhookDelivery();
 
       response.status(202).json({
         success: true,

@@ -10,6 +10,11 @@ import {
   upsertEnterpriseAiProviderCredential
 } from "../ai/aiJobRepository";
 import { submitEnterpriseAiGenerationJob } from "../ai/aiJobPipeline";
+import { dispatchEnterpriseAiOutboxBatch } from "../ai/aiOutboxDispatcher";
+import {
+  assertConfiguredAiOutboxWebhookDelivery,
+  hasConfiguredAiOutboxWebhookDestination
+} from "../ai/aiOutboxHttpDelivery";
 import { verifyAiWebhookSignature } from "../ai/aiWebhookSecurity";
 import { createSignedMediaAssetAccess } from "../ai/mediaAssetStorage";
 import {
@@ -85,6 +90,7 @@ vi.mock("../ai/aiOutboxDispatcher", () => ({
   dispatchEnterpriseAiOutboxBatch: vi.fn()
 }));
 vi.mock("../ai/aiOutboxHttpDelivery", () => ({
+  assertConfiguredAiOutboxWebhookDelivery: vi.fn(),
   dispatchAiOutboxEventToWebhook: vi.fn(),
   hasConfiguredAiOutboxWebhookDestination: vi.fn()
 }));
@@ -326,6 +332,15 @@ describe("enterprise AI routes", () => {
       },
       submitted: true
     } as never);
+    vi.mocked(hasConfiguredAiOutboxWebhookDestination).mockReturnValue(true);
+    vi.mocked(assertConfiguredAiOutboxWebhookDelivery).mockImplementation(() => undefined);
+    vi.mocked(dispatchEnterpriseAiOutboxBatch).mockResolvedValue({
+      attempts: [],
+      claimed: 1,
+      failed: 0,
+      retrying: 0,
+      sent: 1
+    });
   });
 
   it("rejects unknown provider credential secret fields before repository mutation", async () => {
@@ -350,6 +365,42 @@ describe("enterprise AI routes", () => {
       errorInfo: {
         code: "validation_error",
         status: 400
+      }
+    });
+  });
+
+  it("rejects outbox dispatch before claiming events when the signing secret is missing", async () => {
+    const handler = createRegisteredPostHandler("/api/enterprise/ai/outbox-events/dispatch");
+    vi.mocked(authMocks.getEnterpriseActorWithPermission).mockReturnValue({
+      id: "security_admin",
+      tenantId: "tenant_prod"
+    } as never);
+    vi.mocked(assertConfiguredAiOutboxWebhookDelivery).mockImplementation(() => {
+      throw new EnterpriseRepositoryError(
+        409,
+        "Enterprise AI outbox webhook signing secret is not configured."
+      );
+    });
+    const request = createMockRequest({
+      body: {
+        limit: 10
+      },
+      headers: {
+        "x-digentra-request-id": "req_outbox_missing_signing_secret"
+      }
+    });
+    const { json, response, status } = createMockResponse(request);
+
+    await handler(request, response);
+
+    expect(status).toHaveBeenCalledWith(409);
+    expect(dispatchEnterpriseAiOutboxBatch).not.toHaveBeenCalled();
+    expect(errorPayloadFrom(json)).toMatchObject({
+      success: false,
+      errorInfo: {
+        code: "conflict",
+        requestId: "req_outbox_missing_signing_secret",
+        status: 409
       }
     });
   });

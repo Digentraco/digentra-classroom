@@ -84,4 +84,15 @@ describe("enterprise AI outbox HTTP delivery", () => {
     );
     expect(fetchMock).not.toHaveBeenCalled();
   });
+
+  it("fails closed before fetch when a destination has no signing secret", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    delete process.env.ENTERPRISE_AI_OUTBOX_WEBHOOK_SECRET;
+
+    await expect(dispatchAiOutboxEventToWebhook(event)).rejects.toThrow(
+      "Enterprise AI outbox webhook signing secret is not configured."
+    );
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
 });

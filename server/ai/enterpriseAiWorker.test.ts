@@ -55,6 +55,7 @@ function dependencies(
   };
 
   return {
+    assertOutboxDeliveryReady: vi.fn(() => undefined),
     claimProviderJobs: vi.fn(async () => [runningJob()]),
     close: vi.fn(async () => undefined),
     completeJob: vi.fn(async (jobId, providerResult, tenantExternalKey) => ({
@@ -190,6 +191,29 @@ describe("enterprise AI worker iteration", () => {
     expect(deps.dispatchOutbox).not.toHaveBeenCalled();
     expect(result.outbox.skippedTenants).toEqual(["tenant_northview"]);
     expect(result.providerPolling.completed).toBe(1);
+  });
+
+  it("fails closed before dispatching outbox when the signing secret is missing", async () => {
+    const deps = dependencies({
+      assertOutboxDeliveryReady: vi.fn(() => {
+        throw new Error("Enterprise AI outbox webhook signing secret is not configured.");
+      }),
+      hasOutboxDestination: vi.fn(() => true)
+    });
+
+    await expect(runEnterpriseAiWorkerIteration({
+      enabled: true,
+      intervalMs: 1_000,
+      jobLimit: 10,
+      outboxLimit: 20,
+      pollProviderJobs: true,
+      pollStaleSeconds: 60,
+      staleProcessingSeconds: 300,
+      tenantExternalKeys: ["tenant_northview"]
+    }, deps)).rejects.toThrow("Enterprise AI outbox webhook signing secret is not configured.");
+
+    expect(deps.dispatchOutbox).not.toHaveBeenCalled();
+    expect(deps.claimProviderJobs).toHaveBeenCalled();
   });
 
   it("marks failed provider terminal states without blocking outbox dispatch", async () => {

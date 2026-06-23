@@ -35,9 +35,27 @@ export function hasConfiguredAiOutboxWebhookDestination(): boolean {
   return Boolean(deliveryEndpointUrl());
 }
 
+function deliverySigningSecret(): string | undefined {
+  return process.env.ENTERPRISE_AI_OUTBOX_WEBHOOK_SECRET?.trim() || undefined;
+}
+
+export function assertConfiguredAiOutboxWebhookDelivery(): void {
+  if (!deliveryEndpointUrl()) {
+    throw new EnterpriseRepositoryError(409, "Enterprise AI outbox webhook destination is not configured.");
+  }
+
+  if (!deliverySigningSecret()) {
+    throw new EnterpriseRepositoryError(
+      409,
+      "Enterprise AI outbox webhook signing secret is not configured."
+    );
+  }
+}
+
 export async function dispatchAiOutboxEventToWebhook(
   event: EnterpriseOutboxEvent
 ): Promise<void> {
+  assertConfiguredAiOutboxWebhookDelivery();
   const endpointUrl = deliveryEndpointUrl();
 
   if (!endpointUrl) {
@@ -51,7 +69,7 @@ export async function dispatchAiOutboxEventToWebhook(
   });
   const body = deliveryEnvelope(event);
   const timestamp = new Date().toISOString();
-  const secret = process.env.ENTERPRISE_AI_OUTBOX_WEBHOOK_SECRET?.trim();
+  const secret = deliverySigningSecret();
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
     "x-digentra-outbox-event-id": event.id,
@@ -59,13 +77,11 @@ export async function dispatchAiOutboxEventToWebhook(
     "x-digentra-outbox-timestamp": timestamp
   };
 
-  if (secret) {
-    headers["x-digentra-outbox-signature"] = signAiWebhookPayload({
-      payload: body,
-      secret,
-      timestamp
-    });
-  }
+  headers["x-digentra-outbox-signature"] = signAiWebhookPayload({
+    payload: body,
+    secret: secret!,
+    timestamp
+  });
 
   const response = await fetch(allowedEndpointUrl, {
     body: JSON.stringify(body),

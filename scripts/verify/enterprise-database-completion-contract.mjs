@@ -9597,6 +9597,7 @@ async function main() {
   const enterpriseIdempotencyKeysRun = runPackageScript("verify:enterprise-idempotency-keys");
   const enterpriseProviderCredentialRotationRun = runPackageScript("verify:enterprise-provider-credential-rotation");
   const enterpriseIntegrationAllowlistRun = runPackageScript("verify:enterprise-integration-allowlist");
+  const enterpriseOutboxWebhookSigningRun = runPackageScript("verify:enterprise-outbox-webhook-signing");
   const enterpriseDistributedRateLimitRun = runPackageScript("verify:enterprise-distributed-rate-limit");
   const enterpriseApiLifecycleRun = runPackageScript("verify:enterprise-api-lifecycle");
   const enterpriseWebSessionCookieRun = runPackageScript("verify:enterprise-web-session-cookie");
@@ -10344,6 +10345,18 @@ async function main() {
     {
       ...enterpriseIntegrationAllowlistRun,
       requiredScript: "verify:enterprise-integration-allowlist"
+    }
+  );
+  pushResult(
+    results,
+    "database-completion-enterprise-outbox-webhook-signing",
+    "Database completion contract executes the AI outbox webhook signing verifier across delivery, API route, and worker fail-closed behavior",
+    enterpriseOutboxWebhookSigningRun.exitCode === 0 &&
+      !enterpriseOutboxWebhookSigningRun.signal &&
+      !enterpriseOutboxWebhookSigningRun.error,
+    {
+      ...enterpriseOutboxWebhookSigningRun,
+      requiredScript: "verify:enterprise-outbox-webhook-signing"
     }
   );
   pushResult(
