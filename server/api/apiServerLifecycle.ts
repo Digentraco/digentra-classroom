@@ -76,14 +76,25 @@ export function registerGracefulShutdown(
     shuttingDown = true;
     beginApiDraining();
     logger.log(`Digentra Classroom API received ${signal}; draining readiness.`);
+    let shutdownFinished = false;
 
     const forceExitTimer = setTimeout(() => {
       logger.error(
         `Digentra Classroom API shutdown exceeded ${shutdownGraceMs}ms; forcing exit.`
       );
-      exit(1);
+      finishShutdown(1);
     }, shutdownGraceMs) as ReturnType<typeof setTimeout> & { unref?: () => void };
     forceExitTimer.unref?.();
+
+    function finishShutdown(code: number): void {
+      if (shutdownFinished) {
+        return;
+      }
+
+      shutdownFinished = true;
+      clearTimeout(forceExitTimer);
+      exit(code);
+    }
 
     server.close(async (error?: Error) => {
       try {
@@ -92,13 +103,11 @@ export function registerGracefulShutdown(
         }
 
         await closePool();
-        clearTimeout(forceExitTimer);
         logger.log("Digentra Classroom API shutdown completed.");
-        exit(0);
+        finishShutdown(0);
       } catch (shutdownError) {
-        clearTimeout(forceExitTimer);
         logger.error("Digentra Classroom API shutdown failed.", shutdownError);
-        exit(1);
+        finishShutdown(1);
       }
     });
   };

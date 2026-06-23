@@ -395,6 +395,7 @@ const sourceContracts = [
           "\"verify:enterprise-database-credential-isolation-live-evidence\": \"node scripts/verify/enterprise-database-credential-isolation-evidence-contract.mjs\"",
           "\"verify:enterprise-database-credential-isolation-live-evidence:env\": \"node scripts/verify/enterprise-database-credential-isolation-evidence-contract.mjs --current-env\"",
           "\"scan:api:image\": \"node scripts/verify/scan-node-api-image.mjs\"",
+          "\"verify:enterprise-api-lifecycle\": \"node scripts/verify/enterprise-api-lifecycle-contract.mjs\"",
           "\"verify:enterprise-node-api-artifact\": \"node scripts/verify/enterprise-node-api-artifact-contract.mjs\"",
           "\"verify:enterprise-db\": \"npm run db:verify && npm run verify:enterprise-database-completion\"",
           "\"verify:enterprise:postgres\": \"ENTERPRISE_STATE_BACKEND=file npm run test:unit && ENTERPRISE_STATE_BACKEND=file npm run smoke:enterprise && ENTERPRISE_STATE_BACKEND=postgres node scripts/verify/enterprise-production-readiness.mjs --include-postgres\""
@@ -9597,6 +9598,7 @@ async function main() {
   const enterpriseProviderCredentialRotationRun = runPackageScript("verify:enterprise-provider-credential-rotation");
   const enterpriseIntegrationAllowlistRun = runPackageScript("verify:enterprise-integration-allowlist");
   const enterpriseDistributedRateLimitRun = runPackageScript("verify:enterprise-distributed-rate-limit");
+  const enterpriseApiLifecycleRun = runPackageScript("verify:enterprise-api-lifecycle");
   const enterpriseWebSessionCookieRun = runPackageScript("verify:enterprise-web-session-cookie");
   const enterpriseHttpSecurityHeadersRun = runPackageScript("verify:enterprise-http-security-headers");
   const enterpriseObservabilityPrivacyRun = runPackageScript("verify:enterprise-observability-privacy");
@@ -10354,6 +10356,18 @@ async function main() {
     {
       ...enterpriseDistributedRateLimitRun,
       requiredScript: "verify:enterprise-distributed-rate-limit"
+    }
+  );
+  pushResult(
+    results,
+    "database-completion-enterprise-api-lifecycle",
+    "Database completion contract executes the API lifecycle verifier for SIGTERM/SIGINT readiness drain, deterministic shutdown timeout, and PostgreSQL pool drain",
+    enterpriseApiLifecycleRun.exitCode === 0 &&
+      !enterpriseApiLifecycleRun.signal &&
+      !enterpriseApiLifecycleRun.error,
+    {
+      ...enterpriseApiLifecycleRun,
+      requiredScript: "verify:enterprise-api-lifecycle"
     }
   );
   pushResult(

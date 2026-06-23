@@ -68,6 +68,7 @@ protocol before selecting the next enterprise slice:
 
 | Commit / slice | Area | Enterprise control added |
 | --- | --- | --- |
+| `pending` | Backend API lifecycle | API shutdown now has an explicit lifecycle gate: `SIGTERM`/`SIGINT` mark readiness draining before close, `/health` remains live while `/ready` returns draining 503, HTTP close drains the PostgreSQL pool via `closePostgresPool`, timeout forces deterministic failure exit, duplicate signals are ignored, and late close callbacks cannot overwrite a forced failure result. |
 | `617740c` | Backend distributed rate limiting | Production origin rate limiting now requires `RATE_LIMIT_STORE=postgres`, stores shared atomic counters in `enterprise_rate_limit_counters`, derives tenant+actor+route quota keys from verified signed enterprise session proofs instead of spoofable identity headers, keeps anonymous network scopes hashed before persistence, and fails closed with `rate_limit_unavailable` if the shared quota authority is unavailable. |
 | `f47810f` | Backend provider resilience safe retry and bulkhead | Backend provider resilience now covers direct Gemini/OpenAI classroom resource generation as well as queued adapters. `AI_PROVIDER_TIMEOUT_MS` still enforces provider timeout, `AI_PROVIDER_RETRY_MAX_ATTEMPTS` and `AI_PROVIDER_RETRY_BACKOFF_MS` control safe retry behavior, `AI_PROVIDER_BULKHEAD_MAX_CONCURRENT` adds provider bulkhead isolation, circuit-breaker policy remains enforced, and response redaction stays in the shared provider boundary. |
 | `d8b1919` | Runtime E2E observed flow evidence | Extended `digentra-enterprise-runtime-e2e-evidence-v1` so production runtime sign-off now requires observed API readiness, SSO session exchange, signed-session route auth, tenant switching, AI generation policy jobs, AI provider failover, PostgreSQL mutation writes, PostgreSQL read-model refresh, outbox/webhook dispatch, and mobile SSO handoff with positive bounded counts and digest-checked artifacts. |
@@ -658,6 +659,7 @@ These commands are the current enterprise release gates:
 - `npm run verify:enterprise-district-launch-ui`
 - `npm run verify:enterprise-compliance-policy-ui`
 - `npm run verify:enterprise-admin-command-center-ui`
+- `npm run verify:enterprise-api-lifecycle`
 - `npm run verify:enterprise-object-auth`
 - `npm run verify:enterprise-webhook-replay`
 - `npm run verify:enterprise-integration-allowlist`
@@ -699,6 +701,7 @@ These commands are the current enterprise release gates:
 - `npm run verify:enterprise-database-completion`
 - `npm run verify:enterprise-database-promotion-evidence`
 - `npm run verify:enterprise-db`
+- `npm run verify:enterprise-api-lifecycle`
 - `npm run verify:enterprise-node-api-artifact`
 - `npm run verify:enterprise-digitalocean-node-api-hosting`
 - `npm run scan:api:image`

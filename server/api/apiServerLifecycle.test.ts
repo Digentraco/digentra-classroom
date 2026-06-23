@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   beginApiDraining,
   isApiDraining,
@@ -24,6 +24,10 @@ function createProcessTarget() {
 }
 
 describe("api server lifecycle", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it("marks readiness draining, closes HTTP server, drains PostgreSQL, and exits cleanly", async () => {
     resetApiLifecycleForTests();
     const { handlers, processTarget } = createProcessTarget();
@@ -78,6 +82,98 @@ describe("api server lifecycle", () => {
       "Digentra Classroom API shutdown failed.",
       expect.any(Error)
     );
+  });
+
+  it("ignores duplicate shutdown signals after drain has started", () => {
+    resetApiLifecycleForTests();
+    const { handlers, processTarget } = createProcessTarget();
+    const closePostgresPoolFn = vi.fn().mockResolvedValue(undefined);
+    const exit = vi.fn();
+    const logger = { error: vi.fn(), log: vi.fn() };
+    const server = {
+      close: vi.fn()
+    };
+
+    registerGracefulShutdown(server, {
+      closePostgresPoolFn,
+      exit,
+      logger,
+      processTarget
+    });
+
+    handlers.get("SIGTERM")?.("SIGTERM");
+    handlers.get("SIGINT")?.("SIGINT");
+
+    expect(isApiDraining()).toBe(true);
+    expect(server.close).toHaveBeenCalledTimes(1);
+    expect(closePostgresPoolFn).not.toHaveBeenCalled();
+    expect(exit).not.toHaveBeenCalled();
+  });
+
+  it("forces a deterministic failure exit when graceful shutdown exceeds the deadline", async () => {
+    vi.useFakeTimers();
+    resetApiLifecycleForTests();
+    const { handlers, processTarget } = createProcessTarget();
+    const closePostgresPoolFn = vi.fn().mockResolvedValue(undefined);
+    const exit = vi.fn();
+    const logger = { error: vi.fn(), log: vi.fn() };
+    const server = {
+      close: vi.fn()
+    };
+
+    registerGracefulShutdown(server, {
+      closePostgresPoolFn,
+      exit,
+      logger,
+      processTarget,
+      shutdownGraceMs: 25
+    });
+
+    handlers.get("SIGTERM")?.("SIGTERM");
+    expect(isApiDraining()).toBe(true);
+    expect(exit).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(25);
+
+    expect(server.close).toHaveBeenCalledTimes(1);
+    expect(closePostgresPoolFn).not.toHaveBeenCalled();
+    expect(logger.error).toHaveBeenCalledWith(
+      "Digentra Classroom API shutdown exceeded 25ms; forcing exit."
+    );
+    expect(exit).toHaveBeenCalledTimes(1);
+    expect(exit).toHaveBeenCalledWith(1);
+  });
+
+  it("does not downgrade a forced shutdown failure when HTTP close callback arrives late", async () => {
+    vi.useFakeTimers();
+    resetApiLifecycleForTests();
+    const { handlers, processTarget } = createProcessTarget();
+    const closePostgresPoolFn = vi.fn().mockResolvedValue(undefined);
+    const exit = vi.fn();
+    const logger = { error: vi.fn(), log: vi.fn() };
+    let closeCallback: ((error?: Error) => void) | undefined;
+    const server = {
+      close: vi.fn((callback?: (error?: Error) => void) => {
+        closeCallback = callback;
+      })
+    };
+
+    registerGracefulShutdown(server, {
+      closePostgresPoolFn,
+      exit,
+      logger,
+      processTarget,
+      shutdownGraceMs: 25
+    });
+
+    handlers.get("SIGTERM")?.("SIGTERM");
+    await vi.advanceTimersByTimeAsync(25);
+    closeCallback?.();
+    await Promise.resolve();
+
+    expect(closePostgresPoolFn).toHaveBeenCalledTimes(1);
+    expect(exit).toHaveBeenCalledTimes(1);
+    expect(exit).toHaveBeenCalledWith(1);
   });
 
   it("removes registered signal listeners when disposed", () => {

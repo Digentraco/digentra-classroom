@@ -101,6 +101,12 @@ const baseChecks = [
     title: "Enterprise API contract coverage"
   },
   {
+    command: ["run", "verify:enterprise-api-lifecycle"],
+    name: "enterprise-api-lifecycle",
+    required: true,
+    title: "Enterprise API graceful shutdown and readiness drain"
+  },
+  {
     command: ["run", "verify:enterprise-route-auth"],
     name: "enterprise-route-auth",
     required: true,

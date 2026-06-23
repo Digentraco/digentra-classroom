@@ -477,6 +477,11 @@ Production deployments must satisfy `.env.production.example`:
   with `rate_limit_unavailable` if the quota authority is unavailable.
 - `npm run verify:enterprise-distributed-rate-limit` checks the distributed
   origin rate-limit contract and executes the focused middleware/runtime tests.
+- `npm run verify:enterprise-api-lifecycle` checks the Node API graceful
+  shutdown contract and executes focused lifecycle tests for `SIGTERM`/`SIGINT`
+  readiness drain, HTTP close, PostgreSQL pool drain through `closePostgresPool`,
+  deterministic shutdown timeout, duplicate-signal suppression, and late
+  callback safety.
 - `npm run verify:enterprise-production-config:env` checks the currently loaded
   production environment and rejects placeholder secret values.
 - `npm run verify:enterprise-security-baseline` checks
@@ -549,7 +554,8 @@ Production deployments must satisfy `.env.production.example`:
   `work/enterprise-signed-artifacts-report.json` and checks the GitHub
   `actions/attest@v4` wiring plus the follow-up `gh attestation verify`
   step that emits `work/enterprise-signed-artifacts-report-attestation.json`.
-  The API server release path also runs `npm run verify:enterprise-node-api-artifact`,
+  The API server release path also runs `npm run verify:enterprise-api-lifecycle`,
+  `npm run verify:enterprise-node-api-artifact`,
   `npm run verify:enterprise-digitalocean-node-api-hosting`,
   `npm run docker:api:build`, and `npm run scan:api:image` so signed evidence
   includes API SBOM, image policy, runtime artifact manifest, DigitalOcean App

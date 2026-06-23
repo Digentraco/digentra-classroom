@@ -50,6 +50,7 @@ const docRequiredTokens = [
   "Release Gates",
   "npm run verify:enterprise-security-baseline",
   "npm run smoke:enterprise",
+  "npm run verify:enterprise-api-lifecycle",
   "npm run verify:enterprise-route-auth",
   "npm run verify:enterprise-http-security-headers",
   "npm run verify:enterprise-observability-privacy",
@@ -132,6 +133,7 @@ const docRequiredTokens = [
   "ENTERPRISE_AI_WORKER_TENANTS",
   "start:ai-worker",
   "AI_PROVIDER_TIMEOUT_MS",
+  "Backend API lifecycle",
   "OWASP Mobile Top 10 2024",
   "M1:2024 - Improper Credential Usage",
   "M10:2024 - Insufficient Cryptography",
@@ -295,6 +297,10 @@ const packageRequiredScripts = new Map([
   [
     "smoke:enterprise",
     "node scripts/smoke/enterprise-readiness-smoke.mjs"
+  ],
+  [
+    "verify:enterprise-api-lifecycle",
+    "node scripts/verify/enterprise-api-lifecycle-contract.mjs"
   ],
   [
     "verify:enterprise-route-auth",
@@ -774,6 +780,20 @@ async function main() {
       }
     );
   }
+
+  pushResult(
+    results,
+    "production-readiness-requires-api-lifecycle",
+    "Production readiness gate runs the enterprise API graceful shutdown and readiness drain contract",
+    Boolean(
+      readiness?.includes("verify:enterprise-api-lifecycle") &&
+        readiness.includes("enterprise-api-lifecycle") &&
+        readiness.includes("Enterprise API graceful shutdown and readiness drain")
+    ),
+    {
+      path: readinessPath
+    }
+  );
 
   pushResult(
     results,
