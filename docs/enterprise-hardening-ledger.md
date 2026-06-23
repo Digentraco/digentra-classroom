@@ -8899,3 +8899,25 @@ context compaction.
   PostgreSQL database promotion evidence. `npm run lint`, `npm run audit`,
   `npm run verify:enterprise-security-baseline`,
   `npm run verify:enterprise-continuity-ledger`, and `git diff --check` passed.
+
+- 2026-06-23: Closed P1-08 restore-role privilege separation in code and
+  release evidence. Commit `536fe29` changes the production bootstrap so
+  `digentra_restore` is `NOCREATEDB` and no longer receives product-database
+  `CONNECT`; restore drills now require a separate `DATABASE_RESTORE_ADMIN_URL`
+  for disposable database create/drop and create the drill database with the
+  restore role as owner before connecting through `DATABASE_RESTORE_URL`.
+  Production config, DigitalOcean App Platform spec validation, protected CI,
+  credential-isolation live evidence, promotion-evidence contracts, security
+  baseline, and runbooks now all require the restore-admin credential boundary.
+  Credential isolation also rejects restore-admin reuse of managed roles or the
+  role-drill credential and proves the restore role cannot create databases.
+  Verification: focused restore/grant/config/credential suites passed 24/24,
+  operations-evidence suites passed 86/86 after adding the new restore-admin
+  fixture, `npm run verify:enterprise-production-config` passed 84/84,
+  `npm run verify:enterprise-digitalocean-node-api-hosting` passed 11/11,
+  `npm run verify:enterprise-database-credential-isolation-live-evidence`
+  passed, `npm run db:verify` passed 39/40 with the expected non-live skip,
+  `npm run verify:enterprise-database-completion` passed 983/983, `npm run
+  verify:enterprise-security-baseline`, `npm run verify:enterprise-continuity-ledger`,
+  `npm run lint`, `npm run audit`, `npm run scan:security`, and `git diff
+  --check` passed.
