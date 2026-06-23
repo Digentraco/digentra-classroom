@@ -290,8 +290,21 @@ context compaction.
 | M194 | Closed | Production SSO callback could persist tenant selection before server session authority existed | `c4c3af9` wires the frontend/mobile SSO callback to backend `/api/enterprise/auth/sso-session` exchange before tenant account selection persistence or workspace navigation. Callback query `id_token` is treated as backend-only proof, raw JWT/session/actor values are scrubbed from UI/history, and the screen only renders `Backend session exchange completed` after a 201 auth response. Production app config and `verify:mobile-release` now require a real HTTPS `EXPO_PUBLIC_ENTERPRISE_SSO_HANDOFF_URL`, and the session/tenant E2E sweep signs a real RS256 IdP JWT while proving spoofed callback `session_id` and `actor_id` values are not reused as runtime authority. |
 | M195 | Closed | Governed AI provider calls could still use global env credentials instead of tenant/provider runtime credentials | `6663ec1` adds `resolveEnterpriseAiProviderRuntimeCredential`, which rechecks tenant, approved model config, active provider credential, provider-scoped env secret refs, runtime secret availability, and last-use audit before a governed AI provider call. `runSynchronousEnterpriseAiGenerationJob` passes the resolved credential into resource generation executors, `submitEnterpriseAiGenerationJob` resolves per failover candidate before adapter submission, Gemini/OpenAI/fal adapters accept runtime-only request credentials, and job metadata records only credential id/type/external key/safe secret-ref preview. Missing or revoked runtime credentials fail closed before synchronous queueing or async provider submission. |
 | M196 | Closed | Production resource generation could bypass governed AI jobs when PostgreSQL authority was inactive | `709832e` adds `assertProductionGovernedAiRuntime()` to `/api/generate-resource` before enterprise snapshot lookup, authorization, preflight, demo generation, direct model calls, or AI safety writes. Production signals with non-PostgreSQL enterprise state now return a controlled 503 instead of falling through to file/demo/direct generation. The focused route test proves `getEnterpriseSnapshot`, `getEnterpriseActorWithPermission`, `enforceAiGenerationPolicyPreflight`, `callModel`, and `recordAiSafetyEvaluation` are not called, and database completion pins the source and behavior invariant. |
+| M197 | Closed | Protected production release could still look green with skipped/static/file-backed promotion evidence | `d5efe0f` adds `verify:enterprise:production-release` and `buildProtectedReleaseGate()`. A protected release now requires the PostgreSQL profile, dependency audit, database promotion approval, signed artifact evidence, current-env production config, SSO/session/DB-credential/live-response evidence, Cloudflare live edge evidence, runtime E2E evidence, and mobile store evidence. Any skipped promotion-critical check, file-backed local profile, missing audit, missing live PostgreSQL profile, missing database promotion approval, or signed-artifact report that did not require real evidence keeps `report.ok=false` through `protectedReleaseGate`. |
 
 ## Work Log
+
+- 2026-06-23: Closed the P0-11 protected release evidence semantics in code.
+  `d5efe0f` adds the `verify:enterprise:production-release` script and
+  `--protected-release` mode to `enterprise-production-readiness.mjs`.
+  Protected release reports now carry `protectedReleaseGate`, and `ok` remains
+  false until live PostgreSQL prerequisites, database promotion evidence,
+  dependency audit, signed artifact evidence, current-env production config,
+  SSO/session/DB credential/live-response evidence, Cloudflare live edge
+  evidence, runtime E2E evidence, and mobile store evidence pass without
+  skipped promotion-critical checks. Focused production-readiness tests passed
+  15/15, typecheck/lint passed, and database-completion/security-baseline
+  source contracts now pin the protected release invariant.
 
 - 2026-06-23: Closed the P0-10 synchronous production AI runtime path in code.
   `709832e` makes `/api/generate-resource` fail closed before snapshot,
