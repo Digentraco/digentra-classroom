@@ -284,6 +284,19 @@ interface AiGenerationGovernanceDecision {
   modelConfigId: string;
 }
 
+export interface EnterpriseAiProviderRuntimeCredential {
+  credentialExternalKey?: string;
+  credentialId: string;
+  credentialSecretRefPreview: string;
+  credentialType: EnterpriseAiProviderCredential["credentialType"];
+  credentials: () => string | undefined;
+  providerKey: AiProviderKey;
+}
+
+export type AiProviderCredentialSecretResolver = (
+  credential: EnterpriseAiProviderCredential
+) => Promise<string | undefined> | string | undefined;
+
 function asRecord(value: unknown): JsonMap {
   if (value && typeof value === "object" && !Array.isArray(value)) {
     return value as JsonMap;
@@ -851,16 +864,51 @@ function envSecretAvailable(secretRef: string): boolean {
   return Boolean(process.env[secretRef]?.trim());
 }
 
-function credentialResolutionError(credential: EnterpriseAiProviderCredential): string | undefined {
-  const expectedEnvByProvider: Record<AiProviderKey, readonly string[]> = {
+function envSecretRefMatchesProvider(
+  providerKey: AiProviderKey,
+  secretRef: string
+): boolean {
+  const normalized = secretRef.trim();
+
+  if (!/^[A-Z][A-Z0-9_]{2,127}$/.test(normalized)) {
+    return false;
+  }
+
+  const standardEnvByProvider: Record<AiProviderKey, readonly string[]> = {
     fal: ["FAL_KEY"],
     google: ["GEMINI_API_KEY", "GOOGLE_GENERATIVE_AI_API_KEY"],
     openai: ["OPENAI_API_KEY"]
   };
 
+  if (standardEnvByProvider[providerKey].includes(normalized)) {
+    return true;
+  }
+
+  if (providerKey === "openai") {
+    return /OPENAI/.test(normalized) && /(?:API_)?KEY$/.test(normalized);
+  }
+
+  if (providerKey === "google") {
+    return /(GEMINI|GOOGLE_GENERATIVE_AI)/.test(normalized) && /(?:API_)?KEY$/.test(normalized);
+  }
+
+  return /FAL/.test(normalized) && /(?:API_)?KEY$/.test(normalized);
+}
+
+function defaultAiProviderCredentialSecretResolver(
+  credential: EnterpriseAiProviderCredential
+): string | undefined {
+  if (credential.credentialType !== "env") {
+    return undefined;
+  }
+
+  return process.env[credential.secretRef]?.trim() || undefined;
+}
+
+function credentialResolutionError(credential: EnterpriseAiProviderCredential): string | undefined {
   if (
     credential.credentialType === "env" &&
-    !expectedEnvByProvider[credential.providerKey].includes(credential.secretRef)
+    !envSecretRefMatchesProvider(credential.providerKey, credential.secretRef)
   ) {
     return "Enterprise AI provider credential environment reference does not match the provider adapter.";
   }
@@ -930,6 +978,59 @@ async function readActiveAiProviderCredential(input: {
   }
 
   return credential;
+}
+
+export async function resolveEnterpriseAiProviderRuntimeCredential(input: {
+  modelId: string;
+  modality: AiModality;
+  providerKey: AiProviderKey;
+  secretResolver?: AiProviderCredentialSecretResolver;
+  tenantExternalKey: string;
+}): Promise<EnterpriseAiProviderRuntimeCredential> {
+  return withPostgresTransaction(async (client) => {
+    const tenant = await resolveTenant(client, input.tenantExternalKey);
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenant.id]);
+    await readApprovedAiModelConfig({
+      client,
+      modality: input.modality,
+      modelId: input.modelId,
+      providerKey: input.providerKey,
+      tenantId: tenant.id
+    });
+    const credential = await readActiveAiProviderCredential({
+      client,
+      modality: input.modality,
+      providerKey: input.providerKey,
+      tenantExternalKey: tenant.externalKey,
+      tenantId: tenant.id
+    });
+    const secret = await (
+      input.secretResolver ?? defaultAiProviderCredentialSecretResolver
+    )(credential);
+    const trimmedSecret = typeof secret === "string" ? secret.trim() : "";
+
+    if (!trimmedSecret) {
+      throw new EnterpriseRepositoryError(
+        409,
+        "Enterprise AI provider credential secret resolver is not configured for this credential."
+      );
+    }
+
+    await markProviderCredentialUsed({
+      client,
+      credentialId: credential.id,
+      tenantId: tenant.id
+    });
+
+    return {
+      credentialExternalKey: credential.externalKey,
+      credentialId: credential.id,
+      credentialSecretRefPreview: aiProviderCredentialSecretPreview(credential.secretRef),
+      credentialType: credential.credentialType,
+      credentials: () => trimmedSecret,
+      providerKey: credential.providerKey
+    };
+  }, getPostgresPool());
 }
 
 async function readAiBudgetUsage(input: {
@@ -2125,6 +2226,14 @@ export async function markAiGenerationJobSubmitted(
         submission.externalGatewayRequestId ?? null,
         submission.providerKey,
         {
+          aiRuntimeCredential: submission.credentialId
+            ? {
+                credentialExternalKey: submission.credentialExternalKey,
+                credentialId: submission.credentialId,
+                credentialSecretRefPreview: submission.credentialSecretRefPreview,
+                credentialType: submission.credentialType
+              }
+            : undefined,
           providerRawSubmission: sanitizeAiProviderRawForPersistence(submission.raw),
           submittedAt: new Date().toISOString()
         }
@@ -2227,6 +2336,14 @@ export async function completeAiGenerationJob(
         result.status,
         result.data,
         {
+          aiRuntimeCredential: result.credentialId
+            ? {
+                credentialExternalKey: result.credentialExternalKey,
+                credentialId: result.credentialId,
+                credentialSecretRefPreview: result.credentialSecretRefPreview,
+                credentialType: result.credentialType
+              }
+            : undefined,
           providerRawResult: sanitizeAiProviderRawForPersistence(result.raw),
           resultReceivedAt: new Date().toISOString()
         },

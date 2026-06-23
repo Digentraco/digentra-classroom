@@ -3,20 +3,22 @@ import {
   completeAiGenerationJob,
   createQueuedAiGenerationJob,
   markAiGenerationJobFailed,
-  markAiGenerationJobSubmitted
+  markAiGenerationJobSubmitted,
+  resolveEnterpriseAiProviderRuntimeCredential
 } from "./aiJobRepository";
 import {
   runSynchronousEnterpriseAiGenerationJob,
   submitEnterpriseAiGenerationJob
 } from "./aiJobPipeline";
 import type { EnterpriseActor } from "../enterprise/enterpriseActor";
-import type { AiProviderAdapter } from "./providers/types";
+import type { AiProviderAdapter, AiProviderRequest } from "./providers/types";
 
 vi.mock("./aiJobRepository", () => ({
   completeAiGenerationJob: vi.fn(),
   createQueuedAiGenerationJob: vi.fn(),
   markAiGenerationJobFailed: vi.fn(),
-  markAiGenerationJobSubmitted: vi.fn()
+  markAiGenerationJobSubmitted: vi.fn(),
+  resolveEnterpriseAiProviderRuntimeCredential: vi.fn()
 }));
 
 const actor: EnterpriseActor = {
@@ -25,6 +27,19 @@ const actor: EnterpriseActor = {
   roles: ["owner"],
   tenantId: "tenant_northview"
 };
+
+const runtimeCredential = {
+  credentialExternalKey: "openai-prod",
+  credentialId: "credential_runtime_openai",
+  credentialSecretRefPreview: "env:configured:0f4a5d2e9c1b",
+  credentialType: "env" as const,
+  credentials: () => "tenant-provider-secret",
+  providerKey: "openai" as const
+};
+
+function readTestCredentials(credentials: AiProviderRequest["credentials"]): string | undefined {
+  return typeof credentials === "function" ? credentials() : credentials;
+}
 
 describe("AI job pipeline", () => {
   const originalFailoverEnabled = process.env.AI_PROVIDER_FAILOVER_ENABLED;
@@ -89,6 +104,12 @@ describe("AI job pipeline", () => {
       createdAt: "2026-06-17T00:00:00.000Z",
       updatedAt: "2026-06-17T00:00:01.000Z"
     });
+    vi.mocked(resolveEnterpriseAiProviderRuntimeCredential).mockImplementation(async (input) => ({
+      ...runtimeCredential,
+      credentialExternalKey: `${input.providerKey}-prod`,
+      credentialId: `credential_runtime_${input.providerKey}`,
+      providerKey: input.providerKey
+    }));
   });
 
   afterEach(() => {
@@ -130,9 +151,19 @@ describe("AI job pipeline", () => {
         tenantExternalKey: "tenant_northview"
       })
     );
+    expect(resolveEnterpriseAiProviderRuntimeCredential).toHaveBeenCalledWith({
+      modelId: "demo-resource-generator",
+      modality: "text",
+      providerKey: "openai",
+      secretResolver: undefined,
+      tenantExternalKey: "tenant_northview"
+    });
     expect(completeAiGenerationJob).toHaveBeenCalledWith(
       "job_001",
       expect.objectContaining({
+        credentialId: "credential_runtime_openai",
+        credentialSecretRefPreview: "env:configured:0f4a5d2e9c1b",
+        credentialType: "env",
         data: { id: "res_001" },
         externalRequestId: "job_001",
         providerKey: "openai",
@@ -141,6 +172,64 @@ describe("AI job pipeline", () => {
       }),
       "tenant_northview"
     );
+  });
+
+  it("passes tenant runtime credentials into synchronous executors without queueing unresolved provider calls", async () => {
+    const executor = vi.fn(async (credential) => ({
+      raw: { id: "res_credential" },
+      value: {
+        credentialId: credential?.credentialId,
+        secret: credential?.credentials()
+      }
+    }));
+
+    const result = await runSynchronousEnterpriseAiGenerationJob(
+      {
+        providerKey: "google",
+        modelId: "gemini-3.5-flash",
+        modality: "text",
+        input: { resourceInput: { topic: "Cells" } }
+      },
+      actor,
+      executor
+    );
+
+    expect(executor).toHaveBeenCalledWith(
+      expect.objectContaining({
+        credentialId: "credential_runtime_google",
+        credentialSecretRefPreview: "env:configured:0f4a5d2e9c1b",
+        providerKey: "google"
+      })
+    );
+    expect(result.value).toEqual({
+      credentialId: "credential_runtime_google",
+      secret: "tenant-provider-secret"
+    });
+  });
+
+  it("fails closed before synchronous job queueing when tenant runtime credentials are unavailable", async () => {
+    vi.mocked(resolveEnterpriseAiProviderRuntimeCredential).mockRejectedValueOnce(
+      new Error("Enterprise AI provider credential secret resolver is not configured for this credential.")
+    );
+
+    await expect(
+      runSynchronousEnterpriseAiGenerationJob(
+        {
+          providerKey: "google",
+          modelId: "gemini-3.5-flash",
+          modality: "text",
+          input: { resourceInput: { topic: "Cells" } }
+        },
+        actor,
+        async () => ({
+          raw: {},
+          value: {}
+        })
+      )
+    ).rejects.toThrow("Enterprise AI provider credential secret resolver is not configured");
+
+    expect(createQueuedAiGenerationJob).not.toHaveBeenCalled();
+    expect(markAiGenerationJobFailed).not.toHaveBeenCalled();
   });
 
   it("marks synchronous jobs failed when generation fails", async () => {
@@ -168,6 +257,19 @@ describe("AI job pipeline", () => {
   });
 
   it("completes submitted jobs when the provider returns an immediate result", async () => {
+    const openAiSubmit = vi.fn(async (request: AiProviderRequest) => ({
+      externalRequestId: "resp_001",
+      providerKey: "openai" as const,
+      raw: { id: "resp_001" },
+      result: {
+        data: { outputText: "ready" },
+        externalRequestId: "resp_001",
+        providerKey: "openai" as const,
+        raw: { id: "resp_001" },
+        status: "succeeded" as const
+      },
+      status: "succeeded" as const
+    }));
     const openAiAdapter: AiProviderAdapter = {
       providerKey: "openai",
       result: async () => ({
@@ -183,19 +285,7 @@ describe("AI job pipeline", () => {
         raw: {},
         status: "succeeded"
       }),
-      submit: async () => ({
-        externalRequestId: "resp_001",
-        providerKey: "openai",
-        raw: { id: "resp_001" },
-        result: {
-          data: { outputText: "ready" },
-          externalRequestId: "resp_001",
-          providerKey: "openai",
-          raw: { id: "resp_001" },
-          status: "succeeded"
-        },
-        status: "succeeded"
-      })
+      submit: openAiSubmit
     };
 
     await submitEnterpriseAiGenerationJob(
@@ -214,9 +304,20 @@ describe("AI job pipeline", () => {
       }
     );
 
+    expect(openAiSubmit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        credentials: expect.any(Function)
+      })
+    );
+    expect(readTestCredentials(openAiSubmit.mock.calls[0]?.[0].credentials)).toBe(
+      "tenant-provider-secret"
+    );
     expect(markAiGenerationJobSubmitted).toHaveBeenCalledWith(
       "job_001",
       expect.objectContaining({
+        credentialId: "credential_runtime_openai",
+        credentialSecretRefPreview: "env:configured:0f4a5d2e9c1b",
+        credentialType: "env",
         externalRequestId: "resp_001",
         providerKey: "openai",
         status: "succeeded"
@@ -226,6 +327,9 @@ describe("AI job pipeline", () => {
     expect(completeAiGenerationJob).toHaveBeenCalledWith(
       "job_001",
       expect.objectContaining({
+        credentialId: "credential_runtime_openai",
+        credentialSecretRefPreview: "env:configured:0f4a5d2e9c1b",
+        credentialType: "env",
         data: { outputText: "ready" },
         externalRequestId: "resp_001",
         providerKey: "openai",
@@ -283,7 +387,7 @@ describe("AI job pipeline", () => {
     const openAiSubmit = vi.fn(async () => {
       throw new Error("OpenAI timeout with token sk-secret-value");
     });
-    const falSubmit = vi.fn(async () => ({
+    const falSubmit = vi.fn(async (_request: AiProviderRequest) => ({
       externalRequestId: "fal_queued_001",
       providerKey: "fal" as const,
       raw: { request_id: "fal_queued_001" },
@@ -351,9 +455,15 @@ describe("AI job pipeline", () => {
 
     expect(openAiSubmit).toHaveBeenCalledTimes(1);
     expect(falSubmit).toHaveBeenCalledTimes(1);
+    expect(readTestCredentials(falSubmit.mock.calls[0]?.[0].credentials)).toBe(
+      "tenant-provider-secret"
+    );
     expect(markAiGenerationJobSubmitted).toHaveBeenCalledWith(
       "job_001",
       expect.objectContaining({
+        credentialId: "credential_runtime_fal",
+        credentialSecretRefPreview: "env:configured:0f4a5d2e9c1b",
+        credentialType: "env",
         providerKey: "fal",
         raw: expect.objectContaining({
           providerFailover: expect.objectContaining({

@@ -70,11 +70,15 @@ function asProviderError(error: unknown): Error {
 
 function resolveFalCredentials(credentials?: string | (() => string | undefined)) {
   if (typeof credentials === "function") {
-    return credentials;
+    return () => credentials()?.trim() || undefined;
   }
 
   if (credentials) {
-    return credentials;
+    const trimmedCredentials = credentials.trim();
+
+    if (trimmedCredentials) {
+      return trimmedCredentials;
+    }
   }
 
   return () => process.env.FAL_KEY?.trim() || undefined;
@@ -84,10 +88,10 @@ export function createFalProviderAdapter(options: {
   client?: FalClient;
   credentials?: string | (() => string | undefined);
 } = {}): AiProviderAdapter {
-  const client =
+  const getClient = (credentials?: string | (() => string | undefined)) =>
     options.client ??
     createFalClient({
-      credentials: resolveFalCredentials(options.credentials)
+      credentials: resolveFalCredentials(credentials ?? options.credentials)
     });
 
   return {
@@ -97,7 +101,7 @@ export function createFalProviderAdapter(options: {
       try {
         const response = await withAiProviderResilience({
           execute: () =>
-            client.queue.submit(request.modelId, {
+            getClient(request.credentials).queue.submit(request.modelId, {
               input: request.input,
               priority: request.priority,
               startTimeout: request.startTimeoutSeconds,
@@ -121,7 +125,7 @@ export function createFalProviderAdapter(options: {
       try {
         const response = await withAiProviderResilience({
           execute: () =>
-            client.queue.status(modelId, {
+            getClient().queue.status(modelId, {
               logs: true,
               requestId: externalRequestId
             }),
@@ -147,7 +151,7 @@ export function createFalProviderAdapter(options: {
       try {
         const response = await withAiProviderResilience({
           execute: () =>
-            client.queue.result(modelId, {
+            getClient().queue.result(modelId, {
               requestId: externalRequestId
             }),
           operation: "result",
@@ -169,7 +173,7 @@ export function createFalProviderAdapter(options: {
       try {
         await withAiProviderResilience({
           execute: () =>
-            client.queue.cancel(modelId, {
+            getClient().queue.cancel(modelId, {
               requestId: externalRequestId
             }),
           operation: "cancel",

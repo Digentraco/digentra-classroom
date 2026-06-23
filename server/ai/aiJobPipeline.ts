@@ -4,7 +4,10 @@ import {
   completeAiGenerationJob,
   createQueuedAiGenerationJob,
   markAiGenerationJobFailed,
-  markAiGenerationJobSubmitted
+  markAiGenerationJobSubmitted,
+  resolveEnterpriseAiProviderRuntimeCredential,
+  type AiProviderCredentialSecretResolver,
+  type EnterpriseAiProviderRuntimeCredential
 } from "./aiJobRepository";
 import {
   createAiProviderRegistry,
@@ -18,6 +21,7 @@ import type {
   AiModality,
   AiProviderAdapter,
   AiProviderKey,
+  AiProviderResult,
   AiProviderSubmission
 } from "./providers/types";
 import type {
@@ -29,6 +33,7 @@ import type {
 import { assertEnterpriseIntegrationUrlAllowed } from "../enterprise/enterpriseIntegrationAllowlist";
 
 export interface SubmitEnterpriseAiGenerationJobOptions {
+  credentialSecretResolver?: AiProviderCredentialSecretResolver;
   registry?: AiProviderRegistry;
 }
 
@@ -46,6 +51,10 @@ export interface RunSynchronousEnterpriseAiJobOutput<Value> {
 export interface RunSynchronousEnterpriseAiJobResult<Value> {
   job: SubmitEnterpriseAiJobResult["job"];
   value: Value;
+}
+
+export interface RunSynchronousEnterpriseAiGenerationJobOptions {
+  credentialSecretResolver?: AiProviderCredentialSecretResolver;
 }
 
 function promptHash(input: SubmitEnterpriseAiJobInput): string {
@@ -155,13 +164,81 @@ function failedSubmissionError(submission: AiProviderSubmission): Error {
   return new Error(`AI provider ${submission.providerKey} returned failed submission status.`);
 }
 
+function runtimeCredentialSubmissionFields(
+  credential: EnterpriseAiProviderRuntimeCredential | undefined
+): Pick<
+  AiProviderSubmission,
+  "credentialExternalKey" | "credentialId" | "credentialSecretRefPreview" | "credentialType"
+> {
+  if (!credential) {
+    return {};
+  }
+
+  return {
+    credentialExternalKey: credential.credentialExternalKey,
+    credentialId: credential.credentialId,
+    credentialSecretRefPreview: credential.credentialSecretRefPreview,
+    credentialType: credential.credentialType
+  };
+}
+
+function runtimeCredentialResultFields(
+  credential: EnterpriseAiProviderRuntimeCredential | undefined
+): Pick<
+  AiProviderResult,
+  "credentialExternalKey" | "credentialId" | "credentialSecretRefPreview" | "credentialType"
+> {
+  if (!credential) {
+    return {};
+  }
+
+  return {
+    credentialExternalKey: credential.credentialExternalKey,
+    credentialId: credential.credentialId,
+    credentialSecretRefPreview: credential.credentialSecretRefPreview,
+    credentialType: credential.credentialType
+  };
+}
+
+function shouldResolveRuntimeCredential(input: SubmitEnterpriseAiJobInput): boolean {
+  return input.metadata?.demoGeneration !== true;
+}
+
+async function resolveRuntimeCredential(input: {
+  credentialSecretResolver?: AiProviderCredentialSecretResolver;
+  jobInput: SubmitEnterpriseAiJobInput;
+  providerKey: AiProviderKey;
+  tenantExternalKey: string;
+}): Promise<EnterpriseAiProviderRuntimeCredential | undefined> {
+  if (!shouldResolveRuntimeCredential(input.jobInput)) {
+    return undefined;
+  }
+
+  return resolveEnterpriseAiProviderRuntimeCredential({
+    modelId: input.jobInput.modelId,
+    modality: input.jobInput.modality as AiModality,
+    providerKey: input.providerKey,
+    secretResolver: input.credentialSecretResolver,
+    tenantExternalKey: input.tenantExternalKey
+  });
+}
+
 export async function runSynchronousEnterpriseAiGenerationJob<Value>(
   input: SubmitEnterpriseAiJobInput,
   actor: EnterpriseActor,
-  executor: () => Promise<RunSynchronousEnterpriseAiJobOutput<Value>>
+  executor: (
+    credential: EnterpriseAiProviderRuntimeCredential | undefined
+  ) => Promise<RunSynchronousEnterpriseAiJobOutput<Value>>,
+  options: RunSynchronousEnterpriseAiGenerationJobOptions = {}
 ): Promise<RunSynchronousEnterpriseAiJobResult<Value>> {
   const startedAt = Date.now();
   const providerKey = (input.providerKey ?? "google") as AiProviderKey;
+  const runtimeCredential = await resolveRuntimeCredential({
+    credentialSecretResolver: options.credentialSecretResolver,
+    jobInput: input,
+    providerKey,
+    tenantExternalKey: actor.tenantId
+  });
   const job = await createQueuedAiGenerationJob({
     ...input,
     providerKey,
@@ -171,11 +248,12 @@ export async function runSynchronousEnterpriseAiGenerationJob<Value>(
   });
 
   try {
-    const output = await executor();
+    const output = await executor(runtimeCredential);
     const completedJob = await completeAiGenerationJob(
       job.id,
       {
         costCents: output.costCents,
+        ...runtimeCredentialResultFields(runtimeCredential),
         data: output.value,
         externalRequestId: job.externalRequestId ?? job.id,
         latencyMs: Date.now() - startedAt,
@@ -239,7 +317,14 @@ export async function submitEnterpriseAiGenerationJob(
       const startedAt = new Date().toISOString();
 
       try {
+        const runtimeCredential = await resolveRuntimeCredential({
+          credentialSecretResolver: options.credentialSecretResolver,
+          jobInput: input,
+          providerKey: candidate.providerKey,
+          tenantExternalKey: actor.tenantId
+        });
         const submission = await candidate.submit({
+          credentials: runtimeCredential?.credentials,
           input: input.input,
           metadata: input.metadata,
           modelId: input.modelId,
@@ -269,10 +354,12 @@ export async function submitEnterpriseAiGenerationJob(
         });
         const submissionWithFailover: AiProviderSubmission = {
           ...submission,
+          ...runtimeCredentialSubmissionFields(runtimeCredential),
           raw: rawWithFailoverMetadata(submission.raw, report),
           result: submission.result
             ? {
                 ...submission.result,
+                ...runtimeCredentialResultFields(runtimeCredential),
                 raw: rawWithFailoverMetadata(submission.result.raw, report)
               }
             : undefined

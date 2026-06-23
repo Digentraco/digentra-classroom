@@ -73,13 +73,14 @@ export class GoogleProviderError extends Error {
 }
 
 function resolveGoogleCredentials(credentials?: string | (() => string | undefined)): string {
-  const value = typeof credentials === "function"
+  const rawValue = typeof credentials === "function"
     ? credentials()
     : (
         credentials ??
         process.env.GEMINI_API_KEY?.trim() ??
         process.env.GOOGLE_GENERATIVE_AI_API_KEY?.trim()
       );
+  const value = rawValue?.trim();
 
   if (!value) {
     throw new GoogleProviderError(
@@ -263,7 +264,7 @@ export function createGoogleProviderAdapter(options: {
       const response = await withAiProviderResilience({
         execute: () =>
           callGoogleGenerateContent({
-            credentials: options.credentials,
+            credentials: request.credentials ?? options.credentials,
             fetch: options.fetch,
             modelId: request.modelId,
             prompt: buildPrompt(request),

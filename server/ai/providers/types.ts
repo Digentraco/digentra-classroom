@@ -12,6 +12,7 @@ export type AiModality =
   | "embedding";
 
 export interface AiProviderRequest {
+  credentials?: string | (() => string | undefined);
   input: Record<string, unknown>;
   metadata?: Record<string, unknown>;
   modelId: string;
@@ -22,6 +23,10 @@ export interface AiProviderRequest {
 }
 
 export interface AiProviderSubmission {
+  credentialExternalKey?: string;
+  credentialId?: string;
+  credentialSecretRefPreview?: string;
+  credentialType?: "env" | "encrypted_secret" | "external_vault";
   externalGatewayRequestId?: string;
   externalRequestId: string;
   providerKey: AiProviderKey;
@@ -40,6 +45,10 @@ export interface AiProviderStatus {
 
 export interface AiProviderResult {
   costCents?: number;
+  credentialExternalKey?: string;
+  credentialId?: string;
+  credentialSecretRefPreview?: string;
+  credentialType?: "env" | "encrypted_secret" | "external_vault";
   data: unknown;
   externalRequestId: string;
   latencyMs?: number;

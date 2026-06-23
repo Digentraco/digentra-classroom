@@ -6,6 +6,9 @@ const rootDir = process.cwd();
 const reportPath = path.join(rootDir, "work", "enterprise-provider-credential-rotation-report.json");
 
 const providerCredentialRotationBehaviorTestFiles = [
+  "server/ai/callModel.test.ts",
+  "server/ai/aiJobPipeline.test.ts",
+  "server/ai/aiProviderCredentialRepository.test.ts",
   "server/ai/aiJobRepository.test.ts",
   "server/api/enterpriseAiRoutes.test.ts",
   "src/features/enterprise/enterpriseApiAiJobs.test.ts"
@@ -71,6 +74,85 @@ const sourceContracts = [
     ]
   },
   {
+    file: "server/ai/aiJobRepository.ts",
+    title: "Runtime provider credentials are tenant-scoped and fail closed",
+    checks: [
+      {
+        name: "runtime-provider-credential-resolver",
+        tokens: [
+          "resolveEnterpriseAiProviderRuntimeCredential",
+          "readApprovedAiModelConfig",
+          "readActiveAiProviderCredential",
+          "Enterprise AI provider credential secret resolver is not configured for this credential."
+        ]
+      },
+      {
+        name: "runtime-provider-credential-env-allowlist",
+        tokens: [
+          "envSecretRefMatchesProvider",
+          "/OPENAI/.test(normalized)",
+          "/(GEMINI|GOOGLE_GENERATIVE_AI)/.test(normalized)",
+          "/FAL/.test(normalized)"
+        ]
+      },
+      {
+        name: "runtime-provider-credential-audit",
+        tokens: [
+          "credentialSecretRefPreview",
+          "SET last_used_at = now()",
+          "aiRuntimeCredential",
+          "credentialSecretRefPreview: result.credentialSecretRefPreview"
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/ai/aiJobPipeline.ts",
+    title: "AI job pipeline passes runtime credentials to providers",
+    checks: [
+      {
+        name: "pipeline-resolves-provider-credentials-per-call",
+        tokens: [
+          "resolveRuntimeCredential",
+          "credentialSecretResolver",
+          "credentials: runtimeCredential?.credentials",
+          "runtimeCredentialSubmissionFields",
+          "runtimeCredentialResultFields"
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/ai/providers/types.ts",
+    title: "Provider adapter request model carries runtime-only credentials",
+    checks: [
+      {
+        name: "provider-request-runtime-credential-contract",
+        tokens: [
+          "credentials?: string | (() => string | undefined)",
+          "credentialId?: string",
+          "credentialSecretRefPreview?: string"
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/ai/callModel.ts",
+    title: "Direct text generation accepts governed runtime credentials",
+    checks: [
+      {
+        name: "call-model-runtime-credentials",
+        tokens: [
+          "export interface ModelCallOptions",
+          "credentials?: string | (() => string | undefined)",
+          "providerKey?: \"google\" | \"openai\"",
+          "callModel(prompt: string, options: ModelCallOptions = {})",
+          "repairJsonWithModel("
+        ]
+      }
+    ]
+  },
+  {
     file: "server/ai/aiProviderCredentialRepository.test.ts",
     title: "Provider credential metadata is redacted at the repository persistence boundary",
     checks: [
@@ -81,6 +163,44 @@ const sourceContracts = [
           "upsertEnterpriseAiProviderCredential",
           "sk-provider-metadata-secret",
           "expect(persisted).not.toContain(unsafe)"
+        ]
+      },
+      {
+        name: "provider-runtime-credential-repository-boundary-test",
+        tokens: [
+          "resolves active tenant runtime credentials from env refs",
+          "resolveEnterpriseAiProviderRuntimeCredential",
+          "TENANT_OPENAI_API_KEY",
+          "expect(JSON.stringify(credential)).not.toContain(\"tenant-openai-secret\")"
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/ai/aiJobPipeline.test.ts",
+    title: "AI job pipeline runtime credential behavior is unit tested",
+    checks: [
+      {
+        name: "pipeline-runtime-credential-behavior-tests",
+        tokens: [
+          "passes tenant runtime credentials into synchronous executors",
+          "fails closed before synchronous job queueing when tenant runtime credentials are unavailable",
+          "credentials: expect.any(Function)",
+          "credential_runtime_fal"
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/ai/callModel.test.ts",
+    title: "Text generation runtime credential behavior is unit tested",
+    checks: [
+      {
+        name: "call-model-runtime-credential-behavior-test",
+        tokens: [
+          "prefers tenant runtime credentials over global Gemini environment keys",
+          "tenant-gemini-key",
+          "global-gemini-key"
         ]
       }
     ]

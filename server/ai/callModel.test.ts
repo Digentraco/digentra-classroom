@@ -103,4 +103,27 @@ describe("classroom resource model calls", () => {
       })
     );
   });
+
+  it("prefers tenant runtime credentials over global Gemini environment keys", async () => {
+    process.env.AI_DEFAULT_TEXT_PROVIDER = "google";
+    process.env.GEMINI_API_KEY = "global-gemini-key";
+    process.env.GEMINI_TEXT_MODEL = "gemini-3.5-flash";
+    const fetch = vi.fn(async (_url: string, _init: RequestInit) =>
+      geminiResponse("{\"title\":\"Tenant credential resource\"}")
+    );
+    vi.stubGlobal("fetch", fetch);
+
+    await expect(
+      callModel("Create a JSON classroom resource.", {
+        credentials: () => "tenant-gemini-key",
+        providerKey: "google"
+      })
+    ).resolves.toBe("{\"title\":\"Tenant credential resource\"}");
+    expect(fetch).toHaveBeenCalledWith(
+      "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent?key=tenant-gemini-key",
+      expect.objectContaining({
+        method: "POST"
+      })
+    );
+  });
 });

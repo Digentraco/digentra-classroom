@@ -7,7 +7,11 @@ import type {
   ResourceInput
 } from "../../src/features/resource-generation/types";
 import { callModel, repairJsonWithModel } from "../ai/callModel";
-import { runSynchronousEnterpriseAiGenerationJob } from "../ai/aiJobPipeline";
+import {
+  runSynchronousEnterpriseAiGenerationJob,
+  type RunSynchronousEnterpriseAiGenerationJobOptions
+} from "../ai/aiJobPipeline";
+import type { EnterpriseAiProviderRuntimeCredential } from "../ai/aiJobRepository";
 import { tryParseJson } from "../ai/repairJson";
 import { sendRouteError, sendValidationError } from "./enterpriseRouteUtils";
 import { getEnterpriseActorWithPermission } from "../enterprise/authorization";
@@ -39,21 +43,28 @@ function configuredTextModelId(providerKey: TextAiProviderKey): string {
 
 async function generateResourceForInput(
   input: ResourceInput,
-  options: ResourceGenerationRouteOptions
+  options: ResourceGenerationRouteOptions,
+  runtimeCredential?: EnterpriseAiProviderRuntimeCredential
 ): Promise<GeneratedResource> {
   if (options.useDemoGeneration) {
     return createDemoResource(input);
   }
 
   const prompt = buildResourcePrompt(input);
-  const raw = await callModel(prompt);
+  const raw = await callModel(prompt, {
+    credentials: runtimeCredential?.credentials,
+    providerKey: configuredTextProvider()
+  });
 
   let modelPayload: unknown;
 
   try {
     modelPayload = tryParseJson(raw);
   } catch {
-    const repaired = await repairJsonWithModel(raw);
+    const repaired = await repairJsonWithModel(raw, {
+      credentials: runtimeCredential?.credentials,
+      providerKey: configuredTextProvider()
+    });
     modelPayload = tryParseJson(repaired);
   }
 
@@ -65,7 +76,8 @@ async function generateResourceForInput(
 async function generateResourceWithEnterpriseLedger(
   input: ResourceInput,
   options: ResourceGenerationRouteOptions,
-  actor: EnterpriseActor
+  actor: EnterpriseActor,
+  aiJobOptions: RunSynchronousEnterpriseAiGenerationJobOptions = {}
 ): Promise<GeneratedResource> {
   if (!shouldUsePostgresEnterpriseState()) {
     return generateResourceForInput(input, options);
@@ -89,8 +101,8 @@ async function generateResourceWithEnterpriseLedger(
       }
     },
     actor,
-    async () => {
-      const resource = await generateResourceForInput(input, options);
+    async (runtimeCredential) => {
+      const resource = await generateResourceForInput(input, options, runtimeCredential);
 
       return {
         raw: {
@@ -100,7 +112,8 @@ async function generateResourceWithEnterpriseLedger(
         },
         value: resource
       };
-    }
+    },
+    aiJobOptions
   );
 
   return result.value;

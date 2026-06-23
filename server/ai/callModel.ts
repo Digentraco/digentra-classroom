@@ -93,8 +93,15 @@ const generatedResourceJsonSchema = {
   }
 };
 
-function getClient(): OpenAI {
-  const apiKey = process.env.OPENAI_API_KEY;
+export interface ModelCallOptions {
+  credentials?: string | (() => string | undefined);
+  providerKey?: "google" | "openai";
+}
+
+function getClient(credentials?: string | (() => string | undefined)): OpenAI {
+  const rawApiKey =
+    typeof credentials === "function" ? credentials() : credentials ?? process.env.OPENAI_API_KEY;
+  const apiKey = rawApiKey?.trim();
   if (!apiKey) {
     throw new Error("OPENAI_API_KEY is not configured.");
   }
@@ -102,7 +109,11 @@ function getClient(): OpenAI {
   return new OpenAI({ apiKey });
 }
 
-function configuredTextProvider(): "google" | "openai" {
+function configuredTextProvider(options: ModelCallOptions = {}): "google" | "openai" {
+  if (options.providerKey) {
+    return options.providerKey;
+  }
+
   return process.env.AI_DEFAULT_TEXT_PROVIDER?.trim() === "openai" ? "openai" : "google";
 }
 
@@ -111,11 +122,13 @@ function geminiTextModel(): string {
 }
 
 async function callGeminiText(input: {
+  credentials?: string | (() => string | undefined);
   prompt: string;
   systemPrompt: string;
 }): Promise<string> {
   return extractGoogleOutputText(
     await callGoogleGenerateContent({
+      credentials: input.credentials,
       modelId: geminiTextModel(),
       prompt: input.prompt,
       responseMimeType: "application/json",
@@ -124,16 +137,17 @@ async function callGeminiText(input: {
   );
 }
 
-export async function callModel(prompt: string): Promise<string> {
-  if (configuredTextProvider() === "google") {
+export async function callModel(prompt: string, options: ModelCallOptions = {}): Promise<string> {
+  if (configuredTextProvider(options) === "google") {
     return callGeminiText({
+      credentials: options.credentials,
       prompt,
       systemPrompt:
         "You create age-appropriate educational materials. Return only valid JSON."
     });
   }
 
-  const client = getClient();
+  const client = getClient(options.credentials);
   const model = process.env.OPENAI_MODEL || "gpt-5.4";
 
   const response = await client.responses.create({
@@ -168,16 +182,20 @@ export async function callModel(prompt: string): Promise<string> {
   return output;
 }
 
-export async function repairJsonWithModel(raw: string): Promise<string> {
-  if (configuredTextProvider() === "google") {
+export async function repairJsonWithModel(
+  raw: string,
+  options: ModelCallOptions = {}
+): Promise<string> {
+  if (configuredTextProvider(options) === "google") {
     return callGeminiText({
+      credentials: options.credentials,
       prompt: raw,
       systemPrompt:
         "Repair invalid JSON. Return only valid JSON matching the requested classroom resource shape."
     });
   }
 
-  const client = getClient();
+  const client = getClient(options.credentials);
   const model = process.env.OPENAI_MODEL || "gpt-5.4";
 
   const response = await client.responses.create({

@@ -187,8 +187,9 @@ function toImageResult(response: OpenAiImageResponse): AiProviderResult {
 }
 
 function createDefaultClient(credentials?: string | (() => string | undefined)): OpenAiResponsesClient {
-  const apiKey =
+  const rawApiKey =
     typeof credentials === "function" ? credentials() : credentials ?? process.env.OPENAI_API_KEY?.trim();
+  const apiKey = rawApiKey?.trim();
 
   if (!apiKey) {
     throw new OpenAiProviderError("OPENAI_API_KEY is not configured.", "failed");
@@ -219,14 +220,15 @@ export function createOpenAiProviderAdapter(options: {
   client?: OpenAiResponsesClient;
   credentials?: string | (() => string | undefined);
 } = {}): AiProviderAdapter {
-  const getClient = () => options.client ?? createDefaultClient(options.credentials);
+  const getClient = (credentials?: string | (() => string | undefined)) =>
+    options.client ?? createDefaultClient(credentials ?? options.credentials);
 
   return {
     providerKey: "openai",
     supportedModalities: ["text", "image", "embedding", "multimodal"],
     async submit(request: AiProviderRequest): Promise<AiProviderSubmission> {
       if (request.modality === "image") {
-        const client = getClient();
+        const client = getClient(request.credentials);
 
         if (!client.images?.generate) {
           throw new OpenAiProviderError("OpenAI image generation client is not available.", "failed");
@@ -250,7 +252,7 @@ export function createOpenAiProviderAdapter(options: {
 
       const response = await withAiProviderResilience({
         execute: () =>
-          getClient().responses.create({
+          getClient(request.credentials).responses.create({
             input: [
               {
                 role: "system",
