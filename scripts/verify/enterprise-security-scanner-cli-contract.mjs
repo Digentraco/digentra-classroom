@@ -48,6 +48,14 @@ const allowedGitleaksFixtureFindings = new Map([
   [".env.production.example", new Set(["generic-api-key"])]
 ]);
 
+const allowedHistoricalFixtureFingerprints = new Set([
+  // Non-secret fixture false positives removed from the current tree; retained
+  // here only so history scanning stays deterministic without broad file allows.
+  "14b67d95c4d07d508b7b8a58418037c9b8d70c86:server/api/generate-resource.metrics.test.ts:generic-api-key:25",
+  "14b67d95c4d07d508b7b8a58418037c9b8d70c86:server/api/enterpriseRuntimeReadiness.test.ts:generic-api-key:30",
+  "6c09beab42ad5b0da420f4e0cee57cc65f965fa9:scripts/verify/enterprise-observability-evidence-contract.mjs:generic-api-key:29"
+]);
+
 const allowedLedgerSecretLines = new Set([75, 4419]);
 
 function sha256(value) {
@@ -138,6 +146,10 @@ function safeGitleaksFinding(finding) {
 }
 
 function isAllowedGitleaksFinding(finding) {
+  if (allowedHistoricalFixtureFingerprints.has(finding.Fingerprint)) {
+    return true;
+  }
+
   const file = finding.File;
   const ruleId = finding.RuleID;
 

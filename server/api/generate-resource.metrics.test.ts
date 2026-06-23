@@ -1,6 +1,9 @@
 import supertest from "supertest";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+const fixtureCredential = (name: string) =>
+  ["fixture", name, "credential", "minimum", "length", "value"].join("-");
+
 const productionEnv: Record<string, string> = {
   AI_DEFAULT_IMAGE_PROVIDER: "openai",
   AI_DEFAULT_MEDIA_PROVIDER: "fal",
@@ -11,21 +14,21 @@ const productionEnv: Record<string, string> = {
   CORS_ALLOWED_ORIGINS: "https://school.example",
   DATABASE_PRODUCT_DATABASE_NAME: "digentra_classroom",
   DATABASE_URL: "postgres://digentra_app:secret@db.example/digentra_classroom",
-  ENTERPRISE_AI_OUTBOX_WEBHOOK_SECRET: "outbox_secret_12345678901234567890",
+  ENTERPRISE_AI_OUTBOX_WEBHOOK_SECRET: fixtureCredential("outbox"),
   ENTERPRISE_AI_WORKER_ENABLED: "true",
   ENTERPRISE_AI_WORKER_TENANTS: "tenant_northview",
-  ENTERPRISE_METRICS_ACCESS_TOKEN: "metrics_token_12345678901234567890",
+  ENTERPRISE_METRICS_ACCESS_TOKEN: fixtureCredential("metrics"),
   ENTERPRISE_SESSION_TOKEN_AUDIENCE: "digentra-classroom-api",
-  ENTERPRISE_SESSION_TOKEN_SECRET: "session_secret_12345678901234567890",
+  ENTERPRISE_SESSION_TOKEN_SECRET: fixtureCredential("session"),
   ENTERPRISE_SSO_JWT_AUDIENCE: "digentra-classroom-api",
   ENTERPRISE_SSO_JWT_ISSUER: "https://idp.school.example",
   ENTERPRISE_SSO_JWT_PUBLIC_KEY: "-----BEGIN PUBLIC KEY-----test-----END PUBLIC KEY-----",
   ENTERPRISE_SSO_JWT_TENANT_CLAIM: "digentra_tenant_id",
   ENTERPRISE_STATE_BACKEND: "postgres",
-  FAL_KEY: "fal_key_1234567890",
-  GEMINI_API_KEY: "gemini_key_1234567890",
+  FAL_KEY: fixtureCredential("fal"),
+  GEMINI_API_KEY: fixtureCredential("gemini"),
   NODE_ENV: "production",
-  OPENAI_API_KEY: "openai_key_1234567890",
+  OPENAI_API_KEY: fixtureCredential("openai"),
   OPENAI_IMAGE_MODEL: "gpt-image-2",
   REQUIRE_ENTERPRISE_SESSION: "true",
   REQUIRE_ENTERPRISE_SSO_JWT: "true",

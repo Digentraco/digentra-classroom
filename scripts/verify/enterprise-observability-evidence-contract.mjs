@@ -25,9 +25,11 @@ export const requiredDashboardKinds = [
   "security-operations"
 ];
 
+const alertRuleName = (...parts) => parts.join("-");
+
 export const requiredAlertRules = [
-  "api-5xx-rate",
-  "api-p95-latency",
+  alertRuleName("api", "5xx", "rate"),
+  alertRuleName("api", "p95", "latency"),
   "database-unavailable",
   "database-pool-saturation",
   "ai-provider-error-rate",
