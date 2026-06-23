@@ -68,6 +68,7 @@ protocol before selecting the next enterprise slice:
 
 | Commit / slice | Area | Enterprise control added |
 | --- | --- | --- |
+| `14b67d9` | P1 metrics/readiness and security scanner CLI gate | Production `/metrics` now requires `ENTERPRISE_METRICS_ACCESS_TOKEN` before database readiness work, `/ready` includes auth/session, SSO, AI provider, outbox, worker, metrics, enterprise state, and database dependency checks with secret-free details, and `npm run scan:security` runs Semgrep, Gitleaks, and OSV Scanner CLI evidence with redacted reports. |
 | `acce18b` | P1 production AI worker process | Added a standalone production AI worker path: `start:ai-worker` launches `node dist/server/ai/enterpriseAiWorker.js`, `build:api` bundles `dist/server/ai/enterpriseAiWorker.js`, `ENTERPRISE_AI_WORKER_TENANTS` scopes tenant processing, and DigitalOcean App Platform now deploys a separate `ai-worker` component from the immutable GHCR image digest. `verify:enterprise-ai-worker` runs focused behavior tests for config fail-closed behavior, provider polling, terminal provider failures, outbox dispatch/skips, and SIGTERM/SIGINT drain handling; `verify:enterprise-production-config`, `verify:enterprise-digitalocean-node-api-hosting`, node artifact, production readiness, and database completion now include the worker gate. |
 | `664cfc4` | P0 protected production release evidence ledger | Recorded the `d5efe0f` protected release gate evidence across deployment, hardening ledger, production gap report, and security baseline docs so cold-context continuity can trace the code commit, release-gate semantics, required protected evidence set, focused tests, typecheck/lint/security-baseline/continuity verification, and remaining live managed PostgreSQL/IdP/Cloudflare/runtime/mobile execution boundary. |
 | `d5efe0f` | P0 protected production release gate | Added `verify:enterprise:production-release`, which runs the production readiness verifier with `--include-postgres --include-audit --protected-release`. The protected release report now carries `protectedReleaseGate`; `ok` remains false unless live PostgreSQL prerequisites, database promotion evidence, dependency audit, signed artifact evidence, current-env production config, SSO/session/DB-credential/live-response evidence, Cloudflare live edge evidence, runtime E2E evidence, and mobile store evidence all pass with no skipped promotion-critical checks. Blockers include `signed-artifact-evidence-not-required` and `skipped-check-not-allowed:*`, and focused tests prove local/file-backed or skipped evidence cannot approve a protected release. |
@@ -687,6 +688,8 @@ These commands are the current enterprise release gates:
 - `npm run scan:api:image`
 - `npm run verify:enterprise-secops-provenance`
 - `npm run verify:enterprise-sast-sarif`
+- `npm run scan:security`
+- `npm run verify:enterprise-security-scanner-cli`
 - `npm run verify:enterprise-signed-artifacts`
 - `npm run verify:enterprise-tabletop-incident-drill`
 - `npm run verify:enterprise-continuity-ledger`

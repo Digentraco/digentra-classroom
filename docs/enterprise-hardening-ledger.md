@@ -292,8 +292,21 @@ context compaction.
 | M196 | Closed | Production resource generation could bypass governed AI jobs when PostgreSQL authority was inactive | `709832e` adds `assertProductionGovernedAiRuntime()` to `/api/generate-resource` before enterprise snapshot lookup, authorization, preflight, demo generation, direct model calls, or AI safety writes. Production signals with non-PostgreSQL enterprise state now return a controlled 503 instead of falling through to file/demo/direct generation. The focused route test proves `getEnterpriseSnapshot`, `getEnterpriseActorWithPermission`, `enforceAiGenerationPolicyPreflight`, `callModel`, and `recordAiSafetyEvaluation` are not called, and database completion pins the source and behavior invariant. |
 | M197 | Closed | Protected production release could still look green with skipped/static/file-backed promotion evidence | `d5efe0f` adds `verify:enterprise:production-release` and `buildProtectedReleaseGate()`. A protected release now requires the PostgreSQL profile, dependency audit, database promotion approval, signed artifact evidence, current-env production config, SSO/session/DB-credential/live-response evidence, Cloudflare live edge evidence, runtime E2E evidence, and mobile store evidence. Any skipped promotion-critical check, file-backed local profile, missing audit, missing live PostgreSQL profile, missing database promotion approval, or signed-artifact report that did not require real evidence keeps `report.ok=false` through `protectedReleaseGate`. |
 | M198 | Closed | Async AI jobs had no deployable production worker process | Added `server/ai/enterpriseAiWorker.ts` plus `start:ai-worker`, `ai:worker:once`, and `verify:enterprise-ai-worker`. The worker fail-closes in production unless `ENTERPRISE_AI_WORKER_ENABLED=true` and `ENTERPRISE_AI_WORKER_TENANTS` is non-empty, claims stale queued/running provider jobs with PostgreSQL `FOR UPDATE SKIP LOCKED`, polls provider status/results, completes or fails jobs through the repository boundary, dispatches signed AI outbox batches per tenant, and drains on SIGTERM/SIGINT. `build:api` now emits `dist/server/ai/enterpriseAiWorker.js`, DigitalOcean deploys a separate `ai-worker` component from the immutable image digest with secret-manager credentials, and production readiness/database completion run the worker verifier before release approval. |
+| M199 | Closed | Production metrics and readiness could expose operational surfaces without a dedicated access guard or deep dependency proof | `14b67d9` adds `ENTERPRISE_METRICS_ACCESS_TOKEN` as a production secret, protects `/metrics` with timing-safe bearer/token-header comparison before database readiness work, and expands `/ready` with secret-free auth/session, SSO/JWKS, AI provider, outbox, worker, metrics, enterprise state, and database checks. The same slice installs and wires Semgrep, Gitleaks, and OSV Scanner through `npm run scan:security`, CI scanner installation, redacted scanner artifacts, production readiness, SecOps provenance, and security baseline gates. |
 
 ## Work Log
+
+- 2026-06-23: Closed P1-16 metrics/readiness exposure in code and added the
+  enterprise security scanner CLI gate. `14b67d9` adds
+  `ENTERPRISE_METRICS_ACCESS_TOKEN`, timing-safe production `/metrics` access,
+  `buildEnterpriseRuntimeReadinessChecks()` for auth/session, SSO/JWKS, AI
+  provider, outbox, worker, metrics, enterprise state, and database readiness,
+  focused metrics/readiness tests, DigitalOcean/production config/env wiring,
+  and `npm run scan:security` for Semgrep, Gitleaks, and OSV Scanner with
+  redacted reports. Verification so far: `npm run scan:security` passed with 0
+  blocked Semgrep findings, 0 blocked Gitleaks findings, and 0 OSV
+  vulnerabilities. Remaining live closure is production observability export,
+  dashboards, alert evidence, and runtime E2E evidence under P1-15/P1-19.
 
 - 2026-06-23: Closed the P1-03 production AI worker process gap in code.
   `acce18b` adds a standalone `enterpriseAiWorker` entrypoint, production
