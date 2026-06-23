@@ -283,7 +283,7 @@ interface AiBudgetPeriod {
 }
 
 interface AiGenerationGovernanceDecision {
-  budgetLimitCents?: number;
+  budgetLimitCents: number;
   budgetPeriod: AiBudgetPeriod;
   credentialId: string;
   estimatedCostCents: number;
@@ -866,6 +866,47 @@ export function costPolicyNumber(
   return value;
 }
 
+function requiredAiCostPolicyNumber(
+  policy: Record<string, unknown>,
+  keys: readonly string[],
+  missingMessage: string,
+  zeroOrNegativeMessage: string
+): number {
+  for (const key of keys) {
+    const value = costPolicyNumber(policy, key);
+
+    if (value === undefined) {
+      continue;
+    }
+
+    if (value <= 0) {
+      throw new EnterpriseRepositoryError(409, zeroOrNegativeMessage);
+    }
+
+    return value;
+  }
+
+  throw new EnterpriseRepositoryError(409, missingMessage);
+}
+
+export function requiredAiEstimatedCostCents(policy: Record<string, unknown>): number {
+  return requiredAiCostPolicyNumber(
+    policy,
+    ["estimatedCostCents", "costCentsPerRun"],
+    "Enterprise AI approved model cost policy must define estimatedCostCents or costCentsPerRun.",
+    "Enterprise AI approved model cost estimate must be greater than zero."
+  );
+}
+
+export function requiredAiTenantBudgetLimitCents(policy: Record<string, unknown>): number {
+  return requiredAiCostPolicyNumber(
+    policy,
+    ["monthlyBudgetCents", "tenantMonthlyBudgetCents"],
+    "Enterprise AI approved model cost policy must define monthlyBudgetCents or tenantMonthlyBudgetCents.",
+    "Enterprise AI approved model tenant budget must be greater than zero."
+  );
+}
+
 function envSecretAvailable(secretRef: string): boolean {
   return Boolean(process.env[secretRef]?.trim());
 }
@@ -1088,13 +1129,8 @@ async function evaluateAiGenerationGovernance(input: {
     tenantId: input.tenant.id
   });
   const policy = modelConfig.costPolicy;
-  const estimatedCostCents =
-    costPolicyNumber(policy, "estimatedCostCents") ??
-    costPolicyNumber(policy, "costCentsPerRun") ??
-    0;
-  const budgetLimitCents =
-    costPolicyNumber(policy, "monthlyBudgetCents") ??
-    costPolicyNumber(policy, "tenantMonthlyBudgetCents");
+  const estimatedCostCents = requiredAiEstimatedCostCents(policy);
+  const budgetLimitCents = requiredAiTenantBudgetLimitCents(policy);
   const budgetPeriod = currentAiBudgetPeriod();
   const usage = await readAiBudgetUsage({
     client: input.client,
@@ -1102,10 +1138,7 @@ async function evaluateAiGenerationGovernance(input: {
     tenantId: input.tenant.id
   });
 
-  if (
-    budgetLimitCents !== undefined &&
-    usage.used + usage.reserved + estimatedCostCents > budgetLimitCents
-  ) {
+  if (usage.used + usage.reserved + estimatedCostCents > budgetLimitCents) {
     throw new EnterpriseRepositoryError(
       409,
       "Enterprise AI tenant budget would be exceeded by this generation request."
@@ -2228,12 +2261,22 @@ export async function getAiBudgetSummary(
         FROM enterprise_ai_model_configs
         WHERE (tenant_id = $1 OR tenant_id IS NULL)
           AND status = 'approved'
-          AND cost_policy ? 'monthlyBudgetCents'
+          AND (
+            cost_policy ? 'monthlyBudgetCents'
+            OR cost_policy ? 'tenantMonthlyBudgetCents'
+          )
       `,
       [tenant.id]
     );
     const budgetLimits = modelConfigResult.rows
-      .map((row) => costPolicyNumber(asRecord(row.cost_policy), "monthlyBudgetCents"))
+      .flatMap((row) => {
+        const policy = asRecord(row.cost_policy);
+
+        return [
+          costPolicyNumber(policy, "monthlyBudgetCents"),
+          costPolicyNumber(policy, "tenantMonthlyBudgetCents")
+        ];
+      })
       .filter((value): value is number => value !== undefined);
     const budgetLimitCents = budgetLimits.length ? Math.max(...budgetLimits) : undefined;
     const budgetAvailableCents = budgetLimitCents === undefined

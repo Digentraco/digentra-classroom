@@ -5,6 +5,7 @@ import path from "node:path";
 const rootDir = process.cwd();
 const reportPath = path.join(rootDir, "work", "enterprise-ai-provider-observability-report.json");
 const aiProviderObservabilityBehaviorTestFiles = [
+  "server/ai/aiJobRepository.test.ts",
   "server/ai/aiProviderObservability.test.ts",
   "server/api/enterpriseAiRoutes.test.ts"
 ];
@@ -62,10 +63,16 @@ const sourceContracts = [
           "Number.isInteger(value)",
           "value <= MAX_AI_PROVIDER_LATENCY_MS",
           "costPolicyNumber",
+          "requiredAiEstimatedCostCents",
+          "requiredAiTenantBudgetLimitCents",
           "AI_COST_POLICY_DECIMAL_STORAGE_PATTERN",
           "Object.prototype.hasOwnProperty.call(policy, key)",
           "must be a finite number",
           "must fit NUMERIC(12,4) cents storage",
+          "Enterprise AI approved model cost policy must define estimatedCostCents or costCentsPerRun.",
+          "Enterprise AI approved model cost policy must define monthlyBudgetCents or tenantMonthlyBudgetCents.",
+          "Enterprise AI approved model cost estimate must be greater than zero.",
+          "Enterprise AI approved model tenant budget must be greater than zero.",
           "actualCostCents = sanitizeAiProviderCostCentsForPersistence",
           "costCents = sanitizeAiProviderCostCentsForPersistence",
           "latencyMs = sanitizeAiProviderLatencyMsForPersistence"
@@ -197,7 +204,12 @@ const sourceContracts = [
           "costPolicyNumber({ estimatedCostCents: \"1e5\" }, \"estimatedCostCents\")",
           "costPolicyNumber({ estimatedCostCents: \" 12\" }, \"estimatedCostCents\")",
           "costPolicyNumber({ estimatedCostCents: 12.12345 }, \"estimatedCostCents\")",
-          "costPolicyNumber({ monthlyBudgetCents: 100_000_000 }, \"monthlyBudgetCents\")"
+          "costPolicyNumber({ monthlyBudgetCents: 100_000_000 }, \"monthlyBudgetCents\")",
+          "requires approved model pricing and tenant quota before budget reservation",
+          "requiredAiEstimatedCostCents({})",
+          "requiredAiEstimatedCostCents({ estimatedCostCents: 0 })",
+          "requiredAiTenantBudgetLimitCents({})",
+          "requiredAiTenantBudgetLimitCents({ tenantMonthlyBudgetCents: \"0\" })"
         ]
       }
     ]

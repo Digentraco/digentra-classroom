@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   aiModelPolicyJsonForPersistence,
   costPolicyNumber,
+  requiredAiEstimatedCostCents,
+  requiredAiTenantBudgetLimitCents,
   sanitizeAiProviderCredentialForResponse,
   sanitizeAiProviderCostCentsForPersistence,
   sanitizeAiProviderLatencyMsForPersistence,
@@ -320,6 +322,32 @@ describe("AI provider repository budget accounting guards", () => {
     );
     expect(() => costPolicyNumber({ monthlyBudgetCents: 100_000_000 }, "monthlyBudgetCents")).toThrow(
       "Enterprise AI cost policy monthlyBudgetCents must fit NUMERIC(12,4) cents storage."
+    );
+  });
+
+  it("requires approved model pricing and tenant quota before budget reservation", () => {
+    expect(requiredAiEstimatedCostCents({ estimatedCostCents: 12.1234 })).toBe(12.1234);
+    expect(requiredAiEstimatedCostCents({ costCentsPerRun: "10.5" })).toBe(10.5);
+    expect(requiredAiTenantBudgetLimitCents({ monthlyBudgetCents: 50_000 })).toBe(50_000);
+    expect(requiredAiTenantBudgetLimitCents({ tenantMonthlyBudgetCents: "75000.25" })).toBe(75_000.25);
+
+    expect(() => requiredAiEstimatedCostCents({})).toThrow(
+      "Enterprise AI approved model cost policy must define estimatedCostCents or costCentsPerRun."
+    );
+    expect(() => requiredAiEstimatedCostCents({ estimatedCostCents: 0 })).toThrow(
+      "Enterprise AI approved model cost estimate must be greater than zero."
+    );
+    expect(() => requiredAiEstimatedCostCents({ estimatedCostCents: "0" })).toThrow(
+      "Enterprise AI approved model cost estimate must be greater than zero."
+    );
+    expect(() => requiredAiTenantBudgetLimitCents({})).toThrow(
+      "Enterprise AI approved model cost policy must define monthlyBudgetCents or tenantMonthlyBudgetCents."
+    );
+    expect(() => requiredAiTenantBudgetLimitCents({ monthlyBudgetCents: 0 })).toThrow(
+      "Enterprise AI approved model tenant budget must be greater than zero."
+    );
+    expect(() => requiredAiTenantBudgetLimitCents({ tenantMonthlyBudgetCents: "0" })).toThrow(
+      "Enterprise AI approved model tenant budget must be greater than zero."
     );
   });
 });
