@@ -297,7 +297,7 @@ context compaction.
 | M201 | Closed | Runtime E2E sign-off could prove surfaces without observed API, SSO, AI, DB mutation, outbox, or mobile handoff flows | `d8b1919` extends `digentra-enterprise-runtime-e2e-evidence-v1` with required `observedFlows` for API readiness, SSO session exchange, signed-session route auth, tenant switching, AI generation policy jobs, AI provider failover, PostgreSQL mutation writes, PostgreSQL read-model refresh, outbox/webhook dispatch, and mobile SSO handoff. Each flow must pass, be fresh, include allowed authorities, prove real-runtime-request/signed-session-or-IdP/tenant-isolation/no-demo-fallback/secret-redaction/artifact-digest assertions, carry positive bounded observation counts, and reference digest-checked `work/` artifacts without raw responses or headers. |
 | M202 | Closed | Security scanner CLI installation could fail on macOS managed Python or keep historical fixture false positives blocking local gates | `8d7f937` makes `scripts/ci/install-security-scanners.sh` idempotent and pin-aware, reusing Semgrep 1.167.0, Gitleaks 8.30.1, and OSV Scanner 2.4.0 when already installed and falling back to an isolated Semgrep virtualenv instead of violating Homebrew/Python PEP 668. Test/runtime fixture values were changed to generated non-secret strings, observability alert names no longer look like generic API keys, and the scanner contract allows only three exact historical fixture fingerprints so `npm run scan:security` can keep full git-history Gitleaks coverage without broad file allowlists. |
 | M203 | Closed | Direct AI model calls lacked abortable timeout, safe retry, and bulkhead isolation | `f47810f` extends the shared provider resilience policy with `AI_PROVIDER_RETRY_MAX_ATTEMPTS`, `AI_PROVIDER_RETRY_BACKOFF_MS`, and `AI_PROVIDER_BULKHEAD_MAX_CONCURRENT`, aborts timed-out attempts with `AbortSignal`, retries safe operations while keeping non-idempotent `submit` calls single-attempt, and rejects excess per-provider operation concurrency before circuit-breaker accounting. Direct Gemini/OpenAI `callModel` and `repairJsonWithModel` now use the same `withAiProviderResilience` wrapper as queued provider adapters, and the production config/deployment contracts require positive timeout, circuit-breaker, retry, and bulkhead settings. |
-| M204 | Closed | Production origin rate limiting could remain process-local and split across API replicas | `pending` adds `RATE_LIMIT_STORE=postgres` as a production boot requirement, migration `105_enterprise_distributed_rate_limit_counters.sql`, and a PostgreSQL shared store that atomically increments `enterprise_rate_limit_counters` with `ON CONFLICT (scope_key_hash, window_start_at)`. The middleware derives tenant+actor+route quota scope from verified signed enterprise session proofs, falls back to network+route hashed scopes for anonymous requests without trusting spoofable identity or forwarded-for headers, records bounded request-id correlation, emits `X-RateLimit-Store`, and fails closed with `rate_limit_unavailable` when the shared quota authority is unavailable. `verify:enterprise-distributed-rate-limit`, production readiness, production config, DigitalOcean hosting, and database completion now pin the control. |
+| M204 | Closed | Production origin rate limiting could remain process-local and split across API replicas | `617740c` adds `RATE_LIMIT_STORE=postgres` as a production boot requirement, migration `105_enterprise_distributed_rate_limit_counters.sql`, and a PostgreSQL shared store that atomically increments `enterprise_rate_limit_counters` with `ON CONFLICT (scope_key_hash, window_start_at)`. The middleware derives tenant+actor+route quota scope from verified signed enterprise session proofs, falls back to network+route hashed scopes for anonymous requests without trusting spoofable identity or forwarded-for headers, records bounded request-id correlation, emits `X-RateLimit-Store`, and fails closed with `rate_limit_unavailable` when the shared quota authority is unavailable. `verify:enterprise-distributed-rate-limit`, production readiness, production config, DigitalOcean hosting, and database completion now pin the control. |
 
 ## Work Log
 
@@ -315,14 +315,19 @@ context compaction.
   and runtime traffic under P1-15/P1-19.
 
 - 2026-06-23: Closed the code-level P1-04 distributed origin rate-limit gap.
-  `pending` adds PostgreSQL-backed tenant+actor+route quota counters for
+  `617740c` adds PostgreSQL-backed tenant+actor+route quota counters for
   production API replicas through `RATE_LIMIT_STORE=postgres`, keeps the memory
   limiter as local/dev defense in depth, derives actor quota scope only from
   verified signed enterprise session proofs, hashes anonymous network quota
   previews before PostgreSQL persistence, and fails closed when the shared
-  rate-limit authority is unavailable. Verification is pending for this entry
-  until the focused distributed rate-limit verifier, production config,
-  DigitalOcean hosting, security baseline, and database completion rerun.
+  rate-limit authority is unavailable. Verification for this entry passed:
+  `npm run verify:enterprise-distributed-rate-limit`,
+  `npm run verify:enterprise-production-config`,
+  `npm run verify:enterprise-digitalocean-node-api-hosting`,
+  `npm run verify:enterprise-security-baseline`,
+  `npm run verify:enterprise-continuity-ledger`, `npm run typecheck`,
+  `npm run lint`, `npm run audit`, `npm run scan:security`, and
+  `npm run verify:enterprise-database-completion`.
 
 - 2026-06-23: Hardened the local/CI security scanner CLI installation path.
   `8d7f937` keeps Semgrep/Gitleaks/OSV Scanner pinned while avoiding PEP 668
