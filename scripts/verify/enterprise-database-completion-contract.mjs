@@ -5794,6 +5794,18 @@ const sourceContracts = [
           "expect(callModel).not.toHaveBeenCalled()",
           "expect(recordAiSafetyEvaluation).not.toHaveBeenCalled()"
         ]
+      },
+      {
+        name: "resource-generation-production-governed-runtime-tests",
+        tokens: [
+          "fails closed before snapshot or direct generation when production is not PostgreSQL governed",
+          "vi.stubEnv(\"APP_ENV\", \"production\")",
+          "vi.stubEnv(\"ENTERPRISE_STATE_BACKEND\", \"file\")",
+          "PostgreSQL-governed AI generation is required in enterprise production.",
+          "expect(getEnterpriseSnapshot).not.toHaveBeenCalled()",
+          "expect(callModel).not.toHaveBeenCalled()",
+          "expect(recordAiSafetyEvaluation).not.toHaveBeenCalled()"
+        ]
       }
     ]
   },
@@ -5806,6 +5818,16 @@ const sourceContracts = [
         tokens: [
           "const snapshot = await getEnterpriseSnapshot();",
           "await recordAiSafetyEvaluation(resource, actor, snapshot);"
+        ]
+      },
+      {
+        name: "resource-generation-production-governed-runtime",
+        tokens: [
+          "function assertProductionGovernedAiRuntime",
+          "isEnterpriseProductionRuntime()",
+          "shouldUsePostgresEnterpriseState()",
+          "PostgreSQL-governed AI generation is required in enterprise production.",
+          "assertProductionGovernedAiRuntime();"
         ]
       }
     ]

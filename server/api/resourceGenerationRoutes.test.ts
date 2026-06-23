@@ -1,5 +1,5 @@
 import type { Express, Request, Response } from "express";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defaultResourceInput } from "../../src/features/resource-generation/options";
 import { callModel } from "../ai/callModel";
 import { EnterpriseRepositoryError } from "../enterprise/enterpriseErrors";
@@ -81,6 +81,10 @@ function createMockResponse(request: Request) {
 }
 
 describe("resource generation routes", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(getEnterpriseSnapshot).mockResolvedValue({ tenant: { id: "tenant_northview" } } as never);
@@ -118,6 +122,33 @@ describe("resource generation routes", () => {
     });
     expect(callModel).not.toHaveBeenCalled();
     expect(enforceAiGenerationPolicyPreflight).not.toHaveBeenCalled();
+    expect(recordAiSafetyEvaluation).not.toHaveBeenCalled();
+  });
+
+  it("fails closed before snapshot or direct generation when production is not PostgreSQL governed", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "file");
+    const handler = createRegisteredHandler({ useDemoGeneration: false });
+    const request = createMockRequest();
+    const { json, response, status } = createMockResponse(request);
+
+    await handler(request, response);
+
+    expect(status).toHaveBeenCalledWith(503);
+    expect(json.mock.calls[0]?.[0]).toMatchObject({
+      success: false,
+      requestId: "req_generate",
+      errorInfo: {
+        code: "service_unavailable",
+        message: "PostgreSQL-governed AI generation is required in enterprise production.",
+        requestId: "req_generate",
+        status: 503
+      }
+    });
+    expect(getEnterpriseSnapshot).not.toHaveBeenCalled();
+    expect(getEnterpriseActorWithPermission).not.toHaveBeenCalled();
+    expect(enforceAiGenerationPolicyPreflight).not.toHaveBeenCalled();
+    expect(callModel).not.toHaveBeenCalled();
     expect(recordAiSafetyEvaluation).not.toHaveBeenCalled();
   });
 

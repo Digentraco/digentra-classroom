@@ -21,7 +21,11 @@ import {
   getEnterpriseSnapshot,
   recordAiSafetyEvaluation
 } from "../enterprise/enterpriseRepository";
-import { shouldUsePostgresEnterpriseState } from "../enterprise/enterpriseRuntimeBackend";
+import {
+  isEnterpriseProductionRuntime,
+  shouldUsePostgresEnterpriseState
+} from "../enterprise/enterpriseRuntimeBackend";
+import { EnterpriseRepositoryError } from "../enterprise/enterpriseErrors";
 import { buildResourcePrompt } from "../prompts/resourcePrompt";
 import { resourceInputSchema } from "../schemas/generatedResourceSchema";
 
@@ -39,6 +43,27 @@ function configuredTextModelId(providerKey: TextAiProviderKey): string {
   return providerKey === "google"
     ? process.env.GEMINI_TEXT_MODEL?.trim() || "gemini-3.5-flash"
     : process.env.OPENAI_MODEL?.trim() || "gpt-5.4";
+}
+
+function assertProductionGovernedAiRuntime(): void {
+  if (!isEnterpriseProductionRuntime()) {
+    return;
+  }
+
+  let usesPostgresAuthority = false;
+
+  try {
+    usesPostgresAuthority = shouldUsePostgresEnterpriseState();
+  } catch {
+    usesPostgresAuthority = false;
+  }
+
+  if (!usesPostgresAuthority) {
+    throw new EnterpriseRepositoryError(
+      503,
+      "PostgreSQL-governed AI generation is required in enterprise production."
+    );
+  }
 }
 
 async function generateResourceForInput(
@@ -134,6 +159,7 @@ export function registerResourceGenerationRoutes(
     const input = parsedInput.data as ResourceInput;
 
     try {
+      assertProductionGovernedAiRuntime();
       const snapshot = await getEnterpriseSnapshot();
       const actor = getEnterpriseActorWithPermission(snapshot, request, "resource.generate");
       await enforceAiGenerationPolicyPreflight(input, actor, snapshot);
