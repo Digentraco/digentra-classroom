@@ -100,6 +100,7 @@ and cache key. Do not enable query caching on the tenant data binding.
 The first database-backed read-model migration slices are
 `GET /api/enterprise/ai/budget`, `GET /api/enterprise/ai/model-configs`,
 `GET /api/enterprise/ai/provider-observability`,
+`GET /api/enterprise/ai/provider-credentials`,
 `GET /api/enterprise/ai/evaluation-regressions`,
 `GET /api/enterprise/ai/policy-decisions`,
 `GET /api/enterprise/analytics`,
@@ -127,7 +128,12 @@ observability reads recent tenant-scoped
 `enterprise_ai_generation_jobs` rows plus tenant/global
 `enterprise_ai_model_configs`, validates provider/status/modality/timestamp and
 policy object authority before commit, computes SLA/cost anomaly evidence, and
-requires `security.manage`; AI evaluation regressions read
+requires `security.manage`; AI provider credentials read
+`enterprise_ai_provider_credentials`, validate tenant/status/type/modalities,
+timestamp, disabled-state, and rotation payload authority before commit, return
+only safe credential DTOs with a hashed `secretRef` preview, and never select or
+serialize `secret_hash`, raw `secret_ref`, or unapproved metadata; AI evaluation
+regressions read
 `enterprise_ai_generation_jobs` rows where `metadata ? 'aiSafetyEvaluationId'`,
 validate status/risk/provider/flag payload authority before commit, build the
 launch-blocking safety regression report in the Worker, and require
@@ -190,6 +196,7 @@ and session-authority evidence are captured.
 `ENABLE_WORKER_REVIEW_TASK_QUEUE_READ_MODEL=false`, and
 `ENABLE_WORKER_AI_MODEL_CONFIGS_READ_MODEL=false`, and
 `ENABLE_WORKER_AI_PROVIDER_OBSERVABILITY_READ_MODEL=false`, and
+`ENABLE_WORKER_AI_PROVIDER_CREDENTIALS_READ_MODEL=false`, and
 `ENABLE_WORKER_AI_EVALUATION_REGRESSIONS_READ_MODEL=false`, and
 `ENABLE_WORKER_AI_POLICY_DECISIONS_READ_MODEL=false`, and
 `ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL=false`, and

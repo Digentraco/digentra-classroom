@@ -50,6 +50,7 @@ PostgreSQL as the authoritative system of record.
   cache isolation is proven by tests.
 - `/api/enterprise/ai/budget`, `/api/enterprise/ai/model-configs`,
   `/api/enterprise/ai/provider-observability`,
+  `/api/enterprise/ai/provider-credentials`,
   `/api/enterprise/ai/evaluation-regressions`,
   `/api/enterprise/ai/policy-decisions`,
   `/api/enterprise/analytics`,
@@ -73,7 +74,11 @@ PostgreSQL as the authoritative system of record.
   tenant/global row reads with provider/modality/status/timestamp/policy-object
   validation, AI provider observability reads over recent
   `enterprise_ai_generation_jobs` plus model config policy rows with SLA/cost
-  anomaly scoring, AI evaluation regression reads over
+  anomaly scoring, AI provider credential reads over
+  `enterprise_ai_provider_credentials` with tenant/status/type/modality,
+  disabled-state, rotation metadata validation, and safe `secretRef` previews
+  that never select or serialize `secret_hash`, raw `secret_ref`, or unapproved
+  metadata, AI evaluation regression reads over
   `enterprise_ai_generation_jobs` rows tagged with
   `metadata ? 'aiSafetyEvaluationId'` plus Worker-built launch-blocking
   regression cases under `security.manage`, AI policy decision reads over
@@ -364,6 +369,11 @@ policy exception rows are rejected before promotion.
   `/api/enterprise/ai/provider-observability` path for tenant-scoped SLA,
   latency, failure-rate, and cost-anomaly review before production traffic is
   expanded.
+- AI provider credential operations must expose the secured
+  `/api/enterprise/ai/provider-credentials` path for tenant-scoped credential
+  inventory review under `security.manage`; it returns only safe credential DTOs
+  with hashed secret-reference previews and must never expose raw provider
+  secrets, `secret_hash`, or unapproved metadata.
 - AI evaluation regression must expose the secured
   `/api/enterprise/ai/evaluation-regressions` path for release review of
   blocked/high-risk evaluations, policy provenance, teacher-review boundaries,
