@@ -97,12 +97,13 @@ Future tenant-independent static catalog data may use a separate Hyperdrive
 config only after a route-level test proves tenant id is absent from the query
 and cache key. Do not enable query caching on the tenant data binding.
 
-The first database-backed read-model migration slices are
+The first database-backed Worker migration slices are
 `GET /api/enterprise/ai/budget`, `GET /api/enterprise/ai/model-configs`,
 `GET /api/enterprise/ai/provider-observability`,
 `GET /api/enterprise/ai/provider-credentials`,
 `GET /api/enterprise/ai/evaluation-regressions`,
 `GET /api/enterprise/ai/policy-decisions`,
+`POST /api/enterprise/ai/jobs`,
 `GET /api/enterprise/ai/jobs`,
 `GET /api/enterprise/ai/jobs/:id`,
 `GET /api/enterprise/ai/media-assets`,
@@ -158,7 +159,15 @@ before commit, reject invalid list `limit` values and invalid detail path ids
 before PostgreSQL, read details by `jobs.id::text = $2`, return safe
 `not_found` for missing detail rows, roll back on cross-tenant or malformed
 detail rows, keep tenant-data Hyperdrive caching fail-closed, and require
-`resource.generate`; AI media asset reads use tenant-scoped
+`resource.generate`; AI job submission writes require an `Idempotency-Key`,
+reject invalid or secret-shaped payloads before mutation, use the same
+PostgreSQL session authority plus `resource.generate`, check approved model
+policy and active provider credential availability, reserve current-month budget
+usage, insert the queued `enterprise_ai_generation_jobs` row, update credential
+last-used metadata, insert an `ai.generation.queued` outbox event, and complete
+the `enterprise_api_idempotency_keys` replay response in one transaction;
+duplicate completed keys replay without creating another job and transaction
+failures roll back without exposing Hyperdrive connection details; AI media asset reads use tenant-scoped
 `enterprise_media_assets` rows, validate tenant, storage provider, storage key,
 content type, checksum, status, deletion lifecycle, timestamp, and secret-free
 metadata authority before commit, reject invalid `limit` values before opening
@@ -261,6 +270,7 @@ and session-authority evidence are captured.
 `ENABLE_WORKER_AI_PROVIDER_CREDENTIALS_READ_MODEL=false`, and
 `ENABLE_WORKER_AI_EVALUATION_REGRESSIONS_READ_MODEL=false`, and
 `ENABLE_WORKER_AI_POLICY_DECISIONS_READ_MODEL=false`, and
+`ENABLE_WORKER_AI_JOB_SUBMISSION_WRITE_MODEL=false`, and
 `ENABLE_WORKER_AI_JOBS_READ_MODEL=false`, and
 `ENABLE_WORKER_AI_OUTBOX_EVENTS_READ_MODEL=false`, and
 `ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL=false`, and

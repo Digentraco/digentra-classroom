@@ -101,6 +101,15 @@ PostgreSQL as the authoritative system of record.
   before PostgreSQL, detail lookups by `jobs.id::text = $2`, safe `not_found`
   responses, tenant/provider/model/status/modality/timestamp/cost/latency
   validation, and secret-free input/output/metadata or cross-tenant rollback,
+  AI job submission writes through `POST /api/enterprise/ai/jobs` with
+  `ENABLE_WORKER_AI_JOB_SUBMISSION_WRITE_MODEL=false` by default, strict payload
+  and binary/data-url prompt rejection before mutation, required
+  `Idempotency-Key`, PostgreSQL session authority plus `resource.generate`,
+  approved model policy and active provider credential checks, current-month
+  budget reservation, queued `enterprise_ai_generation_jobs` insert, credential
+  last-used update, `ai.generation.queued` outbox insert, completed
+  `enterprise_api_idempotency_keys` replay response, duplicate-key replay
+  without a second job, and rollback on SQL/model/budget/outbox failure,
   AI media asset reads over `enterprise_media_assets` with `resource.generate`,
   invalid limit rejection before PostgreSQL, tenant/storage-provider/status/
   checksum/timestamp/lifecycle validation, secret-free metadata validation,
