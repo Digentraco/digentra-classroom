@@ -48,7 +48,7 @@ PostgreSQL as the authoritative system of record.
 - Hyperdrive query caching is disabled for tenant-scoped API traffic. Tenant
   independent static/catalog data may use a separate caching config only after
   cache isolation is proven by tests.
-- `/api/enterprise/analytics`,
+- `/api/enterprise/ai/budget`, `/api/enterprise/analytics`,
   `/api/enterprise/ai/operations-evidence`,
   `/api/enterprise/lms-sync-queue`, `/api/enterprise/service-health`,
   `/api/enterprise/continuity`, `/api/enterprise/support-sla`,
@@ -58,10 +58,11 @@ PostgreSQL as the authoritative system of record.
   evidence is captured, but tests prove the Hyperdrive client path, tenant UUID
   derivation, PostgreSQL `set_config('app.tenant_id', ...)` RLS context,
   `enterprise_sessions` token-hash authority, required permission checks
-  including `enterprise.read`, `assignment.lms_sync`, and `security.manage`,
+  including `enterprise.read`, `assignment.lms_sync`, `analytics.read`, and
+  `security.manage`, AI budget ledger/model-config cost-policy reads,
   operational-record filters, analytics and AI operations evidence
-  `payload_sha256` verification, analytics `analytics.read` permission
-  boundary, transaction commit/rollback behavior, and `Cache-Control: no-store`.
+  `payload_sha256` verification, transaction commit/rollback behavior, and
+  `Cache-Control: no-store`.
 - PostgreSQL remains the primary data plane for tenants, audit trails, AI jobs,
   media metadata, assignments, governance, and operational records.
 - Production app/Cloudflare environments must run with

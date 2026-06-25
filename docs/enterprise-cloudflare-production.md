@@ -98,16 +98,19 @@ config only after a route-level test proves tenant id is absent from the query
 and cache key. Do not enable query caching on the tenant data binding.
 
 The first database-backed read-model migration slices are
-`GET /api/enterprise/analytics`,
+`GET /api/enterprise/ai/budget`, `GET /api/enterprise/analytics`,
 `GET /api/enterprise/ai/operations-evidence`,
 `GET /api/enterprise/lms-sync-queue`, `GET /api/enterprise/service-health`,
 `GET /api/enterprise/continuity`, `GET /api/enterprise/support-sla`,
 `GET /api/enterprise/accessibility`, and `GET /api/enterprise/legal-privacy`.
 They use Hono plus `pg` against
-`env.HYPERDRIVE.connectionString`, opens a per-request client, starts a
-transaction, sets PostgreSQL RLS context with
-`SELECT set_config('app.tenant_id', $1, true)`, and reads only
-`enterprise_operational_records` rows for the bounded tenant. Analytics reads
+`env.HYPERDRIVE.connectionString`, open a per-request client, start a
+transaction, set PostgreSQL RLS context with
+`SELECT set_config('app.tenant_id', $1, true)`, and read only bounded
+tenant-scoped PostgreSQL rows. AI budget reads
+`enterprise_ai_budget_ledger` for current-month reserved/committed usage plus
+approved `enterprise_ai_model_configs.cost_policy` budget limits and requires
+`security.manage`; analytics reads
 the latest `record_type = 'analytics_snapshot'` singleton record, verifies
 `payload_sha256` with `canonical-json-sha256-v1`, validates bounded usage
 metrics, and requires `analytics.read`; service health reads
@@ -131,8 +134,8 @@ and session-authority evidence are captured.
 `ENABLE_WORKER_ACCESSIBILITY_READ_MODEL=false`, and
 `ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL=false`, and
 `ENABLE_WORKER_LMS_SYNC_QUEUE_READ_MODEL=false`, and
-`ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL=false` are default production
-contracts.
+`ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL=false`, and
+`ENABLE_WORKER_AI_BUDGET_READ_MODEL=false` are default production contracts.
 When a flag is enabled for local/staging parity or a reviewed
 production promotion, the route requires a bounded `X-Digentra-Tenant-Id` plus
 a session proof from `X-Digentra-Session-Token`, the

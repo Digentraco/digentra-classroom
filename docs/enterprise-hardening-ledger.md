@@ -309,6 +309,7 @@ context compaction.
 | M213 | Closed | API Worker read migration had not proven a domain-specific permission beyond `enterprise.read` | `968b1c2` adds `/api/enterprise/lms-sync-queue` as a Worker-native operational read model. The route stays production-disabled through `ENABLE_WORKER_LMS_SYNC_QUEUE_READ_MODEL=false`, rejects missing session proofs before creating a PostgreSQL client, reuses tenant RLS, `enterprise_sessions.token_hash`, joined active user/roles, and requires `assignment.lms_sync` from role-permission records before reading only tenant-scoped `lms_sync_run` rows. Focused Worker tests prove disabled production behavior, missing-proof no-DB behavior, SQL/RLS/session/permission ordering with `assignment.lms_sync`, LMS queue count/sort/retryable summary behavior, transaction commit, rollback on failure, and no connection-string leakage. |
 | M214 | Closed | API Worker AI operations evidence read path had no edge-native digest and `security.manage` proof | `a323754` adds `/api/enterprise/ai/operations-evidence` as a Worker-native operational read model. The route stays production-disabled through `ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL=false`, rejects invalid query filters and missing session proofs before creating a PostgreSQL client, reuses tenant RLS, `enterprise_sessions.token_hash`, joined active user/roles, and requires `security.manage` from role-permission records before reading only AI operations evidence record types. It verifies `payload_sha256` with `canonical-json-sha256-v1`, requires payload tenant/category/source shape to match the bounded tenant and record type, supports procurement/incident export bundles, commits only after validation succeeds, and rolls back without leaking the Hyperdrive connection string on SQL or digest failure. |
 | M215 | Closed | API Worker usage analytics still depended on the legacy Node snapshot read | `0938218` adds `/api/enterprise/analytics` as a Worker-native operational read model. The route stays production-disabled through `ENABLE_WORKER_ANALYTICS_READ_MODEL=false`, rejects missing session proofs before creating a PostgreSQL client, reuses tenant RLS, `enterprise_sessions.token_hash`, joined active user/roles, and requires `analytics.read` from role-permission records before reading the latest tenant-scoped `analytics_snapshot` operational record. It verifies `payload_sha256` with `canonical-json-sha256-v1`, validates bounded usage metric payload shape before commit, and rolls back without leaking the Hyperdrive connection string on SQL or digest failure. |
+| M216 | Closed | API Worker AI budget still depended on the legacy Node origin read | `612cbc8` adds `/api/enterprise/ai/budget` as a Worker-native PostgreSQL read model. The route stays production-disabled through `ENABLE_WORKER_AI_BUDGET_READ_MODEL=false`, rejects missing session proofs before creating a PostgreSQL client, reuses tenant RLS, `enterprise_sessions.token_hash`, joined active user/roles, and requires `security.manage` before reading current-month `enterprise_ai_budget_ledger` usage plus approved `enterprise_ai_model_configs.cost_policy` budget limits. It validates storage-compatible cost-policy numbers, commits only after the bounded summary is built, keeps tenant data cache fail-closed, and rolls back without leaking the Hyperdrive connection string on SQL or malformed policy failure. |
 
 ## Work Log
 
@@ -9061,3 +9062,23 @@ context compaction.
   `analytics.read` permission boundary, payload digest verification, and
   remaining live evidence boundary across the Cloudflare runbook, deployment
   runbook, production gap report, hardening ledger, and security baseline.
+
+- 2026-06-25: Extended the Cloudflare API Worker strangler migration with the
+  AI budget read model. Commit `612cbc8` adds
+  `GET /api/enterprise/ai/budget` as a Worker-native Hono route through
+  Hyperdrive, keeps it production-disabled by
+  `ENABLE_WORKER_AI_BUDGET_READ_MODEL=false`, rejects missing session proofs
+  before opening a PostgreSQL client, sets tenant RLS context, validates the
+  token hash against `enterprise_sessions`, requires `security.manage`, reads
+  current-month `enterprise_ai_budget_ledger` committed/reserved usage and
+  approved `enterprise_ai_model_configs.cost_policy` budget limits, validates
+  storage-compatible budget policy numbers, and returns a bounded budget summary
+  without enabling tenant data query caching. The route rolls back without
+  leaking the Hyperdrive connection string on SQL or malformed policy failure.
+  The Cloudflare API Worker contract now requires the new flag, route,
+  permission, table fragments, and tests. Verification before docs logging:
+  `npx vitest run cloudflare/api-worker.test.ts --reporter=dot` passed 47/47;
+  `npm run verify:cloudflare-api-worker` passed 4/4; `npm run typecheck`;
+  `npm run lint`; `npm run deploy:cloudflare-api:dry-run`; `npm run
+  verify:cloudflare-deployment` passed 7/7; `npm run
+  verify:cloudflare-hyperdrive-live` passed 1/1; and `git diff --check` passed.
