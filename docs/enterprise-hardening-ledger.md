@@ -323,8 +323,32 @@ context compaction.
 | M227 | Closed | API Worker audit-log integrity still depended on the legacy Node snapshot read | `933988e` adds `/api/enterprise/audit-log/integrity` as a Worker-native PostgreSQL read model. The route stays production-disabled through `ENABLE_WORKER_AUDIT_LOG_INTEGRITY_READ_MODEL=false`, rejects missing session proofs and enabled tenant-data Hyperdrive cache before creating a PostgreSQL client, reuses tenant RLS, `enterprise_sessions.token_hash`, joined active user/roles, and requires `audit.read` before reading `enterprise_audit_log`. It recomputes the tamper-evident audit hash chain in the Worker, reports invalid chains as `valid=false` integrity findings, keeps tenant data cache fail-closed, and rolls back without leaking the Hyperdrive connection string on SQL failure. |
 | M228 | Closed | API Worker AI outbox event reads still depended on the legacy Node origin | `bf81cab` adds `/api/enterprise/ai/outbox-events` as a Worker-native PostgreSQL read model. The route stays production-disabled through `ENABLE_WORKER_AI_OUTBOX_EVENTS_READ_MODEL=false`, rejects missing session proofs, invalid status filters, and enabled tenant-data Hyperdrive cache before creating a PostgreSQL client, reuses tenant RLS, `enterprise_sessions.token_hash`, joined active user/roles, and requires `security.manage` before reading `enterprise_outbox_events`. It validates tenant/status/attempt/timestamp/payload authority, rejects secret-shaped payload keys, keeps tenant data cache fail-closed, and rolls back without leaking the Hyperdrive connection string on SQL or malformed row failure. |
 | M229 | Closed | API Worker AI job reads still depended on the legacy Node origin | `fb1ed9e` adds `/api/enterprise/ai/jobs` as a Worker-native PostgreSQL read model. The route stays production-disabled through `ENABLE_WORKER_AI_JOBS_READ_MODEL=false`, rejects missing session proofs, invalid limits, and enabled tenant-data Hyperdrive cache before creating a PostgreSQL client, reuses tenant RLS, `enterprise_sessions.token_hash`, joined active user/roles, and requires `resource.generate` before reading tenant-scoped `enterprise_ai_generation_jobs`. It validates tenant/provider/model/status/modality/timestamp/cost/latency and secret-free input/output/metadata authority before commit, keeps tenant data cache fail-closed, and rolls back without leaking the Hyperdrive connection string on SQL or malformed row failure. |
+| M230 | Closed | API Worker AI job detail reads still depended on the legacy Node origin | `b04c415` adds `/api/enterprise/ai/jobs/:id` as a Worker-native PostgreSQL detail read model. The route stays production-disabled through `ENABLE_WORKER_AI_JOBS_READ_MODEL=false`, rejects missing session proofs, invalid path ids, and enabled tenant-data Hyperdrive cache before creating a PostgreSQL client, reuses tenant RLS, `enterprise_sessions.token_hash`, joined active user/roles, and requires `resource.generate` before reading one tenant-scoped `enterprise_ai_generation_jobs` row by `jobs.id::text = $2`. It returns safe `not_found` for absent rows, validates tenant/provider/model/status/modality/timestamp/cost/latency and secret-free input/output/metadata authority before commit, keeps tenant data cache fail-closed, and rolls back without leaking the Hyperdrive connection string on SQL, cross-tenant, or malformed row failure. |
 
 ## Work Log
+
+- 2026-06-25: Extended the Cloudflare API Worker strangler migration with the
+  AI job detail read model. Commit `b04c415` adds
+  `GET /api/enterprise/ai/jobs/:id` as a Worker-native Hono route through
+  Hyperdrive, keeps it production-disabled by
+  `ENABLE_WORKER_AI_JOBS_READ_MODEL=false`, rejects missing session proofs,
+  invalid path parameters, and enabled tenant-data Hyperdrive cache before
+  opening a PostgreSQL client, sets tenant RLS context, validates the token hash
+  against `enterprise_sessions`, requires `resource.generate`, reads one
+  tenant-scoped `enterprise_ai_generation_jobs` row by `jobs.id::text = $2`,
+  returns safe `not_found` for absent rows, validates tenant/provider/model/
+  status/modality/timestamp/cost/latency plus secret-free input/output/metadata
+  authority before commit, and returns a bounded job DTO without enabling
+  tenant data query caching. The route rolls back without leaking the
+  Hyperdrive connection string on SQL, cross-tenant, or malformed row failure.
+  The Cloudflare API Worker contract now requires the detail route, detail
+  predicate, invalid path-parameter handling, and unavailable-error tests.
+  Verification before docs logging: `npx vitest run
+  cloudflare/api-worker.test.ts --reporter=dot --silent` passed 129/129; `npm
+  run verify:cloudflare-api-worker` passed 4/4; `npm run typecheck`; `npm run
+  lint`; `npm run deploy:cloudflare-api:dry-run`; `npm run
+  verify:cloudflare-deployment` passed 7/7; `npm run
+  verify:cloudflare-hyperdrive-live` passed 1/1; `git diff --check` passed.
 
 - 2026-06-25: Recorded the Cloudflare API Worker AI jobs read-model migration
   docs evidence. Commit `abdeb9b` updates the Cloudflare production runbook,

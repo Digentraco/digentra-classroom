@@ -104,6 +104,7 @@ The first database-backed read-model migration slices are
 `GET /api/enterprise/ai/evaluation-regressions`,
 `GET /api/enterprise/ai/policy-decisions`,
 `GET /api/enterprise/ai/jobs`,
+`GET /api/enterprise/ai/jobs/:id`,
 `GET /api/enterprise/ai/outbox-events`,
 `GET /api/enterprise/audit-log/integrity`,
 `GET /api/enterprise/analytics`,
@@ -143,11 +144,14 @@ launch-blocking safety regression report in the Worker, and require
 `security.manage`; AI policy decisions read `enterprise_policy_decisions`
 rows for `resource.generate`, validate effect/allowed/requires-approval,
 actor, entity, reasons, and rule-id authority before commit, and require
-`security.manage`; AI jobs read tenant-scoped `enterprise_ai_generation_jobs`
-rows, validate tenant/provider/model/status/modality/timestamp/cost/latency and
-secret-free input/output/metadata authority before commit, reject invalid
-`limit` values before PostgreSQL, keep tenant-data Hyperdrive caching
-fail-closed, and require `resource.generate`; AI outbox events read
+`security.manage`; AI jobs list/detail reads use tenant-scoped
+`enterprise_ai_generation_jobs` rows, validate tenant/provider/model/status/
+modality/timestamp/cost/latency and secret-free input/output/metadata authority
+before commit, reject invalid list `limit` values and invalid detail path ids
+before PostgreSQL, read details by `jobs.id::text = $2`, return safe
+`not_found` for missing detail rows, roll back on cross-tenant or malformed
+detail rows, keep tenant-data Hyperdrive caching fail-closed, and require
+`resource.generate`; AI outbox events read
 `enterprise_outbox_events`, validate
 status, attempts, tenant, timestamp ordering, and bounded secret-free payload
 authority before commit, reject invalid status filters before PostgreSQL, keep
