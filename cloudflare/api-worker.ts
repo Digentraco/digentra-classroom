@@ -24,6 +24,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL?: string;
   ENABLE_WORKER_AI_SAFETY_EVALUATIONS_READ_MODEL?: string;
   ENABLE_WORKER_CONTINUITY_READ_MODEL?: string;
+  ENABLE_WORKER_INCIDENT_QUEUE_READ_MODEL?: string;
   ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL?: string;
   ENABLE_WORKER_LMS_SYNC_QUEUE_READ_MODEL?: string;
   ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL?: string;
@@ -53,6 +54,7 @@ type ApiWorkerConfig = {
   aiOperationsEvidenceReadModelEnabled: boolean;
   aiSafetyEvaluationsReadModelEnabled: boolean;
   continuityReadModelEnabled: boolean;
+  incidentQueueReadModelEnabled: boolean;
   legalPrivacyReadModelEnabled: boolean;
   lmsSyncQueueReadModelEnabled: boolean;
   requireHyperdrive: boolean;
@@ -117,6 +119,35 @@ type LegalDocumentCategory =
 type LegalDocumentStatus = "accepted" | "pending" | "needs_review" | "expired";
 type LegalPrivacyStatus = "ready" | "needs_attention" | "blocked";
 type LmsSyncRunStatus = "queued" | "synced" | "failed" | "retrying";
+type EnterpriseIncidentSeverity = "sev1" | "sev2" | "sev3" | "sev4";
+type EnterpriseIncidentStatus =
+  | "open"
+  | "triaging"
+  | "mitigating"
+  | "resolved"
+  | "postmortem_required";
+type EnterpriseIncidentCategory =
+  | "availability"
+  | "security"
+  | "identity"
+  | "data_governance"
+  | "ai_safety"
+  | "content_delivery"
+  | "lms_sync"
+  | "policy"
+  | "billing";
+type EnterpriseIncidentRunbookStepStatus =
+  | "pending"
+  | "in_progress"
+  | "completed"
+  | "blocked";
+type EnterpriseIncidentTimelineEventType =
+  | "created"
+  | "status_changed"
+  | "owner_changed"
+  | "runbook_updated"
+  | "work_order_created";
+type EnterpriseIncidentSlaStatus = "on_track" | "due_soon" | "breached" | "resolved";
 type AiSafetyEvaluationStatus = "cleared" | "needs_review" | "blocked";
 type AiSafetyRiskLevel = "low" | "medium" | "high";
 type AiSafetyFlagSeverity = "info" | "warning" | "critical";
@@ -346,6 +377,14 @@ type LmsSyncRunRow = QueryResultRow & {
   updated_at: Date | string | null;
 };
 
+type EnterpriseIncidentRow = QueryResultRow & {
+  external_key: string;
+  payload: unknown;
+  status: string | null;
+  title: string | null;
+  updated_at: Date | string | null;
+};
+
 type AiSafetyEvaluationRow = QueryResultRow & {
   completed_at: Date | string | null;
   created_at: Date | string | null;
@@ -380,6 +419,70 @@ type LmsSyncRun = {
   tenantId: string;
   triggeredById?: string;
   triggeredByName?: string;
+};
+
+type EnterpriseIncidentRunbookStep = {
+  completedAt?: string;
+  dueAt: string;
+  evidence?: string;
+  id: string;
+  ownerRole: string;
+  status: EnterpriseIncidentRunbookStepStatus;
+  title: string;
+};
+
+type EnterpriseIncidentTimelineEvent = {
+  actorId: string;
+  actorName: string;
+  createdAt: string;
+  id: string;
+  message: string;
+  type: EnterpriseIncidentTimelineEventType;
+};
+
+type EnterpriseIncident = {
+  acknowledgedAt?: string;
+  category: EnterpriseIncidentCategory;
+  createdAt: string;
+  description: string;
+  dueAt: string;
+  id: string;
+  impact: string;
+  mitigatedAt?: string;
+  notificationId?: string;
+  ownerName?: string;
+  ownerRole: string;
+  ownerUserId?: string;
+  resolvedAt?: string;
+  runbookSteps: EnterpriseIncidentRunbookStep[];
+  severity: EnterpriseIncidentSeverity;
+  slaBreachedAt?: string;
+  slaStatus?: EnterpriseIncidentSlaStatus;
+  sourceEntityId?: string;
+  sourceEntityType?: string;
+  status: EnterpriseIncidentStatus;
+  tenantId: string;
+  timeline: EnterpriseIncidentTimelineEvent[];
+  title: string;
+  updatedAt?: string;
+  workOrderId?: string;
+};
+
+type EnterpriseIncidentQueueSummary = {
+  active: number;
+  breached: number;
+  dueSoon: number;
+  generatedAt: string;
+  incidents: EnterpriseIncident[];
+  mitigating: number;
+  open: number;
+  postmortemRequired: number;
+  resolved: number;
+  sev1: number;
+  sev2: number;
+  tenantId: string;
+  total: number;
+  triaging: number;
 };
 
 type OperationalRecordDigestRow = QueryResultRow & {
@@ -576,6 +679,49 @@ const lmsSyncRunStatuses = new Set<LmsSyncRunStatus>([
   "failed",
   "retrying"
 ]);
+const enterpriseIncidentSeverities = new Set<EnterpriseIncidentSeverity>([
+  "sev1",
+  "sev2",
+  "sev3",
+  "sev4"
+]);
+const enterpriseIncidentStatuses = new Set<EnterpriseIncidentStatus>([
+  "open",
+  "triaging",
+  "mitigating",
+  "resolved",
+  "postmortem_required"
+]);
+const enterpriseIncidentCategories = new Set<EnterpriseIncidentCategory>([
+  "availability",
+  "security",
+  "identity",
+  "data_governance",
+  "ai_safety",
+  "content_delivery",
+  "lms_sync",
+  "policy",
+  "billing"
+]);
+const enterpriseIncidentRunbookStepStatuses = new Set<EnterpriseIncidentRunbookStepStatus>([
+  "pending",
+  "in_progress",
+  "completed",
+  "blocked"
+]);
+const enterpriseIncidentTimelineEventTypes = new Set<EnterpriseIncidentTimelineEventType>([
+  "created",
+  "status_changed",
+  "owner_changed",
+  "runbook_updated",
+  "work_order_created"
+]);
+const enterpriseIncidentSlaStatuses = new Set<EnterpriseIncidentSlaStatus>([
+  "on_track",
+  "due_soon",
+  "breached",
+  "resolved"
+]);
 const aiSafetyEvaluationStatuses = new Set<AiSafetyEvaluationStatus>([
   "cleared",
   "needs_review",
@@ -677,6 +823,14 @@ WHERE tenant_id = $1
   AND record_type = 'lms_sync_run'
   AND deleted_at IS NULL
 ORDER BY order_index ASC, updated_at DESC, external_key ASC
+`;
+const incidentQueueReadModelSql = `
+SELECT external_key, status, title, payload, updated_at
+FROM enterprise_operational_records
+WHERE tenant_id = $1
+  AND record_type = 'enterprise_incident'
+  AND deleted_at IS NULL
+ORDER BY updated_at DESC, external_key ASC
 `;
 const aiSafetyEvaluationsReadModelSql = `
 SELECT jobs.id::text AS id, jobs.external_key,
@@ -873,6 +1027,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
       false
     ),
     continuityReadModelEnabled: boolEnabled(env.ENABLE_WORKER_CONTINUITY_READ_MODEL, false),
+    incidentQueueReadModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_INCIDENT_QUEUE_READ_MODEL,
+      false
+    ),
     legalPrivacyReadModelEnabled: boolEnabled(env.ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL, false),
     lmsSyncQueueReadModelEnabled: boolEnabled(env.ENABLE_WORKER_LMS_SYNC_QUEUE_READ_MODEL, false),
     requireHyperdrive: boolEnabled(env.REQUIRE_HYPERDRIVE, isProduction),
@@ -2184,6 +2342,279 @@ function buildLmsSyncQueueSummary(runs: LmsSyncRun[], tenantExternalKey: string)
   };
 }
 
+function incidentPayloadError(): Error {
+  return new Error("invalid_enterprise_incident_payload");
+}
+
+function requiredIncidentText(value: unknown): string {
+  const text = nonEmptyString(value);
+
+  if (!text) {
+    throw incidentPayloadError();
+  }
+
+  return text;
+}
+
+function requiredIncidentTimestamp(value: unknown): string {
+  const timestamp = isoTimestamp(value);
+
+  if (!timestamp) {
+    throw incidentPayloadError();
+  }
+
+  return timestamp;
+}
+
+function optionalIncidentTimestamp(value: unknown): string | undefined {
+  if (value === undefined || value === null || value === "") {
+    return undefined;
+  }
+
+  const timestamp = isoTimestamp(value);
+
+  if (!timestamp) {
+    throw incidentPayloadError();
+  }
+
+  return timestamp;
+}
+
+function enterpriseIncidentSeverity(value: unknown): EnterpriseIncidentSeverity {
+  const candidate = nonEmptyString(value);
+
+  if (!candidate || !enterpriseIncidentSeverities.has(candidate as EnterpriseIncidentSeverity)) {
+    throw incidentPayloadError();
+  }
+
+  return candidate as EnterpriseIncidentSeverity;
+}
+
+function enterpriseIncidentStatus(
+  value: unknown,
+  fallback: unknown
+): EnterpriseIncidentStatus {
+  const candidate = nonEmptyString(value) ?? nonEmptyString(fallback);
+
+  if (!candidate || !enterpriseIncidentStatuses.has(candidate as EnterpriseIncidentStatus)) {
+    throw incidentPayloadError();
+  }
+
+  return candidate as EnterpriseIncidentStatus;
+}
+
+function enterpriseIncidentCategory(value: unknown): EnterpriseIncidentCategory {
+  const candidate = nonEmptyString(value);
+
+  if (!candidate || !enterpriseIncidentCategories.has(candidate as EnterpriseIncidentCategory)) {
+    throw incidentPayloadError();
+  }
+
+  return candidate as EnterpriseIncidentCategory;
+}
+
+function enterpriseIncidentRunbookStepStatus(
+  value: unknown
+): EnterpriseIncidentRunbookStepStatus {
+  const candidate = nonEmptyString(value);
+
+  if (
+    !candidate ||
+    !enterpriseIncidentRunbookStepStatuses.has(candidate as EnterpriseIncidentRunbookStepStatus)
+  ) {
+    throw incidentPayloadError();
+  }
+
+  return candidate as EnterpriseIncidentRunbookStepStatus;
+}
+
+function enterpriseIncidentTimelineEventType(value: unknown): EnterpriseIncidentTimelineEventType {
+  const candidate = nonEmptyString(value);
+
+  if (
+    !candidate ||
+    !enterpriseIncidentTimelineEventTypes.has(candidate as EnterpriseIncidentTimelineEventType)
+  ) {
+    throw incidentPayloadError();
+  }
+
+  return candidate as EnterpriseIncidentTimelineEventType;
+}
+
+function enterpriseIncidentSlaStatusValue(value: unknown): EnterpriseIncidentSlaStatus | undefined {
+  if (value === undefined || value === null || value === "") {
+    return undefined;
+  }
+
+  const candidate = nonEmptyString(value);
+
+  if (!candidate || !enterpriseIncidentSlaStatuses.has(candidate as EnterpriseIncidentSlaStatus)) {
+    throw incidentPayloadError();
+  }
+
+  return candidate as EnterpriseIncidentSlaStatus;
+}
+
+function enterpriseIncidentRunbookSteps(value: unknown): EnterpriseIncidentRunbookStep[] {
+  if (!Array.isArray(value)) {
+    throw incidentPayloadError();
+  }
+
+  return value.map((item) => {
+    if (!isRecord(item)) {
+      throw incidentPayloadError();
+    }
+
+    return {
+      completedAt: optionalIncidentTimestamp(item.completedAt),
+      dueAt: requiredIncidentTimestamp(item.dueAt),
+      evidence: nonEmptyString(item.evidence),
+      id: requiredIncidentText(item.id),
+      ownerRole: requiredIncidentText(item.ownerRole),
+      status: enterpriseIncidentRunbookStepStatus(item.status),
+      title: requiredIncidentText(item.title)
+    };
+  });
+}
+
+function enterpriseIncidentTimeline(value: unknown): EnterpriseIncidentTimelineEvent[] {
+  if (!Array.isArray(value)) {
+    throw incidentPayloadError();
+  }
+
+  return value.map((item) => {
+    if (!isRecord(item)) {
+      throw incidentPayloadError();
+    }
+
+    return {
+      actorId: requiredIncidentText(item.actorId),
+      actorName: requiredIncidentText(item.actorName),
+      createdAt: requiredIncidentTimestamp(item.createdAt),
+      id: requiredIncidentText(item.id),
+      message: requiredIncidentText(item.message),
+      type: enterpriseIncidentTimelineEventType(item.type)
+    };
+  });
+}
+
+function enterpriseIncidentSlaStatus(incident: EnterpriseIncident): EnterpriseIncidentSlaStatus {
+  if (incident.status === "resolved") {
+    return "resolved";
+  }
+
+  if (incident.slaStatus) {
+    return incident.slaStatus;
+  }
+
+  const dueAt = timestampMs(incident.dueAt);
+
+  if (dueAt === undefined) {
+    return "on_track";
+  }
+
+  const remainingMs = dueAt - Date.now();
+
+  if (remainingMs < 0) {
+    return "breached";
+  }
+
+  if (remainingMs <= 6 * 60 * 60 * 1000) {
+    return "due_soon";
+  }
+
+  return "on_track";
+}
+
+function enterpriseIncidentRowFromQueryRow(row: QueryResultRow): EnterpriseIncidentRow {
+  return {
+    external_key: nonEmptyString(row.external_key) ?? "unknown_enterprise_incident",
+    payload: row.payload,
+    status: nonEmptyString(row.status) ?? null,
+    title: nonEmptyString(row.title) ?? null,
+    updated_at: row.updated_at instanceof Date || typeof row.updated_at === "string"
+      ? row.updated_at
+      : null
+  };
+}
+
+function enterpriseIncidentFromRow(
+  row: EnterpriseIncidentRow,
+  tenantExternalKey: string
+): EnterpriseIncident {
+  const payload = isRecord(row.payload) ? row.payload : undefined;
+  const tenantId = nonEmptyString(payload?.tenantId);
+
+  if (!payload || tenantId !== tenantExternalKey) {
+    throw incidentPayloadError();
+  }
+
+  const incident: EnterpriseIncident = {
+    acknowledgedAt: optionalIncidentTimestamp(payload.acknowledgedAt),
+    category: enterpriseIncidentCategory(payload.category),
+    createdAt: requiredIncidentTimestamp(payload.createdAt),
+    description: requiredIncidentText(payload.description),
+    dueAt: requiredIncidentTimestamp(payload.dueAt),
+    id: nonEmptyString(payload.id) ?? row.external_key,
+    impact: requiredIncidentText(payload.impact),
+    mitigatedAt: optionalIncidentTimestamp(payload.mitigatedAt),
+    notificationId: nonEmptyString(payload.notificationId),
+    ownerName: nonEmptyString(payload.ownerName),
+    ownerRole: requiredIncidentText(payload.ownerRole),
+    ownerUserId: nonEmptyString(payload.ownerUserId),
+    resolvedAt: optionalIncidentTimestamp(payload.resolvedAt),
+    runbookSteps: enterpriseIncidentRunbookSteps(payload.runbookSteps),
+    severity: enterpriseIncidentSeverity(payload.severity),
+    slaBreachedAt: optionalIncidentTimestamp(payload.slaBreachedAt),
+    slaStatus: enterpriseIncidentSlaStatusValue(payload.slaStatus),
+    sourceEntityId: nonEmptyString(payload.sourceEntityId),
+    sourceEntityType: nonEmptyString(payload.sourceEntityType),
+    status: enterpriseIncidentStatus(payload.status, row.status),
+    tenantId,
+    timeline: enterpriseIncidentTimeline(payload.timeline),
+    title: nonEmptyString(payload.title) ?? row.title ?? row.external_key,
+    updatedAt: optionalIncidentTimestamp(payload.updatedAt ?? row.updated_at),
+    workOrderId: nonEmptyString(payload.workOrderId)
+  };
+
+  return {
+    ...incident,
+    slaStatus: enterpriseIncidentSlaStatus(incident)
+  };
+}
+
+function buildEnterpriseIncidentQueueSummary(
+  incidents: EnterpriseIncident[],
+  tenantExternalKey: string
+): EnterpriseIncidentQueueSummary {
+  const sortedIncidents = [...incidents].sort((first, second) => {
+    const secondTime = timestampMs(second.createdAt) ?? 0;
+    const firstTime = timestampMs(first.createdAt) ?? 0;
+
+    return secondTime - firstTime || first.id.localeCompare(second.id);
+  });
+  const activeIncidents = sortedIncidents.filter((incident) => incident.status !== "resolved");
+
+  return {
+    active: activeIncidents.length,
+    breached: activeIncidents.filter((incident) => incident.slaStatus === "breached").length,
+    dueSoon: activeIncidents.filter((incident) => incident.slaStatus === "due_soon").length,
+    generatedAt: new Date().toISOString(),
+    incidents: sortedIncidents.slice(0, 25),
+    mitigating: activeIncidents.filter((incident) => incident.status === "mitigating").length,
+    open: activeIncidents.filter((incident) => incident.status === "open").length,
+    postmortemRequired: activeIncidents.filter(
+      (incident) => incident.status === "postmortem_required"
+    ).length,
+    resolved: sortedIncidents.filter((incident) => incident.status === "resolved").length,
+    sev1: activeIncidents.filter((incident) => incident.severity === "sev1").length,
+    sev2: activeIncidents.filter((incident) => incident.severity === "sev2").length,
+    tenantId: tenantExternalKey,
+    total: sortedIncidents.length,
+    triaging: activeIncidents.filter((incident) => incident.status === "triaging").length
+  };
+}
+
 function aiSafetyEvaluationRowFromQueryRow(row: QueryResultRow): AiSafetyEvaluationRow {
   return {
     completed_at: row.completed_at instanceof Date || typeof row.completed_at === "string"
@@ -3233,6 +3664,88 @@ async function readLmsSyncQueueFromPostgres(input: {
   }
 }
 
+async function readEnterpriseIncidentQueueFromPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  request: Request;
+  tenantExternalKey: string;
+}) {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "implementation.manage",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const result = await client.query(incidentQueueReadModelSql, [tenantUuid]);
+    const queue = buildEnterpriseIncidentQueueSummary(
+      result.rows.map((row) =>
+        enterpriseIncidentFromRow(enterpriseIncidentRowFromQueryRow(row), input.tenantExternalKey)
+      ),
+      input.tenantExternalKey
+    );
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return queue;
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "incident_queue_read_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "incident_queue_read_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
 async function readAiSafetyEvaluationSummaryFromPostgres(input: {
   audience: string;
   connectionString: string;
@@ -4202,6 +4715,96 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "lms_sync_queue_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.get("/api/enterprise/incidents", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.incidentQueueReadModelEnabled) {
+      return c.json(
+        {
+          error: "worker_incident_queue_read_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const queue = await readEnterpriseIncidentQueueFromPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        request: c.req.raw,
+        tenantExternalKey
+      });
+
+      return c.json({
+        queue,
+        success: true
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "incident_queue_read_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "incident_queue_unavailable",
           requestId,
           success: false
         },

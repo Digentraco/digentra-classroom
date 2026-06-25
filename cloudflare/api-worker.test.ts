@@ -20,6 +20,7 @@ const env = {
   ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL: "false",
   ENABLE_WORKER_AI_SAFETY_EVALUATIONS_READ_MODEL: "false",
   ENABLE_WORKER_CONTINUITY_READ_MODEL: "false",
+  ENABLE_WORKER_INCIDENT_QUEUE_READ_MODEL: "false",
   ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL: "false",
   ENABLE_WORKER_LMS_SYNC_QUEUE_READ_MODEL: "false",
   ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL: "false",
@@ -188,6 +189,16 @@ function lmsSyncQueuePreviewEnv(overrides: Partial<ApiWorkerBindings> = {}): Api
   };
 }
 
+function incidentQueuePreviewEnv(overrides: Partial<ApiWorkerBindings> = {}): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_INCIDENT_QUEUE_READ_MODEL: "true",
+    ...overrides
+  };
+}
+
 function aiOperationsEvidencePreviewEnv(
   overrides: Partial<ApiWorkerBindings> = {}
 ): ApiWorkerBindings {
@@ -270,11 +281,13 @@ function fakePostgresClient(input: {
   failAccessibilitySelect?: boolean;
   failAnalyticsSelect?: boolean;
   failContinuitySelect?: boolean;
+  failIncidentQueueSelect?: boolean;
   failLegalPrivacySelect?: boolean;
   failLmsSyncQueueSelect?: boolean;
   failServiceHealthSelect?: boolean;
   failSupportSlaSelect?: boolean;
   legalPrivacyRows?: QueryResultRow[];
+  incidentRows?: QueryResultRow[];
   lmsSyncRows?: QueryResultRow[];
   permissionAllowed?: boolean;
   rows?: QueryResultRow[];
@@ -370,6 +383,13 @@ function fakePostgresClient(input: {
         throw new Error("simulated LMS sync queue read-model failure");
       }
 
+      if (
+        input.failIncidentQueueSelect &&
+        text.includes("record_type = 'enterprise_incident'")
+      ) {
+        throw new Error("simulated incident queue read-model failure");
+      }
+
       if (text.includes("FROM enterprise_sessions")) {
         return {
           rows: input.sessionRows ?? []
@@ -452,6 +472,12 @@ function fakePostgresClient(input: {
       if (text.includes("record_type = 'lms_sync_run'")) {
         return {
           rows: input.lmsSyncRows ?? []
+        };
+      }
+
+      if (text.includes("record_type = 'enterprise_incident'")) {
+        return {
+          rows: input.incidentRows ?? []
         };
       }
 
@@ -720,6 +746,24 @@ describe("Cloudflare API Worker", () => {
     expect(response.status).toBe(503);
   });
 
+  it("keeps the incident queue read model disabled in production by default", async () => {
+    const response = await apiWorker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/incidents", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      env,
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "worker_incident_queue_read_model_route_disabled",
+      success: false
+    });
+    expect(response.status).toBe(503);
+  });
+
   it("keeps the AI operations evidence read model disabled in production by default", async () => {
     const response = await apiWorker.fetch(
       new Request("https://api.digentra.example/api/enterprise/ai/operations-evidence", {
@@ -955,6 +999,27 @@ describe("Cloudflare API Worker", () => {
         }
       }),
       lmsSyncQueuePreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "enterprise_session_required",
+      success: false
+    });
+    expect(response.status).toBe(401);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires a session proof before incident queue reads can hit PostgreSQL", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/incidents", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      incidentQueuePreviewEnv(),
       context()
     );
 
@@ -2182,6 +2247,178 @@ describe("Cloudflare API Worker", () => {
     expect(fakeClient.end).toHaveBeenCalledOnce();
   });
 
+  it("reads incident queue through Hyperdrive with tenant RLS context and implementation permission", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const sessionProof = createWorkerSessionProof();
+    const incidentBase = {
+      description: "Incident responders are tracking a production-impacting classroom workflow.",
+      impact: "Teachers may experience delayed classroom publication.",
+      ownerName: "Incident Commander",
+      ownerRole: "platform_ops",
+      runbookSteps: [
+        {
+          dueAt: "2036-06-25T12:00:00.000Z",
+          evidence: "PagerDuty incident and status page update linked.",
+          id: "step_notify",
+          ownerRole: "platform_ops",
+          status: "completed",
+          title: "Notify stakeholders"
+        }
+      ],
+      tenantId: "tenant_northview",
+      timeline: [
+        {
+          actorId: "user_admin",
+          actorName: "Northview Admin",
+          createdAt: "2026-06-25T09:00:00.000Z",
+          id: "event_created",
+          message: "Incident opened from service-health degradation.",
+          type: "created"
+        }
+      ]
+    };
+    const fakeClient = fakePostgresClient({
+      incidentRows: [
+        {
+          external_key: "incident_breached",
+          payload: {
+            ...incidentBase,
+            category: "availability",
+            createdAt: "2026-06-25T10:00:00.000Z",
+            dueAt: "2026-06-25T10:30:00.000Z",
+            id: "incident_breached",
+            severity: "sev2",
+            slaStatus: "breached",
+            status: "triaging",
+            title: "API degradation",
+            updatedAt: "2026-06-25T10:05:00.000Z"
+          },
+          status: "triaging",
+          title: "API degradation",
+          updated_at: new Date("2026-06-25T10:05:00.000Z")
+        },
+        {
+          external_key: "incident_due_soon",
+          payload: {
+            ...incidentBase,
+            category: "security",
+            createdAt: "2026-06-25T11:00:00.000Z",
+            dueAt: "2036-06-25T12:00:00.000Z",
+            id: "incident_due_soon",
+            severity: "sev1",
+            slaStatus: "due_soon",
+            status: "open",
+            title: "Suspicious sign-in escalation",
+            updatedAt: "2026-06-25T11:05:00.000Z"
+          },
+          status: "open",
+          title: "Suspicious sign-in escalation",
+          updated_at: new Date("2026-06-25T11:05:00.000Z")
+        },
+        {
+          external_key: "incident_resolved",
+          payload: {
+            ...incidentBase,
+            category: "lms_sync",
+            createdAt: "2026-06-25T09:00:00.000Z",
+            dueAt: "2026-06-25T13:00:00.000Z",
+            id: "incident_resolved",
+            resolvedAt: "2026-06-25T09:45:00.000Z",
+            severity: "sev1",
+            slaStatus: "resolved",
+            status: "resolved",
+            title: "LMS sync delay",
+            updatedAt: "2026-06-25T09:45:00.000Z"
+          },
+          status: "resolved",
+          title: "LMS sync delay",
+          updated_at: new Date("2026-06-25T09:45:00.000Z")
+        }
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const createPostgresClient = vi.fn(() => fakeClient.client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/incidents", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      incidentQueuePreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      queue: {
+        active: number;
+        breached: number;
+        dueSoon: number;
+        incidents: { id: string; slaStatus?: string; tenantId: string }[];
+        mitigating: number;
+        open: number;
+        postmortemRequired: number;
+        resolved: number;
+        sev1: number;
+        sev2: number;
+        tenantId: string;
+        total: number;
+        triaging: number;
+      };
+      success: boolean;
+    };
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(body.success).toBe(true);
+    expect(body.queue).toMatchObject({
+      active: 2,
+      breached: 1,
+      dueSoon: 1,
+      mitigating: 0,
+      open: 1,
+      postmortemRequired: 0,
+      resolved: 1,
+      sev1: 1,
+      sev2: 1,
+      tenantId: "tenant_northview",
+      total: 3,
+      triaging: 1
+    });
+    expect(body.queue.incidents.map((incident) => incident.id)).toEqual([
+      "incident_due_soon",
+      "incident_breached",
+      "incident_resolved"
+    ]);
+    expect(body.queue.incidents.every((incident) => incident.tenantId === "tenant_northview"))
+      .toBe(true);
+    expect(body.queue.incidents.map((incident) => incident.slaStatus)).toEqual([
+      "due_soon",
+      "breached",
+      "resolved"
+    ]);
+    expect(createPostgresClient).toHaveBeenCalledWith(
+      "postgres://hyperdrive.internal/digentra_classroom"
+    );
+    expect(fakeClient.calls[0]).toEqual({ text: "BEGIN", values: undefined });
+    expect(fakeClient.calls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(fakeClient.calls[2]?.text).toContain("FROM enterprise_sessions");
+    expect(fakeClient.calls[2]?.values).toEqual([expectedTenantUuid, sessionProof.hash]);
+    expect(fakeClient.calls[3]?.text).toContain("record_type = 'role_permission'");
+    expect(fakeClient.calls[3]?.values).toEqual([
+      expectedTenantUuid,
+      ["school_admin"],
+      "implementation.manage"
+    ]);
+    expect(fakeClient.calls[4]?.text).toContain("record_type = 'enterprise_incident'");
+    expect(fakeClient.calls[4]?.values).toEqual([expectedTenantUuid]);
+    expect(fakeClient.calls[5]).toEqual({ text: "COMMIT", values: undefined });
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
   it("reads AI operations evidence through Hyperdrive with digest verification and PostgreSQL session authority", async () => {
     const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
     const sessionProof = createWorkerSessionProof();
@@ -2788,6 +3025,93 @@ describe("Cloudflare API Worker", () => {
     expect(response.status).toBe(503);
     expect(body).toEqual({
       error: "lms_sync_queue_unavailable",
+      requestId: expect.any(String),
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(fakeClient.calls.map((call) => call.text)).toContain("ROLLBACK");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back incident queue reads when PostgreSQL payload tenant is malformed", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      incidentRows: [
+        {
+          external_key: "incident_malformed",
+          payload: {
+            category: "security",
+            createdAt: "2026-06-25T10:00:00.000Z",
+            description: "Malformed incident should not cross the Worker boundary.",
+            dueAt: "2026-06-25T12:00:00.000Z",
+            id: "incident_malformed",
+            impact: "Tenant mismatch would leak incident context.",
+            ownerRole: "platform_ops",
+            runbookSteps: [],
+            severity: "sev1",
+            status: "open",
+            tenantId: "tenant_other",
+            timeline: [],
+            title: "Malformed incident"
+          },
+          status: "open",
+          title: "Malformed incident",
+          updated_at: new Date("2026-06-25T10:00:00.000Z")
+        }
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/incidents", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      incidentQueuePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "incident_queue_unavailable",
+      requestId: expect.any(String),
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(fakeClient.calls.map((call) => call.text)).toContain("ROLLBACK");
+    expect(fakeClient.calls.map((call) => call.text)).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back incident queue SQL failures without leaking the Hyperdrive connection string", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failIncidentQueueSelect: true,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/incidents", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      incidentQueuePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "incident_queue_unavailable",
       requestId: expect.any(String),
       success: false
     });
