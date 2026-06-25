@@ -110,6 +110,7 @@ The first database-backed Worker migration slices are
 `GET /api/enterprise/ai/media-assets/:id/access`,
 `POST /api/enterprise/ai/media-assets/:id/quarantine`,
 `DELETE /api/enterprise/ai/media-assets/:id`,
+`POST /api/enterprise/ai/outbox-events/claim`,
 `GET /api/enterprise/ai/outbox-events`,
 `GET /api/enterprise/audit-log`,
 `GET /api/enterprise/audit-log/integrity`,
@@ -167,7 +168,13 @@ usage, insert the queued `enterprise_ai_generation_jobs` row, update credential
 last-used metadata, insert an `ai.generation.queued` outbox event, and complete
 the `enterprise_api_idempotency_keys` replay response in one transaction;
 duplicate completed keys replay without creating another job and transaction
-failures roll back without exposing Hyperdrive connection details; AI media asset reads use tenant-scoped
+failures roll back without exposing Hyperdrive connection details; AI outbox
+claim writes reject invalid claim JSON before PostgreSQL, require the same
+PostgreSQL session authority plus `security.manage`, atomically move due
+`pending` or stale `processing` AI outbox events to `processing` with
+`FOR UPDATE SKIP LOCKED`, increment attempts, clear `last_error`, stamp
+`last_attempted_at`, keep tenant-data Hyperdrive cache fail-closed, and roll
+back on SQL or malformed returned rows; AI media asset reads use tenant-scoped
 `enterprise_media_assets` rows, validate tenant, storage provider, storage key,
 content type, checksum, status, deletion lifecycle, timestamp, and secret-free
 metadata authority before commit, reject invalid `limit` values before opening
@@ -272,6 +279,7 @@ and session-authority evidence are captured.
 `ENABLE_WORKER_AI_POLICY_DECISIONS_READ_MODEL=false`, and
 `ENABLE_WORKER_AI_JOB_SUBMISSION_WRITE_MODEL=false`, and
 `ENABLE_WORKER_AI_JOBS_READ_MODEL=false`, and
+`ENABLE_WORKER_AI_OUTBOX_CLAIM_WRITE_MODEL=false`, and
 `ENABLE_WORKER_AI_OUTBOX_EVENTS_READ_MODEL=false`, and
 `ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL=false`, and
 `ENABLE_WORKER_AI_SAFETY_EVALUATIONS_READ_MODEL=false`, and

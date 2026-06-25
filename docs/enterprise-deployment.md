@@ -110,6 +110,13 @@ PostgreSQL as the authoritative system of record.
   last-used update, `ai.generation.queued` outbox insert, completed
   `enterprise_api_idempotency_keys` replay response, duplicate-key replay
   without a second job, and rollback on SQL/model/budget/outbox failure,
+  AI outbox claim writes through `POST /api/enterprise/ai/outbox-events/claim`
+  with `ENABLE_WORKER_AI_OUTBOX_CLAIM_WRITE_MODEL=false` by default, strict
+  claim JSON rejection before mutation, PostgreSQL session authority plus
+  `security.manage`, `FOR UPDATE SKIP LOCKED` claiming of due `pending` or stale
+  `processing` AI outbox rows, attempt increment, `last_error` clearing,
+  `last_attempted_at` stamping, tenant-data cache fail-closed behavior, and SQL
+  rollback on claim failure,
   AI media asset reads over `enterprise_media_assets` with `resource.generate`,
   invalid limit rejection before PostgreSQL, tenant/storage-provider/status/
   checksum/timestamp/lifecycle validation, secret-free metadata validation,
