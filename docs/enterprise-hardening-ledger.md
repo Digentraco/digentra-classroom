@@ -8959,6 +8959,9 @@ context compaction.
   accessibility readiness in the Worker, and rolls back without leaking the
   Hyperdrive connection string on database failure. The Cloudflare API Worker
   contract now requires the new flag, route, SQL filter, and tests.
+  Docs commit `1a3ff11` records the route, production feature flag, and
+  remaining live evidence boundary across the Cloudflare runbook, deployment
+  runbook, production gap report, hardening ledger, and security baseline.
   Verification: `npx vitest run cloudflare/api-worker.test.ts` passed 23/23;
   `npm run verify:cloudflare-api-worker` passed 4/4; `npm run typecheck`;
   `npm run lint`; `npm run deploy:cloudflare-api:dry-run`; `npm run
