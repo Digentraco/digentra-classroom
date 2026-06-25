@@ -146,6 +146,7 @@ function checkWranglerApiConfig(config) {
     "ENABLE_WORKER_ANALYTICS_READ_MODEL",
     "ENABLE_WORKER_AI_BUDGET_READ_MODEL",
     "ENABLE_WORKER_AI_EVALUATION_REGRESSIONS_READ_MODEL",
+    "ENABLE_WORKER_AI_JOBS_READ_MODEL",
     "ENABLE_WORKER_AI_MODEL_CONFIGS_READ_MODEL",
     "ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL",
     "ENABLE_WORKER_AI_OUTBOX_EVENTS_READ_MODEL",
@@ -186,6 +187,7 @@ function checkWranglerApiConfig(config) {
     || productionVars.ENABLE_WORKER_ANALYTICS_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_AI_BUDGET_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_AI_EVALUATION_REGRESSIONS_READ_MODEL !== "false"
+    || productionVars.ENABLE_WORKER_AI_JOBS_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_AI_MODEL_CONFIGS_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_AI_OUTBOX_EVENTS_READ_MODEL !== "false"
@@ -221,6 +223,8 @@ function checkWranglerApiConfig(config) {
       aiBudgetReadModelEnabled: productionVars.ENABLE_WORKER_AI_BUDGET_READ_MODEL,
       aiEvaluationRegressionsReadModelEnabled:
         productionVars.ENABLE_WORKER_AI_EVALUATION_REGRESSIONS_READ_MODEL,
+      aiJobsReadModelEnabled:
+        productionVars.ENABLE_WORKER_AI_JOBS_READ_MODEL,
       aiModelConfigsReadModelEnabled:
         productionVars.ENABLE_WORKER_AI_MODEL_CONFIGS_READ_MODEL,
       aiOperationsEvidenceReadModelEnabled:
@@ -276,6 +280,7 @@ function checkApiWorkerSource(source) {
     "/api/enterprise/audit-log/integrity",
     "/api/enterprise/analytics",
     "/api/enterprise/ai/budget",
+    "/api/enterprise/ai/jobs",
     "/api/enterprise/ai/model-configs",
     "/api/enterprise/ai/operations-evidence",
     "/api/enterprise/ai/outbox-events",
@@ -306,6 +311,7 @@ function checkApiWorkerSource(source) {
     "assignment.lms_sync",
     "audit.read",
     "implementation.manage",
+    "resource.generate",
     "security.manage",
     "SELECT set_config('app.tenant_id', $1, true)",
     "payload_sha256",
@@ -343,6 +349,7 @@ function checkApiWorkerSource(source) {
     "worker_analytics_read_model_route_disabled",
     "worker_ai_budget_read_model_route_disabled",
     "worker_ai_evaluation_regressions_read_model_route_disabled",
+    "worker_ai_jobs_read_model_route_disabled",
     "worker_ai_model_configs_read_model_route_disabled",
     "worker_ai_outbox_events_read_model_route_disabled",
     "worker_ai_policy_decisions_read_model_route_disabled",
@@ -392,6 +399,7 @@ function checkApiWorkerTests(source) {
     "worker_analytics_read_model_route_disabled",
     "worker_ai_budget_read_model_route_disabled",
     "worker_ai_evaluation_regressions_read_model_route_disabled",
+    "worker_ai_jobs_read_model_route_disabled",
     "worker_ai_model_configs_read_model_route_disabled",
     "worker_ai_outbox_events_read_model_route_disabled",
     "worker_ai_policy_decisions_read_model_route_disabled",
@@ -418,6 +426,7 @@ function checkApiWorkerTests(source) {
     "assignment.lms_sync",
     "audit.read",
     "implementation.manage",
+    "resource.generate",
     "security.manage",
     "SELECT set_config('app.tenant_id', $1, true)",
     "payload_sha256",
@@ -448,6 +457,7 @@ function checkApiWorkerTests(source) {
     "FROM enterprise_users users",
     "audit_log_integrity_unavailable",
     "ai_evaluation_regressions_unavailable",
+    "ai_jobs_unavailable",
     "ai_policy_decisions_unavailable",
     "ai_outbox_events_unavailable",
     "ai_provider_credentials_unavailable",

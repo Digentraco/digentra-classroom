@@ -19,6 +19,7 @@ const env = {
   ENABLE_WORKER_ANALYTICS_READ_MODEL: "false",
   ENABLE_WORKER_AI_BUDGET_READ_MODEL: "false",
   ENABLE_WORKER_AI_EVALUATION_REGRESSIONS_READ_MODEL: "false",
+  ENABLE_WORKER_AI_JOBS_READ_MODEL: "false",
   ENABLE_WORKER_AI_MODEL_CONFIGS_READ_MODEL: "false",
   ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL: "false",
   ENABLE_WORKER_AI_OUTBOX_EVENTS_READ_MODEL: "false",
@@ -327,6 +328,18 @@ function aiOutboxEventsPreviewEnv(
   };
 }
 
+function aiJobsPreviewEnv(
+  overrides: Partial<ApiWorkerBindings> = {}
+): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_AI_JOBS_READ_MODEL: "true",
+    ...overrides
+  };
+}
+
 function aiProviderObservabilityPreviewEnv(
   overrides: Partial<ApiWorkerBindings> = {}
 ): ApiWorkerBindings {
@@ -506,6 +519,7 @@ function fakePostgresClient(input: {
   accessibilityRows?: QueryResultRow[];
   aiBudgetCostPolicyRows?: QueryResultRow[];
   aiBudgetUsageRows?: QueryResultRow[];
+  aiJobRows?: QueryResultRow[];
   aiModelConfigRows?: QueryResultRow[];
   aiPolicyDecisionRows?: QueryResultRow[];
   aiProviderCredentialRows?: QueryResultRow[];
@@ -518,6 +532,7 @@ function fakePostgresClient(input: {
   continuityRows?: QueryResultRow[];
   failAiBudgetCostPolicySelect?: boolean;
   failAiBudgetUsageSelect?: boolean;
+  failAiJobsSelect?: boolean;
   failAiModelConfigsSelect?: boolean;
   failAiOperationsEvidenceSelect?: boolean;
   failAiOutboxEventsSelect?: boolean;
@@ -601,6 +616,14 @@ function fakePostgresClient(input: {
         text.includes("FROM enterprise_ai_budget_ledger")
       ) {
         throw new Error("simulated AI budget usage failure");
+      }
+
+      if (
+        input.failAiJobsSelect &&
+        text.includes("FROM enterprise_ai_generation_jobs jobs") &&
+        text.includes("ORDER BY jobs.created_at DESC, jobs.id DESC")
+      ) {
+        throw new Error("simulated AI jobs read-model failure");
       }
 
       if (
@@ -823,6 +846,15 @@ function fakePostgresClient(input: {
       }
 
       if (
+        text.includes("FROM enterprise_ai_generation_jobs jobs") &&
+        text.includes("ORDER BY jobs.created_at DESC, jobs.id DESC")
+      ) {
+        return {
+          rows: input.aiJobRows ?? []
+        };
+      }
+
+      if (
         text.includes("FROM enterprise_ai_generation_jobs") &&
         text.includes("jobs.created_at >= now() - ($2::int * interval '1 hour')")
       ) {
@@ -979,6 +1011,62 @@ function operationalRow(input: {
     status: input.status ?? null,
     title: input.title ?? null,
     updated_at: input.updatedAt ? new Date(input.updatedAt) : new Date("2026-06-25T09:00:00.000Z")
+  };
+}
+
+function aiGenerationJobRow(input: {
+  completedAt?: string | null;
+  costCents?: number | string | null;
+  createdAt?: string;
+  errorMessage?: string | null;
+  externalGatewayRequestId?: string | null;
+  externalRequestId?: string | null;
+  id: string;
+  input?: Record<string, unknown>;
+  latencyMs?: number | string | null;
+  metadata?: Record<string, unknown>;
+  modelId?: string;
+  output?: unknown;
+  promptHash?: string | null;
+  providerKey?: string;
+  requestedByUserId?: string | null;
+  status?: string;
+  tenantId?: string;
+  updatedAt?: string;
+}): QueryResultRow {
+  return {
+    completed_at: input.completedAt === undefined
+      ? new Date("2026-06-25T09:04:00.000Z")
+      : input.completedAt === null
+        ? null
+        : new Date(input.completedAt),
+    cost_cents: input.costCents ?? "12.5000",
+    created_at: new Date(input.createdAt ?? "2026-06-25T09:00:00.000Z"),
+    error_message: input.errorMessage ?? null,
+    external_gateway_request_id: input.externalGatewayRequestId ?? null,
+    external_request_id: input.externalRequestId ?? "fal_req_001",
+    id: input.id,
+    input: input.input ?? {
+      gradeLevel: "Grade 5",
+      resourceType: "worksheet",
+      subject: "Mathematics"
+    },
+    latency_ms: input.latencyMs ?? 2400,
+    metadata: input.metadata ?? {
+      modality: "text",
+      requestClass: "interactive"
+    },
+    model_id: input.modelId ?? "gemini-3.5-flash",
+    output: input.output ?? {
+      resourceId: "resource_fraction_intervention",
+      title: "Fractions intervention worksheet"
+    },
+    prompt_hash: input.promptHash ?? "prompt_hash_001",
+    provider_key: input.providerKey ?? "google",
+    requested_by_external_key: input.requestedByUserId ?? "user_teacher",
+    status: input.status ?? "succeeded",
+    tenant_external_key: input.tenantId ?? "tenant_northview",
+    updated_at: new Date(input.updatedAt ?? "2026-06-25T09:05:00.000Z")
   };
 }
 
@@ -1323,6 +1411,29 @@ describe("Cloudflare API Worker", () => {
     expect(createPostgresClient).not.toHaveBeenCalled();
   });
 
+  it("rejects AI job tenant reads when Hyperdrive tenant-data cache is enabled", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/ai/jobs", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      aiJobsPreviewEnv({
+        DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA: "false"
+      }),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "tenant_data_hyperdrive_cache_must_be_disabled",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
   it("keeps the service-health read model disabled in production by default", async () => {
     const response = await apiWorker.fetch(
       new Request("https://api.digentra.example/api/enterprise/service-health", {
@@ -1642,6 +1753,24 @@ describe("Cloudflare API Worker", () => {
 
     await expect(response.json()).resolves.toEqual({
       error: "worker_ai_outbox_events_read_model_route_disabled",
+      success: false
+    });
+    expect(response.status).toBe(503);
+  });
+
+  it("keeps the AI jobs read model disabled in production by default", async () => {
+    const response = await apiWorker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/ai/jobs", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      env,
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "worker_ai_jobs_read_model_route_disabled",
       success: false
     });
     expect(response.status).toBe(503);
@@ -1977,6 +2106,27 @@ describe("Cloudflare API Worker", () => {
     expect(createPostgresClient).not.toHaveBeenCalled();
   });
 
+  it("requires a session proof before AI jobs can hit PostgreSQL", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/ai/jobs", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      aiJobsPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "enterprise_session_required",
+      success: false
+    });
+    expect(response.status).toBe(401);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
   it("rejects repeated AI policy decision limit parameters before opening PostgreSQL", async () => {
     const sessionProof = createWorkerSessionProof();
     const createPostgresClient = vi.fn(() => fakePostgresClient().client);
@@ -1989,6 +2139,29 @@ describe("Cloudflare API Worker", () => {
         }
       }),
       aiPolicyDecisionsPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "invalid_query_parameter",
+      success: false
+    });
+    expect(response.status).toBe(400);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("rejects invalid AI jobs limit parameters before opening PostgreSQL", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/ai/jobs?limit=0", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      aiJobsPreviewEnv(),
       context()
     );
 
@@ -3880,6 +4053,113 @@ describe("Cloudflare API Worker", () => {
     expect(fakeClient.calls[4]?.text).toContain("FROM enterprise_outbox_events events");
     expect(fakeClient.calls[4]?.text).toContain("events.status = $2");
     expect(fakeClient.calls[4]?.values).toEqual([expectedTenantUuid, "failed", 1]);
+    expect(fakeClient.calls[5]).toEqual({ text: "COMMIT", values: undefined });
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("reads AI jobs through Hyperdrive with tenant RLS context and generation permission", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      aiJobRows: [
+        aiGenerationJobRow({
+          id: "job_ai_generation_001",
+          output: {
+            resourceId: "resource_fraction_intervention",
+            title: "Fractions intervention worksheet"
+          }
+        })
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const createPostgresClient = vi.fn(() => fakeClient.client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/ai/jobs?limit=1", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      aiJobsPreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      jobs: {
+        costCents?: number;
+        id: string;
+        input: Record<string, unknown>;
+        latencyMs?: number;
+        metadata: Record<string, unknown>;
+        modality: string;
+        modelId: string;
+        output?: unknown;
+        providerKey: string;
+        requestedByUserId?: string;
+        status: string;
+        tenantId: string;
+      }[];
+      success: boolean;
+    };
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(body).toEqual({
+      jobs: [
+        expect.objectContaining({
+          completedAt: "2026-06-25T09:04:00.000Z",
+          costCents: 12.5,
+          createdAt: "2026-06-25T09:00:00.000Z",
+          externalRequestId: "fal_req_001",
+          id: "job_ai_generation_001",
+          input: {
+            gradeLevel: "Grade 5",
+            resourceType: "worksheet",
+            subject: "Mathematics"
+          },
+          latencyMs: 2400,
+          metadata: {
+            modality: "text",
+            requestClass: "interactive"
+          },
+          modality: "text",
+          modelId: "gemini-3.5-flash",
+          output: {
+            resourceId: "resource_fraction_intervention",
+            title: "Fractions intervention worksheet"
+          },
+          promptHash: "prompt_hash_001",
+          providerKey: "google",
+          requestedByUserId: "user_teacher",
+          status: "succeeded",
+          tenantId: "tenant_northview",
+          updatedAt: "2026-06-25T09:05:00.000Z"
+        })
+      ],
+      success: true
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(JSON.stringify(body)).not.toContain("credential");
+    expect(createPostgresClient).toHaveBeenCalledWith(
+      "postgres://hyperdrive.internal/digentra_classroom"
+    );
+    expect(fakeClient.calls[0]).toEqual({ text: "BEGIN", values: undefined });
+    expect(fakeClient.calls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(fakeClient.calls[2]?.text).toContain("FROM enterprise_sessions");
+    expect(fakeClient.calls[2]?.values).toEqual([expectedTenantUuid, sessionProof.hash]);
+    expect(fakeClient.calls[3]?.text).toContain("record_type = 'role_permission'");
+    expect(fakeClient.calls[3]?.values).toEqual([
+      expectedTenantUuid,
+      ["school_admin"],
+      "resource.generate"
+    ]);
+    expect(fakeClient.calls[4]?.text).toContain("FROM enterprise_ai_generation_jobs jobs");
+    expect(fakeClient.calls[4]?.text).toContain("ORDER BY jobs.created_at DESC, jobs.id DESC");
+    expect(fakeClient.calls[4]?.text).not.toContain("jobs.created_at >= now()");
+    expect(fakeClient.calls[4]?.values).toEqual([expectedTenantUuid, 1]);
     expect(fakeClient.calls[5]).toEqual({ text: "COMMIT", values: undefined });
     expect(fakeClient.end).toHaveBeenCalledOnce();
   });
@@ -6632,6 +6912,81 @@ describe("Cloudflare API Worker", () => {
       success: false
     });
     expect(JSON.stringify(body)).not.toContain("sk-should-never-leave-postgres");
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(fakeClient.calls.map((call) => call.text)).toContain("ROLLBACK");
+    expect(fakeClient.calls.map((call) => call.text)).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back AI jobs SQL failures without leaking the Hyperdrive connection string", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failAiJobsSelect: true,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/ai/jobs", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      aiJobsPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "ai_jobs_unavailable",
+      requestId: expect.any(String),
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(fakeClient.calls.map((call) => call.text)).toContain("ROLLBACK");
+    expect(fakeClient.calls.map((call) => call.text)).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back AI jobs when PostgreSQL payload carries secret-shaped fields", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      aiJobRows: [
+        aiGenerationJobRow({
+          id: "job_secret_input",
+          input: {
+            apiKey: "sk-should-never-leave-worker",
+            subject: "Mathematics"
+          }
+        })
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/ai/jobs", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      aiJobsPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "ai_jobs_unavailable",
+      requestId: expect.any(String),
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("sk-should-never-leave-worker");
     expect(JSON.stringify(body)).not.toContain("postgres://");
     expect(fakeClient.calls.map((call) => call.text)).toContain("ROLLBACK");
     expect(fakeClient.calls.map((call) => call.text)).not.toContain("COMMIT");

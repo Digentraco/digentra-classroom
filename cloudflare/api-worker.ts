@@ -23,6 +23,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_ANALYTICS_READ_MODEL?: string;
   ENABLE_WORKER_AI_BUDGET_READ_MODEL?: string;
   ENABLE_WORKER_AI_EVALUATION_REGRESSIONS_READ_MODEL?: string;
+  ENABLE_WORKER_AI_JOBS_READ_MODEL?: string;
   ENABLE_WORKER_AI_MODEL_CONFIGS_READ_MODEL?: string;
   ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL?: string;
   ENABLE_WORKER_AI_OUTBOX_EVENTS_READ_MODEL?: string;
@@ -63,6 +64,7 @@ type ApiWorkerConfig = {
   analyticsReadModelEnabled: boolean;
   aiBudgetReadModelEnabled: boolean;
   aiEvaluationRegressionsReadModelEnabled: boolean;
+  aiJobsReadModelEnabled: boolean;
   aiModelConfigsReadModelEnabled: boolean;
   aiOperationsEvidenceReadModelEnabled: boolean;
   aiOutboxEventsReadModelEnabled: boolean;
@@ -1645,6 +1647,26 @@ WHERE jobs.tenant_id = $1
   AND jobs.metadata ? 'aiSafetyEvaluationId'
 ORDER BY jobs.completed_at DESC NULLS LAST, jobs.created_at DESC, jobs.external_key ASC
 `;
+const aiGenerationJobsReadModelSql = `
+SELECT jobs.id, tenants.external_key AS tenant_external_key,
+  requesters.external_key AS requested_by_external_key,
+  jobs.provider_key, jobs.model_id, jobs.status,
+  jobs.external_request_id, jobs.external_gateway_request_id,
+  jobs.prompt_hash, jobs.input, jobs.output, jobs.error_message,
+  jobs.cost_cents, jobs.latency_ms, jobs.metadata,
+  jobs.created_at, jobs.updated_at, jobs.completed_at
+FROM enterprise_ai_generation_jobs jobs
+JOIN enterprise_tenants tenants
+  ON tenants.id = jobs.tenant_id
+  AND tenants.deleted_at IS NULL
+LEFT JOIN enterprise_users requesters
+  ON requesters.id = jobs.requested_by_user_id
+  AND requesters.tenant_id = jobs.tenant_id
+  AND requesters.deleted_at IS NULL
+WHERE jobs.tenant_id = $1
+ORDER BY jobs.created_at DESC, jobs.id DESC
+LIMIT $2
+`;
 const aiPolicyDecisionsReadModelSql = `
 SELECT decisions.id::text AS id, decisions.external_key,
   decisions.actor_user_id::text AS actor_user_id,
@@ -1951,6 +1973,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
       env.ENABLE_WORKER_AI_EVALUATION_REGRESSIONS_READ_MODEL,
       false
     ),
+    aiJobsReadModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_AI_JOBS_READ_MODEL,
+      false
+    ),
     aiModelConfigsReadModelEnabled: boolEnabled(
       env.ENABLE_WORKER_AI_MODEL_CONFIGS_READ_MODEL,
       false
@@ -2215,6 +2241,12 @@ function aiOperationsEvidenceFiltersFromRequest(request: Request): AiOperationsE
     releaseGate: boundedTextQueryParam(params, "releaseGate", 160),
     status: aiOperationsEvidenceStatusQueryParam(params)
   };
+}
+
+function aiGenerationJobsLimitFromRequest(request: Request): number {
+  const params = new URL(request.url).searchParams;
+
+  return boundedIntegerQueryParam(params, "limit", 1, 100) ?? 25;
 }
 
 function aiOutboxEventStatusQueryParam(
@@ -5897,7 +5929,7 @@ const defaultProviderObservabilityPolicy: ProviderObservabilityPolicy = {
 };
 
 function aiJobPayloadError(): Error {
-  return new Error("invalid_ai_provider_observability_payload");
+  return new Error("invalid_ai_job_payload");
 }
 
 function aiJobStatus(value: unknown): EnterpriseAiJobStatus {
@@ -5953,6 +5985,9 @@ function aiJobFromRow(row: AiJobRow, tenantExternalKey: string): EnterpriseAiJob
   const createdAt = isoTimestamp(row.created_at);
   const updatedAt = isoTimestamp(row.updated_at);
   const completedAt = isoTimestamp(row.completed_at);
+  const createdAtMs = createdAt ? timestampMs(createdAt) : undefined;
+  const updatedAtMs = updatedAt ? timestampMs(updatedAt) : undefined;
+  const completedAtMs = completedAt ? timestampMs(completedAt) : undefined;
   const costCents = aiJobOptionalPositiveNumber(row.cost_cents);
   const errorMessage = nonEmptyString(row.error_message);
   const externalGatewayRequestId = nonEmptyString(row.external_gateway_request_id);
@@ -5960,8 +5995,28 @@ function aiJobFromRow(row: AiJobRow, tenantExternalKey: string): EnterpriseAiJob
   const latencyMs = aiJobOptionalNonNegativeInteger(row.latency_ms);
   const promptHash = nonEmptyString(row.prompt_hash);
   const requestedByUserId = nonEmptyString(row.requested_by_external_key);
+  const status = aiJobStatus(row.status);
 
-  if (!id || tenantId !== tenantExternalKey || !modelId || !createdAt || !updatedAt) {
+  assertNoOutboxSecretFields(input, aiJobPayloadError);
+  assertNoOutboxSecretFields(metadata, aiJobPayloadError);
+
+  if (row.output !== null && row.output !== undefined) {
+    assertNoOutboxSecretFields(row.output, aiJobPayloadError);
+  }
+
+  if (
+    !id ||
+    tenantId !== tenantExternalKey ||
+    !modelId ||
+    !createdAt ||
+    !updatedAt ||
+    createdAtMs === undefined ||
+    updatedAtMs === undefined ||
+    createdAtMs > Date.now() + 300_000 ||
+    updatedAtMs < createdAtMs ||
+    (completedAtMs !== undefined && completedAtMs < createdAtMs) ||
+    (["succeeded", "failed", "cancelled"].includes(status) && !completedAt)
+  ) {
     throw aiJobPayloadError();
   }
 
@@ -5982,7 +6037,7 @@ function aiJobFromRow(row: AiJobRow, tenantExternalKey: string): EnterpriseAiJob
     ...(promptHash ? { promptHash } : {}),
     providerKey,
     ...(requestedByUserId ? { requestedByUserId } : {}),
-    status: aiJobStatus(row.status),
+    status,
     tenantId,
     updatedAt
   };
@@ -6031,6 +6086,7 @@ const outboxPayloadMaxEntries = 500;
 
 function assertNoOutboxSecretFields(
   value: unknown,
+  errorFactory: () => Error = aiOutboxEventPayloadError,
   state: { entries: number; seen: WeakSet<object> } = {
     entries: 0,
     seen: new WeakSet<object>()
@@ -6038,7 +6094,7 @@ function assertNoOutboxSecretFields(
   path: (string | number)[] = []
 ): void {
   if (path.length > outboxPayloadMaxDepth) {
-    throw aiOutboxEventPayloadError();
+    throw errorFactory();
   }
 
   if (value === null || typeof value !== "object") {
@@ -6046,7 +6102,7 @@ function assertNoOutboxSecretFields(
   }
 
   if (state.seen.has(value)) {
-    throw aiOutboxEventPayloadError();
+    throw errorFactory();
   }
 
   state.seen.add(value);
@@ -6056,10 +6112,10 @@ function assertNoOutboxSecretFields(
       state.entries += 1;
 
       if (state.entries > outboxPayloadMaxEntries) {
-        throw aiOutboxEventPayloadError();
+        throw errorFactory();
       }
 
-      assertNoOutboxSecretFields(item, state, [...path, index]);
+      assertNoOutboxSecretFields(item, errorFactory, state, [...path, index]);
     }
 
     return;
@@ -6069,14 +6125,14 @@ function assertNoOutboxSecretFields(
     state.entries += 1;
 
     if (state.entries > outboxPayloadMaxEntries) {
-      throw aiOutboxEventPayloadError();
+      throw errorFactory();
     }
 
     if (outboxSecretFieldPattern.test(key.replace(/([a-z0-9])([A-Z])/g, "$1_$2"))) {
-      throw aiOutboxEventPayloadError();
+      throw errorFactory();
     }
 
-    assertNoOutboxSecretFields(nestedValue, state, [...path, key]);
+    assertNoOutboxSecretFields(nestedValue, errorFactory, state, [...path, key]);
   }
 }
 
@@ -8088,6 +8144,89 @@ async function readAiOperationsEvidenceFromPostgres(input: {
   }
 }
 
+async function readAiGenerationJobsFromPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  limit: number;
+  request: Request;
+  tenantExternalKey: string;
+}): Promise<EnterpriseAiJob[]> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "resource.generate",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const result = await client.query(aiGenerationJobsReadModelSql, [
+      tenantUuid,
+      input.limit
+    ]);
+    const jobs = result.rows.map((row) =>
+      aiJobFromRow(row as AiJobRow, input.tenantExternalKey)
+    );
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return jobs;
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "ai_jobs_read_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "ai_jobs_read_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
 async function readAiOutboxEventsFromPostgres(input: {
   audience: string;
   connectionString: string;
@@ -10046,6 +10185,97 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "ai_operations_evidence_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.get("/api/enterprise/ai/jobs", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.aiJobsReadModelEnabled) {
+      return c.json(
+        {
+          error: "worker_ai_jobs_read_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const jobs = await readAiGenerationJobsFromPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        limit: aiGenerationJobsLimitFromRequest(c.req.raw),
+        request: c.req.raw,
+        tenantExternalKey
+      });
+
+      return c.json({
+        jobs,
+        success: true
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "ai_jobs_read_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "ai_jobs_unavailable",
           requestId,
           success: false
         },
