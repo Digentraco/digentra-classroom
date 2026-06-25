@@ -33,6 +33,24 @@ context compaction.
 ## Latest Material Update
 
 - 2026-06-26: Extended the Cloudflare API Worker strangler migration with the
+  generated resources read model. Commit `dc17176` adds
+  `GET /api/enterprise/resources/generated` as a Worker-native Hono route
+  through Hyperdrive, keeps it production-disabled by
+  `ENABLE_WORKER_GENERATED_RESOURCES_READ_MODEL=false`, rejects invalid `limit`
+  values, missing session proofs, and enabled tenant-data Hyperdrive cache before
+  opening PostgreSQL, sets tenant RLS context, validates the token hash against
+  `enterprise_sessions`, requires `resource.generate`, reads
+  `enterprise_resources` rows filtered to `content->>'source' =
+  'runtime:generation'`, validates returned tenant identity plus required
+  resource authority fields before commit, and rolls back without leaking the
+  Hyperdrive connection string on SQL, cross-tenant, or malformed-row failure.
+  Verification before docs logging: `npm exec -- vitest run
+  cloudflare/api-worker.test.ts --reporter=dot` passed 177/177, `npm run
+  verify:cloudflare-api-worker` passed 4/4, `npm run typecheck`, `npm run
+  lint`, `npm run deploy:cloudflare-api:dry-run`, `npm run
+  verify:cloudflare-deployment` passed 7/7, and `git diff --check` passed.
+
+- 2026-06-26: Extended the Cloudflare API Worker strangler migration with the
   audit-log read model. Commit `cb29a2d` adds
   `GET /api/enterprise/audit-log` as a Worker-native Hono route through
   Hyperdrive, keeps it production-disabled by

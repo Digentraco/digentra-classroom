@@ -113,6 +113,7 @@ The first database-backed read-model migration slices are
 `GET /api/enterprise/audit-log`,
 `GET /api/enterprise/audit-log/integrity`,
 `GET /api/enterprise/analytics`,
+`GET /api/enterprise/resources/generated`,
 `GET /api/enterprise/reports/usage`,
 `GET /api/enterprise/ai/operations-evidence`,
 `GET /api/enterprise/ai-safety/evaluations`,
@@ -196,7 +197,12 @@ digest-verified analytics snapshot with `plan_usage_snapshot`,
 `enterprise_audit_log` activity inside one PostgreSQL transaction, reject
 invalid periods before PostgreSQL, keep tenant-data Hyperdrive cache
 fail-closed, verify operational-record payload digests and tenant authority,
-and require `analytics.read`; service health reads
+and require `analytics.read`; generated resources read `enterprise_resources`
+rows filtered to `content->>'source' = 'runtime:generation'`, reject invalid
+`limit` values before PostgreSQL, validate returned tenant identity plus
+required resource identity/title/type/subject/grade/timestamp authority before
+commit, roll back on SQL, cross-tenant, or malformed rows, keep tenant-data
+Hyperdrive cache fail-closed, and require `resource.generate`; service health reads
 `record_type = 'service_health_check'`; continuity reads
 `continuity_backup` and `restore_drill`; support SLA reads
 `record_type = 'support_case'`; accessibility reads

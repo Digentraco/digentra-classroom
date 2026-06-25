@@ -63,6 +63,7 @@ PostgreSQL as the authoritative system of record.
   `/api/enterprise/audit-log`,
   `/api/enterprise/audit-log/integrity`,
   `/api/enterprise/analytics`,
+  `/api/enterprise/resources/generated`,
   `/api/enterprise/reports/usage`,
   `/api/enterprise/ai/operations-evidence`,
   `/api/enterprise/ai-safety/evaluations`,
@@ -132,7 +133,10 @@ PostgreSQL as the authoritative system of record.
   over digest-verified `analytics_snapshot`, `plan_usage_snapshot`,
   `plan_limit_event`, `policy_violation`, and period-bounded
   `enterprise_audit_log` activity with invalid-period rejection before
-  PostgreSQL and transaction rollback on SQL/digest failure, procurement
+  PostgreSQL and transaction rollback on SQL/digest failure, generated-resource
+  reads over `enterprise_resources` filtered to runtime generation source with
+  invalid-limit no-DB rejection, tenant/resource/timestamp authority validation,
+  cross-tenant rollback, and `resource.generate`, procurement
   readiness reads over tenant settings, identity/session/access-review counts,
   bounded operational records, organization-unit launch scope, tenant launch
   policy, launch work orders, and `enterprise_audit_log` hash-chain
