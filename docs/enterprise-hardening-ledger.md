@@ -32,6 +32,30 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-26: Closed the code-level P0-01 split production predicate gap by
+  centralizing production runtime classification. Commit `02e6f05` adds
+  `classifyProductionRuntime()` in `server/config/productionRuntime.ts` as the
+  shared boot/readiness authority for PostgreSQL state, signed and
+  PostgreSQL-backed enterprise sessions, SSO/JWT tenant claims, Gemini
+  3.5 Flash text generation, OpenAI `gpt-image-2` image generation, fal
+  media/video/3D/multimodal defaults, AI outbox webhook URL/secret/allowlist,
+  AI worker polling, metrics access, CORS, PostgreSQL rate-limit storage, and
+  Cloudflare WAF/rate-limit posture. `loadRuntimeConfig()` now fails closed from
+  the classifier's named failure list, and `buildEnterpriseRuntimeReadinessChecks()`
+  maps the same requirement names into the readiness response instead of
+  recomputing a parallel predicate set. `verify:enterprise-production-config`
+  now runs the enterprise runtime readiness behavior test and checks that
+  runtime boot plus readiness both use the classifier. This is code-level
+  closure only; protected release still needs current-env and live provider,
+  database, Cloudflare, and runtime evidence before production traffic approval.
+  Verification before docs logging: focused classifier/runtime/readiness tests
+  passed 20/20; `npm run verify:enterprise-production-config` passed 85/85;
+  `npm run typecheck`; `npm run lint`; `npm run
+  verify:enterprise-security-baseline`; `npm run
+  verify:enterprise-continuity-ledger`; scoped `git diff --check`; and
+  `npm audit --audit-level=high` passed with only the existing moderate
+  React-Native/Jest tooling advisory output.
+
 - 2026-06-26: Connected the Cloudflare API Worker AI outbox claim route to the
   dispatch Queue producer behind an explicit production-disabled feature flag.
   Commit `2272eee` adds `ENABLE_WORKER_AI_OUTBOX_CLAIM_QUEUE_ENQUEUE=false` to
