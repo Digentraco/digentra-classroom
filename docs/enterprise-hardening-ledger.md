@@ -342,6 +342,11 @@ context compaction.
   `npm run lint`; `npm run deploy:cloudflare-api:dry-run`; `npm run
   verify:cloudflare-deployment` passed 7/7; `npm run
   verify:cloudflare-hyperdrive-live` passed 1/1; and `git diff --check` passed.
+  Docs commit `cc3a0d3` records the route, production feature flag,
+  org-scope visibility boundary, `implementation.manage` permission boundary,
+  malformed-payload rollback proof, tenant-data cache guard, and remaining live
+  evidence boundary across the Cloudflare runbook, deployment runbook,
+  production gap report, hardening ledger, and security baseline.
 
 - 2026-06-23: Closed the code-level P1-07 runtime database least-privilege gap.
   Commit `0809ae8` adds migration
