@@ -101,6 +101,7 @@ The first database-backed read-model migration slices are
 `GET /api/enterprise/ai/budget`, `GET /api/enterprise/ai/model-configs`,
 `GET /api/enterprise/ai/provider-observability`,
 `GET /api/enterprise/ai/evaluation-regressions`,
+`GET /api/enterprise/ai/policy-decisions`,
 `GET /api/enterprise/analytics`,
 `GET /api/enterprise/ai/operations-evidence`,
 `GET /api/enterprise/ai-safety/evaluations`,
@@ -130,6 +131,9 @@ requires `security.manage`; AI evaluation regressions read
 `enterprise_ai_generation_jobs` rows where `metadata ? 'aiSafetyEvaluationId'`,
 validate status/risk/provider/flag payload authority before commit, build the
 launch-blocking safety regression report in the Worker, and require
+`security.manage`; AI policy decisions read `enterprise_policy_decisions`
+rows for `resource.generate`, validate effect/allowed/requires-approval,
+actor, entity, reasons, and rule-id authority before commit, and require
 `security.manage`; analytics reads
 the latest `record_type = 'analytics_snapshot'` singleton record, verifies
 `payload_sha256` with `canonical-json-sha256-v1`, validates bounded usage
@@ -187,6 +191,7 @@ and session-authority evidence are captured.
 `ENABLE_WORKER_AI_MODEL_CONFIGS_READ_MODEL=false`, and
 `ENABLE_WORKER_AI_PROVIDER_OBSERVABILITY_READ_MODEL=false`, and
 `ENABLE_WORKER_AI_EVALUATION_REGRESSIONS_READ_MODEL=false`, and
+`ENABLE_WORKER_AI_POLICY_DECISIONS_READ_MODEL=false`, and
 `ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL=false`, and
 `ENABLE_WORKER_AI_SAFETY_EVALUATIONS_READ_MODEL=false`, and
 `ENABLE_WORKER_PROCUREMENT_READINESS_READ_MODEL=false`, and
