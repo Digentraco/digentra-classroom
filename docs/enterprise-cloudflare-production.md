@@ -108,7 +108,8 @@ The first database-backed read-model migration slices are
 `GET /api/enterprise/service-health`,
 `GET /api/enterprise/continuity`,
 `GET /api/enterprise/support-sla`, `GET /api/enterprise/accessibility`, and
-`GET /api/enterprise/legal-privacy`.
+`GET /api/enterprise/legal-privacy`, and
+`GET /api/enterprise/procurement-readiness`.
 They use Hono plus `pg` against
 `env.HYPERDRIVE.connectionString`, open a per-request client, start a
 transaction, set PostgreSQL RLS context with
@@ -145,6 +146,14 @@ instead of actor headers, validates tenant/org/status/priority/category/SLA
 payload authority before commit, summarizes open/in-progress/blocked/completed,
 SLA, escalation, assignment, and urgent counts, and requires
 `implementation.manage`;
+procurement readiness reads tenant profile/settings, identity/session/access
+review counts, bounded operational procurement record types, organization-unit
+launch scope, tenant launch policy, launch work-order rows, and
+`enterprise_audit_log` rows inside one PostgreSQL RLS transaction, recomputes the
+audit hash chain in the Worker, builds the legal/privacy, accessibility,
+support, service-health, continuity, incident, launch, trust-score, and
+procurement evidence packet from PostgreSQL data, and requires
+`enterprise.read`;
 review task queue reads `record_type = 'review_task'`, validates
 tenant/type/status/priority/assigned-role/timestamp/SLA payload authority before
 commit, summarizes open/in-progress/overdue/completed/urgent tasks, and requires
@@ -174,6 +183,7 @@ and session-authority evidence are captured.
 `ENABLE_WORKER_AI_PROVIDER_OBSERVABILITY_READ_MODEL=false`, and
 `ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL=false`, and
 `ENABLE_WORKER_AI_SAFETY_EVALUATIONS_READ_MODEL=false`, and
+`ENABLE_WORKER_PROCUREMENT_READINESS_READ_MODEL=false`, and
 `ENABLE_WORKER_AI_BUDGET_READ_MODEL=false` are default production contracts.
 When a flag is enabled for local/staging parity or a reviewed
 production promotion, the route requires a bounded `X-Digentra-Tenant-Id` plus

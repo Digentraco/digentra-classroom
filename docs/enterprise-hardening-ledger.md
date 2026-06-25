@@ -316,8 +316,31 @@ context compaction.
 | M220 | Closed | API Worker AI model configs still depended on the legacy Node origin read | `410ae30` adds `/api/enterprise/ai/model-configs` as a Worker-native PostgreSQL read model. The route stays production-disabled through `ENABLE_WORKER_AI_MODEL_CONFIGS_READ_MODEL=false`, rejects invalid provider/modality filters and missing session proofs before creating a PostgreSQL client, reuses tenant RLS, `enterprise_sessions.token_hash`, joined active user/roles, and requires `enterprise.read` before reading tenant/global `enterprise_ai_model_configs` rows. It validates tenant/provider/modality/status/timestamp and JSON policy object authority before commit, keeps tenant data cache fail-closed, and rolls back without leaking the Hyperdrive connection string on SQL or malformed row failure. |
 | M221 | Closed | API Worker AI provider observability still depended on the legacy Node origin read | `44f3853` adds `/api/enterprise/ai/provider-observability` as a Worker-native PostgreSQL read model. The route stays production-disabled through `ENABLE_WORKER_AI_PROVIDER_OBSERVABILITY_READ_MODEL=false`, rejects invalid `windowHours` and missing session proofs before creating a PostgreSQL client, reuses tenant RLS, `enterprise_sessions.token_hash`, joined active user/roles, and requires `security.manage` before reading recent tenant-scoped `enterprise_ai_generation_jobs` rows plus tenant/global `enterprise_ai_model_configs` policies. It validates tenant/provider/status/modality/timestamp and JSON policy object authority before commit, computes SLA and cost anomaly evidence in the Worker, keeps tenant data cache fail-closed, and rolls back without leaking the Hyperdrive connection string on SQL or malformed row failure. |
 | M222 | Closed | API Worker launch work-order queue still depended on the legacy Node origin read | `6f0eaaf` adds `/api/enterprise/launch-work-orders` as a Worker-native PostgreSQL operational read model. The route stays production-disabled through `ENABLE_WORKER_LAUNCH_WORK_ORDER_QUEUE_READ_MODEL=false`, rejects missing session proofs and enabled tenant-data Hyperdrive cache before creating a PostgreSQL client, reuses tenant RLS, `enterprise_sessions.token_hash`, joined active user/roles, and requires `implementation.manage` before reading tenant-scoped `launch_work_order` operational records, `enterprise_organization_units`, and tenant launch policy settings. It derives district/school visibility from PostgreSQL session authority instead of actor headers, validates tenant/org/status/priority/category/SLA payload authority before commit, returns SLA/assignment/escalation queue counts, keeps tenant data cache fail-closed, and rolls back without leaking the Hyperdrive connection string on SQL or malformed payload failure. |
+| M223 | Closed | API Worker procurement readiness still depended on the legacy Node origin read | `013bad3` adds `/api/enterprise/procurement-readiness` as a Worker-native PostgreSQL read model. The route stays production-disabled through `ENABLE_WORKER_PROCUREMENT_READINESS_READ_MODEL=false`, rejects missing session proofs and enabled tenant-data Hyperdrive cache before creating a PostgreSQL client, reuses tenant RLS, `enterprise_sessions.token_hash`, joined active user/roles, and requires `enterprise.read` before reading tenant profile/settings, identity/session/access-review counts, bounded procurement operational records, organization-unit launch scope, tenant launch policy, launch work-order rows, and `enterprise_audit_log`. It recomputes the audit hash chain, builds the readiness/trust evidence packet from PostgreSQL data, keeps tenant data cache fail-closed, and rolls back without leaking the Hyperdrive connection string on SQL or malformed row failure. |
 
 ## Work Log
+
+- 2026-06-25: Extended the Cloudflare API Worker strangler migration with the
+  procurement readiness read model. Commit `013bad3` adds
+  `GET /api/enterprise/procurement-readiness` as a Worker-native Hono route
+  through Hyperdrive, keeps it production-disabled by
+  `ENABLE_WORKER_PROCUREMENT_READINESS_READ_MODEL=false`, rejects missing
+  session proofs and enabled tenant-data Hyperdrive cache before opening a
+  PostgreSQL client, sets tenant RLS context, validates the token hash against
+  `enterprise_sessions`, requires `enterprise.read`, reads tenant
+  profile/settings, identity/session/access-review counts, bounded procurement
+  operational records, organization-unit launch scope, tenant launch policy,
+  launch work-order rows, and `enterprise_audit_log`, recomputes the audit hash
+  chain, and builds the readiness/trust evidence packet from PostgreSQL data.
+  The route rolls back without leaking the Hyperdrive connection string on SQL
+  or malformed row failure. The Cloudflare API Worker contract now requires the
+  new flag, route, permission, tenant profile/user/audit SQL fragments,
+  disabled route behavior, unavailable error, and tests. Verification before
+  docs logging: `npx vitest run cloudflare/api-worker.test.ts --reporter=dot`
+  passed 84/84; `npm run verify:cloudflare-api-worker` passed 4/4; `npm run
+  typecheck`; `npm run lint`; `npm run deploy:cloudflare-api:dry-run`; `npm
+  run verify:cloudflare-deployment` passed 7/7; `npm run
+  verify:cloudflare-hyperdrive-live` passed 1/1; and `git diff --check` passed.
 
 - 2026-06-25: Extended the Cloudflare API Worker strangler migration with the
   launch work-order queue read model. Commit `6f0eaaf` adds

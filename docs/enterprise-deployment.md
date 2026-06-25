@@ -57,8 +57,9 @@ PostgreSQL as the authoritative system of record.
   `/api/enterprise/launch-work-orders`, `/api/enterprise/review-tasks`,
   `/api/enterprise/service-health`, `/api/enterprise/continuity`,
   `/api/enterprise/support-sla`, `/api/enterprise/accessibility`, and
-  `/api/enterprise/legal-privacy` are the first database-backed read-model
-  migration slices in the API Worker. They remain production-disabled by default
+  `/api/enterprise/legal-privacy`, and
+  `/api/enterprise/procurement-readiness` are the first database-backed
+  read-model migration slices in the API Worker. They remain production-disabled by default
   until live edge/session-authority evidence is captured, but tests prove the
   Hyperdrive client path, tenant UUID derivation, PostgreSQL
   `set_config('app.tenant_id', ...)` RLS context, `enterprise_sessions`
@@ -78,7 +79,11 @@ PostgreSQL as the authoritative system of record.
   tenant settings, tenant/org/status/priority/category/SLA validation, and cache
   fail-closed behavior, review-task `review_task` operational-record parsing with
   tenant/type/status/priority/assigned-role/timestamp/SLA validation, analytics
-  and AI operations evidence `payload_sha256` verification, transaction
+  and AI operations evidence `payload_sha256` verification, procurement
+  readiness reads over tenant settings, identity/session/access-review counts,
+  bounded operational records, organization-unit launch scope, tenant launch
+  policy, launch work orders, and `enterprise_audit_log` hash-chain
+  recomputation, transaction
   commit/rollback behavior, malformed payload rollback behavior, and
   `Cache-Control: no-store`.
 - PostgreSQL remains the primary data plane for tenants, audit trails, AI jobs,
