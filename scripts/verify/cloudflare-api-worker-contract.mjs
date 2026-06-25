@@ -166,6 +166,7 @@ function checkWranglerApiConfig(config) {
     "ENABLE_WORKER_REVIEW_TASK_QUEUE_READ_MODEL",
     "ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL",
     "ENABLE_WORKER_SUPPORT_SLA_READ_MODEL",
+    "ENABLE_WORKER_USAGE_REPORT_READ_MODEL",
     "ENTERPRISE_SESSION_TOKEN_AUDIENCE",
     "REQUIRE_HYPERDRIVE"
   ];
@@ -210,6 +211,7 @@ function checkWranglerApiConfig(config) {
     || productionVars.ENABLE_WORKER_REVIEW_TASK_QUEUE_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_SUPPORT_SLA_READ_MODEL !== "false"
+    || productionVars.ENABLE_WORKER_USAGE_REPORT_READ_MODEL !== "false"
     || productionVars.ENTERPRISE_SESSION_TOKEN_AUDIENCE !== "digentra-classroom-api"
     || !hasOnlyHttpsOrigins(productionVars.ALLOWED_ORIGINS)
     || !productionHasHyperdrive
@@ -264,7 +266,8 @@ function checkWranglerApiConfig(config) {
       sessionTokenAudience: productionVars.ENTERPRISE_SESSION_TOKEN_AUDIENCE,
       serviceHealthReadModelEnabled: productionVars.ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL,
       supportSlaReadModelEnabled: productionVars.ENABLE_WORKER_SUPPORT_SLA_READ_MODEL,
-      tenantDataCacheDisabled: productionVars.DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA
+      tenantDataCacheDisabled: productionVars.DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA,
+      usageReportReadModelEnabled: productionVars.ENABLE_WORKER_USAGE_REPORT_READ_MODEL
     });
   }
 
@@ -291,6 +294,7 @@ function checkApiWorkerSource(source) {
     "/api/enterprise/health",
     "/api/enterprise/audit-log/integrity",
     "/api/enterprise/analytics",
+    "/api/enterprise/reports/usage",
     "/api/enterprise/ai/budget",
     "/api/enterprise/ai/jobs",
     "/api/enterprise/ai/jobs/:id",
@@ -350,6 +354,12 @@ function checkApiWorkerSource(source) {
     "enterprise_ai_provider_credentials",
     "metadata ? 'aiSafetyEvaluationId'",
     "record_type = 'analytics_snapshot'",
+    "record_type = 'plan_usage_snapshot'",
+    "record_type = 'plan_limit_event'",
+    "record_type = 'policy_violation'",
+    "usageReportOpenPolicyViolationsCountSql",
+    "COUNT(*)::int AS open_policy_violations",
+    "occurred_at >= $2::timestamptz",
     "record_type = 'enterprise_incident'",
     "record_type = 'launch_work_order'",
     "record_type = 'review_task'",
@@ -370,6 +380,8 @@ function checkApiWorkerSource(source) {
     "restore_drill",
     "worker_audit_log_integrity_read_model_route_disabled",
     "worker_analytics_read_model_route_disabled",
+    "worker_usage_report_read_model_route_disabled",
+    "usage_report_unavailable",
     "worker_ai_budget_read_model_route_disabled",
     "worker_ai_evaluation_regressions_read_model_route_disabled",
     "worker_ai_jobs_read_model_route_disabled",
@@ -424,6 +436,7 @@ function checkApiWorkerTests(source) {
     "worker_read_model_route_disabled",
     "worker_audit_log_integrity_read_model_route_disabled",
     "worker_analytics_read_model_route_disabled",
+    "worker_usage_report_read_model_route_disabled",
     "worker_ai_budget_read_model_route_disabled",
     "worker_ai_evaluation_regressions_read_model_route_disabled",
     "worker_ai_jobs_read_model_route_disabled",
@@ -478,6 +491,11 @@ function checkApiWorkerTests(source) {
     "enterprise_ai_provider_credentials",
     "metadata ? 'aiSafetyEvaluationId'",
     "record_type = 'analytics_snapshot'",
+    "record_type = 'plan_usage_snapshot'",
+    "record_type = 'plan_limit_event'",
+    "record_type = 'policy_violation'",
+    "COUNT(*)::int AS open_policy_violations",
+    "invalid_query_parameter",
     "record_type = 'enterprise_incident'",
     "record_type = 'launch_work_order'",
     "record_type = 'review_task'",
@@ -492,6 +510,7 @@ function checkApiWorkerTests(source) {
     "FROM enterprise_audit_log audit",
     "FROM enterprise_users users",
     "audit_log_integrity_unavailable",
+    "usage_report_unavailable",
     "ai_evaluation_regressions_unavailable",
     "ai_job_unavailable",
     "ai_jobs_unavailable",

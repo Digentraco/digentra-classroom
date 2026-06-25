@@ -45,6 +45,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_REVIEW_TASK_QUEUE_READ_MODEL?: string;
   ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL?: string;
   ENABLE_WORKER_SUPPORT_SLA_READ_MODEL?: string;
+  ENABLE_WORKER_USAGE_REPORT_READ_MODEL?: string;
   ENTERPRISE_SESSION_TOKEN_AUDIENCE?: string;
   ENTERPRISE_MEDIA_LOCAL_BASE_URL?: string;
   ENTERPRISE_MEDIA_STORAGE_ACCESS_KEY_ID?: string;
@@ -100,6 +101,7 @@ type ApiWorkerConfig = {
   sessionTokenAudience: string;
   supportSlaReadModelEnabled: boolean;
   tenantDataHyperdriveCacheDisabled: boolean;
+  usageReportReadModelEnabled: boolean;
 };
 
 type WorkerContext = {
@@ -294,7 +296,23 @@ type EnterpriseAiProviderSlaStatus =
 type EnterpriseProcurementReadinessStatus = "ready" | "needs_attention" | "blocked";
 type EnterpriseTrustControlStatus = "met" | "needs_attention" | "blocked";
 type EnterpriseTenantSsoStatus = "not_configured" | "configured" | "connected";
+type WorkerTenantPlan = "pilot" | "school" | "district" | "enterprise";
+type WorkerBillingStatus = "trialing" | "active" | "past_due" | "paused";
+type WorkerPlanLimitMetric =
+  | "teacher_seats"
+  | "students"
+  | "organization_teacher_seats"
+  | "organization_students";
+type WorkerPlanLimitEventStatus = "warning" | "blocked" | "resolved";
 type DataSubjectRequestStatus = "open" | "in_review" | "fulfilled" | "rejected";
+type PolicyAction =
+  | "resource.generate"
+  | "resource.share"
+  | "assignment.create"
+  | "assignment.deliver"
+  | "template.publish"
+  | "student.access"
+  | "source.import";
 type PolicyViolationStatus = "open" | "acknowledged" | "resolved";
 type PolicySeverity = "info" | "warning" | "critical";
 type ReportExportStatus = "queued" | "completed" | "failed";
@@ -525,6 +543,94 @@ type EnterpriseAiProviderObservabilityReport = {
   recommendations: string[];
   slaMetrics: EnterpriseAiProviderSlaMetric[];
   windowHours: number;
+};
+
+type WorkerOrganizationPlanUsage = {
+  organizationUnitId: string;
+  organizationUnitName: string;
+  teacherSeatsUsed: number;
+  teacherSeatLimit: number;
+  studentsUsed: number;
+  studentLimit: number;
+};
+
+type WorkerPlanUsageSnapshot = {
+  activeTeacherSeats: number;
+  billingStatus: WorkerBillingStatus;
+  invitedTeacherSeats: number;
+  organizationUsage: WorkerOrganizationPlanUsage[];
+  plan: WorkerTenantPlan;
+  studentLimit: number;
+  studentsUsed: number;
+  teacherSeatLimit: number;
+  teacherSeatsUsed: number;
+  tenantId: string;
+  updatedAt: string;
+};
+
+type WorkerPlanLimitEvent = {
+  createdAt: string;
+  currentValue: number;
+  id: string;
+  limitValue: number;
+  message: string;
+  metric: WorkerPlanLimitMetric;
+  organizationUnitId?: string;
+  organizationUnitName?: string;
+  resolvedAt?: string;
+  resolvedByName?: string;
+  status: WorkerPlanLimitEventStatus;
+  tenantId: string;
+};
+
+type WorkerPolicyViolation = {
+  acknowledgedAt?: string;
+  acknowledgedBy?: string;
+  action: PolicyAction;
+  actorId: string;
+  actorName: string;
+  createdAt: string;
+  decisionId: string;
+  entityId?: string;
+  entityType: string;
+  id: string;
+  reasons: string[];
+  resolutionNote?: string;
+  resolvedAt?: string;
+  resolvedBy?: string;
+  severity: PolicySeverity;
+  status: PolicyViolationStatus;
+  tenantId: string;
+};
+
+type WorkerReportBreakdownItem = {
+  count: number;
+  label: string;
+};
+
+type WorkerUsageReport = {
+  actionActivity: WorkerReportBreakdownItem[];
+  capacity: WorkerPlanUsageSnapshot;
+  generatedAt: string;
+  periodEnd: string;
+  periodStart: string;
+  recentAudit: ReturnType<typeof auditEntryFromRow>[];
+  recentLimitEvents: WorkerPlanLimitEvent[];
+  recentPolicyViolations: WorkerPolicyViolation[];
+  resourceMix: AnalyticsResourceMixItem[];
+  roleActivity: WorkerReportBreakdownItem[];
+  summary: {
+    activeStudents: number;
+    activeTeachers: number;
+    approvalQueueCount: number;
+    auditEvents: number;
+    averageGenerationSeconds: number;
+    blockedPlanEvents: number;
+    openPolicyViolations: number;
+    pdfExports: number;
+    resourcesGenerated: number;
+  };
+  tenantId: string;
 };
 
 type ProviderObservabilityPolicy = {
@@ -1105,6 +1211,12 @@ type AnalyticsRow = OperationalRecordDigestRow & {
   record_type: string;
   updated_at: Date | string | null;
 };
+type UsageOperationalRecordRow = OperationalRecordDigestRow & {
+  severity: string | null;
+  status: string | null;
+  title: string | null;
+  updated_at: Date | string | null;
+};
 
 type AiOperationsEvidenceRow = OperationalRecordDigestRow & {
   record_type: string;
@@ -1464,6 +1576,38 @@ const enterpriseTenantSsoStatuses = new Set<EnterpriseTenantSsoStatus>([
   "not_configured",
   "configured",
   "connected"
+]);
+const workerTenantPlans = new Set<WorkerTenantPlan>([
+  "pilot",
+  "school",
+  "district",
+  "enterprise"
+]);
+const workerBillingStatuses = new Set<WorkerBillingStatus>([
+  "trialing",
+  "active",
+  "past_due",
+  "paused"
+]);
+const workerPlanLimitMetrics = new Set<WorkerPlanLimitMetric>([
+  "teacher_seats",
+  "students",
+  "organization_teacher_seats",
+  "organization_students"
+]);
+const workerPlanLimitEventStatuses = new Set<WorkerPlanLimitEventStatus>([
+  "warning",
+  "blocked",
+  "resolved"
+]);
+const policyActions = new Set<PolicyAction>([
+  "resource.generate",
+  "resource.share",
+  "assignment.create",
+  "assignment.deliver",
+  "template.publish",
+  "student.access",
+  "source.import"
 ]);
 const dataSubjectRequestStatuses = new Set<DataSubjectRequestStatus>([
   "open",
@@ -1916,6 +2060,124 @@ WHERE tenant_id = $1
 ORDER BY updated_at DESC, external_key ASC
 LIMIT 1
 `;
+const usageReportPlanUsageSql = `
+SELECT external_key, record_type, payload, payload_sha256, payload_integrity_version, updated_at
+FROM enterprise_operational_records
+WHERE tenant_id = $1
+  AND record_type = 'plan_usage_snapshot'
+  AND deleted_at IS NULL
+ORDER BY updated_at DESC, external_key ASC
+LIMIT 1
+`;
+const usageReportAuditCountSql = `
+SELECT COUNT(*)::int AS audit_events
+FROM enterprise_audit_log audit
+WHERE audit.tenant_id = $1
+  AND audit.created_at >= $2::timestamptz
+  AND audit.created_at <= $3::timestamptz
+`;
+const usageReportAuditActionActivitySql = `
+SELECT audit.action AS label, COUNT(*)::int AS count
+FROM enterprise_audit_log audit
+WHERE audit.tenant_id = $1
+  AND audit.created_at >= $2::timestamptz
+  AND audit.created_at <= $3::timestamptz
+GROUP BY audit.action
+ORDER BY COUNT(*) DESC, audit.action ASC
+LIMIT 12
+`;
+const usageReportAuditRoleActivitySql = `
+WITH audit_roles AS (
+  SELECT COALESCE((array_agg(roles.role ORDER BY roles.role)
+    FILTER (WHERE roles.role IS NOT NULL))[1], 'unknown') AS role
+  FROM enterprise_audit_log audit
+  LEFT JOIN enterprise_users users
+    ON users.id = audit.actor_user_id
+    AND users.tenant_id = audit.tenant_id
+    AND users.deleted_at IS NULL
+  LEFT JOIN enterprise_user_roles roles
+    ON roles.user_id = users.id
+    AND roles.tenant_id = audit.tenant_id
+  WHERE audit.tenant_id = $1
+    AND audit.created_at >= $2::timestamptz
+    AND audit.created_at <= $3::timestamptz
+  GROUP BY audit.id
+)
+SELECT role AS label, COUNT(*)::int AS count
+FROM audit_roles
+GROUP BY role
+ORDER BY COUNT(*) DESC, role ASC
+LIMIT 8
+`;
+const usageReportRecentAuditSql = `
+SELECT audit.external_key, tenants.external_key AS tenant_external_key,
+  users.external_key AS actor_external_key, users.name AS actor_name,
+  COALESCE(array_agg(roles.role ORDER BY roles.role) FILTER (WHERE roles.role IS NOT NULL), '{}') AS actor_roles,
+  audit.request_id, audit.action, audit.entity_type, audit.entity_id,
+  audit.ip_address::text AS ip_address, audit.user_agent, audit.metadata,
+  audit.previous_hash, audit.hash, audit.created_at
+FROM enterprise_audit_log audit
+JOIN enterprise_tenants tenants
+  ON tenants.id = audit.tenant_id
+  AND tenants.deleted_at IS NULL
+LEFT JOIN enterprise_users users
+  ON users.id = audit.actor_user_id
+  AND users.tenant_id = audit.tenant_id
+  AND users.deleted_at IS NULL
+LEFT JOIN enterprise_user_roles roles
+  ON roles.user_id = users.id
+  AND roles.tenant_id = audit.tenant_id
+WHERE audit.tenant_id = $1
+  AND audit.created_at >= $2::timestamptz
+  AND audit.created_at <= $3::timestamptz
+GROUP BY audit.id, tenants.external_key, users.external_key, users.name
+ORDER BY audit.created_at DESC, audit.id DESC
+LIMIT 10
+`;
+const usageReportBlockedPlanEventsCountSql = `
+SELECT COUNT(*)::int AS blocked_plan_events
+FROM enterprise_operational_records
+WHERE tenant_id = $1
+  AND record_type = 'plan_limit_event'
+  AND status = 'blocked'
+  AND deleted_at IS NULL
+  AND occurred_at >= $2::timestamptz
+  AND occurred_at <= $3::timestamptz
+`;
+const usageReportRecentPlanLimitEventsSql = `
+SELECT external_key, record_type, status, title, payload, payload_sha256,
+  payload_integrity_version, updated_at
+FROM enterprise_operational_records
+WHERE tenant_id = $1
+  AND record_type = 'plan_limit_event'
+  AND deleted_at IS NULL
+  AND occurred_at >= $2::timestamptz
+  AND occurred_at <= $3::timestamptz
+ORDER BY occurred_at DESC, external_key ASC
+LIMIT 10
+`;
+const usageReportOpenPolicyViolationsCountSql = `
+SELECT COUNT(*)::int AS open_policy_violations
+FROM enterprise_operational_records
+WHERE tenant_id = $1
+  AND record_type = 'policy_violation'
+  AND status = 'open'
+  AND deleted_at IS NULL
+  AND occurred_at >= $2::timestamptz
+  AND occurred_at <= $3::timestamptz
+`;
+const usageReportRecentPolicyViolationsSql = `
+SELECT external_key, record_type, status, title, severity, payload, payload_sha256,
+  payload_integrity_version, updated_at
+FROM enterprise_operational_records
+WHERE tenant_id = $1
+  AND record_type = 'policy_violation'
+  AND deleted_at IS NULL
+  AND occurred_at >= $2::timestamptz
+  AND occurred_at <= $3::timestamptz
+ORDER BY occurred_at DESC, external_key ASC
+LIMIT 10
+`;
 const aiBudgetUsageSql = `
 SELECT
   COALESCE(SUM(amount_cents) FILTER (WHERE status = 'committed'), 0) AS used_cents,
@@ -2241,7 +2503,8 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
     tenantDataHyperdriveCacheDisabled: boolEnabled(
       env.DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA,
       true
-    )
+    ),
+    usageReportReadModelEnabled: boolEnabled(env.ENABLE_WORKER_USAGE_REPORT_READ_MODEL, false)
   };
 }
 
@@ -5873,6 +6136,348 @@ async function analyticsFromRow(row: AnalyticsRow): Promise<UsageAnalytics> {
   };
 }
 
+function usageReportDateQueryParam(
+  params: URLSearchParams,
+  key: "periodEnd" | "periodStart"
+): string | undefined {
+  if (params.getAll(key).length > 1) {
+    throw new WorkerAuthorizationError(400, "invalid_query_parameter");
+  }
+
+  const value = params.get(key);
+
+  if (value === null) {
+    return undefined;
+  }
+
+  const timestamp = isoTimestamp(value);
+
+  if (!timestamp) {
+    throw new WorkerAuthorizationError(400, "invalid_query_parameter");
+  }
+
+  return timestamp;
+}
+
+function usageReportPeriodFromRequest(request: Request): {
+  periodEnd: string;
+  periodStart: string;
+} {
+  const params = new URL(request.url).searchParams;
+  const periodEnd = usageReportDateQueryParam(params, "periodEnd") ?? new Date().toISOString();
+  const periodStart =
+    usageReportDateQueryParam(params, "periodStart") ??
+    new Date(Date.parse(periodEnd) - 30 * 24 * 60 * 60 * 1000).toISOString();
+
+  if (Date.parse(periodStart) > Date.parse(periodEnd)) {
+    throw new WorkerAuthorizationError(400, "invalid_query_parameter");
+  }
+
+  return {
+    periodEnd,
+    periodStart
+  };
+}
+
+function usageOperationalRecordRowFromQueryRow(
+  row: QueryResultRow,
+  fallbackRecordType: string
+): UsageOperationalRecordRow {
+  return {
+    external_key: nonEmptyString(row.external_key) ?? `unknown_${fallbackRecordType}`,
+    payload: row.payload,
+    payload_integrity_version: nonEmptyString(row.payload_integrity_version) ?? null,
+    payload_sha256: nonEmptyString(row.payload_sha256) ?? null,
+    record_type: nonEmptyString(row.record_type) ?? fallbackRecordType,
+    severity: nonEmptyString(row.severity) ?? null,
+    status: nonEmptyString(row.status) ?? null,
+    title: nonEmptyString(row.title) ?? null,
+    updated_at: row.updated_at instanceof Date || typeof row.updated_at === "string"
+      ? row.updated_at
+      : null
+  };
+}
+
+async function verifiedOperationalPayload(
+  row: UsageOperationalRecordRow,
+  input: {
+    recordType: string;
+    tenantExternalKey: string;
+  }
+): Promise<Record<string, unknown>> {
+  await assertOperationalRecordPayloadDigest(row);
+
+  if (row.record_type !== input.recordType || !isRecord(row.payload)) {
+    throw new Error(`invalid_${input.recordType}_payload`);
+  }
+
+  const payloadTenant = nonEmptyString(row.payload.tenantId);
+
+  if (payloadTenant !== input.tenantExternalKey) {
+    throw new Error(`invalid_${input.recordType}_tenant`);
+  }
+
+  return row.payload;
+}
+
+function enumValue<T extends string>(
+  values: ReadonlySet<T>,
+  value: unknown,
+  context: string
+): T {
+  const candidate = nonEmptyString(value);
+
+  if (candidate && values.has(candidate as T)) {
+    return candidate as T;
+  }
+
+  throw new Error(`invalid_${context}`);
+}
+
+function requiredIsoTimestamp(value: unknown, context: string): string {
+  const timestamp = isoTimestamp(value);
+
+  if (!timestamp) {
+    throw new Error(`invalid_${context}`);
+  }
+
+  return timestamp;
+}
+
+function requiredNonNegativeInteger(value: unknown, context: string): number {
+  const parsed = requiredNonNegativeIntegerMetric(value);
+
+  if (parsed === undefined) {
+    throw new Error(`invalid_${context}`);
+  }
+
+  return parsed;
+}
+
+function usageCount(row: QueryResultRow | undefined, key: string): number {
+  const value = row?.[key];
+
+  if (typeof value === "number" && Number.isFinite(value) && value >= 0) {
+    return Math.round(value);
+  }
+
+  if (typeof value === "string" && /^\d+$/.test(value)) {
+    return Number(value);
+  }
+
+  throw new Error(`invalid_usage_report_count_${key}`);
+}
+
+function usageBreakdownRows(rows: QueryResultRow[]): WorkerReportBreakdownItem[] {
+  return rows.map((row) => {
+    const label = nonEmptyString(row.label);
+    const count = requiredNonNegativeIntegerMetric(row.count);
+
+    if (!label || count === undefined) {
+      throw new Error("invalid_usage_report_breakdown");
+    }
+
+    return {
+      count,
+      label
+    };
+  });
+}
+
+function usageAuditEntryFromRow(row: QueryResultRow, tenantExternalKey: string) {
+  const entry = auditEntryFromRow(row as AuditLogRow, tenantExternalKey);
+
+  if (entry.tenantId !== tenantExternalKey) {
+    throw new Error("invalid_usage_report_audit_tenant");
+  }
+
+  return entry;
+}
+
+async function planUsageFromRow(
+  row: UsageOperationalRecordRow,
+  tenantExternalKey: string
+): Promise<WorkerPlanUsageSnapshot> {
+  const payload = await verifiedOperationalPayload(row, {
+    recordType: "plan_usage_snapshot",
+    tenantExternalKey
+  });
+  const organizationRows = Array.isArray(payload.organizationUsage)
+    ? payload.organizationUsage
+    : undefined;
+
+  if (!organizationRows) {
+    throw new Error("invalid_plan_usage_snapshot_payload");
+  }
+
+  return {
+    activeTeacherSeats: requiredNonNegativeInteger(payload.activeTeacherSeats, "active_teacher_seats"),
+    billingStatus: enumValue(workerBillingStatuses, payload.billingStatus, "billing_status"),
+    invitedTeacherSeats: requiredNonNegativeInteger(payload.invitedTeacherSeats, "invited_teacher_seats"),
+    organizationUsage: organizationRows.map((item) => {
+      if (!isRecord(item)) {
+        throw new Error("invalid_organization_usage");
+      }
+
+      return {
+        organizationUnitId: nonEmptyString(item.organizationUnitId) ?? "unknown_organization_unit",
+        organizationUnitName: nonEmptyString(item.organizationUnitName) ?? "Unknown organization unit",
+        studentLimit: requiredNonNegativeInteger(item.studentLimit, "organization_student_limit"),
+        studentsUsed: requiredNonNegativeInteger(item.studentsUsed, "organization_students_used"),
+        teacherSeatLimit: requiredNonNegativeInteger(item.teacherSeatLimit, "organization_teacher_seat_limit"),
+        teacherSeatsUsed: requiredNonNegativeInteger(item.teacherSeatsUsed, "organization_teacher_seats_used")
+      };
+    }),
+    plan: enumValue(workerTenantPlans, payload.plan, "tenant_plan"),
+    studentLimit: requiredNonNegativeInteger(payload.studentLimit, "student_limit"),
+    studentsUsed: requiredNonNegativeInteger(payload.studentsUsed, "students_used"),
+    teacherSeatLimit: requiredNonNegativeInteger(payload.teacherSeatLimit, "teacher_seat_limit"),
+    teacherSeatsUsed: requiredNonNegativeInteger(payload.teacherSeatsUsed, "teacher_seats_used"),
+    tenantId: tenantExternalKey,
+    updatedAt: requiredIsoTimestamp(payload.updatedAt ?? row.updated_at, "plan_usage_updated_at")
+  };
+}
+
+async function planLimitEventFromRow(
+  row: UsageOperationalRecordRow,
+  tenantExternalKey: string
+): Promise<WorkerPlanLimitEvent> {
+  const payload = await verifiedOperationalPayload(row, {
+    recordType: "plan_limit_event",
+    tenantExternalKey
+  });
+
+  return {
+    createdAt: requiredIsoTimestamp(payload.createdAt, "plan_limit_created_at"),
+    currentValue: requiredNonNegativeInteger(payload.currentValue, "plan_limit_current_value"),
+    id: nonEmptyString(payload.id) ?? row.external_key,
+    limitValue: requiredNonNegativeInteger(payload.limitValue, "plan_limit_limit_value"),
+    message: nonEmptyString(payload.message) ?? row.title ?? "Plan limit event requires review.",
+    metric: enumValue(workerPlanLimitMetrics, payload.metric, "plan_limit_metric"),
+    organizationUnitId: nonEmptyString(payload.organizationUnitId),
+    organizationUnitName: nonEmptyString(payload.organizationUnitName),
+    resolvedAt: isoTimestamp(payload.resolvedAt),
+    resolvedByName: nonEmptyString(payload.resolvedByName),
+    status: enumValue(
+      workerPlanLimitEventStatuses,
+      payload.status ?? row.status,
+      "plan_limit_status"
+    ),
+    tenantId: tenantExternalKey
+  };
+}
+
+async function policyViolationFromRow(
+  row: UsageOperationalRecordRow,
+  tenantExternalKey: string
+): Promise<WorkerPolicyViolation> {
+  const payload = await verifiedOperationalPayload(row, {
+    recordType: "policy_violation",
+    tenantExternalKey
+  });
+  const reasons = stringArray(payload.reasons);
+  const entityType = nonEmptyString(payload.entityType);
+
+  if (!entityType || reasons.length === 0) {
+    throw new Error("invalid_policy_violation_payload");
+  }
+
+  return {
+    acknowledgedAt: isoTimestamp(payload.acknowledgedAt),
+    acknowledgedBy: nonEmptyString(payload.acknowledgedBy),
+    action: enumValue(policyActions, payload.action, "policy_action"),
+    actorId: nonEmptyString(payload.actorId) ?? "unknown_actor",
+    actorName: nonEmptyString(payload.actorName) ?? "Unknown actor",
+    createdAt: requiredIsoTimestamp(payload.createdAt, "policy_violation_created_at"),
+    decisionId: nonEmptyString(payload.decisionId) ?? "unknown_decision",
+    entityId: nonEmptyString(payload.entityId),
+    entityType,
+    id: nonEmptyString(payload.id) ?? row.external_key,
+    reasons,
+    resolutionNote: nonEmptyString(payload.resolutionNote),
+    resolvedAt: isoTimestamp(payload.resolvedAt),
+    resolvedBy: nonEmptyString(payload.resolvedBy),
+    severity: enumValue(policySeverities, payload.severity ?? row.severity, "policy_severity"),
+    status: enumValue(policyViolationStatuses, payload.status ?? row.status, "policy_status"),
+    tenantId: tenantExternalKey
+  };
+}
+
+async function usageReportFromRows(input: {
+  actionActivityRows: QueryResultRow[];
+  analyticsRow: QueryResultRow | undefined;
+  auditCountRow: QueryResultRow | undefined;
+  blockedPlanEventsCountRow: QueryResultRow | undefined;
+  openPolicyViolationsCountRow: QueryResultRow | undefined;
+  periodEnd: string;
+  periodStart: string;
+  planLimitRows: QueryResultRow[];
+  planUsageRow: QueryResultRow | undefined;
+  policyViolationRows: QueryResultRow[];
+  recentAuditRows: QueryResultRow[];
+  roleActivityRows: QueryResultRow[];
+  tenantExternalKey: string;
+}): Promise<WorkerUsageReport> {
+  if (!input.analyticsRow || !input.planUsageRow) {
+    throw new Error("usage_report_read_model_missing");
+  }
+
+  const analytics = await analyticsFromRow(analyticsRowFromQueryRow(input.analyticsRow));
+  const capacity = await planUsageFromRow(
+    usageOperationalRecordRowFromQueryRow(input.planUsageRow, "plan_usage_snapshot"),
+    input.tenantExternalKey
+  );
+  const recentLimitEvents = await Promise.all(
+    input.planLimitRows.map((row) =>
+      planLimitEventFromRow(
+        usageOperationalRecordRowFromQueryRow(row, "plan_limit_event"),
+        input.tenantExternalKey
+      )
+    )
+  );
+  const recentPolicyViolations = await Promise.all(
+    input.policyViolationRows.map((row) =>
+      policyViolationFromRow(
+        usageOperationalRecordRowFromQueryRow(row, "policy_violation"),
+        input.tenantExternalKey
+      )
+    )
+  );
+
+  return {
+    actionActivity: usageBreakdownRows(input.actionActivityRows),
+    capacity,
+    generatedAt: new Date().toISOString(),
+    periodEnd: input.periodEnd,
+    periodStart: input.periodStart,
+    recentAudit: input.recentAuditRows.map((row) =>
+      usageAuditEntryFromRow(row, input.tenantExternalKey)
+    ),
+    recentLimitEvents,
+    recentPolicyViolations,
+    resourceMix: analytics.byResourceType,
+    roleActivity: usageBreakdownRows(input.roleActivityRows),
+    summary: {
+      activeStudents: analytics.activeStudents,
+      activeTeachers: analytics.activeTeachers,
+      approvalQueueCount: analytics.approvalQueueCount,
+      auditEvents: usageCount(input.auditCountRow, "audit_events"),
+      averageGenerationSeconds: analytics.averageGenerationSeconds,
+      blockedPlanEvents: usageCount(
+        input.blockedPlanEventsCountRow,
+        "blocked_plan_events"
+      ),
+      openPolicyViolations: usageCount(
+        input.openPolicyViolationsCountRow,
+        "open_policy_violations"
+      ),
+      pdfExports: analytics.pdfExportsThisMonth,
+      resourcesGenerated: analytics.resourcesGeneratedThisMonth
+    },
+    tenantId: input.tenantExternalKey
+  };
+}
+
 function currentAiBudgetPeriod(now = new Date()): { end: string; start: string } {
   const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
   const end = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
@@ -9485,6 +10090,127 @@ async function readAnalyticsFromPostgres(input: {
   }
 }
 
+async function readUsageReportFromPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  periodEnd: string;
+  periodStart: string;
+  request: Request;
+  tenantExternalKey: string;
+}): Promise<WorkerUsageReport> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "analytics.read",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const periodValues = [tenantUuid, input.periodStart, input.periodEnd] as const;
+    const analyticsResult = await client.query(analyticsReadModelSql, [tenantUuid]);
+    const planUsageResult = await client.query(usageReportPlanUsageSql, [tenantUuid]);
+    const auditCountResult = await client.query(usageReportAuditCountSql, periodValues);
+    const actionActivityResult = await client.query(
+      usageReportAuditActionActivitySql,
+      periodValues
+    );
+    const roleActivityResult = await client.query(
+      usageReportAuditRoleActivitySql,
+      periodValues
+    );
+    const recentAuditResult = await client.query(usageReportRecentAuditSql, periodValues);
+    const blockedPlanEventsCountResult = await client.query(
+      usageReportBlockedPlanEventsCountSql,
+      periodValues
+    );
+    const planLimitResult = await client.query(
+      usageReportRecentPlanLimitEventsSql,
+      periodValues
+    );
+    const openPolicyViolationsCountResult = await client.query(
+      usageReportOpenPolicyViolationsCountSql,
+      periodValues
+    );
+    const policyViolationResult = await client.query(
+      usageReportRecentPolicyViolationsSql,
+      periodValues
+    );
+    const report = await usageReportFromRows({
+      actionActivityRows: actionActivityResult.rows,
+      analyticsRow: analyticsResult.rows[0],
+      auditCountRow: auditCountResult.rows[0],
+      blockedPlanEventsCountRow: blockedPlanEventsCountResult.rows[0],
+      openPolicyViolationsCountRow: openPolicyViolationsCountResult.rows[0],
+      periodEnd: input.periodEnd,
+      periodStart: input.periodStart,
+      planLimitRows: planLimitResult.rows,
+      planUsageRow: planUsageResult.rows[0],
+      policyViolationRows: policyViolationResult.rows,
+      recentAuditRows: recentAuditResult.rows,
+      roleActivityRows: roleActivityResult.rows,
+      tenantExternalKey: input.tenantExternalKey
+    });
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return report;
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "usage_report_read_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "usage_report_read_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
 async function readAiBudgetFromPostgres(input: {
   audience: string;
   connectionString: string;
@@ -10099,6 +10825,115 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "analytics_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.get("/api/enterprise/reports/usage", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+    let period: { periodEnd: string; periodStart: string };
+
+    try {
+      period = usageReportPeriodFromRequest(c.req.raw);
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      throw error;
+    }
+
+    if (!config.usageReportReadModelEnabled) {
+      return c.json(
+        {
+          error: "worker_usage_report_read_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const report = await readUsageReportFromPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        periodEnd: period.periodEnd,
+        periodStart: period.periodStart,
+        request: c.req.raw,
+        tenantExternalKey
+      });
+
+      return c.json({
+        report,
+        success: true
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "usage_report_read_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "usage_report_unavailable",
           requestId,
           success: false
         },

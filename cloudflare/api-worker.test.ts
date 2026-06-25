@@ -39,6 +39,7 @@ const env = {
   ENABLE_WORKER_REVIEW_TASK_QUEUE_READ_MODEL: "false",
   ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL: "false",
   ENABLE_WORKER_SUPPORT_SLA_READ_MODEL: "false",
+  ENABLE_WORKER_USAGE_REPORT_READ_MODEL: "false",
   ENTERPRISE_SESSION_TOKEN_AUDIENCE: "digentra-classroom-api",
   HYPERDRIVE: {
     connectionString: "postgres://hyperdrive.internal/digentra_classroom"
@@ -173,6 +174,16 @@ function analyticsPreviewEnv(overrides: Partial<ApiWorkerBindings> = {}): ApiWor
     APP_ENV: "staging",
     API_WORKER_RELEASE_CHANNEL: "staging",
     ENABLE_WORKER_ANALYTICS_READ_MODEL: "true",
+    ...overrides
+  };
+}
+
+function usageReportPreviewEnv(overrides: Partial<ApiWorkerBindings> = {}): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_USAGE_REPORT_READ_MODEL: "true",
     ...overrides
   };
 }
@@ -534,6 +545,29 @@ function sealedAnalyticsRow(input: {
   };
 }
 
+function sealedUsageOperationalRow(input: {
+  externalKey: string;
+  payload: Record<string, unknown>;
+  recordType: string;
+  severity?: string;
+  status?: string;
+  tamperDigest?: boolean;
+  title?: string;
+}): QueryResultRow {
+  return {
+    ...sealedAiOperationsEvidenceRow({
+      externalKey: input.externalKey,
+      payload: input.payload,
+      recordType: input.recordType,
+      tamperDigest: input.tamperDigest
+    }),
+    severity: input.severity ?? null,
+    status: input.status ?? null,
+    title: input.title ?? null,
+    updated_at: new Date("2026-06-25T09:00:00.000Z")
+  };
+}
+
 function fakePostgresClient(input: {
   accessibilityRows?: QueryResultRow[];
   aiBudgetCostPolicyRows?: QueryResultRow[];
@@ -552,6 +586,9 @@ function fakePostgresClient(input: {
   aiOperationsEvidenceRows?: QueryResultRow[];
   aiSafetyEvaluationRows?: QueryResultRow[];
   continuityRows?: QueryResultRow[];
+  failUsageReportPlanLimitSelect?: boolean;
+  failUsageReportPlanUsageSelect?: boolean;
+  failUsageReportPolicyViolationSelect?: boolean;
   failAiBudgetCostPolicySelect?: boolean;
   failAiBudgetUsageSelect?: boolean;
   failAiJobDetailSelect?: boolean;
@@ -598,6 +635,15 @@ function fakePostgresClient(input: {
   rows?: QueryResultRow[];
   sessionRows?: QueryResultRow[];
   supportRows?: QueryResultRow[];
+  usageReportAuditActionActivityRows?: QueryResultRow[];
+  usageReportBlockedPlanEventsCountRows?: QueryResultRow[];
+  usageReportAuditCountRows?: QueryResultRow[];
+  usageReportAuditRoleActivityRows?: QueryResultRow[];
+  usageReportPlanLimitRows?: QueryResultRow[];
+  usageReportPlanUsageRows?: QueryResultRow[];
+  usageReportPolicyViolationCountRows?: QueryResultRow[];
+  usageReportPolicyViolationRows?: QueryResultRow[];
+  usageReportRecentAuditRows?: QueryResultRow[];
 } = {}) {
   const calls: RecordedQuery[] = [];
   const connect = vi.fn(async () => {});
@@ -754,6 +800,27 @@ function fakePostgresClient(input: {
         text.includes("record_type = 'analytics_snapshot'")
       ) {
         throw new Error("simulated analytics read-model failure");
+      }
+
+      if (
+        input.failUsageReportPlanUsageSelect &&
+        text.includes("record_type = 'plan_usage_snapshot'")
+      ) {
+        throw new Error("simulated usage report plan usage failure");
+      }
+
+      if (
+        input.failUsageReportPlanLimitSelect &&
+        text.includes("record_type = 'plan_limit_event'")
+      ) {
+        throw new Error("simulated usage report plan-limit failure");
+      }
+
+      if (
+        input.failUsageReportPolicyViolationSelect &&
+        text.includes("record_type = 'policy_violation'")
+      ) {
+        throw new Error("simulated usage report policy violation failure");
       }
 
       if (
@@ -1013,6 +1080,63 @@ function fakePostgresClient(input: {
       if (text.includes("record_type = 'analytics_snapshot'")) {
         return {
           rows: input.analyticsRows ?? []
+        };
+      }
+
+      if (text.includes("record_type = 'plan_usage_snapshot'")) {
+        return {
+          rows: input.usageReportPlanUsageRows ?? []
+        };
+      }
+
+      if (text.includes("COUNT(*)::int AS audit_events")) {
+        return {
+          rows: input.usageReportAuditCountRows ?? [{ audit_events: 0 }]
+        };
+      }
+
+      if (text.includes("GROUP BY audit.action")) {
+        return {
+          rows: input.usageReportAuditActionActivityRows ?? []
+        };
+      }
+
+      if (text.includes("WITH audit_roles AS")) {
+        return {
+          rows: input.usageReportAuditRoleActivityRows ?? []
+        };
+      }
+
+      if (
+        text.includes("FROM enterprise_audit_log audit") &&
+        text.includes("LIMIT 10")
+      ) {
+        return {
+          rows: input.usageReportRecentAuditRows ?? []
+        };
+      }
+
+      if (text.includes("COUNT(*)::int AS blocked_plan_events")) {
+        return {
+          rows: input.usageReportBlockedPlanEventsCountRows ?? [{ blocked_plan_events: 0 }]
+        };
+      }
+
+      if (text.includes("record_type = 'plan_limit_event'")) {
+        return {
+          rows: input.usageReportPlanLimitRows ?? []
+        };
+      }
+
+      if (text.includes("COUNT(*)::int AS open_policy_violations")) {
+        return {
+          rows: input.usageReportPolicyViolationCountRows ?? [{ open_policy_violations: 0 }]
+        };
+      }
+
+      if (text.includes("record_type = 'policy_violation'")) {
+        return {
+          rows: input.usageReportPolicyViolationRows ?? []
         };
       }
 
@@ -1636,6 +1760,53 @@ describe("Cloudflare API Worker", () => {
     expect(createPostgresClient).not.toHaveBeenCalled();
   });
 
+  it("rejects usage report tenant reads when Hyperdrive tenant-data cache is enabled", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/reports/usage", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      usageReportPreviewEnv({
+        DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA: "false"
+      }),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "tenant_data_hyperdrive_cache_must_be_disabled",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("rejects invalid usage report periods before opening PostgreSQL", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request(
+        "https://api.digentra.example/api/enterprise/reports/usage?periodStart=2026-07-01T00:00:00.000Z&periodEnd=2026-06-01T00:00:00.000Z",
+        {
+          headers: {
+            "X-Digentra-Tenant-Id": "tenant_northview"
+          }
+        }
+      ),
+      usageReportPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "invalid_query_parameter",
+      success: false
+    });
+    expect(response.status).toBe(400);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
   it("keeps the service-health read model disabled in production by default", async () => {
     const response = await apiWorker.fetch(
       new Request("https://api.digentra.example/api/enterprise/service-health", {
@@ -1721,6 +1892,24 @@ describe("Cloudflare API Worker", () => {
 
     await expect(response.json()).resolves.toEqual({
       error: "worker_analytics_read_model_route_disabled",
+      success: false
+    });
+    expect(response.status).toBe(503);
+  });
+
+  it("keeps the usage report read model disabled in production by default", async () => {
+    const response = await apiWorker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/reports/usage", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      env,
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "worker_usage_report_read_model_route_disabled",
       success: false
     });
     expect(response.status).toBe(503);
@@ -2204,6 +2393,27 @@ describe("Cloudflare API Worker", () => {
         }
       }),
       analyticsPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "enterprise_session_required",
+      success: false
+    });
+    expect(response.status).toBe(401);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires a session proof before usage report reads can hit PostgreSQL", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/reports/usage", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      usageReportPreviewEnv(),
       context()
     );
 
@@ -3542,6 +3752,249 @@ describe("Cloudflare API Worker", () => {
     expect(fakeClient.calls[4]?.text).toContain("payload_sha256");
     expect(fakeClient.calls[4]?.values).toEqual([expectedTenantUuid]);
     expect(fakeClient.calls[5]).toEqual({ text: "COMMIT", values: undefined });
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("reads usage reports through Hyperdrive with tenant RLS, period filters, digest verification, and PostgreSQL session authority", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const periodStart = "2026-06-01T00:00:00.000Z";
+    const periodEnd = "2026-06-25T00:00:00.000Z";
+    const periodValues = [expectedTenantUuid, periodStart, periodEnd];
+    const sessionProof = createWorkerSessionProof();
+    const analyticsPayload = {
+      activeStudents: 360,
+      activeTeachers: 18,
+      approvalQueueCount: 7,
+      averageGenerationSeconds: 11.5,
+      byResourceType: [
+        { count: 90, resourceType: "worksheet" },
+        { count: 54, resourceType: "quiz" }
+      ],
+      pdfExportsThisMonth: 42,
+      resourcesGeneratedThisMonth: 144
+    };
+    const planUsagePayload = {
+      activeTeacherSeats: 18,
+      billingStatus: "active",
+      invitedTeacherSeats: 2,
+      organizationUsage: [
+        {
+          organizationUnitId: "org_northview_high",
+          organizationUnitName: "Northview High",
+          studentLimit: 1000,
+          studentsUsed: 240,
+          teacherSeatLimit: 40,
+          teacherSeatsUsed: 12
+        }
+      ],
+      plan: "district",
+      studentLimit: 2500,
+      studentsUsed: 360,
+      teacherSeatLimit: 120,
+      teacherSeatsUsed: 20,
+      tenantId: "tenant_northview",
+      updatedAt: "2026-06-25T09:00:00.000Z"
+    };
+    const planLimitPayload = {
+      createdAt: "2026-06-24T10:00:00.000Z",
+      currentValue: 2501,
+      id: "plan_limit_001",
+      limitValue: 2500,
+      message: "Student limit reached.",
+      metric: "students",
+      status: "blocked",
+      tenantId: "tenant_northview"
+    };
+    const policyViolationPayload = {
+      action: "resource.generate",
+      actorId: "user_admin",
+      actorName: "Admin User",
+      createdAt: "2026-06-24T11:00:00.000Z",
+      decisionId: "decision_001",
+      entityId: "resource_001",
+      entityType: "resource",
+      id: "policy_violation_001",
+      reasons: ["PII policy violation."],
+      severity: "critical",
+      status: "open",
+      tenantId: "tenant_northview"
+    };
+    const fakeClient = fakePostgresClient({
+      analyticsRows: [
+        sealedAnalyticsRow({
+          payload: analyticsPayload
+        })
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })],
+      usageReportAuditActionActivityRows: [
+        { count: 2, label: "report.export.completed" },
+        { count: 1, label: "resource.generated" }
+      ],
+      usageReportAuditCountRows: [{ audit_events: 3 }],
+      usageReportAuditRoleActivityRows: [{ count: 3, label: "owner" }],
+      usageReportBlockedPlanEventsCountRows: [{ blocked_plan_events: 1 }],
+      usageReportPlanLimitRows: [
+        sealedUsageOperationalRow({
+          externalKey: "plan_limit_001",
+          payload: planLimitPayload,
+          recordType: "plan_limit_event",
+          status: "blocked"
+        })
+      ],
+      usageReportPlanUsageRows: [
+        sealedUsageOperationalRow({
+          externalKey: "plan_usage_snapshot",
+          payload: planUsagePayload,
+          recordType: "plan_usage_snapshot"
+        })
+      ],
+      usageReportPolicyViolationCountRows: [{ open_policy_violations: 1 }],
+      usageReportPolicyViolationRows: [
+        sealedUsageOperationalRow({
+          externalKey: "policy_violation_001",
+          payload: policyViolationPayload,
+          recordType: "policy_violation",
+          severity: "critical",
+          status: "open"
+        })
+      ],
+      usageReportRecentAuditRows: [
+        sealedAuditRow({
+          action: "report.export.completed",
+          createdAt: "2026-06-24T12:00:00.000Z",
+          entityType: "report_export",
+          externalKey: "audit_usage_001",
+          previousHash: "GENESIS"
+        })
+      ]
+    });
+    const createPostgresClient = vi.fn(() => fakeClient.client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request(
+        `https://api.digentra.example/api/enterprise/reports/usage?periodStart=${encodeURIComponent(periodStart)}&periodEnd=${encodeURIComponent(periodEnd)}`,
+        {
+          headers: {
+            "X-Digentra-Session-Token": sessionProof.token,
+            "X-Digentra-Tenant-Id": "tenant_northview"
+          }
+        }
+      ),
+      usageReportPreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      report: {
+        actionActivity: { count: number; label: string }[];
+        capacity: typeof planUsagePayload;
+        periodEnd: string;
+        periodStart: string;
+        recentAudit: { id: string; tenantId: string }[];
+        recentLimitEvents: { id: string; status: string; tenantId: string }[];
+        recentPolicyViolations: { id: string; severity: string; status: string; tenantId: string }[];
+        resourceMix: { count: number; resourceType: string }[];
+        roleActivity: { count: number; label: string }[];
+        summary: {
+          activeStudents: number;
+          activeTeachers: number;
+          approvalQueueCount: number;
+          auditEvents: number;
+          averageGenerationSeconds: number;
+          blockedPlanEvents: number;
+          openPolicyViolations: number;
+          pdfExports: number;
+          resourcesGenerated: number;
+        };
+        tenantId: string;
+      };
+      success: boolean;
+    };
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(body.success).toBe(true);
+    expect(body.report).toMatchObject({
+      actionActivity: [
+        { count: 2, label: "report.export.completed" },
+        { count: 1, label: "resource.generated" }
+      ],
+      capacity: {
+        ...planUsagePayload,
+        tenantId: "tenant_northview"
+      },
+      periodEnd,
+      periodStart,
+      resourceMix: analyticsPayload.byResourceType,
+      roleActivity: [{ count: 3, label: "owner" }],
+      summary: {
+        activeStudents: 360,
+        activeTeachers: 18,
+        approvalQueueCount: 7,
+        auditEvents: 3,
+        averageGenerationSeconds: 11.5,
+        blockedPlanEvents: 1,
+        openPolicyViolations: 1,
+        pdfExports: 42,
+        resourcesGenerated: 144
+      },
+      tenantId: "tenant_northview"
+    });
+    expect(body.report.recentAudit).toEqual([
+      expect.objectContaining({
+        id: "audit_usage_001",
+        tenantId: "tenant_northview"
+      })
+    ]);
+    expect(body.report.recentLimitEvents).toEqual([
+      expect.objectContaining({
+        id: "plan_limit_001",
+        status: "blocked",
+        tenantId: "tenant_northview"
+      })
+    ]);
+    expect(body.report.recentPolicyViolations).toEqual([
+      expect.objectContaining({
+        id: "policy_violation_001",
+        severity: "critical",
+        status: "open",
+        tenantId: "tenant_northview"
+      })
+    ]);
+    expect(createPostgresClient).toHaveBeenCalledWith(
+      "postgres://hyperdrive.internal/digentra_classroom"
+    );
+    expect(fakeClient.calls[0]).toEqual({ text: "BEGIN", values: undefined });
+    expect(fakeClient.calls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(fakeClient.calls[2]?.text).toContain("FROM enterprise_sessions");
+    expect(fakeClient.calls[2]?.values).toEqual([expectedTenantUuid, sessionProof.hash]);
+    expect(fakeClient.calls[3]?.text).toContain("record_type = 'role_permission'");
+    expect(fakeClient.calls[3]?.values).toEqual([
+      expectedTenantUuid,
+      ["school_admin"],
+      "analytics.read"
+    ]);
+    expect(fakeClient.calls[4]?.text).toContain("record_type = 'analytics_snapshot'");
+    expect(fakeClient.calls[5]?.text).toContain("record_type = 'plan_usage_snapshot'");
+    expect(fakeClient.calls[6]?.text).toContain("COUNT(*)::int AS audit_events");
+    expect(fakeClient.calls[6]?.values).toEqual(periodValues);
+    expect(fakeClient.calls[7]?.text).toContain("GROUP BY audit.action");
+    expect(fakeClient.calls[7]?.values).toEqual(periodValues);
+    expect(fakeClient.calls[8]?.text).toContain("WITH audit_roles AS");
+    expect(fakeClient.calls[8]?.values).toEqual(periodValues);
+    expect(fakeClient.calls[9]?.text).toContain("FROM enterprise_audit_log audit");
+    expect(fakeClient.calls[9]?.values).toEqual(periodValues);
+    expect(fakeClient.calls[10]?.text).toContain("COUNT(*)::int AS blocked_plan_events");
+    expect(fakeClient.calls[10]?.values).toEqual(periodValues);
+    expect(fakeClient.calls[11]?.text).toContain("record_type = 'plan_limit_event'");
+    expect(fakeClient.calls[11]?.values).toEqual(periodValues);
+    expect(fakeClient.calls[12]?.text).toContain("COUNT(*)::int AS open_policy_violations");
+    expect(fakeClient.calls[12]?.values).toEqual(periodValues);
+    expect(fakeClient.calls[13]?.text).toContain("record_type = 'policy_violation'");
+    expect(fakeClient.calls[13]?.values).toEqual(periodValues);
+    expect(fakeClient.calls[14]).toEqual({ text: "COMMIT", values: undefined });
     expect(fakeClient.end).toHaveBeenCalledOnce();
   });
 
@@ -6895,6 +7348,136 @@ describe("Cloudflare API Worker", () => {
     });
     expect(JSON.stringify(body)).not.toContain("postgres://");
     expect(fakeClient.calls.map((call) => call.text)).toContain("ROLLBACK");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back usage report digest failures without leaking the Hyperdrive connection string", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      analyticsRows: [
+        sealedAnalyticsRow({
+          payload: {
+            activeStudents: 360,
+            activeTeachers: 18,
+            approvalQueueCount: 7,
+            averageGenerationSeconds: 11.5,
+            byResourceType: [{ count: 90, resourceType: "worksheet" }],
+            pdfExportsThisMonth: 42,
+            resourcesGeneratedThisMonth: 144
+          }
+        })
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })],
+      usageReportPlanUsageRows: [
+        sealedUsageOperationalRow({
+          externalKey: "plan_usage_snapshot",
+          payload: {
+            activeTeacherSeats: 18,
+            billingStatus: "active",
+            invitedTeacherSeats: 2,
+            organizationUsage: [],
+            plan: "district",
+            studentLimit: 2500,
+            studentsUsed: 360,
+            teacherSeatLimit: 120,
+            teacherSeatsUsed: 20,
+            tenantId: "tenant_northview",
+            updatedAt: "2026-06-25T09:00:00.000Z"
+          },
+          recordType: "plan_usage_snapshot",
+          tamperDigest: true
+        })
+      ]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/reports/usage", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      usageReportPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "usage_report_unavailable",
+      requestId: expect.any(String),
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(fakeClient.calls.map((call) => call.text)).toContain("ROLLBACK");
+    expect(fakeClient.calls.map((call) => call.text)).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back usage report SQL failures without leaking the Hyperdrive connection string", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      analyticsRows: [
+        sealedAnalyticsRow({
+          payload: {
+            activeStudents: 360,
+            activeTeachers: 18,
+            approvalQueueCount: 7,
+            averageGenerationSeconds: 11.5,
+            byResourceType: [{ count: 90, resourceType: "worksheet" }],
+            pdfExportsThisMonth: 42,
+            resourcesGeneratedThisMonth: 144
+          }
+        })
+      ],
+      failUsageReportPlanLimitSelect: true,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })],
+      usageReportPlanUsageRows: [
+        sealedUsageOperationalRow({
+          externalKey: "plan_usage_snapshot",
+          payload: {
+            activeTeacherSeats: 18,
+            billingStatus: "active",
+            invitedTeacherSeats: 2,
+            organizationUsage: [],
+            plan: "district",
+            studentLimit: 2500,
+            studentsUsed: 360,
+            teacherSeatLimit: 120,
+            teacherSeatsUsed: 20,
+            tenantId: "tenant_northview",
+            updatedAt: "2026-06-25T09:00:00.000Z"
+          },
+          recordType: "plan_usage_snapshot"
+        })
+      ]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/reports/usage", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      usageReportPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "usage_report_unavailable",
+      requestId: expect.any(String),
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(fakeClient.calls.map((call) => call.text)).toContain("ROLLBACK");
+    expect(fakeClient.calls.map((call) => call.text)).not.toContain("COMMIT");
     expect(fakeClient.end).toHaveBeenCalledOnce();
   });
 
