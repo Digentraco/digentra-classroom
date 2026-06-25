@@ -325,6 +325,20 @@ context compaction.
 
 ## Work Log
 
+- 2026-06-25: Recorded the Cloudflare API Worker AI outbox events read-model
+  migration docs evidence. Commit `e124056` updates the Cloudflare production
+  runbook, deployment runbook, production gap report, hardening ledger, and
+  security baseline for code commit `bf81cab`, tying
+  `GET /api/enterprise/ai/outbox-events`,
+  `ENABLE_WORKER_AI_OUTBOX_EVENTS_READ_MODEL=false`, Hyperdrive/RLS/session
+  authority, `security.manage`, `enterprise_outbox_events`, invalid filter
+  rejection, secret-shaped payload-key rollback, tenant-data cache fail-closed
+  behavior, and verification evidence to the cold-context recovery trail.
+  Verification before ledger logging: `npm run verify:enterprise-continuity-ledger`
+  failed only on `recent-material-commits-logged` for the new docs commit, while
+  `npm run verify:enterprise-security-baseline` passed and `git diff --check`
+  passed.
+
 - 2026-06-25: Extended the Cloudflare API Worker strangler migration with the
   AI outbox events read model. Commit `bf81cab` adds
   `GET /api/enterprise/ai/outbox-events` as a Worker-native Hono route through
