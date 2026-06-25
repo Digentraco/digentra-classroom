@@ -9033,3 +9033,7 @@ context compaction.
   lint`; `npm run deploy:cloudflare-api:dry-run`; `npm run
   verify:cloudflare-deployment` passed 7/7; `npm run
   verify:cloudflare-hyperdrive-live` passed 1/1; and `git diff --check` passed.
+  Docs commit `426bb77` records the route, production feature flag,
+  `security.manage` permission boundary, payload digest verification, and
+  remaining live evidence boundary across the Cloudflare runbook, deployment
+  runbook, production gap report, hardening ledger, and security baseline.
