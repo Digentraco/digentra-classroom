@@ -55,6 +55,7 @@ PostgreSQL as the authoritative system of record.
   `/api/enterprise/ai/policy-decisions`,
   `/api/enterprise/ai/jobs`,
   `/api/enterprise/ai/jobs/:id`,
+  `/api/enterprise/ai/media-assets`,
   `/api/enterprise/ai/outbox-events`,
   `/api/enterprise/audit-log/integrity`,
   `/api/enterprise/analytics`,
@@ -94,6 +95,10 @@ PostgreSQL as the authoritative system of record.
   before PostgreSQL, detail lookups by `jobs.id::text = $2`, safe `not_found`
   responses, tenant/provider/model/status/modality/timestamp/cost/latency
   validation, and secret-free input/output/metadata or cross-tenant rollback,
+  AI media asset reads over `enterprise_media_assets` with `resource.generate`,
+  invalid limit rejection before PostgreSQL, tenant/storage-provider/status/
+  checksum/timestamp/lifecycle validation, secret-free metadata validation,
+  cross-tenant rollback, and tenant-data cache fail-closed behavior,
   AI outbox event reads over `enterprise_outbox_events`
   with status/attempt/timestamp/payload validation, invalid status-filter
   rejection before PostgreSQL, secret-shaped payload-key rollback, and

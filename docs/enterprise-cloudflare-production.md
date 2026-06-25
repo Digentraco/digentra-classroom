@@ -105,6 +105,7 @@ The first database-backed read-model migration slices are
 `GET /api/enterprise/ai/policy-decisions`,
 `GET /api/enterprise/ai/jobs`,
 `GET /api/enterprise/ai/jobs/:id`,
+`GET /api/enterprise/ai/media-assets`,
 `GET /api/enterprise/ai/outbox-events`,
 `GET /api/enterprise/audit-log/integrity`,
 `GET /api/enterprise/analytics`,
@@ -151,7 +152,13 @@ before commit, reject invalid list `limit` values and invalid detail path ids
 before PostgreSQL, read details by `jobs.id::text = $2`, return safe
 `not_found` for missing detail rows, roll back on cross-tenant or malformed
 detail rows, keep tenant-data Hyperdrive caching fail-closed, and require
-`resource.generate`; AI outbox events read
+`resource.generate`; AI media asset reads use tenant-scoped
+`enterprise_media_assets` rows, validate tenant, storage provider, storage key,
+content type, checksum, status, deletion lifecycle, timestamp, and secret-free
+metadata authority before commit, reject invalid `limit` values before opening
+PostgreSQL, roll back on cross-tenant or malformed rows, keep tenant-data
+Hyperdrive caching fail-closed, and require `resource.generate`; AI outbox
+events read
 `enterprise_outbox_events`, validate
 status, attempts, tenant, timestamp ordering, and bounded secret-free payload
 authority before commit, reject invalid status filters before PostgreSQL, keep
