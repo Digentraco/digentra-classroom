@@ -5,7 +5,14 @@ const rootDir = process.cwd();
 const reportPath = path.join(rootDir, "work", "cloudflare-api-worker-contract-report.json");
 const wranglerApiConfigPath = path.join(rootDir, "wrangler.api.jsonc");
 const apiWorkerPath = path.join(rootDir, "cloudflare", "api-worker.ts");
+const apiWorkerQueuePath = path.join(rootDir, "cloudflare", "api-worker", "aiOutboxQueue.ts");
 const apiWorkerTestPath = path.join(rootDir, "cloudflare", "api-worker.test.ts");
+const apiWorkerQueueTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "aiOutboxQueue.test.ts"
+);
 const packageJsonPath = path.join(rootDir, "package.json");
 
 const forbiddenWorkerSecrets = [
@@ -375,7 +382,7 @@ function checkApiWorkerSource(source) {
     "ai_outbox_dispatch_queue_message_rejected",
     "ai_outbox_dispatch_queue_consumer_failed",
     "recordAiOutboxDispatchResultFromQueueInPostgres",
-    "worker_ai_provider_dispatch_executor_not_configured",
+    "aiOutboxDispatchQueueProviderNotConfigured",
     "message.ack",
     "message.retry",
     "/api/enterprise/ai/outbox-events",
@@ -522,6 +529,69 @@ function checkApiWorkerSource(source) {
 
   return passed("cloudflare-api-worker-source", {
     readOnlyEndpoint: "/api/enterprise/health"
+  });
+}
+
+function checkApiWorkerQueueBoundary(apiWorkerSource, queueSource, queueTestSource) {
+  const requiredWorkerFragments = [
+    "./api-worker/aiOutboxQueue",
+    "aiOutboxDispatchQueueMessageFromBody",
+    "type QueueBatchLike",
+    "type QueueMessageLike"
+  ];
+  const requiredQueueFragments = [
+    "export type QueueBindingLike",
+    "sendBatch(",
+    "export type AiOutboxDispatchQueueMessage",
+    "export const aiOutboxDispatchQueueName",
+    "digentra-classroom-ai-outbox-dispatch",
+    "digentra-classroom-ai-outbox-dispatch-dlq",
+    "worker_ai_provider_dispatch_executor_not_configured",
+    "AiOutboxDispatchQueueValidationError",
+    "assertNoQueueSecretFields",
+    "aiOutboxDispatchQueueMessageFromBody"
+  ];
+  const requiredQueueTestFragments = [
+    "AI outbox dispatch Queue contract",
+    "accepts only the Cloudflare Queue message fields needed by the consumer",
+    "rejects secret-shaped fields anywhere in the Queue payload",
+    "rejects future claim timestamps and invalid attempts"
+  ];
+  const forbiddenWorkerFragments = [
+    "function aiOutboxDispatchQueueValidationError",
+    "const aiOutboxDispatchQueueEventTypePattern",
+    "const aiOutboxDispatchQueueName = \"digentra-classroom-ai-outbox-dispatch\""
+  ];
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const missingQueueFragments = requiredQueueFragments.filter(
+    (fragment) => !queueSource.includes(fragment)
+  );
+  const missingQueueTestFragments = requiredQueueTestFragments.filter(
+    (fragment) => !queueTestSource.includes(fragment)
+  );
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+
+  if (
+    missingWorkerFragments.length ||
+    missingQueueFragments.length ||
+    missingQueueTestFragments.length ||
+    unsafeWorkerFragments.length
+  ) {
+    return failed("cloudflare-api-worker-queue-boundary", {
+      missingQueueFragments,
+      missingQueueTestFragments,
+      missingWorkerFragments,
+      unsafeWorkerFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-queue-boundary", {
+    boundary: path.relative(rootDir, apiWorkerQueuePath),
+    tests: path.relative(rootDir, apiWorkerQueueTestPath)
   });
 }
 
@@ -680,11 +750,20 @@ function checkPackageScripts(packageJson) {
 async function main() {
   await fs.mkdir(path.dirname(reportPath), { recursive: true });
 
-  const [wranglerSource, apiWorkerSource, apiWorkerTestSource, packageJsonSource] =
+  const [
+    wranglerSource,
+    apiWorkerSource,
+    apiWorkerQueueSource,
+    apiWorkerTestSource,
+    apiWorkerQueueTestSource,
+    packageJsonSource
+  ] =
     await Promise.all([
       fs.readFile(wranglerApiConfigPath, "utf8"),
       fs.readFile(apiWorkerPath, "utf8"),
+      fs.readFile(apiWorkerQueuePath, "utf8"),
       fs.readFile(apiWorkerTestPath, "utf8"),
+      fs.readFile(apiWorkerQueueTestPath, "utf8"),
       fs.readFile(packageJsonPath, "utf8")
     ]);
   const config = JSON.parse(stripJsonComments(wranglerSource));
@@ -692,6 +771,7 @@ async function main() {
   const checks = [
     checkWranglerApiConfig(config),
     checkApiWorkerSource(apiWorkerSource),
+    checkApiWorkerQueueBoundary(apiWorkerSource, apiWorkerQueueSource, apiWorkerQueueTestSource),
     checkApiWorkerTests(apiWorkerTestSource),
     checkPackageScripts(packageJson)
   ];

@@ -4,33 +4,19 @@ import { secureHeaders } from "hono/secure-headers";
 import type { Context } from "hono";
 import { Client } from "pg";
 import type { QueryResultRow } from "pg";
+import {
+  aiOutboxDispatchDeadLetterQueueName,
+  aiOutboxDispatchQueueMessageFromBody,
+  aiOutboxDispatchQueueName,
+  aiOutboxDispatchQueueProviderNotConfigured,
+  type AiOutboxDispatchQueueMessage,
+  type QueueBatchLike,
+  type QueueBindingLike,
+  type QueueMessageLike
+} from "./api-worker/aiOutboxQueue";
 
 type HyperdriveBinding = {
   connectionString: string;
-};
-
-type QueueBindingLike<T> = {
-  send(message: T, options?: { delaySeconds?: number }): Promise<void>;
-};
-
-type AiOutboxDispatchQueueMessage = {
-  attempt?: number;
-  claimedAt?: string;
-  eventId: string;
-  eventType: string;
-  tenantId: string;
-};
-
-type QueueMessageLike<T> = {
-  attempts?: number;
-  body: T;
-  ack(): void;
-  retry(options?: { delaySeconds?: number }): void;
-};
-
-type QueueBatchLike<T> = {
-  messages: Iterable<QueueMessageLike<T>>;
-  queue: string;
 };
 
 type ApiWorkerBindings = {
@@ -1439,17 +1425,12 @@ const aiJobSubmissionOperationKey = "enterprise.ai.jobs.submit";
 const aiJobSubmissionRoutePath = "/api/enterprise/ai/jobs";
 const aiOutboxClaimRoutePath = "/api/enterprise/ai/outbox-events/claim";
 const aiOutboxDispatchResultRoutePath = "/api/enterprise/ai/outbox-events/:id/dispatch-result";
-const aiOutboxDispatchQueueName = "digentra-classroom-ai-outbox-dispatch";
-const aiOutboxDispatchDeadLetterQueueName = "digentra-classroom-ai-outbox-dispatch-dlq";
-const aiOutboxDispatchQueueProviderNotConfigured =
-  "worker_ai_provider_dispatch_executor_not_configured";
 const enterpriseSessionTokenCookieName = "__Host-digentra-enterprise-session-token";
 const enterpriseSessionTokenAudiencePattern = /^[A-Za-z0-9][A-Za-z0-9_.:-]{2,120}$/;
 const enterpriseSessionTokenIdPattern = /^[A-Za-z0-9_-]{32,128}$/;
 const enterpriseSessionProofMaxLength = 1024;
 const enterpriseSessionProofPattern = /^dst1\.[A-Za-z0-9_-]{16,768}\.[A-Za-z0-9_-]{32,128}$/;
 const tenantExternalKeyPattern = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}$/;
-const aiOutboxDispatchQueueEventTypePattern = /^ai\.[A-Za-z0-9_.:-]{1,120}$/;
 const serviceHealthStatuses = new Set<ServiceHealthStatus>([
   "operational",
   "degraded",
@@ -3439,80 +3420,6 @@ async function aiOutboxDispatchResultInputFromRequest(
       30,
       86_400
     )
-  };
-}
-
-function aiOutboxDispatchQueueValidationError(): WorkerAuthorizationError {
-  return new WorkerAuthorizationError(400, "invalid_ai_outbox_dispatch_queue_message");
-}
-
-function aiOutboxDispatchQueueMessageFromBody(
-  body: unknown
-): AiOutboxDispatchQueueMessage {
-  if (!isRecord(body)) {
-    throw aiOutboxDispatchQueueValidationError();
-  }
-
-  assertNoOutboxSecretFields(body, aiOutboxDispatchQueueValidationError);
-
-  const keys = Object.keys(body);
-
-  if (
-    keys.some((key) =>
-      key !== "attempt" &&
-      key !== "claimedAt" &&
-      key !== "eventId" &&
-      key !== "eventType" &&
-      key !== "tenantId"
-    )
-  ) {
-    throw aiOutboxDispatchQueueValidationError();
-  }
-
-  const tenantId = nonEmptyString(body.tenantId);
-  const eventId = nonEmptyString(body.eventId);
-  const eventType = nonEmptyString(body.eventType);
-
-  if (
-    !tenantId ||
-    !tenantExternalKeyPattern.test(tenantId) ||
-    !eventId ||
-    !workerPathParamPattern.test(eventId) ||
-    !eventType ||
-    !aiOutboxDispatchQueueEventTypePattern.test(eventType)
-  ) {
-    throw aiOutboxDispatchQueueValidationError();
-  }
-
-  if (body.claimedAt !== undefined) {
-    const claimedAt = isoTimestamp(body.claimedAt);
-    const claimedAtMs = timestampMs(claimedAt);
-
-    if (
-      !claimedAt ||
-      claimedAtMs === undefined ||
-      claimedAtMs > Date.now() + 300_000
-    ) {
-      throw aiOutboxDispatchQueueValidationError();
-    }
-  }
-
-  if (body.attempt !== undefined) {
-    const attempt = typeof body.attempt === "number" && Number.isInteger(body.attempt)
-      ? body.attempt
-      : Number.NaN;
-
-    if (!Number.isInteger(attempt) || attempt < 0 || attempt > 100) {
-      throw aiOutboxDispatchQueueValidationError();
-    }
-  }
-
-  return {
-    ...(typeof body.attempt === "number" ? { attempt: body.attempt } : {}),
-    ...(typeof body.claimedAt === "string" ? { claimedAt: body.claimedAt } : {}),
-    eventId,
-    eventType,
-    tenantId
   };
 }
 
