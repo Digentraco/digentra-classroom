@@ -54,7 +54,7 @@ PostgreSQL as the authoritative system of record.
   `/api/enterprise/ai/operations-evidence`,
   `/api/enterprise/ai-safety/evaluations`,
   `/api/enterprise/lms-sync-queue`, `/api/enterprise/incidents`,
-  `/api/enterprise/review-tasks`,
+  `/api/enterprise/launch-work-orders`, `/api/enterprise/review-tasks`,
   `/api/enterprise/service-health`, `/api/enterprise/continuity`,
   `/api/enterprise/support-sla`, `/api/enterprise/accessibility`, and
   `/api/enterprise/legal-privacy` are the first database-backed read-model
@@ -73,7 +73,10 @@ PostgreSQL as the authoritative system of record.
   anomaly scoring, AI safety
   `enterprise_ai_generation_jobs` reads using `metadata ? 'aiSafetyEvaluationId'`,
   incident `enterprise_incident` operational-record parsing with tenant/payload
-  validation, review-task `review_task` operational-record parsing with
+  validation, launch work-order `launch_work_order` operational-record parsing
+  with PostgreSQL-derived district/school visibility, launch policy reads from
+  tenant settings, tenant/org/status/priority/category/SLA validation, and cache
+  fail-closed behavior, review-task `review_task` operational-record parsing with
   tenant/type/status/priority/assigned-role/timestamp/SLA validation, analytics
   and AI operations evidence `payload_sha256` verification, transaction
   commit/rollback behavior, malformed payload rollback behavior, and

@@ -104,7 +104,8 @@ The first database-backed read-model migration slices are
 `GET /api/enterprise/ai/operations-evidence`,
 `GET /api/enterprise/ai-safety/evaluations`,
 `GET /api/enterprise/lms-sync-queue`, `GET /api/enterprise/incidents`,
-`GET /api/enterprise/review-tasks`, `GET /api/enterprise/service-health`,
+`GET /api/enterprise/launch-work-orders`, `GET /api/enterprise/review-tasks`,
+`GET /api/enterprise/service-health`,
 `GET /api/enterprise/continuity`,
 `GET /api/enterprise/support-sla`, `GET /api/enterprise/accessibility`, and
 `GET /api/enterprise/legal-privacy`.
@@ -137,6 +138,13 @@ metrics, and requires `analytics.read`; service health reads
 `record_type = 'enterprise_incident'`, validates tenant/status/severity/category
 and runbook/timeline payload authority before commit, summarizes active,
 resolved, severity, and SLA counts, and requires `implementation.manage`;
+launch work-order queue reads `record_type = 'launch_work_order'`, joins
+`enterprise_organization_units`, reads `enterprise_tenants.settings` launch
+policy, derives district/school visibility from PostgreSQL session authority
+instead of actor headers, validates tenant/org/status/priority/category/SLA
+payload authority before commit, summarizes open/in-progress/blocked/completed,
+SLA, escalation, assignment, and urgent counts, and requires
+`implementation.manage`;
 review task queue reads `record_type = 'review_task'`, validates
 tenant/type/status/priority/assigned-role/timestamp/SLA payload authority before
 commit, summarizes open/in-progress/overdue/completed/urgent tasks, and requires
@@ -160,6 +168,7 @@ and session-authority evidence are captured.
 `ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL=false`, and
 `ENABLE_WORKER_LMS_SYNC_QUEUE_READ_MODEL=false`, and
 `ENABLE_WORKER_INCIDENT_QUEUE_READ_MODEL=false`, and
+`ENABLE_WORKER_LAUNCH_WORK_ORDER_QUEUE_READ_MODEL=false`, and
 `ENABLE_WORKER_REVIEW_TASK_QUEUE_READ_MODEL=false`, and
 `ENABLE_WORKER_AI_MODEL_CONFIGS_READ_MODEL=false`, and
 `ENABLE_WORKER_AI_PROVIDER_OBSERVABILITY_READ_MODEL=false`, and
