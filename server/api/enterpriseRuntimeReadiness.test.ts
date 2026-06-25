@@ -8,6 +8,8 @@ const fixtureCredential = (name: string) =>
 const productionEnv: NodeJS.ProcessEnv = {
   AI_DEFAULT_IMAGE_PROVIDER: "openai",
   AI_DEFAULT_MEDIA_PROVIDER: "fal",
+  AI_DEFAULT_MODEL3D_PROVIDER: "fal",
+  AI_DEFAULT_MULTIMODAL_PROVIDER: "fal",
   AI_DEFAULT_TEXT_PROVIDER: "google",
   AI_DEFAULT_VIDEO_PROVIDER: "fal",
   ALLOW_DEMO_GENERATION: "false",
@@ -65,12 +67,9 @@ describe("enterprise runtime readiness checks", () => {
       ...productionEnv,
       ENTERPRISE_AI_OUTBOX_WEBHOOK_URL: "http://webhooks.digentra.example/ai-outbox",
       ENTERPRISE_AI_WORKER_POLL_PROVIDER_JOBS: "false",
-      ENTERPRISE_METRICS_ACCESS_TOKEN: productionEnv.ENTERPRISE_METRICS_ACCESS_TOKEN
+      ENTERPRISE_METRICS_ACCESS_TOKEN: ""
     };
-    const config = {
-      ...loadRuntimeConfig(productionEnv),
-      metricsAccessToken: undefined
-    };
+    const config = loadRuntimeConfig(productionEnv);
     const checks = buildEnterpriseRuntimeReadinessChecks(config, env);
 
     expect(checks).toEqual(

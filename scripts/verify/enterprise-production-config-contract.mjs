@@ -12,6 +12,18 @@ const productionRuntimePath = path.join(rootDir, "server", "config", "production
 const loadLocalEnvPath = path.join(rootDir, "server", "config", "loadLocalEnv.ts");
 const loadLocalEnvTestPath = path.join(rootDir, "server", "config", "loadLocalEnv.test.ts");
 const apiEntrypointPath = path.join(rootDir, "server", "api", "generate-resource.ts");
+const enterpriseRuntimeReadinessPath = path.join(
+  rootDir,
+  "server",
+  "api",
+  "enterpriseRuntimeReadiness.ts"
+);
+const enterpriseRuntimeReadinessTestPath = path.join(
+  rootDir,
+  "server",
+  "api",
+  "enterpriseRuntimeReadiness.test.ts"
+);
 const enterpriseSmokeUtilsPath = path.join(
   rootDir,
   "scripts",
@@ -63,6 +75,7 @@ const productionConfigBehaviorTestFiles = [
   "server/config/loadLocalEnv.test.ts",
   "server/config/productionRuntime.test.ts",
   "server/config/runtimeConfig.test.ts",
+  "server/api/enterpriseRuntimeReadiness.test.ts",
   "server/middleware/rateLimit.test.ts",
   "server/enterprise/enterpriseStateStore.test.ts",
   "server/enterprise/enterpriseSessionTokens.test.ts",
@@ -1796,13 +1809,19 @@ async function validateAuthorizationIpHeaderSpoofingGuard(results) {
 }
 
 async function validateCloudflareRateLimitProductionGuard(results) {
-  const [source, testSource] = await Promise.all([
+  const [source, productionRuntimeSource, testSource] = await Promise.all([
     fs.readFile(runtimeConfigPath, "utf8"),
+    fs.readFile(productionRuntimePath, "utf8"),
     fs.readFile(runtimeConfigTestPath, "utf8")
   ]);
   const requiredSourceFragments = [
+    "classifyProductionRuntime",
+    "productionRuntime.failureMessages"
+  ];
+  const requiredProductionRuntimeFragments = [
     "REQUIRE_CLOUDFLARE_WAF_RATE_LIMITS",
     "DEPLOYMENT_TARGET",
+    "cloudflareProductionRequired",
     "[\"cloudflare\", \"cloudflare-production\"].includes(deploymentTarget)",
     "REQUIRE_CLOUDFLARE_WAF_RATE_LIMITS must be true for Cloudflare production."
   ];
@@ -1816,6 +1835,9 @@ async function validateCloudflareRateLimitProductionGuard(results) {
   const missingSourceFragments = requiredSourceFragments.filter(
     (fragment) => !source.includes(fragment)
   );
+  const missingProductionRuntimeFragments = requiredProductionRuntimeFragments.filter(
+    (fragment) => !productionRuntimeSource.includes(fragment)
+  );
   const missingTestFragments = requiredTestFragments.filter(
     (fragment) => !testSource.includes(fragment)
   );
@@ -1824,12 +1846,104 @@ async function validateCloudflareRateLimitProductionGuard(results) {
     results,
     "cloudflare-waf-rate-limit-production-guard",
     "Cloudflare production requires edge WAF and rate-limit controls beyond the process-local limiter",
-    missingSourceFragments.length === 0 && missingTestFragments.length === 0,
+    missingSourceFragments.length === 0 &&
+      missingProductionRuntimeFragments.length === 0 &&
+      missingTestFragments.length === 0,
     {
       file: "server/config/runtimeConfig.ts",
       missingSourceFragments,
+      missingProductionRuntimeFragments,
       missingTestFragments,
+      productionRuntimeFile: "server/config/productionRuntime.ts",
       testFile: "server/config/runtimeConfig.test.ts"
+    }
+  );
+}
+
+async function validateCentralProductionClassifierGuard(results) {
+  const [
+    productionRuntimeSource,
+    runtimeConfigSource,
+    readinessSource,
+    productionRuntimeTestSource,
+    runtimeConfigTestSource,
+    readinessTestSource
+  ] = await Promise.all([
+    fs.readFile(productionRuntimePath, "utf8"),
+    fs.readFile(runtimeConfigPath, "utf8"),
+    fs.readFile(enterpriseRuntimeReadinessPath, "utf8"),
+    fs.readFile(path.join(rootDir, "server", "config", "productionRuntime.test.ts"), "utf8"),
+    fs.readFile(runtimeConfigTestPath, "utf8"),
+    fs.readFile(enterpriseRuntimeReadinessTestPath, "utf8")
+  ]);
+  const requiredProductionRuntimeFragments = [
+    "classifyProductionRuntime",
+    "ProductionRuntimeRequirement",
+    "failureMessages",
+    "ENTERPRISE_STATE_BACKEND",
+    "ENTERPRISE_SESSION_TOKEN_SECRET",
+    "ENTERPRISE_SSO_JWT_PUBLIC_KEY",
+    "GEMINI_TEXT_MODEL",
+    "gemini-3.5-flash",
+    "OPENAI_IMAGE_MODEL",
+    "gpt-image-2",
+    "ENTERPRISE_AI_OUTBOX_WEBHOOK_URL",
+    "ENTERPRISE_AI_WORKER_POLL_PROVIDER_JOBS",
+    "ENTERPRISE_METRICS_ACCESS_TOKEN"
+  ];
+  const requiredRuntimeConfigFragments = [
+    "classifyProductionRuntime",
+    "productionRuntime.failureMessages",
+    "Invalid server runtime configuration"
+  ];
+  const requiredReadinessFragments = [
+    "classifyProductionRuntime",
+    "checkFromRequirements",
+    "requirementNames",
+    "enterprise_ai_outbox_webhook_url-https",
+    "enterprise_ai_worker_poll_provider_jobs-enabled",
+    "enterprise_metrics_access_token-configured"
+  ];
+  const requiredTestFragments = [
+    "classifies a fully configured enterprise production runtime as ready",
+    "fails closed when production runtime drifts into demo, file, or missing provider posture",
+    "requires the centralized production AI provider and outbox posture",
+    "fails closed for missing production metrics, worker, and outbox dependencies"
+  ];
+  const missingProductionRuntimeFragments = requiredProductionRuntimeFragments.filter(
+    (fragment) => !productionRuntimeSource.includes(fragment)
+  );
+  const missingRuntimeConfigFragments = requiredRuntimeConfigFragments.filter(
+    (fragment) => !runtimeConfigSource.includes(fragment)
+  );
+  const missingReadinessFragments = requiredReadinessFragments.filter(
+    (fragment) => !readinessSource.includes(fragment)
+  );
+  const combinedTestSource = [
+    productionRuntimeTestSource,
+    runtimeConfigTestSource,
+    readinessTestSource
+  ].join("\n");
+  const missingTestFragments = requiredTestFragments.filter(
+    (fragment) => !combinedTestSource.includes(fragment)
+  );
+
+  pushResult(
+    results,
+    "central-production-classifier-guard",
+    "Runtime boot and enterprise readiness use one central production classifier for PostgreSQL, auth, SSO, AI, outbox, metrics, and edge prerequisites",
+    missingProductionRuntimeFragments.length === 0 &&
+      missingRuntimeConfigFragments.length === 0 &&
+      missingReadinessFragments.length === 0 &&
+      missingTestFragments.length === 0,
+    {
+      missingProductionRuntimeFragments,
+      missingReadinessFragments,
+      missingRuntimeConfigFragments,
+      missingTestFragments,
+      productionRuntimeFile: "server/config/productionRuntime.ts",
+      readinessFile: "server/api/enterpriseRuntimeReadiness.ts",
+      runtimeConfigFile: "server/config/runtimeConfig.ts"
     }
   );
 }
@@ -1977,6 +2091,7 @@ async function main() {
   await validateStateStoreBackendGuard(results);
   await validateRateLimitHeaderSpoofingGuard(results);
   await validateAuthorizationIpHeaderSpoofingGuard(results);
+  await validateCentralProductionClassifierGuard(results);
   await validateCloudflareRateLimitProductionGuard(results);
   await validateLocalDotenvLoaderGuard(results);
   await validateFrontendRuntimeTransportGuard(results);

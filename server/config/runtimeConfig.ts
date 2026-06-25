@@ -1,6 +1,6 @@
 import type { CorsOptions } from "cors";
 import {
-  evaluateProductionRuntime,
+  classifyProductionRuntime,
   type ProductionRuntimeEnvironment
 } from "./productionRuntime";
 
@@ -111,13 +111,6 @@ function hasConfiguredValue(env: RuntimeConfigEnv, key: keyof RuntimeConfigEnv):
   return Boolean(value) && !isPlaceholderValue(value);
 }
 
-function listValue(value: string): string[] {
-  return value
-    .split(",")
-    .map((item) => item.trim())
-    .filter(Boolean);
-}
-
 function isPlaceholderValue(value: string): boolean {
   const normalized = value.trim().toLowerCase();
 
@@ -132,44 +125,6 @@ function isPlaceholderValue(value: string): boolean {
     normalized.includes("set-in-secret-manager") ||
     /^<[^>]+>$/.test(normalized)
   );
-}
-
-function requireProductionValue(
-  env: RuntimeConfigEnv,
-  key: keyof RuntimeConfigEnv,
-  errors: string[],
-  options: { minLength?: number } = {}
-): string {
-  const value = normalizedEnvValue(env, key);
-
-  if (!value) {
-    errors.push(`${key} is required in production.`);
-    return "";
-  }
-
-  if (isPlaceholderValue(value)) {
-    errors.push(`${key} must be set from a real production secret or value.`);
-    return "";
-  }
-
-  if (options.minLength && value.length < options.minLength) {
-    errors.push(`${key} must be at least ${options.minLength} characters in production.`);
-  }
-
-  return value;
-}
-
-function requireProductionBoolean(
-  env: RuntimeConfigEnv,
-  key: keyof RuntimeConfigEnv,
-  expected: boolean,
-  errors: string[]
-): void {
-  const parsed = parseBooleanEnv(env, key, !expected, errors);
-
-  if (parsed !== expected) {
-    errors.push(`${key} must be ${expected ? "true" : "false"} in production.`);
-  }
 }
 
 function allowedCorsOriginsForEnvironment(input: {
@@ -245,7 +200,7 @@ function parseRateLimitStore(
 
 export function loadRuntimeConfig(env: RuntimeConfigEnv = process.env): RuntimeConfig {
   const errors: string[] = [];
-  const productionRuntime = evaluateProductionRuntime(env);
+  const productionRuntime = classifyProductionRuntime(env);
   const isProduction = productionRuntime.isProduction;
   const port = parsePort(env, errors);
   const hasGenerationApiKey =
@@ -265,12 +220,7 @@ export function loadRuntimeConfig(env: RuntimeConfigEnv = process.env): RuntimeC
     errors
   );
   const allowRoleOverride = parseBooleanEnv(env, "ALLOW_ROLE_OVERRIDE", false, errors);
-  const requireCloudflareWafRateLimits = parseBooleanEnv(
-    env,
-    "REQUIRE_CLOUDFLARE_WAF_RATE_LIMITS",
-    false,
-    errors
-  );
+  parseBooleanEnv(env, "REQUIRE_CLOUDFLARE_WAF_RATE_LIMITS", false, errors);
   const model = env.OPENAI_MODEL?.trim() || "gpt-5.4";
   const rateLimitMax = parsePositiveIntegerEnv(env, "RATE_LIMIT_MAX", 120, errors);
   const rateLimitWindowMs = parsePositiveIntegerEnv(
@@ -285,91 +235,12 @@ export function loadRuntimeConfig(env: RuntimeConfigEnv = process.env): RuntimeC
     : undefined;
 
   if (isProduction) {
-    requireProductionBoolean(env, "ALLOW_DEMO_GENERATION", false, errors);
-    requireProductionBoolean(env, "ALLOW_ROLE_OVERRIDE", false, errors);
-    requireProductionBoolean(env, "REQUIRE_ENTERPRISE_SESSION", true, errors);
-    requireProductionBoolean(env, "REQUIRE_SIGNED_ENTERPRISE_SESSION", true, errors);
-    requireProductionBoolean(env, "REQUIRE_POSTGRES_ENTERPRISE_SESSION_AUTH", true, errors);
-    requireProductionBoolean(env, "REQUIRE_ENTERPRISE_SSO_JWT", true, errors);
-    requireProductionBoolean(env, "REQUIRE_ENTERPRISE_SSO_JWT_TENANT_CLAIM", true, errors);
-    requireProductionBoolean(env, "ENTERPRISE_AI_WORKER_ENABLED", true, errors);
-
-    if (normalizedEnvValue(env, "ENTERPRISE_STATE_BACKEND").toLowerCase() !== "postgres") {
-      errors.push("ENTERPRISE_STATE_BACKEND must be postgres in production.");
-    }
-
-    requireProductionValue(env, "DATABASE_URL", errors);
-    requireProductionValue(env, "DATABASE_PRODUCT_DATABASE_NAME", errors);
-    requireProductionValue(env, "ENTERPRISE_SESSION_TOKEN_SECRET", errors, {
-      minLength: 32
-    });
-    requireProductionValue(env, "ENTERPRISE_SESSION_TOKEN_AUDIENCE", errors);
-    requireProductionValue(env, "ENTERPRISE_SSO_JWT_ISSUER", errors);
-    requireProductionValue(env, "ENTERPRISE_SSO_JWT_AUDIENCE", errors);
-    requireProductionValue(env, "ENTERPRISE_SSO_JWT_TENANT_CLAIM", errors);
-    requireProductionValue(env, "GEMINI_API_KEY", errors);
-    requireProductionValue(env, "OPENAI_API_KEY", errors);
-    requireProductionValue(env, "OPENAI_IMAGE_MODEL", errors);
-    requireProductionValue(env, "FAL_KEY", errors);
-    requireProductionValue(env, "ENTERPRISE_AI_OUTBOX_WEBHOOK_SECRET", errors, {
-      minLength: 32
-    });
-    requireProductionValue(env, "ENTERPRISE_METRICS_ACCESS_TOKEN", errors, {
-      minLength: 32
-    });
-    const aiWorkerTenants = requireProductionValue(env, "ENTERPRISE_AI_WORKER_TENANTS", errors);
-
-    if (aiWorkerTenants && listValue(aiWorkerTenants).length === 0) {
-      errors.push("ENTERPRISE_AI_WORKER_TENANTS must include at least one production tenant.");
-    }
-
-    if (
-      !hasConfiguredValue(env, "ENTERPRISE_SSO_JWT_PUBLIC_KEY") &&
-      !hasConfiguredValue(env, "ENTERPRISE_SSO_JWKS_JSON")
-    ) {
-      errors.push(
-        "ENTERPRISE_SSO_JWT_PUBLIC_KEY or ENTERPRISE_SSO_JWKS_JSON is required in production."
-      );
-    }
-
-    if (normalizedEnvValue(env, "AI_DEFAULT_TEXT_PROVIDER").toLowerCase() !== "google") {
-      errors.push("AI_DEFAULT_TEXT_PROVIDER must be google in production.");
-    }
-
-    if (normalizedEnvValue(env, "AI_DEFAULT_IMAGE_PROVIDER").toLowerCase() !== "openai") {
-      errors.push("AI_DEFAULT_IMAGE_PROVIDER must be openai in production.");
-    }
-
-    if (normalizedEnvValue(env, "AI_DEFAULT_MEDIA_PROVIDER").toLowerCase() !== "fal") {
-      errors.push("AI_DEFAULT_MEDIA_PROVIDER must be fal in production.");
-    }
-
-    if (normalizedEnvValue(env, "AI_DEFAULT_VIDEO_PROVIDER").toLowerCase() !== "fal") {
-      errors.push("AI_DEFAULT_VIDEO_PROVIDER must be fal in production.");
-    }
-
-    if (allowedCorsOrigins.length === 0) {
-      errors.push("CORS_ALLOWED_ORIGINS is required in production.");
-    }
-
-    if (allowedCorsOrigins.includes("*")) {
-      errors.push("CORS_ALLOWED_ORIGINS cannot include * in production.");
-    }
-
-    const deploymentTarget = normalizedEnvValue(env, "DEPLOYMENT_TARGET").toLowerCase();
-
-    if (
-      ["cloudflare", "cloudflare-production"].includes(deploymentTarget) &&
-      !requireCloudflareWafRateLimits
-    ) {
-      errors.push(
-        "REQUIRE_CLOUDFLARE_WAF_RATE_LIMITS must be true for Cloudflare production."
-      );
-    }
+    errors.push(...productionRuntime.failureMessages);
   }
 
   if (errors.length > 0) {
-    throw new Error(`Invalid server runtime configuration:\n- ${errors.join("\n- ")}`);
+    const uniqueErrors = Array.from(new Set(errors));
+    throw new Error(`Invalid server runtime configuration:\n- ${uniqueErrors.join("\n- ")}`);
   }
 
   return {

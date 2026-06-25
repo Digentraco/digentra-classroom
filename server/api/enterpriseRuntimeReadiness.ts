@@ -1,54 +1,16 @@
 import type { RuntimeConfig } from "../config/runtimeConfig";
+import {
+  classifyProductionRuntime,
+  isConfiguredProductionValue,
+  isProductionBooleanEnabled,
+  isProductionHttpsUrl,
+  normalizedProductionEnvValue,
+  productionEnvListValue,
+  type ProductionRuntimeRequirement
+} from "../config/productionRuntime";
 import type { ReadinessCheck } from "./readinessResponse";
 
 type RuntimeReadinessEnv = NodeJS.ProcessEnv;
-
-function normalized(value: string | undefined): string {
-  return value?.trim() ?? "";
-}
-
-function configured(value: string | undefined, minLength = 1): boolean {
-  const trimmed = normalized(value);
-  const lower = trimmed.toLowerCase();
-
-  return (
-    trimmed.length >= minLength &&
-    lower !== "<set>" &&
-    lower !== "<secret>" &&
-    lower !== "changeme" &&
-    lower !== "change-me" &&
-    lower !== "placeholder" &&
-    !lower.includes("set-in-secret-manager") &&
-    !/^<[^>]+>$/.test(lower)
-  );
-}
-
-function boolEnabled(value: string | undefined): boolean {
-  return ["1", "true", "yes", "enabled", "required"].includes(
-    normalized(value).toLowerCase()
-  );
-}
-
-function positiveInteger(value: string | undefined): boolean {
-  const parsed = Number(normalized(value));
-  return Number.isInteger(parsed) && parsed > 0;
-}
-
-function list(value: string | undefined): string[] {
-  return normalized(value)
-    .split(",")
-    .map((item) => item.trim())
-    .filter(Boolean);
-}
-
-function isHttpsUrl(value: string | undefined): boolean {
-  try {
-    const url = new URL(normalized(value));
-    return url.protocol === "https:";
-  } catch {
-    return false;
-  }
-}
 
 function check(input: {
   details?: Record<string, unknown>;
@@ -64,118 +26,177 @@ function check(input: {
   };
 }
 
-function productionRequired(config: RuntimeConfig): boolean {
-  return config.isProduction;
+function requirementPass(
+  requirements: Map<string, ProductionRuntimeRequirement>,
+  name: string
+): boolean {
+  return requirements.get(name)?.pass === true;
+}
+
+function checkFromRequirements(input: {
+  details?: Record<string, unknown>;
+  name: string;
+  required: boolean;
+  requirementNames: string[];
+  requirements: Map<string, ProductionRuntimeRequirement>;
+}): ReadinessCheck {
+  return check({
+    details: input.details,
+    name: input.name,
+    pass: input.requirementNames.every((name) => requirementPass(input.requirements, name)),
+    required: input.required
+  });
 }
 
 export function buildEnterpriseRuntimeReadinessChecks(
   config: RuntimeConfig,
   env: RuntimeReadinessEnv = process.env
 ): ReadinessCheck[] {
-  const required = productionRequired(config);
-  const aiWorkerTenants = list(env.ENTERPRISE_AI_WORKER_TENANTS);
-  const allowedHosts = list(env.ENTERPRISE_INTEGRATION_ALLOWED_HOSTS);
+  const classification = classifyProductionRuntime(env);
+  const required = config.isProduction || classification.isProduction;
+  const requirements = new Map(
+    classification.requirements.map((requirementItem) => [
+      requirementItem.name,
+      requirementItem
+    ])
+  );
+  const aiWorkerTenants = productionEnvListValue(env.ENTERPRISE_AI_WORKER_TENANTS);
+  const allowedHosts = productionEnvListValue(env.ENTERPRISE_INTEGRATION_ALLOWED_HOSTS);
   const hasSsoKeyMaterial =
-    configured(env.ENTERPRISE_SSO_JWT_PUBLIC_KEY) || configured(env.ENTERPRISE_SSO_JWKS_JSON);
+    isConfiguredProductionValue(env.ENTERPRISE_SSO_JWT_PUBLIC_KEY) ||
+    isConfiguredProductionValue(env.ENTERPRISE_SSO_JWKS_JSON);
 
   return [
-    check({
+    checkFromRequirements({
       details: {
-        audienceConfigured: configured(env.ENTERPRISE_SESSION_TOKEN_AUDIENCE),
-        postgresSessionAuthorityRequired: boolEnabled(
+        audienceConfigured: isConfiguredProductionValue(env.ENTERPRISE_SESSION_TOKEN_AUDIENCE),
+        postgresSessionAuthorityRequired: isProductionBooleanEnabled(
           env.REQUIRE_POSTGRES_ENTERPRISE_SESSION_AUTH
         ),
-        sessionSecretConfigured: configured(env.ENTERPRISE_SESSION_TOKEN_SECRET, 32),
-        signedSessionRequired: boolEnabled(env.REQUIRE_SIGNED_ENTERPRISE_SESSION)
+        sessionSecretConfigured: isConfiguredProductionValue(
+          env.ENTERPRISE_SESSION_TOKEN_SECRET,
+          32
+        ),
+        signedSessionRequired: isProductionBooleanEnabled(env.REQUIRE_SIGNED_ENTERPRISE_SESSION)
       },
       name: "auth-session-authority",
-      pass:
-        boolEnabled(env.REQUIRE_ENTERPRISE_SESSION) &&
-        boolEnabled(env.REQUIRE_SIGNED_ENTERPRISE_SESSION) &&
-        boolEnabled(env.REQUIRE_POSTGRES_ENTERPRISE_SESSION_AUTH) &&
-        normalized(env.ENTERPRISE_STATE_BACKEND).toLowerCase() === "postgres" &&
-        configured(env.ENTERPRISE_SESSION_TOKEN_SECRET, 32) &&
-        configured(env.ENTERPRISE_SESSION_TOKEN_AUDIENCE),
+      requirementNames: [
+        "require_enterprise_session-enabled",
+        "require_signed_enterprise_session-enabled",
+        "require_postgres_enterprise_session_auth-enabled",
+        "enterprise_state_backend-postgres",
+        "enterprise_session_token_secret-configured",
+        "enterprise_session_token_audience-configured"
+      ],
+      requirements,
       required
     }),
-    check({
+    checkFromRequirements({
       details: {
-        audienceConfigured: configured(env.ENTERPRISE_SSO_JWT_AUDIENCE),
-        issuerHttps: isHttpsUrl(env.ENTERPRISE_SSO_JWT_ISSUER),
+        audienceConfigured: isConfiguredProductionValue(env.ENTERPRISE_SSO_JWT_AUDIENCE),
+        issuerHttps: isProductionHttpsUrl(env.ENTERPRISE_SSO_JWT_ISSUER),
         keyMaterialConfigured: hasSsoKeyMaterial,
-        tenantClaimConfigured: configured(env.ENTERPRISE_SSO_JWT_TENANT_CLAIM),
-        tenantClaimRequired: boolEnabled(env.REQUIRE_ENTERPRISE_SSO_JWT_TENANT_CLAIM)
+        tenantClaimConfigured: isConfiguredProductionValue(env.ENTERPRISE_SSO_JWT_TENANT_CLAIM),
+        tenantClaimRequired: isProductionBooleanEnabled(
+          env.REQUIRE_ENTERPRISE_SSO_JWT_TENANT_CLAIM
+        )
       },
       name: "sso-jwt-authority",
-      pass:
-        boolEnabled(env.REQUIRE_ENTERPRISE_SSO_JWT) &&
-        boolEnabled(env.REQUIRE_ENTERPRISE_SSO_JWT_TENANT_CLAIM) &&
-        isHttpsUrl(env.ENTERPRISE_SSO_JWT_ISSUER) &&
-        configured(env.ENTERPRISE_SSO_JWT_AUDIENCE) &&
-        configured(env.ENTERPRISE_SSO_JWT_TENANT_CLAIM) &&
-        hasSsoKeyMaterial,
+      requirementNames: [
+        "require_enterprise_sso_jwt-enabled",
+        "require_enterprise_sso_jwt_tenant_claim-enabled",
+        "enterprise_sso_jwt_issuer-https",
+        "enterprise_sso_jwt_audience-configured",
+        "enterprise_sso_jwt_tenant_claim-configured",
+        "enterprise_sso_jwt_key_material-configured"
+      ],
+      requirements,
       required
     }),
-    check({
+    checkFromRequirements({
       details: {
-        falConfigured: configured(env.FAL_KEY),
-        geminiConfigured: configured(env.GEMINI_API_KEY) || configured(env.GOOGLE_GENERATIVE_AI_API_KEY),
-        imageModelConfigured: configured(env.OPENAI_IMAGE_MODEL),
-        openaiConfigured: configured(env.OPENAI_API_KEY),
+        falConfigured: isConfiguredProductionValue(env.FAL_KEY),
+        geminiConfigured:
+          isConfiguredProductionValue(env.GEMINI_API_KEY) ||
+          isConfiguredProductionValue(env.GOOGLE_GENERATIVE_AI_API_KEY),
+        imageModel: normalizedProductionEnvValue(env.OPENAI_IMAGE_MODEL),
+        openaiConfigured: isConfiguredProductionValue(env.OPENAI_API_KEY),
         providers: {
-          image: normalized(env.AI_DEFAULT_IMAGE_PROVIDER).toLowerCase(),
-          media: normalized(env.AI_DEFAULT_MEDIA_PROVIDER).toLowerCase(),
-          text: normalized(env.AI_DEFAULT_TEXT_PROVIDER).toLowerCase(),
-          video: normalized(env.AI_DEFAULT_VIDEO_PROVIDER).toLowerCase()
+          image: normalizedProductionEnvValue(env.AI_DEFAULT_IMAGE_PROVIDER),
+          media: normalizedProductionEnvValue(env.AI_DEFAULT_MEDIA_PROVIDER),
+          model3d: normalizedProductionEnvValue(env.AI_DEFAULT_MODEL3D_PROVIDER),
+          multimodal: normalizedProductionEnvValue(env.AI_DEFAULT_MULTIMODAL_PROVIDER),
+          text: normalizedProductionEnvValue(env.AI_DEFAULT_TEXT_PROVIDER),
+          video: normalizedProductionEnvValue(env.AI_DEFAULT_VIDEO_PROVIDER)
         },
-        textModelConfigured: configured(env.GEMINI_TEXT_MODEL)
+        textModel: normalizedProductionEnvValue(env.GEMINI_TEXT_MODEL)
       },
       name: "ai-provider-runtime",
-      pass:
-        normalized(env.AI_DEFAULT_TEXT_PROVIDER).toLowerCase() === "google" &&
-        normalized(env.AI_DEFAULT_IMAGE_PROVIDER).toLowerCase() === "openai" &&
-        normalized(env.AI_DEFAULT_MEDIA_PROVIDER).toLowerCase() === "fal" &&
-        normalized(env.AI_DEFAULT_VIDEO_PROVIDER).toLowerCase() === "fal" &&
-        configured(env.GEMINI_TEXT_MODEL) &&
-        (configured(env.GEMINI_API_KEY) || configured(env.GOOGLE_GENERATIVE_AI_API_KEY)) &&
-        configured(env.OPENAI_API_KEY) &&
-        configured(env.OPENAI_IMAGE_MODEL) &&
-        configured(env.FAL_KEY),
+      requirementNames: [
+        "ai_default_text_provider-google",
+        "ai_default_image_provider-openai",
+        "ai_default_media_provider-fal",
+        "ai_default_model3d_provider-fal",
+        "ai_default_multimodal_provider-fal",
+        "ai_default_video_provider-fal",
+        "gemini_text_model-gemini-3.5-flash",
+        "gemini_api_key-configured",
+        "openai_api_key-configured",
+        "openai_image_model-gpt-image-2",
+        "fal_key-configured"
+      ],
+      requirements,
       required
     }),
-    check({
+    checkFromRequirements({
       details: {
         allowedHostCount: allowedHosts.length,
-        secretConfigured: configured(env.ENTERPRISE_AI_OUTBOX_WEBHOOK_SECRET, 32),
-        webhookHttps: isHttpsUrl(env.ENTERPRISE_AI_OUTBOX_WEBHOOK_URL)
+        secretConfigured: isConfiguredProductionValue(
+          env.ENTERPRISE_AI_OUTBOX_WEBHOOK_SECRET,
+          32
+        ),
+        webhookHttps: isProductionHttpsUrl(env.ENTERPRISE_AI_OUTBOX_WEBHOOK_URL)
       },
       name: "ai-outbox-runtime",
-      pass:
-        isHttpsUrl(env.ENTERPRISE_AI_OUTBOX_WEBHOOK_URL) &&
-        configured(env.ENTERPRISE_AI_OUTBOX_WEBHOOK_SECRET, 32) &&
-        allowedHosts.length > 0,
+      requirementNames: [
+        "enterprise_ai_outbox_webhook_url-https",
+        "enterprise_ai_outbox_webhook_secret-configured",
+        "enterprise_integration_allowed_hosts-configured"
+      ],
+      requirements,
       required
     }),
-    check({
+    checkFromRequirements({
       details: {
-        pollProviderJobs: boolEnabled(env.ENTERPRISE_AI_WORKER_POLL_PROVIDER_JOBS),
-        staleSecondsConfigured: positiveInteger(env.ENTERPRISE_AI_WORKER_POLL_STALE_SECONDS),
+        pollProviderJobs: isProductionBooleanEnabled(
+          env.ENTERPRISE_AI_WORKER_POLL_PROVIDER_JOBS
+        ),
+        staleSecondsConfigured: requirementPass(
+          requirements,
+          "enterprise_ai_worker_poll_stale_seconds-positive"
+        ),
         tenantCount: aiWorkerTenants.length
       },
       name: "ai-worker-runtime",
-      pass:
-        boolEnabled(env.ENTERPRISE_AI_WORKER_ENABLED) &&
-        boolEnabled(env.ENTERPRISE_AI_WORKER_POLL_PROVIDER_JOBS) &&
-        positiveInteger(env.ENTERPRISE_AI_WORKER_POLL_STALE_SECONDS) &&
-        aiWorkerTenants.length > 0,
+      requirementNames: [
+        "enterprise_ai_worker_enabled-enabled",
+        "enterprise_ai_worker_poll_provider_jobs-enabled",
+        "enterprise_ai_worker_poll_stale_seconds-positive",
+        "enterprise_ai_worker_tenants-configured"
+      ],
+      requirements,
       required
     }),
-    check({
+    checkFromRequirements({
       details: {
-        accessTokenConfigured: configured(config.metricsAccessToken, 32)
+        accessTokenConfigured: isConfiguredProductionValue(
+          env.ENTERPRISE_METRICS_ACCESS_TOKEN,
+          32
+        )
       },
       name: "metrics-access",
-      pass: configured(config.metricsAccessToken, 32),
+      requirementNames: ["enterprise_metrics_access_token-configured"],
+      requirements,
       required
     })
   ];

@@ -8,6 +8,8 @@ function productionEnv(overrides: Record<string, string> = {}) {
   return {
     AI_DEFAULT_IMAGE_PROVIDER: "openai",
     AI_DEFAULT_MEDIA_PROVIDER: "fal",
+    AI_DEFAULT_MODEL3D_PROVIDER: "fal",
+    AI_DEFAULT_MULTIMODAL_PROVIDER: "fal",
     AI_DEFAULT_TEXT_PROVIDER: "google",
     AI_DEFAULT_VIDEO_PROVIDER: "fal",
     ALLOW_DEMO_GENERATION: "false",
@@ -16,8 +18,12 @@ function productionEnv(overrides: Record<string, string> = {}) {
     DATABASE_PRODUCT_DATABASE_NAME: "digentra_classroom",
     DATABASE_URL: "postgres://digentra_app:secret@db.example/digentra_classroom",
     ENTERPRISE_AI_OUTBOX_WEBHOOK_SECRET: "outbox_secret_12345678901234567890",
+    ENTERPRISE_AI_OUTBOX_WEBHOOK_URL: "https://webhooks.digentra.example/ai-outbox",
     ENTERPRISE_AI_WORKER_ENABLED: "true",
+    ENTERPRISE_AI_WORKER_POLL_PROVIDER_JOBS: "true",
+    ENTERPRISE_AI_WORKER_POLL_STALE_SECONDS: "60",
     ENTERPRISE_AI_WORKER_TENANTS: "tenant_northview",
+    ENTERPRISE_INTEGRATION_ALLOWED_HOSTS: "webhooks.digentra.example",
     ENTERPRISE_METRICS_ACCESS_TOKEN: "metrics_token_12345678901234567890",
     ENTERPRISE_SESSION_TOKEN_AUDIENCE: "digentra-classroom-api",
     ENTERPRISE_SESSION_TOKEN_SECRET: "session_secret_12345678901234567890",
@@ -28,6 +34,7 @@ function productionEnv(overrides: Record<string, string> = {}) {
     ENTERPRISE_STATE_BACKEND: "postgres",
     FAL_KEY: "fal_key_1234567890",
     GEMINI_API_KEY: "gemini_key_1234567890",
+    GEMINI_TEXT_MODEL: "gemini-3.5-flash",
     NODE_ENV: "production",
     OPENAI_API_KEY: "openai_key_1234567890",
     OPENAI_IMAGE_MODEL: "gpt-image-2",
@@ -161,6 +168,29 @@ describe("runtime config", () => {
         ENTERPRISE_AI_WORKER_TENANTS: ""
       }))
     ).toThrow("ENTERPRISE_AI_WORKER_TENANTS is required in production.");
+  });
+
+  it("requires the centralized production AI provider and outbox posture", () => {
+    expect(() =>
+      loadRuntimeConfig(productionEnv({
+        GEMINI_TEXT_MODEL: "",
+        OPENAI_IMAGE_MODEL: "gpt-image-1"
+      }))
+    ).toThrow("GEMINI_TEXT_MODEL must be gemini-3.5-flash in production.");
+
+    expect(() =>
+      loadRuntimeConfig(productionEnv({
+        ENTERPRISE_AI_OUTBOX_WEBHOOK_URL: "http://webhooks.digentra.example/ai-outbox",
+        ENTERPRISE_INTEGRATION_ALLOWED_HOSTS: ""
+      }))
+    ).toThrow("ENTERPRISE_AI_OUTBOX_WEBHOOK_URL must be an HTTPS URL in production.");
+
+    expect(() =>
+      loadRuntimeConfig(productionEnv({
+        AI_DEFAULT_MODEL3D_PROVIDER: "openai",
+        AI_DEFAULT_MULTIMODAL_PROVIDER: "google"
+      }))
+    ).toThrow("AI_DEFAULT_MODEL3D_PROVIDER must be fal in production.");
   });
 
   it("requires protected production metrics access", () => {
