@@ -346,6 +346,18 @@ services:
         scope: RUN_TIME
         type: GENERAL
         value: "30000"
+      - key: AI_PROVIDER_RETRY_MAX_ATTEMPTS
+        scope: RUN_TIME
+        type: GENERAL
+        value: "2"
+      - key: AI_PROVIDER_RETRY_BACKOFF_MS
+        scope: RUN_TIME
+        type: GENERAL
+        value: "250"
+      - key: AI_PROVIDER_BULKHEAD_MAX_CONCURRENT
+        scope: RUN_TIME
+        type: GENERAL
+        value: "20"
       - key: AI_PROVIDER_FAILOVER_ENABLED
         scope: RUN_TIME
         type: GENERAL
@@ -636,6 +648,18 @@ workers:
         scope: RUN_TIME
         type: GENERAL
         value: "30000"
+      - key: AI_PROVIDER_RETRY_MAX_ATTEMPTS
+        scope: RUN_TIME
+        type: GENERAL
+        value: "2"
+      - key: AI_PROVIDER_RETRY_BACKOFF_MS
+        scope: RUN_TIME
+        type: GENERAL
+        value: "250"
+      - key: AI_PROVIDER_BULKHEAD_MAX_CONCURRENT
+        scope: RUN_TIME
+        type: GENERAL
+        value: "20"
       - key: AI_PROVIDER_FAILOVER_ENABLED
         scope: RUN_TIME
         type: GENERAL
