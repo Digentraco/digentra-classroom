@@ -56,6 +56,7 @@ PostgreSQL as the authoritative system of record.
   `/api/enterprise/ai/jobs`,
   `/api/enterprise/ai/jobs/:id`,
   `/api/enterprise/ai/media-assets`,
+  `/api/enterprise/ai/media-assets/:id/access`,
   `/api/enterprise/ai/outbox-events`,
   `/api/enterprise/audit-log/integrity`,
   `/api/enterprise/analytics`,
@@ -98,7 +99,12 @@ PostgreSQL as the authoritative system of record.
   AI media asset reads over `enterprise_media_assets` with `resource.generate`,
   invalid limit rejection before PostgreSQL, tenant/storage-provider/status/
   checksum/timestamp/lifecycle validation, secret-free metadata validation,
-  cross-tenant rollback, and tenant-data cache fail-closed behavior,
+  cross-tenant rollback, and tenant-data cache fail-closed behavior, AI media
+  asset signed-access reads over `enterprise_media_assets` by
+  `assets.id::text = $2`, invalid path and `expiresInSeconds` rejection before
+  PostgreSQL, available-status enforcement, storage signing fail-closed behavior,
+  Worker Web Crypto SigV4 URL generation for configured R2/S3 storage, and
+  storage secret absence from checked-in Wrangler vars,
   AI outbox event reads over `enterprise_outbox_events`
   with status/attempt/timestamp/payload validation, invalid status-filter
   rejection before PostgreSQL, secret-shaped payload-key rollback, and

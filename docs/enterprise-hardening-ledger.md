@@ -325,8 +325,29 @@ context compaction.
 | M229 | Closed | API Worker AI job reads still depended on the legacy Node origin | `fb1ed9e` adds `/api/enterprise/ai/jobs` as a Worker-native PostgreSQL read model. The route stays production-disabled through `ENABLE_WORKER_AI_JOBS_READ_MODEL=false`, rejects missing session proofs, invalid limits, and enabled tenant-data Hyperdrive cache before creating a PostgreSQL client, reuses tenant RLS, `enterprise_sessions.token_hash`, joined active user/roles, and requires `resource.generate` before reading tenant-scoped `enterprise_ai_generation_jobs`. It validates tenant/provider/model/status/modality/timestamp/cost/latency and secret-free input/output/metadata authority before commit, keeps tenant data cache fail-closed, and rolls back without leaking the Hyperdrive connection string on SQL or malformed row failure. |
 | M230 | Closed | API Worker AI job detail reads still depended on the legacy Node origin | `b04c415` adds `/api/enterprise/ai/jobs/:id` as a Worker-native PostgreSQL detail read model. The route stays production-disabled through `ENABLE_WORKER_AI_JOBS_READ_MODEL=false`, rejects missing session proofs, invalid path ids, and enabled tenant-data Hyperdrive cache before creating a PostgreSQL client, reuses tenant RLS, `enterprise_sessions.token_hash`, joined active user/roles, and requires `resource.generate` before reading one tenant-scoped `enterprise_ai_generation_jobs` row by `jobs.id::text = $2`. It returns safe `not_found` for absent rows, validates tenant/provider/model/status/modality/timestamp/cost/latency and secret-free input/output/metadata authority before commit, keeps tenant data cache fail-closed, and rolls back without leaking the Hyperdrive connection string on SQL, cross-tenant, or malformed row failure. |
 | M231 | Closed | API Worker AI media asset reads still depended on the legacy Node origin | `ce8e7e7` adds `/api/enterprise/ai/media-assets` as a Worker-native PostgreSQL read model. The route stays production-disabled through `ENABLE_WORKER_AI_MEDIA_ASSETS_READ_MODEL=false`, rejects missing session proofs, invalid limits, and enabled tenant-data Hyperdrive cache before creating a PostgreSQL client, reuses tenant RLS, `enterprise_sessions.token_hash`, joined active user/roles, and requires `resource.generate` before reading tenant-scoped `enterprise_media_assets`. It validates tenant, storage provider, storage key, content type, checksum, status, deletion lifecycle, timestamps, and secret-free metadata authority before commit, keeps tenant data cache fail-closed, and rolls back without leaking the Hyperdrive connection string on SQL, cross-tenant, secret-shaped metadata, or malformed row failure. |
+| M232 | Closed | API Worker AI media asset signed access still depended on the legacy Node origin | `665adae` adds `/api/enterprise/ai/media-assets/:id/access` as a Worker-native PostgreSQL read and signed-access route. The route stays production-disabled through `ENABLE_WORKER_AI_MEDIA_ASSET_ACCESS_READ_MODEL=false`, rejects missing session proofs, invalid path ids, invalid `expiresInSeconds`, and enabled tenant-data Hyperdrive cache before creating a PostgreSQL client, reuses tenant RLS, `enterprise_sessions.token_hash`, joined active user/roles, and requires `resource.generate` before reading one tenant-scoped `enterprise_media_assets` row by `assets.id::text = $2`. It requires `available` status, rolls back on missing/unavailable/cross-tenant/malformed rows, commits the read before Worker Web Crypto SigV4 signing, fails closed when storage signing config is absent or invalid, never stores storage secrets in `wrangler.api.jsonc`, and does not leak storage secret or Hyperdrive connection strings in error responses. |
 
 ## Work Log
+
+- 2026-06-25: Extended the Cloudflare API Worker strangler migration with the
+  AI media asset signed-access route. Commit `665adae` adds
+  `GET /api/enterprise/ai/media-assets/:id/access` as a Worker-native Hono route
+  through Hyperdrive, keeps it production-disabled by
+  `ENABLE_WORKER_AI_MEDIA_ASSET_ACCESS_READ_MODEL=false`, rejects missing session
+  proofs, invalid path ids, invalid `expiresInSeconds`, and enabled tenant-data
+  Hyperdrive cache before opening PostgreSQL, sets tenant RLS context, validates
+  the token hash against `enterprise_sessions`, requires `resource.generate`,
+  reads one tenant-scoped `enterprise_media_assets` row by
+  `assets.id::text = $2`, requires `available` status, and rolls back on missing,
+  unavailable, cross-tenant, or malformed rows. It then creates bounded R2/S3
+  SigV4 access URLs with Worker Web Crypto, fails closed when storage signing is
+  not configured, and keeps storage credentials out of `wrangler.api.jsonc`.
+  Verification before docs logging: `npx vitest run cloudflare/api-worker.test.ts
+  --reporter=dot --silent` passed 147/147; `npm run
+  verify:cloudflare-api-worker` passed 4/4; `npm run typecheck`; `npm run lint`;
+  `npm run deploy:cloudflare-api:dry-run`; `npm run
+  verify:cloudflare-deployment` passed 7/7; `npm run
+  verify:cloudflare-hyperdrive-live` passed 1/1; and `git diff --check` passed.
 
 - 2026-06-25: Recorded the Cloudflare API Worker AI media assets read-model
   migration docs evidence. Commit `959098b` updates the Cloudflare production

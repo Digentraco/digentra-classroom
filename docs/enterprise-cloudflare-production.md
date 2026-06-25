@@ -106,6 +106,7 @@ The first database-backed read-model migration slices are
 `GET /api/enterprise/ai/jobs`,
 `GET /api/enterprise/ai/jobs/:id`,
 `GET /api/enterprise/ai/media-assets`,
+`GET /api/enterprise/ai/media-assets/:id/access`,
 `GET /api/enterprise/ai/outbox-events`,
 `GET /api/enterprise/audit-log/integrity`,
 `GET /api/enterprise/analytics`,
@@ -157,7 +158,13 @@ detail rows, keep tenant-data Hyperdrive caching fail-closed, and require
 content type, checksum, status, deletion lifecycle, timestamp, and secret-free
 metadata authority before commit, reject invalid `limit` values before opening
 PostgreSQL, roll back on cross-tenant or malformed rows, keep tenant-data
-Hyperdrive caching fail-closed, and require `resource.generate`; AI outbox
+Hyperdrive caching fail-closed, and require `resource.generate`; AI media asset
+access reads one tenant-scoped `enterprise_media_assets` row by
+`assets.id::text = $2`, rejects invalid path ids and `expiresInSeconds` values
+before PostgreSQL, requires the asset to be `available`, rolls back on missing,
+unavailable, cross-tenant, or malformed rows, and then uses Worker Web Crypto to
+issue bounded SigV4 access for configured R2/S3 storage without placing storage
+secrets in `wrangler.api.jsonc`; AI outbox
 events read
 `enterprise_outbox_events`, validate
 status, attempts, tenant, timestamp ordering, and bounded secret-free payload
