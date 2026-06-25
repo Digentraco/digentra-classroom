@@ -8924,3 +8924,23 @@ context compaction.
   verify:enterprise-security-baseline`, `npm run verify:enterprise-continuity-ledger`,
   `npm run lint`, `npm run audit`, `npm run scan:security`, and `git diff
   --check` passed.
+
+- 2026-06-25: Extended the Cloudflare API Worker strangler migration with the
+  support SLA read model. Commit `73940f5` adds
+  `GET /api/enterprise/support-sla` as a Worker-native Hono route through
+  Hyperdrive, keeps it production-disabled by
+  `ENABLE_WORKER_SUPPORT_SLA_READ_MODEL=false`, rejects missing session proofs
+  before opening a PostgreSQL client, sets tenant RLS context, validates the
+  token hash against `enterprise_sessions`, checks `enterprise.read`, reads
+  only tenant-scoped `support_case` operational records, summarizes support SLA
+  readiness in the Worker, and rolls back without leaking the Hyperdrive
+  connection string on database failure. The Cloudflare API Worker contract now
+  requires the new flag, route, SQL filter, and tests. Verification:
+  `npx vitest run cloudflare/api-worker.test.ts` passed 19/19;
+  `npm run verify:cloudflare-api-worker` passed 4/4; `npm run typecheck`;
+  `npm run lint`; `npm run deploy:cloudflare-api:dry-run`; `npm run
+  verify:cloudflare-deployment` passed 7/7; `npm run
+  verify:cloudflare-hyperdrive-live` passed 1/1; `npm run
+  verify:enterprise-security-baseline`; `npm run
+  verify:enterprise-continuity-ledger`; `npm run audit`; `npm run test:unit`
+  passed 377 files / 2369 tests; and `git diff --check` passed.
