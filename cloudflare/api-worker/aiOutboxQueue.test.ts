@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   AiOutboxDispatchQueueValidationError,
+  enqueueAiOutboxDispatchQueueMessages,
+  aiOutboxDispatchQueueMessageFromEvent,
   aiOutboxDispatchQueueMessageFromBody,
   aiOutboxDispatchQueueName
 } from "./aiOutboxQueue";
@@ -69,5 +71,61 @@ describe("AI outbox dispatch Queue contract", () => {
         tenantId: "tenant_northview"
       })
     ).toThrow(AiOutboxDispatchQueueValidationError);
+  });
+
+  it("converts claimed outbox events into minimal Queue messages", () => {
+    expect(
+      aiOutboxDispatchQueueMessageFromEvent({
+        attempts: 3,
+        eventType: "ai.generation.queued",
+        id: "outbox_ai_generation_queued_001",
+        lastAttemptedAt: "2026-06-25T09:15:00.000Z",
+        tenantId: "tenant_northview"
+      })
+    ).toEqual({
+      attempt: 3,
+      claimedAt: "2026-06-25T09:15:00.000Z",
+      eventId: "outbox_ai_generation_queued_001",
+      eventType: "ai.generation.queued",
+      tenantId: "tenant_northview"
+    });
+  });
+
+  it("sends claimed outbox events through Cloudflare Queue sendBatch", async () => {
+    const sendBatchCalls: unknown[][] = [];
+    const queue = {
+      send: async () => undefined,
+      sendBatch: async (messages: Iterable<{ body: unknown }>) => {
+        sendBatchCalls.push([...messages]);
+      }
+    };
+
+    await expect(
+      enqueueAiOutboxDispatchQueueMessages({
+        outboxEvents: [
+          {
+            attempts: 1,
+            eventType: "ai.generation.queued",
+            id: "outbox_ai_generation_queued_001",
+            lastAttemptedAt: "2026-06-25T09:15:00.000Z",
+            tenantId: "tenant_northview"
+          }
+        ],
+        queue
+      })
+    ).resolves.toBe(1);
+    expect(sendBatchCalls).toEqual([
+      [
+        {
+          body: {
+            attempt: 1,
+            claimedAt: "2026-06-25T09:15:00.000Z",
+            eventId: "outbox_ai_generation_queued_001",
+            eventType: "ai.generation.queued",
+            tenantId: "tenant_northview"
+          }
+        }
+      ]
+    ]);
   });
 });

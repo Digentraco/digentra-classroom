@@ -6,6 +6,7 @@ import { Client } from "pg";
 import type { QueryResultRow } from "pg";
 import {
   aiOutboxDispatchDeadLetterQueueName,
+  enqueueAiOutboxDispatchQueueMessages,
   aiOutboxDispatchQueueMessageFromBody,
   aiOutboxDispatchQueueName,
   aiOutboxDispatchQueueProviderNotConfigured,
@@ -44,6 +45,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_AI_MEDIA_ASSETS_READ_MODEL?: string;
   ENABLE_WORKER_AI_MODEL_CONFIGS_READ_MODEL?: string;
   ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL?: string;
+  ENABLE_WORKER_AI_OUTBOX_CLAIM_QUEUE_ENQUEUE?: string;
   ENABLE_WORKER_AI_OUTBOX_CLAIM_WRITE_MODEL?: string;
   ENABLE_WORKER_AI_OUTBOX_DISPATCH_QUEUE_CONSUMER?: string;
   ENABLE_WORKER_AI_OUTBOX_DISPATCH_RESULT_WRITE_MODEL?: string;
@@ -104,6 +106,7 @@ type ApiWorkerConfig = {
   aiMediaAssetsReadModelEnabled: boolean;
   aiModelConfigsReadModelEnabled: boolean;
   aiOperationsEvidenceReadModelEnabled: boolean;
+  aiOutboxClaimQueueEnqueueEnabled: boolean;
   aiOutboxClaimWriteModelEnabled: boolean;
   aiOutboxDispatchQueueConsumerEnabled: boolean;
   aiOutboxDispatchQueueRetryDelaySeconds: number;
@@ -2825,6 +2828,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
     ),
     aiOperationsEvidenceReadModelEnabled: boolEnabled(
       env.ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL,
+      false
+    ),
+    aiOutboxClaimQueueEnqueueEnabled: boolEnabled(
+      env.ENABLE_WORKER_AI_OUTBOX_CLAIM_QUEUE_ENQUEUE,
       false
     ),
     aiOutboxClaimWriteModelEnabled: boolEnabled(
@@ -14960,6 +14967,20 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       );
     }
 
+    const aiOutboxClaimQueue = config.aiOutboxClaimQueueEnqueueEnabled
+      ? c.env.AI_OUTBOX_DISPATCH_QUEUE
+      : undefined;
+
+    if (config.aiOutboxClaimQueueEnqueueEnabled && !aiOutboxClaimQueue) {
+      return c.json(
+        {
+          error: "worker_ai_outbox_claim_queue_enqueue_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
     const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
 
     if (!tenantExternalKey) {
@@ -14972,8 +14993,10 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       );
     }
 
+    let outboxEvents: EnterpriseOutboxEvent[];
+
     try {
-      const outboxEvents = await claimAiOutboxEventsInPostgres({
+      outboxEvents = await claimAiOutboxEventsInPostgres({
         audience: config.sessionTokenAudience,
         claim: await aiOutboxClaimInputFromRequest(c.req.raw),
         connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
@@ -14981,14 +15004,6 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
         request: c.req.raw,
         tenantExternalKey
       });
-
-      return c.json(
-        {
-          outboxEvents,
-          success: true
-        },
-        202
-      );
     } catch (error) {
       if (error instanceof WorkerAuthorizationError) {
         return c.json(
@@ -15018,6 +15033,44 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
         503
       );
     }
+
+    let queuedDispatchMessages: number | undefined;
+
+    if (aiOutboxClaimQueue) {
+      try {
+        queuedDispatchMessages = await enqueueAiOutboxDispatchQueueMessages({
+          outboxEvents,
+          queue: aiOutboxClaimQueue
+        });
+      } catch (error) {
+        console.error(
+          JSON.stringify({
+            error: "ai_outbox_claim_queue_enqueue_failed",
+            errorType: safeErrorType(error),
+            requestId,
+            service: serviceName
+          })
+        );
+
+        return c.json(
+          {
+            error: "ai_outbox_dispatch_queue_unavailable",
+            requestId,
+            success: false
+          },
+          503
+        );
+      }
+    }
+
+    return c.json(
+      {
+        outboxEvents,
+        ...(queuedDispatchMessages !== undefined ? { queuedDispatchMessages } : {}),
+        success: true
+      },
+      202
+    );
   });
 
   app.post(aiOutboxDispatchResultRoutePath, async (c) => {

@@ -33,6 +33,7 @@ const env = {
   ENABLE_WORKER_AI_MEDIA_ASSETS_READ_MODEL: "false",
   ENABLE_WORKER_AI_MODEL_CONFIGS_READ_MODEL: "false",
   ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL: "false",
+  ENABLE_WORKER_AI_OUTBOX_CLAIM_QUEUE_ENQUEUE: "false",
   ENABLE_WORKER_AI_OUTBOX_CLAIM_WRITE_MODEL: "false",
   ENABLE_WORKER_AI_OUTBOX_DISPATCH_QUEUE_CONSUMER: "false",
   ENABLE_WORKER_AI_OUTBOX_DISPATCH_RESULT_WRITE_MODEL: "false",
@@ -1766,6 +1767,25 @@ function aiOutboxDispatchQueueBatch<T = AiOutboxDispatchQueueMessage>(
   return {
     messages,
     queue: "digentra-classroom-ai-outbox-dispatch"
+  };
+}
+
+function aiOutboxDispatchQueueBinding(input: {
+  failSendBatch?: boolean;
+  onSendBatch?(messages: { body: AiOutboxDispatchQueueMessage }[]): void;
+} = {}): NonNullable<ApiWorkerBindings["AI_OUTBOX_DISPATCH_QUEUE"]> {
+  return {
+    send: vi.fn(async () => undefined),
+    sendBatch: vi.fn(async (messages: Iterable<{ body: AiOutboxDispatchQueueMessage }>) => {
+      const batch = [...messages];
+      input.onSendBatch?.(batch);
+
+      if (input.failSendBatch) {
+        throw new Error("simulated Cloudflare Queue sendBatch failure");
+      }
+
+      return undefined;
+    })
   };
 }
 
@@ -5846,6 +5866,178 @@ describe("Cloudflare API Worker", () => {
     expect(fakeClient.calls[5]).toEqual({ text: "COMMIT", values: undefined });
     expect(fakeClient.calls.map((call) => call.text)).not.toContain("ROLLBACK");
     expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("requires the Cloudflare Queue binding before claim mutation when claim enqueue is enabled", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/ai/outbox-events/claim", {
+        body: JSON.stringify({
+          limit: 1,
+          staleProcessingSeconds: 60
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      aiOutboxClaimPreviewEnv({
+        AI_OUTBOX_DISPATCH_QUEUE: undefined,
+        ENABLE_WORKER_AI_OUTBOX_CLAIM_QUEUE_ENQUEUE: "true"
+      }),
+      context()
+    );
+    const body = await response.json() as { error: string; success: boolean };
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "worker_ai_outbox_claim_queue_enqueue_binding_required",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("enqueues claimed AI outbox events into the Cloudflare Queue producer binding", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      aiOutboxClaimRows: [
+        aiOutboxEventRow({
+          attempts: 2,
+          eventType: "ai.generation.queued",
+          id: "outbox_ai_generation_queued_001",
+          lastAttemptedAt: "2026-06-25T09:15:00.000Z",
+          payload: {
+            jobId: "job_ai_generation_001",
+            providerKey: "fal",
+            status: "queued"
+          },
+          status: "processing"
+        })
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const queue = aiOutboxDispatchQueueBinding({
+      onSendBatch: () => {
+        expect(fakeClient.calls.some((call) => call.text === "COMMIT")).toBe(true);
+      }
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/ai/outbox-events/claim", {
+        body: JSON.stringify({
+          limit: 1,
+          staleProcessingSeconds: 60
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      aiOutboxClaimPreviewEnv({
+        AI_OUTBOX_DISPATCH_QUEUE: queue,
+        ENABLE_WORKER_AI_OUTBOX_CLAIM_QUEUE_ENQUEUE: "true"
+      }),
+      context()
+    );
+    const body = await response.json() as {
+      outboxEvents: Record<string, unknown>[];
+      queuedDispatchMessages: number;
+      success: boolean;
+    };
+
+    expect(response.status).toBe(202);
+    expect(body).toEqual({
+      outboxEvents: [
+        expect.objectContaining({
+          attempts: 2,
+          eventType: "ai.generation.queued",
+          id: "outbox_ai_generation_queued_001",
+          lastAttemptedAt: "2026-06-25T09:15:00.000Z",
+          status: "processing",
+          tenantId: "tenant_northview"
+        })
+      ],
+      queuedDispatchMessages: 1,
+      success: true
+    });
+    expect(fakeClient.calls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(queue.sendBatch).toHaveBeenCalledOnce();
+    expect(queue.sendBatch).toHaveBeenCalledWith([
+      {
+        body: {
+          attempt: 2,
+          claimedAt: "2026-06-25T09:15:00.000Z",
+          eventId: "outbox_ai_generation_queued_001",
+          eventType: "ai.generation.queued",
+          tenantId: "tenant_northview"
+        }
+      }
+    ]);
+  });
+
+  it("returns Queue unavailable when enqueue fails after a successful claim commit", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      aiOutboxClaimRows: [
+        aiOutboxEventRow({
+          attempts: 1,
+          eventType: "ai.generation.queued",
+          id: "outbox_ai_generation_queued_001",
+          lastAttemptedAt: "2026-06-25T09:15:00.000Z",
+          status: "processing"
+        })
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const queue = aiOutboxDispatchQueueBinding({ failSendBatch: true });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/ai/outbox-events/claim", {
+        body: JSON.stringify({
+          limit: 1,
+          staleProcessingSeconds: 60
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      aiOutboxClaimPreviewEnv({
+        AI_OUTBOX_DISPATCH_QUEUE: queue,
+        ENABLE_WORKER_AI_OUTBOX_CLAIM_QUEUE_ENQUEUE: "true"
+      }),
+      context()
+    );
+    const body = await response.json() as Record<string, unknown>;
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "ai_outbox_dispatch_queue_unavailable",
+      requestId: expect.any(String),
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(fakeClient.calls.some((call) => call.text === "COMMIT")).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(false);
+    expect(queue.sendBatch).toHaveBeenCalledOnce();
   });
 
   it("rolls back Worker AI outbox claim failures without leaking the Hyperdrive connection string", async () => {

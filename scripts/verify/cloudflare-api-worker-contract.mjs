@@ -169,6 +169,7 @@ function checkWranglerApiConfig(config) {
     "ENABLE_WORKER_AI_MEDIA_ASSETS_READ_MODEL",
     "ENABLE_WORKER_AI_MODEL_CONFIGS_READ_MODEL",
     "ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL",
+    "ENABLE_WORKER_AI_OUTBOX_CLAIM_QUEUE_ENQUEUE",
     "ENABLE_WORKER_AI_OUTBOX_CLAIM_WRITE_MODEL",
     "ENABLE_WORKER_AI_OUTBOX_DISPATCH_QUEUE_CONSUMER",
     "ENABLE_WORKER_AI_OUTBOX_DISPATCH_RESULT_WRITE_MODEL",
@@ -236,6 +237,7 @@ function checkWranglerApiConfig(config) {
     || productionVars.ENABLE_WORKER_AI_MEDIA_ASSETS_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_AI_MODEL_CONFIGS_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL !== "false"
+    || productionVars.ENABLE_WORKER_AI_OUTBOX_CLAIM_QUEUE_ENQUEUE !== "false"
     || productionVars.ENABLE_WORKER_AI_OUTBOX_CLAIM_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_AI_OUTBOX_DISPATCH_QUEUE_CONSUMER !== "false"
     || productionVars.ENABLE_WORKER_AI_OUTBOX_DISPATCH_RESULT_WRITE_MODEL !== "false"
@@ -296,6 +298,8 @@ function checkWranglerApiConfig(config) {
         productionVars.ENABLE_WORKER_AI_MODEL_CONFIGS_READ_MODEL,
       aiOperationsEvidenceReadModelEnabled:
         productionVars.ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL,
+      aiOutboxClaimQueueEnqueueEnabled:
+        productionVars.ENABLE_WORKER_AI_OUTBOX_CLAIM_QUEUE_ENQUEUE,
       aiOutboxClaimWriteModelEnabled:
         productionVars.ENABLE_WORKER_AI_OUTBOX_CLAIM_WRITE_MODEL,
       aiOutboxDispatchQueueConsumerEnabled:
@@ -375,12 +379,17 @@ function checkApiWorkerSource(source) {
     "/api/enterprise/ai/outbox-events/:id/dispatch-result",
     "createApiWorkerEntrypoint",
     "AI_OUTBOX_DISPATCH_QUEUE",
+    "ENABLE_WORKER_AI_OUTBOX_CLAIM_QUEUE_ENQUEUE",
     "ENABLE_WORKER_AI_OUTBOX_DISPATCH_QUEUE_CONSUMER",
     "ENABLE_WORKER_AI_PROVIDER_DISPATCH_EXECUTION",
     "WORKER_AI_OUTBOX_DISPATCH_QUEUE_RETRY_DELAY_SECONDS",
     "ai_outbox_dispatch_queue_consumer_disabled",
     "ai_outbox_dispatch_queue_message_rejected",
     "ai_outbox_dispatch_queue_consumer_failed",
+    "ai_outbox_claim_queue_enqueue_failed",
+    "worker_ai_outbox_claim_queue_enqueue_binding_required",
+    "queuedDispatchMessages",
+    "enqueueAiOutboxDispatchQueueMessages",
     "recordAiOutboxDispatchResultFromQueueInPostgres",
     "aiOutboxDispatchQueueProviderNotConfigured",
     "message.ack",
@@ -544,6 +553,8 @@ function checkApiWorkerQueueBoundary(apiWorkerSource, queueSource, queueTestSour
     "sendBatch(",
     "export type AiOutboxDispatchQueueMessage",
     "export const aiOutboxDispatchQueueName",
+    "aiOutboxDispatchQueueMessageFromEvent",
+    "enqueueAiOutboxDispatchQueueMessages",
     "digentra-classroom-ai-outbox-dispatch",
     "digentra-classroom-ai-outbox-dispatch-dlq",
     "worker_ai_provider_dispatch_executor_not_configured",
@@ -555,7 +566,9 @@ function checkApiWorkerQueueBoundary(apiWorkerSource, queueSource, queueTestSour
     "AI outbox dispatch Queue contract",
     "accepts only the Cloudflare Queue message fields needed by the consumer",
     "rejects secret-shaped fields anywhere in the Queue payload",
-    "rejects future claim timestamps and invalid attempts"
+    "rejects future claim timestamps and invalid attempts",
+    "converts claimed outbox events into minimal Queue messages",
+    "sends claimed outbox events through Cloudflare Queue sendBatch"
   ];
   const forbiddenWorkerFragments = [
     "function aiOutboxDispatchQueueValidationError",
@@ -661,6 +674,10 @@ function checkApiWorkerTests(source) {
     "enterprise_outbox_events",
     "createApiWorkerEntrypoint",
     "digentra-classroom-ai-outbox-dispatch",
+    "requires the Cloudflare Queue binding before claim mutation when claim enqueue is enabled",
+    "enqueues claimed AI outbox events into the Cloudflare Queue producer binding",
+    "returns Queue unavailable when enqueue fails after a successful claim commit",
+    "queuedDispatchMessages",
     "ai_outbox_dispatch_queue_consumer_disabled",
     "worker_ai_provider_dispatch_executor_not_configured",
     "records AI outbox dispatch queue provider gaps as PostgreSQL retry transitions",

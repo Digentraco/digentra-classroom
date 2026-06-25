@@ -14,6 +14,14 @@ export type AiOutboxDispatchQueueMessage = {
   tenantId: string;
 };
 
+export type AiOutboxDispatchQueueEvent = {
+  attempts: number;
+  eventType: string;
+  id: string;
+  lastAttemptedAt?: string;
+  tenantId: string;
+};
+
 export type QueueMessageLike<T> = {
   attempts?: number;
   body: T;
@@ -198,4 +206,32 @@ export function aiOutboxDispatchQueueMessageFromBody(
     eventType,
     tenantId
   };
+}
+
+export function aiOutboxDispatchQueueMessageFromEvent(
+  event: AiOutboxDispatchQueueEvent
+): AiOutboxDispatchQueueMessage {
+  return aiOutboxDispatchQueueMessageFromBody({
+    attempt: event.attempts,
+    ...(event.lastAttemptedAt ? { claimedAt: event.lastAttemptedAt } : {}),
+    eventId: event.id,
+    eventType: event.eventType,
+    tenantId: event.tenantId
+  });
+}
+
+export async function enqueueAiOutboxDispatchQueueMessages(input: {
+  outboxEvents: AiOutboxDispatchQueueEvent[];
+  queue: QueueBindingLike<AiOutboxDispatchQueueMessage>;
+}): Promise<number> {
+  if (!input.outboxEvents.length) {
+    return 0;
+  }
+
+  const messages = input.outboxEvents.map((event) => ({
+    body: aiOutboxDispatchQueueMessageFromEvent(event)
+  }));
+
+  await input.queue.sendBatch(messages);
+  return messages.length;
 }
