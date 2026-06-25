@@ -32,6 +32,30 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-25: Split the Cloudflare API Worker AI outbox dispatch Queue contract
+  out of the monolithic Worker file. Commit `73c8c34` moves the Queue binding
+  shape, dispatch message DTO, queue/dead-letter names, provider-not-configured
+  error authority, and fail-closed message validation into
+  `cloudflare/api-worker/aiOutboxQueue.ts`, adds focused Queue-boundary unit
+  tests for accepted payloads, unknown fields, secret-shaped payloads, future
+  claim timestamps, and invalid attempts, and extends
+  `scripts/verify/cloudflare-api-worker-contract.mjs` to require the adapter
+  module so queue validation cannot silently drift back into
+  `cloudflare/api-worker.ts`. The existing Worker `queue()` consumer behavior is
+  unchanged: it still rejects poison messages before PostgreSQL, writes
+  provider-not-configured gaps as retrying tenant-scoped outbox transitions, and
+  retries Queue messages on PostgreSQL failure. Remote Cloudflare Queue resource
+  creation/deploy remains intentionally unexecuted in this commit because it is
+  a third-party infrastructure mutation requiring explicit approval. Verification
+  before docs logging: `npm exec -- vitest run
+  cloudflare/api-worker/aiOutboxQueue.test.ts --reporter=dot` passed 4/4; full
+  `cloudflare/api-worker.test.ts` passed 195/195; `npm run
+  verify:cloudflare-api-worker` passed 5/5; `npm run typecheck`; `npm run
+  lint`; `npm run deploy:cloudflare-api:dry-run`; `npm run
+  verify:enterprise-continuity-ledger`; scoped `git diff --check`; and
+  `npm audit --audit-level=high` passed with only moderate test-tooling
+  advisory output.
+
 - 2026-06-26: Extended the Cloudflare API Worker strangler migration with the
   AI outbox dispatch Queue consumer skeleton. Commit `103c0b9` changes the
   Worker export to a Cloudflare entrypoint with both `fetch` and `queue`,

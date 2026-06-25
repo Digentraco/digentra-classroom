@@ -190,8 +190,14 @@ internal trust boundary, remains production-disabled by
 secret-shaped messages before PostgreSQL, acks poison messages, retries on
 configuration or PostgreSQL failures, and when provider execution is not yet
 enabled records `worker_ai_provider_dispatch_executor_not_configured` as a
-bounded retrying AI outbox transition instead of fabricating provider success;
-AI media asset reads use tenant-scoped
+bounded retrying AI outbox transition instead of fabricating provider success.
+The queue binding, message DTO, queue names, and fail-closed message validator
+live in `cloudflare/api-worker/aiOutboxQueue.ts` with focused unit tests and a
+`verify:cloudflare-api-worker` boundary check so future producer/consumer work
+does not re-collapse into the monolithic Worker entrypoint. Remote Cloudflare
+Queue resource creation/deploy is an explicit infrastructure action and remains
+separate from the code/config dry-run evidence until approved; AI media asset
+reads use tenant-scoped
 `enterprise_media_assets` rows, validate tenant, storage provider, storage key,
 content type, checksum, status, deletion lifecycle, timestamp, and secret-free
 metadata authority before commit, reject invalid `limit` values before opening
