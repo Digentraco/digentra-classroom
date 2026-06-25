@@ -16,6 +16,7 @@ const env = {
   DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA: "true",
   ENABLE_WORKER_ACCESSIBILITY_READ_MODEL: "false",
   ENABLE_WORKER_ANALYTICS_READ_MODEL: "false",
+  ENABLE_WORKER_AI_BUDGET_READ_MODEL: "false",
   ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL: "false",
   ENABLE_WORKER_CONTINUITY_READ_MODEL: "false",
   ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL: "false",
@@ -144,6 +145,16 @@ function analyticsPreviewEnv(overrides: Partial<ApiWorkerBindings> = {}): ApiWor
   };
 }
 
+function aiBudgetPreviewEnv(overrides: Partial<ApiWorkerBindings> = {}): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_AI_BUDGET_READ_MODEL: "true",
+    ...overrides
+  };
+}
+
 function legalPrivacyPreviewEnv(overrides: Partial<ApiWorkerBindings> = {}): ApiWorkerBindings {
   return {
     ...env,
@@ -233,9 +244,13 @@ function sealedAnalyticsRow(input: {
 
 function fakePostgresClient(input: {
   accessibilityRows?: QueryResultRow[];
+  aiBudgetCostPolicyRows?: QueryResultRow[];
+  aiBudgetUsageRows?: QueryResultRow[];
   analyticsRows?: QueryResultRow[];
   aiOperationsEvidenceRows?: QueryResultRow[];
   continuityRows?: QueryResultRow[];
+  failAiBudgetCostPolicySelect?: boolean;
+  failAiBudgetUsageSelect?: boolean;
   failAiOperationsEvidenceSelect?: boolean;
   failAccessibilitySelect?: boolean;
   failAnalyticsSelect?: boolean;
@@ -280,6 +295,21 @@ function fakePostgresClient(input: {
         recordTypes.includes("ai_provider_failover_evidence")
       ) {
         throw new Error("simulated AI operations evidence read-model failure");
+      }
+
+      if (
+        input.failAiBudgetUsageSelect &&
+        text.includes("FROM enterprise_ai_budget_ledger")
+      ) {
+        throw new Error("simulated AI budget usage failure");
+      }
+
+      if (
+        input.failAiBudgetCostPolicySelect &&
+        text.includes("FROM enterprise_ai_model_configs") &&
+        text.includes("cost_policy")
+      ) {
+        throw new Error("simulated AI budget cost policy failure");
       }
 
       if (
@@ -339,6 +369,21 @@ function fakePostgresClient(input: {
       ) {
         return {
           rows: input.aiOperationsEvidenceRows ?? []
+        };
+      }
+
+      if (text.includes("FROM enterprise_ai_budget_ledger")) {
+        return {
+          rows: input.aiBudgetUsageRows ?? []
+        };
+      }
+
+      if (
+        text.includes("FROM enterprise_ai_model_configs") &&
+        text.includes("cost_policy")
+      ) {
+        return {
+          rows: input.aiBudgetCostPolicyRows ?? []
         };
       }
 
@@ -661,6 +706,24 @@ describe("Cloudflare API Worker", () => {
     expect(response.status).toBe(503);
   });
 
+  it("keeps the AI budget read model disabled in production by default", async () => {
+    const response = await apiWorker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/ai/budget", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      env,
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "worker_ai_budget_read_model_route_disabled",
+      success: false
+    });
+    expect(response.status).toBe(503);
+  });
+
   it("requires a session proof before production service-health reads can hit PostgreSQL", async () => {
     const createPostgresClient = vi.fn(() => fakePostgresClient().client);
     const worker = createApiWorkerApp({ createPostgresClient });
@@ -758,6 +821,27 @@ describe("Cloudflare API Worker", () => {
         }
       }),
       analyticsPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "enterprise_session_required",
+      success: false
+    });
+    expect(response.status).toBe(401);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires a session proof before AI budget reads can hit PostgreSQL", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/ai/budget", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      aiBudgetPreviewEnv(),
       context()
     );
 
@@ -1474,6 +1558,99 @@ describe("Cloudflare API Worker", () => {
     expect(fakeClient.end).toHaveBeenCalledOnce();
   });
 
+  it("reads AI budget through Hyperdrive with tenant RLS context and PostgreSQL session authority", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const sessionProof = createWorkerSessionProof();
+    const now = new Date();
+    const periodStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1))
+      .toISOString()
+      .slice(0, 10);
+    const periodEnd = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1))
+      .toISOString()
+      .slice(0, 10);
+    const fakeClient = fakePostgresClient({
+      aiBudgetCostPolicyRows: [
+        {
+          cost_policy: {
+            monthlyBudgetCents: "2500.0000"
+          }
+        },
+        {
+          cost_policy: {
+            tenantMonthlyBudgetCents: 3000
+          }
+        }
+      ],
+      aiBudgetUsageRows: [
+        {
+          reserved_cents: "300.25",
+          used_cents: "1250.5"
+        }
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const createPostgresClient = vi.fn(() => fakeClient.client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/ai/budget", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      aiBudgetPreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      budget: {
+        budgetAvailableCents: number;
+        budgetLimitCents: number;
+        budgetReservedCents: number;
+        budgetUsedCents: number;
+        periodEnd: string;
+        periodStart: string;
+      };
+      success: boolean;
+    };
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(body).toEqual({
+      budget: {
+        budgetAvailableCents: 1449.25,
+        budgetLimitCents: 3000,
+        budgetReservedCents: 300.25,
+        budgetUsedCents: 1250.5,
+        periodEnd,
+        periodStart
+      },
+      success: true
+    });
+    expect(createPostgresClient).toHaveBeenCalledWith(
+      "postgres://hyperdrive.internal/digentra_classroom"
+    );
+    expect(fakeClient.calls[0]).toEqual({ text: "BEGIN", values: undefined });
+    expect(fakeClient.calls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(fakeClient.calls[2]?.text).toContain("FROM enterprise_sessions");
+    expect(fakeClient.calls[2]?.values).toEqual([expectedTenantUuid, sessionProof.hash]);
+    expect(fakeClient.calls[3]?.text).toContain("record_type = 'role_permission'");
+    expect(fakeClient.calls[3]?.values).toEqual([
+      expectedTenantUuid,
+      ["school_admin"],
+      "security.manage"
+    ]);
+    expect(fakeClient.calls[4]?.text).toContain("FROM enterprise_ai_budget_ledger");
+    expect(fakeClient.calls[4]?.values).toEqual([expectedTenantUuid, periodStart, periodEnd]);
+    expect(fakeClient.calls[5]?.text).toContain("FROM enterprise_ai_model_configs");
+    expect(fakeClient.calls[5]?.text).toContain("cost_policy");
+    expect(fakeClient.calls[5]?.values).toEqual([expectedTenantUuid]);
+    expect(fakeClient.calls[6]).toEqual({ text: "COMMIT", values: undefined });
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
   it("reads legal privacy through Hyperdrive with tenant RLS context and PostgreSQL session authority", async () => {
     const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
     const sessionProof = createWorkerSessionProof();
@@ -2118,6 +2295,83 @@ describe("Cloudflare API Worker", () => {
     expect(response.status).toBe(503);
     expect(body).toEqual({
       error: "analytics_unavailable",
+      requestId: expect.any(String),
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(fakeClient.calls.map((call) => call.text)).toContain("ROLLBACK");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back AI budget reads when approved model cost policy is malformed", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      aiBudgetCostPolicyRows: [
+        {
+          cost_policy: {
+            tenantMonthlyBudgetCents: "not-a-number"
+          }
+        }
+      ],
+      aiBudgetUsageRows: [
+        {
+          reserved_cents: "100",
+          used_cents: "200"
+        }
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/ai/budget", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      aiBudgetPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "ai_budget_unavailable",
+      requestId: expect.any(String),
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(fakeClient.calls.map((call) => call.text)).toContain("ROLLBACK");
+    expect(fakeClient.calls.map((call) => call.text)).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back AI budget SQL failures without leaking the Hyperdrive connection string", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failAiBudgetUsageSelect: true,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/ai/budget", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      aiBudgetPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "ai_budget_unavailable",
       requestId: expect.any(String),
       success: false
     });

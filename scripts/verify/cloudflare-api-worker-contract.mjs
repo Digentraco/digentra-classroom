@@ -143,6 +143,7 @@ function checkWranglerApiConfig(config) {
     "DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA",
     "ENABLE_WORKER_ACCESSIBILITY_READ_MODEL",
     "ENABLE_WORKER_ANALYTICS_READ_MODEL",
+    "ENABLE_WORKER_AI_BUDGET_READ_MODEL",
     "ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL",
     "ENABLE_WORKER_CONTINUITY_READ_MODEL",
     "ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL",
@@ -170,6 +171,7 @@ function checkWranglerApiConfig(config) {
     || productionVars.DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA !== "true"
     || productionVars.ENABLE_WORKER_ACCESSIBILITY_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_ANALYTICS_READ_MODEL !== "false"
+    || productionVars.ENABLE_WORKER_AI_BUDGET_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_CONTINUITY_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL !== "false"
@@ -190,6 +192,7 @@ function checkWranglerApiConfig(config) {
       productionOriginsOk: hasOnlyHttpsOrigins(productionVars.ALLOWED_ORIGINS),
       accessibilityReadModelEnabled: productionVars.ENABLE_WORKER_ACCESSIBILITY_READ_MODEL,
       analyticsReadModelEnabled: productionVars.ENABLE_WORKER_ANALYTICS_READ_MODEL,
+      aiBudgetReadModelEnabled: productionVars.ENABLE_WORKER_AI_BUDGET_READ_MODEL,
       aiOperationsEvidenceReadModelEnabled:
         productionVars.ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL,
       continuityReadModelEnabled: productionVars.ENABLE_WORKER_CONTINUITY_READ_MODEL,
@@ -224,6 +227,7 @@ function checkApiWorkerSource(source) {
     "waitUntil",
     "/api/enterprise/health",
     "/api/enterprise/analytics",
+    "/api/enterprise/ai/budget",
     "/api/enterprise/ai/operations-evidence",
     "/api/enterprise/lms-sync-queue",
     "/api/enterprise/service-health",
@@ -244,6 +248,8 @@ function checkApiWorkerSource(source) {
     "SELECT set_config('app.tenant_id', $1, true)",
     "payload_sha256",
     "canonical-json-sha256-v1",
+    "enterprise_ai_budget_ledger",
+    "enterprise_ai_model_configs",
     "record_type = 'analytics_snapshot'",
     "ai_provider_failover_evidence",
     "record_type = 'lms_sync_run'",
@@ -255,6 +261,7 @@ function checkApiWorkerSource(source) {
     "continuity_backup",
     "restore_drill",
     "worker_analytics_read_model_route_disabled",
+    "worker_ai_budget_read_model_route_disabled",
     "worker_continuity_read_model_route_disabled",
     "worker_support_sla_read_model_route_disabled",
     "worker_accessibility_read_model_route_disabled",
@@ -291,6 +298,7 @@ function checkApiWorkerTests(source) {
     "tenant_data_hyperdrive_cache_must_be_disabled",
     "worker_read_model_route_disabled",
     "worker_analytics_read_model_route_disabled",
+    "worker_ai_budget_read_model_route_disabled",
     "worker_continuity_read_model_route_disabled",
     "worker_support_sla_read_model_route_disabled",
     "worker_accessibility_read_model_route_disabled",
@@ -308,6 +316,8 @@ function checkApiWorkerTests(source) {
     "SELECT set_config('app.tenant_id', $1, true)",
     "payload_sha256",
     "canonical-json-sha256-v1",
+    "enterprise_ai_budget_ledger",
+    "enterprise_ai_model_configs",
     "record_type = 'analytics_snapshot'",
     "ai_provider_failover_evidence",
     "record_type = 'lms_sync_run'",

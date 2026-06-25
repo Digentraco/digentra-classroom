@@ -20,6 +20,7 @@ type ApiWorkerBindings = {
   DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA?: string;
   ENABLE_WORKER_ACCESSIBILITY_READ_MODEL?: string;
   ENABLE_WORKER_ANALYTICS_READ_MODEL?: string;
+  ENABLE_WORKER_AI_BUDGET_READ_MODEL?: string;
   ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL?: string;
   ENABLE_WORKER_CONTINUITY_READ_MODEL?: string;
   ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL?: string;
@@ -47,6 +48,7 @@ type ApiWorkerConfig = {
   releaseChannel: string;
   accessibilityReadModelEnabled: boolean;
   analyticsReadModelEnabled: boolean;
+  aiBudgetReadModelEnabled: boolean;
   aiOperationsEvidenceReadModelEnabled: boolean;
   continuityReadModelEnabled: boolean;
   legalPrivacyReadModelEnabled: boolean;
@@ -138,6 +140,15 @@ type UsageAnalytics = {
   byResourceType: AnalyticsResourceMixItem[];
   pdfExportsThisMonth: number;
   resourcesGeneratedThisMonth: number;
+};
+
+type EnterpriseAiBudgetSummary = {
+  budgetAvailableCents?: number;
+  budgetLimitCents?: number;
+  budgetReservedCents: number;
+  budgetUsedCents: number;
+  periodEnd: string;
+  periodStart: string;
 };
 
 type ServiceHealthRow = QueryResultRow & {
@@ -600,6 +611,25 @@ WHERE tenant_id = $1
 ORDER BY updated_at DESC, external_key ASC
 LIMIT 1
 `;
+const aiBudgetUsageSql = `
+SELECT
+  COALESCE(SUM(amount_cents) FILTER (WHERE status = 'committed'), 0) AS used_cents,
+  COALESCE(SUM(amount_cents) FILTER (WHERE status = 'reserved'), 0) AS reserved_cents
+FROM enterprise_ai_budget_ledger
+WHERE tenant_id = $1
+  AND period_start = $2::date
+  AND period_end = $3::date
+`;
+const aiBudgetLimitSql = `
+SELECT cost_policy
+FROM enterprise_ai_model_configs
+WHERE (tenant_id = $1 OR tenant_id IS NULL)
+  AND status = 'approved'
+  AND (
+    cost_policy ? 'monthlyBudgetCents'
+    OR cost_policy ? 'tenantMonthlyBudgetCents'
+  )
+`;
 const aiOperationsEvidenceReadModelSql = `
 SELECT external_key, record_type, payload, payload_sha256, payload_integrity_version
 FROM enterprise_operational_records
@@ -737,6 +767,7 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
     releaseChannel: headerValue(env.API_WORKER_RELEASE_CHANNEL, "local"),
     accessibilityReadModelEnabled: boolEnabled(env.ENABLE_WORKER_ACCESSIBILITY_READ_MODEL, false),
     analyticsReadModelEnabled: boolEnabled(env.ENABLE_WORKER_ANALYTICS_READ_MODEL, false),
+    aiBudgetReadModelEnabled: boolEnabled(env.ENABLE_WORKER_AI_BUDGET_READ_MODEL, false),
     aiOperationsEvidenceReadModelEnabled: boolEnabled(
       env.ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL,
       false
@@ -2140,6 +2171,95 @@ async function analyticsFromRow(row: AnalyticsRow): Promise<UsageAnalytics> {
   };
 }
 
+function currentAiBudgetPeriod(now = new Date()): { end: string; start: string } {
+  const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+  const end = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
+
+  return {
+    end: end.toISOString().slice(0, 10),
+    start: start.toISOString().slice(0, 10)
+  };
+}
+
+function decimalCents(value: unknown): number | undefined {
+  if (value === null || value === undefined) {
+    return undefined;
+  }
+
+  if (typeof value === "number") {
+    return Number.isFinite(value) ? value : undefined;
+  }
+
+  if (typeof value === "string" && value.trim()) {
+    const parsed = Number(value);
+
+    return Number.isFinite(parsed) ? parsed : undefined;
+  }
+
+  return undefined;
+}
+
+const aiCostPolicyDecimalStoragePattern = /^[0-9]+([.][0-9]{1,4})?$/;
+const aiCostPolicyMaxCents = 99_999_999.9999;
+
+function aiBudgetPolicyNumber(policy: Record<string, unknown>, key: string): number | undefined {
+  if (!Object.prototype.hasOwnProperty.call(policy, key)) {
+    return undefined;
+  }
+
+  const rawValue = policy[key];
+  const value = decimalCents(rawValue);
+
+  if (
+    value === undefined ||
+    value < 0 ||
+    value > aiCostPolicyMaxCents ||
+    (typeof rawValue === "string" && !aiCostPolicyDecimalStoragePattern.test(rawValue))
+  ) {
+    throw new Error("invalid_ai_budget_cost_policy");
+  }
+
+  return value;
+}
+
+function aiBudgetLimitFromRows(rows: QueryResultRow[]): number | undefined {
+  const limits = rows
+    .flatMap((row) => {
+      const policy = isRecord(row.cost_policy) ? row.cost_policy : {};
+
+      return [
+        aiBudgetPolicyNumber(policy, "monthlyBudgetCents"),
+        aiBudgetPolicyNumber(policy, "tenantMonthlyBudgetCents")
+      ];
+    })
+    .filter((value): value is number => value !== undefined);
+
+  return limits.length ? Math.max(...limits) : undefined;
+}
+
+function buildAiBudgetSummary(input: {
+  costPolicyRows: QueryResultRow[];
+  period: { end: string; start: string };
+  usageRows: QueryResultRow[];
+}): EnterpriseAiBudgetSummary {
+  const usageRow = input.usageRows[0] ?? {};
+  const budgetUsedCents = decimalCents(usageRow.used_cents) ?? 0;
+  const budgetReservedCents = decimalCents(usageRow.reserved_cents) ?? 0;
+  const budgetLimitCents = aiBudgetLimitFromRows(input.costPolicyRows);
+  const budgetAvailableCents = budgetLimitCents === undefined
+    ? undefined
+    : Math.max(budgetLimitCents - budgetUsedCents - budgetReservedCents, 0);
+
+  return {
+    budgetAvailableCents,
+    budgetLimitCents,
+    budgetReservedCents,
+    budgetUsedCents,
+    periodEnd: input.period.end,
+    periodStart: input.period.start
+  };
+}
+
 function aiOperationsEvidenceLimit(limit: number | undefined): number {
   return Number.isFinite(limit)
     ? Math.min(Math.max(Math.trunc(limit as number), 1), 100)
@@ -3039,6 +3159,93 @@ async function readAnalyticsFromPostgres(input: {
   }
 }
 
+async function readAiBudgetFromPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  request: Request;
+  tenantExternalKey: string;
+}) {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  const period = currentAiBudgetPeriod();
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "security.manage",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const usageResult = await client.query(aiBudgetUsageSql, [
+      tenantUuid,
+      period.start,
+      period.end
+    ]);
+    const costPolicyResult = await client.query(aiBudgetLimitSql, [tenantUuid]);
+    const budget = buildAiBudgetSummary({
+      costPolicyRows: costPolicyResult.rows,
+      period,
+      usageRows: usageResult.rows
+    });
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return budget;
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "ai_budget_read_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "ai_budget_read_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
 function validatedTenantExternalKey(request: Request): string | undefined {
   const tenantExternalKey = request.headers.get("X-Digentra-Tenant-Id")?.trim();
 
@@ -3383,6 +3590,96 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "analytics_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.get("/api/enterprise/ai/budget", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.aiBudgetReadModelEnabled) {
+      return c.json(
+        {
+          error: "worker_ai_budget_read_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const budget = await readAiBudgetFromPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        request: c.req.raw,
+        tenantExternalKey
+      });
+
+      return c.json({
+        budget,
+        success: true
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "ai_budget_read_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "ai_budget_unavailable",
           requestId,
           success: false
         },
