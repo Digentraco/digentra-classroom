@@ -23,6 +23,7 @@ const env = {
   ENABLE_WORKER_AI_SAFETY_EVALUATIONS_READ_MODEL: "false",
   ENABLE_WORKER_CONTINUITY_READ_MODEL: "false",
   ENABLE_WORKER_INCIDENT_QUEUE_READ_MODEL: "false",
+  ENABLE_WORKER_LAUNCH_WORK_ORDER_QUEUE_READ_MODEL: "false",
   ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL: "false",
   ENABLE_WORKER_LMS_SYNC_QUEUE_READ_MODEL: "false",
   ENABLE_WORKER_REVIEW_TASK_QUEUE_READ_MODEL: "false",
@@ -83,6 +84,8 @@ function createWorkerSessionProof(
 }
 
 function sessionAuthorityRow(input: {
+  organizationUnitId?: string;
+  organizationUnitName?: string;
   proof: WorkerSessionProofFixture;
   roles?: string[];
   status?: string;
@@ -95,6 +98,8 @@ function sessionAuthorityRow(input: {
     roles: input.roles ?? ["school_admin"],
     status: input.status ?? "active",
     token_hash: input.proof.hash,
+    user_organization_unit_external_key: input.organizationUnitId ?? null,
+    user_organization_unit_name: input.organizationUnitName ?? null,
     user_external_key: input.proof.payload.userId,
     user_status: input.userStatus ?? "active"
   };
@@ -212,6 +217,18 @@ function incidentQueuePreviewEnv(overrides: Partial<ApiWorkerBindings> = {}): Ap
   };
 }
 
+function launchWorkOrderQueuePreviewEnv(
+  overrides: Partial<ApiWorkerBindings> = {}
+): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_LAUNCH_WORK_ORDER_QUEUE_READ_MODEL: "true",
+    ...overrides
+  };
+}
+
 function reviewTaskQueuePreviewEnv(overrides: Partial<ApiWorkerBindings> = {}): ApiWorkerBindings {
   return {
     ...env,
@@ -321,6 +338,9 @@ function fakePostgresClient(input: {
   failAnalyticsSelect?: boolean;
   failContinuitySelect?: boolean;
   failIncidentQueueSelect?: boolean;
+  failLaunchOperationsPolicySelect?: boolean;
+  failLaunchWorkOrderOrganizationUnitsSelect?: boolean;
+  failLaunchWorkOrderQueueSelect?: boolean;
   failLegalPrivacySelect?: boolean;
   failLmsSyncQueueSelect?: boolean;
   failReviewTaskQueueSelect?: boolean;
@@ -328,6 +348,9 @@ function fakePostgresClient(input: {
   failSupportSlaSelect?: boolean;
   legalPrivacyRows?: QueryResultRow[];
   incidentRows?: QueryResultRow[];
+  launchOperationsPolicyRows?: QueryResultRow[];
+  launchWorkOrderOrganizationUnitRows?: QueryResultRow[];
+  launchWorkOrderRows?: QueryResultRow[];
   lmsSyncRows?: QueryResultRow[];
   permissionAllowed?: boolean;
   reviewTaskRows?: QueryResultRow[];
@@ -448,6 +471,28 @@ function fakePostgresClient(input: {
       }
 
       if (
+        input.failLaunchWorkOrderOrganizationUnitsSelect &&
+        text.includes("FROM enterprise_organization_units unit")
+      ) {
+        throw new Error("simulated launch work-order organization-unit read-model failure");
+      }
+
+      if (
+        input.failLaunchOperationsPolicySelect &&
+        text.includes("FROM enterprise_tenants") &&
+        text.includes("settings")
+      ) {
+        throw new Error("simulated launch operations policy read-model failure");
+      }
+
+      if (
+        input.failLaunchWorkOrderQueueSelect &&
+        text.includes("record_type = 'launch_work_order'")
+      ) {
+        throw new Error("simulated launch work-order queue read-model failure");
+      }
+
+      if (
         input.failReviewTaskQueueSelect &&
         text.includes("record_type = 'review_task'")
       ) {
@@ -560,6 +605,24 @@ function fakePostgresClient(input: {
       if (text.includes("record_type = 'enterprise_incident'")) {
         return {
           rows: input.incidentRows ?? []
+        };
+      }
+
+      if (text.includes("FROM enterprise_organization_units unit")) {
+        return {
+          rows: input.launchWorkOrderOrganizationUnitRows ?? []
+        };
+      }
+
+      if (text.includes("FROM enterprise_tenants") && text.includes("settings")) {
+        return {
+          rows: input.launchOperationsPolicyRows ?? []
+        };
+      }
+
+      if (text.includes("record_type = 'launch_work_order'")) {
+        return {
+          rows: input.launchWorkOrderRows ?? []
         };
       }
 
@@ -708,6 +771,29 @@ describe("Cloudflare API Worker", () => {
     expect(response.status).toBe(503);
   });
 
+  it("rejects launch work-order tenant reads when Hyperdrive tenant-data cache is enabled", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/launch-work-orders", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      launchWorkOrderQueuePreviewEnv({
+        DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA: "false"
+      }),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "tenant_data_hyperdrive_cache_must_be_disabled",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
   it("keeps the service-health read model disabled in production by default", async () => {
     const response = await apiWorker.fetch(
       new Request("https://api.digentra.example/api/enterprise/service-health", {
@@ -847,6 +933,24 @@ describe("Cloudflare API Worker", () => {
 
     await expect(response.json()).resolves.toEqual({
       error: "worker_incident_queue_read_model_route_disabled",
+      success: false
+    });
+    expect(response.status).toBe(503);
+  });
+
+  it("keeps the launch work-order queue read model disabled in production by default", async () => {
+    const response = await apiWorker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/launch-work-orders", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      env,
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "worker_launch_work_order_queue_read_model_route_disabled",
       success: false
     });
     expect(response.status).toBe(503);
@@ -1204,6 +1308,27 @@ describe("Cloudflare API Worker", () => {
         }
       }),
       incidentQueuePreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "enterprise_session_required",
+      success: false
+    });
+    expect(response.status).toBe(401);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires a session proof before launch work-order queue reads can hit PostgreSQL", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/launch-work-orders", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      launchWorkOrderQueuePreviewEnv(),
       context()
     );
 
@@ -2851,6 +2976,286 @@ describe("Cloudflare API Worker", () => {
     expect(fakeClient.end).toHaveBeenCalledOnce();
   });
 
+  it("reads launch work-order queue through Hyperdrive with org-scope visibility", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const sessionProof = createWorkerSessionProof();
+    const now = Date.now();
+    const isoFromNow = (hours: number) =>
+      new Date(now + hours * 60 * 60 * 1000).toISOString();
+    const basePayload = {
+      category: "unit_activation",
+      createdAt: isoFromNow(-4),
+      description: "Coordinate district launch readiness.",
+      priority: "normal",
+      status: "open",
+      tenantId: "tenant_northview",
+      title: "Launch work order"
+    };
+    const fakeClient = fakePostgresClient({
+      launchOperationsPolicyRows: [
+        {
+          settings: {
+            launchOperationsPolicy: {
+              dueSoonHours: 24,
+              escalateOverdueHours: 48
+            }
+          }
+        }
+      ],
+      launchWorkOrderOrganizationUnitRows: [
+        {
+          external_key: "district_northview",
+          name: "Northview District",
+          parent_external_key: null,
+          status: "active",
+          type: "district"
+        },
+        {
+          external_key: "school_a",
+          name: "Northview Elementary",
+          parent_external_key: "district_northview",
+          status: "active",
+          type: "school"
+        },
+        {
+          external_key: "school_archived",
+          name: "Archived Campus",
+          parent_external_key: "district_northview",
+          status: "archived",
+          type: "school"
+        },
+        {
+          external_key: "school_other",
+          name: "Other Campus",
+          parent_external_key: null,
+          status: "active",
+          type: "school"
+        }
+      ],
+      launchWorkOrderRows: [
+        {
+          external_key: "wo_blocked_breached",
+          organization_unit_external_key: "district_northview",
+          organization_unit_name: "Northview District",
+          payload: {
+            ...basePayload,
+            category: "policy_remediation",
+            dueAt: isoFromNow(-72),
+            escalationLevel: 3,
+            id: "wo_blocked_breached",
+            organizationUnitId: "district_northview",
+            organizationUnitName: "Northview District",
+            priority: "high",
+            status: "blocked",
+            title: "Resolve launch blocker"
+          },
+          status: "blocked",
+          title: "Resolve launch blocker",
+          updated_at: new Date(isoFromNow(-2))
+        },
+        {
+          external_key: "wo_open_due_soon",
+          organization_unit_external_key: "school_a",
+          organization_unit_name: "Northview Elementary",
+          payload: {
+            ...basePayload,
+            dueAt: isoFromNow(2),
+            id: "wo_open_due_soon",
+            organizationUnitId: "school_a",
+            organizationUnitName: "Northview Elementary",
+            ownerName: "Northview Admin",
+            ownerUserId: "user_admin",
+            priority: "urgent",
+            title: "Activate school launch"
+          },
+          status: "open",
+          title: "Activate school launch",
+          updated_at: new Date(isoFromNow(-1))
+        },
+        {
+          external_key: "wo_assigned_outside_scope",
+          organization_unit_external_key: "school_other",
+          organization_unit_name: "Other Campus",
+          payload: {
+            ...basePayload,
+            category: "capacity_plan",
+            dueAt: isoFromNow(48),
+            id: "wo_assigned_outside_scope",
+            organizationUnitId: "school_other",
+            organizationUnitName: "Other Campus",
+            ownerName: "Northview Admin",
+            ownerUserId: "user_admin",
+            priority: "high",
+            status: "in_progress",
+            title: "Review outside scope capacity"
+          },
+          status: "in_progress",
+          title: "Review outside scope capacity",
+          updated_at: new Date(isoFromNow(-1))
+        },
+        {
+          external_key: "wo_completed",
+          organization_unit_external_key: "district_northview",
+          organization_unit_name: "Northview District",
+          payload: {
+            ...basePayload,
+            completedAt: isoFromNow(-1),
+            dueAt: isoFromNow(-24),
+            id: "wo_completed",
+            organizationUnitId: "district_northview",
+            organizationUnitName: "Northview District",
+            status: "completed",
+            title: "Complete launch evidence handoff"
+          },
+          status: "completed",
+          title: "Complete launch evidence handoff",
+          updated_at: new Date(isoFromNow(-1))
+        },
+        {
+          external_key: "wo_hidden_archived_child",
+          organization_unit_external_key: "school_archived",
+          organization_unit_name: "Archived Campus",
+          payload: {
+            ...basePayload,
+            dueAt: isoFromNow(2),
+            id: "wo_hidden_archived_child",
+            organizationUnitId: "school_archived",
+            organizationUnitName: "Archived Campus",
+            ownerUserId: "user_other",
+            title: "Archived campus launch"
+          },
+          status: "open",
+          title: "Archived campus launch",
+          updated_at: new Date(isoFromNow(-1))
+        },
+        {
+          external_key: "wo_hidden_other_school",
+          organization_unit_external_key: "school_other",
+          organization_unit_name: "Other Campus",
+          payload: {
+            ...basePayload,
+            dueAt: isoFromNow(2),
+            id: "wo_hidden_other_school",
+            organizationUnitId: "school_other",
+            organizationUnitName: "Other Campus",
+            ownerUserId: "user_other",
+            title: "Other campus launch"
+          },
+          status: "open",
+          title: "Other campus launch",
+          updated_at: new Date(isoFromNow(-1))
+        }
+      ],
+      sessionRows: [
+        sessionAuthorityRow({
+          organizationUnitId: "district_northview",
+          organizationUnitName: "Northview District",
+          proof: sessionProof,
+          roles: ["school_admin"]
+        })
+      ]
+    });
+    const createPostgresClient = vi.fn(() => fakeClient.client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/launch-work-orders", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      launchWorkOrderQueuePreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      queue: {
+        assignedToMe: number;
+        blocked: number;
+        breached: number;
+        canManageAll: boolean;
+        completed: number;
+        dueSoon: number;
+        inProgress: number;
+        maxEscalationLevel: number;
+        open: number;
+        overdue: number;
+        slaReviewRecommended: boolean;
+        tenantId: string;
+        total: number;
+        unassigned: number;
+        urgent: number;
+        visibleOrganizationUnitId?: string;
+        visibleOrganizationUnitName?: string;
+        visibleScope: string;
+        workOrders: { id: string; slaStatus?: string; tenantId: string }[];
+      };
+      success: boolean;
+    };
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(body.success).toBe(true);
+    expect(body.queue).toMatchObject({
+      assignedToMe: 2,
+      blocked: 1,
+      breached: 1,
+      canManageAll: false,
+      completed: 1,
+      dueSoon: 1,
+      inProgress: 1,
+      maxEscalationLevel: 3,
+      open: 1,
+      overdue: 1,
+      slaReviewRecommended: true,
+      tenantId: "tenant_northview",
+      total: 4,
+      unassigned: 1,
+      urgent: 1,
+      visibleOrganizationUnitId: "district_northview",
+      visibleOrganizationUnitName: "Northview District",
+      visibleScope: "organization_unit"
+    });
+    expect(body.queue.workOrders.map((workOrder) => workOrder.id)).toEqual([
+      "wo_blocked_breached",
+      "wo_open_due_soon",
+      "wo_assigned_outside_scope",
+      "wo_completed"
+    ]);
+    expect(body.queue.workOrders.every((workOrder) => workOrder.tenantId === "tenant_northview"))
+      .toBe(true);
+    expect(body.queue.workOrders.map((workOrder) => workOrder.slaStatus)).toEqual([
+      "breached",
+      "due_soon",
+      "on_track",
+      "on_track"
+    ]);
+    expect(createPostgresClient).toHaveBeenCalledWith(
+      "postgres://hyperdrive.internal/digentra_classroom"
+    );
+    expect(fakeClient.calls[0]).toEqual({ text: "BEGIN", values: undefined });
+    expect(fakeClient.calls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(fakeClient.calls[2]?.text).toContain("FROM enterprise_sessions");
+    expect(fakeClient.calls[2]?.text).toContain("user_organization_unit_external_key");
+    expect(fakeClient.calls[2]?.values).toEqual([expectedTenantUuid, sessionProof.hash]);
+    expect(fakeClient.calls[3]?.text).toContain("record_type = 'role_permission'");
+    expect(fakeClient.calls[3]?.values).toEqual([
+      expectedTenantUuid,
+      ["school_admin"],
+      "implementation.manage"
+    ]);
+    expect(fakeClient.calls[4]?.text).toContain("FROM enterprise_organization_units unit");
+    expect(fakeClient.calls[4]?.values).toEqual([expectedTenantUuid]);
+    expect(fakeClient.calls[5]?.text).toContain("FROM enterprise_tenants");
+    expect(fakeClient.calls[5]?.values).toEqual([expectedTenantUuid]);
+    expect(fakeClient.calls[6]?.text).toContain("record_type = 'launch_work_order'");
+    expect(fakeClient.calls[6]?.values).toEqual([expectedTenantUuid]);
+    expect(fakeClient.calls[7]).toEqual({ text: "COMMIT", values: undefined });
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
   it("reads incident queue through Hyperdrive with tenant RLS context and implementation permission", async () => {
     const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
     const sessionProof = createWorkerSessionProof();
@@ -4034,6 +4439,143 @@ describe("Cloudflare API Worker", () => {
     expect(response.status).toBe(503);
     expect(body).toEqual({
       error: "incident_queue_unavailable",
+      requestId: expect.any(String),
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(fakeClient.calls.map((call) => call.text)).toContain("ROLLBACK");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back launch work-order reads when PostgreSQL payload tenant is malformed", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      launchOperationsPolicyRows: [
+        {
+          settings: {
+            launchOperationsPolicy: {
+              dueSoonHours: 24,
+              escalateOverdueHours: 48
+            }
+          }
+        }
+      ],
+      launchWorkOrderOrganizationUnitRows: [
+        {
+          external_key: "district_northview",
+          name: "Northview District",
+          parent_external_key: null,
+          status: "active",
+          type: "district"
+        }
+      ],
+      launchWorkOrderRows: [
+        {
+          external_key: "wo_malformed",
+          organization_unit_external_key: "district_northview",
+          organization_unit_name: "Northview District",
+          payload: {
+            category: "unit_activation",
+            createdAt: "2026-06-25T08:00:00.000Z",
+            description: "Malformed work order should not cross the Worker boundary.",
+            dueAt: "2036-06-25T10:00:00.000Z",
+            id: "wo_malformed",
+            organizationUnitId: "district_northview",
+            organizationUnitName: "Northview District",
+            priority: "urgent",
+            status: "open",
+            tenantId: "tenant_other",
+            title: "Malformed launch work order"
+          },
+          status: "open",
+          title: "Malformed launch work order",
+          updated_at: new Date("2026-06-25T08:00:00.000Z")
+        }
+      ],
+      sessionRows: [
+        sessionAuthorityRow({
+          organizationUnitId: "district_northview",
+          organizationUnitName: "Northview District",
+          proof: sessionProof
+        })
+      ]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/launch-work-orders", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      launchWorkOrderQueuePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "launch_work_order_queue_unavailable",
+      requestId: expect.any(String),
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(fakeClient.calls.map((call) => call.text)).toContain("ROLLBACK");
+    expect(fakeClient.calls.map((call) => call.text)).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back launch work-order SQL failures without leaking the Hyperdrive connection string", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failLaunchWorkOrderQueueSelect: true,
+      launchOperationsPolicyRows: [
+        {
+          settings: {
+            launchOperationsPolicy: {
+              dueSoonHours: 24,
+              escalateOverdueHours: 48
+            }
+          }
+        }
+      ],
+      launchWorkOrderOrganizationUnitRows: [
+        {
+          external_key: "district_northview",
+          name: "Northview District",
+          parent_external_key: null,
+          status: "active",
+          type: "district"
+        }
+      ],
+      sessionRows: [
+        sessionAuthorityRow({
+          organizationUnitId: "district_northview",
+          organizationUnitName: "Northview District",
+          proof: sessionProof
+        })
+      ]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/launch-work-orders", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      launchWorkOrderQueuePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "launch_work_order_queue_unavailable",
       requestId: expect.any(String),
       success: false
     });

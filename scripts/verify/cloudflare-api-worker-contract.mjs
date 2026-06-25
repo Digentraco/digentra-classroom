@@ -150,6 +150,7 @@ function checkWranglerApiConfig(config) {
     "ENABLE_WORKER_AI_SAFETY_EVALUATIONS_READ_MODEL",
     "ENABLE_WORKER_CONTINUITY_READ_MODEL",
     "ENABLE_WORKER_INCIDENT_QUEUE_READ_MODEL",
+    "ENABLE_WORKER_LAUNCH_WORK_ORDER_QUEUE_READ_MODEL",
     "ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL",
     "ENABLE_WORKER_LMS_SYNC_QUEUE_READ_MODEL",
     "ENABLE_WORKER_REVIEW_TASK_QUEUE_READ_MODEL",
@@ -183,6 +184,7 @@ function checkWranglerApiConfig(config) {
     || productionVars.ENABLE_WORKER_AI_SAFETY_EVALUATIONS_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_CONTINUITY_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_INCIDENT_QUEUE_READ_MODEL !== "false"
+    || productionVars.ENABLE_WORKER_LAUNCH_WORK_ORDER_QUEUE_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_LMS_SYNC_QUEUE_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_REVIEW_TASK_QUEUE_READ_MODEL !== "false"
@@ -213,6 +215,8 @@ function checkWranglerApiConfig(config) {
         productionVars.ENABLE_WORKER_AI_SAFETY_EVALUATIONS_READ_MODEL,
       continuityReadModelEnabled: productionVars.ENABLE_WORKER_CONTINUITY_READ_MODEL,
       incidentQueueReadModelEnabled: productionVars.ENABLE_WORKER_INCIDENT_QUEUE_READ_MODEL,
+      launchWorkOrderQueueReadModelEnabled:
+        productionVars.ENABLE_WORKER_LAUNCH_WORK_ORDER_QUEUE_READ_MODEL,
       legalPrivacyReadModelEnabled: productionVars.ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL,
       lmsSyncQueueReadModelEnabled: productionVars.ENABLE_WORKER_LMS_SYNC_QUEUE_READ_MODEL,
       reviewTaskQueueReadModelEnabled:
@@ -252,6 +256,7 @@ function checkApiWorkerSource(source) {
     "/api/enterprise/ai/provider-observability",
     "/api/enterprise/ai-safety/evaluations",
     "/api/enterprise/incidents",
+    "/api/enterprise/launch-work-orders",
     "/api/enterprise/lms-sync-queue",
     "/api/enterprise/review-tasks",
     "/api/enterprise/service-health",
@@ -283,7 +288,11 @@ function checkApiWorkerSource(source) {
     "metadata ? 'aiSafetyEvaluationId'",
     "record_type = 'analytics_snapshot'",
     "record_type = 'enterprise_incident'",
+    "record_type = 'launch_work_order'",
     "record_type = 'review_task'",
+    "FROM enterprise_organization_units unit",
+    "settings.launchOperationsPolicy",
+    "user_organization_unit_external_key",
     "ai_provider_failover_evidence",
     "record_type = 'lms_sync_run'",
     "record_type = 'service_health_check'",
@@ -300,6 +309,7 @@ function checkApiWorkerSource(source) {
     "worker_ai_safety_evaluations_read_model_route_disabled",
     "worker_continuity_read_model_route_disabled",
     "worker_incident_queue_read_model_route_disabled",
+    "worker_launch_work_order_queue_read_model_route_disabled",
     "worker_support_sla_read_model_route_disabled",
     "worker_accessibility_read_model_route_disabled",
     "worker_ai_operations_evidence_read_model_route_disabled",
@@ -342,6 +352,7 @@ function checkApiWorkerTests(source) {
     "worker_ai_safety_evaluations_read_model_route_disabled",
     "worker_continuity_read_model_route_disabled",
     "worker_incident_queue_read_model_route_disabled",
+    "worker_launch_work_order_queue_read_model_route_disabled",
     "worker_support_sla_read_model_route_disabled",
     "worker_accessibility_read_model_route_disabled",
     "worker_ai_operations_evidence_read_model_route_disabled",
@@ -370,7 +381,10 @@ function checkApiWorkerTests(source) {
     "metadata ? 'aiSafetyEvaluationId'",
     "record_type = 'analytics_snapshot'",
     "record_type = 'enterprise_incident'",
+    "record_type = 'launch_work_order'",
     "record_type = 'review_task'",
+    "FROM enterprise_organization_units unit",
+    "launchOperationsPolicy",
     "ai_provider_failover_evidence",
     "record_type = 'lms_sync_run'",
     "record_type = 'service_health_check'",

@@ -27,6 +27,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_AI_SAFETY_EVALUATIONS_READ_MODEL?: string;
   ENABLE_WORKER_CONTINUITY_READ_MODEL?: string;
   ENABLE_WORKER_INCIDENT_QUEUE_READ_MODEL?: string;
+  ENABLE_WORKER_LAUNCH_WORK_ORDER_QUEUE_READ_MODEL?: string;
   ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL?: string;
   ENABLE_WORKER_LMS_SYNC_QUEUE_READ_MODEL?: string;
   ENABLE_WORKER_REVIEW_TASK_QUEUE_READ_MODEL?: string;
@@ -60,6 +61,7 @@ type ApiWorkerConfig = {
   aiSafetyEvaluationsReadModelEnabled: boolean;
   continuityReadModelEnabled: boolean;
   incidentQueueReadModelEnabled: boolean;
+  launchWorkOrderQueueReadModelEnabled: boolean;
   legalPrivacyReadModelEnabled: boolean;
   lmsSyncQueueReadModelEnabled: boolean;
   reviewTaskQueueReadModelEnabled: boolean;
@@ -139,6 +141,24 @@ type ReviewTaskType =
   | "resource_approval"
   | "template_version_approval"
   | "session_policy_exception_approval";
+type LaunchWorkOrderCategory =
+  | "unit_activation"
+  | "capacity_plan"
+  | "review_triage"
+  | "evidence_handoff"
+  | "policy_remediation"
+  | "incident_response";
+type LaunchWorkOrderPriority = "normal" | "high" | "urgent";
+type LaunchWorkOrderStatus = "open" | "in_progress" | "blocked" | "completed";
+type LaunchWorkOrderVisibleScope = "tenant" | "organization_unit";
+type LaunchWorkOrderSlaStatus = "on_track" | "due_soon" | "overdue" | "breached";
+type LaunchWorkOrderSlaEventType =
+  | "due_soon"
+  | "overdue"
+  | "breach_escalated"
+  | "due_date_changed";
+type OrganizationUnitType = "district" | "school";
+type OrganizationUnitStatus = "active" | "pending" | "archived";
 type EnterpriseIncidentSeverity = "sev1" | "sev2" | "sev3" | "sev4";
 type EnterpriseIncidentStatus =
   | "open"
@@ -516,6 +536,28 @@ type ReviewTaskRow = QueryResultRow & {
   updated_at: Date | string | null;
 };
 
+type LaunchWorkOrderRow = QueryResultRow & {
+  external_key: string;
+  organization_unit_external_key: string | null;
+  organization_unit_name: string | null;
+  payload: unknown;
+  status: string | null;
+  title: string | null;
+  updated_at: Date | string | null;
+};
+
+type WorkerOrganizationUnitRow = QueryResultRow & {
+  external_key: string | null;
+  name: string | null;
+  parent_external_key: string | null;
+  status: string | null;
+  type: string | null;
+};
+
+type LaunchOperationsPolicyRow = QueryResultRow & {
+  settings: unknown;
+};
+
 type AiModelConfigRow = QueryResultRow & {
   capabilities: unknown;
   cost_policy: unknown;
@@ -633,6 +675,105 @@ type EnterpriseIncident = {
   title: string;
   updatedAt?: string;
   workOrderId?: string;
+};
+
+type WorkerOrganizationUnit = {
+  id: string;
+  name: string;
+  parentId?: string;
+  status: OrganizationUnitStatus;
+  type: OrganizationUnitType;
+};
+
+type LaunchWorkOrderAssignmentEvent = {
+  actorId: string;
+  actorName: string;
+  createdAt: string;
+  id: string;
+  nextOwnerName: string;
+  nextOwnerUserId: string;
+  note?: string;
+  previousOwnerName?: string;
+  previousOwnerUserId?: string;
+};
+
+type LaunchWorkOrderEscalationEvent = {
+  actorId: string;
+  actorName: string;
+  createdAt: string;
+  id: string;
+  level: number;
+  notificationId?: string;
+  reason: string;
+};
+
+type LaunchWorkOrderSlaEvent = {
+  actorId: string;
+  actorName: string;
+  createdAt: string;
+  id: string;
+  message: string;
+  nextDueAt?: string;
+  notificationId?: string;
+  previousDueAt?: string;
+  type: LaunchWorkOrderSlaEventType;
+};
+
+type LaunchWorkOrder = {
+  assignmentHistory?: LaunchWorkOrderAssignmentEvent[];
+  category: LaunchWorkOrderCategory;
+  completedAt?: string;
+  createdAt: string;
+  description: string;
+  dueAt: string;
+  escalationHistory?: LaunchWorkOrderEscalationEvent[];
+  escalationLevel?: number;
+  id: string;
+  organizationUnitId: string;
+  organizationUnitName: string;
+  ownerName?: string;
+  ownerUserId?: string;
+  priority: LaunchWorkOrderPriority;
+  slaBreachedAt?: string;
+  slaEvents?: LaunchWorkOrderSlaEvent[];
+  slaStatus?: LaunchWorkOrderSlaStatus;
+  sourceAction?: string;
+  sourceApprovalRequirementId?: string;
+  sourceNotificationId?: string;
+  sourcePolicyViolationId?: string;
+  status: LaunchWorkOrderStatus;
+  tenantId: string;
+  title: string;
+  updatedAt?: string;
+};
+
+type LaunchOperationsPolicy = {
+  dueSoonHours: number;
+  escalateOverdueHours: number;
+};
+
+type LaunchWorkOrderQueueSummary = {
+  assignedToMe: number;
+  averageHoursOpen: number;
+  blocked: number;
+  breached: number;
+  canManageAll: boolean;
+  completed: number;
+  dueSoon: number;
+  generatedAt: string;
+  inProgress: number;
+  maxEscalationLevel: number;
+  open: number;
+  overdue: number;
+  slaReviewRecommended: boolean;
+  tenantId: string;
+  total: number;
+  unassigned: number;
+  urgent: number;
+  visibleOrganizationUnitId?: string;
+  visibleOrganizationUnitName?: string;
+  visibleScope: LaunchWorkOrderVisibleScope;
+  workOrders: LaunchWorkOrder[];
 };
 
 type EnterpriseIncidentQueueSummary = {
@@ -775,6 +916,8 @@ type WorkerSessionAuthorityRow = QueryResultRow & {
   roles: unknown;
   status: string | null;
   token_hash: string | null;
+  user_organization_unit_external_key: string | null;
+  user_organization_unit_name: string | null;
   user_external_key: string | null;
   user_status: string | null;
 };
@@ -782,6 +925,8 @@ type WorkerSessionAuthorityRow = QueryResultRow & {
 type WorkerSessionAuthority = {
   expiresAt: string;
   externalKey: string;
+  organizationUnitId?: string;
+  organizationUnitName?: string;
   roles: string[];
   userExternalKey: string;
 };
@@ -915,6 +1060,43 @@ const reviewTaskTypes = new Set<ReviewTaskType>([
   "resource_approval",
   "template_version_approval",
   "session_policy_exception_approval"
+]);
+const launchWorkOrderCategories = new Set<LaunchWorkOrderCategory>([
+  "unit_activation",
+  "capacity_plan",
+  "review_triage",
+  "evidence_handoff",
+  "policy_remediation",
+  "incident_response"
+]);
+const launchWorkOrderPriorities = new Set<LaunchWorkOrderPriority>([
+  "normal",
+  "high",
+  "urgent"
+]);
+const launchWorkOrderStatuses = new Set<LaunchWorkOrderStatus>([
+  "open",
+  "in_progress",
+  "blocked",
+  "completed"
+]);
+const launchWorkOrderSlaStatuses = new Set<LaunchWorkOrderSlaStatus>([
+  "on_track",
+  "due_soon",
+  "overdue",
+  "breached"
+]);
+const launchWorkOrderSlaEventTypes = new Set<LaunchWorkOrderSlaEventType>([
+  "due_soon",
+  "overdue",
+  "breach_escalated",
+  "due_date_changed"
+]);
+const organizationUnitTypes = new Set<OrganizationUnitType>(["district", "school"]);
+const organizationUnitStatuses = new Set<OrganizationUnitStatus>([
+  "active",
+  "pending",
+  "archived"
 ]);
 const enterpriseIncidentSeverities = new Set<EnterpriseIncidentSeverity>([
   "sev1",
@@ -1093,6 +1275,35 @@ WHERE tenant_id = $1
   AND deleted_at IS NULL
 ORDER BY order_index ASC, updated_at DESC, external_key ASC
 `;
+const launchWorkOrderQueueReadModelSql = `
+SELECT records.external_key, records.status, records.title, records.payload,
+  records.updated_at, org.external_key AS organization_unit_external_key,
+  org.name AS organization_unit_name
+FROM enterprise_operational_records records
+LEFT JOIN enterprise_organization_units org
+  ON org.id = records.organization_unit_id
+  AND org.tenant_id = records.tenant_id
+WHERE records.tenant_id = $1
+  AND records.record_type = 'launch_work_order'
+  AND records.deleted_at IS NULL
+ORDER BY records.order_index ASC, records.updated_at DESC, records.external_key ASC
+`;
+const launchWorkOrderOrganizationUnitsSql = `
+SELECT unit.external_key, unit.name, parent.external_key AS parent_external_key,
+  unit.status, unit.type
+FROM enterprise_organization_units unit
+LEFT JOIN enterprise_organization_units parent
+  ON parent.id = unit.parent_id
+  AND parent.tenant_id = unit.tenant_id
+WHERE unit.tenant_id = $1
+ORDER BY unit.type ASC, unit.name ASC, unit.external_key ASC
+`;
+const launchOperationsPolicyReadModelSql = `
+SELECT settings
+FROM enterprise_tenants
+WHERE id = $1
+LIMIT 1
+`;
 const incidentQueueReadModelSql = `
 SELECT external_key, status, title, payload, updated_at
 FROM enterprise_operational_records
@@ -1203,12 +1414,18 @@ LIMIT $5
 const workerSessionAuthoritySql = `
 SELECT sessions.external_key, sessions.status, sessions.expires_at, sessions.revoked_at,
   sessions.token_hash, users.external_key AS user_external_key, users.status AS user_status,
+  user_org.external_key AS user_organization_unit_external_key,
+  user_org.name AS user_organization_unit_name,
   COALESCE(array_agg(roles.role ORDER BY roles.role) FILTER (WHERE roles.role IS NOT NULL), '{}') AS roles
 FROM enterprise_sessions sessions
 JOIN enterprise_users users
   ON users.id = sessions.user_id
   AND users.tenant_id = sessions.tenant_id
   AND users.deleted_at IS NULL
+LEFT JOIN enterprise_organization_units user_org
+  ON user_org.id = users.organization_unit_id
+  AND user_org.tenant_id = users.tenant_id
+  AND user_org.deleted_at IS NULL
 LEFT JOIN enterprise_user_roles roles
   ON roles.user_id = users.id
   AND roles.tenant_id = sessions.tenant_id
@@ -1217,7 +1434,7 @@ WHERE sessions.tenant_id = $1
   AND sessions.status = 'active'
   AND sessions.revoked_at IS NULL
   AND sessions.expires_at > now()
-GROUP BY sessions.id, users.id
+GROUP BY sessions.id, users.id, user_org.id
 LIMIT 1
 `;
 const workerRolePermissionSql = `
@@ -1346,6 +1563,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
     continuityReadModelEnabled: boolEnabled(env.ENABLE_WORKER_CONTINUITY_READ_MODEL, false),
     incidentQueueReadModelEnabled: boolEnabled(
       env.ENABLE_WORKER_INCIDENT_QUEUE_READ_MODEL,
+      false
+    ),
+    launchWorkOrderQueueReadModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_LAUNCH_WORK_ORDER_QUEUE_READ_MODEL,
       false
     ),
     legalPrivacyReadModelEnabled: boolEnabled(env.ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL, false),
@@ -1744,6 +1965,8 @@ function sessionAuthorityFromQueryRow(row: QueryResultRow): WorkerSessionAuthori
   const expiresAt = isoTimestamp(authority.expires_at);
   const roles = stringArrayFromPg(authority.roles);
   const externalKey = nonEmptyString(authority.external_key);
+  const organizationUnitId = nonEmptyString(authority.user_organization_unit_external_key);
+  const organizationUnitName = nonEmptyString(authority.user_organization_unit_name);
   const userExternalKey = nonEmptyString(authority.user_external_key);
 
   if (
@@ -1763,6 +1986,8 @@ function sessionAuthorityFromQueryRow(row: QueryResultRow): WorkerSessionAuthori
   return {
     expiresAt,
     externalKey,
+    ...(organizationUnitId ? { organizationUnitId } : {}),
+    ...(organizationUnitName ? { organizationUnitName } : {}),
     roles,
     userExternalKey
   };
@@ -2660,6 +2885,526 @@ function buildLmsSyncQueueSummary(runs: LmsSyncRun[], tenantExternalKey: string)
     runs: sortedRuns,
     synced: sortedRuns.filter((run) => run.status === "synced").length,
     tenantId: tenantExternalKey
+  };
+}
+
+function launchWorkOrderPayloadError(): Error {
+  return new Error("invalid_launch_work_order_payload");
+}
+
+function requiredLaunchWorkOrderText(value: unknown): string {
+  const text = nonEmptyString(value);
+
+  if (!text) {
+    throw launchWorkOrderPayloadError();
+  }
+
+  return text;
+}
+
+function requiredLaunchWorkOrderTimestamp(value: unknown): string {
+  const timestamp = isoTimestamp(value);
+
+  if (!timestamp) {
+    throw launchWorkOrderPayloadError();
+  }
+
+  return timestamp;
+}
+
+function optionalLaunchWorkOrderTimestamp(value: unknown): string | undefined {
+  if (value === undefined || value === null || value === "") {
+    return undefined;
+  }
+
+  const timestamp = isoTimestamp(value);
+
+  if (!timestamp) {
+    throw launchWorkOrderPayloadError();
+  }
+
+  return timestamp;
+}
+
+function optionalLaunchWorkOrderNonNegativeInteger(value: unknown): number | undefined {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > 1000) {
+    throw launchWorkOrderPayloadError();
+  }
+
+  return Math.round(value);
+}
+
+function launchWorkOrderCategory(value: unknown): LaunchWorkOrderCategory {
+  const candidate = nonEmptyString(value);
+
+  if (!candidate || !launchWorkOrderCategories.has(candidate as LaunchWorkOrderCategory)) {
+    throw launchWorkOrderPayloadError();
+  }
+
+  return candidate as LaunchWorkOrderCategory;
+}
+
+function launchWorkOrderPriority(value: unknown): LaunchWorkOrderPriority {
+  const candidate = nonEmptyString(value);
+
+  if (!candidate || !launchWorkOrderPriorities.has(candidate as LaunchWorkOrderPriority)) {
+    throw launchWorkOrderPayloadError();
+  }
+
+  return candidate as LaunchWorkOrderPriority;
+}
+
+function launchWorkOrderStatus(
+  value: unknown,
+  fallback: unknown
+): LaunchWorkOrderStatus {
+  const candidate = nonEmptyString(value) ?? nonEmptyString(fallback);
+
+  if (!candidate || !launchWorkOrderStatuses.has(candidate as LaunchWorkOrderStatus)) {
+    throw launchWorkOrderPayloadError();
+  }
+
+  return candidate as LaunchWorkOrderStatus;
+}
+
+function launchWorkOrderSlaStatusValue(value: unknown): LaunchWorkOrderSlaStatus | undefined {
+  if (value === undefined || value === null || value === "") {
+    return undefined;
+  }
+
+  const candidate = nonEmptyString(value);
+
+  if (!candidate || !launchWorkOrderSlaStatuses.has(candidate as LaunchWorkOrderSlaStatus)) {
+    throw launchWorkOrderPayloadError();
+  }
+
+  return candidate as LaunchWorkOrderSlaStatus;
+}
+
+function launchWorkOrderSlaEventType(value: unknown): LaunchWorkOrderSlaEventType {
+  const candidate = nonEmptyString(value);
+
+  if (!candidate || !launchWorkOrderSlaEventTypes.has(candidate as LaunchWorkOrderSlaEventType)) {
+    throw launchWorkOrderPayloadError();
+  }
+
+  return candidate as LaunchWorkOrderSlaEventType;
+}
+
+function launchWorkOrderAssignmentHistory(
+  value: unknown
+): LaunchWorkOrderAssignmentEvent[] | undefined {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+
+  if (!Array.isArray(value)) {
+    throw launchWorkOrderPayloadError();
+  }
+
+  return value.map((item) => {
+    if (!isRecord(item)) {
+      throw launchWorkOrderPayloadError();
+    }
+
+    return {
+      actorId: requiredLaunchWorkOrderText(item.actorId),
+      actorName: requiredLaunchWorkOrderText(item.actorName),
+      createdAt: requiredLaunchWorkOrderTimestamp(item.createdAt),
+      id: requiredLaunchWorkOrderText(item.id),
+      nextOwnerName: requiredLaunchWorkOrderText(item.nextOwnerName),
+      nextOwnerUserId: requiredLaunchWorkOrderText(item.nextOwnerUserId),
+      note: nonEmptyString(item.note),
+      previousOwnerName: nonEmptyString(item.previousOwnerName),
+      previousOwnerUserId: nonEmptyString(item.previousOwnerUserId)
+    };
+  });
+}
+
+function launchWorkOrderEscalationHistory(
+  value: unknown
+): LaunchWorkOrderEscalationEvent[] | undefined {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+
+  if (!Array.isArray(value)) {
+    throw launchWorkOrderPayloadError();
+  }
+
+  return value.map((item) => {
+    if (!isRecord(item)) {
+      throw launchWorkOrderPayloadError();
+    }
+
+    const level = optionalLaunchWorkOrderNonNegativeInteger(item.level);
+
+    if (level === undefined) {
+      throw launchWorkOrderPayloadError();
+    }
+
+    return {
+      actorId: requiredLaunchWorkOrderText(item.actorId),
+      actorName: requiredLaunchWorkOrderText(item.actorName),
+      createdAt: requiredLaunchWorkOrderTimestamp(item.createdAt),
+      id: requiredLaunchWorkOrderText(item.id),
+      level,
+      notificationId: nonEmptyString(item.notificationId),
+      reason: requiredLaunchWorkOrderText(item.reason)
+    };
+  });
+}
+
+function launchWorkOrderSlaEvents(value: unknown): LaunchWorkOrderSlaEvent[] | undefined {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+
+  if (!Array.isArray(value)) {
+    throw launchWorkOrderPayloadError();
+  }
+
+  return value.map((item) => {
+    if (!isRecord(item)) {
+      throw launchWorkOrderPayloadError();
+    }
+
+    return {
+      actorId: requiredLaunchWorkOrderText(item.actorId),
+      actorName: requiredLaunchWorkOrderText(item.actorName),
+      createdAt: requiredLaunchWorkOrderTimestamp(item.createdAt),
+      id: requiredLaunchWorkOrderText(item.id),
+      message: requiredLaunchWorkOrderText(item.message),
+      nextDueAt: optionalLaunchWorkOrderTimestamp(item.nextDueAt),
+      notificationId: nonEmptyString(item.notificationId),
+      previousDueAt: optionalLaunchWorkOrderTimestamp(item.previousDueAt),
+      type: launchWorkOrderSlaEventType(item.type)
+    };
+  });
+}
+
+function launchWorkOrderRowFromQueryRow(row: QueryResultRow): LaunchWorkOrderRow {
+  return {
+    external_key: nonEmptyString(row.external_key) ?? "unknown_launch_work_order",
+    organization_unit_external_key: nonEmptyString(row.organization_unit_external_key) ?? null,
+    organization_unit_name: nonEmptyString(row.organization_unit_name) ?? null,
+    payload: row.payload,
+    status: nonEmptyString(row.status) ?? null,
+    title: nonEmptyString(row.title) ?? null,
+    updated_at: row.updated_at instanceof Date || typeof row.updated_at === "string"
+      ? row.updated_at
+      : null
+  };
+}
+
+function workerOrganizationUnitFromRow(row: QueryResultRow): WorkerOrganizationUnit {
+  const candidate = row as WorkerOrganizationUnitRow;
+  const id = nonEmptyString(candidate.external_key);
+  const name = nonEmptyString(candidate.name);
+  const status = nonEmptyString(candidate.status);
+  const type = nonEmptyString(candidate.type);
+
+  if (
+    !id ||
+    !name ||
+    !status ||
+    !organizationUnitStatuses.has(status as OrganizationUnitStatus) ||
+    !type ||
+    !organizationUnitTypes.has(type as OrganizationUnitType)
+  ) {
+    throw launchWorkOrderPayloadError();
+  }
+
+  return {
+    id,
+    name,
+    parentId: nonEmptyString(candidate.parent_external_key),
+    status: status as OrganizationUnitStatus,
+    type: type as OrganizationUnitType
+  };
+}
+
+const defaultLaunchOperationsPolicy: LaunchOperationsPolicy = {
+  dueSoonHours: 24,
+  escalateOverdueHours: 24
+};
+
+function policyIntegerHours(
+  value: unknown,
+  fallback: number,
+  min: number,
+  max: number
+): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    return fallback;
+  }
+
+  return Math.min(Math.max(Math.round(value), min), max);
+}
+
+function launchOperationsPolicyFromRow(row: QueryResultRow | undefined): LaunchOperationsPolicy {
+  const rawSettings = (row as LaunchOperationsPolicyRow | undefined)?.settings;
+  const settings: Record<string, unknown> = isRecord(rawSettings) ? rawSettings : {};
+  const rawPolicy = settings.launchOperationsPolicy;
+  const policy = isRecord(rawPolicy)
+    ? rawPolicy
+    : {};
+
+  return {
+    dueSoonHours: policyIntegerHours(
+      policy.dueSoonHours,
+      defaultLaunchOperationsPolicy.dueSoonHours,
+      1,
+      168
+    ),
+    escalateOverdueHours: policyIntegerHours(
+      policy.escalateOverdueHours,
+      defaultLaunchOperationsPolicy.escalateOverdueHours,
+      1,
+      720
+    )
+  };
+}
+
+function launchWorkOrderFromRow(
+  row: LaunchWorkOrderRow,
+  tenantExternalKey: string
+): LaunchWorkOrder {
+  const payload = isRecord(row.payload) ? row.payload : undefined;
+  const tenantId = nonEmptyString(payload?.tenantId);
+  const payloadOrganizationUnitId = nonEmptyString(payload?.organizationUnitId);
+  const rowOrganizationUnitId = nonEmptyString(row.organization_unit_external_key);
+  const organizationUnitId = payloadOrganizationUnitId ?? rowOrganizationUnitId;
+
+  if (
+    !payload ||
+    tenantId !== tenantExternalKey ||
+    !organizationUnitId ||
+    (payloadOrganizationUnitId &&
+      rowOrganizationUnitId &&
+      payloadOrganizationUnitId !== rowOrganizationUnitId)
+  ) {
+    throw launchWorkOrderPayloadError();
+  }
+
+  return {
+    assignmentHistory: launchWorkOrderAssignmentHistory(payload.assignmentHistory),
+    category: launchWorkOrderCategory(payload.category),
+    completedAt: optionalLaunchWorkOrderTimestamp(payload.completedAt),
+    createdAt: requiredLaunchWorkOrderTimestamp(payload.createdAt),
+    description: requiredLaunchWorkOrderText(payload.description),
+    dueAt: requiredLaunchWorkOrderTimestamp(payload.dueAt),
+    escalationHistory: launchWorkOrderEscalationHistory(payload.escalationHistory),
+    escalationLevel: optionalLaunchWorkOrderNonNegativeInteger(payload.escalationLevel),
+    id: nonEmptyString(payload.id) ?? row.external_key,
+    organizationUnitId,
+    organizationUnitName:
+      nonEmptyString(payload.organizationUnitName) ??
+      nonEmptyString(row.organization_unit_name) ??
+      organizationUnitId,
+    ownerName: nonEmptyString(payload.ownerName),
+    ownerUserId: nonEmptyString(payload.ownerUserId),
+    priority: launchWorkOrderPriority(payload.priority),
+    slaBreachedAt: optionalLaunchWorkOrderTimestamp(payload.slaBreachedAt),
+    slaEvents: launchWorkOrderSlaEvents(payload.slaEvents),
+    slaStatus: launchWorkOrderSlaStatusValue(payload.slaStatus),
+    sourceAction: nonEmptyString(payload.sourceAction),
+    sourceApprovalRequirementId: nonEmptyString(payload.sourceApprovalRequirementId),
+    sourceNotificationId: nonEmptyString(payload.sourceNotificationId),
+    sourcePolicyViolationId: nonEmptyString(payload.sourcePolicyViolationId),
+    status: launchWorkOrderStatus(payload.status, row.status),
+    tenantId,
+    title: nonEmptyString(payload.title) ?? row.title ?? row.external_key,
+    updatedAt: optionalLaunchWorkOrderTimestamp(payload.updatedAt ?? row.updated_at)
+  };
+}
+
+function canManageAllLaunchWorkOrdersForAuthority(authority: WorkerSessionAuthority): boolean {
+  return authority.roles.includes("owner") || !authority.organizationUnitId;
+}
+
+function launchWorkOrderScopeIdsForAuthority(
+  organizationUnits: WorkerOrganizationUnit[],
+  authority: WorkerSessionAuthority
+): Set<string> | undefined {
+  if (canManageAllLaunchWorkOrdersForAuthority(authority)) {
+    return undefined;
+  }
+
+  const actorUnit = organizationUnits.find((unit) => unit.id === authority.organizationUnitId);
+
+  if (!actorUnit) {
+    return new Set<string>();
+  }
+
+  if (actorUnit.type !== "district") {
+    return new Set([actorUnit.id]);
+  }
+
+  return new Set([
+    actorUnit.id,
+    ...organizationUnits
+      .filter((unit) => unit.parentId === actorUnit.id && unit.status !== "archived")
+      .map((unit) => unit.id)
+  ]);
+}
+
+function isLaunchWorkOrderVisibleToAuthority(input: {
+  authority: WorkerSessionAuthority;
+  organizationUnits: WorkerOrganizationUnit[];
+  workOrder: LaunchWorkOrder;
+}): boolean {
+  const scopeIds = launchWorkOrderScopeIdsForAuthority(
+    input.organizationUnits,
+    input.authority
+  );
+
+  return (
+    !scopeIds ||
+    scopeIds.has(input.workOrder.organizationUnitId) ||
+    input.workOrder.ownerUserId === input.authority.userExternalKey
+  );
+}
+
+function launchWorkOrderSlaStatusFor(input: {
+  now: number;
+  policy: LaunchOperationsPolicy;
+  workOrder: LaunchWorkOrder;
+}): LaunchWorkOrderSlaStatus {
+  if (input.workOrder.status === "completed") {
+    return "on_track";
+  }
+
+  const dueTime = timestampMs(input.workOrder.dueAt);
+
+  if (dueTime === undefined) {
+    return "on_track";
+  }
+
+  const overdueHours = (input.now - dueTime) / (60 * 60 * 1000);
+
+  if (overdueHours >= input.policy.escalateOverdueHours) {
+    return "breached";
+  }
+
+  if (dueTime < input.now) {
+    return "overdue";
+  }
+
+  if (dueTime <= input.now + input.policy.dueSoonHours * 60 * 60 * 1000) {
+    return "due_soon";
+  }
+
+  return "on_track";
+}
+
+function buildLaunchWorkOrderQueueSummary(input: {
+  authority: WorkerSessionAuthority;
+  organizationUnits: WorkerOrganizationUnit[];
+  policy: LaunchOperationsPolicy;
+  tenantExternalKey: string;
+  workOrders: LaunchWorkOrder[];
+}): LaunchWorkOrderQueueSummary {
+  const now = Date.now();
+  const canManageAll = canManageAllLaunchWorkOrdersForAuthority(input.authority);
+  const visibleScope: LaunchWorkOrderVisibleScope = canManageAll ? "tenant" : "organization_unit";
+  const visibleOrganizationUnit = input.authority.organizationUnitId
+    ? input.organizationUnits.find((unit) => unit.id === input.authority.organizationUnitId)
+    : undefined;
+  const visibleWorkOrdersWithSla = input.workOrders
+    .filter((workOrder) =>
+      isLaunchWorkOrderVisibleToAuthority({
+        authority: input.authority,
+        organizationUnits: input.organizationUnits,
+        workOrder
+      })
+    )
+    .map((workOrder) => ({
+      ...workOrder,
+      slaStatus: launchWorkOrderSlaStatusFor({
+        now,
+        policy: input.policy,
+        workOrder
+      })
+    }));
+  const statusRank: Record<LaunchWorkOrderStatus, number> = {
+    blocked: 0,
+    open: 1,
+    in_progress: 2,
+    completed: 3
+  };
+  const priorityRank: Record<LaunchWorkOrderPriority, number> = {
+    urgent: 0,
+    high: 1,
+    normal: 2
+  };
+  const sortedWorkOrders = [...visibleWorkOrdersWithSla].sort((first, second) => {
+    const statusDelta = statusRank[first.status] - statusRank[second.status];
+
+    if (statusDelta !== 0) {
+      return statusDelta;
+    }
+
+    const priorityDelta = priorityRank[first.priority] - priorityRank[second.priority];
+
+    if (priorityDelta !== 0) {
+      return priorityDelta;
+    }
+
+    return (timestampMs(first.dueAt) ?? 0) - (timestampMs(second.dueAt) ?? 0);
+  });
+  const activeWorkOrders = visibleWorkOrdersWithSla.filter(
+    (workOrder) => workOrder.status !== "completed"
+  );
+  const openDurations = activeWorkOrders
+    .map((workOrder) => now - (timestampMs(workOrder.createdAt) ?? Number.NaN))
+    .filter((duration) => Number.isFinite(duration) && duration >= 0);
+  const averageHoursOpen = openDurations.length
+    ? Math.round(
+        openDurations.reduce((sum, duration) => sum + duration, 0) /
+          openDurations.length /
+          36_000
+      ) / 100
+    : 0;
+
+  return {
+    assignedToMe: activeWorkOrders.filter(
+      (workOrder) => workOrder.ownerUserId === input.authority.userExternalKey
+    ).length,
+    averageHoursOpen,
+    blocked: visibleWorkOrdersWithSla.filter((workOrder) => workOrder.status === "blocked").length,
+    breached: activeWorkOrders.filter((workOrder) => workOrder.slaStatus === "breached").length,
+    canManageAll,
+    completed: visibleWorkOrdersWithSla.filter(
+      (workOrder) => workOrder.status === "completed"
+    ).length,
+    dueSoon: activeWorkOrders.filter((workOrder) => workOrder.slaStatus === "due_soon").length,
+    generatedAt: new Date().toISOString(),
+    inProgress: visibleWorkOrdersWithSla.filter(
+      (workOrder) => workOrder.status === "in_progress"
+    ).length,
+    maxEscalationLevel: Math.max(
+      0,
+      ...visibleWorkOrdersWithSla.map((workOrder) => workOrder.escalationLevel ?? 0)
+    ),
+    open: visibleWorkOrdersWithSla.filter((workOrder) => workOrder.status === "open").length,
+    overdue: activeWorkOrders.filter((workOrder) => (timestampMs(workOrder.dueAt) ?? 0) < now)
+      .length,
+    slaReviewRecommended: activeWorkOrders.some((workOrder) =>
+      ["due_soon", "overdue", "breached"].includes(workOrder.slaStatus ?? "on_track")
+    ),
+    tenantId: input.tenantExternalKey,
+    total: visibleWorkOrdersWithSla.length,
+    unassigned: activeWorkOrders.filter((workOrder) => !workOrder.ownerUserId).length,
+    urgent: activeWorkOrders.filter((workOrder) => workOrder.priority === "urgent").length,
+    visibleOrganizationUnitId: visibleOrganizationUnit?.id,
+    visibleOrganizationUnitName: visibleOrganizationUnit?.name,
+    visibleScope,
+    workOrders: sortedWorkOrders
   };
 }
 
@@ -4738,6 +5483,95 @@ async function readLmsSyncQueueFromPostgres(input: {
   }
 }
 
+async function readLaunchWorkOrderQueueFromPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  request: Request;
+  tenantExternalKey: string;
+}): Promise<LaunchWorkOrderQueueSummary> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "implementation.manage",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const organizationUnitResult = await client.query(launchWorkOrderOrganizationUnitsSql, [
+      tenantUuid
+    ]);
+    const policyResult = await client.query(launchOperationsPolicyReadModelSql, [tenantUuid]);
+    const workOrderResult = await client.query(launchWorkOrderQueueReadModelSql, [tenantUuid]);
+    const queue = buildLaunchWorkOrderQueueSummary({
+      authority,
+      organizationUnits: organizationUnitResult.rows.map(workerOrganizationUnitFromRow),
+      policy: launchOperationsPolicyFromRow(policyResult.rows[0]),
+      tenantExternalKey: input.tenantExternalKey,
+      workOrders: workOrderResult.rows.map((row) =>
+        launchWorkOrderFromRow(launchWorkOrderRowFromQueryRow(row), input.tenantExternalKey)
+      )
+    });
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return queue;
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "launch_work_order_queue_read_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "launch_work_order_queue_read_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
 async function readEnterpriseIncidentQueueFromPostgres(input: {
   audience: string;
   connectionString: string;
@@ -6239,6 +7073,96 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "lms_sync_queue_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.get("/api/enterprise/launch-work-orders", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.launchWorkOrderQueueReadModelEnabled) {
+      return c.json(
+        {
+          error: "worker_launch_work_order_queue_read_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const queue = await readLaunchWorkOrderQueueFromPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        request: c.req.raw,
+        tenantExternalKey
+      });
+
+      return c.json({
+        queue,
+        success: true
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "launch_work_order_queue_read_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "launch_work_order_queue_unavailable",
           requestId,
           success: false
         },
