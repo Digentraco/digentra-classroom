@@ -326,6 +326,20 @@ context compaction.
 
 ## Work Log
 
+- 2026-06-25: Recorded the Cloudflare API Worker AI jobs read-model migration
+  docs evidence. Commit `abdeb9b` updates the Cloudflare production runbook,
+  deployment runbook, production gap report, hardening ledger, and security
+  baseline for code commit `fb1ed9e`, tying
+  `GET /api/enterprise/ai/jobs`, `ENABLE_WORKER_AI_JOBS_READ_MODEL=false`,
+  Hyperdrive/RLS/session authority, `resource.generate`,
+  `enterprise_ai_generation_jobs`, invalid limit rejection, secret-free
+  input/output/metadata validation, tenant-data cache fail-closed behavior, and
+  verification evidence to the cold-context recovery trail. Verification before
+  ledger logging: `npm run verify:enterprise-continuity-ledger` failed only on
+  `recent-material-commits-logged` for this new docs commit, while `npm run
+  verify:enterprise-security-baseline` passed earlier and `git diff --check`
+  passed.
+
 - 2026-06-25: Extended the Cloudflare API Worker strangler migration with the
   AI jobs read model. Commit `fb1ed9e` adds
   `GET /api/enterprise/ai/jobs` as a Worker-native Hono route through
