@@ -144,6 +144,7 @@ function checkWranglerApiConfig(config) {
     "ENABLE_WORKER_ACCESSIBILITY_READ_MODEL",
     "ENABLE_WORKER_ANALYTICS_READ_MODEL",
     "ENABLE_WORKER_AI_BUDGET_READ_MODEL",
+    "ENABLE_WORKER_AI_EVALUATION_REGRESSIONS_READ_MODEL",
     "ENABLE_WORKER_AI_MODEL_CONFIGS_READ_MODEL",
     "ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL",
     "ENABLE_WORKER_AI_PROVIDER_OBSERVABILITY_READ_MODEL",
@@ -179,6 +180,7 @@ function checkWranglerApiConfig(config) {
     || productionVars.ENABLE_WORKER_ACCESSIBILITY_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_ANALYTICS_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_AI_BUDGET_READ_MODEL !== "false"
+    || productionVars.ENABLE_WORKER_AI_EVALUATION_REGRESSIONS_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_AI_MODEL_CONFIGS_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_AI_PROVIDER_OBSERVABILITY_READ_MODEL !== "false"
@@ -207,6 +209,8 @@ function checkWranglerApiConfig(config) {
       accessibilityReadModelEnabled: productionVars.ENABLE_WORKER_ACCESSIBILITY_READ_MODEL,
       analyticsReadModelEnabled: productionVars.ENABLE_WORKER_ANALYTICS_READ_MODEL,
       aiBudgetReadModelEnabled: productionVars.ENABLE_WORKER_AI_BUDGET_READ_MODEL,
+      aiEvaluationRegressionsReadModelEnabled:
+        productionVars.ENABLE_WORKER_AI_EVALUATION_REGRESSIONS_READ_MODEL,
       aiModelConfigsReadModelEnabled:
         productionVars.ENABLE_WORKER_AI_MODEL_CONFIGS_READ_MODEL,
       aiOperationsEvidenceReadModelEnabled:
@@ -258,6 +262,7 @@ function checkApiWorkerSource(source) {
     "/api/enterprise/ai/model-configs",
     "/api/enterprise/ai/operations-evidence",
     "/api/enterprise/ai/provider-observability",
+    "/api/enterprise/ai/evaluation-regressions",
     "/api/enterprise/ai-safety/evaluations",
     "/api/enterprise/incidents",
     "/api/enterprise/launch-work-orders",
@@ -312,6 +317,7 @@ function checkApiWorkerSource(source) {
     "restore_drill",
     "worker_analytics_read_model_route_disabled",
     "worker_ai_budget_read_model_route_disabled",
+    "worker_ai_evaluation_regressions_read_model_route_disabled",
     "worker_ai_model_configs_read_model_route_disabled",
     "worker_ai_provider_observability_read_model_route_disabled",
     "worker_ai_safety_evaluations_read_model_route_disabled",
@@ -356,6 +362,7 @@ function checkApiWorkerTests(source) {
     "worker_read_model_route_disabled",
     "worker_analytics_read_model_route_disabled",
     "worker_ai_budget_read_model_route_disabled",
+    "worker_ai_evaluation_regressions_read_model_route_disabled",
     "worker_ai_model_configs_read_model_route_disabled",
     "worker_ai_provider_observability_read_model_route_disabled",
     "worker_ai_safety_evaluations_read_model_route_disabled",
@@ -403,6 +410,7 @@ function checkApiWorkerTests(source) {
     "record_type = 'legal_document'",
     "FROM enterprise_audit_log audit",
     "FROM enterprise_users users",
+    "ai_evaluation_regressions_unavailable",
     "procurement_readiness_unavailable",
     "continuity_backup",
     "restore_drill",
