@@ -102,7 +102,8 @@ The first database-backed read-model migration slices are
 `GET /api/enterprise/ai/operations-evidence`,
 `GET /api/enterprise/ai-safety/evaluations`,
 `GET /api/enterprise/lms-sync-queue`, `GET /api/enterprise/incidents`,
-`GET /api/enterprise/service-health`, `GET /api/enterprise/continuity`,
+`GET /api/enterprise/review-tasks`, `GET /api/enterprise/service-health`,
+`GET /api/enterprise/continuity`,
 `GET /api/enterprise/support-sla`, `GET /api/enterprise/accessibility`, and
 `GET /api/enterprise/legal-privacy`.
 They use Hono plus `pg` against
@@ -125,7 +126,11 @@ metrics, and requires `analytics.read`; service health reads
 `assignment.lms_sync` permission; incident queue reads
 `record_type = 'enterprise_incident'`, validates tenant/status/severity/category
 and runbook/timeline payload authority before commit, summarizes active,
-resolved, severity, and SLA counts, and requires `implementation.manage`; AI
+resolved, severity, and SLA counts, and requires `implementation.manage`;
+review task queue reads `record_type = 'review_task'`, validates
+tenant/type/status/priority/assigned-role/timestamp/SLA payload authority before
+commit, summarizes open/in-progress/overdue/completed/urgent tasks, and requires
+`approval.review`; AI
 operations evidence reads only
 `ai_evaluation_regression_evidence`, `ai_provider_failover_evidence`, and
 `ai_provider_observability_evidence`, verifies `payload_sha256` with
@@ -145,6 +150,7 @@ and session-authority evidence are captured.
 `ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL=false`, and
 `ENABLE_WORKER_LMS_SYNC_QUEUE_READ_MODEL=false`, and
 `ENABLE_WORKER_INCIDENT_QUEUE_READ_MODEL=false`, and
+`ENABLE_WORKER_REVIEW_TASK_QUEUE_READ_MODEL=false`, and
 `ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL=false`, and
 `ENABLE_WORKER_AI_SAFETY_EVALUATIONS_READ_MODEL=false`, and
 `ENABLE_WORKER_AI_BUDGET_READ_MODEL=false` are default production contracts.

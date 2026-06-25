@@ -312,6 +312,7 @@ context compaction.
 | M216 | Closed | API Worker AI budget still depended on the legacy Node origin read | `612cbc8` adds `/api/enterprise/ai/budget` as a Worker-native PostgreSQL read model. The route stays production-disabled through `ENABLE_WORKER_AI_BUDGET_READ_MODEL=false`, rejects missing session proofs before creating a PostgreSQL client, reuses tenant RLS, `enterprise_sessions.token_hash`, joined active user/roles, and requires `security.manage` before reading current-month `enterprise_ai_budget_ledger` usage plus approved `enterprise_ai_model_configs.cost_policy` budget limits. It validates storage-compatible cost-policy numbers, commits only after the bounded summary is built, keeps tenant data cache fail-closed, and rolls back without leaking the Hyperdrive connection string on SQL or malformed policy failure. |
 | M217 | Closed | API Worker AI safety evaluations still depended on the legacy Node origin read | `10f76f3` adds `/api/enterprise/ai-safety/evaluations` as a Worker-native PostgreSQL read model. The route stays production-disabled through `ENABLE_WORKER_AI_SAFETY_EVALUATIONS_READ_MODEL=false`, rejects missing session proofs before creating a PostgreSQL client, reuses tenant RLS, `enterprise_sessions.token_hash`, joined active user/roles, and requires `approval.review` before reading `enterprise_ai_generation_jobs` rows where `metadata ? 'aiSafetyEvaluationId'`. It validates AI safety status/risk/provider/flag/timestamp payload authority before commit, returns cleared/needs-review/blocked/high-risk counts, keeps tenant data cache fail-closed, and rolls back without leaking the Hyperdrive connection string on SQL or malformed payload failure. |
 | M218 | Closed | API Worker incident queue still depended on the legacy Node origin read | `ed0562c` adds `/api/enterprise/incidents` as a Worker-native PostgreSQL operational read model. The route stays production-disabled through `ENABLE_WORKER_INCIDENT_QUEUE_READ_MODEL=false`, rejects missing session proofs before creating a PostgreSQL client, reuses tenant RLS, `enterprise_sessions.token_hash`, joined active user/roles, and requires `implementation.manage` before reading tenant-scoped `enterprise_incident` operational records. It validates tenant/status/severity/category/runbook/timeline payload authority before commit, returns active/resolved/SLA/severity queue counts, keeps tenant data cache fail-closed, and rolls back without leaking the Hyperdrive connection string on SQL or malformed payload failure. |
+| M219 | Closed | API Worker review task queue still depended on the legacy Node origin read | `cc35706` adds `/api/enterprise/review-tasks` as a Worker-native PostgreSQL operational read model. The route stays production-disabled through `ENABLE_WORKER_REVIEW_TASK_QUEUE_READ_MODEL=false`, rejects missing session proofs before creating a PostgreSQL client, reuses tenant RLS, `enterprise_sessions.token_hash`, joined active user/roles, and requires `approval.review` before reading tenant-scoped `review_task` operational records. It validates tenant/type/status/priority/assigned-role/timestamp/SLA payload authority before commit, returns open/in-progress/overdue/completed/urgent queue counts, keeps tenant data cache fail-closed, and rolls back without leaking the Hyperdrive connection string on SQL or malformed payload failure. |
 
 ## Work Log
 
@@ -9132,6 +9133,26 @@ context compaction.
   route, permission, table/filter fragments, and tests. Verification before
   docs logging: `npx vitest run cloudflare/api-worker.test.ts --reporter=dot`
   passed 57/57; `npm run verify:cloudflare-api-worker` passed 4/4; `npm run
+  typecheck`; `npm run lint`; `npm run deploy:cloudflare-api:dry-run`;
+  `npm run verify:cloudflare-deployment` passed 7/7; `npm run
+  verify:cloudflare-hyperdrive-live` passed 1/1; and `git diff --check` passed.
+
+- 2026-06-25: Extended the Cloudflare API Worker strangler migration with the
+  review task queue read model. Commit `cc35706` adds
+  `GET /api/enterprise/review-tasks` as a Worker-native Hono route through
+  Hyperdrive, keeps it production-disabled by
+  `ENABLE_WORKER_REVIEW_TASK_QUEUE_READ_MODEL=false`, rejects missing session
+  proofs before opening a PostgreSQL client, sets tenant RLS context, validates
+  the token hash against `enterprise_sessions`, requires `approval.review`,
+  reads only tenant-scoped `review_task` operational records, validates
+  tenant/type/status/priority/assigned-role/timestamp/SLA payload authority
+  before commit, and returns open/in-progress/overdue/completed/urgent queue
+  counts without enabling tenant data query caching. The route rolls back
+  without leaking the Hyperdrive connection string on SQL or malformed payload
+  failure. The Cloudflare API Worker contract now requires the new flag, route,
+  permission, table/filter fragments, and tests. Verification before docs
+  logging: `npx vitest run cloudflare/api-worker.test.ts --reporter=dot`
+  passed 62/62; `npm run verify:cloudflare-api-worker` passed 4/4; `npm run
   typecheck`; `npm run lint`; `npm run deploy:cloudflare-api:dry-run`;
   `npm run verify:cloudflare-deployment` passed 7/7; `npm run
   verify:cloudflare-hyperdrive-live` passed 1/1; and `git diff --check` passed.
