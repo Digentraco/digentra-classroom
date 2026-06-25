@@ -14,6 +14,7 @@ const env = {
   API_WORKER_SECURITY_POLICY_ID: "digentra-cloudflare-enterprise-security-2026-06-19",
   APP_ENV: "production",
   DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA: "true",
+  ENABLE_WORKER_AUDIT_LOG_READ_MODEL: "false",
   ENABLE_WORKER_AUDIT_LOG_INTEGRITY_READ_MODEL: "false",
   ENABLE_WORKER_ACCESSIBILITY_READ_MODEL: "false",
   ENABLE_WORKER_ANALYTICS_READ_MODEL: "false",
@@ -134,6 +135,16 @@ function auditLogIntegrityPreviewEnv(overrides: Partial<ApiWorkerBindings> = {})
     APP_ENV: "staging",
     API_WORKER_RELEASE_CHANNEL: "staging",
     ENABLE_WORKER_AUDIT_LOG_INTEGRITY_READ_MODEL: "true",
+    ...overrides
+  };
+}
+
+function auditLogPreviewEnv(overrides: Partial<ApiWorkerBindings> = {}): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_AUDIT_LOG_READ_MODEL: "true",
     ...overrides
   };
 }
@@ -581,6 +592,7 @@ function fakePostgresClient(input: {
   aiProviderCredentialRows?: QueryResultRow[];
   aiProviderObservabilityJobRows?: QueryResultRow[];
   aiOutboxEventRows?: QueryResultRow[];
+  auditLogRows?: QueryResultRow[];
   auditLogIntegrityRows?: QueryResultRow[];
   analyticsRows?: QueryResultRow[];
   aiOperationsEvidenceRows?: QueryResultRow[];
@@ -603,6 +615,7 @@ function fakePostgresClient(input: {
   failAiProviderCredentialsSelect?: boolean;
   failAiProviderObservabilityJobsSelect?: boolean;
   failAiSafetyEvaluationsSelect?: boolean;
+  failAuditLogSelect?: boolean;
   failAuditLogIntegritySelect?: boolean;
   failAccessibilitySelect?: boolean;
   failAnalyticsSelect?: boolean;
@@ -756,6 +769,13 @@ function fakePostgresClient(input: {
         text.includes("FROM enterprise_ai_provider_credentials")
       ) {
         throw new Error("simulated AI provider credentials read-model failure");
+      }
+
+      if (
+        input.failAuditLogSelect &&
+        text.includes("FROM enterprise_audit_log audit")
+      ) {
+        throw new Error("simulated audit log read-model failure");
       }
 
       if (
@@ -1184,7 +1204,7 @@ function fakePostgresClient(input: {
 
       if (text.includes("FROM enterprise_audit_log audit")) {
         return {
-          rows: input.auditLogIntegrityRows ?? input.procurementAuditRows ?? []
+          rows: input.auditLogRows ?? input.auditLogIntegrityRows ?? input.procurementAuditRows ?? []
         };
       }
 
@@ -1642,6 +1662,29 @@ describe("Cloudflare API Worker", () => {
     expect(createPostgresClient).not.toHaveBeenCalled();
   });
 
+  it("rejects audit-log tenant reads when Hyperdrive tenant-data cache is enabled", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/audit-log", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      auditLogPreviewEnv({
+        DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA: "false"
+      }),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "tenant_data_hyperdrive_cache_must_be_disabled",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
   it("rejects AI outbox event tenant reads when Hyperdrive tenant-data cache is enabled", async () => {
     const createPostgresClient = vi.fn(() => fakePostgresClient().client);
     const worker = createApiWorkerApp({ createPostgresClient });
@@ -1928,6 +1971,24 @@ describe("Cloudflare API Worker", () => {
 
     await expect(response.json()).resolves.toEqual({
       error: "worker_audit_log_integrity_read_model_route_disabled",
+      success: false
+    });
+    expect(response.status).toBe(503);
+  });
+
+  it("keeps the audit-log read model disabled in production by default", async () => {
+    const response = await apiWorker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/audit-log", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      env,
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "worker_audit_log_read_model_route_disabled",
       success: false
     });
     expect(response.status).toBe(503);
@@ -2435,6 +2496,27 @@ describe("Cloudflare API Worker", () => {
         }
       }),
       auditLogIntegrityPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "enterprise_session_required",
+      success: false
+    });
+    expect(response.status).toBe(401);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires a session proof before audit-log reads can hit PostgreSQL", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/audit-log", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      auditLogPreviewEnv(),
       context()
     );
 
@@ -4056,6 +4138,96 @@ describe("Cloudflare API Worker", () => {
       totalEntries: 2,
       valid: true
     });
+    expect(createPostgresClient).toHaveBeenCalledWith(
+      "postgres://hyperdrive.internal/digentra_classroom"
+    );
+    expect(fakeClient.calls[0]).toEqual({ text: "BEGIN", values: undefined });
+    expect(fakeClient.calls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(fakeClient.calls[2]?.text).toContain("FROM enterprise_sessions");
+    expect(fakeClient.calls[2]?.values).toEqual([expectedTenantUuid, sessionProof.hash]);
+    expect(fakeClient.calls[3]?.text).toContain("record_type = 'role_permission'");
+    expect(fakeClient.calls[3]?.values).toEqual([expectedTenantUuid, ["owner"], "audit.read"]);
+    expect(fakeClient.calls[4]?.text).toContain("FROM enterprise_audit_log audit");
+    expect(fakeClient.calls[4]?.values).toEqual([expectedTenantUuid]);
+    expect(fakeClient.calls[5]).toEqual({ text: "COMMIT", values: undefined });
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("reads audit-log entries through Hyperdrive with tenant RLS context and audit permission", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const sessionProof = createWorkerSessionProof();
+    const firstAudit = sealedAuditRow({
+      action: "tenant.created",
+      createdAt: "2026-06-25T08:00:00.000Z",
+      entityId: "tenant_northview",
+      entityType: "enterprise_tenant",
+      externalKey: "audit_001",
+      metadata: { sequence: 1 },
+      previousHash: "GENESIS",
+      requestId: "request_001"
+    });
+    const secondAudit = sealedAuditRow({
+      action: "policy.updated",
+      createdAt: "2026-06-25T09:00:00.000Z",
+      entityId: "policy_ai",
+      entityType: "enterprise_policy",
+      externalKey: "audit_002",
+      metadata: { sequence: 2 },
+      previousHash: String(firstAudit.hash),
+      requestId: "request_002"
+    });
+    const fakeClient = fakePostgresClient({
+      auditLogRows: [secondAudit, firstAudit],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["owner"] })]
+    });
+    const createPostgresClient = vi.fn(() => fakeClient.client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/audit-log", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      auditLogPreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      auditLog: {
+        action: string;
+        actorId: string;
+        createdAt: string;
+        hash?: string;
+        id: string;
+        metadata?: Record<string, unknown>;
+        previousHash?: string;
+        tenantId: string;
+      }[];
+      success: boolean;
+    };
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(body.success).toBe(true);
+    expect(body.auditLog).toHaveLength(2);
+    expect(body.auditLog[0]).toMatchObject({
+      action: "policy.updated",
+      actorId: "user_admin",
+      id: "audit_002",
+      metadata: { sequence: 2 },
+      previousHash: firstAudit.hash,
+      tenantId: "tenant_northview"
+    });
+    expect(body.auditLog[1]).toMatchObject({
+      action: "tenant.created",
+      id: "audit_001",
+      previousHash: "GENESIS",
+      tenantId: "tenant_northview"
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
     expect(createPostgresClient).toHaveBeenCalledWith(
       "postgres://hyperdrive.internal/digentra_classroom"
     );
@@ -9163,6 +9335,81 @@ describe("Cloudflare API Worker", () => {
       success: false
     });
     expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(fakeClient.calls.map((call) => call.text)).toContain("ROLLBACK");
+    expect(fakeClient.calls.map((call) => call.text)).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back audit-log SQL failures without leaking the Hyperdrive connection string", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failAuditLogSelect: true,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["owner"] })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/audit-log", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      auditLogPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "audit_log_unavailable",
+      requestId: expect.any(String),
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(fakeClient.calls.map((call) => call.text)).toContain("ROLLBACK");
+    expect(fakeClient.calls.map((call) => call.text)).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back audit-log rows whose tenant does not match the requested tenant", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const crossTenantAudit = sealedAuditRow({
+      action: "policy.updated",
+      createdAt: "2026-06-25T09:00:00.000Z",
+      entityId: "policy_ai",
+      entityType: "enterprise_policy",
+      externalKey: "audit_cross_tenant",
+      previousHash: "GENESIS",
+      tenantExternalKey: "tenant_southview"
+    });
+    const fakeClient = fakePostgresClient({
+      auditLogRows: [crossTenantAudit],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["owner"] })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/audit-log", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      auditLogPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "audit_log_unavailable",
+      requestId: expect.any(String),
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("tenant_southview");
     expect(fakeClient.calls.map((call) => call.text)).toContain("ROLLBACK");
     expect(fakeClient.calls.map((call) => call.text)).not.toContain("COMMIT");
     expect(fakeClient.end).toHaveBeenCalledOnce();

@@ -141,6 +141,7 @@ function checkWranglerApiConfig(config) {
     "API_WORKER_SECURITY_POLICY_ID",
     "APP_ENV",
     "DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA",
+    "ENABLE_WORKER_AUDIT_LOG_READ_MODEL",
     "ENABLE_WORKER_AUDIT_LOG_INTEGRITY_READ_MODEL",
     "ENABLE_WORKER_ACCESSIBILITY_READ_MODEL",
     "ENABLE_WORKER_ANALYTICS_READ_MODEL",
@@ -186,6 +187,7 @@ function checkWranglerApiConfig(config) {
     || productionVars.APP_ENV !== "production"
     || productionVars.REQUIRE_HYPERDRIVE !== "true"
     || productionVars.DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA !== "true"
+    || productionVars.ENABLE_WORKER_AUDIT_LOG_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_AUDIT_LOG_INTEGRITY_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_ACCESSIBILITY_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_ANALYTICS_READ_MODEL !== "false"
@@ -224,6 +226,8 @@ function checkWranglerApiConfig(config) {
       missingProductionVars,
       productionHasHyperdrive,
       productionOriginsOk: hasOnlyHttpsOrigins(productionVars.ALLOWED_ORIGINS),
+      auditLogReadModelEnabled:
+        productionVars.ENABLE_WORKER_AUDIT_LOG_READ_MODEL,
       auditLogIntegrityReadModelEnabled:
         productionVars.ENABLE_WORKER_AUDIT_LOG_INTEGRITY_READ_MODEL,
       accessibilityReadModelEnabled: productionVars.ENABLE_WORKER_ACCESSIBILITY_READ_MODEL,
@@ -292,6 +296,7 @@ function checkApiWorkerSource(source) {
     "c.executionCtx",
     "waitUntil",
     "/api/enterprise/health",
+    "/api/enterprise/audit-log",
     "/api/enterprise/audit-log/integrity",
     "/api/enterprise/analytics",
     "/api/enterprise/reports/usage",
@@ -375,9 +380,12 @@ function checkApiWorkerSource(source) {
     "record_type = 'legal_document'",
     "FROM enterprise_audit_log audit",
     "FROM enterprise_users users",
+    "auditLogEntriesFromRows",
+    "auditLogReadModelSql",
     "procurementTenantProfileSql",
     "continuity_backup",
     "restore_drill",
+    "worker_audit_log_read_model_route_disabled",
     "worker_audit_log_integrity_read_model_route_disabled",
     "worker_analytics_read_model_route_disabled",
     "worker_usage_report_read_model_route_disabled",
@@ -406,6 +414,7 @@ function checkApiWorkerSource(source) {
     "worker_procurement_readiness_read_model_route_disabled",
     "worker_review_task_queue_read_model_route_disabled",
     "FROM enterprise_operational_records",
+    "audit_log_unavailable",
     "host_not_allowed",
     "Strict-Transport-Security"
   ];
@@ -434,6 +443,7 @@ function checkApiWorkerTests(source) {
     "hyperdrive_binding_required",
     "tenant_data_hyperdrive_cache_must_be_disabled",
     "worker_read_model_route_disabled",
+    "worker_audit_log_read_model_route_disabled",
     "worker_audit_log_integrity_read_model_route_disabled",
     "worker_analytics_read_model_route_disabled",
     "worker_usage_report_read_model_route_disabled",
@@ -509,6 +519,7 @@ function checkApiWorkerTests(source) {
     "record_type = 'legal_document'",
     "FROM enterprise_audit_log audit",
     "FROM enterprise_users users",
+    "audit_log_unavailable",
     "audit_log_integrity_unavailable",
     "usage_report_unavailable",
     "ai_evaluation_regressions_unavailable",
