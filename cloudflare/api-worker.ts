@@ -9,7 +9,32 @@ type HyperdriveBinding = {
   connectionString: string;
 };
 
+type QueueBindingLike<T> = {
+  send(message: T, options?: { delaySeconds?: number }): Promise<void>;
+};
+
+type AiOutboxDispatchQueueMessage = {
+  attempt?: number;
+  claimedAt?: string;
+  eventId: string;
+  eventType: string;
+  tenantId: string;
+};
+
+type QueueMessageLike<T> = {
+  attempts?: number;
+  body: T;
+  ack(): void;
+  retry(options?: { delaySeconds?: number }): void;
+};
+
+type QueueBatchLike<T> = {
+  messages: Iterable<QueueMessageLike<T>>;
+  queue: string;
+};
+
 type ApiWorkerBindings = {
+  AI_OUTBOX_DISPATCH_QUEUE?: QueueBindingLike<AiOutboxDispatchQueueMessage>;
   ALLOWED_ORIGINS?: string;
   API_WORKER_ALLOWED_HOSTS?: string;
   API_WORKER_DEPLOYMENT_ID?: string;
@@ -34,9 +59,11 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_AI_MODEL_CONFIGS_READ_MODEL?: string;
   ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL?: string;
   ENABLE_WORKER_AI_OUTBOX_CLAIM_WRITE_MODEL?: string;
+  ENABLE_WORKER_AI_OUTBOX_DISPATCH_QUEUE_CONSUMER?: string;
   ENABLE_WORKER_AI_OUTBOX_DISPATCH_RESULT_WRITE_MODEL?: string;
   ENABLE_WORKER_AI_OUTBOX_EVENTS_READ_MODEL?: string;
   ENABLE_WORKER_AI_POLICY_DECISIONS_READ_MODEL?: string;
+  ENABLE_WORKER_AI_PROVIDER_DISPATCH_EXECUTION?: string;
   ENABLE_WORKER_AI_PROVIDER_CREDENTIALS_READ_MODEL?: string;
   ENABLE_WORKER_AI_PROVIDER_OBSERVABILITY_READ_MODEL?: string;
   ENABLE_WORKER_AI_SAFETY_EVALUATIONS_READ_MODEL?: string;
@@ -61,6 +88,7 @@ type ApiWorkerBindings = {
   ENTERPRISE_MEDIA_STORAGE_SECRET_ACCESS_KEY?: string;
   HYPERDRIVE?: HyperdriveBinding;
   REQUIRE_HYPERDRIVE?: string;
+  WORKER_AI_OUTBOX_DISPATCH_QUEUE_RETRY_DELAY_SECONDS?: string;
 };
 
 type ApiWorkerVariables = {
@@ -91,9 +119,12 @@ type ApiWorkerConfig = {
   aiModelConfigsReadModelEnabled: boolean;
   aiOperationsEvidenceReadModelEnabled: boolean;
   aiOutboxClaimWriteModelEnabled: boolean;
+  aiOutboxDispatchQueueConsumerEnabled: boolean;
+  aiOutboxDispatchQueueRetryDelaySeconds: number;
   aiOutboxDispatchResultWriteModelEnabled: boolean;
   aiOutboxEventsReadModelEnabled: boolean;
   aiPolicyDecisionsReadModelEnabled: boolean;
+  aiProviderDispatchExecutionEnabled: boolean;
   aiProviderCredentialsReadModelEnabled: boolean;
   aiProviderObservabilityReadModelEnabled: boolean;
   aiSafetyEvaluationsReadModelEnabled: boolean;
@@ -1408,12 +1439,17 @@ const aiJobSubmissionOperationKey = "enterprise.ai.jobs.submit";
 const aiJobSubmissionRoutePath = "/api/enterprise/ai/jobs";
 const aiOutboxClaimRoutePath = "/api/enterprise/ai/outbox-events/claim";
 const aiOutboxDispatchResultRoutePath = "/api/enterprise/ai/outbox-events/:id/dispatch-result";
+const aiOutboxDispatchQueueName = "digentra-classroom-ai-outbox-dispatch";
+const aiOutboxDispatchDeadLetterQueueName = "digentra-classroom-ai-outbox-dispatch-dlq";
+const aiOutboxDispatchQueueProviderNotConfigured =
+  "worker_ai_provider_dispatch_executor_not_configured";
 const enterpriseSessionTokenCookieName = "__Host-digentra-enterprise-session-token";
 const enterpriseSessionTokenAudiencePattern = /^[A-Za-z0-9][A-Za-z0-9_.:-]{2,120}$/;
 const enterpriseSessionTokenIdPattern = /^[A-Za-z0-9_-]{32,128}$/;
 const enterpriseSessionProofMaxLength = 1024;
 const enterpriseSessionProofPattern = /^dst1\.[A-Za-z0-9_-]{16,768}\.[A-Za-z0-9_-]{32,128}$/;
 const tenantExternalKeyPattern = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}$/;
+const aiOutboxDispatchQueueEventTypePattern = /^ai\.[A-Za-z0-9_.:-]{1,120}$/;
 const serviceHealthStatuses = new Set<ServiceHealthStatus>([
   "operational",
   "degraded",
@@ -2700,6 +2736,28 @@ function boolEnabled(value: string | undefined, fallback: boolean): boolean {
   return ["1", "true", "yes", "on", "required"].includes(value.trim().toLowerCase());
 }
 
+function boundedIntegerEnv(
+  env: ApiWorkerBindings,
+  key: keyof ApiWorkerBindings,
+  fallback: number,
+  min: number,
+  max: number
+): number {
+  const value = env[key];
+
+  if (typeof value !== "string" || !value.trim()) {
+    return fallback;
+  }
+
+  const parsed = Number(value);
+
+  if (!Number.isInteger(parsed) || parsed < min || parsed > max) {
+    throw new Error(`${key} must be an integer between ${min} and ${max}.`);
+  }
+
+  return parsed;
+}
+
 function parseList(value: string | undefined): string[] {
   return (value ?? "")
     .split(",")
@@ -2792,6 +2850,17 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
       env.ENABLE_WORKER_AI_OUTBOX_CLAIM_WRITE_MODEL,
       false
     ),
+    aiOutboxDispatchQueueConsumerEnabled: boolEnabled(
+      env.ENABLE_WORKER_AI_OUTBOX_DISPATCH_QUEUE_CONSUMER,
+      false
+    ),
+    aiOutboxDispatchQueueRetryDelaySeconds: boundedIntegerEnv(
+      env,
+      "WORKER_AI_OUTBOX_DISPATCH_QUEUE_RETRY_DELAY_SECONDS",
+      300,
+      30,
+      86_400
+    ),
     aiOutboxDispatchResultWriteModelEnabled: boolEnabled(
       env.ENABLE_WORKER_AI_OUTBOX_DISPATCH_RESULT_WRITE_MODEL,
       false
@@ -2802,6 +2871,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
     ),
     aiPolicyDecisionsReadModelEnabled: boolEnabled(
       env.ENABLE_WORKER_AI_POLICY_DECISIONS_READ_MODEL,
+      false
+    ),
+    aiProviderDispatchExecutionEnabled: boolEnabled(
+      env.ENABLE_WORKER_AI_PROVIDER_DISPATCH_EXECUTION,
       false
     ),
     aiProviderCredentialsReadModelEnabled: boolEnabled(
@@ -3366,6 +3439,80 @@ async function aiOutboxDispatchResultInputFromRequest(
       30,
       86_400
     )
+  };
+}
+
+function aiOutboxDispatchQueueValidationError(): WorkerAuthorizationError {
+  return new WorkerAuthorizationError(400, "invalid_ai_outbox_dispatch_queue_message");
+}
+
+function aiOutboxDispatchQueueMessageFromBody(
+  body: unknown
+): AiOutboxDispatchQueueMessage {
+  if (!isRecord(body)) {
+    throw aiOutboxDispatchQueueValidationError();
+  }
+
+  assertNoOutboxSecretFields(body, aiOutboxDispatchQueueValidationError);
+
+  const keys = Object.keys(body);
+
+  if (
+    keys.some((key) =>
+      key !== "attempt" &&
+      key !== "claimedAt" &&
+      key !== "eventId" &&
+      key !== "eventType" &&
+      key !== "tenantId"
+    )
+  ) {
+    throw aiOutboxDispatchQueueValidationError();
+  }
+
+  const tenantId = nonEmptyString(body.tenantId);
+  const eventId = nonEmptyString(body.eventId);
+  const eventType = nonEmptyString(body.eventType);
+
+  if (
+    !tenantId ||
+    !tenantExternalKeyPattern.test(tenantId) ||
+    !eventId ||
+    !workerPathParamPattern.test(eventId) ||
+    !eventType ||
+    !aiOutboxDispatchQueueEventTypePattern.test(eventType)
+  ) {
+    throw aiOutboxDispatchQueueValidationError();
+  }
+
+  if (body.claimedAt !== undefined) {
+    const claimedAt = isoTimestamp(body.claimedAt);
+    const claimedAtMs = timestampMs(claimedAt);
+
+    if (
+      !claimedAt ||
+      claimedAtMs === undefined ||
+      claimedAtMs > Date.now() + 300_000
+    ) {
+      throw aiOutboxDispatchQueueValidationError();
+    }
+  }
+
+  if (body.attempt !== undefined) {
+    const attempt = typeof body.attempt === "number" && Number.isInteger(body.attempt)
+      ? body.attempt
+      : Number.NaN;
+
+    if (!Number.isInteger(attempt) || attempt < 0 || attempt > 100) {
+      throw aiOutboxDispatchQueueValidationError();
+    }
+  }
+
+  return {
+    ...(typeof body.attempt === "number" ? { attempt: body.attempt } : {}),
+    ...(typeof body.claimedAt === "string" ? { claimedAt: body.claimedAt } : {}),
+    eventId,
+    eventType,
+    tenantId
   };
 }
 
@@ -11668,6 +11815,75 @@ async function recordAiOutboxDispatchResultInPostgres(input: {
   }
 }
 
+async function recordAiOutboxDispatchResultFromQueueInPostgres(input: {
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  eventId: string;
+  result: AiOutboxDispatchResultInput;
+  tenantExternalKey: string;
+}): Promise<EnterpriseOutboxEvent> {
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+
+    const queryResult = input.result.outcome === "sent"
+      ? await client.query(aiOutboxDispatchSuccessSql, [
+          tenantUuid,
+          input.eventId,
+          input.tenantExternalKey
+        ])
+      : await client.query(aiOutboxDispatchFailureSql, [
+          tenantUuid,
+          input.eventId,
+          input.result.outcome,
+          input.result.retryAfterSeconds,
+          input.result.errorMessage,
+          input.tenantExternalKey
+        ]);
+    const row = queryResult.rows[0];
+
+    if (!row) {
+      throw new WorkerAuthorizationError(404, "ai_outbox_event_not_claimable");
+    }
+
+    const outboxEvent = aiOutboxEventFromRow(row as AiOutboxEventRow, input.tenantExternalKey);
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return outboxEvent;
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "ai_outbox_dispatch_queue_consumer_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "ai_outbox_dispatch_queue_consumer_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
 async function readAnalyticsFromPostgres(input: {
   audience: string;
   connectionString: string;
@@ -12310,6 +12526,190 @@ function finalizedEarlyResponse(
   });
 
   return response;
+}
+
+function retryQueueMessage<T>(
+  message: QueueMessageLike<T>,
+  delaySeconds: number
+): void {
+  message.retry({
+    delaySeconds
+  });
+}
+
+function retryQueueBatch<T>(
+  batch: QueueBatchLike<T>,
+  delaySeconds: number,
+  reason: string
+): void {
+  for (const message of batch.messages) {
+    retryQueueMessage(message, delaySeconds);
+  }
+
+  console.error(
+    JSON.stringify({
+      deadLetterQueue: aiOutboxDispatchDeadLetterQueueName,
+      error: reason,
+      queue: batch.queue,
+      service: serviceName
+    })
+  );
+}
+
+async function processAiOutboxDispatchQueueMessage(input: {
+  config: ApiWorkerConfig;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  message: QueueMessageLike<AiOutboxDispatchQueueMessage>;
+}): Promise<void> {
+  let dispatchMessage: AiOutboxDispatchQueueMessage;
+
+  try {
+    dispatchMessage = aiOutboxDispatchQueueMessageFromBody(input.message.body);
+  } catch (error) {
+    input.message.ack();
+    console.error(
+      JSON.stringify({
+        error: "ai_outbox_dispatch_queue_message_rejected",
+        errorType: safeErrorType(error),
+        service: serviceName
+      })
+    );
+    return;
+  }
+
+  if (input.config.aiProviderDispatchExecutionEnabled) {
+    retryQueueMessage(input.message, input.config.aiOutboxDispatchQueueRetryDelaySeconds);
+    console.error(
+      JSON.stringify({
+        error: "ai_outbox_dispatch_queue_provider_executor_not_implemented",
+        eventType: dispatchMessage.eventType,
+        service: serviceName,
+        tenantId: dispatchMessage.tenantId
+      })
+    );
+    return;
+  }
+
+  try {
+    await recordAiOutboxDispatchResultFromQueueInPostgres({
+      connectionString: input.connectionString,
+      createPostgresClient: input.createPostgresClient,
+      eventId: dispatchMessage.eventId,
+      result: {
+        errorMessage: aiOutboxDispatchQueueProviderNotConfigured,
+        outcome: "retrying",
+        retryAfterSeconds: input.config.aiOutboxDispatchQueueRetryDelaySeconds
+      },
+      tenantExternalKey: dispatchMessage.tenantId
+    });
+    input.message.ack();
+  } catch (error) {
+    if (error instanceof WorkerAuthorizationError) {
+      input.message.ack();
+      console.error(
+        JSON.stringify({
+          error: "ai_outbox_dispatch_queue_event_rejected",
+          errorCode: error.code,
+          eventType: dispatchMessage.eventType,
+          service: serviceName,
+          tenantId: dispatchMessage.tenantId
+        })
+      );
+      return;
+    }
+
+    retryQueueMessage(input.message, input.config.aiOutboxDispatchQueueRetryDelaySeconds);
+    console.error(
+      JSON.stringify({
+        error: "ai_outbox_dispatch_queue_consumer_failed",
+        errorType: safeErrorType(error),
+        eventType: dispatchMessage.eventType,
+        service: serviceName,
+        tenantId: dispatchMessage.tenantId
+      })
+    );
+  }
+}
+
+async function handleAiOutboxDispatchQueueBatch(input: {
+  batch: QueueBatchLike<AiOutboxDispatchQueueMessage>;
+  dependencies: ApiWorkerDependencies;
+  env: ApiWorkerBindings;
+}): Promise<void> {
+  let config: ApiWorkerConfig;
+
+  try {
+    config = loadConfig(input.env);
+  } catch (error) {
+    retryQueueBatch(
+      input.batch,
+      300,
+      "ai_outbox_dispatch_queue_consumer_config_invalid"
+    );
+    console.error(
+      JSON.stringify({
+        error: "ai_outbox_dispatch_queue_consumer_config_invalid",
+        errorType: safeErrorType(error),
+        service: serviceName
+      })
+    );
+    return;
+  }
+
+  if (!config.aiOutboxDispatchQueueConsumerEnabled) {
+    retryQueueBatch(
+      input.batch,
+      config.aiOutboxDispatchQueueRetryDelaySeconds,
+      "ai_outbox_dispatch_queue_consumer_disabled"
+    );
+    return;
+  }
+
+  if (input.batch.queue !== aiOutboxDispatchQueueName) {
+    retryQueueBatch(
+      input.batch,
+      config.aiOutboxDispatchQueueRetryDelaySeconds,
+      "ai_outbox_dispatch_queue_name_mismatch"
+    );
+    return;
+  }
+
+  if (hasForbiddenRuntimeBinding(input.env)) {
+    retryQueueBatch(
+      input.batch,
+      config.aiOutboxDispatchQueueRetryDelaySeconds,
+      "forbidden_worker_secret_binding"
+    );
+    return;
+  }
+
+  if (!config.tenantDataHyperdriveCacheDisabled) {
+    retryQueueBatch(
+      input.batch,
+      config.aiOutboxDispatchQueueRetryDelaySeconds,
+      "tenant_data_hyperdrive_cache_must_be_disabled"
+    );
+    return;
+  }
+
+  if (!hyperdriveConfigured(input.env)) {
+    retryQueueBatch(
+      input.batch,
+      config.aiOutboxDispatchQueueRetryDelaySeconds,
+      "hyperdrive_binding_required"
+    );
+    return;
+  }
+
+  for (const message of input.batch.messages) {
+    await processAiOutboxDispatchQueueMessage({
+      config,
+      connectionString: input.env.HYPERDRIVE?.connectionString ?? "",
+      createPostgresClient: input.dependencies.createPostgresClient,
+      message
+    });
+  }
 }
 
 function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWorkerDependencies) {
@@ -15474,8 +15874,32 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
   return app;
 }
 
-const app = createApiWorkerApp();
+function createApiWorkerEntrypoint(
+  dependencies: ApiWorkerDependencies = defaultApiWorkerDependencies
+) {
+  const app = createApiWorkerApp(dependencies);
 
-export { createApiWorkerApp };
-export type { ApiWorkerBindings, PostgresClientLike };
-export default app;
+  return {
+    fetch(request: Request, env: ApiWorkerBindings, context: WorkerContext) {
+      return app.fetch(request, env, context as never);
+    },
+    queue(
+      batch: QueueBatchLike<AiOutboxDispatchQueueMessage>,
+      env: ApiWorkerBindings,
+      context?: WorkerContext
+    ) {
+      void context;
+      return handleAiOutboxDispatchQueueBatch({
+        batch,
+        dependencies,
+        env
+      });
+    }
+  };
+}
+
+const workerEntrypoint = createApiWorkerEntrypoint();
+
+export { createApiWorkerApp, createApiWorkerEntrypoint };
+export type { AiOutboxDispatchQueueMessage, ApiWorkerBindings, PostgresClientLike };
+export default workerEntrypoint;

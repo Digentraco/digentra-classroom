@@ -115,11 +115,19 @@ function collectHyperdriveBindings(config, envName) {
   return config.env?.[envName]?.hyperdrive ?? config.hyperdrive ?? [];
 }
 
+function collectQueueBindings(config, envName) {
+  return config.env?.[envName]?.queues ?? config.queues ?? {
+    consumers: [],
+    producers: []
+  };
+}
+
 function checkWranglerApiConfig(config) {
   const productionVars = collectEnvVars(config, "production");
   const stagingVars = collectEnvVars(config, "staging");
   const localVars = collectEnvVars(config, "local");
   const productionHyperdrive = collectHyperdriveBindings(config, "production");
+  const productionQueues = collectQueueBindings(config, "production");
   const compatibilityDate = String(config.compatibility_date ?? "");
   const compatibilityDateOk = /^\d{4}-\d{2}-\d{2}$/.test(compatibilityDate)
     && compatibilityDate >= "2026-06-25";
@@ -155,9 +163,11 @@ function checkWranglerApiConfig(config) {
     "ENABLE_WORKER_AI_MODEL_CONFIGS_READ_MODEL",
     "ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL",
     "ENABLE_WORKER_AI_OUTBOX_CLAIM_WRITE_MODEL",
+    "ENABLE_WORKER_AI_OUTBOX_DISPATCH_QUEUE_CONSUMER",
     "ENABLE_WORKER_AI_OUTBOX_DISPATCH_RESULT_WRITE_MODEL",
     "ENABLE_WORKER_AI_OUTBOX_EVENTS_READ_MODEL",
     "ENABLE_WORKER_AI_POLICY_DECISIONS_READ_MODEL",
+    "ENABLE_WORKER_AI_PROVIDER_DISPATCH_EXECUTION",
     "ENABLE_WORKER_AI_PROVIDER_CREDENTIALS_READ_MODEL",
     "ENABLE_WORKER_AI_PROVIDER_OBSERVABILITY_READ_MODEL",
     "ENABLE_WORKER_AI_SAFETY_EVALUATIONS_READ_MODEL",
@@ -173,11 +183,26 @@ function checkWranglerApiConfig(config) {
     "ENABLE_WORKER_SUPPORT_SLA_READ_MODEL",
     "ENABLE_WORKER_USAGE_REPORT_READ_MODEL",
     "ENTERPRISE_SESSION_TOKEN_AUDIENCE",
-    "REQUIRE_HYPERDRIVE"
+    "REQUIRE_HYPERDRIVE",
+    "WORKER_AI_OUTBOX_DISPATCH_QUEUE_RETRY_DELAY_SECONDS"
   ];
   const missingProductionVars = requiredProductionVars.filter((key) => !productionVars[key]);
   const productionHasHyperdrive = productionHyperdrive.some(
     (binding) => binding?.binding === "HYPERDRIVE" && typeof binding.id === "string" && binding.id.trim()
+  );
+  const productionHasAiOutboxDispatchProducer = productionQueues.producers?.some(
+    (binding) =>
+      binding?.binding === "AI_OUTBOX_DISPATCH_QUEUE" &&
+      binding.queue === "digentra-classroom-ai-outbox-dispatch"
+  );
+  const productionHasAiOutboxDispatchConsumer = productionQueues.consumers?.some(
+    (consumer) =>
+      consumer?.queue === "digentra-classroom-ai-outbox-dispatch" &&
+      consumer.dead_letter_queue === "digentra-classroom-ai-outbox-dispatch-dlq" &&
+      Number(consumer.max_batch_size) === 10 &&
+      Number(consumer.max_batch_timeout) === 5 &&
+      Number(consumer.max_retries) === 5 &&
+      Number(consumer.retry_delay) === 300
   );
   if (
     config.main !== "cloudflare/api-worker.ts"
@@ -205,9 +230,11 @@ function checkWranglerApiConfig(config) {
     || productionVars.ENABLE_WORKER_AI_MODEL_CONFIGS_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_AI_OUTBOX_CLAIM_WRITE_MODEL !== "false"
+    || productionVars.ENABLE_WORKER_AI_OUTBOX_DISPATCH_QUEUE_CONSUMER !== "false"
     || productionVars.ENABLE_WORKER_AI_OUTBOX_DISPATCH_RESULT_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_AI_OUTBOX_EVENTS_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_AI_POLICY_DECISIONS_READ_MODEL !== "false"
+    || productionVars.ENABLE_WORKER_AI_PROVIDER_DISPATCH_EXECUTION !== "false"
     || productionVars.ENABLE_WORKER_AI_PROVIDER_CREDENTIALS_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_AI_PROVIDER_OBSERVABILITY_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_AI_SAFETY_EVALUATIONS_READ_MODEL !== "false"
@@ -223,8 +250,11 @@ function checkWranglerApiConfig(config) {
     || productionVars.ENABLE_WORKER_SUPPORT_SLA_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_USAGE_REPORT_READ_MODEL !== "false"
     || productionVars.ENTERPRISE_SESSION_TOKEN_AUDIENCE !== "digentra-classroom-api"
+    || productionVars.WORKER_AI_OUTBOX_DISPATCH_QUEUE_RETRY_DELAY_SECONDS !== "300"
     || !hasOnlyHttpsOrigins(productionVars.ALLOWED_ORIGINS)
     || !productionHasHyperdrive
+    || !productionHasAiOutboxDispatchProducer
+    || !productionHasAiOutboxDispatchConsumer
   ) {
     return failed("cloudflare-api-wrangler-config", {
       compatibilityDate,
@@ -233,6 +263,8 @@ function checkWranglerApiConfig(config) {
       main: config.main,
       missingProductionVars,
       productionHasHyperdrive,
+      productionHasAiOutboxDispatchConsumer,
+      productionHasAiOutboxDispatchProducer,
       productionOriginsOk: hasOnlyHttpsOrigins(productionVars.ALLOWED_ORIGINS),
       auditLogReadModelEnabled:
         productionVars.ENABLE_WORKER_AUDIT_LOG_READ_MODEL,
@@ -259,12 +291,16 @@ function checkWranglerApiConfig(config) {
         productionVars.ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL,
       aiOutboxClaimWriteModelEnabled:
         productionVars.ENABLE_WORKER_AI_OUTBOX_CLAIM_WRITE_MODEL,
+      aiOutboxDispatchQueueConsumerEnabled:
+        productionVars.ENABLE_WORKER_AI_OUTBOX_DISPATCH_QUEUE_CONSUMER,
       aiOutboxDispatchResultWriteModelEnabled:
         productionVars.ENABLE_WORKER_AI_OUTBOX_DISPATCH_RESULT_WRITE_MODEL,
       aiOutboxEventsReadModelEnabled:
         productionVars.ENABLE_WORKER_AI_OUTBOX_EVENTS_READ_MODEL,
       aiPolicyDecisionsReadModelEnabled:
         productionVars.ENABLE_WORKER_AI_POLICY_DECISIONS_READ_MODEL,
+      aiProviderDispatchExecutionEnabled:
+        productionVars.ENABLE_WORKER_AI_PROVIDER_DISPATCH_EXECUTION,
       aiProviderCredentialsReadModelEnabled:
         productionVars.ENABLE_WORKER_AI_PROVIDER_CREDENTIALS_READ_MODEL,
       aiProviderObservabilityReadModelEnabled:
@@ -287,14 +323,18 @@ function checkWranglerApiConfig(config) {
       serviceHealthReadModelEnabled: productionVars.ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL,
       supportSlaReadModelEnabled: productionVars.ENABLE_WORKER_SUPPORT_SLA_READ_MODEL,
       tenantDataCacheDisabled: productionVars.DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA,
-      usageReportReadModelEnabled: productionVars.ENABLE_WORKER_USAGE_REPORT_READ_MODEL
+      usageReportReadModelEnabled: productionVars.ENABLE_WORKER_USAGE_REPORT_READ_MODEL,
+      workerAiOutboxDispatchQueueRetryDelaySeconds:
+        productionVars.WORKER_AI_OUTBOX_DISPATCH_QUEUE_RETRY_DELAY_SECONDS
     });
   }
 
   return passed("cloudflare-api-wrangler-config", {
     compatibilityDate,
     productionHosts: productionVars.API_WORKER_ALLOWED_HOSTS,
-    productionHyperdriveBindings: productionHyperdrive.map((binding) => binding.binding)
+    productionHyperdriveBindings: productionHyperdrive.map((binding) => binding.binding),
+    productionQueueConsumers: productionQueues.consumers?.map((consumer) => consumer.queue) ?? [],
+    productionQueueProducers: productionQueues.producers?.map((producer) => producer.binding) ?? []
   });
 }
 
@@ -326,6 +366,18 @@ function checkApiWorkerSource(source) {
     "/api/enterprise/ai/model-configs",
     "/api/enterprise/ai/operations-evidence",
     "/api/enterprise/ai/outbox-events/:id/dispatch-result",
+    "createApiWorkerEntrypoint",
+    "AI_OUTBOX_DISPATCH_QUEUE",
+    "ENABLE_WORKER_AI_OUTBOX_DISPATCH_QUEUE_CONSUMER",
+    "ENABLE_WORKER_AI_PROVIDER_DISPATCH_EXECUTION",
+    "WORKER_AI_OUTBOX_DISPATCH_QUEUE_RETRY_DELAY_SECONDS",
+    "ai_outbox_dispatch_queue_consumer_disabled",
+    "ai_outbox_dispatch_queue_message_rejected",
+    "ai_outbox_dispatch_queue_consumer_failed",
+    "recordAiOutboxDispatchResultFromQueueInPostgres",
+    "worker_ai_provider_dispatch_executor_not_configured",
+    "message.ack",
+    "message.retry",
     "/api/enterprise/ai/outbox-events",
     "/api/enterprise/ai/policy-decisions",
     "/api/enterprise/ai/provider-credentials",
@@ -537,6 +589,13 @@ function checkApiWorkerTests(source) {
     "ai.media_asset.quarantined",
     "ai.media_asset.deleted",
     "enterprise_outbox_events",
+    "createApiWorkerEntrypoint",
+    "digentra-classroom-ai-outbox-dispatch",
+    "ai_outbox_dispatch_queue_consumer_disabled",
+    "worker_ai_provider_dispatch_executor_not_configured",
+    "records AI outbox dispatch queue provider gaps as PostgreSQL retry transitions",
+    "rolls back AI outbox dispatch queue database failures and retries the Queue message",
+    "rejects invalid AI outbox dispatch queue messages before opening PostgreSQL",
     "worker_ai_outbox_dispatch_result_write_model_route_disabled",
     "ai_outbox_dispatch_result_unavailable",
     "simulated AI outbox dispatch result failure",

@@ -1,7 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { QueryResultRow } from "pg";
 import { createHash } from "crypto";
-import apiWorker, { createApiWorkerApp, type ApiWorkerBindings, type PostgresClientLike } from "./api-worker";
+import apiWorker, {
+  createApiWorkerApp,
+  createApiWorkerEntrypoint,
+  type AiOutboxDispatchQueueMessage,
+  type ApiWorkerBindings,
+  type PostgresClientLike
+} from "./api-worker";
 import { legacyIdToUuid } from "../server/db/legacyIds";
 
 const env = {
@@ -28,9 +34,11 @@ const env = {
   ENABLE_WORKER_AI_MODEL_CONFIGS_READ_MODEL: "false",
   ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL: "false",
   ENABLE_WORKER_AI_OUTBOX_CLAIM_WRITE_MODEL: "false",
+  ENABLE_WORKER_AI_OUTBOX_DISPATCH_QUEUE_CONSUMER: "false",
   ENABLE_WORKER_AI_OUTBOX_DISPATCH_RESULT_WRITE_MODEL: "false",
   ENABLE_WORKER_AI_OUTBOX_EVENTS_READ_MODEL: "false",
   ENABLE_WORKER_AI_POLICY_DECISIONS_READ_MODEL: "false",
+  ENABLE_WORKER_AI_PROVIDER_DISPATCH_EXECUTION: "false",
   ENABLE_WORKER_AI_PROVIDER_CREDENTIALS_READ_MODEL: "false",
   ENABLE_WORKER_AI_PROVIDER_OBSERVABILITY_READ_MODEL: "false",
   ENABLE_WORKER_AI_SAFETY_EVALUATIONS_READ_MODEL: "false",
@@ -49,7 +57,8 @@ const env = {
   HYPERDRIVE: {
     connectionString: "postgres://hyperdrive.internal/digentra_classroom"
   },
-  REQUIRE_HYPERDRIVE: "true"
+  REQUIRE_HYPERDRIVE: "true",
+  WORKER_AI_OUTBOX_DISPATCH_QUEUE_RETRY_DELAY_SECONDS: "300"
 } satisfies ApiWorkerBindings;
 
 type RecordedQuery = {
@@ -386,6 +395,18 @@ function aiOutboxDispatchResultPreviewEnv(
   return {
     ...aiOutboxEventsPreviewEnv(),
     ENABLE_WORKER_AI_OUTBOX_DISPATCH_RESULT_WRITE_MODEL: "true",
+    ...overrides
+  };
+}
+
+function aiOutboxDispatchQueuePreviewEnv(
+  overrides: Partial<ApiWorkerBindings> = {}
+): ApiWorkerBindings {
+  return {
+    ...aiOutboxEventsPreviewEnv(),
+    ENABLE_WORKER_AI_OUTBOX_DISPATCH_QUEUE_CONSUMER: "true",
+    ENABLE_WORKER_AI_PROVIDER_DISPATCH_EXECUTION: "false",
+    WORKER_AI_OUTBOX_DISPATCH_QUEUE_RETRY_DELAY_SECONDS: "180",
     ...overrides
   };
 }
@@ -1720,6 +1741,34 @@ function context() {
   };
 }
 
+type TestQueueMessage<T = AiOutboxDispatchQueueMessage> = {
+  attempts: number;
+  body: T;
+  ack: () => void;
+  retry: (options?: { delaySeconds?: number }) => void;
+};
+
+function queueMessage<T = AiOutboxDispatchQueueMessage>(
+  body: T,
+  attempts = 1
+): TestQueueMessage<T> {
+  return {
+    attempts,
+    body,
+    ack: vi.fn() as () => void,
+    retry: vi.fn() as (options?: { delaySeconds?: number }) => void
+  };
+}
+
+function aiOutboxDispatchQueueBatch<T = AiOutboxDispatchQueueMessage>(
+  messages: TestQueueMessage<T>[]
+) {
+  return {
+    messages,
+    queue: "digentra-classroom-ai-outbox-dispatch"
+  };
+}
+
 describe("Cloudflare API Worker", () => {
   afterEach(() => {
     vi.restoreAllMocks();
@@ -1777,10 +1826,10 @@ describe("Cloudflare API Worker", () => {
   it("fails closed when a raw database URL is accidentally bound to the Worker", async () => {
     const response = await apiWorker.fetch(
       new Request("https://api.digentra.example/api/enterprise/health"),
-      {
+      ({
         ...env,
         DATABASE_URL: "postgres://must-not-be-in-worker-env"
-      },
+      } as ApiWorkerBindings),
       context()
     );
 
@@ -5833,6 +5882,145 @@ describe("Cloudflare API Worker", () => {
       success: false
     });
     expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "COMMIT")).toBe(false);
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("exposes the Cloudflare Queue consumer and keeps AI outbox dispatch disabled by default", async () => {
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerEntrypoint({
+      createPostgresClient: createPostgresClient as never
+    });
+    const message = queueMessage({
+      eventId: "outbox_ai_generation_queued_001",
+      eventType: "ai.generation.queued",
+      tenantId: "tenant_northview"
+    });
+
+    expect(typeof apiWorker.fetch).toBe("function");
+    expect(typeof apiWorker.queue).toBe("function");
+
+    await worker.queue(aiOutboxDispatchQueueBatch([message]), env, context());
+
+    expect(message.retry).toHaveBeenCalledWith({ delaySeconds: 300 });
+    expect(message.ack).not.toHaveBeenCalled();
+    expect(createPostgresClient).not.toHaveBeenCalled();
+    expect(consoleError).toHaveBeenCalledWith(
+      expect.stringContaining("ai_outbox_dispatch_queue_consumer_disabled")
+    );
+  });
+
+  it("rejects invalid AI outbox dispatch queue messages before opening PostgreSQL", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerEntrypoint({
+      createPostgresClient: createPostgresClient as never
+    });
+    const message = queueMessage({
+      apiKey: "sk-this-must-never-reach-postgres",
+      eventId: "outbox_ai_generation_queued_001",
+      eventType: "ai.generation.queued",
+      tenantId: "tenant_northview"
+    });
+
+    await worker.queue(
+      aiOutboxDispatchQueueBatch([message]) as never,
+      aiOutboxDispatchQueuePreviewEnv(),
+      context()
+    );
+
+    expect(message.ack).toHaveBeenCalledOnce();
+    expect(message.retry).not.toHaveBeenCalled();
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("records AI outbox dispatch queue provider gaps as PostgreSQL retry transitions", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const fakeClient = fakePostgresClient({
+      aiOutboxDispatchResultRows: [
+        aiOutboxEventRow({
+          attempts: 2,
+          availableAt: "2026-06-25T09:18:00.000Z",
+          eventType: "ai.generation.queued",
+          id: "outbox_ai_generation_queued_001",
+          lastError: "worker_ai_provider_dispatch_executor_not_configured",
+          payload: {
+            jobId: "job_ai_generation_001",
+            providerKey: "fal",
+            status: "queued"
+          },
+          status: "pending"
+        })
+      ]
+    });
+    const createPostgresClient = vi.fn(() => fakeClient.client);
+    const worker = createApiWorkerEntrypoint({ createPostgresClient });
+    const message = queueMessage({
+      attempt: 2,
+      claimedAt: "2026-06-25T09:15:00.000Z",
+      eventId: "outbox_ai_generation_queued_001",
+      eventType: "ai.generation.queued",
+      tenantId: "tenant_northview"
+    });
+
+    await worker.queue(
+      aiOutboxDispatchQueueBatch([message]),
+      aiOutboxDispatchQueuePreviewEnv(),
+      context()
+    );
+
+    expect(message.ack).toHaveBeenCalledOnce();
+    expect(message.retry).not.toHaveBeenCalled();
+    expect(createPostgresClient).toHaveBeenCalledWith(
+      "postgres://hyperdrive.internal/digentra_classroom"
+    );
+    expect(fakeClient.calls[0]).toEqual({ text: "BEGIN", values: undefined });
+    expect(fakeClient.calls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(fakeClient.calls[2]?.text).toContain("UPDATE enterprise_outbox_events events");
+    expect(fakeClient.calls[2]?.text).toContain("events.status = 'processing'");
+    expect(fakeClient.calls[2]?.values).toEqual([
+      expectedTenantUuid,
+      "outbox_ai_generation_queued_001",
+      "retrying",
+      180,
+      "worker_ai_provider_dispatch_executor_not_configured",
+      "tenant_northview"
+    ]);
+    expect(fakeClient.calls[3]).toEqual({ text: "COMMIT", values: undefined });
+    expect(fakeClient.calls.map((call) => call.text).join("\n")).not.toContain(
+      "FROM enterprise_sessions"
+    );
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back AI outbox dispatch queue database failures and retries the Queue message", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const fakeClient = fakePostgresClient({
+      failAiOutboxDispatchResult: true
+    });
+    const worker = createApiWorkerEntrypoint({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const message = queueMessage({
+      eventId: "outbox_ai_generation_queued_001",
+      eventType: "ai.generation.queued",
+      tenantId: "tenant_northview"
+    });
+
+    await worker.queue(
+      aiOutboxDispatchQueueBatch([message]),
+      aiOutboxDispatchQueuePreviewEnv(),
+      context()
+    );
+
+    expect(message.retry).toHaveBeenCalledWith({ delaySeconds: 180 });
+    expect(message.ack).not.toHaveBeenCalled();
     expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
     expect(fakeClient.calls.some((call) => call.text === "COMMIT")).toBe(false);
     expect(fakeClient.end).toHaveBeenCalledOnce();

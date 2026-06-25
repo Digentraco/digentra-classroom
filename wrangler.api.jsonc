@@ -35,9 +35,11 @@
 		"ENABLE_WORKER_AI_MODEL_CONFIGS_READ_MODEL": "false",
 		"ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL": "false",
 		"ENABLE_WORKER_AI_OUTBOX_CLAIM_WRITE_MODEL": "false",
+		"ENABLE_WORKER_AI_OUTBOX_DISPATCH_QUEUE_CONSUMER": "false",
 		"ENABLE_WORKER_AI_OUTBOX_DISPATCH_RESULT_WRITE_MODEL": "false",
 		"ENABLE_WORKER_AI_OUTBOX_EVENTS_READ_MODEL": "false",
 		"ENABLE_WORKER_AI_POLICY_DECISIONS_READ_MODEL": "false",
+		"ENABLE_WORKER_AI_PROVIDER_DISPATCH_EXECUTION": "false",
 		"ENABLE_WORKER_AI_PROVIDER_CREDENTIALS_READ_MODEL": "false",
 		"ENABLE_WORKER_AI_PROVIDER_OBSERVABILITY_READ_MODEL": "false",
 		"ENABLE_WORKER_AI_SAFETY_EVALUATIONS_READ_MODEL": "false",
@@ -52,7 +54,27 @@
 		"ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL": "false",
 		"ENABLE_WORKER_SUPPORT_SLA_READ_MODEL": "false",
 		"ENTERPRISE_SESSION_TOKEN_AUDIENCE": "digentra-classroom-api",
-		"REQUIRE_HYPERDRIVE": "true"
+		"REQUIRE_HYPERDRIVE": "true",
+		"WORKER_AI_OUTBOX_DISPATCH_QUEUE_RETRY_DELAY_SECONDS": "300"
+	},
+	"queues": {
+		"producers": [
+			{
+				"binding": "AI_OUTBOX_DISPATCH_QUEUE",
+				"queue": "digentra-classroom-ai-outbox-dispatch"
+			}
+		],
+		"consumers": [
+			{
+				"queue": "digentra-classroom-ai-outbox-dispatch",
+				"max_batch_size": 10,
+				"max_batch_timeout": 5,
+				"max_retries": 5,
+				"dead_letter_queue": "digentra-classroom-ai-outbox-dispatch-dlq",
+				"max_concurrency": 2,
+				"retry_delay": 300
+			}
+		]
 	},
 	"env": {
 		"local": {
@@ -82,9 +104,11 @@
 				"ENABLE_WORKER_AI_MODEL_CONFIGS_READ_MODEL": "false",
 				"ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL": "false",
 				"ENABLE_WORKER_AI_OUTBOX_CLAIM_WRITE_MODEL": "false",
+				"ENABLE_WORKER_AI_OUTBOX_DISPATCH_QUEUE_CONSUMER": "false",
 				"ENABLE_WORKER_AI_OUTBOX_DISPATCH_RESULT_WRITE_MODEL": "false",
 				"ENABLE_WORKER_AI_OUTBOX_EVENTS_READ_MODEL": "false",
 				"ENABLE_WORKER_AI_POLICY_DECISIONS_READ_MODEL": "false",
+				"ENABLE_WORKER_AI_PROVIDER_DISPATCH_EXECUTION": "false",
 				"ENABLE_WORKER_AI_PROVIDER_CREDENTIALS_READ_MODEL": "false",
 				"ENABLE_WORKER_AI_PROVIDER_OBSERVABILITY_READ_MODEL": "false",
 				"ENABLE_WORKER_AI_SAFETY_EVALUATIONS_READ_MODEL": "false",
@@ -99,7 +123,27 @@
 				"ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL": "false",
 				"ENABLE_WORKER_SUPPORT_SLA_READ_MODEL": "false",
 				"ENTERPRISE_SESSION_TOKEN_AUDIENCE": "digentra-classroom-api",
-				"REQUIRE_HYPERDRIVE": "false"
+				"REQUIRE_HYPERDRIVE": "false",
+				"WORKER_AI_OUTBOX_DISPATCH_QUEUE_RETRY_DELAY_SECONDS": "300"
+			},
+			"queues": {
+				"producers": [
+					{
+						"binding": "AI_OUTBOX_DISPATCH_QUEUE",
+						"queue": "digentra-classroom-ai-outbox-dispatch"
+					}
+				],
+				"consumers": [
+					{
+						"queue": "digentra-classroom-ai-outbox-dispatch",
+						"max_batch_size": 10,
+						"max_batch_timeout": 5,
+						"max_retries": 5,
+						"dead_letter_queue": "digentra-classroom-ai-outbox-dispatch-dlq",
+						"max_concurrency": 2,
+						"retry_delay": 300
+					}
+				]
 			}
 		},
 		"staging": {
@@ -129,9 +173,11 @@
 				"ENABLE_WORKER_AI_MODEL_CONFIGS_READ_MODEL": "false",
 				"ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL": "false",
 				"ENABLE_WORKER_AI_OUTBOX_CLAIM_WRITE_MODEL": "false",
+				"ENABLE_WORKER_AI_OUTBOX_DISPATCH_QUEUE_CONSUMER": "false",
 				"ENABLE_WORKER_AI_OUTBOX_DISPATCH_RESULT_WRITE_MODEL": "false",
 				"ENABLE_WORKER_AI_OUTBOX_EVENTS_READ_MODEL": "false",
 				"ENABLE_WORKER_AI_POLICY_DECISIONS_READ_MODEL": "false",
+				"ENABLE_WORKER_AI_PROVIDER_DISPATCH_EXECUTION": "false",
 				"ENABLE_WORKER_AI_PROVIDER_CREDENTIALS_READ_MODEL": "false",
 				"ENABLE_WORKER_AI_PROVIDER_OBSERVABILITY_READ_MODEL": "false",
 				"ENABLE_WORKER_AI_SAFETY_EVALUATIONS_READ_MODEL": "false",
@@ -146,7 +192,27 @@
 				"ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL": "false",
 				"ENABLE_WORKER_SUPPORT_SLA_READ_MODEL": "false",
 				"ENTERPRISE_SESSION_TOKEN_AUDIENCE": "digentra-classroom-api",
-				"REQUIRE_HYPERDRIVE": "true"
+				"REQUIRE_HYPERDRIVE": "true",
+				"WORKER_AI_OUTBOX_DISPATCH_QUEUE_RETRY_DELAY_SECONDS": "300"
+			},
+			"queues": {
+				"producers": [
+					{
+						"binding": "AI_OUTBOX_DISPATCH_QUEUE",
+						"queue": "digentra-classroom-ai-outbox-dispatch"
+					}
+				],
+				"consumers": [
+					{
+						"queue": "digentra-classroom-ai-outbox-dispatch",
+						"max_batch_size": 10,
+						"max_batch_timeout": 5,
+						"max_retries": 5,
+						"dead_letter_queue": "digentra-classroom-ai-outbox-dispatch-dlq",
+						"max_concurrency": 2,
+						"retry_delay": 300
+					}
+				]
 			},
 			"hyperdrive": []
 		},
@@ -177,9 +243,11 @@
 				"ENABLE_WORKER_AI_MODEL_CONFIGS_READ_MODEL": "false",
 				"ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL": "false",
 				"ENABLE_WORKER_AI_OUTBOX_CLAIM_WRITE_MODEL": "false",
+				"ENABLE_WORKER_AI_OUTBOX_DISPATCH_QUEUE_CONSUMER": "false",
 				"ENABLE_WORKER_AI_OUTBOX_DISPATCH_RESULT_WRITE_MODEL": "false",
 				"ENABLE_WORKER_AI_OUTBOX_EVENTS_READ_MODEL": "false",
 				"ENABLE_WORKER_AI_POLICY_DECISIONS_READ_MODEL": "false",
+				"ENABLE_WORKER_AI_PROVIDER_DISPATCH_EXECUTION": "false",
 				"ENABLE_WORKER_AI_PROVIDER_CREDENTIALS_READ_MODEL": "false",
 				"ENABLE_WORKER_AI_PROVIDER_OBSERVABILITY_READ_MODEL": "false",
 				"ENABLE_WORKER_AI_SAFETY_EVALUATIONS_READ_MODEL": "false",
@@ -194,7 +262,27 @@
 				"ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL": "false",
 				"ENABLE_WORKER_SUPPORT_SLA_READ_MODEL": "false",
 				"ENTERPRISE_SESSION_TOKEN_AUDIENCE": "digentra-classroom-api",
-				"REQUIRE_HYPERDRIVE": "true"
+				"REQUIRE_HYPERDRIVE": "true",
+				"WORKER_AI_OUTBOX_DISPATCH_QUEUE_RETRY_DELAY_SECONDS": "300"
+			},
+			"queues": {
+				"producers": [
+					{
+						"binding": "AI_OUTBOX_DISPATCH_QUEUE",
+						"queue": "digentra-classroom-ai-outbox-dispatch"
+					}
+				],
+				"consumers": [
+					{
+						"queue": "digentra-classroom-ai-outbox-dispatch",
+						"max_batch_size": 10,
+						"max_batch_timeout": 5,
+						"max_retries": 5,
+						"dead_letter_queue": "digentra-classroom-ai-outbox-dispatch-dlq",
+						"max_concurrency": 2,
+						"retry_delay": 300
+					}
+				]
 			},
 			"hyperdrive": [
 				{
