@@ -98,9 +98,9 @@ config only after a route-level test proves tenant id is absent from the query
 and cache key. Do not enable query caching on the tenant data binding.
 
 The first database-backed read-model migration slices are
-`GET /api/enterprise/service-health`, `GET /api/enterprise/continuity`,
-`GET /api/enterprise/support-sla`, `GET /api/enterprise/accessibility`, and
-`GET /api/enterprise/legal-privacy`.
+`GET /api/enterprise/lms-sync-queue`, `GET /api/enterprise/service-health`,
+`GET /api/enterprise/continuity`, `GET /api/enterprise/support-sla`,
+`GET /api/enterprise/accessibility`, and `GET /api/enterprise/legal-privacy`.
 They use Hono plus `pg` against
 `env.HYPERDRIVE.connectionString`, opens a per-request client, starts a
 transaction, sets PostgreSQL RLS context with
@@ -110,7 +110,9 @@ reads `record_type = 'service_health_check'`; continuity reads
 `continuity_backup` and `restore_drill`; support SLA reads
 `record_type = 'support_case'`; accessibility reads
 `record_type = 'accessibility_artifact'`; legal/privacy reads
-`record_type = 'legal_document'`.
+`record_type = 'legal_document'`; LMS sync queue reads
+`record_type = 'lms_sync_run'` and requires the domain-specific
+`assignment.lms_sync` permission.
 
 These routes are intentionally disabled in production configuration until live edge
 and session-authority evidence are captured.
@@ -118,7 +120,8 @@ and session-authority evidence are captured.
 `ENABLE_WORKER_CONTINUITY_READ_MODEL=false`, and
 `ENABLE_WORKER_SUPPORT_SLA_READ_MODEL=false`, and
 `ENABLE_WORKER_ACCESSIBILITY_READ_MODEL=false`, and
-`ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL=false` are default production contracts.
+`ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL=false`, and
+`ENABLE_WORKER_LMS_SYNC_QUEUE_READ_MODEL=false` are default production contracts.
 When a flag is enabled for local/staging parity or a reviewed
 production promotion, the route requires a bounded `X-Digentra-Tenant-Id` plus
 a session proof from `X-Digentra-Session-Token`, the
