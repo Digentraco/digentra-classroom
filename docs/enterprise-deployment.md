@@ -265,7 +265,10 @@ PostgreSQL as the authoritative system of record.
 `enterprise_sessions_token_hash_format_check` and
 `enterprise_sessions_active_token_hash_idx`, so production auth validates
 request bearer tokens against PostgreSQL session token hashes without storing
-raw tokens. Migration `084_enterprise_sessions_external_key_authority.sql`
+raw tokens. Runtime session creation must pass the hash of the exact issued
+bearer token into the PostgreSQL identity mirror; import/mirror paths must
+preserve existing hashes and must not regenerate hashes from deterministic
+session fields. Migration `084_enterprise_sessions_external_key_authority.sql`
 adds `enterprise_sessions_external_key_present_check` and
 `enterprise_sessions_external_key_unique`, so session read models use a
 structured PostgreSQL external key instead of JSON metadata for public session

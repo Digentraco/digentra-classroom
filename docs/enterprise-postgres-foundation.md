@@ -852,7 +852,10 @@ review evidence through `enterprise_sessions_identity_present_check`,
 `enterprise_sessions_token_hash_format_check` constraint and
 `enterprise_sessions_active_token_hash_idx` index so production auth can compare
 request bearer tokens against PostgreSQL-owned session token hashes without
-storing raw tokens. Migration `084_enterprise_sessions_external_key_authority.sql`
+storing raw tokens. Session creation writes the hash of the exact issued bearer
+token; mirror/import code preserves existing hashes and does not mint a new hash
+from deterministic session fields when no issued token hash is available.
+Migration `084_enterprise_sessions_external_key_authority.sql`
 adds structured `external_key` authority with
 `enterprise_sessions_external_key_present_check` and
 `enterprise_sessions_external_key_unique`, so session read models no longer use
