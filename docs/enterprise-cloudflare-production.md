@@ -100,6 +100,7 @@ and cache key. Do not enable query caching on the tenant data binding.
 The first database-backed read-model migration slices are
 `GET /api/enterprise/ai/budget`, `GET /api/enterprise/analytics`,
 `GET /api/enterprise/ai/operations-evidence`,
+`GET /api/enterprise/ai-safety/evaluations`,
 `GET /api/enterprise/lms-sync-queue`, `GET /api/enterprise/service-health`,
 `GET /api/enterprise/continuity`, `GET /api/enterprise/support-sla`,
 `GET /api/enterprise/accessibility`, and `GET /api/enterprise/legal-privacy`.
@@ -123,7 +124,11 @@ metrics, and requires `analytics.read`; service health reads
 `assignment.lms_sync` permission; AI operations evidence reads only
 `ai_evaluation_regression_evidence`, `ai_provider_failover_evidence`, and
 `ai_provider_observability_evidence`, verifies `payload_sha256` with
-`canonical-json-sha256-v1`, and requires `security.manage`.
+`canonical-json-sha256-v1`, and requires `security.manage`; AI safety
+evaluations read `enterprise_ai_generation_jobs` rows where
+`metadata ? 'aiSafetyEvaluationId'`, validate status/risk/provider/flag
+payload authority before commit, summarize cleared/needs-review/blocked/high
+risk counts, and require `approval.review`.
 
 These routes are intentionally disabled in production configuration until live edge
 and session-authority evidence are captured.
@@ -135,6 +140,7 @@ and session-authority evidence are captured.
 `ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL=false`, and
 `ENABLE_WORKER_LMS_SYNC_QUEUE_READ_MODEL=false`, and
 `ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL=false`, and
+`ENABLE_WORKER_AI_SAFETY_EVALUATIONS_READ_MODEL=false`, and
 `ENABLE_WORKER_AI_BUDGET_READ_MODEL=false` are default production contracts.
 When a flag is enabled for local/staging parity or a reviewed
 production promotion, the route requires a bounded `X-Digentra-Tenant-Id` plus
@@ -147,8 +153,8 @@ under tenant RLS, then checks the session audience
 payload, joined user status, DB roles, and `enterprise.read` in the
 `role_permission` operational records before reading tenant operational
 read-model data. Routes with narrower duties can require a route-specific
-permission, such as `assignment.lms_sync` or `security.manage`, after the same
-session-authority check.
+permission, such as `assignment.lms_sync`, `approval.review`, or
+`security.manage`, after the same session-authority check.
 
 Local `wrangler dev` must not load the Node/Express `.env` file into the Worker.
 Use `npm run dev:cloudflare-api`, which launches Wrangler with a sanitized child
