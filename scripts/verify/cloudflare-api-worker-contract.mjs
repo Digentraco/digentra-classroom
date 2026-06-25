@@ -144,6 +144,7 @@ function checkWranglerApiConfig(config) {
     "ENABLE_WORKER_ACCESSIBILITY_READ_MODEL",
     "ENABLE_WORKER_ANALYTICS_READ_MODEL",
     "ENABLE_WORKER_AI_BUDGET_READ_MODEL",
+    "ENABLE_WORKER_AI_MODEL_CONFIGS_READ_MODEL",
     "ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL",
     "ENABLE_WORKER_AI_SAFETY_EVALUATIONS_READ_MODEL",
     "ENABLE_WORKER_CONTINUITY_READ_MODEL",
@@ -175,6 +176,7 @@ function checkWranglerApiConfig(config) {
     || productionVars.ENABLE_WORKER_ACCESSIBILITY_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_ANALYTICS_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_AI_BUDGET_READ_MODEL !== "false"
+    || productionVars.ENABLE_WORKER_AI_MODEL_CONFIGS_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_AI_SAFETY_EVALUATIONS_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_CONTINUITY_READ_MODEL !== "false"
@@ -199,6 +201,8 @@ function checkWranglerApiConfig(config) {
       accessibilityReadModelEnabled: productionVars.ENABLE_WORKER_ACCESSIBILITY_READ_MODEL,
       analyticsReadModelEnabled: productionVars.ENABLE_WORKER_ANALYTICS_READ_MODEL,
       aiBudgetReadModelEnabled: productionVars.ENABLE_WORKER_AI_BUDGET_READ_MODEL,
+      aiModelConfigsReadModelEnabled:
+        productionVars.ENABLE_WORKER_AI_MODEL_CONFIGS_READ_MODEL,
       aiOperationsEvidenceReadModelEnabled:
         productionVars.ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL,
       aiSafetyEvaluationsReadModelEnabled:
@@ -239,6 +243,7 @@ function checkApiWorkerSource(source) {
     "/api/enterprise/health",
     "/api/enterprise/analytics",
     "/api/enterprise/ai/budget",
+    "/api/enterprise/ai/model-configs",
     "/api/enterprise/ai/operations-evidence",
     "/api/enterprise/ai-safety/evaluations",
     "/api/enterprise/incidents",
@@ -266,6 +271,8 @@ function checkApiWorkerSource(source) {
     "canonical-json-sha256-v1",
     "enterprise_ai_budget_ledger",
     "enterprise_ai_model_configs",
+    "configs.provider_key",
+    "configs.modality",
     "enterprise_ai_generation_jobs",
     "metadata ? 'aiSafetyEvaluationId'",
     "record_type = 'analytics_snapshot'",
@@ -282,6 +289,7 @@ function checkApiWorkerSource(source) {
     "restore_drill",
     "worker_analytics_read_model_route_disabled",
     "worker_ai_budget_read_model_route_disabled",
+    "worker_ai_model_configs_read_model_route_disabled",
     "worker_ai_safety_evaluations_read_model_route_disabled",
     "worker_continuity_read_model_route_disabled",
     "worker_incident_queue_read_model_route_disabled",
@@ -322,6 +330,7 @@ function checkApiWorkerTests(source) {
     "worker_read_model_route_disabled",
     "worker_analytics_read_model_route_disabled",
     "worker_ai_budget_read_model_route_disabled",
+    "worker_ai_model_configs_read_model_route_disabled",
     "worker_ai_safety_evaluations_read_model_route_disabled",
     "worker_continuity_read_model_route_disabled",
     "worker_incident_queue_read_model_route_disabled",
@@ -346,6 +355,8 @@ function checkApiWorkerTests(source) {
     "canonical-json-sha256-v1",
     "enterprise_ai_budget_ledger",
     "enterprise_ai_model_configs",
+    "configs.provider_key",
+    "configs.modality",
     "enterprise_ai_generation_jobs",
     "metadata ? 'aiSafetyEvaluationId'",
     "record_type = 'analytics_snapshot'",

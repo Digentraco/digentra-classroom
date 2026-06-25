@@ -17,6 +17,7 @@ const env = {
   ENABLE_WORKER_ACCESSIBILITY_READ_MODEL: "false",
   ENABLE_WORKER_ANALYTICS_READ_MODEL: "false",
   ENABLE_WORKER_AI_BUDGET_READ_MODEL: "false",
+  ENABLE_WORKER_AI_MODEL_CONFIGS_READ_MODEL: "false",
   ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL: "false",
   ENABLE_WORKER_AI_SAFETY_EVALUATIONS_READ_MODEL: "false",
   ENABLE_WORKER_CONTINUITY_READ_MODEL: "false",
@@ -158,6 +159,16 @@ function aiBudgetPreviewEnv(overrides: Partial<ApiWorkerBindings> = {}): ApiWork
   };
 }
 
+function aiModelConfigsPreviewEnv(overrides: Partial<ApiWorkerBindings> = {}): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_AI_MODEL_CONFIGS_READ_MODEL: "true",
+    ...overrides
+  };
+}
+
 function aiSafetyEvaluationsPreviewEnv(
   overrides: Partial<ApiWorkerBindings> = {}
 ): ApiWorkerBindings {
@@ -281,12 +292,14 @@ function fakePostgresClient(input: {
   accessibilityRows?: QueryResultRow[];
   aiBudgetCostPolicyRows?: QueryResultRow[];
   aiBudgetUsageRows?: QueryResultRow[];
+  aiModelConfigRows?: QueryResultRow[];
   analyticsRows?: QueryResultRow[];
   aiOperationsEvidenceRows?: QueryResultRow[];
   aiSafetyEvaluationRows?: QueryResultRow[];
   continuityRows?: QueryResultRow[];
   failAiBudgetCostPolicySelect?: boolean;
   failAiBudgetUsageSelect?: boolean;
+  failAiModelConfigsSelect?: boolean;
   failAiOperationsEvidenceSelect?: boolean;
   failAiSafetyEvaluationsSelect?: boolean;
   failAccessibilitySelect?: boolean;
@@ -343,6 +356,14 @@ function fakePostgresClient(input: {
         text.includes("FROM enterprise_ai_budget_ledger")
       ) {
         throw new Error("simulated AI budget usage failure");
+      }
+
+      if (
+        input.failAiModelConfigsSelect &&
+        text.includes("FROM enterprise_ai_model_configs") &&
+        text.includes("configs.provider_key")
+      ) {
+        throw new Error("simulated AI model configs read-model failure");
       }
 
       if (
@@ -438,6 +459,15 @@ function fakePostgresClient(input: {
       if (text.includes("FROM enterprise_ai_budget_ledger")) {
         return {
           rows: input.aiBudgetUsageRows ?? []
+        };
+      }
+
+      if (
+        text.includes("FROM enterprise_ai_model_configs") &&
+        text.includes("configs.provider_key")
+      ) {
+        return {
+          rows: input.aiModelConfigRows ?? []
         };
       }
 
@@ -844,6 +874,24 @@ describe("Cloudflare API Worker", () => {
     expect(response.status).toBe(503);
   });
 
+  it("keeps the AI model configs read model disabled in production by default", async () => {
+    const response = await apiWorker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/ai/model-configs", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      env,
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "worker_ai_model_configs_read_model_route_disabled",
+      success: false
+    });
+    expect(response.status).toBe(503);
+  });
+
   it("keeps the AI safety evaluations read model disabled in production by default", async () => {
     const response = await apiWorker.fetch(
       new Request("https://api.digentra.example/api/enterprise/ai-safety/evaluations", {
@@ -980,6 +1028,27 @@ describe("Cloudflare API Worker", () => {
         }
       }),
       aiBudgetPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "enterprise_session_required",
+      success: false
+    });
+    expect(response.status).toBe(401);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires a session proof before AI model configs can hit PostgreSQL", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/ai/model-configs", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      aiModelConfigsPreviewEnv(),
       context()
     );
 
@@ -1132,6 +1201,32 @@ describe("Cloudflare API Worker", () => {
         }
       ),
       aiOperationsEvidencePreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "invalid_query_parameter",
+      success: false
+    });
+    expect(response.status).toBe(400);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("rejects invalid AI model config filters before opening PostgreSQL", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const sessionProof = createWorkerSessionProof();
+    const response = await worker.fetch(
+      new Request(
+        "https://api.digentra.example/api/enterprise/ai/model-configs?providerKey=bad&modality=bad",
+        {
+          headers: {
+            "X-Digentra-Session-Token": sessionProof.token,
+            "X-Digentra-Tenant-Id": "tenant_northview"
+          }
+        }
+      ),
+      aiModelConfigsPreviewEnv(),
       context()
     );
 
@@ -1849,6 +1944,127 @@ describe("Cloudflare API Worker", () => {
     expect(fakeClient.calls[5]?.text).toContain("cost_policy");
     expect(fakeClient.calls[5]?.values).toEqual([expectedTenantUuid]);
     expect(fakeClient.calls[6]).toEqual({ text: "COMMIT", values: undefined });
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("reads AI model configs through Hyperdrive with tenant RLS context and enterprise read permission", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      aiModelConfigRows: [
+        {
+          capabilities: {
+            maxOutputTokens: 8192,
+            textGeneration: true
+          },
+          cost_policy: {
+            estimatedCostCents: "2.5000",
+            monthlyBudgetCents: 250000
+          },
+          created_at: new Date("2026-06-25T08:00:00.000Z"),
+          display_name: "Gemini 3.5 Flash",
+          id: "model_config_google_gemini_35_flash",
+          modality: "text",
+          model_id: "gemini-3.5-flash",
+          provider_key: "google",
+          safety_policy: {
+            providerLatencySlaMs: 60000,
+            requireHumanReviewForHighRisk: true
+          },
+          status: "approved",
+          tenant_external_key: "tenant_northview",
+          updated_at: "2026-06-25T09:00:00.000Z"
+        },
+        {
+          capabilities: {
+            fallbackOnly: true
+          },
+          cost_policy: {},
+          created_at: "2026-06-25T08:30:00.000Z",
+          display_name: "Global Gemini Text Fallback",
+          id: "model_config_global_google_text",
+          modality: "text",
+          model_id: "gemini-3.5-flash-lite",
+          provider_key: "google",
+          safety_policy: {},
+          status: "sandbox",
+          tenant_external_key: null,
+          updated_at: "2026-06-25T09:30:00.000Z"
+        }
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const createPostgresClient = vi.fn(() => fakeClient.client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request(
+        "https://api.digentra.example/api/enterprise/ai/model-configs?providerKey=google&modality=text",
+        {
+          headers: {
+            "X-Digentra-Session-Token": sessionProof.token,
+            "X-Digentra-Tenant-Id": "tenant_northview"
+          }
+        }
+      ),
+      aiModelConfigsPreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      modelConfigs: {
+        costPolicy: Record<string, unknown>;
+        id: string;
+        modality: string;
+        providerKey: string;
+        safetyPolicy: Record<string, unknown>;
+        status: string;
+        tenantId?: string;
+      }[];
+      success: boolean;
+    };
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(body.success).toBe(true);
+    expect(body.modelConfigs.map((config) => config.id)).toEqual([
+      "model_config_google_gemini_35_flash",
+      "model_config_global_google_text"
+    ]);
+    expect(body.modelConfigs[0]).toMatchObject({
+      costPolicy: {
+        estimatedCostCents: "2.5000",
+        monthlyBudgetCents: 250000
+      },
+      modality: "text",
+      providerKey: "google",
+      safetyPolicy: {
+        providerLatencySlaMs: 60000,
+        requireHumanReviewForHighRisk: true
+      },
+      status: "approved",
+      tenantId: "tenant_northview"
+    });
+    expect(body.modelConfigs[1]?.tenantId).toBeUndefined();
+    expect(createPostgresClient).toHaveBeenCalledWith(
+      "postgres://hyperdrive.internal/digentra_classroom"
+    );
+    expect(fakeClient.calls[0]).toEqual({ text: "BEGIN", values: undefined });
+    expect(fakeClient.calls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(fakeClient.calls[2]?.text).toContain("FROM enterprise_sessions");
+    expect(fakeClient.calls[2]?.values).toEqual([expectedTenantUuid, sessionProof.hash]);
+    expect(fakeClient.calls[3]?.text).toContain("record_type = 'role_permission'");
+    expect(fakeClient.calls[3]?.values).toEqual([
+      expectedTenantUuid,
+      ["school_admin"],
+      "enterprise.read"
+    ]);
+    expect(fakeClient.calls[4]?.text).toContain("FROM enterprise_ai_model_configs");
+    expect(fakeClient.calls[4]?.text).toContain("configs.provider_key");
+    expect(fakeClient.calls[4]?.text).toContain("configs.modality");
+    expect(fakeClient.calls[4]?.values).toEqual([expectedTenantUuid, "google", "text"]);
+    expect(fakeClient.calls[5]).toEqual({ text: "COMMIT", values: undefined });
     expect(fakeClient.end).toHaveBeenCalledOnce();
   });
 
@@ -3084,6 +3300,86 @@ describe("Cloudflare API Worker", () => {
     expect(response.status).toBe(503);
     expect(body).toEqual({
       error: "ai_budget_unavailable",
+      requestId: expect.any(String),
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(fakeClient.calls.map((call) => call.text)).toContain("ROLLBACK");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back AI model configs when PostgreSQL row authority is malformed", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      aiModelConfigRows: [
+        {
+          capabilities: {},
+          cost_policy: {},
+          created_at: "2026-06-25T08:00:00.000Z",
+          display_name: "Malformed tenant model",
+          id: "model_config_malformed",
+          modality: "text",
+          model_id: "gemini-3.5-flash",
+          provider_key: "google",
+          safety_policy: {},
+          status: "approved",
+          tenant_external_key: "tenant_other",
+          updated_at: "2026-06-25T09:00:00.000Z"
+        }
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/ai/model-configs", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      aiModelConfigsPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "ai_model_configs_unavailable",
+      requestId: expect.any(String),
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(fakeClient.calls.map((call) => call.text)).toContain("ROLLBACK");
+    expect(fakeClient.calls.map((call) => call.text)).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back AI model config SQL failures without leaking the Hyperdrive connection string", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failAiModelConfigsSelect: true,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/ai/model-configs", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      aiModelConfigsPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "ai_model_configs_unavailable",
       requestId: expect.any(String),
       success: false
     });

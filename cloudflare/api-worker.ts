@@ -21,6 +21,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_ACCESSIBILITY_READ_MODEL?: string;
   ENABLE_WORKER_ANALYTICS_READ_MODEL?: string;
   ENABLE_WORKER_AI_BUDGET_READ_MODEL?: string;
+  ENABLE_WORKER_AI_MODEL_CONFIGS_READ_MODEL?: string;
   ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL?: string;
   ENABLE_WORKER_AI_SAFETY_EVALUATIONS_READ_MODEL?: string;
   ENABLE_WORKER_CONTINUITY_READ_MODEL?: string;
@@ -52,6 +53,7 @@ type ApiWorkerConfig = {
   accessibilityReadModelEnabled: boolean;
   analyticsReadModelEnabled: boolean;
   aiBudgetReadModelEnabled: boolean;
+  aiModelConfigsReadModelEnabled: boolean;
   aiOperationsEvidenceReadModelEnabled: boolean;
   aiSafetyEvaluationsReadModelEnabled: boolean;
   continuityReadModelEnabled: boolean;
@@ -168,6 +170,16 @@ type AiSafetyEvaluationStatus = "cleared" | "needs_review" | "blocked";
 type AiSafetyRiskLevel = "low" | "medium" | "high";
 type AiSafetyFlagSeverity = "info" | "warning" | "critical";
 type AiSafetyModelProvider = "demo" | "openai" | "fal" | "google" | "fallback";
+type EnterpriseAiProviderKey = "openai" | "fal" | "google";
+type EnterpriseAiJobModality =
+  | "text"
+  | "image"
+  | "video"
+  | "audio"
+  | "model3d"
+  | "multimodal"
+  | "embedding";
+type EnterpriseAiModelConfigStatus = "sandbox" | "approved" | "disabled";
 type AiOperationsEvidenceCategory =
   | "ai_evaluation_regression"
   | "ai_provider_failover"
@@ -202,6 +214,21 @@ type EnterpriseAiBudgetSummary = {
   budgetUsedCents: number;
   periodEnd: string;
   periodStart: string;
+};
+
+type EnterpriseAiModelConfig = {
+  capabilities: Record<string, unknown>;
+  costPolicy: Record<string, unknown>;
+  createdAt: string;
+  displayName: string;
+  id: string;
+  modality: EnterpriseAiJobModality;
+  modelId: string;
+  providerKey: EnterpriseAiProviderKey;
+  safetyPolicy: Record<string, unknown>;
+  status: EnterpriseAiModelConfigStatus;
+  tenantId?: string;
+  updatedAt: string;
 };
 
 type AiSafetyFlag = {
@@ -406,6 +433,21 @@ type ReviewTaskRow = QueryResultRow & {
   payload: unknown;
   status: string | null;
   title: string | null;
+  updated_at: Date | string | null;
+};
+
+type AiModelConfigRow = QueryResultRow & {
+  capabilities: unknown;
+  cost_policy: unknown;
+  created_at: Date | string | null;
+  display_name: unknown;
+  id: unknown;
+  modality: unknown;
+  model_id: unknown;
+  provider_key: unknown;
+  safety_policy: unknown;
+  status: unknown;
+  tenant_external_key: unknown;
   updated_at: Date | string | null;
 };
 
@@ -834,6 +876,25 @@ const aiSafetyModelProviders = new Set<AiSafetyModelProvider>([
   "google",
   "fallback"
 ]);
+const enterpriseAiProviderKeys = new Set<EnterpriseAiProviderKey>([
+  "openai",
+  "fal",
+  "google"
+]);
+const enterpriseAiJobModalities = new Set<EnterpriseAiJobModality>([
+  "text",
+  "image",
+  "video",
+  "audio",
+  "model3d",
+  "multimodal",
+  "embedding"
+]);
+const enterpriseAiModelConfigStatuses = new Set<EnterpriseAiModelConfigStatus>([
+  "sandbox",
+  "approved",
+  "disabled"
+]);
 const aiOperationsEvidenceCategories = [
   "ai_evaluation_regression",
   "ai_provider_failover",
@@ -982,6 +1043,22 @@ WHERE (tenant_id = $1 OR tenant_id IS NULL)
     OR cost_policy ? 'tenantMonthlyBudgetCents'
   )
 `;
+const aiModelConfigsReadModelSql = `
+SELECT configs.id, tenants.external_key AS tenant_external_key,
+  configs.provider_key, configs.model_id, configs.display_name,
+  configs.modality, configs.status, configs.capabilities,
+  configs.safety_policy, configs.cost_policy,
+  configs.created_at, configs.updated_at
+FROM enterprise_ai_model_configs configs
+LEFT JOIN enterprise_tenants tenants ON tenants.id = configs.tenant_id
+WHERE (configs.tenant_id = $1 OR configs.tenant_id IS NULL)
+  AND ($2::text IS NULL OR configs.provider_key = $2)
+  AND ($3::text IS NULL OR configs.modality = $3)
+ORDER BY configs.tenant_id NULLS LAST,
+  configs.provider_key ASC,
+  configs.modality ASC,
+  configs.model_id ASC
+`;
 const aiOperationsEvidenceReadModelSql = `
 SELECT external_key, record_type, payload, payload_sha256, payload_integrity_version
 FROM enterprise_operational_records
@@ -1120,6 +1197,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
     accessibilityReadModelEnabled: boolEnabled(env.ENABLE_WORKER_ACCESSIBILITY_READ_MODEL, false),
     analyticsReadModelEnabled: boolEnabled(env.ENABLE_WORKER_ANALYTICS_READ_MODEL, false),
     aiBudgetReadModelEnabled: boolEnabled(env.ENABLE_WORKER_AI_BUDGET_READ_MODEL, false),
+    aiModelConfigsReadModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_AI_MODEL_CONFIGS_READ_MODEL,
+      false
+    ),
     aiOperationsEvidenceReadModelEnabled: boolEnabled(
       env.ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL,
       false
@@ -3293,6 +3374,117 @@ function buildAiBudgetSummary(input: {
   };
 }
 
+function aiModelConfigPayloadError(): Error {
+  return new Error("invalid_ai_model_config_payload");
+}
+
+function aiModelConfigProviderKey(value: unknown): EnterpriseAiProviderKey {
+  const candidate = nonEmptyString(value);
+
+  if (!candidate || !enterpriseAiProviderKeys.has(candidate as EnterpriseAiProviderKey)) {
+    throw aiModelConfigPayloadError();
+  }
+
+  return candidate as EnterpriseAiProviderKey;
+}
+
+function aiModelConfigModality(value: unknown): EnterpriseAiJobModality {
+  const candidate = nonEmptyString(value);
+
+  if (!candidate || !enterpriseAiJobModalities.has(candidate as EnterpriseAiJobModality)) {
+    throw aiModelConfigPayloadError();
+  }
+
+  return candidate as EnterpriseAiJobModality;
+}
+
+function aiModelConfigStatus(value: unknown): EnterpriseAiModelConfigStatus {
+  const candidate = nonEmptyString(value);
+
+  if (
+    !candidate ||
+    !enterpriseAiModelConfigStatuses.has(candidate as EnterpriseAiModelConfigStatus)
+  ) {
+    throw aiModelConfigPayloadError();
+  }
+
+  return candidate as EnterpriseAiModelConfigStatus;
+}
+
+function aiModelConfigPolicyObject(value: unknown): Record<string, unknown> {
+  if (!isRecord(value)) {
+    throw aiModelConfigPayloadError();
+  }
+
+  return value;
+}
+
+function aiModelConfigQueryProviderKey(value: string | null): EnterpriseAiProviderKey | undefined {
+  const candidate = nonEmptyString(value ?? undefined);
+
+  if (candidate === undefined) {
+    return undefined;
+  }
+
+  if (!enterpriseAiProviderKeys.has(candidate as EnterpriseAiProviderKey)) {
+    throw new WorkerAuthorizationError(400, "invalid_query_parameter");
+  }
+
+  return candidate as EnterpriseAiProviderKey;
+}
+
+function aiModelConfigQueryModality(value: string | null): EnterpriseAiJobModality | undefined {
+  const candidate = nonEmptyString(value ?? undefined);
+
+  if (candidate === undefined) {
+    return undefined;
+  }
+
+  if (!enterpriseAiJobModalities.has(candidate as EnterpriseAiJobModality)) {
+    throw new WorkerAuthorizationError(400, "invalid_query_parameter");
+  }
+
+  return candidate as EnterpriseAiJobModality;
+}
+
+function aiModelConfigFromRow(
+  row: AiModelConfigRow,
+  tenantExternalKey: string
+): EnterpriseAiModelConfig {
+  const id = nonEmptyString(row.id);
+  const modelId = nonEmptyString(row.model_id);
+  const displayName = nonEmptyString(row.display_name);
+  const tenantId = nonEmptyString(row.tenant_external_key);
+  const createdAt = isoTimestamp(row.created_at);
+  const updatedAt = isoTimestamp(row.updated_at);
+
+  if (
+    !id ||
+    !modelId ||
+    !displayName ||
+    !createdAt ||
+    !updatedAt ||
+    (tenantId !== undefined && tenantId !== tenantExternalKey)
+  ) {
+    throw aiModelConfigPayloadError();
+  }
+
+  return {
+    capabilities: aiModelConfigPolicyObject(row.capabilities),
+    costPolicy: aiModelConfigPolicyObject(row.cost_policy),
+    createdAt,
+    displayName,
+    id,
+    modality: aiModelConfigModality(row.modality),
+    modelId,
+    providerKey: aiModelConfigProviderKey(row.provider_key),
+    safetyPolicy: aiModelConfigPolicyObject(row.safety_policy),
+    status: aiModelConfigStatus(row.status),
+    ...(tenantId ? { tenantId } : {}),
+    updatedAt
+  };
+}
+
 function aiOperationsEvidenceLimit(limit: number | undefined): number {
   return Number.isFinite(limit)
     ? Math.min(Math.max(Math.trunc(limit as number), 1), 100)
@@ -4522,6 +4714,91 @@ async function readAiBudgetFromPostgres(input: {
   }
 }
 
+async function readAiModelConfigsFromPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  modality?: EnterpriseAiJobModality;
+  providerKey?: EnterpriseAiProviderKey;
+  request: Request;
+  tenantExternalKey: string;
+}): Promise<EnterpriseAiModelConfig[]> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "enterprise.read",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const result = await client.query(aiModelConfigsReadModelSql, [
+      tenantUuid,
+      input.providerKey ?? null,
+      input.modality ?? null
+    ]);
+    const modelConfigs = result.rows.map((row) =>
+      aiModelConfigFromRow(row as AiModelConfigRow, input.tenantExternalKey)
+    );
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return modelConfigs;
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "ai_model_configs_read_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "ai_model_configs_read_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
 function validatedTenantExternalKey(request: Request): string | undefined {
   const tenantExternalKey = request.headers.get("X-Digentra-Tenant-Id")?.trim();
 
@@ -4956,6 +5233,99 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "ai_budget_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.get("/api/enterprise/ai/model-configs", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.aiModelConfigsReadModelEnabled) {
+      return c.json(
+        {
+          error: "worker_ai_model_configs_read_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const query = new URL(c.req.raw.url).searchParams;
+      const modelConfigs = await readAiModelConfigsFromPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        modality: aiModelConfigQueryModality(query.get("modality")),
+        providerKey: aiModelConfigQueryProviderKey(query.get("providerKey")),
+        request: c.req.raw,
+        tenantExternalKey
+      });
+
+      return c.json({
+        modelConfigs,
+        success: true
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "ai_model_configs_read_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "ai_model_configs_unavailable",
           requestId,
           success: false
         },
