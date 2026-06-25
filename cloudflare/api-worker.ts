@@ -22,6 +22,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_ANALYTICS_READ_MODEL?: string;
   ENABLE_WORKER_AI_BUDGET_READ_MODEL?: string;
   ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL?: string;
+  ENABLE_WORKER_AI_SAFETY_EVALUATIONS_READ_MODEL?: string;
   ENABLE_WORKER_CONTINUITY_READ_MODEL?: string;
   ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL?: string;
   ENABLE_WORKER_LMS_SYNC_QUEUE_READ_MODEL?: string;
@@ -50,6 +51,7 @@ type ApiWorkerConfig = {
   analyticsReadModelEnabled: boolean;
   aiBudgetReadModelEnabled: boolean;
   aiOperationsEvidenceReadModelEnabled: boolean;
+  aiSafetyEvaluationsReadModelEnabled: boolean;
   continuityReadModelEnabled: boolean;
   legalPrivacyReadModelEnabled: boolean;
   lmsSyncQueueReadModelEnabled: boolean;
@@ -115,6 +117,10 @@ type LegalDocumentCategory =
 type LegalDocumentStatus = "accepted" | "pending" | "needs_review" | "expired";
 type LegalPrivacyStatus = "ready" | "needs_attention" | "blocked";
 type LmsSyncRunStatus = "queued" | "synced" | "failed" | "retrying";
+type AiSafetyEvaluationStatus = "cleared" | "needs_review" | "blocked";
+type AiSafetyRiskLevel = "low" | "medium" | "high";
+type AiSafetyFlagSeverity = "info" | "warning" | "critical";
+type AiSafetyModelProvider = "demo" | "openai" | "fal" | "google" | "fallback";
 type AiOperationsEvidenceCategory =
   | "ai_evaluation_regression"
   | "ai_provider_failover"
@@ -149,6 +155,44 @@ type EnterpriseAiBudgetSummary = {
   budgetUsedCents: number;
   periodEnd: string;
   periodStart: string;
+};
+
+type AiSafetyFlag = {
+  code: string;
+  message: string;
+  severity: AiSafetyFlagSeverity;
+};
+
+type AiSafetyEvaluation = {
+  checkedAt: string;
+  flags: AiSafetyFlag[];
+  generatedById?: string;
+  generatedByName?: string;
+  gradeLevel: string;
+  id: string;
+  inputFingerprint: string;
+  modelProvider: AiSafetyModelProvider;
+  promptPolicyVersion: string;
+  resourceId: string;
+  resourceTitle: string;
+  resourceType: string;
+  riskLevel: AiSafetyRiskLevel;
+  sourceTopic: string;
+  status: AiSafetyEvaluationStatus;
+  subject: string;
+  teacherReviewRequired: boolean;
+  tenantId: string;
+};
+
+type AiSafetyEvaluationSummary = {
+  blocked: number;
+  cleared: number;
+  evaluations: AiSafetyEvaluation[];
+  generatedAt: string;
+  highRisk: number;
+  needsReview: number;
+  tenantId: string;
+  total: number;
 };
 
 type ServiceHealthRow = QueryResultRow & {
@@ -300,6 +344,20 @@ type LmsSyncRunRow = QueryResultRow & {
   status: string | null;
   title: string | null;
   updated_at: Date | string | null;
+};
+
+type AiSafetyEvaluationRow = QueryResultRow & {
+  completed_at: Date | string | null;
+  created_at: Date | string | null;
+  external_key: string | null;
+  id: string | null;
+  input: unknown;
+  output: unknown;
+  prompt_hash: string | null;
+  provider_key: string | null;
+  requester_external_key: string | null;
+  requester_name: string | null;
+  requested_by_user_id: string | null;
 };
 
 type LmsSyncRun = {
@@ -518,6 +576,24 @@ const lmsSyncRunStatuses = new Set<LmsSyncRunStatus>([
   "failed",
   "retrying"
 ]);
+const aiSafetyEvaluationStatuses = new Set<AiSafetyEvaluationStatus>([
+  "cleared",
+  "needs_review",
+  "blocked"
+]);
+const aiSafetyRiskLevels = new Set<AiSafetyRiskLevel>(["low", "medium", "high"]);
+const aiSafetyFlagSeverities = new Set<AiSafetyFlagSeverity>([
+  "info",
+  "warning",
+  "critical"
+]);
+const aiSafetyModelProviders = new Set<AiSafetyModelProvider>([
+  "demo",
+  "openai",
+  "fal",
+  "google",
+  "fallback"
+]);
 const aiOperationsEvidenceCategories = [
   "ai_evaluation_regression",
   "ai_provider_failover",
@@ -601,6 +677,26 @@ WHERE tenant_id = $1
   AND record_type = 'lms_sync_run'
   AND deleted_at IS NULL
 ORDER BY order_index ASC, updated_at DESC, external_key ASC
+`;
+const aiSafetyEvaluationsReadModelSql = `
+SELECT jobs.id::text AS id, jobs.external_key,
+  jobs.requested_by_user_id::text AS requested_by_user_id,
+  requesters.external_key AS requester_external_key,
+  requesters.name AS requester_name,
+  jobs.provider_key,
+  jobs.prompt_hash,
+  jobs.input,
+  jobs.output,
+  jobs.created_at,
+  jobs.completed_at
+FROM enterprise_ai_generation_jobs jobs
+LEFT JOIN enterprise_users requesters
+  ON requesters.id = jobs.requested_by_user_id
+  AND requesters.tenant_id = jobs.tenant_id
+  AND requesters.deleted_at IS NULL
+WHERE jobs.tenant_id = $1
+  AND jobs.metadata ? 'aiSafetyEvaluationId'
+ORDER BY jobs.completed_at DESC NULLS LAST, jobs.created_at DESC, jobs.external_key ASC
 `;
 const analyticsReadModelSql = `
 SELECT external_key, record_type, payload, payload_sha256, payload_integrity_version, updated_at
@@ -770,6 +866,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
     aiBudgetReadModelEnabled: boolEnabled(env.ENABLE_WORKER_AI_BUDGET_READ_MODEL, false),
     aiOperationsEvidenceReadModelEnabled: boolEnabled(
       env.ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL,
+      false
+    ),
+    aiSafetyEvaluationsReadModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_AI_SAFETY_EVALUATIONS_READ_MODEL,
       false
     ),
     continuityReadModelEnabled: boolEnabled(env.ENABLE_WORKER_CONTINUITY_READ_MODEL, false),
@@ -2084,6 +2184,169 @@ function buildLmsSyncQueueSummary(runs: LmsSyncRun[], tenantExternalKey: string)
   };
 }
 
+function aiSafetyEvaluationRowFromQueryRow(row: QueryResultRow): AiSafetyEvaluationRow {
+  return {
+    completed_at: row.completed_at instanceof Date || typeof row.completed_at === "string"
+      ? row.completed_at
+      : null,
+    created_at: row.created_at instanceof Date || typeof row.created_at === "string"
+      ? row.created_at
+      : null,
+    external_key: nonEmptyString(row.external_key) ?? null,
+    id: nonEmptyString(row.id) ?? null,
+    input: row.input,
+    output: row.output,
+    prompt_hash: nonEmptyString(row.prompt_hash) ?? null,
+    provider_key: nonEmptyString(row.provider_key) ?? null,
+    requester_external_key: nonEmptyString(row.requester_external_key) ?? null,
+    requester_name: nonEmptyString(row.requester_name) ?? null,
+    requested_by_user_id: nonEmptyString(row.requested_by_user_id) ?? null
+  };
+}
+
+function requiredAiSafetyText(value: unknown): string {
+  const text = nonEmptyString(value);
+
+  if (!text) {
+    throw new Error("invalid_ai_safety_evaluation_payload");
+  }
+
+  return text;
+}
+
+function aiSafetyEvaluationStatus(value: unknown): AiSafetyEvaluationStatus {
+  const candidate = nonEmptyString(value);
+
+  if (!candidate || !aiSafetyEvaluationStatuses.has(candidate as AiSafetyEvaluationStatus)) {
+    throw new Error("invalid_ai_safety_evaluation_payload");
+  }
+
+  return candidate as AiSafetyEvaluationStatus;
+}
+
+function aiSafetyRiskLevel(value: unknown): AiSafetyRiskLevel {
+  const candidate = nonEmptyString(value);
+
+  if (!candidate || !aiSafetyRiskLevels.has(candidate as AiSafetyRiskLevel)) {
+    throw new Error("invalid_ai_safety_evaluation_payload");
+  }
+
+  return candidate as AiSafetyRiskLevel;
+}
+
+function aiSafetyModelProvider(value: unknown): AiSafetyModelProvider {
+  const candidate = nonEmptyString(value);
+
+  if (!candidate || !aiSafetyModelProviders.has(candidate as AiSafetyModelProvider)) {
+    throw new Error("invalid_ai_safety_evaluation_payload");
+  }
+
+  return candidate as AiSafetyModelProvider;
+}
+
+function aiSafetyFlagSeverity(value: unknown): AiSafetyFlagSeverity {
+  const candidate = nonEmptyString(value);
+
+  if (!candidate || !aiSafetyFlagSeverities.has(candidate as AiSafetyFlagSeverity)) {
+    throw new Error("invalid_ai_safety_evaluation_payload");
+  }
+
+  return candidate as AiSafetyFlagSeverity;
+}
+
+function aiSafetyFlags(value: unknown): AiSafetyFlag[] {
+  if (!Array.isArray(value)) {
+    throw new Error("invalid_ai_safety_evaluation_payload");
+  }
+
+  return value.map((item) => {
+    if (!isRecord(item)) {
+      throw new Error("invalid_ai_safety_evaluation_payload");
+    }
+
+    return {
+      code: requiredAiSafetyText(item.code),
+      message: requiredAiSafetyText(item.message),
+      severity: aiSafetyFlagSeverity(item.severity)
+    };
+  });
+}
+
+function requiredAiSafetyBoolean(value: unknown): boolean {
+  if (typeof value !== "boolean") {
+    throw new Error("invalid_ai_safety_evaluation_payload");
+  }
+
+  return value;
+}
+
+function requiredAiSafetyTimestamp(value: unknown): string {
+  const timestamp = isoTimestamp(value);
+
+  if (!timestamp) {
+    throw new Error("invalid_ai_safety_evaluation_payload");
+  }
+
+  return timestamp;
+}
+
+function aiSafetyEvaluationFromRow(
+  row: AiSafetyEvaluationRow,
+  tenantExternalKey: string
+): AiSafetyEvaluation {
+  const input = isRecord(row.input) ? row.input : {};
+  const output = isRecord(row.output) ? row.output : undefined;
+
+  if (!output) {
+    throw new Error("invalid_ai_safety_evaluation_payload");
+  }
+
+  return {
+    checkedAt: requiredAiSafetyTimestamp(row.completed_at ?? row.created_at),
+    flags: aiSafetyFlags(output.flags),
+    generatedById:
+      nonEmptyString(row.requester_external_key) ?? nonEmptyString(row.requested_by_user_id),
+    generatedByName: nonEmptyString(row.requester_name),
+    gradeLevel: requiredAiSafetyText(output.gradeLevel),
+    id: requiredAiSafetyText(row.external_key ?? row.id),
+    inputFingerprint: requiredAiSafetyText(output.inputFingerprint ?? row.prompt_hash),
+    modelProvider: aiSafetyModelProvider(row.provider_key),
+    promptPolicyVersion: requiredAiSafetyText(output.promptPolicyVersion),
+    resourceId: requiredAiSafetyText(output.resourceId),
+    resourceTitle: requiredAiSafetyText(output.resourceTitle),
+    resourceType: requiredAiSafetyText(output.resourceType),
+    riskLevel: aiSafetyRiskLevel(output.riskLevel),
+    sourceTopic: requiredAiSafetyText(output.sourceTopic ?? input.sourceTopic),
+    status: aiSafetyEvaluationStatus(output.status),
+    subject: requiredAiSafetyText(output.subject),
+    teacherReviewRequired: requiredAiSafetyBoolean(output.teacherReviewRequired),
+    tenantId: tenantExternalKey
+  };
+}
+
+function buildAiSafetyEvaluationSummary(
+  evaluations: AiSafetyEvaluation[],
+  tenantExternalKey: string
+): AiSafetyEvaluationSummary {
+  const sortedEvaluations = [...evaluations].sort((first, second) => {
+    const secondTime = timestampMs(second.checkedAt) ?? 0;
+    const firstTime = timestampMs(first.checkedAt) ?? 0;
+
+    return secondTime - firstTime || first.id.localeCompare(second.id);
+  });
+
+  return {
+    blocked: sortedEvaluations.filter((evaluation) => evaluation.status === "blocked").length,
+    cleared: sortedEvaluations.filter((evaluation) => evaluation.status === "cleared").length,
+    evaluations: sortedEvaluations,
+    generatedAt: new Date().toISOString(),
+    highRisk: sortedEvaluations.filter((evaluation) => evaluation.riskLevel === "high").length,
+    needsReview: sortedEvaluations.filter((evaluation) => evaluation.status === "needs_review").length,
+    tenantId: tenantExternalKey,
+    total: sortedEvaluations.length
+  };
+}
+
 function analyticsRowFromQueryRow(row: QueryResultRow): AnalyticsRow {
   return {
     external_key: nonEmptyString(row.external_key) ?? "analytics_snapshot",
@@ -2970,6 +3233,85 @@ async function readLmsSyncQueueFromPostgres(input: {
   }
 }
 
+async function readAiSafetyEvaluationSummaryFromPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  request: Request;
+  tenantExternalKey: string;
+}) {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "approval.review",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const result = await client.query(aiSafetyEvaluationsReadModelSql, [tenantUuid]);
+    const evaluations = result.rows.map((row) =>
+      aiSafetyEvaluationFromRow(aiSafetyEvaluationRowFromQueryRow(row), input.tenantExternalKey)
+    );
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return buildAiSafetyEvaluationSummary(evaluations, input.tenantExternalKey);
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "ai_safety_evaluations_read_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "ai_safety_evaluations_read_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
 async function readAiOperationsEvidenceFromPostgres(input: {
   audience: string;
   connectionString: string;
@@ -3680,6 +4022,96 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "ai_budget_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.get("/api/enterprise/ai-safety/evaluations", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.aiSafetyEvaluationsReadModelEnabled) {
+      return c.json(
+        {
+          error: "worker_ai_safety_evaluations_read_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const summary = await readAiSafetyEvaluationSummaryFromPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        request: c.req.raw,
+        tenantExternalKey
+      });
+
+      return c.json({
+        success: true,
+        summary
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "ai_safety_evaluations_read_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "ai_safety_evaluations_unavailable",
           requestId,
           success: false
         },

@@ -18,6 +18,7 @@ const env = {
   ENABLE_WORKER_ANALYTICS_READ_MODEL: "false",
   ENABLE_WORKER_AI_BUDGET_READ_MODEL: "false",
   ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL: "false",
+  ENABLE_WORKER_AI_SAFETY_EVALUATIONS_READ_MODEL: "false",
   ENABLE_WORKER_CONTINUITY_READ_MODEL: "false",
   ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL: "false",
   ENABLE_WORKER_LMS_SYNC_QUEUE_READ_MODEL: "false",
@@ -155,6 +156,18 @@ function aiBudgetPreviewEnv(overrides: Partial<ApiWorkerBindings> = {}): ApiWork
   };
 }
 
+function aiSafetyEvaluationsPreviewEnv(
+  overrides: Partial<ApiWorkerBindings> = {}
+): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_AI_SAFETY_EVALUATIONS_READ_MODEL: "true",
+    ...overrides
+  };
+}
+
 function legalPrivacyPreviewEnv(overrides: Partial<ApiWorkerBindings> = {}): ApiWorkerBindings {
   return {
     ...env,
@@ -248,10 +261,12 @@ function fakePostgresClient(input: {
   aiBudgetUsageRows?: QueryResultRow[];
   analyticsRows?: QueryResultRow[];
   aiOperationsEvidenceRows?: QueryResultRow[];
+  aiSafetyEvaluationRows?: QueryResultRow[];
   continuityRows?: QueryResultRow[];
   failAiBudgetCostPolicySelect?: boolean;
   failAiBudgetUsageSelect?: boolean;
   failAiOperationsEvidenceSelect?: boolean;
+  failAiSafetyEvaluationsSelect?: boolean;
   failAccessibilitySelect?: boolean;
   failAnalyticsSelect?: boolean;
   failContinuitySelect?: boolean;
@@ -310,6 +325,14 @@ function fakePostgresClient(input: {
         text.includes("cost_policy")
       ) {
         throw new Error("simulated AI budget cost policy failure");
+      }
+
+      if (
+        input.failAiSafetyEvaluationsSelect &&
+        text.includes("FROM enterprise_ai_generation_jobs") &&
+        text.includes("aiSafetyEvaluationId")
+      ) {
+        throw new Error("simulated AI safety evaluations read-model failure");
       }
 
       if (
@@ -384,6 +407,15 @@ function fakePostgresClient(input: {
       ) {
         return {
           rows: input.aiBudgetCostPolicyRows ?? []
+        };
+      }
+
+      if (
+        text.includes("FROM enterprise_ai_generation_jobs") &&
+        text.includes("aiSafetyEvaluationId")
+      ) {
+        return {
+          rows: input.aiSafetyEvaluationRows ?? []
         };
       }
 
@@ -724,6 +756,24 @@ describe("Cloudflare API Worker", () => {
     expect(response.status).toBe(503);
   });
 
+  it("keeps the AI safety evaluations read model disabled in production by default", async () => {
+    const response = await apiWorker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/ai-safety/evaluations", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      env,
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "worker_ai_safety_evaluations_read_model_route_disabled",
+      success: false
+    });
+    expect(response.status).toBe(503);
+  });
+
   it("requires a session proof before production service-health reads can hit PostgreSQL", async () => {
     const createPostgresClient = vi.fn(() => fakePostgresClient().client);
     const worker = createApiWorkerApp({ createPostgresClient });
@@ -842,6 +892,27 @@ describe("Cloudflare API Worker", () => {
         }
       }),
       aiBudgetPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "enterprise_session_required",
+      success: false
+    });
+    expect(response.status).toBe(401);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires a session proof before AI safety evaluations can hit PostgreSQL", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/ai-safety/evaluations", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      aiSafetyEvaluationsPreviewEnv(),
       context()
     );
 
@@ -1651,6 +1722,196 @@ describe("Cloudflare API Worker", () => {
     expect(fakeClient.end).toHaveBeenCalledOnce();
   });
 
+  it("reads AI safety evaluations through Hyperdrive with tenant RLS context and approval review permission", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      aiSafetyEvaluationRows: [
+        {
+          completed_at: new Date("2026-06-25T11:00:00.000Z"),
+          created_at: new Date("2026-06-25T10:59:00.000Z"),
+          external_key: "eval_blocked",
+          id: "job_blocked",
+          input: {
+            sourceTopic: "Fractions"
+          },
+          output: {
+            flags: [
+              {
+                code: "ai_safety.high_risk",
+                message: "The generated resource requires human review before release.",
+                severity: "critical"
+              }
+            ],
+            gradeLevel: "Grade 5",
+            promptPolicyVersion: "digentra-resource-policy-2026-06",
+            resourceId: "resource_blocked",
+            resourceTitle: "Fractions intervention",
+            resourceType: "worksheet",
+            riskLevel: "high",
+            status: "blocked",
+            subject: "Mathematics",
+            teacherReviewRequired: true
+          },
+          prompt_hash: "fingerprint_blocked",
+          provider_key: "openai",
+          requester_external_key: "user_reviewer",
+          requester_name: "Curriculum Reviewer",
+          requested_by_user_id: "uuid_user_reviewer"
+        },
+        {
+          completed_at: new Date("2026-06-25T10:30:00.000Z"),
+          created_at: new Date("2026-06-25T10:29:00.000Z"),
+          external_key: "eval_review",
+          id: "job_review",
+          input: {
+            sourceTopic: "Textbook excerpt"
+          },
+          output: {
+            flags: [
+              {
+                code: "copyright.permission_review",
+                message: "Confirm permission before classroom distribution.",
+                severity: "warning"
+              }
+            ],
+            gradeLevel: "Grade 6",
+            inputFingerprint: "fingerprint_review",
+            promptPolicyVersion: "digentra-resource-policy-2026-06",
+            resourceId: "resource_review",
+            resourceTitle: "Source text practice",
+            resourceType: "quiz",
+            riskLevel: "medium",
+            status: "needs_review",
+            subject: "English / Language Arts",
+            teacherReviewRequired: true
+          },
+          prompt_hash: "unused_review_hash",
+          provider_key: "google",
+          requester_external_key: "user_teacher",
+          requester_name: "Teacher Lead",
+          requested_by_user_id: "uuid_user_teacher"
+        },
+        {
+          completed_at: new Date("2026-06-25T10:00:00.000Z"),
+          created_at: new Date("2026-06-25T09:59:00.000Z"),
+          external_key: "eval_cleared",
+          id: "job_cleared",
+          input: {
+            sourceTopic: "The water cycle"
+          },
+          output: {
+            flags: [],
+            gradeLevel: "Grade 4",
+            inputFingerprint: "fingerprint_cleared",
+            promptPolicyVersion: "digentra-resource-policy-2026-06",
+            resourceId: "resource_cleared",
+            resourceTitle: "The Water Cycle",
+            resourceType: "worksheet",
+            riskLevel: "low",
+            sourceTopic: "The water cycle",
+            status: "cleared",
+            subject: "Science",
+            teacherReviewRequired: false
+          },
+          prompt_hash: "unused_cleared_hash",
+          provider_key: "fal",
+          requester_external_key: null,
+          requester_name: null,
+          requested_by_user_id: null
+        }
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const createPostgresClient = vi.fn(() => fakeClient.client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/ai-safety/evaluations", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      aiSafetyEvaluationsPreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      success: boolean;
+      summary: {
+        blocked: number;
+        cleared: number;
+        evaluations: {
+          flags: { code: string; message: string; severity: string }[];
+          generatedById?: string;
+          id: string;
+          inputFingerprint: string;
+          modelProvider: string;
+          sourceTopic: string;
+          status: string;
+          tenantId: string;
+        }[];
+        highRisk: number;
+        needsReview: number;
+        tenantId: string;
+        total: number;
+      };
+    };
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(body.success).toBe(true);
+    expect(body.summary).toMatchObject({
+      blocked: 1,
+      cleared: 1,
+      highRisk: 1,
+      needsReview: 1,
+      tenantId: "tenant_northview",
+      total: 3
+    });
+    expect(body.summary.evaluations.map((evaluation) => evaluation.id)).toEqual([
+      "eval_blocked",
+      "eval_review",
+      "eval_cleared"
+    ]);
+    expect(body.summary.evaluations.every((evaluation) => evaluation.tenantId === "tenant_northview"))
+      .toBe(true);
+    expect(body.summary.evaluations[0]).toMatchObject({
+      flags: [
+        {
+          code: "ai_safety.high_risk",
+          message: "The generated resource requires human review before release.",
+          severity: "critical"
+        }
+      ],
+      generatedById: "user_reviewer",
+      inputFingerprint: "fingerprint_blocked",
+      modelProvider: "openai",
+      sourceTopic: "Fractions",
+      status: "blocked"
+    });
+    expect(createPostgresClient).toHaveBeenCalledWith(
+      "postgres://hyperdrive.internal/digentra_classroom"
+    );
+    expect(fakeClient.calls[0]).toEqual({ text: "BEGIN", values: undefined });
+    expect(fakeClient.calls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(fakeClient.calls[2]?.text).toContain("FROM enterprise_sessions");
+    expect(fakeClient.calls[2]?.values).toEqual([expectedTenantUuid, sessionProof.hash]);
+    expect(fakeClient.calls[3]?.text).toContain("record_type = 'role_permission'");
+    expect(fakeClient.calls[3]?.values).toEqual([
+      expectedTenantUuid,
+      ["school_admin"],
+      "approval.review"
+    ]);
+    expect(fakeClient.calls[4]?.text).toContain("FROM enterprise_ai_generation_jobs");
+    expect(fakeClient.calls[4]?.text).toContain("metadata ? 'aiSafetyEvaluationId'");
+    expect(fakeClient.calls[4]?.values).toEqual([expectedTenantUuid]);
+    expect(fakeClient.calls[5]).toEqual({ text: "COMMIT", values: undefined });
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
   it("reads legal privacy through Hyperdrive with tenant RLS context and PostgreSQL session authority", async () => {
     const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
     const sessionProof = createWorkerSessionProof();
@@ -2372,6 +2633,97 @@ describe("Cloudflare API Worker", () => {
     expect(response.status).toBe(503);
     expect(body).toEqual({
       error: "ai_budget_unavailable",
+      requestId: expect.any(String),
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(fakeClient.calls.map((call) => call.text)).toContain("ROLLBACK");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back AI safety evaluations when PostgreSQL payload authority is malformed", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      aiSafetyEvaluationRows: [
+        {
+          completed_at: new Date("2026-06-25T11:00:00.000Z"),
+          created_at: new Date("2026-06-25T10:59:00.000Z"),
+          external_key: "eval_malformed",
+          id: "job_malformed",
+          input: {
+            sourceTopic: "Fractions"
+          },
+          output: {
+            flags: [],
+            gradeLevel: "Grade 5",
+            promptPolicyVersion: "digentra-resource-policy-2026-06",
+            resourceTitle: "Malformed resource",
+            resourceType: "worksheet",
+            riskLevel: "high",
+            status: "blocked",
+            subject: "Mathematics",
+            teacherReviewRequired: true
+          },
+          prompt_hash: "fingerprint_malformed",
+          provider_key: "openai",
+          requester_external_key: "user_reviewer",
+          requester_name: "Curriculum Reviewer",
+          requested_by_user_id: "uuid_user_reviewer"
+        }
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/ai-safety/evaluations", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      aiSafetyEvaluationsPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "ai_safety_evaluations_unavailable",
+      requestId: expect.any(String),
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(fakeClient.calls.map((call) => call.text)).toContain("ROLLBACK");
+    expect(fakeClient.calls.map((call) => call.text)).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back AI safety evaluations SQL failures without leaking the Hyperdrive connection string", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failAiSafetyEvaluationsSelect: true,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/ai-safety/evaluations", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      aiSafetyEvaluationsPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "ai_safety_evaluations_unavailable",
       requestId: expect.any(String),
       success: false
     });
