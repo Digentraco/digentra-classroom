@@ -48,7 +48,8 @@ PostgreSQL as the authoritative system of record.
 - Hyperdrive query caching is disabled for tenant-scoped API traffic. Tenant
   independent static/catalog data may use a separate caching config only after
   cache isolation is proven by tests.
-- `/api/enterprise/ai/budget`, `/api/enterprise/analytics`,
+- `/api/enterprise/ai/budget`, `/api/enterprise/ai/model-configs`,
+  `/api/enterprise/analytics`,
   `/api/enterprise/ai/operations-evidence`,
   `/api/enterprise/ai-safety/evaluations`,
   `/api/enterprise/lms-sync-queue`, `/api/enterprise/incidents`,
@@ -64,7 +65,9 @@ PostgreSQL as the authoritative system of record.
   `assignment.lms_sync`, `analytics.read`, `implementation.manage`, and
   `security.manage`, plus `approval.review` for AI safety evaluation and
   review-task queues,
-  AI budget ledger/model-config cost-policy reads, AI safety
+  AI budget ledger/model-config cost-policy reads, AI model-config
+  tenant/global row reads with provider/modality/status/timestamp/policy-object
+  validation, AI safety
   `enterprise_ai_generation_jobs` reads using `metadata ? 'aiSafetyEvaluationId'`,
   incident `enterprise_incident` operational-record parsing with tenant/payload
   validation, review-task `review_task` operational-record parsing with

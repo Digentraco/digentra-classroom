@@ -98,7 +98,8 @@ config only after a route-level test proves tenant id is absent from the query
 and cache key. Do not enable query caching on the tenant data binding.
 
 The first database-backed read-model migration slices are
-`GET /api/enterprise/ai/budget`, `GET /api/enterprise/analytics`,
+`GET /api/enterprise/ai/budget`, `GET /api/enterprise/ai/model-configs`,
+`GET /api/enterprise/analytics`,
 `GET /api/enterprise/ai/operations-evidence`,
 `GET /api/enterprise/ai-safety/evaluations`,
 `GET /api/enterprise/lms-sync-queue`, `GET /api/enterprise/incidents`,
@@ -113,7 +114,10 @@ transaction, set PostgreSQL RLS context with
 tenant-scoped PostgreSQL rows. AI budget reads
 `enterprise_ai_budget_ledger` for current-month reserved/committed usage plus
 approved `enterprise_ai_model_configs.cost_policy` budget limits and requires
-`security.manage`; analytics reads
+`security.manage`; AI model configs read tenant and global
+`enterprise_ai_model_configs` rows with provider/modality/status/timestamp and
+JSON policy object validation, reject invalid provider/modality query filters
+before opening PostgreSQL, and require `enterprise.read`; analytics reads
 the latest `record_type = 'analytics_snapshot'` singleton record, verifies
 `payload_sha256` with `canonical-json-sha256-v1`, validates bounded usage
 metrics, and requires `analytics.read`; service health reads
@@ -151,6 +155,7 @@ and session-authority evidence are captured.
 `ENABLE_WORKER_LMS_SYNC_QUEUE_READ_MODEL=false`, and
 `ENABLE_WORKER_INCIDENT_QUEUE_READ_MODEL=false`, and
 `ENABLE_WORKER_REVIEW_TASK_QUEUE_READ_MODEL=false`, and
+`ENABLE_WORKER_AI_MODEL_CONFIGS_READ_MODEL=false`, and
 `ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL=false`, and
 `ENABLE_WORKER_AI_SAFETY_EVALUATIONS_READ_MODEL=false`, and
 `ENABLE_WORKER_AI_BUDGET_READ_MODEL=false` are default production contracts.
