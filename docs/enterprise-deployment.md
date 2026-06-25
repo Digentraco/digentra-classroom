@@ -117,6 +117,15 @@ PostgreSQL as the authoritative system of record.
   `processing` AI outbox rows, attempt increment, `last_error` clearing,
   `last_attempted_at` stamping, tenant-data cache fail-closed behavior, and SQL
   rollback on claim failure,
+  AI outbox dispatch-result writes through
+  `POST /api/enterprise/ai/outbox-events/:id/dispatch-result` with
+  `ENABLE_WORKER_AI_OUTBOX_DISPATCH_RESULT_WRITE_MODEL=false` by default,
+  invalid path/body and secret-shaped error rejection before mutation,
+  PostgreSQL session authority plus `security.manage`, tenant-owned
+  `processing`-only AI outbox transition to `sent`, retrying `pending`, or
+  terminal `failed`, bounded `last_error` handling, retry `available_at`
+  movement, terminal `processed_at` stamping, tenant-data cache fail-closed
+  behavior, and SQL rollback on dispatch-result failure,
   AI media asset reads over `enterprise_media_assets` with `resource.generate`,
   invalid limit rejection before PostgreSQL, tenant/storage-provider/status/
   checksum/timestamp/lifecycle validation, secret-free metadata validation,

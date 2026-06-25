@@ -111,6 +111,7 @@ The first database-backed Worker migration slices are
 `POST /api/enterprise/ai/media-assets/:id/quarantine`,
 `DELETE /api/enterprise/ai/media-assets/:id`,
 `POST /api/enterprise/ai/outbox-events/claim`,
+`POST /api/enterprise/ai/outbox-events/:id/dispatch-result`,
 `GET /api/enterprise/ai/outbox-events`,
 `GET /api/enterprise/audit-log`,
 `GET /api/enterprise/audit-log/integrity`,
@@ -174,7 +175,15 @@ PostgreSQL session authority plus `security.manage`, atomically move due
 `pending` or stale `processing` AI outbox events to `processing` with
 `FOR UPDATE SKIP LOCKED`, increment attempts, clear `last_error`, stamp
 `last_attempted_at`, keep tenant-data Hyperdrive cache fail-closed, and roll
-back on SQL or malformed returned rows; AI media asset reads use tenant-scoped
+back on SQL or malformed returned rows; AI outbox dispatch-result writes reject
+invalid path ids, invalid JSON bodies, and secret-shaped dispatch errors before
+PostgreSQL, require the same session authority plus `security.manage`, update
+only tenant-owned AI outbox rows already in `processing`, record `sent`,
+retrying `pending`, or terminal `failed` outcomes, move retry `available_at`,
+clear or bound `last_error`, stamp `processed_at` for terminal outcomes, return
+`ai_outbox_event_not_claimable` for rows outside that state, keep tenant-data
+Hyperdrive cache fail-closed, and roll back on SQL or malformed returned rows;
+AI media asset reads use tenant-scoped
 `enterprise_media_assets` rows, validate tenant, storage provider, storage key,
 content type, checksum, status, deletion lifecycle, timestamp, and secret-free
 metadata authority before commit, reject invalid `limit` values before opening
@@ -280,6 +289,7 @@ and session-authority evidence are captured.
 `ENABLE_WORKER_AI_JOB_SUBMISSION_WRITE_MODEL=false`, and
 `ENABLE_WORKER_AI_JOBS_READ_MODEL=false`, and
 `ENABLE_WORKER_AI_OUTBOX_CLAIM_WRITE_MODEL=false`, and
+`ENABLE_WORKER_AI_OUTBOX_DISPATCH_RESULT_WRITE_MODEL=false`, and
 `ENABLE_WORKER_AI_OUTBOX_EVENTS_READ_MODEL=false`, and
 `ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL=false`, and
 `ENABLE_WORKER_AI_SAFETY_EVALUATIONS_READ_MODEL=false`, and
