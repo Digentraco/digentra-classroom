@@ -62,6 +62,7 @@ PostgreSQL as the authoritative system of record.
   `/api/enterprise/ai/outbox-events`,
   `/api/enterprise/audit-log/integrity`,
   `/api/enterprise/analytics`,
+  `/api/enterprise/reports/usage`,
   `/api/enterprise/ai/operations-evidence`,
   `/api/enterprise/ai-safety/evaluations`,
   `/api/enterprise/lms-sync-queue`, `/api/enterprise/incidents`,
@@ -126,7 +127,11 @@ PostgreSQL as the authoritative system of record.
   tenant settings, tenant/org/status/priority/category/SLA validation, and cache
   fail-closed behavior, review-task `review_task` operational-record parsing with
   tenant/type/status/priority/assigned-role/timestamp/SLA validation, analytics
-  and AI operations evidence `payload_sha256` verification, procurement
+  and AI operations evidence `payload_sha256` verification, usage-report reads
+  over digest-verified `analytics_snapshot`, `plan_usage_snapshot`,
+  `plan_limit_event`, `policy_violation`, and period-bounded
+  `enterprise_audit_log` activity with invalid-period rejection before
+  PostgreSQL and transaction rollback on SQL/digest failure, procurement
   readiness reads over tenant settings, identity/session/access-review counts,
   bounded operational records, organization-unit launch scope, tenant launch
   policy, launch work orders, and `enterprise_audit_log` hash-chain

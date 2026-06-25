@@ -112,6 +112,7 @@ The first database-backed read-model migration slices are
 `GET /api/enterprise/ai/outbox-events`,
 `GET /api/enterprise/audit-log/integrity`,
 `GET /api/enterprise/analytics`,
+`GET /api/enterprise/reports/usage`,
 `GET /api/enterprise/ai/operations-evidence`,
 `GET /api/enterprise/ai-safety/evaluations`,
 `GET /api/enterprise/lms-sync-queue`, `GET /api/enterprise/incidents`,
@@ -184,7 +185,13 @@ the tamper-evident hash chain in the Worker, reports invalid chains as
 `audit.read`; analytics reads
 the latest `record_type = 'analytics_snapshot'` singleton record, verifies
 `payload_sha256` with `canonical-json-sha256-v1`, validates bounded usage
-metrics, and requires `analytics.read`; service health reads
+metrics, and requires `analytics.read`; usage reports combine the same
+digest-verified analytics snapshot with `plan_usage_snapshot`,
+`plan_limit_event`, `policy_violation`, and period-bounded
+`enterprise_audit_log` activity inside one PostgreSQL transaction, reject
+invalid periods before PostgreSQL, keep tenant-data Hyperdrive cache
+fail-closed, verify operational-record payload digests and tenant authority,
+and require `analytics.read`; service health reads
 `record_type = 'service_health_check'`; continuity reads
 `continuity_backup` and `restore_drill`; support SLA reads
 `record_type = 'support_case'`; accessibility reads
@@ -227,6 +234,7 @@ These routes are intentionally disabled in production configuration until live e
 and session-authority evidence are captured.
 `ENABLE_WORKER_AUDIT_LOG_INTEGRITY_READ_MODEL=false`,
 `ENABLE_WORKER_ANALYTICS_READ_MODEL=false`,
+`ENABLE_WORKER_USAGE_REPORT_READ_MODEL=false`,
 `ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL=false`, and
 `ENABLE_WORKER_CONTINUITY_READ_MODEL=false`, and
 `ENABLE_WORKER_SUPPORT_SLA_READ_MODEL=false`, and

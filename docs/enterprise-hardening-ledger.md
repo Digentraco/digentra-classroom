@@ -1,6 +1,6 @@
 # Digentra Enterprise Hardening Ledger
 
-Updated: 2026-06-25
+Updated: 2026-06-26
 
 This file is the durable work ledger for moving Digentra Classroom from pilot/demo
 state toward enterprise production readiness. Keep it current after every material
@@ -29,6 +29,26 @@ context compaction.
 - Last known clean commit before this ledger: `b12bf85 docs: record promotion evidence name guard`
 - Current launch-blocker focus: C1-C4 from the enterprise security review.
 - Current production status: not approved beyond pilot until C1-C4 are closed.
+
+## Latest Material Update
+
+- 2026-06-26: Extended the Cloudflare API Worker strangler migration with the
+  usage report read model. Commit `e9cb33f` adds
+  `GET /api/enterprise/reports/usage` as a Worker-native Hono route through
+  Hyperdrive, keeps it production-disabled by
+  `ENABLE_WORKER_USAGE_REPORT_READ_MODEL=false`, rejects invalid periods,
+  missing session proofs, and enabled tenant-data Hyperdrive cache before
+  opening PostgreSQL, sets tenant RLS context, validates the token hash against
+  `enterprise_sessions`, requires `analytics.read`, reads digest-verified
+  `analytics_snapshot` and `plan_usage_snapshot` operational records,
+  period-bounded `enterprise_audit_log` activity, `plan_limit_event`, and
+  `policy_violation` rows inside one transaction, validates tenant/payload
+  authority before commit, adds a period index for plan-limit/policy usage
+  records, and rolls back without leaking the Hyperdrive connection string on
+  SQL or digest failure. Verification before docs logging:
+  `npm exec -- vitest run cloudflare/api-worker.test.ts --reporter=dot` passed
+  165/165, `npm run verify:cloudflare-api-worker` passed 4/4, `npm run
+  typecheck`, `npm run lint`, and `git diff --check` passed.
 
 ## OWASP Coverage Baseline
 
