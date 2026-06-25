@@ -32,6 +32,28 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-26: Connected the Cloudflare API Worker AI outbox claim route to the
+  dispatch Queue producer behind an explicit production-disabled feature flag.
+  Commit `2272eee` adds `ENABLE_WORKER_AI_OUTBOX_CLAIM_QUEUE_ENQUEUE=false` to
+  every checked-in Wrangler environment, requires `AI_OUTBOX_DISPATCH_QUEUE`
+  before opening PostgreSQL when the flag is enabled, claims due AI outbox rows
+  through the existing tenant-scoped PostgreSQL transaction, commits that claim,
+  and only then sends minimal secret-free dispatch messages to Cloudflare Queue
+  with `sendBatch`. Queue enqueue failure returns a redacted 503 after the claim
+  commit; the already-existing stale-processing claim window can recover those
+  events without JSON/file fallback. `cloudflare/api-worker/aiOutboxQueue.ts`
+  now owns event-to-Queue DTO conversion and batched send, keeping producer and
+  consumer Queue contracts out of the 15k-line Worker entrypoint. Remote
+  Cloudflare Queue/DLQ resource creation and deployment are still intentionally
+  unexecuted until explicitly approved as a third-party infrastructure action.
+  Verification before docs logging: Queue boundary tests passed 6/6; focused
+  Worker producer tests passed 3/3; full `cloudflare/api-worker.test.ts` passed
+  198/198; `npm run verify:cloudflare-api-worker` passed 5/5; `npm run
+  typecheck`; `npm run lint`; `npm run deploy:cloudflare-api:dry-run`; `npm run
+  verify:enterprise-security-baseline`; scoped `git diff --check`; and
+  `npm audit --audit-level=high` passed with only existing moderate
+  React-Native/Jest tooling advisory output.
+
 - 2026-06-25: Split the Cloudflare API Worker AI outbox dispatch Queue contract
   out of the monolithic Worker file. Commit `73c8c34` moves the Queue binding
   shape, dispatch message DTO, queue/dead-letter names, provider-not-configured

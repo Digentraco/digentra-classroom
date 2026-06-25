@@ -175,7 +175,13 @@ PostgreSQL session authority plus `security.manage`, atomically move due
 `pending` or stale `processing` AI outbox events to `processing` with
 `FOR UPDATE SKIP LOCKED`, increment attempts, clear `last_error`, stamp
 `last_attempted_at`, keep tenant-data Hyperdrive cache fail-closed, and roll
-back on SQL or malformed returned rows; AI outbox dispatch-result writes reject
+back on SQL or malformed returned rows; when
+`ENABLE_WORKER_AI_OUTBOX_CLAIM_QUEUE_ENQUEUE=true`, the claim route also requires
+`AI_OUTBOX_DISPATCH_QUEUE` before opening PostgreSQL, commits the tenant-scoped
+claim transaction first, then publishes minimal secret-free dispatch DTOs through
+Cloudflare Queue `sendBatch`; Queue enqueue failure returns a redacted 503 and
+leaves recovery to the stale-processing claim window. AI outbox dispatch-result
+writes reject
 invalid path ids, invalid JSON bodies, and secret-shaped dispatch errors before
 PostgreSQL, require the same session authority plus `security.manage`, update
 only tenant-owned AI outbox rows already in `processing`, record `sent`,

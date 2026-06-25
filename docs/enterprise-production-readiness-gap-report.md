@@ -139,6 +139,17 @@ has tests and evidence.
 
 ## Current Cloudflare Delta
 
+- 2026-06-26: Commit `2272eee` added the production-disabled Queue producer
+  handoff for `POST /api/enterprise/ai/outbox-events/claim`. When
+  `ENABLE_WORKER_AI_OUTBOX_CLAIM_QUEUE_ENQUEUE=true`, the route requires
+  `AI_OUTBOX_DISPATCH_QUEUE` before any claim mutation, commits the existing
+  PostgreSQL claim transaction first, then publishes minimal dispatch messages
+  with Cloudflare Queue `sendBatch`. Queue enqueue failure returns a redacted
+  503 and recovery remains the stale-processing claim window. Production config
+  keeps both the claim write-model flag and the producer enqueue flag disabled;
+  creating/deploying the remote Queue and DLQ remains an explicit infrastructure
+  approval step.
+
 - 2026-06-26: Commit `103c0b9` added the Cloudflare API Worker
   `AI_OUTBOX_DISPATCH_QUEUE` consumer skeleton. The consumer is disabled in
   production config until protected live evidence is captured, validates the
