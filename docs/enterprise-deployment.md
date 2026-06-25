@@ -57,6 +57,8 @@ PostgreSQL as the authoritative system of record.
   `/api/enterprise/ai/jobs/:id`,
   `/api/enterprise/ai/media-assets`,
   `/api/enterprise/ai/media-assets/:id/access`,
+  `POST /api/enterprise/ai/media-assets/:id/quarantine`,
+  `DELETE /api/enterprise/ai/media-assets/:id`,
   `/api/enterprise/ai/outbox-events`,
   `/api/enterprise/audit-log/integrity`,
   `/api/enterprise/analytics`,
@@ -104,7 +106,13 @@ PostgreSQL as the authoritative system of record.
   `assets.id::text = $2`, invalid path and `expiresInSeconds` rejection before
   PostgreSQL, available-status enforcement, storage signing fail-closed behavior,
   Worker Web Crypto SigV4 URL generation for configured R2/S3 storage, and
-  storage secret absence from checked-in Wrangler vars,
+  storage secret absence from checked-in Wrangler vars, AI media asset
+  lifecycle writes over `enterprise_media_assets` with `security.manage`,
+  invalid path/body rejection before PostgreSQL, current-state reads before
+  mutation, deleted-asset quarantine conflict handling, idempotent delete
+  behavior, same-transaction asset update plus `enterprise_outbox_events`
+  insert for `ai.media_asset.quarantined` or `ai.media_asset.deleted`, and SQL
+  rollback on update/outbox failure,
   AI outbox event reads over `enterprise_outbox_events`
   with status/attempt/timestamp/payload validation, invalid status-filter
   rejection before PostgreSQL, secret-shaped payload-key rollback, and

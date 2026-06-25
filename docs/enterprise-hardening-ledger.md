@@ -326,8 +326,28 @@ context compaction.
 | M230 | Closed | API Worker AI job detail reads still depended on the legacy Node origin | `b04c415` adds `/api/enterprise/ai/jobs/:id` as a Worker-native PostgreSQL detail read model. The route stays production-disabled through `ENABLE_WORKER_AI_JOBS_READ_MODEL=false`, rejects missing session proofs, invalid path ids, and enabled tenant-data Hyperdrive cache before creating a PostgreSQL client, reuses tenant RLS, `enterprise_sessions.token_hash`, joined active user/roles, and requires `resource.generate` before reading one tenant-scoped `enterprise_ai_generation_jobs` row by `jobs.id::text = $2`. It returns safe `not_found` for absent rows, validates tenant/provider/model/status/modality/timestamp/cost/latency and secret-free input/output/metadata authority before commit, keeps tenant data cache fail-closed, and rolls back without leaking the Hyperdrive connection string on SQL, cross-tenant, or malformed row failure. |
 | M231 | Closed | API Worker AI media asset reads still depended on the legacy Node origin | `ce8e7e7` adds `/api/enterprise/ai/media-assets` as a Worker-native PostgreSQL read model. The route stays production-disabled through `ENABLE_WORKER_AI_MEDIA_ASSETS_READ_MODEL=false`, rejects missing session proofs, invalid limits, and enabled tenant-data Hyperdrive cache before creating a PostgreSQL client, reuses tenant RLS, `enterprise_sessions.token_hash`, joined active user/roles, and requires `resource.generate` before reading tenant-scoped `enterprise_media_assets`. It validates tenant, storage provider, storage key, content type, checksum, status, deletion lifecycle, timestamps, and secret-free metadata authority before commit, keeps tenant data cache fail-closed, and rolls back without leaking the Hyperdrive connection string on SQL, cross-tenant, secret-shaped metadata, or malformed row failure. |
 | M232 | Closed | API Worker AI media asset signed access still depended on the legacy Node origin | `665adae` adds `/api/enterprise/ai/media-assets/:id/access` as a Worker-native PostgreSQL read and signed-access route. The route stays production-disabled through `ENABLE_WORKER_AI_MEDIA_ASSET_ACCESS_READ_MODEL=false`, rejects missing session proofs, invalid path ids, invalid `expiresInSeconds`, and enabled tenant-data Hyperdrive cache before creating a PostgreSQL client, reuses tenant RLS, `enterprise_sessions.token_hash`, joined active user/roles, and requires `resource.generate` before reading one tenant-scoped `enterprise_media_assets` row by `assets.id::text = $2`. It requires `available` status, rolls back on missing/unavailable/cross-tenant/malformed rows, commits the read before Worker Web Crypto SigV4 signing, fails closed when storage signing config is absent or invalid, never stores storage secrets in `wrangler.api.jsonc`, and does not leak storage secret or Hyperdrive connection strings in error responses. |
+| M233 | Closed | API Worker AI media asset lifecycle writes still depended on the legacy Node origin | `69ade7a` adds `POST /api/enterprise/ai/media-assets/:id/quarantine` and `DELETE /api/enterprise/ai/media-assets/:id` as Worker-native PostgreSQL mutation routes. The routes stay production-disabled through `ENABLE_WORKER_AI_MEDIA_ASSET_LIFECYCLE_WRITE_MODEL=false`, reject missing session proofs, invalid path ids, invalid lifecycle JSON bodies, and enabled tenant-data Hyperdrive cache before creating a PostgreSQL client, reuse tenant RLS, `enterprise_sessions.token_hash`, joined active user/roles, and require `security.manage` before reading the current `enterprise_media_assets` row. Quarantine fails closed for already deleted assets, delete is idempotent without duplicate outbox events, and active lifecycle mutations update asset metadata plus insert the matching `ai.media_asset.quarantined` or `ai.media_asset.deleted` event into `enterprise_outbox_events` in the same transaction before commit. SQL/update/outbox failures roll back without leaking the Hyperdrive connection string or lifecycle reason in error responses. |
 
 ## Work Log
+
+- 2026-06-25: Extended the Cloudflare API Worker strangler migration with AI
+  media asset lifecycle writes. Commit `69ade7a` adds
+  `POST /api/enterprise/ai/media-assets/:id/quarantine` and
+  `DELETE /api/enterprise/ai/media-assets/:id` as Worker-native Hono routes
+  through Hyperdrive, keeps them production-disabled by
+  `ENABLE_WORKER_AI_MEDIA_ASSET_LIFECYCLE_WRITE_MODEL=false`, rejects invalid
+  path ids, invalid lifecycle JSON bodies, missing session proofs, and enabled
+  tenant-data Hyperdrive cache before PostgreSQL, sets tenant RLS context,
+  validates `enterprise_sessions.token_hash`, requires `security.manage`, reads
+  current `enterprise_media_assets` state, blocks quarantine of deleted assets,
+  keeps delete idempotent, updates lifecycle metadata, and inserts
+  `ai.media_asset.quarantined` or `ai.media_asset.deleted` into
+  `enterprise_outbox_events` inside the same transaction. Verification before
+  docs logging: `npx vitest run cloudflare/api-worker.test.ts --reporter=dot
+  --silent` passed 157/157, `npm run typecheck`, `npm run
+  verify:cloudflare-api-worker`, `npm run lint`, `npm run
+  deploy:cloudflare-api:dry-run`, `npm run verify:cloudflare-deployment`,
+  `npm run verify:cloudflare-hyperdrive-live`, and `git diff --check` passed.
 
 - 2026-06-25: Recorded the Cloudflare API Worker AI media asset signed-access
   migration docs evidence. Commit `e129227` updates the Cloudflare production

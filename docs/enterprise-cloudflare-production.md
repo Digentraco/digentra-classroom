@@ -107,6 +107,8 @@ The first database-backed read-model migration slices are
 `GET /api/enterprise/ai/jobs/:id`,
 `GET /api/enterprise/ai/media-assets`,
 `GET /api/enterprise/ai/media-assets/:id/access`,
+`POST /api/enterprise/ai/media-assets/:id/quarantine`,
+`DELETE /api/enterprise/ai/media-assets/:id`,
 `GET /api/enterprise/ai/outbox-events`,
 `GET /api/enterprise/audit-log/integrity`,
 `GET /api/enterprise/analytics`,
@@ -164,7 +166,13 @@ access reads one tenant-scoped `enterprise_media_assets` row by
 before PostgreSQL, requires the asset to be `available`, rolls back on missing,
 unavailable, cross-tenant, or malformed rows, and then uses Worker Web Crypto to
 issue bounded SigV4 access for configured R2/S3 storage without placing storage
-secrets in `wrangler.api.jsonc`; AI outbox
+secrets in `wrangler.api.jsonc`; AI media asset lifecycle writes reject invalid
+path ids and invalid JSON bodies before PostgreSQL, require
+`security.manage`, read current `enterprise_media_assets` state inside tenant
+RLS, prevent quarantining already deleted assets, keep delete idempotent, update
+the asset lifecycle metadata, and insert the matching
+`ai.media_asset.quarantined` or `ai.media_asset.deleted` outbox event in the
+same transaction before commit; AI outbox
 events read
 `enterprise_outbox_events`, validate
 status, attempts, tenant, timestamp ordering, and bounded secret-free payload
