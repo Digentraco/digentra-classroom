@@ -20,6 +20,7 @@ const env = {
   ENABLE_WORKER_ANALYTICS_READ_MODEL: "false",
   ENABLE_WORKER_AI_BUDGET_READ_MODEL: "false",
   ENABLE_WORKER_AI_EVALUATION_REGRESSIONS_READ_MODEL: "false",
+  ENABLE_WORKER_AI_JOB_SUBMISSION_WRITE_MODEL: "false",
   ENABLE_WORKER_AI_JOBS_READ_MODEL: "false",
   ENABLE_WORKER_AI_MEDIA_ASSET_ACCESS_READ_MODEL: "false",
   ENABLE_WORKER_AI_MEDIA_ASSET_LIFECYCLE_WRITE_MODEL: "false",
@@ -116,6 +117,7 @@ function sessionAuthorityRow(input: {
     user_organization_unit_external_key: input.organizationUnitId ?? null,
     user_organization_unit_name: input.organizationUnitName ?? null,
     user_external_key: input.proof.payload.userId,
+    user_id: legacyIdToUuid("enterprise_user", input.proof.payload.userId),
     user_status: input.userStatus ?? "active"
   };
 }
@@ -378,6 +380,16 @@ function aiJobsPreviewEnv(
   };
 }
 
+function aiJobSubmissionPreviewEnv(
+  overrides: Partial<ApiWorkerBindings> = {}
+): ApiWorkerBindings {
+  return {
+    ...aiJobsPreviewEnv(),
+    ENABLE_WORKER_AI_JOB_SUBMISSION_WRITE_MODEL: "true",
+    ...overrides
+  };
+}
+
 function aiMediaAssetsPreviewEnv(
   overrides: Partial<ApiWorkerBindings> = {}
 ): ApiWorkerBindings {
@@ -596,6 +608,15 @@ function fakePostgresClient(input: {
   aiBudgetUsageRows?: QueryResultRow[];
   aiJobDetailRows?: QueryResultRow[];
   aiJobRows?: QueryResultRow[];
+  aiJobSubmissionCredentialRows?: QueryResultRow[];
+  aiJobSubmissionIdempotencyCompleteRows?: QueryResultRow[];
+  aiJobSubmissionIdempotencyInsertRows?: QueryResultRow[];
+  aiJobSubmissionIdempotencyRestartRows?: QueryResultRow[];
+  aiJobSubmissionIdempotencySelectRows?: QueryResultRow[];
+  aiJobSubmissionInsertRows?: QueryResultRow[];
+  aiJobSubmissionModelConfigRows?: QueryResultRow[];
+  aiJobSubmissionOutboxRows?: QueryResultRow[];
+  aiJobSubmissionReadbackRows?: QueryResultRow[];
   aiMediaAssetLifecycleMutationRows?: QueryResultRow[];
   aiMediaAssetRows?: QueryResultRow[];
   aiModelConfigRows?: QueryResultRow[];
@@ -616,6 +637,10 @@ function fakePostgresClient(input: {
   failAiBudgetUsageSelect?: boolean;
   failAiJobDetailSelect?: boolean;
   failAiJobsSelect?: boolean;
+  failAiJobSubmissionBudgetReserve?: boolean;
+  failAiJobSubmissionCredentialUpdate?: boolean;
+  failAiJobSubmissionInsert?: boolean;
+  failAiJobSubmissionOutboxInsert?: boolean;
   failAiMediaAssetLifecycleMutation?: boolean;
   failAiMediaAssetLifecycleOutboxInsert?: boolean;
   failAiMediaAssetsSelect?: boolean;
@@ -730,6 +755,35 @@ function fakePostgresClient(input: {
         text.includes("ORDER BY jobs.created_at DESC, jobs.id DESC")
       ) {
         throw new Error("simulated AI jobs read-model failure");
+      }
+
+      if (
+        input.failAiJobSubmissionInsert &&
+        text.includes("INSERT INTO enterprise_ai_generation_jobs")
+      ) {
+        throw new Error("simulated AI job submission insert failure");
+      }
+
+      if (
+        input.failAiJobSubmissionBudgetReserve &&
+        text.includes("INSERT INTO enterprise_ai_budget_ledger")
+      ) {
+        throw new Error("simulated AI job budget reservation failure");
+      }
+
+      if (
+        input.failAiJobSubmissionCredentialUpdate &&
+        text.includes("UPDATE enterprise_ai_provider_credentials")
+      ) {
+        throw new Error("simulated AI credential update failure");
+      }
+
+      if (
+        input.failAiJobSubmissionOutboxInsert &&
+        text.includes("INSERT INTO enterprise_outbox_events") &&
+        text.includes("'ai.generation.queued'")
+      ) {
+        throw new Error("simulated AI job outbox failure");
       }
 
       if (
@@ -1013,7 +1067,7 @@ function fakePostgresClient(input: {
         text.includes("AND jobs.id::text = $2")
       ) {
         return {
-          rows: input.aiJobDetailRows ?? []
+          rows: input.aiJobSubmissionReadbackRows ?? input.aiJobDetailRows ?? []
         };
       }
 
@@ -1041,11 +1095,130 @@ function fakePostgresClient(input: {
         };
       }
 
-      if (text.includes("INSERT INTO enterprise_outbox_events")) {
+      if (
+        text.includes("INSERT INTO enterprise_outbox_events") &&
+        !text.includes("'ai.generation.queued'")
+      ) {
         return {
           rows: [
             {
               id: "outbox_event_media_asset_lifecycle_001"
+            }
+          ]
+        };
+      }
+
+      if (
+        text.includes("INSERT INTO enterprise_api_idempotency_keys")
+      ) {
+        return {
+          rows: input.aiJobSubmissionIdempotencyInsertRows ?? [
+            {
+              id: "idem_worker_ai_job_001"
+            }
+          ]
+        };
+      }
+
+      if (
+        text.includes("FROM enterprise_api_idempotency_keys") &&
+        text.includes("FOR UPDATE")
+      ) {
+        return {
+          rows: input.aiJobSubmissionIdempotencySelectRows ?? []
+        };
+      }
+
+      if (
+        text.includes("UPDATE enterprise_api_idempotency_keys") &&
+        text.includes("status = 'processing'")
+      ) {
+        return {
+          rows: input.aiJobSubmissionIdempotencyRestartRows ?? [
+            {
+              id: "idem_worker_ai_job_001"
+            }
+          ]
+        };
+      }
+
+      if (
+        text.includes("UPDATE enterprise_api_idempotency_keys") &&
+        text.includes("status = 'completed'")
+      ) {
+        return {
+          rows: input.aiJobSubmissionIdempotencyCompleteRows ?? [
+            {
+              id: "idem_worker_ai_job_001"
+            }
+          ]
+        };
+      }
+
+      if (
+        text.includes("FROM enterprise_ai_model_configs configs") &&
+        text.includes("configs.status = 'approved'")
+      ) {
+        return {
+          rows: input.aiJobSubmissionModelConfigRows ?? [
+            {
+              cost_policy: {
+                estimatedCostCents: "12.5000",
+                tenantMonthlyBudgetCents: "100000.0000"
+              },
+              id: "model_config_worker_ai_job_001"
+            }
+          ]
+        };
+      }
+
+      if (
+        text.includes("FROM enterprise_ai_provider_credentials credentials") &&
+        text.includes("jsonb_array_length")
+      ) {
+        return {
+          rows: input.aiJobSubmissionCredentialRows ?? [
+            {
+              id: "credential_worker_ai_job_001"
+            }
+          ]
+        };
+      }
+
+      if (text.includes("INSERT INTO enterprise_ai_generation_jobs")) {
+        return {
+          rows: input.aiJobSubmissionInsertRows ?? [
+            {
+              id: "job_worker_ai_generation_001"
+            }
+          ]
+        };
+      }
+
+      if (text.includes("INSERT INTO enterprise_ai_budget_ledger")) {
+        return {
+          rows: []
+        };
+      }
+
+      if (text.includes("UPDATE enterprise_ai_provider_credentials")) {
+        return {
+          rows: input.aiJobSubmissionCredentialRows ?? [
+            {
+              id: "credential_worker_ai_job_001"
+            }
+          ]
+        };
+      }
+
+      if (
+        text.includes("INSERT INTO enterprise_outbox_events") &&
+        text.includes("'ai.generation.queued'")
+      ) {
+        return {
+          rows: input.aiJobSubmissionOutboxRows ?? [
+            {
+              id: "outbox_event_worker_ai_job_001"
             }
           ]
         };
@@ -1359,10 +1532,12 @@ function aiGenerationJobRow(input: {
       requestClass: "interactive"
     },
     model_id: input.modelId ?? "gemini-3.5-flash",
-    output: input.output ?? {
-      resourceId: "resource_fraction_intervention",
-      title: "Fractions intervention worksheet"
-    },
+    output: input.output === undefined
+      ? {
+          resourceId: "resource_fraction_intervention",
+          title: "Fractions intervention worksheet"
+        }
+      : input.output,
     prompt_hash: input.promptHash ?? "prompt_hash_001",
     provider_key: input.providerKey ?? "google",
     requested_by_external_key: input.requestedByUserId ?? "user_teacher",
@@ -5406,6 +5581,368 @@ describe("Cloudflare API Worker", () => {
     expect(fakeClient.calls[4]?.text).toContain("events.status = $2");
     expect(fakeClient.calls[4]?.values).toEqual([expectedTenantUuid, "failed", 1]);
     expect(fakeClient.calls[5]).toEqual({ text: "COMMIT", values: undefined });
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("keeps Worker AI job submission disabled by default in production config", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/ai/jobs", {
+        body: JSON.stringify({
+          input: { topic: "Fractions" },
+          modality: "text",
+          modelId: "gemini-3.5-flash"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "Idempotency-Key": "ai-job-unit-0001",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      env,
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "worker_ai_job_submission_write_model_route_disabled",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("rejects invalid Worker AI job submission payloads before opening PostgreSQL", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/ai/jobs", {
+        body: JSON.stringify({
+          input: {
+            apiKey: "sk-should-never-enter-db",
+            topic: "Fractions"
+          },
+          modality: "text",
+          modelId: "gemini-3.5-flash"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "Idempotency-Key": "ai-job-unit-0002",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      aiJobSubmissionPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(400);
+    expect(body).toEqual({
+      error: "invalid_request_body",
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("sk-should-never-enter-db");
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("submits AI jobs through a single Hyperdrive transaction with idempotency, budget, and outbox authority", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const expectedUserUuid = legacyIdToUuid("enterprise_user", "user_admin");
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      aiJobSubmissionReadbackRows: [
+        aiGenerationJobRow({
+          completedAt: null,
+          costCents: null,
+          externalRequestId: null,
+          id: "job_worker_ai_generation_001",
+          input: {
+            topic: "Fractions"
+          },
+          latencyMs: null,
+          metadata: {
+            aiBudget: {
+              estimatedCostCents: 12.5,
+              limitCents: 100000,
+              periodEnd: "2026-07-01",
+              periodStart: "2026-06-01"
+            },
+            aiModelConfigId: "model_config_worker_ai_job_001",
+            aiProviderAuthRecordId: "credential_worker_ai_job_001",
+            modality: "text",
+            providerMode: "queue",
+            queuedBy: "cloudflare-worker"
+          },
+          modelId: "gemini-3.5-flash",
+          output: null,
+          promptHash: "prompt_hash_worker_queued",
+          providerKey: "google",
+          requestedByUserId: "user_admin",
+          status: "queued"
+        })
+      ],
+      aiBudgetUsageRows: [
+        {
+          reserved_cents: "25.0000",
+          used_cents: "100.0000"
+        }
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const createPostgresClient = vi.fn(() => fakeClient.client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/ai/jobs", {
+        body: JSON.stringify({
+          input: {
+            topic: "Fractions"
+          },
+          modality: "text",
+          modelId: "gemini-3.5-flash"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "Idempotency-Key": "ai-job-unit-0003",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      aiJobSubmissionPreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      result: {
+        job: {
+          id: string;
+          metadata: Record<string, unknown>;
+          providerKey: string;
+          requestedByUserId: string;
+          status: string;
+        };
+        submitted: boolean;
+      };
+      success: boolean;
+    };
+    const calls = fakeClient.calls;
+
+    expect(response.status).toBe(202);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(body).toEqual({
+      result: {
+        job: expect.objectContaining({
+          id: "job_worker_ai_generation_001",
+          metadata: expect.objectContaining({
+            aiModelConfigId: "model_config_worker_ai_job_001",
+            aiProviderAuthRecordId: "credential_worker_ai_job_001",
+            modality: "text",
+            providerMode: "queue",
+            queuedBy: "cloudflare-worker"
+          }),
+          providerKey: "google",
+          requestedByUserId: "user_admin",
+          status: "queued"
+        }),
+        submitted: false
+      },
+      success: true
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(JSON.stringify(body)).not.toContain("credential_worker_ai_job_secret");
+    expect(createPostgresClient).toHaveBeenCalledWith(
+      "postgres://hyperdrive.internal/digentra_classroom"
+    );
+    expect(calls[0]).toEqual({ text: "BEGIN", values: undefined });
+    expect(calls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(calls[2]?.text).toContain("FROM enterprise_sessions");
+    expect(calls[2]?.values).toEqual([expectedTenantUuid, sessionProof.hash]);
+    expect(calls[3]?.text).toContain("record_type = 'role_permission'");
+    expect(calls[3]?.values).toEqual([
+      expectedTenantUuid,
+      ["school_admin"],
+      "resource.generate"
+    ]);
+    expect(calls[4]?.text).toContain("INSERT INTO enterprise_api_idempotency_keys");
+    expect(calls[4]?.values?.slice(0, 4)).toEqual([
+      expectedTenantUuid,
+      expectedUserUuid,
+      "enterprise.ai.jobs.submit",
+      "ai-job-unit-0003"
+    ]);
+    expect(calls[5]?.text).toContain("FROM enterprise_ai_model_configs configs");
+    expect(calls[5]?.values).toEqual([
+      expectedTenantUuid,
+      "google",
+      "gemini-3.5-flash",
+      "text"
+    ]);
+    expect(calls[6]?.text).toContain("FROM enterprise_ai_provider_credentials credentials");
+    expect(calls[6]?.values).toEqual([expectedTenantUuid, "google", "text"]);
+    expect(calls[7]?.text).toContain("FROM enterprise_ai_budget_ledger");
+    expect(calls[8]?.text).toContain("INSERT INTO enterprise_ai_generation_jobs");
+    expect(calls[8]?.values?.slice(0, 4)).toEqual([
+      expectedTenantUuid,
+      expectedUserUuid,
+      "google",
+      "gemini-3.5-flash"
+    ]);
+    expect(calls[9]?.text).toContain("INSERT INTO enterprise_ai_budget_ledger");
+    expect(calls[10]?.text).toContain("UPDATE enterprise_ai_provider_credentials");
+    expect(calls[11]?.text).toContain("INSERT INTO enterprise_outbox_events");
+    expect(calls[11]?.text).toContain("ai.generation.queued");
+    expect(calls[12]?.text).toContain("FROM enterprise_ai_generation_jobs jobs");
+    expect(calls[12]?.values).toEqual([expectedTenantUuid, "job_worker_ai_generation_001"]);
+    expect(calls[13]?.text).toContain("UPDATE enterprise_api_idempotency_keys");
+    expect(calls[14]).toEqual({ text: "COMMIT", values: undefined });
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("replays completed Worker AI job idempotency keys without creating another job", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const body = {
+      input: {
+        topic: "Fractions"
+      },
+      modality: "text",
+      modelId: "gemini-3.5-flash"
+    };
+    const requestHash = operationalRecordPayloadDigest({
+      body,
+      operationKey: "enterprise.ai.jobs.submit",
+      requestMethod: "POST",
+      requestPath: "/api/enterprise/ai/jobs"
+    });
+    const fakeClient = fakePostgresClient({
+      aiJobSubmissionIdempotencyInsertRows: [],
+      aiJobSubmissionIdempotencySelectRows: [
+        {
+          id: "idem_worker_ai_job_replay",
+          locked_until: new Date("2026-06-25T09:15:00.000Z"),
+          request_hash: requestHash,
+          response_body: {
+            result: {
+              job: {
+                createdAt: "2026-06-25T09:00:00.000Z",
+                id: "job_worker_ai_generation_replay",
+                input: body.input,
+                metadata: {
+                  modality: "text",
+                  providerMode: "queue"
+                },
+                modality: "text",
+                modelId: "gemini-3.5-flash",
+                providerKey: "google",
+                status: "queued",
+                tenantId: "tenant_northview",
+                updatedAt: "2026-06-25T09:00:00.000Z"
+              },
+              submitted: false
+            },
+            success: true
+          },
+          response_status: 202,
+          status: "completed"
+        }
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/ai/jobs", {
+        body: JSON.stringify(body),
+        headers: {
+          "Content-Type": "application/json",
+          "Idempotency-Key": "ai-job-unit-0004",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      aiJobSubmissionPreviewEnv(),
+      context()
+    );
+    const responseBody = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text).join("\n");
+
+    expect(response.status).toBe(202);
+    expect(response.headers.get("X-Digentra-Idempotency-Replayed")).toBe("true");
+    expect(responseBody).toEqual({
+      result: {
+        job: expect.objectContaining({
+          id: "job_worker_ai_generation_replay",
+          status: "queued"
+        }),
+        submitted: false
+      },
+      success: true
+    });
+    expect(sql).toContain("FROM enterprise_api_idempotency_keys");
+    expect(sql).not.toContain("INSERT INTO enterprise_ai_generation_jobs");
+    expect(sql).not.toContain("INSERT INTO enterprise_outbox_events");
+    expect(fakeClient.calls.at(-1)).toEqual({ text: "COMMIT", values: undefined });
+  });
+
+  it("rolls back Worker AI job submission failures without leaking the Hyperdrive connection string", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      aiJobSubmissionReadbackRows: [
+        aiGenerationJobRow({
+          completedAt: null,
+          id: "job_worker_ai_generation_rollback",
+          output: null,
+          status: "queued"
+        })
+      ],
+      failAiJobSubmissionOutboxInsert: true,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/ai/jobs", {
+        body: JSON.stringify({
+          input: {
+            topic: "Fractions"
+          },
+          modality: "text",
+          modelId: "gemini-3.5-flash"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "Idempotency-Key": "ai-job-unit-0005",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      aiJobSubmissionPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "ai_job_submission_unavailable",
+      requestId: expect.any(String),
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(fakeClient.calls.map((call) => call.text)).toContain("ROLLBACK");
+    expect(fakeClient.calls.map((call) => call.text)).not.toContain("COMMIT");
     expect(fakeClient.end).toHaveBeenCalledOnce();
   });
 

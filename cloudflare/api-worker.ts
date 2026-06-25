@@ -26,6 +26,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_ANALYTICS_READ_MODEL?: string;
   ENABLE_WORKER_AI_BUDGET_READ_MODEL?: string;
   ENABLE_WORKER_AI_EVALUATION_REGRESSIONS_READ_MODEL?: string;
+  ENABLE_WORKER_AI_JOB_SUBMISSION_WRITE_MODEL?: string;
   ENABLE_WORKER_AI_JOBS_READ_MODEL?: string;
   ENABLE_WORKER_AI_MEDIA_ASSET_ACCESS_READ_MODEL?: string;
   ENABLE_WORKER_AI_MEDIA_ASSET_LIFECYCLE_WRITE_MODEL?: string;
@@ -80,6 +81,7 @@ type ApiWorkerConfig = {
   analyticsReadModelEnabled: boolean;
   aiBudgetReadModelEnabled: boolean;
   aiEvaluationRegressionsReadModelEnabled: boolean;
+  aiJobSubmissionWriteModelEnabled: boolean;
   aiJobsReadModelEnabled: boolean;
   aiMediaAssetAccessReadModelEnabled: boolean;
   aiMediaAssetLifecycleWriteModelEnabled: boolean;
@@ -492,6 +494,44 @@ type EnterpriseAiJob = {
   tenantId: string;
   updatedAt: string;
 };
+
+type SubmitEnterpriseAiJobInput = {
+  input: Record<string, unknown>;
+  metadata?: Record<string, unknown>;
+  modality: EnterpriseAiJobModality;
+  modelId: string;
+  priority?: "low" | "normal";
+  providerKey?: EnterpriseAiProviderKey;
+  startTimeoutSeconds?: number;
+  webhookUrl?: string;
+};
+
+type SubmitEnterpriseAiJobResult = {
+  job: EnterpriseAiJob;
+  submitted: boolean;
+};
+
+type WorkerAiJobGovernanceDecision = {
+  budgetLimitCents: number;
+  budgetPeriod: {
+    end: string;
+    start: string;
+  };
+  credentialId: string;
+  estimatedCostCents: number;
+  modelConfigId: string;
+};
+
+type WorkerIdempotencyClaim =
+  | {
+      recordId: string;
+      status: "started";
+    }
+  | {
+      responseBody: Record<string, unknown>;
+      responseStatus: number;
+      status: "replayed";
+    };
 
 type EnterpriseMediaAsset = {
   byteSize?: number;
@@ -1330,6 +1370,7 @@ type WorkerSessionAuthorityRow = QueryResultRow & {
   user_organization_unit_external_key: string | null;
   user_organization_unit_name: string | null;
   user_external_key: string | null;
+  user_id: string | null;
   user_status: string | null;
 };
 
@@ -1340,12 +1381,15 @@ type WorkerSessionAuthority = {
   organizationUnitName?: string;
   roles: string[];
   userExternalKey: string;
+  userUuid: string;
 };
 
 const serviceName = "digentra-classroom-api";
 const securityPolicyFallback = "digentra-cloudflare-enterprise-security-2026-06-19";
 const defaultSessionTokenAudience = "digentra-classroom-api";
 const operationalRecordPayloadIntegrityVersion = "canonical-json-sha256-v1";
+const aiJobSubmissionOperationKey = "enterprise.ai.jobs.submit";
+const aiJobSubmissionRoutePath = "/api/enterprise/ai/jobs";
 const enterpriseSessionTokenCookieName = "__Host-digentra-enterprise-session-token";
 const enterpriseSessionTokenAudiencePattern = /^[A-Za-z0-9][A-Za-z0-9_.:-]{2,120}$/;
 const enterpriseSessionTokenIdPattern = /^[A-Za-z0-9_-]{32,128}$/;
@@ -1936,6 +1980,113 @@ WHERE jobs.tenant_id = $1
   AND jobs.id::text = $2
 LIMIT 1
 `;
+const aiJobApprovedModelConfigForSubmissionSql = `
+SELECT configs.id::text AS id, configs.cost_policy
+FROM enterprise_ai_model_configs configs
+WHERE (configs.tenant_id = $1 OR configs.tenant_id IS NULL)
+  AND configs.provider_key = $2
+  AND configs.model_id = $3
+  AND configs.modality = $4
+  AND configs.status = 'approved'
+ORDER BY configs.tenant_id NULLS LAST, configs.updated_at DESC, configs.id DESC
+LIMIT 1
+`;
+const aiJobActiveProviderCredentialForSubmissionSql = `
+SELECT credentials.id::text AS id
+FROM enterprise_ai_provider_credentials credentials
+WHERE credentials.tenant_id = $1
+  AND credentials.provider_key = $2
+  AND credentials.status = 'active'
+  AND (
+    jsonb_array_length(credentials.allowed_modalities) = 0
+    OR credentials.allowed_modalities ? $3
+  )
+ORDER BY credentials.updated_at DESC, credentials.id DESC
+LIMIT 1
+`;
+const apiIdempotencyInsertSql = `
+INSERT INTO enterprise_api_idempotency_keys (
+  tenant_id, actor_user_id, operation_key, idempotency_key,
+  request_hash, request_method, request_path, status, locked_until
+)
+VALUES ($1, $2, $3, $4, $5, 'POST', $6, 'processing', now() + make_interval(secs => $7::int))
+ON CONFLICT (tenant_id, operation_key, idempotency_key) DO NOTHING
+RETURNING id::text AS id
+`;
+const apiIdempotencySelectForUpdateSql = `
+SELECT id::text AS id, request_hash, response_body, response_status,
+  status, locked_until
+FROM enterprise_api_idempotency_keys
+WHERE tenant_id = $1
+  AND operation_key = $2
+  AND idempotency_key = $3
+FOR UPDATE
+`;
+const apiIdempotencyRestartSql = `
+UPDATE enterprise_api_idempotency_keys
+SET actor_user_id = $2,
+  request_hash = $3,
+  request_method = 'POST',
+  request_path = $4,
+  status = 'processing',
+  response_body = NULL,
+  response_status = NULL,
+  locked_until = now() + make_interval(secs => $5::int),
+  updated_at = now()
+WHERE id = $1
+  AND tenant_id = $6
+RETURNING id::text AS id
+`;
+const apiIdempotencyCompleteSql = `
+UPDATE enterprise_api_idempotency_keys
+SET status = 'completed',
+  response_body = $2::jsonb,
+  response_status = $3,
+  locked_until = now(),
+  updated_at = now()
+WHERE id = $1
+  AND tenant_id = $4
+RETURNING id::text AS id
+`;
+const aiJobSubmissionInsertSql = `
+INSERT INTO enterprise_ai_generation_jobs (
+  tenant_id, requested_by_user_id, provider_key, model_id, status,
+  prompt_hash, input, metadata
+)
+VALUES ($1, $2, $3, $4, 'queued', $5, $6::jsonb, $7::jsonb)
+RETURNING id::text AS id
+`;
+const aiJobBudgetReservationInsertSql = `
+INSERT INTO enterprise_ai_budget_ledger (
+  tenant_id, generation_job_id, provider_key, model_id, modality,
+  amount_cents, status, period_start, period_end, metadata
+)
+VALUES ($1, $2, $3, $4, $5, $6, 'reserved', $7::date, $8::date, $9::jsonb)
+ON CONFLICT (generation_job_id)
+WHERE generation_job_id IS NOT NULL
+DO UPDATE SET
+  amount_cents = EXCLUDED.amount_cents,
+  status = 'reserved',
+  period_start = EXCLUDED.period_start,
+  period_end = EXCLUDED.period_end,
+  metadata = EXCLUDED.metadata,
+  updated_at = now()
+`;
+const aiJobCredentialLastUsedUpdateSql = `
+UPDATE enterprise_ai_provider_credentials
+SET last_used_at = now(),
+  updated_at = now()
+WHERE tenant_id = $1
+  AND id = $2
+RETURNING id::text AS id
+`;
+const aiJobSubmissionOutboxInsertSql = `
+INSERT INTO enterprise_outbox_events (
+  tenant_id, aggregate_type, aggregate_id, event_type, payload, status
+)
+VALUES ($1, 'ai_generation_job', $2, 'ai.generation.queued', $3::jsonb, 'pending')
+RETURNING id::text AS id
+`;
 const aiMediaAssetsReadModelSql = `
 SELECT assets.id::text AS id, tenants.external_key AS tenant_external_key,
   creators.external_key AS created_by_external_key,
@@ -2325,7 +2476,8 @@ LIMIT $3
 `;
 const workerSessionAuthoritySql = `
 SELECT sessions.external_key, sessions.status, sessions.expires_at, sessions.revoked_at,
-  sessions.token_hash, users.external_key AS user_external_key, users.status AS user_status,
+  sessions.token_hash, users.id::text AS user_id,
+  users.external_key AS user_external_key, users.status AS user_status,
   user_org.external_key AS user_organization_unit_external_key,
   user_org.name AS user_organization_unit_name,
   COALESCE(array_agg(roles.role ORDER BY roles.role) FILTER (WHERE roles.role IS NOT NULL), '{}') AS roles
@@ -2492,6 +2644,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
     aiBudgetReadModelEnabled: boolEnabled(env.ENABLE_WORKER_AI_BUDGET_READ_MODEL, false),
     aiEvaluationRegressionsReadModelEnabled: boolEnabled(
       env.ENABLE_WORKER_AI_EVALUATION_REGRESSIONS_READ_MODEL,
+      false
+    ),
+    aiJobSubmissionWriteModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_AI_JOB_SUBMISSION_WRITE_MODEL,
       false
     ),
     aiJobsReadModelEnabled: boolEnabled(
@@ -3090,6 +3246,7 @@ function sessionAuthorityFromQueryRow(row: QueryResultRow): WorkerSessionAuthori
   const organizationUnitId = nonEmptyString(authority.user_organization_unit_external_key);
   const organizationUnitName = nonEmptyString(authority.user_organization_unit_name);
   const userExternalKey = nonEmptyString(authority.user_external_key);
+  const userUuid = nonEmptyString(authority.user_id);
 
   if (
     authority.status !== "active" ||
@@ -3098,6 +3255,7 @@ function sessionAuthorityFromQueryRow(row: QueryResultRow): WorkerSessionAuthori
     !authority.token_hash ||
     !externalKey ||
     !userExternalKey ||
+    !userUuid ||
     !expiresAt ||
     roles.length === 0 ||
     (timestampMs(expiresAt) ?? 0) <= Date.now()
@@ -3111,7 +3269,8 @@ function sessionAuthorityFromQueryRow(row: QueryResultRow): WorkerSessionAuthori
     ...(organizationUnitId ? { organizationUnitId } : {}),
     ...(organizationUnitName ? { organizationUnitName } : {}),
     roles,
-    userExternalKey
+    userExternalKey,
+    userUuid
   };
 }
 
@@ -7087,6 +7246,507 @@ function aiProviderObservabilityWindowHours(params: URLSearchParams): number {
   return boundedIntegerQueryParam(params, "windowHours", 1, 720) ?? 24;
 }
 
+const aiJobSubmissionAllowedKeys = new Set([
+  "input",
+  "metadata",
+  "modality",
+  "modelId",
+  "priority",
+  "providerKey",
+  "startTimeoutSeconds",
+  "webhookUrl"
+]);
+const aiJobPayloadBinaryFieldPattern =
+  /(^|[_-])(b64[_-]?json|b64|base64|base64[_-]?content|image[_-]?base64|audio[_-]?base64|video[_-]?base64|model3d[_-]?base64|binary|bytes|byte[_-]?array|raw[_-]?data)([_-]|$)/i;
+const aiJobPayloadInlineDataUrlPattern = /^data:[^;,\s]+;base64,/i;
+const aiJobPayloadMaxDepth = 6;
+const aiJobPayloadMaxEntries = 200;
+const workerIdempotencyKeyPattern = /^[A-Za-z0-9._:-]+$/;
+
+function aiJobSubmissionInputError(): WorkerAuthorizationError {
+  return new WorkerAuthorizationError(400, "invalid_request_body");
+}
+
+function normalizedFieldName(value: string): string {
+  return value.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase();
+}
+
+function assertAiJobSubmissionPayloadValue(
+  value: unknown,
+  state: { entries: number; seen: WeakSet<object> },
+  path: (string | number)[] = []
+): void {
+  if (path.length > aiJobPayloadMaxDepth) {
+    throw aiJobSubmissionInputError();
+  }
+
+  if (typeof value === "string") {
+    if (aiJobPayloadInlineDataUrlPattern.test(value.trim())) {
+      throw aiJobSubmissionInputError();
+    }
+
+    return;
+  }
+
+  if (value === null || typeof value !== "object") {
+    return;
+  }
+
+  if (state.seen.has(value)) {
+    throw aiJobSubmissionInputError();
+  }
+
+  state.seen.add(value);
+
+  if (Array.isArray(value)) {
+    for (const [index, item] of value.entries()) {
+      state.entries += 1;
+
+      if (state.entries > aiJobPayloadMaxEntries) {
+        throw aiJobSubmissionInputError();
+      }
+
+      assertAiJobSubmissionPayloadValue(item, state, [...path, index]);
+    }
+
+    return;
+  }
+
+  for (const [key, nestedValue] of Object.entries(value)) {
+    state.entries += 1;
+
+    if (state.entries > aiJobPayloadMaxEntries) {
+      throw aiJobSubmissionInputError();
+    }
+
+    const normalized = normalizedFieldName(key);
+
+    if (
+      outboxSecretFieldPattern.test(normalized) ||
+      aiJobPayloadBinaryFieldPattern.test(normalized)
+    ) {
+      throw aiJobSubmissionInputError();
+    }
+
+    assertAiJobSubmissionPayloadValue(nestedValue, state, [...path, key]);
+  }
+}
+
+function aiJobSubmissionPayloadObject(value: unknown): Record<string, unknown> {
+  if (!isRecord(value)) {
+    throw aiJobSubmissionInputError();
+  }
+
+  assertAiJobSubmissionPayloadValue(value, {
+    entries: 0,
+    seen: new WeakSet<object>()
+  });
+
+  return value;
+}
+
+function aiJobSubmissionProviderKey(value: unknown): EnterpriseAiProviderKey | undefined {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+
+  const candidate = nonEmptyString(value);
+
+  if (!candidate || !enterpriseAiProviderKeys.has(candidate as EnterpriseAiProviderKey)) {
+    throw aiJobSubmissionInputError();
+  }
+
+  return candidate as EnterpriseAiProviderKey;
+}
+
+function aiJobSubmissionModality(value: unknown): EnterpriseAiJobModality {
+  const candidate = nonEmptyString(value);
+
+  if (!candidate || !enterpriseAiJobModalities.has(candidate as EnterpriseAiJobModality)) {
+    throw aiJobSubmissionInputError();
+  }
+
+  return candidate as EnterpriseAiJobModality;
+}
+
+function workerDefaultProviderForModality(
+  modality: EnterpriseAiJobModality
+): EnterpriseAiProviderKey {
+  if (modality === "image" || modality === "embedding") {
+    return "openai";
+  }
+
+  if (modality === "video" || modality === "audio" || modality === "model3d") {
+    return "fal";
+  }
+
+  return "google";
+}
+
+function optionalAiJobPriority(value: unknown): "low" | "normal" | undefined {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+
+  if (value === "low" || value === "normal") {
+    return value;
+  }
+
+  throw aiJobSubmissionInputError();
+}
+
+function optionalAiJobStartTimeoutSeconds(value: unknown): number | undefined {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < 1 ||
+    value > 600
+  ) {
+    throw aiJobSubmissionInputError();
+  }
+
+  return value;
+}
+
+function optionalHttpsWebhookUrl(value: unknown): string | undefined {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+
+  const candidate = nonEmptyString(value);
+
+  if (!candidate || candidate.length > 2000) {
+    throw aiJobSubmissionInputError();
+  }
+
+  try {
+    const parsed = new URL(candidate);
+
+    if (parsed.protocol !== "https:") {
+      throw aiJobSubmissionInputError();
+    }
+
+    return parsed.toString();
+  } catch (error) {
+    if (error instanceof WorkerAuthorizationError) {
+      throw error;
+    }
+
+    throw aiJobSubmissionInputError();
+  }
+}
+
+async function submitAiJobInputFromRequest(request: Request): Promise<SubmitEnterpriseAiJobInput> {
+  const contentLength = request.headers.get("Content-Length");
+
+  if (contentLength && Number(contentLength) > 32_768) {
+    throw aiJobSubmissionInputError();
+  }
+
+  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
+
+  if (!contentType.includes("application/json")) {
+    throw aiJobSubmissionInputError();
+  }
+
+  const rawBody = await request.text();
+
+  if (!rawBody.trim() || rawBody.length > 32_768) {
+    throw aiJobSubmissionInputError();
+  }
+
+  let parsed: unknown;
+
+  try {
+    parsed = JSON.parse(rawBody) as unknown;
+  } catch {
+    throw aiJobSubmissionInputError();
+  }
+
+  if (!isRecord(parsed) || Object.keys(parsed).some((key) => !aiJobSubmissionAllowedKeys.has(key))) {
+    throw aiJobSubmissionInputError();
+  }
+
+  const modality = aiJobSubmissionModality(parsed.modality);
+  const providerKey = aiJobSubmissionProviderKey(parsed.providerKey);
+  const modelId = nonEmptyString(parsed.modelId);
+
+  if (!modelId || modelId.length > 240) {
+    throw aiJobSubmissionInputError();
+  }
+
+  return {
+    input: aiJobSubmissionPayloadObject(parsed.input),
+    ...(parsed.metadata !== undefined
+      ? { metadata: aiJobSubmissionPayloadObject(parsed.metadata) }
+      : {}),
+    modality,
+    modelId,
+    ...(optionalAiJobPriority(parsed.priority)
+      ? { priority: optionalAiJobPriority(parsed.priority) }
+      : {}),
+    ...(providerKey ? { providerKey } : {}),
+    ...(optionalAiJobStartTimeoutSeconds(parsed.startTimeoutSeconds)
+      ? { startTimeoutSeconds: optionalAiJobStartTimeoutSeconds(parsed.startTimeoutSeconds) }
+      : {}),
+    ...(optionalHttpsWebhookUrl(parsed.webhookUrl)
+      ? { webhookUrl: optionalHttpsWebhookUrl(parsed.webhookUrl) }
+      : {})
+  };
+}
+
+function workerIdempotencyKeyFromRequest(request: Request): string {
+  const key = request.headers.get("Idempotency-Key")?.trim();
+
+  if (!key) {
+    throw new WorkerAuthorizationError(400, "idempotency_key_required");
+  }
+
+  if (key.length < 8 || key.length > 160 || !workerIdempotencyKeyPattern.test(key)) {
+    throw new WorkerAuthorizationError(400, "invalid_idempotency_key");
+  }
+
+  return key;
+}
+
+async function workerEnterpriseRequestHash(input: {
+  body: unknown;
+  operationKey: string;
+  requestMethod: string;
+  requestPath: string;
+}): Promise<string> {
+  return sha256Hex(
+    canonicalOperationalRecordPayload({
+      body: input.body,
+      operationKey: input.operationKey,
+      requestMethod: input.requestMethod.toUpperCase(),
+      requestPath: input.requestPath
+    })
+  );
+}
+
+async function workerAiJobPromptHash(input: {
+  input: SubmitEnterpriseAiJobInput;
+  providerKey: EnterpriseAiProviderKey;
+}): Promise<string> {
+  return sha256Hex(
+    canonicalOperationalRecordPayload({
+      input: input.input.input,
+      metadata: input.input.metadata,
+      modelId: input.input.modelId,
+      modality: input.input.modality,
+      providerKey: input.providerKey
+    })
+  );
+}
+
+function requiredAiJobCostPolicyNumber(
+  policy: Record<string, unknown>,
+  keys: readonly string[],
+  errorCode: string
+): number {
+  for (const key of keys) {
+    const value = aiBudgetPolicyNumber(policy, key);
+
+    if (value === undefined) {
+      continue;
+    }
+
+    if (value <= 0) {
+      throw new WorkerAuthorizationError(409, errorCode);
+    }
+
+    return value;
+  }
+
+  throw new WorkerAuthorizationError(409, errorCode);
+}
+
+function idempotencyLockedUntilExpired(value: unknown): boolean {
+  const timestamp = timestampMs(value);
+
+  return timestamp === undefined || timestamp <= Date.now();
+}
+
+function idempotencyResponseBody(value: unknown): Record<string, unknown> {
+  if (!isRecord(value)) {
+    throw new WorkerAuthorizationError(409, "idempotency_replay_invalid");
+  }
+
+  assertNoOutboxSecretFields(value, () => new WorkerAuthorizationError(409, "idempotency_replay_invalid"));
+  return value;
+}
+
+async function claimWorkerIdempotencyKey(input: {
+  actorUserUuid: string;
+  client: PostgresClientLike;
+  idempotencyKey: string;
+  requestHash: string;
+  tenantUuid: string;
+}): Promise<WorkerIdempotencyClaim> {
+  const lockTtlSeconds = 15 * 60;
+  const inserted = await input.client.query(apiIdempotencyInsertSql, [
+    input.tenantUuid,
+    input.actorUserUuid,
+    aiJobSubmissionOperationKey,
+    input.idempotencyKey,
+    input.requestHash,
+    aiJobSubmissionRoutePath,
+    lockTtlSeconds
+  ]);
+  const insertedId = nonEmptyString(inserted.rows[0]?.id);
+
+  if (insertedId) {
+    return {
+      recordId: insertedId,
+      status: "started"
+    };
+  }
+
+  const existing = await input.client.query(apiIdempotencySelectForUpdateSql, [
+    input.tenantUuid,
+    aiJobSubmissionOperationKey,
+    input.idempotencyKey
+  ]);
+  const row = existing.rows[0];
+
+  if (!row) {
+    throw new WorkerAuthorizationError(409, "idempotency_key_unavailable");
+  }
+
+  if (row.request_hash !== input.requestHash) {
+    throw new WorkerAuthorizationError(409, "idempotency_key_conflict");
+  }
+
+  if (row.status === "completed") {
+    const responseStatus = Number(row.response_status ?? 0);
+
+    if (responseStatus < 200 || responseStatus > 599) {
+      throw new WorkerAuthorizationError(409, "idempotency_replay_invalid");
+    }
+
+    return {
+      responseBody: idempotencyResponseBody(row.response_body),
+      responseStatus,
+      status: "replayed"
+    };
+  }
+
+  if (row.status === "processing" && !idempotencyLockedUntilExpired(row.locked_until)) {
+    throw new WorkerAuthorizationError(409, "idempotency_key_processing");
+  }
+
+  const restarted = await input.client.query(apiIdempotencyRestartSql, [
+    nonEmptyString(row.id) ?? "",
+    input.actorUserUuid,
+    input.requestHash,
+    aiJobSubmissionRoutePath,
+    lockTtlSeconds,
+    input.tenantUuid
+  ]);
+  const restartedId = nonEmptyString(restarted.rows[0]?.id);
+
+  if (!restartedId) {
+    throw new WorkerAuthorizationError(409, "idempotency_key_unavailable");
+  }
+
+  return {
+    recordId: restartedId,
+    status: "started"
+  };
+}
+
+async function completeWorkerIdempotencyKey(input: {
+  client: PostgresClientLike;
+  recordId: string;
+  responseBody: Record<string, unknown>;
+  responseStatus: number;
+  tenantUuid: string;
+}): Promise<void> {
+  assertNoOutboxSecretFields(
+    input.responseBody,
+    () => new WorkerAuthorizationError(409, "idempotency_response_invalid")
+  );
+  const result = await input.client.query(apiIdempotencyCompleteSql, [
+    input.recordId,
+    input.responseBody,
+    input.responseStatus,
+    input.tenantUuid
+  ]);
+
+  if (!result.rows[0]) {
+    throw new WorkerAuthorizationError(409, "idempotency_key_unavailable");
+  }
+}
+
+async function evaluateWorkerAiJobGovernance(input: {
+  client: PostgresClientLike;
+  jobInput: SubmitEnterpriseAiJobInput;
+  providerKey: EnterpriseAiProviderKey;
+  tenantUuid: string;
+}): Promise<WorkerAiJobGovernanceDecision> {
+  const modelConfig = await input.client.query(aiJobApprovedModelConfigForSubmissionSql, [
+    input.tenantUuid,
+    input.providerKey,
+    input.jobInput.modelId,
+    input.jobInput.modality
+  ]);
+  const modelConfigRow = modelConfig.rows[0];
+  const modelConfigId = nonEmptyString(modelConfigRow?.id);
+  const policy = isRecord(modelConfigRow?.cost_policy) ? modelConfigRow.cost_policy : undefined;
+
+  if (!modelConfigId || !policy) {
+    throw new WorkerAuthorizationError(409, "ai_model_not_approved");
+  }
+
+  const credential = await input.client.query(aiJobActiveProviderCredentialForSubmissionSql, [
+    input.tenantUuid,
+    input.providerKey,
+    input.jobInput.modality
+  ]);
+  const credentialId = nonEmptyString(credential.rows[0]?.id);
+
+  if (!credentialId) {
+    throw new WorkerAuthorizationError(409, "ai_provider_credential_missing");
+  }
+
+  const estimatedCostCents = requiredAiJobCostPolicyNumber(
+    policy,
+    ["estimatedCostCents", "costCentsPerRun"],
+    "ai_cost_policy_invalid"
+  );
+  const budgetLimitCents = requiredAiJobCostPolicyNumber(
+    policy,
+    ["monthlyBudgetCents", "tenantMonthlyBudgetCents"],
+    "ai_cost_policy_invalid"
+  );
+  const budgetPeriod = currentAiBudgetPeriod();
+  const usage = await input.client.query(aiBudgetUsageSql, [
+    input.tenantUuid,
+    budgetPeriod.start,
+    budgetPeriod.end
+  ]);
+  const usageRow = usage.rows[0] ?? {};
+  const usedCents = decimalCents(usageRow.used_cents) ?? 0;
+  const reservedCents = decimalCents(usageRow.reserved_cents) ?? 0;
+
+  if (usedCents + reservedCents + estimatedCostCents > budgetLimitCents) {
+    throw new WorkerAuthorizationError(409, "ai_budget_exceeded");
+  }
+
+  return {
+    budgetLimitCents,
+    budgetPeriod,
+    credentialId,
+    estimatedCostCents,
+    modelConfigId
+  };
+}
+
 function aiJobFromRow(row: AiJobRow, tenantExternalKey: string): EnterpriseAiJob {
   const id = nonEmptyString(row.id);
   const tenantId = nonEmptyString(row.tenant_external_key);
@@ -9718,6 +10378,231 @@ async function readAiOperationsEvidenceFromPostgres(input: {
   }
 }
 
+async function submitAiGenerationJobToPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  jobInput: SubmitEnterpriseAiJobInput;
+  request: Request;
+  tenantExternalKey: string;
+}): Promise<{ replayed: boolean; responseBody: Record<string, unknown>; responseStatus: number }> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const idempotencyKey = workerIdempotencyKeyFromRequest(input.request);
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const requestHash = await workerEnterpriseRequestHash({
+    body: input.jobInput,
+    operationKey: aiJobSubmissionOperationKey,
+    requestMethod: "POST",
+    requestPath: aiJobSubmissionRoutePath
+  });
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "resource.generate",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const idempotencyClaim = await claimWorkerIdempotencyKey({
+      actorUserUuid: authority.userUuid,
+      client,
+      idempotencyKey,
+      requestHash,
+      tenantUuid
+    });
+
+    if (idempotencyClaim.status === "replayed") {
+      await client.query("COMMIT");
+      inTransaction = false;
+
+      return {
+        replayed: true,
+        responseBody: idempotencyClaim.responseBody,
+        responseStatus: idempotencyClaim.responseStatus
+      };
+    }
+
+    const providerKey = input.jobInput.providerKey ??
+      workerDefaultProviderForModality(input.jobInput.modality);
+    const governance = await evaluateWorkerAiJobGovernance({
+      client,
+      jobInput: input.jobInput,
+      providerKey,
+      tenantUuid
+    });
+    const promptHash = await workerAiJobPromptHash({
+      input: input.jobInput,
+      providerKey
+    });
+    const metadata = {
+      ...(input.jobInput.metadata ?? {}),
+      aiBudget: {
+        estimatedCostCents: governance.estimatedCostCents,
+        limitCents: governance.budgetLimitCents,
+        periodEnd: governance.budgetPeriod.end,
+        periodStart: governance.budgetPeriod.start
+      },
+      aiModelConfigId: governance.modelConfigId,
+      aiProviderAuthRecordId: governance.credentialId,
+      modality: input.jobInput.modality,
+      providerMode: "queue",
+      queuedBy: "cloudflare-worker",
+      ...(input.jobInput.priority ? { priority: input.jobInput.priority } : {}),
+      ...(input.jobInput.startTimeoutSeconds
+        ? { startTimeoutSeconds: input.jobInput.startTimeoutSeconds }
+        : {}),
+      ...(input.jobInput.webhookUrl ? { webhookUrl: input.jobInput.webhookUrl } : {})
+    };
+
+    assertNoOutboxSecretFields(input.jobInput.input, aiJobPayloadError);
+    assertNoOutboxSecretFields(metadata, aiJobPayloadError);
+
+    const insertResult = await client.query(aiJobSubmissionInsertSql, [
+      tenantUuid,
+      authority.userUuid,
+      providerKey,
+      input.jobInput.modelId,
+      promptHash,
+      input.jobInput.input,
+      metadata
+    ]);
+    const jobId = nonEmptyString(insertResult.rows[0]?.id);
+
+    if (!jobId) {
+      throw new Error("ai_job_submission_insert_failed");
+    }
+
+    await client.query(aiJobBudgetReservationInsertSql, [
+      tenantUuid,
+      jobId,
+      providerKey,
+      input.jobInput.modelId,
+      input.jobInput.modality,
+      governance.estimatedCostCents,
+      governance.budgetPeriod.start,
+      governance.budgetPeriod.end,
+      {
+        budgetLimitCents: governance.budgetLimitCents,
+        credentialId: governance.credentialId,
+        modelConfigId: governance.modelConfigId
+      }
+    ]);
+
+    const credentialUpdate = await client.query(aiJobCredentialLastUsedUpdateSql, [
+      tenantUuid,
+      governance.credentialId
+    ]);
+
+    if (!credentialUpdate.rows[0]) {
+      throw new WorkerAuthorizationError(409, "ai_provider_credential_missing");
+    }
+
+    const outboxPayload = {
+      jobId,
+      modality: input.jobInput.modality,
+      modelId: input.jobInput.modelId,
+      providerKey,
+      queuedAt: new Date().toISOString(),
+      tenantId: input.tenantExternalKey
+    };
+
+    assertNoOutboxSecretFields(outboxPayload, aiOutboxEventPayloadError);
+    const outboxInsert = await client.query(aiJobSubmissionOutboxInsertSql, [
+      tenantUuid,
+      jobId,
+      outboxPayload
+    ]);
+
+    if (!outboxInsert.rows[0]) {
+      throw new Error("ai_job_submission_outbox_insert_failed");
+    }
+
+    const jobResult = await client.query(aiGenerationJobReadModelSql, [
+      tenantUuid,
+      jobId
+    ]);
+    const jobRow = jobResult.rows[0];
+
+    if (!jobRow) {
+      throw new Error("ai_job_submission_readback_failed");
+    }
+
+    const responseBody = {
+      result: {
+        job: aiJobFromRow(jobRow as AiJobRow, input.tenantExternalKey),
+        submitted: false
+      } satisfies SubmitEnterpriseAiJobResult,
+      success: true
+    };
+
+    await completeWorkerIdempotencyKey({
+      client,
+      recordId: idempotencyClaim.recordId,
+      responseBody,
+      responseStatus: 202,
+      tenantUuid
+    });
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return {
+      replayed: false,
+      responseBody,
+      responseStatus: 202
+    };
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "ai_job_submission_write_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "ai_job_submission_write_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
 async function readAiGenerationJobsFromPostgres(input: {
   audience: string;
   connectionString: string;
@@ -11033,13 +11918,14 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
     "*",
     cors({
       allowHeaders: defaultCorsHeaders,
-      allowMethods: ["GET", "HEAD", "OPTIONS"],
+      allowMethods: ["DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT"],
       credentials: true,
       exposeHeaders: [
         "X-Digentra-Edge",
         "X-Digentra-Edge-Deployment",
         "X-Digentra-Edge-Release-Channel",
         "X-Digentra-Edge-Security-Policy",
+        "X-Digentra-Idempotency-Replayed",
         "X-Digentra-Request-Id"
       ],
       maxAge: 600,
@@ -12661,6 +13547,99 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "ai_operations_evidence_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.post("/api/enterprise/ai/jobs", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.aiJobSubmissionWriteModelEnabled) {
+      return c.json(
+        {
+          error: "worker_ai_job_submission_write_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const jobInput = await submitAiJobInputFromRequest(c.req.raw);
+      const result = await submitAiGenerationJobToPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        jobInput,
+        request: c.req.raw,
+        tenantExternalKey
+      });
+
+      if (result.replayed) {
+        c.header("X-Digentra-Idempotency-Replayed", "true");
+      }
+
+      return c.json(result.responseBody, result.responseStatus as 200 | 202 | 400 | 409 | 500);
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "ai_job_submission_write_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "ai_job_submission_unavailable",
           requestId,
           success: false
         },

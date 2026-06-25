@@ -147,6 +147,7 @@ function checkWranglerApiConfig(config) {
     "ENABLE_WORKER_ANALYTICS_READ_MODEL",
     "ENABLE_WORKER_AI_BUDGET_READ_MODEL",
     "ENABLE_WORKER_AI_EVALUATION_REGRESSIONS_READ_MODEL",
+    "ENABLE_WORKER_AI_JOB_SUBMISSION_WRITE_MODEL",
     "ENABLE_WORKER_AI_JOBS_READ_MODEL",
     "ENABLE_WORKER_AI_MEDIA_ASSET_ACCESS_READ_MODEL",
     "ENABLE_WORKER_AI_MEDIA_ASSET_LIFECYCLE_WRITE_MODEL",
@@ -194,6 +195,7 @@ function checkWranglerApiConfig(config) {
     || productionVars.ENABLE_WORKER_ANALYTICS_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_AI_BUDGET_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_AI_EVALUATION_REGRESSIONS_READ_MODEL !== "false"
+    || productionVars.ENABLE_WORKER_AI_JOB_SUBMISSION_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_AI_JOBS_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_AI_MEDIA_ASSET_ACCESS_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_AI_MEDIA_ASSET_LIFECYCLE_WRITE_MODEL !== "false"
@@ -237,6 +239,8 @@ function checkWranglerApiConfig(config) {
       aiBudgetReadModelEnabled: productionVars.ENABLE_WORKER_AI_BUDGET_READ_MODEL,
       aiEvaluationRegressionsReadModelEnabled:
         productionVars.ENABLE_WORKER_AI_EVALUATION_REGRESSIONS_READ_MODEL,
+      aiJobSubmissionWriteModelEnabled:
+        productionVars.ENABLE_WORKER_AI_JOB_SUBMISSION_WRITE_MODEL,
       aiJobsReadModelEnabled:
         productionVars.ENABLE_WORKER_AI_JOBS_READ_MODEL,
       aiMediaAssetAccessReadModelEnabled:
@@ -352,6 +356,10 @@ function checkApiWorkerSource(source) {
     "configs.provider_key",
     "configs.modality",
     "enterprise_ai_generation_jobs",
+    "INSERT INTO enterprise_ai_generation_jobs",
+    "enterprise_api_idempotency_keys",
+    "ai.generation.queued",
+    "aiJobSubmissionOperationKey",
     "AND jobs.id::text = $2",
     "enterprise_media_assets",
     "AND assets.id::text = $2",
@@ -400,6 +408,7 @@ function checkApiWorkerSource(source) {
     "usage_report_unavailable",
     "worker_ai_budget_read_model_route_disabled",
     "worker_ai_evaluation_regressions_read_model_route_disabled",
+    "worker_ai_job_submission_write_model_route_disabled",
     "worker_ai_jobs_read_model_route_disabled",
     "worker_ai_media_asset_access_read_model_route_disabled",
     "worker_ai_media_asset_lifecycle_write_model_route_disabled",
@@ -457,6 +466,7 @@ function checkApiWorkerTests(source) {
     "worker_usage_report_read_model_route_disabled",
     "worker_ai_budget_read_model_route_disabled",
     "worker_ai_evaluation_regressions_read_model_route_disabled",
+    "worker_ai_job_submission_write_model_route_disabled",
     "worker_ai_jobs_read_model_route_disabled",
     "worker_ai_media_asset_access_read_model_route_disabled",
     "worker_ai_media_asset_lifecycle_write_model_route_disabled",
@@ -498,6 +508,9 @@ function checkApiWorkerTests(source) {
     "configs.provider_key",
     "configs.modality",
     "enterprise_ai_generation_jobs",
+    "INSERT INTO enterprise_ai_generation_jobs",
+    "enterprise_api_idempotency_keys",
+    "ai.generation.queued",
     "AND jobs.id::text = $2",
     "enterprise_media_assets",
     "AND assets.id::text = $2",
