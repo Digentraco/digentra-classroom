@@ -110,6 +110,7 @@ The first database-backed read-model migration slices are
 `POST /api/enterprise/ai/media-assets/:id/quarantine`,
 `DELETE /api/enterprise/ai/media-assets/:id`,
 `GET /api/enterprise/ai/outbox-events`,
+`GET /api/enterprise/audit-log`,
 `GET /api/enterprise/audit-log/integrity`,
 `GET /api/enterprise/analytics`,
 `GET /api/enterprise/reports/usage`,
@@ -179,6 +180,10 @@ events read
 status, attempts, tenant, timestamp ordering, and bounded secret-free payload
 authority before commit, reject invalid status filters before PostgreSQL, keep
 tenant-data Hyperdrive caching fail-closed, and require `security.manage`;
+audit-log reads `enterprise_audit_log` entries inside the tenant RLS
+transaction, validates returned tenant identity plus the required hash seal
+fields before commit, rolls back on SQL, cross-tenant, or unsealed-row failure,
+and requires `audit.read`;
 audit-log integrity reads `enterprise_audit_log`, recomputes
 the tamper-evident hash chain in the Worker, reports invalid chains as
 `valid=false` integrity findings, rolls back on SQL failure, and requires
@@ -233,6 +238,7 @@ risk counts, and require `approval.review`.
 These routes are intentionally disabled in production configuration until live edge
 and session-authority evidence are captured.
 `ENABLE_WORKER_AUDIT_LOG_INTEGRITY_READ_MODEL=false`,
+`ENABLE_WORKER_AUDIT_LOG_READ_MODEL=false`,
 `ENABLE_WORKER_ANALYTICS_READ_MODEL=false`,
 `ENABLE_WORKER_USAGE_REPORT_READ_MODEL=false`,
 `ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL=false`, and

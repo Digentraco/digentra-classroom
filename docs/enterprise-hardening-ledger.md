@@ -33,6 +33,22 @@ context compaction.
 ## Latest Material Update
 
 - 2026-06-26: Extended the Cloudflare API Worker strangler migration with the
+  audit-log read model. Commit `cb29a2d` adds
+  `GET /api/enterprise/audit-log` as a Worker-native Hono route through
+  Hyperdrive, keeps it production-disabled by
+  `ENABLE_WORKER_AUDIT_LOG_READ_MODEL=false`, rejects missing session proofs
+  and enabled tenant-data Hyperdrive cache before opening PostgreSQL, sets
+  tenant RLS context, validates the token hash against `enterprise_sessions`,
+  requires `audit.read`, reads `enterprise_audit_log` inside one transaction,
+  validates returned tenant identity plus hash seal fields before commit, and
+  rolls back without leaking the Hyperdrive connection string on SQL,
+  cross-tenant, or unsealed-row failure. Verification before docs logging:
+  `npm exec -- vitest run cloudflare/api-worker.test.ts --reporter=dot` passed
+  171/171, `npm run verify:cloudflare-api-worker` passed 4/4, `npm run
+  typecheck`, `npm run lint`, `npm run deploy:cloudflare-api:dry-run`, `npm run
+  verify:cloudflare-deployment` passed 7/7, and `git diff --check` passed.
+
+- 2026-06-26: Extended the Cloudflare API Worker strangler migration with the
   usage report read model. Commit `e9cb33f` adds
   `GET /api/enterprise/reports/usage` as a Worker-native Hono route through
   Hyperdrive, keeps it production-disabled by
@@ -348,6 +364,7 @@ context compaction.
 | M232 | Closed | API Worker AI media asset signed access still depended on the legacy Node origin | `665adae` adds `/api/enterprise/ai/media-assets/:id/access` as a Worker-native PostgreSQL read and signed-access route. The route stays production-disabled through `ENABLE_WORKER_AI_MEDIA_ASSET_ACCESS_READ_MODEL=false`, rejects missing session proofs, invalid path ids, invalid `expiresInSeconds`, and enabled tenant-data Hyperdrive cache before creating a PostgreSQL client, reuses tenant RLS, `enterprise_sessions.token_hash`, joined active user/roles, and requires `resource.generate` before reading one tenant-scoped `enterprise_media_assets` row by `assets.id::text = $2`. It requires `available` status, rolls back on missing/unavailable/cross-tenant/malformed rows, commits the read before Worker Web Crypto SigV4 signing, fails closed when storage signing config is absent or invalid, never stores storage secrets in `wrangler.api.jsonc`, and does not leak storage secret or Hyperdrive connection strings in error responses. |
 | M233 | Closed | API Worker AI media asset lifecycle writes still depended on the legacy Node origin | `69ade7a` adds `POST /api/enterprise/ai/media-assets/:id/quarantine` and `DELETE /api/enterprise/ai/media-assets/:id` as Worker-native PostgreSQL mutation routes. The routes stay production-disabled through `ENABLE_WORKER_AI_MEDIA_ASSET_LIFECYCLE_WRITE_MODEL=false`, reject missing session proofs, invalid path ids, invalid lifecycle JSON bodies, and enabled tenant-data Hyperdrive cache before creating a PostgreSQL client, reuse tenant RLS, `enterprise_sessions.token_hash`, joined active user/roles, and require `security.manage` before reading the current `enterprise_media_assets` row. Quarantine fails closed for already deleted assets, delete is idempotent without duplicate outbox events, and active lifecycle mutations update asset metadata plus insert the matching `ai.media_asset.quarantined` or `ai.media_asset.deleted` event into `enterprise_outbox_events` in the same transaction before commit. SQL/update/outbox failures roll back without leaking the Hyperdrive connection string or lifecycle reason in error responses. |
 | M234 | Closed | Session token hashes could be regenerated from deterministic session fields instead of the issued bearer secret | Enterprise session tokens now include a fresh high-entropy `tokenId` in the signed payload, so two tokens for the same session produce different bearer secrets and different `enterprise_sessions.token_hash` values. PostgreSQL identity mirror writes no longer call `signEnterpriseSessionToken(session)` to invent hashes; auth session creation paths issue the token once, pass that exact hash into the same PostgreSQL identity mirror transaction, return the same token to the client, and preserve existing hashes when no issued token hash is supplied. Worker session authority rejects old/deterministic proofs with no issued token id before serving protected read models. |
+| M235 | Closed | API Worker audit-log reads still depended on the legacy Node snapshot read | `cb29a2d` adds `/api/enterprise/audit-log` as a Worker-native PostgreSQL read model. The route stays production-disabled through `ENABLE_WORKER_AUDIT_LOG_READ_MODEL=false`, rejects missing session proofs and enabled tenant-data Hyperdrive cache before creating a PostgreSQL client, reuses tenant RLS, `enterprise_sessions.token_hash`, joined active user/roles, and requires `audit.read` before reading `enterprise_audit_log`. It validates returned tenant identity plus required hash seal fields before commit, keeps tenant data cache fail-closed, and rolls back without leaking the Hyperdrive connection string on SQL, cross-tenant, or unsealed-row failure. |
 
 ## Work Log
 

@@ -60,6 +60,7 @@ PostgreSQL as the authoritative system of record.
   `POST /api/enterprise/ai/media-assets/:id/quarantine`,
   `DELETE /api/enterprise/ai/media-assets/:id`,
   `/api/enterprise/ai/outbox-events`,
+  `/api/enterprise/audit-log`,
   `/api/enterprise/audit-log/integrity`,
   `/api/enterprise/analytics`,
   `/api/enterprise/reports/usage`,
@@ -77,7 +78,7 @@ PostgreSQL as the authoritative system of record.
   `set_config('app.tenant_id', ...)` RLS context, `enterprise_sessions`
   token-hash authority, required permission checks including `enterprise.read`,
   `assignment.lms_sync`, `analytics.read`, `implementation.manage`, and
-  `security.manage`, plus `audit.read` for audit-log integrity and
+  `security.manage`, plus `audit.read` for audit-log reads/integrity and
   `approval.review` for AI safety evaluation and
   review-task queues,
   AI budget ledger/model-config cost-policy reads, AI model-config
