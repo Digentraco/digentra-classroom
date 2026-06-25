@@ -330,6 +330,23 @@ context compaction.
 
 ## Work Log
 
+- 2026-06-25: Recorded the Cloudflare API Worker AI media asset lifecycle write
+  migration docs evidence. Commit `de73ccd` updates the Cloudflare production
+  runbook, deployment runbook, production gap report, hardening ledger, and
+  security baseline for code commit `69ade7a`, tying
+  `POST /api/enterprise/ai/media-assets/:id/quarantine`,
+  `DELETE /api/enterprise/ai/media-assets/:id`,
+  `ENABLE_WORKER_AI_MEDIA_ASSET_LIFECYCLE_WRITE_MODEL=false`, Hyperdrive/RLS
+  session authority, `security.manage`, `enterprise_media_assets` current-state
+  reads, invalid path/body no-DB proof, deleted-asset quarantine conflict,
+  idempotent delete behavior, same-transaction `enterprise_outbox_events`
+  insert, rollback proof, and verification evidence to the cold-context recovery
+  trail. Verification before ledger logging: `npm run
+  verify:enterprise-continuity-ledger` failed only on
+  `recent-material-commits-logged` for this new docs commit, while `npm run
+  verify:enterprise-security-baseline` passed and `git status --short` was
+  clean before this ledger-only update.
+
 - 2026-06-25: Extended the Cloudflare API Worker strangler migration with AI
   media asset lifecycle writes. Commit `69ade7a` adds
   `POST /api/enterprise/ai/media-assets/:id/quarantine` and
