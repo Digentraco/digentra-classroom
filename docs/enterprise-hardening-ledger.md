@@ -305,6 +305,7 @@ context compaction.
 | M209 | Closed | API Worker database route migration could expose tenant-scoped reads before Worker auth/RLS/cache proof existed | `cloudflare-api-service-health-read-model` adds a Worker-native Hono `/api/enterprise/service-health` read-model path that uses `pg` through `env.HYPERDRIVE.connectionString`, derives the PostgreSQL tenant UUID with the same legacy-id hash as the Node import path, opens an explicit transaction, sets `app.tenant_id` with `set_config(..., true)` before querying `enterprise_operational_records`, and returns `Cache-Control: no-store`. Production keeps `ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL=false` by default until live evidence captures the route, and focused Worker tests prove production disabled behavior, tenant header validation, SQL/RLS order, service-health row filtering, transaction commit, rollback on failure, and no connection-string leakage. |
 | M210 | Closed | API Worker tenant-scoped read routes could depend on header trust instead of PostgreSQL session authority | `6a8b35b` moves the first Worker read route behind database-backed session authority. The Worker accepts the session proof from `X-Digentra-Session-Token`, `__Host-digentra-enterprise-session-token`, or `Authorization: Bearer`, computes `sha256:<token>`, requires an active `enterprise_sessions.token_hash` match under tenant RLS, validates the non-secret `ENTERPRISE_SESSION_TOKEN_AUDIENCE=digentra-classroom-api` and token tenant/user/session payload against the joined PostgreSQL row, checks active joined user status, reads DB roles, and requires `enterprise.read` from `role_permission` operational records before service-health data is read. `ENTERPRISE_SESSION_TOKEN_SECRET` remains a forbidden Worker binding. Focused Worker tests prove missing proof fails before DB, token-hash misses roll back, missing permission rolls back before service-health SQL, valid session authority reads service health, and connection strings stay out of responses. |
 | M211 | Closed | API Worker migration still covered only one tenant operational read model | `2ce86ad` adds `/api/enterprise/continuity` as the second Worker-native operational read model. The route stays production-disabled through `ENABLE_WORKER_CONTINUITY_READ_MODEL=false`, rejects missing session proofs before creating a PostgreSQL client, reuses tenant RLS, `enterprise_sessions.token_hash`, joined active user/roles, and `enterprise.read` permission authority, reads only `continuity_backup` and `restore_drill` rows, summarizes backup/restore status in the Worker, and keeps tenant data cache fail-closed. Focused Worker tests prove disabled production behavior, missing-proof no-DB behavior, SQL/RLS/session/permission ordering, continuity record filtering, ready-summary calculation, commit behavior, and no connection-string leakage. |
+| M212 | Closed | API Worker legal/privacy readiness was still served only by the legacy Node read model | `033a41f` adds `/api/enterprise/legal-privacy` as a Worker-native operational read model. The route stays production-disabled through `ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL=false`, rejects missing session proofs before creating a PostgreSQL client, reuses tenant RLS, `enterprise_sessions.token_hash`, joined active user/roles, and `enterprise.read` permission authority, reads only tenant-scoped `legal_document` rows, summarizes accepted/pending/needs-review/expired legal documents in the Worker, keeps tenant data cache fail-closed, commits only after the bounded read succeeds, and rolls back without leaking the Hyperdrive connection string on database failure. |
 
 ## Work Log
 
@@ -8967,3 +8968,20 @@ context compaction.
   `npm run lint`; `npm run deploy:cloudflare-api:dry-run`; `npm run
   verify:cloudflare-deployment` passed 7/7; and `npm run
   verify:cloudflare-hyperdrive-live` passed 1/1 before docs logging.
+
+- 2026-06-25: Extended the Cloudflare API Worker strangler migration with the
+  legal/privacy read model. Commit `033a41f` adds
+  `GET /api/enterprise/legal-privacy` as a Worker-native Hono route through
+  Hyperdrive, keeps it production-disabled by
+  `ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL=false`, rejects missing session proofs
+  before opening a PostgreSQL client, sets tenant RLS context, validates the
+  token hash against `enterprise_sessions`, checks `enterprise.read`, reads
+  only tenant-scoped `legal_document` operational records, summarizes
+  legal/privacy readiness in the Worker, and rolls back without leaking the
+  Hyperdrive connection string on database failure. The Cloudflare API Worker
+  contract now requires the new flag, route, SQL filter, and tests.
+  Verification before docs logging: `npx vitest run cloudflare/api-worker.test.ts`
+  passed 27/27; `npm run verify:cloudflare-api-worker` passed 4/4; `npm run
+  typecheck`; `npm run lint`; `npm run deploy:cloudflare-api:dry-run`; `npm run
+  verify:cloudflare-deployment` passed 7/7; `npm run
+  verify:cloudflare-hyperdrive-live` passed 1/1; and `git diff --check` passed.
