@@ -220,6 +220,7 @@ jobs:
       - run: npm run verify:cloudflare-deployment
       - run: npm run verify:cloudflare-api-worker
       - run: npm run verify:cloudflare-hyperdrive-live
+      - run: npm run verify:enterprise-production-config:env
       - run: npx wrangler@latest versions upload cloudflare/edge-router.ts --env production --name "$CLOUDFLARE_WORKER_NAME" --dry-run --outdir work/cloudflare-worker-dry-run
       - run: npm run deploy:cloudflare-api:dry-run
       - run: npx wrangler@latest deployments status --env production --name "$CLOUDFLARE_WORKER_NAME" --json

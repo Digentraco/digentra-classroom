@@ -24,6 +24,7 @@ const requiredWorkflowTokens = [
   "npm run verify:cloudflare-deployment",
   "npm run verify:cloudflare-api-worker",
   "npm run verify:cloudflare-hyperdrive-live",
+  "npm run verify:enterprise-production-config:env",
   "npx wrangler@latest versions upload cloudflare/edge-router.ts --env production --name \"$CLOUDFLARE_WORKER_NAME\" --dry-run --outdir work/cloudflare-worker-dry-run",
   "npm run deploy:cloudflare-api:dry-run",
   "npx wrangler@latest deployments status --env production --name \"$CLOUDFLARE_WORKER_NAME\" --json",
