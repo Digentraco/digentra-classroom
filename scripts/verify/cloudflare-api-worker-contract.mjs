@@ -141,6 +141,7 @@ function checkWranglerApiConfig(config) {
     "API_WORKER_SECURITY_POLICY_ID",
     "APP_ENV",
     "DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA",
+    "ENABLE_WORKER_AUDIT_LOG_INTEGRITY_READ_MODEL",
     "ENABLE_WORKER_ACCESSIBILITY_READ_MODEL",
     "ENABLE_WORKER_ANALYTICS_READ_MODEL",
     "ENABLE_WORKER_AI_BUDGET_READ_MODEL",
@@ -179,6 +180,7 @@ function checkWranglerApiConfig(config) {
     || productionVars.APP_ENV !== "production"
     || productionVars.REQUIRE_HYPERDRIVE !== "true"
     || productionVars.DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA !== "true"
+    || productionVars.ENABLE_WORKER_AUDIT_LOG_INTEGRITY_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_ACCESSIBILITY_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_ANALYTICS_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_AI_BUDGET_READ_MODEL !== "false"
@@ -210,6 +212,8 @@ function checkWranglerApiConfig(config) {
       missingProductionVars,
       productionHasHyperdrive,
       productionOriginsOk: hasOnlyHttpsOrigins(productionVars.ALLOWED_ORIGINS),
+      auditLogIntegrityReadModelEnabled:
+        productionVars.ENABLE_WORKER_AUDIT_LOG_INTEGRITY_READ_MODEL,
       accessibilityReadModelEnabled: productionVars.ENABLE_WORKER_ACCESSIBILITY_READ_MODEL,
       analyticsReadModelEnabled: productionVars.ENABLE_WORKER_ANALYTICS_READ_MODEL,
       aiBudgetReadModelEnabled: productionVars.ENABLE_WORKER_AI_BUDGET_READ_MODEL,
@@ -265,6 +269,7 @@ function checkApiWorkerSource(source) {
     "c.executionCtx",
     "waitUntil",
     "/api/enterprise/health",
+    "/api/enterprise/audit-log/integrity",
     "/api/enterprise/analytics",
     "/api/enterprise/ai/budget",
     "/api/enterprise/ai/model-configs",
@@ -294,6 +299,7 @@ function checkApiWorkerSource(source) {
     "analytics.read",
     "approval.review",
     "assignment.lms_sync",
+    "audit.read",
     "implementation.manage",
     "security.manage",
     "SELECT set_config('app.tenant_id', $1, true)",
@@ -327,6 +333,7 @@ function checkApiWorkerSource(source) {
     "procurementTenantProfileSql",
     "continuity_backup",
     "restore_drill",
+    "worker_audit_log_integrity_read_model_route_disabled",
     "worker_analytics_read_model_route_disabled",
     "worker_ai_budget_read_model_route_disabled",
     "worker_ai_evaluation_regressions_read_model_route_disabled",
@@ -374,6 +381,7 @@ function checkApiWorkerTests(source) {
     "hyperdrive_binding_required",
     "tenant_data_hyperdrive_cache_must_be_disabled",
     "worker_read_model_route_disabled",
+    "worker_audit_log_integrity_read_model_route_disabled",
     "worker_analytics_read_model_route_disabled",
     "worker_ai_budget_read_model_route_disabled",
     "worker_ai_evaluation_regressions_read_model_route_disabled",
@@ -400,6 +408,7 @@ function checkApiWorkerTests(source) {
     "analytics.read",
     "approval.review",
     "assignment.lms_sync",
+    "audit.read",
     "implementation.manage",
     "security.manage",
     "SELECT set_config('app.tenant_id', $1, true)",
@@ -428,6 +437,7 @@ function checkApiWorkerTests(source) {
     "record_type = 'legal_document'",
     "FROM enterprise_audit_log audit",
     "FROM enterprise_users users",
+    "audit_log_integrity_unavailable",
     "ai_evaluation_regressions_unavailable",
     "ai_policy_decisions_unavailable",
     "ai_provider_credentials_unavailable",

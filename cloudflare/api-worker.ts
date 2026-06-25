@@ -18,6 +18,7 @@ type ApiWorkerBindings = {
   API_WORKER_SECURITY_POLICY_ID?: string;
   APP_ENV?: string;
   DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA?: string;
+  ENABLE_WORKER_AUDIT_LOG_INTEGRITY_READ_MODEL?: string;
   ENABLE_WORKER_ACCESSIBILITY_READ_MODEL?: string;
   ENABLE_WORKER_ANALYTICS_READ_MODEL?: string;
   ENABLE_WORKER_AI_BUDGET_READ_MODEL?: string;
@@ -56,6 +57,7 @@ type ApiWorkerConfig = {
   hstsMaxAge: string;
   isProduction: boolean;
   releaseChannel: string;
+  auditLogIntegrityReadModelEnabled: boolean;
   accessibilityReadModelEnabled: boolean;
   analyticsReadModelEnabled: boolean;
   aiBudgetReadModelEnabled: boolean;
@@ -1754,7 +1756,7 @@ SELECT EXISTS (
     AND permissions.payload->'permissions' ? $3
 ) AS allowed
 `;
-const procurementAuditLogReadModelSql = `
+const auditLogIntegrityReadModelSql = `
 SELECT audit.external_key, tenants.external_key AS tenant_external_key,
   users.external_key AS actor_external_key, users.name AS actor_name,
   COALESCE(array_agg(roles.role ORDER BY roles.role) FILTER (WHERE roles.role IS NOT NULL), '{}') AS actor_roles,
@@ -1778,6 +1780,7 @@ ORDER BY (audit.metadata->>'legacyOrder')::integer ASC NULLS LAST,
   audit.created_at DESC,
   audit.id DESC
 `;
+const procurementAuditLogReadModelSql = auditLogIntegrityReadModelSql;
 const forbiddenRuntimeBindings = [
   "DATABASE_URL",
   "DATABASE_MIGRATION_URL",
@@ -1871,6 +1874,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
     hstsMaxAge: headerValue(env.API_WORKER_HSTS_MAX_AGE, "63072000"),
     isProduction,
     releaseChannel: headerValue(env.API_WORKER_RELEASE_CHANNEL, "local"),
+    auditLogIntegrityReadModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_AUDIT_LOG_INTEGRITY_READ_MODEL,
+      false
+    ),
     accessibilityReadModelEnabled: boolEnabled(env.ENABLE_WORKER_ACCESSIBILITY_READ_MODEL, false),
     analyticsReadModelEnabled: boolEnabled(env.ENABLE_WORKER_ANALYTICS_READ_MODEL, false),
     aiBudgetReadModelEnabled: boolEnabled(env.ENABLE_WORKER_AI_BUDGET_READ_MODEL, false),
@@ -6822,6 +6829,85 @@ async function readLegalPrivacySummaryFromPostgres(input: {
   }
 }
 
+async function readAuditLogIntegrityFromPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  request: Request;
+  tenantExternalKey: string;
+}): Promise<AuditIntegrityReport> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "audit.read",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const result = await client.query(auditLogIntegrityReadModelSql, [tenantUuid]);
+    const integrity = await buildAuditIntegrityReportFromRows(
+      result.rows,
+      input.tenantExternalKey
+    );
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return integrity;
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "audit_log_integrity_read_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "audit_log_integrity_read_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
 async function readProcurementReadinessFromPostgres(input: {
   audience: string;
   connectionString: string;
@@ -8443,6 +8529,96 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "analytics_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.get("/api/enterprise/audit-log/integrity", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.auditLogIntegrityReadModelEnabled) {
+      return c.json(
+        {
+          error: "worker_audit_log_integrity_read_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const integrity = await readAuditLogIntegrityFromPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        request: c.req.raw,
+        tenantExternalKey
+      });
+
+      return c.json({
+        integrity,
+        success: true
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "audit_log_integrity_read_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "audit_log_integrity_unavailable",
           requestId,
           success: false
         },

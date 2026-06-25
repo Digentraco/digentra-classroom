@@ -14,6 +14,7 @@ const env = {
   API_WORKER_SECURITY_POLICY_ID: "digentra-cloudflare-enterprise-security-2026-06-19",
   APP_ENV: "production",
   DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA: "true",
+  ENABLE_WORKER_AUDIT_LOG_INTEGRITY_READ_MODEL: "false",
   ENABLE_WORKER_ACCESSIBILITY_READ_MODEL: "false",
   ENABLE_WORKER_ANALYTICS_READ_MODEL: "false",
   ENABLE_WORKER_AI_BUDGET_READ_MODEL: "false",
@@ -115,6 +116,16 @@ function serviceHealthPreviewEnv(overrides: Partial<ApiWorkerBindings> = {}): Ap
     APP_ENV: "staging",
     API_WORKER_RELEASE_CHANNEL: "staging",
     ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL: "true",
+    ...overrides
+  };
+}
+
+function auditLogIntegrityPreviewEnv(overrides: Partial<ApiWorkerBindings> = {}): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_AUDIT_LOG_INTEGRITY_READ_MODEL: "true",
     ...overrides
   };
 }
@@ -338,6 +349,114 @@ function operationalRecordPayloadDigest(value: unknown): string {
     .digest("hex");
 }
 
+function sortedAuditMetadata(
+  metadata?: Record<string, string | number | boolean | null>
+): Record<string, string | number | boolean | null> | undefined {
+  if (!metadata) {
+    return undefined;
+  }
+
+  return Object.fromEntries(
+    Object.entries(metadata).sort(([left], [right]) => left.localeCompare(right))
+  );
+}
+
+function auditEntryHashFixture(input: {
+  action: string;
+  actorId: string;
+  actorName: string;
+  actorRoles: string[];
+  createdAt: string;
+  entityId?: string;
+  entityType: string;
+  id: string;
+  ipAddress?: string;
+  metadata?: Record<string, string | number | boolean | null>;
+  previousHash: string;
+  requestId?: string;
+  tenantId: string;
+  userAgent?: string;
+}): string {
+  return createHash("sha256")
+    .update(
+      JSON.stringify({
+        id: input.id,
+        tenantId: input.tenantId,
+        requestId: input.requestId,
+        actorId: input.actorId,
+        actorName: input.actorName,
+        actorRoles: input.actorRoles,
+        action: input.action,
+        entityType: input.entityType,
+        entityId: input.entityId,
+        createdAt: input.createdAt,
+        ipAddress: input.ipAddress,
+        userAgent: input.userAgent,
+        metadata: sortedAuditMetadata(input.metadata),
+        previousHash: input.previousHash
+      }),
+      "utf8"
+    )
+    .digest("hex");
+}
+
+function sealedAuditRow(input: {
+  action: string;
+  actorExternalKey?: string;
+  actorName?: string;
+  actorRoles?: string[];
+  createdAt: string;
+  entityId?: string;
+  entityType: string;
+  externalKey: string;
+  hash?: string;
+  ipAddress?: string;
+  metadata?: Record<string, string | number | boolean | null>;
+  previousHash: string;
+  requestId?: string;
+  tenantExternalKey?: string;
+}): QueryResultRow {
+  const actorExternalKey = input.actorExternalKey ?? "user_admin";
+  const actorName = input.actorName ?? "Admin User";
+  const actorRoles = input.actorRoles ?? ["owner"];
+  const tenantExternalKey = input.tenantExternalKey ?? "tenant_northview";
+  const hash =
+    input.hash ??
+    auditEntryHashFixture({
+      action: input.action,
+      actorId: actorExternalKey,
+      actorName,
+      actorRoles,
+      createdAt: input.createdAt,
+      entityId: input.entityId,
+      entityType: input.entityType,
+      id: input.externalKey,
+      ipAddress: input.ipAddress,
+      metadata: input.metadata,
+      previousHash: input.previousHash,
+      requestId: input.requestId,
+      tenantId: tenantExternalKey
+    });
+
+  return {
+    action: input.action,
+    actor_external_key: actorExternalKey,
+    actor_name: actorName,
+    actor_roles: actorRoles,
+    created_at: new Date(input.createdAt),
+    entity_id: input.entityId ?? null,
+    entity_type: input.entityType,
+    external_key: input.externalKey,
+    hash,
+    ip_address: input.ipAddress ?? null,
+    metadata: input.metadata ?? {},
+    previous_hash: input.previousHash,
+    request_id: input.requestId ?? null,
+    tenant_external_key: tenantExternalKey,
+    user_agent: null
+  };
+}
+
 function sealedAiOperationsEvidenceRow(input: {
   externalKey: string;
   payload: Record<string, unknown>;
@@ -378,6 +497,7 @@ function fakePostgresClient(input: {
   aiPolicyDecisionRows?: QueryResultRow[];
   aiProviderCredentialRows?: QueryResultRow[];
   aiProviderObservabilityJobRows?: QueryResultRow[];
+  auditLogIntegrityRows?: QueryResultRow[];
   analyticsRows?: QueryResultRow[];
   aiOperationsEvidenceRows?: QueryResultRow[];
   aiSafetyEvaluationRows?: QueryResultRow[];
@@ -390,6 +510,7 @@ function fakePostgresClient(input: {
   failAiProviderCredentialsSelect?: boolean;
   failAiProviderObservabilityJobsSelect?: boolean;
   failAiSafetyEvaluationsSelect?: boolean;
+  failAuditLogIntegritySelect?: boolean;
   failAccessibilitySelect?: boolean;
   failAnalyticsSelect?: boolean;
   failContinuitySelect?: boolean;
@@ -488,6 +609,13 @@ function fakePostgresClient(input: {
         text.includes("FROM enterprise_ai_provider_credentials")
       ) {
         throw new Error("simulated AI provider credentials read-model failure");
+      }
+
+      if (
+        input.failAuditLogIntegritySelect &&
+        text.includes("FROM enterprise_audit_log audit")
+      ) {
+        throw new Error("simulated audit log integrity read-model failure");
       }
 
       if (
@@ -782,7 +910,7 @@ function fakePostgresClient(input: {
 
       if (text.includes("FROM enterprise_audit_log audit")) {
         return {
-          rows: input.procurementAuditRows ?? []
+          rows: input.auditLogIntegrityRows ?? input.procurementAuditRows ?? []
         };
       }
 
@@ -1077,6 +1205,29 @@ describe("Cloudflare API Worker", () => {
     expect(createPostgresClient).not.toHaveBeenCalled();
   });
 
+  it("rejects audit-log integrity tenant reads when Hyperdrive tenant-data cache is enabled", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/audit-log/integrity", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      auditLogIntegrityPreviewEnv({
+        DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA: "false"
+      }),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "tenant_data_hyperdrive_cache_must_be_disabled",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
   it("keeps the service-health read model disabled in production by default", async () => {
     const response = await apiWorker.fetch(
       new Request("https://api.digentra.example/api/enterprise/service-health", {
@@ -1162,6 +1313,24 @@ describe("Cloudflare API Worker", () => {
 
     await expect(response.json()).resolves.toEqual({
       error: "worker_analytics_read_model_route_disabled",
+      success: false
+    });
+    expect(response.status).toBe(503);
+  });
+
+  it("keeps the audit-log integrity read model disabled in production by default", async () => {
+    const response = await apiWorker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/audit-log/integrity", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      env,
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "worker_audit_log_integrity_read_model_route_disabled",
       success: false
     });
     expect(response.status).toBe(503);
@@ -1516,6 +1685,27 @@ describe("Cloudflare API Worker", () => {
         }
       }),
       analyticsPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "enterprise_session_required",
+      success: false
+    });
+    expect(response.status).toBe(401);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires a session proof before audit-log integrity can hit PostgreSQL", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/audit-log/integrity", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      auditLogIntegrityPreviewEnv(),
       context()
     );
 
@@ -2512,6 +2702,82 @@ describe("Cloudflare API Worker", () => {
     ]);
     expect(fakeClient.calls[4]?.text).toContain("record_type = 'analytics_snapshot'");
     expect(fakeClient.calls[4]?.text).toContain("payload_sha256");
+    expect(fakeClient.calls[4]?.values).toEqual([expectedTenantUuid]);
+    expect(fakeClient.calls[5]).toEqual({ text: "COMMIT", values: undefined });
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("reads audit-log integrity through Hyperdrive with tenant RLS context and audit permission", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const sessionProof = createWorkerSessionProof();
+    const firstAudit = sealedAuditRow({
+      action: "tenant.created",
+      createdAt: "2026-06-25T08:00:00.000Z",
+      entityId: "tenant_northview",
+      entityType: "enterprise_tenant",
+      externalKey: "audit_001",
+      metadata: { sequence: 1 },
+      previousHash: "GENESIS",
+      requestId: "request_001"
+    });
+    const secondAudit = sealedAuditRow({
+      action: "policy.updated",
+      createdAt: "2026-06-25T09:00:00.000Z",
+      entityId: "policy_ai",
+      entityType: "enterprise_policy",
+      externalKey: "audit_002",
+      metadata: { sequence: 2 },
+      previousHash: String(firstAudit.hash),
+      requestId: "request_002"
+    });
+    const fakeClient = fakePostgresClient({
+      auditLogIntegrityRows: [secondAudit, firstAudit],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["owner"] })]
+    });
+    const createPostgresClient = vi.fn(() => fakeClient.client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/audit-log/integrity", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      auditLogIntegrityPreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      integrity: {
+        latestHash?: string;
+        sealedEntries: number;
+        totalEntries: number;
+        valid: boolean;
+      };
+      success: boolean;
+    };
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(body.success).toBe(true);
+    expect(body.integrity).toMatchObject({
+      latestHash: secondAudit.hash,
+      sealedEntries: 2,
+      totalEntries: 2,
+      valid: true
+    });
+    expect(createPostgresClient).toHaveBeenCalledWith(
+      "postgres://hyperdrive.internal/digentra_classroom"
+    );
+    expect(fakeClient.calls[0]).toEqual({ text: "BEGIN", values: undefined });
+    expect(fakeClient.calls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(fakeClient.calls[2]?.text).toContain("FROM enterprise_sessions");
+    expect(fakeClient.calls[2]?.values).toEqual([expectedTenantUuid, sessionProof.hash]);
+    expect(fakeClient.calls[3]?.text).toContain("record_type = 'role_permission'");
+    expect(fakeClient.calls[3]?.values).toEqual([expectedTenantUuid, ["owner"], "audit.read"]);
+    expect(fakeClient.calls[4]?.text).toContain("FROM enterprise_audit_log audit");
     expect(fakeClient.calls[4]?.values).toEqual([expectedTenantUuid]);
     expect(fakeClient.calls[5]).toEqual({ text: "COMMIT", values: undefined });
     expect(fakeClient.end).toHaveBeenCalledOnce();
@@ -6052,6 +6318,95 @@ describe("Cloudflare API Worker", () => {
     });
     expect(JSON.stringify(body)).not.toContain("postgres://");
     expect(fakeClient.calls.map((call) => call.text)).toContain("ROLLBACK");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back audit-log integrity SQL failures without leaking the Hyperdrive connection string", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failAuditLogIntegritySelect: true,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["owner"] })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/audit-log/integrity", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      auditLogIntegrityPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "audit_log_integrity_unavailable",
+      requestId: expect.any(String),
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(fakeClient.calls.map((call) => call.text)).toContain("ROLLBACK");
+    expect(fakeClient.calls.map((call) => call.text)).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("reports invalid audit-log integrity when the PostgreSQL hash chain is malformed", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const validFirstAudit = sealedAuditRow({
+      action: "tenant.created",
+      createdAt: "2026-06-25T08:00:00.000Z",
+      entityId: "tenant_northview",
+      entityType: "enterprise_tenant",
+      externalKey: "audit_001",
+      previousHash: "GENESIS"
+    });
+    const malformedSecondAudit = sealedAuditRow({
+      action: "policy.updated",
+      createdAt: "2026-06-25T09:00:00.000Z",
+      entityId: "policy_ai",
+      entityType: "enterprise_policy",
+      externalKey: "audit_002",
+      hash: "tampered_hash",
+      previousHash: String(validFirstAudit.hash)
+    });
+    const fakeClient = fakePostgresClient({
+      auditLogIntegrityRows: [malformedSecondAudit, validFirstAudit],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["owner"] })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/audit-log/integrity", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      auditLogIntegrityPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(body).toMatchObject({
+      integrity: {
+        firstInvalidEntryId: "audit_002",
+        firstInvalidReason: "Audit entry hash does not match its payload.",
+        latestHash: String(validFirstAudit.hash),
+        sealedEntries: 1,
+        totalEntries: 2,
+        valid: false
+      },
+      success: true
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(fakeClient.calls.map((call) => call.text)).not.toContain("ROLLBACK");
+    expect(fakeClient.calls.map((call) => call.text)).toContain("COMMIT");
     expect(fakeClient.end).toHaveBeenCalledOnce();
   });
 
