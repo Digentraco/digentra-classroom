@@ -314,6 +314,7 @@ context compaction.
 | M218 | Closed | API Worker incident queue still depended on the legacy Node origin read | `ed0562c` adds `/api/enterprise/incidents` as a Worker-native PostgreSQL operational read model. The route stays production-disabled through `ENABLE_WORKER_INCIDENT_QUEUE_READ_MODEL=false`, rejects missing session proofs before creating a PostgreSQL client, reuses tenant RLS, `enterprise_sessions.token_hash`, joined active user/roles, and requires `implementation.manage` before reading tenant-scoped `enterprise_incident` operational records. It validates tenant/status/severity/category/runbook/timeline payload authority before commit, returns active/resolved/SLA/severity queue counts, keeps tenant data cache fail-closed, and rolls back without leaking the Hyperdrive connection string on SQL or malformed payload failure. |
 | M219 | Closed | API Worker review task queue still depended on the legacy Node origin read | `cc35706` adds `/api/enterprise/review-tasks` as a Worker-native PostgreSQL operational read model. The route stays production-disabled through `ENABLE_WORKER_REVIEW_TASK_QUEUE_READ_MODEL=false`, rejects missing session proofs before creating a PostgreSQL client, reuses tenant RLS, `enterprise_sessions.token_hash`, joined active user/roles, and requires `approval.review` before reading tenant-scoped `review_task` operational records. It validates tenant/type/status/priority/assigned-role/timestamp/SLA payload authority before commit, returns open/in-progress/overdue/completed/urgent queue counts, keeps tenant data cache fail-closed, and rolls back without leaking the Hyperdrive connection string on SQL or malformed payload failure. |
 | M220 | Closed | API Worker AI model configs still depended on the legacy Node origin read | `410ae30` adds `/api/enterprise/ai/model-configs` as a Worker-native PostgreSQL read model. The route stays production-disabled through `ENABLE_WORKER_AI_MODEL_CONFIGS_READ_MODEL=false`, rejects invalid provider/modality filters and missing session proofs before creating a PostgreSQL client, reuses tenant RLS, `enterprise_sessions.token_hash`, joined active user/roles, and requires `enterprise.read` before reading tenant/global `enterprise_ai_model_configs` rows. It validates tenant/provider/modality/status/timestamp and JSON policy object authority before commit, keeps tenant data cache fail-closed, and rolls back without leaking the Hyperdrive connection string on SQL or malformed row failure. |
+| M221 | Closed | API Worker AI provider observability still depended on the legacy Node origin read | `44f3853` adds `/api/enterprise/ai/provider-observability` as a Worker-native PostgreSQL read model. The route stays production-disabled through `ENABLE_WORKER_AI_PROVIDER_OBSERVABILITY_READ_MODEL=false`, rejects invalid `windowHours` and missing session proofs before creating a PostgreSQL client, reuses tenant RLS, `enterprise_sessions.token_hash`, joined active user/roles, and requires `security.manage` before reading recent tenant-scoped `enterprise_ai_generation_jobs` rows plus tenant/global `enterprise_ai_model_configs` policies. It validates tenant/provider/status/modality/timestamp and JSON policy object authority before commit, computes SLA and cost anomaly evidence in the Worker, keeps tenant data cache fail-closed, and rolls back without leaking the Hyperdrive connection string on SQL or malformed row failure. |
 
 ## Work Log
 
@@ -9177,3 +9178,25 @@ context compaction.
   typecheck`; `npm run lint`; `npm run deploy:cloudflare-api:dry-run`;
   `npm run verify:cloudflare-deployment` passed 7/7; `npm run
   verify:cloudflare-hyperdrive-live` passed 1/1; and `git diff --check` passed.
+
+- 2026-06-25: Extended the Cloudflare API Worker strangler migration with the
+  AI provider observability read model. Commit `44f3853` adds
+  `GET /api/enterprise/ai/provider-observability` as a Worker-native Hono route
+  through Hyperdrive, keeps it production-disabled by
+  `ENABLE_WORKER_AI_PROVIDER_OBSERVABILITY_READ_MODEL=false`, rejects invalid
+  `windowHours` and missing session proofs before opening a PostgreSQL client,
+  sets tenant RLS context, validates the token hash against
+  `enterprise_sessions`, requires `security.manage`, reads recent
+  tenant-scoped `enterprise_ai_generation_jobs` rows plus tenant/global
+  `enterprise_ai_model_configs` policies, validates tenant/provider/status/
+  modality/timestamp and JSON policy object authority before commit, and
+  computes SLA and cost anomaly evidence without enabling tenant data query
+  caching. The route rolls back without leaking the Hyperdrive connection
+  string on SQL or malformed row failure. The Cloudflare API Worker contract now
+  requires the new flag, route, permission, table/window fragments, and tests.
+  Verification before docs logging: `npx vitest run cloudflare/api-worker.test.ts --reporter=dot`
+  passed 74/74; `npm run verify:cloudflare-api-worker` passed 4/4; `npm run
+  typecheck`; `npm run lint`; `npm run deploy:cloudflare-api:dry-run`; `npm
+  run verify:cloudflare-deployment` passed 7/7; `npm run
+  verify:cloudflare-hyperdrive-live` passed 1/1; and `git diff --check`
+  passed.

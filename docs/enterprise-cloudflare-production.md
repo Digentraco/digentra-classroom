@@ -99,6 +99,7 @@ and cache key. Do not enable query caching on the tenant data binding.
 
 The first database-backed read-model migration slices are
 `GET /api/enterprise/ai/budget`, `GET /api/enterprise/ai/model-configs`,
+`GET /api/enterprise/ai/provider-observability`,
 `GET /api/enterprise/analytics`,
 `GET /api/enterprise/ai/operations-evidence`,
 `GET /api/enterprise/ai-safety/evaluations`,
@@ -117,7 +118,12 @@ approved `enterprise_ai_model_configs.cost_policy` budget limits and requires
 `security.manage`; AI model configs read tenant and global
 `enterprise_ai_model_configs` rows with provider/modality/status/timestamp and
 JSON policy object validation, reject invalid provider/modality query filters
-before opening PostgreSQL, and require `enterprise.read`; analytics reads
+before opening PostgreSQL, and require `enterprise.read`; AI provider
+observability reads recent tenant-scoped
+`enterprise_ai_generation_jobs` rows plus tenant/global
+`enterprise_ai_model_configs`, validates provider/status/modality/timestamp and
+policy object authority before commit, computes SLA/cost anomaly evidence, and
+requires `security.manage`; analytics reads
 the latest `record_type = 'analytics_snapshot'` singleton record, verifies
 `payload_sha256` with `canonical-json-sha256-v1`, validates bounded usage
 metrics, and requires `analytics.read`; service health reads
@@ -156,6 +162,7 @@ and session-authority evidence are captured.
 `ENABLE_WORKER_INCIDENT_QUEUE_READ_MODEL=false`, and
 `ENABLE_WORKER_REVIEW_TASK_QUEUE_READ_MODEL=false`, and
 `ENABLE_WORKER_AI_MODEL_CONFIGS_READ_MODEL=false`, and
+`ENABLE_WORKER_AI_PROVIDER_OBSERVABILITY_READ_MODEL=false`, and
 `ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL=false`, and
 `ENABLE_WORKER_AI_SAFETY_EVALUATIONS_READ_MODEL=false`, and
 `ENABLE_WORKER_AI_BUDGET_READ_MODEL=false` are default production contracts.

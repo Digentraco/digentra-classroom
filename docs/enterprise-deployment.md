@@ -49,6 +49,7 @@ PostgreSQL as the authoritative system of record.
   independent static/catalog data may use a separate caching config only after
   cache isolation is proven by tests.
 - `/api/enterprise/ai/budget`, `/api/enterprise/ai/model-configs`,
+  `/api/enterprise/ai/provider-observability`,
   `/api/enterprise/analytics`,
   `/api/enterprise/ai/operations-evidence`,
   `/api/enterprise/ai-safety/evaluations`,
@@ -67,7 +68,9 @@ PostgreSQL as the authoritative system of record.
   review-task queues,
   AI budget ledger/model-config cost-policy reads, AI model-config
   tenant/global row reads with provider/modality/status/timestamp/policy-object
-  validation, AI safety
+  validation, AI provider observability reads over recent
+  `enterprise_ai_generation_jobs` plus model config policy rows with SLA/cost
+  anomaly scoring, AI safety
   `enterprise_ai_generation_jobs` reads using `metadata ? 'aiSafetyEvaluationId'`,
   incident `enterprise_incident` operational-record parsing with tenant/payload
   validation, review-task `review_task` operational-record parsing with
