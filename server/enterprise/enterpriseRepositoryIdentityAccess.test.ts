@@ -6,6 +6,7 @@ import type {
   EnterpriseSession,
   EnterpriseSnapshot
 } from "../../src/features/enterprise/types";
+import { enterpriseSessionTokenHash } from "./enterpriseSessionTokens";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
 
 function clone<T>(value: T): T {
@@ -160,7 +161,8 @@ describe("enterprise repository identity access PostgreSQL authority", () => {
       async (
         _snapshot: EnterpriseSnapshot,
         _auditLog: AuditLogEntry[],
-        _client: unknown
+        _client: unknown,
+        _options?: { sessionTokenHashes?: Map<string, string> }
       ) => undefined
     );
     const maybeMirrorEnterpriseIdentityResultToPostgres = vi.fn(async () => {
@@ -271,7 +273,14 @@ describe("enterprise repository identity access PostgreSQL authority", () => {
         expect.objectContaining({ action: "session.created" }),
         expect.objectContaining({ action: "sso.claims.evaluated" })
       ]),
-      transactionClient
+      transactionClient,
+      expect.objectContaining({
+        sessionTokenHashes: expect.any(Map)
+      })
+    );
+    const ssoMirrorOptions = mirrorEnterpriseIdentityStateToPostgres.mock.calls[0]?.[3];
+    expect(ssoMirrorOptions?.sessionTokenHashes?.get("session_repo_postgres")).toBe(
+      enterpriseSessionTokenHash(auth.sessionToken!)
     );
     expect(loadState).not.toHaveBeenCalled();
     expect(updateState).not.toHaveBeenCalled();
@@ -290,7 +299,12 @@ describe("enterprise repository identity access PostgreSQL authority", () => {
       throw new Error("Production session revocation must not update JSON state.");
     });
     const mirrorEnterpriseIdentityStateToPostgres = vi.fn(
-      async (_snapshot: EnterpriseSnapshot, _auditLog: AuditLogEntry[]) => undefined
+      async (
+        _snapshot: EnterpriseSnapshot,
+        _auditLog: AuditLogEntry[],
+        _client?: unknown,
+        _options?: { sessionTokenHashes?: Map<string, string> }
+      ) => undefined
     );
     const maybeMirrorEnterpriseIdentitySnapshotToPostgres = vi.fn(async () => {
       throw new Error("Production session revocation must not use JSON mirror fallback.");
@@ -400,7 +414,12 @@ describe("enterprise repository identity access PostgreSQL authority", () => {
       throw new Error("Production invitation mutation must not update JSON state.");
     });
     const mirrorEnterpriseIdentityStateToPostgres = vi.fn(
-      async (_snapshot: EnterpriseSnapshot, _auditLog: AuditLogEntry[]) => undefined
+      async (
+        _snapshot: EnterpriseSnapshot,
+        _auditLog: AuditLogEntry[],
+        _client?: unknown,
+        _options?: { sessionTokenHashes?: Map<string, string> }
+      ) => undefined
     );
     const maybeMirrorEnterpriseIdentitySnapshotToPostgres = vi.fn(async () => {
       throw new Error("Production invitation mutation must not use JSON mirror fallback.");
@@ -551,7 +570,12 @@ describe("enterprise repository identity access PostgreSQL authority", () => {
       throw new Error("Production invitation acceptance must not update JSON state.");
     });
     const mirrorEnterpriseIdentityStateToPostgres = vi.fn(
-      async (_snapshot: EnterpriseSnapshot, _auditLog: AuditLogEntry[]) => undefined
+      async (
+        _snapshot: EnterpriseSnapshot,
+        _auditLog: AuditLogEntry[],
+        _client?: unknown,
+        _options?: { sessionTokenHashes?: Map<string, string> }
+      ) => undefined
     );
     const maybeMirrorEnterpriseIdentityResultToPostgres = vi.fn(async () => {
       throw new Error("Production invitation acceptance must not use JSON mirror fallback.");
@@ -665,7 +689,7 @@ describe("enterprise repository identity access PostgreSQL authority", () => {
     expect(auth.session.id).toBe("session_repo_invitation_accept");
     expect(auth.sessionToken).toMatch(/^dst1\./);
     expect(mirrorEnterpriseIdentityStateToPostgres).toHaveBeenCalledTimes(1);
-    const [persistedSnapshot, auditLog] =
+    const [persistedSnapshot, auditLog, , invitationMirrorOptions] =
       mirrorEnterpriseIdentityStateToPostgres.mock.calls[0]!;
     expect(persistedSnapshot.tenant.id).toBe(baseSnapshot.tenant.id);
     expect(persistedSnapshot.invitations).toEqual([
@@ -689,6 +713,9 @@ describe("enterprise repository identity access PostgreSQL authority", () => {
         entityId: "invite_repo_revoke"
       })
     ]);
+    expect(invitationMirrorOptions?.sessionTokenHashes?.get("session_repo_invitation_accept")).toBe(
+      enterpriseSessionTokenHash(auth.sessionToken!)
+    );
     expect(loadState).not.toHaveBeenCalled();
     expect(updateState).not.toHaveBeenCalled();
     expect(maybeMirrorEnterpriseIdentityResultToPostgres).not.toHaveBeenCalled();
@@ -769,8 +796,12 @@ describe("enterprise repository identity access PostgreSQL authority", () => {
       throw new Error("Production user deprovisioning must not update JSON state.");
     });
     const mirrorEnterpriseIdentityStateToPostgres = vi.fn(
-      async (_snapshot: EnterpriseSnapshot, _auditLog: AuditLogEntry[], _client?: unknown) =>
-        undefined
+      async (
+        _snapshot: EnterpriseSnapshot,
+        _auditLog: AuditLogEntry[],
+        _client?: unknown,
+        _options?: { sessionTokenHashes?: Map<string, string> }
+      ) => undefined
     );
     const mirrorEnterpriseOperationalStateToPostgres = vi.fn(
       async (

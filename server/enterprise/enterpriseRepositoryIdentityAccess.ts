@@ -1,5 +1,6 @@
 import type {
   AcceptEnterpriseInvitationInput,
+  AuditLogEntry,
   CreateEnterpriseDemoSessionInput,
   CreateEnterpriseInvitationInput,
   CreateEnterpriseSsoSessionInput,
@@ -18,14 +19,14 @@ import {
   runInvitationAcceptanceWorkflow
 } from "./enterpriseInvitationAcceptance";
 import { runEnterpriseSessionRevocationWorkflow } from "./enterpriseSessionRevocation";
-import { attachEnterpriseSessionToken } from "./enterpriseSessionTokens";
 import { runSsoSessionCreationWorkflow } from "./enterpriseSsoSessionPipeline";
 import { runEnterpriseUserDeprovisioningWorkflow } from "./enterpriseUserDeprovisioning";
 import { isActiveStudentAccount, isBillableSeatStatus } from "./enterprisePlanUsage";
 import {
   mirrorEnterpriseIdentityStateToPostgres,
   maybeMirrorEnterpriseIdentityResultToPostgres,
-  maybeMirrorEnterpriseIdentitySnapshotToPostgres
+  maybeMirrorEnterpriseIdentitySnapshotToPostgres,
+  type EnterpriseIdentityPostgresMirrorOptions
 } from "./enterprisePostgresIdentityWrites";
 import {
   mirrorEnterpriseOperationalStateToPostgres,
@@ -48,9 +49,83 @@ import {
   type EnterpriseSessionRequestContext as SessionRequestContext
 } from "./enterpriseRepositoryKernel";
 import { resolveOrganizationUnitId } from "./enterpriseSnapshotScope";
+import {
+  issueEnterpriseSessionToken,
+  type IssuedEnterpriseSessionToken
+} from "./enterpriseSessionTokens";
 
 function shouldUsePostgresAuthoritativeSessionWrites(): boolean {
   return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+function sessionTokenMirrorOptions(input: {
+  issued: IssuedEnterpriseSessionToken;
+  sessionId: string;
+}): EnterpriseIdentityPostgresMirrorOptions {
+  return {
+    sessionTokenHashes: new Map([[input.sessionId, input.issued.sessionTokenHash]])
+  };
+}
+
+function issueCreatedSessionToken(input: {
+  auditLog: AuditLogEntry[];
+  snapshot: EnterpriseSnapshot;
+}): { issued: IssuedEnterpriseSessionToken; sessionId: string } | undefined {
+  const createdSessionIds = input.auditLog
+    .filter((entry) => entry.action === "session.created" && entry.entityId)
+    .map((entry) => entry.entityId!);
+
+  if (createdSessionIds.length === 0) {
+    return undefined;
+  }
+
+  if (createdSessionIds.length > 1) {
+    throw new EnterpriseRepositoryError(500, "Multiple sessions were created in one auth mutation.");
+  }
+
+  const sessionId = createdSessionIds[0]!;
+  const session = input.snapshot.sessions.find((item) => item.id === sessionId);
+
+  if (!session) {
+    throw new EnterpriseRepositoryError(500, "Created session was not present in the persisted snapshot.");
+  }
+
+  return {
+    issued: issueEnterpriseSessionToken(session),
+    sessionId
+  };
+}
+
+function attachIssuedSessionToken<Result extends EnterpriseAuthResult>(
+  result: Result,
+  issued: { issued: IssuedEnterpriseSessionToken; sessionId: string } | undefined
+): Result & { sessionToken: string } {
+  if (!issued || issued.sessionId !== result.session.id) {
+    throw new EnterpriseRepositoryError(500, "Issued session token does not match the created session.");
+  }
+
+  return {
+    ...result,
+    sessionToken: issued.issued.sessionToken
+  };
+}
+
+async function mirrorIssuedSessionResultToPostgres<Result extends EnterpriseAuthResult>(
+  result: Result
+): Promise<Result & { sessionToken: string }> {
+  const issued = issueEnterpriseSessionToken(result.session);
+  const resultWithToken = {
+    ...result,
+    sessionToken: issued.sessionToken
+  };
+
+  return maybeMirrorEnterpriseIdentityResultToPostgres(
+    resultWithToken,
+    sessionTokenMirrorOptions({
+      issued,
+      sessionId: result.session.id
+    })
+  );
 }
 
 export async function createEnterpriseInvitation(
@@ -115,6 +190,7 @@ export async function acceptEnterpriseInvitation(
   context: SessionRequestContext,
   baseSnapshot?: EnterpriseSnapshot
 ): Promise<EnterpriseAuthResult> {
+  let issuedSessionToken: { issued: IssuedEnterpriseSessionToken; sessionId: string } | undefined;
   const result = await runInvitationAcceptanceWorkflow({
     acceptance: input,
     baseSnapshot,
@@ -125,7 +201,15 @@ export async function acceptEnterpriseInvitation(
       createSessionRecord,
       loadState,
       persistEnterpriseInvitationMutationToPostgres: async ({ auditLog, snapshot }) => {
-        await mirrorEnterpriseIdentityStateToPostgres(snapshot, auditLog);
+        issuedSessionToken = issueCreatedSessionToken({ auditLog, snapshot });
+        await mirrorEnterpriseIdentityStateToPostgres(
+          snapshot,
+          auditLog,
+          undefined,
+          issuedSessionToken
+            ? sessionTokenMirrorOptions(issuedSessionToken)
+            : undefined
+        );
         return snapshot;
       },
       recordBlockedSessionAttempt,
@@ -134,11 +218,10 @@ export async function acceptEnterpriseInvitation(
     }
   });
   if (shouldUsePostgresAuthoritativeSessionWrites()) {
-    return attachEnterpriseSessionToken(result);
+    return attachIssuedSessionToken(result, issuedSessionToken);
   }
 
-  const mirroredResult = await maybeMirrorEnterpriseIdentityResultToPostgres(result);
-  return attachEnterpriseSessionToken(mirroredResult);
+  return mirrorIssuedSessionResultToPostgres(result);
 }
 
 export async function createEnterpriseDemoSession(
@@ -165,8 +248,7 @@ export async function createEnterpriseDemoSession(
     },
     request: input
   });
-  const mirroredResult = await maybeMirrorEnterpriseIdentityResultToPostgres(result);
-  return attachEnterpriseSessionToken(mirroredResult);
+  return mirrorIssuedSessionResultToPostgres(result);
 }
 
 export async function createEnterpriseSsoSession(
@@ -174,6 +256,7 @@ export async function createEnterpriseSsoSession(
   context: SessionRequestContext,
   baseSnapshot?: EnterpriseSnapshot
 ): Promise<EnterpriseAuthResult> {
+  let issuedSessionToken: { issued: IssuedEnterpriseSessionToken; sessionId: string } | undefined;
   const result = await runSsoSessionCreationWorkflow({
     baseSnapshot,
     context,
@@ -185,7 +268,15 @@ export async function createEnterpriseSsoSession(
       loadState,
       persistSsoSessionCreationToPostgres: async ({ auditLog, snapshot }) => {
         return withPostgresTransaction(async (client) => {
-          await mirrorEnterpriseIdentityStateToPostgres(snapshot, auditLog, client);
+          issuedSessionToken = issueCreatedSessionToken({ auditLog, snapshot });
+          await mirrorEnterpriseIdentityStateToPostgres(
+            snapshot,
+            auditLog,
+            client,
+            issuedSessionToken
+              ? sessionTokenMirrorOptions(issuedSessionToken)
+              : undefined
+          );
           return snapshot;
         });
       },
@@ -197,11 +288,10 @@ export async function createEnterpriseSsoSession(
     request: input
   });
   if (shouldUsePostgresAuthoritativeSessionWrites()) {
-    return attachEnterpriseSessionToken(result);
+    return attachIssuedSessionToken(result, issuedSessionToken);
   }
 
-  const mirroredResult = await maybeMirrorEnterpriseIdentityResultToPostgres(result);
-  return attachEnterpriseSessionToken(mirroredResult);
+  return mirrorIssuedSessionResultToPostgres(result);
 }
 
 export async function deprovisionEnterpriseUser(

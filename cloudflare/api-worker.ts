@@ -1166,6 +1166,7 @@ type WorkerSessionTokenPayload = {
   expiresAt: string;
   sessionId: string;
   tenantId?: string;
+  tokenId: string;
   userId: string;
   version: 1;
 };
@@ -1198,6 +1199,7 @@ const defaultSessionTokenAudience = "digentra-classroom-api";
 const operationalRecordPayloadIntegrityVersion = "canonical-json-sha256-v1";
 const enterpriseSessionTokenCookieName = "__Host-digentra-enterprise-session-token";
 const enterpriseSessionTokenAudiencePattern = /^[A-Za-z0-9][A-Za-z0-9_.:-]{2,120}$/;
+const enterpriseSessionTokenIdPattern = /^[A-Za-z0-9_-]{32,128}$/;
 const enterpriseSessionProofMaxLength = 1024;
 const enterpriseSessionProofPattern = /^dst1\.[A-Za-z0-9_-]{16,768}\.[A-Za-z0-9_-]{32,128}$/;
 const tenantExternalKeyPattern = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}$/;
@@ -2708,6 +2710,8 @@ function workerSessionTokenPayload(token: string): WorkerSessionTokenPayload | u
       decoded.version !== 1 ||
       typeof decoded.audience !== "string" ||
       typeof decoded.sessionId !== "string" ||
+      typeof decoded.tokenId !== "string" ||
+      !enterpriseSessionTokenIdPattern.test(decoded.tokenId) ||
       typeof decoded.userId !== "string" ||
       typeof decoded.expiresAt !== "string" ||
       (decoded.tenantId !== undefined && typeof decoded.tenantId !== "string") ||

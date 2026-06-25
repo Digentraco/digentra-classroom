@@ -1,4 +1,4 @@
-import { createHash, createHmac, timingSafeEqual } from "crypto";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "crypto";
 import type { EnterpriseSession } from "../../src/features/enterprise/types";
 
 const tokenVersion = "dst1";
@@ -6,6 +6,7 @@ const localDevelopmentSecret = "digentra-local-enterprise-session-token-secret-v
 const localDevelopmentAudience = "digentra-classroom-api";
 const minimumProductionSecretLength = 32;
 const enterpriseSessionTokenAudiencePattern = /^[A-Za-z0-9][A-Za-z0-9_.:-]{2,120}$/;
+const enterpriseSessionTokenIdPattern = /^[A-Za-z0-9_-]{32,128}$/;
 
 export interface EnterpriseSessionTokenPayload {
   audience: string;
@@ -13,6 +14,7 @@ export interface EnterpriseSessionTokenPayload {
   expiresAt: string;
   sessionId: string;
   tenantId?: string;
+  tokenId: string;
   userId: string;
   version: 1;
 }
@@ -20,6 +22,11 @@ export interface EnterpriseSessionTokenPayload {
 export interface EnterpriseSessionTokenVerificationResult {
   ok: boolean;
   reason?: string;
+}
+
+export interface IssuedEnterpriseSessionToken {
+  sessionToken: string;
+  sessionTokenHash: string;
 }
 
 function enterpriseSessionTokenSecret(): string {
@@ -87,6 +94,8 @@ function decodePayload(value: string): EnterpriseSessionTokenPayload | undefined
       typeof payload.audience !== "string" ||
       typeof payload.sessionId !== "string" ||
       typeof payload.userId !== "string" ||
+      typeof payload.tokenId !== "string" ||
+      !enterpriseSessionTokenIdPattern.test(payload.tokenId) ||
       typeof payload.expiresAt !== "string" ||
       (payload.tenantId !== undefined && typeof payload.tenantId !== "string") ||
       (payload.createdAt !== undefined && typeof payload.createdAt !== "string")
@@ -127,6 +136,10 @@ function isExpired(expiresAt: string): boolean {
   return !Number.isFinite(expiresAtMs) || expiresAtMs <= Date.now();
 }
 
+function newEnterpriseSessionTokenId(): string {
+  return randomBytes(32).toString("base64url");
+}
+
 export function signEnterpriseSessionToken(session: EnterpriseSession): string {
   const signingSecret = enterpriseSessionTokenSecret();
   const audience = enterpriseSessionTokenAudience();
@@ -136,6 +149,7 @@ export function signEnterpriseSessionToken(session: EnterpriseSession): string {
     expiresAt: session.expiresAt,
     sessionId: session.id,
     tenantId: session.tenantId,
+    tokenId: newEnterpriseSessionTokenId(),
     userId: session.userId,
     version: 1
   });
@@ -144,12 +158,25 @@ export function signEnterpriseSessionToken(session: EnterpriseSession): string {
   return `${tokenVersion}.${encodedPayload}.${signature}`;
 }
 
+export function issueEnterpriseSessionToken(
+  session: EnterpriseSession
+): IssuedEnterpriseSessionToken {
+  const sessionToken = signEnterpriseSessionToken(session);
+
+  return {
+    sessionToken,
+    sessionTokenHash: enterpriseSessionTokenHash(sessionToken)
+  };
+}
+
 export function attachEnterpriseSessionToken<Result extends { session: EnterpriseSession }>(
   result: Result
 ): Result & { sessionToken: string } {
+  const issued = issueEnterpriseSessionToken(result.session);
+
   return {
     ...result,
-    sessionToken: signEnterpriseSessionToken(result.session)
+    sessionToken: issued.sessionToken
   };
 }
 

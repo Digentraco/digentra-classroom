@@ -60,6 +60,7 @@ type WorkerSessionProofFixture = {
     expiresAt: string;
     sessionId: string;
     tenantId: string;
+    tokenId: string;
     userId: string;
     version: 1;
   };
@@ -79,6 +80,7 @@ function createWorkerSessionProof(
     expiresAt: "2036-06-25T09:00:00.000Z",
     sessionId: "session_worker_valid",
     tenantId: "tenant_northview",
+    tokenId: "a".repeat(43),
     userId: "user_admin",
     version: 1 as const,
     ...overrides
@@ -6665,6 +6667,43 @@ describe("Cloudflare API Worker", () => {
       new Request("https://api.digentra.example/api/enterprise/service-health", {
         headers: {
           "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      serviceHealthPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "enterprise_session_invalid",
+      success: false
+    });
+    expect(response.status).toBe(401);
+    expect(fakeClient.calls.map((call) => call.text)).toContain("ROLLBACK");
+    expect(fakeClient.calls.some((call) => call.text.includes("service_health_check"))).toBe(false);
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rejects service-health when the session proof has no issued token id", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const { tokenId: _tokenId, ...payloadWithoutTokenId } = sessionProof.payload;
+    const token = `dst1.${base64UrlJson(payloadWithoutTokenId)}.${"a".repeat(43)}`;
+    const staleProof = {
+      ...sessionProof,
+      hash: `sha256:${createHash("sha256").update(token.trim(), "utf8").digest("hex")}`,
+      payload: payloadWithoutTokenId as WorkerSessionProofFixture["payload"],
+      token
+    };
+    const fakeClient = fakePostgresClient({
+      sessionRows: [sessionAuthorityRow({ proof: staleProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/service-health", {
+        headers: {
+          "X-Digentra-Session-Token": staleProof.token,
           "X-Digentra-Tenant-Id": "tenant_northview"
         }
       }),

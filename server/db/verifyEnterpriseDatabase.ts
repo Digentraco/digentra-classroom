@@ -3150,7 +3150,9 @@ async function checkSessionLifecycleIntegrityContract(
     "INSERT INTO enterprise_sessions",
     "user_id, external_key, status",
     "created_at, last_seen_at, expires_at, revoked_at, token_hash, metadata",
-    "enterpriseSessionTokenHash(signEnterpriseSessionToken(session))",
+    "const issuedTokenHash = sessionTokenHashOverride(session.id, options);",
+    "token_hash = COALESCE(EXCLUDED.token_hash, enterprise_sessions.token_hash)",
+    "sessionTokenHashSource: issuedTokenHash ? \"issued_session_token\" : \"preserved_or_unavailable\"",
     "timestamp(session.lastSeenAt, session.createdAt)",
     "deviceTrustLevel",
     "reauthRequiredAt",
@@ -3161,7 +3163,8 @@ async function checkSessionLifecycleIntegrityContract(
     "INSERT INTO enterprise_sessions",
     "user_id, external_key, status",
     "created_at, last_seen_at, expires_at, revoked_at, token_hash, metadata",
-    "enterpriseSessionTokenHash(signEnterpriseSessionToken(session))",
+    "token_hash = COALESCE(EXCLUDED.token_hash, enterprise_sessions.token_hash)",
+    "sessionTokenHashSource: \"preserved_or_unavailable\"",
     "timestamp(session.lastSeenAt, session.createdAt)",
     "legacyId: session.id"
   ];

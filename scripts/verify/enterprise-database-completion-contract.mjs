@@ -6720,7 +6720,9 @@ const sourceContracts = [
           "persistEnterpriseInvitationMutationToPostgres: async ({ auditLog, snapshot }) =>",
           "await mirrorEnterpriseIdentityStateToPostgres(snapshot, auditLog);",
           "persistSsoSessionCreationToPostgres: async ({ auditLog, snapshot }) =>",
-          "persistSsoSessionCreationToPostgres: async ({ auditLog, snapshot }) => {\n        return withPostgresTransaction(async (client) => {\n          await mirrorEnterpriseIdentityStateToPostgres(snapshot, auditLog, client);",
+          "issuedSessionToken = issueCreatedSessionToken({ auditLog, snapshot });",
+          "sessionTokenMirrorOptions(issuedSessionToken)",
+          "await mirrorEnterpriseIdentityStateToPostgres(",
           "persistEnterpriseSessionRevocationToPostgres: async ({ auditLog, snapshot }) =>",
           "await mirrorEnterpriseIdentityStateToPostgres(snapshot, auditLog);",
           "persistEnterpriseUserDeprovisioningToPostgres: async ({ auditLog, snapshot }) =>",
@@ -6728,9 +6730,9 @@ const sourceContracts = [
           "await mirrorEnterpriseIdentityStateToPostgres(snapshot, auditLog, client);",
           "await mirrorEnterpriseOperationalStateToPostgres(snapshot, auditLog, client);",
           "if (shouldUsePostgresAuthoritativeSessionWrites()) {",
-          "return attachEnterpriseSessionToken(result);",
+          "return attachIssuedSessionToken(result, issuedSessionToken);",
           "return snapshot;",
-          "maybeMirrorEnterpriseIdentityResultToPostgres(result)"
+          "mirrorIssuedSessionResultToPostgres(result)"
         ]
       },
       {
@@ -6739,9 +6741,9 @@ const sourceContracts = [
           "persistEnterpriseInvitationMutationToPostgres",
           "mirrorEnterpriseIdentityStateToPostgres",
           "if (shouldUsePostgresAuthoritativeSessionWrites()) {",
-          "return attachEnterpriseSessionToken(result);",
+          "return attachIssuedSessionToken(result, issuedSessionToken);",
           "return snapshot;",
-          "maybeMirrorEnterpriseIdentityResultToPostgres(result)",
+          "mirrorIssuedSessionResultToPostgres(result)",
           "maybeMirrorEnterpriseIdentitySnapshotToPostgres(snapshot)"
         ]
       },
@@ -7053,7 +7055,7 @@ const sourceContracts = [
           "import { EnterpriseRepositoryError } from \"./enterpriseErrors\";",
           "if (shouldUsePostgresAuthoritativeSessionWrites()) {",
           "throw new EnterpriseRepositoryError(403, \"Demo session creation is disabled.\");",
-          "const mirroredResult = await maybeMirrorEnterpriseIdentityResultToPostgres(result);"
+          "return mirrorIssuedSessionResultToPostgres(result);"
         ]
       }
     ]

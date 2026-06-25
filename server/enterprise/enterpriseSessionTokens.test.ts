@@ -57,6 +57,18 @@ describe("enterprise session tokens", () => {
     expect(verifyEnterpriseSessionToken({ session, token })).toEqual({ ok: true });
   });
 
+  it("issues a fresh bearer secret for every token even when the session fields are identical", () => {
+    process.env.ENTERPRISE_SESSION_TOKEN_AUDIENCE = "digentra-classroom-api";
+    const session = createSession();
+    const firstToken = signEnterpriseSessionToken(session);
+    const secondToken = signEnterpriseSessionToken(session);
+
+    expect(firstToken).not.toBe(secondToken);
+    expect(enterpriseSessionTokenHash(firstToken)).not.toBe(enterpriseSessionTokenHash(secondToken));
+    expect(verifyEnterpriseSessionToken({ session, token: firstToken })).toEqual({ ok: true });
+    expect(verifyEnterpriseSessionToken({ session, token: secondToken })).toEqual({ ok: true });
+  });
+
   it("rejects a signed session token replayed against a different product audience", () => {
     process.env.ENTERPRISE_SESSION_TOKEN_AUDIENCE = "digentra-classroom-api";
     const session = createSession();
@@ -109,6 +121,7 @@ describe("enterprise session tokens", () => {
         expiresAt: session.expiresAt,
         sessionId: "session_attacker",
         tenantId: session.tenantId,
+        tokenId: "a".repeat(43),
         userId: session.userId,
         version: 1
       }),

@@ -17,12 +17,12 @@ import type {
 import { loadState } from "./enterpriseRepositoryKernel";
 import { withEnterprisePostgresMirrorDivergenceGuard } from "./enterprisePostgresMirrorDivergence";
 import { shouldUsePostgresEnterpriseState } from "./enterpriseRuntimeBackend";
-import {
-  enterpriseSessionTokenHash,
-  signEnterpriseSessionToken
-} from "./enterpriseSessionTokens";
 
 type JsonMap = Record<string, unknown>;
+
+export interface EnterpriseIdentityPostgresMirrorOptions {
+  sessionTokenHashes?: ReadonlyMap<string, string> | Record<string, string | undefined>;
+}
 
 export interface IdentityUserMirrorRow {
   email?: string;
@@ -87,6 +87,20 @@ function sessionUuid(legacyId: string | undefined): string {
 
 function auditUuid(legacyId: string | undefined): string {
   return legacyIdToUuid("enterprise_audit_log", legacyId);
+}
+
+function sessionTokenHashOverride(
+  sessionId: string,
+  options?: EnterpriseIdentityPostgresMirrorOptions
+): string | null {
+  const tokenHashes = options?.sessionTokenHashes;
+  const tokenHash = typeof (tokenHashes as { get?: unknown } | undefined)?.get === "function"
+    ? (tokenHashes as ReadonlyMap<string, string>).get(sessionId)
+    : (tokenHashes as Record<string, string | undefined> | undefined)?.[sessionId];
+
+  return typeof tokenHash === "string" && /^sha256:[a-f0-9]{64}$/u.test(tokenHash)
+    ? tokenHash
+    : null;
 }
 
 function hashAuditEntry(entry: AuditLogEntry): string {
@@ -465,11 +479,14 @@ async function syncClassrooms(
 async function syncSessions(
   client: PoolClient,
   tenantId: string,
-  sessions: EnterpriseSession[]
+  sessions: EnterpriseSession[],
+  options?: EnterpriseIdentityPostgresMirrorOptions
 ): Promise<void> {
   const sessionIds = sessions.map((session) => sessionUuid(session.id));
 
   for (const session of sessions) {
+    const issuedTokenHash = sessionTokenHashOverride(session.id, options);
+
     await client.query(
       `
         INSERT INTO enterprise_sessions (
@@ -487,7 +504,7 @@ async function syncSessions(
           last_seen_at = EXCLUDED.last_seen_at,
           expires_at = EXCLUDED.expires_at,
           revoked_at = EXCLUDED.revoked_at,
-          token_hash = EXCLUDED.token_hash,
+          token_hash = COALESCE(EXCLUDED.token_hash, enterprise_sessions.token_hash),
           metadata = EXCLUDED.metadata
       `,
       [
@@ -503,13 +520,14 @@ async function syncSessions(
         timestamp(session.lastSeenAt, session.createdAt),
         timestamp(session.expiresAt),
         session.revokedAt ?? null,
-        enterpriseSessionTokenHash(signEnterpriseSessionToken(session)),
+        issuedTokenHash,
         json({
           deviceTrustAttestedAt: session.deviceTrustAttestedAt,
           deviceTrustLevel: session.deviceTrustLevel,
           legacyId: session.id,
           reauthRequiredAt: session.reauthRequiredAt,
           roles: session.roles,
+          sessionTokenHashSource: issuedTokenHash ? "issued_session_token" : "preserved_or_unavailable",
           userEmail: session.userEmail,
           userName: session.userName
         })
@@ -736,7 +754,8 @@ async function syncAuditLog(
 async function mirrorEnterpriseIdentityStateToPostgresWithClient(
   client: PoolClient,
   snapshot: EnterpriseSnapshot,
-  auditLog: AuditLogEntry[]
+  auditLog: AuditLogEntry[],
+  options?: EnterpriseIdentityPostgresMirrorOptions
 ): Promise<void> {
   const tenantId = await resolveTenantId(client, snapshot.tenant.id);
   await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
@@ -744,7 +763,7 @@ async function mirrorEnterpriseIdentityStateToPostgresWithClient(
   await syncOrganizationUnits(client, tenantId, snapshot.organizationUnits);
   await syncUsersAndRoles(client, tenantId, snapshot);
   await syncClassrooms(client, tenantId, snapshot.classrooms);
-  await syncSessions(client, tenantId, snapshot.sessions);
+  await syncSessions(client, tenantId, snapshot.sessions, options);
   await syncInvitations(client, tenantId, snapshot.invitations);
   await syncAccessReviews(client, tenantId, snapshot.accessReviews);
   await syncAuditLog(client, tenantId, auditLog);
@@ -753,10 +772,11 @@ async function mirrorEnterpriseIdentityStateToPostgresWithClient(
 export async function mirrorEnterpriseIdentityStateToPostgres(
   snapshot: EnterpriseSnapshot,
   auditLog: AuditLogEntry[],
-  client?: PoolClient
+  client?: PoolClient,
+  options?: EnterpriseIdentityPostgresMirrorOptions
 ): Promise<void> {
   if (client) {
-    await mirrorEnterpriseIdentityStateToPostgresWithClient(client, snapshot, auditLog);
+    await mirrorEnterpriseIdentityStateToPostgresWithClient(client, snapshot, auditLog, options);
     return;
   }
 
@@ -764,13 +784,15 @@ export async function mirrorEnterpriseIdentityStateToPostgres(
     await mirrorEnterpriseIdentityStateToPostgresWithClient(
       transactionClient,
       snapshot,
-      auditLog
+      auditLog,
+      options
     );
   }, getPostgresPool());
 }
 
 export async function maybeMirrorEnterpriseIdentitySnapshotToPostgres(
-  snapshot: EnterpriseSnapshot
+  snapshot: EnterpriseSnapshot,
+  options?: EnterpriseIdentityPostgresMirrorOptions
 ): Promise<EnterpriseSnapshot> {
   if (!shouldUsePostgresEnterpriseState()) {
     return snapshot;
@@ -781,7 +803,7 @@ export async function maybeMirrorEnterpriseIdentitySnapshotToPostgres(
     snapshot,
     operation: async () => {
       const state = await loadState({ bypassCache: true });
-      await mirrorEnterpriseIdentityStateToPostgres(snapshot, state.auditLog);
+      await mirrorEnterpriseIdentityStateToPostgres(snapshot, state.auditLog, undefined, options);
       return snapshot;
     }
   });
@@ -789,7 +811,7 @@ export async function maybeMirrorEnterpriseIdentitySnapshotToPostgres(
 
 export async function maybeMirrorEnterpriseIdentityResultToPostgres<
   Result extends { snapshot: EnterpriseSnapshot }
->(result: Result): Promise<Result> {
-  await maybeMirrorEnterpriseIdentitySnapshotToPostgres(result.snapshot);
+>(result: Result, options?: EnterpriseIdentityPostgresMirrorOptions): Promise<Result> {
+  await maybeMirrorEnterpriseIdentitySnapshotToPostgres(result.snapshot, options);
   return result;
 }

@@ -15,10 +15,6 @@ import {
 } from "../enterprise/enterpriseStatePersistence";
 import { mirrorEnterpriseIdentityStateToPostgres } from "../enterprise/enterprisePostgresIdentityWrites";
 import {
-  enterpriseSessionTokenHash,
-  signEnterpriseSessionToken
-} from "../enterprise/enterpriseSessionTokens";
-import {
   countOperationalRecords,
   syncEnterpriseOperationalRecordsSnapshotToPostgres
 } from "../enterprise/enterprisePostgresOperationalRecords";
@@ -903,7 +899,7 @@ async function importSessions(
           last_seen_at = EXCLUDED.last_seen_at,
           expires_at = EXCLUDED.expires_at,
           revoked_at = EXCLUDED.revoked_at,
-          token_hash = EXCLUDED.token_hash,
+          token_hash = COALESCE(EXCLUDED.token_hash, enterprise_sessions.token_hash),
           metadata = EXCLUDED.metadata
       `,
       [
@@ -919,10 +915,11 @@ async function importSessions(
         timestamp(session.lastSeenAt, session.createdAt),
         timestamp(session.expiresAt),
         session.revokedAt ?? null,
-        enterpriseSessionTokenHash(signEnterpriseSessionToken(session)),
+        null,
         json({
           legacyId: session.id,
           roles: session.roles,
+          sessionTokenHashSource: "preserved_or_unavailable",
           userEmail: session.userEmail,
           userName: session.userName
         })
