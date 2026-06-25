@@ -33,6 +33,30 @@ context compaction.
 ## Latest Material Update
 
 - 2026-06-26: Extended the Cloudflare API Worker strangler migration with the
+  AI outbox dispatch Queue consumer skeleton. Commit `103c0b9` changes the
+  Worker export to a Cloudflare entrypoint with both `fetch` and `queue`,
+  adds a strict `AI_OUTBOX_DISPATCH_QUEUE` message contract for tenant id, event
+  id, event type, attempt, and claimed-at metadata, keeps the consumer
+  production-disabled by
+  `ENABLE_WORKER_AI_OUTBOX_DISPATCH_QUEUE_CONSUMER=false`, keeps real provider
+  execution disabled by `ENABLE_WORKER_AI_PROVIDER_DISPATCH_EXECUTION=false`
+  until the Worker-safe credential/vault handoff is implemented, rejects
+  invalid or secret-shaped queue messages before PostgreSQL, enforces tenant
+  data Hyperdrive cache disablement, validates the expected queue name, and
+  writes provider-not-configured gaps back to tenant-scoped PostgreSQL as
+  retrying outbox transitions through the same `processing`-only AI outbox
+  state machine. Poison messages are acked without DB access; PostgreSQL
+  failures roll back and retry the Queue message with a bounded delay. Wrangler
+  now declares the producer, consumer, retry policy, and dead-letter queue for
+  `digentra-classroom-ai-outbox-dispatch`, while the contract verifier checks
+  those production bindings. Verification before docs logging: full
+  `cloudflare/api-worker.test.ts` passed 195/195, focused outbox dispatch tests
+  passed 9/9, `npm run verify:cloudflare-api-worker` passed 4/4, `npm run
+  typecheck`, `npm run lint`, `npm run deploy:cloudflare-api:dry-run`,
+  `npm run verify:enterprise-security-baseline`, `npm run
+  verify:enterprise-continuity-ledger`, and scoped `git diff --check` passed.
+
+- 2026-06-26: Extended the Cloudflare API Worker strangler migration with the
   AI outbox dispatch-result write model. Commit `f03c92d` adds
   `POST /api/enterprise/ai/outbox-events/:id/dispatch-result` as a Worker-native
   PostgreSQL mutation route through Hyperdrive, keeps it production-disabled by

@@ -183,6 +183,14 @@ retrying `pending`, or terminal `failed` outcomes, move retry `available_at`,
 clear or bound `last_error`, stamp `processed_at` for terminal outcomes, return
 `ai_outbox_event_not_claimable` for rows outside that state, keep tenant-data
 Hyperdrive cache fail-closed, and roll back on SQL or malformed returned rows;
+the Cloudflare Queue consumer for `AI_OUTBOX_DISPATCH_QUEUE` is a separate
+internal trust boundary, remains production-disabled by
+`ENABLE_WORKER_AI_OUTBOX_DISPATCH_QUEUE_CONSUMER=false`, requires the expected
+`digentra-classroom-ai-outbox-dispatch` queue name, rejects invalid or
+secret-shaped messages before PostgreSQL, acks poison messages, retries on
+configuration or PostgreSQL failures, and when provider execution is not yet
+enabled records `worker_ai_provider_dispatch_executor_not_configured` as a
+bounded retrying AI outbox transition instead of fabricating provider success;
 AI media asset reads use tenant-scoped
 `enterprise_media_assets` rows, validate tenant, storage provider, storage key,
 content type, checksum, status, deletion lifecycle, timestamp, and secret-free

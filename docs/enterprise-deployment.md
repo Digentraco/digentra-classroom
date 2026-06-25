@@ -126,6 +126,14 @@ PostgreSQL as the authoritative system of record.
   terminal `failed`, bounded `last_error` handling, retry `available_at`
   movement, terminal `processed_at` stamping, tenant-data cache fail-closed
   behavior, and SQL rollback on dispatch-result failure,
+  Cloudflare Queue AI outbox dispatch consumption through
+  `AI_OUTBOX_DISPATCH_QUEUE` with
+  `ENABLE_WORKER_AI_OUTBOX_DISPATCH_QUEUE_CONSUMER=false` and
+  `ENABLE_WORKER_AI_PROVIDER_DISPATCH_EXECUTION=false` by default, strict
+  queue-name and message-shape validation, poison-message ack without
+  PostgreSQL, provider-not-configured retry state written through the
+  processing-only AI outbox transition, bounded retry delay, and SQL rollback
+  followed by Queue retry on database failure,
   AI media asset reads over `enterprise_media_assets` with `resource.generate`,
   invalid limit rejection before PostgreSQL, tenant/storage-provider/status/
   checksum/timestamp/lifecycle validation, secret-free metadata validation,

@@ -137,6 +137,21 @@ has tests and evidence.
     real provider credentials, real Cloudflare edge, and real mobile/web
     release evidence.
 
+## Current Cloudflare Delta
+
+- 2026-06-26: Commit `103c0b9` added the Cloudflare API Worker
+  `AI_OUTBOX_DISPATCH_QUEUE` consumer skeleton. The consumer is disabled in
+  production config until protected live evidence is captured, validates the
+  expected queue name and secret-free message contract, keeps real provider
+  execution disabled until the Worker-safe credential/vault handoff is
+  implemented, acks poison messages without opening PostgreSQL, records
+  provider-not-configured gaps as retrying AI outbox transitions instead of
+  fabricating provider success, and retries Queue messages after PostgreSQL
+  rollback. `wrangler.api.jsonc` now declares the production producer,
+  consumer, retry policy, and dead-letter queue for
+  `digentra-classroom-ai-outbox-dispatch`; `verify:cloudflare-api-worker`
+  checks those bindings.
+
 ## Immediate Next Slice
 
 Start with phase 1 and phase 2 together because they unblock every other
