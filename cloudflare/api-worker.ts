@@ -25,6 +25,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_AI_MODEL_CONFIGS_READ_MODEL?: string;
   ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL?: string;
   ENABLE_WORKER_AI_POLICY_DECISIONS_READ_MODEL?: string;
+  ENABLE_WORKER_AI_PROVIDER_CREDENTIALS_READ_MODEL?: string;
   ENABLE_WORKER_AI_PROVIDER_OBSERVABILITY_READ_MODEL?: string;
   ENABLE_WORKER_AI_SAFETY_EVALUATIONS_READ_MODEL?: string;
   ENABLE_WORKER_CONTINUITY_READ_MODEL?: string;
@@ -62,6 +63,7 @@ type ApiWorkerConfig = {
   aiModelConfigsReadModelEnabled: boolean;
   aiOperationsEvidenceReadModelEnabled: boolean;
   aiPolicyDecisionsReadModelEnabled: boolean;
+  aiProviderCredentialsReadModelEnabled: boolean;
   aiProviderObservabilityReadModelEnabled: boolean;
   aiSafetyEvaluationsReadModelEnabled: boolean;
   continuityReadModelEnabled: boolean;
@@ -209,6 +211,28 @@ type EnterpriseAiJobModality =
   | "multimodal"
   | "embedding";
 type EnterpriseAiModelConfigStatus = "sandbox" | "approved" | "disabled";
+type EnterpriseAiProviderCredentialStatus = "active" | "disabled" | "rotating";
+type EnterpriseAiProviderCredentialType = "env" | "encrypted_secret" | "external_vault";
+type EnterpriseAiProviderCredentialResponse = {
+  allowedModalities: EnterpriseAiJobModality[];
+  createdAt: string;
+  credentialType: EnterpriseAiProviderCredentialType;
+  disabledAt?: string;
+  displayName: string;
+  externalKey?: string;
+  id: string;
+  lastUsedAt?: string;
+  metadata: Record<string, unknown>;
+  providerKey: EnterpriseAiProviderKey;
+  rotatedAt?: string;
+  rotatedFromCredentialId?: string;
+  rotationDueAt?: string;
+  rotationReason?: string;
+  secretRef: string;
+  status: EnterpriseAiProviderCredentialStatus;
+  tenantId: string;
+  updatedAt: string;
+};
 type PolicyRuleEffect = "allow" | "block" | "require_approval";
 type PolicyDecision = {
   action: "resource.generate";
@@ -1596,6 +1620,32 @@ WHERE decisions.tenant_id = $1
 ORDER BY decisions.created_at DESC, decisions.external_key ASC
 LIMIT $2
 `;
+const aiProviderCredentialsReadModelSql = `
+SELECT credentials.id::text AS id,
+  tenants.external_key AS tenant_external_key,
+  credentials.provider_key,
+  credentials.external_key,
+  credentials.display_name,
+  credentials.status,
+  credentials.credential_type,
+  credentials.secret_ref,
+  credentials.allowed_modalities,
+  credentials.metadata,
+  credentials.rotated_from_credential_id::text AS rotated_from_credential_id,
+  credentials.rotation_reason,
+  credentials.rotation_due_at,
+  credentials.rotated_at,
+  credentials.last_used_at,
+  credentials.disabled_at,
+  credentials.created_at,
+  credentials.updated_at
+FROM enterprise_ai_provider_credentials credentials
+JOIN enterprise_tenants tenants
+  ON tenants.id = credentials.tenant_id
+  AND tenants.deleted_at IS NULL
+WHERE credentials.tenant_id = $1
+ORDER BY credentials.updated_at DESC, credentials.id ASC
+`;
 const analyticsReadModelSql = `
 SELECT external_key, record_type, payload, payload_sha256, payload_integrity_version, updated_at
 FROM enterprise_operational_records
@@ -1838,6 +1888,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
     ),
     aiPolicyDecisionsReadModelEnabled: boolEnabled(
       env.ENABLE_WORKER_AI_POLICY_DECISIONS_READ_MODEL,
+      false
+    ),
+    aiProviderCredentialsReadModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_AI_PROVIDER_CREDENTIALS_READ_MODEL,
       false
     ),
     aiProviderObservabilityReadModelEnabled: boolEnabled(
@@ -5583,6 +5637,152 @@ function aiModelConfigFromRow(
   };
 }
 
+function aiProviderCredentialPayloadError(): Error {
+  return new Error("invalid_ai_provider_credential_payload");
+}
+
+function aiProviderCredentialStatus(value: unknown): EnterpriseAiProviderCredentialStatus {
+  const candidate = nonEmptyString(value);
+  const statuses = new Set<EnterpriseAiProviderCredentialStatus>([
+    "active",
+    "disabled",
+    "rotating"
+  ]);
+
+  if (!candidate || !statuses.has(candidate as EnterpriseAiProviderCredentialStatus)) {
+    throw aiProviderCredentialPayloadError();
+  }
+
+  return candidate as EnterpriseAiProviderCredentialStatus;
+}
+
+function aiProviderCredentialType(value: unknown): EnterpriseAiProviderCredentialType {
+  const candidate = nonEmptyString(value);
+  const types = new Set<EnterpriseAiProviderCredentialType>([
+    "encrypted_secret",
+    "env",
+    "external_vault"
+  ]);
+
+  if (!candidate || !types.has(candidate as EnterpriseAiProviderCredentialType)) {
+    throw aiProviderCredentialPayloadError();
+  }
+
+  return candidate as EnterpriseAiProviderCredentialType;
+}
+
+function aiProviderCredentialModalities(value: unknown): EnterpriseAiJobModality[] {
+  if (!Array.isArray(value)) {
+    throw aiProviderCredentialPayloadError();
+  }
+
+  const modalities = value.map((item) => {
+    const candidate = nonEmptyString(item);
+
+    if (!candidate || !enterpriseAiJobModalities.has(candidate as EnterpriseAiJobModality)) {
+      throw aiProviderCredentialPayloadError();
+    }
+
+    return candidate as EnterpriseAiJobModality;
+  });
+
+  return [...new Set(modalities)];
+}
+
+function safeAiProviderCredentialMetadata(metadata: unknown): Record<string, unknown> {
+  if (!isRecord(metadata)) {
+    throw aiProviderCredentialPayloadError();
+  }
+
+  const credentialRotation = isRecord(metadata.credentialRotation)
+    ? metadata.credentialRotation
+    : undefined;
+
+  if (!credentialRotation) {
+    return {};
+  }
+
+  return {
+    credentialRotation: {
+      rotatedAt: nonEmptyString(credentialRotation.rotatedAt),
+      rotatedFromCredentialId: nonEmptyString(credentialRotation.rotatedFromCredentialId),
+      rotatedToCredentialId: nonEmptyString(credentialRotation.rotatedToCredentialId),
+      rotationDueAt: nonEmptyString(credentialRotation.rotationDueAt),
+      rotationReason: nonEmptyString(credentialRotation.rotationReason)
+    }
+  };
+}
+
+async function aiProviderCredentialSecretPreview(secretRef: string): Promise<string> {
+  const scheme = secretRef.includes("://")
+    ? secretRef.split("://")[0]?.toLowerCase() || "secret"
+    : "env";
+
+  return `${scheme}:configured:${(await sha256Hex(secretRef)).slice(0, 12)}`;
+}
+
+async function aiProviderCredentialFromRow(
+  row: QueryResultRow,
+  tenantExternalKey: string
+): Promise<EnterpriseAiProviderCredentialResponse> {
+  const id = nonEmptyString(row.id);
+  const tenantId = nonEmptyString(row.tenant_external_key);
+  const displayName = nonEmptyString(row.display_name);
+  const secretRef = nonEmptyString(row.secret_ref);
+  const status = aiProviderCredentialStatus(row.status);
+  const disabledAt = isoTimestamp(row.disabled_at);
+  const rotatedFromCredentialId = nonEmptyString(row.rotated_from_credential_id);
+  const rotationReason = nonEmptyString(row.rotation_reason);
+  const rotationDueAt = isoTimestamp(row.rotation_due_at);
+  const rotatedAt = isoTimestamp(row.rotated_at);
+  const createdAt = isoTimestamp(row.created_at);
+  const updatedAt = isoTimestamp(row.updated_at);
+  const lastUsedAt = isoTimestamp(row.last_used_at);
+
+  if (
+    !id ||
+    tenantId !== tenantExternalKey ||
+    !displayName ||
+    !secretRef ||
+    !createdAt ||
+    !updatedAt
+  ) {
+    throw aiProviderCredentialPayloadError();
+  }
+
+  if (
+    (status === "disabled" && !disabledAt) ||
+    (status !== "disabled" && disabledAt)
+  ) {
+    throw aiProviderCredentialPayloadError();
+  }
+
+  if (rotatedFromCredentialId && (!rotatedAt || !rotationReason)) {
+    throw aiProviderCredentialPayloadError();
+  }
+
+  return {
+    allowedModalities: aiProviderCredentialModalities(row.allowed_modalities),
+    createdAt,
+    credentialType: aiProviderCredentialType(row.credential_type),
+    ...(disabledAt ? { disabledAt } : {}),
+    displayName,
+    ...(nonEmptyString(row.external_key) ? { externalKey: nonEmptyString(row.external_key) } : {}),
+    id,
+    ...(lastUsedAt ? { lastUsedAt } : {}),
+    metadata: safeAiProviderCredentialMetadata(row.metadata),
+    providerKey: aiModelConfigProviderKey(row.provider_key),
+    ...(rotatedAt ? { rotatedAt } : {}),
+    ...(rotatedFromCredentialId ? { rotatedFromCredentialId } : {}),
+    ...(rotationDueAt ? { rotationDueAt } : {}),
+    ...(rotationReason ? { rotationReason } : {}),
+    secretRef: await aiProviderCredentialSecretPreview(secretRef),
+    status,
+    tenantId,
+    updatedAt
+  };
+}
+
 const defaultProviderObservabilityPolicy: ProviderObservabilityPolicy = {
   costAnomalyMultiplier: 2,
   failureRateThreshold: 0.1,
@@ -7357,6 +7557,89 @@ async function readAiPolicyDecisionsFromPostgres(input: {
   }
 }
 
+async function readAiProviderCredentialsFromPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  request: Request;
+  tenantExternalKey: string;
+}): Promise<EnterpriseAiProviderCredentialResponse[]> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "security.manage",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const result = await client.query(aiProviderCredentialsReadModelSql, [tenantUuid]);
+    const providerCredentials: EnterpriseAiProviderCredentialResponse[] = [];
+
+    for (const row of result.rows) {
+      providerCredentials.push(
+        await aiProviderCredentialFromRow(row, input.tenantExternalKey)
+      );
+    }
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return providerCredentials;
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "ai_provider_credentials_read_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "ai_provider_credentials_read_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
 async function readAiOperationsEvidenceFromPostgres(input: {
   audience: string;
   connectionString: string;
@@ -8160,6 +8443,96 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "analytics_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.get("/api/enterprise/ai/provider-credentials", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.aiProviderCredentialsReadModelEnabled) {
+      return c.json(
+        {
+          error: "worker_ai_provider_credentials_read_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const providerCredentials = await readAiProviderCredentialsFromPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        request: c.req.raw,
+        tenantExternalKey
+      });
+
+      return c.json({
+        providerCredentials,
+        success: true
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "ai_provider_credentials_read_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "ai_provider_credentials_unavailable",
           requestId,
           success: false
         },

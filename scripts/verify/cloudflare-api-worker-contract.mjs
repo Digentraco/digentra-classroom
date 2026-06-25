@@ -148,6 +148,7 @@ function checkWranglerApiConfig(config) {
     "ENABLE_WORKER_AI_MODEL_CONFIGS_READ_MODEL",
     "ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL",
     "ENABLE_WORKER_AI_POLICY_DECISIONS_READ_MODEL",
+    "ENABLE_WORKER_AI_PROVIDER_CREDENTIALS_READ_MODEL",
     "ENABLE_WORKER_AI_PROVIDER_OBSERVABILITY_READ_MODEL",
     "ENABLE_WORKER_AI_SAFETY_EVALUATIONS_READ_MODEL",
     "ENABLE_WORKER_CONTINUITY_READ_MODEL",
@@ -185,6 +186,7 @@ function checkWranglerApiConfig(config) {
     || productionVars.ENABLE_WORKER_AI_MODEL_CONFIGS_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_AI_POLICY_DECISIONS_READ_MODEL !== "false"
+    || productionVars.ENABLE_WORKER_AI_PROVIDER_CREDENTIALS_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_AI_PROVIDER_OBSERVABILITY_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_AI_SAFETY_EVALUATIONS_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_CONTINUITY_READ_MODEL !== "false"
@@ -219,6 +221,8 @@ function checkWranglerApiConfig(config) {
         productionVars.ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL,
       aiPolicyDecisionsReadModelEnabled:
         productionVars.ENABLE_WORKER_AI_POLICY_DECISIONS_READ_MODEL,
+      aiProviderCredentialsReadModelEnabled:
+        productionVars.ENABLE_WORKER_AI_PROVIDER_CREDENTIALS_READ_MODEL,
       aiProviderObservabilityReadModelEnabled:
         productionVars.ENABLE_WORKER_AI_PROVIDER_OBSERVABILITY_READ_MODEL,
       aiSafetyEvaluationsReadModelEnabled:
@@ -266,6 +270,7 @@ function checkApiWorkerSource(source) {
     "/api/enterprise/ai/model-configs",
     "/api/enterprise/ai/operations-evidence",
     "/api/enterprise/ai/policy-decisions",
+    "/api/enterprise/ai/provider-credentials",
     "/api/enterprise/ai/provider-observability",
     "/api/enterprise/ai/evaluation-regressions",
     "/api/enterprise/ai-safety/evaluations",
@@ -301,6 +306,7 @@ function checkApiWorkerSource(source) {
     "configs.modality",
     "enterprise_ai_generation_jobs",
     "enterprise_policy_decisions",
+    "enterprise_ai_provider_credentials",
     "metadata ? 'aiSafetyEvaluationId'",
     "record_type = 'analytics_snapshot'",
     "record_type = 'enterprise_incident'",
@@ -326,6 +332,7 @@ function checkApiWorkerSource(source) {
     "worker_ai_evaluation_regressions_read_model_route_disabled",
     "worker_ai_model_configs_read_model_route_disabled",
     "worker_ai_policy_decisions_read_model_route_disabled",
+    "worker_ai_provider_credentials_read_model_route_disabled",
     "worker_ai_provider_observability_read_model_route_disabled",
     "worker_ai_safety_evaluations_read_model_route_disabled",
     "worker_continuity_read_model_route_disabled",
@@ -372,6 +379,7 @@ function checkApiWorkerTests(source) {
     "worker_ai_evaluation_regressions_read_model_route_disabled",
     "worker_ai_model_configs_read_model_route_disabled",
     "worker_ai_policy_decisions_read_model_route_disabled",
+    "worker_ai_provider_credentials_read_model_route_disabled",
     "worker_ai_provider_observability_read_model_route_disabled",
     "worker_ai_safety_evaluations_read_model_route_disabled",
     "worker_continuity_read_model_route_disabled",
@@ -404,6 +412,7 @@ function checkApiWorkerTests(source) {
     "configs.modality",
     "enterprise_ai_generation_jobs",
     "enterprise_policy_decisions",
+    "enterprise_ai_provider_credentials",
     "metadata ? 'aiSafetyEvaluationId'",
     "record_type = 'analytics_snapshot'",
     "record_type = 'enterprise_incident'",
@@ -421,6 +430,7 @@ function checkApiWorkerTests(source) {
     "FROM enterprise_users users",
     "ai_evaluation_regressions_unavailable",
     "ai_policy_decisions_unavailable",
+    "ai_provider_credentials_unavailable",
     "procurement_readiness_unavailable",
     "continuity_backup",
     "restore_drill",

@@ -21,6 +21,7 @@ const env = {
   ENABLE_WORKER_AI_MODEL_CONFIGS_READ_MODEL: "false",
   ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL: "false",
   ENABLE_WORKER_AI_POLICY_DECISIONS_READ_MODEL: "false",
+  ENABLE_WORKER_AI_PROVIDER_CREDENTIALS_READ_MODEL: "false",
   ENABLE_WORKER_AI_PROVIDER_OBSERVABILITY_READ_MODEL: "false",
   ENABLE_WORKER_AI_SAFETY_EVALUATIONS_READ_MODEL: "false",
   ENABLE_WORKER_CONTINUITY_READ_MODEL: "false",
@@ -202,6 +203,18 @@ function aiPolicyDecisionsPreviewEnv(
   };
 }
 
+function aiProviderCredentialsPreviewEnv(
+  overrides: Partial<ApiWorkerBindings> = {}
+): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_AI_PROVIDER_CREDENTIALS_READ_MODEL: "true",
+    ...overrides
+  };
+}
+
 function aiSafetyEvaluationsPreviewEnv(
   overrides: Partial<ApiWorkerBindings> = {}
 ): ApiWorkerBindings {
@@ -363,6 +376,7 @@ function fakePostgresClient(input: {
   aiBudgetUsageRows?: QueryResultRow[];
   aiModelConfigRows?: QueryResultRow[];
   aiPolicyDecisionRows?: QueryResultRow[];
+  aiProviderCredentialRows?: QueryResultRow[];
   aiProviderObservabilityJobRows?: QueryResultRow[];
   analyticsRows?: QueryResultRow[];
   aiOperationsEvidenceRows?: QueryResultRow[];
@@ -373,6 +387,7 @@ function fakePostgresClient(input: {
   failAiModelConfigsSelect?: boolean;
   failAiOperationsEvidenceSelect?: boolean;
   failAiPolicyDecisionsSelect?: boolean;
+  failAiProviderCredentialsSelect?: boolean;
   failAiProviderObservabilityJobsSelect?: boolean;
   failAiSafetyEvaluationsSelect?: boolean;
   failAccessibilitySelect?: boolean;
@@ -466,6 +481,13 @@ function fakePostgresClient(input: {
         text.includes("FROM enterprise_policy_decisions")
       ) {
         throw new Error("simulated AI policy decisions read-model failure");
+      }
+
+      if (
+        input.failAiProviderCredentialsSelect &&
+        text.includes("FROM enterprise_ai_provider_credentials")
+      ) {
+        throw new Error("simulated AI provider credentials read-model failure");
       }
 
       if (
@@ -674,6 +696,12 @@ function fakePostgresClient(input: {
       if (text.includes("FROM enterprise_policy_decisions")) {
         return {
           rows: input.aiPolicyDecisionRows ?? []
+        };
+      }
+
+      if (text.includes("FROM enterprise_ai_provider_credentials")) {
+        return {
+          rows: input.aiProviderCredentialRows ?? []
         };
       }
 
@@ -1026,6 +1054,29 @@ describe("Cloudflare API Worker", () => {
     expect(createPostgresClient).not.toHaveBeenCalled();
   });
 
+  it("rejects AI provider credential tenant reads when Hyperdrive tenant-data cache is enabled", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/ai/provider-credentials", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      aiProviderCredentialsPreviewEnv({
+        DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA: "false"
+      }),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "tenant_data_hyperdrive_cache_must_be_disabled",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
   it("keeps the service-health read model disabled in production by default", async () => {
     const response = await apiWorker.fetch(
       new Request("https://api.digentra.example/api/enterprise/service-health", {
@@ -1296,6 +1347,24 @@ describe("Cloudflare API Worker", () => {
     expect(response.status).toBe(503);
   });
 
+  it("keeps the AI provider credentials read model disabled in production by default", async () => {
+    const response = await apiWorker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/ai/provider-credentials", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      env,
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "worker_ai_provider_credentials_read_model_route_disabled",
+      success: false
+    });
+    expect(response.status).toBe(503);
+  });
+
   it("keeps the AI model configs read model disabled in production by default", async () => {
     const response = await apiWorker.fetch(
       new Request("https://api.digentra.example/api/enterprise/ai/model-configs", {
@@ -1552,6 +1621,27 @@ describe("Cloudflare API Worker", () => {
         }
       }),
       aiPolicyDecisionsPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "enterprise_session_required",
+      success: false
+    });
+    expect(response.status).toBe(401);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires a session proof before AI provider credentials can hit PostgreSQL", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/ai/provider-credentials", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      aiProviderCredentialsPreviewEnv(),
       context()
     );
 
@@ -3172,6 +3262,117 @@ describe("Cloudflare API Worker", () => {
     expect(fakeClient.calls[4]?.text).toContain("FROM enterprise_policy_decisions");
     expect(fakeClient.calls[4]?.text).toContain("decisions.action = 'resource.generate'");
     expect(fakeClient.calls[4]?.values).toEqual([expectedTenantUuid, 2]);
+    expect(fakeClient.calls[5]).toEqual({ text: "COMMIT", values: undefined });
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("reads AI provider credentials through Hyperdrive with tenant RLS context and redacted secret refs", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const sessionProof = createWorkerSessionProof();
+    const rawSecretRef = "vault://openai/raw-provider-secret-ref";
+    const expectedSecretPreview = `vault:configured:${createHash("sha256")
+      .update(rawSecretRef, "utf8")
+      .digest("hex")
+      .slice(0, 12)}`;
+    const fakeClient = fakePostgresClient({
+      aiProviderCredentialRows: [
+        {
+          allowed_modalities: ["text", "image"],
+          created_at: new Date("2026-06-25T09:00:00.000Z"),
+          credential_type: "external_vault",
+          disabled_at: null,
+          display_name: "OpenAI Production Vault",
+          external_key: "openai-prod",
+          id: "uuid_credential_openai",
+          last_used_at: new Date("2026-06-25T10:00:00.000Z"),
+          metadata: {
+            credentialRotation: {
+              rotatedAt: "2026-06-24T10:00:00.000Z",
+              rotatedFromCredentialId: "uuid_credential_old",
+              rotationDueAt: "2026-09-24T10:00:00.000Z",
+              rotationReason: "scheduled_rotation"
+            },
+            operatorSecretNote: "raw-secret-note-must-not-leak"
+          },
+          provider_key: "openai",
+          rotated_at: new Date("2026-06-24T10:00:00.000Z"),
+          rotated_from_credential_id: "uuid_credential_old",
+          rotation_due_at: new Date("2026-09-24T10:00:00.000Z"),
+          rotation_reason: "scheduled_rotation",
+          secret_ref: rawSecretRef,
+          status: "active",
+          tenant_external_key: "tenant_northview",
+          updated_at: new Date("2026-06-25T10:15:00.000Z")
+        }
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const createPostgresClient = vi.fn(() => fakeClient.client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/ai/provider-credentials", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      aiProviderCredentialsPreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      providerCredentials: Record<string, unknown>[];
+      success: boolean;
+    };
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(body.success).toBe(true);
+    expect(body.providerCredentials).toEqual([
+      expect.objectContaining({
+        allowedModalities: ["text", "image"],
+        credentialType: "external_vault",
+        displayName: "OpenAI Production Vault",
+        externalKey: "openai-prod",
+        id: "uuid_credential_openai",
+        providerKey: "openai",
+        rotatedFromCredentialId: "uuid_credential_old",
+        rotationReason: "scheduled_rotation",
+        secretRef: expectedSecretPreview,
+        status: "active",
+        tenantId: "tenant_northview"
+      })
+    ]);
+    expect(body.providerCredentials[0]?.metadata).toEqual({
+      credentialRotation: expect.objectContaining({
+        rotatedAt: "2026-06-24T10:00:00.000Z",
+        rotatedFromCredentialId: "uuid_credential_old",
+        rotationDueAt: "2026-09-24T10:00:00.000Z",
+        rotationReason: "scheduled_rotation"
+      })
+    });
+    expect(JSON.stringify(body)).not.toContain(rawSecretRef);
+    expect(JSON.stringify(body)).not.toContain("raw-provider-secret-ref");
+    expect(JSON.stringify(body)).not.toContain("raw-secret-note-must-not-leak");
+    expect(JSON.stringify(body)).not.toContain("secretHash");
+    expect(createPostgresClient).toHaveBeenCalledWith(
+      "postgres://hyperdrive.internal/digentra_classroom"
+    );
+    expect(fakeClient.calls[0]).toEqual({ text: "BEGIN", values: undefined });
+    expect(fakeClient.calls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(fakeClient.calls[2]?.text).toContain("FROM enterprise_sessions");
+    expect(fakeClient.calls[2]?.values).toEqual([expectedTenantUuid, sessionProof.hash]);
+    expect(fakeClient.calls[3]?.text).toContain("record_type = 'role_permission'");
+    expect(fakeClient.calls[3]?.values).toEqual([
+      expectedTenantUuid,
+      ["school_admin"],
+      "security.manage"
+    ]);
+    expect(fakeClient.calls[4]?.text).toContain("FROM enterprise_ai_provider_credentials");
+    expect(fakeClient.calls[4]?.text).not.toContain("secret_hash");
+    expect(fakeClient.calls[4]?.values).toEqual([expectedTenantUuid]);
     expect(fakeClient.calls[5]).toEqual({ text: "COMMIT", values: undefined });
     expect(fakeClient.end).toHaveBeenCalledOnce();
   });
@@ -5851,6 +6052,93 @@ describe("Cloudflare API Worker", () => {
     });
     expect(JSON.stringify(body)).not.toContain("postgres://");
     expect(fakeClient.calls.map((call) => call.text)).toContain("ROLLBACK");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back AI provider credential SQL failures without leaking the Hyperdrive connection string", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failAiProviderCredentialsSelect: true,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/ai/provider-credentials", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      aiProviderCredentialsPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "ai_provider_credentials_unavailable",
+      requestId: expect.any(String),
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(fakeClient.calls.map((call) => call.text)).toContain("ROLLBACK");
+    expect(fakeClient.calls.map((call) => call.text)).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back AI provider credentials when PostgreSQL row authority is malformed", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      aiProviderCredentialRows: [
+        {
+          allowed_modalities: ["text", "unsafe_inline_secret"],
+          created_at: new Date("2026-06-25T09:00:00.000Z"),
+          credential_type: "external_vault",
+          disabled_at: null,
+          display_name: "Malformed Credential",
+          external_key: "openai-malformed",
+          id: "uuid_credential_malformed",
+          last_used_at: null,
+          metadata: {},
+          provider_key: "openai",
+          rotated_at: null,
+          rotated_from_credential_id: null,
+          rotation_due_at: null,
+          rotation_reason: null,
+          secret_ref: "vault://openai/malformed",
+          status: "active",
+          tenant_external_key: "tenant_northview",
+          updated_at: new Date("2026-06-25T10:15:00.000Z")
+        }
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/ai/provider-credentials", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      aiProviderCredentialsPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "ai_provider_credentials_unavailable",
+      requestId: expect.any(String),
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(fakeClient.calls.map((call) => call.text)).toContain("ROLLBACK");
+    expect(fakeClient.calls.map((call) => call.text)).not.toContain("COMMIT");
     expect(fakeClient.end).toHaveBeenCalledOnce();
   });
 });
