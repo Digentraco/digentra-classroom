@@ -97,18 +97,21 @@ Future tenant-independent static catalog data may use a separate Hyperdrive
 config only after a route-level test proves tenant id is absent from the query
 and cache key. Do not enable query caching on the tenant data binding.
 
-The first database-backed read-model migration slice is
-`GET /api/enterprise/service-health`. It uses Hono plus `pg` against
+The first database-backed read-model migration slices are
+`GET /api/enterprise/service-health` and `GET /api/enterprise/continuity`.
+They use Hono plus `pg` against
 `env.HYPERDRIVE.connectionString`, opens a per-request client, starts a
 transaction, sets PostgreSQL RLS context with
 `SELECT set_config('app.tenant_id', $1, true)`, and reads only
-`enterprise_operational_records` rows where
-`record_type = 'service_health_check'` and `tenant_id = $1`.
+`enterprise_operational_records` rows for the bounded tenant. Service health
+reads `record_type = 'service_health_check'`; continuity reads
+`continuity_backup` and `restore_drill`.
 
-This route is intentionally disabled in production configuration until live edge
+These routes are intentionally disabled in production configuration until live edge
 and session-authority evidence are captured.
-`ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL=false` is the default production
-contract. When the flag is enabled for local/staging parity or a reviewed
+`ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL=false` and
+`ENABLE_WORKER_CONTINUITY_READ_MODEL=false` are default production contracts.
+When a flag is enabled for local/staging parity or a reviewed
 production promotion, the route requires a bounded `X-Digentra-Tenant-Id` plus
 a session proof from `X-Digentra-Session-Token`, the
 `__Host-digentra-enterprise-session-token` cookie, or an `Authorization: Bearer`
@@ -117,7 +120,8 @@ value. The Worker does not receive `ENTERPRISE_SESSION_TOKEN_SECRET`; it compute
 under tenant RLS, then checks the session audience
 `ENTERPRISE_SESSION_TOKEN_AUDIENCE=digentra-classroom-api`, token tenant/user/session
 payload, joined user status, DB roles, and `enterprise.read` in the
-`role_permission` operational records before reading service health.
+`role_permission` operational records before reading tenant operational
+read-model data.
 
 Local `wrangler dev` must not load the Node/Express `.env` file into the Worker.
 Use `npm run dev:cloudflare-api`, which launches Wrangler with a sanitized child

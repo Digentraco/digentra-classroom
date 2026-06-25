@@ -14,6 +14,7 @@ const env = {
   API_WORKER_SECURITY_POLICY_ID: "digentra-cloudflare-enterprise-security-2026-06-19",
   APP_ENV: "production",
   DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA: "true",
+  ENABLE_WORKER_CONTINUITY_READ_MODEL: "false",
   ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL: "false",
   ENTERPRISE_SESSION_TOKEN_AUDIENCE: "digentra-classroom-api",
   HYPERDRIVE: {
@@ -97,7 +98,19 @@ function serviceHealthPreviewEnv(overrides: Partial<ApiWorkerBindings> = {}): Ap
   };
 }
 
+function continuityPreviewEnv(overrides: Partial<ApiWorkerBindings> = {}): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_CONTINUITY_READ_MODEL: "true",
+    ...overrides
+  };
+}
+
 function fakePostgresClient(input: {
+  continuityRows?: QueryResultRow[];
+  failContinuitySelect?: boolean;
   failServiceHealthSelect?: boolean;
   permissionAllowed?: boolean;
   rows?: QueryResultRow[];
@@ -117,6 +130,13 @@ function fakePostgresClient(input: {
         throw new Error("simulated service-health read-model failure");
       }
 
+      if (
+        input.failContinuitySelect &&
+        text.includes("record_type = ANY($2::text[])")
+      ) {
+        throw new Error("simulated continuity read-model failure");
+      }
+
       if (text.includes("FROM enterprise_sessions")) {
         return {
           rows: input.sessionRows ?? []
@@ -130,6 +150,12 @@ function fakePostgresClient(input: {
               allowed: input.permissionAllowed ?? true
             }
           ]
+        };
+      }
+
+      if (text.includes("record_type = ANY($2::text[])")) {
+        return {
+          rows: input.continuityRows ?? []
         };
       }
 
@@ -290,6 +316,24 @@ describe("Cloudflare API Worker", () => {
     expect(response.status).toBe(503);
   });
 
+  it("keeps the continuity read model disabled in production by default", async () => {
+    const response = await apiWorker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/continuity", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      env,
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "worker_continuity_read_model_route_disabled",
+      success: false
+    });
+    expect(response.status).toBe(503);
+  });
+
   it("requires a session proof before production service-health reads can hit PostgreSQL", async () => {
     const createPostgresClient = vi.fn(() => fakePostgresClient().client);
     const worker = createApiWorkerApp({ createPostgresClient });
@@ -303,6 +347,27 @@ describe("Cloudflare API Worker", () => {
         ...env,
         ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL: "true"
       },
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "enterprise_session_required",
+      success: false
+    });
+    expect(response.status).toBe(401);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires a session proof before continuity reads can hit PostgreSQL", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/continuity", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      continuityPreviewEnv(),
       context()
     );
 
@@ -440,6 +505,125 @@ describe("Cloudflare API Worker", () => {
     expect(fakeClient.calls[4]?.text).toContain("FROM enterprise_operational_records");
     expect(fakeClient.calls[4]?.text).toContain("record_type = 'service_health_check'");
     expect(fakeClient.calls[4]?.values).toEqual([expectedTenantUuid]);
+    expect(fakeClient.calls[5]).toEqual({ text: "COMMIT", values: undefined });
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("reads continuity through Hyperdrive with tenant RLS context and PostgreSQL session authority", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      continuityRows: [
+        {
+          external_key: "backup_daily",
+          payload: {
+            completedAt: "2026-06-25T08:20:00.000Z",
+            encrypted: true,
+            evidence: ["Encrypted backup manifest verified."],
+            id: "backup_daily",
+            recordCount: 1200,
+            retentionUntil: "2026-09-25T08:20:00.000Z",
+            rpoMinutes: 30,
+            scope: "tenant_state",
+            startedAt: "2026-06-25T08:00:00.000Z",
+            status: "completed",
+            storageRegion: "nyc3"
+          },
+          record_type: "continuity_backup",
+          status: "completed",
+          title: "Daily Backup",
+          updated_at: new Date("2026-06-25T08:20:00.000Z")
+        },
+        {
+          external_key: "restore_daily",
+          payload: {
+            backupRunId: "backup_daily",
+            evidence: ["Restore drill evidence archived."],
+            id: "restore_daily",
+            recoveredRecords: 1200,
+            rtoMinutes: 25,
+            status: "passed",
+            testedAt: "2026-06-25T09:00:00.000Z",
+            validationSummary: "Restore validation passed."
+          },
+          record_type: "restore_drill",
+          status: "passed",
+          title: "Daily Restore Drill",
+          updated_at: new Date("2026-06-25T09:00:00.000Z")
+        }
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const createPostgresClient = vi.fn(() => fakeClient.client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/continuity", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      continuityPreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      success: boolean;
+      summary: {
+        backupRuns: number;
+        completedBackups: number;
+        encryptedBackups: number;
+        failedBackups: number;
+        latestBackupAt?: string;
+        latestRestoreDrillAt?: string;
+        latestRestoreDrillStatus?: string;
+        recommendedActions: string[];
+        retainedBackups: number;
+        rpoMinutes?: number;
+        rtoMinutes?: number;
+        status: string;
+        tenantId: string;
+      };
+    };
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(body.success).toBe(true);
+    expect(body.summary).toMatchObject({
+      backupRuns: 1,
+      completedBackups: 1,
+      encryptedBackups: 1,
+      failedBackups: 0,
+      latestBackupAt: "2026-06-25T08:20:00.000Z",
+      latestRestoreDrillAt: "2026-06-25T09:00:00.000Z",
+      latestRestoreDrillStatus: "passed",
+      retainedBackups: 1,
+      rpoMinutes: 30,
+      rtoMinutes: 25,
+      status: "ready",
+      tenantId: "tenant_northview"
+    });
+    expect(body.summary.recommendedActions).toEqual([]);
+    expect(createPostgresClient).toHaveBeenCalledWith(
+      "postgres://hyperdrive.internal/digentra_classroom"
+    );
+    expect(fakeClient.calls[0]).toEqual({ text: "BEGIN", values: undefined });
+    expect(fakeClient.calls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(fakeClient.calls[2]?.text).toContain("FROM enterprise_sessions");
+    expect(fakeClient.calls[2]?.values).toEqual([expectedTenantUuid, sessionProof.hash]);
+    expect(fakeClient.calls[3]?.text).toContain("record_type = 'role_permission'");
+    expect(fakeClient.calls[3]?.values).toEqual([
+      expectedTenantUuid,
+      ["school_admin"],
+      "enterprise.read"
+    ]);
+    expect(fakeClient.calls[4]?.text).toContain("record_type = ANY($2::text[])");
+    expect(fakeClient.calls[4]?.values).toEqual([
+      expectedTenantUuid,
+      ["continuity_backup", "restore_drill"]
+    ]);
     expect(fakeClient.calls[5]).toEqual({ text: "COMMIT", values: undefined });
     expect(fakeClient.end).toHaveBeenCalledOnce();
   });

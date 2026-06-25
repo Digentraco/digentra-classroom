@@ -18,6 +18,7 @@ type ApiWorkerBindings = {
   API_WORKER_SECURITY_POLICY_ID?: string;
   APP_ENV?: string;
   DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA?: string;
+  ENABLE_WORKER_CONTINUITY_READ_MODEL?: string;
   ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL?: string;
   ENTERPRISE_SESSION_TOKEN_AUDIENCE?: string;
   HYPERDRIVE?: HyperdriveBinding;
@@ -38,6 +39,7 @@ type ApiWorkerConfig = {
   hstsMaxAge: string;
   isProduction: boolean;
   releaseChannel: string;
+  continuityReadModelEnabled: boolean;
   requireHyperdrive: boolean;
   securityPolicyId: string;
   serviceHealthReadModelEnabled: boolean;
@@ -64,6 +66,10 @@ type PostgresClientLike = {
 };
 
 type ServiceHealthStatus = "operational" | "degraded" | "down" | "maintenance";
+type ContinuityStatus = "ready" | "needs_attention" | "blocked";
+type BackupRunStatus = "completed" | "failed" | "running";
+type BackupScope = "tenant_state" | "audit_log" | "resources" | "student_records" | "reports";
+type RestoreDrillStatus = "passed" | "failed" | "scheduled" | "needs_review";
 
 type ServiceHealthRow = QueryResultRow & {
   external_key: string;
@@ -85,6 +91,49 @@ type ServiceHealthCheck = {
   status: ServiceHealthStatus;
   tenantId: string;
   uptimePercent: number;
+};
+
+type ContinuityBackupRun = {
+  checksum?: string;
+  completedAt?: string;
+  encrypted: boolean;
+  evidence: string[];
+  failureReason?: string;
+  id: string;
+  recordCount: number;
+  retentionUntil: string;
+  rpoMinutes: number;
+  scope: BackupScope;
+  startedAt: string;
+  status: BackupRunStatus;
+  storageRegion: string;
+  tenantId: string;
+};
+
+type RestoreDrill = {
+  action?: string;
+  backupRunId: string;
+  evidence: string[];
+  id: string;
+  nextDueAt?: string;
+  recoveredRecords: number;
+  restoreDrillCadenceDays?: number;
+  rtoMinutes?: number;
+  scheduledAt?: string;
+  status: RestoreDrillStatus;
+  tenantId: string;
+  testedAt?: string;
+  testedByName?: string;
+  validationSummary: string;
+};
+
+type ContinuityRow = QueryResultRow & {
+  external_key: string;
+  payload: unknown;
+  record_type: string | null;
+  status: string | null;
+  title: string | null;
+  updated_at: Date | string | null;
 };
 
 type WorkerSessionTokenPayload = {
@@ -129,6 +178,21 @@ const serviceHealthStatuses = new Set<ServiceHealthStatus>([
   "down",
   "maintenance"
 ]);
+const backupRunStatuses = new Set<BackupRunStatus>(["completed", "failed", "running"]);
+const backupScopes = new Set<BackupScope>([
+  "tenant_state",
+  "audit_log",
+  "resources",
+  "student_records",
+  "reports"
+]);
+const restoreDrillStatuses = new Set<RestoreDrillStatus>([
+  "passed",
+  "failed",
+  "scheduled",
+  "needs_review"
+]);
+const continuityRecordTypes = ["continuity_backup", "restore_drill"] as const;
 const serviceHealthReadModelSql = `
 SELECT external_key, status, title, payload, updated_at
 FROM enterprise_operational_records
@@ -136,6 +200,14 @@ WHERE tenant_id = $1
   AND record_type = 'service_health_check'
   AND deleted_at IS NULL
 ORDER BY order_index ASC, title ASC, external_key ASC
+`;
+const continuityReadModelSql = `
+SELECT external_key, record_type, status, title, payload, updated_at
+FROM enterprise_operational_records
+WHERE tenant_id = $1
+  AND record_type = ANY($2::text[])
+  AND deleted_at IS NULL
+ORDER BY record_type ASC, order_index ASC, updated_at DESC, external_key ASC
 `;
 const workerSessionAuthoritySql = `
 SELECT sessions.external_key, sessions.status, sessions.expires_at, sessions.revoked_at,
@@ -261,6 +333,7 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
     hstsMaxAge: headerValue(env.API_WORKER_HSTS_MAX_AGE, "63072000"),
     isProduction,
     releaseChannel: headerValue(env.API_WORKER_RELEASE_CHANNEL, "local"),
+    continuityReadModelEnabled: boolEnabled(env.ENABLE_WORKER_CONTINUITY_READ_MODEL, false),
     requireHyperdrive: boolEnabled(env.REQUIRE_HYPERDRIVE, isProduction),
     securityPolicyId: securityPolicyId || securityPolicyFallback,
     serviceHealthReadModelEnabled: boolEnabled(
@@ -703,6 +776,179 @@ function buildServiceHealthSummary(checks: ServiceHealthCheck[], tenantExternalK
   };
 }
 
+function booleanValue(value: unknown, fallback: boolean): boolean {
+  return typeof value === "boolean" ? value : fallback;
+}
+
+function optionalNonNegativeInteger(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value)
+    ? Math.max(0, Math.round(value))
+    : undefined;
+}
+
+function backupRunStatus(value: unknown, fallback: unknown): BackupRunStatus {
+  const candidate = nonEmptyString(value) ?? nonEmptyString(fallback);
+
+  return candidate && backupRunStatuses.has(candidate as BackupRunStatus)
+    ? (candidate as BackupRunStatus)
+    : "completed";
+}
+
+function backupScope(value: unknown): BackupScope {
+  const candidate = nonEmptyString(value);
+
+  return candidate && backupScopes.has(candidate as BackupScope)
+    ? (candidate as BackupScope)
+    : "tenant_state";
+}
+
+function restoreDrillStatus(value: unknown, fallback: unknown): RestoreDrillStatus {
+  const candidate = nonEmptyString(value) ?? nonEmptyString(fallback);
+
+  return candidate && restoreDrillStatuses.has(candidate as RestoreDrillStatus)
+    ? (candidate as RestoreDrillStatus)
+    : "scheduled";
+}
+
+function continuityBackupFromRow(row: ContinuityRow, tenantExternalKey: string): ContinuityBackupRun {
+  const payload = isRecord(row.payload) ? row.payload : {};
+  const status = backupRunStatus(payload.status, row.status);
+
+  return {
+    checksum: nonEmptyString(payload.checksum),
+    completedAt: isoTimestamp(payload.completedAt),
+    encrypted: booleanValue(payload.encrypted, true),
+    evidence: stringArray(payload.evidence),
+    failureReason: nonEmptyString(payload.failureReason),
+    id: nonEmptyString(payload.id) ?? row.external_key,
+    recordCount: nonNegativeInteger(payload.recordCount, 0),
+    retentionUntil:
+      isoTimestamp(payload.retentionUntil) ??
+      new Date(Date.now() + 90 * 24 * 60 * 60 * 1000).toISOString(),
+    rpoMinutes: nonNegativeInteger(payload.rpoMinutes, 60),
+    scope: backupScope(payload.scope),
+    startedAt:
+      isoTimestamp(payload.startedAt) ??
+      isoTimestamp(row.updated_at) ??
+      new Date().toISOString(),
+    status,
+    storageRegion: nonEmptyString(payload.storageRegion) ?? "us-east-1",
+    tenantId: tenantExternalKey
+  };
+}
+
+function restoreDrillFromRow(row: ContinuityRow, tenantExternalKey: string): RestoreDrill {
+  const payload = isRecord(row.payload) ? row.payload : {};
+  const status = restoreDrillStatus(payload.status, row.status);
+
+  return {
+    action:
+      nonEmptyString(payload.action) ??
+      (status === "failed"
+        ? "Open an incident and rerun restore validation after remediation."
+        : status === "scheduled" || status === "needs_review"
+          ? "Complete restore drill validation and attach evidence."
+          : undefined),
+    backupRunId: nonEmptyString(payload.backupRunId) ?? "unknown_backup",
+    evidence: stringArray(payload.evidence),
+    id: nonEmptyString(payload.id) ?? row.external_key,
+    nextDueAt: isoTimestamp(payload.nextDueAt),
+    recoveredRecords: nonNegativeInteger(payload.recoveredRecords, 0),
+    restoreDrillCadenceDays: optionalNonNegativeInteger(payload.restoreDrillCadenceDays),
+    rtoMinutes: optionalNonNegativeInteger(payload.rtoMinutes),
+    scheduledAt: isoTimestamp(payload.scheduledAt),
+    status,
+    tenantId: tenantExternalKey,
+    testedAt: isoTimestamp(payload.testedAt),
+    testedByName: nonEmptyString(payload.testedByName),
+    validationSummary:
+      nonEmptyString(payload.validationSummary) ?? "Restore drill validation is pending."
+  };
+}
+
+function continuityRowFromQueryRow(row: QueryResultRow): ContinuityRow {
+  return {
+    external_key: nonEmptyString(row.external_key) ?? "unknown_continuity_record",
+    payload: row.payload,
+    record_type: nonEmptyString(row.record_type) ?? null,
+    status: nonEmptyString(row.status) ?? null,
+    title: nonEmptyString(row.title) ?? null,
+    updated_at: row.updated_at instanceof Date || typeof row.updated_at === "string"
+      ? row.updated_at
+      : null
+  };
+}
+
+function buildContinuitySummary(input: {
+  backups: ContinuityBackupRun[];
+  restoreDrills: RestoreDrill[];
+  tenantExternalKey: string;
+}) {
+  const backups = [...input.backups].sort((first, second) => {
+    const secondTime = timestampMs(second.completedAt ?? second.startedAt) ?? 0;
+    const firstTime = timestampMs(first.completedAt ?? first.startedAt) ?? 0;
+
+    return secondTime - firstTime || first.id.localeCompare(second.id);
+  });
+  const restoreDrills = [...input.restoreDrills].sort((first, second) => {
+    const secondTime = timestampMs(second.testedAt ?? second.scheduledAt) ?? 0;
+    const firstTime = timestampMs(first.testedAt ?? first.scheduledAt) ?? 0;
+
+    return secondTime - firstTime || first.id.localeCompare(second.id);
+  });
+  const completedBackups = backups.filter((backup) => backup.status === "completed");
+  const failedBackups = backups.filter((backup) => backup.status === "failed");
+  const encryptedBackups = backups.filter((backup) => backup.encrypted);
+  const retainedBackups = backups.filter((backup) => {
+    const retentionTime = timestampMs(backup.retentionUntil);
+
+    return retentionTime !== undefined && retentionTime > Date.now();
+  });
+  const latestBackup = completedBackups[0];
+  const latestRestoreDrill = restoreDrills[0];
+  const latestPassedRestoreDrill = restoreDrills.find((drill) => drill.status === "passed");
+  const latestRestoreDrillTime = timestampMs(
+    latestRestoreDrill?.testedAt ?? latestRestoreDrill?.scheduledAt
+  );
+  const restoreDrillStale =
+    latestRestoreDrillTime === undefined ||
+    Date.now() - latestRestoreDrillTime > 90 * 24 * 60 * 60 * 1000;
+  const status: ContinuityStatus =
+    !latestBackup || failedBackups.length > 0 || latestRestoreDrill?.status === "failed"
+      ? "blocked"
+      : restoreDrillStale || !latestPassedRestoreDrill
+        ? "needs_attention"
+        : "ready";
+
+  return {
+    backupRuns: backups.length,
+    backups,
+    completedBackups: completedBackups.length,
+    encryptedBackups: encryptedBackups.length,
+    failedBackups: failedBackups.length,
+    generatedAt: new Date().toISOString(),
+    latestBackupAt: latestBackup?.completedAt ?? latestBackup?.startedAt,
+    latestRestoreDrillAt: latestRestoreDrill?.testedAt ?? latestRestoreDrill?.scheduledAt,
+    latestRestoreDrillStatus: latestRestoreDrill?.status,
+    recommendedActions: [
+      ...(!latestBackup ? ["Schedule and complete a tenant-state backup run."] : []),
+      ...(failedBackups.length ? ["Resolve failed backup runs and document remediation."] : []),
+      ...(restoreDrillStale || !latestPassedRestoreDrill
+        ? ["Run a restore drill and attach validation evidence before launch expansion."]
+        : []),
+      ...(encryptedBackups.length < backups.length
+        ? ["Encrypt every retained backup before enterprise launch."]
+        : [])
+    ].slice(0, 6),
+    restoreDrills,
+    retainedBackups: retainedBackups.length,
+    rpoMinutes: latestBackup?.rpoMinutes,
+    rtoMinutes: latestPassedRestoreDrill?.rtoMinutes,
+    status,
+    tenantId: input.tenantExternalKey
+  };
+}
+
 async function readServiceHealthSummaryFromPostgres(input: {
   audience: string;
   connectionString: string;
@@ -775,6 +1021,94 @@ async function readServiceHealthSummaryFromPostgres(input: {
       console.error(
         JSON.stringify({
           error: "service_health_read_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
+async function readContinuitySummaryFromPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  request: Request;
+  tenantExternalKey: string;
+}) {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "enterprise.read",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const result = await client.query(continuityReadModelSql, [
+      tenantUuid,
+      [...continuityRecordTypes]
+    ]);
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    const continuityRows = result.rows.map(continuityRowFromQueryRow);
+
+    return buildContinuitySummary({
+      backups: continuityRows
+        .filter((row) => row.record_type === "continuity_backup")
+        .map((row) => continuityBackupFromRow(row, input.tenantExternalKey)),
+      restoreDrills: continuityRows
+        .filter((row) => row.record_type === "restore_drill")
+        .map((row) => restoreDrillFromRow(row, input.tenantExternalKey)),
+      tenantExternalKey: input.tenantExternalKey
+    });
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "continuity_read_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "continuity_read_model_client_end_failed",
           errorType: safeErrorType(endError),
           service: serviceName
         })
@@ -1127,6 +1461,96 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "service_health_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.get("/api/enterprise/continuity", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.continuityReadModelEnabled) {
+      return c.json(
+        {
+          error: "worker_continuity_read_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const summary = await readContinuitySummaryFromPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        request: c.req.raw,
+        tenantExternalKey
+      });
+
+      return c.json({
+        success: true,
+        summary
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "continuity_read_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "continuity_unavailable",
           requestId,
           success: false
         },
