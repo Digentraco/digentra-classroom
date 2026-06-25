@@ -98,6 +98,7 @@ config only after a route-level test proves tenant id is absent from the query
 and cache key. Do not enable query caching on the tenant data binding.
 
 The first database-backed read-model migration slices are
+`GET /api/enterprise/analytics`,
 `GET /api/enterprise/ai/operations-evidence`,
 `GET /api/enterprise/lms-sync-queue`, `GET /api/enterprise/service-health`,
 `GET /api/enterprise/continuity`, `GET /api/enterprise/support-sla`,
@@ -106,8 +107,11 @@ They use Hono plus `pg` against
 `env.HYPERDRIVE.connectionString`, opens a per-request client, starts a
 transaction, sets PostgreSQL RLS context with
 `SELECT set_config('app.tenant_id', $1, true)`, and reads only
-`enterprise_operational_records` rows for the bounded tenant. Service health
-reads `record_type = 'service_health_check'`; continuity reads
+`enterprise_operational_records` rows for the bounded tenant. Analytics reads
+the latest `record_type = 'analytics_snapshot'` singleton record, verifies
+`payload_sha256` with `canonical-json-sha256-v1`, validates bounded usage
+metrics, and requires `analytics.read`; service health reads
+`record_type = 'service_health_check'`; continuity reads
 `continuity_backup` and `restore_drill`; support SLA reads
 `record_type = 'support_case'`; accessibility reads
 `record_type = 'accessibility_artifact'`; legal/privacy reads
@@ -120,7 +124,8 @@ reads `record_type = 'service_health_check'`; continuity reads
 
 These routes are intentionally disabled in production configuration until live edge
 and session-authority evidence are captured.
-`ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL=false` and
+`ENABLE_WORKER_ANALYTICS_READ_MODEL=false`,
+`ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL=false`, and
 `ENABLE_WORKER_CONTINUITY_READ_MODEL=false`, and
 `ENABLE_WORKER_SUPPORT_SLA_READ_MODEL=false`, and
 `ENABLE_WORKER_ACCESSIBILITY_READ_MODEL=false`, and

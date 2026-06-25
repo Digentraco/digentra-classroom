@@ -308,6 +308,7 @@ context compaction.
 | M212 | Closed | API Worker legal/privacy readiness was still served only by the legacy Node read model | `033a41f` adds `/api/enterprise/legal-privacy` as a Worker-native operational read model. The route stays production-disabled through `ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL=false`, rejects missing session proofs before creating a PostgreSQL client, reuses tenant RLS, `enterprise_sessions.token_hash`, joined active user/roles, and `enterprise.read` permission authority, reads only tenant-scoped `legal_document` rows, summarizes accepted/pending/needs-review/expired legal documents in the Worker, keeps tenant data cache fail-closed, commits only after the bounded read succeeds, and rolls back without leaking the Hyperdrive connection string on database failure. |
 | M213 | Closed | API Worker read migration had not proven a domain-specific permission beyond `enterprise.read` | `968b1c2` adds `/api/enterprise/lms-sync-queue` as a Worker-native operational read model. The route stays production-disabled through `ENABLE_WORKER_LMS_SYNC_QUEUE_READ_MODEL=false`, rejects missing session proofs before creating a PostgreSQL client, reuses tenant RLS, `enterprise_sessions.token_hash`, joined active user/roles, and requires `assignment.lms_sync` from role-permission records before reading only tenant-scoped `lms_sync_run` rows. Focused Worker tests prove disabled production behavior, missing-proof no-DB behavior, SQL/RLS/session/permission ordering with `assignment.lms_sync`, LMS queue count/sort/retryable summary behavior, transaction commit, rollback on failure, and no connection-string leakage. |
 | M214 | Closed | API Worker AI operations evidence read path had no edge-native digest and `security.manage` proof | `a323754` adds `/api/enterprise/ai/operations-evidence` as a Worker-native operational read model. The route stays production-disabled through `ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL=false`, rejects invalid query filters and missing session proofs before creating a PostgreSQL client, reuses tenant RLS, `enterprise_sessions.token_hash`, joined active user/roles, and requires `security.manage` from role-permission records before reading only AI operations evidence record types. It verifies `payload_sha256` with `canonical-json-sha256-v1`, requires payload tenant/category/source shape to match the bounded tenant and record type, supports procurement/incident export bundles, commits only after validation succeeds, and rolls back without leaking the Hyperdrive connection string on SQL or digest failure. |
+| M215 | Closed | API Worker usage analytics still depended on the legacy Node snapshot read | `0938218` adds `/api/enterprise/analytics` as a Worker-native operational read model. The route stays production-disabled through `ENABLE_WORKER_ANALYTICS_READ_MODEL=false`, rejects missing session proofs before creating a PostgreSQL client, reuses tenant RLS, `enterprise_sessions.token_hash`, joined active user/roles, and requires `analytics.read` from role-permission records before reading the latest tenant-scoped `analytics_snapshot` operational record. It verifies `payload_sha256` with `canonical-json-sha256-v1`, validates bounded usage metric payload shape before commit, and rolls back without leaking the Hyperdrive connection string on SQL or digest failure. |
 
 ## Work Log
 
@@ -9037,3 +9038,22 @@ context compaction.
   `security.manage` permission boundary, payload digest verification, and
   remaining live evidence boundary across the Cloudflare runbook, deployment
   runbook, production gap report, hardening ledger, and security baseline.
+
+- 2026-06-25: Extended the Cloudflare API Worker strangler migration with the
+  analytics read model. Commit `0938218` adds `GET /api/enterprise/analytics`
+  as a Worker-native Hono route through Hyperdrive, keeps it production-disabled
+  by `ENABLE_WORKER_ANALYTICS_READ_MODEL=false`, rejects missing session proofs
+  before opening a PostgreSQL client, sets tenant RLS context, validates the
+  token hash against `enterprise_sessions`, requires `analytics.read`, reads
+  the latest tenant-scoped `analytics_snapshot` operational record, verifies
+  `payload_sha256` with `canonical-json-sha256-v1`, validates bounded usage
+  metric payload shape before commit, and returns the legacy-compatible
+  `analytics` response without enabling tenant data query caching. The route
+  rolls back without leaking the Hyperdrive connection string on SQL or digest
+  failure. The Cloudflare API Worker contract now requires the new flag, route,
+  permission, digest fragments, SQL filter, and tests. Verification before docs
+  logging: `npx vitest run cloudflare/api-worker.test.ts` passed 42/42; `npm
+  run verify:cloudflare-api-worker` passed 4/4; `npm run typecheck`; `npm run
+  lint`; `npm run deploy:cloudflare-api:dry-run`; `npm run
+  verify:cloudflare-deployment` passed 7/7; `npm run
+  verify:cloudflare-hyperdrive-live` passed 1/1; and `git diff --check` passed.
