@@ -26,6 +26,7 @@ const env = {
   ENABLE_WORKER_LAUNCH_WORK_ORDER_QUEUE_READ_MODEL: "false",
   ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL: "false",
   ENABLE_WORKER_LMS_SYNC_QUEUE_READ_MODEL: "false",
+  ENABLE_WORKER_PROCUREMENT_READINESS_READ_MODEL: "false",
   ENABLE_WORKER_REVIEW_TASK_QUEUE_READ_MODEL: "false",
   ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL: "false",
   ENABLE_WORKER_SUPPORT_SLA_READ_MODEL: "false",
@@ -207,6 +208,18 @@ function lmsSyncQueuePreviewEnv(overrides: Partial<ApiWorkerBindings> = {}): Api
   };
 }
 
+function procurementReadinessPreviewEnv(
+  overrides: Partial<ApiWorkerBindings> = {}
+): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_PROCUREMENT_READINESS_READ_MODEL: "true",
+    ...overrides
+  };
+}
+
 function incidentQueuePreviewEnv(overrides: Partial<ApiWorkerBindings> = {}): ApiWorkerBindings {
   return {
     ...env,
@@ -343,6 +356,10 @@ function fakePostgresClient(input: {
   failLaunchWorkOrderQueueSelect?: boolean;
   failLegalPrivacySelect?: boolean;
   failLmsSyncQueueSelect?: boolean;
+  failProcurementAuditSelect?: boolean;
+  failProcurementIdentityCountsSelect?: boolean;
+  failProcurementOperationalSelect?: boolean;
+  failProcurementTenantProfileSelect?: boolean;
   failReviewTaskQueueSelect?: boolean;
   failServiceHealthSelect?: boolean;
   failSupportSlaSelect?: boolean;
@@ -353,6 +370,10 @@ function fakePostgresClient(input: {
   launchWorkOrderRows?: QueryResultRow[];
   lmsSyncRows?: QueryResultRow[];
   permissionAllowed?: boolean;
+  procurementAuditRows?: QueryResultRow[];
+  procurementIdentityCountRows?: QueryResultRow[];
+  procurementOperationalRows?: QueryResultRow[];
+  procurementTenantProfileRows?: QueryResultRow[];
   reviewTaskRows?: QueryResultRow[];
   rows?: QueryResultRow[];
   sessionRows?: QueryResultRow[];
@@ -499,6 +520,55 @@ function fakePostgresClient(input: {
         throw new Error("simulated review task queue read-model failure");
       }
 
+      if (
+        input.failProcurementTenantProfileSelect &&
+        text.includes("SELECT external_key, name, settings") &&
+        text.includes("FROM enterprise_tenants")
+      ) {
+        throw new Error("simulated procurement tenant profile failure");
+      }
+
+      if (
+        input.failProcurementIdentityCountsSelect &&
+        text.includes("FROM enterprise_users users") &&
+        text.includes("completed_access_reviews")
+      ) {
+        throw new Error("simulated procurement identity counts failure");
+      }
+
+      if (
+        input.failProcurementOperationalSelect &&
+        text.includes("record_type = ANY($2::text[])") &&
+        recordTypes.includes("service_health_check")
+      ) {
+        throw new Error("simulated procurement operational read-model failure");
+      }
+
+      if (
+        input.failProcurementAuditSelect &&
+        text.includes("FROM enterprise_audit_log audit")
+      ) {
+        throw new Error("simulated procurement audit read-model failure");
+      }
+
+      if (
+        text.includes("SELECT external_key, name, settings") &&
+        text.includes("FROM enterprise_tenants")
+      ) {
+        return {
+          rows: input.procurementTenantProfileRows ?? []
+        };
+      }
+
+      if (
+        text.includes("FROM enterprise_users users") &&
+        text.includes("completed_access_reviews")
+      ) {
+        return {
+          rows: input.procurementIdentityCountRows ?? []
+        };
+      }
+
       if (text.includes("FROM enterprise_sessions")) {
         return {
           rows: input.sessionRows ?? []
@@ -521,6 +591,15 @@ function fakePostgresClient(input: {
       ) {
         return {
           rows: input.aiOperationsEvidenceRows ?? []
+        };
+      }
+
+      if (
+        text.includes("record_type = ANY($2::text[])") &&
+        recordTypes.includes("service_health_check")
+      ) {
+        return {
+          rows: input.procurementOperationalRows ?? []
         };
       }
 
@@ -632,6 +711,12 @@ function fakePostgresClient(input: {
         };
       }
 
+      if (text.includes("FROM enterprise_audit_log audit")) {
+        return {
+          rows: input.procurementAuditRows ?? []
+        };
+      }
+
       return {
         rows: text.includes("record_type = 'service_health_check'")
           ? input.rows ?? []
@@ -651,6 +736,43 @@ function fakePostgresClient(input: {
     connect,
     end,
     query
+  };
+}
+
+function operationalRow(input: {
+  externalKey: string;
+  payload?: Record<string, unknown>;
+  recordType: string;
+  status?: string;
+  title?: string;
+  updatedAt?: string;
+}): QueryResultRow {
+  return {
+    external_key: input.externalKey,
+    payload: input.payload ?? {},
+    record_type: input.recordType,
+    status: input.status ?? null,
+    title: input.title ?? null,
+    updated_at: input.updatedAt ? new Date(input.updatedAt) : new Date("2026-06-25T09:00:00.000Z")
+  };
+}
+
+function procurementTenantProfileRow(): QueryResultRow {
+  return {
+    external_key: "tenant_northview",
+    name: "Northview Learning Group",
+    settings: {
+      securityPolicy: {
+        allowedEmailDomains: ["northview.edu", "secure.edu"],
+        dataRetentionDays: 730,
+        legalHoldEnabled: false
+      },
+      sso: {
+        enforcedForStaff: true,
+        provider: "SAML",
+        status: "connected"
+      }
+    }
   };
 }
 
@@ -794,6 +916,29 @@ describe("Cloudflare API Worker", () => {
     expect(createPostgresClient).not.toHaveBeenCalled();
   });
 
+  it("rejects procurement readiness tenant reads when Hyperdrive tenant-data cache is enabled", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/procurement-readiness", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      procurementReadinessPreviewEnv({
+        DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA: "false"
+      }),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "tenant_data_hyperdrive_cache_must_be_disabled",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
   it("keeps the service-health read model disabled in production by default", async () => {
     const response = await apiWorker.fetch(
       new Request("https://api.digentra.example/api/enterprise/service-health", {
@@ -897,6 +1042,24 @@ describe("Cloudflare API Worker", () => {
 
     await expect(response.json()).resolves.toEqual({
       error: "worker_legal_privacy_read_model_route_disabled",
+      success: false
+    });
+    expect(response.status).toBe(503);
+  });
+
+  it("keeps the procurement readiness read model disabled in production by default", async () => {
+    const response = await apiWorker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/procurement-readiness", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      env,
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "worker_procurement_readiness_read_model_route_disabled",
       success: false
     });
     expect(response.status).toBe(503);
@@ -2840,6 +3003,269 @@ describe("Cloudflare API Worker", () => {
     expect(fakeClient.end).toHaveBeenCalledOnce();
   });
 
+  it("reads procurement readiness through Hyperdrive with tenant RLS context and PostgreSQL session authority", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const sessionProof = createWorkerSessionProof();
+    const legalRows = [
+      "dpa",
+      "privacy_notice",
+      "subprocessor_list",
+      "data_processing_terms",
+      "security_addendum"
+    ].map((category) =>
+      operationalRow({
+        externalKey: `legal_${category}`,
+        payload: {
+          acceptedAt: "2026-06-01T10:00:00.000Z",
+          category,
+          evidence: [`${category} accepted.`],
+          id: `legal_${category}`,
+          ownerRole: "owner",
+          status: "accepted",
+          title: category,
+          version: "2026.1"
+        },
+        recordType: "legal_document",
+        status: "accepted",
+        title: category
+      })
+    );
+    const accessibilityRows = [
+      "wcag_ui",
+      "keyboard_navigation",
+      "screen_reader",
+      "pdf_accessibility",
+      "print_accessibility"
+    ].map((category) =>
+      operationalRow({
+        externalKey: `accessibility_${category}`,
+        payload: {
+          category,
+          evidence: [`${category} evidence ready.`],
+          id: `accessibility_${category}`,
+          ownerRole: "school_admin",
+          reviewedAt: "2026-06-20T10:00:00.000Z",
+          standard: "WCAG 2.2 AA",
+          status: "ready",
+          title: category
+        },
+        recordType: "accessibility_artifact",
+        status: "ready",
+        title: category
+      })
+    );
+    const fakeClient = fakePostgresClient({
+      launchOperationsPolicyRows: [
+        {
+          settings: {
+            launchOperationsPolicy: {
+              autoEscalateOverdueHours: 24,
+              dueSoonHours: 48,
+              requireOwnerForUrgent: true
+            }
+          }
+        }
+      ],
+      launchWorkOrderOrganizationUnitRows: [],
+      launchWorkOrderRows: [],
+      procurementAuditRows: [],
+      procurementIdentityCountRows: [
+        {
+          active_sessions: 3,
+          active_students: 120,
+          active_teachers: 12,
+          completed_access_reviews: 1,
+          deprovisioned_teachers: 0,
+          revoked_sessions: 2
+        }
+      ],
+      procurementOperationalRows: [
+        operationalRow({
+          externalKey: "svc_api",
+          payload: {
+            category: "core_api",
+            checkedAt: "2026-06-25T09:00:00.000Z",
+            evidence: ["API uptime verified."],
+            id: "svc_api",
+            latencyMs: 95,
+            name: "Classroom API",
+            ownerRole: "owner",
+            status: "operational",
+            uptimePercent: 99.99
+          },
+          recordType: "service_health_check",
+          status: "operational",
+          title: "Classroom API"
+        }),
+        operationalRow({
+          externalKey: "backup_001",
+          payload: {
+            checksum: "sha256:backup",
+            completedAt: "2026-06-24T08:00:00.000Z",
+            encrypted: true,
+            evidence: ["Backup completed."],
+            id: "backup_001",
+            recordCount: 100,
+            retentionUntil: "2036-06-24T08:00:00.000Z",
+            rpoMinutes: 60,
+            scope: "tenant_state",
+            startedAt: "2026-06-24T07:55:00.000Z",
+            status: "completed",
+            storageRegion: "nyc3"
+          },
+          recordType: "continuity_backup",
+          status: "completed"
+        }),
+        operationalRow({
+          externalKey: "restore_001",
+          payload: {
+            backupRunId: "backup_001",
+            evidence: ["Restore drill passed."],
+            id: "restore_001",
+            recoveredRecords: 100,
+            rtoMinutes: 30,
+            status: "passed",
+            testedAt: "2026-06-24T09:00:00.000Z",
+            validationSummary: "Restore validation passed."
+          },
+          recordType: "restore_drill",
+          status: "passed"
+        }),
+        operationalRow({
+          externalKey: "support_001",
+          payload: {
+            category: "technical",
+            channel: "admin_portal",
+            createdAt: "2026-06-20T09:00:00.000Z",
+            description: "Resolved onboarding question.",
+            evidence: ["Support case resolved."],
+            firstRespondedAt: "2026-06-20T09:10:00.000Z",
+            firstResponseDueAt: "2026-06-20T10:00:00.000Z",
+            id: "support_001",
+            priority: "p3",
+            requesterName: "Aylin Demir",
+            requesterRole: "school_admin",
+            resolutionDueAt: "2026-06-21T09:00:00.000Z",
+            resolvedAt: "2026-06-20T11:00:00.000Z",
+            status: "resolved",
+            title: "Onboarding question"
+          },
+          recordType: "support_case",
+          status: "resolved",
+          title: "Onboarding question"
+        }),
+        operationalRow({
+          externalKey: "claim_mapping_staff",
+          payload: {
+            id: "claim_mapping_staff",
+            status: "enabled"
+          },
+          recordType: "sso_claim_mapping",
+          status: "enabled"
+        }),
+        operationalRow({
+          externalKey: "policy_ai",
+          payload: {
+            status: "enabled"
+          },
+          recordType: "compliance_policy",
+          status: "enabled"
+        }),
+        operationalRow({
+          externalKey: "report_procurement",
+          payload: {
+            completedAt: "2026-06-24T12:00:00.000Z",
+            createdAt: "2026-06-24T12:00:00.000Z",
+            reportType: "procurement_readiness",
+            status: "completed"
+          },
+          recordType: "report_export",
+          status: "completed"
+        }),
+        ...legalRows,
+        ...accessibilityRows
+      ],
+      procurementTenantProfileRows: [procurementTenantProfileRow()],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["owner"] })]
+    });
+    const createPostgresClient = vi.fn(() => fakeClient.client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/procurement-readiness", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      procurementReadinessPreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      packet: {
+        auditIntegrity: { valid: boolean };
+        evidenceItems: { id: string; status: string }[];
+        legalPrivacy: { status: string };
+        score: number;
+        serviceHealth: { status: string };
+        status: string;
+        tenantId: string;
+        tenantName: string;
+        trustEvidenceScore: number;
+      };
+      success: boolean;
+    };
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(body.success).toBe(true);
+    expect(body.packet).toMatchObject({
+      auditIntegrity: { valid: true },
+      legalPrivacy: { status: "ready" },
+      score: 100,
+      serviceHealth: { status: "operational" },
+      status: "ready",
+      tenantId: "tenant_northview",
+      tenantName: "Northview Learning Group",
+      trustEvidenceScore: 100
+    });
+    expect(body.packet.evidenceItems.map((item) => item.id)).toEqual([
+      "procurement_trust_evidence",
+      "procurement_legal_privacy",
+      "procurement_accessibility",
+      "procurement_support_sla",
+      "procurement_service_health",
+      "procurement_continuity",
+      "procurement_identity",
+      "procurement_data_controls",
+      "procurement_audit_integrity"
+    ]);
+    expect(body.packet.evidenceItems.every((item) => item.status === "ready")).toBe(true);
+    expect(createPostgresClient).toHaveBeenCalledWith(
+      "postgres://hyperdrive.internal/digentra_classroom"
+    );
+    expect(fakeClient.calls[0]).toEqual({ text: "BEGIN", values: undefined });
+    expect(fakeClient.calls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(fakeClient.calls[2]?.text).toContain("FROM enterprise_sessions");
+    expect(fakeClient.calls[3]?.text).toContain("record_type = 'role_permission'");
+    expect(fakeClient.calls[3]?.values).toEqual([expectedTenantUuid, ["owner"], "enterprise.read"]);
+    expect(fakeClient.calls[4]?.text).toContain("SELECT external_key, name, settings");
+    expect(fakeClient.calls[5]?.text).toContain("FROM enterprise_users users");
+    expect(fakeClient.calls[6]?.text).toContain("record_type = ANY($2::text[])");
+    expect(fakeClient.calls[6]?.values).toEqual([
+      expectedTenantUuid,
+      expect.arrayContaining(["service_health_check", "legal_document", "accessibility_artifact"])
+    ]);
+    expect(fakeClient.calls[7]?.text).toContain("FROM enterprise_organization_units unit");
+    expect(fakeClient.calls[8]?.text).toContain("SELECT settings");
+    expect(fakeClient.calls[9]?.text).toContain("record_type = 'launch_work_order'");
+    expect(fakeClient.calls[10]?.text).toContain("FROM enterprise_audit_log audit");
+    expect(fakeClient.calls[11]).toEqual({ text: "COMMIT", values: undefined });
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
   it("reads LMS sync queue through Hyperdrive with tenant RLS context and PostgreSQL session authority", async () => {
     const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
     const sessionProof = createWorkerSessionProof();
@@ -4325,6 +4751,50 @@ describe("Cloudflare API Worker", () => {
     });
     expect(JSON.stringify(body)).not.toContain("postgres://");
     expect(fakeClient.calls.map((call) => call.text)).toContain("ROLLBACK");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back procurement readiness transactions without leaking the Hyperdrive connection string", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failProcurementOperationalSelect: true,
+      procurementIdentityCountRows: [
+        {
+          active_sessions: 1,
+          active_students: 10,
+          active_teachers: 2,
+          completed_access_reviews: 1,
+          deprovisioned_teachers: 0,
+          revoked_sessions: 0
+        }
+      ],
+      procurementTenantProfileRows: [procurementTenantProfileRow()],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/procurement-readiness", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      procurementReadinessPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "procurement_readiness_unavailable",
+      requestId: expect.any(String),
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(fakeClient.calls.map((call) => call.text)).toContain("ROLLBACK");
+    expect(fakeClient.calls.map((call) => call.text)).not.toContain("COMMIT");
     expect(fakeClient.end).toHaveBeenCalledOnce();
   });
 

@@ -30,6 +30,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_LAUNCH_WORK_ORDER_QUEUE_READ_MODEL?: string;
   ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL?: string;
   ENABLE_WORKER_LMS_SYNC_QUEUE_READ_MODEL?: string;
+  ENABLE_WORKER_PROCUREMENT_READINESS_READ_MODEL?: string;
   ENABLE_WORKER_REVIEW_TASK_QUEUE_READ_MODEL?: string;
   ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL?: string;
   ENABLE_WORKER_SUPPORT_SLA_READ_MODEL?: string;
@@ -64,6 +65,7 @@ type ApiWorkerConfig = {
   launchWorkOrderQueueReadModelEnabled: boolean;
   legalPrivacyReadModelEnabled: boolean;
   lmsSyncQueueReadModelEnabled: boolean;
+  procurementReadinessReadModelEnabled: boolean;
   reviewTaskQueueReadModelEnabled: boolean;
   requireHyperdrive: boolean;
   securityPolicyId: string;
@@ -219,6 +221,91 @@ type EnterpriseAiProviderSlaStatus =
   | "degraded"
   | "breached"
   | "insufficient_data";
+type EnterpriseProcurementReadinessStatus = "ready" | "needs_attention" | "blocked";
+type EnterpriseTrustControlStatus = "met" | "needs_attention" | "blocked";
+type EnterpriseTenantSsoStatus = "not_configured" | "configured" | "connected";
+type DataSubjectRequestStatus = "open" | "in_review" | "fulfilled" | "rejected";
+type PolicyViolationStatus = "open" | "acknowledged" | "resolved";
+type PolicySeverity = "info" | "warning" | "critical";
+type ReportExportStatus = "queued" | "completed" | "failed";
+type RetentionRunStatus = "scheduled" | "running" | "completed" | "failed";
+
+type EnterpriseTenantProcurementProfile = {
+  allowedEmailDomains: string[];
+  dataRetentionDays: number;
+  legalHoldEnabled: boolean;
+  name: string;
+  ssoEnforcedForStaff: boolean;
+  ssoProvider: string;
+  ssoStatus: EnterpriseTenantSsoStatus;
+};
+
+type ProcurementOperationalCounts = {
+  activeSessions: number;
+  activeTeachers: number;
+  activeStudents: number;
+  completedAccessReviews: number;
+  completedPolicyWorkOrders: number;
+  dataExports: number;
+  deprovisionedTeachers: number;
+  directoryEventsDeadLetter: number;
+  directoryEventsQueued: number;
+  directoryEventsRetrying: number;
+  enabledClaimMappings: number;
+  latestDirectorySyncAt?: string;
+  latestDirectorySyncStatus?: string;
+  latestReportExportAt?: string;
+  latestRetentionRunAt?: string;
+  latestRetentionRunStatus?: RetentionRunStatus;
+  openDataSubjectRequests: number;
+  openImportIssues: number;
+  openPolicyViolations: number;
+  criticalOpenPolicyViolations: number;
+  policyWorkOrdersActive: number;
+  reportExports: number;
+  retentionRuns: number;
+  revokedSessions: number;
+  rosterSyncRuns: number;
+  totalAiSafetyEvaluations: number;
+  totalCompliancePolicies: number;
+};
+
+type ProcurementEvidenceItem = {
+  action?: string;
+  evidence: string[];
+  id: string;
+  label: string;
+  ownerRole: EnterpriseRole;
+  status: EnterpriseProcurementReadinessStatus;
+};
+
+type AuditIntegrityReport = {
+  checkedAt: string;
+  firstInvalidEntryId?: string;
+  firstInvalidReason?: string;
+  latestHash?: string;
+  sealedEntries: number;
+  totalEntries: number;
+  valid: boolean;
+};
+
+type AuditLogRow = QueryResultRow & {
+  action: string | null;
+  actor_name: string | null;
+  actor_roles: unknown;
+  actor_external_key: string | null;
+  created_at: Date | string | null;
+  entity_id: string | null;
+  entity_type: string | null;
+  external_key: string | null;
+  hash: string | null;
+  ip_address: string | null;
+  metadata: unknown;
+  previous_hash: string | null;
+  request_id: string | null;
+  tenant_external_key: string | null;
+  user_agent: string | null;
+};
 
 type AnalyticsResourceMixItem = {
   count: number;
@@ -1191,6 +1278,30 @@ const enterpriseAiProviderSlaStatuses = new Set<EnterpriseAiProviderSlaStatus>([
   "breached",
   "insufficient_data"
 ]);
+const enterpriseTenantSsoStatuses = new Set<EnterpriseTenantSsoStatus>([
+  "not_configured",
+  "configured",
+  "connected"
+]);
+const dataSubjectRequestStatuses = new Set<DataSubjectRequestStatus>([
+  "open",
+  "in_review",
+  "fulfilled",
+  "rejected"
+]);
+const policyViolationStatuses = new Set<PolicyViolationStatus>([
+  "open",
+  "acknowledged",
+  "resolved"
+]);
+const policySeverities = new Set<PolicySeverity>(["info", "warning", "critical"]);
+const reportExportStatuses = new Set<ReportExportStatus>(["queued", "completed", "failed"]);
+const retentionRunStatuses = new Set<RetentionRunStatus>([
+  "scheduled",
+  "running",
+  "completed",
+  "failed"
+]);
 const aiOperationsEvidenceCategories = [
   "ai_evaluation_regression",
   "ai_provider_failover",
@@ -1227,6 +1338,30 @@ const aiOperationsEvidenceExportProfiles = new Set<AiOperationsEvidenceExportPro
   "procurement"
 ]);
 const continuityRecordTypes = ["continuity_backup", "restore_drill"] as const;
+const procurementOperationalRecordTypes = [
+  "accessibility_artifact",
+  "compliance_policy",
+  "continuity_backup",
+  "data_export",
+  "data_retention_run",
+  "data_subject_request",
+  "enterprise_incident",
+  "idp_directory_event",
+  "idp_directory_sync_job",
+  "idp_directory_sync_run",
+  "launch_readiness",
+  "launch_work_order",
+  "legal_document",
+  "policy_violation",
+  "report_export",
+  "restore_drill",
+  "role_permission",
+  "roster_import_issue",
+  "roster_sync_run",
+  "service_health_check",
+  "sso_claim_mapping",
+  "support_case"
+] as const;
 const serviceHealthReadModelSql = `
 SELECT external_key, status, title, payload, updated_at
 FROM enterprise_operational_records
@@ -1303,6 +1438,64 @@ SELECT settings
 FROM enterprise_tenants
 WHERE id = $1
 LIMIT 1
+`;
+const procurementTenantProfileSql = `
+SELECT external_key, name, settings
+FROM enterprise_tenants
+WHERE id = $1
+  AND deleted_at IS NULL
+LIMIT 1
+`;
+const procurementOperationalReadModelSql = `
+SELECT external_key, record_type, status, title, payload, updated_at
+FROM enterprise_operational_records
+WHERE tenant_id = $1
+  AND record_type = ANY($2::text[])
+  AND deleted_at IS NULL
+ORDER BY record_type ASC, order_index ASC, updated_at DESC, external_key ASC
+`;
+const procurementIdentityCountsSql = `
+SELECT
+  COUNT(DISTINCT users.id) FILTER (
+    WHERE users.user_type = 'staff'
+      AND users.status = 'active'
+      AND roles.role = 'teacher'
+  )::int AS active_teachers,
+  COUNT(DISTINCT users.id) FILTER (
+    WHERE users.user_type = 'student'
+      AND users.status = 'active'
+  )::int AS active_students,
+  COUNT(DISTINCT users.id) FILTER (
+    WHERE users.user_type = 'staff'
+      AND users.status = 'deprovisioned'
+  )::int AS deprovisioned_teachers,
+  (
+    SELECT COUNT(*)::int
+    FROM enterprise_sessions sessions
+    WHERE sessions.tenant_id = $1
+      AND sessions.status = 'active'
+      AND sessions.revoked_at IS NULL
+      AND sessions.expires_at > now()
+  ) AS active_sessions,
+  (
+    SELECT COUNT(*)::int
+    FROM enterprise_sessions sessions
+    WHERE sessions.tenant_id = $1
+      AND sessions.status = 'revoked'
+  ) AS revoked_sessions,
+  (
+    SELECT COUNT(*)::int
+    FROM enterprise_access_reviews reviews
+    WHERE reviews.tenant_id = $1
+      AND reviews.status = 'completed'
+      AND reviews.deleted_at IS NULL
+  ) AS completed_access_reviews
+FROM enterprise_users users
+LEFT JOIN enterprise_user_roles roles
+  ON roles.user_id = users.id
+  AND roles.tenant_id = users.tenant_id
+WHERE users.tenant_id = $1
+  AND users.deleted_at IS NULL
 `;
 const incidentQueueReadModelSql = `
 SELECT external_key, status, title, payload, updated_at
@@ -1448,6 +1641,30 @@ SELECT EXISTS (
     AND permissions.payload->'permissions' ? $3
 ) AS allowed
 `;
+const procurementAuditLogReadModelSql = `
+SELECT audit.external_key, tenants.external_key AS tenant_external_key,
+  users.external_key AS actor_external_key, users.name AS actor_name,
+  COALESCE(array_agg(roles.role ORDER BY roles.role) FILTER (WHERE roles.role IS NOT NULL), '{}') AS actor_roles,
+  audit.request_id, audit.action, audit.entity_type, audit.entity_id,
+  audit.ip_address::text AS ip_address, audit.user_agent, audit.metadata,
+  audit.previous_hash, audit.hash, audit.created_at
+FROM enterprise_audit_log audit
+JOIN enterprise_tenants tenants
+  ON tenants.id = audit.tenant_id
+  AND tenants.deleted_at IS NULL
+LEFT JOIN enterprise_users users
+  ON users.id = audit.actor_user_id
+  AND users.tenant_id = audit.tenant_id
+  AND users.deleted_at IS NULL
+LEFT JOIN enterprise_user_roles roles
+  ON roles.user_id = users.id
+  AND roles.tenant_id = audit.tenant_id
+WHERE audit.tenant_id = $1
+GROUP BY audit.id, tenants.external_key, users.external_key, users.name
+ORDER BY (audit.metadata->>'legacyOrder')::integer ASC NULLS LAST,
+  audit.created_at DESC,
+  audit.id DESC
+`;
 const forbiddenRuntimeBindings = [
   "DATABASE_URL",
   "DATABASE_MIGRATION_URL",
@@ -1571,6 +1788,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
     ),
     legalPrivacyReadModelEnabled: boolEnabled(env.ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL, false),
     lmsSyncQueueReadModelEnabled: boolEnabled(env.ENABLE_WORKER_LMS_SYNC_QUEUE_READ_MODEL, false),
+    procurementReadinessReadModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_PROCUREMENT_READINESS_READ_MODEL,
+      false
+    ),
     reviewTaskQueueReadModelEnabled: boolEnabled(
       env.ENABLE_WORKER_REVIEW_TASK_QUEUE_READ_MODEL,
       false
@@ -2812,6 +3033,640 @@ function buildLegalPrivacySummary(
     ].slice(0, 6),
     status,
     tenantId: tenantExternalKey
+  };
+}
+
+function procurementEvidenceStatus(
+  blocked: boolean,
+  needsAttention: boolean
+): EnterpriseProcurementReadinessStatus {
+  if (blocked) {
+    return "blocked";
+  }
+
+  return needsAttention ? "needs_attention" : "ready";
+}
+
+function procurementStatusFromItems(
+  items: ProcurementEvidenceItem[]
+): EnterpriseProcurementReadinessStatus {
+  if (items.some((item) => item.status === "blocked")) {
+    return "blocked";
+  }
+
+  return items.some((item) => item.status === "needs_attention")
+    ? "needs_attention"
+    : "ready";
+}
+
+function procurementTrustStatusFromControls(
+  controls: EnterpriseTrustControlStatus[]
+): EnterpriseProcurementReadinessStatus {
+  if (controls.includes("blocked")) {
+    return "blocked";
+  }
+
+  return controls.includes("needs_attention") ? "needs_attention" : "ready";
+}
+
+function tenantSsoStatus(value: unknown): EnterpriseTenantSsoStatus {
+  const candidate = nonEmptyString(value);
+
+  return candidate && enterpriseTenantSsoStatuses.has(candidate as EnterpriseTenantSsoStatus)
+    ? (candidate as EnterpriseTenantSsoStatus)
+    : "not_configured";
+}
+
+function procurementTenantProfileFromRow(
+  row: QueryResultRow | undefined,
+  tenantExternalKey: string
+): EnterpriseTenantProcurementProfile {
+  if (!row) {
+    throw new Error("procurement_tenant_profile_missing");
+  }
+
+  const settings = isRecord(row.settings) ? row.settings : {};
+  const sso = isRecord(settings.sso) ? settings.sso : settings;
+  const securityPolicy = isRecord(settings.securityPolicy) ? settings.securityPolicy : settings;
+
+  return {
+    allowedEmailDomains: stringArray(securityPolicy.allowedEmailDomains),
+    dataRetentionDays: nonNegativeInteger(securityPolicy.dataRetentionDays, 0),
+    legalHoldEnabled: booleanValue(securityPolicy.legalHoldEnabled, false),
+    name: nonEmptyString(row.name) ?? tenantExternalKey,
+    ssoEnforcedForStaff: booleanValue(sso.enforcedForStaff, false),
+    ssoProvider: nonEmptyString(sso.provider) ?? "unconfigured",
+    ssoStatus: tenantSsoStatus(sso.status)
+  };
+}
+
+function rowStatus<T extends string>(
+  value: unknown,
+  fallback: unknown,
+  allowed: Set<T>,
+  defaultValue: T
+): T {
+  const candidate = nonEmptyString(value) ?? nonEmptyString(fallback);
+
+  return candidate && allowed.has(candidate as T) ? (candidate as T) : defaultValue;
+}
+
+function procurementOperationalCountsFromRows(
+  rows: ContinuityRow[],
+  identityRow: QueryResultRow | undefined
+): ProcurementOperationalCounts {
+  const counts: ProcurementOperationalCounts = {
+    activeSessions: nonNegativeInteger(identityRow?.active_sessions, 0),
+    activeStudents: nonNegativeInteger(identityRow?.active_students, 0),
+    activeTeachers: nonNegativeInteger(identityRow?.active_teachers, 0),
+    completedAccessReviews: nonNegativeInteger(identityRow?.completed_access_reviews, 0),
+    completedPolicyWorkOrders: 0,
+    criticalOpenPolicyViolations: 0,
+    dataExports: 0,
+    deprovisionedTeachers: nonNegativeInteger(identityRow?.deprovisioned_teachers, 0),
+    directoryEventsDeadLetter: 0,
+    directoryEventsQueued: 0,
+    directoryEventsRetrying: 0,
+    enabledClaimMappings: 0,
+    openDataSubjectRequests: 0,
+    openImportIssues: 0,
+    openPolicyViolations: 0,
+    policyWorkOrdersActive: 0,
+    reportExports: 0,
+    retentionRuns: 0,
+    revokedSessions: nonNegativeInteger(identityRow?.revoked_sessions, 0),
+    rosterSyncRuns: 0,
+    totalAiSafetyEvaluations: 0,
+    totalCompliancePolicies: 0
+  };
+
+  for (const row of rows) {
+    const payload = isRecord(row.payload) ? row.payload : {};
+
+    switch (row.record_type) {
+      case "compliance_policy": {
+        counts.totalCompliancePolicies += rowStatus(
+          payload.status,
+          row.status,
+          new Set(["enabled", "disabled"]),
+          "enabled"
+        ) === "enabled"
+          ? 1
+          : 0;
+        break;
+      }
+      case "data_export": {
+        counts.dataExports += 1;
+        break;
+      }
+      case "data_retention_run": {
+        const status = rowStatus(
+          payload.status,
+          row.status,
+          retentionRunStatuses,
+          "scheduled"
+        );
+        counts.retentionRuns += 1;
+        counts.latestRetentionRunStatus = counts.latestRetentionRunStatus ?? status;
+        counts.latestRetentionRunAt =
+          counts.latestRetentionRunAt ??
+          isoTimestamp(payload.completedAt) ??
+          isoTimestamp(payload.createdAt) ??
+          isoTimestamp(row.updated_at);
+        break;
+      }
+      case "data_subject_request": {
+        const status = rowStatus(
+          payload.status,
+          row.status,
+          dataSubjectRequestStatuses,
+          "open"
+        );
+        if (status === "open" || status === "in_review") {
+          counts.openDataSubjectRequests += 1;
+        }
+        break;
+      }
+      case "idp_directory_event": {
+        const status = nonEmptyString(payload.status) ?? nonEmptyString(row.status) ?? "queued";
+        if (status === "dead_letter") {
+          counts.directoryEventsDeadLetter += 1;
+        } else if (status === "retrying") {
+          counts.directoryEventsRetrying += 1;
+        } else if (status === "queued" || status === "processing") {
+          counts.directoryEventsQueued += 1;
+        }
+        break;
+      }
+      case "idp_directory_sync_run": {
+        counts.latestDirectorySyncStatus =
+          counts.latestDirectorySyncStatus ??
+          nonEmptyString(payload.status) ??
+          nonEmptyString(row.status);
+        counts.latestDirectorySyncAt =
+          counts.latestDirectorySyncAt ??
+          isoTimestamp(payload.createdAt) ??
+          isoTimestamp(row.updated_at);
+        break;
+      }
+      case "launch_work_order": {
+        const category = nonEmptyString(payload.category);
+        const status = rowStatus(
+          payload.status,
+          row.status,
+          launchWorkOrderStatuses,
+          "open"
+        );
+        if (category === "policy_remediation") {
+          if (status === "completed") {
+            counts.completedPolicyWorkOrders += 1;
+          } else {
+            counts.policyWorkOrdersActive += 1;
+          }
+        }
+        break;
+      }
+      case "policy_violation": {
+        const status = rowStatus(
+          payload.status,
+          row.status,
+          policyViolationStatuses,
+          "open"
+        );
+        const severity = rowStatus(payload.severity, undefined, policySeverities, "warning");
+        if (status !== "resolved") {
+          counts.openPolicyViolations += 1;
+          if (severity === "critical") {
+            counts.criticalOpenPolicyViolations += 1;
+          }
+        }
+        break;
+      }
+      case "report_export": {
+        const status = rowStatus(payload.status, row.status, reportExportStatuses, "queued");
+        counts.reportExports += 1;
+        counts.latestReportExportAt =
+          counts.latestReportExportAt ??
+          (status === "completed"
+            ? isoTimestamp(payload.completedAt) ?? isoTimestamp(payload.createdAt)
+            : isoTimestamp(payload.createdAt)) ??
+          isoTimestamp(row.updated_at);
+        break;
+      }
+      case "roster_import_issue": {
+        const status = nonEmptyString(payload.status) ?? nonEmptyString(row.status) ?? "open";
+        if (status !== "resolved") {
+          counts.openImportIssues += 1;
+        }
+        break;
+      }
+      case "roster_sync_run": {
+        counts.rosterSyncRuns += 1;
+        break;
+      }
+      case "sso_claim_mapping": {
+        const status = nonEmptyString(payload.status) ?? nonEmptyString(row.status) ?? "disabled";
+        if (status === "enabled") {
+          counts.enabledClaimMappings += 1;
+        }
+        break;
+      }
+    }
+  }
+
+  return {
+    ...counts,
+    totalAiSafetyEvaluations: 0,
+    activeStudents: Math.max(0, counts.activeStudents),
+    activeTeachers: Math.max(0, counts.activeTeachers),
+    completedAccessReviews: Math.max(0, counts.completedAccessReviews),
+    deprovisionedTeachers: Math.max(0, counts.deprovisionedTeachers),
+    revokedSessions: Math.max(0, counts.revokedSessions)
+  };
+}
+
+function sortAuditMetadata(metadata: unknown): Record<string, string | number | boolean | null> | undefined {
+  if (!isRecord(metadata)) {
+    return undefined;
+  }
+
+  const entries = Object.entries(metadata)
+    .filter((entry): entry is [string, string | number | boolean | null] => {
+      const value = entry[1];
+
+      return value === null || ["string", "number", "boolean"].includes(typeof value);
+    })
+    .sort(([left], [right]) => left.localeCompare(right));
+
+  return entries.length ? Object.fromEntries(entries) : undefined;
+}
+
+function auditEntryFromRow(row: AuditLogRow, tenantExternalKey: string) {
+  return {
+    action: nonEmptyString(row.action) ?? "enterprise.read",
+    actorId: nonEmptyString(row.actor_external_key) ?? "system",
+    actorName: nonEmptyString(row.actor_name) ?? "System",
+    actorRoles: stringArray(row.actor_roles).filter((role) =>
+      enterpriseRoles.has(role as EnterpriseRole)
+    ),
+    createdAt: isoTimestamp(row.created_at) ?? new Date(0).toISOString(),
+    entityId: nonEmptyString(row.entity_id),
+    entityType: nonEmptyString(row.entity_type) ?? "enterprise",
+    hash: nonEmptyString(row.hash),
+    id: nonEmptyString(row.external_key) ?? "unknown_audit_entry",
+    ipAddress: nonEmptyString(row.ip_address),
+    metadata: sortAuditMetadata(row.metadata),
+    previousHash: nonEmptyString(row.previous_hash),
+    requestId: nonEmptyString(row.request_id),
+    tenantId: nonEmptyString(row.tenant_external_key) ?? tenantExternalKey,
+    userAgent: nonEmptyString(row.user_agent)
+  };
+}
+
+function auditHashPayload(entry: ReturnType<typeof auditEntryFromRow>, previousHash: string) {
+  return {
+    id: entry.id,
+    tenantId: entry.tenantId,
+    requestId: entry.requestId,
+    actorId: entry.actorId,
+    actorName: entry.actorName,
+    actorRoles: entry.actorRoles,
+    action: entry.action,
+    entityType: entry.entityType,
+    entityId: entry.entityId,
+    createdAt: entry.createdAt,
+    ipAddress: entry.ipAddress,
+    userAgent: entry.userAgent,
+    metadata: entry.metadata,
+    previousHash
+  };
+}
+
+async function auditEntryHash(
+  entry: ReturnType<typeof auditEntryFromRow>,
+  previousHash: string
+): Promise<string> {
+  return sha256Hex(JSON.stringify(auditHashPayload(entry, previousHash)));
+}
+
+async function buildAuditIntegrityReportFromRows(
+  rows: QueryResultRow[],
+  tenantExternalKey: string
+): Promise<AuditIntegrityReport> {
+  const auditLog = rows.map((row) => auditEntryFromRow(row as AuditLogRow, tenantExternalKey));
+  let previousHash = "GENESIS";
+  let sealedEntries = 0;
+
+  for (const entry of [...auditLog].reverse()) {
+    if (!entry.previousHash || !entry.hash) {
+      return {
+        checkedAt: new Date().toISOString(),
+        firstInvalidEntryId: entry.id,
+        firstInvalidReason: "Audit entry is missing hash seal.",
+        latestHash: previousHash === "GENESIS" ? undefined : previousHash,
+        sealedEntries,
+        totalEntries: auditLog.length,
+        valid: false
+      };
+    }
+
+    if (entry.previousHash !== previousHash) {
+      return {
+        checkedAt: new Date().toISOString(),
+        firstInvalidEntryId: entry.id,
+        firstInvalidReason: "Audit entry previous hash does not match the chain.",
+        latestHash: previousHash === "GENESIS" ? undefined : previousHash,
+        sealedEntries,
+        totalEntries: auditLog.length,
+        valid: false
+      };
+    }
+
+    const expectedHash = await auditEntryHash(entry, previousHash);
+
+    if (entry.hash !== expectedHash) {
+      return {
+        checkedAt: new Date().toISOString(),
+        firstInvalidEntryId: entry.id,
+        firstInvalidReason: "Audit entry hash does not match its payload.",
+        latestHash: previousHash === "GENESIS" ? undefined : previousHash,
+        sealedEntries,
+        totalEntries: auditLog.length,
+        valid: false
+      };
+    }
+
+    sealedEntries += 1;
+    previousHash = entry.hash;
+  }
+
+  return {
+    checkedAt: new Date().toISOString(),
+    latestHash: previousHash === "GENESIS" ? undefined : previousHash,
+    sealedEntries,
+    totalEntries: auditLog.length,
+    valid: true
+  };
+}
+
+function storageServiceEvidence(
+  summary: ReturnType<typeof buildServiceHealthSummary>,
+  limit = 2
+): string[] {
+  const check = summary.checks.find((item) => item.id === "svc_storage");
+
+  return check?.evidence.slice(0, limit).map((item) => `Storage ledger: ${item}`) ?? [];
+}
+
+function storageServiceAction(summary: ReturnType<typeof buildServiceHealthSummary>): string | undefined {
+  const check = summary.checks.find((item) => item.id === "svc_storage");
+
+  if (!check || check.status === "operational") {
+    return undefined;
+  }
+
+  return check.action ?? `Review ${check.name} health evidence.`;
+}
+
+function buildProcurementReadinessPacket(input: {
+  accessibility: ReturnType<typeof buildAccessibilitySummary>;
+  auditIntegrity: AuditIntegrityReport;
+  continuity: ReturnType<typeof buildContinuitySummary>;
+  counts: ProcurementOperationalCounts;
+  incidentQueue: EnterpriseIncidentQueueSummary;
+  launchWorkOrders: LaunchWorkOrderQueueSummary;
+  legalPrivacy: ReturnType<typeof buildLegalPrivacySummary>;
+  serviceHealth: ReturnType<typeof buildServiceHealthSummary>;
+  supportSla: ReturnType<typeof buildSupportSlaSummary>;
+  tenantExternalKey: string;
+  tenantProfile: EnterpriseTenantProcurementProfile;
+}) {
+  const ssoReady =
+    input.tenantProfile.ssoStatus === "connected" &&
+    input.tenantProfile.ssoEnforcedForStaff;
+  const dataReady =
+    input.tenantProfile.dataRetentionDays > 0 &&
+    input.tenantProfile.allowedEmailDomains.length > 0;
+  const storageEvidence = storageServiceEvidence(input.serviceHealth);
+  const storageAction = storageServiceAction(input.serviceHealth);
+  const trustControls: EnterpriseTrustControlStatus[] = [
+    input.auditIntegrity.valid ? "met" : "blocked",
+    ssoReady && input.counts.enabledClaimMappings > 0
+      ? "met"
+      : input.tenantProfile.ssoStatus === "connected"
+        ? "needs_attention"
+        : "blocked",
+    input.counts.directoryEventsDeadLetter > 0 ? "blocked" : "met",
+    input.counts.openImportIssues > 0 ? "needs_attention" : "met",
+    input.counts.completedAccessReviews > 0 ? "met" : "needs_attention",
+    dataReady && input.counts.openDataSubjectRequests === 0 ? "met" : "needs_attention",
+    input.legalPrivacy.status === "blocked"
+      ? "blocked"
+      : input.legalPrivacy.status === "needs_attention"
+        ? "needs_attention"
+        : "met",
+    input.counts.criticalOpenPolicyViolations > 0
+      ? "blocked"
+      : input.counts.openPolicyViolations > 0
+        ? "needs_attention"
+        : "met",
+    input.incidentQueue.sev1 > 0 || input.incidentQueue.breached > 0
+      ? "blocked"
+      : input.incidentQueue.active > 0 || input.incidentQueue.postmortemRequired > 0
+        ? "needs_attention"
+        : "met",
+    input.serviceHealth.down > 0
+      ? "blocked"
+      : input.serviceHealth.degraded > 0
+        ? "needs_attention"
+        : "met",
+    input.continuity.status === "blocked"
+      ? "blocked"
+      : input.continuity.status === "needs_attention"
+        ? "needs_attention"
+        : "met",
+    input.supportSla.status === "blocked"
+      ? "blocked"
+      : input.supportSla.status === "needs_attention"
+        ? "needs_attention"
+        : "met",
+    input.accessibility.status === "blocked"
+      ? "blocked"
+      : input.accessibility.status === "needs_attention"
+        ? "needs_attention"
+        : "met",
+    input.launchWorkOrders.blocked > 0 || input.launchWorkOrders.breached > 0
+      ? "blocked"
+      : input.launchWorkOrders.open > 0 || input.launchWorkOrders.dueSoon > 0
+        ? "needs_attention"
+        : "met"
+  ];
+  const blockedControls = trustControls.filter((status) => status === "blocked").length;
+  const attentionControls = trustControls.filter((status) => status === "needs_attention").length;
+  const trustEvidenceScore = Math.max(
+    0,
+    Math.min(
+      100,
+      100 -
+        blockedControls * 14 -
+        attentionControls * 6 -
+        Math.min(input.counts.openPolicyViolations * 2, 10) -
+        Math.min(input.counts.openImportIssues * 2, 8) -
+        input.serviceHealth.down * 10 -
+        input.serviceHealth.degraded * 4 -
+        (input.continuity.status === "blocked" ? 10 : input.continuity.status === "needs_attention" ? 4 : 0) -
+        (input.legalPrivacy.status === "blocked" ? 10 : input.legalPrivacy.status === "needs_attention" ? 4 : 0) -
+        (input.supportSla.status === "blocked" ? 8 : input.supportSla.status === "needs_attention" ? 3 : 0) -
+        (input.accessibility.status === "blocked" ? 8 : input.accessibility.status === "needs_attention" ? 3 : 0)
+    )
+  );
+  const trustStatus = procurementTrustStatusFromControls(trustControls);
+  const trustAction =
+    trustStatus === "ready"
+      ? undefined
+      : !input.auditIntegrity.valid
+        ? input.auditIntegrity.firstInvalidReason ?? "Review audit integrity."
+        : !ssoReady || input.counts.enabledClaimMappings === 0
+          ? "Connect SSO and enable claim mappings before district rollout."
+          : input.counts.criticalOpenPolicyViolations > 0
+            ? "Resolve critical policy violations or attach remediation work orders."
+            : "Resolve blocked trust evidence before procurement sign-off.";
+  const evidenceItems: ProcurementEvidenceItem[] = [
+    {
+      action: trustAction,
+      evidence: [
+        `${trustEvidenceScore} trust score`,
+        `${trustControls.length - blockedControls - attentionControls}/${trustControls.length} control(s) met`
+      ],
+      id: "procurement_trust_evidence",
+      label: "Trust evidence bundle",
+      ownerRole: "owner",
+      status: trustStatus
+    },
+    {
+      action: input.legalPrivacy.recommendedActions[0],
+      evidence: [
+        `${input.legalPrivacy.accepted}/${input.legalPrivacy.documentsTotal} legal document(s) accepted`,
+        `${input.legalPrivacy.pending} pending, ${input.legalPrivacy.expired} expired`
+      ],
+      id: "procurement_legal_privacy",
+      label: "Legal and privacy documents",
+      ownerRole: "owner",
+      status: input.legalPrivacy.status
+    },
+    {
+      action: input.accessibility.recommendedActions[0],
+      evidence: [
+        `${input.accessibility.ready}/${input.accessibility.artifactsTotal} accessibility artifact(s) ready`,
+        `${input.accessibility.blocked} blocker(s), ${input.accessibility.needsReview} review item(s)`
+      ],
+      id: "procurement_accessibility",
+      label: "Accessibility and inclusion evidence",
+      ownerRole: "school_admin",
+      status: input.accessibility.status
+    },
+    {
+      action: input.supportSla.recommendedActions[0],
+      evidence: [
+        `${input.supportSla.active} active support case(s)`,
+        `${input.supportSla.breached} breached, ${input.supportSla.dueSoon} due soon`
+      ],
+      id: "procurement_support_sla",
+      label: "Support SLA evidence",
+      ownerRole: "school_admin",
+      status: input.supportSla.status
+    },
+    {
+      action: storageAction ?? input.serviceHealth.recommendedActions[0],
+      evidence: [
+        `${input.serviceHealth.operational}/${input.serviceHealth.servicesTotal} service(s) operational`,
+        `${input.serviceHealth.degraded} degraded, ${input.serviceHealth.down} down`,
+        `${input.serviceHealth.averageUptimePercent}% average uptime`,
+        ...storageEvidence
+      ],
+      id: "procurement_service_health",
+      label: "Platform service health",
+      ownerRole: "owner",
+      status: procurementEvidenceStatus(input.serviceHealth.down > 0, input.serviceHealth.degraded > 0)
+    },
+    {
+      action: input.continuity.recommendedActions[0],
+      evidence: [
+        `${input.continuity.completedBackups}/${input.continuity.backupRuns} backup run(s) completed`,
+        `Latest restore drill ${input.continuity.latestRestoreDrillStatus ?? "missing"}`
+      ],
+      id: "procurement_continuity",
+      label: "Backup and restore continuity",
+      ownerRole: "owner",
+      status: input.continuity.status
+    },
+    {
+      action: ssoReady ? undefined : "Connect and enforce staff SSO before procurement sign-off.",
+      evidence: [
+        `${input.tenantProfile.ssoProvider} ${input.tenantProfile.ssoStatus}`,
+        input.tenantProfile.ssoEnforcedForStaff ? "Staff SSO enforced" : "Staff SSO not enforced"
+      ],
+      id: "procurement_identity",
+      label: "Staff identity controls",
+      ownerRole: "owner",
+      status: procurementEvidenceStatus(!ssoReady, false)
+    },
+    {
+      action: dataReady ? undefined : "Set explicit retention and allowed-domain controls.",
+      evidence: [
+        `${input.tenantProfile.dataRetentionDays} day retention policy`,
+        `${input.tenantProfile.allowedEmailDomains.length} allowed email domain(s)`
+      ],
+      id: "procurement_data_controls",
+      label: "Data retention and domain controls",
+      ownerRole: "school_admin",
+      status: procurementEvidenceStatus(!dataReady, false)
+    },
+    {
+      action: input.auditIntegrity.valid
+        ? undefined
+        : input.auditIntegrity.firstInvalidReason ?? "Review audit integrity.",
+      evidence: [
+        `${input.auditIntegrity.sealedEntries}/${input.auditIntegrity.totalEntries} audit event(s) sealed`,
+        input.auditIntegrity.latestHash
+          ? `latest hash ${input.auditIntegrity.latestHash.slice(0, 16)}`
+          : "no audit hash"
+      ],
+      id: "procurement_audit_integrity",
+      label: "Audit integrity",
+      ownerRole: "owner",
+      status: procurementEvidenceStatus(!input.auditIntegrity.valid, false)
+    }
+  ];
+  const status = procurementStatusFromItems(evidenceItems);
+  const blocked = evidenceItems.filter((item) => item.status === "blocked").length;
+  const needsAttention = evidenceItems.filter((item) => item.status === "needs_attention").length;
+  const score = Math.max(0, Math.min(100, trustEvidenceScore - blocked * 8 - needsAttention * 3));
+  const requiredActions = evidenceItems
+    .map((item) => item.action)
+    .filter((action): action is string => Boolean(action))
+    .slice(0, 8);
+
+  return {
+    accessibility: input.accessibility,
+    auditIntegrity: input.auditIntegrity,
+    buyerSummary: [
+      `${input.tenantProfile.name} procurement posture is ${status.replace(/_/g, " ")} with a score of ${score}.`,
+      `${evidenceItems.length - blocked - needsAttention}/${evidenceItems.length} procurement evidence item(s) are ready.`,
+      `${input.legalPrivacy.accepted}/${input.legalPrivacy.documentsTotal} legal/privacy document(s), ${input.accessibility.ready}/${input.accessibility.artifactsTotal} accessibility artifact(s), and ${input.supportSla.breached} breached support SLA(s).`
+    ],
+    continuity: input.continuity,
+    evidenceItems,
+    generatedAt: new Date().toISOString(),
+    legalPrivacy: input.legalPrivacy,
+    requiredActions,
+    score,
+    serviceHealth: input.serviceHealth,
+    status,
+    supportSla: input.supportSla,
+    tenantId: input.tenantExternalKey,
+    tenantName: input.tenantProfile.name,
+    trustEvidenceScore
   };
 }
 
@@ -5403,6 +6258,167 @@ async function readLegalPrivacySummaryFromPostgres(input: {
   }
 }
 
+async function readProcurementReadinessFromPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  request: Request;
+  tenantExternalKey: string;
+}) {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "enterprise.read",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const tenantResult = await client.query(procurementTenantProfileSql, [tenantUuid]);
+    const identityCountsResult = await client.query(procurementIdentityCountsSql, [tenantUuid]);
+    const operationalResult = await client.query(procurementOperationalReadModelSql, [
+      tenantUuid,
+      [...procurementOperationalRecordTypes]
+    ]);
+    const organizationUnitsResult = await client.query(launchWorkOrderOrganizationUnitsSql, [
+      tenantUuid
+    ]);
+    const launchPolicyResult = await client.query(launchOperationsPolicyReadModelSql, [tenantUuid]);
+    const launchWorkOrderResult = await client.query(launchWorkOrderQueueReadModelSql, [tenantUuid]);
+    const auditResult = await client.query(procurementAuditLogReadModelSql, [tenantUuid]);
+    const operationalRows = operationalResult.rows.map(continuityRowFromQueryRow);
+    const tenantProfile = procurementTenantProfileFromRow(
+      tenantResult.rows[0],
+      input.tenantExternalKey
+    );
+    const serviceHealth = buildServiceHealthSummary(
+      operationalRows
+        .filter((row) => row.record_type === "service_health_check")
+        .map((row) => checkFromServiceHealthRow(row, input.tenantExternalKey)),
+      input.tenantExternalKey
+    );
+    const continuity = buildContinuitySummary({
+      backups: operationalRows
+        .filter((row) => row.record_type === "continuity_backup")
+        .map((row) => continuityBackupFromRow(row, input.tenantExternalKey)),
+      restoreDrills: operationalRows
+        .filter((row) => row.record_type === "restore_drill")
+        .map((row) => restoreDrillFromRow(row, input.tenantExternalKey)),
+      tenantExternalKey: input.tenantExternalKey
+    });
+    const supportSla = buildSupportSlaSummary(
+      operationalRows
+        .filter((row) => row.record_type === "support_case")
+        .map((row) => supportCaseFromRow(row, input.tenantExternalKey)),
+      input.tenantExternalKey
+    );
+    const accessibility = buildAccessibilitySummary(
+      operationalRows
+        .filter((row) => row.record_type === "accessibility_artifact")
+        .map((row) => accessibilityArtifactFromRow(row, input.tenantExternalKey)),
+      input.tenantExternalKey
+    );
+    const legalPrivacy = buildLegalPrivacySummary(
+      operationalRows
+        .filter((row) => row.record_type === "legal_document")
+        .map((row) => legalDocumentFromRow(row, input.tenantExternalKey)),
+      input.tenantExternalKey
+    );
+    const organizationUnits = organizationUnitsResult.rows.map(workerOrganizationUnitFromRow);
+    const launchWorkOrders = buildLaunchWorkOrderQueueSummary({
+      authority,
+      organizationUnits,
+      policy: launchOperationsPolicyFromRow(launchPolicyResult.rows[0]),
+      tenantExternalKey: input.tenantExternalKey,
+      workOrders: launchWorkOrderResult.rows.map((row) =>
+        launchWorkOrderFromRow(launchWorkOrderRowFromQueryRow(row), input.tenantExternalKey)
+      )
+    });
+    const incidentQueue = buildEnterpriseIncidentQueueSummary(
+      operationalRows
+        .filter((row) => row.record_type === "enterprise_incident")
+        .map((row) => enterpriseIncidentFromRow(row, input.tenantExternalKey)),
+      input.tenantExternalKey
+    );
+    const auditIntegrity = await buildAuditIntegrityReportFromRows(
+      auditResult.rows,
+      input.tenantExternalKey
+    );
+    const packet = buildProcurementReadinessPacket({
+      accessibility,
+      auditIntegrity,
+      continuity,
+      counts: procurementOperationalCountsFromRows(
+        operationalRows,
+        identityCountsResult.rows[0]
+      ),
+      incidentQueue,
+      launchWorkOrders,
+      legalPrivacy,
+      serviceHealth,
+      supportSla,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantProfile
+    });
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return packet;
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "procurement_readiness_read_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "procurement_readiness_read_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
 async function readLmsSyncQueueFromPostgres(input: {
   audience: string;
   connectionString: string;
@@ -7884,6 +8900,96 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "legal_privacy_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.get("/api/enterprise/procurement-readiness", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.procurementReadinessReadModelEnabled) {
+      return c.json(
+        {
+          error: "worker_procurement_readiness_read_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const packet = await readProcurementReadinessFromPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        request: c.req.raw,
+        tenantExternalKey
+      });
+
+      return c.json({
+        packet,
+        success: true
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "procurement_readiness_read_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "procurement_readiness_unavailable",
           requestId,
           success: false
         },

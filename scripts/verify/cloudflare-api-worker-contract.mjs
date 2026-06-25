@@ -153,6 +153,7 @@ function checkWranglerApiConfig(config) {
     "ENABLE_WORKER_LAUNCH_WORK_ORDER_QUEUE_READ_MODEL",
     "ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL",
     "ENABLE_WORKER_LMS_SYNC_QUEUE_READ_MODEL",
+    "ENABLE_WORKER_PROCUREMENT_READINESS_READ_MODEL",
     "ENABLE_WORKER_REVIEW_TASK_QUEUE_READ_MODEL",
     "ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL",
     "ENABLE_WORKER_SUPPORT_SLA_READ_MODEL",
@@ -187,6 +188,7 @@ function checkWranglerApiConfig(config) {
     || productionVars.ENABLE_WORKER_LAUNCH_WORK_ORDER_QUEUE_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_LMS_SYNC_QUEUE_READ_MODEL !== "false"
+    || productionVars.ENABLE_WORKER_PROCUREMENT_READINESS_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_REVIEW_TASK_QUEUE_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_SUPPORT_SLA_READ_MODEL !== "false"
@@ -219,6 +221,8 @@ function checkWranglerApiConfig(config) {
         productionVars.ENABLE_WORKER_LAUNCH_WORK_ORDER_QUEUE_READ_MODEL,
       legalPrivacyReadModelEnabled: productionVars.ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL,
       lmsSyncQueueReadModelEnabled: productionVars.ENABLE_WORKER_LMS_SYNC_QUEUE_READ_MODEL,
+      procurementReadinessReadModelEnabled:
+        productionVars.ENABLE_WORKER_PROCUREMENT_READINESS_READ_MODEL,
       reviewTaskQueueReadModelEnabled:
         productionVars.ENABLE_WORKER_REVIEW_TASK_QUEUE_READ_MODEL,
       sessionTokenAudience: productionVars.ENTERPRISE_SESSION_TOKEN_AUDIENCE,
@@ -258,6 +262,7 @@ function checkApiWorkerSource(source) {
     "/api/enterprise/incidents",
     "/api/enterprise/launch-work-orders",
     "/api/enterprise/lms-sync-queue",
+    "/api/enterprise/procurement-readiness",
     "/api/enterprise/review-tasks",
     "/api/enterprise/service-health",
     "/api/enterprise/continuity",
@@ -300,6 +305,9 @@ function checkApiWorkerSource(source) {
     "record_type = 'support_case'",
     "record_type = 'accessibility_artifact'",
     "record_type = 'legal_document'",
+    "FROM enterprise_audit_log audit",
+    "FROM enterprise_users users",
+    "procurementTenantProfileSql",
     "continuity_backup",
     "restore_drill",
     "worker_analytics_read_model_route_disabled",
@@ -315,6 +323,7 @@ function checkApiWorkerSource(source) {
     "worker_ai_operations_evidence_read_model_route_disabled",
     "worker_legal_privacy_read_model_route_disabled",
     "worker_lms_sync_queue_read_model_route_disabled",
+    "worker_procurement_readiness_read_model_route_disabled",
     "worker_review_task_queue_read_model_route_disabled",
     "FROM enterprise_operational_records",
     "host_not_allowed",
@@ -358,6 +367,7 @@ function checkApiWorkerTests(source) {
     "worker_ai_operations_evidence_read_model_route_disabled",
     "worker_legal_privacy_read_model_route_disabled",
     "worker_lms_sync_queue_read_model_route_disabled",
+    "worker_procurement_readiness_read_model_route_disabled",
     "worker_review_task_queue_read_model_route_disabled",
     "enterprise_session_required",
     "enterprise_session_invalid",
@@ -391,6 +401,9 @@ function checkApiWorkerTests(source) {
     "record_type = 'support_case'",
     "record_type = 'accessibility_artifact'",
     "record_type = 'legal_document'",
+    "FROM enterprise_audit_log audit",
+    "FROM enterprise_users users",
+    "procurement_readiness_unavailable",
     "continuity_backup",
     "restore_drill",
     "ROLLBACK",
