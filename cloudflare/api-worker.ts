@@ -23,6 +23,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_AI_BUDGET_READ_MODEL?: string;
   ENABLE_WORKER_AI_MODEL_CONFIGS_READ_MODEL?: string;
   ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL?: string;
+  ENABLE_WORKER_AI_PROVIDER_OBSERVABILITY_READ_MODEL?: string;
   ENABLE_WORKER_AI_SAFETY_EVALUATIONS_READ_MODEL?: string;
   ENABLE_WORKER_CONTINUITY_READ_MODEL?: string;
   ENABLE_WORKER_INCIDENT_QUEUE_READ_MODEL?: string;
@@ -55,6 +56,7 @@ type ApiWorkerConfig = {
   aiBudgetReadModelEnabled: boolean;
   aiModelConfigsReadModelEnabled: boolean;
   aiOperationsEvidenceReadModelEnabled: boolean;
+  aiProviderObservabilityReadModelEnabled: boolean;
   aiSafetyEvaluationsReadModelEnabled: boolean;
   continuityReadModelEnabled: boolean;
   incidentQueueReadModelEnabled: boolean;
@@ -171,6 +173,7 @@ type AiSafetyRiskLevel = "low" | "medium" | "high";
 type AiSafetyFlagSeverity = "info" | "warning" | "critical";
 type AiSafetyModelProvider = "demo" | "openai" | "fal" | "google" | "fallback";
 type EnterpriseAiProviderKey = "openai" | "fal" | "google";
+type EnterpriseAiJobStatus = "queued" | "running" | "succeeded" | "failed" | "cancelled";
 type EnterpriseAiJobModality =
   | "text"
   | "image"
@@ -191,6 +194,11 @@ type AiOperationsEvidenceRecordType =
 type AiOperationsEvidenceStatus = "failed" | "passed";
 type AiOperationsEvidenceSeverity = "critical" | "info";
 type AiOperationsEvidenceExportProfile = "incident_review" | "procurement";
+type EnterpriseAiProviderSlaStatus =
+  | "on_track"
+  | "degraded"
+  | "breached"
+  | "insufficient_data";
 
 type AnalyticsResourceMixItem = {
   count: number;
@@ -229,6 +237,78 @@ type EnterpriseAiModelConfig = {
   status: EnterpriseAiModelConfigStatus;
   tenantId?: string;
   updatedAt: string;
+};
+
+type EnterpriseAiJob = {
+  completedAt?: string;
+  costCents?: number;
+  createdAt: string;
+  errorMessage?: string;
+  externalGatewayRequestId?: string;
+  externalRequestId?: string;
+  id: string;
+  input: Record<string, unknown>;
+  latencyMs?: number;
+  metadata: Record<string, unknown>;
+  modality: EnterpriseAiJobModality;
+  modelId: string;
+  output?: unknown;
+  promptHash?: string;
+  providerKey: EnterpriseAiProviderKey;
+  requestedByUserId?: string;
+  status: EnterpriseAiJobStatus;
+  tenantId: string;
+  updatedAt: string;
+};
+
+type EnterpriseAiProviderSlaMetric = {
+  averageCostCents: number;
+  averageLatencyMs: number;
+  completedJobs: number;
+  failedJobs: number;
+  failureRate: number;
+  failureRateThreshold: number;
+  jobCount: number;
+  latencySlaMs: number;
+  minimumSampleSize: number;
+  modality: EnterpriseAiJobModality;
+  modelId: string;
+  p95LatencyMs: number;
+  providerKey: EnterpriseAiProviderKey;
+  status: EnterpriseAiProviderSlaStatus;
+  succeededJobs: number;
+  totalCostCents: number;
+  windowHours: number;
+};
+
+type EnterpriseAiCostAnomaly = {
+  actualCostCents: number;
+  detectedAt: string;
+  expectedCostCents: number;
+  jobId: string;
+  modality: EnterpriseAiJobModality;
+  modelId: string;
+  providerKey: EnterpriseAiProviderKey;
+  ratio: number;
+  recommendedAction: string;
+  severity: "warning" | "critical";
+};
+
+type EnterpriseAiProviderObservabilityReport = {
+  costAnomalies: EnterpriseAiCostAnomaly[];
+  generatedAt: string;
+  periodEnd: string;
+  periodStart: string;
+  recommendations: string[];
+  slaMetrics: EnterpriseAiProviderSlaMetric[];
+  windowHours: number;
+};
+
+type ProviderObservabilityPolicy = {
+  costAnomalyMultiplier: number;
+  failureRateThreshold: number;
+  latencySlaMs: number;
+  minimumSampleSize: number;
 };
 
 type AiSafetyFlag = {
@@ -463,6 +543,27 @@ type AiSafetyEvaluationRow = QueryResultRow & {
   requester_external_key: string | null;
   requester_name: string | null;
   requested_by_user_id: string | null;
+};
+
+type AiJobRow = QueryResultRow & {
+  completed_at: Date | string | null;
+  cost_cents: unknown;
+  created_at: Date | string | null;
+  error_message: string | null;
+  external_gateway_request_id: string | null;
+  external_request_id: string | null;
+  id: string | null;
+  input: unknown;
+  latency_ms: unknown;
+  metadata: unknown;
+  model_id: string | null;
+  output: unknown;
+  prompt_hash: string | null;
+  provider_key: string | null;
+  requested_by_external_key: string | null;
+  status: string | null;
+  tenant_external_key: string | null;
+  updated_at: Date | string | null;
 };
 
 type LmsSyncRun = {
@@ -881,6 +982,13 @@ const enterpriseAiProviderKeys = new Set<EnterpriseAiProviderKey>([
   "fal",
   "google"
 ]);
+const enterpriseAiJobStatuses = new Set<EnterpriseAiJobStatus>([
+  "queued",
+  "running",
+  "succeeded",
+  "failed",
+  "cancelled"
+]);
 const enterpriseAiJobModalities = new Set<EnterpriseAiJobModality>([
   "text",
   "image",
@@ -894,6 +1002,12 @@ const enterpriseAiModelConfigStatuses = new Set<EnterpriseAiModelConfigStatus>([
   "sandbox",
   "approved",
   "disabled"
+]);
+const enterpriseAiProviderSlaStatuses = new Set<EnterpriseAiProviderSlaStatus>([
+  "on_track",
+  "degraded",
+  "breached",
+  "insufficient_data"
 ]);
 const aiOperationsEvidenceCategories = [
   "ai_evaluation_regression",
@@ -1059,6 +1173,22 @@ ORDER BY configs.tenant_id NULLS LAST,
   configs.modality ASC,
   configs.model_id ASC
 `;
+const aiProviderObservabilityJobsSql = `
+SELECT jobs.id, tenants.external_key AS tenant_external_key,
+  requesters.external_key AS requested_by_external_key,
+  jobs.provider_key, jobs.model_id, jobs.status,
+  jobs.external_request_id, jobs.external_gateway_request_id,
+  jobs.prompt_hash, jobs.input, jobs.output, jobs.error_message,
+  jobs.cost_cents, jobs.latency_ms, jobs.metadata,
+  jobs.created_at, jobs.updated_at, jobs.completed_at
+FROM enterprise_ai_generation_jobs jobs
+JOIN enterprise_tenants tenants ON tenants.id = jobs.tenant_id
+LEFT JOIN enterprise_users requesters ON requesters.id = jobs.requested_by_user_id
+WHERE jobs.tenant_id = $1
+  AND jobs.created_at >= now() - ($2::int * interval '1 hour')
+ORDER BY jobs.created_at DESC
+LIMIT 2000
+`;
 const aiOperationsEvidenceReadModelSql = `
 SELECT external_key, record_type, payload, payload_sha256, payload_integrity_version
 FROM enterprise_operational_records
@@ -1203,6 +1333,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
     ),
     aiOperationsEvidenceReadModelEnabled: boolEnabled(
       env.ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL,
+      false
+    ),
+    aiProviderObservabilityReadModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_AI_PROVIDER_OBSERVABILITY_READ_MODEL,
       false
     ),
     aiSafetyEvaluationsReadModelEnabled: boolEnabled(
@@ -3485,6 +3619,415 @@ function aiModelConfigFromRow(
   };
 }
 
+const defaultProviderObservabilityPolicy: ProviderObservabilityPolicy = {
+  costAnomalyMultiplier: 2,
+  failureRateThreshold: 0.1,
+  latencySlaMs: 60_000,
+  minimumSampleSize: 5
+};
+
+function aiJobPayloadError(): Error {
+  return new Error("invalid_ai_provider_observability_payload");
+}
+
+function aiJobStatus(value: unknown): EnterpriseAiJobStatus {
+  const candidate = nonEmptyString(value);
+
+  if (!candidate || !enterpriseAiJobStatuses.has(candidate as EnterpriseAiJobStatus)) {
+    throw aiJobPayloadError();
+  }
+
+  return candidate as EnterpriseAiJobStatus;
+}
+
+function aiJobOptionalPositiveNumber(value: unknown): number | undefined {
+  const parsed = decimalCents(value);
+
+  if (parsed === undefined) {
+    return undefined;
+  }
+
+  if (parsed < 0) {
+    throw aiJobPayloadError();
+  }
+
+  return parsed;
+}
+
+function aiJobOptionalNonNegativeInteger(value: unknown): number | undefined {
+  if (value === null || value === undefined) {
+    return undefined;
+  }
+
+  const parsed = Number(value);
+
+  if (!Number.isFinite(parsed) || parsed < 0) {
+    throw aiJobPayloadError();
+  }
+
+  return Math.round(parsed);
+}
+
+function aiProviderObservabilityWindowHours(params: URLSearchParams): number {
+  return boundedIntegerQueryParam(params, "windowHours", 1, 720) ?? 24;
+}
+
+function aiJobFromRow(row: AiJobRow, tenantExternalKey: string): EnterpriseAiJob {
+  const id = nonEmptyString(row.id);
+  const tenantId = nonEmptyString(row.tenant_external_key);
+  const providerKey = aiModelConfigProviderKey(row.provider_key);
+  const modelId = nonEmptyString(row.model_id);
+  const metadata = aiModelConfigPolicyObject(row.metadata);
+  const modality = aiModelConfigModality(metadata.modality ?? "multimodal");
+  const input = aiModelConfigPolicyObject(row.input);
+  const createdAt = isoTimestamp(row.created_at);
+  const updatedAt = isoTimestamp(row.updated_at);
+  const completedAt = isoTimestamp(row.completed_at);
+  const costCents = aiJobOptionalPositiveNumber(row.cost_cents);
+  const errorMessage = nonEmptyString(row.error_message);
+  const externalGatewayRequestId = nonEmptyString(row.external_gateway_request_id);
+  const externalRequestId = nonEmptyString(row.external_request_id);
+  const latencyMs = aiJobOptionalNonNegativeInteger(row.latency_ms);
+  const promptHash = nonEmptyString(row.prompt_hash);
+  const requestedByUserId = nonEmptyString(row.requested_by_external_key);
+
+  if (!id || tenantId !== tenantExternalKey || !modelId || !createdAt || !updatedAt) {
+    throw aiJobPayloadError();
+  }
+
+  return {
+    ...(completedAt ? { completedAt } : {}),
+    ...(costCents !== undefined ? { costCents } : {}),
+    createdAt,
+    ...(errorMessage ? { errorMessage } : {}),
+    ...(externalGatewayRequestId ? { externalGatewayRequestId } : {}),
+    ...(externalRequestId ? { externalRequestId } : {}),
+    id,
+    input,
+    ...(latencyMs !== undefined ? { latencyMs } : {}),
+    metadata,
+    modality,
+    modelId,
+    ...(row.output !== null && row.output !== undefined ? { output: row.output } : {}),
+    ...(promptHash ? { promptHash } : {}),
+    providerKey,
+    ...(requestedByUserId ? { requestedByUserId } : {}),
+    status: aiJobStatus(row.status),
+    tenantId,
+    updatedAt
+  };
+}
+
+function modelObservabilityKey(input: {
+  modality: EnterpriseAiJobModality;
+  modelId: string;
+  providerKey: EnterpriseAiProviderKey;
+}): string {
+  return JSON.stringify([input.providerKey, input.modelId, input.modality]);
+}
+
+function modelObservabilityKeyParts(key: string): [
+  EnterpriseAiProviderKey,
+  string,
+  EnterpriseAiJobModality
+] {
+  const parsed = JSON.parse(key) as unknown;
+
+  if (!Array.isArray(parsed) || parsed.length !== 3) {
+    throw aiJobPayloadError();
+  }
+
+  const providerKey = aiModelConfigProviderKey(parsed[0]);
+  const modelId = nonEmptyString(parsed[1]);
+  const modality = aiModelConfigModality(parsed[2]);
+
+  if (!modelId) {
+    throw aiJobPayloadError();
+  }
+
+  return [providerKey, modelId, modality];
+}
+
+function numericPolicyValue(
+  policy: Record<string, unknown>,
+  key: string,
+  fallback: number
+): number {
+  const value = policy[key];
+
+  if (typeof value === "number" && Number.isFinite(value) && value > 0) {
+    return value;
+  }
+
+  if (typeof value === "string" && value.trim()) {
+    const parsed = Number(value);
+
+    if (Number.isFinite(parsed) && parsed > 0) {
+      return parsed;
+    }
+  }
+
+  return fallback;
+}
+
+function policyForObservedModel(
+  config: EnterpriseAiModelConfig | undefined
+): ProviderObservabilityPolicy {
+  if (!config) {
+    return defaultProviderObservabilityPolicy;
+  }
+
+  return {
+    costAnomalyMultiplier: numericPolicyValue(
+      config.costPolicy,
+      "costAnomalyMultiplier",
+      defaultProviderObservabilityPolicy.costAnomalyMultiplier
+    ),
+    failureRateThreshold: numericPolicyValue(
+      config.safetyPolicy,
+      "providerFailureRateThreshold",
+      defaultProviderObservabilityPolicy.failureRateThreshold
+    ),
+    latencySlaMs: numericPolicyValue(
+      config.safetyPolicy,
+      "providerLatencySlaMs",
+      defaultProviderObservabilityPolicy.latencySlaMs
+    ),
+    minimumSampleSize: Math.max(
+      1,
+      Math.trunc(
+        numericPolicyValue(
+          config.safetyPolicy,
+          "providerMinimumSampleSize",
+          defaultProviderObservabilityPolicy.minimumSampleSize
+        )
+      )
+    )
+  };
+}
+
+function observedQuantile(values: number[], percentile: number): number {
+  if (!values.length) {
+    return 0;
+  }
+
+  const sorted = [...values].sort((left, right) => left - right);
+  const index = Math.max(0, Math.ceil(sorted.length * percentile) - 1);
+
+  return sorted[index] ?? 0;
+}
+
+function observedAverage(values: number[]): number {
+  if (!values.length) {
+    return 0;
+  }
+
+  return Math.round(values.reduce((sum, value) => sum + value, 0) / values.length);
+}
+
+function roundedRatio(value: number): number {
+  return Math.round(value * 10_000) / 10_000;
+}
+
+function providerSlaStatus(input: {
+  completedJobs: number;
+  failureRate: number;
+  p95LatencyMs: number;
+  policy: ProviderObservabilityPolicy;
+}): EnterpriseAiProviderSlaStatus {
+  const status = input.completedJobs < input.policy.minimumSampleSize
+    ? "insufficient_data"
+    : input.failureRate >= input.policy.failureRateThreshold ||
+        input.p95LatencyMs > input.policy.latencySlaMs
+      ? "breached"
+      : input.failureRate >= input.policy.failureRateThreshold * 0.8 ||
+          input.p95LatencyMs > input.policy.latencySlaMs * 0.8
+        ? "degraded"
+        : "on_track";
+
+  if (!enterpriseAiProviderSlaStatuses.has(status)) {
+    throw aiJobPayloadError();
+  }
+
+  return status;
+}
+
+function expectedCostCentsForObservedJob(
+  job: EnterpriseAiJob,
+  config: EnterpriseAiModelConfig | undefined
+): number | undefined {
+  const aiBudget = job.metadata.aiBudget;
+
+  if (isRecord(aiBudget)) {
+    const estimated = numericPolicyValue(aiBudget, "estimatedCostCents", 0);
+
+    if (estimated > 0) {
+      return estimated;
+    }
+  }
+
+  if (!config) {
+    return undefined;
+  }
+
+  const estimated =
+    numericPolicyValue(config.costPolicy, "estimatedCostCents", 0) ||
+    numericPolicyValue(config.costPolicy, "costCentsPerRun", 0);
+
+  return estimated > 0 ? estimated : undefined;
+}
+
+function costAnomalyForObservedJob(input: {
+  config: EnterpriseAiModelConfig | undefined;
+  generatedAt: string;
+  job: EnterpriseAiJob;
+  policy: ProviderObservabilityPolicy;
+}): EnterpriseAiCostAnomaly | undefined {
+  const actualCostCents = input.job.costCents;
+
+  if (actualCostCents === undefined || actualCostCents <= 0) {
+    return undefined;
+  }
+
+  const expectedCostCents = expectedCostCentsForObservedJob(input.job, input.config);
+
+  if (!expectedCostCents || actualCostCents <= expectedCostCents) {
+    return undefined;
+  }
+
+  const ratio = actualCostCents / expectedCostCents;
+
+  if (ratio < input.policy.costAnomalyMultiplier) {
+    return undefined;
+  }
+
+  return {
+    actualCostCents,
+    detectedAt: input.generatedAt,
+    expectedCostCents,
+    jobId: input.job.id,
+    modality: input.job.modality,
+    modelId: input.job.modelId,
+    providerKey: input.job.providerKey,
+    ratio: roundedRatio(ratio),
+    recommendedAction:
+      "Review model cost policy, provider billing evidence, and rollback or disable the model if variance is unexplained.",
+    severity: ratio >= input.policy.costAnomalyMultiplier * 2 ? "critical" : "warning"
+  };
+}
+
+function buildAiProviderObservabilityReport(input: {
+  generatedAt?: string;
+  jobs: EnterpriseAiJob[];
+  modelConfigs: EnterpriseAiModelConfig[];
+  periodEnd: string;
+  periodStart: string;
+  windowHours: number;
+}): EnterpriseAiProviderObservabilityReport {
+  const generatedAt = input.generatedAt ?? new Date().toISOString();
+  const configsByModel = new Map(
+    input.modelConfigs.map((config) => [modelObservabilityKey(config), config])
+  );
+  const jobsByModel = new Map<string, EnterpriseAiJob[]>();
+
+  for (const job of input.jobs) {
+    const key = modelObservabilityKey(job);
+    jobsByModel.set(key, [...(jobsByModel.get(key) ?? []), job]);
+  }
+
+  const slaMetrics: EnterpriseAiProviderSlaMetric[] = [];
+  const costAnomalies: EnterpriseAiCostAnomaly[] = [];
+
+  for (const [key, jobs] of jobsByModel) {
+    const config = configsByModel.get(key);
+    const policy = policyForObservedModel(config);
+    const completedJobs = jobs.filter((job) =>
+      ["succeeded", "failed", "cancelled"].includes(job.status)
+    );
+    const succeededJobs = completedJobs.filter((job) => job.status === "succeeded").length;
+    const failedJobs = completedJobs.length - succeededJobs;
+    const latencies = completedJobs
+      .map((job) => job.latencyMs)
+      .filter((value): value is number => typeof value === "number" && Number.isFinite(value));
+    const costs = completedJobs
+      .map((job) => job.costCents)
+      .filter((value): value is number => typeof value === "number" && Number.isFinite(value));
+    const [providerKey, modelId, modality] = modelObservabilityKeyParts(key);
+    const p95LatencyMs = observedQuantile(latencies, 0.95);
+    const failureRate = completedJobs.length ? failedJobs / completedJobs.length : 0;
+
+    slaMetrics.push({
+      averageCostCents: observedAverage(costs),
+      averageLatencyMs: observedAverage(latencies),
+      completedJobs: completedJobs.length,
+      failedJobs,
+      failureRate: roundedRatio(failureRate),
+      failureRateThreshold: policy.failureRateThreshold,
+      jobCount: jobs.length,
+      latencySlaMs: policy.latencySlaMs,
+      minimumSampleSize: policy.minimumSampleSize,
+      modality,
+      modelId,
+      p95LatencyMs,
+      providerKey,
+      status: providerSlaStatus({
+        completedJobs: completedJobs.length,
+        failureRate,
+        p95LatencyMs,
+        policy
+      }),
+      succeededJobs,
+      totalCostCents: costs.reduce((sum, value) => sum + value, 0),
+      windowHours: input.windowHours
+    });
+
+    for (const job of jobs) {
+      const anomaly = costAnomalyForObservedJob({
+        config,
+        generatedAt,
+        job,
+        policy
+      });
+
+      if (anomaly) {
+        costAnomalies.push(anomaly);
+      }
+    }
+  }
+
+  slaMetrics.sort((left, right) =>
+    left.providerKey.localeCompare(right.providerKey) ||
+    left.modelId.localeCompare(right.modelId) ||
+    left.modality.localeCompare(right.modality)
+  );
+  costAnomalies.sort((left, right) =>
+    right.severity.localeCompare(left.severity) ||
+    right.ratio - left.ratio ||
+    left.providerKey.localeCompare(right.providerKey)
+  );
+
+  return {
+    costAnomalies,
+    generatedAt,
+    periodEnd: input.periodEnd,
+    periodStart: input.periodStart,
+    recommendations: [
+      ...slaMetrics
+        .filter((metric) => metric.status === "breached")
+        .map((metric) =>
+          `Review ${metric.providerKey}/${metric.modelId} SLA breach before approving additional production traffic.`
+        ),
+      ...costAnomalies
+        .slice(0, 5)
+        .map((anomaly) =>
+          `Investigate ${anomaly.providerKey}/${anomaly.modelId} job ${anomaly.jobId} cost variance (${anomaly.ratio}x expected).`
+        )
+    ],
+    slaMetrics,
+    windowHours: input.windowHours
+  };
+}
+
 function aiOperationsEvidenceLimit(limit: number | undefined): number {
   return Number.isFinite(limit)
     ? Math.min(Math.max(Math.trunc(limit as number), 1), 100)
@@ -4799,6 +5342,104 @@ async function readAiModelConfigsFromPostgres(input: {
   }
 }
 
+async function readAiProviderObservabilityFromPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  request: Request;
+  tenantExternalKey: string;
+  windowHours: number;
+}): Promise<EnterpriseAiProviderObservabilityReport> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "security.manage",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const jobsResult = await client.query(aiProviderObservabilityJobsSql, [
+      tenantUuid,
+      input.windowHours
+    ]);
+    const configsResult = await client.query(aiModelConfigsReadModelSql, [
+      tenantUuid,
+      null,
+      null
+    ]);
+    const periodEnd = new Date().toISOString();
+    const periodStart = new Date(Date.now() - input.windowHours * 60 * 60 * 1000).toISOString();
+    const report = buildAiProviderObservabilityReport({
+      jobs: jobsResult.rows.map((row) =>
+        aiJobFromRow(row as AiJobRow, input.tenantExternalKey)
+      ),
+      modelConfigs: configsResult.rows.map((row) =>
+        aiModelConfigFromRow(row as AiModelConfigRow, input.tenantExternalKey)
+      ),
+      periodEnd,
+      periodStart,
+      windowHours: input.windowHours
+    });
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return report;
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "ai_provider_observability_read_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "ai_provider_observability_read_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
 function validatedTenantExternalKey(request: Request): string | undefined {
   const tenantExternalKey = request.headers.get("X-Digentra-Tenant-Id")?.trim();
 
@@ -5326,6 +5967,98 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "ai_model_configs_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.get("/api/enterprise/ai/provider-observability", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.aiProviderObservabilityReadModelEnabled) {
+      return c.json(
+        {
+          error: "worker_ai_provider_observability_read_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const query = new URL(c.req.raw.url).searchParams;
+      const observability = await readAiProviderObservabilityFromPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        request: c.req.raw,
+        tenantExternalKey,
+        windowHours: aiProviderObservabilityWindowHours(query)
+      });
+
+      return c.json({
+        observability,
+        success: true
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "ai_provider_observability_read_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "ai_provider_observability_unavailable",
           requestId,
           success: false
         },
