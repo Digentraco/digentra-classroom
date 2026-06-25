@@ -30,6 +30,7 @@ const productionEnv: Record<string, string> = {
   NODE_ENV: "production",
   OPENAI_API_KEY: fixtureCredential("openai"),
   OPENAI_IMAGE_MODEL: "gpt-image-2",
+  RATE_LIMIT_STORE: "postgres",
   REQUIRE_ENTERPRISE_SESSION: "true",
   REQUIRE_ENTERPRISE_SSO_JWT: "true",
   REQUIRE_ENTERPRISE_SSO_JWT_TENANT_CLAIM: "true",

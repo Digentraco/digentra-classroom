@@ -67,19 +67,42 @@ enterprise readiness workflow.
 
 ## Hyperdrive Decision
 
-Hyperdrive is required only if API execution moves into Cloudflare Workers and
-the Worker connects directly to managed PostgreSQL. The current architecture
-keeps the Express API as the Node runtime behind Cloudflare, so the Worker does
-not receive direct database credentials and does not define a Hyperdrive
-binding.
+API execution is migrating into Cloudflare Workers through a strangler pattern.
+The Express API remains the legacy Node origin while isolated/read-only routes
+move first to `cloudflare/api-worker.ts` on Hono. Auth routes move after the
+read-only surface is proven, and write/transaction-heavy routes move last.
 
-Before adding Hyperdrive:
+`wrangler.api.jsonc` is the deploy contract for the API Worker. Production uses
+Cloudflare Hyperdrive binding `HYPERDRIVE` and the Worker code reads database
+connectivity only from `env.HYPERDRIVE.connectionString`. Raw `DATABASE_URL`,
+migration URLs, provider API keys, session secrets, and backup encryption keys
+are forbidden Worker bindings; the API Worker fails closed with
+`forbidden_worker_secret_binding` if one is accidentally injected.
 
-- keep PostgreSQL as source of truth
-- keep `DATABASE_URL` and provider secrets out of Worker vars
-- add a `HYPERDRIVE` binding in `wrangler.jsonc`
-- regenerate Worker types with an audit-clean Wrangler version
-- add rollback and failover evidence for direct Worker-to-Postgres traffic
+The production Hyperdrive config for Digentra Classroom is:
+
+- binding: `HYPERDRIVE`
+- Hyperdrive id: `0787991bfd2945038c15ecf606353b4a`
+- origin database: existing DigitalOcean PostgreSQL 18 cluster,
+  `digentra_classroom`
+- origin user: `digentra_app`
+- SSL mode: `require`
+- origin connection limit: `20`
+- SQL query caching: disabled
+
+Tenant-scoped data must not use Hyperdrive query caching. Hyperdrive caching is
+disabled for the production API Worker config, and
+`DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA=true` is a release contract.
+Future tenant-independent static catalog data may use a separate Hyperdrive
+config only after a route-level test proves tenant id is absent from the query
+and cache key. Do not enable query caching on the tenant data binding.
+
+Local `wrangler dev` must not load the Node/Express `.env` file into the Worker.
+Use `npm run dev:cloudflare-api`, which launches Wrangler with a sanitized child
+environment and an empty env-file. When previewing the production Hyperdrive
+binding locally, set only
+`CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE`; do not pass
+`DATABASE_URL` into the Worker environment.
 
 No tenant data moves to D1/KV/R2 as a shortcut. Those services may be used later
 only for cache, object, queue, or edge concerns with PostgreSQL preserved as the
@@ -94,9 +117,15 @@ Every Cloudflare promotion must capture:
 - `npm run verify:enterprise` or `npm run verify:enterprise:postgres` output
 - `npm run smoke:cloudflare-edge-preview` output
 - `npm run verify:cloudflare-deployment` output
+- `npm run verify:cloudflare-api-worker` output
+- `npm run deploy:cloudflare-api:dry-run` output for the API Worker
 - `npm run audit` output with no moderate-or-higher vulnerabilities
-- `wrangler check` or `wrangler deploy --dry-run` output from an audit-clean
-  Wrangler version
+- `npm run verify:cloudflare-deployment`,
+  `npm run verify:cloudflare-api-worker`,
+  `npm run verify:cloudflare-hyperdrive-live`, and Worker dry-run output from
+  an audit-clean Wrangler version. The API Worker dry-run command is
+  `wrangler deploy --dry-run --config wrangler.api.jsonc --env production`
+  through `npm run deploy:cloudflare-api:dry-run`.
 - Worker version id, route/zone target, deploy actor, and rollback target
 - artifact bundle containing `work/*.json` readiness reports
 
@@ -117,7 +146,9 @@ reviewed local `work/*.json` manifest.
 
 The evidence manifest must prove:
 
-- `npx wrangler@latest check --env production` completed before deploy work
+- `npm run verify:cloudflare-deployment` and
+  `npm run verify:cloudflare-api-worker` and
+  `npm run verify:cloudflare-hyperdrive-live` completed before deploy work
 - `npx wrangler@latest versions upload cloudflare/edge-router.ts --env production --name "$CLOUDFLARE_WORKER_NAME" --dry-run --outdir work/cloudflare-worker-dry-run` completed and produced a hashed dry-run bundle
 - `npx wrangler@latest deployments status --env production --json` was captured
 - `wrangler deployments status` output was archived as production state evidence
@@ -131,11 +162,10 @@ The evidence manifest must prove:
 - no API tokens, database URLs, provider keys, private keys, or session material
   appear in the manifest
 
-Wrangler is intentionally not committed as a dev dependency while the current
-latest install introduces high-severity audit findings through its local
-development transitive dependencies. Add it only when the selected version keeps
-`npm run audit` green, or run it in an isolated deployment image whose SBOM and
-audit report are attached to the release evidence.
+Wrangler is committed as a dev dependency only while `npm run audit` remains
+green. If a future Wrangler update introduces moderate-or-higher audit findings,
+pin or isolate the deployment toolchain and attach the SBOM/audit report to the
+release evidence before promotion.
 
 ## Live Edge Evidence
 

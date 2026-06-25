@@ -1,0 +1,313 @@
+import fs from "node:fs/promises";
+import path from "node:path";
+
+const rootDir = process.cwd();
+const reportPath = path.join(rootDir, "work", "cloudflare-api-worker-contract-report.json");
+const wranglerApiConfigPath = path.join(rootDir, "wrangler.api.jsonc");
+const apiWorkerPath = path.join(rootDir, "cloudflare", "api-worker.ts");
+const apiWorkerTestPath = path.join(rootDir, "cloudflare", "api-worker.test.ts");
+const packageJsonPath = path.join(rootDir, "package.json");
+
+const forbiddenWorkerSecrets = [
+  "DATABASE_URL",
+  "DATABASE_MIGRATION_URL",
+  "DATABASE_BACKUP_URL",
+  "DATABASE_BACKUP_ENCRYPTION_KEY",
+  "OPENAI_API_KEY",
+  "GEMINI_API_KEY",
+  "GOOGLE_GENERATIVE_AI_API_KEY",
+  "FAL_KEY",
+  "ENTERPRISE_SESSION_TOKEN_SECRET"
+];
+
+function stripJsonComments(source) {
+  let output = "";
+  let inString = false;
+  let quote = "";
+  let escaped = false;
+
+  for (let index = 0; index < source.length; index += 1) {
+    const char = source[index];
+    const next = source[index + 1];
+
+    if (inString) {
+      output += char;
+
+      if (escaped) {
+        escaped = false;
+      } else if (char === "\\") {
+        escaped = true;
+      } else if (char === quote) {
+        inString = false;
+        quote = "";
+      }
+
+      continue;
+    }
+
+    if (char === "\"" || char === "'") {
+      inString = true;
+      quote = char;
+      output += char;
+      continue;
+    }
+
+    if (char === "/" && next === "/") {
+      while (index < source.length && source[index] !== "\n") {
+        index += 1;
+      }
+      output += "\n";
+      continue;
+    }
+
+    if (char === "/" && next === "*") {
+      index += 2;
+      while (index < source.length && !(source[index] === "*" && source[index + 1] === "/")) {
+        index += 1;
+      }
+      index += 1;
+      continue;
+    }
+
+    output += char;
+  }
+
+  return output;
+}
+
+function passed(name, details = {}) {
+  return {
+    details,
+    name,
+    required: true,
+    status: "passed"
+  };
+}
+
+function failed(name, details = {}) {
+  return {
+    details,
+    name,
+    required: true,
+    status: "failed"
+  };
+}
+
+function hasOnlyHttpsOrigins(value) {
+  return String(value ?? "")
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean)
+    .every((item) => {
+      try {
+        return new URL(item).protocol === "https:";
+      } catch {
+        return false;
+      }
+    });
+}
+
+function collectEnvVars(config, envName) {
+  return config.env?.[envName]?.vars ?? {};
+}
+
+function collectHyperdriveBindings(config, envName) {
+  return config.env?.[envName]?.hyperdrive ?? config.hyperdrive ?? [];
+}
+
+function checkWranglerApiConfig(config) {
+  const productionVars = collectEnvVars(config, "production");
+  const stagingVars = collectEnvVars(config, "staging");
+  const localVars = collectEnvVars(config, "local");
+  const productionHyperdrive = collectHyperdriveBindings(config, "production");
+  const compatibilityDate = String(config.compatibility_date ?? "");
+  const compatibilityDateOk = /^\d{4}-\d{2}-\d{2}$/.test(compatibilityDate)
+    && compatibilityDate >= "2026-06-25";
+  const flags = new Set(config.compatibility_flags ?? []);
+  const allVars = [
+    config.vars ?? {},
+    productionVars,
+    stagingVars,
+    localVars
+  ].flatMap((vars) => Object.keys(vars));
+  const forbiddenVars = allVars.filter((key) => forbiddenWorkerSecrets.includes(key));
+  const requiredProductionVars = [
+    "ALLOWED_ORIGINS",
+    "API_WORKER_ALLOWED_HOSTS",
+    "API_WORKER_DEPLOYMENT_ID",
+    "API_WORKER_FRAME_ANCESTORS",
+    "API_WORKER_HSTS_MAX_AGE",
+    "API_WORKER_RELEASE_CHANNEL",
+    "API_WORKER_SECURITY_POLICY_ID",
+    "APP_ENV",
+    "DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA",
+    "REQUIRE_HYPERDRIVE"
+  ];
+  const missingProductionVars = requiredProductionVars.filter((key) => !productionVars[key]);
+  const productionHasHyperdrive = productionHyperdrive.some(
+    (binding) => binding?.binding === "HYPERDRIVE" && typeof binding.id === "string" && binding.id.trim()
+  );
+  if (
+    config.main !== "cloudflare/api-worker.ts"
+    || !compatibilityDateOk
+    || !flags.has("nodejs_compat")
+    || config.observability?.enabled !== true
+    || Number(config.observability?.head_sampling_rate) <= 0
+    || Number(config.observability?.head_sampling_rate) > 1
+    || missingProductionVars.length
+    || forbiddenVars.length
+    || productionVars.APP_ENV !== "production"
+    || productionVars.REQUIRE_HYPERDRIVE !== "true"
+    || productionVars.DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA !== "true"
+    || !hasOnlyHttpsOrigins(productionVars.ALLOWED_ORIGINS)
+    || !productionHasHyperdrive
+  ) {
+    return failed("cloudflare-api-wrangler-config", {
+      compatibilityDate,
+      forbiddenVars,
+      flags: [...flags],
+      main: config.main,
+      missingProductionVars,
+      productionHasHyperdrive,
+      productionOriginsOk: hasOnlyHttpsOrigins(productionVars.ALLOWED_ORIGINS),
+      tenantDataCacheDisabled: productionVars.DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA
+    });
+  }
+
+  return passed("cloudflare-api-wrangler-config", {
+    compatibilityDate,
+    productionHosts: productionVars.API_WORKER_ALLOWED_HOSTS,
+    productionHyperdriveBindings: productionHyperdrive.map((binding) => binding.binding)
+  });
+}
+
+function checkApiWorkerSource(source) {
+  const requiredFragments = [
+    "new Hono",
+    "hono/cors",
+    "hono/secure-headers",
+    "HYPERDRIVE",
+    "connectionString",
+    "forbidden_worker_secret_binding",
+    "DATABASE_URL",
+    "tenant_data_hyperdrive_cache_must_be_disabled",
+    "DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA",
+    "c.executionCtx",
+    "waitUntil",
+    "/api/enterprise/health",
+    "host_not_allowed",
+    "Strict-Transport-Security"
+  ];
+  const missingFragments = requiredFragments.filter((fragment) => !source.includes(fragment));
+  const unsafeFragments = [
+    "process.env.DATABASE_URL",
+    "passThroughOnException",
+    "ctx.passThroughOnException"
+  ].filter((fragment) => source.includes(fragment));
+
+  if (missingFragments.length || unsafeFragments.length) {
+    return failed("cloudflare-api-worker-source", {
+      missingFragments,
+      unsafeFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-source", {
+    readOnlyEndpoint: "/api/enterprise/health"
+  });
+}
+
+function checkApiWorkerTests(source) {
+  const requiredFragments = [
+    "forbidden_worker_secret_binding",
+    "hyperdrive_binding_required",
+    "tenant_data_hyperdrive_cache_must_be_disabled",
+    "host_not_allowed",
+    "waitUntil"
+  ];
+  const missingFragments = requiredFragments.filter((fragment) => !source.includes(fragment));
+
+  if (missingFragments.length) {
+    return failed("cloudflare-api-worker-tests", {
+      missingFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-tests");
+}
+
+function checkPackageScripts(packageJson) {
+  const scripts = packageJson.scripts ?? {};
+  const requiredScripts = [
+    "dev:cloudflare-api",
+    "deploy:cloudflare-api:dry-run",
+    "verify:cloudflare-api-worker"
+  ];
+  const missingScripts = requiredScripts.filter((script) => !scripts[script]);
+  const requiredDeps = ["hono", "pg"];
+  const missingDeps = requiredDeps.filter((dep) => !packageJson.dependencies?.[dep]);
+
+  if (missingScripts.length || missingDeps.length || !packageJson.devDependencies?.wrangler) {
+    return failed("cloudflare-api-package-scripts", {
+      missingDeps,
+      missingScripts,
+      wranglerConfigured: Boolean(packageJson.devDependencies?.wrangler)
+    });
+  }
+
+  return passed("cloudflare-api-package-scripts");
+}
+
+async function main() {
+  await fs.mkdir(path.dirname(reportPath), { recursive: true });
+
+  const [wranglerSource, apiWorkerSource, apiWorkerTestSource, packageJsonSource] =
+    await Promise.all([
+      fs.readFile(wranglerApiConfigPath, "utf8"),
+      fs.readFile(apiWorkerPath, "utf8"),
+      fs.readFile(apiWorkerTestPath, "utf8"),
+      fs.readFile(packageJsonPath, "utf8")
+    ]);
+  const config = JSON.parse(stripJsonComments(wranglerSource));
+  const packageJson = JSON.parse(packageJsonSource);
+  const checks = [
+    checkWranglerApiConfig(config),
+    checkApiWorkerSource(apiWorkerSource),
+    checkApiWorkerTests(apiWorkerTestSource),
+    checkPackageScripts(packageJson)
+  ];
+  const failedChecks = checks.filter((check) => check.status !== "passed");
+  const report = {
+    generatedAt: new Date().toISOString(),
+    ok: failedChecks.length === 0,
+    reportPath,
+    summary: {
+      failed: failedChecks.length,
+      passed: checks.length - failedChecks.length,
+      total: checks.length
+    },
+    checks
+  };
+
+  await fs.writeFile(reportPath, `${JSON.stringify(report, null, 2)}\n`, "utf8");
+  console.log(
+    JSON.stringify(
+      {
+        ok: report.ok,
+        reportPath,
+        summary: report.summary
+      },
+      null,
+      2
+    )
+  );
+
+  if (!report.ok) {
+    process.exitCode = 1;
+  }
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});

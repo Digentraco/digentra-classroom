@@ -177,7 +177,9 @@ to point to a local `work/*.json` evidence manifest.
 
 The manifest must prove the reviewed change ticket, required environment
 reviewers, self-review prevention, production Worker name/route/zone evidence,
-hashed Worker dry-run bundle, `npx wrangler@latest check --env production`,
+hashed Worker dry-run bundle, `npm run verify:cloudflare-deployment`,
+`npm run verify:cloudflare-api-worker`,
+`npm run verify:cloudflare-hyperdrive-live`,
 `npx wrangler@latest versions upload cloudflare/edge-router.ts --env production --dry-run --outdir work/cloudflare-worker-dry-run`,
 `npx wrangler@latest deployments status --env production --json`, signed
 `cloudflare_worker` artifact evidence, rollback command, source readiness

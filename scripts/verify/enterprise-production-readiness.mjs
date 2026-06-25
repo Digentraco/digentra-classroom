@@ -374,6 +374,12 @@ const baseChecks = [
     title: "Cloudflare Worker edge preview smoke"
   },
   {
+    command: ["run", "verify:cloudflare-api-worker"],
+    name: "cloudflare-api-worker",
+    required: true,
+    title: "Cloudflare API Worker Hyperdrive and Hono contract"
+  },
+  {
     command: ["run", "verify:cloudflare-deployment"],
     name: "cloudflare-deployment",
     required: true,

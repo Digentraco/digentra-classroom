@@ -141,6 +141,8 @@ async function main() {
     sourceReports: [
       "work/enterprise-production-readiness-report.json",
       "work/cloudflare-deployment-contract-report.json",
+      "work/cloudflare-api-worker-contract-report.json",
+      "work/cloudflare-hyperdrive-live-report.json",
       "work/cloudflare-edge-preview-smoke-report.json",
       "work/enterprise-signed-artifacts-report.json",
       "work/enterprise-secops-provenance-report.json"
@@ -154,7 +156,8 @@ async function main() {
     },
     wrangler: {
       auditClean: true,
-      checkCommand: "npx wrangler@latest check --env production",
+      checkCommand:
+        "npm run verify:cloudflare-deployment && npm run verify:cloudflare-api-worker && npm run verify:cloudflare-hyperdrive-live",
       checkPassed: true,
       deployCommand:
         `npx wrangler@latest versions upload cloudflare/edge-router.ts --env production --name ${workerName} --dry-run --outdir work/cloudflare-worker-dry-run`,

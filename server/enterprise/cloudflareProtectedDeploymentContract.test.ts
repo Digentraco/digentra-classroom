@@ -50,6 +50,8 @@ function validCloudflareDeploymentEvidence() {
     sourceReports: [
       "work/enterprise-production-readiness-report.json",
       "work/cloudflare-deployment-contract-report.json",
+      "work/cloudflare-api-worker-contract-report.json",
+      "work/cloudflare-hyperdrive-live-report.json",
       "work/cloudflare-edge-preview-smoke-report.json",
       "work/enterprise-signed-artifacts-report.json",
       "work/enterprise-secops-provenance-report.json"
@@ -63,7 +65,8 @@ function validCloudflareDeploymentEvidence() {
     },
     wrangler: {
       auditClean: true,
-      checkCommand: "npx wrangler@latest check --env production",
+      checkCommand:
+        "npm run verify:cloudflare-deployment && npm run verify:cloudflare-api-worker && npm run verify:cloudflare-hyperdrive-live",
       checkPassed: true,
       deployCommand:
         "npx wrangler@latest versions upload cloudflare/edge-router.ts --env production --name digentra-classroom-edge --dry-run --outdir work/cloudflare-worker-dry-run",
@@ -214,8 +217,11 @@ jobs:
       CLOUDFLARE_PROTECTED_DEPLOYMENT_EVIDENCE_PATH: work/cloudflare-protected-deployment-evidence.json
       REQUIRE_CLOUDFLARE_PROTECTED_DEPLOYMENT_EVIDENCE: "true"
     steps:
-      - run: npx wrangler@latest check --env production
+      - run: npm run verify:cloudflare-deployment
+      - run: npm run verify:cloudflare-api-worker
+      - run: npm run verify:cloudflare-hyperdrive-live
       - run: npx wrangler@latest versions upload cloudflare/edge-router.ts --env production --name "$CLOUDFLARE_WORKER_NAME" --dry-run --outdir work/cloudflare-worker-dry-run
+      - run: npm run deploy:cloudflare-api:dry-run
       - run: npx wrangler@latest deployments status --env production --name "$CLOUDFLARE_WORKER_NAME" --json
       - run: npm run verify:cloudflare-protected-deployment
       - uses: actions/upload-artifact@v4

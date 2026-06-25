@@ -1,0 +1,79 @@
+{
+	"$schema": "./node_modules/wrangler/config-schema.json",
+	"name": "digentra-classroom-api",
+	"main": "cloudflare/api-worker.ts",
+	"compatibility_date": "2026-06-25",
+	"compatibility_flags": [
+		"nodejs_compat"
+	],
+	"observability": {
+		"enabled": true,
+		"head_sampling_rate": 1
+	},
+	"vars": {
+		"ALLOWED_ORIGINS": "https://staging.digentra.example",
+		"API_WORKER_ALLOWED_HOSTS": "staging-api.digentra.example",
+		"API_WORKER_DEPLOYMENT_ID": "staging-local-preview",
+		"API_WORKER_FRAME_ANCESTORS": "'none'",
+		"API_WORKER_HSTS_MAX_AGE": "63072000",
+		"API_WORKER_RELEASE_CHANNEL": "staging",
+		"API_WORKER_SECURITY_POLICY_ID": "digentra-cloudflare-enterprise-security-2026-06-19",
+		"APP_ENV": "staging",
+		"DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA": "true",
+		"REQUIRE_HYPERDRIVE": "true"
+	},
+	"env": {
+		"local": {
+			"name": "digentra-classroom-api-local",
+			"vars": {
+				"ALLOWED_ORIGINS": "http://localhost:8081,http://localhost:19006,http://127.0.0.1:8081",
+				"API_WORKER_ALLOWED_HOSTS": "localhost:8788,127.0.0.1:8788",
+				"API_WORKER_DEPLOYMENT_ID": "local-preview",
+				"API_WORKER_FRAME_ANCESTORS": "'none'",
+				"API_WORKER_HSTS_MAX_AGE": "63072000",
+				"API_WORKER_RELEASE_CHANNEL": "local",
+				"API_WORKER_SECURITY_POLICY_ID": "digentra-cloudflare-enterprise-security-2026-06-19",
+				"APP_ENV": "local",
+				"DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA": "true",
+				"REQUIRE_HYPERDRIVE": "false"
+			}
+		},
+		"staging": {
+			"name": "digentra-classroom-api-staging",
+			"vars": {
+				"ALLOWED_ORIGINS": "https://staging.digentra.example",
+				"API_WORKER_ALLOWED_HOSTS": "staging-api.digentra.example",
+				"API_WORKER_DEPLOYMENT_ID": "staging-ci-${GITHUB_SHA}",
+				"API_WORKER_FRAME_ANCESTORS": "'none'",
+				"API_WORKER_HSTS_MAX_AGE": "63072000",
+				"API_WORKER_RELEASE_CHANNEL": "staging",
+				"API_WORKER_SECURITY_POLICY_ID": "digentra-cloudflare-enterprise-security-2026-06-19",
+				"APP_ENV": "staging",
+				"DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA": "true",
+				"REQUIRE_HYPERDRIVE": "true"
+			},
+			"hyperdrive": []
+		},
+		"production": {
+			"name": "digentra-classroom-api-production",
+			"vars": {
+				"ALLOWED_ORIGINS": "https://app.digentra.example,https://admin.digentra.example",
+				"API_WORKER_ALLOWED_HOSTS": "api.digentra.example",
+				"API_WORKER_DEPLOYMENT_ID": "production-ci-${GITHUB_SHA}",
+				"API_WORKER_FRAME_ANCESTORS": "'none'",
+				"API_WORKER_HSTS_MAX_AGE": "63072000",
+				"API_WORKER_RELEASE_CHANNEL": "production",
+				"API_WORKER_SECURITY_POLICY_ID": "digentra-cloudflare-enterprise-security-2026-06-19",
+				"APP_ENV": "production",
+				"DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA": "true",
+				"REQUIRE_HYPERDRIVE": "true"
+			},
+			"hyperdrive": [
+				{
+					"binding": "HYPERDRIVE",
+					"id": "0787991bfd2945038c15ecf606353b4a"
+				}
+			]
+		}
+	}
+}

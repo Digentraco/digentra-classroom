@@ -103,6 +103,9 @@ jobs:
       - name: Run Cloudflare edge preview smoke
         run: npm run smoke:cloudflare-edge-preview
 
+      - name: Run Cloudflare API Worker contract
+        run: npm run verify:cloudflare-api-worker
+
       - name: Run live PostgreSQL verifier
         env:
           CI_DB_APP_PASSWORD: digentra_app_ci
@@ -920,11 +923,20 @@ jobs:
       - name: Run dependency audit
         run: npm run audit
 
-      - name: Validate Wrangler production config
-        run: npx wrangler@latest check --env production
+      - name: Validate Cloudflare edge deployment contract
+        run: npm run verify:cloudflare-deployment
+
+      - name: Validate Cloudflare API Worker production contract
+        run: npm run verify:cloudflare-api-worker
 
       - name: Run Wrangler production dry-run
         run: npx wrangler@latest versions upload cloudflare/edge-router.ts --env production --name "$CLOUDFLARE_WORKER_NAME" --dry-run --outdir work/cloudflare-worker-dry-run | tee work/cloudflare-wrangler-dry-run.log
+
+      - name: Run Cloudflare API Worker production dry-run
+        run: npm run deploy:cloudflare-api:dry-run | tee work/cloudflare-api-worker-dry-run.log
+
+      - name: Verify Cloudflare Hyperdrive production config
+        run: npm run verify:cloudflare-hyperdrive-live
 
       - name: Capture Cloudflare deployment status
         run: npx wrangler@latest deployments status --env production --name "$CLOUDFLARE_WORKER_NAME" --json > work/cloudflare-deployment-status.json
@@ -946,6 +958,9 @@ jobs:
             work/cloudflare-deployment-status.json
             work/cloudflare-worker-dry-run
             work/cloudflare-wrangler-dry-run.log
+            work/cloudflare-api-worker-contract-report.json
+            work/cloudflare-hyperdrive-live-report.json
+            work/cloudflare-api-worker-dry-run.log
             work/enterprise-node-api-artifact-report.json
             work/digitalocean-node-api-hosting-report.json
             .do/app.yaml

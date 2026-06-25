@@ -23,12 +23,21 @@ PostgreSQL as the authoritative system of record.
   `EXPO_PUBLIC_API_BASE_URL` pointing at the API origin.
 - Native iOS and Android releases are governed by
   `docs/enterprise-mobile-release.md`, `app.json`, and `eas.json`.
-- The current API is an Express/Node service. Deploy it as a Node runtime behind
-  Cloudflare, or add a dedicated Worker-compatible adapter before moving API
-  execution into Workers.
-- If API execution later moves into Workers and connects directly to managed
-  PostgreSQL, use Cloudflare Hyperdrive for the Postgres connection path instead
-  of opening raw database connections from arbitrary edge locations.
+- The current API migration target is a Cloudflare API Worker at
+  `cloudflare/api-worker.ts` using Hono. Express/Node remains the legacy origin
+  during the strangler migration; isolated/read-only routes move first, auth
+  moves after read-only parity is proven, and write/transaction-heavy routes
+  move last.
+- `wrangler.api.jsonc` is the API Worker deploy contract. Production uses
+  Cloudflare Hyperdrive binding `HYPERDRIVE`, `nodejs_compat`, and
+  `compatibility_date=2026-06-25`; Worker code reads database connectivity from
+  `env.HYPERDRIVE.connectionString` only.
+- Raw `DATABASE_URL`, migration URLs, backup encryption keys, provider keys, and
+  session secrets are forbidden in Worker vars. Keep them in the Node origin or
+  provider secret manager, never in the API Worker environment.
+- Hyperdrive query caching is disabled for tenant-scoped API traffic. Tenant
+  independent static/catalog data may use a separate caching config only after
+  cache isolation is proven by tests.
 - PostgreSQL remains the primary data plane for tenants, audit trails, AI jobs,
   media metadata, assignments, governance, and operational records.
 - Production app/Cloudflare environments must run with
@@ -595,7 +604,8 @@ Production deployments must satisfy `.env.production.example`:
 - `npm run verify:cloudflare-protected-deployment` writes
   `work/cloudflare-protected-deployment-report.json` as Cloudflare protected
   production deployment evidence and validates the
-  `cloudflare-production` protected environment workflow, Wrangler `check`,
+  `cloudflare-production` protected environment workflow, Cloudflare deployment
+  and API Worker contracts,
   `versions upload --dry-run`, `deployments status --json`, rollback evidence,
   `CLOUDFLARE_PROTECTED_DEPLOYMENT_EVIDENCE_PATH`, and secret-free Cloudflare
   production deployment manifest before promotion.

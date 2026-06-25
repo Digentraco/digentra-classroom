@@ -120,6 +120,20 @@ const allowedInstallScriptPackages = new Map([
     }
   ],
   [
+    "node_modules/sharp",
+    {
+      reason: "native image processing binary installer pinned by package-lock SRI",
+      version: "0.34.5"
+    }
+  ],
+  [
+    "node_modules/workerd",
+    {
+      reason: "Cloudflare Workers local runtime binary installer pinned by package-lock SRI",
+      version: "1.20260623.1"
+    }
+  ],
+  [
     "node_modules/unrs-resolver",
     {
       reason: "native resolver package pinned by package-lock SRI",
@@ -714,7 +728,9 @@ async function main() {
     "category: digentra-enterprise-eslint-sast",
     "subject-path: work/enterprise-signed-artifacts-report.json",
     "environment: cloudflare-production",
-    "npx wrangler@latest check --env production",
+    "npm run verify:cloudflare-deployment",
+    "npm run verify:cloudflare-api-worker",
+    "npm run verify:cloudflare-hyperdrive-live",
     "npx wrangler@latest versions upload cloudflare/edge-router.ts --env production --name \"$CLOUDFLARE_WORKER_NAME\" --dry-run --outdir work/cloudflare-worker-dry-run",
     "npx wrangler@latest deployments status --env production --name \"$CLOUDFLARE_WORKER_NAME\" --json",
     "enterprise-sast-sarif-reports",

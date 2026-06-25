@@ -21,8 +21,11 @@ const requiredWorkflowTokens = [
   "environment: cloudflare-production",
   "CLOUDFLARE_PROTECTED_DEPLOYMENT_EVIDENCE_PATH: work/cloudflare-protected-deployment-evidence.json",
   "REQUIRE_CLOUDFLARE_PROTECTED_DEPLOYMENT_EVIDENCE: \"true\"",
-  "npx wrangler@latest check --env production",
+  "npm run verify:cloudflare-deployment",
+  "npm run verify:cloudflare-api-worker",
+  "npm run verify:cloudflare-hyperdrive-live",
   "npx wrangler@latest versions upload cloudflare/edge-router.ts --env production --name \"$CLOUDFLARE_WORKER_NAME\" --dry-run --outdir work/cloudflare-worker-dry-run",
+  "npm run deploy:cloudflare-api:dry-run",
   "npx wrangler@latest deployments status --env production --name \"$CLOUDFLARE_WORKER_NAME\" --json",
   "npm run verify:cloudflare-protected-deployment",
   "cloudflare-protected-deployment-evidence",
@@ -33,6 +36,8 @@ const requiredWorkflowTokens = [
 const requiredSourceReports = [
   "work/enterprise-production-readiness-report.json",
   "work/cloudflare-deployment-contract-report.json",
+  "work/cloudflare-api-worker-contract-report.json",
+  "work/cloudflare-hyperdrive-live-report.json",
   "work/cloudflare-edge-preview-smoke-report.json",
   "work/enterprise-signed-artifacts-report.json",
   "work/enterprise-secops-provenance-report.json"
@@ -361,7 +366,7 @@ export function validateCloudflareProtectedDeploymentManifest(manifest, options 
     wrangler.auditClean !== true ||
     wrangler.checkPassed !== true ||
     wrangler.dryRunPassed !== true ||
-    wrangler.checkCommand !== "npx wrangler@latest check --env production" ||
+    wrangler.checkCommand !== "npm run verify:cloudflare-deployment && npm run verify:cloudflare-api-worker && npm run verify:cloudflare-hyperdrive-live" ||
     wrangler.deployCommand !== expectedWranglerDryRunCommand(environment?.workerName) ||
     wrangler.statusCommand !== expectedWranglerStatusCommand(environment?.workerName) ||
     !isEvidencePath(wrangler.dryRunLogPath, { allowBundle: true }) ||

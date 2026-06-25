@@ -452,7 +452,7 @@ function checkCloudflarePolicyDoc(policyDocSource) {
     "PostgreSQL",
     "authoritative data plane",
     "No tenant data moves to D1/KV/R2",
-    "wrangler check",
+    "wrangler deploy --dry-run",
     "wrangler deployments status",
     "wrangler rollback",
     "audit-clean",
