@@ -103,6 +103,7 @@ The first database-backed read-model migration slices are
 `GET /api/enterprise/ai/provider-credentials`,
 `GET /api/enterprise/ai/evaluation-regressions`,
 `GET /api/enterprise/ai/policy-decisions`,
+`GET /api/enterprise/audit-log/integrity`,
 `GET /api/enterprise/analytics`,
 `GET /api/enterprise/ai/operations-evidence`,
 `GET /api/enterprise/ai-safety/evaluations`,
@@ -140,7 +141,10 @@ launch-blocking safety regression report in the Worker, and require
 `security.manage`; AI policy decisions read `enterprise_policy_decisions`
 rows for `resource.generate`, validate effect/allowed/requires-approval,
 actor, entity, reasons, and rule-id authority before commit, and require
-`security.manage`; analytics reads
+`security.manage`; audit-log integrity reads `enterprise_audit_log`, recomputes
+the tamper-evident hash chain in the Worker, reports invalid chains as
+`valid=false` integrity findings, rolls back on SQL failure, and requires
+`audit.read`; analytics reads
 the latest `record_type = 'analytics_snapshot'` singleton record, verifies
 `payload_sha256` with `canonical-json-sha256-v1`, validates bounded usage
 metrics, and requires `analytics.read`; service health reads
@@ -184,6 +188,7 @@ risk counts, and require `approval.review`.
 
 These routes are intentionally disabled in production configuration until live edge
 and session-authority evidence are captured.
+`ENABLE_WORKER_AUDIT_LOG_INTEGRITY_READ_MODEL=false`,
 `ENABLE_WORKER_ANALYTICS_READ_MODEL=false`,
 `ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL=false`, and
 `ENABLE_WORKER_CONTINUITY_READ_MODEL=false`, and

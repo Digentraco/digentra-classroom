@@ -53,6 +53,7 @@ PostgreSQL as the authoritative system of record.
   `/api/enterprise/ai/provider-credentials`,
   `/api/enterprise/ai/evaluation-regressions`,
   `/api/enterprise/ai/policy-decisions`,
+  `/api/enterprise/audit-log/integrity`,
   `/api/enterprise/analytics`,
   `/api/enterprise/ai/operations-evidence`,
   `/api/enterprise/ai-safety/evaluations`,
@@ -68,7 +69,8 @@ PostgreSQL as the authoritative system of record.
   `set_config('app.tenant_id', ...)` RLS context, `enterprise_sessions`
   token-hash authority, required permission checks including `enterprise.read`,
   `assignment.lms_sync`, `analytics.read`, `implementation.manage`, and
-  `security.manage`, plus `approval.review` for AI safety evaluation and
+  `security.manage`, plus `audit.read` for audit-log integrity and
+  `approval.review` for AI safety evaluation and
   review-task queues,
   AI budget ledger/model-config cost-policy reads, AI model-config
   tenant/global row reads with provider/modality/status/timestamp/policy-object
@@ -84,7 +86,9 @@ PostgreSQL as the authoritative system of record.
   regression cases under `security.manage`, AI policy decision reads over
   `enterprise_policy_decisions` with `resource.generate` filtering,
   effect/allowed/requires-approval/entity/reason validation, and
-  `security.manage`, AI safety
+  `security.manage`, audit-log integrity reads over `enterprise_audit_log`
+  with Worker-side hash-chain recomputation, invalid-chain reporting as
+  `valid=false`, SQL rollback, and `audit.read`, AI safety
   `enterprise_ai_generation_jobs` reads using `metadata ? 'aiSafetyEvaluationId'`,
   incident `enterprise_incident` operational-record parsing with tenant/payload
   validation, launch work-order `launch_work_order` operational-record parsing
