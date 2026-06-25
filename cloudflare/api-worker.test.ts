@@ -16,6 +16,7 @@ const env = {
   DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA: "true",
   ENABLE_WORKER_ACCESSIBILITY_READ_MODEL: "false",
   ENABLE_WORKER_CONTINUITY_READ_MODEL: "false",
+  ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL: "false",
   ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL: "false",
   ENABLE_WORKER_SUPPORT_SLA_READ_MODEL: "false",
   ENTERPRISE_SESSION_TOKEN_AUDIENCE: "digentra-classroom-api",
@@ -130,13 +131,25 @@ function accessibilityPreviewEnv(overrides: Partial<ApiWorkerBindings> = {}): Ap
   };
 }
 
+function legalPrivacyPreviewEnv(overrides: Partial<ApiWorkerBindings> = {}): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL: "true",
+    ...overrides
+  };
+}
+
 function fakePostgresClient(input: {
   accessibilityRows?: QueryResultRow[];
   continuityRows?: QueryResultRow[];
   failAccessibilitySelect?: boolean;
   failContinuitySelect?: boolean;
+  failLegalPrivacySelect?: boolean;
   failServiceHealthSelect?: boolean;
   failSupportSlaSelect?: boolean;
+  legalPrivacyRows?: QueryResultRow[];
   permissionAllowed?: boolean;
   rows?: QueryResultRow[];
   sessionRows?: QueryResultRow[];
@@ -177,6 +190,13 @@ function fakePostgresClient(input: {
         throw new Error("simulated accessibility read-model failure");
       }
 
+      if (
+        input.failLegalPrivacySelect &&
+        text.includes("record_type = 'legal_document'")
+      ) {
+        throw new Error("simulated legal-privacy read-model failure");
+      }
+
       if (text.includes("FROM enterprise_sessions")) {
         return {
           rows: input.sessionRows ?? []
@@ -208,6 +228,12 @@ function fakePostgresClient(input: {
       if (text.includes("record_type = 'accessibility_artifact'")) {
         return {
           rows: input.accessibilityRows ?? []
+        };
+      }
+
+      if (text.includes("record_type = 'legal_document'")) {
+        return {
+          rows: input.legalPrivacyRows ?? []
         };
       }
 
@@ -422,6 +448,24 @@ describe("Cloudflare API Worker", () => {
     expect(response.status).toBe(503);
   });
 
+  it("keeps the legal privacy read model disabled in production by default", async () => {
+    const response = await apiWorker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/legal-privacy", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      env,
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "worker_legal_privacy_read_model_route_disabled",
+      success: false
+    });
+    expect(response.status).toBe(503);
+  });
+
   it("requires a session proof before production service-health reads can hit PostgreSQL", async () => {
     const createPostgresClient = vi.fn(() => fakePostgresClient().client);
     const worker = createApiWorkerApp({ createPostgresClient });
@@ -498,6 +542,27 @@ describe("Cloudflare API Worker", () => {
         }
       }),
       accessibilityPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "enterprise_session_required",
+      success: false
+    });
+    expect(response.status).toBe(401);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires a session proof before legal privacy reads can hit PostgreSQL", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/legal-privacy", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      legalPrivacyPreviewEnv(),
       context()
     );
 
@@ -1048,6 +1113,140 @@ describe("Cloudflare API Worker", () => {
     expect(fakeClient.end).toHaveBeenCalledOnce();
   });
 
+  it("reads legal privacy through Hyperdrive with tenant RLS context and PostgreSQL session authority", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      legalPrivacyRows: [
+        {
+          external_key: "legal_dpa",
+          payload: {
+            acceptedAt: "2026-06-01T10:00:00.000Z",
+            category: "dpa",
+            evidence: ["DPA acceptance evidence archived."],
+            expiresAt: "2000-01-01T00:00:00.000Z",
+            id: "legal_dpa",
+            ownerRole: "legal_ops",
+            status: "accepted",
+            title: "District DPA",
+            version: "2026.1"
+          },
+          status: "accepted",
+          title: "District DPA",
+          updated_at: new Date("2026-06-24T00:00:00.000Z")
+        },
+        {
+          external_key: "legal_privacy_notice",
+          payload: {
+            acceptedAt: "2036-06-25T08:00:00.000Z",
+            category: "privacy_notice",
+            evidence: ["Privacy notice acceptance archived."],
+            id: "legal_privacy_notice",
+            ownerRole: "legal_ops",
+            status: "accepted",
+            title: "Privacy Notice",
+            version: "2026.1"
+          },
+          status: "accepted",
+          title: "Privacy Notice",
+          updated_at: new Date("2026-06-25T08:00:00.000Z")
+        },
+        {
+          external_key: "legal_subprocessor",
+          payload: {
+            category: "subprocessor_list",
+            evidence: ["Subprocessor review is in progress."],
+            id: "legal_subprocessor",
+            ownerRole: "privacy_ops",
+            status: "pending",
+            title: "Subprocessor List",
+            version: "2026.1"
+          },
+          status: "pending",
+          title: "Subprocessor List",
+          updated_at: new Date("2026-06-25T07:00:00.000Z")
+        }
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const createPostgresClient = vi.fn(() => fakeClient.client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/legal-privacy", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      legalPrivacyPreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      success: boolean;
+      summary: {
+        accepted: number;
+        documents: { action?: string; id: string; status: string; tenantId: string }[];
+        documentsTotal: number;
+        expired: number;
+        latestAcceptedAt?: string;
+        needsReview: number;
+        pending: number;
+        recommendedActions: string[];
+        status: string;
+        tenantId: string;
+      };
+    };
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(body.success).toBe(true);
+    expect(body.summary).toMatchObject({
+      accepted: 1,
+      documentsTotal: 3,
+      expired: 1,
+      latestAcceptedAt: "2036-06-25T08:00:00.000Z",
+      needsReview: 0,
+      pending: 1,
+      status: "blocked",
+      tenantId: "tenant_northview"
+    });
+    expect(body.summary.documents.map((document) => document.id)).toEqual([
+      "legal_dpa",
+      "legal_subprocessor",
+      "legal_privacy_notice"
+    ]);
+    expect(body.summary.documents.every((document) => document.tenantId === "tenant_northview"))
+      .toBe(true);
+    expect(body.summary.documents[0]?.action).toBe(
+      "Renew or re-accept this legal document before expansion."
+    );
+    expect(body.summary.recommendedActions).toEqual([
+      "Renew expired legal/privacy documents.",
+      "Accept required legal document(s): dpa, subprocessor_list, data_processing_terms, security_addendum.",
+      "Complete pending legal/privacy reviews."
+    ]);
+    expect(createPostgresClient).toHaveBeenCalledWith(
+      "postgres://hyperdrive.internal/digentra_classroom"
+    );
+    expect(fakeClient.calls[0]).toEqual({ text: "BEGIN", values: undefined });
+    expect(fakeClient.calls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(fakeClient.calls[2]?.text).toContain("FROM enterprise_sessions");
+    expect(fakeClient.calls[2]?.values).toEqual([expectedTenantUuid, sessionProof.hash]);
+    expect(fakeClient.calls[3]?.text).toContain("record_type = 'role_permission'");
+    expect(fakeClient.calls[3]?.values).toEqual([
+      expectedTenantUuid,
+      ["school_admin"],
+      "enterprise.read"
+    ]);
+    expect(fakeClient.calls[4]?.text).toContain("record_type = 'legal_document'");
+    expect(fakeClient.calls[4]?.values).toEqual([expectedTenantUuid]);
+    expect(fakeClient.calls[5]).toEqual({ text: "COMMIT", values: undefined });
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
   it("rejects service-health when the session lacks enterprise.read permission", async () => {
     const sessionProof = createWorkerSessionProof();
     const fakeClient = fakePostgresClient({
@@ -1193,6 +1392,38 @@ describe("Cloudflare API Worker", () => {
     expect(response.status).toBe(503);
     expect(body).toEqual({
       error: "accessibility_unavailable",
+      requestId: expect.any(String),
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(fakeClient.calls.map((call) => call.text)).toContain("ROLLBACK");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back legal privacy transactions without leaking the Hyperdrive connection string", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failLegalPrivacySelect: true,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/legal-privacy", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      legalPrivacyPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "legal_privacy_unavailable",
       requestId: expect.any(String),
       success: false
     });

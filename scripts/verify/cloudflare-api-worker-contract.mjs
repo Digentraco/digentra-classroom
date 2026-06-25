@@ -143,6 +143,7 @@ function checkWranglerApiConfig(config) {
     "DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA",
     "ENABLE_WORKER_ACCESSIBILITY_READ_MODEL",
     "ENABLE_WORKER_CONTINUITY_READ_MODEL",
+    "ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL",
     "ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL",
     "ENABLE_WORKER_SUPPORT_SLA_READ_MODEL",
     "ENTERPRISE_SESSION_TOKEN_AUDIENCE",
@@ -166,6 +167,7 @@ function checkWranglerApiConfig(config) {
     || productionVars.DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA !== "true"
     || productionVars.ENABLE_WORKER_ACCESSIBILITY_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_CONTINUITY_READ_MODEL !== "false"
+    || productionVars.ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_SUPPORT_SLA_READ_MODEL !== "false"
     || productionVars.ENTERPRISE_SESSION_TOKEN_AUDIENCE !== "digentra-classroom-api"
@@ -182,6 +184,7 @@ function checkWranglerApiConfig(config) {
       productionOriginsOk: hasOnlyHttpsOrigins(productionVars.ALLOWED_ORIGINS),
       accessibilityReadModelEnabled: productionVars.ENABLE_WORKER_ACCESSIBILITY_READ_MODEL,
       continuityReadModelEnabled: productionVars.ENABLE_WORKER_CONTINUITY_READ_MODEL,
+      legalPrivacyReadModelEnabled: productionVars.ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL,
       sessionTokenAudience: productionVars.ENTERPRISE_SESSION_TOKEN_AUDIENCE,
       serviceHealthReadModelEnabled: productionVars.ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL,
       supportSlaReadModelEnabled: productionVars.ENABLE_WORKER_SUPPORT_SLA_READ_MODEL,
@@ -214,6 +217,7 @@ function checkApiWorkerSource(source) {
     "/api/enterprise/continuity",
     "/api/enterprise/support-sla",
     "/api/enterprise/accessibility",
+    "/api/enterprise/legal-privacy",
     "ENTERPRISE_SESSION_TOKEN_AUDIENCE",
     "enterprise_session_required",
     "enterprise_session_invalid",
@@ -226,11 +230,13 @@ function checkApiWorkerSource(source) {
     "record_type = ANY($2::text[])",
     "record_type = 'support_case'",
     "record_type = 'accessibility_artifact'",
+    "record_type = 'legal_document'",
     "continuity_backup",
     "restore_drill",
     "worker_continuity_read_model_route_disabled",
     "worker_support_sla_read_model_route_disabled",
     "worker_accessibility_read_model_route_disabled",
+    "worker_legal_privacy_read_model_route_disabled",
     "FROM enterprise_operational_records",
     "host_not_allowed",
     "Strict-Transport-Security"
@@ -263,6 +269,7 @@ function checkApiWorkerTests(source) {
     "worker_continuity_read_model_route_disabled",
     "worker_support_sla_read_model_route_disabled",
     "worker_accessibility_read_model_route_disabled",
+    "worker_legal_privacy_read_model_route_disabled",
     "enterprise_session_required",
     "enterprise_session_invalid",
     "enterprise_permission_denied",
@@ -272,6 +279,7 @@ function checkApiWorkerTests(source) {
     "record_type = 'service_health_check'",
     "record_type = 'support_case'",
     "record_type = 'accessibility_artifact'",
+    "record_type = 'legal_document'",
     "continuity_backup",
     "restore_drill",
     "ROLLBACK",

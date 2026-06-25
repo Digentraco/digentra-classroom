@@ -20,6 +20,7 @@ type ApiWorkerBindings = {
   DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA?: string;
   ENABLE_WORKER_ACCESSIBILITY_READ_MODEL?: string;
   ENABLE_WORKER_CONTINUITY_READ_MODEL?: string;
+  ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL?: string;
   ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL?: string;
   ENABLE_WORKER_SUPPORT_SLA_READ_MODEL?: string;
   ENTERPRISE_SESSION_TOKEN_AUDIENCE?: string;
@@ -43,6 +44,7 @@ type ApiWorkerConfig = {
   releaseChannel: string;
   accessibilityReadModelEnabled: boolean;
   continuityReadModelEnabled: boolean;
+  legalPrivacyReadModelEnabled: boolean;
   requireHyperdrive: boolean;
   securityPolicyId: string;
   serviceHealthReadModelEnabled: boolean;
@@ -96,6 +98,14 @@ type AccessibilityArtifactCategory =
   | "print_accessibility";
 type AccessibilityArtifactStatus = "ready" | "needs_review" | "blocked";
 type AccessibilityReadinessStatus = "ready" | "needs_attention" | "blocked";
+type LegalDocumentCategory =
+  | "dpa"
+  | "privacy_notice"
+  | "subprocessor_list"
+  | "data_processing_terms"
+  | "security_addendum";
+type LegalDocumentStatus = "accepted" | "pending" | "needs_review" | "expired";
+type LegalPrivacyStatus = "ready" | "needs_attention" | "blocked";
 
 type ServiceHealthRow = QueryResultRow & {
   external_key: string;
@@ -216,6 +226,30 @@ type AccessibilityArtifact = {
   title: string;
 };
 
+type LegalDocumentRow = QueryResultRow & {
+  external_key: string;
+  payload: unknown;
+  status: string | null;
+  title: string | null;
+  updated_at: Date | string | null;
+};
+
+type LegalDocument = {
+  acceptedAt?: string;
+  action?: string;
+  category: LegalDocumentCategory;
+  effectiveAt?: string;
+  evidence: string[];
+  expiresAt?: string;
+  id: string;
+  ownerRole: string;
+  reviewedAt?: string;
+  status: LegalDocumentStatus;
+  tenantId: string;
+  title: string;
+  version: string;
+};
+
 type WorkerSessionTokenPayload = {
   audience: string;
   createdAt?: string;
@@ -316,6 +350,26 @@ const accessibilityArtifactStatuses = new Set<AccessibilityArtifactStatus>([
   "needs_review",
   "blocked"
 ]);
+const legalDocumentCategories = new Set<LegalDocumentCategory>([
+  "dpa",
+  "privacy_notice",
+  "subprocessor_list",
+  "data_processing_terms",
+  "security_addendum"
+]);
+const requiredLegalDocumentCategories = [
+  "dpa",
+  "privacy_notice",
+  "subprocessor_list",
+  "data_processing_terms",
+  "security_addendum"
+] as const satisfies readonly LegalDocumentCategory[];
+const legalDocumentStatuses = new Set<LegalDocumentStatus>([
+  "accepted",
+  "pending",
+  "needs_review",
+  "expired"
+]);
 const continuityRecordTypes = ["continuity_backup", "restore_drill"] as const;
 const serviceHealthReadModelSql = `
 SELECT external_key, status, title, payload, updated_at
@@ -346,6 +400,14 @@ SELECT external_key, status, title, payload, updated_at
 FROM enterprise_operational_records
 WHERE tenant_id = $1
   AND record_type = 'accessibility_artifact'
+  AND deleted_at IS NULL
+ORDER BY order_index ASC, title ASC, external_key ASC
+`;
+const legalPrivacyReadModelSql = `
+SELECT external_key, status, title, payload, updated_at
+FROM enterprise_operational_records
+WHERE tenant_id = $1
+  AND record_type = 'legal_document'
   AND deleted_at IS NULL
 ORDER BY order_index ASC, title ASC, external_key ASC
 `;
@@ -475,6 +537,7 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
     releaseChannel: headerValue(env.API_WORKER_RELEASE_CHANNEL, "local"),
     accessibilityReadModelEnabled: boolEnabled(env.ENABLE_WORKER_ACCESSIBILITY_READ_MODEL, false),
     continuityReadModelEnabled: boolEnabled(env.ENABLE_WORKER_CONTINUITY_READ_MODEL, false),
+    legalPrivacyReadModelEnabled: boolEnabled(env.ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL, false),
     requireHyperdrive: boolEnabled(env.REQUIRE_HYPERDRIVE, isProduction),
     securityPolicyId: securityPolicyId || securityPolicyFallback,
     serviceHealthReadModelEnabled: boolEnabled(
@@ -1427,6 +1490,146 @@ function buildAccessibilitySummary(
   };
 }
 
+function legalDocumentCategory(value: unknown): LegalDocumentCategory {
+  const candidate = nonEmptyString(value);
+
+  return candidate && legalDocumentCategories.has(candidate as LegalDocumentCategory)
+    ? (candidate as LegalDocumentCategory)
+    : "dpa";
+}
+
+function legalDocumentStatus(
+  value: unknown,
+  fallback: unknown,
+  expiresAt?: string
+): LegalDocumentStatus {
+  const expiresAtMs = timestampMs(expiresAt);
+
+  if (expiresAtMs !== undefined && expiresAtMs < Date.now()) {
+    return "expired";
+  }
+
+  const candidate = nonEmptyString(value) ?? nonEmptyString(fallback);
+
+  return candidate && legalDocumentStatuses.has(candidate as LegalDocumentStatus)
+    ? (candidate as LegalDocumentStatus)
+    : "pending";
+}
+
+function legalDocumentPriority(status: LegalDocumentStatus): number {
+  if (status === "expired") {
+    return 4;
+  }
+
+  if (status === "pending") {
+    return 3;
+  }
+
+  if (status === "needs_review") {
+    return 2;
+  }
+
+  return 1;
+}
+
+function legalDocumentRowFromQueryRow(row: QueryResultRow): LegalDocumentRow {
+  return {
+    external_key: nonEmptyString(row.external_key) ?? "unknown_legal_document",
+    payload: row.payload,
+    status: nonEmptyString(row.status) ?? null,
+    title: nonEmptyString(row.title) ?? null,
+    updated_at: row.updated_at instanceof Date || typeof row.updated_at === "string"
+      ? row.updated_at
+      : null
+  };
+}
+
+function legalDocumentFromRow(row: LegalDocumentRow, tenantExternalKey: string): LegalDocument {
+  const payload = isRecord(row.payload) ? row.payload : {};
+  const expiresAt = isoTimestamp(payload.expiresAt);
+  const status = legalDocumentStatus(payload.status, row.status, expiresAt);
+
+  return {
+    acceptedAt: isoTimestamp(payload.acceptedAt),
+    action:
+      nonEmptyString(payload.action) ??
+      (status === "expired"
+        ? "Renew or re-accept this legal document before expansion."
+        : status === "pending" || status === "needs_review"
+          ? "Review, accept, and attach legal evidence."
+          : undefined),
+    category: legalDocumentCategory(payload.category),
+    effectiveAt: isoTimestamp(payload.effectiveAt),
+    evidence: stringArray(payload.evidence),
+    expiresAt,
+    id: nonEmptyString(payload.id) ?? row.external_key,
+    ownerRole: nonEmptyString(payload.ownerRole) ?? "owner",
+    reviewedAt: isoTimestamp(payload.reviewedAt),
+    status,
+    tenantId: tenantExternalKey,
+    title: nonEmptyString(payload.title) ?? row.title ?? row.external_key,
+    version: nonEmptyString(payload.version) ?? "2026.1"
+  };
+}
+
+function buildLegalPrivacySummary(
+  documents: LegalDocument[],
+  tenantExternalKey: string
+) {
+  const sortedDocuments = [...documents].sort((first, second) => {
+    const priority = legalDocumentPriority(second.status) - legalDocumentPriority(first.status);
+
+    if (priority !== 0) {
+      return priority;
+    }
+
+    return first.title.localeCompare(second.title);
+  });
+  const accepted = sortedDocuments.filter((document) => document.status === "accepted").length;
+  const pending = sortedDocuments.filter((document) => document.status === "pending").length;
+  const needsReview = sortedDocuments.filter((document) => document.status === "needs_review").length;
+  const expired = sortedDocuments.filter((document) => document.status === "expired").length;
+  const latestAcceptedAt = sortedDocuments
+    .map((document) => document.acceptedAt)
+    .filter((value): value is string => Boolean(value))
+    .sort()
+    .at(-1);
+  const acceptedCategories = new Set(
+    sortedDocuments
+      .filter((document) => document.status === "accepted")
+      .map((document) => document.category)
+  );
+  const missingRequired = requiredLegalDocumentCategories.filter(
+    (category) => !acceptedCategories.has(category)
+  );
+  const status: LegalPrivacyStatus =
+    expired > 0 || missingRequired.includes("dpa") || missingRequired.includes("privacy_notice")
+      ? "blocked"
+      : pending > 0 || needsReview > 0 || missingRequired.length > 0
+        ? "needs_attention"
+        : "ready";
+
+  return {
+    accepted,
+    documents: sortedDocuments,
+    documentsTotal: sortedDocuments.length,
+    expired,
+    generatedAt: new Date().toISOString(),
+    latestAcceptedAt,
+    needsReview,
+    pending,
+    recommendedActions: [
+      ...(expired ? ["Renew expired legal/privacy documents."] : []),
+      ...(missingRequired.length
+        ? [`Accept required legal document(s): ${missingRequired.join(", ")}.`]
+        : []),
+      ...(pending || needsReview ? ["Complete pending legal/privacy reviews."] : [])
+    ].slice(0, 6),
+    status,
+    tenantId: tenantExternalKey
+  };
+}
+
 async function readServiceHealthSummaryFromPostgres(input: {
   audience: string;
   connectionString: string;
@@ -1745,6 +1948,86 @@ async function readAccessibilitySummaryFromPostgres(input: {
       console.error(
         JSON.stringify({
           error: "accessibility_read_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
+async function readLegalPrivacySummaryFromPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  request: Request;
+  tenantExternalKey: string;
+}) {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "enterprise.read",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const result = await client.query(legalPrivacyReadModelSql, [tenantUuid]);
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return buildLegalPrivacySummary(
+      result.rows.map((row) =>
+        legalDocumentFromRow(legalDocumentRowFromQueryRow(row), input.tenantExternalKey)
+      ),
+      input.tenantExternalKey
+    );
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "legal_privacy_read_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "legal_privacy_read_model_client_end_failed",
           errorType: safeErrorType(endError),
           service: serviceName
         })
@@ -2367,6 +2650,96 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "accessibility_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.get("/api/enterprise/legal-privacy", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.legalPrivacyReadModelEnabled) {
+      return c.json(
+        {
+          error: "worker_legal_privacy_read_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const summary = await readLegalPrivacySummaryFromPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        request: c.req.raw,
+        tenantExternalKey
+      });
+
+      return c.json({
+        success: true,
+        summary
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "legal_privacy_read_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "legal_privacy_unavailable",
           requestId,
           success: false
         },
