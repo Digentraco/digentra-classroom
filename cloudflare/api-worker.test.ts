@@ -16,6 +16,7 @@ const env = {
   DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA: "true",
   ENABLE_WORKER_CONTINUITY_READ_MODEL: "false",
   ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL: "false",
+  ENABLE_WORKER_SUPPORT_SLA_READ_MODEL: "false",
   ENTERPRISE_SESSION_TOKEN_AUDIENCE: "digentra-classroom-api",
   HYPERDRIVE: {
     connectionString: "postgres://hyperdrive.internal/digentra_classroom"
@@ -108,13 +109,25 @@ function continuityPreviewEnv(overrides: Partial<ApiWorkerBindings> = {}): ApiWo
   };
 }
 
+function supportSlaPreviewEnv(overrides: Partial<ApiWorkerBindings> = {}): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_SUPPORT_SLA_READ_MODEL: "true",
+    ...overrides
+  };
+}
+
 function fakePostgresClient(input: {
   continuityRows?: QueryResultRow[];
   failContinuitySelect?: boolean;
   failServiceHealthSelect?: boolean;
+  failSupportSlaSelect?: boolean;
   permissionAllowed?: boolean;
   rows?: QueryResultRow[];
   sessionRows?: QueryResultRow[];
+  supportRows?: QueryResultRow[];
 } = {}) {
   const calls: RecordedQuery[] = [];
   const connect = vi.fn(async () => {});
@@ -137,6 +150,13 @@ function fakePostgresClient(input: {
         throw new Error("simulated continuity read-model failure");
       }
 
+      if (
+        input.failSupportSlaSelect &&
+        text.includes("record_type = 'support_case'")
+      ) {
+        throw new Error("simulated support-sla read-model failure");
+      }
+
       if (text.includes("FROM enterprise_sessions")) {
         return {
           rows: input.sessionRows ?? []
@@ -156,6 +176,12 @@ function fakePostgresClient(input: {
       if (text.includes("record_type = ANY($2::text[])")) {
         return {
           rows: input.continuityRows ?? []
+        };
+      }
+
+      if (text.includes("record_type = 'support_case'")) {
+        return {
+          rows: input.supportRows ?? []
         };
       }
 
@@ -334,6 +360,24 @@ describe("Cloudflare API Worker", () => {
     expect(response.status).toBe(503);
   });
 
+  it("keeps the support SLA read model disabled in production by default", async () => {
+    const response = await apiWorker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/support-sla", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      env,
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "worker_support_sla_read_model_route_disabled",
+      success: false
+    });
+    expect(response.status).toBe(503);
+  });
+
   it("requires a session proof before production service-health reads can hit PostgreSQL", async () => {
     const createPostgresClient = vi.fn(() => fakePostgresClient().client);
     const worker = createApiWorkerApp({ createPostgresClient });
@@ -368,6 +412,27 @@ describe("Cloudflare API Worker", () => {
         }
       }),
       continuityPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "enterprise_session_required",
+      success: false
+    });
+    expect(response.status).toBe(401);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires a session proof before support SLA reads can hit PostgreSQL", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/support-sla", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      supportSlaPreviewEnv(),
       context()
     );
 
@@ -628,6 +693,167 @@ describe("Cloudflare API Worker", () => {
     expect(fakeClient.end).toHaveBeenCalledOnce();
   });
 
+  it("reads support SLA through Hyperdrive with tenant RLS context and PostgreSQL session authority", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })],
+      supportRows: [
+        {
+          external_key: "support_case_p2",
+          payload: {
+            action: "Confirm owner response before SLA expiry.",
+            category: "technical",
+            channel: "chat",
+            createdAt: "2026-06-25T08:00:00.000Z",
+            description: "LMS roster sync assistance requested.",
+            evidence: ["Support case was assigned to launch support."],
+            firstRespondedAt: "2026-06-25T08:15:00.000Z",
+            firstResponseDueAt: "2026-06-25T12:00:00.000Z",
+            id: "support_case_p2",
+            ownerName: "Launch Support",
+            ownerRole: "support_ops",
+            priority: "p2",
+            requesterName: "Northview Admin",
+            requesterRole: "school_admin",
+            resolutionDueAt: "2036-06-26T08:00:00.000Z",
+            slaStatus: "due_soon",
+            status: "open",
+            title: "Roster sync support"
+          },
+          status: "open",
+          title: "Roster sync support",
+          updated_at: new Date("2026-06-25T08:15:00.000Z")
+        },
+        {
+          external_key: "support_case_p3",
+          payload: {
+            category: "training",
+            channel: "email",
+            createdAt: "2026-06-25T07:00:00.000Z",
+            description: "Teacher onboarding question.",
+            evidence: ["Training response queued."],
+            firstResponseDueAt: "2036-06-25T12:00:00.000Z",
+            id: "support_case_p3",
+            ownerRole: "customer_success",
+            priority: "p3",
+            requesterName: "Teacher Lead",
+            requesterRole: "teacher",
+            resolutionDueAt: "2036-06-26T12:00:00.000Z",
+            slaStatus: "on_track",
+            status: "open",
+            title: "Teacher onboarding support"
+          },
+          status: "open",
+          title: "Teacher onboarding support",
+          updated_at: new Date("2026-06-25T07:00:00.000Z")
+        },
+        {
+          external_key: "support_case_resolved",
+          payload: {
+            category: "content_quality",
+            channel: "admin_portal",
+            createdAt: "2026-06-25T06:00:00.000Z",
+            description: "Worksheet quality fix completed.",
+            evidence: ["Resolution evidence archived."],
+            firstResponseDueAt: "2026-06-25T10:00:00.000Z",
+            id: "support_case_resolved",
+            ownerRole: "content_ops",
+            priority: "p3",
+            requesterName: "Curriculum Director",
+            requesterRole: "school_admin",
+            resolvedAt: "2026-06-25T09:30:00.000Z",
+            resolutionDueAt: "2026-06-26T10:00:00.000Z",
+            status: "resolved",
+            title: "Worksheet issue"
+          },
+          status: "resolved",
+          title: "Worksheet issue",
+          updated_at: new Date("2026-06-25T09:30:00.000Z")
+        }
+      ]
+    });
+    const createPostgresClient = vi.fn(() => fakeClient.client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/support-sla", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      supportSlaPreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      success: boolean;
+      summary: {
+        active: number;
+        averageFirstResponseMinutes?: number;
+        breached: number;
+        cases: { id: string; slaStatus?: string; tenantId: string }[];
+        casesTotal: number;
+        dueSoon: number;
+        latestCaseAt?: string;
+        p1: number;
+        p2: number;
+        recommendedActions: string[];
+        resolved: number;
+        status: string;
+        tenantId: string;
+      };
+    };
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(body.success).toBe(true);
+    expect(body.summary).toMatchObject({
+      active: 2,
+      averageFirstResponseMinutes: 15,
+      breached: 0,
+      casesTotal: 3,
+      dueSoon: 1,
+      latestCaseAt: "2026-06-25T08:00:00.000Z",
+      p1: 0,
+      p2: 1,
+      resolved: 1,
+      status: "needs_attention",
+      tenantId: "tenant_northview"
+    });
+    expect(body.summary.cases.map((caseItem) => caseItem.id)).toEqual([
+      "support_case_p2",
+      "support_case_p3",
+      "support_case_resolved"
+    ]);
+    expect(body.summary.cases.every((caseItem) => caseItem.tenantId === "tenant_northview")).toBe(true);
+    expect(body.summary.cases.find((caseItem) => caseItem.id === "support_case_resolved")?.slaStatus)
+      .toBe("resolved");
+    expect(body.summary.recommendedActions).toEqual([
+      "Confirm owners for support cases due within 24 hours.",
+      "Review active P2 support cases during launch standup."
+    ]);
+    expect(createPostgresClient).toHaveBeenCalledWith(
+      "postgres://hyperdrive.internal/digentra_classroom"
+    );
+    expect(fakeClient.calls[0]).toEqual({ text: "BEGIN", values: undefined });
+    expect(fakeClient.calls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(fakeClient.calls[2]?.text).toContain("FROM enterprise_sessions");
+    expect(fakeClient.calls[2]?.values).toEqual([expectedTenantUuid, sessionProof.hash]);
+    expect(fakeClient.calls[3]?.text).toContain("record_type = 'role_permission'");
+    expect(fakeClient.calls[3]?.values).toEqual([
+      expectedTenantUuid,
+      ["school_admin"],
+      "enterprise.read"
+    ]);
+    expect(fakeClient.calls[4]?.text).toContain("record_type = 'support_case'");
+    expect(fakeClient.calls[4]?.values).toEqual([expectedTenantUuid]);
+    expect(fakeClient.calls[5]).toEqual({ text: "COMMIT", values: undefined });
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
   it("rejects service-health when the session lacks enterprise.read permission", async () => {
     const sessionProof = createWorkerSessionProof();
     const fakeClient = fakePostgresClient({
@@ -709,6 +935,38 @@ describe("Cloudflare API Worker", () => {
     expect(response.status).toBe(503);
     expect(body).toEqual({
       error: "service_health_unavailable",
+      requestId: expect.any(String),
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(fakeClient.calls.map((call) => call.text)).toContain("ROLLBACK");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back support SLA transactions without leaking the Hyperdrive connection string", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failSupportSlaSelect: true,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/support-sla", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      supportSlaPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "support_sla_unavailable",
       requestId: expect.any(String),
       success: false
     });

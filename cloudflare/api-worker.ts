@@ -20,6 +20,7 @@ type ApiWorkerBindings = {
   DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA?: string;
   ENABLE_WORKER_CONTINUITY_READ_MODEL?: string;
   ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL?: string;
+  ENABLE_WORKER_SUPPORT_SLA_READ_MODEL?: string;
   ENTERPRISE_SESSION_TOKEN_AUDIENCE?: string;
   HYPERDRIVE?: HyperdriveBinding;
   REQUIRE_HYPERDRIVE?: string;
@@ -44,6 +45,7 @@ type ApiWorkerConfig = {
   securityPolicyId: string;
   serviceHealthReadModelEnabled: boolean;
   sessionTokenAudience: string;
+  supportSlaReadModelEnabled: boolean;
   tenantDataHyperdriveCacheDisabled: boolean;
 };
 
@@ -70,6 +72,19 @@ type ContinuityStatus = "ready" | "needs_attention" | "blocked";
 type BackupRunStatus = "completed" | "failed" | "running";
 type BackupScope = "tenant_state" | "audit_log" | "resources" | "student_records" | "reports";
 type RestoreDrillStatus = "passed" | "failed" | "scheduled" | "needs_review";
+type SupportCaseCategory =
+  | "technical"
+  | "billing"
+  | "training"
+  | "content_quality"
+  | "security"
+  | "privacy"
+  | "lms";
+type SupportCasePriority = "p1" | "p2" | "p3" | "p4";
+type SupportCaseStatus = "open" | "in_progress" | "waiting_on_customer" | "resolved" | "closed";
+type SupportChannel = "admin_portal" | "email" | "chat" | "phone";
+type SupportSlaStatus = "on_track" | "due_soon" | "breached" | "resolved";
+type SupportSlaReadinessStatus = "ready" | "needs_attention" | "blocked";
 
 type ServiceHealthRow = QueryResultRow & {
   external_key: string;
@@ -136,6 +151,38 @@ type ContinuityRow = QueryResultRow & {
   updated_at: Date | string | null;
 };
 
+type SupportCaseRow = QueryResultRow & {
+  external_key: string;
+  payload: unknown;
+  status: string | null;
+  title: string | null;
+  updated_at: Date | string | null;
+};
+
+type SupportCase = {
+  action?: string;
+  category: SupportCaseCategory;
+  channel: SupportChannel;
+  createdAt: string;
+  description: string;
+  escalationLevel: number;
+  evidence: string[];
+  firstRespondedAt?: string;
+  firstResponseDueAt: string;
+  id: string;
+  ownerName?: string;
+  ownerRole: string;
+  priority: SupportCasePriority;
+  requesterName: string;
+  requesterRole: string;
+  resolvedAt?: string;
+  resolutionDueAt: string;
+  slaStatus?: SupportSlaStatus;
+  status: SupportCaseStatus;
+  tenantId: string;
+  title: string;
+};
+
 type WorkerSessionTokenPayload = {
   audience: string;
   createdAt?: string;
@@ -192,6 +239,30 @@ const restoreDrillStatuses = new Set<RestoreDrillStatus>([
   "scheduled",
   "needs_review"
 ]);
+const supportCaseCategories = new Set<SupportCaseCategory>([
+  "technical",
+  "billing",
+  "training",
+  "content_quality",
+  "security",
+  "privacy",
+  "lms"
+]);
+const supportCasePriorities = new Set<SupportCasePriority>(["p1", "p2", "p3", "p4"]);
+const supportCaseStatuses = new Set<SupportCaseStatus>([
+  "open",
+  "in_progress",
+  "waiting_on_customer",
+  "resolved",
+  "closed"
+]);
+const supportChannels = new Set<SupportChannel>(["admin_portal", "email", "chat", "phone"]);
+const supportSlaStatuses = new Set<SupportSlaStatus>([
+  "on_track",
+  "due_soon",
+  "breached",
+  "resolved"
+]);
 const continuityRecordTypes = ["continuity_backup", "restore_drill"] as const;
 const serviceHealthReadModelSql = `
 SELECT external_key, status, title, payload, updated_at
@@ -208,6 +279,14 @@ WHERE tenant_id = $1
   AND record_type = ANY($2::text[])
   AND deleted_at IS NULL
 ORDER BY record_type ASC, order_index ASC, updated_at DESC, external_key ASC
+`;
+const supportSlaReadModelSql = `
+SELECT external_key, status, title, payload, updated_at
+FROM enterprise_operational_records
+WHERE tenant_id = $1
+  AND record_type = 'support_case'
+  AND deleted_at IS NULL
+ORDER BY order_index ASC, updated_at DESC, external_key ASC
 `;
 const workerSessionAuthoritySql = `
 SELECT sessions.external_key, sessions.status, sessions.expires_at, sessions.revoked_at,
@@ -341,6 +420,7 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
       false
     ),
     sessionTokenAudience: sessionTokenAudienceFor(env, isProduction),
+    supportSlaReadModelEnabled: boolEnabled(env.ENABLE_WORKER_SUPPORT_SLA_READ_MODEL, false),
     tenantDataHyperdriveCacheDisabled: boolEnabled(
       env.DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA,
       true
@@ -949,6 +1029,213 @@ function buildContinuitySummary(input: {
   };
 }
 
+function supportCaseCategory(value: unknown): SupportCaseCategory {
+  const candidate = nonEmptyString(value);
+
+  return candidate && supportCaseCategories.has(candidate as SupportCaseCategory)
+    ? (candidate as SupportCaseCategory)
+    : "technical";
+}
+
+function supportCasePriority(value: unknown): SupportCasePriority {
+  const candidate = nonEmptyString(value);
+
+  return candidate && supportCasePriorities.has(candidate as SupportCasePriority)
+    ? (candidate as SupportCasePriority)
+    : "p3";
+}
+
+function supportCaseStatus(value: unknown, fallback: unknown): SupportCaseStatus {
+  const candidate = nonEmptyString(value) ?? nonEmptyString(fallback);
+
+  return candidate && supportCaseStatuses.has(candidate as SupportCaseStatus)
+    ? (candidate as SupportCaseStatus)
+    : "open";
+}
+
+function supportChannel(value: unknown): SupportChannel {
+  const candidate = nonEmptyString(value);
+
+  return candidate && supportChannels.has(candidate as SupportChannel)
+    ? (candidate as SupportChannel)
+    : "admin_portal";
+}
+
+function supportSlaStatusValue(value: unknown): SupportSlaStatus | undefined {
+  const candidate = nonEmptyString(value);
+
+  return candidate && supportSlaStatuses.has(candidate as SupportSlaStatus)
+    ? (candidate as SupportSlaStatus)
+    : undefined;
+}
+
+function supportCaseSlaStatus(caseItem: SupportCase): SupportSlaStatus {
+  if (caseItem.status === "resolved" || caseItem.status === "closed") {
+    return "resolved";
+  }
+
+  if (caseItem.slaStatus) {
+    return caseItem.slaStatus;
+  }
+
+  const firstResponseDue = Date.parse(caseItem.firstResponseDueAt);
+  const resolutionDue = Date.parse(caseItem.resolutionDueAt);
+  const dueAt = caseItem.firstRespondedAt
+    ? resolutionDue
+    : Math.min(firstResponseDue, resolutionDue);
+
+  if (Number.isFinite(dueAt) && dueAt < Date.now()) {
+    return "breached";
+  }
+
+  if (Number.isFinite(dueAt) && dueAt - Date.now() <= 24 * 60 * 60 * 1000) {
+    return "due_soon";
+  }
+
+  return "on_track";
+}
+
+function supportCasePriorityScore(priority: SupportCasePriority): number {
+  if (priority === "p1") {
+    return 4;
+  }
+
+  if (priority === "p2") {
+    return 3;
+  }
+
+  if (priority === "p3") {
+    return 2;
+  }
+
+  return 1;
+}
+
+function supportCaseRowFromQueryRow(row: QueryResultRow): SupportCaseRow {
+  return {
+    external_key: nonEmptyString(row.external_key) ?? "unknown_support_case",
+    payload: row.payload,
+    status: nonEmptyString(row.status) ?? null,
+    title: nonEmptyString(row.title) ?? null,
+    updated_at: row.updated_at instanceof Date || typeof row.updated_at === "string"
+      ? row.updated_at
+      : null
+  };
+}
+
+function supportCaseFromRow(row: SupportCaseRow, tenantExternalKey: string): SupportCase {
+  const payload = isRecord(row.payload) ? row.payload : {};
+  const createdAt =
+    isoTimestamp(payload.createdAt) ??
+    isoTimestamp(row.updated_at) ??
+    new Date().toISOString();
+  const normalized: SupportCase = {
+    action: nonEmptyString(payload.action),
+    category: supportCaseCategory(payload.category),
+    channel: supportChannel(payload.channel),
+    createdAt,
+    description: nonEmptyString(payload.description) ?? "Support case description is pending.",
+    escalationLevel: nonNegativeInteger(payload.escalationLevel, 0),
+    evidence: stringArray(payload.evidence),
+    firstRespondedAt: isoTimestamp(payload.firstRespondedAt),
+    firstResponseDueAt: isoTimestamp(payload.firstResponseDueAt) ?? createdAt,
+    id: nonEmptyString(payload.id) ?? row.external_key,
+    ownerName: nonEmptyString(payload.ownerName),
+    ownerRole: nonEmptyString(payload.ownerRole) ?? "school_admin",
+    priority: supportCasePriority(payload.priority),
+    requesterName: nonEmptyString(payload.requesterName) ?? "Unknown requester",
+    requesterRole: nonEmptyString(payload.requesterRole) ?? "teacher",
+    resolvedAt: isoTimestamp(payload.resolvedAt),
+    resolutionDueAt: isoTimestamp(payload.resolutionDueAt) ?? createdAt,
+    slaStatus: supportSlaStatusValue(payload.slaStatus),
+    status: supportCaseStatus(payload.status, row.status),
+    tenantId: tenantExternalKey,
+    title: nonEmptyString(payload.title) ?? row.title ?? row.external_key
+  };
+  const slaStatus = supportCaseSlaStatus(normalized);
+
+  return {
+    ...normalized,
+    action:
+      normalized.action ??
+      (slaStatus === "breached"
+        ? "Escalate the support case and attach remediation evidence."
+        : slaStatus === "due_soon"
+          ? "Confirm owner response before the support SLA expires."
+          : undefined),
+    slaStatus
+  };
+}
+
+function buildSupportSlaSummary(cases: SupportCase[], tenantExternalKey: string) {
+  const sortedCases = [...cases].sort((first, second) => {
+    const priority = supportCasePriorityScore(second.priority) - supportCasePriorityScore(first.priority);
+
+    if (priority !== 0) {
+      return priority;
+    }
+
+    return (timestampMs(second.createdAt) ?? 0) - (timestampMs(first.createdAt) ?? 0);
+  });
+  const activeCases = sortedCases.filter((caseItem) => {
+    return caseItem.status !== "resolved" && caseItem.status !== "closed";
+  });
+  const resolved = sortedCases.length - activeCases.length;
+  const p1 = activeCases.filter((caseItem) => caseItem.priority === "p1").length;
+  const p2 = activeCases.filter((caseItem) => caseItem.priority === "p2").length;
+  const dueSoon = activeCases.filter((caseItem) => caseItem.slaStatus === "due_soon").length;
+  const breached = activeCases.filter((caseItem) => caseItem.slaStatus === "breached").length;
+  const latestCaseAt = sortedCases
+    .map((caseItem) => caseItem.createdAt)
+    .sort()
+    .at(-1);
+  const firstResponseMinutes = sortedCases
+    .filter((caseItem) => caseItem.firstRespondedAt)
+    .map((caseItem) => {
+      const respondedAt = timestampMs(caseItem.firstRespondedAt);
+      const createdAt = timestampMs(caseItem.createdAt);
+
+      return respondedAt !== undefined && createdAt !== undefined
+        ? Math.max(0, Math.round((respondedAt - createdAt) / 60_000))
+        : undefined;
+    })
+    .filter((value): value is number => typeof value === "number");
+  const averageFirstResponseMinutes = firstResponseMinutes.length
+    ? Math.round(
+        firstResponseMinutes.reduce((sum, value) => sum + value, 0) / firstResponseMinutes.length
+      )
+    : undefined;
+  const status: SupportSlaReadinessStatus =
+    breached > 0 || p1 > 0
+      ? "blocked"
+      : dueSoon > 0 || p2 > 0 || sortedCases.length === 0
+        ? "needs_attention"
+        : "ready";
+
+  return {
+    active: activeCases.length,
+    averageFirstResponseMinutes,
+    breached,
+    cases: sortedCases,
+    casesTotal: sortedCases.length,
+    dueSoon,
+    generatedAt: new Date().toISOString(),
+    latestCaseAt,
+    p1,
+    p2,
+    recommendedActions: [
+      ...(breached ? ["Escalate breached support cases and attach remediation evidence."] : []),
+      ...(p1 ? ["Resolve active P1 support cases before district expansion."] : []),
+      ...(dueSoon ? ["Confirm owners for support cases due within 24 hours."] : []),
+      ...(p2 ? ["Review active P2 support cases during launch standup."] : []),
+      ...(!sortedCases.length ? ["Create support coverage evidence before procurement review."] : [])
+    ].slice(0, 6),
+    resolved,
+    status,
+    tenantId: tenantExternalKey
+  };
+}
+
 async function readServiceHealthSummaryFromPostgres(input: {
   audience: string;
   connectionString: string;
@@ -1109,6 +1396,84 @@ async function readContinuitySummaryFromPostgres(input: {
       console.error(
         JSON.stringify({
           error: "continuity_read_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
+async function readSupportSlaSummaryFromPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  request: Request;
+  tenantExternalKey: string;
+}) {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "enterprise.read",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const result = await client.query(supportSlaReadModelSql, [tenantUuid]);
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return buildSupportSlaSummary(
+      result.rows.map((row) => supportCaseFromRow(supportCaseRowFromQueryRow(row), input.tenantExternalKey)),
+      input.tenantExternalKey
+    );
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "support_sla_read_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "support_sla_read_model_client_end_failed",
           errorType: safeErrorType(endError),
           service: serviceName
         })
@@ -1551,6 +1916,96 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "continuity_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.get("/api/enterprise/support-sla", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.supportSlaReadModelEnabled) {
+      return c.json(
+        {
+          error: "worker_support_sla_read_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const summary = await readSupportSlaSummaryFromPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        request: c.req.raw,
+        tenantExternalKey
+      });
+
+      return c.json({
+        success: true,
+        summary
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "support_sla_read_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "support_sla_unavailable",
           requestId,
           success: false
         },

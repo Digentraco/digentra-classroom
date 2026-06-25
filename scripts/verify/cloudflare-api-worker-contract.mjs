@@ -143,6 +143,7 @@ function checkWranglerApiConfig(config) {
     "DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA",
     "ENABLE_WORKER_CONTINUITY_READ_MODEL",
     "ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL",
+    "ENABLE_WORKER_SUPPORT_SLA_READ_MODEL",
     "ENTERPRISE_SESSION_TOKEN_AUDIENCE",
     "REQUIRE_HYPERDRIVE"
   ];
@@ -164,6 +165,7 @@ function checkWranglerApiConfig(config) {
     || productionVars.DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA !== "true"
     || productionVars.ENABLE_WORKER_CONTINUITY_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL !== "false"
+    || productionVars.ENABLE_WORKER_SUPPORT_SLA_READ_MODEL !== "false"
     || productionVars.ENTERPRISE_SESSION_TOKEN_AUDIENCE !== "digentra-classroom-api"
     || !hasOnlyHttpsOrigins(productionVars.ALLOWED_ORIGINS)
     || !productionHasHyperdrive
@@ -179,6 +181,7 @@ function checkWranglerApiConfig(config) {
       continuityReadModelEnabled: productionVars.ENABLE_WORKER_CONTINUITY_READ_MODEL,
       sessionTokenAudience: productionVars.ENTERPRISE_SESSION_TOKEN_AUDIENCE,
       serviceHealthReadModelEnabled: productionVars.ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL,
+      supportSlaReadModelEnabled: productionVars.ENABLE_WORKER_SUPPORT_SLA_READ_MODEL,
       tenantDataCacheDisabled: productionVars.DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA
     });
   }
@@ -206,6 +209,7 @@ function checkApiWorkerSource(source) {
     "/api/enterprise/health",
     "/api/enterprise/service-health",
     "/api/enterprise/continuity",
+    "/api/enterprise/support-sla",
     "ENTERPRISE_SESSION_TOKEN_AUDIENCE",
     "enterprise_session_required",
     "enterprise_session_invalid",
@@ -216,9 +220,11 @@ function checkApiWorkerSource(source) {
     "SELECT set_config('app.tenant_id', $1, true)",
     "record_type = 'service_health_check'",
     "record_type = ANY($2::text[])",
+    "record_type = 'support_case'",
     "continuity_backup",
     "restore_drill",
     "worker_continuity_read_model_route_disabled",
+    "worker_support_sla_read_model_route_disabled",
     "FROM enterprise_operational_records",
     "host_not_allowed",
     "Strict-Transport-Security"
@@ -249,6 +255,7 @@ function checkApiWorkerTests(source) {
     "tenant_data_hyperdrive_cache_must_be_disabled",
     "worker_read_model_route_disabled",
     "worker_continuity_read_model_route_disabled",
+    "worker_support_sla_read_model_route_disabled",
     "enterprise_session_required",
     "enterprise_session_invalid",
     "enterprise_permission_denied",
@@ -256,6 +263,7 @@ function checkApiWorkerTests(source) {
     "record_type = 'role_permission'",
     "SELECT set_config('app.tenant_id', $1, true)",
     "record_type = 'service_health_check'",
+    "record_type = 'support_case'",
     "continuity_backup",
     "restore_drill",
     "ROLLBACK",
