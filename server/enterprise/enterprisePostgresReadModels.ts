@@ -1039,7 +1039,28 @@ export function resolvePostgresPolicyDecisionActorAuthority(row: {
   actor_external_key: string | null;
   actor_name: string | null;
   actor_user_id: string | null;
+  context?: unknown;
 }): { id: string; name: string } {
+  if (!optionalString(row.actor_user_id)) {
+    const metadata = asRecord(row.context);
+    const legacyDecisionContext = asRecord(metadata.legacyDecision);
+    const legacyActorId =
+      optionalString(metadata.legacyActorId) ??
+      optionalString(legacyDecisionContext.actorId);
+    const legacyActorName =
+      optionalString(metadata.actorName) ??
+      optionalString(legacyDecisionContext.actorName);
+
+    if (!legacyActorId) {
+      return { id: "system", name: "System" };
+    }
+
+    return {
+      id: legacyActorId,
+      name: legacyActorName ?? legacyActorId
+    };
+  }
+
   const externalKey = optionalString(row.actor_external_key);
 
   return {

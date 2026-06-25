@@ -165,6 +165,7 @@ const runtimeTablePrivilegeMatrix: Record<string, readonly TablePrivilege[]> = {
   enterprise_rate_limit_counters: ["SELECT", "INSERT", "UPDATE"],
   enterprise_resource_templates: ["SELECT", "INSERT", "UPDATE"],
   enterprise_resources: ["SELECT", "INSERT", "UPDATE"],
+  enterprise_schema_migrations: ["SELECT"],
   enterprise_sessions: ["SELECT", "INSERT", "UPDATE", "DELETE"],
   enterprise_student_submissions: ["SELECT", "INSERT", "UPDATE"],
   enterprise_tenants: ["SELECT", "INSERT", "UPDATE"],
@@ -174,7 +175,10 @@ const runtimeTablePrivilegeMatrix: Record<string, readonly TablePrivilege[]> = {
 };
 
 function runtimeTablePrivileges(tableName: string): readonly TablePrivilege[] {
-  if (tableName.startsWith("enterprise_role_drill_")) {
+  if (
+    tableName.startsWith("enterprise_role_drill_") ||
+    tableName.startsWith("digentra_role_drill_")
+  ) {
     return dmlPrivileges;
   }
 

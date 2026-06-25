@@ -637,14 +637,54 @@ describe("PostgreSQL policy decision authority helpers", () => {
     });
   });
 
-  it("fails closed instead of falling back to legacy policy decision actor identity", () => {
-    expect(() =>
+  it("hydrates legacy policy decision actor metadata when no actor FK exists", () => {
+    expect(
       resolvePostgresPolicyDecisionActorAuthority({
         actor_external_key: " ",
         actor_name: "Policy Admin",
-        actor_user_id: null
+        actor_user_id: null,
+        context: {
+          actorName: "Archived Policy Admin",
+          legacyActorId: "user_archived_policy_admin"
+        }
       })
-    ).toThrow("PostgreSQL enterprise policy decision actor authority is required");
+    ).toEqual({
+      id: "user_archived_policy_admin",
+      name: "Archived Policy Admin"
+    });
+  });
+
+  it("hydrates legacy policy decision actor metadata from legacy decision context", () => {
+    expect(
+      resolvePostgresPolicyDecisionActorAuthority({
+        actor_external_key: " ",
+        actor_name: null,
+        actor_user_id: null,
+        context: {
+          legacyDecision: {
+            actorId: "user_legacy_policy_actor",
+            actorName: "Legacy Policy Actor"
+          }
+        }
+      })
+    ).toEqual({
+      id: "user_legacy_policy_actor",
+      name: "Legacy Policy Actor"
+    });
+  });
+
+  it("preserves explicit system policy decisions when no actor FK or legacy actor exists", () => {
+    expect(
+      resolvePostgresPolicyDecisionActorAuthority({
+        actor_external_key: " spoofed_actor ",
+        actor_name: "Spoofed Actor",
+        actor_user_id: null,
+        context: {}
+      })
+    ).toEqual({
+      id: "system",
+      name: "System"
+    });
   });
 
   it("fails closed instead of falling back to legacy policy decision actor names", () => {
@@ -1713,6 +1753,9 @@ describe("PostgreSQL governance hydration source authority", () => {
     expect(source).not.toContain("optionalString(legacyDecision.requestId)");
     expect(source).not.toContain("row.actor_external_key ?? legacyDecision.actorId");
     expect(source).not.toContain("row.actor_name ?? context.actorName ?? legacyDecision.actorName");
+    expect(source).toContain("if (!optionalString(row.actor_user_id))");
+    expect(source).toContain("optionalString(metadata.legacyActorId)");
+    expect(source).toContain("optionalString(legacyDecisionContext.actorId)");
     expect(source).not.toContain("context.entityType ?? legacyDecision.entityType");
     expect(source).not.toContain("optionalString(legacyDecision.entityId)");
     expect(source).toContain("mapAiSafetyEvaluation(row, tenantRow.external_key)");

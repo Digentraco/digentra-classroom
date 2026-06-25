@@ -34,6 +34,20 @@ describe("database runtime configuration role isolation", () => {
     expect(loadDatabaseRoleDrillConfig(env()).databaseUrl).toContain("digentra_role_drill");
   });
 
+  it("loads a trusted PostgreSQL CA certificate without disabling verification", () => {
+    const config = loadDatabaseRuntimeConfig(
+      env({
+        DATABASE_SSL: "true",
+        DATABASE_SSL_CA_CERT: "-----BEGIN CERTIFICATE-----\\ntrusted-ca\\n-----END CERTIFICATE-----"
+      })
+    );
+
+    expect(config.ssl).toEqual({
+      ca: "-----BEGIN CERTIFICATE-----\ntrusted-ca\n-----END CERTIFICATE-----",
+      rejectUnauthorized: true
+    });
+  });
+
   it("rejects DATABASE_URL when it authenticates as the backup role", () => {
     expect(() =>
       loadDatabaseRuntimeConfig(

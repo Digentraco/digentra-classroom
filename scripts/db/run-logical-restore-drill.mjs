@@ -1,6 +1,6 @@
 import { createDecipheriv, createHash } from "node:crypto";
 import { Buffer } from "node:buffer";
-import { createReadStream, createWriteStream } from "node:fs";
+import { createReadStream, createWriteStream, readFileSync } from "node:fs";
 import fs from "node:fs/promises";
 import { spawn } from "node:child_process";
 import { pipeline } from "node:stream/promises";
@@ -95,9 +95,19 @@ function parseSslConfig() {
     return false;
   }
 
-  return {
+  const config = {
     rejectUnauthorized: process.env.DATABASE_SSL_REJECT_UNAUTHORIZED?.trim().toLowerCase() !== "false"
   };
+  const inlineCertificate = process.env.DATABASE_SSL_CA_CERT?.trim();
+  const certificatePath = process.env.DATABASE_SSL_CA_CERT_PATH?.trim();
+
+  if (inlineCertificate) {
+    config.ca = inlineCertificate.replace(/\\n/g, "\n");
+  } else if (certificatePath) {
+    config.ca = readFileSync(certificatePath, "utf8");
+  }
+
+  return config;
 }
 
 function restoreUrl(env = process.env) {

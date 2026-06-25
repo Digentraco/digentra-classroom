@@ -225,6 +225,7 @@ const requiredFiles = [
   "server/db/migrations/106_runtime_role_least_privilege_grants.sql",
   "server/db/migrations/107_runtime_session_import_update_grant.sql",
   "server/db/migrations/108_runtime_policy_decision_import_update_grant.sql",
+  "server/db/migrations/109_runtime_schema_migration_observability_grant.sql",
   "server/db/foreignKeyIndexCoverage.ts",
   "server/db/foreignKeyIndexCoverage.test.ts",
   "server/db/production-role-bootstrap.sql",
@@ -1807,7 +1808,9 @@ const sourceContracts = [
           "fails closed instead of falling back to JSON policy decision entity type",
           "fails closed instead of falling back to JSON policy decision booleans",
           "fails closed instead of falling back to JSON policy decision reasons",
-          "fails closed instead of falling back to legacy policy decision actor identity",
+          "hydrates legacy policy decision actor metadata when no actor FK exists",
+          "hydrates legacy policy decision actor metadata from legacy decision context",
+          "preserves explicit system policy decisions when no actor FK or legacy actor exists",
           "fails closed instead of falling back to legacy policy decision actor names",
           "fails closed instead of falling back to default staff roles",
           "fails closed instead of falling back to session metadata roles",
@@ -9006,13 +9009,20 @@ const sourceContracts = [
           "CREATE ROLE digentra_backup",
           "CREATE ROLE digentra_restore",
           "NOBYPASSRLS",
-          "ALTER ROLE digentra_restore\n  LOGIN\n  NOSUPERUSER\n  NOCREATEDB\n  NOCREATEROLE\n  NOINHERIT\n  NOBYPASSRLS",
+          "ALTER ROLE digentra_restore\n  LOGIN\n  NOCREATEDB\n  NOCREATEROLE\n  NOINHERIT\n  NOBYPASSRLS",
           "REVOKE ALL ON DATABASE digentra_classroom FROM PUBLIC",
+          "REVOKE USAGE ON SCHEMA public FROM PUBLIC",
+          "REVOKE ALL ON DATABASE digentra_classroom FROM digentra_restore",
+          "REVOKE ALL ON SCHEMA public FROM digentra_restore",
           "GRANT CREATE ON DATABASE digentra_classroom TO digentra_owner",
+          "GRANT USAGE, CREATE ON SCHEMA public TO digentra_owner",
           "GRANT CONNECT ON DATABASE digentra_classroom TO digentra_app, digentra_migrator, digentra_backup",
           "REVOKE SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public FROM digentra_app",
+          "REVOKE SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public FROM digentra_restore",
           "REVOKE SELECT, INSERT, UPDATE, DELETE ON TABLES FROM digentra_app",
+          "REVOKE SELECT, INSERT, UPDATE, DELETE ON TABLES FROM digentra_restore",
           "enterprise_audit_log', ARRAY['SELECT', 'INSERT']::TEXT[]",
+          "enterprise_schema_migrations', ARRAY['SELECT']::TEXT[]",
           "enterprise_sessions', ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE']::TEXT[]",
           "enterprise_policy_decisions', ARRAY['SELECT', 'INSERT', 'UPDATE']::TEXT[]",
           "enterprise_user_roles', ARRAY['SELECT', 'INSERT', 'DELETE']::TEXT[]",
@@ -10614,7 +10624,7 @@ async function main() {
   }
 
   const migrationFiles = await listMigrationFiles();
-  const expectedLatestMigration = "108_runtime_policy_decision_import_update_grant.sql";
+  const expectedLatestMigration = "109_runtime_schema_migration_observability_grant.sql";
   const migrationNumbers = migrationFiles.map((file) => Number(file.slice(0, 3)));
   const missingMigrationNumbers = Array.from(
     { length: Math.max(...migrationNumbers, 0) },

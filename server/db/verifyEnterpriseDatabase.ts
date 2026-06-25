@@ -546,20 +546,29 @@ async function checkProductionRoleBootstrapContract(): Promise<ReadinessCheck> {
     "CREATE ROLE digentra_app",
     "CREATE ROLE digentra_backup",
     "CREATE ROLE digentra_restore",
-    "ALTER ROLE digentra_migrator LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS",
-    "ALTER ROLE digentra_app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS",
-    "ALTER ROLE digentra_backup LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS",
-    "ALTER ROLE digentra_restore LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS",
+    "ALTER ROLE digentra_migrator LOGIN NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS",
+    "ALTER ROLE digentra_app LOGIN NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS",
+    "ALTER ROLE digentra_backup LOGIN NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS",
+    "ALTER ROLE digentra_restore LOGIN NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS",
     "GRANT CONNECT ON DATABASE digentra_classroom TO digentra_app, digentra_migrator, digentra_backup",
     "GRANT CREATE ON DATABASE digentra_classroom TO digentra_owner",
     "REVOKE ALL ON DATABASE digentra_classroom FROM PUBLIC",
+    "REVOKE ALL ON DATABASE digentra_classroom FROM digentra_restore",
+    "REVOKE ALL ON SCHEMA public FROM digentra_restore",
     "REVOKE CREATE ON SCHEMA public FROM PUBLIC",
+    "REVOKE USAGE ON SCHEMA public FROM PUBLIC",
+    "GRANT USAGE, CREATE ON SCHEMA public TO digentra_owner",
     "GRANT digentra_owner TO digentra_migrator",
     "REVOKE SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public FROM digentra_app",
+    "REVOKE SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public FROM digentra_restore",
     "REVOKE USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public FROM digentra_app",
+    "REVOKE USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public FROM digentra_restore",
     "REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA public FROM digentra_app",
+    "REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA public FROM digentra_restore",
     "REVOKE SELECT, INSERT, UPDATE, DELETE ON TABLES FROM digentra_app",
+    "REVOKE SELECT, INSERT, UPDATE, DELETE ON TABLES FROM digentra_restore",
     "enterprise_audit_log', ARRAY['SELECT', 'INSERT']::TEXT[]",
+    "enterprise_schema_migrations', ARRAY['SELECT']::TEXT[]",
     "enterprise_sessions', ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE']::TEXT[]",
     "enterprise_policy_decisions', ARRAY['SELECT', 'INSERT', 'UPDATE']::TEXT[]",
     "enterprise_user_roles', ARRAY['SELECT', 'INSERT', 'DELETE']::TEXT[]",
@@ -699,7 +708,7 @@ async function checkLogicalBackupContract(): Promise<ReadinessCheck> {
   ];
   const requiredSqlFragments = [
     "CREATE ROLE digentra_backup",
-    "ALTER ROLE digentra_backup LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS",
+    "ALTER ROLE digentra_backup LOGIN NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS",
     "GRANT CONNECT ON DATABASE digentra_classroom TO digentra_app, digentra_migrator, digentra_backup",
     "GRANT SELECT ON ALL TABLES IN SCHEMA public TO digentra_backup",
     "digentra_backup_full_logical_backup_select",
@@ -849,7 +858,7 @@ async function checkLogicalRestoreDrillContract(): Promise<ReadinessCheck> {
   ];
   const requiredSqlFragments = [
     "CREATE ROLE digentra_restore",
-    "ALTER ROLE digentra_restore LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS",
+    "ALTER ROLE digentra_restore LOGIN NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS",
     "GRANT CONNECT ON DATABASE digentra_classroom TO digentra_app, digentra_migrator, digentra_backup"
   ];
   const requiredEnvFragments = [

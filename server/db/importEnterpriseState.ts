@@ -1367,7 +1367,20 @@ async function importPolicyDecisions(
           id, tenant_id, external_key, actor_user_id, action, effect, severity,
           reasons, context, created_at
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+        VALUES (
+          $1,
+          $2,
+          $3,
+          (
+            SELECT id
+            FROM enterprise_users
+            WHERE tenant_id = $2
+              AND external_key = $4
+              AND deleted_at IS NULL
+            LIMIT 1
+          ),
+          $5, $6, $7, $8, $9, $10
+        )
         ON CONFLICT (id) DO UPDATE SET
           external_key = EXCLUDED.external_key,
           actor_user_id = EXCLUDED.actor_user_id,
@@ -1381,7 +1394,7 @@ async function importPolicyDecisions(
         legacyIdToUuid("enterprise_policy_decision", decision.id),
         tenantId,
         decision.id,
-        decision.actorId ? userUuid(decision.actorId) : null,
+        decision.actorId ?? null,
         decision.action,
         decision.effect,
         policyDecisionSeverity(decision),
@@ -1392,6 +1405,7 @@ async function importPolicyDecisions(
           entityId: decision.entityId,
           entityType: decision.entityType,
           legacyDecision: decision,
+          legacyActorId: decision.actorId,
           legacyId: decision.id,
           requestId: decision.requestId,
           requiresApproval: decision.requiresApproval,
@@ -1417,14 +1431,27 @@ async function importAuditLog(
           id, tenant_id, external_key, actor_user_id, request_id, action, entity_type, entity_id,
           ip_address, user_agent, metadata, previous_hash, hash, created_at
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::inet, $10, $11, $12, $13, $14)
+        VALUES (
+          $1,
+          $2,
+          $3,
+          (
+            SELECT id
+            FROM enterprise_users
+            WHERE tenant_id = $2
+              AND external_key = $4
+              AND deleted_at IS NULL
+            LIMIT 1
+          ),
+          $5, $6, $7, $8, $9::inet, $10, $11, $12, $13, $14
+        )
         ON CONFLICT (id) DO NOTHING
       `,
       [
         auditUuid(entry.id),
         tenantId,
         entry.id,
-        entry.actorId ? userUuid(entry.actorId) : null,
+        entry.actorId ?? null,
         entry.requestId ?? null,
         entry.action,
         entry.entityType,

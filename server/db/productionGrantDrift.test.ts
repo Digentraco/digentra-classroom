@@ -276,4 +276,36 @@ describe("production PostgreSQL grant drift evaluation", () => {
     expect(report.failures).toEqual(expect.arrayContaining(["missing-production-roles"]));
     expect(report.missingRoles).toEqual(["digentra_backup"]);
   });
+
+  it("treats disposable digentra role drill tables as full runtime DML fixtures", () => {
+    const input = validInput();
+    input.objectOwners = [
+      {
+        objectName: "digentra_role_drill_objects",
+        objectType: "table",
+        ownerName: roleNames.owner
+      }
+    ];
+    input.tableGrants = [
+      tableGrant(roleNames.runtime, {
+        canDelete: true,
+        canInsert: true,
+        canSelect: true,
+        canUpdate: true,
+        tableName: "digentra_role_drill_objects"
+      }),
+      tableGrant(roleNames.backup, {
+        canDelete: false,
+        canInsert: false,
+        canSelect: true,
+        canUpdate: false,
+        tableName: "digentra_role_drill_objects"
+      })
+    ];
+
+    const report = evaluateProductionGrantDrift(input);
+
+    expect(report.failures).toEqual([]);
+    expect(report.tableGrantDrift).toEqual([]);
+  });
 });

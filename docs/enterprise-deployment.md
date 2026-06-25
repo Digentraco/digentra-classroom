@@ -335,7 +335,8 @@ Production deployments must satisfy `.env.production.example`:
   rollback-only verification jobs that create disposable PostgreSQL roles; it
   must not be used by runtime application traffic
 - `REQUIRE_DB_ROLE_DRILL=true`
-- `DATABASE_SSL=true` and `DATABASE_SSL_REJECT_UNAUTHORIZED=true`
+- `DATABASE_SSL=true`, `DATABASE_SSL_REJECT_UNAUTHORIZED=true`, and
+  `DATABASE_SSL_CA_CERT` supplied by the database provider certificate bundle
 - `DB_RUNTIME_ROLE`, `DB_MIGRATION_ROLE`, `DB_OWNER_ROLE`, and
   `DB_BACKUP_ROLE`, and `DB_RESTORE_ROLE` are distinct PostgreSQL roles;
   `DATABASE_URL` must authenticate as `DB_RUNTIME_ROLE`,

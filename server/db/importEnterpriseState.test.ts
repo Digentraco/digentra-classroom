@@ -230,6 +230,18 @@ describe("enterprise state import validation", () => {
     );
   });
 
+  it("resolves imported policy and audit actors through current tenant users", () => {
+    const source = readFileSync(new URL("./importEnterpriseState.ts", import.meta.url), "utf8");
+
+    expect(source).toContain("FROM enterprise_users");
+    expect(source).toContain("WHERE tenant_id = $2");
+    expect(source).toContain("AND external_key = $4");
+    expect(source).toContain("decision.actorId ?? null");
+    expect(source).toContain("entry.actorId ?? null");
+    expect(source).not.toContain("decision.actorId ? userUuid(decision.actorId) : null");
+    expect(source).not.toContain("entry.actorId ? userUuid(entry.actorId) : null");
+  });
+
   it("does not use assignment due dates as placeholder resource creation timestamps", () => {
     const source = readFileSync(new URL("./importEnterpriseState.ts", import.meta.url), "utf8");
 

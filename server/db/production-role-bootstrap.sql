@@ -13,6 +13,7 @@ BEGIN;
 
 REVOKE ALL ON DATABASE digentra_classroom FROM PUBLIC;
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+REVOKE USAGE ON SCHEMA public FROM PUBLIC;
 
 DO $$
 BEGIN
@@ -68,9 +69,11 @@ BEGIN
 END
 $$;
 
+-- Managed PostgreSQL providers such as DigitalOcean do not allow non-superuser
+-- admin roles to issue ALTER ROLE ... NOSUPERUSER, even when the target role is
+-- already not a superuser. The live grant drift checks still verify rolsuper=false.
 ALTER ROLE digentra_owner
   NOLOGIN
-  NOSUPERUSER
   NOCREATEDB
   NOCREATEROLE
   NOINHERIT
@@ -78,7 +81,6 @@ ALTER ROLE digentra_owner
 
 ALTER ROLE digentra_migrator
   LOGIN
-  NOSUPERUSER
   NOCREATEDB
   NOCREATEROLE
   NOINHERIT
@@ -86,7 +88,6 @@ ALTER ROLE digentra_migrator
 
 ALTER ROLE digentra_app
   LOGIN
-  NOSUPERUSER
   NOCREATEDB
   NOCREATEROLE
   NOINHERIT
@@ -94,7 +95,6 @@ ALTER ROLE digentra_app
 
 ALTER ROLE digentra_backup
   LOGIN
-  NOSUPERUSER
   NOCREATEDB
   NOCREATEROLE
   NOINHERIT
@@ -102,16 +102,28 @@ ALTER ROLE digentra_backup
 
 ALTER ROLE digentra_restore
   LOGIN
-  NOSUPERUSER
   NOCREATEDB
   NOCREATEROLE
   NOINHERIT
   NOBYPASSRLS;
 
+REVOKE ALL ON DATABASE digentra_classroom FROM digentra_restore;
+REVOKE ALL ON SCHEMA public FROM digentra_restore;
+REVOKE SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public FROM digentra_restore;
+REVOKE USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public FROM digentra_restore;
+REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA public FROM digentra_restore;
+
+ALTER DEFAULT PRIVILEGES FOR ROLE digentra_owner IN SCHEMA public
+  REVOKE SELECT, INSERT, UPDATE, DELETE ON TABLES FROM digentra_restore;
+ALTER DEFAULT PRIVILEGES FOR ROLE digentra_owner IN SCHEMA public
+  REVOKE USAGE, SELECT ON SEQUENCES FROM digentra_restore;
+ALTER DEFAULT PRIVILEGES FOR ROLE digentra_owner IN SCHEMA public
+  REVOKE EXECUTE ON FUNCTIONS FROM digentra_restore;
+
 GRANT CONNECT ON DATABASE digentra_classroom TO digentra_app, digentra_migrator, digentra_backup;
 GRANT CREATE ON DATABASE digentra_classroom TO digentra_owner;
 GRANT USAGE ON SCHEMA public TO digentra_app, digentra_migrator, digentra_backup;
-GRANT CREATE ON SCHEMA public TO digentra_owner;
+GRANT USAGE, CREATE ON SCHEMA public TO digentra_owner;
 GRANT digentra_owner TO digentra_migrator;
 
 DO $$
@@ -215,6 +227,7 @@ BEGIN
         ('enterprise_rate_limit_counters', ARRAY['SELECT', 'INSERT', 'UPDATE']::TEXT[]),
         ('enterprise_resource_templates', ARRAY['SELECT', 'INSERT', 'UPDATE']::TEXT[]),
         ('enterprise_resources', ARRAY['SELECT', 'INSERT', 'UPDATE']::TEXT[]),
+        ('enterprise_schema_migrations', ARRAY['SELECT']::TEXT[]),
         ('enterprise_sessions', ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE']::TEXT[]),
         ('enterprise_student_submissions', ARRAY['SELECT', 'INSERT', 'UPDATE']::TEXT[]),
         ('enterprise_tenants', ARRAY['SELECT', 'INSERT', 'UPDATE']::TEXT[]),

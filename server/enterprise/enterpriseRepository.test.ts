@@ -39,7 +39,7 @@ function riskySession(overrides: Partial<EnterpriseSession> = {}): EnterpriseSes
     createdAt: "2026-06-18T00:00:00.000Z",
     deviceName: "Untrusted exception test device",
     deviceTrustLevel: "untrusted",
-    expiresAt: "2026-06-25T00:00:00.000Z",
+    expiresAt: "2030-06-25T00:00:00.000Z",
     id: "session_policy_exception_unit",
     ipAddress: "127.0.0.1",
     lastSeenAt: "2026-06-18T00:00:00.000Z",

@@ -107,6 +107,7 @@ const requiredDocumentedKeys = [
   "DATABASE_RESTORE_DRILL_CADENCE_DAYS",
   "DATABASE_ROLE_DRILL_URL",
   "DATABASE_SSL",
+  "DATABASE_SSL_CA_CERT",
   "DATABASE_SSL_REJECT_UNAUTHORIZED",
   "DATABASE_MIGRATION_URL",
   "DATABASE_URL",
@@ -229,6 +230,7 @@ const productionRequiredKeys = [
   "DATABASE_RESTORE_DRILL_CADENCE_DAYS",
   "DATABASE_ROLE_DRILL_URL",
   "DATABASE_SSL",
+  "DATABASE_SSL_CA_CERT",
   "DATABASE_SSL_REJECT_UNAUTHORIZED",
   "DATABASE_MIGRATION_URL",
   "DATABASE_URL",
@@ -923,7 +925,7 @@ function validateProductionPolicy(results, env, options) {
     `${options.sourceName} requires TLS database connections`,
     boolIsEnabled(env.DATABASE_SSL ?? "") && boolIsEnabled(env.DATABASE_SSL_REJECT_UNAUTHORIZED ?? ""),
     {
-      keys: ["DATABASE_SSL", "DATABASE_SSL_REJECT_UNAUTHORIZED"]
+      keys: ["DATABASE_SSL", "DATABASE_SSL_CA_CERT", "DATABASE_SSL_REJECT_UNAUTHORIZED"]
     }
   );
 

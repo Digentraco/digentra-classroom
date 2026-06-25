@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+
 export interface DatabaseRuntimeConfigEnv {
   DATABASE_BACKUP_URL?: string;
   DATABASE_MIGRATION_URL?: string;
@@ -5,6 +7,8 @@ export interface DatabaseRuntimeConfigEnv {
   DATABASE_RESTORE_ADMIN_URL?: string;
   DATABASE_RESTORE_URL?: string;
   DATABASE_ROLE_DRILL_URL?: string;
+  DATABASE_SSL_CA_CERT?: string;
+  DATABASE_SSL_CA_CERT_PATH?: string;
   DATABASE_URL?: string;
   DATABASE_SSL?: string;
   DATABASE_SSL_REJECT_UNAUTHORIZED?: string;
@@ -33,7 +37,7 @@ export interface DatabaseRuntimeConfig {
   idleTimeoutMs: number;
   lockTimeoutMs: number;
   maxConnections: number;
-  ssl: false | { rejectUnauthorized: boolean };
+  ssl: false | { ca?: string; rejectUnauthorized: boolean };
   statementTimeoutMs: number;
 }
 
@@ -61,16 +65,58 @@ function parsePositiveIntegerEnv(
   return value;
 }
 
-function parseSslConfig(env: DatabaseRuntimeConfigEnv): DatabaseRuntimeConfig["ssl"] {
+function normalizeCertificate(value: string): string {
+  return value.replace(/\\n/g, "\n");
+}
+
+function parseSslCaCertificate(
+  env: DatabaseRuntimeConfigEnv,
+  errors: string[]
+): string | undefined {
+  const inlineCertificate = env.DATABASE_SSL_CA_CERT?.trim();
+
+  if (inlineCertificate) {
+    return normalizeCertificate(inlineCertificate);
+  }
+
+  const certificatePath = env.DATABASE_SSL_CA_CERT_PATH?.trim();
+
+  if (!certificatePath) {
+    return undefined;
+  }
+
+  try {
+    return readFileSync(certificatePath, "utf8");
+  } catch (error) {
+    errors.push(
+      `DATABASE_SSL_CA_CERT_PATH could not be read: ${
+        error instanceof Error ? error.message : String(error)
+      }`
+    );
+    return undefined;
+  }
+}
+
+function parseSslConfig(
+  env: DatabaseRuntimeConfigEnv,
+  errors: string[]
+): DatabaseRuntimeConfig["ssl"] {
   const raw = env.DATABASE_SSL?.trim().toLowerCase();
 
   if (!raw || ["0", "false", "no", "disable"].includes(raw)) {
     return false;
   }
 
-  return {
+  const config: { ca?: string; rejectUnauthorized: boolean } = {
     rejectUnauthorized: env.DATABASE_SSL_REJECT_UNAUTHORIZED?.trim().toLowerCase() !== "false"
   };
+  const ca = parseSslCaCertificate(env, errors);
+
+  if (ca) {
+    config.ca = ca;
+  }
+
+  return config;
 }
 
 function postgresUrlUsername(databaseUrl: string): string | undefined {
@@ -271,7 +317,7 @@ export function loadDatabaseRuntimeConfig(
     idleTimeoutMs: parsePositiveIntegerEnv(env, "DB_IDLE_TIMEOUT_MS", 30_000, errors),
     lockTimeoutMs: parsePositiveIntegerEnv(env, "DB_LOCK_TIMEOUT_MS", 5_000, errors),
     maxConnections: parsePositiveIntegerEnv(env, "DB_POOL_MAX", 10, errors),
-    ssl: parseSslConfig(env),
+    ssl: parseSslConfig(env, errors),
     statementTimeoutMs: parsePositiveIntegerEnv(
       env,
       "DB_STATEMENT_TIMEOUT_MS",
