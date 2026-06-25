@@ -154,6 +154,7 @@ function checkWranglerApiConfig(config) {
     "ENABLE_WORKER_AI_MEDIA_ASSETS_READ_MODEL",
     "ENABLE_WORKER_AI_MODEL_CONFIGS_READ_MODEL",
     "ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL",
+    "ENABLE_WORKER_AI_OUTBOX_CLAIM_WRITE_MODEL",
     "ENABLE_WORKER_AI_OUTBOX_EVENTS_READ_MODEL",
     "ENABLE_WORKER_AI_POLICY_DECISIONS_READ_MODEL",
     "ENABLE_WORKER_AI_PROVIDER_CREDENTIALS_READ_MODEL",
@@ -202,6 +203,7 @@ function checkWranglerApiConfig(config) {
     || productionVars.ENABLE_WORKER_AI_MEDIA_ASSETS_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_AI_MODEL_CONFIGS_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL !== "false"
+    || productionVars.ENABLE_WORKER_AI_OUTBOX_CLAIM_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_AI_OUTBOX_EVENTS_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_AI_POLICY_DECISIONS_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_AI_PROVIDER_CREDENTIALS_READ_MODEL !== "false"
@@ -253,6 +255,8 @@ function checkWranglerApiConfig(config) {
         productionVars.ENABLE_WORKER_AI_MODEL_CONFIGS_READ_MODEL,
       aiOperationsEvidenceReadModelEnabled:
         productionVars.ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL,
+      aiOutboxClaimWriteModelEnabled:
+        productionVars.ENABLE_WORKER_AI_OUTBOX_CLAIM_WRITE_MODEL,
       aiOutboxEventsReadModelEnabled:
         productionVars.ENABLE_WORKER_AI_OUTBOX_EVENTS_READ_MODEL,
       aiPolicyDecisionsReadModelEnabled:
@@ -367,6 +371,10 @@ function checkApiWorkerSource(source) {
     "ai.media_asset.quarantined",
     "ai.media_asset.deleted",
     "enterprise_outbox_events",
+    "aiOutboxEventsClaimSql",
+    "FOR UPDATE SKIP LOCKED",
+    "events.status = 'processing'",
+    "worker_ai_outbox_claim_write_model_route_disabled",
     "enterprise_policy_decisions",
     "enterprise_ai_provider_credentials",
     "metadata ? 'aiSafetyEvaluationId'",
@@ -415,6 +423,7 @@ function checkApiWorkerSource(source) {
     "worker_ai_media_assets_read_model_route_disabled",
     "invalid_path_parameter",
     "worker_ai_model_configs_read_model_route_disabled",
+    "worker_ai_outbox_claim_write_model_route_disabled",
     "worker_ai_outbox_events_read_model_route_disabled",
     "worker_ai_policy_decisions_read_model_route_disabled",
     "worker_ai_provider_credentials_read_model_route_disabled",
