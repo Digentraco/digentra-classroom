@@ -159,6 +159,7 @@ function checkWranglerApiConfig(config) {
     "ENABLE_WORKER_AI_PROVIDER_OBSERVABILITY_READ_MODEL",
     "ENABLE_WORKER_AI_SAFETY_EVALUATIONS_READ_MODEL",
     "ENABLE_WORKER_CONTINUITY_READ_MODEL",
+    "ENABLE_WORKER_GENERATED_RESOURCES_READ_MODEL",
     "ENABLE_WORKER_INCIDENT_QUEUE_READ_MODEL",
     "ENABLE_WORKER_LAUNCH_WORK_ORDER_QUEUE_READ_MODEL",
     "ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL",
@@ -205,6 +206,7 @@ function checkWranglerApiConfig(config) {
     || productionVars.ENABLE_WORKER_AI_PROVIDER_OBSERVABILITY_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_AI_SAFETY_EVALUATIONS_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_CONTINUITY_READ_MODEL !== "false"
+    || productionVars.ENABLE_WORKER_GENERATED_RESOURCES_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_INCIDENT_QUEUE_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_LAUNCH_WORK_ORDER_QUEUE_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL !== "false"
@@ -258,6 +260,8 @@ function checkWranglerApiConfig(config) {
       aiSafetyEvaluationsReadModelEnabled:
         productionVars.ENABLE_WORKER_AI_SAFETY_EVALUATIONS_READ_MODEL,
       continuityReadModelEnabled: productionVars.ENABLE_WORKER_CONTINUITY_READ_MODEL,
+      generatedResourcesReadModelEnabled:
+        productionVars.ENABLE_WORKER_GENERATED_RESOURCES_READ_MODEL,
       incidentQueueReadModelEnabled: productionVars.ENABLE_WORKER_INCIDENT_QUEUE_READ_MODEL,
       launchWorkOrderQueueReadModelEnabled:
         productionVars.ENABLE_WORKER_LAUNCH_WORK_ORDER_QUEUE_READ_MODEL,
@@ -359,6 +363,8 @@ function checkApiWorkerSource(source) {
     "enterprise_ai_provider_credentials",
     "metadata ? 'aiSafetyEvaluationId'",
     "record_type = 'analytics_snapshot'",
+    "FROM enterprise_resources resources",
+    "content->>'source' = 'runtime:generation'",
     "record_type = 'plan_usage_snapshot'",
     "record_type = 'plan_limit_event'",
     "record_type = 'policy_violation'",
@@ -388,7 +394,9 @@ function checkApiWorkerSource(source) {
     "worker_audit_log_read_model_route_disabled",
     "worker_audit_log_integrity_read_model_route_disabled",
     "worker_analytics_read_model_route_disabled",
+    "worker_generated_resources_read_model_route_disabled",
     "worker_usage_report_read_model_route_disabled",
+    "generated_resources_unavailable",
     "usage_report_unavailable",
     "worker_ai_budget_read_model_route_disabled",
     "worker_ai_evaluation_regressions_read_model_route_disabled",
@@ -501,6 +509,8 @@ function checkApiWorkerTests(source) {
     "enterprise_ai_provider_credentials",
     "metadata ? 'aiSafetyEvaluationId'",
     "record_type = 'analytics_snapshot'",
+    "FROM enterprise_resources resources",
+    "content->>'source' = 'runtime:generation'",
     "record_type = 'plan_usage_snapshot'",
     "record_type = 'plan_limit_event'",
     "record_type = 'policy_violation'",
@@ -521,6 +531,7 @@ function checkApiWorkerTests(source) {
     "FROM enterprise_users users",
     "audit_log_unavailable",
     "audit_log_integrity_unavailable",
+    "generated_resources_unavailable",
     "usage_report_unavailable",
     "ai_evaluation_regressions_unavailable",
     "ai_job_unavailable",

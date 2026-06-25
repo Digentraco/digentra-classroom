@@ -38,6 +38,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_AI_PROVIDER_OBSERVABILITY_READ_MODEL?: string;
   ENABLE_WORKER_AI_SAFETY_EVALUATIONS_READ_MODEL?: string;
   ENABLE_WORKER_CONTINUITY_READ_MODEL?: string;
+  ENABLE_WORKER_GENERATED_RESOURCES_READ_MODEL?: string;
   ENABLE_WORKER_INCIDENT_QUEUE_READ_MODEL?: string;
   ENABLE_WORKER_LAUNCH_WORK_ORDER_QUEUE_READ_MODEL?: string;
   ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL?: string;
@@ -91,6 +92,7 @@ type ApiWorkerConfig = {
   aiProviderObservabilityReadModelEnabled: boolean;
   aiSafetyEvaluationsReadModelEnabled: boolean;
   continuityReadModelEnabled: boolean;
+  generatedResourcesReadModelEnabled: boolean;
   incidentQueueReadModelEnabled: boolean;
   launchWorkOrderQueueReadModelEnabled: boolean;
   legalPrivacyReadModelEnabled: boolean;
@@ -410,6 +412,39 @@ type UsageAnalytics = {
   byResourceType: AnalyticsResourceMixItem[];
   pdfExportsThisMonth: number;
   resourcesGeneratedThisMonth: number;
+};
+
+type GeneratedResource = {
+  answerKey?: Record<string, unknown>[];
+  createdAt: string;
+  governance?: Record<string, unknown>;
+  gradeLevel: string;
+  id: string;
+  input: Record<string, unknown>;
+  questions?: Record<string, unknown>[];
+  resourceType: string;
+  sections: Record<string, unknown>[];
+  studentInstructions?: string;
+  subject: string;
+  subtitle?: string;
+  teacherNote?: string;
+  title: string;
+  vocabulary?: Record<string, unknown>[];
+};
+
+type GeneratedResourceRow = QueryResultRow & {
+  content: unknown;
+  created_at: Date | string | null;
+  external_key: string | null;
+  governance: unknown;
+  grade_level: string | null;
+  id: string | null;
+  input: unknown;
+  resource_type: string | null;
+  subject: string | null;
+  tenant_external_key: string | null;
+  title: string | null;
+  updated_at: Date | string | null;
 };
 
 type EnterpriseAiBudgetSummary = {
@@ -2062,6 +2097,29 @@ WHERE tenant_id = $1
 ORDER BY updated_at DESC, external_key ASC
 LIMIT 1
 `;
+const generatedResourcesReadModelSql = `
+SELECT resources.id::text AS id,
+  tenants.external_key AS tenant_external_key,
+  resources.external_key,
+  resources.title,
+  resources.resource_type,
+  resources.subject,
+  resources.grade_level,
+  resources.input,
+  resources.content,
+  resources.governance,
+  resources.created_at,
+  resources.updated_at
+FROM enterprise_resources resources
+JOIN enterprise_tenants tenants
+  ON tenants.id = resources.tenant_id
+  AND tenants.deleted_at IS NULL
+WHERE resources.tenant_id = $1
+  AND resources.deleted_at IS NULL
+  AND resources.content->>'source' = 'runtime:generation'
+ORDER BY resources.created_at DESC, resources.title ASC
+LIMIT $2
+`;
 const usageReportPlanUsageSql = `
 SELECT external_key, record_type, payload, payload_sha256, payload_integrity_version, updated_at
 FROM enterprise_operational_records
@@ -2481,6 +2539,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
       false
     ),
     continuityReadModelEnabled: boolEnabled(env.ENABLE_WORKER_CONTINUITY_READ_MODEL, false),
+    generatedResourcesReadModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_GENERATED_RESOURCES_READ_MODEL,
+      false
+    ),
     incidentQueueReadModelEnabled: boolEnabled(
       env.ENABLE_WORKER_INCIDENT_QUEUE_READ_MODEL,
       false
@@ -6222,6 +6284,127 @@ function usageOperationalRecordRowFromQueryRow(
     updated_at: row.updated_at instanceof Date || typeof row.updated_at === "string"
       ? row.updated_at
       : null
+  };
+}
+
+function generatedResourceHistoryLimitFromRequest(request: Request): number {
+  const params = new URL(request.url).searchParams;
+
+  return boundedIntegerQueryParam(params, "limit", 1, 100) ?? 50;
+}
+
+function resourceRecordArray(value: unknown): Record<string, unknown>[] {
+  return Array.isArray(value) ? value.filter(isRecord) : [];
+}
+
+function requiredGeneratedResourceText(value: unknown, context: string): string {
+  const text = nonEmptyString(value);
+
+  if (!text) {
+    throw new Error(`invalid_generated_resource_${context}`);
+  }
+
+  return text;
+}
+
+function generatedResourceGovernance(
+  rowGovernance: unknown,
+  contentGovernance: unknown
+): Record<string, unknown> | undefined {
+  if (isRecord(rowGovernance) && Object.keys(rowGovernance).length > 0) {
+    return rowGovernance;
+  }
+
+  return isRecord(contentGovernance) && Object.keys(contentGovernance).length > 0
+    ? contentGovernance
+    : undefined;
+}
+
+function generatedResourceInput(input: {
+  contentInput: unknown;
+  gradeLevel: string;
+  rawInput: unknown;
+  resourceType: string;
+  subject: string;
+  title: string;
+}): Record<string, unknown> {
+  const rawInput = {
+    ...(isRecord(input.rawInput) ? input.rawInput : {}),
+    ...(isRecord(input.contentInput) ? input.contentInput : {})
+  };
+
+  return {
+    ...rawInput,
+    gradeLevel: input.gradeLevel,
+    resourceType: input.resourceType,
+    subject: input.subject,
+    topic: nonEmptyString(rawInput.topic) ?? input.title
+  };
+}
+
+function generatedResourceFromRow(
+  row: QueryResultRow,
+  tenantExternalKey: string
+): GeneratedResource {
+  const resourceRow = row as GeneratedResourceRow;
+  const content = isRecord(resourceRow.content) ? resourceRow.content : {};
+  const tenantFromRow = requiredGeneratedResourceText(
+    resourceRow.tenant_external_key,
+    "tenant"
+  );
+
+  if (tenantFromRow !== tenantExternalKey) {
+    throw new Error("generated_resource_cross_tenant_row");
+  }
+
+  const title = requiredGeneratedResourceText(resourceRow.title, "title");
+  const gradeLevel = requiredGeneratedResourceText(resourceRow.grade_level, "grade_level");
+  const resourceType = requiredGeneratedResourceText(
+    resourceRow.resource_type,
+    "resource_type"
+  );
+  const subject = requiredGeneratedResourceText(resourceRow.subject, "subject");
+  const createdAt = requiredIsoTimestamp(resourceRow.created_at, "generated resource created_at");
+  const id = requiredGeneratedResourceText(
+    resourceRow.external_key ?? resourceRow.id,
+    "id"
+  );
+  const governance = generatedResourceGovernance(
+    resourceRow.governance,
+    content.governance
+  );
+
+  return {
+    id,
+    title,
+    ...(nonEmptyString(content.subtitle) ? { subtitle: nonEmptyString(content.subtitle) } : {}),
+    gradeLevel,
+    subject,
+    resourceType,
+    ...(nonEmptyString(content.teacherNote) ? { teacherNote: nonEmptyString(content.teacherNote) } : {}),
+    ...(nonEmptyString(content.studentInstructions)
+      ? { studentInstructions: nonEmptyString(content.studentInstructions) }
+      : {}),
+    sections: resourceRecordArray(content.sections),
+    ...(resourceRecordArray(content.questions).length
+      ? { questions: resourceRecordArray(content.questions) }
+      : {}),
+    ...(resourceRecordArray(content.vocabulary).length
+      ? { vocabulary: resourceRecordArray(content.vocabulary) }
+      : {}),
+    ...(resourceRecordArray(content.answerKey).length
+      ? { answerKey: resourceRecordArray(content.answerKey) }
+      : {}),
+    ...(governance ? { governance } : {}),
+    createdAt,
+    input: generatedResourceInput({
+      contentInput: content.input,
+      gradeLevel,
+      rawInput: resourceRow.input,
+      resourceType,
+      subject,
+      title
+    })
   };
 }
 
@@ -10193,6 +10376,88 @@ async function readAnalyticsFromPostgres(input: {
   }
 }
 
+async function readGeneratedResourcesFromPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  limit: number;
+  request: Request;
+  tenantExternalKey: string;
+}): Promise<GeneratedResource[]> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "resource.generate",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const result = await client.query(generatedResourcesReadModelSql, [
+      tenantUuid,
+      input.limit
+    ]);
+    const resources = result.rows.map((row) =>
+      generatedResourceFromRow(row, input.tenantExternalKey)
+    );
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return resources;
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "generated_resources_read_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "generated_resources_read_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
 async function readUsageReportFromPostgres(input: {
   audience: string;
   connectionString: string;
@@ -10928,6 +11193,97 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "analytics_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.get("/api/enterprise/resources/generated", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.generatedResourcesReadModelEnabled) {
+      return c.json(
+        {
+          error: "worker_generated_resources_read_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const resources = await readGeneratedResourcesFromPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        limit: generatedResourceHistoryLimitFromRequest(c.req.raw),
+        request: c.req.raw,
+        tenantExternalKey
+      });
+
+      return c.json({
+        resources,
+        success: true
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "generated_resources_read_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "generated_resources_unavailable",
           requestId,
           success: false
         },

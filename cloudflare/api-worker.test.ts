@@ -32,6 +32,7 @@ const env = {
   ENABLE_WORKER_AI_PROVIDER_OBSERVABILITY_READ_MODEL: "false",
   ENABLE_WORKER_AI_SAFETY_EVALUATIONS_READ_MODEL: "false",
   ENABLE_WORKER_CONTINUITY_READ_MODEL: "false",
+  ENABLE_WORKER_GENERATED_RESOURCES_READ_MODEL: "false",
   ENABLE_WORKER_INCIDENT_QUEUE_READ_MODEL: "false",
   ENABLE_WORKER_LAUNCH_WORK_ORDER_QUEUE_READ_MODEL: "false",
   ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL: "false",
@@ -195,6 +196,16 @@ function usageReportPreviewEnv(overrides: Partial<ApiWorkerBindings> = {}): ApiW
     APP_ENV: "staging",
     API_WORKER_RELEASE_CHANNEL: "staging",
     ENABLE_WORKER_USAGE_REPORT_READ_MODEL: "true",
+    ...overrides
+  };
+}
+
+function generatedResourcesPreviewEnv(overrides: Partial<ApiWorkerBindings> = {}): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_GENERATED_RESOURCES_READ_MODEL: "true",
     ...overrides
   };
 }
@@ -620,6 +631,7 @@ function fakePostgresClient(input: {
   failAccessibilitySelect?: boolean;
   failAnalyticsSelect?: boolean;
   failContinuitySelect?: boolean;
+  failGeneratedResourcesSelect?: boolean;
   failIncidentQueueSelect?: boolean;
   failLaunchOperationsPolicySelect?: boolean;
   failLaunchWorkOrderOrganizationUnitsSelect?: boolean;
@@ -644,6 +656,7 @@ function fakePostgresClient(input: {
   procurementIdentityCountRows?: QueryResultRow[];
   procurementOperationalRows?: QueryResultRow[];
   procurementTenantProfileRows?: QueryResultRow[];
+  resourceRows?: QueryResultRow[];
   reviewTaskRows?: QueryResultRow[];
   rows?: QueryResultRow[];
   sessionRows?: QueryResultRow[];
@@ -820,6 +833,13 @@ function fakePostgresClient(input: {
         text.includes("record_type = 'analytics_snapshot'")
       ) {
         throw new Error("simulated analytics read-model failure");
+      }
+
+      if (
+        input.failGeneratedResourcesSelect &&
+        text.includes("FROM enterprise_resources resources")
+      ) {
+        throw new Error("simulated generated resources read-model failure");
       }
 
       if (
@@ -1103,6 +1123,12 @@ function fakePostgresClient(input: {
         };
       }
 
+      if (text.includes("FROM enterprise_resources resources")) {
+        return {
+          rows: input.resourceRows ?? []
+        };
+      }
+
       if (text.includes("record_type = 'plan_usage_snapshot'")) {
         return {
           rows: input.usageReportPlanUsageRows ?? []
@@ -1245,6 +1271,48 @@ function operationalRow(input: {
     status: input.status ?? null,
     title: input.title ?? null,
     updated_at: input.updatedAt ? new Date(input.updatedAt) : new Date("2026-06-25T09:00:00.000Z")
+  };
+}
+
+function generatedResourceRow(input: {
+  content?: Record<string, unknown>;
+  externalKey?: string;
+  governance?: Record<string, unknown>;
+  gradeLevel?: string;
+  id?: string;
+  input?: Record<string, unknown>;
+  resourceType?: string;
+  subject?: string;
+  tenantExternalKey?: string;
+  title?: string;
+} = {}): QueryResultRow {
+  return {
+    content: input.content ?? {
+      sections: [
+        {
+          body: "Explain evaporation, condensation, and precipitation.",
+          title: "Water cycle mini lesson"
+        }
+      ],
+      source: "runtime:generation"
+    },
+    created_at: new Date("2026-06-25T10:30:00.000Z"),
+    external_key: input.externalKey ?? "resource_runtime_generation_001",
+    governance: input.governance ?? {
+      riskLevel: "low",
+      status: "cleared"
+    },
+    grade_level: input.gradeLevel ?? "Grade 5",
+    id: input.id ?? "resource_uuid_001",
+    input: input.input ?? {
+      includeAnswerKey: true,
+      questionCount: 8
+    },
+    resource_type: input.resourceType ?? "worksheet",
+    subject: input.subject ?? "science",
+    tenant_external_key: input.tenantExternalKey ?? "tenant_northview",
+    title: input.title ?? "Water cycle worksheet",
+    updated_at: new Date("2026-06-25T10:31:00.000Z")
   };
 }
 
@@ -1940,6 +2008,24 @@ describe("Cloudflare API Worker", () => {
     expect(response.status).toBe(503);
   });
 
+  it("keeps the generated resources read model disabled in production by default", async () => {
+    const response = await apiWorker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/resources/generated", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      env,
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "worker_generated_resources_read_model_route_disabled",
+      success: false
+    });
+    expect(response.status).toBe(503);
+  });
+
   it("keeps the usage report read model disabled in production by default", async () => {
     const response = await apiWorker.fetch(
       new Request("https://api.digentra.example/api/enterprise/reports/usage", {
@@ -2454,6 +2540,27 @@ describe("Cloudflare API Worker", () => {
         }
       }),
       analyticsPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "enterprise_session_required",
+      success: false
+    });
+    expect(response.status).toBe(401);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires a session proof before generated resource reads can hit PostgreSQL", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/resources/generated", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      generatedResourcesPreviewEnv(),
       context()
     );
 
@@ -3833,6 +3940,118 @@ describe("Cloudflare API Worker", () => {
     expect(fakeClient.calls[4]?.text).toContain("record_type = 'analytics_snapshot'");
     expect(fakeClient.calls[4]?.text).toContain("payload_sha256");
     expect(fakeClient.calls[4]?.values).toEqual([expectedTenantUuid]);
+    expect(fakeClient.calls[5]).toEqual({ text: "COMMIT", values: undefined });
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("reads generated resources through Hyperdrive with tenant RLS and PostgreSQL session authority", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      resourceRows: [
+        generatedResourceRow({
+          content: {
+            questions: [
+              {
+                answer: "Condensation",
+                prompt: "Which process forms clouds?"
+              }
+            ],
+            sections: [
+              {
+                body: "Students trace water as it changes state.",
+                title: "Water cycle lab"
+              }
+            ],
+            source: "runtime:generation"
+          }
+        })
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const createPostgresClient = vi.fn(() => fakeClient.client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/resources/generated?limit=1", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      generatedResourcesPreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      resources: {
+        createdAt: string;
+        governance?: Record<string, unknown>;
+        id: string;
+        input: Record<string, unknown>;
+        questions?: Record<string, unknown>[];
+        sections: Record<string, unknown>[];
+        title: string;
+      }[];
+      success: boolean;
+    };
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(body).toEqual({
+      resources: [
+        {
+          createdAt: "2026-06-25T10:30:00.000Z",
+          governance: {
+            riskLevel: "low",
+            status: "cleared"
+          },
+          gradeLevel: "Grade 5",
+          id: "resource_runtime_generation_001",
+          input: {
+            gradeLevel: "Grade 5",
+            includeAnswerKey: true,
+            questionCount: 8,
+            resourceType: "worksheet",
+            subject: "science",
+            topic: "Water cycle worksheet"
+          },
+          questions: [
+            {
+              answer: "Condensation",
+              prompt: "Which process forms clouds?"
+            }
+          ],
+          resourceType: "worksheet",
+          sections: [
+            {
+              body: "Students trace water as it changes state.",
+              title: "Water cycle lab"
+            }
+          ],
+          subject: "science",
+          title: "Water cycle worksheet"
+        }
+      ],
+      success: true
+    });
+    expect(createPostgresClient).toHaveBeenCalledWith(
+      "postgres://hyperdrive.internal/digentra_classroom"
+    );
+    expect(fakeClient.calls[0]).toEqual({ text: "BEGIN", values: undefined });
+    expect(fakeClient.calls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(fakeClient.calls[2]?.text).toContain("FROM enterprise_sessions");
+    expect(fakeClient.calls[2]?.values).toEqual([expectedTenantUuid, sessionProof.hash]);
+    expect(fakeClient.calls[3]?.text).toContain("record_type = 'role_permission'");
+    expect(fakeClient.calls[3]?.values).toEqual([
+      expectedTenantUuid,
+      ["school_admin"],
+      "resource.generate"
+    ]);
+    expect(fakeClient.calls[4]?.text).toContain("FROM enterprise_resources resources");
+    expect(fakeClient.calls[4]?.text).toContain("content->>'source' = 'runtime:generation'");
+    expect(fakeClient.calls[4]?.values).toEqual([expectedTenantUuid, 1]);
     expect(fakeClient.calls[5]).toEqual({ text: "COMMIT", values: undefined });
     expect(fakeClient.end).toHaveBeenCalledOnce();
   });
@@ -7515,6 +7734,98 @@ describe("Cloudflare API Worker", () => {
     expect(response.status).toBe(503);
     expect(body).toEqual({
       error: "analytics_unavailable",
+      requestId: expect.any(String),
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(fakeClient.calls.map((call) => call.text)).toContain("ROLLBACK");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rejects invalid generated resource limits before opening PostgreSQL", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/resources/generated?limit=1000", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      generatedResourcesPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "invalid_query_parameter",
+      success: false
+    });
+    expect(response.status).toBe(400);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("rolls back generated resource cross-tenant rows without leaking the Hyperdrive connection string", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      resourceRows: [
+        generatedResourceRow({
+          tenantExternalKey: "tenant_other"
+        })
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/resources/generated", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      generatedResourcesPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "generated_resources_unavailable",
+      requestId: expect.any(String),
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(fakeClient.calls.map((call) => call.text)).toContain("ROLLBACK");
+    expect(fakeClient.calls.map((call) => call.text)).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back generated resource SQL failures without leaking the Hyperdrive connection string", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failGeneratedResourcesSelect: true,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/resources/generated", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      generatedResourcesPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "generated_resources_unavailable",
       requestId: expect.any(String),
       success: false
     });
