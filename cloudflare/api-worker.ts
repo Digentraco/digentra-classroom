@@ -21,6 +21,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_ACCESSIBILITY_READ_MODEL?: string;
   ENABLE_WORKER_CONTINUITY_READ_MODEL?: string;
   ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL?: string;
+  ENABLE_WORKER_LMS_SYNC_QUEUE_READ_MODEL?: string;
   ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL?: string;
   ENABLE_WORKER_SUPPORT_SLA_READ_MODEL?: string;
   ENTERPRISE_SESSION_TOKEN_AUDIENCE?: string;
@@ -45,6 +46,7 @@ type ApiWorkerConfig = {
   accessibilityReadModelEnabled: boolean;
   continuityReadModelEnabled: boolean;
   legalPrivacyReadModelEnabled: boolean;
+  lmsSyncQueueReadModelEnabled: boolean;
   requireHyperdrive: boolean;
   securityPolicyId: string;
   serviceHealthReadModelEnabled: boolean;
@@ -106,6 +108,7 @@ type LegalDocumentCategory =
   | "security_addendum";
 type LegalDocumentStatus = "accepted" | "pending" | "needs_review" | "expired";
 type LegalPrivacyStatus = "ready" | "needs_attention" | "blocked";
+type LmsSyncRunStatus = "queued" | "synced" | "failed" | "retrying";
 
 type ServiceHealthRow = QueryResultRow & {
   external_key: string;
@@ -250,6 +253,36 @@ type LegalDocument = {
   version: string;
 };
 
+type LmsSyncRunRow = QueryResultRow & {
+  external_key: string;
+  payload: unknown;
+  status: string | null;
+  title: string | null;
+  updated_at: Date | string | null;
+};
+
+type LmsSyncRun = {
+  assignmentId: string;
+  assignmentTitle: string;
+  attempt: number;
+  classroomId?: string;
+  classroomName?: string;
+  completedAt?: string;
+  errorMessage?: string;
+  externalUrl?: string;
+  id: string;
+  integrationId: string;
+  integrationName: string;
+  maxAttempts: number;
+  nextRetryAt?: string;
+  queuedAt: string;
+  startedAt?: string;
+  status: LmsSyncRunStatus;
+  tenantId: string;
+  triggeredById?: string;
+  triggeredByName?: string;
+};
+
 type WorkerSessionTokenPayload = {
   audience: string;
   createdAt?: string;
@@ -370,6 +403,12 @@ const legalDocumentStatuses = new Set<LegalDocumentStatus>([
   "needs_review",
   "expired"
 ]);
+const lmsSyncRunStatuses = new Set<LmsSyncRunStatus>([
+  "queued",
+  "synced",
+  "failed",
+  "retrying"
+]);
 const continuityRecordTypes = ["continuity_backup", "restore_drill"] as const;
 const serviceHealthReadModelSql = `
 SELECT external_key, status, title, payload, updated_at
@@ -410,6 +449,14 @@ WHERE tenant_id = $1
   AND record_type = 'legal_document'
   AND deleted_at IS NULL
 ORDER BY order_index ASC, title ASC, external_key ASC
+`;
+const lmsSyncQueueReadModelSql = `
+SELECT external_key, status, title, payload, updated_at
+FROM enterprise_operational_records
+WHERE tenant_id = $1
+  AND record_type = 'lms_sync_run'
+  AND deleted_at IS NULL
+ORDER BY order_index ASC, updated_at DESC, external_key ASC
 `;
 const workerSessionAuthoritySql = `
 SELECT sessions.external_key, sessions.status, sessions.expires_at, sessions.revoked_at,
@@ -538,6 +585,7 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
     accessibilityReadModelEnabled: boolEnabled(env.ENABLE_WORKER_ACCESSIBILITY_READ_MODEL, false),
     continuityReadModelEnabled: boolEnabled(env.ENABLE_WORKER_CONTINUITY_READ_MODEL, false),
     legalPrivacyReadModelEnabled: boolEnabled(env.ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL, false),
+    lmsSyncQueueReadModelEnabled: boolEnabled(env.ENABLE_WORKER_LMS_SYNC_QUEUE_READ_MODEL, false),
     requireHyperdrive: boolEnabled(env.REQUIRE_HYPERDRIVE, isProduction),
     securityPolicyId: securityPolicyId || securityPolicyFallback,
     serviceHealthReadModelEnabled: boolEnabled(
@@ -1630,6 +1678,79 @@ function buildLegalPrivacySummary(
   };
 }
 
+function lmsSyncRunStatus(value: unknown, fallback: unknown): LmsSyncRunStatus {
+  const candidate = nonEmptyString(value) ?? nonEmptyString(fallback);
+
+  return candidate && lmsSyncRunStatuses.has(candidate as LmsSyncRunStatus)
+    ? (candidate as LmsSyncRunStatus)
+    : "queued";
+}
+
+function positiveInteger(value: unknown, fallback: number): number {
+  return Math.max(1, nonNegativeInteger(value, fallback));
+}
+
+function lmsSyncRunRowFromQueryRow(row: QueryResultRow): LmsSyncRunRow {
+  return {
+    external_key: nonEmptyString(row.external_key) ?? "unknown_lms_sync_run",
+    payload: row.payload,
+    status: nonEmptyString(row.status) ?? null,
+    title: nonEmptyString(row.title) ?? null,
+    updated_at: row.updated_at instanceof Date || typeof row.updated_at === "string"
+      ? row.updated_at
+      : null
+  };
+}
+
+function lmsSyncRunFromRow(row: LmsSyncRunRow, tenantExternalKey: string): LmsSyncRun {
+  const payload = isRecord(row.payload) ? row.payload : {};
+
+  return {
+    assignmentId: nonEmptyString(payload.assignmentId) ?? "unknown_assignment",
+    assignmentTitle: nonEmptyString(payload.assignmentTitle) ?? row.title ?? "Assignment",
+    attempt: positiveInteger(payload.attempt, 1),
+    classroomId: nonEmptyString(payload.classroomId),
+    classroomName: nonEmptyString(payload.classroomName),
+    completedAt: isoTimestamp(payload.completedAt),
+    errorMessage: nonEmptyString(payload.errorMessage),
+    externalUrl: nonEmptyString(payload.externalUrl),
+    id: nonEmptyString(payload.id) ?? row.external_key,
+    integrationId: nonEmptyString(payload.integrationId) ?? "unknown_integration",
+    integrationName: nonEmptyString(payload.integrationName) ?? "Google Classroom",
+    maxAttempts: positiveInteger(payload.maxAttempts, 3),
+    nextRetryAt: isoTimestamp(payload.nextRetryAt),
+    queuedAt:
+      isoTimestamp(payload.queuedAt) ??
+      isoTimestamp(row.updated_at) ??
+      new Date().toISOString(),
+    startedAt: isoTimestamp(payload.startedAt),
+    status: lmsSyncRunStatus(payload.status, row.status),
+    tenantId: tenantExternalKey,
+    triggeredById: nonEmptyString(payload.triggeredById),
+    triggeredByName: nonEmptyString(payload.triggeredByName)
+  };
+}
+
+function buildLmsSyncQueueSummary(runs: LmsSyncRun[], tenantExternalKey: string) {
+  const sortedRuns = [...runs].sort((first, second) => {
+    const secondTime = timestampMs(second.completedAt ?? second.startedAt ?? second.queuedAt) ?? 0;
+    const firstTime = timestampMs(first.completedAt ?? first.startedAt ?? first.queuedAt) ?? 0;
+
+    return secondTime - firstTime || first.id.localeCompare(second.id);
+  });
+
+  return {
+    failed: sortedRuns.filter((run) => run.status === "failed").length,
+    generatedAt: new Date().toISOString(),
+    queued: sortedRuns.filter((run) => run.status === "queued").length,
+    retryable: sortedRuns.filter((run) => run.status === "failed" && run.attempt < run.maxAttempts).length,
+    retrying: sortedRuns.filter((run) => run.status === "retrying").length,
+    runs: sortedRuns,
+    synced: sortedRuns.filter((run) => run.status === "synced").length,
+    tenantId: tenantExternalKey
+  };
+}
+
 async function readServiceHealthSummaryFromPostgres(input: {
   audience: string;
   connectionString: string;
@@ -2036,6 +2157,86 @@ async function readLegalPrivacySummaryFromPostgres(input: {
   }
 }
 
+async function readLmsSyncQueueFromPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  request: Request;
+  tenantExternalKey: string;
+}) {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "assignment.lms_sync",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const result = await client.query(lmsSyncQueueReadModelSql, [tenantUuid]);
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return buildLmsSyncQueueSummary(
+      result.rows.map((row) =>
+        lmsSyncRunFromRow(lmsSyncRunRowFromQueryRow(row), input.tenantExternalKey)
+      ),
+      input.tenantExternalKey
+    );
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "lms_sync_queue_read_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "lms_sync_queue_read_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
 function validatedTenantExternalKey(request: Request): string | undefined {
   const tenantExternalKey = request.headers.get("X-Digentra-Tenant-Id")?.trim();
 
@@ -2297,6 +2498,96 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       });
     });
   }
+
+  app.get("/api/enterprise/lms-sync-queue", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.lmsSyncQueueReadModelEnabled) {
+      return c.json(
+        {
+          error: "worker_lms_sync_queue_read_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const queue = await readLmsSyncQueueFromPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        request: c.req.raw,
+        tenantExternalKey
+      });
+
+      return c.json({
+        queue,
+        success: true
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "lms_sync_queue_read_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "lms_sync_queue_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
 
   app.get("/api/enterprise/service-health", async (c) => {
     const config = c.get("config");
