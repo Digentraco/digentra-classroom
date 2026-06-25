@@ -24,6 +24,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_AI_EVALUATION_REGRESSIONS_READ_MODEL?: string;
   ENABLE_WORKER_AI_MODEL_CONFIGS_READ_MODEL?: string;
   ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL?: string;
+  ENABLE_WORKER_AI_POLICY_DECISIONS_READ_MODEL?: string;
   ENABLE_WORKER_AI_PROVIDER_OBSERVABILITY_READ_MODEL?: string;
   ENABLE_WORKER_AI_SAFETY_EVALUATIONS_READ_MODEL?: string;
   ENABLE_WORKER_CONTINUITY_READ_MODEL?: string;
@@ -60,6 +61,7 @@ type ApiWorkerConfig = {
   aiEvaluationRegressionsReadModelEnabled: boolean;
   aiModelConfigsReadModelEnabled: boolean;
   aiOperationsEvidenceReadModelEnabled: boolean;
+  aiPolicyDecisionsReadModelEnabled: boolean;
   aiProviderObservabilityReadModelEnabled: boolean;
   aiSafetyEvaluationsReadModelEnabled: boolean;
   continuityReadModelEnabled: boolean;
@@ -207,6 +209,23 @@ type EnterpriseAiJobModality =
   | "multimodal"
   | "embedding";
 type EnterpriseAiModelConfigStatus = "sandbox" | "approved" | "disabled";
+type PolicyRuleEffect = "allow" | "block" | "require_approval";
+type PolicyDecision = {
+  action: "resource.generate";
+  actorId: string;
+  actorName: string;
+  allowed: boolean;
+  createdAt: string;
+  effect: PolicyRuleEffect;
+  entityId?: string;
+  entityType: string;
+  id: string;
+  reasons: string[];
+  requestId?: string;
+  requiresApproval: boolean;
+  ruleIds: string[];
+  tenantId: string;
+};
 type AiOperationsEvidenceCategory =
   | "ai_evaluation_regression"
   | "ai_provider_failover"
@@ -1557,6 +1576,26 @@ WHERE jobs.tenant_id = $1
   AND jobs.metadata ? 'aiSafetyEvaluationId'
 ORDER BY jobs.completed_at DESC NULLS LAST, jobs.created_at DESC, jobs.external_key ASC
 `;
+const aiPolicyDecisionsReadModelSql = `
+SELECT decisions.id::text AS id, decisions.external_key,
+  decisions.actor_user_id::text AS actor_user_id,
+  actors.external_key AS actor_external_key,
+  actors.name AS actor_name,
+  decisions.action,
+  decisions.effect,
+  decisions.reasons,
+  decisions.context,
+  decisions.created_at
+FROM enterprise_policy_decisions decisions
+LEFT JOIN enterprise_users actors
+  ON actors.id = decisions.actor_user_id
+  AND actors.tenant_id = decisions.tenant_id
+  AND actors.deleted_at IS NULL
+WHERE decisions.tenant_id = $1
+  AND decisions.action = 'resource.generate'
+ORDER BY decisions.created_at DESC, decisions.external_key ASC
+LIMIT $2
+`;
 const analyticsReadModelSql = `
 SELECT external_key, record_type, payload, payload_sha256, payload_integrity_version, updated_at
 FROM enterprise_operational_records
@@ -1797,6 +1836,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
       env.ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL,
       false
     ),
+    aiPolicyDecisionsReadModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_AI_POLICY_DECISIONS_READ_MODEL,
+      false
+    ),
     aiProviderObservabilityReadModelEnabled: boolEnabled(
       env.ENABLE_WORKER_AI_PROVIDER_OBSERVABILITY_READ_MODEL,
       false
@@ -1933,6 +1976,10 @@ function boundedTextQueryParam(
   key: string,
   maxLength: number
 ): string | undefined {
+  if (params.getAll(key).length > 1) {
+    throw new WorkerAuthorizationError(400, "invalid_query_parameter");
+  }
+
   const value = params.get(key);
 
   if (value === null) {
@@ -1954,6 +2001,10 @@ function boundedIntegerQueryParam(
   min: number,
   max: number
 ): number | undefined {
+  if (params.getAll(key).length > 1) {
+    throw new WorkerAuthorizationError(400, "invalid_query_parameter");
+  }
+
   const value = params.get(key);
 
   if (value === null) {
@@ -5126,6 +5177,125 @@ function buildAiEvaluationRegressionReport(
   };
 }
 
+function policyDecisionRuleEffect(value: unknown): PolicyRuleEffect {
+  if (value === "allow" || value === "block" || value === "require_approval") {
+    return value;
+  }
+
+  throw new Error("invalid_ai_policy_decision_effect");
+}
+
+function policyDecisionStringArray(
+  value: unknown,
+  fieldName: string,
+  options: { minItems?: number } = {}
+): string[] {
+  if (!Array.isArray(value)) {
+    throw new Error(`invalid_ai_policy_decision_${fieldName}`);
+  }
+
+  const items = value
+    .map((item) => nonEmptyString(item))
+    .filter((item): item is string => Boolean(item));
+
+  if (items.length !== value.length || items.length < (options.minItems ?? 0)) {
+    throw new Error(`invalid_ai_policy_decision_${fieldName}`);
+  }
+
+  return items;
+}
+
+function policyDecisionBoolean(value: unknown, fieldName: string): boolean {
+  if (typeof value !== "boolean") {
+    throw new Error(`invalid_ai_policy_decision_${fieldName}`);
+  }
+
+  return value;
+}
+
+function policyDecisionActorFromRow(row: QueryResultRow): { id: string; name: string } {
+  if (nonEmptyString(row.actor_user_id)) {
+    const actorId = nonEmptyString(row.actor_external_key);
+    const actorName = nonEmptyString(row.actor_name);
+
+    if (!actorId || !actorName) {
+      throw new Error("invalid_ai_policy_decision_actor_authority");
+    }
+
+    return {
+      id: actorId,
+      name: actorName
+    };
+  }
+
+  const context = isRecord(row.context) ? row.context : {};
+  const legacyDecision = isRecord(context.legacyDecision) ? context.legacyDecision : {};
+  const legacyActorId =
+    nonEmptyString(context.legacyActorId) ??
+    nonEmptyString(legacyDecision.actorId);
+  const legacyActorName =
+    nonEmptyString(context.actorName) ??
+    nonEmptyString(legacyDecision.actorName);
+
+  return {
+    id: legacyActorId ?? "system",
+    name: legacyActorName ?? legacyActorId ?? "System"
+  };
+}
+
+function policyDecisionFromQueryRow(
+  row: QueryResultRow,
+  tenantExternalKey: string
+): PolicyDecision {
+  const id = nonEmptyString(row.external_key) ?? nonEmptyString(row.id);
+  const action = nonEmptyString(row.action);
+  const context = isRecord(row.context) ? row.context : undefined;
+  const createdAt = isoTimestamp(row.created_at);
+
+  if (!id || action !== "resource.generate" || !context || !createdAt) {
+    throw new Error("invalid_ai_policy_decision_row");
+  }
+
+  const effect = policyDecisionRuleEffect(row.effect);
+  const allowed = policyDecisionBoolean(context.allowed, "allowed");
+  const requiresApproval = policyDecisionBoolean(
+    context.requiresApproval,
+    "requires_approval"
+  );
+
+  if (allowed !== (effect === "allow")) {
+    throw new Error("invalid_ai_policy_decision_allowed_effect");
+  }
+
+  if (requiresApproval !== (effect === "require_approval")) {
+    throw new Error("invalid_ai_policy_decision_approval_effect");
+  }
+
+  const actor = policyDecisionActorFromRow(row);
+  const entityType = nonEmptyString(context.entityType);
+
+  if (!entityType) {
+    throw new Error("invalid_ai_policy_decision_entity_type");
+  }
+
+  return {
+    action,
+    actorId: actor.id,
+    actorName: actor.name,
+    allowed,
+    createdAt,
+    effect,
+    entityId: nonEmptyString(context.entityId),
+    entityType,
+    id,
+    reasons: policyDecisionStringArray(row.reasons, "reasons", { minItems: 1 }),
+    requestId: nonEmptyString(context.requestId),
+    requiresApproval,
+    ruleIds: policyDecisionStringArray(context.ruleIds, "rule_ids"),
+    tenantId: tenantExternalKey
+  };
+}
+
 function analyticsRowFromQueryRow(row: QueryResultRow): AnalyticsRow {
   return {
     external_key: nonEmptyString(row.external_key) ?? "analytics_snapshot",
@@ -7104,6 +7274,89 @@ async function readAiEvaluationRegressionReportFromPostgres(input: {
   }
 }
 
+async function readAiPolicyDecisionsFromPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  limit: number;
+  request: Request;
+  tenantExternalKey: string;
+}) {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "security.manage",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const result = await client.query(aiPolicyDecisionsReadModelSql, [
+      tenantUuid,
+      input.limit
+    ]);
+    const policyDecisions = result.rows.map((row) =>
+      policyDecisionFromQueryRow(row, input.tenantExternalKey)
+    );
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return policyDecisions;
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "ai_policy_decisions_read_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "ai_policy_decisions_read_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
 async function readAiOperationsEvidenceFromPostgres(input: {
   audience: string;
   connectionString: string;
@@ -8272,6 +8525,98 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "ai_evaluation_regressions_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.get("/api/enterprise/ai/policy-decisions", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.aiPolicyDecisionsReadModelEnabled) {
+      return c.json(
+        {
+          error: "worker_ai_policy_decisions_read_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const query = new URL(c.req.raw.url).searchParams;
+      const policyDecisions = await readAiPolicyDecisionsFromPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        limit: boundedIntegerQueryParam(query, "limit", 1, 100) ?? 50,
+        request: c.req.raw,
+        tenantExternalKey
+      });
+
+      return c.json({
+        policyDecisions,
+        success: true
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "ai_policy_decisions_read_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "ai_policy_decisions_unavailable",
           requestId,
           success: false
         },
