@@ -103,6 +103,7 @@ The first database-backed read-model migration slices are
 `GET /api/enterprise/ai/provider-credentials`,
 `GET /api/enterprise/ai/evaluation-regressions`,
 `GET /api/enterprise/ai/policy-decisions`,
+`GET /api/enterprise/ai/outbox-events`,
 `GET /api/enterprise/audit-log/integrity`,
 `GET /api/enterprise/analytics`,
 `GET /api/enterprise/ai/operations-evidence`,
@@ -141,7 +142,11 @@ launch-blocking safety regression report in the Worker, and require
 `security.manage`; AI policy decisions read `enterprise_policy_decisions`
 rows for `resource.generate`, validate effect/allowed/requires-approval,
 actor, entity, reasons, and rule-id authority before commit, and require
-`security.manage`; audit-log integrity reads `enterprise_audit_log`, recomputes
+`security.manage`; AI outbox events read `enterprise_outbox_events`, validate
+status, attempts, tenant, timestamp ordering, and bounded secret-free payload
+authority before commit, reject invalid status filters before PostgreSQL, keep
+tenant-data Hyperdrive caching fail-closed, and require `security.manage`;
+audit-log integrity reads `enterprise_audit_log`, recomputes
 the tamper-evident hash chain in the Worker, reports invalid chains as
 `valid=false` integrity findings, rolls back on SQL failure, and requires
 `audit.read`; analytics reads
@@ -204,6 +209,7 @@ and session-authority evidence are captured.
 `ENABLE_WORKER_AI_PROVIDER_CREDENTIALS_READ_MODEL=false`, and
 `ENABLE_WORKER_AI_EVALUATION_REGRESSIONS_READ_MODEL=false`, and
 `ENABLE_WORKER_AI_POLICY_DECISIONS_READ_MODEL=false`, and
+`ENABLE_WORKER_AI_OUTBOX_EVENTS_READ_MODEL=false`, and
 `ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL=false`, and
 `ENABLE_WORKER_AI_SAFETY_EVALUATIONS_READ_MODEL=false`, and
 `ENABLE_WORKER_PROCUREMENT_READINESS_READ_MODEL=false`, and

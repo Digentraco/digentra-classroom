@@ -53,6 +53,7 @@ PostgreSQL as the authoritative system of record.
   `/api/enterprise/ai/provider-credentials`,
   `/api/enterprise/ai/evaluation-regressions`,
   `/api/enterprise/ai/policy-decisions`,
+  `/api/enterprise/ai/outbox-events`,
   `/api/enterprise/audit-log/integrity`,
   `/api/enterprise/analytics`,
   `/api/enterprise/ai/operations-evidence`,
@@ -86,6 +87,9 @@ PostgreSQL as the authoritative system of record.
   regression cases under `security.manage`, AI policy decision reads over
   `enterprise_policy_decisions` with `resource.generate` filtering,
   effect/allowed/requires-approval/entity/reason validation, and
+  `security.manage`, AI outbox event reads over `enterprise_outbox_events`
+  with status/attempt/timestamp/payload validation, invalid status-filter
+  rejection before PostgreSQL, secret-shaped payload-key rollback, and
   `security.manage`, audit-log integrity reads over `enterprise_audit_log`
   with Worker-side hash-chain recomputation, invalid-chain reporting as
   `valid=false`, SQL rollback, and `audit.read`, AI safety
