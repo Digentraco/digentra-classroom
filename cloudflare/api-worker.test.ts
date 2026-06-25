@@ -15,6 +15,7 @@ const env = {
   APP_ENV: "production",
   DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA: "true",
   ENABLE_WORKER_ACCESSIBILITY_READ_MODEL: "false",
+  ENABLE_WORKER_ANALYTICS_READ_MODEL: "false",
   ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL: "false",
   ENABLE_WORKER_CONTINUITY_READ_MODEL: "false",
   ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL: "false",
@@ -133,6 +134,16 @@ function accessibilityPreviewEnv(overrides: Partial<ApiWorkerBindings> = {}): Ap
   };
 }
 
+function analyticsPreviewEnv(overrides: Partial<ApiWorkerBindings> = {}): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_ANALYTICS_READ_MODEL: "true",
+    ...overrides
+  };
+}
+
 function legalPrivacyPreviewEnv(overrides: Partial<ApiWorkerBindings> = {}): ApiWorkerBindings {
   return {
     ...env,
@@ -205,12 +216,29 @@ function sealedAiOperationsEvidenceRow(input: {
   };
 }
 
+function sealedAnalyticsRow(input: {
+  payload: Record<string, unknown>;
+  tamperDigest?: boolean;
+}): QueryResultRow {
+  return {
+    ...sealedAiOperationsEvidenceRow({
+      externalKey: "analytics_snapshot",
+      payload: input.payload,
+      recordType: "analytics_snapshot",
+      tamperDigest: input.tamperDigest
+    }),
+    updated_at: new Date("2026-06-25T09:00:00.000Z")
+  };
+}
+
 function fakePostgresClient(input: {
   accessibilityRows?: QueryResultRow[];
+  analyticsRows?: QueryResultRow[];
   aiOperationsEvidenceRows?: QueryResultRow[];
   continuityRows?: QueryResultRow[];
   failAiOperationsEvidenceSelect?: boolean;
   failAccessibilitySelect?: boolean;
+  failAnalyticsSelect?: boolean;
   failContinuitySelect?: boolean;
   failLegalPrivacySelect?: boolean;
   failLmsSyncQueueSelect?: boolean;
@@ -269,6 +297,13 @@ function fakePostgresClient(input: {
       }
 
       if (
+        input.failAnalyticsSelect &&
+        text.includes("record_type = 'analytics_snapshot'")
+      ) {
+        throw new Error("simulated analytics read-model failure");
+      }
+
+      if (
         input.failLegalPrivacySelect &&
         text.includes("record_type = 'legal_document'")
       ) {
@@ -322,6 +357,12 @@ function fakePostgresClient(input: {
       if (text.includes("record_type = 'accessibility_artifact'")) {
         return {
           rows: input.accessibilityRows ?? []
+        };
+      }
+
+      if (text.includes("record_type = 'analytics_snapshot'")) {
+        return {
+          rows: input.analyticsRows ?? []
         };
       }
 
@@ -548,6 +589,24 @@ describe("Cloudflare API Worker", () => {
     expect(response.status).toBe(503);
   });
 
+  it("keeps the analytics read model disabled in production by default", async () => {
+    const response = await apiWorker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/analytics", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      env,
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "worker_analytics_read_model_route_disabled",
+      success: false
+    });
+    expect(response.status).toBe(503);
+  });
+
   it("keeps the legal privacy read model disabled in production by default", async () => {
     const response = await apiWorker.fetch(
       new Request("https://api.digentra.example/api/enterprise/legal-privacy", {
@@ -678,6 +737,27 @@ describe("Cloudflare API Worker", () => {
         }
       }),
       accessibilityPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "enterprise_session_required",
+      success: false
+    });
+    expect(response.status).toBe(401);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires a session proof before analytics reads can hit PostgreSQL", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/analytics", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      analyticsPreviewEnv(),
       context()
     );
 
@@ -1317,6 +1397,83 @@ describe("Cloudflare API Worker", () => {
     expect(fakeClient.end).toHaveBeenCalledOnce();
   });
 
+  it("reads analytics through Hyperdrive with digest verification and PostgreSQL session authority", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const sessionProof = createWorkerSessionProof();
+    const analyticsPayload = {
+      activeStudents: 360,
+      activeTeachers: 18,
+      approvalQueueCount: 7,
+      averageGenerationSeconds: 11.5,
+      byResourceType: [
+        { count: 90, resourceType: "worksheet" },
+        { count: 54, resourceType: "quiz" }
+      ],
+      pdfExportsThisMonth: 42,
+      resourcesGeneratedThisMonth: 144
+    };
+    const fakeClient = fakePostgresClient({
+      analyticsRows: [
+        sealedAnalyticsRow({
+          payload: analyticsPayload
+        })
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const createPostgresClient = vi.fn(() => fakeClient.client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/analytics", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      analyticsPreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      analytics: {
+        activeStudents: number;
+        activeTeachers: number;
+        approvalQueueCount: number;
+        averageGenerationSeconds: number;
+        byResourceType: { count: number; resourceType: string }[];
+        pdfExportsThisMonth: number;
+        resourcesGeneratedThisMonth: number;
+      };
+      success: boolean;
+    };
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(body).toEqual({
+      analytics: analyticsPayload,
+      success: true
+    });
+    expect(createPostgresClient).toHaveBeenCalledWith(
+      "postgres://hyperdrive.internal/digentra_classroom"
+    );
+    expect(fakeClient.calls[0]).toEqual({ text: "BEGIN", values: undefined });
+    expect(fakeClient.calls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(fakeClient.calls[2]?.text).toContain("FROM enterprise_sessions");
+    expect(fakeClient.calls[2]?.values).toEqual([expectedTenantUuid, sessionProof.hash]);
+    expect(fakeClient.calls[3]?.text).toContain("record_type = 'role_permission'");
+    expect(fakeClient.calls[3]?.values).toEqual([
+      expectedTenantUuid,
+      ["school_admin"],
+      "analytics.read"
+    ]);
+    expect(fakeClient.calls[4]?.text).toContain("record_type = 'analytics_snapshot'");
+    expect(fakeClient.calls[4]?.text).toContain("payload_sha256");
+    expect(fakeClient.calls[4]?.values).toEqual([expectedTenantUuid]);
+    expect(fakeClient.calls[5]).toEqual({ text: "COMMIT", values: undefined });
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
   it("reads legal privacy through Hyperdrive with tenant RLS context and PostgreSQL session authority", async () => {
     const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
     const sessionProof = createWorkerSessionProof();
@@ -1880,6 +2037,87 @@ describe("Cloudflare API Worker", () => {
     expect(response.status).toBe(503);
     expect(body).toEqual({
       error: "accessibility_unavailable",
+      requestId: expect.any(String),
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(fakeClient.calls.map((call) => call.text)).toContain("ROLLBACK");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back analytics reads when the payload digest is not authoritative", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const analyticsPayload = {
+      activeStudents: 360,
+      activeTeachers: 18,
+      approvalQueueCount: 7,
+      averageGenerationSeconds: 11.5,
+      byResourceType: [
+        { count: 90, resourceType: "worksheet" }
+      ],
+      pdfExportsThisMonth: 42,
+      resourcesGeneratedThisMonth: 144
+    };
+    const fakeClient = fakePostgresClient({
+      analyticsRows: [
+        sealedAnalyticsRow({
+          payload: analyticsPayload,
+          tamperDigest: true
+        })
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/analytics", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      analyticsPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "analytics_unavailable",
+      requestId: expect.any(String),
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(fakeClient.calls.map((call) => call.text)).toContain("ROLLBACK");
+    expect(fakeClient.calls.map((call) => call.text)).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back analytics SQL failures without leaking the Hyperdrive connection string", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failAnalyticsSelect: true,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/analytics", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      analyticsPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "analytics_unavailable",
       requestId: expect.any(String),
       success: false
     });

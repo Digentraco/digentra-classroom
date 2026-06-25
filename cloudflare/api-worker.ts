@@ -19,6 +19,7 @@ type ApiWorkerBindings = {
   APP_ENV?: string;
   DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA?: string;
   ENABLE_WORKER_ACCESSIBILITY_READ_MODEL?: string;
+  ENABLE_WORKER_ANALYTICS_READ_MODEL?: string;
   ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL?: string;
   ENABLE_WORKER_CONTINUITY_READ_MODEL?: string;
   ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL?: string;
@@ -45,6 +46,7 @@ type ApiWorkerConfig = {
   isProduction: boolean;
   releaseChannel: string;
   accessibilityReadModelEnabled: boolean;
+  analyticsReadModelEnabled: boolean;
   aiOperationsEvidenceReadModelEnabled: boolean;
   continuityReadModelEnabled: boolean;
   legalPrivacyReadModelEnabled: boolean;
@@ -122,6 +124,21 @@ type AiOperationsEvidenceRecordType =
 type AiOperationsEvidenceStatus = "failed" | "passed";
 type AiOperationsEvidenceSeverity = "critical" | "info";
 type AiOperationsEvidenceExportProfile = "incident_review" | "procurement";
+
+type AnalyticsResourceMixItem = {
+  count: number;
+  resourceType: string;
+};
+
+type UsageAnalytics = {
+  activeStudents: number;
+  activeTeachers: number;
+  approvalQueueCount: number;
+  averageGenerationSeconds: number;
+  byResourceType: AnalyticsResourceMixItem[];
+  pdfExportsThisMonth: number;
+  resourcesGeneratedThisMonth: number;
+};
 
 type ServiceHealthRow = QueryResultRow & {
   external_key: string;
@@ -296,11 +313,20 @@ type LmsSyncRun = {
   triggeredByName?: string;
 };
 
-type AiOperationsEvidenceRow = QueryResultRow & {
+type OperationalRecordDigestRow = QueryResultRow & {
   external_key: string;
   payload: unknown;
   payload_integrity_version: string | null;
   payload_sha256: string | null;
+  record_type: string | null;
+};
+
+type AnalyticsRow = OperationalRecordDigestRow & {
+  record_type: string;
+  updated_at: Date | string | null;
+};
+
+type AiOperationsEvidenceRow = OperationalRecordDigestRow & {
   record_type: string;
 };
 
@@ -565,6 +591,15 @@ WHERE tenant_id = $1
   AND deleted_at IS NULL
 ORDER BY order_index ASC, updated_at DESC, external_key ASC
 `;
+const analyticsReadModelSql = `
+SELECT external_key, record_type, payload, payload_sha256, payload_integrity_version, updated_at
+FROM enterprise_operational_records
+WHERE tenant_id = $1
+  AND record_type = 'analytics_snapshot'
+  AND deleted_at IS NULL
+ORDER BY updated_at DESC, external_key ASC
+LIMIT 1
+`;
 const aiOperationsEvidenceReadModelSql = `
 SELECT external_key, record_type, payload, payload_sha256, payload_integrity_version
 FROM enterprise_operational_records
@@ -701,6 +736,7 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
     isProduction,
     releaseChannel: headerValue(env.API_WORKER_RELEASE_CHANNEL, "local"),
     accessibilityReadModelEnabled: boolEnabled(env.ENABLE_WORKER_ACCESSIBILITY_READ_MODEL, false),
+    analyticsReadModelEnabled: boolEnabled(env.ENABLE_WORKER_ANALYTICS_READ_MODEL, false),
     aiOperationsEvidenceReadModelEnabled: boolEnabled(
       env.ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL,
       false
@@ -940,7 +976,7 @@ async function operationalRecordPayloadDigest(value: unknown): Promise<string> {
   return sha256Hex(canonicalOperationalRecordPayload(value));
 }
 
-async function assertOperationalRecordPayloadDigest(row: AiOperationsEvidenceRow): Promise<void> {
+async function assertOperationalRecordPayloadDigest(row: OperationalRecordDigestRow): Promise<void> {
   if (row.payload_integrity_version !== operationalRecordPayloadIntegrityVersion) {
     throw new Error("unsupported_operational_record_payload_integrity_version");
   }
@@ -2017,6 +2053,93 @@ function buildLmsSyncQueueSummary(runs: LmsSyncRun[], tenantExternalKey: string)
   };
 }
 
+function analyticsRowFromQueryRow(row: QueryResultRow): AnalyticsRow {
+  return {
+    external_key: nonEmptyString(row.external_key) ?? "analytics_snapshot",
+    payload: row.payload,
+    payload_integrity_version: nonEmptyString(row.payload_integrity_version) ?? null,
+    payload_sha256: nonEmptyString(row.payload_sha256) ?? null,
+    record_type: nonEmptyString(row.record_type) ?? "analytics_snapshot",
+    updated_at: row.updated_at instanceof Date || typeof row.updated_at === "string"
+      ? row.updated_at
+      : null
+  };
+}
+
+function requiredNonNegativeNumber(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0
+    ? value
+    : undefined;
+}
+
+function requiredNonNegativeIntegerMetric(value: unknown): number | undefined {
+  const numberValue = requiredNonNegativeNumber(value);
+
+  return numberValue === undefined ? undefined : Math.round(numberValue);
+}
+
+async function analyticsFromRow(row: AnalyticsRow): Promise<UsageAnalytics> {
+  await assertOperationalRecordPayloadDigest(row);
+
+  const payload = isRecord(row.payload) ? row.payload : undefined;
+  const resourcesGeneratedThisMonth = requiredNonNegativeIntegerMetric(
+    payload?.resourcesGeneratedThisMonth
+  );
+  const pdfExportsThisMonth = requiredNonNegativeIntegerMetric(payload?.pdfExportsThisMonth);
+  const activeTeachers = requiredNonNegativeIntegerMetric(payload?.activeTeachers);
+  const activeStudents = requiredNonNegativeIntegerMetric(payload?.activeStudents);
+  const approvalQueueCount = requiredNonNegativeIntegerMetric(payload?.approvalQueueCount);
+  const averageGenerationSeconds = requiredNonNegativeNumber(
+    payload?.averageGenerationSeconds
+  );
+  const byResourceTypeRows = Array.isArray(payload?.byResourceType)
+    ? payload.byResourceType.map((item) => {
+        if (!isRecord(item)) {
+          return undefined;
+        }
+
+        const resourceType = nonEmptyString(item.resourceType);
+        const count = requiredNonNegativeIntegerMetric(item.count);
+
+        return resourceType && count !== undefined
+          ? {
+              count,
+              resourceType
+            }
+          : undefined;
+      })
+    : undefined;
+  const byResourceType = byResourceTypeRows?.filter(
+    (item): item is AnalyticsResourceMixItem => item !== undefined
+  );
+
+  if (
+    row.record_type !== "analytics_snapshot" ||
+    !payload ||
+    resourcesGeneratedThisMonth === undefined ||
+    pdfExportsThisMonth === undefined ||
+    activeTeachers === undefined ||
+    activeStudents === undefined ||
+    approvalQueueCount === undefined ||
+    averageGenerationSeconds === undefined ||
+    !byResourceTypeRows ||
+    !byResourceType ||
+    byResourceType.length !== byResourceTypeRows.length
+  ) {
+    throw new Error("invalid_analytics_payload");
+  }
+
+  return {
+    activeStudents,
+    activeTeachers,
+    approvalQueueCount,
+    averageGenerationSeconds,
+    byResourceType,
+    pdfExportsThisMonth,
+    resourcesGeneratedThisMonth
+  };
+}
+
 function aiOperationsEvidenceLimit(limit: number | undefined): number {
   return Number.isFinite(limit)
     ? Math.min(Math.max(Math.trunc(limit as number), 1), 100)
@@ -2834,6 +2957,88 @@ async function readAiOperationsEvidenceFromPostgres(input: {
   }
 }
 
+async function readAnalyticsFromPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  request: Request;
+  tenantExternalKey: string;
+}) {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "analytics.read",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const result = await client.query(analyticsReadModelSql, [tenantUuid]);
+    const row = result.rows[0] ? analyticsRowFromQueryRow(result.rows[0]) : undefined;
+
+    if (!row) {
+      throw new Error("analytics_read_model_missing");
+    }
+
+    const analytics = await analyticsFromRow(row);
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return analytics;
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "analytics_read_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "analytics_read_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
 function validatedTenantExternalKey(request: Request): string | undefined {
   const tenantExternalKey = request.headers.get("X-Digentra-Tenant-Id")?.trim();
 
@@ -3095,6 +3300,96 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       });
     });
   }
+
+  app.get("/api/enterprise/analytics", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.analyticsReadModelEnabled) {
+      return c.json(
+        {
+          error: "worker_analytics_read_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const analytics = await readAnalyticsFromPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        request: c.req.raw,
+        tenantExternalKey
+      });
+
+      return c.json({
+        analytics,
+        success: true
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "analytics_read_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "analytics_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
 
   app.get("/api/enterprise/lms-sync-queue", async (c) => {
     const config = c.get("config");
