@@ -645,7 +645,12 @@ Production deployments must satisfy `.env.production.example`:
   deterministic shutdown timeout, duplicate-signal suppression, and late
   callback safety.
 - `npm run verify:enterprise-production-config:env` checks the currently loaded
-  production environment and rejects placeholder secret values.
+  production environment and rejects placeholder secret values. The protected
+  DigitalOcean and Cloudflare production workflow jobs map the required GitHub
+  environment `secrets.*` and `vars.*` values into process env, then run this
+  current-env gate before deployment or protected deployment evidence can pass.
+  The gate fails closed on missing/placeholder database credentials, Gemini,
+  OpenAI, fal, session, metrics, SSO live evidence, or AI outbox secrets.
 - `npm run verify:enterprise-security-baseline` checks
   `docs/enterprise-security-baseline.md`, the current OWASP coverage baseline,
   the enterprise delivery ledger, and the continuity rule that must be updated
