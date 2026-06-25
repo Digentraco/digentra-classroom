@@ -99,20 +99,23 @@ and cache key. Do not enable query caching on the tenant data binding.
 
 The first database-backed read-model migration slices are
 `GET /api/enterprise/service-health`, `GET /api/enterprise/continuity`, and
-`GET /api/enterprise/support-sla`. They use Hono plus `pg` against
+`GET /api/enterprise/support-sla`, and `GET /api/enterprise/accessibility`.
+They use Hono plus `pg` against
 `env.HYPERDRIVE.connectionString`, opens a per-request client, starts a
 transaction, sets PostgreSQL RLS context with
 `SELECT set_config('app.tenant_id', $1, true)`, and reads only
 `enterprise_operational_records` rows for the bounded tenant. Service health
 reads `record_type = 'service_health_check'`; continuity reads
 `continuity_backup` and `restore_drill`; support SLA reads
-`record_type = 'support_case'`.
+`record_type = 'support_case'`; accessibility reads
+`record_type = 'accessibility_artifact'`.
 
 These routes are intentionally disabled in production configuration until live edge
 and session-authority evidence are captured.
 `ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL=false` and
 `ENABLE_WORKER_CONTINUITY_READ_MODEL=false`, and
-`ENABLE_WORKER_SUPPORT_SLA_READ_MODEL=false` are default production contracts.
+`ENABLE_WORKER_SUPPORT_SLA_READ_MODEL=false`, and
+`ENABLE_WORKER_ACCESSIBILITY_READ_MODEL=false` are default production contracts.
 When a flag is enabled for local/staging parity or a reviewed
 production promotion, the route requires a bounded `X-Digentra-Tenant-Id` plus
 a session proof from `X-Digentra-Session-Token`, the

@@ -8947,3 +8947,20 @@ context compaction.
   verify:enterprise-security-baseline`; `npm run
   verify:enterprise-continuity-ledger`; `npm run audit`; `npm run test:unit`
   passed 377 files / 2369 tests; and `git diff --check` passed.
+
+- 2026-06-25: Extended the Cloudflare API Worker strangler migration with the
+  accessibility read model. Commit `ad60adb` adds
+  `GET /api/enterprise/accessibility` as a Worker-native Hono route through
+  Hyperdrive, keeps it production-disabled by
+  `ENABLE_WORKER_ACCESSIBILITY_READ_MODEL=false`, rejects missing session proofs
+  before opening a PostgreSQL client, sets tenant RLS context, validates the
+  token hash against `enterprise_sessions`, checks `enterprise.read`, reads
+  only tenant-scoped `accessibility_artifact` operational records, summarizes
+  accessibility readiness in the Worker, and rolls back without leaking the
+  Hyperdrive connection string on database failure. The Cloudflare API Worker
+  contract now requires the new flag, route, SQL filter, and tests.
+  Verification: `npx vitest run cloudflare/api-worker.test.ts` passed 23/23;
+  `npm run verify:cloudflare-api-worker` passed 4/4; `npm run typecheck`;
+  `npm run lint`; `npm run deploy:cloudflare-api:dry-run`; `npm run
+  verify:cloudflare-deployment` passed 7/7; and `npm run
+  verify:cloudflare-hyperdrive-live` passed 1/1 before docs logging.
