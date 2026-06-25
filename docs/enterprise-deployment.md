@@ -50,6 +50,7 @@ PostgreSQL as the authoritative system of record.
   cache isolation is proven by tests.
 - `/api/enterprise/ai/budget`, `/api/enterprise/ai/model-configs`,
   `/api/enterprise/ai/provider-observability`,
+  `/api/enterprise/ai/evaluation-regressions`,
   `/api/enterprise/analytics`,
   `/api/enterprise/ai/operations-evidence`,
   `/api/enterprise/ai-safety/evaluations`,
@@ -71,7 +72,10 @@ PostgreSQL as the authoritative system of record.
   tenant/global row reads with provider/modality/status/timestamp/policy-object
   validation, AI provider observability reads over recent
   `enterprise_ai_generation_jobs` plus model config policy rows with SLA/cost
-  anomaly scoring, AI safety
+  anomaly scoring, AI evaluation regression reads over
+  `enterprise_ai_generation_jobs` rows tagged with
+  `metadata ? 'aiSafetyEvaluationId'` plus Worker-built launch-blocking
+  regression cases under `security.manage`, AI safety
   `enterprise_ai_generation_jobs` reads using `metadata ? 'aiSafetyEvaluationId'`,
   incident `enterprise_incident` operational-record parsing with tenant/payload
   validation, launch work-order `launch_work_order` operational-record parsing
