@@ -147,6 +147,7 @@ function checkWranglerApiConfig(config) {
     "ENABLE_WORKER_AI_BUDGET_READ_MODEL",
     "ENABLE_WORKER_AI_EVALUATION_REGRESSIONS_READ_MODEL",
     "ENABLE_WORKER_AI_JOBS_READ_MODEL",
+    "ENABLE_WORKER_AI_MEDIA_ASSETS_READ_MODEL",
     "ENABLE_WORKER_AI_MODEL_CONFIGS_READ_MODEL",
     "ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL",
     "ENABLE_WORKER_AI_OUTBOX_EVENTS_READ_MODEL",
@@ -188,6 +189,7 @@ function checkWranglerApiConfig(config) {
     || productionVars.ENABLE_WORKER_AI_BUDGET_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_AI_EVALUATION_REGRESSIONS_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_AI_JOBS_READ_MODEL !== "false"
+    || productionVars.ENABLE_WORKER_AI_MEDIA_ASSETS_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_AI_MODEL_CONFIGS_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_AI_OUTBOX_EVENTS_READ_MODEL !== "false"
@@ -225,6 +227,8 @@ function checkWranglerApiConfig(config) {
         productionVars.ENABLE_WORKER_AI_EVALUATION_REGRESSIONS_READ_MODEL,
       aiJobsReadModelEnabled:
         productionVars.ENABLE_WORKER_AI_JOBS_READ_MODEL,
+      aiMediaAssetsReadModelEnabled:
+        productionVars.ENABLE_WORKER_AI_MEDIA_ASSETS_READ_MODEL,
       aiModelConfigsReadModelEnabled:
         productionVars.ENABLE_WORKER_AI_MODEL_CONFIGS_READ_MODEL,
       aiOperationsEvidenceReadModelEnabled:
@@ -282,6 +286,7 @@ function checkApiWorkerSource(source) {
     "/api/enterprise/ai/budget",
     "/api/enterprise/ai/jobs",
     "/api/enterprise/ai/jobs/:id",
+    "/api/enterprise/ai/media-assets",
     "/api/enterprise/ai/model-configs",
     "/api/enterprise/ai/operations-evidence",
     "/api/enterprise/ai/outbox-events",
@@ -324,6 +329,7 @@ function checkApiWorkerSource(source) {
     "configs.modality",
     "enterprise_ai_generation_jobs",
     "AND jobs.id::text = $2",
+    "enterprise_media_assets",
     "enterprise_outbox_events",
     "enterprise_policy_decisions",
     "enterprise_ai_provider_credentials",
@@ -352,6 +358,7 @@ function checkApiWorkerSource(source) {
     "worker_ai_budget_read_model_route_disabled",
     "worker_ai_evaluation_regressions_read_model_route_disabled",
     "worker_ai_jobs_read_model_route_disabled",
+    "worker_ai_media_assets_read_model_route_disabled",
     "invalid_path_parameter",
     "worker_ai_model_configs_read_model_route_disabled",
     "worker_ai_outbox_events_read_model_route_disabled",
@@ -403,6 +410,7 @@ function checkApiWorkerTests(source) {
     "worker_ai_budget_read_model_route_disabled",
     "worker_ai_evaluation_regressions_read_model_route_disabled",
     "worker_ai_jobs_read_model_route_disabled",
+    "worker_ai_media_assets_read_model_route_disabled",
     "worker_ai_model_configs_read_model_route_disabled",
     "worker_ai_outbox_events_read_model_route_disabled",
     "worker_ai_policy_decisions_read_model_route_disabled",
@@ -441,6 +449,7 @@ function checkApiWorkerTests(source) {
     "configs.modality",
     "enterprise_ai_generation_jobs",
     "AND jobs.id::text = $2",
+    "enterprise_media_assets",
     "enterprise_outbox_events",
     "enterprise_policy_decisions",
     "enterprise_ai_provider_credentials",
@@ -463,6 +472,7 @@ function checkApiWorkerTests(source) {
     "ai_evaluation_regressions_unavailable",
     "ai_job_unavailable",
     "ai_jobs_unavailable",
+    "ai_media_assets_unavailable",
     "ai_policy_decisions_unavailable",
     "ai_outbox_events_unavailable",
     "ai_provider_credentials_unavailable",

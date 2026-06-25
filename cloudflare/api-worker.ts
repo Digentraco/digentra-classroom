@@ -24,6 +24,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_AI_BUDGET_READ_MODEL?: string;
   ENABLE_WORKER_AI_EVALUATION_REGRESSIONS_READ_MODEL?: string;
   ENABLE_WORKER_AI_JOBS_READ_MODEL?: string;
+  ENABLE_WORKER_AI_MEDIA_ASSETS_READ_MODEL?: string;
   ENABLE_WORKER_AI_MODEL_CONFIGS_READ_MODEL?: string;
   ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL?: string;
   ENABLE_WORKER_AI_OUTBOX_EVENTS_READ_MODEL?: string;
@@ -65,6 +66,7 @@ type ApiWorkerConfig = {
   aiBudgetReadModelEnabled: boolean;
   aiEvaluationRegressionsReadModelEnabled: boolean;
   aiJobsReadModelEnabled: boolean;
+  aiMediaAssetsReadModelEnabled: boolean;
   aiModelConfigsReadModelEnabled: boolean;
   aiOperationsEvidenceReadModelEnabled: boolean;
   aiOutboxEventsReadModelEnabled: boolean;
@@ -217,6 +219,8 @@ type EnterpriseAiJobModality =
   | "model3d"
   | "multimodal"
   | "embedding";
+type EnterpriseMediaAssetStorageProvider = "r2" | "s3" | "local";
+type EnterpriseMediaAssetStatus = "available" | "quarantined" | "deleted";
 type EnterpriseAiModelConfigStatus = "sandbox" | "approved" | "disabled";
 type EnterpriseAiProviderCredentialStatus = "active" | "disabled" | "rotating";
 type EnterpriseAiProviderCredentialType = "env" | "encrypted_secret" | "external_vault";
@@ -419,6 +423,23 @@ type EnterpriseAiJob = {
   tenantId: string;
   updatedAt: string;
 };
+
+type EnterpriseMediaAsset = {
+  byteSize?: number;
+  checksum?: string;
+  contentType: string;
+  createdAt: string;
+  createdByUserId?: string;
+  deletedAt?: string;
+  generationJobId?: string;
+  id: string;
+  metadata: Record<string, unknown>;
+  status: EnterpriseMediaAssetStatus;
+  storageKey: string;
+  storageProvider: EnterpriseMediaAssetStorageProvider;
+  tenantId: string;
+};
+
 type EnterpriseOutboxEvent = {
   aggregateId?: string;
   aggregateType: string;
@@ -783,6 +804,23 @@ type AiJobRow = QueryResultRow & {
   tenant_external_key: string | null;
   updated_at: Date | string | null;
 };
+
+type MediaAssetRow = QueryResultRow & {
+  byte_size: unknown;
+  checksum: unknown;
+  content_type: unknown;
+  created_at: Date | string | null;
+  created_by_external_key: string | null;
+  deleted_at: Date | string | null;
+  generation_job_id: string | null;
+  id: string | null;
+  metadata: unknown;
+  status: unknown;
+  storage_key: unknown;
+  storage_provider: unknown;
+  tenant_external_key: string | null;
+};
+
 type AiOutboxEventRow = QueryResultRow & {
   aggregate_id: unknown;
   aggregate_type: unknown;
@@ -1687,6 +1725,25 @@ WHERE jobs.tenant_id = $1
   AND jobs.id::text = $2
 LIMIT 1
 `;
+const aiMediaAssetsReadModelSql = `
+SELECT assets.id::text AS id, tenants.external_key AS tenant_external_key,
+  creators.external_key AS created_by_external_key,
+  assets.generation_job_id::text AS generation_job_id,
+  assets.storage_provider, assets.storage_key,
+  assets.content_type, assets.byte_size, assets.checksum, assets.status,
+  assets.metadata, assets.created_at, assets.deleted_at
+FROM enterprise_media_assets assets
+JOIN enterprise_tenants tenants
+  ON tenants.id = assets.tenant_id
+  AND tenants.deleted_at IS NULL
+LEFT JOIN enterprise_users creators
+  ON creators.id = assets.created_by_user_id
+  AND creators.tenant_id = assets.tenant_id
+  AND creators.deleted_at IS NULL
+WHERE assets.tenant_id = $1
+ORDER BY assets.created_at DESC, assets.id DESC
+LIMIT $2
+`;
 const aiPolicyDecisionsReadModelSql = `
 SELECT decisions.id::text AS id, decisions.external_key,
   decisions.actor_user_id::text AS actor_user_id,
@@ -1997,6 +2054,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
       env.ENABLE_WORKER_AI_JOBS_READ_MODEL,
       false
     ),
+    aiMediaAssetsReadModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_AI_MEDIA_ASSETS_READ_MODEL,
+      false
+    ),
     aiModelConfigsReadModelEnabled: boolEnabled(
       env.ENABLE_WORKER_AI_MODEL_CONFIGS_READ_MODEL,
       false
@@ -2264,6 +2325,12 @@ function aiOperationsEvidenceFiltersFromRequest(request: Request): AiOperationsE
 }
 
 function aiGenerationJobsLimitFromRequest(request: Request): number {
+  const params = new URL(request.url).searchParams;
+
+  return boundedIntegerQueryParam(params, "limit", 1, 100) ?? 25;
+}
+
+function aiMediaAssetsLimitFromRequest(request: Request): number {
   const params = new URL(request.url).searchParams;
 
   return boundedIntegerQueryParam(params, "limit", 1, 100) ?? 25;
@@ -6075,6 +6142,109 @@ function aiJobFromRow(row: AiJobRow, tenantExternalKey: string): EnterpriseAiJob
   };
 }
 
+function mediaAssetPayloadError(): Error {
+  return new Error("invalid_ai_media_asset_payload");
+}
+
+function mediaAssetStorageProvider(value: unknown): EnterpriseMediaAssetStorageProvider {
+  const candidate = nonEmptyString(value);
+
+  if (candidate === "r2" || candidate === "s3" || candidate === "local") {
+    return candidate;
+  }
+
+  throw mediaAssetPayloadError();
+}
+
+function mediaAssetStatus(value: unknown): EnterpriseMediaAssetStatus {
+  const candidate = nonEmptyString(value);
+
+  if (candidate === "available" || candidate === "quarantined" || candidate === "deleted") {
+    return candidate;
+  }
+
+  throw mediaAssetPayloadError();
+}
+
+function mediaAssetOptionalByteSize(value: unknown): number | undefined {
+  if (value === null || value === undefined) {
+    return undefined;
+  }
+
+  const parsed = typeof value === "number"
+    ? value
+    : typeof value === "string" && value.trim()
+      ? Number(value)
+      : Number.NaN;
+
+  if (!Number.isFinite(parsed) || parsed < 0) {
+    throw mediaAssetPayloadError();
+  }
+
+  const rounded = Math.round(parsed);
+
+  if (!Number.isSafeInteger(rounded)) {
+    throw mediaAssetPayloadError();
+  }
+
+  return rounded;
+}
+
+function mediaAssetFromRow(
+  row: MediaAssetRow,
+  tenantExternalKey: string
+): EnterpriseMediaAsset {
+  const id = nonEmptyString(row.id);
+  const tenantId = nonEmptyString(row.tenant_external_key);
+  const createdByUserId = nonEmptyString(row.created_by_external_key);
+  const generationJobId = nonEmptyString(row.generation_job_id);
+  const storageProvider = mediaAssetStorageProvider(row.storage_provider);
+  const storageKey = nonEmptyString(row.storage_key);
+  const contentType = nonEmptyString(row.content_type);
+  const byteSize = mediaAssetOptionalByteSize(row.byte_size);
+  const checksum = nonEmptyString(row.checksum);
+  const status = mediaAssetStatus(row.status);
+  const metadata = aiModelConfigPolicyObject(row.metadata);
+  const createdAt = isoTimestamp(row.created_at);
+  const deletedAt = isoTimestamp(row.deleted_at);
+  const createdAtMs = createdAt ? timestampMs(createdAt) : undefined;
+  const deletedAtMs = deletedAt ? timestampMs(deletedAt) : undefined;
+
+  assertNoOutboxSecretFields(metadata, mediaAssetPayloadError);
+
+  if (
+    !id ||
+    tenantId !== tenantExternalKey ||
+    !storageKey ||
+    !contentType ||
+    !createdAt ||
+    createdAtMs === undefined ||
+    createdAtMs > Date.now() + 300_000 ||
+    (checksum !== undefined && !/^[a-f0-9]{64}$/i.test(checksum)) ||
+    (deletedAtMs !== undefined && deletedAtMs < createdAtMs) ||
+    (status === "deleted" && !deletedAt) ||
+    (status !== "deleted" && deletedAt)
+  ) {
+    throw mediaAssetPayloadError();
+  }
+
+  return {
+    ...(byteSize !== undefined ? { byteSize } : {}),
+    ...(checksum ? { checksum } : {}),
+    contentType,
+    createdAt,
+    ...(createdByUserId ? { createdByUserId } : {}),
+    ...(deletedAt ? { deletedAt } : {}),
+    ...(generationJobId ? { generationJobId } : {}),
+    id,
+    metadata,
+    status,
+    storageKey,
+    storageProvider,
+    tenantId
+  };
+}
+
 function aiOutboxEventPayloadError(): Error {
   return new Error("invalid_ai_outbox_event_payload");
 }
@@ -8346,6 +8516,89 @@ async function readAiGenerationJobFromPostgres(input: {
   }
 }
 
+async function readAiMediaAssetsFromPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  limit: number;
+  request: Request;
+  tenantExternalKey: string;
+}): Promise<EnterpriseMediaAsset[]> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "resource.generate",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const result = await client.query(aiMediaAssetsReadModelSql, [
+      tenantUuid,
+      input.limit
+    ]);
+    const mediaAssets = result.rows.map((row) =>
+      mediaAssetFromRow(row as MediaAssetRow, input.tenantExternalKey)
+    );
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return mediaAssets;
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "ai_media_assets_read_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "ai_media_assets_read_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
 async function readAiOutboxEventsFromPostgres(input: {
   audience: string;
   connectionString: string;
@@ -10486,6 +10739,97 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "ai_job_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.get("/api/enterprise/ai/media-assets", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.aiMediaAssetsReadModelEnabled) {
+      return c.json(
+        {
+          error: "worker_ai_media_assets_read_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const mediaAssets = await readAiMediaAssetsFromPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        limit: aiMediaAssetsLimitFromRequest(c.req.raw),
+        request: c.req.raw,
+        tenantExternalKey
+      });
+
+      return c.json({
+        mediaAssets,
+        success: true
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "ai_media_assets_read_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "ai_media_assets_unavailable",
           requestId,
           success: false
         },

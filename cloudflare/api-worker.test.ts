@@ -20,6 +20,7 @@ const env = {
   ENABLE_WORKER_AI_BUDGET_READ_MODEL: "false",
   ENABLE_WORKER_AI_EVALUATION_REGRESSIONS_READ_MODEL: "false",
   ENABLE_WORKER_AI_JOBS_READ_MODEL: "false",
+  ENABLE_WORKER_AI_MEDIA_ASSETS_READ_MODEL: "false",
   ENABLE_WORKER_AI_MODEL_CONFIGS_READ_MODEL: "false",
   ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL: "false",
   ENABLE_WORKER_AI_OUTBOX_EVENTS_READ_MODEL: "false",
@@ -340,6 +341,18 @@ function aiJobsPreviewEnv(
   };
 }
 
+function aiMediaAssetsPreviewEnv(
+  overrides: Partial<ApiWorkerBindings> = {}
+): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_AI_MEDIA_ASSETS_READ_MODEL: "true",
+    ...overrides
+  };
+}
+
 function aiProviderObservabilityPreviewEnv(
   overrides: Partial<ApiWorkerBindings> = {}
 ): ApiWorkerBindings {
@@ -521,6 +534,7 @@ function fakePostgresClient(input: {
   aiBudgetUsageRows?: QueryResultRow[];
   aiJobDetailRows?: QueryResultRow[];
   aiJobRows?: QueryResultRow[];
+  aiMediaAssetRows?: QueryResultRow[];
   aiModelConfigRows?: QueryResultRow[];
   aiPolicyDecisionRows?: QueryResultRow[];
   aiProviderCredentialRows?: QueryResultRow[];
@@ -535,6 +549,7 @@ function fakePostgresClient(input: {
   failAiBudgetUsageSelect?: boolean;
   failAiJobDetailSelect?: boolean;
   failAiJobsSelect?: boolean;
+  failAiMediaAssetsSelect?: boolean;
   failAiModelConfigsSelect?: boolean;
   failAiOperationsEvidenceSelect?: boolean;
   failAiOutboxEventsSelect?: boolean;
@@ -634,6 +649,13 @@ function fakePostgresClient(input: {
         text.includes("ORDER BY jobs.created_at DESC, jobs.id DESC")
       ) {
         throw new Error("simulated AI jobs read-model failure");
+      }
+
+      if (
+        input.failAiMediaAssetsSelect &&
+        text.includes("FROM enterprise_media_assets assets")
+      ) {
+        throw new Error("simulated AI media assets read-model failure");
       }
 
       if (
@@ -873,6 +895,12 @@ function fakePostgresClient(input: {
         };
       }
 
+      if (text.includes("FROM enterprise_media_assets assets")) {
+        return {
+          rows: input.aiMediaAssetRows ?? []
+        };
+      }
+
       if (
         text.includes("FROM enterprise_ai_generation_jobs") &&
         text.includes("jobs.created_at >= now() - ($2::int * interval '1 hour')")
@@ -1086,6 +1114,46 @@ function aiGenerationJobRow(input: {
     status: input.status ?? "succeeded",
     tenant_external_key: input.tenantId ?? "tenant_northview",
     updated_at: new Date(input.updatedAt ?? "2026-06-25T09:05:00.000Z")
+  };
+}
+
+function aiMediaAssetRow(input: {
+  byteSize?: number | string | null;
+  checksum?: string | null;
+  contentType?: string;
+  createdAt?: string;
+  createdByUserId?: string | null;
+  deletedAt?: string | null;
+  generationJobId?: string | null;
+  id: string;
+  metadata?: Record<string, unknown>;
+  status?: string;
+  storageKey?: string;
+  storageProvider?: string;
+  tenantId?: string;
+}): QueryResultRow {
+  return {
+    byte_size: input.byteSize ?? "2048",
+    checksum: input.checksum ?? "a".repeat(64),
+    content_type: input.contentType ?? "image/png",
+    created_at: new Date(input.createdAt ?? "2026-06-25T09:06:00.000Z"),
+    created_by_external_key: input.createdByUserId ?? "user_teacher",
+    deleted_at: input.deletedAt === undefined
+      ? null
+      : input.deletedAt === null
+        ? null
+        : new Date(input.deletedAt),
+    generation_job_id: input.generationJobId ?? "job_ai_generation_001",
+    id: input.id,
+    metadata: input.metadata ?? {
+      modality: "image",
+      providerKey: "fal",
+      source: "provider_result"
+    },
+    status: input.status ?? "available",
+    storage_key: input.storageKey ?? "tenant_northview/ai/job_ai_generation_001/image.png",
+    storage_provider: input.storageProvider ?? "r2",
+    tenant_external_key: input.tenantId ?? "tenant_northview"
   };
 }
 
@@ -1440,6 +1508,29 @@ describe("Cloudflare API Worker", () => {
         }
       }),
       aiJobsPreviewEnv({
+        DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA: "false"
+      }),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "tenant_data_hyperdrive_cache_must_be_disabled",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("rejects AI media asset tenant reads when Hyperdrive tenant-data cache is enabled", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/ai/media-assets", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      aiMediaAssetsPreviewEnv({
         DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA: "false"
       }),
       context()
@@ -1808,6 +1899,24 @@ describe("Cloudflare API Worker", () => {
 
     await expect(response.json()).resolves.toEqual({
       error: "worker_ai_jobs_read_model_route_disabled",
+      success: false
+    });
+    expect(response.status).toBe(503);
+  });
+
+  it("keeps the AI media assets read model disabled in production by default", async () => {
+    const response = await apiWorker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/ai/media-assets", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      env,
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "worker_ai_media_assets_read_model_route_disabled",
       success: false
     });
     expect(response.status).toBe(503);
@@ -2185,6 +2294,27 @@ describe("Cloudflare API Worker", () => {
     expect(createPostgresClient).not.toHaveBeenCalled();
   });
 
+  it("requires a session proof before AI media assets can hit PostgreSQL", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/ai/media-assets", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      aiMediaAssetsPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "enterprise_session_required",
+      success: false
+    });
+    expect(response.status).toBe(401);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
   it("rejects repeated AI policy decision limit parameters before opening PostgreSQL", async () => {
     const sessionProof = createWorkerSessionProof();
     const createPostgresClient = vi.fn(() => fakePostgresClient().client);
@@ -2220,6 +2350,29 @@ describe("Cloudflare API Worker", () => {
         }
       }),
       aiJobsPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "invalid_query_parameter",
+      success: false
+    });
+    expect(response.status).toBe(400);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("rejects invalid AI media asset limit parameters before opening PostgreSQL", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/ai/media-assets?limit=0", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      aiMediaAssetsPreviewEnv(),
       context()
     );
 
@@ -4334,6 +4487,97 @@ describe("Cloudflare API Worker", () => {
       expectedTenantUuid,
       "job_ai_generation_001"
     ]);
+    expect(fakeClient.calls[5]).toEqual({ text: "COMMIT", values: undefined });
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("reads AI media assets through Hyperdrive with tenant RLS context and generation permission", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      aiMediaAssetRows: [
+        aiMediaAssetRow({
+          id: "media_asset_001",
+          metadata: {
+            modality: "image",
+            providerKey: "fal",
+            source: "provider_result"
+          }
+        })
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const createPostgresClient = vi.fn(() => fakeClient.client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/ai/media-assets?limit=1", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      aiMediaAssetsPreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      mediaAssets: {
+        contentType: string;
+        id: string;
+        metadata: Record<string, unknown>;
+        status: string;
+        storageKey: string;
+        storageProvider: string;
+        tenantId: string;
+      }[];
+      success: boolean;
+    };
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(body).toEqual({
+      mediaAssets: [
+        expect.objectContaining({
+          byteSize: 2048,
+          checksum: "a".repeat(64),
+          contentType: "image/png",
+          createdAt: "2026-06-25T09:06:00.000Z",
+          createdByUserId: "user_teacher",
+          generationJobId: "job_ai_generation_001",
+          id: "media_asset_001",
+          metadata: {
+            modality: "image",
+            providerKey: "fal",
+            source: "provider_result"
+          },
+          status: "available",
+          storageKey: "tenant_northview/ai/job_ai_generation_001/image.png",
+          storageProvider: "r2",
+          tenantId: "tenant_northview"
+        })
+      ],
+      success: true
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(JSON.stringify(body)).not.toContain("credential");
+    expect(createPostgresClient).toHaveBeenCalledWith(
+      "postgres://hyperdrive.internal/digentra_classroom"
+    );
+    expect(fakeClient.calls[0]).toEqual({ text: "BEGIN", values: undefined });
+    expect(fakeClient.calls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(fakeClient.calls[2]?.text).toContain("FROM enterprise_sessions");
+    expect(fakeClient.calls[2]?.values).toEqual([expectedTenantUuid, sessionProof.hash]);
+    expect(fakeClient.calls[3]?.text).toContain("record_type = 'role_permission'");
+    expect(fakeClient.calls[3]?.values).toEqual([
+      expectedTenantUuid,
+      ["school_admin"],
+      "resource.generate"
+    ]);
+    expect(fakeClient.calls[4]?.text).toContain("FROM enterprise_media_assets assets");
+    expect(fakeClient.calls[4]?.text).toContain("ORDER BY assets.created_at DESC, assets.id DESC");
+    expect(fakeClient.calls[4]?.values).toEqual([expectedTenantUuid, 1]);
     expect(fakeClient.calls[5]).toEqual({ text: "COMMIT", values: undefined });
     expect(fakeClient.end).toHaveBeenCalledOnce();
   });
@@ -7219,6 +7463,121 @@ describe("Cloudflare API Worker", () => {
     expect(response.status).toBe(503);
     expect(body).toEqual({
       error: "ai_job_unavailable",
+      requestId: expect.any(String),
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("tenant_other");
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(fakeClient.calls.map((call) => call.text)).toContain("ROLLBACK");
+    expect(fakeClient.calls.map((call) => call.text)).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back AI media asset SQL failures without leaking the Hyperdrive connection string", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failAiMediaAssetsSelect: true,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/ai/media-assets", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      aiMediaAssetsPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "ai_media_assets_unavailable",
+      requestId: expect.any(String),
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(fakeClient.calls.map((call) => call.text)).toContain("ROLLBACK");
+    expect(fakeClient.calls.map((call) => call.text)).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back AI media assets when PostgreSQL metadata carries secret-shaped fields", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      aiMediaAssetRows: [
+        aiMediaAssetRow({
+          id: "media_asset_secret_metadata",
+          metadata: {
+            apiKey: "sk-should-never-leave-media-assets",
+            modality: "image",
+            source: "provider_result"
+          }
+        })
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/ai/media-assets", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      aiMediaAssetsPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "ai_media_assets_unavailable",
+      requestId: expect.any(String),
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("sk-should-never-leave-media-assets");
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(fakeClient.calls.map((call) => call.text)).toContain("ROLLBACK");
+    expect(fakeClient.calls.map((call) => call.text)).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back AI media assets when PostgreSQL returns a cross-tenant row", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      aiMediaAssetRows: [
+        aiMediaAssetRow({
+          id: "media_asset_cross_tenant",
+          tenantId: "tenant_other"
+        })
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/ai/media-assets", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      aiMediaAssetsPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "ai_media_assets_unavailable",
       requestId: expect.any(String),
       success: false
     });
