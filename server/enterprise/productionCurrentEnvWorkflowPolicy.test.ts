@@ -1,0 +1,72 @@
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+import {
+  productionCurrentEnvWorkflowCheckName,
+  productionCurrentEnvWorkflowJobs,
+  validateProductionCurrentEnvWorkflowSource
+} from "../../scripts/verify/production-current-env-workflow-policy.mjs";
+
+const workflowPath = path.join(
+  process.cwd(),
+  ".github",
+  "workflows",
+  "enterprise-readiness.yml"
+);
+
+async function readWorkflowSource() {
+  return readFile(workflowPath, "utf8");
+}
+
+describe("production current-env workflow policy", () => {
+  it("accepts protected production jobs that map secret manager values into the current-env gate", async () => {
+    const validation = validateProductionCurrentEnvWorkflowSource(await readWorkflowSource());
+
+    expect(productionCurrentEnvWorkflowCheckName).toBe(
+      "production-current-env-secret-manager-workflow-guard"
+    );
+    expect(productionCurrentEnvWorkflowJobs).toEqual([
+      "digitalocean-node-api-production-deployment",
+      "cloudflare-protected-deployment"
+    ]);
+    expect(validation).toMatchObject({
+      missingCurrentEnvSteps: [],
+      missingJobs: [],
+      missingLiteralMappings: [],
+      missingSecretMappings: [],
+      missingVarMappings: [],
+      valid: true
+    });
+  });
+
+  it("rejects a production deploy job that runs the gate without its database secret", async () => {
+    const workflowSource = (await readWorkflowSource()).replaceAll(
+      "DATABASE_URL: ${{ secrets.PRODUCTION_DATABASE_URL }}",
+      'DATABASE_URL: ""'
+    );
+
+    const validation = validateProductionCurrentEnvWorkflowSource(workflowSource);
+
+    expect(validation.valid).toBe(false);
+    expect(validation.missingSecretMappings).toEqual(
+      expect.arrayContaining([
+        "digitalocean-node-api-production-deployment:DATABASE_URL->secrets.PRODUCTION_DATABASE_URL",
+        "cloudflare-protected-deployment:DATABASE_URL->secrets.PRODUCTION_DATABASE_URL"
+      ])
+    );
+  });
+
+  it("rejects a production deploy job that skips the current-env gate", async () => {
+    const workflowSource = (await readWorkflowSource()).replace(
+      "run: npm run verify:enterprise-production-config:env",
+      "run: npm run verify:enterprise-production-config"
+    );
+
+    const validation = validateProductionCurrentEnvWorkflowSource(workflowSource);
+
+    expect(validation.valid).toBe(false);
+    expect(validation.missingCurrentEnvSteps).toContain(
+      "digitalocean-node-api-production-deployment"
+    );
+  });
+});
