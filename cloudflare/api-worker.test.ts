@@ -15,6 +15,7 @@ const env = {
   APP_ENV: "production",
   DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA: "true",
   ENABLE_WORKER_ACCESSIBILITY_READ_MODEL: "false",
+  ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL: "false",
   ENABLE_WORKER_CONTINUITY_READ_MODEL: "false",
   ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL: "false",
   ENABLE_WORKER_LMS_SYNC_QUEUE_READ_MODEL: "false",
@@ -152,9 +153,63 @@ function lmsSyncQueuePreviewEnv(overrides: Partial<ApiWorkerBindings> = {}): Api
   };
 }
 
+function aiOperationsEvidencePreviewEnv(
+  overrides: Partial<ApiWorkerBindings> = {}
+): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL: "true",
+    ...overrides
+  };
+}
+
+function canonicalOperationalRecordPayload(value: unknown): string {
+  if (Array.isArray(value)) {
+    return `[${value.map(canonicalOperationalRecordPayload).join(",")}]`;
+  }
+
+  if (value && typeof value === "object") {
+    const record = value as Record<string, unknown>;
+
+    return `{${Object.keys(record)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${canonicalOperationalRecordPayload(record[key])}`)
+      .join(",")}}`;
+  }
+
+  return value === undefined ? "null" : JSON.stringify(value);
+}
+
+function operationalRecordPayloadDigest(value: unknown): string {
+  return createHash("sha256")
+    .update(canonicalOperationalRecordPayload(value), "utf8")
+    .digest("hex");
+}
+
+function sealedAiOperationsEvidenceRow(input: {
+  externalKey: string;
+  payload: Record<string, unknown>;
+  recordType: string;
+  tamperDigest?: boolean;
+}): QueryResultRow {
+  return {
+    external_key: input.externalKey,
+    payload: input.payload,
+    payload_integrity_version: "canonical-json-sha256-v1",
+    payload_sha256: input.tamperDigest
+      ? "0".repeat(64)
+      : operationalRecordPayloadDigest(input.payload),
+    record_type: input.recordType
+  };
+}
+
 function fakePostgresClient(input: {
   accessibilityRows?: QueryResultRow[];
+  aiOperationsEvidenceRows?: QueryResultRow[];
   continuityRows?: QueryResultRow[];
+  failAiOperationsEvidenceSelect?: boolean;
   failAccessibilitySelect?: boolean;
   failContinuitySelect?: boolean;
   failLegalPrivacySelect?: boolean;
@@ -174,6 +229,7 @@ function fakePostgresClient(input: {
   const query = vi.fn(
     async (text: string, values?: readonly unknown[]) => {
       calls.push({ text, values });
+      const recordTypes = Array.isArray(values?.[1]) ? values[1] as unknown[] : [];
 
       if (
         input.failServiceHealthSelect &&
@@ -184,9 +240,18 @@ function fakePostgresClient(input: {
 
       if (
         input.failContinuitySelect &&
-        text.includes("record_type = ANY($2::text[])")
+        text.includes("record_type = ANY($2::text[])") &&
+        recordTypes.includes("continuity_backup")
       ) {
         throw new Error("simulated continuity read-model failure");
+      }
+
+      if (
+        input.failAiOperationsEvidenceSelect &&
+        text.includes("record_type = ANY($2::text[])") &&
+        recordTypes.includes("ai_provider_failover_evidence")
+      ) {
+        throw new Error("simulated AI operations evidence read-model failure");
       }
 
       if (
@@ -230,6 +295,15 @@ function fakePostgresClient(input: {
               allowed: input.permissionAllowed ?? true
             }
           ]
+        };
+      }
+
+      if (
+        text.includes("record_type = ANY($2::text[])") &&
+        recordTypes.includes("ai_provider_failover_evidence")
+      ) {
+        return {
+          rows: input.aiOperationsEvidenceRows ?? []
         };
       }
 
@@ -510,6 +584,24 @@ describe("Cloudflare API Worker", () => {
     expect(response.status).toBe(503);
   });
 
+  it("keeps the AI operations evidence read model disabled in production by default", async () => {
+    const response = await apiWorker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/ai/operations-evidence", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      env,
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "worker_ai_operations_evidence_read_model_route_disabled",
+      success: false
+    });
+    expect(response.status).toBe(503);
+  });
+
   it("requires a session proof before production service-health reads can hit PostgreSQL", async () => {
     const createPostgresClient = vi.fn(() => fakePostgresClient().client);
     const worker = createApiWorkerApp({ createPostgresClient });
@@ -636,6 +728,53 @@ describe("Cloudflare API Worker", () => {
       success: false
     });
     expect(response.status).toBe(401);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires a session proof before AI operations evidence reads can hit PostgreSQL", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/ai/operations-evidence", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      aiOperationsEvidencePreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "enterprise_session_required",
+      success: false
+    });
+    expect(response.status).toBe(401);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("rejects invalid AI operations evidence filters before opening PostgreSQL", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const sessionProof = createWorkerSessionProof();
+    const response = await worker.fetch(
+      new Request(
+        "https://api.digentra.example/api/enterprise/ai/operations-evidence?category=bad&limit=101",
+        {
+          headers: {
+            "X-Digentra-Session-Token": sessionProof.token,
+            "X-Digentra-Tenant-Id": "tenant_northview"
+          }
+        }
+      ),
+      aiOperationsEvidencePreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "invalid_query_parameter",
+      success: false
+    });
+    expect(response.status).toBe(400);
     expect(createPostgresClient).not.toHaveBeenCalled();
   });
 
@@ -1448,6 +1587,154 @@ describe("Cloudflare API Worker", () => {
     expect(fakeClient.end).toHaveBeenCalledOnce();
   });
 
+  it("reads AI operations evidence through Hyperdrive with digest verification and PostgreSQL session authority", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const sessionProof = createWorkerSessionProof();
+    const passedPayload = {
+      category: "ai_provider_failover",
+      checks: {
+        failed: [],
+        passed: 4,
+        total: 4
+      },
+      completedAt: "2026-06-25T10:00:00.000Z",
+      evidence: ["AI provider failover evidence archived."],
+      generatedAt: "2026-06-25T10:00:00.000Z",
+      id: "ai_provider_failover_001",
+      incidentUse: "Incident responders can verify bounded failover.",
+      recommendations: ["Attach this PostgreSQL operational record."],
+      releaseGate: "verify:enterprise-ai-eval-failover",
+      severity: "info",
+      sourceAction: "ai_operations_evidence_archive",
+      sourceEntityId: "verify:enterprise-ai-eval-failover",
+      sourceEntityType: "enterprise_readiness_report",
+      sourceReport: {
+        path: "work/enterprise-ai-eval-failover-report.json",
+        sha256: "sha256:abc"
+      },
+      status: "passed",
+      tenantId: "tenant_northview",
+      title: "AI provider failover evidence"
+    };
+    const fakeClient = fakePostgresClient({
+      aiOperationsEvidenceRows: [
+        sealedAiOperationsEvidenceRow({
+          externalKey: "ai_provider_failover_001",
+          payload: passedPayload,
+          recordType: "ai_provider_failover_evidence"
+        })
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const createPostgresClient = vi.fn(() => fakeClient.client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request(
+        "https://api.digentra.example/api/enterprise/ai/operations-evidence?category=ai_provider_failover&status=passed&releaseGate=verify:enterprise-ai-eval-failover&limit=1&exportProfile=procurement",
+        {
+          headers: {
+            "X-Digentra-Session-Token": sessionProof.token,
+            "X-Digentra-Tenant-Id": "tenant_northview"
+          }
+        }
+      ),
+      aiOperationsEvidencePreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      result: {
+        evidence: { id: string; status: string; tenantId: string }[];
+        exportBundle: {
+          checklist: string[];
+          filters: {
+            category: string;
+            exportProfile: string;
+            limit: number;
+            releaseGate: string;
+            status: string;
+          };
+          includedRecordIds: string[];
+          profile: string;
+          summary: {
+            byCategory: Record<string, number>;
+            critical: number;
+            failed: number;
+            passed: number;
+            total: number;
+          };
+        };
+      };
+      success: boolean;
+    };
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(body.success).toBe(true);
+    expect(body.result.evidence.map((record) => ({
+      id: record.id,
+      status: record.status,
+      tenantId: record.tenantId
+    }))).toEqual([
+      {
+        id: "ai_provider_failover_001",
+        status: "passed",
+        tenantId: "tenant_northview"
+      }
+    ]);
+    expect(body.result.exportBundle).toMatchObject({
+      filters: {
+        category: "ai_provider_failover",
+        exportProfile: "procurement",
+        limit: 1,
+        releaseGate: "verify:enterprise-ai-eval-failover",
+        status: "passed"
+      },
+      includedRecordIds: ["ai_provider_failover_001"],
+      profile: "procurement",
+      summary: {
+        byCategory: {
+          ai_evaluation_regression: 0,
+          ai_provider_failover: 1,
+          ai_provider_observability: 0
+        },
+        critical: 0,
+        failed: 0,
+        passed: 1,
+        total: 1
+      }
+    });
+    expect(body.result.exportBundle.checklist).toContain(
+      "Procurement packet can cite the included passed evidence records."
+    );
+    expect(createPostgresClient).toHaveBeenCalledWith(
+      "postgres://hyperdrive.internal/digentra_classroom"
+    );
+    expect(fakeClient.calls[0]).toEqual({ text: "BEGIN", values: undefined });
+    expect(fakeClient.calls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(fakeClient.calls[2]?.text).toContain("FROM enterprise_sessions");
+    expect(fakeClient.calls[2]?.values).toEqual([expectedTenantUuid, sessionProof.hash]);
+    expect(fakeClient.calls[3]?.text).toContain("record_type = 'role_permission'");
+    expect(fakeClient.calls[3]?.values).toEqual([
+      expectedTenantUuid,
+      ["school_admin"],
+      "security.manage"
+    ]);
+    expect(fakeClient.calls[4]?.text).toContain("record_type = ANY($2::text[])");
+    expect(fakeClient.calls[4]?.text).toContain("payload_sha256");
+    expect(fakeClient.calls[4]?.values).toEqual([
+      expectedTenantUuid,
+      ["ai_provider_failover_evidence"],
+      "passed",
+      "verify:enterprise-ai-eval-failover",
+      1
+    ]);
+    expect(fakeClient.calls[5]).toEqual({ text: "COMMIT", values: undefined });
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
   it("rejects service-health when the session lacks enterprise.read permission", async () => {
     const sessionProof = createWorkerSessionProof();
     const fakeClient = fakePostgresClient({
@@ -1657,6 +1944,107 @@ describe("Cloudflare API Worker", () => {
     expect(response.status).toBe(503);
     expect(body).toEqual({
       error: "lms_sync_queue_unavailable",
+      requestId: expect.any(String),
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(fakeClient.calls.map((call) => call.text)).toContain("ROLLBACK");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back AI operations evidence reads when the payload digest is not authoritative", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const payload = {
+      category: "ai_provider_failover",
+      checks: {
+        failed: [],
+        passed: 4,
+        total: 4
+      },
+      completedAt: "2026-06-25T10:00:00.000Z",
+      evidence: ["AI provider failover evidence archived."],
+      generatedAt: "2026-06-25T10:00:00.000Z",
+      id: "ai_provider_failover_001",
+      incidentUse: "Incident responders can verify bounded failover.",
+      recommendations: ["Attach this PostgreSQL operational record."],
+      releaseGate: "verify:enterprise-ai-eval-failover",
+      severity: "info",
+      sourceAction: "ai_operations_evidence_archive",
+      sourceEntityId: "verify:enterprise-ai-eval-failover",
+      sourceEntityType: "enterprise_readiness_report",
+      sourceReport: {
+        path: "work/enterprise-ai-eval-failover-report.json",
+        sha256: "sha256:abc"
+      },
+      status: "passed",
+      tenantId: "tenant_northview",
+      title: "AI provider failover evidence"
+    };
+    const fakeClient = fakePostgresClient({
+      aiOperationsEvidenceRows: [
+        sealedAiOperationsEvidenceRow({
+          externalKey: "ai_provider_failover_001",
+          payload,
+          recordType: "ai_provider_failover_evidence",
+          tamperDigest: true
+        })
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/ai/operations-evidence", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      aiOperationsEvidencePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "ai_operations_evidence_unavailable",
+      requestId: expect.any(String),
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(fakeClient.calls.map((call) => call.text)).toContain("ROLLBACK");
+    expect(fakeClient.calls.map((call) => call.text)).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back AI operations evidence SQL failures without leaking the Hyperdrive connection string", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failAiOperationsEvidenceSelect: true,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request(
+        "https://api.digentra.example/api/enterprise/ai/operations-evidence?category=ai_provider_failover",
+        {
+          headers: {
+            "X-Digentra-Session-Token": sessionProof.token,
+            "X-Digentra-Tenant-Id": "tenant_northview"
+          }
+        }
+      ),
+      aiOperationsEvidencePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "ai_operations_evidence_unavailable",
       requestId: expect.any(String),
       success: false
     });

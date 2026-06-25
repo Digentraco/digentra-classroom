@@ -19,6 +19,7 @@ type ApiWorkerBindings = {
   APP_ENV?: string;
   DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA?: string;
   ENABLE_WORKER_ACCESSIBILITY_READ_MODEL?: string;
+  ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL?: string;
   ENABLE_WORKER_CONTINUITY_READ_MODEL?: string;
   ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL?: string;
   ENABLE_WORKER_LMS_SYNC_QUEUE_READ_MODEL?: string;
@@ -44,6 +45,7 @@ type ApiWorkerConfig = {
   isProduction: boolean;
   releaseChannel: string;
   accessibilityReadModelEnabled: boolean;
+  aiOperationsEvidenceReadModelEnabled: boolean;
   continuityReadModelEnabled: boolean;
   legalPrivacyReadModelEnabled: boolean;
   lmsSyncQueueReadModelEnabled: boolean;
@@ -109,6 +111,17 @@ type LegalDocumentCategory =
 type LegalDocumentStatus = "accepted" | "pending" | "needs_review" | "expired";
 type LegalPrivacyStatus = "ready" | "needs_attention" | "blocked";
 type LmsSyncRunStatus = "queued" | "synced" | "failed" | "retrying";
+type AiOperationsEvidenceCategory =
+  | "ai_evaluation_regression"
+  | "ai_provider_failover"
+  | "ai_provider_observability";
+type AiOperationsEvidenceRecordType =
+  | "ai_evaluation_regression_evidence"
+  | "ai_provider_failover_evidence"
+  | "ai_provider_observability_evidence";
+type AiOperationsEvidenceStatus = "failed" | "passed";
+type AiOperationsEvidenceSeverity = "critical" | "info";
+type AiOperationsEvidenceExportProfile = "incident_review" | "procurement";
 
 type ServiceHealthRow = QueryResultRow & {
   external_key: string;
@@ -283,6 +296,64 @@ type LmsSyncRun = {
   triggeredByName?: string;
 };
 
+type AiOperationsEvidenceRow = QueryResultRow & {
+  external_key: string;
+  payload: unknown;
+  payload_integrity_version: string | null;
+  payload_sha256: string | null;
+  record_type: string;
+};
+
+type AiOperationsEvidenceRecord = {
+  category: AiOperationsEvidenceCategory;
+  checks: {
+    failed: string[];
+    passed: number;
+    total: number;
+  };
+  completedAt: string;
+  evidence: string[];
+  generatedAt: string;
+  id: string;
+  incidentUse: string;
+  recommendations: string[];
+  releaseGate: string;
+  severity: AiOperationsEvidenceSeverity;
+  sourceAction: "ai_operations_evidence_archive";
+  sourceEntityId: string;
+  sourceEntityType: "enterprise_readiness_report";
+  sourceReport: {
+    path: string;
+    sha256: string;
+  };
+  status: AiOperationsEvidenceStatus;
+  tenantId: string;
+  title: string;
+};
+
+type AiOperationsEvidenceFilter = {
+  category?: AiOperationsEvidenceCategory;
+  exportProfile?: AiOperationsEvidenceExportProfile;
+  limit?: number;
+  releaseGate?: string;
+  status?: AiOperationsEvidenceStatus;
+};
+
+type AiOperationsEvidenceExportBundle = {
+  checklist: string[];
+  filters: AiOperationsEvidenceFilter;
+  generatedAt: string;
+  includedRecordIds: string[];
+  profile: AiOperationsEvidenceExportProfile;
+  summary: {
+    byCategory: Record<AiOperationsEvidenceCategory, number>;
+    critical: number;
+    failed: number;
+    passed: number;
+    total: number;
+  };
+};
+
 type WorkerSessionTokenPayload = {
   audience: string;
   createdAt?: string;
@@ -314,6 +385,7 @@ type WorkerSessionAuthority = {
 const serviceName = "digentra-classroom-api";
 const securityPolicyFallback = "digentra-cloudflare-enterprise-security-2026-06-19";
 const defaultSessionTokenAudience = "digentra-classroom-api";
+const operationalRecordPayloadIntegrityVersion = "canonical-json-sha256-v1";
 const enterpriseSessionTokenCookieName = "__Host-digentra-enterprise-session-token";
 const enterpriseSessionTokenAudiencePattern = /^[A-Za-z0-9][A-Za-z0-9_.:-]{2,120}$/;
 const enterpriseSessionProofMaxLength = 1024;
@@ -409,6 +481,41 @@ const lmsSyncRunStatuses = new Set<LmsSyncRunStatus>([
   "failed",
   "retrying"
 ]);
+const aiOperationsEvidenceCategories = [
+  "ai_evaluation_regression",
+  "ai_provider_failover",
+  "ai_provider_observability"
+] as const satisfies readonly AiOperationsEvidenceCategory[];
+const aiOperationsEvidenceCategorySet = new Set<AiOperationsEvidenceCategory>(
+  aiOperationsEvidenceCategories
+);
+const aiOperationsEvidenceRecordTypes = [
+  "ai_evaluation_regression_evidence",
+  "ai_provider_failover_evidence",
+  "ai_provider_observability_evidence"
+] as const satisfies readonly AiOperationsEvidenceRecordType[];
+const aiOperationsEvidenceRecordTypeByCategory = {
+  ai_evaluation_regression: "ai_evaluation_regression_evidence",
+  ai_provider_failover: "ai_provider_failover_evidence",
+  ai_provider_observability: "ai_provider_observability_evidence"
+} as const satisfies Record<AiOperationsEvidenceCategory, AiOperationsEvidenceRecordType>;
+const aiOperationsEvidenceCategoryByRecordType = {
+  ai_evaluation_regression_evidence: "ai_evaluation_regression",
+  ai_provider_failover_evidence: "ai_provider_failover",
+  ai_provider_observability_evidence: "ai_provider_observability"
+} as const satisfies Record<AiOperationsEvidenceRecordType, AiOperationsEvidenceCategory>;
+const aiOperationsEvidenceStatuses = new Set<AiOperationsEvidenceStatus>([
+  "failed",
+  "passed"
+]);
+const aiOperationsEvidenceSeverities = new Set<AiOperationsEvidenceSeverity>([
+  "critical",
+  "info"
+]);
+const aiOperationsEvidenceExportProfiles = new Set<AiOperationsEvidenceExportProfile>([
+  "incident_review",
+  "procurement"
+]);
 const continuityRecordTypes = ["continuity_backup", "restore_drill"] as const;
 const serviceHealthReadModelSql = `
 SELECT external_key, status, title, payload, updated_at
@@ -457,6 +564,17 @@ WHERE tenant_id = $1
   AND record_type = 'lms_sync_run'
   AND deleted_at IS NULL
 ORDER BY order_index ASC, updated_at DESC, external_key ASC
+`;
+const aiOperationsEvidenceReadModelSql = `
+SELECT external_key, record_type, payload, payload_sha256, payload_integrity_version
+FROM enterprise_operational_records
+WHERE tenant_id = $1
+  AND deleted_at IS NULL
+  AND record_type = ANY($2::text[])
+  AND ($3::text IS NULL OR status = $3)
+  AND ($4::text IS NULL OR payload->>'releaseGate' = $4)
+ORDER BY occurred_at DESC NULLS LAST, updated_at DESC, order_index
+LIMIT $5
 `;
 const workerSessionAuthoritySql = `
 SELECT sessions.external_key, sessions.status, sessions.expires_at, sessions.revoked_at,
@@ -583,6 +701,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
     isProduction,
     releaseChannel: headerValue(env.API_WORKER_RELEASE_CHANNEL, "local"),
     accessibilityReadModelEnabled: boolEnabled(env.ENABLE_WORKER_ACCESSIBILITY_READ_MODEL, false),
+    aiOperationsEvidenceReadModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL,
+      false
+    ),
     continuityReadModelEnabled: boolEnabled(env.ENABLE_WORKER_CONTINUITY_READ_MODEL, false),
     legalPrivacyReadModelEnabled: boolEnabled(env.ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL, false),
     lmsSyncQueueReadModelEnabled: boolEnabled(env.ENABLE_WORKER_LMS_SYNC_QUEUE_READ_MODEL, false),
@@ -688,6 +810,150 @@ function stringArray(value: unknown): string[] {
   return Array.isArray(value)
     ? value.filter((item): item is string => typeof item === "string" && Boolean(item.trim()))
     : [];
+}
+
+function boundedTextQueryParam(
+  params: URLSearchParams,
+  key: string,
+  maxLength: number
+): string | undefined {
+  const value = params.get(key);
+
+  if (value === null) {
+    return undefined;
+  }
+
+  const trimmed = value.trim();
+
+  if (!trimmed || trimmed.length > maxLength) {
+    throw new WorkerAuthorizationError(400, "invalid_query_parameter");
+  }
+
+  return trimmed;
+}
+
+function boundedIntegerQueryParam(
+  params: URLSearchParams,
+  key: string,
+  min: number,
+  max: number
+): number | undefined {
+  const value = params.get(key);
+
+  if (value === null) {
+    return undefined;
+  }
+
+  const trimmed = value.trim();
+
+  if (!/^\d+$/.test(trimmed)) {
+    throw new WorkerAuthorizationError(400, "invalid_query_parameter");
+  }
+
+  const parsed = Number(trimmed);
+
+  if (!Number.isSafeInteger(parsed) || parsed < min || parsed > max) {
+    throw new WorkerAuthorizationError(400, "invalid_query_parameter");
+  }
+
+  return parsed;
+}
+
+function aiOperationsEvidenceCategoryQueryParam(
+  params: URLSearchParams
+): AiOperationsEvidenceCategory | undefined {
+  const value = params.get("category")?.trim();
+
+  if (!value) {
+    return undefined;
+  }
+
+  if (!aiOperationsEvidenceCategorySet.has(value as AiOperationsEvidenceCategory)) {
+    throw new WorkerAuthorizationError(400, "invalid_query_parameter");
+  }
+
+  return value as AiOperationsEvidenceCategory;
+}
+
+function aiOperationsEvidenceStatusQueryParam(
+  params: URLSearchParams
+): AiOperationsEvidenceStatus | undefined {
+  const value = params.get("status")?.trim();
+
+  if (!value) {
+    return undefined;
+  }
+
+  if (!aiOperationsEvidenceStatuses.has(value as AiOperationsEvidenceStatus)) {
+    throw new WorkerAuthorizationError(400, "invalid_query_parameter");
+  }
+
+  return value as AiOperationsEvidenceStatus;
+}
+
+function aiOperationsEvidenceExportProfileQueryParam(
+  params: URLSearchParams
+): AiOperationsEvidenceExportProfile | undefined {
+  const value = params.get("exportProfile")?.trim();
+
+  if (!value) {
+    return undefined;
+  }
+
+  if (!aiOperationsEvidenceExportProfiles.has(value as AiOperationsEvidenceExportProfile)) {
+    throw new WorkerAuthorizationError(400, "invalid_query_parameter");
+  }
+
+  return value as AiOperationsEvidenceExportProfile;
+}
+
+function aiOperationsEvidenceFiltersFromRequest(request: Request): AiOperationsEvidenceFilter {
+  const params = new URL(request.url).searchParams;
+
+  return {
+    category: aiOperationsEvidenceCategoryQueryParam(params),
+    exportProfile: aiOperationsEvidenceExportProfileQueryParam(params),
+    limit: boundedIntegerQueryParam(params, "limit", 1, 100),
+    releaseGate: boundedTextQueryParam(params, "releaseGate", 160),
+    status: aiOperationsEvidenceStatusQueryParam(params)
+  };
+}
+
+function canonicalOperationalRecordPayload(value: unknown): string {
+  if (Array.isArray(value)) {
+    return `[${value.map(canonicalOperationalRecordPayload).join(",")}]`;
+  }
+
+  if (value && typeof value === "object") {
+    const record = value as Record<string, unknown>;
+
+    return `{${Object.keys(record)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${canonicalOperationalRecordPayload(record[key])}`)
+      .join(",")}}`;
+  }
+
+  return value === undefined ? "null" : JSON.stringify(value);
+}
+
+async function operationalRecordPayloadDigest(value: unknown): Promise<string> {
+  return sha256Hex(canonicalOperationalRecordPayload(value));
+}
+
+async function assertOperationalRecordPayloadDigest(row: AiOperationsEvidenceRow): Promise<void> {
+  if (row.payload_integrity_version !== operationalRecordPayloadIntegrityVersion) {
+    throw new Error("unsupported_operational_record_payload_integrity_version");
+  }
+
+  if (!row.payload_sha256) {
+    throw new Error("missing_operational_record_payload_digest");
+  }
+
+  const actualDigest = await operationalRecordPayloadDigest(row.payload);
+
+  if (row.payload_sha256 !== actualDigest) {
+    throw new Error("operational_record_payload_digest_mismatch");
+  }
 }
 
 function safeErrorType(error: unknown): string {
@@ -1751,6 +2017,230 @@ function buildLmsSyncQueueSummary(runs: LmsSyncRun[], tenantExternalKey: string)
   };
 }
 
+function aiOperationsEvidenceLimit(limit: number | undefined): number {
+  return Number.isFinite(limit)
+    ? Math.min(Math.max(Math.trunc(limit as number), 1), 100)
+    : 50;
+}
+
+function aiOperationsEvidenceRowFromQueryRow(row: QueryResultRow): AiOperationsEvidenceRow {
+  return {
+    external_key: nonEmptyString(row.external_key) ?? "unknown_ai_operations_evidence",
+    payload: row.payload,
+    payload_integrity_version: nonEmptyString(row.payload_integrity_version) ?? null,
+    payload_sha256: nonEmptyString(row.payload_sha256) ?? null,
+    record_type: nonEmptyString(row.record_type) ?? "unknown_ai_operations_evidence_type"
+  };
+}
+
+function aiOperationsEvidenceCategory(value: unknown): AiOperationsEvidenceCategory | undefined {
+  const candidate = nonEmptyString(value);
+
+  return candidate && aiOperationsEvidenceCategorySet.has(candidate as AiOperationsEvidenceCategory)
+    ? (candidate as AiOperationsEvidenceCategory)
+    : undefined;
+}
+
+function aiOperationsEvidenceRecordType(
+  value: unknown
+): AiOperationsEvidenceRecordType | undefined {
+  const candidate = nonEmptyString(value);
+
+  return candidate &&
+    (aiOperationsEvidenceRecordTypes as readonly string[]).includes(candidate)
+    ? (candidate as AiOperationsEvidenceRecordType)
+    : undefined;
+}
+
+function aiOperationsEvidenceStatus(value: unknown): AiOperationsEvidenceStatus | undefined {
+  const candidate = nonEmptyString(value);
+
+  return candidate && aiOperationsEvidenceStatuses.has(candidate as AiOperationsEvidenceStatus)
+    ? (candidate as AiOperationsEvidenceStatus)
+    : undefined;
+}
+
+function aiOperationsEvidenceSeverity(value: unknown): AiOperationsEvidenceSeverity | undefined {
+  const candidate = nonEmptyString(value);
+
+  return candidate && aiOperationsEvidenceSeverities.has(candidate as AiOperationsEvidenceSeverity)
+    ? (candidate as AiOperationsEvidenceSeverity)
+    : undefined;
+}
+
+function aiOperationsEvidenceChecks(value: unknown): AiOperationsEvidenceRecord["checks"] | undefined {
+  if (!isRecord(value)) {
+    return undefined;
+  }
+
+  const passed = optionalNonNegativeInteger(value.passed);
+  const total = optionalNonNegativeInteger(value.total);
+  const failed = stringArray(value.failed);
+
+  if (passed === undefined || total === undefined) {
+    return undefined;
+  }
+
+  return {
+    failed,
+    passed,
+    total
+  };
+}
+
+function aiOperationsEvidenceSourceReport(
+  value: unknown
+): AiOperationsEvidenceRecord["sourceReport"] | undefined {
+  if (!isRecord(value)) {
+    return undefined;
+  }
+
+  const path = nonEmptyString(value.path);
+  const sha256 = nonEmptyString(value.sha256);
+
+  return path && sha256
+    ? {
+        path,
+        sha256
+      }
+    : undefined;
+}
+
+async function aiOperationsEvidenceFromRow(
+  row: AiOperationsEvidenceRow,
+  tenantExternalKey: string
+): Promise<AiOperationsEvidenceRecord> {
+  await assertOperationalRecordPayloadDigest(row);
+
+  const payload = isRecord(row.payload) ? row.payload : undefined;
+  const recordType = aiOperationsEvidenceRecordType(row.record_type);
+  const category = aiOperationsEvidenceCategory(payload?.category);
+  const checks = aiOperationsEvidenceChecks(payload?.checks);
+  const severity = aiOperationsEvidenceSeverity(payload?.severity);
+  const sourceReport = aiOperationsEvidenceSourceReport(payload?.sourceReport);
+  const status = aiOperationsEvidenceStatus(payload?.status);
+  const completedAt = isoTimestamp(payload?.completedAt);
+  const generatedAt = isoTimestamp(payload?.generatedAt);
+  const id = nonEmptyString(payload?.id);
+  const incidentUse = nonEmptyString(payload?.incidentUse);
+  const releaseGate = nonEmptyString(payload?.releaseGate);
+  const sourceEntityId = nonEmptyString(payload?.sourceEntityId);
+  const tenantId = nonEmptyString(payload?.tenantId);
+  const title = nonEmptyString(payload?.title);
+
+  if (
+    !payload ||
+    !recordType ||
+    !category ||
+    aiOperationsEvidenceCategoryByRecordType[recordType] !== category ||
+    !checks ||
+    !completedAt ||
+    !generatedAt ||
+    !id ||
+    !incidentUse ||
+    !releaseGate ||
+    !severity ||
+    !sourceEntityId ||
+    !sourceReport ||
+    !status ||
+    tenantId !== tenantExternalKey ||
+    !title ||
+    payload.sourceAction !== "ai_operations_evidence_archive" ||
+    payload.sourceEntityType !== "enterprise_readiness_report"
+  ) {
+    throw new Error("invalid_ai_operations_evidence_payload");
+  }
+
+  return {
+    category,
+    checks,
+    completedAt,
+    evidence: stringArray(payload.evidence),
+    generatedAt,
+    id,
+    incidentUse,
+    recommendations: stringArray(payload.recommendations),
+    releaseGate,
+    severity,
+    sourceAction: "ai_operations_evidence_archive",
+    sourceEntityId,
+    sourceEntityType: "enterprise_readiness_report",
+    sourceReport,
+    status,
+    tenantId,
+    title
+  };
+}
+
+function emptyAiOperationsEvidenceCategorySummary(): Record<AiOperationsEvidenceCategory, number> {
+  return {
+    ai_evaluation_regression: 0,
+    ai_provider_failover: 0,
+    ai_provider_observability: 0
+  };
+}
+
+function aiOperationsEvidenceChecklistForProfile(input: {
+  evidence: AiOperationsEvidenceRecord[];
+  profile: AiOperationsEvidenceExportProfile;
+}): string[] {
+  const failedRecords = input.evidence.filter((record) => record.status === "failed");
+  const common = [
+    "Attach source report checksums and release gate names to the evidence packet.",
+    "Regenerate the archive after every AI readiness gate run before production promotion."
+  ];
+
+  if (input.profile === "incident_review") {
+    return [
+      "Review failed or critical AI operations evidence before reopening provider traffic.",
+      "Link incident tickets to failed check names and the affected release gate.",
+      ...common,
+      failedRecords.length
+        ? `Escalate ${failedRecords.length} failed AI evidence record(s) for incident commander review.`
+        : "No failed AI evidence records are included in this incident-review export."
+    ];
+  }
+
+  return [
+    "Include only tenant-scoped records approved for procurement and trust review.",
+    "Confirm every included AI evidence record is passed before marking procurement ready.",
+    ...common,
+    failedRecords.length
+      ? `Procurement packet is not ready: ${failedRecords.length} failed evidence record(s) included.`
+      : "Procurement packet can cite the included passed evidence records."
+  ];
+}
+
+function buildAiOperationsEvidenceExport(input: {
+  evidence: AiOperationsEvidenceRecord[];
+  filters: AiOperationsEvidenceFilter;
+  profile: AiOperationsEvidenceExportProfile;
+}): AiOperationsEvidenceExportBundle {
+  const byCategory = emptyAiOperationsEvidenceCategorySummary();
+
+  for (const record of input.evidence) {
+    byCategory[record.category] += 1;
+  }
+
+  return {
+    checklist: aiOperationsEvidenceChecklistForProfile({
+      evidence: input.evidence,
+      profile: input.profile
+    }),
+    filters: input.filters,
+    generatedAt: new Date().toISOString(),
+    includedRecordIds: input.evidence.map((record) => record.id),
+    profile: input.profile,
+    summary: {
+      byCategory,
+      critical: input.evidence.filter((record) => record.severity === "critical").length,
+      failed: input.evidence.filter((record) => record.status === "failed").length,
+      passed: input.evidence.filter((record) => record.status === "passed").length,
+      total: input.evidence.length
+    }
+  };
+}
+
 async function readServiceHealthSummaryFromPostgres(input: {
   audience: string;
   connectionString: string;
@@ -2237,6 +2727,113 @@ async function readLmsSyncQueueFromPostgres(input: {
   }
 }
 
+async function readAiOperationsEvidenceFromPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  filters: AiOperationsEvidenceFilter;
+  request: Request;
+  tenantExternalKey: string;
+}) {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "security.manage",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const recordTypes = input.filters.category
+      ? [aiOperationsEvidenceRecordTypeByCategory[input.filters.category]]
+      : [...aiOperationsEvidenceRecordTypes];
+    const result = await client.query(aiOperationsEvidenceReadModelSql, [
+      tenantUuid,
+      recordTypes,
+      input.filters.status ?? null,
+      input.filters.releaseGate ?? null,
+      aiOperationsEvidenceLimit(input.filters.limit)
+    ]);
+    const evidence: AiOperationsEvidenceRecord[] = [];
+
+    for (const row of result.rows) {
+      evidence.push(
+        await aiOperationsEvidenceFromRow(
+          aiOperationsEvidenceRowFromQueryRow(row),
+          input.tenantExternalKey
+        )
+      );
+    }
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return {
+      evidence,
+      ...(input.filters.exportProfile
+        ? {
+            exportBundle: buildAiOperationsEvidenceExport({
+              evidence,
+              filters: input.filters,
+              profile: input.filters.exportProfile
+            })
+          }
+        : {})
+    };
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "ai_operations_evidence_read_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "ai_operations_evidence_read_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
 function validatedTenantExternalKey(request: Request): string | undefined {
   const tenantExternalKey = request.headers.get("X-Digentra-Tenant-Id")?.trim();
 
@@ -2581,6 +3178,97 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "lms_sync_queue_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.get("/api/enterprise/ai/operations-evidence", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.aiOperationsEvidenceReadModelEnabled) {
+      return c.json(
+        {
+          error: "worker_ai_operations_evidence_read_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const result = await readAiOperationsEvidenceFromPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        filters: aiOperationsEvidenceFiltersFromRequest(c.req.raw),
+        request: c.req.raw,
+        tenantExternalKey
+      });
+
+      return c.json({
+        result,
+        success: true
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "ai_operations_evidence_read_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "ai_operations_evidence_unavailable",
           requestId,
           success: false
         },

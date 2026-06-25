@@ -142,6 +142,7 @@ function checkWranglerApiConfig(config) {
     "APP_ENV",
     "DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA",
     "ENABLE_WORKER_ACCESSIBILITY_READ_MODEL",
+    "ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL",
     "ENABLE_WORKER_CONTINUITY_READ_MODEL",
     "ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL",
     "ENABLE_WORKER_LMS_SYNC_QUEUE_READ_MODEL",
@@ -167,6 +168,7 @@ function checkWranglerApiConfig(config) {
     || productionVars.REQUIRE_HYPERDRIVE !== "true"
     || productionVars.DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA !== "true"
     || productionVars.ENABLE_WORKER_ACCESSIBILITY_READ_MODEL !== "false"
+    || productionVars.ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_CONTINUITY_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_LMS_SYNC_QUEUE_READ_MODEL !== "false"
@@ -185,6 +187,8 @@ function checkWranglerApiConfig(config) {
       productionHasHyperdrive,
       productionOriginsOk: hasOnlyHttpsOrigins(productionVars.ALLOWED_ORIGINS),
       accessibilityReadModelEnabled: productionVars.ENABLE_WORKER_ACCESSIBILITY_READ_MODEL,
+      aiOperationsEvidenceReadModelEnabled:
+        productionVars.ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL,
       continuityReadModelEnabled: productionVars.ENABLE_WORKER_CONTINUITY_READ_MODEL,
       legalPrivacyReadModelEnabled: productionVars.ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL,
       lmsSyncQueueReadModelEnabled: productionVars.ENABLE_WORKER_LMS_SYNC_QUEUE_READ_MODEL,
@@ -216,6 +220,7 @@ function checkApiWorkerSource(source) {
     "c.executionCtx",
     "waitUntil",
     "/api/enterprise/health",
+    "/api/enterprise/ai/operations-evidence",
     "/api/enterprise/lms-sync-queue",
     "/api/enterprise/service-health",
     "/api/enterprise/continuity",
@@ -230,7 +235,11 @@ function checkApiWorkerSource(source) {
     "FROM enterprise_sessions",
     "record_type = 'role_permission'",
     "assignment.lms_sync",
+    "security.manage",
     "SELECT set_config('app.tenant_id', $1, true)",
+    "payload_sha256",
+    "canonical-json-sha256-v1",
+    "ai_provider_failover_evidence",
     "record_type = 'lms_sync_run'",
     "record_type = 'service_health_check'",
     "record_type = ANY($2::text[])",
@@ -242,6 +251,7 @@ function checkApiWorkerSource(source) {
     "worker_continuity_read_model_route_disabled",
     "worker_support_sla_read_model_route_disabled",
     "worker_accessibility_read_model_route_disabled",
+    "worker_ai_operations_evidence_read_model_route_disabled",
     "worker_legal_privacy_read_model_route_disabled",
     "worker_lms_sync_queue_read_model_route_disabled",
     "FROM enterprise_operational_records",
@@ -276,6 +286,7 @@ function checkApiWorkerTests(source) {
     "worker_continuity_read_model_route_disabled",
     "worker_support_sla_read_model_route_disabled",
     "worker_accessibility_read_model_route_disabled",
+    "worker_ai_operations_evidence_read_model_route_disabled",
     "worker_legal_privacy_read_model_route_disabled",
     "worker_lms_sync_queue_read_model_route_disabled",
     "enterprise_session_required",
@@ -284,7 +295,11 @@ function checkApiWorkerTests(source) {
     "FROM enterprise_sessions",
     "record_type = 'role_permission'",
     "assignment.lms_sync",
+    "security.manage",
     "SELECT set_config('app.tenant_id', $1, true)",
+    "payload_sha256",
+    "canonical-json-sha256-v1",
+    "ai_provider_failover_evidence",
     "record_type = 'lms_sync_run'",
     "record_type = 'service_health_check'",
     "record_type = 'support_case'",
