@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { QueryResultRow } from "pg";
+import { createHash } from "crypto";
 import apiWorker, { createApiWorkerApp, type ApiWorkerBindings, type PostgresClientLike } from "./api-worker";
 import { legacyIdToUuid } from "../server/db/legacyIds";
 
@@ -14,6 +15,7 @@ const env = {
   APP_ENV: "production",
   DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA: "true",
   ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL: "false",
+  ENTERPRISE_SESSION_TOKEN_AUDIENCE: "digentra-classroom-api",
   HYPERDRIVE: {
     connectionString: "postgres://hyperdrive.internal/digentra_classroom"
   },
@@ -24,6 +26,66 @@ type RecordedQuery = {
   text: string;
   values?: readonly unknown[];
 };
+
+type WorkerSessionProofFixture = {
+  expiresAt: string;
+  hash: string;
+  payload: {
+    audience: string;
+    createdAt: string;
+    expiresAt: string;
+    sessionId: string;
+    tenantId: string;
+    userId: string;
+    version: 1;
+  };
+  token: string;
+};
+
+function base64UrlJson(value: unknown): string {
+  return Buffer.from(JSON.stringify(value), "utf8").toString("base64url");
+}
+
+function createWorkerSessionProof(
+  overrides: Partial<WorkerSessionProofFixture["payload"]> = {}
+): WorkerSessionProofFixture {
+  const payload = {
+    audience: "digentra-classroom-api",
+    createdAt: "2026-06-25T09:00:00.000Z",
+    expiresAt: "2036-06-25T09:00:00.000Z",
+    sessionId: "session_worker_valid",
+    tenantId: "tenant_northview",
+    userId: "user_admin",
+    version: 1 as const,
+    ...overrides
+  };
+  const token = `dst1.${base64UrlJson(payload)}.${"a".repeat(43)}`;
+
+  return {
+    expiresAt: payload.expiresAt,
+    hash: `sha256:${createHash("sha256").update(token.trim(), "utf8").digest("hex")}`,
+    payload,
+    token
+  };
+}
+
+function sessionAuthorityRow(input: {
+  proof: WorkerSessionProofFixture;
+  roles?: string[];
+  status?: string;
+  userStatus?: string;
+}): QueryResultRow {
+  return {
+    expires_at: new Date(input.proof.expiresAt),
+    external_key: input.proof.payload.sessionId,
+    revoked_at: null,
+    roles: input.roles ?? ["school_admin"],
+    status: input.status ?? "active",
+    token_hash: input.proof.hash,
+    user_external_key: input.proof.payload.userId,
+    user_status: input.userStatus ?? "active"
+  };
+}
 
 function serviceHealthPreviewEnv(overrides: Partial<ApiWorkerBindings> = {}): ApiWorkerBindings {
   return {
@@ -37,7 +99,9 @@ function serviceHealthPreviewEnv(overrides: Partial<ApiWorkerBindings> = {}): Ap
 
 function fakePostgresClient(input: {
   failServiceHealthSelect?: boolean;
+  permissionAllowed?: boolean;
   rows?: QueryResultRow[];
+  sessionRows?: QueryResultRow[];
 } = {}) {
   const calls: RecordedQuery[] = [];
   const connect = vi.fn(async () => {});
@@ -48,13 +112,29 @@ function fakePostgresClient(input: {
 
       if (
         input.failServiceHealthSelect &&
-        text.includes("FROM enterprise_operational_records")
+        text.includes("record_type = 'service_health_check'")
       ) {
         throw new Error("simulated service-health read-model failure");
       }
 
+      if (text.includes("FROM enterprise_sessions")) {
+        return {
+          rows: input.sessionRows ?? []
+        };
+      }
+
+      if (text.includes("record_type = 'role_permission'")) {
+        return {
+          rows: [
+            {
+              allowed: input.permissionAllowed ?? true
+            }
+          ]
+        };
+      }
+
       return {
-        rows: text.includes("FROM enterprise_operational_records")
+        rows: text.includes("record_type = 'service_health_check'")
           ? input.rows ?? []
           : []
       };
@@ -210,7 +290,7 @@ describe("Cloudflare API Worker", () => {
     expect(response.status).toBe(503);
   });
 
-  it("still blocks production service-health reads when the feature flag is accidentally enabled before Worker auth migration", async () => {
+  it("requires a session proof before production service-health reads can hit PostgreSQL", async () => {
     const createPostgresClient = vi.fn(() => fakePostgresClient().client);
     const worker = createApiWorkerApp({ createPostgresClient });
     const response = await worker.fetch(
@@ -227,10 +307,10 @@ describe("Cloudflare API Worker", () => {
     );
 
     await expect(response.json()).resolves.toEqual({
-      error: "worker_read_model_auth_not_migrated",
+      error: "enterprise_session_required",
       success: false
     });
-    expect(response.status).toBe(503);
+    expect(response.status).toBe(401);
     expect(createPostgresClient).not.toHaveBeenCalled();
   });
 
@@ -253,7 +333,9 @@ describe("Cloudflare API Worker", () => {
 
   it("reads service-health through Hyperdrive with tenant RLS context and no tenant cache headers", async () => {
     const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const sessionProof = createWorkerSessionProof();
     const fakeClient = fakePostgresClient({
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })],
       rows: [
         {
           external_key: "svc_resources",
@@ -297,6 +379,7 @@ describe("Cloudflare API Worker", () => {
     const response = await worker.fetch(
       new Request("https://api.digentra.example/api/enterprise/service-health", {
         headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
           "X-Digentra-Tenant-Id": "tenant_northview"
         }
       }),
@@ -346,16 +429,26 @@ describe("Cloudflare API Worker", () => {
       text: "SELECT set_config('app.tenant_id', $1, true)",
       values: [expectedTenantUuid]
     });
-    expect(fakeClient.calls[2]?.text).toContain("FROM enterprise_operational_records");
-    expect(fakeClient.calls[2]?.text).toContain("record_type = 'service_health_check'");
-    expect(fakeClient.calls[2]?.values).toEqual([expectedTenantUuid]);
-    expect(fakeClient.calls[3]).toEqual({ text: "COMMIT", values: undefined });
+    expect(fakeClient.calls[2]?.text).toContain("FROM enterprise_sessions");
+    expect(fakeClient.calls[2]?.values).toEqual([expectedTenantUuid, sessionProof.hash]);
+    expect(fakeClient.calls[3]?.text).toContain("record_type = 'role_permission'");
+    expect(fakeClient.calls[3]?.values).toEqual([
+      expectedTenantUuid,
+      ["school_admin"],
+      "enterprise.read"
+    ]);
+    expect(fakeClient.calls[4]?.text).toContain("FROM enterprise_operational_records");
+    expect(fakeClient.calls[4]?.text).toContain("record_type = 'service_health_check'");
+    expect(fakeClient.calls[4]?.values).toEqual([expectedTenantUuid]);
+    expect(fakeClient.calls[5]).toEqual({ text: "COMMIT", values: undefined });
     expect(fakeClient.end).toHaveBeenCalledOnce();
   });
 
-  it("rolls back service-health transactions without leaking the Hyperdrive connection string", async () => {
+  it("rejects service-health when the session lacks enterprise.read permission", async () => {
+    const sessionProof = createWorkerSessionProof();
     const fakeClient = fakePostgresClient({
-      failServiceHealthSelect: true
+      permissionAllowed: false,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["student"] })]
     });
     const worker = createApiWorkerApp({
       createPostgresClient: vi.fn(() => fakeClient.client)
@@ -363,6 +456,64 @@ describe("Cloudflare API Worker", () => {
     const response = await worker.fetch(
       new Request("https://api.digentra.example/api/enterprise/service-health", {
         headers: {
+          Authorization: `Bearer ${sessionProof.token}`,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      serviceHealthPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "enterprise_permission_denied",
+      success: false
+    });
+    expect(response.status).toBe(403);
+    expect(fakeClient.calls.map((call) => call.text)).toContain("ROLLBACK");
+    expect(fakeClient.calls.some((call) => call.text.includes("service_health_check"))).toBe(false);
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rejects service-health when the token hash is not authoritative in PostgreSQL", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient();
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/service-health", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      serviceHealthPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "enterprise_session_invalid",
+      success: false
+    });
+    expect(response.status).toBe(401);
+    expect(fakeClient.calls.map((call) => call.text)).toContain("ROLLBACK");
+    expect(fakeClient.calls.some((call) => call.text.includes("service_health_check"))).toBe(false);
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back service-health transactions without leaking the Hyperdrive connection string", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failServiceHealthSelect: true,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/service-health", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
           "X-Digentra-Tenant-Id": "tenant_northview"
         }
       }),

@@ -21,6 +21,7 @@
 		"APP_ENV": "staging",
 		"DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA": "true",
 		"ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL": "false",
+		"ENTERPRISE_SESSION_TOKEN_AUDIENCE": "digentra-classroom-api",
 		"REQUIRE_HYPERDRIVE": "true"
 	},
 	"env": {
@@ -37,6 +38,7 @@
 				"APP_ENV": "local",
 				"DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA": "true",
 				"ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL": "false",
+				"ENTERPRISE_SESSION_TOKEN_AUDIENCE": "digentra-classroom-api",
 				"REQUIRE_HYPERDRIVE": "false"
 			}
 		},
@@ -53,6 +55,7 @@
 				"APP_ENV": "staging",
 				"DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA": "true",
 				"ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL": "false",
+				"ENTERPRISE_SESSION_TOKEN_AUDIENCE": "digentra-classroom-api",
 				"REQUIRE_HYPERDRIVE": "true"
 			},
 			"hyperdrive": []
@@ -70,6 +73,7 @@
 				"APP_ENV": "production",
 				"DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA": "true",
 				"ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL": "false",
+				"ENTERPRISE_SESSION_TOKEN_AUDIENCE": "digentra-classroom-api",
 				"REQUIRE_HYPERDRIVE": "true"
 			},
 			"hyperdrive": [

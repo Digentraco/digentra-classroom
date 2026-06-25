@@ -105,13 +105,19 @@ transaction, sets PostgreSQL RLS context with
 `enterprise_operational_records` rows where
 `record_type = 'service_health_check'` and `tenant_id = $1`.
 
-This route is intentionally production-gated until Worker-native session
-authority is migrated. `ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL=false` is the
-production contract, and even an accidental `true` value returns
-`worker_read_model_auth_not_migrated` in `APP_ENV=production` before a database
-client is created. Local/staging preview may enable the flag for parity testing,
-but must keep tenant data Hyperdrive query caching disabled and must provide a
-bounded `X-Digentra-Tenant-Id`.
+This route is intentionally disabled in production configuration until live edge
+and session-authority evidence are captured.
+`ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL=false` is the default production
+contract. When the flag is enabled for local/staging parity or a reviewed
+production promotion, the route requires a bounded `X-Digentra-Tenant-Id` plus
+a session proof from `X-Digentra-Session-Token`, the
+`__Host-digentra-enterprise-session-token` cookie, or an `Authorization: Bearer`
+value. The Worker does not receive `ENTERPRISE_SESSION_TOKEN_SECRET`; it computes
+`sha256:<token>` and requires a matching active row in `enterprise_sessions`
+under tenant RLS, then checks the session audience
+`ENTERPRISE_SESSION_TOKEN_AUDIENCE=digentra-classroom-api`, token tenant/user/session
+payload, joined user status, DB roles, and `enterprise.read` in the
+`role_permission` operational records before reading service health.
 
 Local `wrangler dev` must not load the Node/Express `.env` file into the Worker.
 Use `npm run dev:cloudflare-api`, which launches Wrangler with a sanitized child

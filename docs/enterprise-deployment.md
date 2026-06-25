@@ -39,15 +39,22 @@ PostgreSQL as the authoritative system of record.
 - Raw `DATABASE_URL`, migration URLs, backup encryption keys, provider keys, and
   session secrets are forbidden in Worker vars. Keep them in the Node origin or
   provider secret manager, never in the API Worker environment.
+- The API Worker may carry the non-secret
+  `ENTERPRISE_SESSION_TOKEN_AUDIENCE=digentra-classroom-api`, but must not carry
+  `ENTERPRISE_SESSION_TOKEN_SECRET`. Tenant-scoped Worker routes authenticate by
+  hashing the presented session proof and requiring an active matching
+  `enterprise_sessions.token_hash` row under PostgreSQL RLS, then checking DB
+  roles and role-permission operational records.
 - Hyperdrive query caching is disabled for tenant-scoped API traffic. Tenant
   independent static/catalog data may use a separate caching config only after
   cache isolation is proven by tests.
 - `/api/enterprise/service-health` is the first database-backed read-model
-  migration slice in the API Worker. It is production-disabled until Worker
-  auth/session authority is migrated, but local/staging preview tests prove the
+  migration slice in the API Worker. It remains production-disabled by default
+  until live edge/session-authority evidence is captured, but tests prove the
   Hyperdrive client path, tenant UUID derivation, PostgreSQL
-  `set_config('app.tenant_id', ...)` RLS context, service-health row filter,
-  transaction commit/rollback behavior, and `Cache-Control: no-store`.
+  `set_config('app.tenant_id', ...)` RLS context, `enterprise_sessions`
+  token-hash authority, `enterprise.read` permission check, service-health row
+  filter, transaction commit/rollback behavior, and `Cache-Control: no-store`.
 - PostgreSQL remains the primary data plane for tenants, audit trails, AI jobs,
   media metadata, assignments, governance, and operational records.
 - Production app/Cloudflare environments must run with

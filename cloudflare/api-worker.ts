@@ -19,6 +19,7 @@ type ApiWorkerBindings = {
   APP_ENV?: string;
   DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA?: string;
   ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL?: string;
+  ENTERPRISE_SESSION_TOKEN_AUDIENCE?: string;
   HYPERDRIVE?: HyperdriveBinding;
   REQUIRE_HYPERDRIVE?: string;
 };
@@ -40,6 +41,7 @@ type ApiWorkerConfig = {
   requireHyperdrive: boolean;
   securityPolicyId: string;
   serviceHealthReadModelEnabled: boolean;
+  sessionTokenAudience: string;
   tenantDataHyperdriveCacheDisabled: boolean;
 };
 
@@ -85,8 +87,41 @@ type ServiceHealthCheck = {
   uptimePercent: number;
 };
 
+type WorkerSessionTokenPayload = {
+  audience: string;
+  createdAt?: string;
+  expiresAt: string;
+  sessionId: string;
+  tenantId?: string;
+  userId: string;
+  version: 1;
+};
+
+type WorkerSessionAuthorityRow = QueryResultRow & {
+  expires_at: Date | string | null;
+  external_key: string | null;
+  revoked_at: Date | string | null;
+  roles: unknown;
+  status: string | null;
+  token_hash: string | null;
+  user_external_key: string | null;
+  user_status: string | null;
+};
+
+type WorkerSessionAuthority = {
+  expiresAt: string;
+  externalKey: string;
+  roles: string[];
+  userExternalKey: string;
+};
+
 const serviceName = "digentra-classroom-api";
 const securityPolicyFallback = "digentra-cloudflare-enterprise-security-2026-06-19";
+const defaultSessionTokenAudience = "digentra-classroom-api";
+const enterpriseSessionTokenCookieName = "__Host-digentra-enterprise-session-token";
+const enterpriseSessionTokenAudiencePattern = /^[A-Za-z0-9][A-Za-z0-9_.:-]{2,120}$/;
+const enterpriseSessionProofMaxLength = 1024;
+const enterpriseSessionProofPattern = /^dst1\.[A-Za-z0-9_-]{16,768}\.[A-Za-z0-9_-]{32,128}$/;
 const tenantExternalKeyPattern = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}$/;
 const serviceHealthStatuses = new Set<ServiceHealthStatus>([
   "operational",
@@ -101,6 +136,37 @@ WHERE tenant_id = $1
   AND record_type = 'service_health_check'
   AND deleted_at IS NULL
 ORDER BY order_index ASC, title ASC, external_key ASC
+`;
+const workerSessionAuthoritySql = `
+SELECT sessions.external_key, sessions.status, sessions.expires_at, sessions.revoked_at,
+  sessions.token_hash, users.external_key AS user_external_key, users.status AS user_status,
+  COALESCE(array_agg(roles.role ORDER BY roles.role) FILTER (WHERE roles.role IS NOT NULL), '{}') AS roles
+FROM enterprise_sessions sessions
+JOIN enterprise_users users
+  ON users.id = sessions.user_id
+  AND users.tenant_id = sessions.tenant_id
+  AND users.deleted_at IS NULL
+LEFT JOIN enterprise_user_roles roles
+  ON roles.user_id = users.id
+  AND roles.tenant_id = sessions.tenant_id
+WHERE sessions.tenant_id = $1
+  AND sessions.token_hash = $2
+  AND sessions.status = 'active'
+  AND sessions.revoked_at IS NULL
+  AND sessions.expires_at > now()
+GROUP BY sessions.id, users.id
+LIMIT 1
+`;
+const workerRolePermissionSql = `
+SELECT EXISTS (
+  SELECT 1
+  FROM enterprise_operational_records permissions
+  WHERE permissions.tenant_id = $1
+    AND permissions.record_type = 'role_permission'
+    AND permissions.deleted_at IS NULL
+    AND permissions.external_key = ANY($2::text[])
+    AND permissions.payload->'permissions' ? $3
+) AS allowed
 `;
 const forbiddenRuntimeBindings = [
   "DATABASE_URL",
@@ -120,8 +186,19 @@ const defaultCorsHeaders = [
   "X-Digentra-Actor-Id",
   "X-Digentra-Request-Id",
   "X-Digentra-Session-Id",
+  "X-Digentra-Session-Token",
   "X-Digentra-Tenant-Id"
 ];
+
+class WorkerAuthorizationError extends Error {
+  constructor(
+    public readonly status: 400 | 401 | 403 | 503,
+    public readonly code: string
+  ) {
+    super(code);
+    this.name = "WorkerAuthorizationError";
+  }
+}
 
 const defaultApiWorkerDependencies: ApiWorkerDependencies = {
   createPostgresClient(connectionString: string): PostgresClientLike {
@@ -150,6 +227,24 @@ function headerValue(value: string | undefined, fallback: string): string {
   return value?.trim() || fallback;
 }
 
+function sessionTokenAudienceFor(env: ApiWorkerBindings, isProduction: boolean): string {
+  const audience = env.ENTERPRISE_SESSION_TOKEN_AUDIENCE?.trim();
+
+  if (!audience) {
+    if (isProduction) {
+      throw new Error("ENTERPRISE_SESSION_TOKEN_AUDIENCE is required for production API Workers.");
+    }
+
+    return defaultSessionTokenAudience;
+  }
+
+  if (!enterpriseSessionTokenAudiencePattern.test(audience)) {
+    throw new Error("ENTERPRISE_SESSION_TOKEN_AUDIENCE must be a bounded product audience.");
+  }
+
+  return audience;
+}
+
 function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
   const isProduction = env.APP_ENV?.trim() === "production";
   const securityPolicyId = env.API_WORKER_SECURITY_POLICY_ID?.trim();
@@ -172,6 +267,7 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
       env.ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL,
       false
     ),
+    sessionTokenAudience: sessionTokenAudienceFor(env, isProduction),
     tenantDataHyperdriveCacheDisabled: boolEnabled(
       env.DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA,
       true
@@ -270,6 +366,228 @@ function stringArray(value: unknown): string[] {
 
 function safeErrorType(error: unknown): string {
   return error instanceof Error && error.name ? error.name : typeof error;
+}
+
+function decodeCookieValue(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return "";
+  }
+}
+
+function enterpriseSessionTokenFromCookie(request: Request): string | undefined {
+  const cookieHeader = request.headers.get("Cookie");
+
+  if (!cookieHeader) {
+    return undefined;
+  }
+
+  for (const cookie of cookieHeader.split(";")) {
+    const [name, ...valueParts] = cookie.trim().split("=");
+
+    if (name !== enterpriseSessionTokenCookieName) {
+      continue;
+    }
+
+    const value = decodeCookieValue(valueParts.join("=")).trim();
+
+    return value || undefined;
+  }
+
+  return undefined;
+}
+
+function sanitizedEnterpriseSessionProof(value: string | undefined): string | undefined {
+  const trimmed = value?.trim();
+
+  if (!trimmed) {
+    return undefined;
+  }
+
+  if (
+    trimmed.length > enterpriseSessionProofMaxLength ||
+    !enterpriseSessionProofPattern.test(trimmed)
+  ) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_invalid");
+  }
+
+  return trimmed;
+}
+
+function requestSessionProof(request: Request): string | undefined {
+  const explicitProof = sanitizedEnterpriseSessionProof(
+    request.headers.get("X-Digentra-Session-Token") ?? undefined
+  );
+
+  if (explicitProof) {
+    return explicitProof;
+  }
+
+  const cookieProof = sanitizedEnterpriseSessionProof(enterpriseSessionTokenFromCookie(request));
+
+  if (cookieProof) {
+    return cookieProof;
+  }
+
+  const authorization = request.headers.get("Authorization")?.trim();
+  const bearerMatch = authorization?.match(/^Bearer\s+(.+)$/i);
+
+  return sanitizedEnterpriseSessionProof(bearerMatch?.[1]);
+}
+
+function base64UrlJsonPayload(value: string): unknown {
+  const normalized = value.replace(/-/g, "+").replace(/_/g, "/");
+  const padded = normalized.padEnd(Math.ceil(normalized.length / 4) * 4, "=");
+  const binary = atob(padded);
+  const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
+
+  return JSON.parse(new TextDecoder().decode(bytes)) as unknown;
+}
+
+function workerSessionTokenPayload(token: string): WorkerSessionTokenPayload | undefined {
+  const [version, encodedPayload, signature, extra] = token.trim().split(".");
+
+  if (version !== "dst1" || !encodedPayload || !signature || extra !== undefined) {
+    return undefined;
+  }
+
+  try {
+    const decoded = base64UrlJsonPayload(encodedPayload);
+
+    if (!isRecord(decoded)) {
+      return undefined;
+    }
+
+    if (
+      decoded.version !== 1 ||
+      typeof decoded.audience !== "string" ||
+      typeof decoded.sessionId !== "string" ||
+      typeof decoded.userId !== "string" ||
+      typeof decoded.expiresAt !== "string" ||
+      (decoded.tenantId !== undefined && typeof decoded.tenantId !== "string") ||
+      (decoded.createdAt !== undefined && typeof decoded.createdAt !== "string")
+    ) {
+      return undefined;
+    }
+
+    return decoded as WorkerSessionTokenPayload;
+  } catch {
+    return undefined;
+  }
+}
+
+async function sha256Hex(value: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+
+  return [...new Uint8Array(digest)]
+    .map((byte) => byte.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+async function workerSessionTokenHash(token: string): Promise<string> {
+  return `sha256:${await sha256Hex(token.trim())}`;
+}
+
+function timestampMs(value: unknown): number | undefined {
+  const parsed = typeof value === "string" || value instanceof Date ? Date.parse(String(value)) : NaN;
+
+  return Number.isFinite(parsed) ? parsed : undefined;
+}
+
+function stringArrayFromPg(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.filter((item): item is string => typeof item === "string" && Boolean(item.trim()))
+    : [];
+}
+
+function sessionAuthorityFromQueryRow(row: QueryResultRow): WorkerSessionAuthority | undefined {
+  const authority = row as WorkerSessionAuthorityRow;
+  const expiresAt = isoTimestamp(authority.expires_at);
+  const roles = stringArrayFromPg(authority.roles);
+  const externalKey = nonEmptyString(authority.external_key);
+  const userExternalKey = nonEmptyString(authority.user_external_key);
+
+  if (
+    authority.status !== "active" ||
+    authority.user_status !== "active" ||
+    authority.revoked_at !== null ||
+    !authority.token_hash ||
+    !externalKey ||
+    !userExternalKey ||
+    !expiresAt ||
+    roles.length === 0 ||
+    (timestampMs(expiresAt) ?? 0) <= Date.now()
+  ) {
+    return undefined;
+  }
+
+  return {
+    expiresAt,
+    externalKey,
+    roles,
+    userExternalKey
+  };
+}
+
+function assertTokenMatchesSessionAuthority(input: {
+  audience: string;
+  authority: WorkerSessionAuthority;
+  payload: WorkerSessionTokenPayload | undefined;
+  tenantExternalKey: string;
+}) {
+  const payloadExpiresAtMs = timestampMs(input.payload?.expiresAt);
+  const authorityExpiresAtMs = timestampMs(input.authority.expiresAt);
+
+  if (
+    !input.payload ||
+    input.payload.audience !== input.audience ||
+    input.payload.sessionId !== input.authority.externalKey ||
+    input.payload.userId !== input.authority.userExternalKey ||
+    input.payload.tenantId !== input.tenantExternalKey ||
+    !payloadExpiresAtMs ||
+    !authorityExpiresAtMs ||
+    payloadExpiresAtMs !== authorityExpiresAtMs ||
+    payloadExpiresAtMs <= Date.now()
+  ) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_invalid");
+  }
+}
+
+async function readWorkerSessionAuthority(input: {
+  client: PostgresClientLike;
+  sessionTokenHash: string;
+  tenantUuid: string;
+}): Promise<WorkerSessionAuthority> {
+  const result = await input.client.query(workerSessionAuthoritySql, [
+    input.tenantUuid,
+    input.sessionTokenHash
+  ]);
+  const authority = result.rows[0] ? sessionAuthorityFromQueryRow(result.rows[0]) : undefined;
+
+  if (!authority) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_invalid");
+  }
+
+  return authority;
+}
+
+async function assertWorkerPermission(input: {
+  client: PostgresClientLike;
+  permission: string;
+  roles: string[];
+  tenantUuid: string;
+}): Promise<void> {
+  const result = await input.client.query(workerRolePermissionSql, [
+    input.tenantUuid,
+    input.roles,
+    input.permission
+  ]);
+  const allowed = result.rows[0]?.allowed === true;
+
+  if (!allowed) {
+    throw new WorkerAuthorizationError(403, "enterprise_permission_denied");
+  }
 }
 
 function serviceHealthStatus(value: unknown, fallback: unknown): ServiceHealthStatus {
@@ -386,11 +704,21 @@ function buildServiceHealthSummary(checks: ServiceHealthCheck[], tenantExternalK
 }
 
 async function readServiceHealthSummaryFromPostgres(input: {
+  audience: string;
   connectionString: string;
   createPostgresClient(connectionString: string): PostgresClientLike;
+  request: Request;
   tenantExternalKey: string;
 }) {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
   const client = input.createPostgresClient(input.connectionString);
   let inTransaction = false;
 
@@ -399,6 +727,25 @@ async function readServiceHealthSummaryFromPostgres(input: {
     await client.query("BEGIN");
     inTransaction = true;
     await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "enterprise.read",
+      roles: authority.roles,
+      tenantUuid
+    });
+
     const result = await client.query(serviceHealthReadModelSql, [tenantUuid]);
     await client.query("COMMIT");
     inTransaction = false;
@@ -712,16 +1059,6 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       );
     }
 
-    if (config.isProduction) {
-      return c.json(
-        {
-          error: "worker_read_model_auth_not_migrated",
-          success: false
-        },
-        503
-      );
-    }
-
     if (!config.tenantDataHyperdriveCacheDisabled) {
       return c.json(
         {
@@ -756,8 +1093,10 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
 
     try {
       const summary = await readServiceHealthSummaryFromPostgres({
+        audience: config.sessionTokenAudience,
         connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
         createPostgresClient: dependencies.createPostgresClient,
+        request: c.req.raw,
         tenantExternalKey
       });
 
@@ -766,6 +1105,16 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
         summary
       });
     } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
       console.error(
         JSON.stringify({
           error: "service_health_read_model_failed",
@@ -801,7 +1150,8 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
 
     console.error(
       JSON.stringify({
-        error: error instanceof Error ? error.message : String(error),
+        error: "api_worker_unhandled_error",
+        errorType: safeErrorType(error),
         requestId,
         service: serviceName
       })

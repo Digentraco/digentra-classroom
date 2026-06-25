@@ -142,6 +142,7 @@ function checkWranglerApiConfig(config) {
     "APP_ENV",
     "DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA",
     "ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL",
+    "ENTERPRISE_SESSION_TOKEN_AUDIENCE",
     "REQUIRE_HYPERDRIVE"
   ];
   const missingProductionVars = requiredProductionVars.filter((key) => !productionVars[key]);
@@ -161,6 +162,7 @@ function checkWranglerApiConfig(config) {
     || productionVars.REQUIRE_HYPERDRIVE !== "true"
     || productionVars.DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA !== "true"
     || productionVars.ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL !== "false"
+    || productionVars.ENTERPRISE_SESSION_TOKEN_AUDIENCE !== "digentra-classroom-api"
     || !hasOnlyHttpsOrigins(productionVars.ALLOWED_ORIGINS)
     || !productionHasHyperdrive
   ) {
@@ -172,6 +174,7 @@ function checkWranglerApiConfig(config) {
       missingProductionVars,
       productionHasHyperdrive,
       productionOriginsOk: hasOnlyHttpsOrigins(productionVars.ALLOWED_ORIGINS),
+      sessionTokenAudience: productionVars.ENTERPRISE_SESSION_TOKEN_AUDIENCE,
       serviceHealthReadModelEnabled: productionVars.ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL,
       tenantDataCacheDisabled: productionVars.DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA
     });
@@ -199,7 +202,13 @@ function checkApiWorkerSource(source) {
     "waitUntil",
     "/api/enterprise/health",
     "/api/enterprise/service-health",
-    "worker_read_model_auth_not_migrated",
+    "ENTERPRISE_SESSION_TOKEN_AUDIENCE",
+    "enterprise_session_required",
+    "enterprise_session_invalid",
+    "enterprise_permission_denied",
+    "workerSessionTokenHash",
+    "FROM enterprise_sessions",
+    "record_type = 'role_permission'",
     "SELECT set_config('app.tenant_id', $1, true)",
     "record_type = 'service_health_check'",
     "FROM enterprise_operational_records",
@@ -231,7 +240,11 @@ function checkApiWorkerTests(source) {
     "hyperdrive_binding_required",
     "tenant_data_hyperdrive_cache_must_be_disabled",
     "worker_read_model_route_disabled",
-    "worker_read_model_auth_not_migrated",
+    "enterprise_session_required",
+    "enterprise_session_invalid",
+    "enterprise_permission_denied",
+    "FROM enterprise_sessions",
+    "record_type = 'role_permission'",
     "SELECT set_config('app.tenant_id', $1, true)",
     "record_type = 'service_health_check'",
     "ROLLBACK",
