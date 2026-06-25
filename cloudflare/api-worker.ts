@@ -17,6 +17,7 @@ type ApiWorkerBindings = {
   API_WORKER_RELEASE_CHANNEL?: string;
   API_WORKER_SECURITY_POLICY_ID?: string;
   APP_ENV?: string;
+  CLOUDFLARE_ACCOUNT_ID?: string;
   DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA?: string;
   ENABLE_WORKER_AUDIT_LOG_INTEGRITY_READ_MODEL?: string;
   ENABLE_WORKER_ACCESSIBILITY_READ_MODEL?: string;
@@ -24,6 +25,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_AI_BUDGET_READ_MODEL?: string;
   ENABLE_WORKER_AI_EVALUATION_REGRESSIONS_READ_MODEL?: string;
   ENABLE_WORKER_AI_JOBS_READ_MODEL?: string;
+  ENABLE_WORKER_AI_MEDIA_ASSET_ACCESS_READ_MODEL?: string;
   ENABLE_WORKER_AI_MEDIA_ASSETS_READ_MODEL?: string;
   ENABLE_WORKER_AI_MODEL_CONFIGS_READ_MODEL?: string;
   ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL?: string;
@@ -42,6 +44,13 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL?: string;
   ENABLE_WORKER_SUPPORT_SLA_READ_MODEL?: string;
   ENTERPRISE_SESSION_TOKEN_AUDIENCE?: string;
+  ENTERPRISE_MEDIA_LOCAL_BASE_URL?: string;
+  ENTERPRISE_MEDIA_STORAGE_ACCESS_KEY_ID?: string;
+  ENTERPRISE_MEDIA_STORAGE_ACCOUNT_ID?: string;
+  ENTERPRISE_MEDIA_STORAGE_BUCKET?: string;
+  ENTERPRISE_MEDIA_STORAGE_ENDPOINT?: string;
+  ENTERPRISE_MEDIA_STORAGE_REGION?: string;
+  ENTERPRISE_MEDIA_STORAGE_SECRET_ACCESS_KEY?: string;
   HYPERDRIVE?: HyperdriveBinding;
   REQUIRE_HYPERDRIVE?: string;
 };
@@ -66,6 +75,7 @@ type ApiWorkerConfig = {
   aiBudgetReadModelEnabled: boolean;
   aiEvaluationRegressionsReadModelEnabled: boolean;
   aiJobsReadModelEnabled: boolean;
+  aiMediaAssetAccessReadModelEnabled: boolean;
   aiMediaAssetsReadModelEnabled: boolean;
   aiModelConfigsReadModelEnabled: boolean;
   aiOperationsEvidenceReadModelEnabled: boolean;
@@ -95,6 +105,7 @@ type WorkerContext = {
 
 type ApiWorkerDependencies = {
   createPostgresClient(connectionString: string): PostgresClientLike;
+  now?(): Date;
 };
 
 type PostgresQueryResult = {
@@ -438,6 +449,14 @@ type EnterpriseMediaAsset = {
   storageKey: string;
   storageProvider: EnterpriseMediaAssetStorageProvider;
   tenantId: string;
+};
+
+type EnterpriseMediaAssetAccess = {
+  expiresAt: string;
+  method: "GET";
+  storageKey: string;
+  storageProvider: EnterpriseMediaAssetStorageProvider;
+  url: string;
 };
 
 type EnterpriseOutboxEvent = {
@@ -1744,6 +1763,25 @@ WHERE assets.tenant_id = $1
 ORDER BY assets.created_at DESC, assets.id DESC
 LIMIT $2
 `;
+const aiMediaAssetReadModelSql = `
+SELECT assets.id::text AS id, tenants.external_key AS tenant_external_key,
+  creators.external_key AS created_by_external_key,
+  assets.generation_job_id::text AS generation_job_id,
+  assets.storage_provider, assets.storage_key,
+  assets.content_type, assets.byte_size, assets.checksum, assets.status,
+  assets.metadata, assets.created_at, assets.deleted_at
+FROM enterprise_media_assets assets
+JOIN enterprise_tenants tenants
+  ON tenants.id = assets.tenant_id
+  AND tenants.deleted_at IS NULL
+LEFT JOIN enterprise_users creators
+  ON creators.id = assets.created_by_user_id
+  AND creators.tenant_id = assets.tenant_id
+  AND creators.deleted_at IS NULL
+WHERE assets.tenant_id = $1
+  AND assets.id::text = $2
+LIMIT 1
+`;
 const aiPolicyDecisionsReadModelSql = `
 SELECT decisions.id::text AS id, decisions.external_key,
   decisions.actor_user_id::text AS actor_user_id,
@@ -1970,7 +2008,7 @@ const defaultCorsHeaders = [
 
 class WorkerAuthorizationError extends Error {
   constructor(
-    public readonly status: 400 | 401 | 403 | 404 | 503,
+    public readonly status: 400 | 401 | 403 | 404 | 409 | 503,
     public readonly code: string
   ) {
     super(code);
@@ -2052,6 +2090,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
     ),
     aiJobsReadModelEnabled: boolEnabled(
       env.ENABLE_WORKER_AI_JOBS_READ_MODEL,
+      false
+    ),
+    aiMediaAssetAccessReadModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_AI_MEDIA_ASSET_ACCESS_READ_MODEL,
       false
     ),
     aiMediaAssetsReadModelEnabled: boolEnabled(
@@ -2334,6 +2376,12 @@ function aiMediaAssetsLimitFromRequest(request: Request): number {
   const params = new URL(request.url).searchParams;
 
   return boundedIntegerQueryParam(params, "limit", 1, 100) ?? 25;
+}
+
+function aiMediaAssetAccessExpiresFromRequest(request: Request): number | undefined {
+  const params = new URL(request.url).searchParams;
+
+  return boundedIntegerQueryParam(params, "expiresInSeconds", 60, 3600);
 }
 
 const workerPathParamPattern = /^[A-Za-z0-9_.:-]{1,160}$/;
@@ -6245,6 +6293,288 @@ function mediaAssetFromRow(
   };
 }
 
+const mediaAssetAccessDefaultSeconds = 300;
+
+type RemoteMediaStorageConfig = {
+  accessKeyId: string;
+  bucket: string;
+  endpoint: string;
+  region: string;
+  secretAccessKey: string;
+};
+
+function mediaStorageEnvValue(env: ApiWorkerBindings, key: keyof ApiWorkerBindings): string | undefined {
+  const value = env[key];
+
+  return typeof value === "string" && value.trim() ? value.trim() : undefined;
+}
+
+function mediaAssetAccessExpiresAt(now: Date, expiresInSeconds?: number): string {
+  return new Date(now.getTime() + (expiresInSeconds ?? mediaAssetAccessDefaultSeconds) * 1000)
+    .toISOString();
+}
+
+function encodeRfc3986(value: string): string {
+  return encodeURIComponent(value).replace(/[!'()*]/g, (char) =>
+    `%${char.charCodeAt(0).toString(16).toUpperCase()}`
+  );
+}
+
+function encodedPathSegments(...segments: string[]): string {
+  return `/${segments
+    .flatMap((segment) => segment.split("/"))
+    .filter(Boolean)
+    .map(encodeRfc3986)
+    .join("/")}`;
+}
+
+function canonicalQueryString(params: [string, string][]): string {
+  return [...params]
+    .sort(([leftKey, leftValue], [rightKey, rightValue]) =>
+      leftKey === rightKey ? leftValue.localeCompare(rightValue) : leftKey.localeCompare(rightKey)
+    )
+    .map(([key, value]) => `${encodeRfc3986(key)}=${encodeRfc3986(value)}`)
+    .join("&");
+}
+
+function arrayBufferFromBytes(bytes: Uint8Array): ArrayBuffer {
+  const copy = new Uint8Array(bytes.byteLength);
+
+  copy.set(bytes);
+
+  return copy.buffer;
+}
+
+async function hmacSha256(key: string | Uint8Array, value: string): Promise<Uint8Array> {
+  const rawKey = typeof key === "string" ? new TextEncoder().encode(key) : key;
+  const cryptoKey = await crypto.subtle.importKey(
+    "raw",
+    arrayBufferFromBytes(rawKey),
+    {
+      hash: "SHA-256",
+      name: "HMAC"
+    },
+    false,
+    ["sign"]
+  );
+  const signature = await crypto.subtle.sign(
+    "HMAC",
+    cryptoKey,
+    arrayBufferFromBytes(new TextEncoder().encode(value))
+  );
+
+  return new Uint8Array(signature);
+}
+
+function hexBytes(bytes: Uint8Array): string {
+  return [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+async function mediaAssetSigningKey(
+  secretAccessKey: string,
+  dateScope: string,
+  region: string
+): Promise<Uint8Array> {
+  const dateKey = await hmacSha256(`AWS4${secretAccessKey}`, dateScope);
+  const regionKey = await hmacSha256(dateKey, region);
+  const serviceKey = await hmacSha256(regionKey, "s3");
+
+  return hmacSha256(serviceKey, "aws4_request");
+}
+
+function amzTimestamp(now: Date): { dateScope: string; timestamp: string } {
+  const timestamp = now.toISOString().replace(/[:-]|\.\d{3}/g, "");
+
+  return {
+    dateScope: timestamp.slice(0, 8),
+    timestamp
+  };
+}
+
+function mediaStorageEndpoint(
+  env: ApiWorkerBindings,
+  provider: EnterpriseMediaAssetStorageProvider
+): string | undefined {
+  const endpoint = mediaStorageEnvValue(env, "ENTERPRISE_MEDIA_STORAGE_ENDPOINT");
+
+  if (endpoint) {
+    return endpoint;
+  }
+
+  if (provider !== "r2") {
+    return undefined;
+  }
+
+  const accountId = mediaStorageEnvValue(env, "ENTERPRISE_MEDIA_STORAGE_ACCOUNT_ID")
+    ?? mediaStorageEnvValue(env, "CLOUDFLARE_ACCOUNT_ID");
+
+  return accountId ? `https://${accountId}.r2.cloudflarestorage.com` : undefined;
+}
+
+function remoteMediaStorageConfig(
+  env: ApiWorkerBindings,
+  provider: EnterpriseMediaAssetStorageProvider
+): RemoteMediaStorageConfig | undefined {
+  if (provider !== "r2" && provider !== "s3") {
+    return undefined;
+  }
+
+  const endpoint = mediaStorageEndpoint(env, provider);
+  const bucket = mediaStorageEnvValue(env, "ENTERPRISE_MEDIA_STORAGE_BUCKET");
+  const accessKeyId = mediaStorageEnvValue(env, "ENTERPRISE_MEDIA_STORAGE_ACCESS_KEY_ID");
+  const secretAccessKey = mediaStorageEnvValue(env, "ENTERPRISE_MEDIA_STORAGE_SECRET_ACCESS_KEY");
+
+  if (!endpoint || !bucket || !accessKeyId || !secretAccessKey) {
+    return undefined;
+  }
+
+  return {
+    accessKeyId,
+    bucket,
+    endpoint,
+    region: mediaStorageEnvValue(env, "ENTERPRISE_MEDIA_STORAGE_REGION") ?? (provider === "r2" ? "auto" : "us-east-1"),
+    secretAccessKey
+  };
+}
+
+function assertHttpsUrl(value: string, code: string): URL {
+  let url: URL;
+
+  try {
+    url = new URL(value);
+  } catch {
+    throw new WorkerAuthorizationError(409, code);
+  }
+
+  if (url.protocol !== "https:") {
+    throw new WorkerAuthorizationError(409, code);
+  }
+
+  return url;
+}
+
+async function createRemoteSignedMediaAssetAccess(input: {
+  asset: EnterpriseMediaAsset;
+  config: RemoteMediaStorageConfig;
+  expiresInSeconds: number;
+  now: Date;
+}): Promise<EnterpriseMediaAssetAccess> {
+  const { dateScope, timestamp } = amzTimestamp(input.now);
+  const credentialScope = `${dateScope}/${input.config.region}/s3/aws4_request`;
+  const credential = `${input.config.accessKeyId}/${credentialScope}`;
+  const endpoint = assertHttpsUrl(
+    input.config.endpoint,
+    "ai_media_asset_storage_endpoint_invalid"
+  );
+  const canonicalUri = encodedPathSegments(input.config.bucket, input.asset.storageKey);
+  const params: [string, string][] = [
+    ["X-Amz-Algorithm", "AWS4-HMAC-SHA256"],
+    ["X-Amz-Content-Sha256", "UNSIGNED-PAYLOAD"],
+    ["X-Amz-Credential", credential],
+    ["X-Amz-Date", timestamp],
+    ["X-Amz-Expires", String(input.expiresInSeconds)],
+    ["X-Amz-SignedHeaders", "host"]
+  ];
+  const canonicalQuery = canonicalQueryString(params);
+  const canonicalRequest = [
+    "GET",
+    canonicalUri,
+    canonicalQuery,
+    `host:${endpoint.host}`,
+    "",
+    "host",
+    "UNSIGNED-PAYLOAD"
+  ].join("\n");
+  const stringToSign = [
+    "AWS4-HMAC-SHA256",
+    timestamp,
+    credentialScope,
+    await sha256Hex(canonicalRequest)
+  ].join("\n");
+  const signature = hexBytes(
+    await hmacSha256(
+      await mediaAssetSigningKey(
+        input.config.secretAccessKey,
+        dateScope,
+        input.config.region
+      ),
+      stringToSign
+    )
+  );
+
+  endpoint.pathname = canonicalUri;
+  endpoint.search = `${canonicalQuery}&X-Amz-Signature=${signature}`;
+
+  return {
+    expiresAt: mediaAssetAccessExpiresAt(input.now, input.expiresInSeconds),
+    method: "GET",
+    storageKey: input.asset.storageKey,
+    storageProvider: input.asset.storageProvider,
+    url: endpoint.toString()
+  };
+}
+
+function createLocalMediaAssetAccess(input: {
+  asset: EnterpriseMediaAsset;
+  env: ApiWorkerBindings;
+  expiresInSeconds: number;
+  now: Date;
+}): EnterpriseMediaAssetAccess {
+  const baseUrl = mediaStorageEnvValue(input.env, "ENTERPRISE_MEDIA_LOCAL_BASE_URL");
+
+  if (!baseUrl) {
+    throw new WorkerAuthorizationError(409, "ai_media_asset_local_base_url_required");
+  }
+
+  if (input.env.APP_ENV?.trim() === "production") {
+    assertHttpsUrl(baseUrl, "ai_media_asset_local_base_url_invalid");
+  }
+
+  const url = new URL(
+    encodedPathSegments(input.asset.storageKey),
+    baseUrl.endsWith("/") ? baseUrl : `${baseUrl}/`
+  );
+
+  return {
+    expiresAt: mediaAssetAccessExpiresAt(input.now, input.expiresInSeconds),
+    method: "GET",
+    storageKey: input.asset.storageKey,
+    storageProvider: input.asset.storageProvider,
+    url: url.toString()
+  };
+}
+
+async function createWorkerSignedMediaAssetAccess(input: {
+  asset: EnterpriseMediaAsset;
+  env: ApiWorkerBindings;
+  expiresInSeconds?: number;
+  now: Date;
+}): Promise<EnterpriseMediaAssetAccess> {
+  const expiresInSeconds = input.expiresInSeconds ?? mediaAssetAccessDefaultSeconds;
+
+  if (input.asset.storageProvider === "local") {
+    return createLocalMediaAssetAccess({
+      asset: input.asset,
+      env: input.env,
+      expiresInSeconds,
+      now: input.now
+    });
+  }
+
+  const config = remoteMediaStorageConfig(input.env, input.asset.storageProvider);
+
+  if (!config) {
+    throw new WorkerAuthorizationError(409, "ai_media_asset_storage_not_configured");
+  }
+
+  return createRemoteSignedMediaAssetAccess({
+    asset: input.asset,
+    config,
+    expiresInSeconds,
+    now: input.now
+  });
+}
+
 function aiOutboxEventPayloadError(): Error {
   return new Error("invalid_ai_outbox_event_payload");
 }
@@ -8599,6 +8929,97 @@ async function readAiMediaAssetsFromPostgres(input: {
   }
 }
 
+async function readAiMediaAssetForAccessFromPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  mediaAssetId: string;
+  request: Request;
+  tenantExternalKey: string;
+}): Promise<EnterpriseMediaAsset> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "resource.generate",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const result = await client.query(aiMediaAssetReadModelSql, [
+      tenantUuid,
+      input.mediaAssetId
+    ]);
+    const mediaAsset = result.rows[0]
+      ? mediaAssetFromRow(result.rows[0] as MediaAssetRow, input.tenantExternalKey)
+      : undefined;
+
+    if (!mediaAsset) {
+      throw new WorkerAuthorizationError(404, "ai_media_asset_not_found");
+    }
+
+    if (mediaAsset.status !== "available") {
+      throw new WorkerAuthorizationError(409, "ai_media_asset_not_available");
+    }
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return mediaAsset;
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "ai_media_asset_access_read_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "ai_media_asset_access_read_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
 async function readAiOutboxEventsFromPostgres(input: {
   audience: string;
   connectionString: string;
@@ -10830,6 +11251,105 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "ai_media_assets_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.get("/api/enterprise/ai/media-assets/:id/access", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.aiMediaAssetAccessReadModelEnabled) {
+      return c.json(
+        {
+          error: "worker_ai_media_asset_access_read_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const mediaAssetId = workerPathParam(c.req.param("id"));
+      const expiresInSeconds = aiMediaAssetAccessExpiresFromRequest(c.req.raw);
+      const mediaAsset = await readAiMediaAssetForAccessFromPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        mediaAssetId,
+        request: c.req.raw,
+        tenantExternalKey
+      });
+      const access = await createWorkerSignedMediaAssetAccess({
+        asset: mediaAsset,
+        env: c.env,
+        expiresInSeconds,
+        now: dependencies.now?.() ?? new Date()
+      });
+
+      return c.json({
+        access,
+        success: true
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "ai_media_asset_access_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "ai_media_asset_access_unavailable",
           requestId,
           success: false
         },
