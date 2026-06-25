@@ -97,6 +97,22 @@ Future tenant-independent static catalog data may use a separate Hyperdrive
 config only after a route-level test proves tenant id is absent from the query
 and cache key. Do not enable query caching on the tenant data binding.
 
+The first database-backed read-model migration slice is
+`GET /api/enterprise/service-health`. It uses Hono plus `pg` against
+`env.HYPERDRIVE.connectionString`, opens a per-request client, starts a
+transaction, sets PostgreSQL RLS context with
+`SELECT set_config('app.tenant_id', $1, true)`, and reads only
+`enterprise_operational_records` rows where
+`record_type = 'service_health_check'` and `tenant_id = $1`.
+
+This route is intentionally production-gated until Worker-native session
+authority is migrated. `ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL=false` is the
+production contract, and even an accidental `true` value returns
+`worker_read_model_auth_not_migrated` in `APP_ENV=production` before a database
+client is created. Local/staging preview may enable the flag for parity testing,
+but must keep tenant data Hyperdrive query caching disabled and must provide a
+bounded `X-Digentra-Tenant-Id`.
+
 Local `wrangler dev` must not load the Node/Express `.env` file into the Worker.
 Use `npm run dev:cloudflare-api`, which launches Wrangler with a sanitized child
 environment and an empty env-file. When previewing the production Hyperdrive

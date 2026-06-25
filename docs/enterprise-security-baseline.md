@@ -1,6 +1,6 @@
 # Enterprise Delivery Ledger and Security Baseline
 
-Last reviewed: 2026-06-22.
+Last reviewed: 2026-06-25.
 
 This document is the living enterprise source of truth for Digentra Classroom.
 When a future Codex context starts cold, read this file after `git status` and
@@ -58,8 +58,9 @@ protocol before selecting the next enterprise slice:
    contracts.
 5. Cloudflare production: Cloudflare remains the front door for DNS, TLS, WAF,
    CDN, bot/rate protection, Worker routing, security headers, and edge policy.
-   PostgreSQL remains the primary data plane; use Cloudflare Hyperdrive only if
-   API execution later moves into Workers and needs direct Postgres access.
+   PostgreSQL remains the primary data plane; API execution is migrating into a
+   Hono Cloudflare API Worker through Hyperdrive while Express/Node remains the
+   temporary legacy origin.
 6. CI/CD, SecOps, and production: readiness gates, audit, deployment evidence,
    observability, incident response, rollback, backup drills, and procurement
    trust evidence must be repeatable and reviewable.
@@ -68,6 +69,10 @@ protocol before selecting the next enterprise slice:
 
 | Commit / slice | Area | Enterprise control added |
 | --- | --- | --- |
+| `cloudflare-api-service-health-read-model` | Cloudflare API Worker read-model migration | Added a Worker-native `/api/enterprise/service-health` PostgreSQL read-model path through Hono, `pg`, and `env.HYPERDRIVE.connectionString`. The route sets tenant RLS context with `set_config('app.tenant_id', ...)`, reads only `service_health_check` operational rows for the tenant UUID, keeps `Cache-Control: no-store`, rolls back on database failure, and remains production-disabled until Worker session authority is migrated; tests prove accidental production enable does not create a DB client. |
+| `698bb00` | Cloudflare API Worker Hyperdrive shell | Added the first Hono API Worker shell, production `wrangler.api.jsonc` with `nodejs_compat`, Hyperdrive binding `HYPERDRIVE`, raw secret binding fail-closed checks, `/api/enterprise/health` and readiness endpoints, tenant-data query-cache fail-closed behavior, sanitized local Wrangler dev startup, contract verifier, dry-run deployment proof, live Hyperdrive config verifier, and Cloudflare production docs. |
+| `12448a3` | Production deployment environment alignment | Aligned the local PostgreSQL and DigitalOcean deployment environment with the production posture by tightening `.do/app.yaml`, `docker-compose.yml`, and the DigitalOcean Node API hosting contract so deploy-time env expectations match the managed database and protected production path. |
+| `5edcfbe` | PostgreSQL production readiness hardening | Hardened managed PostgreSQL readiness across runtime config, import/restore tooling, role bootstrap, grant drift, migration observability, read-model tenant authority, and production verification. The slice added migration `109_runtime_schema_migration_observability_grant.sql`, strengthened restore/import/read-model tests, and extended production config and database-completion contracts for real managed-DB promotion. |
 | `536fe29` | P1 restore-admin database boundary | Restore drills now use a separate `DATABASE_RESTORE_ADMIN_URL` for disposable database create/drop while `digentra_restore` remains `NOCREATEDB` and excluded from product database `CONNECT`; production config, DigitalOcean App Platform spec, protected CI, credential-isolation evidence, promotion evidence, security baseline, and runbooks require and verify the restore-admin boundary. |
 | `0809ae8` | Database runtime role least privilege | Runtime PostgreSQL grants now use an explicit per-table privilege matrix instead of wildcard current/future DML. Migrations `106_runtime_role_least_privilege_grants.sql`, `107_runtime_session_import_update_grant.sql`, and `108_runtime_policy_decision_import_update_grant.sql` plus `production-role-bootstrap.sql` revoke `digentra_app` current-table DML, sequence, function, and default future privileges before granting only table-specific runtime privileges needed by live workflows; the live grant drift evaluator now fails on unexpected table privileges and runtime default table DML grants. |
 | `770c5a2` | AI cost policy runtime quota gate | Approved-model AI generation now fails closed before job creation and budget reservation unless the model cost policy defines a positive `estimatedCostCents` or `costCentsPerRun` and a positive `monthlyBudgetCents` or `tenantMonthlyBudgetCents`. The AI budget summary includes both tenant-budget key shapes, and `verify:enterprise-ai-provider-observability` now runs repository cost-policy behavior tests instead of relying on source-token coverage alone. |

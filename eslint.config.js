@@ -4,6 +4,6 @@ const expoConfig = require("eslint-config-expo/flat");
 module.exports = defineConfig([
   expoConfig,
   {
-    ignores: ["dist/*", "node_modules/*", "outputs/*", "work/*"]
+    ignores: [".wrangler/**", "dist/**", "node_modules/**", "outputs/**", "work/**"]
   }
 ]);

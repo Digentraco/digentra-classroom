@@ -28,6 +28,10 @@ PostgreSQL as the authoritative system of record.
   during the strangler migration; isolated/read-only routes move first, auth
   moves after read-only parity is proven, and write/transaction-heavy routes
   move last.
+- Express is not the production API runtime for Workers. Do not wrap the whole
+  Express app in an edge adapter as the migration strategy; move endpoints into
+  Worker-native Hono handlers, keep Express as the temporary Node origin, and
+  retire or internalize it only after parity and live evidence are complete.
 - `wrangler.api.jsonc` is the API Worker deploy contract. Production uses
   Cloudflare Hyperdrive binding `HYPERDRIVE`, `nodejs_compat`, and
   `compatibility_date=2026-06-25`; Worker code reads database connectivity from
@@ -38,6 +42,12 @@ PostgreSQL as the authoritative system of record.
 - Hyperdrive query caching is disabled for tenant-scoped API traffic. Tenant
   independent static/catalog data may use a separate caching config only after
   cache isolation is proven by tests.
+- `/api/enterprise/service-health` is the first database-backed read-model
+  migration slice in the API Worker. It is production-disabled until Worker
+  auth/session authority is migrated, but local/staging preview tests prove the
+  Hyperdrive client path, tenant UUID derivation, PostgreSQL
+  `set_config('app.tenant_id', ...)` RLS context, service-health row filter,
+  transaction commit/rollback behavior, and `Cache-Control: no-store`.
 - PostgreSQL remains the primary data plane for tenants, audit trails, AI jobs,
   media metadata, assignments, governance, and operational records.
 - Production app/Cloudflare environments must run with

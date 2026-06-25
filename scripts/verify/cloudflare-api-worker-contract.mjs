@@ -141,6 +141,7 @@ function checkWranglerApiConfig(config) {
     "API_WORKER_SECURITY_POLICY_ID",
     "APP_ENV",
     "DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA",
+    "ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL",
     "REQUIRE_HYPERDRIVE"
   ];
   const missingProductionVars = requiredProductionVars.filter((key) => !productionVars[key]);
@@ -159,6 +160,7 @@ function checkWranglerApiConfig(config) {
     || productionVars.APP_ENV !== "production"
     || productionVars.REQUIRE_HYPERDRIVE !== "true"
     || productionVars.DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA !== "true"
+    || productionVars.ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL !== "false"
     || !hasOnlyHttpsOrigins(productionVars.ALLOWED_ORIGINS)
     || !productionHasHyperdrive
   ) {
@@ -170,6 +172,7 @@ function checkWranglerApiConfig(config) {
       missingProductionVars,
       productionHasHyperdrive,
       productionOriginsOk: hasOnlyHttpsOrigins(productionVars.ALLOWED_ORIGINS),
+      serviceHealthReadModelEnabled: productionVars.ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL,
       tenantDataCacheDisabled: productionVars.DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA
     });
   }
@@ -195,6 +198,11 @@ function checkApiWorkerSource(source) {
     "c.executionCtx",
     "waitUntil",
     "/api/enterprise/health",
+    "/api/enterprise/service-health",
+    "worker_read_model_auth_not_migrated",
+    "SELECT set_config('app.tenant_id', $1, true)",
+    "record_type = 'service_health_check'",
+    "FROM enterprise_operational_records",
     "host_not_allowed",
     "Strict-Transport-Security"
   ];
@@ -222,6 +230,11 @@ function checkApiWorkerTests(source) {
     "forbidden_worker_secret_binding",
     "hyperdrive_binding_required",
     "tenant_data_hyperdrive_cache_must_be_disabled",
+    "worker_read_model_route_disabled",
+    "worker_read_model_auth_not_migrated",
+    "SELECT set_config('app.tenant_id', $1, true)",
+    "record_type = 'service_health_check'",
+    "ROLLBACK",
     "host_not_allowed",
     "waitUntil"
   ];

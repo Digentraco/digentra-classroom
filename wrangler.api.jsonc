@@ -20,6 +20,7 @@
 		"API_WORKER_SECURITY_POLICY_ID": "digentra-cloudflare-enterprise-security-2026-06-19",
 		"APP_ENV": "staging",
 		"DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA": "true",
+		"ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL": "false",
 		"REQUIRE_HYPERDRIVE": "true"
 	},
 	"env": {
@@ -35,6 +36,7 @@
 				"API_WORKER_SECURITY_POLICY_ID": "digentra-cloudflare-enterprise-security-2026-06-19",
 				"APP_ENV": "local",
 				"DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA": "true",
+				"ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL": "false",
 				"REQUIRE_HYPERDRIVE": "false"
 			}
 		},
@@ -50,6 +52,7 @@
 				"API_WORKER_SECURITY_POLICY_ID": "digentra-cloudflare-enterprise-security-2026-06-19",
 				"APP_ENV": "staging",
 				"DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA": "true",
+				"ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL": "false",
 				"REQUIRE_HYPERDRIVE": "true"
 			},
 			"hyperdrive": []
@@ -66,6 +69,7 @@
 				"API_WORKER_SECURITY_POLICY_ID": "digentra-cloudflare-enterprise-security-2026-06-19",
 				"APP_ENV": "production",
 				"DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA": "true",
+				"ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL": "false",
 				"REQUIRE_HYPERDRIVE": "true"
 			},
 			"hyperdrive": [
