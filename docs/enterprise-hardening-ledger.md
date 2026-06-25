@@ -329,6 +329,22 @@ context compaction.
 
 ## Work Log
 
+- 2026-06-25: Recorded the Cloudflare API Worker AI media asset signed-access
+  migration docs evidence. Commit `e129227` updates the Cloudflare production
+  runbook, deployment runbook, production gap report, hardening ledger, and
+  security baseline for code commit `665adae`, tying
+  `GET /api/enterprise/ai/media-assets/:id/access`,
+  `ENABLE_WORKER_AI_MEDIA_ASSET_ACCESS_READ_MODEL=false`, Hyperdrive/RLS/session
+  authority, `resource.generate`, `enterprise_media_assets`,
+  `assets.id::text = $2`, invalid path/query no-DB proof, `available` status
+  enforcement, Web Crypto SigV4 signing, storage signing fail-closed behavior,
+  storage secret absence from checked-in Wrangler vars, tenant-data cache
+  fail-closed behavior, missing/unavailable/malformed rollback, and verification
+  evidence to the cold-context recovery trail. Verification before ledger
+  logging: `npm run verify:enterprise-continuity-ledger` failed only on
+  `recent-material-commits-logged` for this new docs commit, while `npm run
+  verify:enterprise-security-baseline` passed and `git diff --check` passed.
+
 - 2026-06-25: Extended the Cloudflare API Worker strangler migration with the
   AI media asset signed-access route. Commit `665adae` adds
   `GET /api/enterprise/ai/media-assets/:id/access` as a Worker-native Hono route
