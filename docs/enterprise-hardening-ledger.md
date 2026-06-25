@@ -328,6 +328,21 @@ context compaction.
 
 ## Work Log
 
+- 2026-06-25: Recorded the Cloudflare API Worker AI media assets read-model
+  migration docs evidence. Commit `959098b` updates the Cloudflare production
+  runbook, deployment runbook, production gap report, hardening ledger, and
+  security baseline for code commit `ce8e7e7`, tying
+  `GET /api/enterprise/ai/media-assets`,
+  `ENABLE_WORKER_AI_MEDIA_ASSETS_READ_MODEL=false`, Hyperdrive/RLS/session
+  authority, `resource.generate`, `enterprise_media_assets`, invalid limit
+  rejection, storage/checksum/status/lifecycle/timestamp validation,
+  secret-free metadata validation, tenant-data cache fail-closed behavior,
+  cross-tenant/secret-shaped-metadata/malformed-row rollback, and verification
+  evidence to the cold-context recovery trail. Verification before ledger
+  logging: `npm run verify:enterprise-continuity-ledger` failed only on
+  `recent-material-commits-logged` for this new docs commit, while `npm run
+  verify:enterprise-security-baseline` passed and `git diff --check` passed.
+
 - 2026-06-25: Extended the Cloudflare API Worker strangler migration with the
   AI media assets read model. Commit `ce8e7e7` adds
   `GET /api/enterprise/ai/media-assets` as a Worker-native Hono route through
