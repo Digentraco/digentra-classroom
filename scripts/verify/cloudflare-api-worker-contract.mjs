@@ -155,6 +155,7 @@ function checkWranglerApiConfig(config) {
     "ENABLE_WORKER_AI_MODEL_CONFIGS_READ_MODEL",
     "ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL",
     "ENABLE_WORKER_AI_OUTBOX_CLAIM_WRITE_MODEL",
+    "ENABLE_WORKER_AI_OUTBOX_DISPATCH_RESULT_WRITE_MODEL",
     "ENABLE_WORKER_AI_OUTBOX_EVENTS_READ_MODEL",
     "ENABLE_WORKER_AI_POLICY_DECISIONS_READ_MODEL",
     "ENABLE_WORKER_AI_PROVIDER_CREDENTIALS_READ_MODEL",
@@ -204,6 +205,7 @@ function checkWranglerApiConfig(config) {
     || productionVars.ENABLE_WORKER_AI_MODEL_CONFIGS_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_AI_OUTBOX_CLAIM_WRITE_MODEL !== "false"
+    || productionVars.ENABLE_WORKER_AI_OUTBOX_DISPATCH_RESULT_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_AI_OUTBOX_EVENTS_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_AI_POLICY_DECISIONS_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_AI_PROVIDER_CREDENTIALS_READ_MODEL !== "false"
@@ -257,6 +259,8 @@ function checkWranglerApiConfig(config) {
         productionVars.ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL,
       aiOutboxClaimWriteModelEnabled:
         productionVars.ENABLE_WORKER_AI_OUTBOX_CLAIM_WRITE_MODEL,
+      aiOutboxDispatchResultWriteModelEnabled:
+        productionVars.ENABLE_WORKER_AI_OUTBOX_DISPATCH_RESULT_WRITE_MODEL,
       aiOutboxEventsReadModelEnabled:
         productionVars.ENABLE_WORKER_AI_OUTBOX_EVENTS_READ_MODEL,
       aiPolicyDecisionsReadModelEnabled:
@@ -321,6 +325,7 @@ function checkApiWorkerSource(source) {
     "/api/enterprise/ai/media-assets/:id/quarantine",
     "/api/enterprise/ai/model-configs",
     "/api/enterprise/ai/operations-evidence",
+    "/api/enterprise/ai/outbox-events/:id/dispatch-result",
     "/api/enterprise/ai/outbox-events",
     "/api/enterprise/ai/policy-decisions",
     "/api/enterprise/ai/provider-credentials",
@@ -372,9 +377,13 @@ function checkApiWorkerSource(source) {
     "ai.media_asset.deleted",
     "enterprise_outbox_events",
     "aiOutboxEventsClaimSql",
+    "aiOutboxDispatchSuccessSql",
+    "aiOutboxDispatchFailureSql",
     "FOR UPDATE SKIP LOCKED",
     "events.status = 'processing'",
     "worker_ai_outbox_claim_write_model_route_disabled",
+    "worker_ai_outbox_dispatch_result_write_model_route_disabled",
+    "ai_outbox_event_not_claimable",
     "enterprise_policy_decisions",
     "enterprise_ai_provider_credentials",
     "metadata ? 'aiSafetyEvaluationId'",
@@ -424,6 +433,7 @@ function checkApiWorkerSource(source) {
     "invalid_path_parameter",
     "worker_ai_model_configs_read_model_route_disabled",
     "worker_ai_outbox_claim_write_model_route_disabled",
+    "worker_ai_outbox_dispatch_result_write_model_route_disabled",
     "worker_ai_outbox_events_read_model_route_disabled",
     "worker_ai_policy_decisions_read_model_route_disabled",
     "worker_ai_provider_credentials_read_model_route_disabled",
@@ -527,6 +537,9 @@ function checkApiWorkerTests(source) {
     "ai.media_asset.quarantined",
     "ai.media_asset.deleted",
     "enterprise_outbox_events",
+    "worker_ai_outbox_dispatch_result_write_model_route_disabled",
+    "ai_outbox_dispatch_result_unavailable",
+    "simulated AI outbox dispatch result failure",
     "enterprise_policy_decisions",
     "enterprise_ai_provider_credentials",
     "metadata ? 'aiSafetyEvaluationId'",
@@ -562,6 +575,7 @@ function checkApiWorkerTests(source) {
     "ai_media_asset_lifecycle_unavailable",
     "ai_media_assets_unavailable",
     "ai_policy_decisions_unavailable",
+    "ai_outbox_dispatch_result_unavailable",
     "ai_outbox_events_unavailable",
     "ai_provider_credentials_unavailable",
     "procurement_readiness_unavailable",

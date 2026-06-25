@@ -34,6 +34,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_AI_MODEL_CONFIGS_READ_MODEL?: string;
   ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL?: string;
   ENABLE_WORKER_AI_OUTBOX_CLAIM_WRITE_MODEL?: string;
+  ENABLE_WORKER_AI_OUTBOX_DISPATCH_RESULT_WRITE_MODEL?: string;
   ENABLE_WORKER_AI_OUTBOX_EVENTS_READ_MODEL?: string;
   ENABLE_WORKER_AI_POLICY_DECISIONS_READ_MODEL?: string;
   ENABLE_WORKER_AI_PROVIDER_CREDENTIALS_READ_MODEL?: string;
@@ -90,6 +91,7 @@ type ApiWorkerConfig = {
   aiModelConfigsReadModelEnabled: boolean;
   aiOperationsEvidenceReadModelEnabled: boolean;
   aiOutboxClaimWriteModelEnabled: boolean;
+  aiOutboxDispatchResultWriteModelEnabled: boolean;
   aiOutboxEventsReadModelEnabled: boolean;
   aiPolicyDecisionsReadModelEnabled: boolean;
   aiProviderCredentialsReadModelEnabled: boolean;
@@ -235,6 +237,7 @@ type AiSafetyModelProvider = "demo" | "openai" | "fal" | "google" | "fallback";
 type EnterpriseAiProviderKey = "openai" | "fal" | "google";
 type EnterpriseAiJobStatus = "queued" | "running" | "succeeded" | "failed" | "cancelled";
 type EnterpriseOutboxEventStatus = "pending" | "processing" | "sent" | "failed";
+type AiOutboxDispatchResultOutcome = "sent" | "retrying" | "failed";
 type EnterpriseAiJobModality =
   | "text"
   | "image"
@@ -1059,6 +1062,12 @@ type AiOutboxClaimInput = {
   staleProcessingSeconds: number;
 };
 
+type AiOutboxDispatchResultInput = {
+  errorMessage?: string;
+  outcome: AiOutboxDispatchResultOutcome;
+  retryAfterSeconds: number;
+};
+
 type LmsSyncRun = {
   assignmentId: string;
   assignmentTitle: string;
@@ -1398,6 +1407,7 @@ const operationalRecordPayloadIntegrityVersion = "canonical-json-sha256-v1";
 const aiJobSubmissionOperationKey = "enterprise.ai.jobs.submit";
 const aiJobSubmissionRoutePath = "/api/enterprise/ai/jobs";
 const aiOutboxClaimRoutePath = "/api/enterprise/ai/outbox-events/claim";
+const aiOutboxDispatchResultRoutePath = "/api/enterprise/ai/outbox-events/:id/dispatch-result";
 const enterpriseSessionTokenCookieName = "__Host-digentra-enterprise-session-token";
 const enterpriseSessionTokenAudiencePattern = /^[A-Za-z0-9][A-Za-z0-9_.:-]{2,120}$/;
 const enterpriseSessionTokenIdPattern = /^[A-Za-z0-9_-]{32,128}$/;
@@ -1639,6 +1649,11 @@ const enterpriseOutboxEventStatuses = new Set<EnterpriseOutboxEventStatus>([
   "pending",
   "processing",
   "sent",
+  "failed"
+]);
+const aiOutboxDispatchResultOutcomes = new Set<AiOutboxDispatchResultOutcome>([
+  "sent",
+  "retrying",
   "failed"
 ]);
 const enterpriseAiJobModalities = new Set<EnterpriseAiJobModality>([
@@ -2523,6 +2538,56 @@ RETURNING events.id::text AS id,
   events.last_error,
   events.processed_at
 `;
+const aiOutboxDispatchSuccessSql = `
+UPDATE enterprise_outbox_events events
+SET status = 'sent',
+  last_error = NULL,
+  processed_at = now()
+WHERE events.tenant_id = $1
+  AND events.id::text = $2
+  AND events.status = 'processing'
+  AND events.event_type LIKE 'ai.%'
+RETURNING events.id::text AS id,
+  $3::text AS tenant_external_key,
+  events.aggregate_type,
+  events.aggregate_id,
+  events.event_type,
+  events.payload,
+  events.status,
+  events.attempts,
+  events.available_at,
+  events.created_at,
+  events.last_attempted_at,
+  events.last_error,
+  events.processed_at
+`;
+const aiOutboxDispatchFailureSql = `
+UPDATE enterprise_outbox_events events
+SET status = CASE WHEN $3::text = 'failed' THEN 'failed' ELSE 'pending' END,
+  available_at = CASE
+    WHEN $3::text = 'failed' THEN events.available_at
+    ELSE now() + ($4::int * interval '1 second')
+  END,
+  last_error = $5,
+  processed_at = CASE WHEN $3::text = 'failed' THEN now() ELSE NULL END
+WHERE events.tenant_id = $1
+  AND events.id::text = $2
+  AND events.status = 'processing'
+  AND events.event_type LIKE 'ai.%'
+RETURNING events.id::text AS id,
+  $6::text AS tenant_external_key,
+  events.aggregate_type,
+  events.aggregate_id,
+  events.event_type,
+  events.payload,
+  events.status,
+  events.attempts,
+  events.available_at,
+  events.created_at,
+  events.last_attempted_at,
+  events.last_error,
+  events.processed_at
+`;
 const workerSessionAuthoritySql = `
 SELECT sessions.external_key, sessions.status, sessions.expires_at, sessions.revoked_at,
   sessions.token_hash, users.id::text AS user_id,
@@ -2725,6 +2790,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
     ),
     aiOutboxClaimWriteModelEnabled: boolEnabled(
       env.ENABLE_WORKER_AI_OUTBOX_CLAIM_WRITE_MODEL,
+      false
+    ),
+    aiOutboxDispatchResultWriteModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_AI_OUTBOX_DISPATCH_RESULT_WRITE_MODEL,
       false
     ),
     aiOutboxEventsReadModelEnabled: boolEnabled(
@@ -3198,6 +3267,102 @@ async function aiOutboxClaimInputFromRequest(request: Request): Promise<AiOutbox
       parsed,
       "staleProcessingSeconds",
       300,
+      30,
+      86_400
+    )
+  };
+}
+
+const aiOutboxDispatchErrorSecretPattern =
+  /(postgres(?:ql)?:\/\/|authorization|bearer\s+[A-Za-z0-9._-]+|api[_ -]?key|client[_ -]?secret|password\s*=|sk-[A-Za-z0-9_-]{10,}|AIza[0-9A-Za-z_-]{20,})/i;
+
+function aiOutboxDispatchErrorMessage(value: unknown): string {
+  if (typeof value !== "string") {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const trimmed = value.trim();
+
+  if (
+    trimmed.length < 1 ||
+    trimmed.length > 2_000 ||
+    aiOutboxDispatchErrorSecretPattern.test(trimmed)
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  return trimmed;
+}
+
+async function aiOutboxDispatchResultInputFromRequest(
+  request: Request
+): Promise<AiOutboxDispatchResultInput> {
+  const contentLength = request.headers.get("Content-Length");
+
+  if (contentLength && Number(contentLength) > 4096) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (!request.body) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
+
+  if (!contentType.includes("application/json")) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const rawBody = await request.text();
+
+  if (!rawBody.trim() || rawBody.length > 4096) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  let parsed: unknown;
+
+  try {
+    parsed = JSON.parse(rawBody) as unknown;
+  } catch {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (!isRecord(parsed)) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const keys = Object.keys(parsed);
+
+  if (
+    keys.some((key) => key !== "outcome" && key !== "errorMessage" && key !== "retryAfterSeconds")
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const outcome = nonEmptyString(parsed.outcome);
+
+  if (!outcome || !aiOutboxDispatchResultOutcomes.has(outcome as AiOutboxDispatchResultOutcome)) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (outcome === "sent") {
+    if (parsed.errorMessage !== undefined || parsed.retryAfterSeconds !== undefined) {
+      throw new WorkerAuthorizationError(400, "invalid_request_body");
+    }
+
+    return {
+      outcome,
+      retryAfterSeconds: 60
+    };
+  }
+
+  return {
+    errorMessage: aiOutboxDispatchErrorMessage(parsed.errorMessage),
+    outcome: outcome as AiOutboxDispatchResultOutcome,
+    retryAfterSeconds: boundedIntegerBodyField(
+      parsed,
+      "retryAfterSeconds",
+      60,
       30,
       86_400
     )
@@ -11406,6 +11571,103 @@ async function claimAiOutboxEventsInPostgres(input: {
   }
 }
 
+async function recordAiOutboxDispatchResultInPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  eventId: string;
+  request: Request;
+  result: AiOutboxDispatchResultInput;
+  tenantExternalKey: string;
+}): Promise<EnterpriseOutboxEvent> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "security.manage",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const queryResult = input.result.outcome === "sent"
+      ? await client.query(aiOutboxDispatchSuccessSql, [
+          tenantUuid,
+          input.eventId,
+          input.tenantExternalKey
+        ])
+      : await client.query(aiOutboxDispatchFailureSql, [
+          tenantUuid,
+          input.eventId,
+          input.result.outcome,
+          input.result.retryAfterSeconds,
+          input.result.errorMessage,
+          input.tenantExternalKey
+        ]);
+    const row = queryResult.rows[0];
+
+    if (!row) {
+      throw new WorkerAuthorizationError(404, "ai_outbox_event_not_claimable");
+    }
+
+    const outboxEvent = aiOutboxEventFromRow(row as AiOutboxEventRow, input.tenantExternalKey);
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return outboxEvent;
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "ai_outbox_dispatch_result_write_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "ai_outbox_dispatch_result_write_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
 async function readAnalyticsFromPostgres(input: {
   audience: string;
   connectionString: string;
@@ -14443,6 +14705,101 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "ai_outbox_claim_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.post(aiOutboxDispatchResultRoutePath, async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.aiOutboxDispatchResultWriteModelEnabled) {
+      return c.json(
+        {
+          error: "worker_ai_outbox_dispatch_result_write_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const outboxEvent = await recordAiOutboxDispatchResultInPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        eventId: workerPathParam(c.req.param("id")),
+        request: c.req.raw,
+        result: await aiOutboxDispatchResultInputFromRequest(c.req.raw),
+        tenantExternalKey
+      });
+
+      return c.json(
+        {
+          outboxEvent,
+          success: true
+        },
+        202
+      );
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "ai_outbox_dispatch_result_write_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "ai_outbox_dispatch_result_unavailable",
           requestId,
           success: false
         },
