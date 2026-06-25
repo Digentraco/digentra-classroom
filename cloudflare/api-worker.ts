@@ -1667,6 +1667,26 @@ WHERE jobs.tenant_id = $1
 ORDER BY jobs.created_at DESC, jobs.id DESC
 LIMIT $2
 `;
+const aiGenerationJobReadModelSql = `
+SELECT jobs.id::text AS id, tenants.external_key AS tenant_external_key,
+  requesters.external_key AS requested_by_external_key,
+  jobs.provider_key, jobs.model_id, jobs.status,
+  jobs.external_request_id, jobs.external_gateway_request_id,
+  jobs.prompt_hash, jobs.input, jobs.output, jobs.error_message,
+  jobs.cost_cents, jobs.latency_ms, jobs.metadata,
+  jobs.created_at, jobs.updated_at, jobs.completed_at
+FROM enterprise_ai_generation_jobs jobs
+JOIN enterprise_tenants tenants
+  ON tenants.id = jobs.tenant_id
+  AND tenants.deleted_at IS NULL
+LEFT JOIN enterprise_users requesters
+  ON requesters.id = jobs.requested_by_user_id
+  AND requesters.tenant_id = jobs.tenant_id
+  AND requesters.deleted_at IS NULL
+WHERE jobs.tenant_id = $1
+  AND jobs.id::text = $2
+LIMIT 1
+`;
 const aiPolicyDecisionsReadModelSql = `
 SELECT decisions.id::text AS id, decisions.external_key,
   decisions.actor_user_id::text AS actor_user_id,
@@ -1893,7 +1913,7 @@ const defaultCorsHeaders = [
 
 class WorkerAuthorizationError extends Error {
   constructor(
-    public readonly status: 400 | 401 | 403 | 503,
+    public readonly status: 400 | 401 | 403 | 404 | 503,
     public readonly code: string
   ) {
     super(code);
@@ -2247,6 +2267,18 @@ function aiGenerationJobsLimitFromRequest(request: Request): number {
   const params = new URL(request.url).searchParams;
 
   return boundedIntegerQueryParam(params, "limit", 1, 100) ?? 25;
+}
+
+const workerPathParamPattern = /^[A-Za-z0-9_.:-]{1,160}$/;
+
+function workerPathParam(value: string | undefined): string {
+  const trimmed = value?.trim() ?? "";
+
+  if (!workerPathParamPattern.test(trimmed)) {
+    throw new WorkerAuthorizationError(400, "invalid_path_parameter");
+  }
+
+  return trimmed;
 }
 
 function aiOutboxEventStatusQueryParam(
@@ -8227,6 +8259,93 @@ async function readAiGenerationJobsFromPostgres(input: {
   }
 }
 
+async function readAiGenerationJobFromPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  jobId: string;
+  request: Request;
+  tenantExternalKey: string;
+}): Promise<EnterpriseAiJob> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "resource.generate",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const result = await client.query(aiGenerationJobReadModelSql, [
+      tenantUuid,
+      input.jobId
+    ]);
+    const row = result.rows[0];
+
+    if (!row) {
+      throw new WorkerAuthorizationError(404, "not_found");
+    }
+
+    const job = aiJobFromRow(row as AiJobRow, input.tenantExternalKey);
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return job;
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "ai_job_read_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "ai_job_read_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
 async function readAiOutboxEventsFromPostgres(input: {
   audience: string;
   connectionString: string;
@@ -10276,6 +10395,97 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "ai_jobs_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.get("/api/enterprise/ai/jobs/:id", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.aiJobsReadModelEnabled) {
+      return c.json(
+        {
+          error: "worker_ai_jobs_read_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const job = await readAiGenerationJobFromPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        jobId: workerPathParam(c.req.param("id")),
+        request: c.req.raw,
+        tenantExternalKey
+      });
+
+      return c.json({
+        job,
+        success: true
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "ai_job_read_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "ai_job_unavailable",
           requestId,
           success: false
         },
