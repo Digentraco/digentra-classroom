@@ -27,6 +27,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_INCIDENT_QUEUE_READ_MODEL?: string;
   ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL?: string;
   ENABLE_WORKER_LMS_SYNC_QUEUE_READ_MODEL?: string;
+  ENABLE_WORKER_REVIEW_TASK_QUEUE_READ_MODEL?: string;
   ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL?: string;
   ENABLE_WORKER_SUPPORT_SLA_READ_MODEL?: string;
   ENTERPRISE_SESSION_TOKEN_AUDIENCE?: string;
@@ -57,6 +58,7 @@ type ApiWorkerConfig = {
   incidentQueueReadModelEnabled: boolean;
   legalPrivacyReadModelEnabled: boolean;
   lmsSyncQueueReadModelEnabled: boolean;
+  reviewTaskQueueReadModelEnabled: boolean;
   requireHyperdrive: boolean;
   securityPolicyId: string;
   serviceHealthReadModelEnabled: boolean;
@@ -119,6 +121,20 @@ type LegalDocumentCategory =
 type LegalDocumentStatus = "accepted" | "pending" | "needs_review" | "expired";
 type LegalPrivacyStatus = "ready" | "needs_attention" | "blocked";
 type LmsSyncRunStatus = "queued" | "synced" | "failed" | "retrying";
+type EnterpriseRole =
+  | "owner"
+  | "school_admin"
+  | "curriculum_lead"
+  | "teacher"
+  | "student"
+  | "reviewer";
+type ApprovalRequestType = "resource" | "template_version" | "session_policy_exception";
+type ReviewTaskStatus = "open" | "in_progress" | "completed" | "overdue" | "blocked";
+type ReviewTaskPriority = "low" | "normal" | "high" | "urgent";
+type ReviewTaskType =
+  | "resource_approval"
+  | "template_version_approval"
+  | "session_policy_exception_approval";
 type EnterpriseIncidentSeverity = "sev1" | "sev2" | "sev3" | "sev4";
 type EnterpriseIncidentStatus =
   | "open"
@@ -385,6 +401,14 @@ type EnterpriseIncidentRow = QueryResultRow & {
   updated_at: Date | string | null;
 };
 
+type ReviewTaskRow = QueryResultRow & {
+  external_key: string;
+  payload: unknown;
+  status: string | null;
+  title: string | null;
+  updated_at: Date | string | null;
+};
+
 type AiSafetyEvaluationRow = QueryResultRow & {
   completed_at: Date | string | null;
   created_at: Date | string | null;
@@ -483,6 +507,45 @@ type EnterpriseIncidentQueueSummary = {
   tenantId: string;
   total: number;
   triaging: number;
+};
+
+type ReviewTask = {
+  approvalId: string;
+  approvalRequestType: ApprovalRequestType;
+  assignedRole: EnterpriseRole;
+  assignedToName?: string;
+  assignedToUserId?: string;
+  completedAt?: string;
+  completedById?: string;
+  completedByName?: string;
+  createdAt: string;
+  dueAt: string;
+  escalationNote?: string;
+  id: string;
+  notificationId?: string;
+  organizationUnitId?: string;
+  organizationUnitName?: string;
+  priority: ReviewTaskPriority;
+  slaHours: number;
+  sourceTemplateId?: string;
+  sourceTemplateVersion?: number;
+  sourceTemplateVersionId?: string;
+  status: ReviewTaskStatus;
+  taskType: ReviewTaskType;
+  tenantId: string;
+  title: string;
+};
+
+type ReviewTaskQueueSummary = {
+  averageHoursOpen: number;
+  completed: number;
+  generatedAt: string;
+  inProgress: number;
+  open: number;
+  overdue: number;
+  tasks: ReviewTask[];
+  tenantId: string;
+  urgent: number;
 };
 
 type OperationalRecordDigestRow = QueryResultRow & {
@@ -679,6 +742,37 @@ const lmsSyncRunStatuses = new Set<LmsSyncRunStatus>([
   "failed",
   "retrying"
 ]);
+const enterpriseRoles = new Set<EnterpriseRole>([
+  "owner",
+  "school_admin",
+  "curriculum_lead",
+  "teacher",
+  "student",
+  "reviewer"
+]);
+const approvalRequestTypes = new Set<ApprovalRequestType>([
+  "resource",
+  "template_version",
+  "session_policy_exception"
+]);
+const reviewTaskStatuses = new Set<ReviewTaskStatus>([
+  "open",
+  "in_progress",
+  "completed",
+  "overdue",
+  "blocked"
+]);
+const reviewTaskPriorities = new Set<ReviewTaskPriority>([
+  "low",
+  "normal",
+  "high",
+  "urgent"
+]);
+const reviewTaskTypes = new Set<ReviewTaskType>([
+  "resource_approval",
+  "template_version_approval",
+  "session_policy_exception_approval"
+]);
 const enterpriseIncidentSeverities = new Set<EnterpriseIncidentSeverity>([
   "sev1",
   "sev2",
@@ -829,6 +923,14 @@ SELECT external_key, status, title, payload, updated_at
 FROM enterprise_operational_records
 WHERE tenant_id = $1
   AND record_type = 'enterprise_incident'
+  AND deleted_at IS NULL
+ORDER BY updated_at DESC, external_key ASC
+`;
+const reviewTaskQueueReadModelSql = `
+SELECT external_key, status, title, payload, updated_at
+FROM enterprise_operational_records
+WHERE tenant_id = $1
+  AND record_type = 'review_task'
   AND deleted_at IS NULL
 ORDER BY updated_at DESC, external_key ASC
 `;
@@ -1033,6 +1135,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
     ),
     legalPrivacyReadModelEnabled: boolEnabled(env.ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL, false),
     lmsSyncQueueReadModelEnabled: boolEnabled(env.ENABLE_WORKER_LMS_SYNC_QUEUE_READ_MODEL, false),
+    reviewTaskQueueReadModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_REVIEW_TASK_QUEUE_READ_MODEL,
+      false
+    ),
     requireHyperdrive: boolEnabled(env.REQUIRE_HYPERDRIVE, isProduction),
     securityPolicyId: securityPolicyId || securityPolicyFallback,
     serviceHealthReadModelEnabled: boolEnabled(
@@ -2615,6 +2721,239 @@ function buildEnterpriseIncidentQueueSummary(
   };
 }
 
+function reviewTaskPayloadError(): Error {
+  return new Error("invalid_review_task_payload");
+}
+
+function requiredReviewTaskText(value: unknown): string {
+  const text = nonEmptyString(value);
+
+  if (!text) {
+    throw reviewTaskPayloadError();
+  }
+
+  return text;
+}
+
+function requiredReviewTaskTimestamp(value: unknown): string {
+  const timestamp = isoTimestamp(value);
+
+  if (!timestamp) {
+    throw reviewTaskPayloadError();
+  }
+
+  return timestamp;
+}
+
+function optionalReviewTaskTimestamp(value: unknown): string | undefined {
+  if (value === undefined || value === null || value === "") {
+    return undefined;
+  }
+
+  const timestamp = isoTimestamp(value);
+
+  if (!timestamp) {
+    throw reviewTaskPayloadError();
+  }
+
+  return timestamp;
+}
+
+function requiredReviewTaskSlaHours(value: unknown): number {
+  if (
+    typeof value !== "number" ||
+    !Number.isFinite(value) ||
+    value < 0 ||
+    value > 8760
+  ) {
+    throw reviewTaskPayloadError();
+  }
+
+  return Math.round(value);
+}
+
+function optionalReviewTaskVersion(value: unknown): number | undefined {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+
+  if (
+    typeof value !== "number" ||
+    !Number.isFinite(value) ||
+    value < 0 ||
+    value > 10_000
+  ) {
+    throw reviewTaskPayloadError();
+  }
+
+  return Math.round(value);
+}
+
+function enterpriseRole(value: unknown): EnterpriseRole {
+  const candidate = nonEmptyString(value);
+
+  if (!candidate || !enterpriseRoles.has(candidate as EnterpriseRole)) {
+    throw reviewTaskPayloadError();
+  }
+
+  return candidate as EnterpriseRole;
+}
+
+function approvalRequestType(value: unknown): ApprovalRequestType {
+  const candidate = nonEmptyString(value);
+
+  if (!candidate || !approvalRequestTypes.has(candidate as ApprovalRequestType)) {
+    throw reviewTaskPayloadError();
+  }
+
+  return candidate as ApprovalRequestType;
+}
+
+function reviewTaskStatusValue(value: unknown, fallback: unknown): ReviewTaskStatus {
+  const candidate = nonEmptyString(value) ?? nonEmptyString(fallback);
+
+  if (!candidate || !reviewTaskStatuses.has(candidate as ReviewTaskStatus)) {
+    throw reviewTaskPayloadError();
+  }
+
+  return candidate as ReviewTaskStatus;
+}
+
+function reviewTaskPriority(value: unknown): ReviewTaskPriority {
+  const candidate = nonEmptyString(value);
+
+  if (!candidate || !reviewTaskPriorities.has(candidate as ReviewTaskPriority)) {
+    throw reviewTaskPayloadError();
+  }
+
+  return candidate as ReviewTaskPriority;
+}
+
+function reviewTaskType(value: unknown): ReviewTaskType {
+  const candidate = nonEmptyString(value);
+
+  if (!candidate || !reviewTaskTypes.has(candidate as ReviewTaskType)) {
+    throw reviewTaskPayloadError();
+  }
+
+  return candidate as ReviewTaskType;
+}
+
+function reviewTaskStatusWithSla(task: ReviewTask): ReviewTaskStatus {
+  if (task.status === "completed" || task.status === "blocked") {
+    return task.status;
+  }
+
+  const dueTime = timestampMs(task.dueAt);
+
+  if (dueTime !== undefined && dueTime < Date.now()) {
+    return "overdue";
+  }
+
+  return task.status === "overdue" ? "open" : task.status;
+}
+
+function reviewTaskRowFromQueryRow(row: QueryResultRow): ReviewTaskRow {
+  return {
+    external_key: nonEmptyString(row.external_key) ?? "unknown_review_task",
+    payload: row.payload,
+    status: nonEmptyString(row.status) ?? null,
+    title: nonEmptyString(row.title) ?? null,
+    updated_at: row.updated_at instanceof Date || typeof row.updated_at === "string"
+      ? row.updated_at
+      : null
+  };
+}
+
+function reviewTaskFromRow(row: ReviewTaskRow, tenantExternalKey: string): ReviewTask {
+  const payload = isRecord(row.payload) ? row.payload : undefined;
+  const tenantId = nonEmptyString(payload?.tenantId);
+
+  if (!payload || tenantId !== tenantExternalKey) {
+    throw reviewTaskPayloadError();
+  }
+
+  const task: ReviewTask = {
+    approvalId: requiredReviewTaskText(payload.approvalId),
+    approvalRequestType: approvalRequestType(payload.approvalRequestType),
+    assignedRole: enterpriseRole(payload.assignedRole),
+    assignedToName: nonEmptyString(payload.assignedToName),
+    assignedToUserId: nonEmptyString(payload.assignedToUserId),
+    completedAt: optionalReviewTaskTimestamp(payload.completedAt),
+    completedById: nonEmptyString(payload.completedById),
+    completedByName: nonEmptyString(payload.completedByName),
+    createdAt: requiredReviewTaskTimestamp(payload.createdAt),
+    dueAt: requiredReviewTaskTimestamp(payload.dueAt),
+    escalationNote: nonEmptyString(payload.escalationNote),
+    id: nonEmptyString(payload.id) ?? row.external_key,
+    notificationId: nonEmptyString(payload.notificationId),
+    organizationUnitId: nonEmptyString(payload.organizationUnitId),
+    organizationUnitName: nonEmptyString(payload.organizationUnitName),
+    priority: reviewTaskPriority(payload.priority),
+    slaHours: requiredReviewTaskSlaHours(payload.slaHours),
+    sourceTemplateId: nonEmptyString(payload.sourceTemplateId),
+    sourceTemplateVersion: optionalReviewTaskVersion(payload.sourceTemplateVersion),
+    sourceTemplateVersionId: nonEmptyString(payload.sourceTemplateVersionId),
+    status: reviewTaskStatusValue(payload.status, row.status),
+    taskType: reviewTaskType(payload.taskType),
+    tenantId,
+    title: nonEmptyString(payload.title) ?? row.title ?? row.external_key
+  };
+
+  return {
+    ...task,
+    status: reviewTaskStatusWithSla(task)
+  };
+}
+
+function buildReviewTaskQueueSummary(
+  tasks: ReviewTask[],
+  tenantExternalKey: string
+): ReviewTaskQueueSummary {
+  const statusRank: Record<ReviewTaskStatus, number> = {
+    overdue: 0,
+    open: 1,
+    in_progress: 2,
+    blocked: 3,
+    completed: 4
+  };
+  const sortedTasks = [...tasks].sort((first, second) => {
+    const rank = statusRank[first.status] - statusRank[second.status];
+
+    if (rank !== 0) {
+      return rank;
+    }
+
+    const dueTime = (timestampMs(first.dueAt) ?? 0) - (timestampMs(second.dueAt) ?? 0);
+
+    return dueTime || first.id.localeCompare(second.id);
+  });
+  const generatedAt = new Date().toISOString();
+  const generatedAtMs = Date.parse(generatedAt);
+  const activeTasks = sortedTasks.filter(
+    (task) => task.status !== "completed" && task.status !== "blocked"
+  );
+  const totalHoursOpen = activeTasks.reduce((total, task) => {
+    const createdAt = timestampMs(task.createdAt);
+
+    return total + (createdAt === undefined ? 0 : Math.max(0, generatedAtMs - createdAt) / 3_600_000);
+  }, 0);
+
+  return {
+    averageHoursOpen: activeTasks.length ? Math.round(totalHoursOpen / activeTasks.length) : 0,
+    completed: sortedTasks.filter((task) => task.status === "completed").length,
+    generatedAt,
+    inProgress: sortedTasks.filter((task) => task.status === "in_progress").length,
+    open: sortedTasks.filter((task) => task.status === "open").length,
+    overdue: sortedTasks.filter((task) => task.status === "overdue").length,
+    tasks: sortedTasks,
+    tenantId: tenantExternalKey,
+    urgent: sortedTasks.filter(
+      (task) => task.priority === "urgent" && task.status !== "completed"
+    ).length
+  };
+}
+
 function aiSafetyEvaluationRowFromQueryRow(row: QueryResultRow): AiSafetyEvaluationRow {
   return {
     completed_at: row.completed_at instanceof Date || typeof row.completed_at === "string"
@@ -3746,6 +4085,88 @@ async function readEnterpriseIncidentQueueFromPostgres(input: {
   }
 }
 
+async function readReviewTaskQueueFromPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  request: Request;
+  tenantExternalKey: string;
+}) {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "approval.review",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const result = await client.query(reviewTaskQueueReadModelSql, [tenantUuid]);
+    const queue = buildReviewTaskQueueSummary(
+      result.rows.map((row) =>
+        reviewTaskFromRow(reviewTaskRowFromQueryRow(row), input.tenantExternalKey)
+      ),
+      input.tenantExternalKey
+    );
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return queue;
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "review_task_queue_read_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "review_task_queue_read_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
 async function readAiSafetyEvaluationSummaryFromPostgres(input: {
   audience: string;
   connectionString: string;
@@ -4805,6 +5226,96 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "incident_queue_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.get("/api/enterprise/review-tasks", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.reviewTaskQueueReadModelEnabled) {
+      return c.json(
+        {
+          error: "worker_review_task_queue_read_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const queue = await readReviewTaskQueueFromPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        request: c.req.raw,
+        tenantExternalKey
+      });
+
+      return c.json({
+        queue,
+        success: true
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "review_task_queue_read_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "review_task_queue_unavailable",
           requestId,
           success: false
         },

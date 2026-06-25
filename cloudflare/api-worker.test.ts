@@ -23,6 +23,7 @@ const env = {
   ENABLE_WORKER_INCIDENT_QUEUE_READ_MODEL: "false",
   ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL: "false",
   ENABLE_WORKER_LMS_SYNC_QUEUE_READ_MODEL: "false",
+  ENABLE_WORKER_REVIEW_TASK_QUEUE_READ_MODEL: "false",
   ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL: "false",
   ENABLE_WORKER_SUPPORT_SLA_READ_MODEL: "false",
   ENTERPRISE_SESSION_TOKEN_AUDIENCE: "digentra-classroom-api",
@@ -199,6 +200,16 @@ function incidentQueuePreviewEnv(overrides: Partial<ApiWorkerBindings> = {}): Ap
   };
 }
 
+function reviewTaskQueuePreviewEnv(overrides: Partial<ApiWorkerBindings> = {}): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_REVIEW_TASK_QUEUE_READ_MODEL: "true",
+    ...overrides
+  };
+}
+
 function aiOperationsEvidencePreviewEnv(
   overrides: Partial<ApiWorkerBindings> = {}
 ): ApiWorkerBindings {
@@ -284,12 +295,14 @@ function fakePostgresClient(input: {
   failIncidentQueueSelect?: boolean;
   failLegalPrivacySelect?: boolean;
   failLmsSyncQueueSelect?: boolean;
+  failReviewTaskQueueSelect?: boolean;
   failServiceHealthSelect?: boolean;
   failSupportSlaSelect?: boolean;
   legalPrivacyRows?: QueryResultRow[];
   incidentRows?: QueryResultRow[];
   lmsSyncRows?: QueryResultRow[];
   permissionAllowed?: boolean;
+  reviewTaskRows?: QueryResultRow[];
   rows?: QueryResultRow[];
   sessionRows?: QueryResultRow[];
   supportRows?: QueryResultRow[];
@@ -390,6 +403,13 @@ function fakePostgresClient(input: {
         throw new Error("simulated incident queue read-model failure");
       }
 
+      if (
+        input.failReviewTaskQueueSelect &&
+        text.includes("record_type = 'review_task'")
+      ) {
+        throw new Error("simulated review task queue read-model failure");
+      }
+
       if (text.includes("FROM enterprise_sessions")) {
         return {
           rows: input.sessionRows ?? []
@@ -478,6 +498,12 @@ function fakePostgresClient(input: {
       if (text.includes("record_type = 'enterprise_incident'")) {
         return {
           rows: input.incidentRows ?? []
+        };
+      }
+
+      if (text.includes("record_type = 'review_task'")) {
+        return {
+          rows: input.reviewTaskRows ?? []
         };
       }
 
@@ -764,6 +790,24 @@ describe("Cloudflare API Worker", () => {
     expect(response.status).toBe(503);
   });
 
+  it("keeps the review task queue read model disabled in production by default", async () => {
+    const response = await apiWorker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/review-tasks", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      env,
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "worker_review_task_queue_read_model_route_disabled",
+      success: false
+    });
+    expect(response.status).toBe(503);
+  });
+
   it("keeps the AI operations evidence read model disabled in production by default", async () => {
     const response = await apiWorker.fetch(
       new Request("https://api.digentra.example/api/enterprise/ai/operations-evidence", {
@@ -1020,6 +1064,27 @@ describe("Cloudflare API Worker", () => {
         }
       }),
       incidentQueuePreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "enterprise_session_required",
+      success: false
+    });
+    expect(response.status).toBe(401);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires a session proof before review task queue reads can hit PostgreSQL", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/review-tasks", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      reviewTaskQueuePreviewEnv(),
       context()
     );
 
@@ -2419,6 +2484,155 @@ describe("Cloudflare API Worker", () => {
     expect(fakeClient.end).toHaveBeenCalledOnce();
   });
 
+  it("reads review task queue through Hyperdrive with tenant RLS context and approval review permission", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      reviewTaskRows: [
+        {
+          external_key: "task_overdue",
+          payload: {
+            approvalId: "approval_overdue",
+            approvalRequestType: "resource",
+            assignedRole: "curriculum_lead",
+            createdAt: "2026-06-25T08:00:00.000Z",
+            dueAt: "2026-06-25T09:00:00.000Z",
+            escalationNote: "SLA is under pressure; assign a curriculum reviewer.",
+            id: "task_overdue",
+            notificationId: "notification_overdue",
+            organizationUnitId: "org_school_northview",
+            organizationUnitName: "Northview Elementary",
+            priority: "urgent",
+            slaHours: 48,
+            status: "open",
+            taskType: "resource_approval",
+            tenantId: "tenant_northview",
+            title: "Review overdue worksheet"
+          },
+          status: "open",
+          title: "Review overdue worksheet",
+          updated_at: new Date("2026-06-25T09:00:00.000Z")
+        },
+        {
+          external_key: "task_in_progress",
+          payload: {
+            approvalId: "approval_progress",
+            approvalRequestType: "template_version",
+            assignedRole: "reviewer",
+            assignedToName: "Curriculum Reviewer",
+            assignedToUserId: "user_reviewer",
+            createdAt: "2036-06-25T08:00:00.000Z",
+            dueAt: "2036-06-26T08:00:00.000Z",
+            id: "task_in_progress",
+            priority: "high",
+            slaHours: 24,
+            sourceTemplateId: "template_math",
+            sourceTemplateVersion: 3,
+            sourceTemplateVersionId: "template_math_v3",
+            status: "in_progress",
+            taskType: "template_version_approval",
+            tenantId: "tenant_northview",
+            title: "Review template version"
+          },
+          status: "in_progress",
+          title: "Review template version",
+          updated_at: new Date("2036-06-25T08:10:00.000Z")
+        },
+        {
+          external_key: "task_completed",
+          payload: {
+            approvalId: "approval_completed",
+            approvalRequestType: "session_policy_exception",
+            assignedRole: "owner",
+            completedAt: "2026-06-25T08:30:00.000Z",
+            completedById: "user_owner",
+            completedByName: "Owner",
+            createdAt: "2026-06-25T07:00:00.000Z",
+            dueAt: "2026-06-25T11:00:00.000Z",
+            id: "task_completed",
+            priority: "urgent",
+            slaHours: 4,
+            status: "completed",
+            taskType: "session_policy_exception_approval",
+            tenantId: "tenant_northview",
+            title: "Review session policy exception"
+          },
+          status: "completed",
+          title: "Review session policy exception",
+          updated_at: new Date("2026-06-25T08:30:00.000Z")
+        }
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const createPostgresClient = vi.fn(() => fakeClient.client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/review-tasks", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      reviewTaskQueuePreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      queue: {
+        completed: number;
+        inProgress: number;
+        open: number;
+        overdue: number;
+        tasks: { id: string; status: string; tenantId: string }[];
+        tenantId: string;
+        urgent: number;
+      };
+      success: boolean;
+    };
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(body.success).toBe(true);
+    expect(body.queue).toMatchObject({
+      completed: 1,
+      inProgress: 1,
+      open: 0,
+      overdue: 1,
+      tenantId: "tenant_northview",
+      urgent: 1
+    });
+    expect(body.queue.tasks.map((task) => task.id)).toEqual([
+      "task_overdue",
+      "task_in_progress",
+      "task_completed"
+    ]);
+    expect(body.queue.tasks.map((task) => task.status)).toEqual([
+      "overdue",
+      "in_progress",
+      "completed"
+    ]);
+    expect(body.queue.tasks.every((task) => task.tenantId === "tenant_northview")).toBe(true);
+    expect(createPostgresClient).toHaveBeenCalledWith(
+      "postgres://hyperdrive.internal/digentra_classroom"
+    );
+    expect(fakeClient.calls[0]).toEqual({ text: "BEGIN", values: undefined });
+    expect(fakeClient.calls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(fakeClient.calls[2]?.text).toContain("FROM enterprise_sessions");
+    expect(fakeClient.calls[2]?.values).toEqual([expectedTenantUuid, sessionProof.hash]);
+    expect(fakeClient.calls[3]?.text).toContain("record_type = 'role_permission'");
+    expect(fakeClient.calls[3]?.values).toEqual([
+      expectedTenantUuid,
+      ["school_admin"],
+      "approval.review"
+    ]);
+    expect(fakeClient.calls[4]?.text).toContain("record_type = 'review_task'");
+    expect(fakeClient.calls[4]?.values).toEqual([expectedTenantUuid]);
+    expect(fakeClient.calls[5]).toEqual({ text: "COMMIT", values: undefined });
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
   it("reads AI operations evidence through Hyperdrive with digest verification and PostgreSQL session authority", async () => {
     const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
     const sessionProof = createWorkerSessionProof();
@@ -3112,6 +3326,92 @@ describe("Cloudflare API Worker", () => {
     expect(response.status).toBe(503);
     expect(body).toEqual({
       error: "incident_queue_unavailable",
+      requestId: expect.any(String),
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(fakeClient.calls.map((call) => call.text)).toContain("ROLLBACK");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back review task queue reads when PostgreSQL payload tenant is malformed", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      reviewTaskRows: [
+        {
+          external_key: "task_malformed",
+          payload: {
+            approvalId: "approval_malformed",
+            approvalRequestType: "resource",
+            assignedRole: "curriculum_lead",
+            createdAt: "2026-06-25T08:00:00.000Z",
+            dueAt: "2026-06-25T10:00:00.000Z",
+            id: "task_malformed",
+            priority: "urgent",
+            slaHours: 48,
+            status: "open",
+            taskType: "resource_approval",
+            tenantId: "tenant_other",
+            title: "Malformed review task"
+          },
+          status: "open",
+          title: "Malformed review task",
+          updated_at: new Date("2026-06-25T08:00:00.000Z")
+        }
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/review-tasks", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      reviewTaskQueuePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "review_task_queue_unavailable",
+      requestId: expect.any(String),
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(fakeClient.calls.map((call) => call.text)).toContain("ROLLBACK");
+    expect(fakeClient.calls.map((call) => call.text)).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back review task queue SQL failures without leaking the Hyperdrive connection string", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failReviewTaskQueueSelect: true,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/review-tasks", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      reviewTaskQueuePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "review_task_queue_unavailable",
       requestId: expect.any(String),
       success: false
     });

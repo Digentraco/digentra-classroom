@@ -150,6 +150,7 @@ function checkWranglerApiConfig(config) {
     "ENABLE_WORKER_INCIDENT_QUEUE_READ_MODEL",
     "ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL",
     "ENABLE_WORKER_LMS_SYNC_QUEUE_READ_MODEL",
+    "ENABLE_WORKER_REVIEW_TASK_QUEUE_READ_MODEL",
     "ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL",
     "ENABLE_WORKER_SUPPORT_SLA_READ_MODEL",
     "ENTERPRISE_SESSION_TOKEN_AUDIENCE",
@@ -180,6 +181,7 @@ function checkWranglerApiConfig(config) {
     || productionVars.ENABLE_WORKER_INCIDENT_QUEUE_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_LMS_SYNC_QUEUE_READ_MODEL !== "false"
+    || productionVars.ENABLE_WORKER_REVIEW_TASK_QUEUE_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_SUPPORT_SLA_READ_MODEL !== "false"
     || productionVars.ENTERPRISE_SESSION_TOKEN_AUDIENCE !== "digentra-classroom-api"
@@ -205,6 +207,8 @@ function checkWranglerApiConfig(config) {
       incidentQueueReadModelEnabled: productionVars.ENABLE_WORKER_INCIDENT_QUEUE_READ_MODEL,
       legalPrivacyReadModelEnabled: productionVars.ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL,
       lmsSyncQueueReadModelEnabled: productionVars.ENABLE_WORKER_LMS_SYNC_QUEUE_READ_MODEL,
+      reviewTaskQueueReadModelEnabled:
+        productionVars.ENABLE_WORKER_REVIEW_TASK_QUEUE_READ_MODEL,
       sessionTokenAudience: productionVars.ENTERPRISE_SESSION_TOKEN_AUDIENCE,
       serviceHealthReadModelEnabled: productionVars.ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL,
       supportSlaReadModelEnabled: productionVars.ENABLE_WORKER_SUPPORT_SLA_READ_MODEL,
@@ -239,6 +243,7 @@ function checkApiWorkerSource(source) {
     "/api/enterprise/ai-safety/evaluations",
     "/api/enterprise/incidents",
     "/api/enterprise/lms-sync-queue",
+    "/api/enterprise/review-tasks",
     "/api/enterprise/service-health",
     "/api/enterprise/continuity",
     "/api/enterprise/support-sla",
@@ -265,6 +270,7 @@ function checkApiWorkerSource(source) {
     "metadata ? 'aiSafetyEvaluationId'",
     "record_type = 'analytics_snapshot'",
     "record_type = 'enterprise_incident'",
+    "record_type = 'review_task'",
     "ai_provider_failover_evidence",
     "record_type = 'lms_sync_run'",
     "record_type = 'service_health_check'",
@@ -284,6 +290,7 @@ function checkApiWorkerSource(source) {
     "worker_ai_operations_evidence_read_model_route_disabled",
     "worker_legal_privacy_read_model_route_disabled",
     "worker_lms_sync_queue_read_model_route_disabled",
+    "worker_review_task_queue_read_model_route_disabled",
     "FROM enterprise_operational_records",
     "host_not_allowed",
     "Strict-Transport-Security"
@@ -323,6 +330,7 @@ function checkApiWorkerTests(source) {
     "worker_ai_operations_evidence_read_model_route_disabled",
     "worker_legal_privacy_read_model_route_disabled",
     "worker_lms_sync_queue_read_model_route_disabled",
+    "worker_review_task_queue_read_model_route_disabled",
     "enterprise_session_required",
     "enterprise_session_invalid",
     "enterprise_permission_denied",
@@ -342,6 +350,7 @@ function checkApiWorkerTests(source) {
     "metadata ? 'aiSafetyEvaluationId'",
     "record_type = 'analytics_snapshot'",
     "record_type = 'enterprise_incident'",
+    "record_type = 'review_task'",
     "ai_provider_failover_evidence",
     "record_type = 'lms_sync_run'",
     "record_type = 'service_health_check'",
