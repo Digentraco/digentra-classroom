@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { secureHeaders } from "hono/secure-headers";
+import type { Context } from "hono";
 import { Client } from "pg";
 import type { QueryResultRow } from "pg";
 
@@ -26,6 +27,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_AI_EVALUATION_REGRESSIONS_READ_MODEL?: string;
   ENABLE_WORKER_AI_JOBS_READ_MODEL?: string;
   ENABLE_WORKER_AI_MEDIA_ASSET_ACCESS_READ_MODEL?: string;
+  ENABLE_WORKER_AI_MEDIA_ASSET_LIFECYCLE_WRITE_MODEL?: string;
   ENABLE_WORKER_AI_MEDIA_ASSETS_READ_MODEL?: string;
   ENABLE_WORKER_AI_MODEL_CONFIGS_READ_MODEL?: string;
   ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL?: string;
@@ -76,6 +78,7 @@ type ApiWorkerConfig = {
   aiEvaluationRegressionsReadModelEnabled: boolean;
   aiJobsReadModelEnabled: boolean;
   aiMediaAssetAccessReadModelEnabled: boolean;
+  aiMediaAssetLifecycleWriteModelEnabled: boolean;
   aiMediaAssetsReadModelEnabled: boolean;
   aiModelConfigsReadModelEnabled: boolean;
   aiOperationsEvidenceReadModelEnabled: boolean;
@@ -458,6 +461,12 @@ type EnterpriseMediaAssetAccess = {
   storageProvider: EnterpriseMediaAssetStorageProvider;
   url: string;
 };
+
+type EnterpriseMediaAssetLifecycleInput = {
+  reason?: string;
+};
+
+type EnterpriseMediaAssetLifecycleAction = "delete" | "quarantine";
 
 type EnterpriseOutboxEvent = {
   aggregateId?: string;
@@ -1782,6 +1791,74 @@ WHERE assets.tenant_id = $1
   AND assets.id::text = $2
 LIMIT 1
 `;
+const aiMediaAssetQuarantineMutationSql = `
+WITH updated AS (
+  UPDATE enterprise_media_assets assets
+  SET status = 'quarantined',
+    metadata = assets.metadata || $3::jsonb,
+    deleted_at = NULL
+  WHERE assets.tenant_id = $1
+    AND assets.id::text = $2
+  RETURNING assets.id, assets.tenant_id, assets.created_by_user_id,
+    assets.generation_job_id, assets.storage_provider, assets.storage_key,
+    assets.content_type, assets.byte_size, assets.checksum, assets.status,
+    assets.metadata, assets.created_at, assets.deleted_at
+)
+SELECT updated.id::text AS id, tenants.external_key AS tenant_external_key,
+  creators.external_key AS created_by_external_key,
+  updated.generation_job_id::text AS generation_job_id,
+  updated.storage_provider, updated.storage_key,
+  updated.content_type, updated.byte_size, updated.checksum, updated.status,
+  updated.metadata, updated.created_at, updated.deleted_at
+FROM updated
+JOIN enterprise_tenants tenants
+  ON tenants.id = updated.tenant_id
+  AND tenants.deleted_at IS NULL
+LEFT JOIN enterprise_users creators
+  ON creators.id = updated.created_by_user_id
+  AND creators.tenant_id = updated.tenant_id
+  AND creators.deleted_at IS NULL
+LIMIT 1
+`;
+const aiMediaAssetDeleteMutationSql = `
+WITH updated AS (
+  UPDATE enterprise_media_assets assets
+  SET status = 'deleted',
+    metadata = assets.metadata || $3::jsonb,
+    deleted_at = now()
+  WHERE assets.tenant_id = $1
+    AND assets.id::text = $2
+  RETURNING assets.id, assets.tenant_id, assets.created_by_user_id,
+    assets.generation_job_id, assets.storage_provider, assets.storage_key,
+    assets.content_type, assets.byte_size, assets.checksum, assets.status,
+    assets.metadata, assets.created_at, assets.deleted_at
+)
+SELECT updated.id::text AS id, tenants.external_key AS tenant_external_key,
+  creators.external_key AS created_by_external_key,
+  updated.generation_job_id::text AS generation_job_id,
+  updated.storage_provider, updated.storage_key,
+  updated.content_type, updated.byte_size, updated.checksum, updated.status,
+  updated.metadata, updated.created_at, updated.deleted_at
+FROM updated
+JOIN enterprise_tenants tenants
+  ON tenants.id = updated.tenant_id
+  AND tenants.deleted_at IS NULL
+LEFT JOIN enterprise_users creators
+  ON creators.id = updated.created_by_user_id
+  AND creators.tenant_id = updated.tenant_id
+  AND creators.deleted_at IS NULL
+LIMIT 1
+`;
+const aiMediaAssetLifecycleOutboxInsertSql = `
+INSERT INTO enterprise_outbox_events (
+  tenant_id, aggregate_type, aggregate_id, event_type, payload
+)
+SELECT $1, 'media_asset', assets.id, $3, $4::jsonb
+FROM enterprise_media_assets assets
+WHERE assets.tenant_id = $1
+  AND assets.id::text = $2
+RETURNING id::text AS id
+`;
 const aiPolicyDecisionsReadModelSql = `
 SELECT decisions.id::text AS id, decisions.external_key,
   decisions.actor_user_id::text AS actor_user_id,
@@ -2096,6 +2173,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
       env.ENABLE_WORKER_AI_MEDIA_ASSET_ACCESS_READ_MODEL,
       false
     ),
+    aiMediaAssetLifecycleWriteModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_AI_MEDIA_ASSET_LIFECYCLE_WRITE_MODEL,
+      false
+    ),
     aiMediaAssetsReadModelEnabled: boolEnabled(
       env.ENABLE_WORKER_AI_MEDIA_ASSETS_READ_MODEL,
       false
@@ -2382,6 +2463,72 @@ function aiMediaAssetAccessExpiresFromRequest(request: Request): number | undefi
   const params = new URL(request.url).searchParams;
 
   return boundedIntegerQueryParam(params, "expiresInSeconds", 60, 3600);
+}
+
+async function aiMediaAssetLifecycleInputFromRequest(
+  request: Request
+): Promise<EnterpriseMediaAssetLifecycleInput> {
+  const contentLength = request.headers.get("Content-Length");
+
+  if (contentLength && Number(contentLength) > 4096) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (!request.body) {
+    return {};
+  }
+
+  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
+
+  if (contentType && !contentType.includes("application/json")) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const rawBody = await request.text();
+
+  if (!rawBody.trim()) {
+    return {};
+  }
+
+  if (rawBody.length > 4096) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  let parsed: unknown;
+
+  try {
+    parsed = JSON.parse(rawBody) as unknown;
+  } catch {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (!isRecord(parsed)) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const keys = Object.keys(parsed);
+
+  if (keys.some((key) => key !== "reason")) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (parsed.reason === undefined || parsed.reason === null) {
+    return {};
+  }
+
+  if (typeof parsed.reason !== "string") {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const reason = parsed.reason.trim();
+
+  if (!reason || reason.length > 500) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  return {
+    reason
+  };
 }
 
 const workerPathParamPattern = /^[A-Za-z0-9_.:-]{1,160}$/;
@@ -9020,6 +9167,154 @@ async function readAiMediaAssetForAccessFromPostgres(input: {
   }
 }
 
+async function mutateAiMediaAssetLifecycleInPostgres(input: {
+  action: EnterpriseMediaAssetLifecycleAction;
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  lifecycle: EnterpriseMediaAssetLifecycleInput;
+  mediaAssetId: string;
+  now: Date;
+  request: Request;
+  tenantExternalKey: string;
+}): Promise<EnterpriseMediaAsset> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "security.manage",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const existingResult = await client.query(aiMediaAssetReadModelSql, [
+      tenantUuid,
+      input.mediaAssetId
+    ]);
+    const existing = existingResult.rows[0]
+      ? mediaAssetFromRow(existingResult.rows[0] as MediaAssetRow, input.tenantExternalKey)
+      : undefined;
+
+    if (!existing) {
+      throw new WorkerAuthorizationError(404, "ai_media_asset_not_found");
+    }
+
+    if (input.action === "quarantine" && existing.status === "deleted") {
+      throw new WorkerAuthorizationError(409, "ai_media_asset_already_deleted");
+    }
+
+    if (input.action === "delete" && existing.status === "deleted") {
+      await client.query("COMMIT");
+      inTransaction = false;
+
+      return existing;
+    }
+
+    const changedAt = input.now.toISOString();
+    const metadataPatch = {
+      lifecycle: {
+        action: input.action,
+        actorExternalKey: authority.userExternalKey,
+        ...(input.lifecycle.reason ? { reason: input.lifecycle.reason } : {}),
+        updatedAt: changedAt
+      }
+    };
+    const mutationSql = input.action === "quarantine"
+      ? aiMediaAssetQuarantineMutationSql
+      : aiMediaAssetDeleteMutationSql;
+    const mutationResult = await client.query(mutationSql, [
+      tenantUuid,
+      input.mediaAssetId,
+      metadataPatch
+    ]);
+    const mediaAsset = mutationResult.rows[0]
+      ? mediaAssetFromRow(mutationResult.rows[0] as MediaAssetRow, input.tenantExternalKey)
+      : undefined;
+
+    if (!mediaAsset) {
+      throw new WorkerAuthorizationError(404, "ai_media_asset_not_found");
+    }
+
+    const outboxPayload = {
+      assetId: mediaAsset.id,
+      ...(input.lifecycle.reason ? { reason: input.lifecycle.reason } : {}),
+      storageKey: mediaAsset.storageKey,
+      updatedAt: changedAt
+    };
+
+    assertNoOutboxSecretFields(outboxPayload, mediaAssetPayloadError);
+
+    const outboxResult = await client.query(aiMediaAssetLifecycleOutboxInsertSql, [
+      tenantUuid,
+      mediaAsset.id,
+      input.action === "quarantine"
+        ? "ai.media_asset.quarantined"
+        : "ai.media_asset.deleted",
+      outboxPayload
+    ]);
+
+    if (!outboxResult.rows[0]) {
+      throw new Error("ai_media_asset_lifecycle_outbox_insert_failed");
+    }
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return mediaAsset;
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "ai_media_asset_lifecycle_write_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "ai_media_asset_lifecycle_write_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
 async function readAiOutboxEventsFromPostgres(input: {
   audience: string;
   connectionString: string;
@@ -11357,6 +11652,116 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       );
     }
   });
+
+  async function handleAiMediaAssetLifecycle(
+    c: Context<{
+      Bindings: ApiWorkerBindings;
+      Variables: ApiWorkerVariables;
+    }>,
+    action: EnterpriseMediaAssetLifecycleAction
+  ) {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.aiMediaAssetLifecycleWriteModelEnabled) {
+      return c.json(
+        {
+          error: "worker_ai_media_asset_lifecycle_write_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const mediaAssetId = workerPathParam(c.req.param("id"));
+      const lifecycle = await aiMediaAssetLifecycleInputFromRequest(c.req.raw);
+      const mediaAsset = await mutateAiMediaAssetLifecycleInPostgres({
+        action,
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        lifecycle,
+        mediaAssetId,
+        now: dependencies.now?.() ?? new Date(),
+        request: c.req.raw,
+        tenantExternalKey
+      });
+
+      return c.json({
+        mediaAsset,
+        success: true
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "ai_media_asset_lifecycle_write_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "ai_media_asset_lifecycle_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  }
+
+  app.post("/api/enterprise/ai/media-assets/:id/quarantine", async (c) =>
+    handleAiMediaAssetLifecycle(c, "quarantine")
+  );
+
+  app.delete("/api/enterprise/ai/media-assets/:id", async (c) =>
+    handleAiMediaAssetLifecycle(c, "delete")
+  );
 
   app.get("/api/enterprise/ai/outbox-events", async (c) => {
     const config = c.get("config");

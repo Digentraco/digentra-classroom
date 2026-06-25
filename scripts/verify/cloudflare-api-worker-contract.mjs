@@ -148,6 +148,7 @@ function checkWranglerApiConfig(config) {
     "ENABLE_WORKER_AI_EVALUATION_REGRESSIONS_READ_MODEL",
     "ENABLE_WORKER_AI_JOBS_READ_MODEL",
     "ENABLE_WORKER_AI_MEDIA_ASSET_ACCESS_READ_MODEL",
+    "ENABLE_WORKER_AI_MEDIA_ASSET_LIFECYCLE_WRITE_MODEL",
     "ENABLE_WORKER_AI_MEDIA_ASSETS_READ_MODEL",
     "ENABLE_WORKER_AI_MODEL_CONFIGS_READ_MODEL",
     "ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL",
@@ -191,6 +192,7 @@ function checkWranglerApiConfig(config) {
     || productionVars.ENABLE_WORKER_AI_EVALUATION_REGRESSIONS_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_AI_JOBS_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_AI_MEDIA_ASSET_ACCESS_READ_MODEL !== "false"
+    || productionVars.ENABLE_WORKER_AI_MEDIA_ASSET_LIFECYCLE_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_AI_MEDIA_ASSETS_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_AI_MODEL_CONFIGS_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL !== "false"
@@ -231,6 +233,8 @@ function checkWranglerApiConfig(config) {
         productionVars.ENABLE_WORKER_AI_JOBS_READ_MODEL,
       aiMediaAssetAccessReadModelEnabled:
         productionVars.ENABLE_WORKER_AI_MEDIA_ASSET_ACCESS_READ_MODEL,
+      aiMediaAssetLifecycleWriteModelEnabled:
+        productionVars.ENABLE_WORKER_AI_MEDIA_ASSET_LIFECYCLE_WRITE_MODEL,
       aiMediaAssetsReadModelEnabled:
         productionVars.ENABLE_WORKER_AI_MEDIA_ASSETS_READ_MODEL,
       aiModelConfigsReadModelEnabled:
@@ -291,7 +295,9 @@ function checkApiWorkerSource(source) {
     "/api/enterprise/ai/jobs",
     "/api/enterprise/ai/jobs/:id",
     "/api/enterprise/ai/media-assets",
+    "/api/enterprise/ai/media-assets/:id",
     "/api/enterprise/ai/media-assets/:id/access",
+    "/api/enterprise/ai/media-assets/:id/quarantine",
     "/api/enterprise/ai/model-configs",
     "/api/enterprise/ai/operations-evidence",
     "/api/enterprise/ai/outbox-events",
@@ -336,6 +342,9 @@ function checkApiWorkerSource(source) {
     "AND jobs.id::text = $2",
     "enterprise_media_assets",
     "AND assets.id::text = $2",
+    "UPDATE enterprise_media_assets assets",
+    "ai.media_asset.quarantined",
+    "ai.media_asset.deleted",
     "enterprise_outbox_events",
     "enterprise_policy_decisions",
     "enterprise_ai_provider_credentials",
@@ -365,6 +374,7 @@ function checkApiWorkerSource(source) {
     "worker_ai_evaluation_regressions_read_model_route_disabled",
     "worker_ai_jobs_read_model_route_disabled",
     "worker_ai_media_asset_access_read_model_route_disabled",
+    "worker_ai_media_asset_lifecycle_write_model_route_disabled",
     "worker_ai_media_assets_read_model_route_disabled",
     "invalid_path_parameter",
     "worker_ai_model_configs_read_model_route_disabled",
@@ -418,6 +428,7 @@ function checkApiWorkerTests(source) {
     "worker_ai_evaluation_regressions_read_model_route_disabled",
     "worker_ai_jobs_read_model_route_disabled",
     "worker_ai_media_asset_access_read_model_route_disabled",
+    "worker_ai_media_asset_lifecycle_write_model_route_disabled",
     "worker_ai_media_assets_read_model_route_disabled",
     "worker_ai_model_configs_read_model_route_disabled",
     "worker_ai_outbox_events_read_model_route_disabled",
@@ -459,6 +470,9 @@ function checkApiWorkerTests(source) {
     "AND jobs.id::text = $2",
     "enterprise_media_assets",
     "AND assets.id::text = $2",
+    "UPDATE enterprise_media_assets assets",
+    "ai.media_asset.quarantined",
+    "ai.media_asset.deleted",
     "enterprise_outbox_events",
     "enterprise_policy_decisions",
     "enterprise_ai_provider_credentials",
@@ -482,6 +496,7 @@ function checkApiWorkerTests(source) {
     "ai_job_unavailable",
     "ai_jobs_unavailable",
     "ai_media_asset_access_unavailable",
+    "ai_media_asset_lifecycle_unavailable",
     "ai_media_assets_unavailable",
     "ai_policy_decisions_unavailable",
     "ai_outbox_events_unavailable",
