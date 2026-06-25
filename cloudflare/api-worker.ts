@@ -18,6 +18,7 @@ type ApiWorkerBindings = {
   API_WORKER_SECURITY_POLICY_ID?: string;
   APP_ENV?: string;
   DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA?: string;
+  ENABLE_WORKER_ACCESSIBILITY_READ_MODEL?: string;
   ENABLE_WORKER_CONTINUITY_READ_MODEL?: string;
   ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL?: string;
   ENABLE_WORKER_SUPPORT_SLA_READ_MODEL?: string;
@@ -40,6 +41,7 @@ type ApiWorkerConfig = {
   hstsMaxAge: string;
   isProduction: boolean;
   releaseChannel: string;
+  accessibilityReadModelEnabled: boolean;
   continuityReadModelEnabled: boolean;
   requireHyperdrive: boolean;
   securityPolicyId: string;
@@ -85,6 +87,15 @@ type SupportCaseStatus = "open" | "in_progress" | "waiting_on_customer" | "resol
 type SupportChannel = "admin_portal" | "email" | "chat" | "phone";
 type SupportSlaStatus = "on_track" | "due_soon" | "breached" | "resolved";
 type SupportSlaReadinessStatus = "ready" | "needs_attention" | "blocked";
+type AccessibilityArtifactCategory =
+  | "wcag_ui"
+  | "keyboard_navigation"
+  | "screen_reader"
+  | "pdf_accessibility"
+  | "language_access"
+  | "print_accessibility";
+type AccessibilityArtifactStatus = "ready" | "needs_review" | "blocked";
+type AccessibilityReadinessStatus = "ready" | "needs_attention" | "blocked";
 
 type ServiceHealthRow = QueryResultRow & {
   external_key: string;
@@ -183,6 +194,28 @@ type SupportCase = {
   title: string;
 };
 
+type AccessibilityArtifactRow = QueryResultRow & {
+  external_key: string;
+  payload: unknown;
+  status: string | null;
+  title: string | null;
+  updated_at: Date | string | null;
+};
+
+type AccessibilityArtifact = {
+  action?: string;
+  category: AccessibilityArtifactCategory;
+  dueAt?: string;
+  evidence: string[];
+  id: string;
+  ownerRole: string;
+  reviewedAt?: string;
+  standard: string;
+  status: AccessibilityArtifactStatus;
+  tenantId: string;
+  title: string;
+};
+
 type WorkerSessionTokenPayload = {
   audience: string;
   createdAt?: string;
@@ -263,6 +296,26 @@ const supportSlaStatuses = new Set<SupportSlaStatus>([
   "breached",
   "resolved"
 ]);
+const accessibilityArtifactCategories = new Set<AccessibilityArtifactCategory>([
+  "wcag_ui",
+  "keyboard_navigation",
+  "screen_reader",
+  "pdf_accessibility",
+  "language_access",
+  "print_accessibility"
+]);
+const requiredAccessibilityArtifactCategories = [
+  "wcag_ui",
+  "keyboard_navigation",
+  "screen_reader",
+  "pdf_accessibility",
+  "print_accessibility"
+] as const satisfies readonly AccessibilityArtifactCategory[];
+const accessibilityArtifactStatuses = new Set<AccessibilityArtifactStatus>([
+  "ready",
+  "needs_review",
+  "blocked"
+]);
 const continuityRecordTypes = ["continuity_backup", "restore_drill"] as const;
 const serviceHealthReadModelSql = `
 SELECT external_key, status, title, payload, updated_at
@@ -287,6 +340,14 @@ WHERE tenant_id = $1
   AND record_type = 'support_case'
   AND deleted_at IS NULL
 ORDER BY order_index ASC, updated_at DESC, external_key ASC
+`;
+const accessibilityReadModelSql = `
+SELECT external_key, status, title, payload, updated_at
+FROM enterprise_operational_records
+WHERE tenant_id = $1
+  AND record_type = 'accessibility_artifact'
+  AND deleted_at IS NULL
+ORDER BY order_index ASC, title ASC, external_key ASC
 `;
 const workerSessionAuthoritySql = `
 SELECT sessions.external_key, sessions.status, sessions.expires_at, sessions.revoked_at,
@@ -412,6 +473,7 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
     hstsMaxAge: headerValue(env.API_WORKER_HSTS_MAX_AGE, "63072000"),
     isProduction,
     releaseChannel: headerValue(env.API_WORKER_RELEASE_CHANNEL, "local"),
+    accessibilityReadModelEnabled: boolEnabled(env.ENABLE_WORKER_ACCESSIBILITY_READ_MODEL, false),
     continuityReadModelEnabled: boolEnabled(env.ENABLE_WORKER_CONTINUITY_READ_MODEL, false),
     requireHyperdrive: boolEnabled(env.REQUIRE_HYPERDRIVE, isProduction),
     securityPolicyId: securityPolicyId || securityPolicyFallback,
@@ -1236,6 +1298,135 @@ function buildSupportSlaSummary(cases: SupportCase[], tenantExternalKey: string)
   };
 }
 
+function accessibilityArtifactCategory(value: unknown): AccessibilityArtifactCategory {
+  const candidate = nonEmptyString(value);
+
+  return candidate && accessibilityArtifactCategories.has(candidate as AccessibilityArtifactCategory)
+    ? (candidate as AccessibilityArtifactCategory)
+    : "wcag_ui";
+}
+
+function accessibilityArtifactStatus(
+  value: unknown,
+  fallback: unknown
+): AccessibilityArtifactStatus {
+  const candidate = nonEmptyString(value) ?? nonEmptyString(fallback);
+
+  return candidate && accessibilityArtifactStatuses.has(candidate as AccessibilityArtifactStatus)
+    ? (candidate as AccessibilityArtifactStatus)
+    : "needs_review";
+}
+
+function accessibilityArtifactPriority(status: AccessibilityArtifactStatus): number {
+  if (status === "blocked") {
+    return 3;
+  }
+
+  if (status === "needs_review") {
+    return 2;
+  }
+
+  return 1;
+}
+
+function accessibilityArtifactRowFromQueryRow(row: QueryResultRow): AccessibilityArtifactRow {
+  return {
+    external_key: nonEmptyString(row.external_key) ?? "unknown_accessibility_artifact",
+    payload: row.payload,
+    status: nonEmptyString(row.status) ?? null,
+    title: nonEmptyString(row.title) ?? null,
+    updated_at: row.updated_at instanceof Date || typeof row.updated_at === "string"
+      ? row.updated_at
+      : null
+  };
+}
+
+function accessibilityArtifactFromRow(
+  row: AccessibilityArtifactRow,
+  tenantExternalKey: string
+): AccessibilityArtifact {
+  const payload = isRecord(row.payload) ? row.payload : {};
+  const status = accessibilityArtifactStatus(payload.status, row.status);
+
+  return {
+    action:
+      nonEmptyString(payload.action) ??
+      (status === "blocked"
+        ? "Resolve accessibility blocker before district procurement review."
+        : status === "needs_review"
+          ? "Complete accessibility review and attach evidence."
+          : undefined),
+    category: accessibilityArtifactCategory(payload.category),
+    dueAt: isoTimestamp(payload.dueAt),
+    evidence: stringArray(payload.evidence),
+    id: nonEmptyString(payload.id) ?? row.external_key,
+    ownerRole: nonEmptyString(payload.ownerRole) ?? "school_admin",
+    reviewedAt: isoTimestamp(payload.reviewedAt),
+    standard: nonEmptyString(payload.standard) ?? "WCAG 2.2 AA",
+    status,
+    tenantId: tenantExternalKey,
+    title: nonEmptyString(payload.title) ?? row.title ?? row.external_key
+  };
+}
+
+function buildAccessibilitySummary(
+  artifacts: AccessibilityArtifact[],
+  tenantExternalKey: string
+) {
+  const sortedArtifacts = [...artifacts].sort((first, second) => {
+    const priority =
+      accessibilityArtifactPriority(second.status) - accessibilityArtifactPriority(first.status);
+
+    if (priority !== 0) {
+      return priority;
+    }
+
+    return first.title.localeCompare(second.title);
+  });
+  const ready = sortedArtifacts.filter((artifact) => artifact.status === "ready").length;
+  const needsReview = sortedArtifacts.filter((artifact) => artifact.status === "needs_review").length;
+  const blocked = sortedArtifacts.filter((artifact) => artifact.status === "blocked").length;
+  const latestReviewAt = sortedArtifacts
+    .map((artifact) => artifact.reviewedAt)
+    .filter((value): value is string => Boolean(value))
+    .sort()
+    .at(-1);
+  const readyCategories = new Set(
+    sortedArtifacts
+      .filter((artifact) => artifact.status === "ready")
+      .map((artifact) => artifact.category)
+  );
+  const missingRequired = requiredAccessibilityArtifactCategories.filter(
+    (category) => !readyCategories.has(category)
+  );
+  const status: AccessibilityReadinessStatus =
+    blocked > 0 || missingRequired.includes("wcag_ui") || missingRequired.includes("pdf_accessibility")
+      ? "blocked"
+      : needsReview > 0 || missingRequired.length > 0 || sortedArtifacts.length === 0
+        ? "needs_attention"
+        : "ready";
+
+  return {
+    artifacts: sortedArtifacts,
+    artifactsTotal: sortedArtifacts.length,
+    blocked,
+    generatedAt: new Date().toISOString(),
+    latestReviewAt,
+    needsReview,
+    ready,
+    recommendedActions: [
+      ...(blocked ? ["Resolve blocked accessibility artifacts before procurement review."] : []),
+      ...(missingRequired.length
+        ? [`Complete required accessibility evidence: ${missingRequired.join(", ")}.`]
+        : []),
+      ...(needsReview ? ["Complete pending accessibility reviews and attach evidence."] : []),
+      ...(!sortedArtifacts.length ? ["Create accessibility evidence before district procurement review."] : [])
+    ].slice(0, 6),
+    status,
+    tenantId: tenantExternalKey
+  };
+}
+
 async function readServiceHealthSummaryFromPostgres(input: {
   audience: string;
   connectionString: string;
@@ -1474,6 +1665,86 @@ async function readSupportSlaSummaryFromPostgres(input: {
       console.error(
         JSON.stringify({
           error: "support_sla_read_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
+async function readAccessibilitySummaryFromPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  request: Request;
+  tenantExternalKey: string;
+}) {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "enterprise.read",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const result = await client.query(accessibilityReadModelSql, [tenantUuid]);
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return buildAccessibilitySummary(
+      result.rows.map((row) =>
+        accessibilityArtifactFromRow(accessibilityArtifactRowFromQueryRow(row), input.tenantExternalKey)
+      ),
+      input.tenantExternalKey
+    );
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "accessibility_read_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "accessibility_read_model_client_end_failed",
           errorType: safeErrorType(endError),
           service: serviceName
         })
@@ -2006,6 +2277,96 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "support_sla_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.get("/api/enterprise/accessibility", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.accessibilityReadModelEnabled) {
+      return c.json(
+        {
+          error: "worker_accessibility_read_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const summary = await readAccessibilitySummaryFromPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        request: c.req.raw,
+        tenantExternalKey
+      });
+
+      return c.json({
+        success: true,
+        summary
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "accessibility_read_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "accessibility_unavailable",
           requestId,
           success: false
         },

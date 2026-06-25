@@ -141,6 +141,7 @@ function checkWranglerApiConfig(config) {
     "API_WORKER_SECURITY_POLICY_ID",
     "APP_ENV",
     "DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA",
+    "ENABLE_WORKER_ACCESSIBILITY_READ_MODEL",
     "ENABLE_WORKER_CONTINUITY_READ_MODEL",
     "ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL",
     "ENABLE_WORKER_SUPPORT_SLA_READ_MODEL",
@@ -163,6 +164,7 @@ function checkWranglerApiConfig(config) {
     || productionVars.APP_ENV !== "production"
     || productionVars.REQUIRE_HYPERDRIVE !== "true"
     || productionVars.DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA !== "true"
+    || productionVars.ENABLE_WORKER_ACCESSIBILITY_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_CONTINUITY_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_SUPPORT_SLA_READ_MODEL !== "false"
@@ -178,6 +180,7 @@ function checkWranglerApiConfig(config) {
       missingProductionVars,
       productionHasHyperdrive,
       productionOriginsOk: hasOnlyHttpsOrigins(productionVars.ALLOWED_ORIGINS),
+      accessibilityReadModelEnabled: productionVars.ENABLE_WORKER_ACCESSIBILITY_READ_MODEL,
       continuityReadModelEnabled: productionVars.ENABLE_WORKER_CONTINUITY_READ_MODEL,
       sessionTokenAudience: productionVars.ENTERPRISE_SESSION_TOKEN_AUDIENCE,
       serviceHealthReadModelEnabled: productionVars.ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL,
@@ -210,6 +213,7 @@ function checkApiWorkerSource(source) {
     "/api/enterprise/service-health",
     "/api/enterprise/continuity",
     "/api/enterprise/support-sla",
+    "/api/enterprise/accessibility",
     "ENTERPRISE_SESSION_TOKEN_AUDIENCE",
     "enterprise_session_required",
     "enterprise_session_invalid",
@@ -221,10 +225,12 @@ function checkApiWorkerSource(source) {
     "record_type = 'service_health_check'",
     "record_type = ANY($2::text[])",
     "record_type = 'support_case'",
+    "record_type = 'accessibility_artifact'",
     "continuity_backup",
     "restore_drill",
     "worker_continuity_read_model_route_disabled",
     "worker_support_sla_read_model_route_disabled",
+    "worker_accessibility_read_model_route_disabled",
     "FROM enterprise_operational_records",
     "host_not_allowed",
     "Strict-Transport-Security"
@@ -256,6 +262,7 @@ function checkApiWorkerTests(source) {
     "worker_read_model_route_disabled",
     "worker_continuity_read_model_route_disabled",
     "worker_support_sla_read_model_route_disabled",
+    "worker_accessibility_read_model_route_disabled",
     "enterprise_session_required",
     "enterprise_session_invalid",
     "enterprise_permission_denied",
@@ -264,6 +271,7 @@ function checkApiWorkerTests(source) {
     "SELECT set_config('app.tenant_id', $1, true)",
     "record_type = 'service_health_check'",
     "record_type = 'support_case'",
+    "record_type = 'accessibility_artifact'",
     "continuity_backup",
     "restore_drill",
     "ROLLBACK",
