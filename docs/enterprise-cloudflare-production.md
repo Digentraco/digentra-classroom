@@ -101,9 +101,10 @@ The first database-backed read-model migration slices are
 `GET /api/enterprise/ai/budget`, `GET /api/enterprise/analytics`,
 `GET /api/enterprise/ai/operations-evidence`,
 `GET /api/enterprise/ai-safety/evaluations`,
-`GET /api/enterprise/lms-sync-queue`, `GET /api/enterprise/service-health`,
-`GET /api/enterprise/continuity`, `GET /api/enterprise/support-sla`,
-`GET /api/enterprise/accessibility`, and `GET /api/enterprise/legal-privacy`.
+`GET /api/enterprise/lms-sync-queue`, `GET /api/enterprise/incidents`,
+`GET /api/enterprise/service-health`, `GET /api/enterprise/continuity`,
+`GET /api/enterprise/support-sla`, `GET /api/enterprise/accessibility`, and
+`GET /api/enterprise/legal-privacy`.
 They use Hono plus `pg` against
 `env.HYPERDRIVE.connectionString`, open a per-request client, start a
 transaction, set PostgreSQL RLS context with
@@ -121,7 +122,11 @@ metrics, and requires `analytics.read`; service health reads
 `record_type = 'accessibility_artifact'`; legal/privacy reads
 `record_type = 'legal_document'`; LMS sync queue reads
 `record_type = 'lms_sync_run'` and requires the domain-specific
-`assignment.lms_sync` permission; AI operations evidence reads only
+`assignment.lms_sync` permission; incident queue reads
+`record_type = 'enterprise_incident'`, validates tenant/status/severity/category
+and runbook/timeline payload authority before commit, summarizes active,
+resolved, severity, and SLA counts, and requires `implementation.manage`; AI
+operations evidence reads only
 `ai_evaluation_regression_evidence`, `ai_provider_failover_evidence`, and
 `ai_provider_observability_evidence`, verifies `payload_sha256` with
 `canonical-json-sha256-v1`, and requires `security.manage`; AI safety
@@ -139,6 +144,7 @@ and session-authority evidence are captured.
 `ENABLE_WORKER_ACCESSIBILITY_READ_MODEL=false`, and
 `ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL=false`, and
 `ENABLE_WORKER_LMS_SYNC_QUEUE_READ_MODEL=false`, and
+`ENABLE_WORKER_INCIDENT_QUEUE_READ_MODEL=false`, and
 `ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL=false`, and
 `ENABLE_WORKER_AI_SAFETY_EVALUATIONS_READ_MODEL=false`, and
 `ENABLE_WORKER_AI_BUDGET_READ_MODEL=false` are default production contracts.
@@ -154,7 +160,8 @@ payload, joined user status, DB roles, and `enterprise.read` in the
 `role_permission` operational records before reading tenant operational
 read-model data. Routes with narrower duties can require a route-specific
 permission, such as `assignment.lms_sync`, `approval.review`, or
-`security.manage`, after the same session-authority check.
+`implementation.manage`, or `security.manage`, after the same
+session-authority check.
 
 Local `wrangler dev` must not load the Node/Express `.env` file into the Worker.
 Use `npm run dev:cloudflare-api`, which launches Wrangler with a sanitized child

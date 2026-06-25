@@ -51,21 +51,23 @@ PostgreSQL as the authoritative system of record.
 - `/api/enterprise/ai/budget`, `/api/enterprise/analytics`,
   `/api/enterprise/ai/operations-evidence`,
   `/api/enterprise/ai-safety/evaluations`,
-  `/api/enterprise/lms-sync-queue`, `/api/enterprise/service-health`,
-  `/api/enterprise/continuity`, `/api/enterprise/support-sla`,
-  `/api/enterprise/accessibility`, and `/api/enterprise/legal-privacy` are the
-  first database-backed read-model migration slices in the API Worker. They
-  remain production-disabled by default until live edge/session-authority
-  evidence is captured, but tests prove the Hyperdrive client path, tenant UUID
-  derivation, PostgreSQL `set_config('app.tenant_id', ...)` RLS context,
-  `enterprise_sessions` token-hash authority, required permission checks
-  including `enterprise.read`, `assignment.lms_sync`, `analytics.read`, and
+  `/api/enterprise/lms-sync-queue`, `/api/enterprise/incidents`,
+  `/api/enterprise/service-health`, `/api/enterprise/continuity`,
+  `/api/enterprise/support-sla`, `/api/enterprise/accessibility`, and
+  `/api/enterprise/legal-privacy` are the first database-backed read-model
+  migration slices in the API Worker. They remain production-disabled by default
+  until live edge/session-authority evidence is captured, but tests prove the
+  Hyperdrive client path, tenant UUID derivation, PostgreSQL
+  `set_config('app.tenant_id', ...)` RLS context, `enterprise_sessions`
+  token-hash authority, required permission checks including `enterprise.read`,
+  `assignment.lms_sync`, `analytics.read`, `implementation.manage`, and
   `security.manage`, plus `approval.review` for AI safety evaluation review,
   AI budget ledger/model-config cost-policy reads, AI safety
   `enterprise_ai_generation_jobs` reads using `metadata ? 'aiSafetyEvaluationId'`,
-  operational-record filters, analytics and AI operations evidence
-  `payload_sha256` verification, transaction commit/rollback behavior, malformed
-  payload rollback behavior, and `Cache-Control: no-store`.
+  incident `enterprise_incident` operational-record parsing with tenant/payload
+  validation, analytics and AI operations evidence `payload_sha256`
+  verification, transaction commit/rollback behavior, malformed payload rollback
+  behavior, and `Cache-Control: no-store`.
 - PostgreSQL remains the primary data plane for tenants, audit trails, AI jobs,
   media metadata, assignments, governance, and operational records.
 - Production app/Cloudflare environments must run with
