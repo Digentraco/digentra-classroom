@@ -172,8 +172,18 @@ context compaction.
   retention/completion/checksum lifecycle, encrypted backup proof, restore
   drill backup references, RTO/recovered-record evidence, and temporal
   ordering before production operations evidence can trust the snapshot.
+  The same boundary now hydrates `legalDocuments`, `supportCases`, and
+  `accessibilityArtifacts` from `enterprise_operational_records` record types
+  `legal_document`, `support_case`, and `accessibility_artifact`, verifies
+  canonical payload digests, validates id/external-key/tenant consistency,
+  row-status/title agreement, legal category/status/version/owner evidence,
+  legal effective/accepted/review/expiry lifecycle, support category/priority/
+  channel/SLA enums, support response and resolution timestamp ordering,
+  breached-SLA remediation action, accessibility category/status/standard
+  evidence, and ready/blocked lifecycle rules before compliance evidence can
+  trust the Worker snapshot.
   Verification for this slice:
-  `npm run test:unit -- cloudflare/api-worker.test.ts` passed 301/301;
+  `npm run test:unit -- cloudflare/api-worker.test.ts` passed 302/302;
   `npm run typecheck`; `npm run verify:cloudflare-api-worker` passed 6/6;
   `npm run lint`; and `git diff --check`. The database completion gate was
   regenerated after the targeted

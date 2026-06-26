@@ -17,10 +17,16 @@ import type {
   CompliancePolicyRule,
   CompliancePolicyRuleVersion,
   CurriculumStandard,
+  EnterpriseAccessibilityArtifact,
+  EnterpriseAccessibilityArtifactCategory,
+  EnterpriseAccessibilityArtifactStatus,
   EnterpriseBackupRunStatus,
   EnterpriseBackupScope,
   EnterpriseContinuityBackupRun,
   EnterpriseInvitation,
+  EnterpriseLegalDocument,
+  EnterpriseLegalDocumentCategory,
+  EnterpriseLegalDocumentStatus,
   EnterprisePermission,
   EnterpriseInvitationStatus,
   EnterpriseRestoreDrill,
@@ -30,6 +36,12 @@ import type {
   EnterpriseServiceHealthCategory,
   EnterpriseServiceHealthCheck,
   EnterpriseServiceHealthStatus,
+  EnterpriseSupportCase,
+  EnterpriseSupportCaseCategory,
+  EnterpriseSupportCasePriority,
+  EnterpriseSupportCaseStatus,
+  EnterpriseSupportChannel,
+  EnterpriseSupportSlaStatus,
   EnterpriseUser,
   IdentityProviderDirectoryAdapter,
   IdentityProviderDirectoryEventQueueItem,
@@ -378,6 +390,7 @@ export type WorkerSnapshotCoreAuthority<
   TSessionAuthority extends SnapshotReadModelSessionAuthority
 > = {
   accessReviews: AccessReview[];
+  accessibilityArtifacts: EnterpriseAccessibilityArtifact[];
   actor: TSessionAuthority;
   aiSafetyEvaluations: AiSafetyEvaluation[];
   analytics: UsageAnalytics;
@@ -393,6 +406,7 @@ export type WorkerSnapshotCoreAuthority<
   integrations: LmsIntegration[];
   invitations: EnterpriseInvitation[];
   launchOperationsPolicy: LaunchOperationsPolicy;
+  legalDocuments: EnterpriseLegalDocument[];
   lmsSyncRuns: LmsSyncRun[];
   organizationUnits: OrganizationUnit[];
   policyDecisions: PolicyDecision[];
@@ -410,6 +424,7 @@ export type WorkerSnapshotCoreAuthority<
   ssoClaimMappings: SsoClaimMapping[];
   students: StudentAccount[];
   studentSubmissions: StudentSubmission[];
+  supportCases: EnterpriseSupportCase[];
   templates: TemplateLibraryItem[];
   teachers: TeacherSeat[];
   tenant: TenantAccount;
@@ -736,6 +751,33 @@ ORDER BY
   CASE record_type
     WHEN 'service_health_check' THEN 0
     WHEN 'continuity_backup' THEN 1
+    ELSE 2
+  END,
+  order_index ASC NULLS LAST,
+  updated_at DESC,
+  external_key ASC
+`;
+
+export const snapshotComplianceEvidenceOperationalRecordTypes = [
+  "legal_document",
+  "support_case",
+  "accessibility_artifact"
+] as const;
+const snapshotComplianceEvidenceOperationalRecordTypeSet = new Set<string>(
+  snapshotComplianceEvidenceOperationalRecordTypes
+);
+
+export const snapshotComplianceEvidenceOperationalReadModelSql = `
+SELECT external_key, status, title, record_type, payload, payload_sha256,
+  payload_integrity_version, updated_at
+FROM enterprise_operational_records
+WHERE tenant_id = $1
+  AND deleted_at IS NULL
+  AND record_type = ANY($2::text[])
+ORDER BY
+  CASE record_type
+    WHEN 'legal_document' THEN 0
+    WHEN 'support_case' THEN 1
     ELSE 2
   END,
   order_index ASC NULLS LAST,
@@ -1132,6 +1174,61 @@ const restoreDrillStatuses = new Set<EnterpriseRestoreDrillStatus>([
   "needs_review",
   "passed",
   "scheduled"
+]);
+const legalDocumentCategories = new Set<EnterpriseLegalDocumentCategory>([
+  "data_processing_terms",
+  "dpa",
+  "privacy_notice",
+  "security_addendum",
+  "subprocessor_list"
+]);
+const legalDocumentStatuses = new Set<EnterpriseLegalDocumentStatus>([
+  "accepted",
+  "expired",
+  "needs_review",
+  "pending"
+]);
+const supportCaseCategories = new Set<EnterpriseSupportCaseCategory>([
+  "billing",
+  "content_quality",
+  "lms",
+  "privacy",
+  "security",
+  "technical",
+  "training"
+]);
+const supportCasePriorities = new Set<EnterpriseSupportCasePriority>(["p1", "p2", "p3", "p4"]);
+const supportCaseStatuses = new Set<EnterpriseSupportCaseStatus>([
+  "closed",
+  "in_progress",
+  "open",
+  "resolved",
+  "waiting_on_customer"
+]);
+const supportChannels = new Set<EnterpriseSupportChannel>([
+  "admin_portal",
+  "chat",
+  "email",
+  "phone"
+]);
+const supportSlaStatuses = new Set<EnterpriseSupportSlaStatus>([
+  "breached",
+  "due_soon",
+  "on_track",
+  "resolved"
+]);
+const accessibilityArtifactCategories = new Set<EnterpriseAccessibilityArtifactCategory>([
+  "keyboard_navigation",
+  "language_access",
+  "pdf_accessibility",
+  "print_accessibility",
+  "screen_reader",
+  "wcag_ui"
+]);
+const accessibilityArtifactStatuses = new Set<EnterpriseAccessibilityArtifactStatus>([
+  "blocked",
+  "needs_review",
+  "ready"
 ]);
 const lmsIntegrationNames = new Set<LmsIntegration["name"]>([
   "Google Classroom",
@@ -3916,6 +4013,392 @@ export function snapshotOperationsEvidenceCollectionsFromRows(input: {
   return collections;
 }
 
+type SnapshotComplianceEvidenceCollections = {
+  accessibilityArtifacts: EnterpriseAccessibilityArtifact[];
+  legalDocuments: EnterpriseLegalDocument[];
+  supportCases: EnterpriseSupportCase[];
+};
+
+function optionalSettingNonNegativeInteger(
+  value: unknown,
+  authorityName: string
+): number | undefined {
+  if (value === undefined || value === null || value === "") {
+    return undefined;
+  }
+
+  return requiredNonNegativeInteger(value, authorityName);
+}
+
+function assertSnapshotRowTitleMatches(input: {
+  authorityName: string;
+  row: WorkerSnapshotOperationalRecordRow & { title?: unknown };
+  title: string;
+}): void {
+  const rowTitle = optionalSettingString(input.row.title, `${input.authorityName}_row_title`);
+
+  if (rowTitle && rowTitle !== input.title) {
+    throw new Error(`${input.authorityName}_title_authority_mismatch`);
+  }
+}
+
+function snapshotLegalDocumentFromRow(input: {
+  payload: Record<string, unknown>;
+  row: WorkerSnapshotOperationalRecordRow & { status?: unknown; title?: unknown };
+  tenantExternalKey: string;
+}): EnterpriseLegalDocument {
+  const id = snapshotOperationalPayloadIdentity({
+    authorityName: "snapshot_legal_document",
+    payload: input.payload,
+    row: input.row,
+    tenantExternalKey: input.tenantExternalKey
+  });
+  const status = requiredEnumValue(
+    input.payload.status,
+    legalDocumentStatuses,
+    "snapshot_legal_document_status"
+  );
+
+  assertSnapshotRowStatusMatches({
+    authorityName: "snapshot_legal_document",
+    payloadStatus: status,
+    row: input.row,
+    statuses: legalDocumentStatuses
+  });
+
+  const title = requiredString(input.payload.title, "snapshot_legal_document_title");
+  const effectiveAt = optionalSettingTimestamp(
+    input.payload.effectiveAt,
+    "snapshot_legal_document_effective_at"
+  );
+  const acceptedAt = optionalSettingTimestamp(
+    input.payload.acceptedAt,
+    "snapshot_legal_document_accepted_at"
+  );
+  const expiresAt = optionalSettingTimestamp(
+    input.payload.expiresAt,
+    "snapshot_legal_document_expires_at"
+  );
+  const reviewedAt = optionalSettingTimestamp(
+    input.payload.reviewedAt,
+    "snapshot_legal_document_reviewed_at"
+  );
+  const action = optionalSettingString(input.payload.action, "snapshot_legal_document_action");
+
+  assertSnapshotRowTitleMatches({
+    authorityName: "snapshot_legal_document",
+    row: input.row,
+    title
+  });
+
+  if (
+    (effectiveAt && acceptedAt && Date.parse(acceptedAt) < Date.parse(effectiveAt)) ||
+    (effectiveAt && reviewedAt && Date.parse(reviewedAt) < Date.parse(effectiveAt)) ||
+    (effectiveAt && expiresAt && Date.parse(expiresAt) <= Date.parse(effectiveAt))
+  ) {
+    throw new Error("snapshot_legal_document_temporal_authority_invalid");
+  }
+
+  if (
+    (status === "accepted" && (!effectiveAt || !acceptedAt)) ||
+    (status === "expired" && (!expiresAt || !action)) ||
+    ((status === "pending" || status === "needs_review") && !action)
+  ) {
+    throw new Error("snapshot_legal_document_lifecycle_authority_invalid");
+  }
+
+  return {
+    acceptedAt,
+    action,
+    category: requiredEnumValue(
+      input.payload.category,
+      legalDocumentCategories,
+      "snapshot_legal_document_category"
+    ),
+    effectiveAt,
+    evidence: requiredNonEmptyStringArray(
+      input.payload.evidence,
+      "snapshot_legal_document_evidence"
+    ),
+    expiresAt,
+    id,
+    ownerRole: requiredEnumValue(
+      input.payload.ownerRole,
+      enterpriseRoles,
+      "snapshot_legal_document_owner_role"
+    ),
+    reviewedAt,
+    status,
+    tenantId: input.tenantExternalKey,
+    title,
+    version: requiredString(input.payload.version, "snapshot_legal_document_version")
+  };
+}
+
+function snapshotSupportCaseFromRow(input: {
+  payload: Record<string, unknown>;
+  row: WorkerSnapshotOperationalRecordRow & { status?: unknown; title?: unknown };
+  tenantExternalKey: string;
+}): EnterpriseSupportCase {
+  const id = snapshotOperationalPayloadIdentity({
+    authorityName: "snapshot_support_case",
+    payload: input.payload,
+    row: input.row,
+    tenantExternalKey: input.tenantExternalKey
+  });
+  const status = requiredEnumValue(
+    input.payload.status,
+    supportCaseStatuses,
+    "snapshot_support_case_status"
+  );
+
+  assertSnapshotRowStatusMatches({
+    authorityName: "snapshot_support_case",
+    payloadStatus: status,
+    row: input.row,
+    statuses: supportCaseStatuses
+  });
+
+  const title = requiredString(input.payload.title, "snapshot_support_case_title");
+  const createdAt = requiredIsoTimestamp(
+    input.payload.createdAt,
+    "snapshot_support_case_created_at"
+  );
+  const firstResponseDueAt = requiredIsoTimestamp(
+    input.payload.firstResponseDueAt,
+    "snapshot_support_case_first_response_due_at"
+  );
+  const resolutionDueAt = requiredIsoTimestamp(
+    input.payload.resolutionDueAt,
+    "snapshot_support_case_resolution_due_at"
+  );
+  const firstRespondedAt = optionalSettingTimestamp(
+    input.payload.firstRespondedAt,
+    "snapshot_support_case_first_responded_at"
+  );
+  const resolvedAt = optionalSettingTimestamp(
+    input.payload.resolvedAt,
+    "snapshot_support_case_resolved_at"
+  );
+  const slaStatus = optionalSettingEnumValue(
+    input.payload.slaStatus,
+    supportSlaStatuses,
+    "snapshot_support_case_sla_status"
+  );
+  const action = optionalSettingString(input.payload.action, "snapshot_support_case_action");
+
+  assertSnapshotRowTitleMatches({
+    authorityName: "snapshot_support_case",
+    row: input.row,
+    title
+  });
+
+  if (
+    Date.parse(firstResponseDueAt) < Date.parse(createdAt) ||
+    Date.parse(resolutionDueAt) < Date.parse(firstResponseDueAt) ||
+    (firstRespondedAt && Date.parse(firstRespondedAt) < Date.parse(createdAt)) ||
+    (resolvedAt && Date.parse(resolvedAt) < Date.parse(createdAt))
+  ) {
+    throw new Error("snapshot_support_case_temporal_authority_invalid");
+  }
+
+  if (
+    ((status === "resolved" || status === "closed") && (!resolvedAt || !firstRespondedAt)) ||
+    ((status === "in_progress" || status === "waiting_on_customer") && !firstRespondedAt) ||
+    ((status === "open" || status === "in_progress" || status === "waiting_on_customer") &&
+      resolvedAt) ||
+    ((status === "resolved" || status === "closed") && slaStatus && slaStatus !== "resolved") ||
+    ((status === "open" || status === "in_progress" || status === "waiting_on_customer") &&
+      slaStatus === "resolved") ||
+    (slaStatus === "breached" && !action)
+  ) {
+    throw new Error("snapshot_support_case_lifecycle_authority_invalid");
+  }
+
+  return {
+    action,
+    category: requiredEnumValue(
+      input.payload.category,
+      supportCaseCategories,
+      "snapshot_support_case_category"
+    ),
+    channel: requiredEnumValue(
+      input.payload.channel,
+      supportChannels,
+      "snapshot_support_case_channel"
+    ),
+    createdAt,
+    description: requiredString(input.payload.description, "snapshot_support_case_description"),
+    escalationLevel: optionalSettingNonNegativeInteger(
+      input.payload.escalationLevel,
+      "snapshot_support_case_escalation_level"
+    ),
+    evidence: requiredNonEmptyStringArray(input.payload.evidence, "snapshot_support_case_evidence"),
+    firstRespondedAt,
+    firstResponseDueAt,
+    id,
+    ownerName: optionalSettingString(input.payload.ownerName, "snapshot_support_case_owner_name"),
+    ownerRole: requiredEnumValue(
+      input.payload.ownerRole,
+      enterpriseRoles,
+      "snapshot_support_case_owner_role"
+    ),
+    priority: requiredEnumValue(
+      input.payload.priority,
+      supportCasePriorities,
+      "snapshot_support_case_priority"
+    ),
+    requesterName: requiredString(
+      input.payload.requesterName,
+      "snapshot_support_case_requester_name"
+    ),
+    requesterRole: requiredEnumValue(
+      input.payload.requesterRole,
+      enterpriseRoles,
+      "snapshot_support_case_requester_role"
+    ),
+    resolvedAt,
+    resolutionDueAt,
+    slaStatus,
+    status,
+    tenantId: input.tenantExternalKey,
+    title
+  };
+}
+
+function snapshotAccessibilityArtifactFromRow(input: {
+  payload: Record<string, unknown>;
+  row: WorkerSnapshotOperationalRecordRow & { status?: unknown; title?: unknown };
+  tenantExternalKey: string;
+}): EnterpriseAccessibilityArtifact {
+  const id = snapshotOperationalPayloadIdentity({
+    authorityName: "snapshot_accessibility_artifact",
+    payload: input.payload,
+    row: input.row,
+    tenantExternalKey: input.tenantExternalKey
+  });
+  const status = requiredEnumValue(
+    input.payload.status,
+    accessibilityArtifactStatuses,
+    "snapshot_accessibility_artifact_status"
+  );
+
+  assertSnapshotRowStatusMatches({
+    authorityName: "snapshot_accessibility_artifact",
+    payloadStatus: status,
+    row: input.row,
+    statuses: accessibilityArtifactStatuses
+  });
+
+  const title = requiredString(input.payload.title, "snapshot_accessibility_artifact_title");
+  const reviewedAt = optionalSettingTimestamp(
+    input.payload.reviewedAt,
+    "snapshot_accessibility_artifact_reviewed_at"
+  );
+  const dueAt = optionalSettingTimestamp(
+    input.payload.dueAt,
+    "snapshot_accessibility_artifact_due_at"
+  );
+  const action = optionalSettingString(
+    input.payload.action,
+    "snapshot_accessibility_artifact_action"
+  );
+
+  assertSnapshotRowTitleMatches({
+    authorityName: "snapshot_accessibility_artifact",
+    row: input.row,
+    title
+  });
+
+  if (
+    (status === "ready" && !reviewedAt) ||
+    ((status === "blocked" || status === "needs_review") && !action)
+  ) {
+    throw new Error("snapshot_accessibility_artifact_lifecycle_authority_invalid");
+  }
+
+  return {
+    action,
+    category: requiredEnumValue(
+      input.payload.category,
+      accessibilityArtifactCategories,
+      "snapshot_accessibility_artifact_category"
+    ),
+    dueAt,
+    evidence: requiredNonEmptyStringArray(
+      input.payload.evidence,
+      "snapshot_accessibility_artifact_evidence"
+    ),
+    id,
+    ownerRole: requiredEnumValue(
+      input.payload.ownerRole,
+      enterpriseRoles,
+      "snapshot_accessibility_artifact_owner_role"
+    ),
+    reviewedAt,
+    standard: requiredString(input.payload.standard, "snapshot_accessibility_artifact_standard"),
+    status,
+    tenantId: input.tenantExternalKey,
+    title
+  };
+}
+
+export function snapshotComplianceEvidenceCollectionsFromRows(input: {
+  rows: QueryResultRow[];
+  tenantExternalKey: string;
+}): SnapshotComplianceEvidenceCollections {
+  const collections: SnapshotComplianceEvidenceCollections = {
+    accessibilityArtifacts: [],
+    legalDocuments: [],
+    supportCases: []
+  };
+
+  for (const row of input.rows) {
+    const record = row as WorkerSnapshotOperationalRecordRow & {
+      status?: unknown;
+      title?: unknown;
+    };
+    const payload = requiredRecord(record.payload, "snapshot_compliance_evidence_payload");
+    const recordType = requiredEnumValue(
+      record.record_type,
+      snapshotComplianceEvidenceOperationalRecordTypeSet,
+      "snapshot_compliance_evidence_record_type"
+    );
+
+    if (recordType === "legal_document") {
+      collections.legalDocuments.push(
+        snapshotLegalDocumentFromRow({
+          payload,
+          row: record,
+          tenantExternalKey: input.tenantExternalKey
+        })
+      );
+      continue;
+    }
+
+    if (recordType === "support_case") {
+      collections.supportCases.push(
+        snapshotSupportCaseFromRow({
+          payload,
+          row: record,
+          tenantExternalKey: input.tenantExternalKey
+        })
+      );
+      continue;
+    }
+
+    collections.accessibilityArtifacts.push(
+      snapshotAccessibilityArtifactFromRow({
+        payload,
+        row: record,
+        tenantExternalKey: input.tenantExternalKey
+      })
+    );
+  }
+
+  return collections;
+}
+
 function snapshotStableOperationalCollectionKey(
   row: WorkerSnapshotOperationalRecordRow,
   payload: Record<string, unknown>,
@@ -4873,6 +5356,13 @@ export async function readEnterpriseSnapshotCoreAuthorityFromPostgres<
         [...snapshotOperationsEvidenceOperationalRecordTypes]
       ]
     );
+    const complianceEvidenceResult = await client.query(
+      snapshotComplianceEvidenceOperationalReadModelSql,
+      [
+        tenantUuid,
+        [...snapshotComplianceEvidenceOperationalRecordTypes]
+      ]
+    );
     const tenantRow = snapshotTenantCoreRowFromQueryRow(
       tenantResult.rows[0],
       input.tenantExternalKey
@@ -5006,6 +5496,14 @@ export async function readEnterpriseSnapshotCoreAuthorityFromPostgres<
       rows: operationsEvidenceResult.rows,
       tenantExternalKey: input.tenantExternalKey
     });
+    await assertSnapshotOperationalRecordPayloadDigestsByType(
+      complianceEvidenceResult.rows,
+      snapshotComplianceEvidenceOperationalRecordTypeSet
+    );
+    const complianceEvidenceCollections = snapshotComplianceEvidenceCollectionsFromRows({
+      rows: complianceEvidenceResult.rows,
+      tenantExternalKey: input.tenantExternalKey
+    });
 
     await client.query("COMMIT");
     inTransaction = false;
@@ -5020,6 +5518,7 @@ export async function readEnterpriseSnapshotCoreAuthorityFromPostgres<
       branding,
       classrooms,
       compliancePolicies,
+      ...complianceEvidenceCollections,
       ...operationsEvidenceCollections,
       curriculumStandards,
       exportPolicy,

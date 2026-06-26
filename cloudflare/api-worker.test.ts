@@ -1867,6 +1867,118 @@ function snapshotOperationsEvidenceOperationalRows(): QueryResultRow[] {
   ];
 }
 
+function snapshotLegalDocumentOperationalRow(input: {
+  externalKey?: string;
+  payload?: Record<string, unknown>;
+  status?: string;
+  tamperDigest?: boolean;
+} = {}): QueryResultRow {
+  const externalKey = input.externalKey ?? "legal_dpa_current";
+  const payload = input.payload ?? {
+    acceptedAt: "2026-06-20T10:30:00.000Z",
+    category: "dpa",
+    effectiveAt: "2026-06-20T10:00:00.000Z",
+    evidence: ["DPA accepted by tenant owner.", "Version archived for procurement review."],
+    expiresAt: "2027-06-20T10:00:00.000Z",
+    id: externalKey,
+    ownerRole: "owner",
+    reviewedAt: "2026-06-20T10:15:00.000Z",
+    status: "accepted",
+    tenantId: "tenant_northview",
+    title: "Data Processing Addendum",
+    version: "2026.1"
+  };
+
+  return sealedIdpDirectoryOperationalRow({
+    externalKey,
+    payload,
+    recordType: "legal_document",
+    status: input.status ?? String(payload.status),
+    tamperDigest: input.tamperDigest,
+    title: String(payload.title),
+    updatedAt: "2026-06-20T10:30:00.000Z"
+  });
+}
+
+function snapshotSupportCaseOperationalRow(input: {
+  externalKey?: string;
+  payload?: Record<string, unknown>;
+  status?: string;
+  tamperDigest?: boolean;
+} = {}): QueryResultRow {
+  const externalKey = input.externalKey ?? "support_case_resolved";
+  const payload = input.payload ?? {
+    category: "training",
+    channel: "email",
+    createdAt: "2026-06-21T09:00:00.000Z",
+    description: "Curriculum lead requested launch enablement follow-up.",
+    escalationLevel: 0,
+    evidence: ["First response in 30 minutes.", "Enablement checklist linked."],
+    firstRespondedAt: "2026-06-21T09:30:00.000Z",
+    firstResponseDueAt: "2026-06-21T10:00:00.000Z",
+    id: externalKey,
+    ownerName: "Northview Success",
+    ownerRole: "school_admin",
+    priority: "p3",
+    requesterName: "Ava Teacher",
+    requesterRole: "teacher",
+    resolvedAt: "2026-06-21T11:00:00.000Z",
+    resolutionDueAt: "2026-06-24T10:00:00.000Z",
+    slaStatus: "resolved",
+    status: "resolved",
+    tenantId: "tenant_northview",
+    title: "Teacher onboarding follow-up"
+  };
+
+  return sealedIdpDirectoryOperationalRow({
+    externalKey,
+    payload,
+    recordType: "support_case",
+    status: input.status ?? String(payload.status),
+    tamperDigest: input.tamperDigest,
+    title: String(payload.title),
+    updatedAt: "2026-06-21T11:00:00.000Z"
+  });
+}
+
+function snapshotAccessibilityArtifactOperationalRow(input: {
+  externalKey?: string;
+  payload?: Record<string, unknown>;
+  status?: string;
+  tamperDigest?: boolean;
+} = {}): QueryResultRow {
+  const externalKey = input.externalKey ?? "access_wcag_ui_current";
+  const payload = input.payload ?? {
+    category: "wcag_ui",
+    evidence: ["Primary admin flows passed keyboard and semantic label review."],
+    id: externalKey,
+    ownerRole: "owner",
+    reviewedAt: "2026-06-22T12:00:00.000Z",
+    standard: "WCAG 2.2 AA",
+    status: "ready",
+    tenantId: "tenant_northview",
+    title: "WCAG UI Checklist"
+  };
+
+  return sealedIdpDirectoryOperationalRow({
+    externalKey,
+    payload,
+    recordType: "accessibility_artifact",
+    status: input.status ?? String(payload.status),
+    tamperDigest: input.tamperDigest,
+    title: String(payload.title),
+    updatedAt: "2026-06-22T12:00:00.000Z"
+  });
+}
+
+function snapshotComplianceEvidenceOperationalRows(): QueryResultRow[] {
+  return [
+    snapshotLegalDocumentOperationalRow(),
+    snapshotSupportCaseOperationalRow(),
+    snapshotAccessibilityArtifactOperationalRow()
+  ];
+}
+
 function sealedUsageOperationalRow(input: {
   externalKey: string;
   payload: Record<string, unknown>;
@@ -1985,6 +2097,7 @@ function fakePostgresClient(input: {
   failSnapshotSsoClaimMappingsOperationalSelect?: boolean;
   failSnapshotIdpDirectoryOperationalSelect?: boolean;
   failSnapshotOperationsEvidenceOperationalSelect?: boolean;
+  failSnapshotComplianceEvidenceOperationalSelect?: boolean;
   failSnapshotPolicyDecisionsCoreSelect?: boolean;
   failSnapshotPolicyViolationsOperationalSelect?: boolean;
   failSnapshotRolePermissionsOperationalSelect?: boolean;
@@ -2064,6 +2177,7 @@ function fakePostgresClient(input: {
   snapshotSsoClaimMappingRows?: QueryResultRow[];
   snapshotIdpDirectoryRows?: QueryResultRow[];
   snapshotOperationsEvidenceRows?: QueryResultRow[];
+  snapshotComplianceEvidenceRows?: QueryResultRow[];
   snapshotPolicyDecisionRows?: QueryResultRow[];
   snapshotPolicyViolationRows?: QueryResultRow[];
   snapshotRolePermissionRows?: QueryResultRow[];
@@ -2786,6 +2900,16 @@ function fakePostgresClient(input: {
       }
 
       if (
+        input.failSnapshotComplianceEvidenceOperationalSelect &&
+        text.includes("FROM enterprise_operational_records") &&
+        text.includes("AND deleted_at IS NULL\n  AND record_type = ANY($2::text[])") &&
+        text.includes("payload_sha256") &&
+        recordTypes.includes("legal_document")
+      ) {
+        throw new Error("simulated snapshot compliance evidence operational failure");
+      }
+
+      if (
         input.failSnapshotRolePermissionsOperationalSelect &&
         text.includes("FROM enterprise_operational_records") &&
         text.includes("record_type = 'role_permission'") &&
@@ -3112,6 +3236,17 @@ function fakePostgresClient(input: {
       ) {
         return {
           rows: input.snapshotOperationsEvidenceRows ?? []
+        };
+      }
+
+      if (
+        text.includes("FROM enterprise_operational_records") &&
+        text.includes("AND deleted_at IS NULL\n  AND record_type = ANY($2::text[])") &&
+        text.includes("payload_sha256") &&
+        recordTypes.includes("legal_document")
+      ) {
+        return {
+          rows: input.snapshotComplianceEvidenceRows ?? []
         };
       }
 
@@ -5184,6 +5319,7 @@ describe("Cloudflare API Worker", () => {
       snapshotSsoClaimMappingRows: [snapshotSsoClaimMappingOperationalRow()],
       snapshotIdpDirectoryRows: snapshotIdpDirectoryOperationalRows(),
       snapshotOperationsEvidenceRows: snapshotOperationsEvidenceOperationalRows(),
+      snapshotComplianceEvidenceRows: snapshotComplianceEvidenceOperationalRows(),
       snapshotOrganizationUnitRows: [snapshotOrganizationUnitCoreRow()],
       snapshotPolicyDecisionRows: [snapshotPolicyDecisionCoreRow()],
       snapshotPolicyViolationRows: [snapshotPolicyViolationOperationalRow()],
@@ -5325,7 +5461,14 @@ describe("Cloudflare API Worker", () => {
       expectedTenantUuid,
       ["service_health_check", "continuity_backup", "restore_drill"]
     ]);
-    expect(fakeClient.calls[28]).toEqual({ text: "COMMIT", values: undefined });
+    expect(fakeClient.calls[28]?.text).toContain("FROM enterprise_operational_records");
+    expect(fakeClient.calls[28]?.text).toContain("record_type = ANY($2::text[])");
+    expect(fakeClient.calls[28]?.text).toContain("payload_sha256");
+    expect(fakeClient.calls[28]?.values).toEqual([
+      expectedTenantUuid,
+      ["legal_document", "support_case", "accessibility_artifact"]
+    ]);
+    expect(fakeClient.calls[29]).toEqual({ text: "COMMIT", values: undefined });
     expect(fakeClient.end).toHaveBeenCalledOnce();
   });
 
@@ -6865,6 +7008,108 @@ describe("Cloudflare API Worker", () => {
             call.text.includes("record_type = ANY($2::text[])") &&
             call.text.includes("payload_sha256") &&
             recordTypes.includes("service_health_check")
+          );
+        }
+      )
+    ).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "COMMIT")).toBe(false);
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back enterprise snapshot compliance evidence hydration when PostgreSQL payload authority is malformed", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      snapshotAccessReviewRows: [snapshotAccessReviewCoreRow()],
+      snapshotAiSafetyEvaluationRows: [snapshotAiSafetyEvaluationCoreRow()],
+      snapshotAnalyticsRows: [
+        sealedAnalyticsRow({
+          payload: snapshotAnalyticsPayload()
+        })
+      ],
+      snapshotApprovalRows: [snapshotApprovalOperationalRow()],
+      snapshotAssignmentRows: [snapshotAssignmentCoreRow()],
+      snapshotClassroomRows: [snapshotClassroomCoreRow()],
+      snapshotComplianceEvidenceRows: [
+        snapshotLegalDocumentOperationalRow(),
+        snapshotSupportCaseOperationalRow({
+          payload: {
+            category: "technical",
+            channel: "chat",
+            createdAt: "2026-06-21T09:00:00.000Z",
+            description: "Critical support case breached the first response SLA.",
+            escalationLevel: 1,
+            evidence: ["SLA breach detected by support monitor."],
+            firstRespondedAt: "2026-06-21T12:30:00.000Z",
+            firstResponseDueAt: "2026-06-21T10:00:00.000Z",
+            id: "support_case_breached",
+            ownerRole: "school_admin",
+            priority: "p2",
+            requesterName: "Northview Admin",
+            requesterRole: "school_admin",
+            resolutionDueAt: "2026-06-22T10:00:00.000Z",
+            slaStatus: "breached",
+            status: "in_progress",
+            tenantId: "tenant_northview",
+            title: "Support SLA breach"
+          },
+          status: "in_progress"
+        }),
+        snapshotAccessibilityArtifactOperationalRow()
+      ],
+      snapshotCompliancePolicyRows: [snapshotCompliancePolicyOperationalRow()],
+      snapshotCurriculumStandardRows: [snapshotCurriculumStandardOperationalRow()],
+      snapshotIdpDirectoryRows: snapshotIdpDirectoryOperationalRows(),
+      snapshotIntegrationRows: [snapshotIntegrationCoreRow()],
+      snapshotInvitationRows: [snapshotInvitationCoreRow()],
+      snapshotLmsSyncRunRows: [snapshotLmsSyncRunOperationalRow()],
+      snapshotOperationsEvidenceRows: snapshotOperationsEvidenceOperationalRows(),
+      snapshotSsoClaimMappingRows: [snapshotSsoClaimMappingOperationalRow()],
+      snapshotOrganizationUnitRows: [snapshotOrganizationUnitCoreRow()],
+      snapshotPolicyDecisionRows: [snapshotPolicyDecisionCoreRow()],
+      snapshotPolicyViolationRows: [snapshotPolicyViolationOperationalRow()],
+      snapshotResourceRows: [snapshotResourceCoreRow()],
+      snapshotRolePermissionRows: snapshotRolePermissionOperationalRows(),
+      snapshotSessionRows: [snapshotSessionRow(sessionProof)],
+      snapshotStudentSubmissionRows: [snapshotStudentSubmissionCoreRow()],
+      snapshotTemplateRows: [snapshotTemplateCoreRow()],
+      snapshotTenantCoreRows: [snapshotTenantCoreRow()],
+      snapshotUserRows: [
+        snapshotRootUserRow(),
+        snapshotTeacherUserRow(),
+        snapshotStudentUserRow()
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/snapshot", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      snapshotPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "worker_snapshot_read_model_unavailable",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(
+      fakeClient.calls.some(
+        (call) => {
+          const recordTypes = Array.isArray(call.values?.[1]) ? call.values[1] : [];
+
+          return (
+            call.text.includes("FROM enterprise_operational_records") &&
+            call.text.includes("record_type = ANY($2::text[])") &&
+            call.text.includes("payload_sha256") &&
+            recordTypes.includes("legal_document")
           );
         }
       )
