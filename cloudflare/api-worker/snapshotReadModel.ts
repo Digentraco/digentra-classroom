@@ -21,16 +21,21 @@ import type {
   EnterpriseUser,
   IntegrationStatus,
   LmsIntegration,
+  LaunchOperationsPolicy,
   OrganizationUnit,
   OrganizationUnitStatus,
   OrganizationUnitType,
   PolicyDecision,
+  SchoolBranding,
   SeatStatus,
   MasteryBand,
+  SsoConfiguration,
   StudentAccount,
   StudentAccountStatus,
   StudentSubmission,
   StudentSubmissionStatus,
+  TenantExportPolicy,
+  TenantSecurityPolicy,
   TenantAccount,
   TenantPlan,
   TenantStatus,
@@ -342,14 +347,19 @@ export type WorkerSnapshotCoreAuthority<
   aiSafetyEvaluations: AiSafetyEvaluation[];
   approvals: ApprovalRequest[];
   assignments: Assignment[];
+  branding: SchoolBranding;
   classrooms: ClassroomGroup[];
+  exportPolicy: TenantExportPolicy;
   integrations: LmsIntegration[];
   invitations: EnterpriseInvitation[];
+  launchOperationsPolicy: LaunchOperationsPolicy;
   organizationUnits: OrganizationUnit[];
   policyDecisions: PolicyDecision[];
   resources: GeneratedResource[];
   rootUser: EnterpriseUser;
+  securityPolicy: TenantSecurityPolicy;
   sessions: EnterpriseSession[];
+  sso: SsoConfiguration;
   students: StudentAccount[];
   studentSubmissions: StudentSubmission[];
   templates: TemplateLibraryItem[];
@@ -813,11 +823,22 @@ const integrationStatuses = new Set<IntegrationStatus>([
   "connected",
   "needs_attention"
 ]);
+const ssoProviders = new Set<SsoConfiguration["provider"]>([
+  "Google Workspace",
+  "Microsoft Entra ID",
+  "SAML"
+]);
 const lmsIntegrationNames = new Set<LmsIntegration["name"]>([
   "Google Classroom",
   "Canvas",
   "Schoology",
   "Moodle"
+]);
+const paperSizes = new Set<TenantExportPolicy["defaultPaperSize"]>(["letter", "a4"]);
+const pdfThemes = new Set<TenantExportPolicy["defaultPdfTheme"]>([
+  "clean",
+  "kid_friendly",
+  "low_ink"
 ]);
 const assignmentStatuses = new Set<AssignmentStatus>([
   "draft",
@@ -1306,6 +1327,152 @@ export function snapshotTenantFromCoreRow(row: WorkerSnapshotCoreTenantRow): Ten
       "snapshot_tenant_contract_start_at"
     ),
     renewalAt: requiredIsoTimestamp(settings.renewalAt, "snapshot_tenant_renewal_at")
+  };
+}
+
+export function snapshotBrandingFromTenantRow(row: WorkerSnapshotCoreTenantRow): SchoolBranding {
+  const settings = requiredRecord(row.settings, "snapshot_tenant_settings");
+  const branding = requiredRecord(settings.branding, "snapshot_tenant_branding");
+
+  return {
+    accentColor: optionalString(branding.accentColor),
+    displayName: requiredString(branding.displayName, "snapshot_branding_display_name"),
+    footerNote: requiredString(branding.footerNote, "snapshot_branding_footer_note"),
+    logoUrl: optionalString(branding.logoUrl),
+    primaryColor: requiredString(branding.primaryColor, "snapshot_branding_primary_color"),
+    secondaryColor: optionalString(branding.secondaryColor)
+  };
+}
+
+export function snapshotExportPolicyFromTenantRow(
+  row: WorkerSnapshotCoreTenantRow
+): TenantExportPolicy {
+  const settings = requiredRecord(row.settings, "snapshot_tenant_settings");
+  const exportPolicy = requiredRecord(settings.exportPolicy, "snapshot_tenant_export_policy");
+
+  return {
+    allowTeacherPdfThemeOverride: requiredBoolean(
+      exportPolicy.allowTeacherPdfThemeOverride,
+      "snapshot_export_policy_teacher_override"
+    ),
+    defaultPaperSize: requiredEnumValue(
+      exportPolicy.defaultPaperSize,
+      paperSizes,
+      "snapshot_export_policy_paper_size"
+    ),
+    defaultPdfTheme: requiredEnumValue(
+      exportPolicy.defaultPdfTheme,
+      pdfThemes,
+      "snapshot_export_policy_pdf_theme"
+    ),
+    forceSchoolBranding: requiredBoolean(
+      exportPolicy.forceSchoolBranding,
+      "snapshot_export_policy_force_branding"
+    ),
+    includeFooterNote: requiredBoolean(
+      exportPolicy.includeFooterNote,
+      "snapshot_export_policy_footer_note"
+    ),
+    includeTeacherReviewNote: requiredBoolean(
+      exportPolicy.includeTeacherReviewNote,
+      "snapshot_export_policy_teacher_review_note"
+    ),
+    updatedAt: optionalSettingTimestamp(exportPolicy.updatedAt, "snapshot_export_policy_updated_at"),
+    watermarkLabel: optionalString(exportPolicy.watermarkLabel)
+  };
+}
+
+export function snapshotLaunchOperationsPolicyFromTenantRow(
+  row: WorkerSnapshotCoreTenantRow
+): LaunchOperationsPolicy {
+  const settings = requiredRecord(row.settings, "snapshot_tenant_settings");
+  const policy = requiredRecord(
+    settings.launchOperationsPolicy,
+    "snapshot_tenant_launch_operations_policy"
+  );
+
+  return {
+    autoReviewEnabled: requiredBoolean(
+      policy.autoReviewEnabled,
+      "snapshot_launch_operations_auto_review"
+    ),
+    dueSoonHours: requiredPositiveNumber(
+      policy.dueSoonHours,
+      "snapshot_launch_operations_due_soon_hours"
+    ),
+    escalateOverdueHours: requiredPositiveNumber(
+      policy.escalateOverdueHours,
+      "snapshot_launch_operations_escalate_overdue_hours"
+    ),
+    notifyOnDueSoon: requiredBoolean(
+      policy.notifyOnDueSoon,
+      "snapshot_launch_operations_notify_due_soon"
+    ),
+    notifyOnOverdue: requiredBoolean(
+      policy.notifyOnOverdue,
+      "snapshot_launch_operations_notify_overdue"
+    ),
+    updatedAt: optionalSettingTimestamp(
+      policy.updatedAt,
+      "snapshot_launch_operations_updated_at"
+    )
+  };
+}
+
+export function snapshotSsoFromTenantRow(row: WorkerSnapshotCoreTenantRow): SsoConfiguration {
+  const settings = requiredRecord(row.settings, "snapshot_tenant_settings");
+  const sso = requiredRecord(settings.sso, "snapshot_tenant_sso");
+
+  return {
+    enforcedForStaff: requiredBoolean(sso.enforcedForStaff, "snapshot_sso_staff_enforced"),
+    enforcedForStudents: requiredBoolean(
+      sso.enforcedForStudents,
+      "snapshot_sso_students_enforced"
+    ),
+    provider: requiredEnumValue(sso.provider, ssoProviders, "snapshot_sso_provider"),
+    status: requiredEnumValue(sso.status, integrationStatuses, "snapshot_sso_status")
+  };
+}
+
+export function snapshotSecurityPolicyFromTenantRow(
+  row: WorkerSnapshotCoreTenantRow
+): TenantSecurityPolicy {
+  const settings = requiredRecord(row.settings, "snapshot_tenant_settings");
+  const policy = requiredRecord(settings.securityPolicy, "snapshot_tenant_security_policy");
+
+  return {
+    allowStudentSelfAccess: requiredBoolean(
+      policy.allowStudentSelfAccess,
+      "snapshot_security_policy_student_self_access"
+    ),
+    allowedEmailDomains: requiredStringArray(
+      policy.allowedEmailDomains,
+      "snapshot_security_policy_allowed_email_domains"
+    ),
+    dataRetentionDays: requiredPositiveInteger(
+      policy.dataRetentionDays,
+      "snapshot_security_policy_data_retention_days"
+    ),
+    defaultTemplateVisibility: requiredEnumValue(
+      policy.defaultTemplateVisibility,
+      templateVisibilities,
+      "snapshot_security_policy_template_visibility"
+    ),
+    legalHoldEnabled: requiredBoolean(
+      policy.legalHoldEnabled,
+      "snapshot_security_policy_legal_hold_enabled"
+    ),
+    legalHoldReason: optionalString(policy.legalHoldReason),
+    legalHoldUpdatedAt: optionalSettingTimestamp(
+      policy.legalHoldUpdatedAt,
+      "snapshot_security_policy_legal_hold_updated_at"
+    ),
+    legalHoldUpdatedByName: optionalString(policy.legalHoldUpdatedByName),
+    requireApprovalBeforeSharing: requiredBoolean(
+      policy.requireApprovalBeforeSharing,
+      "snapshot_security_policy_share_approval"
+    ),
+    updatedAt: optionalSettingTimestamp(policy.updatedAt, "snapshot_security_policy_updated_at")
   };
 }
 
@@ -2691,6 +2858,11 @@ export async function readEnterpriseSnapshotCoreAuthorityFromPostgres<
       input.tenantExternalKey
     );
     const tenant = snapshotTenantFromCoreRow(tenantRow);
+    const branding = snapshotBrandingFromTenantRow(tenantRow);
+    const exportPolicy = snapshotExportPolicyFromTenantRow(tenantRow);
+    const launchOperationsPolicy = snapshotLaunchOperationsPolicyFromTenantRow(tenantRow);
+    const securityPolicy = snapshotSecurityPolicyFromTenantRow(tenantRow);
+    const sso = snapshotSsoFromTenantRow(tenantRow);
     const organizationUnitRows = snapshotOrganizationUnitRowsFromQueryRows(
       organizationUnitResult.rows
     );
@@ -2754,14 +2926,19 @@ export async function readEnterpriseSnapshotCoreAuthorityFromPostgres<
       aiSafetyEvaluations,
       approvals,
       assignments,
+      branding,
       classrooms,
+      exportPolicy,
       integrations,
       invitations,
+      launchOperationsPolicy,
       organizationUnits,
       policyDecisions,
       resources,
       rootUser,
+      securityPolicy,
       sessions,
+      sso,
       students,
       studentSubmissions,
       templates,

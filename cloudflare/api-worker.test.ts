@@ -160,13 +160,49 @@ function snapshotTenantCoreRow(overrides: QueryResultRow = {}): QueryResultRow {
     region: "us",
     settings: {
       branding: {
+        displayName: "Northview School District",
+        footerNote: "Prepared for Northview classrooms.",
         logoUrl: "https://assets.digentra.example/northview/logo.png",
-        primaryColor: "#1d4ed8"
+        primaryColor: "#1d4ed8",
+        secondaryColor: "#0f766e"
       },
       contractStartAt: "2026-06-01T00:00:00.000Z",
+      exportPolicy: {
+        allowTeacherPdfThemeOverride: false,
+        defaultPaperSize: "letter",
+        defaultPdfTheme: "clean",
+        forceSchoolBranding: true,
+        includeFooterNote: true,
+        includeTeacherReviewNote: true,
+        updatedAt: "2026-06-25T09:00:00.000Z",
+        watermarkLabel: "Northview District"
+      },
+      launchOperationsPolicy: {
+        autoReviewEnabled: false,
+        dueSoonHours: 24,
+        escalateOverdueHours: 48,
+        notifyOnDueSoon: true,
+        notifyOnOverdue: true,
+        updatedAt: "2026-06-25T09:00:00.000Z"
+      },
       primaryDomain: "northview.edu",
       renewalAt: "2027-06-01T00:00:00.000Z",
+      securityPolicy: {
+        allowStudentSelfAccess: false,
+        allowedEmailDomains: ["northview.edu"],
+        dataRetentionDays: 730,
+        defaultTemplateVisibility: "school",
+        legalHoldEnabled: false,
+        requireApprovalBeforeSharing: true,
+        updatedAt: "2026-06-25T09:00:00.000Z"
+      },
       seatLimit: 120,
+      sso: {
+        enforcedForStaff: true,
+        enforcedForStudents: true,
+        provider: "Google Workspace",
+        status: "connected"
+      },
       studentLimit: 2400
     },
     status: "implementation",
@@ -4547,6 +4583,49 @@ describe("Cloudflare API Worker", () => {
       success: false
     });
     expect(response.status).toBe(503);
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "COMMIT")).toBe(false);
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back enterprise snapshot tenant settings hydration when PostgreSQL SSO authority is malformed", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      snapshotTenantCoreRows: [
+        snapshotTenantCoreRow({
+          settings: {
+            ...(snapshotTenantCoreRow().settings as Record<string, unknown>),
+            sso: {
+              enforcedForStaff: true,
+              enforcedForStudents: true,
+              provider: "Untrusted IdP",
+              status: "connected"
+            }
+          }
+        })
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/snapshot", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      snapshotPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "worker_snapshot_read_model_unavailable",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(fakeClient.calls.some((call) => call.text.includes("FROM enterprise_tenants"))).toBe(true);
     expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
     expect(fakeClient.calls.some((call) => call.text === "COMMIT")).toBe(false);
     expect(fakeClient.end).toHaveBeenCalledOnce();

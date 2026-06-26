@@ -100,8 +100,13 @@ context compaction.
   validates action/effect/entity/rule/reason/timestamp shape, preserves
   legacy/system actor fallback only when no actor FK exists, and fails closed
   when `allowed` or `requiresApproval` conflict with the stored policy effect.
+  The boundary now also hydrates tenant settings authority from the
+  PostgreSQL tenant row for branding, export policy, launch operations policy,
+  SSO configuration, and security policy with explicit shape/enum/timestamp
+  validation; malformed SSO/security settings now roll back instead of letting
+  a partial or insecure snapshot pass.
   Verification for this slice:
-  `npm run test:unit -- cloudflare/api-worker.test.ts` passed 291/291;
+  `npm run test:unit -- cloudflare/api-worker.test.ts` passed 292/292;
   `npm run typecheck`; `npm run verify:cloudflare-api-worker` passed 6/6;
   `npm run lint`; and `git diff --check`. The database completion gate was
   regenerated after the targeted
