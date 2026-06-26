@@ -40,21 +40,24 @@ context compaction.
   import idempotency, RLS/session authority, outbox hygiene, temporal
   constraints, AI ledger/media/outbox integrity, credential integrity, critical
   tenant query performance, and runtime generated-resource mirror checks.
-  The Worker migration is still partial, not complete: the Express API surface
-  has 141 registered application routes (44 GET and 97 write routes), and 51
-  Worker/Hono declarations are registered (`GET` 46, write 5). Of those, 46
-  were Express-equivalent routes that were actually moved behind
-  Worker/Hyperdrive paths (`GET` 43, write 3) before the final snapshot
-  response cutover. The snapshot route is now PG-authoritative and can be
-  counted as moved, bringing the moved surface to 47 routes (`GET` 44,
-  write 3). That leaves 94 Express write routes still to move or intentionally
-  retire before the Node API can stop being the main origin. The
+  The Worker migration is still partial, not complete: the generated enterprise
+  API contract has 141 registered application routes (44 GET and 97 write
+  routes), and the current Hono Worker has 51 syntactic route declarations that
+  expand to 54 effective paths, of which 47 are contract-equivalent routes
+  (`GET` 44, write 3: two POST and one DELETE). The
+  `verify:cloudflare-api-worker` gate now parses
+  `src/features/enterprise/enterpriseApiContract.ts` and `cloudflare/api-worker.ts`
+  instead of trusting route-count prose; it fails on duplicate declarations,
+  unexpected Worker routes, missing GET routes, route-count drift, or any change
+  to the exact 94-route write gap until the migrated route inventory is updated
+  deliberately. That leaves 94 Express write routes still to move or
+  intentionally retire before the Node API can stop being the main origin. The
   snapshot Worker read-model boundary now hydrates tenant core, organization
   unit DTOs, root user authority, teacher seats, student accounts, classroom
   groups, and sessions from PostgreSQL inside one tenant-scoped transaction;
-  malformed classroom authority fails closed with rollback, and the route still
-  returns `worker_snapshot_read_model_not_migrated` until the remaining snapshot
-  domains are wired. The same Worker boundary now also hydrates enterprise
+  malformed classroom authority fails closed with rollback, and the route now
+  returns a projected `EnterpriseSnapshot` after all hydrated domains pass
+  allow-listed authority checks. The same Worker boundary now also hydrates enterprise
   invitations and access reviews from PostgreSQL, preserving current
   same-tenant/non-deleted inviter, accepted-user, and reviewer joins while
   failing closed if reviewer/inviter authority is missing. The snapshot

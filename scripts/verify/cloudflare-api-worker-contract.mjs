@@ -5,6 +5,13 @@ const rootDir = process.cwd();
 const reportPath = path.join(rootDir, "work", "cloudflare-api-worker-contract-report.json");
 const wranglerApiConfigPath = path.join(rootDir, "wrangler.api.jsonc");
 const apiWorkerPath = path.join(rootDir, "cloudflare", "api-worker.ts");
+const enterpriseApiContractPath = path.join(
+  rootDir,
+  "src",
+  "features",
+  "enterprise",
+  "enterpriseApiContract.ts"
+);
 const apiWorkerQueuePath = path.join(rootDir, "cloudflare", "api-worker", "aiOutboxQueue.ts");
 const apiWorkerSnapshotReadModelPath = path.join(
   rootDir,
@@ -31,6 +38,184 @@ const forbiddenWorkerSecrets = [
   "GOOGLE_GENERATIVE_AI_API_KEY",
   "FAL_KEY",
   "ENTERPRISE_SESSION_TOKEN_SECRET"
+];
+
+const expectedEnterpriseApiRouteCounts = {
+  byMethod: {
+    DELETE: 1,
+    GET: 44,
+    PATCH: 20,
+    POST: 73,
+    PUT: 3
+  },
+  missingWriteRoutes: 94,
+  movedRoutes: 47,
+  total: 141,
+  workerDeclarations: 51,
+  workerEffectiveRoutes: 54,
+  workerOnlyRoutes: 7,
+  workerByMethod: {
+    DELETE: 1,
+    GET: 44,
+    POST: 2
+  }
+};
+
+const expectedWorkerApiRoutes = [
+  "DELETE /api/enterprise/ai/media-assets/:id",
+  "GET /api/enterprise/accessibility",
+  "GET /api/enterprise/ai-safety/evaluations",
+  "GET /api/enterprise/ai/budget",
+  "GET /api/enterprise/ai/evaluation-regressions",
+  "GET /api/enterprise/ai/jobs",
+  "GET /api/enterprise/ai/jobs/:id",
+  "GET /api/enterprise/ai/media-assets",
+  "GET /api/enterprise/ai/media-assets/:id/access",
+  "GET /api/enterprise/ai/model-configs",
+  "GET /api/enterprise/ai/operations-evidence",
+  "GET /api/enterprise/ai/outbox-events",
+  "GET /api/enterprise/ai/policy-decisions",
+  "GET /api/enterprise/ai/provider-credentials",
+  "GET /api/enterprise/ai/provider-observability",
+  "GET /api/enterprise/analytics",
+  "GET /api/enterprise/audit-log",
+  "GET /api/enterprise/audit-log/integrity",
+  "GET /api/enterprise/continuity",
+  "GET /api/enterprise/curriculum/coverage",
+  "GET /api/enterprise/district-launch-console",
+  "GET /api/enterprise/implementation-readiness",
+  "GET /api/enterprise/implementation/launch-evidence",
+  "GET /api/enterprise/incidents",
+  "GET /api/enterprise/launch-work-orders",
+  "GET /api/enterprise/legal-privacy",
+  "GET /api/enterprise/lms-sync-queue",
+  "GET /api/enterprise/procurement-readiness",
+  "GET /api/enterprise/progress-analytics",
+  "GET /api/enterprise/reports/renewal-evidence",
+  "GET /api/enterprise/reports/trust-evidence",
+  "GET /api/enterprise/reports/usage",
+  "GET /api/enterprise/resources/generated",
+  "GET /api/enterprise/review-tasks",
+  "GET /api/enterprise/risk-register",
+  "GET /api/enterprise/security/idp-directory-readiness",
+  "GET /api/enterprise/security/sso-readiness",
+  "GET /api/enterprise/service-health",
+  "GET /api/enterprise/snapshot",
+  "GET /api/enterprise/students/:studentId/assignments",
+  "GET /api/enterprise/support-sla",
+  "GET /api/enterprise/templates/:id/lineage",
+  "GET /health",
+  "GET /metrics",
+  "GET /ready",
+  "POST /api/enterprise/ai/jobs",
+  "POST /api/enterprise/ai/media-assets/:id/quarantine"
+];
+
+const expectedWorkerOnlyRoutes = [
+  "GET /api/enterprise/health",
+  "GET /api/healthz",
+  "GET /api/readyz",
+  "GET /healthz",
+  "GET /readyz",
+  "POST /api/enterprise/ai/outbox-events/:id/dispatch-result",
+  "POST /api/enterprise/ai/outbox-events/claim"
+];
+
+const expectedWorkerMissingWriteRoutes = [
+  "PATCH /api/enterprise/access-control/roles/:role",
+  "PATCH /api/enterprise/access-control/users/:userId/roles",
+  "PATCH /api/enterprise/admin-notifications/:id",
+  "PATCH /api/enterprise/billing/plan",
+  "PATCH /api/enterprise/branding",
+  "PATCH /api/enterprise/compliance/policies/:id",
+  "PATCH /api/enterprise/compliance/violations/:id/status",
+  "PATCH /api/enterprise/curriculum/standards/:id",
+  "PATCH /api/enterprise/customer-success/milestones/:id",
+  "PATCH /api/enterprise/data-governance/subject-requests/:id",
+  "PATCH /api/enterprise/export-policy",
+  "PATCH /api/enterprise/implementation-checklist/:id",
+  "PATCH /api/enterprise/incidents/:incidentId",
+  "PATCH /api/enterprise/launch-operations-policy",
+  "PATCH /api/enterprise/launch-work-orders/:id",
+  "PATCH /api/enterprise/organization-units/:id",
+  "PATCH /api/enterprise/roster/import-issues/:id",
+  "PATCH /api/enterprise/security-policy",
+  "PATCH /api/enterprise/sso",
+  "PATCH /api/enterprise/templates/:id/governance",
+  "POST /api/enterprise/access-control/reviews",
+  "POST /api/enterprise/access-control/reviews/:id/complete",
+  "POST /api/enterprise/adoption/readiness-hardening",
+  "POST /api/enterprise/ai/model-configs/:id/rollback",
+  "POST /api/enterprise/ai/outbox-events/:id/retry",
+  "POST /api/enterprise/ai/outbox-events/dispatch",
+  "POST /api/enterprise/ai/webhooks/fal",
+  "POST /api/enterprise/approvals",
+  "POST /api/enterprise/approvals/:id/status",
+  "POST /api/enterprise/assignments",
+  "POST /api/enterprise/assignments/:id/delivery",
+  "POST /api/enterprise/assignments/:id/lms-sync",
+  "POST /api/enterprise/assignments/:id/submissions",
+  "POST /api/enterprise/auth/accept-invitation",
+  "POST /api/enterprise/auth/demo-session",
+  "POST /api/enterprise/auth/sso-session",
+  "POST /api/enterprise/classrooms",
+  "POST /api/enterprise/compliance/violations/:id/acknowledge",
+  "POST /api/enterprise/compliance/violations/work-orders",
+  "POST /api/enterprise/curriculum/standards",
+  "POST /api/enterprise/customer-success/health-review",
+  "POST /api/enterprise/data-governance/exports",
+  "POST /api/enterprise/data-governance/retention-runs",
+  "POST /api/enterprise/data-governance/subject-requests",
+  "POST /api/enterprise/district-launch-console/actions",
+  "POST /api/enterprise/implementation/activate",
+  "POST /api/enterprise/implementation/launch-approval-hardening",
+  "POST /api/enterprise/implementation/launch-approval/work-orders",
+  "POST /api/enterprise/implementation/launch-readiness-hardening",
+  "POST /api/enterprise/implementation/sign-off",
+  "POST /api/enterprise/incidents",
+  "POST /api/enterprise/invitations",
+  "POST /api/enterprise/invitations/:id/revoke",
+  "POST /api/enterprise/launch-work-orders/sla-monitor",
+  "POST /api/enterprise/launch-work-orders/sla-review",
+  "POST /api/enterprise/lms-sync-runs/:id/retry",
+  "POST /api/enterprise/lms/readiness-hardening",
+  "POST /api/enterprise/organization-units",
+  "POST /api/enterprise/renewal/readiness-hardening",
+  "POST /api/enterprise/reports/exports",
+  "POST /api/enterprise/risk-register/remediation-plan",
+  "POST /api/enterprise/roster/imports",
+  "POST /api/enterprise/roster/sync-jobs",
+  "POST /api/enterprise/roster/sync-jobs/:id/run",
+  "POST /api/enterprise/security/access-review-hardening",
+  "POST /api/enterprise/security/ai-safety-hardening",
+  "POST /api/enterprise/security/data-governance-hardening",
+  "POST /api/enterprise/security/idp-directory-hardening",
+  "POST /api/enterprise/security/idp-directory-sync",
+  "POST /api/enterprise/security/idp-directory-sync/events/:eventId/retry",
+  "POST /api/enterprise/security/idp-directory-sync/jobs",
+  "POST /api/enterprise/security/idp-directory-sync/jobs/:jobId/run",
+  "POST /api/enterprise/security/idp-directory-sync/webhook/:jobId",
+  "POST /api/enterprise/security/policy-readiness-hardening",
+  "POST /api/enterprise/security/sso-claim-mappings",
+  "POST /api/enterprise/security/sso-claims/evaluate",
+  "POST /api/enterprise/security/sso-hardening",
+  "POST /api/enterprise/session-policy-exceptions/:id/status",
+  "POST /api/enterprise/sessions/:id/policy-exception-approvals",
+  "POST /api/enterprise/sessions/:id/revoke",
+  "POST /api/enterprise/students",
+  "POST /api/enterprise/submissions/:id/review",
+  "POST /api/enterprise/teacher-seats",
+  "POST /api/enterprise/templates",
+  "POST /api/enterprise/templates/:id/assign",
+  "POST /api/enterprise/templates/:id/rollback",
+  "POST /api/enterprise/templates/:id/use",
+  "POST /api/enterprise/templates/:id/versions",
+  "POST /api/enterprise/users/:userId/deprovision",
+  "POST /api/enterprise/workspace-mode",
+  "POST /api/generate-resource",
+  "PUT /api/enterprise/ai/model-configs",
+  "PUT /api/enterprise/ai/provider-credentials",
+  "PUT /api/enterprise/assignments/:id/rubric"
 ];
 
 function stripJsonComments(source) {
@@ -103,6 +288,124 @@ function failed(name, details = {}) {
     name,
     required: true,
     status: "failed"
+  };
+}
+
+function routeKey(route) {
+  return `${route.method} ${route.path}`;
+}
+
+function sortUnique(values) {
+  return [...new Set(values)].sort();
+}
+
+function routeMethodCounts(routes) {
+  return routes.reduce((counts, route) => {
+    counts[route.method] = (counts[route.method] ?? 0) + 1;
+    return counts;
+  }, {});
+}
+
+function countsMatch(actual, expected) {
+  const methods = sortUnique([...Object.keys(actual), ...Object.keys(expected)]);
+
+  return methods.every((method) => (actual[method] ?? 0) === (expected[method] ?? 0));
+}
+
+function listDiff(actual, expected) {
+  const actualSet = new Set(actual);
+  const expectedSet = new Set(expected);
+
+  return {
+    added: actual.filter((item) => !expectedSet.has(item)),
+    removed: expected.filter((item) => !actualSet.has(item))
+  };
+}
+
+function duplicateValues(values) {
+  const counts = new Map();
+
+  for (const value of values) {
+    counts.set(value, (counts.get(value) ?? 0) + 1);
+  }
+
+  return [...counts.entries()]
+    .filter(([, count]) => count > 1)
+    .map(([value, count]) => ({ count, value }));
+}
+
+function parseEnterpriseApiContractRoutes(source) {
+  return [...source.matchAll(/"method":\s*"(GET|POST|PATCH|PUT|DELETE)",[\s\S]*?"path":\s*"([^"]+)"/g)].map(
+    (match) => ({
+      method: match[1],
+      path: match[2]
+    })
+  );
+}
+
+function collectHonoRoutes(source) {
+  const constants = new Map(
+    [...source.matchAll(/const\s+([A-Za-z_$][\w$]*)\s*=\s*"([^"]+)";/g)].map((match) => [
+      match[1],
+      match[2]
+    ])
+  );
+  const loopVariables = new Set();
+  const loopRoutes = [];
+
+  for (const match of source.matchAll(
+    /for\s*\(\s*const\s+([A-Za-z_$][\w$]*)\s+of\s+\[([\s\S]*?)\]\s*\)\s*\{\s*app\.(get|post|put|patch|delete)\(\s*\1\b/g
+  )) {
+    const [, variableName, rawPaths, method] = match;
+    loopVariables.add(variableName);
+
+    for (const pathMatch of rawPaths.matchAll(/"([^"]+)"/g)) {
+      loopRoutes.push({
+        method: method.toUpperCase(),
+        path: pathMatch[1]
+      });
+    }
+  }
+
+  const declarations = [...source.matchAll(/app\.(get|post|put|patch|delete)\(\s*([^,\n]+)/g)].map(
+    (match) => ({
+      argument: match[2].trim(),
+      method: match[1].toUpperCase()
+    })
+  );
+  const directRoutes = [];
+  const unresolvedArguments = [];
+
+  for (const declaration of declarations) {
+    const literal = declaration.argument.match(/^"([^"]+)"$/);
+
+    if (literal) {
+      directRoutes.push({
+        method: declaration.method,
+        path: literal[1]
+      });
+      continue;
+    }
+
+    if (constants.has(declaration.argument)) {
+      directRoutes.push({
+        method: declaration.method,
+        path: constants.get(declaration.argument)
+      });
+      continue;
+    }
+
+    if (loopVariables.has(declaration.argument)) {
+      continue;
+    }
+
+    unresolvedArguments.push(declaration);
+  }
+
+  return {
+    declarations,
+    routes: [...directRoutes, ...loopRoutes],
+    unresolvedArguments
   };
 }
 
@@ -704,6 +1007,98 @@ function checkApiWorkerSource(source) {
   return passed("cloudflare-api-worker-source", {
     readOnlyEndpoint: "/api/enterprise/health"
   });
+}
+
+function checkApiWorkerRouteInventory(apiWorkerSource, enterpriseApiContractSource) {
+  const canonicalRoutes = parseEnterpriseApiContractRoutes(enterpriseApiContractSource);
+  const workerInventory = collectHonoRoutes(apiWorkerSource);
+  const workerRoutes = workerInventory.routes;
+  const canonicalKeys = sortUnique(canonicalRoutes.map(routeKey));
+  const workerKeys = sortUnique(workerRoutes.map(routeKey));
+  const canonicalSet = new Set(canonicalKeys);
+  const workerSet = new Set(workerKeys);
+  const movedRoutes = canonicalKeys.filter((key) => workerSet.has(key));
+  const missingRoutes = canonicalKeys.filter((key) => !workerSet.has(key));
+  const missingReadRoutes = missingRoutes.filter((key) => key.startsWith("GET "));
+  const missingWriteRoutes = missingRoutes.filter((key) => !key.startsWith("GET "));
+  const workerOnlyRoutes = workerKeys.filter((key) => !canonicalSet.has(key));
+  const workerRouteDiff = listDiff(movedRoutes, expectedWorkerApiRoutes);
+  const workerOnlyRouteDiff = listDiff(workerOnlyRoutes, expectedWorkerOnlyRoutes);
+  const missingWriteDiff = listDiff(missingWriteRoutes, expectedWorkerMissingWriteRoutes);
+  const canonicalByMethod = routeMethodCounts(canonicalRoutes);
+  const movedByMethod = routeMethodCounts(
+    movedRoutes.map((key) => {
+      const [method, ...routeParts] = key.split(" ");
+
+      return {
+        method,
+        path: routeParts.join(" ")
+      };
+    })
+  );
+  const duplicateCanonicalRoutes = duplicateValues(canonicalRoutes.map(routeKey));
+  const duplicateWorkerRoutes = duplicateValues(workerRoutes.map(routeKey));
+  const failures = {
+    canonicalCountDrift: canonicalRoutes.length !== expectedEnterpriseApiRouteCounts.total,
+    canonicalMethodDrift: !countsMatch(canonicalByMethod, expectedEnterpriseApiRouteCounts.byMethod),
+    duplicateCanonicalRoutes,
+    duplicateWorkerRoutes,
+    missingReadRoutes,
+    missingWriteCountDrift:
+      missingWriteRoutes.length !== expectedEnterpriseApiRouteCounts.missingWriteRoutes,
+    missingWriteRoutesAdded: missingWriteDiff.added,
+    missingWriteRoutesRemoved: missingWriteDiff.removed,
+    movedCountDrift: movedRoutes.length !== expectedEnterpriseApiRouteCounts.movedRoutes,
+    movedMethodDrift: !countsMatch(movedByMethod, expectedEnterpriseApiRouteCounts.workerByMethod),
+    unresolvedWorkerRouteArguments: workerInventory.unresolvedArguments,
+    workerDeclarationCountDrift:
+      workerInventory.declarations.length !== expectedEnterpriseApiRouteCounts.workerDeclarations,
+    workerEffectiveRouteCountDrift:
+      workerRoutes.length !== expectedEnterpriseApiRouteCounts.workerEffectiveRoutes,
+    workerOnlyCountDrift: workerOnlyRoutes.length !== expectedEnterpriseApiRouteCounts.workerOnlyRoutes,
+    workerOnlyRoutesAdded: workerOnlyRouteDiff.added,
+    workerOnlyRoutesRemoved: workerOnlyRouteDiff.removed,
+    workerRoutesAdded: workerRouteDiff.added,
+    workerRoutesRemoved: workerRouteDiff.removed
+  };
+  const hasFailure =
+    failures.canonicalCountDrift ||
+    failures.canonicalMethodDrift ||
+    failures.duplicateCanonicalRoutes.length > 0 ||
+    failures.duplicateWorkerRoutes.length > 0 ||
+    failures.missingReadRoutes.length > 0 ||
+    failures.missingWriteCountDrift ||
+    failures.missingWriteRoutesAdded.length > 0 ||
+    failures.missingWriteRoutesRemoved.length > 0 ||
+    failures.movedCountDrift ||
+    failures.movedMethodDrift ||
+    failures.unresolvedWorkerRouteArguments.length > 0 ||
+    failures.workerDeclarationCountDrift ||
+    failures.workerEffectiveRouteCountDrift ||
+    failures.workerOnlyCountDrift ||
+    failures.workerOnlyRoutesAdded.length > 0 ||
+    failures.workerOnlyRoutesRemoved.length > 0 ||
+    failures.workerRoutesAdded.length > 0 ||
+    failures.workerRoutesRemoved.length > 0;
+  const details = {
+    canonicalByMethod,
+    canonicalRoutes: canonicalRoutes.length,
+    missingWrites: missingWriteRoutes.length,
+    movedByMethod,
+    movedRoutes: movedRoutes.length,
+    workerDeclarations: workerInventory.declarations.length,
+    workerEffectiveRoutes: workerRoutes.length,
+    workerOnlyRoutes: workerOnlyRoutes.length
+  };
+
+  if (hasFailure) {
+    return failed("cloudflare-api-worker-route-inventory", {
+      ...details,
+      failures
+    });
+  }
+
+  return passed("cloudflare-api-worker-route-inventory", details);
 }
 
 function checkApiWorkerQueueBoundary(apiWorkerSource, queueSource, queueTestSource) {
@@ -1334,6 +1729,7 @@ async function main() {
   const [
     wranglerSource,
     apiWorkerSource,
+    enterpriseApiContractSource,
     apiWorkerQueueSource,
     apiWorkerSnapshotReadModelSource,
     apiWorkerTestSource,
@@ -1343,6 +1739,7 @@ async function main() {
     await Promise.all([
       fs.readFile(wranglerApiConfigPath, "utf8"),
       fs.readFile(apiWorkerPath, "utf8"),
+      fs.readFile(enterpriseApiContractPath, "utf8"),
       fs.readFile(apiWorkerQueuePath, "utf8"),
       fs.readFile(apiWorkerSnapshotReadModelPath, "utf8"),
       fs.readFile(apiWorkerTestPath, "utf8"),
@@ -1354,6 +1751,7 @@ async function main() {
   const checks = [
     checkWranglerApiConfig(config),
     checkApiWorkerSource(apiWorkerSource),
+    checkApiWorkerRouteInventory(apiWorkerSource, enterpriseApiContractSource),
     checkApiWorkerQueueBoundary(apiWorkerSource, apiWorkerQueueSource, apiWorkerQueueTestSource),
     checkApiWorkerSnapshotBoundary(apiWorkerSource, apiWorkerSnapshotReadModelSource),
     checkApiWorkerTests(apiWorkerTestSource),
