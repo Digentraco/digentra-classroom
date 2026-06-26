@@ -4,6 +4,7 @@ import type {
   AccessReviewFinding,
   AccessReviewFindingSeverity,
   AccessReviewStatus,
+  AiSafetyEvaluation,
   ApprovalRequest,
   ApprovalRequestType,
   ApprovalStatus,
@@ -305,11 +306,26 @@ export type WorkerSnapshotIntegrationRow = QueryResultRow & {
   updated_at: Date | string;
 };
 
+export type WorkerSnapshotAiSafetyEvaluationRow = QueryResultRow & {
+  completed_at: Date | string | null;
+  created_at: Date | string;
+  external_key: string | null;
+  id: string | null;
+  input: unknown;
+  output: unknown;
+  prompt_hash: string | null;
+  provider_key: string | null;
+  requested_by_external_key: string | null;
+  requested_by_name: string | null;
+  requested_by_user_id: string | null;
+};
+
 export type WorkerSnapshotCoreAuthority<
   TSessionAuthority extends SnapshotReadModelSessionAuthority
 > = {
   accessReviews: AccessReview[];
   actor: TSessionAuthority;
+  aiSafetyEvaluations: AiSafetyEvaluation[];
   approvals: ApprovalRequest[];
   assignments: Assignment[];
   classrooms: ClassroomGroup[];
@@ -568,6 +584,23 @@ WHERE tenant_id = $1
   AND integration_type = 'lms'
   AND deleted_at IS NULL
 ORDER BY provider_key ASC
+`;
+
+export const snapshotAiSafetyEvaluationsCoreReadModelSql = `
+SELECT jobs.id::text AS id, jobs.external_key,
+  jobs.requested_by_user_id::text AS requested_by_user_id,
+  requesters.external_key AS requested_by_external_key,
+  requesters.name AS requested_by_name,
+  jobs.provider_key, jobs.prompt_hash, jobs.input, jobs.output,
+  jobs.created_at, jobs.completed_at
+FROM enterprise_ai_generation_jobs jobs
+LEFT JOIN enterprise_users requesters
+  ON requesters.id = jobs.requested_by_user_id
+  AND requesters.tenant_id = jobs.tenant_id
+  AND requesters.deleted_at IS NULL
+WHERE jobs.tenant_id = $1
+  AND jobs.metadata ? 'aiSafetyEvaluationId'
+ORDER BY jobs.completed_at DESC NULLS LAST, jobs.created_at DESC
 `;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -838,6 +871,28 @@ const templateGovernanceStatuses = new Set<TemplateGovernanceStatus>([
   "school_safe",
   "needs_review",
   "blocked"
+]);
+const aiSafetyStatuses = new Set<AiSafetyEvaluation["status"]>([
+  "cleared",
+  "needs_review",
+  "blocked"
+]);
+const aiSafetyRiskLevels = new Set<AiSafetyEvaluation["riskLevel"]>([
+  "low",
+  "medium",
+  "high"
+]);
+const aiSafetyModelProviders = new Set<AiSafetyEvaluation["modelProvider"]>([
+  "demo",
+  "openai",
+  "fal",
+  "google",
+  "fallback"
+]);
+const aiSafetyFlagSeverities = new Set<AiSafetyEvaluation["flags"][number]["severity"]>([
+  "info",
+  "warning",
+  "critical"
 ]);
 
 function requiredEnumValue<T extends string>(
@@ -2034,6 +2089,107 @@ export function snapshotIntegrationsFromRows(rows: QueryResultRow[]): LmsIntegra
   });
 }
 
+function requiredAiSafetyFlags(value: unknown): AiSafetyEvaluation["flags"] {
+  if (!Array.isArray(value)) {
+    throw new Error("snapshot_ai_safety_flags_authority_invalid");
+  }
+
+  return value.map((item) => {
+    if (!isRecord(item)) {
+      throw new Error("snapshot_ai_safety_flag_authority_invalid");
+    }
+
+    return {
+      code: requiredString(item.code, "snapshot_ai_safety_flag_code"),
+      message: requiredString(item.message, "snapshot_ai_safety_flag_message"),
+      severity: requiredEnumValue(
+        item.severity,
+        aiSafetyFlagSeverities,
+        "snapshot_ai_safety_flag_severity"
+      )
+    };
+  });
+}
+
+function snapshotAiSafetyRequesterAuthority(
+  row: WorkerSnapshotAiSafetyEvaluationRow
+): { id?: string; name?: string } {
+  if (!optionalString(row.requested_by_user_id)) {
+    return {};
+  }
+
+  return {
+    id: requiredString(
+      row.requested_by_external_key ?? row.requested_by_user_id,
+      "snapshot_ai_safety_requester_id"
+    ),
+    name: requiredString(row.requested_by_name, "snapshot_ai_safety_requester_name")
+  };
+}
+
+export function snapshotAiSafetyEvaluationsFromRows(input: {
+  rows: QueryResultRow[];
+  tenantExternalKey: string;
+}): AiSafetyEvaluation[] {
+  return input.rows.map((row) => {
+    const evaluationRow = row as WorkerSnapshotAiSafetyEvaluationRow;
+    const output = requiredRecord(evaluationRow.output, "snapshot_ai_safety_output");
+    const sourceInput = isRecord(evaluationRow.input) ? evaluationRow.input : {};
+    const requester = snapshotAiSafetyRequesterAuthority(evaluationRow);
+
+    return {
+      checkedAt: requiredIsoTimestamp(
+        evaluationRow.completed_at ?? evaluationRow.created_at,
+        "snapshot_ai_safety_checked_at"
+      ),
+      flags: requiredAiSafetyFlags(output.flags),
+      generatedById: requester.id,
+      generatedByName: requester.name,
+      gradeLevel: requiredString(output.gradeLevel, "snapshot_ai_safety_grade_level"),
+      id: requiredString(
+        evaluationRow.external_key ?? evaluationRow.id,
+        "snapshot_ai_safety_evaluation_id"
+      ),
+      inputFingerprint: requiredString(
+        output.inputFingerprint ?? evaluationRow.prompt_hash,
+        "snapshot_ai_safety_input_fingerprint"
+      ),
+      modelProvider: requiredEnumValue(
+        evaluationRow.provider_key,
+        aiSafetyModelProviders,
+        "snapshot_ai_safety_model_provider"
+      ),
+      promptPolicyVersion: requiredString(
+        output.promptPolicyVersion,
+        "snapshot_ai_safety_prompt_policy_version"
+      ),
+      resourceId: requiredString(output.resourceId, "snapshot_ai_safety_resource_id"),
+      resourceTitle: requiredString(output.resourceTitle, "snapshot_ai_safety_resource_title"),
+      resourceType: requiredString(output.resourceType, "snapshot_ai_safety_resource_type"),
+      riskLevel: requiredEnumValue(
+        output.riskLevel,
+        aiSafetyRiskLevels,
+        "snapshot_ai_safety_risk_level"
+      ),
+      sourceTopic: requiredString(
+        output.sourceTopic ?? sourceInput.sourceTopic,
+        "snapshot_ai_safety_source_topic"
+      ),
+      status: requiredEnumValue(
+        output.status,
+        aiSafetyStatuses,
+        "snapshot_ai_safety_status"
+      ),
+      subject: requiredString(output.subject, "snapshot_ai_safety_subject"),
+      teacherReviewRequired: requiredBoolean(
+        output.teacherReviewRequired,
+        "snapshot_ai_safety_teacher_review_required"
+      ),
+      tenantId: input.tenantExternalKey
+    };
+  });
+}
+
 function snapshotClassroomRowsFromQueryRows(rows: QueryResultRow[]): WorkerSnapshotClassroomRow[] {
   return rows.map((row) => row as WorkerSnapshotClassroomRow);
 }
@@ -2322,6 +2478,10 @@ export async function readEnterpriseSnapshotCoreAuthorityFromPostgres<
     const integrationResult = await client.query(snapshotIntegrationsCoreReadModelSql, [
       tenantUuid
     ]);
+    const aiSafetyEvaluationResult = await client.query(
+      snapshotAiSafetyEvaluationsCoreReadModelSql,
+      [tenantUuid]
+    );
     const approvalResult = await client.query(snapshotApprovalsOperationalReadModelSql, [
       tenantUuid
     ]);
@@ -2370,6 +2530,10 @@ export async function readEnterpriseSnapshotCoreAuthorityFromPostgres<
       tenantExternalKey: input.tenantExternalKey
     });
     const integrations = snapshotIntegrationsFromRows(integrationResult.rows);
+    const aiSafetyEvaluations = snapshotAiSafetyEvaluationsFromRows({
+      rows: aiSafetyEvaluationResult.rows,
+      tenantExternalKey: input.tenantExternalKey
+    });
     await assertSnapshotOperationalRecordPayloadDigests(approvalResult.rows, "approval_request");
     const approvals = snapshotApprovalsFromRows({
       rows: approvalResult.rows,
@@ -2382,6 +2546,7 @@ export async function readEnterpriseSnapshotCoreAuthorityFromPostgres<
     return {
       accessReviews,
       actor: authority,
+      aiSafetyEvaluations,
       approvals,
       assignments,
       classrooms,

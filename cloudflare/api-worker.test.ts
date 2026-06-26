@@ -583,6 +583,38 @@ function snapshotIntegrationCoreRow(overrides: QueryResultRow = {}): QueryResult
   };
 }
 
+function snapshotAiSafetyEvaluationCoreRow(overrides: QueryResultRow = {}): QueryResultRow {
+  return {
+    completed_at: new Date("2026-06-21T10:00:30.000Z"),
+    created_at: new Date("2026-06-21T10:00:00.000Z"),
+    external_key: "eval_resource_ela_central_idea",
+    id: legacyIdToUuid("enterprise_ai_generation_job", "eval_resource_ela_central_idea"),
+    input: {
+      sourceTopic: "Central idea"
+    },
+    output: {
+      flags: [],
+      gradeLevel: "Grade 4",
+      inputFingerprint: "resource-fixture-fingerprint",
+      promptPolicyVersion: "digentra-resource-policy-2026-06",
+      resourceId: "resource_ela_central_idea",
+      resourceTitle: "Central Idea Practice",
+      resourceType: "worksheet",
+      riskLevel: "low",
+      sourceTopic: "Central idea",
+      status: "cleared",
+      subject: "english_language_arts",
+      teacherReviewRequired: false
+    },
+    prompt_hash: "resource-fixture-fingerprint",
+    provider_key: "google",
+    requested_by_external_key: "teacher_northview_001",
+    requested_by_name: "Ava Teacher",
+    requested_by_user_id: legacyIdToUuid("enterprise_user", "teacher_northview_001"),
+    ...overrides
+  };
+}
+
 function snapshotSessionRow(
   proof: WorkerSessionProofFixture,
   overrides: QueryResultRow = {}
@@ -1364,6 +1396,7 @@ function fakePostgresClient(input: {
   failRenewalEvidenceCustomerSuccessPlanSelect?: boolean;
   failRenewalEvidenceOperationalSelect?: boolean;
   failSnapshotAccessReviewsCoreSelect?: boolean;
+  failSnapshotAiSafetyEvaluationsCoreSelect?: boolean;
   failSnapshotApprovalsOperationalSelect?: boolean;
   failSnapshotAssignmentsCoreSelect?: boolean;
   failSnapshotIntegrationsCoreSelect?: boolean;
@@ -1432,6 +1465,7 @@ function fakePostgresClient(input: {
   rows?: QueryResultRow[];
   sessionRows?: QueryResultRow[];
   snapshotAccessReviewRows?: QueryResultRow[];
+  snapshotAiSafetyEvaluationRows?: QueryResultRow[];
   snapshotApprovalRows?: QueryResultRow[];
   snapshotAssignmentRows?: QueryResultRow[];
   snapshotIntegrationRows?: QueryResultRow[];
@@ -2071,6 +2105,15 @@ function fakePostgresClient(input: {
       }
 
       if (
+        input.failSnapshotAiSafetyEvaluationsCoreSelect &&
+        text.includes("FROM enterprise_ai_generation_jobs jobs") &&
+        text.includes("requesters.external_key AS requested_by_external_key") &&
+        text.includes("metadata ? 'aiSafetyEvaluationId'")
+      ) {
+        throw new Error("simulated snapshot AI safety evaluations core failure");
+      }
+
+      if (
         input.failSnapshotApprovalsOperationalSelect &&
         text.includes("FROM enterprise_operational_records") &&
         text.includes("record_type = 'approval_request'") &&
@@ -2251,6 +2294,16 @@ function fakePostgresClient(input: {
       ) {
         return {
           rows: input.snapshotIntegrationRows ?? []
+        };
+      }
+
+      if (
+        text.includes("FROM enterprise_ai_generation_jobs jobs") &&
+        text.includes("requesters.external_key AS requested_by_external_key") &&
+        text.includes("metadata ? 'aiSafetyEvaluationId'")
+      ) {
+        return {
+          rows: input.snapshotAiSafetyEvaluationRows ?? []
         };
       }
 
@@ -4316,6 +4369,7 @@ describe("Cloudflare API Worker", () => {
     const sessionProof = createWorkerSessionProof();
     const fakeClient = fakePostgresClient({
       snapshotAccessReviewRows: [snapshotAccessReviewCoreRow()],
+      snapshotAiSafetyEvaluationRows: [snapshotAiSafetyEvaluationCoreRow()],
       snapshotApprovalRows: [snapshotApprovalOperationalRow()],
       snapshotAssignmentRows: [snapshotAssignmentCoreRow()],
       snapshotClassroomRows: [snapshotClassroomCoreRow()],
@@ -4404,11 +4458,15 @@ describe("Cloudflare API Worker", () => {
     expect(fakeClient.calls[15]?.text).toContain("FROM enterprise_integrations");
     expect(fakeClient.calls[15]?.text).toContain("integration_type = 'lms'");
     expect(fakeClient.calls[15]?.values).toEqual([expectedTenantUuid]);
-    expect(fakeClient.calls[16]?.text).toContain("FROM enterprise_operational_records");
-    expect(fakeClient.calls[16]?.text).toContain("record_type = 'approval_request'");
-    expect(fakeClient.calls[16]?.text).toContain("payload_sha256");
+    expect(fakeClient.calls[16]?.text).toContain("FROM enterprise_ai_generation_jobs jobs");
+    expect(fakeClient.calls[16]?.text).toContain("requesters.external_key AS requested_by_external_key");
+    expect(fakeClient.calls[16]?.text).toContain("metadata ? 'aiSafetyEvaluationId'");
     expect(fakeClient.calls[16]?.values).toEqual([expectedTenantUuid]);
-    expect(fakeClient.calls[17]).toEqual({ text: "COMMIT", values: undefined });
+    expect(fakeClient.calls[17]?.text).toContain("FROM enterprise_operational_records");
+    expect(fakeClient.calls[17]?.text).toContain("record_type = 'approval_request'");
+    expect(fakeClient.calls[17]?.text).toContain("payload_sha256");
+    expect(fakeClient.calls[17]?.values).toEqual([expectedTenantUuid]);
+    expect(fakeClient.calls[18]).toEqual({ text: "COMMIT", values: undefined });
     expect(fakeClient.end).toHaveBeenCalledOnce();
   });
 
@@ -4947,6 +5005,84 @@ describe("Cloudflare API Worker", () => {
         (call) =>
           call.text.includes("FROM enterprise_integrations") &&
           call.text.includes("integration_type = 'lms'")
+      )
+    ).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "COMMIT")).toBe(false);
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back enterprise snapshot AI safety hydration when PostgreSQL evaluation authority is malformed", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      snapshotAccessReviewRows: [snapshotAccessReviewCoreRow()],
+      snapshotAiSafetyEvaluationRows: [
+        snapshotAiSafetyEvaluationCoreRow({
+          output: {
+            flags: [
+              {
+                code: "ai_safety.invalid",
+                message: "Invalid status should fail closed.",
+                severity: "warning"
+              }
+            ],
+            gradeLevel: "Grade 4",
+            inputFingerprint: "resource-fixture-fingerprint",
+            promptPolicyVersion: "digentra-resource-policy-2026-06",
+            resourceId: "resource_ela_central_idea",
+            resourceTitle: "Central Idea Practice",
+            resourceType: "worksheet",
+            riskLevel: "low",
+            sourceTopic: "Central idea",
+            status: "unsafe_status",
+            subject: "english_language_arts",
+            teacherReviewRequired: false
+          }
+        })
+      ],
+      snapshotApprovalRows: [snapshotApprovalOperationalRow()],
+      snapshotAssignmentRows: [snapshotAssignmentCoreRow()],
+      snapshotClassroomRows: [snapshotClassroomCoreRow()],
+      snapshotIntegrationRows: [snapshotIntegrationCoreRow()],
+      snapshotInvitationRows: [snapshotInvitationCoreRow()],
+      snapshotOrganizationUnitRows: [snapshotOrganizationUnitCoreRow()],
+      snapshotResourceRows: [snapshotResourceCoreRow()],
+      snapshotSessionRows: [snapshotSessionRow(sessionProof)],
+      snapshotStudentSubmissionRows: [snapshotStudentSubmissionCoreRow()],
+      snapshotTemplateRows: [snapshotTemplateCoreRow()],
+      snapshotTenantCoreRows: [snapshotTenantCoreRow()],
+      snapshotUserRows: [
+        snapshotRootUserRow(),
+        snapshotTeacherUserRow(),
+        snapshotStudentUserRow()
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/snapshot", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      snapshotPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "worker_snapshot_read_model_unavailable",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(
+      fakeClient.calls.some(
+        (call) =>
+          call.text.includes("FROM enterprise_ai_generation_jobs jobs") &&
+          call.text.includes("requesters.external_key AS requested_by_external_key") &&
+          call.text.includes("metadata ? 'aiSafetyEvaluationId'")
       )
     ).toBe(true);
     expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
