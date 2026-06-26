@@ -19,6 +19,7 @@ import {
   enterpriseSnapshotFromCoreAuthority,
   readEnterpriseSnapshotCoreAuthorityFromPostgres
 } from "./api-worker/snapshotReadModel";
+import { buildEnterpriseSessionRiskAssessment } from "../src/features/enterprise/enterpriseSessionSecurityPolicy";
 
 type HyperdriveBinding = {
   connectionString: string;
@@ -80,6 +81,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_RISK_REGISTER_READ_MODEL?: string;
   ENABLE_WORKER_REVIEW_TASK_QUEUE_READ_MODEL?: string;
   ENABLE_WORKER_RENEWAL_EVIDENCE_READ_MODEL?: string;
+  ENABLE_WORKER_SESSION_POLICY_EXCEPTION_APPROVAL_WRITE_MODEL?: string;
   ENABLE_WORKER_SESSION_REVOKE_WRITE_MODEL?: string;
   ENABLE_WORKER_SNAPSHOT_READ_MODEL?: string;
   ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL?: string;
@@ -172,6 +174,7 @@ type ApiWorkerConfig = {
   renewalEvidenceReadModelEnabled: boolean;
   requireHyperdrive: boolean;
   securityPolicyId: string;
+  sessionPolicyExceptionApprovalWriteModelEnabled: boolean;
   sessionRevokeWriteModelEnabled: boolean;
   snapshotReadModelEnabled: boolean;
   serviceHealthReadModelEnabled: boolean;
@@ -250,6 +253,8 @@ type EnterpriseRole =
   | "reviewer";
 type EnterpriseSessionStatus = "active" | "revoked" | "expired";
 type EnterpriseDeviceTrustLevel = "managed" | "trusted" | "untrusted";
+type SessionPolicyExceptionApprovalStatus = "pending" | "approved" | "rejected";
+type SessionPolicyExceptionRiskLevel = "medium" | "high" | "critical";
 type TemplateVisibility = "private" | "school" | "district";
 type TemplateLifecycleStatus = "published" | "needs_review" | "archived";
 type TemplateGovernanceStatus = "school_safe" | "needs_review" | "blocked";
@@ -2560,6 +2565,49 @@ type EnterpriseSessionRow = QueryResultRow & {
   user_name: string | null;
 };
 
+type SessionPolicyExceptionApproval = {
+  createdAt: string;
+  deviceName: string;
+  exceptionExpiresAt?: string;
+  exceptionTtlHours: number;
+  id: string;
+  ipAddress: string;
+  mobileRecoveryRequired: boolean;
+  privilegedSession: boolean;
+  reasonCodes: string[];
+  recommendedAction: string;
+  requestedById: string;
+  requestedByName: string;
+  reviewDueAt: string;
+  reviewedAt?: string;
+  reviewedById?: string;
+  reviewedByName?: string;
+  reviewerNote?: string;
+  riskLevel: SessionPolicyExceptionRiskLevel;
+  riskScore: number;
+  sessionId: string;
+  status: SessionPolicyExceptionApprovalStatus;
+  tenantId: string;
+  userId: string;
+  userName: string;
+};
+
+type WorkerOperationalRecordWrite = {
+  completedAt?: string | null;
+  dueAt?: string | null;
+  externalKey: string;
+  occurredAt?: string | null;
+  orderIndex: number;
+  payload: Record<string, unknown>;
+  recordType: string;
+  relatedEntityId?: string | null;
+  relatedEntityType?: string | null;
+  severity?: string | null;
+  startedAt?: string | null;
+  status?: string | null;
+  title?: string | null;
+};
+
 const serviceName = "digentra-classroom-api";
 const securityPolicyFallback = "digentra-cloudflare-enterprise-security-2026-06-19";
 const defaultSessionTokenAudience = "digentra-classroom-api";
@@ -4613,6 +4661,48 @@ RETURNING sessions.external_key, $5::text AS tenant_external_key,
   sessions.created_at, sessions.last_seen_at, sessions.expires_at,
   sessions.revoked_at, sessions.metadata
 `;
+const sessionPolicyExceptionActiveApprovalForUpdateSql = `
+SELECT records.external_key, records.status, records.payload
+FROM enterprise_operational_records records
+WHERE records.tenant_id = $1
+  AND records.record_type = 'session_policy_exception_approval'
+  AND records.payload->>'sessionId' = $2
+  AND records.status IN ('pending', 'approved')
+  AND records.deleted_at IS NULL
+FOR UPDATE
+`;
+const workerOperationalRecordUpsertSql = `
+INSERT INTO enterprise_operational_records (
+  id, tenant_id, external_key, record_type, status, title, severity,
+  organization_unit_id, related_entity_type, related_entity_id, order_index,
+  due_at, started_at, completed_at, occurred_at, payload, payload_sha256,
+  payload_integrity_version, created_at, updated_at, deleted_at
+)
+VALUES (
+  $1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
+  $11, $12::timestamptz, $13::timestamptz, $14::timestamptz,
+  $15::timestamptz, $16::jsonb, $17, $18, now(), now(), NULL
+)
+ON CONFLICT (id) DO UPDATE SET
+  external_key = EXCLUDED.external_key,
+  record_type = EXCLUDED.record_type,
+  status = EXCLUDED.status,
+  title = EXCLUDED.title,
+  severity = EXCLUDED.severity,
+  organization_unit_id = EXCLUDED.organization_unit_id,
+  related_entity_type = EXCLUDED.related_entity_type,
+  related_entity_id = EXCLUDED.related_entity_id,
+  order_index = EXCLUDED.order_index,
+  due_at = EXCLUDED.due_at,
+  started_at = EXCLUDED.started_at,
+  completed_at = EXCLUDED.completed_at,
+  occurred_at = EXCLUDED.occurred_at,
+  payload = EXCLUDED.payload,
+  payload_sha256 = EXCLUDED.payload_sha256,
+  payload_integrity_version = EXCLUDED.payload_integrity_version,
+  updated_at = now(),
+  deleted_at = NULL
+`;
 const workerAuditLogInsertSql = `
 INSERT INTO enterprise_audit_log (
   id, tenant_id, external_key, actor_user_id, request_id, action, entity_type, entity_id,
@@ -5017,6 +5107,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
       env.ENABLE_WORKER_RENEWAL_EVIDENCE_READ_MODEL,
       false
     ),
+    sessionPolicyExceptionApprovalWriteModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_SESSION_POLICY_EXCEPTION_APPROVAL_WRITE_MODEL,
+      false
+    ),
     sessionRevokeWriteModelEnabled: boolEnabled(
       env.ENABLE_WORKER_SESSION_REVOKE_WRITE_MODEL,
       false
@@ -5347,6 +5441,70 @@ async function aiMediaAssetLifecycleInputFromRequest(
   return {
     reason
   };
+}
+
+async function sessionPolicyExceptionApprovalInputFromRequest(
+  request: Request
+): Promise<{ reviewerNote?: string }> {
+  const contentLength = request.headers.get("Content-Length");
+
+  if (contentLength && Number(contentLength) > 4096) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (!request.body) {
+    return {};
+  }
+
+  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
+
+  if (contentType && !contentType.includes("application/json")) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const rawBody = await request.text();
+
+  if (!rawBody.trim()) {
+    return {};
+  }
+
+  if (rawBody.length > 4096) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  let parsed: unknown;
+
+  try {
+    parsed = JSON.parse(rawBody) as unknown;
+  } catch {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (!isRecord(parsed)) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const keys = Object.keys(parsed);
+
+  if (keys.some((key) => key !== "reviewerNote")) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (parsed.reviewerNote === undefined || parsed.reviewerNote === null) {
+    return {};
+  }
+
+  if (typeof parsed.reviewerNote !== "string") {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const reviewerNote = parsed.reviewerNote.trim();
+
+  if (reviewerNote.length > 500) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  return reviewerNote ? { reviewerNote } : {};
 }
 
 const workerPathParamPattern = /^[A-Za-z0-9_.:-]{1,160}$/;
@@ -6486,6 +6644,220 @@ function enterpriseSessionFromRow(
     ...(userEmail ? { userEmail } : {}),
     userId,
     userName
+  };
+}
+
+function sessionPolicyExceptionDueHours(riskLevel: SessionPolicyExceptionRiskLevel): number {
+  if (riskLevel === "critical") {
+    return 4;
+  }
+
+  return riskLevel === "high" ? 12 : 24;
+}
+
+function sessionPolicyExceptionTtlHours(input: {
+  privileged: boolean;
+  riskLevel: SessionPolicyExceptionRiskLevel;
+}): number {
+  if (input.privileged || input.riskLevel === "critical") {
+    return 8;
+  }
+
+  return input.riskLevel === "high" ? 24 : 48;
+}
+
+function sessionPolicyExceptionPriority(
+  riskLevel: SessionPolicyExceptionRiskLevel
+): ReviewTaskPriority {
+  return riskLevel === "critical" ? "urgent" : riskLevel === "high" ? "high" : "normal";
+}
+
+function sessionPolicyExceptionSeverity(
+  riskLevel: SessionPolicyExceptionRiskLevel
+): "critical" | "warning" {
+  return riskLevel === "critical" ? "critical" : "warning";
+}
+
+function sessionPolicyExceptionError(
+  status: 400 | 401 | 403 | 404 | 409 | 503,
+  code: string
+): WorkerAuthorizationError {
+  return new WorkerAuthorizationError(status, code);
+}
+
+async function workerOperationalRecordDatabaseId(
+  recordType: string,
+  externalKey: string
+): Promise<string> {
+  return workerLegacyIdToUuid("enterprise_operational_record", `${recordType}:${externalKey}`);
+}
+
+async function upsertWorkerOperationalRecord(input: {
+  client: PostgresClientLike;
+  record: WorkerOperationalRecordWrite;
+  tenantUuid: string;
+}): Promise<void> {
+  assertNoOutboxSecretFields(input.record.payload, () =>
+    sessionPolicyExceptionError(400, "invalid_operational_record_payload")
+  );
+
+  await input.client.query(workerOperationalRecordUpsertSql, [
+    await workerOperationalRecordDatabaseId(input.record.recordType, input.record.externalKey),
+    input.tenantUuid,
+    input.record.externalKey,
+    input.record.recordType,
+    input.record.status ?? null,
+    input.record.title ?? input.record.externalKey,
+    input.record.severity ?? null,
+    null,
+    input.record.relatedEntityType ?? null,
+    input.record.relatedEntityId ?? null,
+    input.record.orderIndex,
+    input.record.dueAt ?? null,
+    input.record.startedAt ?? null,
+    input.record.completedAt ?? null,
+    input.record.occurredAt ?? null,
+    input.record.payload,
+    await operationalRecordPayloadDigest(input.record.payload),
+    operationalRecordPayloadIntegrityVersion
+  ]);
+}
+
+async function buildWorkerSessionPolicyExceptionApprovalArtifacts(input: {
+  authority: WorkerSessionAuthority;
+  now: Date;
+  requestId: string;
+  reviewerNote?: string;
+  session: EnterpriseSession;
+  tenantExternalKey: string;
+}): Promise<{
+  approval: SessionPolicyExceptionApproval;
+  notification: WorkerOperationalRecordWrite;
+  task: WorkerOperationalRecordWrite;
+}> {
+  if (!input.session.ipAddress) {
+    throw sessionPolicyExceptionError(409, "session_policy_exception_session_ip_required");
+  }
+
+  const nowIso = input.now.toISOString();
+  const nowMs = input.now.getTime();
+  const assessment = buildEnterpriseSessionRiskAssessment(input.session, nowMs);
+
+  if (assessment.reasonCodes.includes("expired_session")) {
+    throw sessionPolicyExceptionError(409, "session_policy_exception_expired_session");
+  }
+
+  if (assessment.riskLevel === "low") {
+    throw sessionPolicyExceptionError(409, "session_policy_exception_not_required");
+  }
+
+  const riskLevel = assessment.riskLevel as SessionPolicyExceptionRiskLevel;
+  const privileged = input.session.roles.some((role) => role !== "student");
+  const dueHours = sessionPolicyExceptionDueHours(riskLevel);
+  const exceptionTtlHours = sessionPolicyExceptionTtlHours({
+    privileged,
+    riskLevel
+  });
+  const reviewDueAt = new Date(nowMs + dueHours * 60 * 60 * 1000).toISOString();
+  const mobileRecoveryRequired =
+    privileged || riskLevel === "critical" || assessment.reasonCodes.includes("reauth_due");
+  const approvalHash = await sha256Hex([
+    input.tenantExternalKey,
+    input.session.id,
+    input.authority.userExternalKey,
+    input.requestId,
+    nowIso
+  ].join(":"));
+  const approvalId = `session_policy_exception_${approvalHash.slice(0, 32)}`;
+  const reviewerNote = input.reviewerNote?.trim() || undefined;
+  const approval: SessionPolicyExceptionApproval = {
+    createdAt: nowIso,
+    deviceName: assessment.deviceName,
+    exceptionTtlHours,
+    id: approvalId,
+    ipAddress: input.session.ipAddress,
+    mobileRecoveryRequired,
+    privilegedSession: privileged,
+    reasonCodes: assessment.reasonCodes,
+    recommendedAction: assessment.recommendedAction,
+    requestedById: input.authority.userExternalKey,
+    requestedByName: input.authority.userName,
+    reviewDueAt,
+    ...(reviewerNote ? { reviewerNote } : {}),
+    riskLevel,
+    riskScore: assessment.riskScore,
+    sessionId: input.session.id,
+    status: "pending",
+    tenantId: input.tenantExternalKey,
+    userId: input.session.userId,
+    userName: input.session.userName
+  };
+  const priority = sessionPolicyExceptionPriority(riskLevel);
+  const taskId = `task_${approvalId}`;
+  const notificationId = `notification_${approvalId}`;
+  const taskPayload: Record<string, unknown> = {
+    approvalId,
+    approvalRequestType: "session_policy_exception",
+    assignedRole: privileged ? "owner" : "school_admin",
+    createdAt: nowIso,
+    dueAt: reviewDueAt,
+    escalationNote: privileged
+      ? "Privileged session anomaly requires owner review, mobile recovery, and short-lived exception expiry."
+      : riskLevel === "critical"
+        ? "Critical session risk requires security owner approval or session revocation."
+        : "Review the device trust exception before the next access attestation.",
+    id: taskId,
+    notificationId,
+    priority,
+    slaHours: dueHours,
+    status: "open",
+    taskType: "session_policy_exception_approval",
+    tenantId: input.tenantExternalKey,
+    title: `${privileged ? "Privileged" : "Session"} policy exception review for ${input.session.userName}`
+  };
+  const notificationPayload: Record<string, unknown> = {
+    category: "security",
+    createdAt: nowIso,
+    entityId: taskId,
+    entityType: "review_task",
+    id: notificationId,
+    message: privileged
+      ? `${input.session.userName} has a privileged session anomaly; require owner approval, mobile recovery, and an ${exceptionTtlHours}-hour exception expiry review.`
+      : `${input.session.userName} has ${assessment.reasonCodes.join(", ")} and needs a security owner approval decision before the ${exceptionTtlHours}-hour expiry window.`,
+    severity: sessionPolicyExceptionSeverity(riskLevel),
+    status: "unread",
+    tenantId: input.tenantExternalKey,
+    title: privileged
+      ? "Privileged session anomaly requires approval"
+      : "Session policy exception requires approval"
+  };
+
+  return {
+    approval,
+    notification: {
+      externalKey: notificationId,
+      occurredAt: nowIso,
+      orderIndex: 2,
+      payload: notificationPayload,
+      recordType: "admin_notification",
+      relatedEntityId: taskId,
+      relatedEntityType: "review_task",
+      severity: String(notificationPayload.severity),
+      status: "unread",
+      title: String(notificationPayload.title)
+    },
+    task: {
+      dueAt: reviewDueAt,
+      externalKey: taskId,
+      occurredAt: nowIso,
+      orderIndex: 1,
+      payload: taskPayload,
+      recordType: "review_task",
+      relatedEntityId: approvalId,
+      status: "open",
+      title: String(taskPayload.title),
+      severity: priority
+    }
   };
 }
 
@@ -12270,6 +12642,189 @@ async function revokeEnterpriseSessionInPostgres(input: {
       console.error(
         JSON.stringify({
           error: "session_revoke_write_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
+async function createSessionPolicyExceptionApprovalInPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  now: Date;
+  request: Request;
+  requestId: string;
+  reviewerNote?: string;
+  sessionId: string;
+  tenantExternalKey: string;
+}): Promise<SessionPolicyExceptionApproval> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "security.manage",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const sessionResult = await client.query(enterpriseSessionForRevokeSql, [
+      tenantUuid,
+      input.sessionId
+    ]);
+    const session = sessionResult.rows[0]
+      ? enterpriseSessionFromRow(sessionResult.rows[0] as EnterpriseSessionRow, input.tenantExternalKey)
+      : undefined;
+
+    if (!session) {
+      throw new WorkerAuthorizationError(404, "session_not_found");
+    }
+
+    if (session.status !== "active") {
+      throw sessionPolicyExceptionError(409, "session_policy_exception_session_not_active");
+    }
+
+    const duplicateResult = await client.query(sessionPolicyExceptionActiveApprovalForUpdateSql, [
+      tenantUuid,
+      input.sessionId
+    ]);
+
+    if (duplicateResult.rows.length > 0) {
+      throw sessionPolicyExceptionError(409, "session_policy_exception_approval_exists");
+    }
+
+    const artifacts = await buildWorkerSessionPolicyExceptionApprovalArtifacts({
+      authority,
+      now: input.now,
+      requestId: input.requestId,
+      reviewerNote: input.reviewerNote,
+      session,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    const approvalPayload: Record<string, unknown> = { ...artifacts.approval };
+
+    await upsertWorkerOperationalRecord({
+      client,
+      record: {
+        dueAt: artifacts.approval.reviewDueAt,
+        externalKey: artifacts.approval.id,
+        occurredAt: artifacts.approval.createdAt,
+        orderIndex: 0,
+        payload: approvalPayload,
+        recordType: "session_policy_exception_approval",
+        severity: artifacts.approval.riskLevel,
+        status: artifacts.approval.status,
+        title: artifacts.approval.id
+      },
+      tenantUuid
+    });
+    await upsertWorkerOperationalRecord({
+      client,
+      record: artifacts.task,
+      tenantUuid
+    });
+    await upsertWorkerOperationalRecord({
+      client,
+      record: artifacts.notification,
+      tenantUuid
+    });
+
+    await appendWorkerAuditLogEntry({
+      action: "review.task.created",
+      authority,
+      client,
+      createdAt: input.now,
+      entityId: String(artifacts.task.payload.id),
+      entityType: "review_task",
+      metadata: {
+        approvalId: artifacts.approval.id,
+        assignedRole: String(artifacts.task.payload.assignedRole),
+        dueAt: artifacts.approval.reviewDueAt,
+        exceptionTtlHours: artifacts.approval.exceptionTtlHours,
+        mobileRecoveryRequired: artifacts.approval.mobileRecoveryRequired,
+        priority: String(artifacts.task.payload.priority),
+        privilegedSession: artifacts.approval.privilegedSession,
+        requestType: "session_policy_exception"
+      },
+      request: input.request,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+    await appendWorkerAuditLogEntry({
+      action: "session.policy_exception.requested",
+      authority,
+      client,
+      createdAt: input.now,
+      entityId: artifacts.approval.sessionId,
+      entityType: "session",
+      metadata: {
+        approvalId: artifacts.approval.id,
+        exceptionTtlHours: artifacts.approval.exceptionTtlHours,
+        mobileRecoveryRequired: artifacts.approval.mobileRecoveryRequired,
+        privilegedSession: artifacts.approval.privilegedSession,
+        riskLevel: artifacts.approval.riskLevel,
+        riskScore: artifacts.approval.riskScore,
+        status: artifacts.approval.status
+      },
+      request: input.request,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return artifacts.approval;
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "session_policy_exception_approval_write_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "session_policy_exception_approval_write_model_client_end_failed",
           errorType: safeErrorType(endError),
           service: serviceName
         })
@@ -25188,6 +25743,107 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "session_revoke_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.post("/api/enterprise/sessions/:id/policy-exception-approvals", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.sessionPolicyExceptionApprovalWriteModelEnabled) {
+      return c.json(
+        {
+          error: "worker_session_policy_exception_approval_write_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const sessionId = workerPathParam(c.req.param("id"));
+      const requestBody = await sessionPolicyExceptionApprovalInputFromRequest(c.req.raw);
+      const approval = await createSessionPolicyExceptionApprovalInPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        now: dependencies.now?.() ?? new Date(),
+        request: c.req.raw,
+        requestId,
+        reviewerNote: requestBody.reviewerNote,
+        sessionId,
+        tenantExternalKey
+      });
+
+      return c.json(
+        {
+          result: {
+            approval
+          },
+          success: true
+        },
+        201
+      );
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "session_policy_exception_approval_write_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "session_policy_exception_approval_unavailable",
           requestId,
           success: false
         },

@@ -48,16 +48,16 @@ const expectedEnterpriseApiRouteCounts = {
     POST: 73,
     PUT: 3
   },
-  missingWriteRoutes: 87,
-  movedRoutes: 54,
+  missingWriteRoutes: 86,
+  movedRoutes: 55,
   total: 141,
-  workerDeclarations: 58,
-  workerEffectiveRoutes: 61,
+  workerDeclarations: 59,
+  workerEffectiveRoutes: 62,
   workerOnlyRoutes: 7,
   workerByMethod: {
     DELETE: 1,
     GET: 44,
-    POST: 7,
+    POST: 8,
     PUT: 2
   }
 };
@@ -116,6 +116,7 @@ const expectedWorkerApiRoutes = [
   "POST /api/enterprise/ai/media-assets/:id/quarantine",
   "POST /api/enterprise/ai/outbox-events/dispatch",
   "POST /api/enterprise/ai/outbox-events/:id/retry",
+  "POST /api/enterprise/sessions/:id/policy-exception-approvals",
   "POST /api/enterprise/sessions/:id/revoke"
 ];
 
@@ -204,7 +205,6 @@ const expectedWorkerMissingWriteRoutes = [
   "POST /api/enterprise/security/sso-claims/evaluate",
   "POST /api/enterprise/security/sso-hardening",
   "POST /api/enterprise/session-policy-exceptions/:id/status",
-  "POST /api/enterprise/sessions/:id/policy-exception-approvals",
   "POST /api/enterprise/students",
   "POST /api/enterprise/submissions/:id/review",
   "POST /api/enterprise/teacher-seats",
@@ -798,10 +798,16 @@ function checkApiWorkerSource(source) {
     "/api/enterprise/accessibility",
     "/api/enterprise/legal-privacy",
     "/api/enterprise/sessions/:id/revoke",
+    "/api/enterprise/sessions/:id/policy-exception-approvals",
     "ENABLE_WORKER_SESSION_REVOKE_WRITE_MODEL",
+    "ENABLE_WORKER_SESSION_POLICY_EXCEPTION_APPROVAL_WRITE_MODEL",
     "revokeEnterpriseSessionInPostgres",
+    "createSessionPolicyExceptionApprovalInPostgres",
     "enterpriseSessionRevokeSql",
+    "sessionPolicyExceptionActiveApprovalForUpdateSql",
+    "workerOperationalRecordUpsertSql",
     "session.revoked",
+    "session.policy_exception.requested",
     "ENTERPRISE_SESSION_TOKEN_AUDIENCE",
     "enterprise_session_required",
     "enterprise_session_invalid",
@@ -1541,6 +1547,10 @@ function checkApiWorkerTests(source) {
     "revokes enterprise sessions through Hyperdrive with active-session authority and sealed audit",
     "rejects non-active Worker session revoke requests without mutating or auditing",
     "rolls back Worker session revoke when audit sealing fails",
+    "worker_session_policy_exception_approval_write_model_route_disabled",
+    "creates Worker session policy exception approvals through Hyperdrive with operational evidence and sealed audit",
+    "rejects duplicate active Worker session policy exception approvals without mutating or auditing",
+    "rolls back Worker session policy exception approvals when operational persistence fails",
     "enterprise_session_required",
     "enterprise_session_invalid",
     "enterprise_permission_denied",

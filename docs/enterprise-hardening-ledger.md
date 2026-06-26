@@ -10662,3 +10662,30 @@ context compaction.
   `npm run test:unit -- cloudflare/api-worker.test.ts` passed 339/339;
   `npm run typecheck` passed; `npm run verify:cloudflare-api-worker` passed
   7/7; `npm run lint` passed; and scoped `git diff --check` passed.
+
+- 2026-06-26: Extended the Cloudflare API Worker write strangler migration
+  with `POST /api/enterprise/sessions/:id/policy-exception-approvals`. The
+  route is production disabled by
+  `ENABLE_WORKER_SESSION_POLICY_EXCEPTION_APPROVAL_WRITE_MODEL=false`, rejects
+  unsafe tenant-data Hyperdrive cache mode, missing Hyperdrive binding, missing
+  tenant header, missing session proof, invalid path ids, and invalid/extra
+  request body fields before PostgreSQL work. The Worker transaction now sets
+  `app.tenant_id`, validates the presented token hash against the PostgreSQL
+  `enterprise_sessions` authority, requires `security.manage`, locks the target
+  session `FOR UPDATE`, locks duplicate active `session_policy_exception_approval`
+  operational records `FOR UPDATE`, computes the same enterprise session risk
+  policy used by the app, writes digest-sealed operational records for the
+  pending approval, review task, and admin notification, and appends sealed
+  `review.task.created` plus `session.policy_exception.requested` audit-log
+  entries before commit. Duplicate active approvals return
+  `session_policy_exception_approval_exists` without mutation or audit, and
+  operational/audit failures roll back without leaking the Hyperdrive
+  connection string or session token material. The response is intentionally
+  narrow (`{ success, result: { approval } }`) and does not return snapshot
+  fallback data. Route inventory after this slice: Express API 141 total (`GET`
+  44, write 97); Worker/Hono declarations 59 total; Express-equivalent routes
+  moved 55 total (`GET` 44, write 11); Express remaining 86 total (`GET` 0,
+  write 86). Verification before docs logging:
+  `npm run test:unit -- cloudflare/api-worker.test.ts` passed 344/344;
+  `npm run typecheck` passed; `npm run verify:cloudflare-api-worker` passed
+  7/7; `npm run lint` passed; and scoped `git diff --check` passed.

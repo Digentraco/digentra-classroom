@@ -15382,7 +15382,7 @@ describe("Cloudflare API Worker", () => {
     expect(approvalInsert?.values?.[16]).toBe(operationalRecordPayloadDigest(approvalPayload));
     expect(approvalInsert?.values?.[17]).toBe("canonical-json-sha256-v1");
     expect(taskInsert?.values?.[4]).toBe("open");
-    expect(taskInsert?.values?.[8]).toBe("session_policy_exception");
+    expect(taskInsert?.values?.[8]).toBeNull();
     expect(taskInsert?.values?.[9]).toBe(approvalPayload.id);
     expect(notificationInsert?.values?.[4]).toBe("unread");
     expect(notificationInsert?.values?.[6]).toBe("warning");
