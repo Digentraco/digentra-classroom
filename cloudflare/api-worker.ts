@@ -48,6 +48,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_AI_MEDIA_ASSET_ACCESS_READ_MODEL?: string;
   ENABLE_WORKER_AI_MEDIA_ASSET_LIFECYCLE_WRITE_MODEL?: string;
   ENABLE_WORKER_AI_MEDIA_ASSETS_READ_MODEL?: string;
+  ENABLE_WORKER_AI_MODEL_CONFIGS_WRITE_MODEL?: string;
   ENABLE_WORKER_AI_MODEL_CONFIGS_READ_MODEL?: string;
   ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL?: string;
   ENABLE_WORKER_AI_OUTBOX_CLAIM_QUEUE_ENQUEUE?: string;
@@ -131,6 +132,7 @@ type ApiWorkerConfig = {
   aiMediaAssetAccessReadModelEnabled: boolean;
   aiMediaAssetLifecycleWriteModelEnabled: boolean;
   aiMediaAssetsReadModelEnabled: boolean;
+  aiModelConfigsWriteModelEnabled: boolean;
   aiModelConfigsReadModelEnabled: boolean;
   aiOperationsEvidenceReadModelEnabled: boolean;
   aiOutboxClaimQueueEnqueueEnabled: boolean;
@@ -1138,6 +1140,17 @@ type EnterpriseAiModelConfig = {
   status: EnterpriseAiModelConfigStatus;
   tenantId?: string;
   updatedAt: string;
+};
+
+type AiModelConfigWriteInput = {
+  capabilities?: Record<string, unknown>;
+  costPolicy?: Record<string, unknown>;
+  displayName: string;
+  modality: EnterpriseAiJobModality;
+  modelId: string;
+  providerKey: EnterpriseAiProviderKey;
+  safetyPolicy?: Record<string, unknown>;
+  status?: EnterpriseAiModelConfigStatus;
 };
 
 type EnterpriseAiJob = {
@@ -3721,6 +3734,43 @@ ORDER BY configs.tenant_id NULLS LAST,
   configs.modality ASC,
   configs.model_id ASC
 `;
+const aiModelProviderUpsertSql = `
+INSERT INTO enterprise_ai_providers (provider_key, display_name, status, base_url, config)
+VALUES ($1, $2, 'sandbox', $3, $4::jsonb)
+ON CONFLICT (provider_key) DO NOTHING
+`;
+const aiModelConfigUpsertSql = `
+INSERT INTO enterprise_ai_model_configs (
+  tenant_id, provider_key, model_id, display_name, modality, status,
+  capabilities, safety_policy, cost_policy
+)
+VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8::jsonb, $9::jsonb)
+ON CONFLICT (tenant_id, provider_key, model_id, modality)
+WHERE tenant_id IS NOT NULL
+DO UPDATE SET
+  display_name = EXCLUDED.display_name,
+  status = EXCLUDED.status,
+  capabilities = EXCLUDED.capabilities,
+  safety_policy = EXCLUDED.safety_policy,
+  cost_policy = EXCLUDED.cost_policy,
+  updated_at = now()
+`;
+const aiModelConfigReadbackSql = `
+SELECT configs.id, tenants.external_key AS tenant_external_key,
+  configs.provider_key, configs.model_id, configs.display_name,
+  configs.modality, configs.status, configs.capabilities,
+  configs.safety_policy, configs.cost_policy,
+  configs.created_at, configs.updated_at
+FROM enterprise_ai_model_configs configs
+JOIN enterprise_tenants tenants
+  ON tenants.id = configs.tenant_id
+  AND tenants.deleted_at IS NULL
+WHERE configs.tenant_id = $1
+  AND configs.provider_key = $2
+  AND configs.model_id = $3
+  AND configs.modality = $4
+LIMIT 1
+`;
 const aiProviderObservabilityJobsSql = `
 SELECT jobs.id, tenants.external_key AS tenant_external_key,
   requesters.external_key AS requested_by_external_key,
@@ -4396,6 +4446,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
       env.ENABLE_WORKER_AI_MEDIA_ASSETS_READ_MODEL,
       false
     ),
+    aiModelConfigsWriteModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_AI_MODEL_CONFIGS_WRITE_MODEL,
+      false
+    ),
     aiModelConfigsReadModelEnabled: boolEnabled(
       env.ENABLE_WORKER_AI_MODEL_CONFIGS_READ_MODEL,
       false
@@ -4961,6 +5015,141 @@ async function aiOutboxClaimInputFromRequest(request: Request): Promise<AiOutbox
       30,
       86_400
     )
+  };
+}
+
+function aiModelConfigWriteString(
+  body: Record<string, unknown>,
+  key: string,
+  maxLength: number
+): string {
+  const value = body[key];
+
+  if (typeof value !== "string") {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const trimmed = value.trim();
+
+  if (!trimmed || trimmed.length > maxLength) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  return trimmed;
+}
+
+function aiModelConfigPolicyInputObject(value: unknown): Record<string, unknown> | undefined {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+
+  if (!isRecord(value)) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  assertNoOutboxSecretFields(
+    value,
+    () => new WorkerAuthorizationError(400, "invalid_request_body")
+  );
+
+  return value;
+}
+
+function aiModelProviderDefaults(providerKey: EnterpriseAiProviderKey): {
+  baseUrl: string;
+  config: Record<string, unknown>;
+  displayName: string;
+} {
+  if (providerKey === "fal") {
+    return {
+      baseUrl: "https://fal.ai",
+      config: { recommendedMode: "queue", secretEnv: "FAL_KEY" },
+      displayName: "fal.ai"
+    };
+  }
+
+  if (providerKey === "google") {
+    return {
+      baseUrl: "https://generativelanguage.googleapis.com",
+      config: { secretEnv: "GOOGLE_GENERATIVE_AI_API_KEY" },
+      displayName: "Google Generative AI"
+    };
+  }
+
+  return {
+    baseUrl: "https://api.openai.com",
+    config: { secretEnv: "OPENAI_API_KEY" },
+    displayName: "OpenAI"
+  };
+}
+
+async function aiModelConfigWriteInputFromRequest(
+  request: Request
+): Promise<AiModelConfigWriteInput> {
+  const contentLength = request.headers.get("Content-Length");
+
+  if (contentLength && Number(contentLength) > 16_384) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (!request.body) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
+
+  if (contentType && !contentType.includes("application/json")) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const rawBody = await request.text();
+
+  if (!rawBody.trim() || rawBody.length > 16_384) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  let parsed: unknown;
+
+  try {
+    parsed = JSON.parse(rawBody) as unknown;
+  } catch {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (!isRecord(parsed)) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const keys = Object.keys(parsed);
+
+  if (
+    keys.some((key) =>
+      key !== "capabilities" &&
+      key !== "costPolicy" &&
+      key !== "displayName" &&
+      key !== "modality" &&
+      key !== "modelId" &&
+      key !== "providerKey" &&
+      key !== "safetyPolicy" &&
+      key !== "status"
+    )
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const providerKey = aiModelConfigProviderKey(parsed.providerKey);
+  const modality = aiModelConfigModality(parsed.modality);
+  const status = parsed.status === undefined ? undefined : aiModelConfigStatus(parsed.status);
+
+  return {
+    capabilities: aiModelConfigPolicyInputObject(parsed.capabilities),
+    costPolicy: aiModelConfigPolicyInputObject(parsed.costPolicy),
+    displayName: aiModelConfigWriteString(parsed, "displayName", 240),
+    modality,
+    modelId: aiModelConfigWriteString(parsed, "modelId", 240),
+    providerKey,
+    safetyPolicy: aiModelConfigPolicyInputObject(parsed.safetyPolicy),
+    ...(status ? { status } : {})
   };
 }
 
@@ -19966,6 +20155,112 @@ async function readAiModelConfigsFromPostgres(input: {
   }
 }
 
+async function upsertAiModelConfigInPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  modelConfig: AiModelConfigWriteInput;
+  request: Request;
+  tenantExternalKey: string;
+}): Promise<EnterpriseAiModelConfig> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "security.manage",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const providerDefaults = aiModelProviderDefaults(input.modelConfig.providerKey);
+    await client.query(aiModelProviderUpsertSql, [
+      input.modelConfig.providerKey,
+      providerDefaults.displayName,
+      providerDefaults.baseUrl,
+      providerDefaults.config
+    ]);
+    await client.query(aiModelConfigUpsertSql, [
+      tenantUuid,
+      input.modelConfig.providerKey,
+      input.modelConfig.modelId,
+      input.modelConfig.displayName,
+      input.modelConfig.modality,
+      input.modelConfig.status ?? "sandbox",
+      input.modelConfig.capabilities ?? {},
+      input.modelConfig.safetyPolicy ?? {},
+      input.modelConfig.costPolicy ?? {}
+    ]);
+    const result = await client.query(aiModelConfigReadbackSql, [
+      tenantUuid,
+      input.modelConfig.providerKey,
+      input.modelConfig.modelId,
+      input.modelConfig.modality
+    ]);
+    const row = result.rows[0];
+
+    if (!row) {
+      throw new WorkerAuthorizationError(404, "ai_model_config_not_found");
+    }
+
+    const modelConfig = aiModelConfigFromRow(row as AiModelConfigRow, input.tenantExternalKey);
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return modelConfig;
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "ai_model_config_write_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "ai_model_config_write_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
 async function readAiProviderObservabilityFromPostgres(input: {
   audience: string;
   connectionString: string;
@@ -22508,6 +22803,97 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "ai_budget_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.put("/api/enterprise/ai/model-configs", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.aiModelConfigsWriteModelEnabled) {
+      return c.json(
+        {
+          error: "worker_ai_model_configs_write_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const modelConfig = await upsertAiModelConfigInPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        modelConfig: await aiModelConfigWriteInputFromRequest(c.req.raw),
+        request: c.req.raw,
+        tenantExternalKey
+      });
+
+      return c.json({
+        modelConfig,
+        success: true
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "ai_model_configs_write_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "ai_model_configs_write_unavailable",
           requestId,
           success: false
         },

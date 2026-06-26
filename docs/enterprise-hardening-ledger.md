@@ -42,14 +42,14 @@ context compaction.
   tenant query performance, and runtime generated-resource mirror checks.
   The Worker migration is still partial, not complete: the generated enterprise
   API contract has 141 registered application routes (44 GET and 97 write
-  routes), and the current Hono Worker has 53 syntactic route declarations that
-  expand to 56 effective paths, of which 49 are contract-equivalent routes
-  (`GET` 44, write 5: four POST and one DELETE). The
+  routes), and the current Hono Worker has 54 syntactic route declarations that
+  expand to 57 effective paths, of which 50 are contract-equivalent routes
+  (`GET` 44, write 6: four POST, one PUT, and one DELETE). The
   `verify:cloudflare-api-worker` gate now parses
   `src/features/enterprise/enterpriseApiContract.ts` and `cloudflare/api-worker.ts`
   instead of trusting route-count prose; it fails on duplicate declarations,
   unexpected Worker routes, missing GET routes, route-count drift, or any change
-  to the exact 92-route write gap until the migrated route inventory is updated
+  to the exact 91-route write gap until the migrated route inventory is updated
   deliberately. The Worker now owns `POST /api/enterprise/ai/outbox-events/:id/retry`
   as a PostgreSQL-authoritative Hyperdrive write path with session-token
   authority, `security.manage` permission checks, tenant RLS context, retryable
@@ -59,7 +59,11 @@ context compaction.
   the Queue binding before claiming events, claims AI outbox events with the
   same session/permission/RLS authority path, commits before enqueueing, and
   records Queue enqueue failure as an explicit 503 instead of pretending the
-  dispatch completed. That leaves 92 Express write routes still to move or
+  dispatch completed. The Worker now also owns `PUT /api/enterprise/ai/model-configs`
+  as a PostgreSQL-authoritative Hyperdrive write path with allow-listed request
+  parsing, nested policy secret-field rejection before PostgreSQL, session-token
+  authority, `security.manage`, tenant RLS, provider bootstrap, config upsert,
+  readback authority validation, and rollback tests. That leaves 91 Express write routes still to move or
   intentionally retire before the Node API can stop being the main origin. The
   snapshot Worker read-model boundary now hydrates tenant core, organization
   unit DTOs, root user authority, teacher seats, student accounts, classroom

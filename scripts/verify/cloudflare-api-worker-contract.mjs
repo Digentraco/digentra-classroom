@@ -48,16 +48,17 @@ const expectedEnterpriseApiRouteCounts = {
     POST: 73,
     PUT: 3
   },
-  missingWriteRoutes: 92,
-  movedRoutes: 49,
+  missingWriteRoutes: 91,
+  movedRoutes: 50,
   total: 141,
-  workerDeclarations: 53,
-  workerEffectiveRoutes: 56,
+  workerDeclarations: 54,
+  workerEffectiveRoutes: 57,
   workerOnlyRoutes: 7,
   workerByMethod: {
     DELETE: 1,
     GET: 44,
-    POST: 4
+    POST: 4,
+    PUT: 1
   }
 };
 
@@ -107,6 +108,7 @@ const expectedWorkerApiRoutes = [
   "GET /health",
   "GET /metrics",
   "GET /ready",
+  "PUT /api/enterprise/ai/model-configs",
   "POST /api/enterprise/ai/jobs",
   "POST /api/enterprise/ai/media-assets/:id/quarantine",
   "POST /api/enterprise/ai/outbox-events/dispatch",
@@ -213,7 +215,6 @@ const expectedWorkerMissingWriteRoutes = [
   "POST /api/enterprise/users/:userId/deprovision",
   "POST /api/enterprise/workspace-mode",
   "POST /api/generate-resource",
-  "PUT /api/enterprise/ai/model-configs",
   "PUT /api/enterprise/ai/provider-credentials",
   "PUT /api/enterprise/assignments/:id/rubric"
 ];
@@ -753,6 +754,7 @@ function checkApiWorkerSource(source) {
     "/api/enterprise/ai/outbox-events/:id/dispatch-result",
     "createApiWorkerEntrypoint",
     "AI_OUTBOX_DISPATCH_QUEUE",
+    "ENABLE_WORKER_AI_MODEL_CONFIGS_WRITE_MODEL",
     "ENABLE_WORKER_AI_OUTBOX_CLAIM_QUEUE_ENQUEUE",
     "ENABLE_WORKER_AI_OUTBOX_DISPATCH_QUEUE_CONSUMER",
     "ENABLE_WORKER_AI_OUTBOX_DISPATCH_WRITE_MODEL",
@@ -805,6 +807,9 @@ function checkApiWorkerSource(source) {
     "canonical-json-sha256-v1",
     "enterprise_ai_budget_ledger",
     "enterprise_ai_model_configs",
+    "aiModelProviderUpsertSql",
+    "aiModelConfigUpsertSql",
+    "aiModelConfigReadbackSql",
     "jobs.created_at >= now() - ($2::int * interval '1 hour')",
     "configs.provider_key",
     "configs.modality",
@@ -952,6 +957,7 @@ function checkApiWorkerSource(source) {
     "worker_ai_media_asset_access_read_model_route_disabled",
     "worker_ai_media_asset_lifecycle_write_model_route_disabled",
     "worker_ai_media_assets_read_model_route_disabled",
+    "worker_ai_model_configs_write_model_route_disabled",
     "invalid_path_parameter",
     "worker_ai_model_configs_read_model_route_disabled",
     "worker_ai_outbox_claim_write_model_route_disabled",
